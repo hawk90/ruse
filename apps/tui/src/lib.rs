@@ -43,6 +43,8 @@ pub mod shell;
 pub(crate) mod app;
 // CTRL-C during a long command: the terminal side of `ruse_core::interrupt` (#682, #898).
 pub(crate) mod breakcheck;
+// Every spawned child starts with default signal dispositions and an empty mask (#1796, #1819).
+pub(crate) mod child_signals;
 pub(crate) mod config;
 pub(crate) mod health;
 pub(crate) mod indent;

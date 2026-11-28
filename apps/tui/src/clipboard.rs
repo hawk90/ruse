@@ -139,6 +139,7 @@ fn spawn((prog, args): Tool, stdin: Stdio, stdout: Stdio) -> Option<Child> {
         .stderr(Stdio::null());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    crate::child_signals::reset_in_child(&mut command); // #1819
     command.spawn().ok()
 }
 
@@ -382,6 +383,25 @@ fn has(program: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1819: a clipboard tool no longer inherits a signal ignored when ruse started (SIGUSR2 stands in).
+    #[cfg(unix)]
+    #[test]
+    fn a_clipboard_tool_starts_with_default_dispositions() {
+        use crate::child_signals::{
+            has_perl, ignored_in, with_usr2_ignored_and_usr1_blocked, DISPOSITIONS_PL,
+        };
+        if !has_perl() {
+            return;
+        }
+        let tool: Tool = ("perl", &["-e", DISPOSITIONS_PL]);
+        let out =
+            with_usr2_ignored_and_usr1_blocked(|| read_bounded(tool, Duration::from_secs(5), 4096))
+                .expect("perl runs");
+        let report = String::from_utf8_lossy(&out);
+        assert!(!ignored_in(&report).contains(&"USR2"), "{report}");
+        assert!(report.contains("blk=[]"), "{report}");
+    }
 
     fn reader(c: &SystemClipboard) -> Option<&'static str> {
         c.reader.map(|(p, _)| p)
