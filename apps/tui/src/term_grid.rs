@@ -112,6 +112,10 @@ pub struct Grid {
     /// DECAWM (`CSI ? 7 h`, on by default): a printable at the right margin arms [`Grid::wrap_next`]. Reset,
     /// the cursor stays on the last column and the next printable overwrites it (#1800).
     autowrap: bool,
+    /// The cell the last printable was written to (its left half for a wide glyph). With DECAWM reset a
+    /// printable at the right margin leaves the cursor ON that cell, so a combining mark that follows joins
+    /// it rather than the cell to the cursor's left (#1822).
+    last_glyph: Option<(u16, u16)>,
     cursor_visible: bool,
     /// The child turned bracketed paste on (`CSI ? 2004 h`): a paste forwarded to it is wrapped in
     /// `CSI 200 ~` / `CSI 201 ~` (#600).
@@ -173,6 +177,7 @@ impl Grid {
             scroll_bottom: rows - 1,
             wrap_next: false,
             autowrap: true,
+            last_glyph: None,
             cursor_visible: true,
             bracketed_paste: false,
             tabs: (0..cols as usize).map(default_tab_stop).collect(),
@@ -405,12 +410,19 @@ impl Grid {
     }
 
     /// Join a zero-width (combining) char to the last written glyph (#780). With a wrap pending the cursor
-    /// still sits ON that glyph (the last column); otherwise it is one left of the cursor. A continuation
+    /// still sits ON that glyph (the last column), and so it does when the cursor is on the cell last written
+    /// (a right-margin overwrite with DECAWM reset, or a move back onto it; libvterm, #1822); otherwise it
+    /// is one left of the cursor. A continuation
     /// cell means the glyph is wide, and the painter skips continuations, so the mark goes on its left half.
     /// No glyph to the left (column 0, no wrap pending) drops the mark. At most [`COMBINING_MAX`] marks are
     /// kept per cell, so a flood of marks cannot grow one cell without bound.
     fn combine(&mut self, c: char) {
-        let mut col = if self.wrap_next {
+        let on_last = !self.wrap_next
+            && self.last_glyph == Some((self.cy, self.cx))
+            && self
+                .at(self.cy, self.cx)
+                .is_some_and(|cell| !cell.continuation && !cell.text.is_empty());
+        let mut col = if self.wrap_next || on_last {
             self.cx
         } else if self.cx > 0 {
             self.cx - 1
@@ -424,6 +436,24 @@ impl Grid {
         if cell.text.chars().count() <= COMBINING_MAX {
             cell.text.push(c);
         }
+        if on_last {
+            // libvterm redraws the glyph with its marks and leaves the cursor past it, as the print did.
+            let wide = self
+                .at(self.cy, col + 1)
+                .is_some_and(|cell| cell.continuation);
+            self.advance_past(col, 1 + u16::from(wide));
+        }
+    }
+
+    /// Put the cursor past a glyph `w` columns wide written at column `col`: at the right margin with
+    /// DECAWM set, stay on the last column with a wrap pending; reset, stay on the glyph.
+    fn advance_past(&mut self, col: u16, w: u16) {
+        if col + w < self.cols {
+            self.cx = col + w;
+        } else if self.autowrap {
+            self.cx = self.cols - 1;
+            self.wrap_next = true;
+        } // DECAWM reset: the cursor stays on the glyph it wrote
     }
 
     fn carriage_return(&mut self) {
@@ -695,6 +725,7 @@ impl Grid {
         self.scroll_bottom = self.rows - 1;
         self.wrap_next = false;
         self.autowrap = true;
+        self.last_glyph = None;
         self.cursor_visible = true;
         self.bracketed_paste = false;
         self.origin = false;
@@ -747,12 +778,8 @@ impl Perform for Grid {
             self.line_feed();
         }
         self.write_char(c, w);
-        if self.cx + w < self.cols {
-            self.cx += w;
-        } else if self.autowrap {
-            self.cx = self.cols - 1;
-            self.wrap_next = true;
-        } // DECAWM reset: the cursor stays on the glyph it wrote
+        self.last_glyph = Some((self.cy, self.cx));
+        self.advance_past(self.cx, w);
     }
 
     fn execute(&mut self, byte: u8) {

@@ -72,7 +72,8 @@ starts at or inside of, as VT510 and xterm do; libvterm does so only under DECOM
 colors, truecolor, bold/underline/italic/reverse); erase `ED`/`EL`; **alt-screen** (`?1049h/l` — stash/restore
 the main screen) so vim/htop don't corrupt it; `IND`/`NEL`/`RI` scrolling (each, like LF, cancels a pending
 wrap); `?7` DECAWM (reset, a printable at the right margin overwrites the last column; a wrap already armed
-and a wide glyph that does not fit still wrap, as in libvterm); `?25` cursor visibility; settable tab
+and a wide glyph that does not fit still wrap, as in libvterm; a combining mark joins the cell last written
+while the cursor still sits on it, #1822); `?25` cursor visibility; settable tab
 stops (`HTS`, `TBC` 0/3, `CHT`, `CBT`; every 8 columns after `RIS`; a resize keeps the stops on kept columns
 and gives new columns the default stops, as libvterm does); `DECALN` (`ESC # 8`: fill with `E`, reset the
 scroll region, home the cursor, as DEC and xterm do). Any other `ESC` with intermediates (DEC line size, S7C1T/

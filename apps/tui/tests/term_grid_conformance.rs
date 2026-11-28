@@ -295,6 +295,22 @@ fixtures! {
     combining_mark_joins_the_glyph_at_the_pending_wrap: (1, 2, "ab\u{301}".as_bytes()) => ["ab\u{301}"] @ (0, 1);
     combining_mark_joins_a_wide_glyph: (1, 3, "中\u{301}".as_bytes()) => ["中\u{301} "] @ (0, 2);
     combining_mark_at_column_zero_is_dropped: (1, 2, "\u{301}a".as_bytes()) => ["a "] @ (0, 1);
+    // The cursor still on the cell last written: the mark joins that cell (libvterm, nvim 0.12.6, #1822).
+    combining_mark_after_a_last_column_overwrite_joins_it:
+        (1, 3, "\x1b[?7labc\u{301}".as_bytes()) => ["abc\u{301}"] @ (0, 2);
+    combining_mark_after_a_second_last_column_overwrite_joins_it:
+        (1, 3, "\x1b[?7labcd\u{301}".as_bytes()) => ["abd\u{301}"] @ (0, 2);
+    combining_mark_after_a_wide_last_column_overwrite_joins_it:
+        (1, 4, "\x1b[?7lab中\u{301}".as_bytes()) => ["ab中\u{301}"] @ (0, 2);
+    // Moved back onto it, the mark joins it and the cursor goes past it again, as after the print.
+    combining_mark_with_the_cursor_moved_back_onto_the_last_glyph_joins_it:
+        (1, 4, "ab\x1b[D\u{301}x".as_bytes()) => ["ab\u{301}x "] @ (0, 3);
+    combining_mark_moved_back_onto_a_wide_last_glyph_joins_it:
+        (1, 5, "a中\x1b[2D\u{301}x".as_bytes()) => ["a中\u{301}x "] @ (0, 4);
+    combining_mark_moved_back_onto_the_last_column_arms_the_wrap:
+        (2, 3, "abc\x1b[1;3H\u{301}x".as_bytes()) => ["abc\u{301}", "x  "] @ (1, 1);
+    combining_mark_after_an_overwrite_keeps_the_cursor_on_the_glyph:
+        (2, 3, "\x1b[?7labc\u{301}x".as_bytes()) => ["abx", "   "] @ (0, 2);
 
     // --- invalid UTF-8 (vte decodes; xterm shows U+FFFD for a malformed sequence) ---
     invalid_byte_prints_a_replacement: (1, 4, b"a\xffb") => ["a\u{fffd}b "] @ (0, 3);
