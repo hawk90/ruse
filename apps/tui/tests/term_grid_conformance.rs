@@ -141,6 +141,16 @@ fixtures! {
         (4, 2, b"a\r\nb\r\nc\r\nd\x1b[2;3r\x1b[2;1H\x1bM") => ["a ", "  ", "b ", "d "] @ (1, 0);
 
     // --- modes and reset ---
+    // DECOM (`?6`, #1780), checked against libvterm (nvim 0.12.6 `:terminal`): addressing is relative to
+    // the scroll region and clamped inside it; setting, resetting or a DECSTBM homes the cursor.
+    decom_homes_to_the_region_top: (5, 4, b"\x1b[2;4r\x1b[?6hx") => ["    ", "x   ", "    ", "    ", "    "] @ (1, 1);
+    decom_cup_is_relative_to_the_region: (5, 4, b"\x1b[2;4r\x1b[?6h\x1b[2;2Hx") => ["    ", "    ", " x  ", "    ", "    "] @ (2, 2);
+    decom_cup_clamps_to_the_region: (5, 4, b"\x1b[2;4r\x1b[?6h\x1b[9;1Hx") => ["    ", "    ", "    ", "x   ", "    "] @ (3, 1);
+    decom_vpa_is_relative_to_the_region: (5, 4, b"\x1b[2;4r\x1b[?6h\x1b[3dx") => ["    ", "    ", "    ", "x   ", "    "] @ (3, 1);
+    decstbm_under_decom_homes_to_the_region_top: (5, 4, b"\x1b[?6h\x1b[2;4rx") => ["    ", "x   ", "    ", "    ", "    "] @ (1, 1);
+    decom_reset_homes_to_the_screen: (5, 4, b"\x1b[2;4r\x1b[?6h\x1b[3;3H\x1b[?6lx") => ["x   ", "    ", "    ", "    ", "    "] @ (0, 1);
+    decset_applies_every_mode_it_lists: (5, 4, b"\x1b[2;4r\x1b[?6h\x1b[?25;6lx") => ["x   ", "    ", "    ", "    ", "    "] @ (0, 1);
+    ris_resets_decom: (5, 4, b"\x1b[2;4r\x1b[?6h\x1bcx") => ["x   ", "    ", "    ", "    ", "    "] @ (0, 1);
     alt_screen_is_blank_then_restores_the_main: (2, 3, b"ab\x1b[?1049hzz\x1b[?1049l") => ["ab ", "   "] @ (0, 2);
     alt_screen_starts_blank: (2, 3, b"ab\x1b[?1049hz") => ["z  ", "   "] @ (0, 1);
     ris_clears_and_homes: (2, 3, b"abc\r\nd\x1bcx") => ["x  ", "   "] @ (0, 1);
@@ -310,8 +320,8 @@ fn alt_screen_scrolls_keep_no_scrollback() {
 
 fn assert_split_matches_one_feed(rows: u16, cols: u16, bytes: &[u8], cuts: &[usize]) {
     assert_eq!(
-        snapshot(&feed_split(rows, cols, bytes, cuts)),
-        snapshot(&feed(rows, cols, bytes)),
+        snapshot(feed_split(rows, cols, bytes, cuts)),
+        snapshot(feed(rows, cols, bytes)),
         "{:?} cut at {cuts:?}",
         String::from_utf8_lossy(bytes)
     );
@@ -476,9 +486,11 @@ struct Snapshot {
     cursor: (u16, u16),
     cursor_visible: bool,
     bracketed_paste: bool,
+    /// The answers to the stream's queries (#1780): a split must not change them either.
+    replies: Vec<u8>,
 }
 
-fn snapshot(g: &Grid) -> Snapshot {
+fn snapshot(mut g: Grid) -> Snapshot {
     let (rows, cols) = g.size();
     let cells = (0..rows)
         .flat_map(|r| (0..cols).map(move |c| (r, c)))
@@ -489,6 +501,7 @@ fn snapshot(g: &Grid) -> Snapshot {
         cursor: g.cursor(),
         cursor_visible: g.cursor_visible(),
         bracketed_paste: g.bracketed_paste(),
+        replies: g.take_replies(),
     }
 }
 
@@ -550,19 +563,27 @@ fn piece() -> impl Strategy<Value = Vec<u8>> {
         Just("4:3".to_string()),
         Just("1049".to_string()),
         Just("2004".to_string()),
+        Just("6".to_string()),
     ];
     let csi = (
         prop_oneof![Just(""), Just("?"), Just(">")],
         proptest::collection::vec(param, 0..5),
-        proptest::sample::select(b"HfABCDGdJKLM@PXrmsuhlgIZ".to_vec()),
+        prop_oneof![
+            proptest::sample::select(b"HfABCDGdJKLM@PXrmsuhlgIZcn".to_vec()).prop_map(|a| vec![a]),
+            Just(b"$p".to_vec()),
+        ],
     )
         .prop_map(|(lead, ps, act)| {
             let mut b = format!("\x1b[{lead}{}", ps.join(";")).into_bytes();
-            b.push(act);
+            b.extend_from_slice(&act);
             b
         });
-    let osc = ("[ -~]{0,12}", prop_oneof![Just("\x07"), Just("\x1b\\")])
-        .prop_map(|(body, end)| format!("\x1b]0;{body}{end}").into_bytes());
+    let osc = (
+        prop_oneof![Just("0;"), Just("10;"), Just("11;")],
+        prop_oneof!["[ -~]{0,12}", Just("?".to_string())],
+        prop_oneof![Just("\x07"), Just("\x1b\\")],
+    )
+        .prop_map(|(code, body, end)| format!("\x1b]{code}{body}{end}").into_bytes());
     prop_oneof![
         3 => csi,
         1 => osc,
@@ -590,8 +611,8 @@ proptest! {
         cuts in proptest::collection::vec(any::<usize>(), 0..12),
     ) {
         let bytes = pieces.concat();
-        let whole = snapshot(&feed(size.0, size.1, &bytes));
-        let split = snapshot(&feed_split(size.0, size.1, &bytes, &cuts));
+        let whole = snapshot(feed(size.0, size.1, &bytes));
+        let split = snapshot(feed_split(size.0, size.1, &bytes, &cuts));
         prop_assert_eq!(whole, split);
         let g = feed(size.0, size.1, &bytes);
         prop_assert_eq!(lone_wide_half(&g), None, "{:?}", String::from_utf8_lossy(&bytes));
@@ -604,8 +625,8 @@ proptest! {
         cuts in proptest::collection::vec(any::<usize>(), 1..8),
     ) {
         let (name, rows, cols, input) = FIXTURES[idx];
-        let whole = snapshot(&feed(rows, cols, input));
-        let split = snapshot(&feed_split(rows, cols, input, &cuts));
+        let whole = snapshot(feed(rows, cols, input));
+        let split = snapshot(feed_split(rows, cols, input, &cuts));
         prop_assert_eq!(whole, split, "fixture {}", name);
     }
 }
@@ -614,9 +635,9 @@ proptest! {
 #[test]
 fn fixtures_survive_every_single_split() {
     for &(name, rows, cols, input) in FIXTURES {
-        let whole = snapshot(&feed(rows, cols, input));
+        let whole = snapshot(feed(rows, cols, input));
         for cut in 0..=input.len() {
-            let split = snapshot(&feed_split(rows, cols, input, &[cut]));
+            let split = snapshot(feed_split(rows, cols, input, &[cut]));
             assert_eq!(whole, split, "fixture {name} cut at byte {cut}");
         }
     }
@@ -626,9 +647,9 @@ fn fixtures_survive_every_single_split() {
 #[test]
 fn fixtures_survive_byte_at_a_time() {
     for &(name, rows, cols, input) in FIXTURES {
-        let whole = snapshot(&feed(rows, cols, input));
+        let whole = snapshot(feed(rows, cols, input));
         let cuts: Vec<usize> = (1..input.len()).collect();
-        let split = snapshot(&feed_split(rows, cols, input, &cuts));
+        let split = snapshot(feed_split(rows, cols, input, &cuts));
         assert_eq!(whole, split, "fixture {name} fed byte at a time");
     }
 }

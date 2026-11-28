@@ -157,11 +157,18 @@ impl Terminal {
         self.send(&bytes);
     }
 
-    /// Drain pending output into the grid via the VT parser, within [`DRAIN_BUDGET`] per call. Returns
-    /// `true` if anything changed (new output or the child just exited) so the caller knows to re-render.
+    /// Drain pending output into the grid via the VT parser, within [`DRAIN_BUDGET`] per call, then write
+    /// the grid's answers to the child's queries (DA, CPR, OSC 10/11, #1780) back to it. Returns `true` if
+    /// anything changed (new output or the child just exited) so the caller knows to re-render.
     pub fn drain(&mut self) -> bool {
-        self.out
-            .drain_into(&mut self.parser, &mut self.grid, DRAIN_BUDGET)
+        let changed = self
+            .out
+            .drain_into(&mut self.parser, &mut self.grid, DRAIN_BUDGET);
+        let replies = self.grid.take_replies();
+        if !replies.is_empty() {
+            self.send(&replies);
+        }
+        changed
     }
 
     /// Whether the last [`drain`](Self::drain) stopped on its budget with output still queued (#1740). The
