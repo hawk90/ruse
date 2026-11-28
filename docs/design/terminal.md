@@ -90,6 +90,9 @@ operator alive between keys, and the session resumes Terminal once the engine is
 with no session prefix, command line or selection open. So `yy`, `3yk`, `"ayy`, `<Esc>`, `:cmd<CR>` and
 `v…<Esc>` each return to Terminal mode, as in nvim 0.12.6 (mode `ntT`, then `t`). `CTRL-\ CTRL-N` in
 Terminal-Normal stays there and ends a one-shot without resuming; focus leaving the terminal ends it too.
+Once the child exits (`[process exited]` is drawn), a key in Terminal mode other than the `CTRL-\` prefix
+closes the terminal buffer and is used up, as nvim 0.12.6 wipes it (#1816): each window showing it moves to
+the alternate or next buffer, in Normal mode. `CTRL-\ CTRL-N` still leaves it open in Terminal-Normal.
 
 **Slice 2b (partly landed):** scroll regions (`DECSTBM`) + insert/delete line (`IL`/`DL`) + insert/delete/erase
 char (`ICH`/`DCH`/`ECH`) are in, so region-scrolling apps (less, vim, git log, tmux) render correctly. Still
