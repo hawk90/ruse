@@ -89,6 +89,14 @@ DECRQSS and the kitty keyboard query (the grid speaks no kitty key protocol). Th
 bounded at 4 KiB (a reply that does not fit is dropped whole); `Terminal::drain` writes it to the PTY after
 each drain tick.
 
+**Conformance evidence.** `apps/tui/tests/term_grid_conformance.rs` holds per-control fixtures and the
+chunk-split properties; `term_grid_replies.rs` the query answers. `term_grid_vttest.rs` replays a recorded
+vttest 2.7 (20251205) run of menu 1 (cursor movements) and menu 2 (screen features) at 24x80 and compares every
+screen's text with what nvim `:terminal` (libvterm) shows for the same bytes (#1752).
+`python3 tools/parity/vttest_record.py` records and regenerates the fixture. Screens the grid still gets wrong
+are listed in the test's `KNOWN_DIVERGENT`, each with its cause (IND/NEL, DECAWM reset, CUU/CUD at the scroll
+margins, the DEC line-drawing charset), and must keep differing until fixed.
+
 `screen::Cell` gained a `CellStyle` (bg + bold/underline/italic on top of fg/reverse); `flush_diff` emits the
 extra SGR lazily. The renderer paints a terminal window from its grid (`paint_grid`) and places the terminal's
 cursor at the grid cursor (hidden when the app hides it, e.g. vim). Resize (`Terminal::resize`) reallocates the
