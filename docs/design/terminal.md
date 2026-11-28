@@ -66,7 +66,8 @@ Terminal output lands in a **VT screen grid** (`apps/tui/src/term_grid.rs`): a `
 `vte::Perform` so `Terminal::drain` feeds raw PTY bytes straight into the `vte` parser. Coverage: printable +
 wrap + CR/LF/BS/TAB; cursor `CUP`/`CUU`/`CUD`/`CUF`/`CUB`/`CHA`/`VPA` + save/restore; `SGR` (16 + bright
 colors, truecolor, bold/underline/italic/reverse); erase `ED`/`EL`; **alt-screen** (`?1049h/l` — stash/restore
-the main screen) so vim/htop don't corrupt it; `RI`/index scrolling; `?25` cursor visibility; settable tab
+the main screen) so vim/htop don't corrupt it; `IND`/`NEL`/`RI` scrolling (each, like LF, cancels a pending
+wrap); `?25` cursor visibility; settable tab
 stops (`HTS`, `TBC` 0/3, `CHT`, `CBT`; every 8 columns after `RIS`; a resize keeps the stops on kept columns
 and gives new columns the default stops, as libvterm does); `DECALN` (`ESC # 8`: fill with `E`, reset the
 scroll region, home the cursor, as DEC and xterm do). Any other `ESC` with intermediates (DEC line size, S7C1T/
@@ -94,7 +95,7 @@ chunk-split properties; `term_grid_replies.rs` the query answers. `term_grid_vtt
 vttest 2.7 (20251205) run of menu 1 (cursor movements) and menu 2 (screen features) at 24x80 and compares every
 screen's text with what nvim `:terminal` (libvterm) shows for the same bytes (#1752).
 `python3 tools/parity/vttest_record.py` records and regenerates the fixture. Screens the grid still gets wrong
-are listed in the test's `KNOWN_DIVERGENT`, each with its cause (IND/NEL, DECAWM reset, CUU/CUD at the scroll
+are listed in the test's `KNOWN_DIVERGENT`, each with its cause (DECAWM reset, CUU/CUD at the scroll
 margins, the DEC line-drawing charset), and must keep differing until fixed.
 
 `screen::Cell` gained a `CellStyle` (bg + bold/underline/italic on top of fg/reverse); `flush_diff` emits the
