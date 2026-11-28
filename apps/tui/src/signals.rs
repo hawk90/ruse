@@ -133,6 +133,19 @@ pub fn pending() -> Option<i32> {
     }
 }
 
+/// Stop this process's group with SIGTSTP, as the terminal's suspend character would (#988), and return once
+/// it is continued. nvim's `tui_suspend` does the same `kill(0, SIGTSTP)`: the whole foreground job stops, so
+/// the language servers ruse started stop with it, and the shell's `fg` continues them all. A group the
+/// kernel does not let stop (an orphaned one, such as a session leader's) returns at once. The caller has
+/// restored the terminal first: raw mode keeps the terminal from sending the signal itself.
+pub fn stop_process_group() {
+    #[cfg(unix)]
+    // SAFETY: a plain kill to this process's own group with a valid signal number.
+    unsafe {
+        libc::kill(0, libc::SIGTSTP);
+    }
+}
+
 /// End the process the way signal `sig` would have: restore its default action and raise it, so the
 /// parent sees a killed-by-signal status (a shell reports 128 + `sig`). Falls back to exiting 128 + `sig`.
 pub fn reraise(sig: i32) -> ! {

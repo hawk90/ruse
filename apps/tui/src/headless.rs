@@ -413,6 +413,12 @@ impl Headless {
         self.s.ed.quit
     }
 
+    /// Whether a key asked to suspend (`:suspend`, CTRL-Z, Emacs `C-z`; #988), clearing the request: there
+    /// is no terminal here for the event loop to suspend.
+    pub fn take_suspend(&mut self) -> bool {
+        std::mem::take(&mut self.s.suspend)
+    }
+
     /// The register `name` (`'"'` is the unnamed one) as `(text, kind)`; `kind` is `"charwise"`,
     /// `"linewise"` or `"blockwise"`, and an empty register is `("", "")`.
     #[must_use]

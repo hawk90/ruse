@@ -99,6 +99,9 @@ const COMMANDS: &[ExCommand] = &[
     cmd("startreplace", 6, "startreplace"),
     cmd("startgreplace", 6, "startgreplace"),
     cmd("stopinsert", 5, "stopinsert"),
+    // #988: suspend to the shell.
+    cmd("stop", 2, "stop"),
+    cmd("suspend", 3, "suspend"),
     // #610: the working directory and the file name.
     cmd("pwd", 2, "pwd"),
     cmd("cd", 2, "cd"),

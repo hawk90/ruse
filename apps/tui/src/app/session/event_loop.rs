@@ -107,6 +107,16 @@ pub(crate) fn run(
         if crate::signals::pending().is_some() {
             break;
         }
+        // `:suspend`, CTRL-Z, Emacs `C-z` (#988): stopped until the shell's `fg`, then a full repaint at the
+        // size the terminal has now (it may have been resized meanwhile). As in nvim, the files are not
+        // checked again on resume.
+        if std::mem::take(&mut s.suspend) {
+            painter.suspend(&mut out, &guard)?;
+            // nvim's resume redraws an empty message line; an error stays.
+            if !s.ed.status.is_error() {
+                s.ed.status.clear();
+            }
+        }
         let (cols, term_rows) = ct_terminal::size().unwrap_or((80, 24));
         s.idle_disk_check();
         s.idle_auto_save_visited();
@@ -481,6 +491,16 @@ impl Painter {
             };
             graphics::graphics_pass(out, &images, &mut self.resident, self.in_tmux, read_png)?;
         }
+        Ok(())
+    }
+
+    /// Suspend through the guard (#988). The inline images go first, so none is left over the shell, and
+    /// are sent again after; the next frame paints every cell.
+    fn suspend(&mut self, out: &mut io::Stdout, guard: &TermGuard) -> io::Result<()> {
+        self.clear_images(out);
+        self.resident.clear();
+        guard.suspend()?;
+        self.prev_frame = screen::Screen::new(0, 0);
         Ok(())
     }
 

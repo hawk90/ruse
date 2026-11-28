@@ -38,7 +38,17 @@ fn emacs_profile_is_non_modal() {
         Feed::Cmd(Command::InsertChar('d'))
     );
     // An unbound control key is inert (not the start of a Vim construct).
-    assert_eq!(e.feed(ctrl('z'), Mode::Insert), Feed::Ignored);
+    assert_eq!(e.feed(ctrl('q'), Mode::Insert), Feed::Ignored);
+    // `C-z` is `suspend-frame`, which the session runs (#988), as `C-x C-z` is.
+    assert_eq!(
+        e.feed(ctrl('z'), Mode::Insert),
+        Feed::EmacsAction(EmacsAction::SuspendFrame)
+    );
+    assert_eq!(e.feed(ctrl('x'), Mode::Insert), Feed::Pending);
+    assert_eq!(
+        e.feed(ctrl('z'), Mode::Insert),
+        Feed::EmacsAction(EmacsAction::SuspendFrame)
+    );
 }
 
 /// Feed `seq` through a NATIVE-profile engine (F-013), mirroring the Vim `feed` helper.

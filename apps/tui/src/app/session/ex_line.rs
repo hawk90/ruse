@@ -478,6 +478,7 @@ impl Session {
             | Ex::StartInsert { .. }
             | Ex::StopInsert
             | Ex::CheckTime
+            | Ex::Suspend { .. }
             | Ex::Fail(..)
             | Ex::Unknown(..)) => self.ex_misc(ex, frame),
         };
@@ -819,6 +820,7 @@ impl Session {
             engine,
             ed: Editing { status, .. },
             pending_insert,
+            suspend,
             ..
         } = self;
         match ex {
@@ -830,6 +832,9 @@ impl Session {
             // g-/g+ commands (done HERE so they land in `recorded` for trace fidelity).
             // `:checktime`: the look itself follows the command ([`Session::execute_ex_one`]).
             Ex::CheckTime => {}
+            // `:suspend` / `:stop` (#988): the event loop suspends once this key is handled; the gate
+            // before the command already did `'autowrite'`.
+            Ex::Suspend { .. } => *suspend = true,
             // `:startinsert` and friends (#609) start Insert once the whole line has run.
             Ex::StartInsert { kind, bang } => *pending_insert = Some(Some((kind, bang))),
             Ex::StopInsert => *pending_insert = Some(None),

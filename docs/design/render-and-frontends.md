@@ -132,6 +132,20 @@ Selection logic: probe capabilities ([parity/terminal.md](../parity/terminal.md)
 → record in the capability ledger with a user override → **freeze for the client-view**. Re-evaluate only
 on explicit events (resize to a new terminal, user override change, reconnect).
 
+> **Suspend and resume (#988, slice 1):** `:sus[pend][!]`, `:st[op][!]`, Normal/Visual CTRL-Z (Vim, Native)
+> and `C-z` / `C-x C-z` `suspend-frame` (Emacs) suspend to the shell as nvim v0.12.6's `tui_suspend` does:
+> the terminal guard (`terminal/guard.rs`, `TermGuard::suspend`) pops every mode it pushed (focus reports,
+> mouse, bracketed paste, Kitty keyboard flags, …), leaves the alternate screen and raw mode, and stops the
+> process group with `kill(0, SIGTSTP)` (`signals::stop_process_group`); nothing is printed. On SIGCONT (the
+> shell's `fg`) it enters raw mode and the alternate screen again and pushes the same modes from the frozen
+> ledger, which is **not** probed again; the event loop then repaints every cell at the terminal's current size
+> and clears a non-error message, as nvim's redraw does. Without `!`, `'autowrite'` writes the changed buffers
+> first (nvim's `autowrite_all`); CTRL-Z runs `:stop` after dropping an armed operator and count and ending
+> Visual (`nv_suspend`); Emacs saves nothing. As in nvim, the files are not checked again on resume. A group
+> the kernel does not let stop (an orphaned one, e.g. `exec ruse` as a session leader) returns at once and
+> just redraws. An external SIGTSTP is not handled yet: the default action stops ruse with the terminal still
+> raw (follow-up to #988).
+
 ## 5. The Transformation Pipeline (each stage dumpable)
 
 The editor is a multi-stage transformation system; every intermediate result must be inspectable:
