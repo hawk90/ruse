@@ -355,7 +355,11 @@ fn run_filter_oracle(buf: &str, cursor0: usize, op_keys: &str, cmd: &str) -> (St
         panic!("`{line}` should parse as Ex::Filter");
     };
     let input = ws.range_text(range).expect("range has text");
-    let out = crate::shell::filter(&cmd, &input).expect("shell filter runs");
+    let sh = crate::shell::Shell {
+        program: "sh".into(),
+        cmdflag: crate::shell::DEFAULT_CMDFLAG.into(),
+    };
+    let out = crate::shell::filter(&sh, &cmd, &input).expect("shell filter runs");
     ws.filter_lines(range, out.text.as_bytes());
 
     let bytes = String::from_utf8(ws.focused().doc.bytes().to_vec()).unwrap();

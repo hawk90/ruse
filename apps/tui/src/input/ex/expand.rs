@@ -169,7 +169,7 @@ fn full_path(name: &str) -> String {
 }
 
 /// `:~`: `abs` with the home directory written `~`, when it is under it.
-fn home_relative(abs: &str) -> Option<String> {
+pub(crate) fn home_relative(abs: &str) -> Option<String> {
     let home = std::env::var("HOME").ok().filter(|h| !h.is_empty())?;
     let rest = abs.strip_prefix(home.trim_end_matches('/'))?;
     (rest.is_empty() || rest.starts_with('/')).then(|| format!("~{rest}"))

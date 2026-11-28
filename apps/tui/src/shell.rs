@@ -1,6 +1,7 @@
 //! Synchronous shell-out helpers for the `:r !{cmd}` read, the `:{range}!{cmd}` filter, the `:w !{cmd}` pipe
 //! and the `:!{cmd}` run. These ex commands BLOCK in Vim too, so the editor thread waits for the shell (spawn
-//! `sh -c "cmd"`, optionally feed stdin, capture output). LOCAL process only: no network, no long-lived task.
+//! `'shell' 'shellcmdflag' "cmd"`, optionally feed stdin, capture output). LOCAL process only: no network, no
+//! long-lived task. [`Shell`] holds the two options (#628) and builds the argv, for the `:terminal` PTY too.
 //!
 //! Like Vim's default `shellredir` (`>%s 2>&1`), stdout and stderr share one pipe, so a failing command's
 //! message reaches the buffer or status line instead of vanishing (#861).
@@ -15,7 +16,7 @@
 //! output is bounded too: past [`MAX_OUTPUT`] the command is killed and its output kept up to the cap,
 //! reported as truncated; a filter, whose output replaces lines, refuses a truncated result instead.
 //!
-//! Unix-only for now (`sh -c`). On other platforms the helpers return an error so the caller can surface
+//! Unix-only for now. On other platforms the helpers return an error so the caller can surface
 //! it on the status line rather than silently doing nothing (Windows `cmd /C` is a documented follow-up).
 
 use std::fmt;
@@ -46,6 +47,8 @@ pub enum ShellError {
     TooLarge(usize),
     /// Shell commands are not supported on this (non-unix) platform yet.
     Unsupported,
+    /// `'shell'` is empty (nvim's E91), so there is no program to run.
+    NoShell,
 }
 
 impl fmt::Display for ShellError {
@@ -62,11 +65,91 @@ impl fmt::Display for ShellError {
             ShellError::Unsupported => {
                 write!(f, "shell commands are not supported on this platform")
             }
+            ShellError::NoShell => f.write_str("E91: 'shell' option is empty"),
         }
     }
 }
 
 impl std::error::Error for ShellError {}
+
+/// `'shellcmdflag'`'s default (nvim's on Unix).
+pub const DEFAULT_CMDFLAG: &str = "-c";
+
+/// `'shell'` and `'shellcmdflag'` (#628): the program every shell-out and `:terminal` runs, and the flag
+/// that hands it a command. Both are split into words the way nvim's `shell_build_argv` splits them, so
+/// `'shell'` may carry arguments (`:set shell=bash\ -l`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shell {
+    /// `'shell'` as set.
+    pub program: String,
+    /// `'shellcmdflag'` as set.
+    pub cmdflag: String,
+}
+
+impl Default for Shell {
+    /// nvim's defaults: `$SHELL`, or `sh` when it is unset or empty, and `-c`.
+    fn default() -> Shell {
+        Shell {
+            program: default_program(),
+            cmdflag: DEFAULT_CMDFLAG.to_string(),
+        }
+    }
+}
+
+/// `'shell'`'s default: `$SHELL`, or `sh` when it is unset or empty (nvim).
+#[must_use]
+pub fn default_program() -> String {
+    std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "sh".to_string())
+}
+
+impl Shell {
+    /// The argv that runs `cmd`, as nvim's `shell_build_argv`: the words of `'shell'`, then, with a
+    /// command, the words of `'shellcmdflag'` and the command as ONE argument. `None` runs the shell
+    /// alone (`:terminal` with no command).
+    ///
+    /// # Errors
+    /// [`ShellError::NoShell`] when `'shell'` holds no word (nvim's E91).
+    pub fn argv(&self, cmd: Option<&str>) -> Result<Vec<String>, ShellError> {
+        let mut argv = split_words(&self.program);
+        if argv.is_empty() {
+            return Err(ShellError::NoShell);
+        }
+        if let Some(cmd) = cmd {
+            argv.extend(split_words(&self.cmdflag));
+            argv.push(cmd.to_string());
+        }
+        Ok(argv)
+    }
+}
+
+/// Split an option value into words as nvim's `tokenize` does: words end at a space or tab outside
+/// double quotes; the quotes themselves are dropped, and inside them a backslash escapes `\` or `"`.
+fn split_words(value: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut chars = value.chars().peekable();
+    loop {
+        while chars.next_if(|c| matches!(c, ' ' | '\t')).is_some() {}
+        if chars.peek().is_none() {
+            return words;
+        }
+        let mut word = String::new();
+        let mut quoted = false;
+        while let Some(c) = chars.next_if(|c| quoted || !matches!(c, ' ' | '\t')) {
+            match c {
+                '"' => quoted = !quoted,
+                '\\' if quoted => match chars.next_if(|n| matches!(n, '\\' | '"')) {
+                    Some(n) => word.push(n),
+                    None => word.push(c),
+                },
+                c => word.push(c),
+            }
+        }
+        words.push(word);
+    }
+}
 
 /// What a finished shell command produced: its stdout and stderr on one stream, and how it exited.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,42 +185,42 @@ impl ShellOutput {
     }
 }
 
-/// Run `cmd` through `sh -c` and CAPTURE its output (`:!{cmd}` and `:r !{cmd}`). stdin is `/dev/null`.
+/// Run `cmd` through `sh` and CAPTURE its output (`:!{cmd}` and `:r !{cmd}`). stdin is `/dev/null`.
 ///
 /// # Errors
 /// Returns [`ShellError`] when the shell cannot be spawned/awaited, is interrupted, or on a non-unix
 /// platform.
-pub fn capture(cmd: &str) -> Result<ShellOutput, ShellError> {
-    run(cmd, None, MAX_OUTPUT)
+pub fn capture(sh: &Shell, cmd: &str) -> Result<ShellOutput, ShellError> {
+    run(sh, cmd, None, MAX_OUTPUT)
 }
 
-/// Run `cmd` through `sh -c`, feeding `input` on stdin, and CAPTURE its output for display (`:w !{cmd}`):
+/// Run `cmd` through `sh`, feeding `input` on stdin, and CAPTURE its output for display (`:w !{cmd}`):
 /// as with [`capture`], output past [`MAX_OUTPUT`] is cut off and marked truncated.
 ///
 /// # Errors
 /// Returns [`ShellError`] when the shell cannot be spawned/awaited, is interrupted, or on a non-unix
 /// platform.
-pub fn pipe(cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellError> {
-    run(cmd, Some(input), MAX_OUTPUT)
+pub fn pipe(sh: &Shell, cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellError> {
+    run(sh, cmd, Some(input), MAX_OUTPUT)
 }
 
-/// Run `cmd` through `sh -c`, feeding `input` on stdin and CAPTURING its output (`:{range}!{cmd}` filter).
+/// Run `cmd` through `sh`, feeding `input` on stdin and CAPTURING its output (`:{range}!{cmd}` filter).
 /// As in Vim the returned text REPLACES the piped lines whatever the exit status (#861).
 ///
 /// # Errors
 /// Returns [`ShellError`] when the shell cannot be spawned/awaited, is interrupted, writes more than
 /// [`MAX_OUTPUT`] and [`FILTER_GROWTH`] times its input ([`ShellError::TooLarge`]: replacing the lines
 /// with a cut-off output would lose text), or on a non-unix platform.
-pub fn filter(cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellError> {
+pub fn filter(sh: &Shell, cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellError> {
     let limit = MAX_OUTPUT.max(input.len().saturating_mul(FILTER_GROWTH));
-    let out = run(cmd, Some(input), limit)?;
+    let out = run(sh, cmd, Some(input), limit)?;
     if out.truncated {
         return Err(ShellError::TooLarge(limit));
     }
     Ok(out)
 }
 
-/// The shared unix `sh -c` runner: spawn the shell in its own process group with stdout and stderr on ONE
+/// The shared unix runner: spawn `sh`'s argv for `cmd` ([`Shell::argv`]) in its own process group with stdout and stderr on ONE
 /// pipe, optionally feed `input` to stdin from a writer thread (dropping it to send EOF), drain the output
 /// from a reader thread, and wait, polling the interrupt checkpoint all along: CTRL-C ends the group
 /// (`SIGTERM`, then `SIGKILL`) and returns [`ShellError::Interrupted`]. Output past `limit` bytes ends the
@@ -146,16 +229,21 @@ pub fn filter(cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellError> {
 /// produced and only reports `shell returned {n}` — unless the shell could not be spawned. stderr must not
 /// be inherited: it would land on the editor's own terminal, under the TUI.
 #[cfg(unix)]
-fn run(cmd: &str, input: Option<&[u8]>, limit: usize) -> Result<ShellOutput, ShellError> {
+fn run(
+    sh: &Shell,
+    cmd: &str,
+    input: Option<&[u8]>,
+    limit: usize,
+) -> Result<ShellOutput, ShellError> {
     use std::os::unix::process::CommandExt;
     use std::sync::mpsc::{self, RecvTimeoutError};
 
     let (mut reader, writer) = std::io::pipe().map_err(ShellError::Spawn)?;
     let writer_err = writer.try_clone().map_err(ShellError::Spawn)?;
-    let mut command = Command::new("sh");
+    let argv = sh.argv(Some(cmd))?;
+    let mut command = Command::new(&argv[0]);
     command
-        .arg("-c")
-        .arg(cmd)
+        .args(&argv[1..])
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -267,7 +355,12 @@ fn stop(pid: libc::pid_t) -> Option<std::process::ExitStatus> {
 }
 
 #[cfg(not(unix))]
-fn run(_cmd: &str, _input: Option<&[u8]>, _limit: usize) -> Result<ShellOutput, ShellError> {
+fn run(
+    _sh: &Shell,
+    _cmd: &str,
+    _input: Option<&[u8]>,
+    _limit: usize,
+) -> Result<ShellOutput, ShellError> {
     Err(ShellError::Unsupported)
 }
 
@@ -276,6 +369,12 @@ fn run(_cmd: &str, _input: Option<&[u8]>, _limit: usize) -> Result<ShellOutput, 
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// `sh -c`, whatever `$SHELL` the tests run under.
+    static SH: std::sync::LazyLock<Shell> = std::sync::LazyLock::new(|| Shell {
+        program: "sh".into(),
+        cmdflag: DEFAULT_CMDFLAG.into(),
+    });
 
     /// Whether `program` resolves on PATH — skip a test gracefully when the tool is missing.
     fn has(program: &str) -> bool {
@@ -290,18 +389,68 @@ mod tests {
             .unwrap_or(false)
     }
 
+    fn shell(program: &str, cmdflag: &str) -> Shell {
+        Shell {
+            program: program.into(),
+            cmdflag: cmdflag.into(),
+        }
+    }
+
+    /// #628: the argv nvim's `shell_build_argv` builds (probed with nvim v0.12.6 `:terminal`, a `'shell'`
+    /// script printing its arguments): `'shell'` and `'shellcmdflag'` split into words, quotes dropped,
+    /// `\` escaping `\` and `"` only inside quotes; the command stays one argument, spaces and all.
+    #[test]
+    fn argv_splits_shell_and_cmdflag_as_nvim() {
+        let sh = shell(r#"/bin/argsh -a "b c" d\"e "f\"g""#, r#"-x "y z""#);
+        assert_eq!(
+            sh.argv(Some(r#"echo  "a b"  c"#)).unwrap(),
+            [
+                "/bin/argsh",
+                "-a",
+                "b c",
+                r"d\e f\g",
+                "-x",
+                "y z",
+                r#"echo  "a b"  c"#
+            ]
+        );
+        assert_eq!(sh.argv(None).unwrap()[..2], ["/bin/argsh", "-a"]);
+        assert_eq!(shell("sh", "").argv(Some("ls")).unwrap(), ["sh", "ls"]);
+        assert_eq!(shell(" \tsh  ", "-c").argv(None).unwrap(), ["sh"]);
+    }
+
+    /// #628: an empty `'shell'` is nvim's E91, for `:!` as for `:terminal`.
+    #[test]
+    fn an_empty_shell_is_e91() {
+        for program in ["", "  "] {
+            let err = capture(&shell(program, "-c"), "true").expect_err("no shell");
+            assert_eq!(err.to_string(), "E91: 'shell' option is empty");
+        }
+    }
+
+    /// #628: the command runs through `'shell'` with `'shellcmdflag'` before it.
+    #[test]
+    fn capture_runs_through_shell_and_cmdflag() {
+        let out = capture(&shell("printf %s,", "flag"), "the cmd").expect("printf runs");
+        assert_eq!(out.text, "flag,the cmd,");
+        let out =
+            filter(&shell("sh -e", "-c"), "tr a-z A-Z; false; echo no", b"ab\n").expect("sh runs");
+        assert_eq!(out.text, "AB\n", "-e from 'shell' stops the script");
+    }
+
     /// #1796: unlike the PTY's `forkpty`, `std::process::Command` puts SIGPIPE (which the Rust runtime
     /// ignores) back to its default and empties the signal mask before exec, so a `:!` pipeline's producer
     /// is killed by SIGPIPE (status 141) once its reader exits.
     #[test]
     fn a_shell_pipeline_producer_dies_of_sigpipe() {
-        let out = capture("(yes; echo \"yes=$?\" >&2) | head -n1 >/dev/null; :").expect("sh runs");
+        let out =
+            capture(&SH, "(yes; echo \"yes=$?\" >&2) | head -n1 >/dev/null; :").expect("sh runs");
         assert_eq!(out.text.trim(), format!("yes={}", 128 + libc::SIGPIPE));
     }
 
     #[test]
     fn capture_reads_command_stdout() {
-        let out = capture("printf 'a\\nb\\n'").expect("printf runs");
+        let out = capture(&SH, "printf 'a\\nb\\n'").expect("printf runs");
         assert_eq!(out.text, "a\nb\n");
         assert_eq!(out.failure(), None);
     }
@@ -312,7 +461,7 @@ mod tests {
             eprintln!("skipping: `sort` not on PATH");
             return;
         }
-        let out = filter("sort", b"gamma\nalpha\nbeta\n").expect("sort runs");
+        let out = filter(&SH, "sort", b"gamma\nalpha\nbeta\n").expect("sort runs");
         assert_eq!(out.text, "alpha\nbeta\ngamma\n");
     }
 
@@ -323,7 +472,7 @@ mod tests {
             eprintln!("skipping: `cat` not on PATH");
             return;
         }
-        let out = filter("cat", b"a\xff\n").expect("cat runs");
+        let out = filter(&SH, "cat", b"a\xff\n").expect("cat runs");
         assert_eq!(out.raw, b"a\xff\n");
     }
 
@@ -333,7 +482,7 @@ mod tests {
             eprintln!("skipping: `tr` not on PATH");
             return;
         }
-        let out = filter("tr a-z A-Z", b"one\ntwo\n").expect("tr runs");
+        let out = filter(&SH, "tr a-z A-Z", b"one\ntwo\n").expect("tr runs");
         assert_eq!(out.text, "ONE\nTWO\n");
     }
 
@@ -348,7 +497,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let sent = input.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(filter("cat", sent.as_bytes()).map_err(|e| e.to_string()));
+            let _ = tx.send(filter(&SH, "cat", sent.as_bytes()).map_err(|e| e.to_string()));
         });
         let out = rx
             .recv_timeout(std::time::Duration::from_secs(10))
@@ -362,7 +511,7 @@ mod tests {
     fn a_failing_command_is_not_an_error_and_yields_its_output() {
         // nvim v0.12.6 `:2!cat; exit 1` keeps what `cat` wrote and reports `shell returned 1`; the caller
         // decides what to show.
-        let out = filter("cat; exit 1", b"keep\n").expect("cat still emitted stdout");
+        let out = filter(&SH, "cat; exit 1", b"keep\n").expect("cat still emitted stdout");
         assert_eq!(out.text, "keep\n");
         assert_eq!(out.failure().as_deref(), Some("shell returned 1"));
     }
@@ -371,10 +520,10 @@ mod tests {
     /// `:%!echo out; echo err >&2; exit 3` leaves `out\nerr\n` and says `shell returned 3`.
     #[test]
     fn stderr_is_captured_in_order_with_stdout() {
-        let out = filter("echo out; echo err >&2; exit 3", b"x\n").expect("sh runs");
+        let out = filter(&SH, "echo out; echo err >&2; exit 3", b"x\n").expect("sh runs");
         assert_eq!(out.text, "out\nerr\n");
         assert_eq!(out.code, Some(3));
-        let out = capture("nonexistent_cmd_zz_861").expect("sh runs");
+        let out = capture(&SH, "nonexistent_cmd_zz_861").expect("sh runs");
         assert!(out.text.contains("nonexistent_cmd_zz_861"), "{out:?}");
         assert_eq!(out.failure().as_deref(), Some("shell returned 127"));
     }
@@ -387,25 +536,25 @@ mod tests {
             eprintln!("skipping: `yes` not on PATH");
             return;
         }
-        let out = run("yes", None, 1000).expect("yes runs");
+        let out = run(&SH, "yes", None, 1000).expect("yes runs");
         assert!(out.truncated);
         assert_eq!(out.raw.len(), 1000);
         assert!(
             out.failure().is_some_and(|n| n.contains("truncated")),
             "{out:?}"
         );
-        let out = capture("yes").expect("yes runs");
+        let out = capture(&SH, "yes").expect("yes runs");
         assert!(out.truncated);
         assert_eq!(out.raw.len(), MAX_OUTPUT);
         // A filter would replace the lines with the cut-off text, so it refuses instead.
-        let err = filter("yes", b"x\n").expect_err("an endless filter is refused");
+        let err = filter(&SH, "yes", b"x\n").expect_err("an endless filter is refused");
         assert!(
             matches!(err, ShellError::TooLarge(n) if n == MAX_OUTPUT),
             "{err:?}"
         );
         assert!(err.to_string().contains("buffer unchanged"), "{err}");
         // Output that fits is whole.
-        let out = run("printf abc", None, 3).expect("printf runs");
+        let out = run(&SH, "printf abc", None, 3).expect("printf runs");
         assert!(!out.truncated);
         assert_eq!(out.raw, b"abc");
     }
@@ -460,7 +609,7 @@ mod tests {
         let pidfile = dir.join("pid");
         let _ = std::fs::remove_file(&pidfile);
         let cmd = format!("sleep 30 & echo $! > '{}'; wait", pidfile.display());
-        let (got, took) = interrupted(|| filter(&cmd, b"keep\n"));
+        let (got, took) = interrupted(|| filter(&SH, &cmd, b"keep\n"));
         assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
         assert!(took < Duration::from_secs(5), "took {took:?}");
         let pid: libc::pid_t = std::fs::read_to_string(&pidfile)
@@ -486,7 +635,7 @@ mod tests {
             "touch '{0}'; trap 'rm -f \"{0}\"; exit 0' TERM; while :; do sleep 0.05; done",
             tmp.display()
         );
-        let (got, took) = interrupted(|| capture(&cmd));
+        let (got, took) = interrupted(|| capture(&SH, &cmd));
         assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
         assert!(
             took < Duration::from_secs(2),
@@ -499,7 +648,7 @@ mod tests {
     /// #1748: a command that ignores SIGTERM is still ended: SIGKILL follows once the grace runs out.
     #[test]
     fn an_interrupt_kills_a_command_that_ignores_sigterm() {
-        let (got, took) = interrupted(|| capture("trap '' TERM; sleep 30"));
+        let (got, took) = interrupted(|| capture(&SH, "trap '' TERM; sleep 30"));
         assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
         assert!(
             took >= Duration::from_secs(2) && took < Duration::from_secs(6),
@@ -521,7 +670,7 @@ mod tests {
             "(trap '' TERM; exec sleep 30) & echo $! > '{}'; wait",
             pidfile.display()
         );
-        let (got, took) = interrupted(|| capture(&cmd));
+        let (got, took) = interrupted(|| capture(&SH, &cmd));
         assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
         assert!(
             took < Duration::from_secs(2),
@@ -553,7 +702,7 @@ mod tests {
     /// #855: the wait after the command closed its output is interruptible too.
     #[test]
     fn an_interrupt_ends_a_command_that_closed_its_output() {
-        let (got, took) = interrupted(|| capture("exec >&- 2>&-; sleep 30"));
+        let (got, took) = interrupted(|| capture(&SH, "exec >&- 2>&-; sleep 30"));
         assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
         assert!(took < Duration::from_secs(5), "took {took:?}");
     }

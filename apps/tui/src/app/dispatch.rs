@@ -121,7 +121,7 @@ pub(crate) fn run_prg_operator(
     } else {
         input
     };
-    match crate::shell::filter(&prg, &input) {
+    match crate::shell::filter(&buffers.shell, &prg, &input) {
         Ok(out) => {
             let ex = ExCmd::FilterReplace {
                 first: first + 1,

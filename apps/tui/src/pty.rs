@@ -1,4 +1,4 @@
-//! Unix pseudo-terminal (F-011 slice 1). `UnixPty::spawn` forks a shell attached to a PTY and streams its
+//! Unix pseudo-terminal (F-011 slice 1). `UnixPty::spawn` forks a program attached to a PTY and streams its
 //! output over a bounded `mpsc` channel from a dedicated reader thread — the async seam that lets the editor
 //! render shell output without blocking on a keypress. The bound is the backpressure (#770): when the editor
 //! falls behind, the reader stops reading, the PTY fills, and the child blocks in `write`. Unix-only (via
@@ -190,12 +190,9 @@ pub struct UnixPty {
 }
 
 impl UnixPty {
-    /// Fork `$SHELL` (or `/bin/sh`) on a fresh PTY sized `rows × cols`, returning the handle and the receiver
-    /// its reader thread streams output chunks into. The channel disconnects (reader thread ends) on EOF —
-    /// i.e. when the child exits.
-    pub fn spawn(rows: u16, cols: u16) -> io::Result<(UnixPty, Receiver<Vec<u8>>)> {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
-        Self::spawn_argv(&[shell.as_str()], rows, cols)
+    /// The child's pid.
+    pub fn pid(&self) -> u32 {
+        self.child_pid.unsigned_abs()
     }
 
     /// Whether the child has exited (#1738), whatever output it left queued. It is not reaped here: its
@@ -204,12 +201,10 @@ impl UnixPty {
         !matches!(crate::reap::peek(self.child_pid), Ok(None))
     }
 
-    /// Fork `argv` (`argv[0]` looked up on `PATH`) on a fresh PTY sized `rows × cols`.
-    pub(crate) fn spawn_argv(
-        argv: &[&str],
-        rows: u16,
-        cols: u16,
-    ) -> io::Result<(UnixPty, Receiver<Vec<u8>>)> {
+    /// Fork `argv` (`argv[0]` looked up on `PATH`; `:terminal` builds it from `'shell'`, #628) on a fresh
+    /// PTY sized `rows × cols`, returning the handle and the receiver its reader thread streams output
+    /// chunks into. The channel disconnects (reader thread ends) on EOF, i.e. when the child exits.
+    pub fn spawn(argv: &[&str], rows: u16, cols: u16) -> io::Result<(UnixPty, Receiver<Vec<u8>>)> {
         // Build argv in the PARENT: no allocation may happen between fork and exec.
         let c_args = argv
             .iter()
@@ -721,7 +716,7 @@ mod tests {
     /// parked on the full channel.
     #[test]
     fn a_flood_fills_the_bounded_channel_and_then_blocks() {
-        let Ok((pty, rx)) = UnixPty::spawn_argv(&["/bin/sh", "-c", "yes"], 24, 80) else {
+        let Ok((pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", "yes"], 24, 80) else {
             return; // no PTY available (sandbox)
         };
         // Let the flood run with no consumer: the reader must park once the channel is full.
@@ -757,7 +752,7 @@ mod tests {
     /// Spawn `script` under `sh -c`, wait for it to print `READY`, drop the PTY, and wait for the child to be
     /// reaped. `None` when the environment denies a PTY.
     fn drop_after_ready(script: &str) -> Option<Teardown> {
-        let (pty, rx) = UnixPty::spawn_argv(&["/bin/sh", "-c", script], 24, 80).ok()?;
+        let (pty, rx) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80).ok()?;
         assert!(
             wait_for(&rx, "READY", Duration::from_secs(5)),
             "child never got ready"
@@ -848,7 +843,7 @@ mod tests {
     /// is SIGKILLed and reaped before the editor exits, never orphaned by it, and the wait stays bounded.
     #[test]
     fn finish_reaping_waits_out_the_escalation() {
-        let Ok((pty, rx)) = UnixPty::spawn_argv(
+        let Ok((pty, rx)) = UnixPty::spawn(
             &["/bin/sh", "-c", "trap '' HUP TERM; echo READY; sleep 30"],
             24,
             80,
@@ -912,7 +907,7 @@ mod tests {
     #[test]
     fn a_pipeline_ends_when_its_reader_exits() {
         let script = "(yes; echo \"yes=$?\" >&2) | head -n1; echo DONE";
-        let Ok((_pty, rx)) = UnixPty::spawn_argv(&["/bin/sh", "-c", script], 24, 80) else {
+        let Ok((_pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
         let out = read_all(&rx, Duration::from_secs(5));
@@ -958,7 +953,7 @@ print "ign=[@i] blk=[@b]\n";"#;
             libc::pthread_sigmask(libc::SIG_BLOCK, &block, &mut old);
             old
         };
-        let spawned = UnixPty::spawn_argv(&["perl", "-e", DISPOSITIONS_PL], 24, 80);
+        let spawned = UnixPty::spawn(&["perl", "-e", DISPOSITIONS_PL], 24, 80);
         // SAFETY: restores SIGUSR2 and this thread's mask from the value saved above.
         unsafe {
             libc::signal(libc::SIGUSR2, libc::SIG_DFL);

@@ -55,8 +55,9 @@ pub enum Ex {
     Close,
     /// `:only`/`:on` — close every window except the focused one (the buffers stay loaded).
     Only,
-    /// `:terminal`/`:term` — open a shell in a new PTY-backed buffer (F-011). Unix-only in slice 1.
-    Terminal,
+    /// `:te[rminal][!] [{cmd}]` — open a new PTY-backed buffer (F-011) running `{cmd}` through `'shell'`
+    /// `'shellcmdflag'`, or `'shell'` alone without one (#628). Unix-only.
+    Terminal(Option<String>),
     /// `:fmt`/`:format` — format the focused buffer via its language server (F-014).
     Format,
     /// `:rename {new}`/`:rn {new}` — rename the symbol under the cursor via the language server (F-014).
@@ -587,7 +588,6 @@ pub fn parse_ex(line: &str) -> Ex {
         // the bang forms behave the same as the plain ones (as in nvim, whose 'hidden' is on by default).
         "close" | "clos" | "clo" | "close!" | "clos!" | "clo!" => Ex::Close,
         "only" | "onl" | "on" | "only!" | "onl!" | "on!" => Ex::Only,
-        "terminal" | "term" => Ex::Terminal,
         "fmt" | "format" => Ex::Format,
         "references" | "refs" | "ref" => Ex::References,
         // Not `:ca`: nvim reads it as `:cabbrev` (#609).
@@ -634,6 +634,8 @@ pub fn parse_ex(line: &str) -> Ex {
                 ex
             } else if let Some(name) = parse_rename(line) {
                 Ex::Rename(name)
+            } else if let Some(cmd) = parse_terminal(line) {
+                Ex::Terminal(cmd)
             } else if let Some(ex) = parse_read(line) {
                 ex
             } else if let Some(ex) = parse_bang(line) {
@@ -758,6 +760,19 @@ fn parse_rename(line: &str) -> Option<String> {
         .or_else(|| line.strip_prefix("rn "))?
         .trim();
     (!rest.is_empty() && !rest.contains(char::is_whitespace)).then(|| rest.to_string())
+}
+
+/// Parse `:terminal[!] [{cmd}]` (the abbreviations are resolved to `terminal` already): the rest of the
+/// line after the blanks is the command, verbatim, `|` included (nvim). `Some(None)` without one; the `!`
+/// changes nothing (nvim accepts it).
+fn parse_terminal(line: &str) -> Option<Option<String>> {
+    let rest = line.strip_prefix("terminal")?;
+    let rest = rest.strip_prefix('!').unwrap_or(rest);
+    if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let cmd = rest.trim_start_matches([' ', '\t']);
+    Some((!cmd.is_empty()).then(|| cmd.to_string()))
 }
 
 /// Parse the `!` shell forms: `:!{cmd}` (run + show output, NO range) and `:{range}!{cmd}` / `:%!{cmd}`

@@ -138,10 +138,10 @@ fn list_items(raw: &str) -> Vec<String> {
 
 /// The options whose spec default is a template the runtime expands at startup (nvim's spelling, with
 /// ruse's state directory): compared after [`expand_template`], not by installing the template.
-const ENV_TEMPLATES: &[&str] = &["files.backupdir", "files.backupskip"];
+const ENV_TEMPLATES: &[&str] = &["files.backupdir", "files.backupskip", "editor.shell"];
 
 /// A comma list as ruse expands it at startup: `$XDG_STATE_HOME` is the state home (else
-/// `$HOME/.local/state`), another `$VAR` its value; an item whose variable is unset goes. A `dir/*`
+/// `$HOME/.local/state`), `$SHELL` its value or `sh` (nvim's 'shell'), another `$VAR` its value; an item whose variable is unset goes. A `dir/*`
 /// item loses the trailing `/` of its directory, a literal `/tmp` is the real `/private/tmp` on macOS,
 /// and a repeated item goes.
 fn expand_template(raw: &str) -> String {
@@ -156,6 +156,7 @@ fn expand_template(raw: &str) -> String {
                         .map(|h| std::path::PathBuf::from(h).join(".local/state"))
                 })
                 .map(|p| p.display().to_string()),
+            "SHELL" => Some(v.map_or_else(|| "sh".into(), |v| v.to_string_lossy().into_owned())),
             _ => v.map(|v| v.to_string_lossy().into_owned()),
         }
     };

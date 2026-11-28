@@ -1,5 +1,24 @@
 use super::*;
 
+/// #628: `:te[rminal][!] [{cmd}]` (nvim v0.12.6): the command is the rest of the line verbatim, `|` and
+/// inner blanks included; blanks alone are no command; any longer word is not `:terminal`.
+#[test]
+fn terminal_takes_the_rest_of_the_line_as_its_command() {
+    assert_eq!(parse_ex("terminal"), Ex::Terminal(None));
+    assert_eq!(parse_ex("te"), Ex::Terminal(None));
+    assert_eq!(parse_ex("term   "), Ex::Terminal(None));
+    assert_eq!(parse_ex("terminal!"), Ex::Terminal(None));
+    assert_eq!(
+        parse_ex("te echo  a | echo b"),
+        Ex::Terminal(Some("echo  a | echo b".into()))
+    );
+    assert_eq!(
+        parse_ex("terminal! make -j4"),
+        Ex::Terminal(Some("make -j4".into()))
+    );
+    assert!(matches!(parse_ex("terminalx"), Ex::Unknown(_)));
+}
+
 #[test]
 fn read_file_forms_parse_addr_and_path() {
     // Bare `:r`/`:read` → below the current line.

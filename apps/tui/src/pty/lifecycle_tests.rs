@@ -177,17 +177,17 @@ enum Ending {
     Exited,
     /// `execvp` failed (no such program), so the forked child `_exit`ed with 127: the spawn-failure path.
     ExecFailed,
-    /// The user's `$SHELL` via the real `UnixPty::spawn`, dropped at once (maybe before it even exec'd).
+    /// The user's interactive shell (`'shell'`'s default), dropped at once (maybe before it even exec'd).
     ShellAtOnce,
 }
 
 /// Spawn a PTY child that ends as `how`, drop the PTY, and check that the child and the reader are gone.
 fn spawn_and_drop(how: Ending) {
     let spawned = match how {
-        Ending::Running => UnixPty::spawn_argv(&["/bin/sh", "-c", "echo READY; sleep 30"], 24, 80),
-        Ending::Exited => UnixPty::spawn_argv(&["/bin/sh", "-c", "echo BYE"], 24, 80),
-        Ending::ExecFailed => UnixPty::spawn_argv(&["/nonexistent/ruse-no-such-program"], 24, 80),
-        Ending::ShellAtOnce => UnixPty::spawn(24, 80),
+        Ending::Running => UnixPty::spawn(&["/bin/sh", "-c", "echo READY; sleep 30"], 24, 80),
+        Ending::Exited => UnixPty::spawn(&["/bin/sh", "-c", "echo BYE"], 24, 80),
+        Ending::ExecFailed => UnixPty::spawn(&["/nonexistent/ruse-no-such-program"], 24, 80),
+        Ending::ShellAtOnce => UnixPty::spawn(&[crate::shell::default_program().as_str()], 24, 80),
     };
     let (pty, rx) = spawned.expect("spawn a PTY");
     let pid = pty.child_pid;
@@ -230,7 +230,7 @@ fn fds_threads_and_children_return_to_baseline_probe() {
     if !probing("fds_threads_and_children_return_to_baseline_probe") {
         return;
     }
-    if UnixPty::spawn_argv(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
+    if UnixPty::spawn(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
         // No PTY available (sandbox): nothing to probe.
         return;
     }
@@ -297,7 +297,7 @@ fn spawn_under_fd_exhaustion_fails_cleanly_probe() {
     if !probing("spawn_under_fd_exhaustion_fails_cleanly_probe") {
         return;
     }
-    if UnixPty::spawn_argv(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
+    if UnixPty::spawn(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
         // No PTY available (sandbox): nothing to probe.
         return;
     }
@@ -325,7 +325,7 @@ fn spawn_under_fd_exhaustion_fails_cleanly_probe() {
         };
         // SAFETY: lowering only the soft limit, below the unchanged hard limit, is always permitted.
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &tight) }, 0);
-        let spawned = UnixPty::spawn_argv(&["/bin/sh", "-c", "exit 0"], 24, 80);
+        let spawned = UnixPty::spawn(&["/bin/sh", "-c", "exit 0"], 24, 80);
         // Restore before anything else can need an fd (or panic while the limit is tight).
         // SAFETY: restoring the limits read above.
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &saved) }, 0);
@@ -367,7 +367,7 @@ fn a_failure_after_fork_reaps_the_child() {
     run_isolated("a_failure_after_fork_reaps_the_child_probe");
 }
 
-/// #1754: when a step after `forkpty` fails (the master clone, or the reader thread spawn), `spawn_argv`
+/// #1754: when a step after `forkpty` fails (the master clone, or the reader thread spawn), `spawn`
 /// returns the error and the forked child is gone, not left running or as a zombie, and no fd leaks. The
 /// child ignores SIGHUP and SIGTERM, so this also covers the SIGKILL escalation on the error path (#1788).
 #[test]
@@ -375,7 +375,7 @@ fn a_failure_after_fork_reaps_the_child_probe() {
     if !probing("a_failure_after_fork_reaps_the_child_probe") {
         return;
     }
-    if UnixPty::spawn_argv(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
+    if UnixPty::spawn(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
         // No PTY available (sandbox): nothing to probe.
         return;
     }
@@ -386,7 +386,7 @@ fn a_failure_after_fork_reaps_the_child_probe() {
     let fds = open_fds().len();
     for point in [FaultPoint::CloneMaster, FaultPoint::SpawnReader] {
         inject_fault(point);
-        let spawned = UnixPty::spawn_argv(&["/bin/sh", "-c", "trap '' HUP TERM; sleep 30"], 24, 80);
+        let spawned = UnixPty::spawn(&["/bin/sh", "-c", "trap '' HUP TERM; sleep 30"], 24, 80);
         let err = spawned.err().expect("the injected fault fails the spawn");
         assert!(
             err.to_string().contains("injected fault"),
@@ -408,7 +408,7 @@ fn a_failure_after_fork_reaps_the_child_probe() {
 #[test]
 fn resize_reaches_the_child() {
     let script = "stty size; echo READY; read x; stty size; sleep 30";
-    let Ok((mut pty, rx)) = UnixPty::spawn_argv(&["/bin/sh", "-c", script], 24, 80) else {
+    let Ok((mut pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80) else {
         return; // no PTY available (sandbox)
     };
     assert!(saw(&rx, "24 80\r\nREADY"), "child did not start at 24x80");

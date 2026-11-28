@@ -119,6 +119,8 @@ pub(crate) struct Files {
     map: HashMap<DocumentId, BufferFile>,
     /// The session's write options: `'backup'` and the rest, or the Emacs profile's variables.
     pub(crate) write: crate::app::write_opts::WriteOptions,
+    /// `'shell'` and `'shellcmdflag'` (#628): what `:!`, `:r !`, `:w !`, the filters and `:terminal` run.
+    pub(crate) shell: crate::shell::Shell,
 }
 
 impl Files {

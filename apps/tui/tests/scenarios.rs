@@ -133,7 +133,9 @@ fn ex_zero_read_inserts_at_the_top() {
 #[test]
 fn ex_filter_sorts_the_whole_file() {
     // `:%!sort` filters every line through the real `sort`. Skip gracefully if it is not on PATH.
-    if ruse_tui::shell::capture("command -v sort").map_or(true, |s| s.text.trim().is_empty()) {
+    if ruse_tui::shell::capture(&ruse_tui::shell::Shell::default(), "command -v sort")
+        .map_or(true, |s| s.text.trim().is_empty())
+    {
         eprintln!("skipping: `sort` not on PATH");
         return;
     }
@@ -148,7 +150,9 @@ fn ex_filter_sorts_the_whole_file() {
 
 #[test]
 fn ex_filter_uppercases_a_line_range() {
-    if ruse_tui::shell::capture("command -v tr").map_or(true, |s| s.text.trim().is_empty()) {
+    if ruse_tui::shell::capture(&ruse_tui::shell::Shell::default(), "command -v tr")
+        .map_or(true, |s| s.text.trim().is_empty())
+    {
         eprintln!("skipping: `tr` not on PATH");
         return;
     }
