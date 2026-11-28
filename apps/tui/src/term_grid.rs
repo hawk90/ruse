@@ -797,7 +797,10 @@ impl Perform for Grid {
         let n = first.max(1);
         // Any cursor movement cancels a pending wrap (xterm, VT100): `abcd` at the right margin then `CHA 2`
         // must overwrite column 2, not wrap first (#775). DECSTBM homes the cursor, so it counts too.
-        if matches!(action, 'A' | 'B' | 'C' | 'D' | 'G' | 'd' | 'r' | 'u' | 'Z') {
+        if matches!(
+            action,
+            'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'd' | 'r' | 'u' | 'Z'
+        ) {
             self.wrap_next = false;
         }
         match action {
@@ -809,6 +812,16 @@ impl Perform for Grid {
             }
             'A' => self.cursor_up(n),
             'B' => self.cursor_down(n),
+            // CNL / CPL: CUD / CUU, then column 0 (xterm `CursorNextLine`), so they stop at the margins too
+            // (#1821).
+            'E' => {
+                self.cursor_down(n);
+                self.cx = 0;
+            }
+            'F' => {
+                self.cursor_up(n);
+                self.cx = 0;
+            }
             'C' => self.cx = self.cx.saturating_add(n).min(self.cols - 1),
             'D' => self.cx = self.cx.saturating_sub(n),
             'G' => self.cx = (n - 1).min(self.cols - 1),
