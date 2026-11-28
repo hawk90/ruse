@@ -17,12 +17,7 @@ const FIXTURE: &str = include_str!("fixtures/vttest/menus-1-2.json");
 
 /// Screens the grid does not show as libvterm does, each with the reason. A screen listed here must still
 /// differ, so fixing the grid fails this test until the entry goes.
-const KNOWN_DIVERGENT: &[(&str, &str)] = &[
-    (
-        "2.15 save and restore cursor, DEC line drawing",
-        "the grid has no DEC special graphics charset (SCS `ESC ( 0`), so line-drawing characters print as ASCII",
-    ),
-];
+const KNOWN_DIVERGENT: &[(&str, &str)] = &[];
 
 fn screen_text(g: &Grid) -> Vec<String> {
     let (rows, cols) = g.size();

@@ -73,8 +73,12 @@ and a wide glyph that does not fit still wrap, as in libvterm); `?25` cursor vis
 stops (`HTS`, `TBC` 0/3, `CHT`, `CBT`; every 8 columns after `RIS`; a resize keeps the stops on kept columns
 and gives new columns the default stops, as libvterm does); `DECALN` (`ESC # 8`: fill with `E`, reset the
 scroll region, home the cursor, as DEC and xterm do). Any other `ESC` with intermediates (DEC line size, S7C1T/
-S8C1T, charset designators, `ESC % G`) is ignored, never run as the plain final byte (#1792); `DECOM` (`?6`:
-addressing relative to the scroll region). Off-screen rows accumulate in a bounded
+S8C1T, G2/G3 designators, `ESC % G`) is ignored, never run as the plain final byte (#1792); `DECOM` (`?6`:
+addressing relative to the scroll region); the DEC special graphics charset (#1802, `term_grid/charset.rs`):
+`ESC ( 0` / `ESC ) 0` designate it into G0 / G1 (any other final designates ASCII), SO / SI select G1 / G0,
+and 0x60..0x7E print as libvterm maps them (`q` → `─`, `x` → `│`, ...). Each screen keeps its own charsets:
+the alternate screen starts with the main screen's, and leaving it restores the main screen's, as xterm's
+`?1049` does (libvterm keeps one set for both). Off-screen rows accumulate in a bounded
 scrollback (paging UI = slice 2b), readable oldest first through `Grid::scrollback` / `scrollback_row`. The grid
 ignores OSC; `ChunkParser` (`term_grid/chunk.rs`) hands vte at most 1 MiB of one OSC body (tmux's bound) and drops the rest up to the
 terminator, so a child that opens an OSC and never ends it cannot grow ruse's memory (#1779).
@@ -96,9 +100,9 @@ each drain tick.
 chunk-split properties; `term_grid_replies.rs` the query answers. `term_grid_vttest.rs` replays a recorded
 vttest 2.7 (20251205) run of menu 1 (cursor movements) and menu 2 (screen features) at 24x80 and compares every
 screen's text with what nvim `:terminal` (libvterm) shows for the same bytes (#1752).
-`python3 tools/parity/vttest_record.py` records and regenerates the fixture. Screens the grid still gets wrong
-are listed in the test's `KNOWN_DIVERGENT`, each with its cause (the DEC line-drawing
-charset), and must keep differing until fixed.
+`python3 tools/parity/vttest_record.py` records and regenerates the fixture. Every screen of menus 1 and 2 matches
+(#1799..#1802 fixed the last ones); a screen the grid gets wrong would be listed in the test's `KNOWN_DIVERGENT`
+with its cause, and must keep differing until fixed.
 
 `screen::Cell` gained a `CellStyle` (bg + bold/underline/italic on top of fg/reverse); `flush_diff` emits the
 extra SGR lazily. The renderer paints a terminal window from its grid (`paint_grid`) and places the terminal's

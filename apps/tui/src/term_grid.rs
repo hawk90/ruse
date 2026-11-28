@@ -5,21 +5,22 @@
 //!
 //! Scope (slice 2): printable + wrap + CR/LF/BS/TAB; cursor CUP/CUU/CUD/CUF/CUB/CHA/VPA + save/restore; SGR
 //! (16 + bright colors, truecolor, bold/underline/italic/reverse); erase ED/EL; alt-screen (`?1049h/l`);
-//! IND/NEL/RI scrolling; DECAWM (`?7`); `?25` cursor visibility; settable tab stops (HTS/TBC/CHT/CBT); DECALN; DECOM; answers to DA/DSR/CPR/DECRQM/OSC 10/11 queries (`reply.rs`). Deferred to 2b: scrollback PAGING UI (rows accumulate here),
+//! IND/NEL/RI scrolling; DECAWM (`?7`); the DEC special graphics charset (`charset.rs`); `?25` cursor visibility; settable tab stops (HTS/TBC/CHT/CBT); DECALN; DECOM; answers to DA/DSR/CPR/DECRQM/OSC 10/11 queries (`reply.rs`). Deferred to 2b: scrollback PAGING UI (rows accumulate here),
 //! scroll regions, insert/delete char/line, mouse. `vte` decodes UTF-8 itself, so `print` receives `char`.
 
 #![cfg(unix)]
 
 use std::collections::VecDeque;
 
-use crossterm::style::Color;
 use unicode_width::UnicodeWidthChar;
 use vte::{Params, Perform};
 
 use crate::screen::CellStyle;
 
+mod charset;
 mod chunk;
 mod reply;
+mod sgr;
 pub use chunk::ChunkParser;
 #[cfg(test)]
 use chunk::{incomplete_utf8_tail, OscTrack};
@@ -128,6 +129,9 @@ pub struct Grid {
     osc_cut: bool,
     /// Answers to the child's queries, waiting for [`Grid::take_replies`] (#1780).
     replies: reply::Replies,
+    /// G0/G1 and SO/SI (#1802). Each screen keeps its own: the alternate screen starts with the main
+    /// screen's and leaving it restores the main screen's (xterm's `?1049` does, by DECSC/DECRC).
+    charsets: charset::Charsets,
 }
 
 /// The saved main-screen state during alternate-screen mode.
@@ -137,6 +141,7 @@ struct AltState {
     cy: u16,
     style: CellStyle,
     saved: Option<(u16, u16)>,
+    charsets: charset::Charsets,
 }
 
 impl Grid {
@@ -163,6 +168,7 @@ impl Grid {
             origin: false,
             osc_cut: false,
             replies: reply::Replies::default(),
+            charsets: charset::Charsets::default(),
         }
     }
 
@@ -605,6 +611,7 @@ impl Grid {
             cy: self.cy,
             style: self.style,
             saved: self.saved,
+            charsets: self.charsets,
         }));
         self.cx = 0;
         self.cy = 0;
@@ -618,6 +625,7 @@ impl Grid {
             self.cy = alt.cy.min(self.rows - 1);
             self.style = alt.style;
             self.saved = alt.saved;
+            self.charsets = alt.charsets;
         }
     }
 
@@ -653,71 +661,9 @@ impl Grid {
         self.cursor_visible = true;
         self.bracketed_paste = false;
         self.origin = false;
+        self.charsets = charset::Charsets::default();
         self.tabs = (0..self.cols as usize).map(default_tab_stop).collect();
         self.cells = blank_screen(self.rows, self.cols);
-    }
-
-    /// Apply an SGR. `groups` holds one slice per `;`-separated parameter; a slice longer than one carries
-    /// `:` subparameters (ITU T.416). A colon group is one self-contained attribute (`38:2::R:G:B`, `38:5:N`,
-    /// `4:3`), so its subparameters must never be read as SGR codes of their own (#779); the legacy `;` form
-    /// of 38/48 instead spends the parameters that follow it.
-    fn apply_sgr(&mut self, groups: &[&[u16]]) {
-        if groups.is_empty() {
-            self.style = CellStyle::default();
-            return;
-        }
-        let mut i = 0;
-        while i < groups.len() {
-            let group = groups[i];
-            let code = group.first().copied().unwrap_or(0);
-            if group.len() > 1 {
-                match code {
-                    // `4:0` is "no underline"; `4:1`..`4:5` (single/double/curly/dotted/dashed) all draw as the
-                    // cell model's one underline.
-                    4 => self.style.underline = group[1] != 0,
-                    38 => self.style.fg = colon_color(group).unwrap_or(self.style.fg),
-                    48 => self.style.bg = colon_color(group).unwrap_or(self.style.bg),
-                    _ => {} // 58 (underline colour) has no cell field; other subparameters are ignored
-                }
-                i += 1;
-                continue;
-            }
-            match code {
-                0 => self.style = CellStyle::default(),
-                1 => self.style.bold = true,
-                3 => self.style.italic = true,
-                4 => self.style.underline = true,
-                7 => self.style.reverse = true,
-                22 => self.style.bold = false,
-                23 => self.style.italic = false,
-                24 => self.style.underline = false,
-                27 => self.style.reverse = false,
-                30..=37 => self.style.fg = Color::AnsiValue((code - 30) as u8),
-                39 => self.style.fg = Color::Reset,
-                40..=47 => self.style.bg = Color::AnsiValue((code - 40) as u8),
-                49 => self.style.bg = Color::Reset,
-                90..=97 => self.style.fg = Color::AnsiValue((code - 90 + 8) as u8),
-                100..=107 => self.style.bg = Color::AnsiValue((code - 100 + 8) as u8),
-                // 58 is the underline colour (VTE, kitty): it takes its parameters as 38/48 do, so they are
-                // not read as SGR codes of their own (#1742); the cell model has no field for the colour.
-                38 | 48 | 58 => {
-                    let ps: Vec<u16> = groups[i..]
-                        .iter()
-                        .map(|g| g.first().copied().unwrap_or(0))
-                        .collect();
-                    let (color, adv) = ext_color(&ps);
-                    match code {
-                        38 => self.style.fg = color,
-                        48 => self.style.bg = color,
-                        _ => {}
-                    }
-                    i += adv;
-                    continue;
-                }
-                _ => {}
-            }
-            i += 1;
-        }
     }
 }
 
@@ -745,51 +691,9 @@ fn remap(old: &[Row], rows: u16, cols: u16) -> Vec<Row> {
     out
 }
 
-/// Parse a legacy `;`-form extended-colour SGR at `ps[0] == 38|48|58`: `;5;n` → 256-colour, `;2;r;g;b` →
-/// truecolor. Returns the colour and how many params it consumed (so the SGR loop can skip them), tolerating
-/// short/garbled sequences. The `:` form is parsed by [`colon_color`].
-fn ext_color(ps: &[u16]) -> (Color, usize) {
-    match ps.get(1).copied() {
-        Some(5) => (
-            Color::AnsiValue(ps.get(2).copied().unwrap_or(0) as u8),
-            3.min(ps.len()),
-        ),
-        Some(2) => (
-            Color::Rgb {
-                r: ps.get(2).copied().unwrap_or(0) as u8,
-                g: ps.get(3).copied().unwrap_or(0) as u8,
-                b: ps.get(4).copied().unwrap_or(0) as u8,
-            },
-            5.min(ps.len()),
-        ),
-        _ => (Color::Reset, 1),
-    }
-}
-
-/// Parse a `:`-form extended colour: `group == [38|48, 5, n]` or `[38|48, 2, (colorspace,) r, g, b]`. The
-/// colour-space id is optional in practice (`38:2::R:G:B` per T.416, `38:2:R:G:B` as many programs emit it);
-/// six or more elements mean it is present. `None` for an unknown or truncated form (the colour is kept).
-fn colon_color(group: &[u16]) -> Option<Color> {
-    match group.get(1).copied()? {
-        5 => Some(Color::AnsiValue(*group.get(2)? as u8)),
-        2 => {
-            let rgb = if group.len() >= 6 {
-                &group[3..6]
-            } else {
-                group.get(2..5)?
-            };
-            Some(Color::Rgb {
-                r: rgb[0] as u8,
-                g: rgb[1] as u8,
-                b: rgb[2] as u8,
-            })
-        }
-        _ => None,
-    }
-}
-
 impl Perform for Grid {
     fn print(&mut self, c: char) {
+        let c = self.charsets.map(c);
         let w = UnicodeWidthChar::width(c).unwrap_or(0) as u16;
         if w == 0 {
             self.combine(c);
@@ -822,6 +726,8 @@ impl Perform for Grid {
         match byte {
             0x0a..=0x0c => self.line_feed(), // LF / VT / FF
             0x0d => self.carriage_return(),
+            0x0e => self.charsets.shift(true),  // SO
+            0x0f => self.charsets.shift(false), // SI
             0x09 => self.tab_forward(1),
             0x08 => {
                 self.cx = self.cx.saturating_sub(1);
@@ -910,12 +816,14 @@ impl Perform for Grid {
 
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
         // A sequence with intermediates is a different control from the plain final byte: `ESC # 8` is
-        // DECALN, not DECRC, and `ESC ( H` designates a charset, not HTS (#1792). DECALN is the only one the
-        // grid runs; the rest (DEC line size `ESC # 3`..`6`, S7C1T/S8C1T `ESC SP F`/`G`, charset designators
-        // and `ESC % G`) are ignored, as libvterm leaves the screen text and cursor for them.
+        // DECALN, not DECRC, and `ESC ( H` designates a charset, not HTS (#1792). The grid runs DECALN and
+        // the G0/G1 designators (#1802); the rest (DEC line size `ESC # 3`..`6`, S7C1T/S8C1T `ESC SP F`/`G`,
+        // G2/G3 designators and `ESC % G`) are ignored, as libvterm leaves the screen text and cursor for them.
         if !intermediates.is_empty() {
             if intermediates == b"#" && byte == b'8' {
                 self.screen_alignment();
+            } else {
+                self.charsets.designate(intermediates, byte);
             }
             return;
         }
@@ -945,6 +853,7 @@ impl Perform for Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::style::Color;
     use vte::Parser;
 
     fn feed(grid: &mut Grid, bytes: &[u8]) {
