@@ -64,7 +64,9 @@ source and the loop multiplexing that renders it. The feature is intentionally s
 
 Terminal output lands in a **VT screen grid** (`apps/tui/src/term_grid.rs`): a `rows × cols` matrix of styled cells with a cursor, implementing
 `vte::Perform` so `Terminal::drain` feeds raw PTY bytes straight into the `vte` parser. Coverage: printable +
-wrap + CR/LF/BS/TAB; cursor `CUP`/`CUU`/`CUD`/`CUF`/`CUB`/`CHA`/`VPA` + save/restore (`CUU`/`CUD` stop at a scroll margin the cursor
+wrap + CR/LF/BS/TAB; cursor `CUP`/`CUU`/`CUD`/`CUF`/`CUB`/`CHA`/`VPA` + save/restore (`DECSC`/`SCOSC` save the position, the pen,
+DECOM and the charsets, as VT510 and xterm list them; `DECRC`/`SCORC` with nothing saved home the cursor and
+reset those, #1803; `CUU`/`CUD` stop at a scroll margin the cursor
 starts at or inside of, as VT510 and xterm do; libvterm does so only under DECOM); `SGR` (16 + bright
 colors, truecolor, bold/underline/italic/reverse); erase `ED`/`EL`; **alt-screen** (`?1049h/l` — stash/restore
 the main screen) so vim/htop don't corrupt it; `IND`/`NEL`/`RI` scrolling (each, like LF, cancels a pending
@@ -101,8 +103,9 @@ chunk-split properties; `term_grid_replies.rs` the query answers. `term_grid_vtt
 vttest 2.7 (20251205) run of menu 1 (cursor movements) and menu 2 (screen features) at 24x80 and compares every
 screen's text with what nvim `:terminal` (libvterm) shows for the same bytes (#1752).
 `python3 tools/parity/vttest_record.py` records and regenerates the fixture. Every screen of menus 1 and 2 matches
-(#1799..#1802 fixed the last ones); a screen the grid gets wrong would be listed in the test's `KNOWN_DIVERGENT`
-with its cause, and must keep differing until fixed.
+but one, listed in the test's `KNOWN_DIVERGENT` with its cause: in 2.15 libvterm's DECSC does not save the
+charsets, and the grid restores them as the VT100 and xterm do. A screen the grid gets wrong is listed there
+the same way, and must keep differing until fixed.
 
 `screen::Cell` gained a `CellStyle` (bg + bold/underline/italic on top of fg/reverse); `flush_diff` emits the
 extra SGR lazily. The renderer paints a terminal window from its grid (`paint_grid`) and places the terminal's
