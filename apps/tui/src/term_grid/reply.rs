@@ -90,6 +90,7 @@ impl Grid {
     fn dec_mode(&self, mode: u16) -> u8 {
         let set = match mode {
             6 => self.origin,
+            7 => self.autowrap,
             25 => self.cursor_visible,
             47 | 1047 | 1049 => self.alt.is_some(),
             2004 => self.bracketed_paste,

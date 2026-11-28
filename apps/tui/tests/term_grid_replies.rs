@@ -53,6 +53,7 @@ replies! {
     decrqm_cursor_visible: (2, 4, b"\x1b[?25$p") => b"\x1b[?25;1$y";
     decrqm_cursor_hidden: (2, 4, b"\x1b[?25l\x1b[?25$p") => b"\x1b[?25;2$y";
     decrqm_origin: (2, 4, b"\x1b[?6$p\x1b[?6h\x1b[?6$p") => b"\x1b[?6;2$y\x1b[?6;1$y";
+    decrqm_autowrap: (2, 4, b"\x1b[?7$p\x1b[?7l\x1b[?7$p") => b"\x1b[?7;1$y\x1b[?7;2$y";
     decrqm_bracketed_paste: (2, 4, b"\x1b[?2004$p\x1b[?2004h\x1b[?2004$p") => b"\x1b[?2004;2$y\x1b[?2004;1$y";
     // libvterm answers 0 for 1049; the grid tracks the alternate screen, so it answers its state.
     decrqm_alt_screen: (2, 4, b"\x1b[?1049$p\x1b[?1049h\x1b[?1049$p\x1b[?47$p") => b"\x1b[?1049;2$y\x1b[?1049;1$y\x1b[?47;1$y";

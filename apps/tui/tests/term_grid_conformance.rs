@@ -168,6 +168,18 @@ fixtures! {
     decom_reset_homes_to_the_screen: (5, 4, b"\x1b[2;4r\x1b[?6h\x1b[3;3H\x1b[?6lx") => ["x   ", "    ", "    ", "    ", "    "] @ (0, 1);
     decset_applies_every_mode_it_lists: (5, 4, b"\x1b[2;4r\x1b[?6h\x1b[?25;6lx") => ["x   ", "    ", "    ", "    ", "    "] @ (0, 1);
     ris_resets_decom: (5, 4, b"\x1b[2;4r\x1b[?6h\x1bcx") => ["x   ", "    ", "    ", "    ", "    "] @ (0, 1);
+    // DECAWM (`?7`, #1800), checked against libvterm (nvim 0.12.6 `:terminal`): reset, a printable at the
+    // right margin overwrites the last column; a wrap armed before the reset and a wide glyph that does not
+    // fit still wrap.
+    decawm_reset_overwrites_the_last_column: (2, 4, b"\x1b[?7labcdef") => ["abcf", "    "] @ (0, 3);
+    decawm_set_wraps_again: (2, 4, b"\x1b[?7labcdef\x1b[?7hgh") => ["abcg", "h   "] @ (1, 1);
+    decawm_reset_keeps_a_wrap_already_armed: (2, 4, b"abcd\x1b[?7lx") => ["abcd", "x   "] @ (1, 1);
+    decawm_set_at_the_margin_arms_no_wrap: (2, 4, b"\x1b[?7labcd\x1b[?7hx") => ["abcx", "    "] @ (0, 3);
+    decawm_reset_still_wraps_a_wide_glyph_that_does_not_fit:
+        (2, 4, "\x1b[?7labc中".as_bytes()) => ["abc ", "中  "] @ (1, 2);
+    decawm_reset_keeps_the_cursor_on_a_wide_glyph_at_the_margin:
+        (2, 4, "\x1b[?7lab中x".as_bytes()) => ["abx ", "    "] @ (0, 3);
+    ris_sets_decawm: (2, 4, b"\x1b[?7l\x1bcabcde") => ["abcd", "e   "] @ (1, 1);
     alt_screen_is_blank_then_restores_the_main: (2, 3, b"ab\x1b[?1049hzz\x1b[?1049l") => ["ab ", "   "] @ (0, 2);
     alt_screen_starts_blank: (2, 3, b"ab\x1b[?1049hz") => ["z  ", "   "] @ (0, 1);
     ris_clears_and_homes: (2, 3, b"abc\r\nd\x1bcx") => ["x  ", "   "] @ (0, 1);
