@@ -2,6 +2,40 @@
 
 use super::*;
 
+/// #1818: closing the windows of a buffer keeps the others, the focus on its window, and one window.
+#[test]
+fn close_windows_showing_keeps_others_and_the_last_window() {
+    let mut w = ws();
+    let a = w.focused().view.doc();
+    let b = w.add_buffer(b"b\n".to_vec(), Some("b".into()));
+    // [a, b, a] with the focus on b.
+    w.split(SplitDir::Horizontal); // [a, a*]
+    w.focus_buffer(b); // [a, b*]
+    w.split(SplitDir::Horizontal); // [a, b, b*]
+    w.focus_buffer(a); // [a, b, a*]
+    w.focus_window(1);
+    assert_eq!(w.window_buffers(), vec![a, b, a]);
+    assert_eq!(w.close_windows_showing(a), 2);
+    assert_eq!(w.window_buffers(), vec![b]);
+    assert_eq!(w.focus(), 0);
+    assert_eq!(
+        w.focused().view.doc(),
+        b,
+        "the focused window stays focused"
+    );
+
+    // The last window is never closed, even when it shows the buffer.
+    assert_eq!(w.close_windows_showing(b), 0);
+    assert_eq!(w.window_count(), 1);
+
+    // The focused window closes: the focus moves to the one that takes its place.
+    w.split(SplitDir::Horizontal); // [b, b*]
+    w.focus_buffer(a); // [b, a*]
+    assert_eq!(w.close_windows_showing(a), 1);
+    assert_eq!(w.window_buffers(), vec![b]);
+    assert_eq!(w.focus(), 0);
+}
+
 /// F-007 #1: splitting shows two Views of ONE Document with INDEPENDENT cursors and scroll.
 #[test]
 fn split_gives_two_views_one_buffer_independent_cursors() {

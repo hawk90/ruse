@@ -917,6 +917,8 @@ features:
     # `{cmd}` through 'shell' 'shellcmdflag' (the shell alone without one) in a buffer named
     # `term://{cwd}//{pid}:{cmd}`, and the shell-outs read the same two options (editor.shell /
     # editor.shellcmdflag). #1796: the PTY child starts with every signal at its default and none blocked.
+    # #1818: the exit notice is nvim's `[Process exited N]`, and a `:terminal` started without a command
+    # closes when its shell exits 0 (nvim's default TermClose handler).
     # Stays `planned`
     # — unix VT emulator, not yet cross-platform + scheduler-integrated. See docs/design/terminal.md.
     status: planned

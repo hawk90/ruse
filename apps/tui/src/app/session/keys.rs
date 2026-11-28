@@ -364,7 +364,7 @@ impl Session {
                             *prefix = Prefix::TermEscape;
                             return true;
                         }
-                        // The child exited (`[process exited]` is drawn): any other key closes the
+                        // The child exited (`[Process exited N]` is drawn): any other key closes the
                         // terminal buffer and is used up, as nvim 0.12.6 does in Terminal mode (#1816).
                         if terminals.get(&tid).is_some_and(|t| !t.is_running()) {
                             self.close_exited_terminal(tid);

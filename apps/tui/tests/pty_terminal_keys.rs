@@ -13,18 +13,19 @@ use support::{Editor, Scratch};
 /// `CTRL-\ CTRL-N` in the legacy key encoding (0x1c 0x0e).
 const TO_NORMAL: &str = "\u{1c}\u{e}";
 
-/// Start ruse on `f.txt` holding `text`, open a `:terminal`, and end its shell with `exit`.
+/// Start ruse on `f.txt` holding `text`, open a `:terminal`, and end its shell with `exit 1`: a non-zero
+/// exit keeps the buffer and its notice (a plain shell that exits 0 closes at once, #1818).
 fn exited_terminal(dir: &Scratch, text: &str) -> (Editor, std::path::PathBuf) {
     let file = dir.file("f.txt", text.as_bytes());
     let mut ed = Editor::start(dir, &[Path::new("f.txt")]);
     ed.keys_then_wait_for(":terminal\r", "$");
-    ed.keys_then_wait_for("exit\r", "[process exited]");
+    ed.keys_then_wait_for("exit 1\r", "[Process exited 1]");
     (ed, file)
 }
 
 // ---- A terminal whose child exited (#1816) ------------------------------------------------------------
 
-/// nvim: after `[Process exited 0]`, `CTRL-\ CTRL-N` leaves the buffer in Terminal-Normal and `:qa!`
+/// nvim: after `[Process exited 1]`, `CTRL-\ CTRL-N` leaves the buffer in Terminal-Normal and `:qa!`
 /// quits. Before #1733 guarded the `i`/`a`/`A` resume, the `a` of `:qa!` resumed Terminal mode from the
 /// open command line, so the editor never quit.
 #[test]
