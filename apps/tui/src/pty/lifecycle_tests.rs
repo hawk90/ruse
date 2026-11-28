@@ -416,3 +416,84 @@ fn resize_reaches_the_child() {
     pty.write(b"\n").expect("write");
     assert!(saw(&rx, "30 100"), "child did not see the 30x100 resize");
 }
+
+/// #1805: writing to a child that never reads its input used to block in `write_all` once the tty's
+/// input buffer filled, and with it the event loop. Now each write returns at once: the bytes queue up to
+/// [`super::WRITE_QUEUE`], and past that the write is refused with `WouldBlock`. The child is in raw mode,
+/// so the kernel throttles the master instead of discarding input as a canonical-mode line can.
+#[test]
+fn a_child_that_never_reads_does_not_block_writes() {
+    let script = "stty raw -echo; echo READY; sleep 100";
+    let Ok((pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80) else {
+        return; // no PTY available (sandbox)
+    };
+    assert!(saw(&rx, "READY"), "child did not start");
+    // On a thread, so a write that blocks fails the test instead of hanging it.
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut pty = pty;
+        let chunk = [b'x'; 1024];
+        let mut slowest = std::time::Duration::ZERO;
+        let mut refused = None;
+        for i in 0..(16 * 1024) {
+            let t = std::time::Instant::now();
+            let r = pty.write(&chunk);
+            slowest = slowest.max(t.elapsed());
+            if let Err(e) = r {
+                refused = Some((i, e.kind()));
+                break;
+            }
+        }
+        let _ = done_tx.send((slowest, refused));
+        drop(pty); // a full queue and a child that never reads must not hold Drop up either
+    });
+    let (slowest, refused) = done_rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("a write to a child that never reads blocked");
+    let (at, kind) = refused.expect("16 MiB went to a child that never reads");
+    assert_eq!(
+        kind,
+        std::io::ErrorKind::WouldBlock,
+        "refused after {at} KiB"
+    );
+    assert!(
+        slowest < std::time::Duration::from_millis(100),
+        "a write took {slowest:?}"
+    );
+}
+
+/// #1805: queued bytes still reach a child that reads, in order, after the queue backed up.
+#[test]
+fn queued_writes_reach_a_child_that_reads_later() {
+    let script = "stty raw -echo; echo READY; sleep 1; head -c 200000 | cksum";
+    let Ok((mut pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80) else {
+        return; // no PTY available (sandbox)
+    };
+    assert!(saw(&rx, "READY"), "child did not start");
+    let payload: Vec<u8> = (0..200_000u32).map(|i| b'a' + (i % 26) as u8).collect();
+    let mut sent = 0;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while sent < payload.len() && std::time::Instant::now() < deadline {
+        let end = (sent + 1000).min(payload.len());
+        match pty.write(&payload[sent..end]) {
+            Ok(()) => sent = end,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(e) => panic!("write failed: {e}"),
+        }
+    }
+    assert_eq!(sent, payload.len(), "the queue never drained");
+    let want = std::process::Command::new("cksum")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            use std::io::Write as _;
+            c.stdin.take().expect("stdin").write_all(&payload)?;
+            c.wait_with_output()
+        })
+        .expect("cksum runs");
+    let want = String::from_utf8_lossy(&want.stdout).trim().to_owned();
+    assert!(saw(&rx, &want), "the child did not read the bytes in order");
+}

@@ -123,6 +123,9 @@ pub struct Terminal {
     out: Output,
     parser: ChunkParser,
     grid: Grid,
+    /// Keys or a paste were dropped since the last [`Terminal::take_dropped_input`]: the child is not
+    /// reading and the PTY's outgoing queue is full (#1805).
+    dropped_input: bool,
 }
 
 impl Terminal {
@@ -134,6 +137,7 @@ impl Terminal {
             out: Output::new(rx),
             parser: ChunkParser::new(),
             grid: Grid::new(rows, cols),
+            dropped_input: false,
         })
     }
 
@@ -149,11 +153,28 @@ impl Terminal {
         !self.out.exited && !self.pty.has_exited()
     }
 
-    /// Forward keystroke bytes to the child (Terminal mode). A dead child silently drops them.
+    /// Forward keystroke bytes to the child (Terminal mode). It never blocks (#1805): when the child has
+    /// stopped reading and the outgoing queue is full, the bytes are dropped and
+    /// [`Terminal::take_dropped_input`] reports it, so the session can say so. A dead child silently drops
+    /// them.
     pub fn send(&mut self, bytes: &[u8]) {
-        if !self.out.exited {
-            let _ = self.pty.write(bytes);
+        if !self.out.exited
+            && matches!(self.pty.write(bytes), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+        {
+            self.dropped_input = true;
         }
+    }
+
+    /// Queue an answer the terminal itself owes the child (a grid reply to a DA, CPR or colour query,
+    /// #1780). Never blocks (#1805); unlike a keystroke, an answer that does not fit the full queue is
+    /// dropped silently, as a child that stopped reading is not waiting for it. `false` when dropped.
+    pub fn reply(&mut self, bytes: &[u8]) -> bool {
+        !self.out.exited && self.pty.write(bytes).is_ok()
+    }
+
+    /// Whether input was dropped since the last call (#1805), clearing the flag.
+    pub fn take_dropped_input(&mut self) -> bool {
+        std::mem::take(&mut self.dropped_input)
     }
 
     /// Forward a bracketed paste (`\n` line endings) to the child: see [`paste_bytes`].
@@ -171,7 +192,7 @@ impl Terminal {
             .drain_into(&mut self.parser, &mut self.grid, DRAIN_BUDGET);
         let replies = self.grid.take_replies();
         if !replies.is_empty() {
-            self.send(&replies);
+            self.reply(&replies);
         }
         changed
     }
@@ -335,6 +356,39 @@ mod tests {
         assert_eq!(out.rx.try_iter().count(), 1);
     }
 
+    /// #1805: keys for a child that stopped reading never block the session; once the outgoing queue is
+    /// full they are dropped and flagged for the notice, while a grid reply is dropped without one.
+    #[test]
+    fn keys_for_a_child_that_never_reads_are_dropped_and_flagged() {
+        let Ok(mut term) = Terminal::spawn(&["/bin/sh", "-c", "stty raw -echo; sleep 100"], 24, 80)
+        else {
+            return; // no PTY available (sandbox)
+        };
+        let start = Instant::now();
+        let chunk = [b'x'; 1024];
+        let mut sends = 0;
+        while !term.dropped_input && sends < 16 * 1024 && start.elapsed() < Duration::from_secs(10)
+        {
+            term.send(&chunk);
+            sends += 1;
+        }
+        assert!(
+            term.take_dropped_input(),
+            "no keys dropped after {sends} KiB"
+        );
+        assert!(!term.take_dropped_input(), "the flag clears once taken");
+        assert!(!term.reply(&chunk), "a reply to a full queue is dropped");
+        assert!(
+            !term.take_dropped_input(),
+            "a dropped reply raises no notice"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "sending took {:?}",
+            start.elapsed()
+        );
+    }
+
     fn grid_contains(grid: &Grid, needle: &str) -> bool {
         let (rows, cols) = grid.size();
         for r in 0..rows {
@@ -394,6 +448,7 @@ mod tests {
             out: Output::new(rx),
             parser: ChunkParser::new(),
             grid: Grid::new(24, 80),
+            dropped_input: false,
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         while term.is_running() && Instant::now() < deadline {

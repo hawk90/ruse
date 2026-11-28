@@ -424,7 +424,7 @@ impl Painter {
         // rect (so the child reflows), then pull pending PTY output into its VT grid so it paints this frame.
         // `term_views` lends each grid to the renderer. On non-unix this is always empty.
         #[cfg(unix)]
-        let term_views = term_views(&mut s.terminals, &s.ed.ws, rects);
+        let term_views = term_views(&mut s.terminals, &s.ed.ws, &mut s.ed.status, rects);
         #[cfg(not(unix))]
         let term_views = crate::ui::render::TermViews::new();
         // F-014: sync the focused buffer with its server + poll all clients (diagnostics + response
@@ -581,11 +581,13 @@ impl Session {
 
 /// F-011: reap terminals whose buffer was closed (Drop hangs up the child), resize each to its window
 /// rect (so the child reflows), then pull pending PTY output into its VT grid so it paints this frame.
-/// `term_views` lends each grid to the renderer. On non-unix this is always empty.
+/// `term_views` lends each grid to the renderer. On non-unix this is always empty. A terminal that dropped
+/// keys because its child stopped reading says so on the status line (#1805).
 #[cfg(unix)]
 fn term_views<'a>(
     terminals: &'a mut HashMap<DocumentId, term_buffer::Terminal>,
     ws: &Workspace,
+    status: &mut crate::app::messages::Status,
     rects: &[Rect],
 ) -> crate::ui::render::TermViews<'a> {
     let live: std::collections::HashSet<DocumentId> = ws.buffers().iter().map(|b| b.id).collect();
@@ -598,9 +600,16 @@ fn term_views<'a>(
     }
     for t in terminals.values_mut() {
         t.drain();
+        if t.take_dropped_input() {
+            status.warn(DROPPED_INPUT);
+        }
     }
     terminals.iter().map(|(id, t)| (*id, t.grid())).collect()
 }
+
+/// The notice for keys a terminal dropped (#1805).
+#[cfg(unix)]
+pub(crate) const DROPPED_INPUT: &str = "terminal input dropped: the program is not reading it";
 
 /// Keys the session queued come before the terminal: the key half of a split Alt chord (#896), then
 /// macro replay (D-055), so `@{reg}`'s decoded keys flow through the same dispatch as if re-typed. A

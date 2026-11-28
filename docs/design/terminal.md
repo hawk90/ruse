@@ -48,6 +48,15 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   more (an unkillable zombie leaks rather than holding the reaper). At exit the editor waits for the reaper
   (`pty::finish_reaping`) so no child outlives it. A failure after `forkpty` (the master clone, the reader
   thread spawn) drops the half-built PTY, so the child is still hung up and reaped (#1754).
+  Writes never block the event loop (#1805): `Pty::write` appends to a bounded outgoing queue
+  (`pty::WRITE_QUEUE`, 64 KiB; a write into an empty queue is taken whatever its size, so one large paste
+  still goes through) and a writer thread drains it into the non-blocking master whenever `poll` reports it
+  writable. A write that would overflow the queue fails with `WouldBlock`, all or nothing: a child that stops
+  reading (a stopped job, a program that floods queries and ignores the replies) fills the queue instead of
+  freezing the editor. `Terminal::send` (keys, pastes) then drops the bytes and the loop shows `terminal
+  input dropped: the program is not reading it`; `Terminal::reply` (the grid's answers to the child's
+  queries, #1780) drops them silently. nvim queues without a bound (libuv), so it shows no such notice.
+  `Drop` closes the queue and wakes the writer with the reader.
   `Pty` is a trait so a future Windows ConPTY impl (slice 3) slots in without touching the session.
 - **Terminal state** (`apps/tui/src/term_buffer.rs`): a session-side `Terminal` owns the PTY, the receiver,
   and a VT `Grid` with a **bounded** scrollback. `drain()` feeds pending output to the `vte` parser, which drives the grid.
