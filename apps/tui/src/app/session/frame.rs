@@ -472,12 +472,19 @@ impl Session {
 
     /// Async output (PTY, F-011; LSP diagnostics, F-014) must render without a keypress, so the loop polls
     /// with a timeout while either is live. With neither it keeps the pure blocking read (no spin) — a
-    /// terminal ticks fast, an LSP-only session more slowly.
+    /// terminal ticks fast, an LSP-only session more slowly. A terminal whose last drain stopped on its
+    /// budget with output still queued polls with a zero timeout (#1740): the next pass drains again at
+    /// once instead of a tick later. That stays fair to input, as every pass still reads a ready key
+    /// before the next drain, and a drain is bounded by `term_buffer::DRAIN_BUDGET`.
     pub(crate) fn poll_ms(&self) -> Option<u64> {
         let mut poll_ms: Option<u64> = None;
         #[cfg(unix)]
         if !self.terminals.is_empty() {
-            poll_ms = Some(TERM_TICK_MS);
+            let backlog = self
+                .terminals
+                .values()
+                .any(crate::term_buffer::Terminal::has_backlog);
+            poll_ms = Some(if backlog { 0 } else { TERM_TICK_MS });
         }
         if poll_ms.is_none() && self.lsp.has_live_client() {
             poll_ms = Some(LSP_TICK_MS);
@@ -529,3 +536,56 @@ const TERM_TICK_MS: u64 = 33;
 /// F-014: with only a language server live (no terminal), poll more slowly — diagnostics arrive infrequently,
 /// so a ~10fps tick keeps them prompt without spinning.
 const LSP_TICK_MS: u64 = 100;
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::super::{SessionInit, TermInfo};
+    use super::*;
+
+    /// #1740: while a terminal's drain leaves output queued, the loop polls with a zero timeout; once it
+    /// runs dry, the full tick is back.
+    #[test]
+    fn a_terminal_backlog_polls_without_waiting_a_tick() {
+        let dir = crate::TestDir::new("poll-backlog");
+        let mut s = Session::new(SessionInit {
+            path: None,
+            fmt: crate::persist::encoding::FileFormat::default(),
+            initial: Vec::new(),
+            status: String::new(),
+            profile: "vim",
+            term: TermInfo::default(),
+            cwd: dir.to_path_buf(),
+            trusted: false,
+            rescue: false,
+        });
+        let Ok(mut term) = crate::term_buffer::Terminal::spawn(24, 80) else {
+            return; // no PTY available (sandbox) — nothing to assert
+        };
+        term.send(b"yes ruse_backlog | head -n 50000; exit\n");
+        let start = std::time::Instant::now();
+        // A spent time budget stops each drain after one slice, so any queued flood leaves a backlog.
+        let tight = crate::term_buffer::DrainBudget {
+            time: std::time::Duration::ZERO,
+            ..crate::term_buffer::DRAIN_BUDGET
+        };
+        while !term.has_backlog() && start.elapsed() < std::time::Duration::from_secs(5) {
+            term.drain_within(tight);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(term.has_backlog(), "a flood never outran one drain");
+        let id = s.ed.ws.focused_buffer();
+        s.terminals.insert(id, term);
+        assert_eq!(s.poll_ms(), Some(0));
+
+        // Drain the flood out: the child exits and the backlog ends.
+        let term = s.terminals.get_mut(&id).unwrap();
+        let start = std::time::Instant::now();
+        while (term.is_running() || term.has_backlog())
+            && start.elapsed() < std::time::Duration::from_secs(60)
+        {
+            term.drain();
+        }
+        assert!(!term.has_backlog());
+        assert!(s.poll_ms().is_some_and(|ms| ms > 0 && ms <= TERM_TICK_MS));
+    }
+}

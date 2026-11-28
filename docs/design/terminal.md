@@ -55,7 +55,10 @@ source and the loop multiplexing that renders it. The feature is intentionally s
 - **Loop multiplex** (`apps/tui/src/app/session/event_loop.rs`; the poll timeout in `session/frame.rs`): gated so the common case is unchanged. With **no**
   terminal and no live language server, the loop keeps the pure blocking `event::read()` (no spin). With a terminal live, it `drain`s each
   frame and uses `event::poll(TERM_TICK_MS ≈ 33ms)` — a key is handled if ready, otherwise the loop re-renders
-  the freshly drained output. An LSP-only session polls too, more slowly (`LSP_TICK_MS`).
+  the freshly drained output. A `drain` is bounded by `DRAIN_BUDGET` (#770); when one stops on the budget
+  with output still queued (`Terminal::has_backlog`), the next poll uses a zero timeout, so the loop drains
+  again at once while each pass still reads a ready key first (#1740). An LSP-only session polls too, more
+  slowly (`LSP_TICK_MS`).
 
 ## VT grid model (slice 2)
 
