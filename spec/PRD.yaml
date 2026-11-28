@@ -911,7 +911,8 @@ features:
     # buffer, as nvim does (#1816). Terminal-Normal keeps counts, operators and registers between keys
     # (#1781). The grid answers the child's DA1/DA2, DSR/CPR (DECOM-relative), DECRQM and OSC 10/11
     # queries from its own state and a fixed identity (#1780), and draws the DEC special graphics
-    # (line-drawing) charset (#1802). REMAINING: scrollback paging UI + mouse (slice
+    # (line-drawing) charset (#1802). Forwarded keys follow the child's DECCKM and modifyOtherKeys modes
+    # (#1743). REMAINING: scrollback paging UI + mouse (slice
     # 2b), Windows ConPTY (slice 3), C-SCHEDULER integration (slice 4). Stays `planned`
     # — unix VT emulator, not yet cross-platform + scheduler-integrated. See docs/design/terminal.md.
     status: planned

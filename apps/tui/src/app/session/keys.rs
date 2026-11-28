@@ -370,8 +370,9 @@ impl Session {
                             self.close_exited_terminal(tid);
                             return true;
                         }
-                        if let Some(bytes) = pty::encode_key(key) {
-                            if let Some(t) = terminals.get_mut(&tid) {
+                        if let Some(t) = terminals.get_mut(&tid) {
+                            // The child's key modes (DECCKM, modifyOtherKeys) shape the bytes (#1743).
+                            if let Some(bytes) = pty::encode_key(key, t.grid().key_modes()) {
                                 t.send(&bytes);
                             }
                         }

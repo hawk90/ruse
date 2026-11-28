@@ -22,12 +22,16 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-/// Encode a key event as the bytes xterm sends on the child's stdin (F-011, normal cursor-key mode):
-/// printable chars (UTF-8), Enter/Tab/Backspace/Esc, `Ctrl-<key>` control codes, `Alt` as an ESC prefix
-/// (xterm `metaSendsEscape`), and the cursor/editing/function keys as their CSI / SS3 sequences, with the
-/// xterm modifier parameter (`CSI 1;<mod> A`, `CSI 5;<mod> ~`) when Shift/Alt/Ctrl is held (#784).
-/// `None` for keys with no terminal encoding.
-pub fn encode_key(key: KeyEvent) -> Option<Vec<u8>> {
+use crate::term_grid::KeyModes;
+
+/// Encode a key event as the bytes xterm sends on the child's stdin (F-011): printable chars (UTF-8),
+/// Enter/Tab/Backspace/Esc, `Ctrl-<key>` control codes, `Alt` as an ESC prefix (xterm `metaSendsEscape`),
+/// and the cursor/editing/function keys as their CSI / SS3 sequences, with the xterm modifier parameter
+/// (`CSI 1;<mod> A`, `CSI 5;<mod> ~`) when Shift/Alt/Ctrl is held (#784). The child's key modes (#1743):
+/// DECCKM sends the unmodified cursor keys and Home/End as `SS3 A`; modifyOtherKeys sends a chord as
+/// `CSI 27;<mod>;<code>~`: at level 1 only one with no distinct legacy form, at level 2 every modified
+/// char, Enter, Tab, Backspace and Esc. `None` for keys with no terminal encoding.
+pub fn encode_key(key: KeyEvent, modes: KeyModes) -> Option<Vec<u8>> {
     let mods = key.modifiers;
     let shift = mods.contains(KeyModifiers::SHIFT);
     let alt = mods.contains(KeyModifiers::ALT);
@@ -42,6 +46,8 @@ pub fn encode_key(key: KeyEvent) -> Option<Vec<u8>> {
             format!("\x1b[1;{param}{}", fin as char).into_bytes()
         }
     };
+    // DECCKM: the cursor keys and Home/End are `SS3 <final>` unmodified; modified, `CSI 1;<mod>` still.
+    let cursor: &[u8] = if modes.app_cursor { b"\x1bO" } else { b"\x1b[" };
     // `CSI <n>~` unmodified, `CSI <n>;<mod>~` modified.
     let tilde = |n: u8| {
         if param == 1 {
@@ -50,23 +56,36 @@ pub fn encode_key(key: KeyEvent) -> Option<Vec<u8>> {
             format!("\x1b[{n};{param}~").into_bytes()
         }
     };
+    // modifyOtherKeys: `CSI 27;<mod>;<code>~`.
+    let other = |code: u32| Some(format!("\x1b[27;{param};{code}~").into_bytes());
+    let level = modes.modify_other;
     // The keys below whose Alt form is the plain form behind an ESC; Shift is already in a char's case.
     let base = match key.code {
+        // xterm sends the shifted keysym: `C-S-a` is code 65.
+        KeyCode::Char(c) if modify_other_char(level, c, shift, alt, ctrl) => {
+            return other(u32::from(if shift { c.to_ascii_uppercase() } else { c }));
+        }
         // A chord with no control byte (`C-1`, `C-.`) sends the plain char, as xterm does by default.
         KeyCode::Char(c) if ctrl => ctrl_byte(c).map_or_else(|| utf8(c), |b| vec![b]),
         KeyCode::Char(c) => utf8(c),
+        // xterm modifies Enter and Tab (not Shift-Tab, `CSI Z` below) at level 1 too, Backspace and Esc
+        // only at level 2.
+        KeyCode::Enter if level >= 1 && param > 1 => return other(13),
+        KeyCode::Tab if level >= 1 && (alt || ctrl) => return other(9),
+        KeyCode::Backspace if level >= 2 && param > 1 => return other(127),
+        KeyCode::Esc if level >= 2 && param > 1 => return other(27),
         KeyCode::Enter => vec![b'\r'],
         KeyCode::Tab if shift => return Some(b"\x1b[Z".to_vec()),
         KeyCode::Tab => vec![b'\t'],
         KeyCode::Backspace => vec![0x7f],
         KeyCode::Esc => vec![0x1b],
         KeyCode::BackTab => return Some(b"\x1b[Z".to_vec()),
-        KeyCode::Up => return Some(letter(b"\x1b[", b'A')),
-        KeyCode::Down => return Some(letter(b"\x1b[", b'B')),
-        KeyCode::Right => return Some(letter(b"\x1b[", b'C')),
-        KeyCode::Left => return Some(letter(b"\x1b[", b'D')),
-        KeyCode::Home => return Some(letter(b"\x1b[", b'H')),
-        KeyCode::End => return Some(letter(b"\x1b[", b'F')),
+        KeyCode::Up => return Some(letter(cursor, b'A')),
+        KeyCode::Down => return Some(letter(cursor, b'B')),
+        KeyCode::Right => return Some(letter(cursor, b'C')),
+        KeyCode::Left => return Some(letter(cursor, b'D')),
+        KeyCode::Home => return Some(letter(cursor, b'H')),
+        KeyCode::End => return Some(letter(cursor, b'F')),
         KeyCode::F(n @ 1..=4) => return Some(letter(b"\x1bO", b'P' + (n - 1))),
         KeyCode::Insert => return Some(tilde(2)),
         KeyCode::Delete => return Some(tilde(3)),
@@ -82,6 +101,19 @@ pub fn encode_key(key: KeyEvent) -> Option<Vec<u8>> {
     } else {
         base
     })
+}
+
+/// Whether modifyOtherKeys at `level` sends char `c` with these modifiers as `CSI 27;<mod>;<code>~`.
+/// Shift alone is already in the char. Level 2 takes every other chord; level 1 (xterm's "except keys
+/// with well-known behavior") only a Ctrl chord the legacy form cannot tell apart: one with no control
+/// byte (`C-1`), or one that also holds Shift or Alt (`C-S-a`, `C-M-a`). Alt alone keeps the ESC prefix.
+fn modify_other_char(level: u8, c: char, shift: bool, alt: bool, ctrl: bool) -> bool {
+    match level {
+        0 => false,
+        _ if !alt && !ctrl => false,
+        1 => ctrl && (ctrl_byte(c).is_none() || shift || alt),
+        _ => true,
+    }
 }
 
 fn utf8(c: char) -> Vec<u8> {
@@ -500,7 +532,12 @@ mod tests {
     /// form crossterm decodes from a legacy terminal, never as the bare digit.
     #[test]
     fn ctrl_chords_forward_as_control_bytes() {
-        let ctrl = |c| encode_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+        let ctrl = |c| {
+            encode_key(
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL),
+                KeyModes::default(),
+            )
+        };
         assert_eq!(ctrl('a'), Some(vec![0x01]));
         assert_eq!(ctrl(' '), Some(vec![0x00]));
         assert_eq!(ctrl('4'), Some(vec![0x1c]));
@@ -555,10 +592,113 @@ mod tests {
             (KeyCode::F(12), c, b"\x1b[24;5~"),
         ];
         for &(code, mods, want) in cases {
-            let got = encode_key(KeyEvent::new(code, mods));
+            let got = encode_key(KeyEvent::new(code, mods), KeyModes::default());
             assert_eq!(got.as_deref(), Some(want), "{code:?} + {mods:?}");
         }
-        assert_eq!(encode_key(KeyEvent::new(KeyCode::F(13), n)), None);
+        assert_eq!(
+            encode_key(KeyEvent::new(KeyCode::F(13), n), KeyModes::default()),
+            None
+        );
+    }
+
+    /// The bytes `key` + `mods` sends after the child wrote `setup` to a fresh grid.
+    fn sent_after(setup: &[u8], code: KeyCode, mods: KeyModifiers) -> Vec<u8> {
+        let mut grid = crate::term_grid::Grid::new(4, 10);
+        vte::Parser::new().advance(&mut grid, setup);
+        encode_key(KeyEvent::new(code, mods), grid.key_modes()).expect("an encodable key")
+    }
+
+    /// #1743: DECCKM sends the unmodified cursor keys and Home/End as SS3, a modified one keeps the
+    /// `CSI 1;<mod>` form, and DECRST or RIS restores CSI; checked against nvim 0.12.6 `:terminal`.
+    /// Combined DECSETs count, and the function keys do not change.
+    #[test]
+    fn decckm_sends_the_cursor_keys_as_ss3() {
+        let (n, s, c) = (
+            KeyModifiers::NONE,
+            KeyModifiers::SHIFT,
+            KeyModifiers::CONTROL,
+        );
+        let cases: &[(&[u8], KeyCode, KeyModifiers, &[u8])] = &[
+            (b"\x1b[?1h", KeyCode::Up, n, b"\x1bOA"),
+            (b"\x1b[?1h", KeyCode::Left, n, b"\x1bOD"),
+            (b"\x1b[?1h", KeyCode::Home, n, b"\x1bOH"),
+            (b"\x1b[?1h", KeyCode::End, n, b"\x1bOF"),
+            (b"\x1b[?1049;1h", KeyCode::Down, n, b"\x1bOB"),
+            (b"\x1b[?1h", KeyCode::Up, s, b"\x1b[1;2A"),
+            (b"\x1b[?1h", KeyCode::Up, c, b"\x1b[1;5A"),
+            (b"\x1b[?1h", KeyCode::Home, s, b"\x1b[1;2H"),
+            (b"\x1b[?1h", KeyCode::PageUp, n, b"\x1b[5~"),
+            (b"\x1b[?1h", KeyCode::F(1), n, b"\x1bOP"),
+            (b"\x1b[?1h\x1b[?1l", KeyCode::Up, n, b"\x1b[A"),
+            (b"\x1b[?1h\x1bc", KeyCode::Up, n, b"\x1b[A"),
+            (b"\x1b=", KeyCode::Up, n, b"\x1b[A"), // DECKPAM alone leaves the cursor keys
+            (b"\x1b=", KeyCode::Char('1'), n, b"1"),
+        ];
+        for &(setup, code, mods, want) in cases {
+            let got = sent_after(setup, code, mods);
+            assert_eq!(got, want, "{code:?} + {mods:?} after {setup:?}");
+        }
+    }
+
+    /// #1743: modifyOtherKeys (`CSI > 4 ; n m`) as xterm sends it, `CSI 27;<mod>;<code>~`. Level 1
+    /// modifies only a chord the legacy form cannot tell apart, level 2 every modified key; `CSI > 4 m`,
+    /// `CSI > 4 n` and RIS turn it off. nvim's `:terminal` ignores the mode (it sends `1` for `C-1`).
+    #[test]
+    fn modify_other_keys_sends_chords_as_csi_27() {
+        let (n, s, a, c) = (
+            KeyModifiers::NONE,
+            KeyModifiers::SHIFT,
+            KeyModifiers::ALT,
+            KeyModifiers::CONTROL,
+        );
+        let (one, two): (&[u8], &[u8]) = (b"\x1b[>4;1m", b"\x1b[>4;2m");
+        let cases: &[(&[u8], KeyCode, KeyModifiers, &[u8])] = &[
+            (b"", KeyCode::Char('1'), c, b"1"),
+            (one, KeyCode::Char('1'), c, b"\x1b[27;5;49~"),
+            (one, KeyCode::Char('.'), c, b"\x1b[27;5;46~"),
+            (one, KeyCode::Char('a'), c, b"\x01"),
+            (one, KeyCode::Char('A'), c | s, b"\x1b[27;6;65~"),
+            (one, KeyCode::Char('a'), c | s, b"\x1b[27;6;65~"),
+            (one, KeyCode::Char('a'), c | a, b"\x1b[27;7;97~"),
+            (one, KeyCode::Char('a'), a, b"\x1ba"),
+            (one, KeyCode::Char('A'), s, b"A"),
+            (one, KeyCode::Enter, c, b"\x1b[27;5;13~"),
+            (one, KeyCode::Enter, s, b"\x1b[27;2;13~"),
+            (one, KeyCode::Enter, n, b"\r"),
+            (one, KeyCode::Tab, c, b"\x1b[27;5;9~"),
+            (one, KeyCode::Tab, s, b"\x1b[Z"),
+            (one, KeyCode::Backspace, c, b"\x7f"),
+            (one, KeyCode::Up, c, b"\x1b[1;5A"),
+            (two, KeyCode::Char('a'), c, b"\x1b[27;5;97~"),
+            (two, KeyCode::Char('a'), a, b"\x1b[27;3;97~"),
+            (two, KeyCode::Char('1'), c, b"\x1b[27;5;49~"),
+            (two, KeyCode::Char('A'), s, b"A"),
+            (two, KeyCode::Char('a'), n, b"a"),
+            (two, KeyCode::Backspace, c, b"\x1b[27;5;127~"),
+            (two, KeyCode::Esc, a, b"\x1b[27;3;27~"),
+            (two, KeyCode::Esc, n, b"\x1b"),
+            (two, KeyCode::Up, s, b"\x1b[1;2A"),
+            (two, KeyCode::F(5), c, b"\x1b[15;5~"),
+            (b"\x1b[>4;2m\x1b[>4m", KeyCode::Char('1'), c, b"1"),
+            (b"\x1b[>4;2m\x1b[>4n", KeyCode::Char('1'), c, b"1"),
+            (b"\x1b[>4;2m\x1bc", KeyCode::Char('1'), c, b"1"),
+            (
+                b"\x1b[>4;2m\x1b[>1;0m",
+                KeyCode::Char('1'),
+                c,
+                b"\x1b[27;5;49~",
+            ),
+            (
+                b"\x1b[>4;2m\x1b[>4;9m",
+                KeyCode::Char('1'),
+                c,
+                b"\x1b[27;5;49~",
+            ),
+        ];
+        for &(setup, code, mods, want) in cases {
+            let got = sent_after(setup, code, mods);
+            assert_eq!(got, want, "{code:?} + {mods:?} after {setup:?}");
+        }
     }
 
     /// Read `rx` until the output contains `needle` or `limit` passes; whether it was seen.
