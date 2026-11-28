@@ -119,6 +119,32 @@ fn terminal_one_shot_keeps_its_return_address_and_the_normal_state() {
     assert!(e.at_clean_boundary());
 }
 
+/// #1781: Terminal-Normal is ordinary Normal mode over a terminal buffer (nvim `nt`), so a count, an
+/// operator and a register survive between keys there with no one-shot in flight: each key sequence
+/// resolves to the same feeds as in Normal. They used to be dropped before every key, so `2k` moved one
+/// line and `y2k` / `"ayy` yanked nothing.
+#[test]
+fn terminal_normal_keeps_the_normal_state_between_keys() {
+    let run = |keys: &[KeyEvent], mode: Mode| {
+        let mut e = InputEngine::new();
+        keys.iter()
+            .map(|&key| e.feed(key, mode))
+            .collect::<Vec<_>>()
+    };
+    let seqs: [&[KeyEvent]; 5] = [
+        &[k('2'), k('k')],
+        &[k('y'), k('2'), k('k')],
+        &[k('"'), k('a'), k('y'), k('y')],
+        &[k('3'), k('w')],
+        &[k('2'), ctrl('c'), k('k')],
+    ];
+    for keys in seqs {
+        let normal = run(keys, Mode::Normal);
+        assert!(matches!(normal.last(), Some(Feed::Cmd(_))), "{normal:?}");
+        assert_eq!(run(keys, Mode::TerminalNormal), normal, "{keys:?}");
+    }
+}
+
 /// #1733: `CTRL-\ CTRL-N` inside a Terminal one-shot stays in Terminal-Normal (nvim `ntT` -> `nt`), so
 /// it drops the return address and runs no command (it used to leave for plain Normal).
 #[test]

@@ -387,6 +387,9 @@ impl Session {
                     {
                         // Inside a one-shot, `i` is its command and resumes Terminal itself.
                         self.engine.finish_terminal_one_shot();
+                        // A count or `"x` typed before it (`2i`, `"ai`) does not wait for the next
+                        // Terminal-Normal command (#1781).
+                        let _ = self.engine.take_count();
                         self.ed.run(Command::EnterTerminal);
                         return true;
                     }

@@ -66,3 +66,34 @@ fn ctrl_backslash_then_another_key_after_exit_closes_the_terminal() {
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
 }
+
+// ---- The Normal grammar in Terminal-Normal (#1781) ----------------------------------------------------
+
+/// nvim: Terminal-Normal is ordinary Normal mode, so `"ayy` yanks the cursor line into register `a`.
+/// The terminal's document is empty in ruse (scrollback is #1007), so the yank is one empty line, which
+/// `"ap` puts below the file's first line. The register and operator used to be dropped between keys.
+#[test]
+fn a_registered_yank_in_terminal_normal_fills_the_register() {
+    let dir = Scratch::new();
+    let file = dir.file("f.txt", b"one\n");
+    let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
+    ed.keys_then_wait_for(":terminal\r", "$");
+    ed.keys_then_wait_for(&format!("{TO_NORMAL}\"ayy:b1\r"), "f.txt");
+    ed.keys("\"ap:w\r");
+    assert_eq!(support::wait_for_file(&file, b"one\n\n"), b"one\n\n");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// nvim: `2:` in Terminal-Normal opens the command line with the count as a range, `:.,.+1`. ruse seeds
+/// the same lines as absolute numbers, `:1,2`, as it does in Normal. The count used to be dropped before
+/// the `:`, which opened a bare `:`.
+#[test]
+fn a_count_in_terminal_normal_reaches_the_next_key() {
+    let dir = Scratch::new();
+    let mut ed = Editor::start(&dir, &[]);
+    ed.keys_then_wait_for(":terminal\r", "$");
+    ed.keys_then_wait_for(&format!("{TO_NORMAL}2:"), ":1,2");
+    ed.keys("\u{1b}:qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
