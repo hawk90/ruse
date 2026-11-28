@@ -204,6 +204,28 @@ impl Grid {
         self.wrap_next = false;
     }
 
+    /// CUU: up `n` rows, stopping at the top margin when the cursor starts at or below it, else at row 0
+    /// (VT510, xterm `CursorUp`; #1801). Under DECOM the cursor is inside the region, so it stays there.
+    fn cursor_up(&mut self, n: u16) {
+        let top = if self.cy >= self.scroll_top {
+            self.scroll_top
+        } else {
+            0
+        };
+        self.cy = self.cy.saturating_sub(n).max(top);
+    }
+
+    /// CUD: down `n` rows, stopping at the bottom margin when the cursor starts at or above it, else at the
+    /// last row.
+    fn cursor_down(&mut self, n: u16) {
+        let bottom = if self.cy <= self.scroll_bottom {
+            self.scroll_bottom
+        } else {
+            self.rows - 1
+        };
+        self.cy = self.cy.saturating_add(n).min(bottom);
+    }
+
     /// Set (`h`) or reset (`l`) DEC private mode `mode`.
     fn set_dec_mode(&mut self, mode: u16, on: bool) {
         match mode {
@@ -842,8 +864,8 @@ impl Perform for Grid {
                 self.cx = (col - 1).min(self.cols - 1);
                 self.wrap_next = false;
             }
-            'A' => self.cy = self.cy.saturating_sub(n),
-            'B' => self.cy = self.cy.saturating_add(n).min(self.rows - 1),
+            'A' => self.cursor_up(n),
+            'B' => self.cursor_down(n),
             'C' => self.cx = self.cx.saturating_add(n).min(self.cols - 1),
             'D' => self.cx = self.cx.saturating_sub(n),
             'G' => self.cx = (n - 1).min(self.cols - 1),
