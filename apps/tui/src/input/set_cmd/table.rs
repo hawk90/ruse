@@ -125,6 +125,9 @@ pub enum Opt {
     /// `'shell'` is `$SHELL`, so the table's is a placeholder (`set_exec::default_of`).
     Shell,
     ShellCmdFlag,
+    /// `'scrollback'` (#1847): the rows a terminal keeps above its screen. Per buffer, with a global
+    /// value a new terminal takes (`-1`: 10000).
+    ScrollBack,
 }
 
 /// An option's value.
@@ -212,7 +215,8 @@ pub enum OptKind {
 pub enum Locality {
     /// One value (Vim-global, or one ruse does not keep per window or buffer).
     Global,
-    /// A local value on each View plus a global one new Views take (`ts`, `sw`, `et`, `tw`).
+    /// A local value on each View plus a global one new Views take (`ts`, `sw`, `et`, `tw`), or on each
+    /// buffer plus a global one new terminals take (`'scrollback'`).
     Local,
     /// A value per buffer and no separate global one (the fold options).
     PerBuffer,
@@ -242,6 +246,9 @@ pub(super) const INT_MIN: i64 = i32::MIN as i64;
 
 /// nvim's largest `'history'` (`MAX_HIST_LEN`): more is `E474`.
 pub const MAX_HISTORY: i64 = 10_000;
+
+/// nvim's largest `'scrollback'` (`SB_MAX`): more is `E474`.
+pub const SCROLLBACK_MAX: i64 = 1_000_000;
 
 /// nvim's default `'comments'` and `'formatlistpat'`.
 const COMMENTS: &str = "s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•";
@@ -1105,6 +1112,18 @@ pub const OPTIONS: &[OptDef] = &[
         NUM0,
         OptVal::Num(0),
         OptVal::Num(0),
+        Locality::Local,
+    ),
+    def(
+        Opt::ScrollBack,
+        "scrollback",
+        "scbk",
+        OptKind::Num {
+            min: -1,
+            max: SCROLLBACK_MAX,
+        },
+        OptVal::Num(-1),
+        OptVal::Num(-1),
         Locality::Local,
     ),
     def(

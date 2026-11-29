@@ -59,6 +59,7 @@ pub(crate) fn config_key(opt: Opt) -> Option<&'static str> {
         Opt::EqualPrg => "editor.equalprg",
         Opt::Shell => "editor.shell",
         Opt::ShellCmdFlag => "editor.shellcmdflag",
+        Opt::ScrollBack => "editor.scrollback",
         Opt::CinWords => "editor.cinwords",
         Opt::Lisp => "editor.lisp",
         Opt::LispWords => "editor.lispwords",

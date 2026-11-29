@@ -149,6 +149,48 @@ fn counts_and_motions_in_terminal_normal_walk_the_lines() {
     assert_eq!(ed.exit_status(), 0);
 }
 
+// ---- 'scrollback' (#1847) ------------------------------------------------------------------------------
+
+// nvim 0.12.6 (`nvim --clean`): 'scrollback' is buffer-local; a new terminal takes the global value
+// (-1: 10000); lowering it on a live terminal drops the oldest rows at once; once the scrollback is
+// full, a cursor above the last line stays on its text while the oldest lines go.
+
+/// `:setlocal scbk=3` after `seq 1 50` keeps `27`..`29` above the screen, so `gg` is on `27`.
+#[test]
+fn lowering_scrollback_drops_the_oldest_lines() {
+    let dir = Scratch::new();
+    let (mut ed, file) = terminal_after(&dir, "seq 1 50", "50");
+    ed.keys_then_wait_for(&format!("{TO_NORMAL}:set scbk?\r"), "scrollback=10000");
+    ed.keys_then_wait_for(":setlocal scbk=3\r:set scbk?\r", "scrollback=3");
+    let got = yank_in_terminal_normal(&mut ed, &file, "gg\"ayy", b"one\n27\n");
+    assert_eq!(got, b"one\n27\n");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// `:set scbk=5` before `:terminal` gives it 5 rows: after `seq 1 50` and `MARK`, `26`..`30`. `gg4j` is
+/// on `30`; the 3 rows `100`..`102` scroll off drop `26`..`28`, and the cursor stays on `30`, now line
+/// 2 (it would be on `33` were it kept on line 5).
+#[test]
+fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
+    let dir = Scratch::new();
+    let file = dir.file("f.txt", b"one\n");
+    let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &[PROMPT]);
+    ed.keys(":set scbk=5\r");
+    ed.keys_then_wait_for(":terminal\r", "P>");
+    // One command line, so no echo scrolls the screen once `MARK` is drawn. A live terminal never goes
+    // quiet, so `keys` would settle past the sleep: send without settling.
+    ed.send(b"seq 1 50; echo MA''RK; sleep 2; seq 100 102\r");
+    ed.wait_for("MARK");
+    ed.send(format!("{TO_NORMAL}gg4j").as_bytes());
+    // The window follows the cursor, so `102` is never drawn: wait out the sleep instead.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let got = yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\n30\n");
+    assert_eq!(got, b"one\n30\n");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
 /// The terminal's lines are 'nomodifiable': `x` is E21 and changes nothing.
 #[test]
 fn a_change_in_terminal_normal_is_e21() {

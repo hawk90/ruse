@@ -92,6 +92,7 @@ fn option(s: &mut Session, opt: crate::input::set_cmd::Opt) -> (OptVal, OptVal) 
         opt_sources,
         ui_opts,
         readonly,
+        terminals,
         ..
     } = s;
     let host = OptionHost {
@@ -111,6 +112,7 @@ fn option(s: &mut Session, opt: crate::input::set_cmd::Opt) -> (OptVal, OptVal) 
         ui: ui_opts,
         files,
         readonly,
+        terminals,
         win_height: 0,
         screen_rows: 0,
     };

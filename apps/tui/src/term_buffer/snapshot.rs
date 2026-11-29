@@ -20,6 +20,9 @@ pub struct Snapshot {
     pub cursor: usize,
     /// The line of screen row 0: the first line the window shows on entry.
     pub top: usize,
+    /// The grid's [`Grid::dropped_rows`] when the snapshot was taken: lines dropped off the top since
+    /// another snapshot are the difference, by which a line of that one moved up (#1847).
+    pub dropped: u64,
 }
 
 /// Build the snapshot of `grid`.
@@ -43,6 +46,7 @@ pub fn snapshot(grid: &Grid) -> Snapshot {
         spans: out.spans,
         cursor,
         top,
+        dropped: grid.dropped_rows(),
     }
 }
 
@@ -150,6 +154,33 @@ mod tests {
         assert_eq!(lines(&s), vec!["1", "2", "3", "4"]);
         assert_eq!(s.top, 2);
         assert_eq!(s.cursor, "1\n2\n3\n4".len());
+    }
+
+    /// #1847: a full scrollback drops its oldest row for each new one and counts it, and a lower limit
+    /// drops the oldest rows past it at once (nvim 0.12.6: `seq 1 300` at 22 rows, then
+    /// `:setlocal scrollback=10`, keeps 32 lines from `270`).
+    #[test]
+    fn a_full_or_lowered_scrollback_drops_its_oldest_rows_and_counts_them() {
+        let mut g = Grid::new(2, 10);
+        g.set_scrollback_max(3);
+        ChunkParser::new().advance(&mut g, b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
+        let s = snapshot(&g);
+        assert_eq!(lines(&s), vec!["2", "3", "4", "5", "6"]);
+        assert_eq!((s.top, s.dropped), (3, 1));
+        g.set_scrollback_max(1);
+        let s = snapshot(&g);
+        assert_eq!(lines(&s), vec!["4", "5", "6"]);
+        assert_eq!((s.top, s.dropped), (1, 3));
+        // Raising it keeps what is there; `CSI 3 J` drops the rest, and counts them too.
+        g.set_scrollback_max(100);
+        assert_eq!(g.scrollback_len(), 1);
+        ChunkParser::new().advance(&mut g, b"\x1b[3J");
+        assert_eq!((g.scrollback_len(), g.dropped_rows()), (0, 4));
+        // At least one row, at most nvim's 1000000.
+        g.set_scrollback_max(0);
+        assert_eq!(g.scrollback_max(), 1);
+        g.set_scrollback_max(usize::MAX);
+        assert_eq!(g.scrollback_max(), crate::term_grid::SCROLLBACK_LIMIT);
     }
 
     /// A wide glyph is one char; the cursor on a cell maps to that cell's byte.

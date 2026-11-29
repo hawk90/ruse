@@ -107,8 +107,17 @@ impl Workspace {
     /// Document under the SAME id, with no undo history and its `'modifiable'` kept (a terminal's lines in
     /// Terminal-Normal, #1007). Every view of it keeps its cursor's line and column, clamped into the new
     /// text; with `follow_end`, a view whose cursor was on the last line moves to the new last line, as
-    /// nvim's terminal buffer follows new output. Returns whether `id` is live.
-    pub fn replace_snapshot(&mut self, id: DocumentId, bytes: Vec<u8>, follow_end: bool) -> bool {
+    /// nvim's terminal buffer follows new output. `dropped` lines left the top of the text since the old
+    /// one (a full scrollback, #1847): every other view's cursor and top line move up by as many, so the
+    /// cursor stays on its text, or on the first line once its text is gone, as in nvim. Returns whether
+    /// `id` is live.
+    pub fn replace_snapshot(
+        &mut self,
+        id: DocumentId,
+        bytes: Vec<u8>,
+        follow_end: bool,
+        dropped: usize,
+    ) -> bool {
         if !self.doc_is_live(id) {
             return false;
         }
@@ -128,7 +137,8 @@ impl Workspace {
             let line = if follow_end && line == old_last {
                 new_last
             } else {
-                line.min(new_last)
+                v.set_top(v.top().saturating_sub(dropped));
+                line.saturating_sub(dropped).min(new_last)
             };
             let start = if new_b.is_empty() {
                 0

@@ -47,7 +47,7 @@ fn replace_snapshot_keeps_lines_and_follows_the_end() {
     let id = w.focused_buffer();
     w.apply(&Command::Move(1, Motion::Down));
     w.apply(&Command::Move(1, Motion::Right));
-    assert!(w.replace_snapshot(id, b"a1\nB2\nc3\nd4\n".to_vec(), true));
+    assert!(w.replace_snapshot(id, b"a1\nB2\nc3\nd4\n".to_vec(), true, 0));
     assert_eq!(w.focused().doc.bytes(), b"a1\nB2\nc3\nd4\n");
     assert_eq!(w.focused().view.cursor().0, 4, "line 2, column 1");
     assert!(!w.focused().doc.is_modifiable());
@@ -55,14 +55,37 @@ fn replace_snapshot_keeps_lines_and_follows_the_end() {
     assert!(!w.focused().doc.is_modified());
     // On the last line: it follows the end.
     w.apply(&Command::Move(1, Motion::LastLine));
-    assert!(w.replace_snapshot(id, b"a1\nB2\nc3\nd4\ne5\nf6\n".to_vec(), true));
+    assert!(w.replace_snapshot(id, b"a1\nB2\nc3\nd4\ne5\nf6\n".to_vec(), true, 0));
     let at = w.focused().view.cursor().0;
     assert_eq!(w.focused().doc.line_of(BytePos(at)), 5, "on `f6`");
     // A shorter text clamps; an empty one puts the cursor at 0.
-    assert!(w.replace_snapshot(id, b"xy\n".to_vec(), false));
+    assert!(w.replace_snapshot(id, b"xy\n".to_vec(), false, 0));
     assert_eq!(w.focused().view.cursor().0, 1);
-    assert!(w.replace_snapshot(id, Vec::new(), false));
+    assert!(w.replace_snapshot(id, Vec::new(), false, 0));
     assert_eq!(w.focused().view.cursor().0, 0);
+}
+
+/// #1847: lines dropped off the top move a cursor above the last line up with its text, and its top
+/// line too; a cursor whose text was dropped lands on the first line. nvim 0.12.6, `'scrollback'` 5:
+/// the cursor on `19` (line 3), then 13 more lines of output, puts it on line 1.
+#[test]
+fn replace_snapshot_moves_views_up_by_the_dropped_lines() {
+    let mut w = Workspace::new(b"a\nb\nc\nd\ne\n".to_vec());
+    w.focused_doc_mut().set_modifiable(false);
+    let id = w.focused_buffer();
+    w.apply(&Command::Move(3, Motion::Down));
+    w.set_top(w.focus(), 2);
+    assert!(w.replace_snapshot(id, b"c\nd\ne\nf\ng\n".to_vec(), true, 2));
+    let at = w.focused().view.cursor().0;
+    assert_eq!(w.focused().doc.line_of(BytePos(at)), 1, "still on `d`");
+    assert_eq!(w.focused().view.top(), 0);
+    assert!(w.replace_snapshot(id, b"x\ny\nz\nw\nv\n".to_vec(), true, 5));
+    assert_eq!(w.focused().view.cursor().0, 0, "its text is gone: line 1");
+    // On the last line it follows the new last line instead.
+    w.apply(&Command::Move(1, Motion::LastLine));
+    assert!(w.replace_snapshot(id, b"y\nz\nw\nv\nu\n".to_vec(), true, 1));
+    let at = w.focused().view.cursor().0;
+    assert_eq!(w.focused().doc.line_of(BytePos(at)), 4);
 }
 
 /// #686: an edit through one window moves the other window's cursor and marks with their lines, as

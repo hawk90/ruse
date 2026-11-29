@@ -53,6 +53,10 @@ pub fn assign_value(
             if matches!(def.opt, Opt::ScrollJump | Opt::Scroll) && v < min {
                 return Err(ValueError::Message("E49: Invalid scroll size".into()));
             }
+            // A 'scrollback' below -1 is nvim's E474.
+            if def.opt == Opt::ScrollBack && v < min {
+                return Err(ValueError::Invalid);
+            }
             // Below the minimum is "not positive" (`'tabstop'` 0 too, as nvim says).
             if v < min {
                 return Err(ValueError::Positive);
