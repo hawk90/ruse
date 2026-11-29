@@ -297,6 +297,14 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         true,
     ),
+    // A terminal's history size (#1847).
+    key(
+        "editor.scrollback",
+        int(-1, 1_000_000),
+        Scope::User,
+        Merge::Replace,
+        false,
+    ),
     key(
         "editor.cinwords",
         Ty::Str,

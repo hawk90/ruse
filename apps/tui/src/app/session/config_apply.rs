@@ -37,6 +37,7 @@ impl Session {
             ui_opts,
             config,
             readonly,
+            terminals,
             ..
         } = self;
         let mut host = crate::app::set_exec::OptionHost {
@@ -56,6 +57,7 @@ impl Session {
             ui: ui_opts,
             files,
             readonly,
+            terminals,
             win_height: 0,
             screen_rows: 0,
         };

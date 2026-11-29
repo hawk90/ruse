@@ -33,8 +33,9 @@
 //! - `'verbosefile'` reads empty; a file name is refused the same way (ruse writes no message log).
 //! - `'verbose'` above 0 makes `:set opt?` add the `Last set from` line, as nvim does; ruse has no other
 //!   verbose messages.
-//! - `'scrollback'` stays unsupported: a terminal's scrollback cannot be viewed yet, so a limit would
-//!   change nothing a user sees.
+//! - `'scrollback'` (#1847) is kept per buffer, but only a terminal's sizes anything: a terminal starts
+//!   with the global value (`-1`: 10000, below 1: 1), and a value below 1 set on a terminal is
+//!   1000000, written to the global value too by `:set`, as nvim does.
 
 use std::borrow::Cow;
 

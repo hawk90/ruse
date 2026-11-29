@@ -121,8 +121,10 @@ and 0x60..0x7E print as libvterm maps them (`q` → `─`, `x` → `│`, ...). 
 the alternate screen starts with the main screen's, and leaving it restores the main screen's, as xterm's
 `?1049` does (libvterm keeps one set for both). Rows the main screen scrolls off its top (by LF, IND or SU, with
 no scroll region or one that starts at row 0, so a status line kept below the region does not stop it, as
-in libvterm, #1851) accumulate in a scrollback bounded at 1000 rows (`SCROLLBACK_MAX`; `ED 3` clears it; paging UI = slice 2b), readable oldest
-first through `Grid::scrollback` / `scrollback_row`; a row keeps the width it scrolled off with. The grid
+in libvterm, #1851) accumulate in a bounded scrollback (`ED 3` clears it), readable oldest first through
+`Grid::scrollback` / `scrollback_row` (Terminal-Normal reads it, below); a row keeps the width it scrolled off
+with. Its bound is `'scrollback'` (#1847, `Grid::set_scrollback_max`, 1..=1000000); `Grid::dropped_rows`
+counts the rows that left its top (a full scrollback, a lower bound, `CSI 3 J`). The grid
 acts on no OSC but answers OSC 10/11 queries (below); `ChunkParser` (`term_grid/chunk.rs`) hands vte at most 1 MiB of one OSC body (tmux's bound) and drops the rest up to the
 terminator, so a child that opens an OSC and never ends it cannot grow ruse's memory (#1779).
 
@@ -221,9 +223,25 @@ is `'nomodifiable'` (a change is E21) and the snapshot is `Workspace::replace_sn
 a grid that changed re-snapshots, every view keeps its line and column, and one on the last line follows the
 new last line, as nvim's does. Terminal mode drops the lines again (the grid paints there, and the next
 Terminal-Normal snapshots afresh). A window paints the grid in Terminal mode or while the document is empty,
-else the document, styled with the cells' colours (`Terminal::snapshot_spans`). Limits: the grid keeps a fixed
-1000 rows (nvim's `'scrollback'` defaults to 10000 and is settable; ruse has no `'scrollback'`), and once the
-scrollback is full a cursor above the last line keeps its line number while the rows under it move up.
+else the document, styled with the cells' colours (`Terminal::snapshot_spans`). Once the scrollback is full,
+each re-snapshot passes `replace_snapshot` the lines dropped since the last one
+(`Terminal::dropped_since_snapshot`), and every view not following the last line moves its cursor and top
+line up by as many, so the cursor stays on its text, or lands on line 1 once its text is gone, as in nvim.
+
+**`'scrollback'` (#1847).** As nvim 0.12.6 has it (`nvim --clean`): buffer-local, `-1`..`1000000` (below -1
+or above the maximum is E474), default `-1` everywhere. A new `:terminal` takes the global value, 10000 when
+it is negative and 1 when it is 0. On a live terminal a value below 1 is 1000000, and `:set` writes that to the
+global value too; a lower value drops the oldest rows at once, a higher one keeps what is there. Other buffers
+keep their local value, which sizes nothing. The terminal holds its own value (the grid's bound); the file
+registry holds the global value and the other buffers' (`app/set_exec/scrollback.rs`). Config key:
+`editor.scrollback`.
+
+Memory: a scrollback row keeps as many cells as the screen was wide when it scrolled off. A `GridCell` is 40
+bytes (a compile-time assert in `term_grid.rs`), and a written cell's text is one heap allocation (16-32 bytes
+as the allocator rounds it). So 10000 rows of 80 columns take about 32-58 MB per terminal, ten times the old
+fixed 1000 rows, and the 1000000 maximum a hundred times that (3-6 GB at 80 columns). Rows are allocated
+only as output scrolls them off, so the bound is reached only by that much output. Dropping the unwritten
+cells at a row's end when it scrolls off would cut most of this for shell output; it is not done yet.
 
 A forwarded key is encoded as xterm sends it (`pty::encode_key`, #784), shaped by the key modes the child set
 and the grid records (`term_grid::KeyModes`, #1743; one set for both screens, reset by RIS): **DECCKM**

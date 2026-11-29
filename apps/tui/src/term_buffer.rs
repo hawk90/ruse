@@ -141,6 +141,8 @@ pub struct Terminal {
     changed: bool,
     /// The styles of the last snapshot's text (#1007), which the renderer paints Terminal-Normal with.
     snapshot_spans: Vec<crate::highlight::Span>,
+    /// The grid's dropped-row count at the last snapshot (#1847).
+    snapshot_dropped: u64,
 }
 
 impl Terminal {
@@ -156,6 +158,7 @@ impl Terminal {
             plain_shell: None,
             changed: false,
             snapshot_spans: Vec::new(),
+            snapshot_dropped: 0,
         })
     }
 
@@ -165,7 +168,28 @@ impl Terminal {
         self.changed = false;
         let snap = snapshot::snapshot(&self.grid);
         self.snapshot_spans.clone_from(&snap.spans);
+        self.snapshot_dropped = snap.dropped;
         snap
+    }
+
+    /// How many lines dropped off the top of the scrollback since the last [`Terminal::take_snapshot`]
+    /// (#1847): a line of that snapshot is this many lines higher in the next one.
+    pub fn dropped_since_snapshot(&self) -> usize {
+        usize::try_from(self.grid.dropped_rows() - self.snapshot_dropped).unwrap_or(usize::MAX)
+    }
+
+    /// `'scrollback'` (#1847): the most rows the scrollback keeps.
+    pub fn scrollback(&self) -> usize {
+        self.grid.scrollback_max()
+    }
+
+    /// Set `'scrollback'`; a lower value drops the oldest rows past it at once, as nvim does.
+    pub fn set_scrollback(&mut self, rows: usize) {
+        let before = self.grid.dropped_rows();
+        self.grid.set_scrollback_max(rows);
+        if self.grid.dropped_rows() != before {
+            self.changed = true;
+        }
     }
 
     /// Whether the grid changed since the last [`Terminal::take_snapshot`].
@@ -555,6 +579,7 @@ mod tests {
             plain_shell: None,
             changed: false,
             snapshot_spans: Vec::new(),
+            snapshot_dropped: 0,
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         while term.is_running() && Instant::now() < deadline {

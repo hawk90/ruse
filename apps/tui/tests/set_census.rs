@@ -69,9 +69,32 @@ fn verbosefile_reads_empty_and_refuses_a_file() {
     );
 }
 
+/// #1847, in a buffer that is not a terminal (nvim 0.12.6): `-1` everywhere by default, -1..1000000,
+/// and a local value of its own.
 #[test]
-fn scrollback_stays_unsupported() {
-    assert_eq!(status(":set scbk=5<CR>"), "option not supported: scbk=5");
+fn scrollback_reads_sets_and_checks_its_range() {
+    assert_eq!(status(":set scbk?<CR>"), "  scrollback=-1");
+    assert_eq!(status(":set scbk=0<CR>:set scbk?<CR>"), "  scrollback=0");
+    assert_eq!(
+        status(":set scbk=5<CR>:set scbk+=5<CR>:set scbk?<CR>"),
+        "  scrollback=10"
+    );
+    assert_eq!(
+        status(":set scbk=-2<CR>"),
+        "E474: Invalid argument: scbk=-2"
+    );
+    assert_eq!(
+        status(":set scbk=1000001<CR>"),
+        "E474: Invalid argument: scbk=1000001"
+    );
+    assert_eq!(
+        status(":setlocal scbk=7<CR>:setglobal scbk?<CR>"),
+        "  scrollback=-1"
+    );
+    assert_eq!(
+        status(":setlocal scbk=7<CR>:set scbk?<CR>"),
+        "  scrollback=7"
+    );
 }
 
 #[test]

@@ -17,7 +17,7 @@ impl Session {
             return;
         };
         let snap = t.take_snapshot();
-        self.ed.ws.replace_snapshot(id, snap.text, false);
+        self.ed.ws.replace_snapshot(id, snap.text, false, 0);
         let cursor = normal_cursor(self.ed.ws.focused().doc.bytes(), snap.cursor);
         self.ed.ws.set_focused_cursor(BytePos(cursor));
         let focus = self.ed.ws.focus();
@@ -36,7 +36,7 @@ impl Session {
             let shown = self.ed.ws.document(id).is_some_and(|d| !d.is_empty());
             if id == focused && focused_mode == Mode::Terminal {
                 if shown {
-                    self.ed.ws.replace_snapshot(id, Vec::new(), false);
+                    self.ed.ws.replace_snapshot(id, Vec::new(), false, 0);
                 }
                 continue;
             }
@@ -48,8 +48,10 @@ impl Session {
                 continue;
             };
             if shown && t.changed_since_snapshot() {
+                // Lines a full scrollback dropped since the last snapshot move the views up (#1847).
+                let dropped = t.dropped_since_snapshot();
                 let snap = t.take_snapshot();
-                self.ed.ws.replace_snapshot(id, snap.text, true);
+                self.ed.ws.replace_snapshot(id, snap.text, true, dropped);
             }
         }
     }

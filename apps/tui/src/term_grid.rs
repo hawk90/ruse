@@ -24,15 +24,14 @@ mod charset;
 mod chunk;
 mod rep;
 mod reply;
+mod scrollback;
 mod sgr;
 mod tabs;
 pub use chunk::ChunkParser;
 #[cfg(test)]
 use chunk::{incomplete_utf8_tail, OscTrack};
+pub use scrollback::{SCROLLBACK_DEFAULT, SCROLLBACK_LIMIT};
 use tabs::default_tab_stop;
-
-/// Off-screen rows kept above the visible screen (viewing them is slice 2b). Bounds memory.
-const SCROLLBACK_MAX: usize = 1000;
 
 /// Combining marks kept per cell; further marks are dropped (#780). xterm keeps 2 by default (up to 10 with
 /// `combiningChars`); 8 covers stacked diacritics and Hebrew points with cantillation and still bounds a cell.
@@ -117,6 +116,9 @@ pub struct Grid {
     /// The stashed MAIN screen while the alternate screen is active (`?1049h`); `None` on the main screen.
     alt: Option<Box<AltState>>,
     scrollback: VecDeque<Row>,
+    /// `'scrollback'` and [`Grid::dropped_rows`] (#1847, `scrollback.rs`).
+    scrollback_max: usize,
+    dropped: u64,
     /// The vertical scroll region `[top, bottom]` (0-based inclusive), set by `DECSTBM` (CSI `r`). Scrolls
     /// (LF at the bottom margin, RI at the top, IL/DL) stay within it; default = the whole screen (slice 2b).
     scroll_top: u16,
@@ -196,6 +198,8 @@ impl Grid {
             saved: None,
             alt: None,
             scrollback: VecDeque::new(),
+            scrollback_max: SCROLLBACK_DEFAULT,
+            dropped: 0,
             scroll_top: 0,
             scroll_bottom: rows - 1,
             wrap_next: false,
@@ -358,7 +362,7 @@ impl Grid {
         self.at(row, col).and_then(visible)
     }
 
-    /// How many rows the scrollback holds (at most 1000). The alternate screen keeps none.
+    /// How many rows the scrollback holds (at most `'scrollback'`). The alternate screen keeps none.
     pub fn scrollback_len(&self) -> usize {
         self.scrollback.len()
     }
@@ -563,8 +567,9 @@ impl Grid {
                 let departing = std::mem::take(&mut self.cells[r as usize]);
                 self.scrollback.push_back(departing);
                 let mut reuse = None;
-                while self.scrollback.len() > SCROLLBACK_MAX {
+                while self.scrollback.len() > self.scrollback_max {
                     reuse = self.scrollback.pop_front();
+                    self.dropped += 1;
                 }
                 // `shift_rows_up` blanks this row once it reaches the bottom; it only needs the width.
                 let mut row = reuse.unwrap_or_default();
@@ -631,7 +636,7 @@ impl Grid {
                     self.erase_span(r, 0, self.cols);
                 }
             }
-            3 => self.scrollback.clear(), // xterm "erase saved lines": the screen stays (#781)
+            3 => self.erase_scrollback(), // xterm "erase saved lines": the screen stays (#781)
             _ => {}
         }
     }

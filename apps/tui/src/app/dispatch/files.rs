@@ -121,6 +121,8 @@ pub(crate) struct Files {
     pub(crate) write: crate::app::write_opts::WriteOptions,
     /// `'shell'` and `'shellcmdflag'` (#628): what `:!`, `:r !`, `:w !`, the filters and `:terminal` run.
     pub(crate) shell: crate::shell::Shell,
+    /// `'scrollback'` (#1847): the global value a new `:terminal` takes, and other buffers' own.
+    pub(crate) scrollback: crate::app::set_exec::Scrollback,
 }
 
 impl Files {

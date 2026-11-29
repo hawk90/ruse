@@ -128,6 +128,8 @@ impl Session {
             let rows = rect.map_or(text_rows, |r| r.h).max(1);
             match term_buffer::Terminal::spawn(&argv, rows, cols) {
                 Ok(mut term) => {
+                    // A new terminal's 'scrollback' is the global value (-1: 10000), as nvim's (#1847).
+                    term.set_scrollback(ed.files.scrollback.for_new_terminal());
                     if cmd.is_none() {
                         term.set_plain_shell(exec_argv_line(&argv));
                     }

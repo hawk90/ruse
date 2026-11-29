@@ -188,6 +188,7 @@ impl Session {
             ex_verbose,
             overlay,
             readonly,
+            terminals,
             ..
         } = self;
         let cols = frame.cols;
@@ -209,6 +210,7 @@ impl Session {
             ui: ui_opts,
             files,
             readonly,
+            terminals,
             win_height,
             screen_rows: frame.rows,
         };

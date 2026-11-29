@@ -8,14 +8,15 @@
 //!
 //! This file keeps the dispatch (`OptionHost::get` / `read` / `put`) and the `:set` line runner; each
 //! option family's reader and installer lives in a child: [`values`] (core and window-local display
-//! options), [`display`], [`session_ui`], [`fold`], [`buffer_state`], [`write`], [`file_shape`], and
-//! [`config`] (installing a config file's values).
+//! options), [`display`], [`session_ui`], [`fold`], [`buffer_state`], [`write`], [`file_shape`],
+//! [`scrollback`], and [`config`] (installing a config file's values).
 
 mod buffer_state;
 mod config;
 mod display;
 mod file_shape;
 mod fold;
+mod scrollback;
 mod session_ui;
 mod shell_opts;
 mod values;
@@ -35,6 +36,7 @@ use crate::ui::window_view::DisplayGlobals;
 #[cfg(test)]
 pub(crate) use config::config_key;
 pub(crate) use config::{apply_config_keys, install_lang_keymap};
+pub(crate) use scrollback::Scrollback;
 use values::{core_option, core_value, set_window_value, window_value};
 
 /// Where an option's value came from (CFG-PROV-001): what `:verbose set opt?` reports. An option with no
@@ -70,6 +72,8 @@ pub(crate) struct OptionHost<'a> {
     /// The buffers' files and `'readonly'` (#1211).
     pub files: &'a mut crate::app::dispatch::Files,
     pub readonly: &'a mut crate::app::dispatch::ReadOnly,
+    /// The terminals: `'scrollback'` sizes theirs (#1847).
+    pub terminals: &'a mut HashMap<DocumentId, crate::term_buffer::Terminal>,
     /// The focused window's text rows: `'scroll'` reads and checks against it (0 when unknown).
     pub win_height: usize,
     /// The screen's rows: `'cmdheight'` is clamped to leave the windows one (0 when unknown).
@@ -221,6 +225,7 @@ impl OptionHost<'_> {
                 self.get_file_shape(opt, buf)
             }
             Opt::Shell | Opt::ShellCmdFlag => self.get_shell(opt),
+            Opt::ScrollBack => self.get_scrollback(global, buf),
             _ => unreachable!("core options are read above"),
         }
     }
@@ -315,6 +320,7 @@ impl OptionHost<'_> {
                 self.put_file_shape(opt, level, val, on, buf);
             }
             Opt::Shell | Opt::ShellCmdFlag => self.put_shell(opt, text),
+            Opt::ScrollBack => self.put_scrollback(level, &val, buf),
             _ => {}
         }
     }

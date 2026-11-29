@@ -146,3 +146,16 @@ fn string_options_combine_and_check_like_nvim() {
         Ok(text(" -w"))
     );
 }
+
+/// #1847: nvim 0.12.6 takes a `'scrollback'` from -1 to 1000000; below -1 and above it are `E474`.
+#[test]
+fn scrollback_takes_minus_one_to_a_million() {
+    let sb = opt_def(Opt::ScrollBack);
+    let set = |n| assign_value(sb, OptVal::Num(-1), AssignOp::Set, &RawVal::Num(n));
+    assert_eq!(set(-1), Ok(OptVal::Num(-1)));
+    assert_eq!(set(0), Ok(OptVal::Num(0)));
+    assert_eq!(set(1_000_000), Ok(OptVal::Num(1_000_000)));
+    assert_eq!(set(-2), Err(ValueError::Invalid));
+    assert_eq!(set(1_000_001), Err(ValueError::Invalid));
+    assert_eq!(sb.short, "scbk");
+}

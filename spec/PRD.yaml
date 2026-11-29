@@ -453,8 +453,8 @@ features:
     # #1151: 'history' (both rings, 0..10000), 'showmode' (the status line's mode word) and 'verbose' (above 0,
     # `:set opt?` adds `Last set from`) are options; 'cpoptions' reads nvim's default aABceFs_ and 'verbosefile'
     # reads empty, and any other value is refused as not supported (documented divergence: ruse behaves as the
-    # default flags and writes no message log); 'scrollback' stays unsupported (a terminal keeps a fixed 1000
-    # rows of scrollback, read in Terminal-Normal, #1007); `:options` lists the options as `:set all` does instead of opening nvim's option window.
+    # default flags and writes no message log); 'scrollback' (#1847, editor.scrollback) sizes a terminal's
+    # scrollback, per buffer as nvim's; `:options` lists the options as `:set all` does instead of opening nvim's option window.
     # 'scrolloff' is global-local: :setlocal gives a window its own value, :set drops it, a split copies it.
     # The user config's keymap.lang installs into the Lang-Arg map; the other keymap.* namespaces are read
     # and checked but not installed (no user mappings yet), and the fold options stay per buffer.
@@ -914,7 +914,10 @@ features:
     # (line-drawing) charset (#1802). Forwarded keys follow the child's DECCKM and modifyOtherKeys modes
     # (#1743). #1007 slice 1: Terminal-Normal fills the terminal's 'nomodifiable' document with a read-only
     # snapshot of the scrollback and screen (cursor on the grid's cursor, new output keeps arriving), so
-    # motions, counts, yanks and `/` read it. REMAINING: mouse reporting (slice
+    # motions, counts, yanks and `/` read it. #1847: 'scrollback' (buffer-local, -1..1000000, a new terminal
+    # takes the global value, -1 being 10000) sizes the grid's scrollback, a lower value drops the oldest
+    # rows at once, and a cursor above the last line stays on its text as a full scrollback drops lines.
+    # REMAINING: mouse reporting (slice
     # 2b), Windows ConPTY (slice 3), C-SCHEDULER integration (slice 4). #628 slice 1: `:te[rminal] [{cmd}]` runs
     # `{cmd}` through 'shell' 'shellcmdflag' (the shell alone without one) in a buffer named
     # `term://{cwd}//{pid}:{cmd}`, and the shell-outs read the same two options (editor.shell /
