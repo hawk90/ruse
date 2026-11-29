@@ -115,6 +115,19 @@ fixtures! {
     cud_above_the_region_stops_at_the_bottom_margin: (5, 2, b"\x1b[3;4r\x1b[1;1H\x1b[9Bx") => ["  ", "  ", "  ", "x ", "  "] @ (3, 1);
     cuu_above_the_region_stops_at_row_zero: (5, 2, b"\x1b[3;4r\x1b[2;1H\x1b[9Ax") => ["x ", "  ", "  ", "  ", "  "] @ (0, 1);
     cud_below_the_region_stops_at_the_last_row: (5, 2, b"\x1b[2;3r\x1b[4;1H\x1b[9Bx") => ["  ", "  ", "  ", "  ", "x "] @ (4, 1);
+    // CNL / CPL are CUD / CUU then column 0 (#1821). Checked against libvterm except the two inside the
+    // region without DECOM, which follow xterm as CUU/CUD do (libvterm clamps only to the screen there).
+    cnl_moves_down_to_column_zero: (5, 3, b"ab\x1b[2Ex") => ["ab ", "   ", "x  ", "   ", "   "] @ (2, 1);
+    cpl_moves_up_to_column_zero: (5, 3, b"\x1b[4;2H\x1b[2Fx") => ["   ", "x  ", "   ", "   ", "   "] @ (1, 1);
+    cnl_cpl_default_and_zero_mean_one: (5, 3, b"\x1b[3;2H\x1b[Fa\x1b[0Fb\x1b[0Ec") => ["b  ", "c  ", "   ", "   ", "   "] @ (1, 1);
+    cnl_at_the_last_row_stays: (3, 3, b"\x1b[3;2H\x1b[Ex") => ["   ", "   ", "x  "] @ (2, 1);
+    cnl_cancels_the_pending_wrap: (3, 3, b"abc\x1b[Ex") => ["abc", "x  ", "   "] @ (1, 1);
+    cpl_cancels_the_pending_wrap: (3, 3, b"\x1b[2;1Habc\x1b[Fx") => ["x  ", "abc", "   "] @ (0, 1);
+    cnl_under_decom_stops_at_the_bottom_margin: (5, 3, b"\x1b[2;4r\x1b[?6h\x1b[2;2H\x1b[9Ex") => ["   ", "   ", "   ", "x  ", "   "] @ (3, 1);
+    cnl_inside_the_region_stops_at_the_bottom_margin: (5, 3, b"\x1b[2;4r\x1b[3;2H\x1b[9Ex") => ["   ", "   ", "   ", "x  ", "   "] @ (3, 1);
+    cpl_inside_the_region_stops_at_the_top_margin: (5, 3, b"\x1b[2;4r\x1b[3;2H\x1b[9Fx") => ["   ", "x  ", "   ", "   ", "   "] @ (1, 1);
+    cnl_below_the_region_stops_at_the_last_row: (5, 3, b"\x1b[2;3r\x1b[4;2H\x1b[9Ex") => ["   ", "   ", "   ", "   ", "x  "] @ (4, 1);
+    cpl_above_the_region_stops_at_row_zero: (5, 3, b"\x1b[3;4r\x1b[2;2H\x1b[9Fx") => ["x  ", "   ", "   ", "   ", "   "] @ (0, 1);
     cuf_zero_means_one: (1, 4, b"\x1b[0Cx") => [" x  "] @ (0, 2);
     vpa_sets_the_row: (3, 3, b"a\x1b[3dx") => ["a  ", "   ", " x "] @ (2, 2);
     decsc_decrc_restore_the_position: (2, 4, b"a\x1b7\x1b[2;4Hb\x1b8c") => ["ac  ", "   b"] @ (0, 2);

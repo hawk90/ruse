@@ -64,10 +64,11 @@ source and the loop multiplexing that renders it. The feature is intentionally s
 
 Terminal output lands in a **VT screen grid** (`apps/tui/src/term_grid.rs`): a `rows × cols` matrix of styled cells with a cursor, implementing
 `vte::Perform` so `Terminal::drain` feeds raw PTY bytes straight into the `vte` parser. Coverage: printable +
-wrap + CR/LF/BS/TAB; cursor `CUP`/`CUU`/`CUD`/`CUF`/`CUB`/`CHA`/`VPA` + save/restore (`DECSC`/`SCOSC` save the position, the pen,
+wrap + CR/LF/BS/TAB; cursor `CUP`/`CUU`/`CUD`/`CUF`/`CUB`/`CNL`/`CPL`/`CHA`/`VPA` + save/restore (`DECSC`/`SCOSC` save the position, the pen,
 DECOM and the charsets, as VT510 and xterm list them; `DECRC`/`SCORC` with nothing saved home the cursor and
 reset those, #1803; `CUU`/`CUD` stop at a scroll margin the cursor
-starts at or inside of, as VT510 and xterm do; libvterm does so only under DECOM); `SGR` (16 + bright
+starts at or inside of, as VT510 and xterm do; libvterm does so only under DECOM; `CNL`/`CPL` are
+`CUD`/`CUU` then column 0, #1821); `SGR` (16 + bright
 colors, truecolor, bold/underline/italic/reverse); erase `ED`/`EL`; **alt-screen** (`?1049h/l` — stash/restore
 the main screen) so vim/htop don't corrupt it; `IND`/`NEL`/`RI` scrolling (each, like LF, cancels a pending
 wrap); `?7` DECAWM (reset, a printable at the right margin overwrites the last column; a wrap already armed
