@@ -117,6 +117,9 @@ Source: microsoft/terminal; vtdn.dev; tmux-yank-osc52.
 | TERM-OSC52-1 | Clipboard **write** over terminal (critical for remote/tmux) | L1 | Equivalent | high |
 | TERM-OSC52-2 | Clipboard **read** — SECURITY: silent exfiltration; most terminals disable it | opt-in only, L2 | Equivalent | low |
 
+TERM-OSC52-1 write landed as a fallback in #625 slice 1 (no tool, or SSH; tmux passthrough; 1 MiB bound;
+[register-model.md §5](../design/register-model.md)); TERM-OSC52-2 read is not implemented.
+
 **⚠️ SEC-7 / TERMIN**: never assume read works; write→OS-clipboard fallback; read requires explicit
 confirmation/opt-in (architecture §10). This is Neovim's OSC-52 clipboard provider ([neovim.md](neovim.md) NVIM-PROV).
 

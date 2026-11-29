@@ -19,6 +19,19 @@
 //! on the calling thread, so no thread outlives a call. A read whose bytes are not UTF-8 also yields
 //! `None` rather than a lossily altered copy.
 //!
+//! **OSC 52 write fallback** (#625 slice 1, TERM-OSC52-1, D-026). Where no tool can write the clipboard,
+//! or ruse runs over SSH (`SSH_TTY` / `SSH_CONNECTION` set), where a tool would write the REMOTE host's
+//! clipboard, a write is also sent to the terminal as `OSC 52 ; c ; <base64> ST`, as nvim's
+//! `vim.ui.clipboard.osc52` sends it, so the terminal the user sits at sets its clipboard. Inside tmux
+//! (`TMUX` set) the same OSC follows wrapped in tmux's passthrough DCS, so it reaches the outer terminal
+//! under `set-clipboard on` (tmux takes the plain one) or `allow-passthrough on` (it forwards the wrapped
+//! one). The OSC body is bounded at [`OSC52_MAX`] (tmux's bound on one OSC string); longer text is not sent
+//! that way. The sequence is not written here: it waits in an [`Osc52Out`] that the session writes to the
+//! terminal before the next frame, so it never lands inside a frame. Reading over OSC 52 is not done: it is
+//! opt-in with a confirmation (SEC-7), a later slice. Unlike nvim, which picks OSC 52 only when no tool is
+//! found and the terminal reports it (DA1 `52`, or XTGETTCAP `Ms`), ruse sends it without asking: a
+//! terminal without OSC 52 ignores it.
+//!
 //! For v0 `*` and `+` are the SAME clipboard (the core routes both to one slot). That is exactly right on
 //! macOS/Windows; on X11 `*` is really the PRIMARY selection — an accepted, documented v0 divergence.
 
@@ -52,6 +65,65 @@ const TOOL_END: &crate::reap::Escalation = &[
     },
 ];
 
+/// The most an OSC 52 write may carry: its OSC body (`52;c;` and the base64 text) stays within tmux's 1 MiB
+/// bound on one OSC string (`INPUT_BUF_DEFAULT_SIZE`, the bound the terminal grid's `ChunkParser` keeps too).
+/// Longer text is not sent over OSC 52 at all: a cut copy would be worse than none.
+pub const OSC52_MAX: usize = 1 << 20;
+
+/// The OSC 52 bytes waiting for the session to write them to the terminal (#625). Only the last copy is
+/// kept: the clipboard holds one value, so a macro that copies a hundred times sends one sequence.
+#[derive(Clone, Debug, Default)]
+pub struct Osc52Out(std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>);
+
+impl Osc52Out {
+    fn put(&self, seq: Vec<u8>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(seq);
+    }
+
+    /// The pending sequence, if any, leaving none.
+    pub fn take(&self) -> Option<Vec<u8>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+
+    /// Write the pending sequence to `out` and flush. A failed write drops the copy, as a failed tool does.
+    pub fn flush_to(&self, out: &mut impl std::io::Write) {
+        if let Some(seq) = self.take() {
+            let _ = out.write_all(&seq).and_then(|()| out.flush());
+        }
+    }
+}
+
+/// The OSC 52 write of `bytes` to the clipboard (`c`), as nvim's `vim.ui.clipboard.osc52` sends it
+/// (`OSC 52 ; c ; <base64> ST`). With `tmux` the same OSC follows, BEL-ended, in tmux's passthrough DCS
+/// (`graphics::wrap_tmux`). `None` when the OSC body would pass [`OSC52_MAX`].
+#[must_use]
+pub fn osc52_sequence(bytes: &[u8], tmux: bool) -> Option<Vec<u8>> {
+    const PREFIX: &str = "52;c;";
+    if PREFIX.len() + bytes.len().div_ceil(3) * 4 > OSC52_MAX {
+        return None;
+    }
+    let body = format!("{PREFIX}{}", crate::graphics::base64(bytes));
+    let mut seq = format!("\x1b]{body}\x1b\\").into_bytes();
+    if tmux {
+        seq.extend(crate::graphics::wrap_tmux(
+            format!("\x1b]{body}\x07").as_bytes(),
+        ));
+    }
+    Some(seq)
+}
+
+/// Whether a clipboard write also goes out over OSC 52: when no tool can write the clipboard, or over SSH,
+/// where a tool writes the remote host's clipboard rather than the one at the user's terminal.
+fn wants_osc52(has_writer: bool, ssh: bool) -> bool {
+    !has_writer || ssh
+}
+
 /// A `(program, args)` clipboard command.
 type Tool = (&'static str, &'static [&'static str]);
 
@@ -63,6 +135,10 @@ pub struct SystemClipboard {
     reader: Option<Tool>,
     /// `(program, args)` that writes stdin to the clipboard, or `None` when no writer was found.
     writer: Option<Tool>,
+    /// Where a write's OSC 52 sequence waits for the session, when writes go out over OSC 52 too.
+    osc52: Option<Osc52Out>,
+    /// Inside tmux: the OSC 52 write is also sent through tmux's passthrough.
+    tmux: bool,
 }
 
 impl SystemClipboard {
@@ -70,16 +146,38 @@ impl SystemClipboard {
     /// gracefully when nothing is found (e.g. a headless CI box or a bare TTY).
     #[must_use]
     pub fn detect() -> SystemClipboard {
+        let env_set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+        let ssh = env_set("SSH_TTY") || env_set("SSH_CONNECTION");
+        Self::detect_tools().with_osc52(ssh, env_set("TMUX"))
+    }
+
+    /// The OSC 52 queue the session writes to the terminal, when writes go out over OSC 52.
+    #[must_use]
+    pub fn osc52(&self) -> Option<Osc52Out> {
+        self.osc52.clone()
+    }
+
+    /// This provider with the OSC 52 fallback turned on where [`wants_osc52`] says so.
+    fn with_osc52(mut self, ssh: bool, tmux: bool) -> SystemClipboard {
+        self.osc52 = wants_osc52(self.writer.is_some(), ssh).then(Osc52Out::default);
+        self.tmux = tmux;
+        self
+    }
+
+    /// The platform's tool pair, without the OSC 52 fallback.
+    fn detect_tools() -> SystemClipboard {
         if cfg!(target_os = "macos") {
             SystemClipboard {
                 reader: has("pbpaste").then_some(("pbpaste", &[])),
                 writer: has("pbcopy").then_some(("pbcopy", &[])),
+                ..SystemClipboard::default()
             }
         } else if cfg!(target_os = "windows") {
             SystemClipboard {
                 reader: has("powershell")
                     .then_some(("powershell", &["-NoProfile", "-Command", "Get-Clipboard"])),
                 writer: has("clip").then_some(("clip", &[])),
+                ..SystemClipboard::default()
             }
         } else {
             let env_set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
@@ -96,16 +194,19 @@ fn unix_backend(wayland: bool, x11: bool, has: impl Fn(&str) -> bool) -> SystemC
         SystemClipboard {
             reader: Some(("wl-paste", &["--no-newline"])),
             writer: Some(("wl-copy", &[])),
+            ..SystemClipboard::default()
         }
     } else if x11 && has("xclip") {
         SystemClipboard {
             reader: Some(("xclip", &["-selection", "clipboard", "-o"])),
             writer: Some(("xclip", &["-selection", "clipboard"])),
+            ..SystemClipboard::default()
         }
     } else if x11 && has("xsel") {
         SystemClipboard {
             reader: Some(("xsel", &["--clipboard", "--output"])),
             writer: Some(("xsel", &["--clipboard", "--input"])),
+            ..SystemClipboard::default()
         }
     } else {
         SystemClipboard::default()
@@ -119,8 +220,14 @@ impl Clipboard for SystemClipboard {
     }
 
     fn set(&self, bytes: &[u8]) {
+        if let Some(out) = &self.osc52 {
+            // Past the bound nothing goes over OSC 52; the tool, if any, still gets the text.
+            if let Some(seq) = osc52_sequence(bytes, self.tmux) {
+                out.put(seq);
+            }
+        }
         let Some(tool) = self.writer else {
-            return; // no clipboard tool → graceful no-op
+            return; // no clipboard tool: OSC 52 alone, or a graceful no-op
         };
         // The register's bytes as they are (#1736). A failed or timed-out copy leaves the clipboard as it
         // was; the register still holds the text.
@@ -441,6 +548,61 @@ mod tests {
         assert_eq!(writer(&c), None);
     }
 
+    /// #625: the OSC 52 write nvim's `vim.ui.clipboard.osc52` sends, and inside tmux the same OSC again in
+    /// tmux's passthrough DCS.
+    #[test]
+    fn osc52_sequence_is_nvims_and_adds_the_tmux_passthrough() {
+        assert_eq!(
+            osc52_sequence(b"hi\n", false).unwrap(),
+            b"\x1b]52;c;aGkK\x1b\\"
+        );
+        assert_eq!(
+            osc52_sequence(b"hi\n", true).unwrap(),
+            b"\x1b]52;c;aGkK\x1b\\\x1bPtmux;\x1b\x1b]52;c;aGkK\x07\x1b\\"
+        );
+        // Non-UTF-8 bytes go as they are (#1736).
+        assert_eq!(
+            osc52_sequence(b"\xff", false).unwrap(),
+            b"\x1b]52;c;/w==\x1b\\"
+        );
+    }
+
+    /// #625: the OSC body stays within tmux's 1 MiB bound; longer text is not sent at all.
+    #[test]
+    fn osc52_sequence_is_bounded() {
+        let fits = (OSC52_MAX - "52;c;".len()) / 4 * 3;
+        let seq = osc52_sequence(&vec![b'a'; fits], false).unwrap();
+        assert!(seq.len() - 4 <= OSC52_MAX, "the OSC body fits the bound");
+        assert!(osc52_sequence(&vec![b'a'; fits + 3], false).is_none());
+    }
+
+    /// #625: OSC 52 goes out when no tool can write the clipboard, or over SSH; a local tool alone otherwise.
+    #[test]
+    fn osc52_is_the_fallback_without_a_tool_and_under_ssh() {
+        let tool = || unix_backend(false, true, |p| p == "xclip");
+        assert!(tool().with_osc52(false, false).osc52().is_none());
+        assert!(tool().with_osc52(true, false).osc52().is_some());
+        let none = unix_backend(false, false, |_| false);
+        assert!(none.with_osc52(false, false).osc52().is_some());
+    }
+
+    /// #625: with no tool, a write queues its OSC 52 sequence for the session; only the last copy is kept,
+    /// and writing it empties the queue.
+    #[test]
+    fn a_write_queues_the_last_osc52_sequence_for_the_session() {
+        let c = unix_backend(false, false, |_| false).with_osc52(false, true);
+        let q = c.osc52().unwrap();
+        c.set(b"one");
+        c.set(b"hi\n");
+        let mut out = Vec::new();
+        q.flush_to(&mut out);
+        assert_eq!(out, osc52_sequence(b"hi\n", true).unwrap());
+        assert!(q.take().is_none());
+        // Past the bound nothing is queued.
+        c.set(&vec![b'a'; OSC52_MAX]);
+        assert!(q.take().is_none());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_hung_reader_is_killed_at_the_deadline() {
@@ -485,7 +647,7 @@ mod tests {
     fn non_utf8_clipboard_bytes_are_not_lossily_rewritten() {
         let c = SystemClipboard {
             reader: Some(("printf", &["\\377ok"])),
-            writer: None,
+            ..SystemClipboard::default()
         };
         assert_eq!(c.get(), None);
     }
