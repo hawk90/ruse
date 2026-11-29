@@ -113,3 +113,47 @@ fn a_selection_escape_in_terminal_normal_stays_in_terminal_normal() {
     ed.keys(&format!("{TO_NORMAL}:qa!\r"));
     assert_eq!(ed.exit_status(), 0);
 }
+
+// ---- A paste into a terminal whose child exited (#1832) -----------------------------------------------
+
+/// A bracketed paste of `XY`, as the host terminal sends it.
+const PASTE_XY: &[u8] = b"\x1b[200~XY\x1b[201~";
+
+/// nvim 0.12.6 (`nvim --clean`, probed over `--listen`): a paste into a terminal whose child exited is
+/// dropped without a message in Terminal mode, and the terminal stays open (a paste is not a key, so it
+/// does not close it). The next key closes it and is used up; the paste reaches no buffer.
+#[test]
+fn a_paste_after_exit_is_dropped_and_keeps_the_terminal() {
+    let dir = Scratch::new();
+    let (mut ed, file) = exited_terminal(&dir, "one\n");
+    ed.raw_chunks(&[PASTE_XY]);
+    assert!(
+        ed.rows().concat().contains("[Process exited 1]"),
+        "the paste closed the terminal: {:#?}",
+        ed.rows()
+    );
+    // `i` closes the terminal; were it closed already, `i` would insert `ay` before `one`.
+    ed.keys("i");
+    ed.keys("ay\u{1b}:w\r");
+    assert_eq!(support::wait_for_file(&file, b"oyne\n"), b"oyne\n");
+    ed.keys(":q\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// nvim: the same in Terminal-Normal after the exit: the paste is dropped and the buffer stays open in
+/// Terminal-Normal, so `:qa!` quits and the file is untouched.
+#[test]
+fn a_paste_after_exit_in_terminal_normal_is_dropped() {
+    let dir = Scratch::new();
+    let (mut ed, file) = exited_terminal(&dir, "one\n");
+    ed.keys(TO_NORMAL);
+    ed.raw_chunks(&[PASTE_XY]);
+    assert!(
+        ed.rows().concat().contains("[Process exited 1]"),
+        "the paste closed the terminal: {:#?}",
+        ed.rows()
+    );
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(std::fs::read(&file).unwrap(), b"one\n");
+}

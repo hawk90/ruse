@@ -188,7 +188,8 @@ grid **and** `ioctl(TIOCSWINSZ)`s the PTY so the child reflows.
 
 The terminal is a first-class workspace buffer: `:te[rminal] [{cmd}]` creates an empty placeholder `Document`
 named as nvim names it, `term://{cwd}//{pid}:{cmd}` (the cwd with `~` for the home directory; `{cmd}` is
-`'shell'` without a command), focuses it, enters `Mode::Terminal`. The child is `'shell'` alone, or with a
+the command as typed, or without one only the shell's program as exec found it on `PATH`, so `'shell'`
+`sh -l` gives `:/bin/sh`, #1832), focuses it, enters `Mode::Terminal`. The child is `'shell'` alone, or with a
 command `'shell'` `'shellcmdflag'` `{cmd}`, both options split into words as nvim's `shell_build_argv` does
 (`shell::Shell::argv`, #628); `%`/`#` in `{cmd}` expand, `|` is part of it, and an empty `'shell'` is E91.
 The shell-outs (`:!`, `:r !`, `:w !`, the filters, `'formatprg'`/`'equalprg'`) run through the same argv. Modes are per-view (VS-OBL-1): `Mode::Terminal` forwards keys to the PTY;
@@ -223,7 +224,9 @@ supported.
 char (`ICH`/`DCH`/`ECH`) are in, so region-scrolling apps (less, vim, git log, tmux) render correctly. Still
 deferred: the scrollback **paging UI**, mouse reporting, sixel. A bracketed paste in Terminal or
 Terminal-Normal mode goes to the child (#600): ESC and C1 controls are dropped, and it is wrapped in
-`CSI 200 ~`/`CSI 201 ~` only when the child enabled mode 2004 (tracked by the grid).
+`CSI 200 ~`/`CSI 201 ~` only when the child enabled mode 2004 (tracked by the grid). Once the child has
+exited, a paste is dropped without a message and, unlike a key, does not close the terminal (nvim 0.12.6,
+#1832).
 
 ## Determinism boundary (F-022)
 

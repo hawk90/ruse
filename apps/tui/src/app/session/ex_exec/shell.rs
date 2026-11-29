@@ -131,8 +131,12 @@ impl Session {
                     if cmd.is_none() {
                         term.set_plain_shell(exec_argv_line(&argv));
                     }
-                    let shown = cmd.as_deref().unwrap_or(&ed.files.shell.program);
-                    let name = term_name(term.pid(), shown);
+                    // nvim names a plain `:terminal` by the program exec ran alone, not by the whole
+                    // `'shell'` (#1832); with a command, by the command as typed.
+                    let shown = cmd
+                        .clone()
+                        .unwrap_or_else(|| exec_argv_line(&argv[..argv.len().min(1)]));
+                    let name = term_name(term.pid(), &shown);
                     let id = ed.ws.add_buffer(Vec::new(), Some(name));
                     ed.ws.focus_buffer(id);
                     terminals.insert(id, term);
@@ -199,7 +203,8 @@ impl Session {
 }
 
 /// nvim's terminal buffer name, `term://{cwd}//{pid}:{cmd}`, the working directory with the home directory
-/// written `~` (`:help terminal-start`). `{cmd}` is the command as typed, or `'shell'` without one.
+/// written `~` (`:help terminal-start`). `{cmd}` is the command as typed, or without one the shell's
+/// program as exec found it on `PATH` (nvim 0.12.6: `'shell'` `sh -l` names it `:/bin/sh`, #1832).
 #[cfg(unix)]
 fn term_name(pid: u32, cmd: &str) -> String {
     let cwd = std::env::current_dir()
@@ -340,5 +345,32 @@ mod terminal_close_tests {
         let (shown, kept) = run("true", "", false);
         assert!(kept);
         assert_eq!(shown, vec!["term"]);
+    }
+
+    /// The name of the terminal `:terminal{arg}` opens under `'shell'` `shell` (escaped for `:set`).
+    fn name_of(shell: &str, arg: &str) -> String {
+        let mut h = Headless::vim("a\n");
+        h.keys(&format!(":set shell={shell}<CR>"));
+        h.keys(&format!(":terminal{arg}<CR>"));
+        let ws = h.workspace();
+        ws.buffer_name(ws.focused_buffer())
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// #1832, nvim 0.12.6 (`nvim --clean`, `:echo bufname()`): a plain `:terminal` is named by the
+    /// shell's program as exec found it, without its arguments: `'shell'` `sleep 30` and `/bin/sleep 30`
+    /// both give `:/bin/sleep` (on macOS). A command keeps the command as typed.
+    #[test]
+    fn a_plain_terminal_is_named_by_the_resolved_program_alone() {
+        let Some(sleep) = path_of("sleep") else {
+            return;
+        };
+        for shell in ["sleep\\ 30".to_owned(), format!("{sleep}\\ 30")] {
+            let name = name_of(&shell, "");
+            assert!(name.ends_with(&format!(":{sleep}")), "{shell}: {name}");
+        }
+        let name = name_of(&format!("{sleep}\\ 30"), " sleep 30");
+        assert!(name.ends_with(":sleep 30"), "{name}");
     }
 }
