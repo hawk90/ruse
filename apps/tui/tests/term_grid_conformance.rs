@@ -223,6 +223,22 @@ fixtures! {
     designator_with_final_m_is_not_ri: (3, 6, b"\x1b[3;4H\x1b7\x1b[2;2H\x1b(Mx") => ["      ", " x    ", "      "] @ (1, 2);
     designator_with_final_c_is_not_ris: (3, 6, b"ab\x1b[2;2H\x1b(cx") => ["ab    ", " x    ", "      "] @ (1, 2);
 
+    // --- the DEC special graphics charset (#1802), checked against libvterm (nvim 0.12.6 `:terminal`) ---
+    dec_special_graphics_maps_0x60_to_0x7e:
+        (2, 40, b"\x1b(0_`abcdefghijklmnopqrstuvwxyz{|}~\x1b(Bq") => ["_◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│⩽⩾π≠£·q       ", "                                        "] @ (0, 33);
+    dec_special_graphics_leaves_other_ascii: (1, 10, b"\x1b(0ABC^]0\x1b(B") => ["ABC^]0    "] @ (0, 6);
+    dec_special_graphics_leaves_non_ascii: (1, 10, "\x1b(0éq".as_bytes()) => ["é─        "] @ (0, 2);
+    so_and_si_select_g1_and_g0: (1, 10, b"\x1b)0a\x0eq\x0fq") => ["a─q       "] @ (0, 3);
+    so_with_g1_undesignated_prints_ascii: (1, 10, b"\x0eq\x0fq") => ["qq        "] @ (0, 2);
+    so_from_a_special_g0_to_an_ascii_g1: (1, 10, b"\x1b(0q\x0eq\x0fq") => ["─q─       "] @ (0, 3);
+    g2_and_g3_designators_are_ignored: (1, 10, b"\x1b*0q\x1b+0q") => ["qq        "] @ (0, 2);
+    ris_resets_the_charsets: (1, 10, b"\x1b(0\x1b)0\x0e\x1bcq") => ["q         "] @ (0, 1);
+    alt_screen_starts_with_the_main_charsets: (2, 10, b"\x1b(0\x1b[?1049hq") => ["─         ", "          "] @ (0, 1);
+    // Each screen keeps its own charsets: leaving the alternate screen restores the main screen's, as
+    // xterm's `?1049` does by DECRC. libvterm keeps one set for both screens.
+    leaving_the_alt_screen_restores_the_main_charsets:
+        (2, 10, b"q\x1b[?1049h\x1b(0q\x1b[?1049lq") => ["qq        ", "          "] @ (0, 2);
+
     // --- wide glyphs and combining marks (#780, #782) ---
     wide_glyph_takes_two_columns: (1, 4, "中a".as_bytes()) => ["中a "] @ (0, 3);
     wide_glyph_at_the_last_column_wraps_first: (2, 3, "ab中".as_bytes()) => ["ab ", "中 "] @ (1, 2);
