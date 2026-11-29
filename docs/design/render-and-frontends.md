@@ -143,8 +143,15 @@ on explicit events (resize to a new terminal, user override change, reconnect).
 > first (nvim's `autowrite_all`); CTRL-Z runs `:stop` after dropping an armed operator and count and ending
 > Visual (`nv_suspend`); Emacs saves nothing. As in nvim, the files are not checked again on resume. A group
 > the kernel does not let stop (an orphaned one, e.g. `exec ruse` as a session leader) returns at once and
-> just redraws. An external SIGTSTP is not handled yet: the default action stops ruse with the terminal still
-> raw (follow-up to #988).
+> just redraws.
+>
+> **External SIGTSTP (#1793), a deliberate divergence from nvim:** a raw terminal never sends SIGTSTP, so it
+> only comes from outside (`kill -TSTP`, a job-control tool). nvim v0.12.6 ignores it (its TUI stays running);
+> Vim 9.1 suspends as for CTRL-Z, the terminal restored first, as `:stop!` (no `'autowrite'`). ruse follows
+> Vim: `signals.rs` catches SIGTSTP with an async-signal-safe handler that sets a flag and wakes the loop
+> (SIGWINCH), and the loop suspends through `TermGuard::suspend`. `signals::stop_process_group` puts SIGTSTP
+> back to its default action for its `kill(0, SIGTSTP)` and handles it again once continued. A SIGTSTP
+> ignored when ruse started stays ignored (Vim's `ignore_sigtstp`).
 
 ## 5. The Transformation Pipeline (each stage dumpable)
 

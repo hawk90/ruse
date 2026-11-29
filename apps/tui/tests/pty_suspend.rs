@@ -130,3 +130,45 @@ fn a_suspend_that_cannot_stop_redraws_at_once() {
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
 }
+
+/// An external SIGTSTP (#1793, `kill -TSTP`) suspends as CTRL-Z does, as Vim 9.1 does it: the terminal is
+/// restored before the stop and entered again on SIGCONT. Like Vim's (`ex_stop` with `forceit`), it is
+/// `:stop!`: `'autowrite'` writes nothing. nvim 0.12.6 ignores the signal; ruse follows Vim on purpose.
+#[test]
+fn an_external_sigtstp_suspends_with_the_terminal_restored() {
+    let dir = Scratch::new();
+    let file = dir.file("a.txt", b"hello\n");
+    let (mut ed, mut job) = Editor::start_job(&dir, &[Path::new("a.txt")]);
+    ed.wait_for("hello");
+    ed.keys(":set aw\rx");
+    ed.wait_for("ello");
+    for round in 0..2 {
+        let mark = ed.mark();
+        // SAFETY: a plain kill to the job's pid, which the leader has not reported ended.
+        unsafe {
+            libc::kill(job.pid, libc::SIGTSTP);
+        }
+        assert_eq!(
+            job.next_report(REPORT_WAIT),
+            Some(b'S'),
+            "round {round}: ruse stopped"
+        );
+        let out = ed.wait_for_after(mark, LEAVE_ALT);
+        assert!(out[mark..].contains(SHOW_CURSOR), "the cursor is shown");
+        assert!(
+            !raw(&ed.slave_termios()),
+            "round {round}: the shell gets a cooked terminal"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"hello\n", "no autowrite");
+        let mark = ed.mark();
+        job.signal_group(libc::SIGCONT);
+        let out = ed.wait_for_after(mark, "ello");
+        assert!(
+            out[mark..].contains(ENTER_ALT),
+            "the alternate screen again"
+        );
+        assert!(raw(&ed.slave_termios()), "round {round}: raw again");
+    }
+    ed.keys(":q!\r");
+    assert_eq!(ed.exit_status(), 0);
+}

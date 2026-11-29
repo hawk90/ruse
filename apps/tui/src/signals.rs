@@ -12,6 +12,9 @@
 //! on `WouldBlock`), and a long-running command can hold the loop too. If the exit path has not started
 //! [`GRACE`] after the signal, the watchdog journals every modified buffer itself, restores what it can of
 //! the terminal and re-raises.
+//!
+//! An external SIGTSTP (#1793) is not fatal: its handler sets a flag and wakes the loop the same way, and
+//! the loop suspends through the terminal guard ([`take_stop_request`]).
 
 #[cfg(unix)]
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -56,17 +59,74 @@ pub fn install() {
         ONCE.call_once(|| {
             start_watchdog();
             for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
-                // SAFETY: a zeroed sigaction is a valid starting value on every unix libc; the handler is
-                // an `extern "C" fn(c_int)` that does only async-signal-safe work, and every pointer is valid.
-                unsafe {
-                    let mut sa: libc::sigaction = std::mem::zeroed();
-                    sa.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
-                    sa.sa_flags = libc::SA_RESTART;
-                    libc::sigemptyset(&mut sa.sa_mask);
-                    libc::sigaction(sig, &sa, std::ptr::null_mut());
-                }
+                set_handler(sig, on_signal);
             }
+            install_stop();
         });
+    }
+}
+
+/// Point `sig` at `handler`, restarting interrupted system calls.
+#[cfg(unix)]
+fn set_handler(sig: libc::c_int, handler: extern "C" fn(libc::c_int)) {
+    // SAFETY: a zeroed sigaction is a valid starting value on every unix libc; the handler is an
+    // `extern "C" fn(c_int)` that does only async-signal-safe work, and every pointer is valid.
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = handler as libc::sighandler_t;
+        sa.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut sa.sa_mask);
+        libc::sigaction(sig, &sa, std::ptr::null_mut());
+    }
+}
+
+/// An external SIGTSTP (`kill -TSTP`) asked for a suspend that the session loop has not run yet (#1793).
+#[cfg(unix)]
+static STOP_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// [`on_stop`] handles SIGTSTP: false when it was ignored at start, which is then kept (Vim's
+/// `ignore_sigtstp`).
+#[cfg(unix)]
+static STOP_HANDLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn on_stop(_: libc::c_int) {
+    // Async-signal-safe only: an atomic, getpid and kill. The SIGWINCH wakes the loop, as in `on_signal`.
+    STOP_ASKED.store(true, Ordering::SeqCst);
+    // SAFETY: getpid and kill are async-signal-safe.
+    unsafe {
+        libc::kill(libc::getpid(), libc::SIGWINCH);
+    }
+}
+
+/// Catch SIGTSTP (#1793) unless it was ignored when ruse started. A raw terminal never sends it (no
+/// `ISIG`), so it only comes from outside, `kill -TSTP` or a job-control tool. Vim 9.1 then suspends as for
+/// CTRL-Z, the terminal restored first; nvim 0.12.6 ignores it. ruse follows Vim: the default action
+/// would stop ruse with the terminal left raw.
+#[cfg(unix)]
+fn install_stop() {
+    // SAFETY: reads the current disposition into a valid out-struct; nothing is changed.
+    let ignored = unsafe {
+        let mut old: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(libc::SIGTSTP, std::ptr::null(), &mut old) == 0
+            && old.sa_sigaction == libc::SIG_IGN
+    };
+    if !ignored {
+        set_handler(libc::SIGTSTP, on_stop);
+        STOP_HANDLED.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Whether an external SIGTSTP asked for a suspend since the last call (#1793). The session loop then
+/// suspends as `:stop!` does, through the terminal guard.
+pub fn take_stop_request() -> bool {
+    #[cfg(unix)]
+    {
+        STOP_ASKED.swap(false, Ordering::SeqCst)
+    }
+    #[cfg(not(unix))]
+    {
+        false
     }
 }
 
@@ -137,12 +197,25 @@ pub fn pending() -> Option<i32> {
 /// it is continued. nvim's `tui_suspend` does the same `kill(0, SIGTSTP)`: the whole foreground job stops, so
 /// the language servers ruse started stop with it, and the shell's `fg` continues them all. A group the
 /// kernel does not let stop (an orphaned one, such as a session leader's) returns at once. The caller has
-/// restored the terminal first: raw mode keeps the terminal from sending the signal itself.
+/// restored the terminal first: raw mode keeps the terminal from sending the signal itself. While ruse
+/// handles SIGTSTP itself (#1793), it goes back to its default action for the stop and is handled again
+/// once continued.
 pub fn stop_process_group() {
     #[cfg(unix)]
-    // SAFETY: a plain kill to this process's own group with a valid signal number.
-    unsafe {
-        libc::kill(0, libc::SIGTSTP);
+    {
+        let handled = STOP_HANDLED.load(Ordering::SeqCst);
+        // SAFETY: `signal` with a valid number and the default action, then a plain kill to this process's
+        // own group. POSIX delivers a signal sent to the calling process before `kill` returns, so the
+        // process has stopped and been continued before the handler is set again.
+        unsafe {
+            if handled {
+                libc::signal(libc::SIGTSTP, libc::SIG_DFL);
+            }
+            libc::kill(0, libc::SIGTSTP);
+        }
+        if handled {
+            set_handler(libc::SIGTSTP, on_stop);
+        }
     }
 }
 

@@ -110,10 +110,10 @@ pub(crate) fn run(
         if crate::signals::pending().is_some() {
             break;
         }
-        // `:suspend`, CTRL-Z, Emacs `C-z` (#988): stopped until the shell's `fg`, then a full repaint at the
-        // size the terminal has now (it may have been resized meanwhile). As in nvim, the files are not
-        // checked again on resume.
-        if std::mem::take(&mut s.suspend) {
+        // `:suspend`, CTRL-Z, Emacs `C-z` (#988), or an external SIGTSTP (#1793, Vim 9.1's `:stop!`: no
+        // `'autowrite'`; its handler wakes the loop with a resize event; `|` takes both): stopped until the
+        // shell's `fg`, then a full repaint at the current size. As in nvim, files are not checked on resume.
+        if std::mem::take(&mut s.suspend) | crate::signals::take_stop_request() {
             painter.suspend(&mut out, &guard)?;
             // nvim's resume redraws an empty message line; an error stays.
             if !s.ed.status.is_error() {
