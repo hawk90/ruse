@@ -11,7 +11,8 @@ status: draft
 
 # Terminal buffer (F-011) — design
 
-Status: **slices 1–2 landed** (unix VT grid). Slices 2b/3/4 planned. Owner capability: `CAP-TERMINAL`,
+Status: **slices 1–2 landed** (unix VT grid), **2b partly** (scroll regions, insert/delete, Terminal-Normal
+over the scrollback; mouse reporting is still to come). Slices 3/4 planned. Owner capability: `CAP-TERMINAL`,
 dependencies `DEP-PTY` (libc/forkpty) + `DEP-TERM-PARSER` (the `vte` crate). Spec: `spec/PRD.yaml` F-011.
 
 ## Why
@@ -24,12 +25,13 @@ source and the loop multiplexing that renders it. The feature is intentionally s
 ## The async seam (slice 1)
 
 ```
- forkpty (libc)          reader std::thread            session (main loop)
- ┌──────────┐  master fd  ┌───────────────┐  Vec<u8>   ┌──────────────────────────┐
- │  $SHELL  │◀───write────│  read()→Sender │──mpsc────▶│ terminals: DocumentId →  │
- │  (child) │────output──▶│                │           │   Terminal (drain →      │
- └──────────┘             └───────────────┘            │   vte → Grid)            │
-                                                        └──────────────────────────┘
+ forkpty (libc)        reader / writer threads             session (main loop)
+ ┌──────────┐ master fd ┌──────────────────────┐ Vec<u8>   ┌──────────────────────────────┐
+ │ 'shell'  │────out───▶│ poll+read → SyncSend │─bounded──▶│ terminals: DocumentId →      │
+ │ (child)  │           │  (64 chunks ≤ 4 KiB) │ channel   │   Terminal (drain, budgeted  │
+ │          │◀───in─────│ poll+write ← queue   │◀──────────│   → ChunkParser → vte → Grid)│
+ └──────────┘           │  (64 KiB bound)      │ keys,     │   grid replies → queue       │
+                        └──────────────────────┘ replies   └──────────────────────────────┘
 ```
 
 - **PTY** (`apps/tui/src/pty.rs`, unix-only): `UnixPty::spawn(argv)` uses `libc::forkpty` — the argv `CString`s are
@@ -40,10 +42,18 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   the filters, the clipboard tools, language servers and the remote agent spawn through
   `std::process::Command`, which resets only SIGPIPE and the mask, so a signal ignored when ruse started
   (`nohup`) would still reach them; a `pre_exec` hook makes the same async-signal-safe reset there (#1819).
+  The shell-outs and the filters also start in a new session (`child_signals::new_session`, `setsid`,
+  #1837), so they have no controlling terminal: a read of `/dev/tty` fails at once instead of stopping on
+  `SIGTTIN`, as nvim's `:!` does, and the shell leads the process group a CTRL-C cancel signals.
   Both paths share `apps/tui/src/child_signals.rs`.
-  A dedicated reader thread streams master-fd output over an `mpsc` channel; the channel
-  disconnects on EOF (child exit). `Drop` wakes and joins the reader, closes the master, sends `SIGHUP`, and
-  hands the child to one process-wide reaper thread (`apps/tui/src/reap.rs`, shared with the shell-outs and
+  A dedicated reader thread reads the master in chunks of at most `pty::READ_CHUNK` (4 KiB) and sends
+  them over a bounded `sync_channel` of `pty::CHANNEL_CHUNKS` (64) chunks, so a flooding child queues at
+  most 256 KiB ahead of the editor (#770, #1759); on a full channel the reader waits (re-checking every
+  10 ms whether to stop), the kernel's PTY buffer fills, and the child blocks in `write`. The channel
+  disconnects on EOF (child exit). `Drop` closes the outgoing queue and the wake pipe, which wakes the
+  reader's and the writer's `poll` even while another process still holds the slave open, joins both
+  threads, closes the master, hangs up the child's process group (`SIGHUP`), and hands it to one
+  process-wide reaper thread (`apps/tui/src/reap.rs`, shared with the shell-outs and
   the clipboard tools, #1774), so closing a terminal (`:bd!`) never waits on the child (#1775). As in nvim (`proc_stop`, `children_kill_cb`, `KILL_TIMEOUT_MS`), the reaper sends `SIGTERM` to a child still there after 2 s and `SIGKILL` after 2 s more (#1788), reaps it (`waitpid`), and gives up after 2 s
   more (an unkillable zombie leaks rather than holding the reaper). At exit the editor waits for the reaper
   (`pty::finish_reaping`) so no child outlives it. A failure after `forkpty` (the master clone, the reader
@@ -73,7 +83,10 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   `argv[0]` are built before the fork; the child tries `execve` on each candidate in turn, as `execvp`
   would.
 - **Terminal state** (`apps/tui/src/term_buffer.rs`): a session-side `Terminal` owns the PTY, the receiver,
-  and a VT `Grid` with a **bounded** scrollback. `drain()` feeds pending output to the `vte` parser, which drives the grid.
+  a `ChunkParser` and a VT `Grid` with a **bounded** scrollback. `drain()` feeds pending output through the
+  `ChunkParser` (which drives `vte`, which drives the grid) within `DRAIN_BUDGET` (64 KiB or 8 ms a tick,
+  fed in 256-byte slices so the time cap can stop a tick inside a chunk; a partly fed chunk is kept for the
+  next tick), then writes the grid's queued replies to the child (#770, #1759, #1780).
   The `[Process exited N]` notice (nvim's text, #1818: `N` is the exit code, or 128 plus the signal that
   killed the child) is drawn once the output backlog has drained and the child has exited, but `is_running()` (asked by
   `confirm-kill-processes`) reports the child itself: `UnixPty::has_exited` checks it with `waitid(WNOWAIT)`
@@ -97,7 +110,10 @@ source and the loop multiplexing that renders it. The feature is intentionally s
 ## VT grid model (slice 2)
 
 Terminal output lands in a **VT screen grid** (`apps/tui/src/term_grid.rs`): a `rows × cols` matrix of styled cells with a cursor, implementing
-`vte::Perform` so `Terminal::drain` feeds raw PTY bytes straight into the `vte` parser. Coverage: printable +
+`vte::Perform`; `Terminal::drain` feeds raw PTY bytes to it through `ChunkParser` (`term_grid/chunk.rs`, #1765),
+which never ends a `vte` call inside a UTF-8 sequence (vte 0.15 loses bytes there), marks a lone 0x80..0x9F
+byte so the grid prints U+FFFD for it (#1750), and bounds an OSC (below), so a stream split anywhere gives
+the grid what one feed gives. Coverage: printable +
 wrap + CR/LF/BS/TAB; cursor `CUP`/`CUU`/`CUD`/`CUF`/`CUB`/`CNL`/`CPL`/`CHA`/`VPA` + save/restore (`DECSC`/`SCOSC` save the position, the pen,
 DECOM and the charsets, as VT510 and xterm list them; `DECRC`/`SCORC` with nothing saved home the cursor and
 reset those, #1803; `CUU`/`CUD` stop at a scroll margin the cursor
@@ -194,6 +210,9 @@ the command as typed, or without one only the shell's program as exec found it o
 `sh -l` gives `:/bin/sh`, #1832), focuses it, enters `Mode::Terminal`. The child is `'shell'` alone, or with a
 command `'shell'` `'shellcmdflag'` `{cmd}`, both options split into words as nvim's `shell_build_argv` does
 (`shell::Shell::argv`, #628); `%`/`#` in `{cmd}` expand, `|` is part of it, and an empty `'shell'` is E91.
+The options are the config keys `editor.shell` (default `$SHELL`, else `sh`) and `editor.shellcmdflag`
+(default `-c`), set at runtime with `:set sh` / `:set shcf`; both are `security_locked`, so a workspace
+config cannot set them (INV-TRUST-1).
 The shell-outs (`:!`, `:r !`, `:w !`, the filters, `'formatprg'`/`'equalprg'`) run through the same argv. Modes are per-view (VS-OBL-1): `Mode::Terminal` forwards keys to the PTY;
 `CTRL-\ CTRL-N` drops to `Mode::TerminalNormal`, the normal grammar over the terminal's lines (below);
 `i`/`a`/`A` resume Terminal unless they are the argument of a pending command (`"a`, `fa`).
