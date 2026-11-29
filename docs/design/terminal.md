@@ -34,7 +34,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
 
 - **PTY** (`apps/tui/src/pty.rs`, unix-only): `UnixPty::spawn(argv)` uses `libc::forkpty` — the argv `CString`s are
   built in the parent so nothing between fork and exec allocates (async-signal-safety; the editor may already
-  be multi-threaded). Before `execvp` the child puts every signal back to its default action and empties
+  be multi-threaded). Before `execve` the child puts every signal back to its default action and empties
   its signal mask (#1796), as libuv does for an nvim job: an ignored signal and the mask survive exec, and
   the Rust runtime ignores SIGPIPE, so `yes | head` would otherwise never kill its producer. The shell-outs,
   the filters, the clipboard tools, language servers and the remote agent spawn through
@@ -58,6 +58,20 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   queries, #1780) drops them silently. nvim queues without a bound (libuv), so it shows no such notice.
   `Drop` closes the queue and wakes the writer with the reader.
   `Pty` is a trait so a future Windows ConPTY impl (slice 3) slots in without touching the session.
+- **Child environment** (`apps/tui/src/pty/child_env.rs`, #1804): the child talks to the grid, not to the
+  terminal ruse runs in, so it does not inherit the outer `TERM` (`tmux-256color`, `xterm-kitty`, ...). As
+  nvim 0.12.6 does for `:terminal` (`create_environment`, `eval/funcs.c`), it gets `TERM=xterm-256color`:
+  the grid implements that entry's cursor, erase, insert/delete, scroll-region, alt-screen and 256-color
+  SGR sequences, and the key encoder sends its keys. It gets `COLORTERM=truecolor` because the grid keeps
+  24-bit SGR colors and the renderer always paints them (nvim sets it when `'termguicolors'` is on). It
+  gets `RUSE=<the editor's pid>` as the nested-instance marker, ruse's counterpart of nvim's `NVIM` (which
+  holds the server address; ruse has no server); a later server address would get a variable of its own.
+  `COLUMNS`, `LINES`, `TERMCAP` and `COLORFGBG` describe the outer terminal and are dropped, as nvim drops
+  them; every other variable is inherited. The one part of `xterm-256color` the grid does not implement
+  yet is mouse reporting (`kmous`); `indn`/`rin`, `smir`/`rmir`, `rep`, `flash` and `dim`/`blink`/`invis`
+  are covered (#1844, below). The environment, `KEY=VALUE` strings and the `PATH` candidates for
+  `argv[0]` are built before the fork; the child tries `execve` on each candidate in turn, as `execvp`
+  would.
 - **Terminal state** (`apps/tui/src/term_buffer.rs`): a session-side `Terminal` owns the PTY, the receiver,
   and a VT `Grid` with a **bounded** scrollback. `drain()` feeds pending output to the `vte` parser, which drives the grid.
   The `[Process exited N]` notice (nvim's text, #1818: `N` is the exit code, or 128 plus the signal that
@@ -121,7 +135,7 @@ tracks (`?1`, `?5`, `?6`, `?7`, `?25`, `?47`/`?1047`/`?1049`, `?2004`; any other
 recognized") and for ANSI mode 4, IRM (any other ANSI mode answers 0; xterm answers ANSI DECRQM this way,
 libvterm not at all), and OSC 10/11 `?` with the default colours ruse's UI assumes (nvim's dark `Normal`,
 `rgb:e0e0/e2e2/eaea` on `rgb:1414/1616/1b1b`), ended with the query's own BEL or ST. An OSC cut at the cap is
-never answered. Not answered: DA3, XTGETTCAP (ruse sets no `TERM` of its own to answer from), XTVERSION,
+never answered. Not answered: DA3, XTGETTCAP (the grid keeps no terminfo to answer from), XTVERSION,
 DECRQSS and the kitty keyboard query (the grid speaks no kitty key protocol). The answers wait in a queue
 bounded at 4 KiB (a reply that does not fit is dropped whole); `Terminal::drain` writes it to the PTY after
 each drain tick.
