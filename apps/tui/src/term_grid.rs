@@ -5,7 +5,7 @@
 //!
 //! Scope (slice 2): printable + wrap + CR/LF/BS/TAB; cursor CUP/CUU/CUD/CUF/CUB/CHA/VPA + save/restore; SGR
 //! (16 + bright colors, truecolor, bold/underline/italic/reverse); erase ED/EL; alt-screen (`?1049h/l`);
-//! RI/index scrolling; `?25` cursor visibility; settable tab stops (HTS/TBC/CHT/CBT); DECALN. Deferred to 2b: scrollback PAGING UI (rows accumulate here),
+//! RI/index scrolling; `?25` cursor visibility; settable tab stops (HTS/TBC/CHT/CBT); DECALN; DECOM; answers to DA/DSR/CPR/DECRQM/OSC 10/11 queries (`reply.rs`). Deferred to 2b: scrollback PAGING UI (rows accumulate here),
 //! scroll regions, insert/delete char/line, mouse. `vte` decodes UTF-8 itself, so `print` receives `char`.
 
 #![cfg(unix)]
@@ -19,6 +19,7 @@ use vte::{Params, Perform};
 use crate::screen::CellStyle;
 
 mod chunk;
+mod reply;
 pub use chunk::ChunkParser;
 #[cfg(test)]
 use chunk::{incomplete_utf8_tail, OscTrack};
@@ -118,6 +119,12 @@ pub struct Grid {
     /// executes such a byte as an 8-bit C1 control; xterm in UTF-8 mode does not take 8-bit C1 and prints
     /// U+FFFD for the malformed byte, so [`Grid::execute`] prints that while this is set (#1750).
     lone_c1: bool,
+    /// DECOM (`CSI ? 6 h`): cursor rows are relative to the scroll region and stay inside it (#1780).
+    origin: bool,
+    /// [`ChunkParser`] cut the current OSC at its cap, so [`Grid::osc_dispatch`] must not act on it (#1779).
+    osc_cut: bool,
+    /// Answers to the child's queries, waiting for [`Grid::take_replies`] (#1780).
+    replies: reply::Replies,
 }
 
 /// The saved main-screen state during alternate-screen mode.
@@ -149,6 +156,9 @@ impl Grid {
             bracketed_paste: false,
             tabs: (0..cols as usize).map(default_tab_stop).collect(),
             lone_c1: false,
+            origin: false,
+            osc_cut: false,
+            replies: reply::Replies::default(),
         }
     }
 
@@ -164,6 +174,45 @@ impl Grid {
 
     pub fn cursor_visible(&self) -> bool {
         self.cursor_visible
+    }
+
+    /// The answers to the child's queries since the last call, for the PTY writer (#1780). Bounded: see
+    /// `reply::REPLY_MAX`.
+    pub fn take_replies(&mut self) -> Vec<u8> {
+        self.replies.take()
+    }
+
+    /// The row a cursor-addressing row parameter (1-based) lands on: relative to and clamped inside the
+    /// scroll region under DECOM, else to the screen.
+    fn address_row(&self, row: u16) -> u16 {
+        let row = row.max(1) - 1;
+        if self.origin {
+            self.scroll_top.saturating_add(row).min(self.scroll_bottom)
+        } else {
+            row.min(self.rows - 1)
+        }
+    }
+
+    /// Home the cursor: the scroll region's top-left under DECOM, else the screen's.
+    fn home(&mut self) {
+        self.cx = 0;
+        self.cy = if self.origin { self.scroll_top } else { 0 };
+        self.wrap_next = false;
+    }
+
+    /// Set (`h`) or reset (`l`) DEC private mode `mode`.
+    fn set_dec_mode(&mut self, mode: u16, on: bool) {
+        match mode {
+            1049 | 1047 | 47 if on => self.enter_alt_screen(),
+            1049 | 1047 | 47 => self.leave_alt_screen(),
+            25 => self.cursor_visible = on,
+            2004 => self.bracketed_paste = on,
+            6 => {
+                self.origin = on;
+                self.home();
+            }
+            _ => {}
+        }
     }
 
     /// Whether the child enabled bracketed paste (DEC private mode 2004).
@@ -570,6 +619,7 @@ impl Grid {
         self.wrap_next = false;
         self.cursor_visible = true;
         self.bracketed_paste = false;
+        self.origin = false;
         self.tabs = (0..self.cols as usize).map(default_tab_stop).collect();
         self.cells = blank_screen(self.rows, self.cols);
     }
@@ -748,20 +798,25 @@ impl Perform for Grid {
 
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], _ignore: bool, action: char) {
         // The parser collects a private marker (`?`, `>`, `=`, `<`) and intermediate bytes (` `, `!`, `$`, …)
-        // into `intermediates`. The only such form handled is `CSI ? … h|l` (DECSET/DECRST); any other is a
-        // different control and must not run as the plain CSI — `CSI > 4 ; 2 m` (XTMODKEYS) is not SGR
-        // underline, `CSI > 1 u` (kitty keyboard) is not restore-cursor (#776).
-        if !intermediates.is_empty() && !(intermediates == b"?" && matches!(action, 'h' | 'l')) {
+        // into `intermediates`. The only such forms handled are the queries (`reply.rs`) and `CSI ? … h|l`
+        // (DECSET/DECRST); any other is a different control and must not run as the plain CSI —
+        // `CSI > 4 ; 2 m` (XTMODKEYS) is not SGR underline, `CSI > 1 u` (kitty keyboard) is not
+        // restore-cursor (#776).
+        let ps: Vec<u16> = params.iter().flatten().copied().collect();
+        if self.answer_csi(&ps, intermediates, action) {
             return;
         }
-        let ps: Vec<u16> = params.iter().flatten().copied().collect();
+        if intermediates == b"?" && matches!(action, 'h' | 'l') {
+            for &mode in &ps {
+                self.set_dec_mode(mode, action == 'h');
+            }
+            return;
+        }
+        if !intermediates.is_empty() {
+            return;
+        }
         let first = ps.first().copied().unwrap_or(0);
         let n = first.max(1);
-        let private = intermediates.first() == Some(&b'?');
-        // Mode 2004 may share a DECSET/DECRST with other modes (`CSI ? 1049 ; 2004 h`).
-        if private && matches!(action, 'h' | 'l') && ps.contains(&2004) {
-            self.bracketed_paste = action == 'h';
-        }
         // Any cursor movement cancels a pending wrap (xterm, VT100): `abcd` at the right margin then `CHA 2`
         // must overwrite column 2, not wrap first (#775). DECSTBM homes the cursor, so it counts too.
         if matches!(action, 'A' | 'B' | 'C' | 'D' | 'G' | 'd' | 'r' | 'u' | 'Z') {
@@ -769,9 +824,8 @@ impl Perform for Grid {
         }
         match action {
             'H' | 'f' => {
-                let row = ps.first().copied().unwrap_or(1).max(1);
                 let col = ps.get(1).copied().unwrap_or(1).max(1);
-                self.cy = (row - 1).min(self.rows - 1);
+                self.cy = self.address_row(first);
                 self.cx = (col - 1).min(self.cols - 1);
                 self.wrap_next = false;
             }
@@ -780,7 +834,7 @@ impl Perform for Grid {
             'C' => self.cx = self.cx.saturating_add(n).min(self.cols - 1),
             'D' => self.cx = self.cx.saturating_sub(n),
             'G' => self.cx = (n - 1).min(self.cols - 1),
-            'd' => self.cy = (n - 1).min(self.rows - 1),
+            'd' => self.cy = self.address_row(n),
             'I' => self.tab_forward(n),  // CHT
             'Z' => self.tab_backward(n), // CBT
             'g' => self.clear_tab_stops(first),
@@ -798,8 +852,7 @@ impl Perform for Grid {
                 if top < bottom && bottom < self.rows {
                     self.scroll_top = top;
                     self.scroll_bottom = bottom;
-                    self.cx = 0;
-                    self.cy = 0;
+                    self.home();
                 }
             }
             'm' => self.apply_sgr(&params.iter().collect::<Vec<_>>()),
@@ -810,17 +863,13 @@ impl Perform for Grid {
                     self.cx = c.min(self.cols - 1);
                 }
             }
-            'h' if private => match first {
-                1049 | 1047 | 47 => self.enter_alt_screen(),
-                25 => self.cursor_visible = true,
-                _ => {}
-            },
-            'l' if private => match first {
-                1049 | 1047 | 47 => self.leave_alt_screen(),
-                25 => self.cursor_visible = false,
-                _ => {}
-            },
-            _ => {} // mouse modes, DA, etc. — later
+            _ => {} // mouse modes etc. — later
+        }
+    }
+
+    fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
+        if !self.osc_cut {
+            self.answer_osc(params, bell_terminated);
         }
     }
 

@@ -909,7 +909,8 @@ features:
     # (bracketed when the child set ?2004h, ESC/C1 dropped). `CTRL-\ CTRL-O` runs one Terminal-Normal
     # command and resumes Terminal mode (#1733). Once the child exited, a key in Terminal mode closes the
     # buffer, as nvim does (#1816). Terminal-Normal keeps counts, operators and registers between keys
-    # (#1781). REMAINING: scrollback paging UI + mouse (slice
+    # (#1781). The grid answers the child's DA1/DA2, DSR/CPR (DECOM-relative), DECRQM and OSC 10/11
+    # queries from its own state and a fixed identity (#1780). REMAINING: scrollback paging UI + mouse (slice
     # 2b), Windows ConPTY (slice 3), C-SCHEDULER integration (slice 4). Stays `planned`
     # — unix VT emulator, not yet cross-platform + scheduler-integrated. See docs/design/terminal.md.
     status: planned

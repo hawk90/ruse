@@ -30,8 +30,8 @@ const OSC_MAX: usize = 1 << 20;
 ///
 /// Last, it bounds an OSC (#1779): it follows vte's state as far as OSC entry and exit ([`OscTrack`]) and
 /// gives vte at most [`OSC_MAX`] body bytes of one OSC, dropping the rest up to the terminator, which still
-/// reaches vte. vte then dispatches the OSC cut at the cap; the grid ignores every OSC, so this only bounds
-/// memory. A grid that comes to act on an OSC must not act on one cut at the cap.
+/// reaches vte. vte then dispatches the OSC cut at the cap, with [`Grid::osc_cut`] set so the grid does not
+/// act on it (an OSC 10/11 query is answered only whole, #1780).
 pub struct ChunkParser {
     parser: vte::Parser,
     carry: [u8; 3],
@@ -90,8 +90,16 @@ impl ChunkParser {
         let mut start = 0;
         for (i, &b) in bytes.iter().enumerate() {
             let (next, keep) = self.osc.step(b, self.osc_max);
+            if next == OscTrack::Osc(0) && self.osc != next {
+                // A new OSC starts: vte must dispatch everything before it (the last OSC's terminator
+                // included) while the last OSC's mark still holds.
+                self.parser.advance(grid, &bytes[start..i]);
+                start = i;
+                grid.osc_cut = false;
+            }
             self.osc = next;
             if !keep {
+                grid.osc_cut = true;
                 if start < i {
                     self.parser.advance(grid, &bytes[start..i]);
                 }
