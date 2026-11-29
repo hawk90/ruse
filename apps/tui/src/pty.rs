@@ -11,12 +11,14 @@
 
 #![cfg(unix)]
 
+use std::collections::VecDeque;
 use std::ffi::CString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
 use std::ptr;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -140,7 +142,10 @@ fn ctrl_byte(c: char) -> Option<u8> {
 /// The platform PTY boundary (`DEP-PTY` exit strategy). Slice 1 ships only [`UnixPty`]; a future ConPTY impl
 /// slots in behind this trait without touching the session.
 pub trait Pty {
-    /// Forward raw bytes to the child's stdin (key forwarding).
+    /// Queue raw bytes for the child's stdin (keys, pastes, grid replies) without blocking (#1805): all of
+    /// them or none. [`io::ErrorKind::WouldBlock`] when the outgoing queue is full because the child is
+    /// not reading, so the caller decides what a dropped write means; [`io::ErrorKind::BrokenPipe`] once
+    /// the child can no longer be written to.
     fn write(&mut self, bytes: &[u8]) -> io::Result<()>;
 
     /// Tell the child its window is now `rows × cols` (so it reflows / re-renders). F-011 slice 2.
@@ -154,6 +159,35 @@ pub const CHANNEL_CHUNKS: usize = 64;
 pub const READ_CHUNK: usize = 4096;
 /// How often a reader blocked on a full channel re-checks whether `Drop` asked it to stop.
 const FULL_RETRY: Duration = Duration::from_millis(10);
+/// The outgoing queue's bound (#1805): bytes queued for a child that has not read them yet, past the
+/// kernel's own tty buffer. A write that would take the queue past it is refused, unless the queue is
+/// empty, so one paste of any size still goes through.
+pub const WRITE_QUEUE: usize = 64 * 1024;
+/// The writer's largest single `write`.
+const WRITE_CHUNK: usize = 4096;
+
+/// The outgoing side shared by [`UnixPty::write`] and the writer thread (#1805).
+#[derive(Default)]
+struct Outgoing {
+    queue: Mutex<OutQueue>,
+    /// Signalled when bytes are queued or `Drop` closes the queue.
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct OutQueue {
+    bytes: VecDeque<u8>,
+    /// Set by `Drop`: the writer exits.
+    closed: bool,
+    /// Set by the writer when the master fails (the child is gone): writes are refused from then on.
+    broken: bool,
+}
+
+impl Outgoing {
+    fn lock(&self) -> std::sync::MutexGuard<'_, OutQueue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 /// How a closed terminal's child is ended (#771, #1788): `SIGHUP` (after the master closes, as when a
 /// terminal emulator window closes), then `SIGTERM` after 2 s, then `SIGKILL` after 2 s more; given up on
@@ -184,8 +218,11 @@ pub struct UnixPty {
     master: Option<File>,
     child_pid: libc::pid_t,
     reader: Option<JoinHandle<()>>,
-    /// Closing this wakes the reader's `poll` (POLLHUP on the read end), so the reader exits even while a
-    /// process that outlives the child still holds the slave open and no EOF ever comes.
+    /// The writer thread, which drains [`Self::out`] into the master as it becomes writable (#1805).
+    writer: Option<JoinHandle<()>>,
+    out: Arc<Outgoing>,
+    /// Closing this wakes the reader's and the writer's `poll` (POLLHUP on the read end), so both exit
+    /// even while a process that outlives the child still holds the slave open and no EOF ever comes.
     wake: Option<File>,
 }
 
@@ -261,24 +298,45 @@ impl UnixPty {
             master: Some(master),
             child_pid: pid,
             reader: None,
+            writer: None,
+            out: Arc::default(),
             wake: Some(wake_tx),
         };
         let (tx, rx) = mpsc::sync_channel(CHANNEL_CHUNKS);
-        let reader_fd = match pty.master.as_ref() {
-            Some(m) => fault(FaultPoint::CloneMaster).and_then(|()| m.try_clone())?,
+        let (reader_fd, writer_fd) = match pty.master.as_ref() {
+            Some(m) => (
+                fault(FaultPoint::CloneMaster).and_then(|()| m.try_clone())?,
+                m.try_clone()?,
+            ),
             None => return Err(io::ErrorKind::BrokenPipe.into()),
         };
+        // Writes never block (#1805): the writer thread waits for POLLOUT and writes what fits. The flag is
+        // on the open file description, so the reader's dup is non-blocking too; it reads only after its
+        // `poll` and treats a spurious EAGAIN as nothing to read.
+        set_nonblocking(&writer_fd)?;
+        let writer_wake = wake_rx.try_clone()?;
         pty.reader = Some(spawn_reader(reader_fd, wake_rx, tx)?);
+        pty.writer = Some(spawn_writer(writer_fd, writer_wake, Arc::clone(&pty.out))?);
         Ok((pty, rx))
     }
 }
 
 impl Pty for UnixPty {
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        match self.master.as_mut() {
-            Some(m) => m.write_all(bytes),
-            None => Err(io::ErrorKind::BrokenPipe.into()),
+        if bytes.is_empty() {
+            return Ok(());
         }
+        let mut q = self.out.lock();
+        if q.broken || q.closed || self.master.is_none() {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        if !q.bytes.is_empty() && q.bytes.len() + bytes.len() > WRITE_QUEUE {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        q.bytes.extend(bytes);
+        drop(q);
+        self.out.ready.notify_one();
+        Ok(())
     }
 
     fn resize(&mut self, rows: u16, cols: u16) -> io::Result<()> {
@@ -310,8 +368,14 @@ impl Drop for UnixPty {
         //    background process still holds the slave (on Linux a master read only fails with EIO once EVERY
         //    slave fd is closed, so EOF alone may never come). The reader blocks nowhere else, so this join
         //    returns promptly.
+        //    The writer waits either on the queue's condvar (closed here) or in the same `poll`.
+        self.out.lock().closed = true;
+        self.out.ready.notify_all();
         drop(self.wake.take());
         if let Some(h) = self.reader.take() {
+            let _ = h.join();
+        }
+        if let Some(h) = self.writer.take() {
             let _ = h.join();
         }
         // 2. Close the master (the reader's dup is already closed): the slave side sees a hangup, as when a
@@ -384,10 +448,16 @@ fn send_chunk(tx: &SyncSender<Vec<u8>>, mut chunk: Vec<u8>, wake: RawFd) -> bool
 /// Block until `fd` is readable (or hung up) or `wake` fires. `Ok(true)` when `fd` is ready, `Ok(false)` when
 /// woken to stop.
 fn wait_readable(fd: RawFd, wake: RawFd) -> io::Result<bool> {
+    wait_ready(fd, libc::POLLIN, wake)
+}
+
+/// Block until `fd` has one of `events` (or an error or hangup) or `wake` fires. `Ok(true)` when `fd` is
+/// ready, `Ok(false)` when woken to stop.
+fn wait_ready(fd: RawFd, events: libc::c_short, wake: RawFd) -> io::Result<bool> {
     let mut fds = [
         libc::pollfd {
             fd,
-            events: libc::POLLIN,
+            events,
             revents: 0,
         },
         libc::pollfd {
@@ -436,8 +506,74 @@ fn spawn_reader(mut fd: File, wake: File, tx: SyncSender<Vec<u8>>) -> io::Result
                             break; // woken by Drop, or the session dropped the receiver
                         }
                     }
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                        ) =>
+                    {
+                        continue
+                    }
                     Err(_) => break, // master closed / I/O error (Linux: EIO once the slave is gone)
+                }
+            }
+        })
+}
+
+/// Set `O_NONBLOCK` on `f`'s open file description.
+fn set_nonblocking(f: &File) -> io::Result<()> {
+    let fd = f.as_raw_fd();
+    // SAFETY: a live fd we own; F_GETFL/F_SETFL only read and set its status flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    // SAFETY: as above.
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Drain the outgoing queue into the (non-blocking) master in a dedicated thread (#1805): wait for bytes,
+/// then for the master to be writable, and write what fits, so a child that never reads its input fills
+/// the queue instead of blocking the event loop. Ends when `Drop` closes the queue or wakes it, or once a
+/// write fails (the child is gone), after which [`UnixPty::write`] refuses bytes.
+fn spawn_writer(mut fd: File, wake: File, out: Arc<Outgoing>) -> io::Result<JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("pty-writer".into())
+        .spawn(move || {
+            let mut chunk = Vec::with_capacity(WRITE_CHUNK);
+            loop {
+                {
+                    let mut q = out.lock();
+                    while q.bytes.is_empty() && !q.closed {
+                        q = out.ready.wait(q).unwrap_or_else(PoisonError::into_inner);
+                    }
+                    if q.closed {
+                        return;
+                    }
+                    let n = q.bytes.len().min(WRITE_CHUNK);
+                    chunk.clear();
+                    chunk.extend(q.bytes.range(..n));
+                }
+                match wait_ready(fd.as_raw_fd(), libc::POLLOUT, wake.as_raw_fd()) {
+                    Ok(true) => {}
+                    _ => return, // woken by Drop, or poll failed
+                }
+                match fd.write(&chunk) {
+                    Ok(n) => {
+                        out.lock().bytes.drain(..n);
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                        ) => {}
+                    Err(_) => {
+                        // The master failed (Linux: EIO once the child is gone): nothing will be read.
+                        let mut q = out.lock();
+                        q.broken = true;
+                        q.bytes.clear();
+                        return;
+                    }
                 }
             }
         })
