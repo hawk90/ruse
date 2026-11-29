@@ -30,6 +30,7 @@ mod tabs;
 pub use chunk::ChunkParser;
 #[cfg(test)]
 use chunk::{incomplete_utf8_tail, OscTrack};
+use scrollback::ScrollRow;
 pub use scrollback::{SCROLLBACK_DEFAULT, SCROLLBACK_LIMIT};
 use tabs::default_tab_stop;
 
@@ -39,8 +40,8 @@ const COMBINING_MAX: usize = 8;
 
 /// One grid cell: the (usually single-char) text, its style, and whether it is the right half of a wide glyph
 /// to the left (the painter skips continuations — the wide glyph already covered two columns). The default
-/// is a blank in the default style, the value `mem::take` leaves behind when a row moves to scrollback.
-#[derive(Clone, Default)]
+/// is a blank in the default style, which a scrollback row is padded with past its stored cells (#1853).
+#[derive(Clone, Debug, Default)]
 struct GridCell {
     text: String,
     style: CellStyle,
@@ -65,22 +66,28 @@ fn visible(c: &GridCell) -> Option<(&str, &CellStyle)> {
     (!c.continuation).then_some((c.text.as_str(), &c.style))
 }
 
-/// A read-only view of one grid row, for readers outside the grid (the scrollback, #1751).
+/// A read-only view of one grid row, for readers outside the grid (the scrollback, #1751). A scrollback
+/// row stores its cells up to the last one that is not a default-pen blank (#1853); the view pads it
+/// back to its width with such blanks.
 #[derive(Clone, Copy)]
 pub struct RowView<'a> {
     cells: &'a [GridCell],
+    width: u16,
 }
 
 impl<'a> RowView<'a> {
     /// The row's width in cells. A scrollback row keeps the width the screen had when it scrolled off.
     pub fn width(&self) -> u16 {
-        self.cells.len() as u16
+        self.width
     }
 
     /// The cell at `col` as `(text, style)`, with [`Grid::cell`]'s meaning: `None` for a continuation cell
     /// or past the row's end, an empty string for a blank.
     pub fn cell(&self, col: u16) -> Option<(&'a str, &'a CellStyle)> {
-        self.cells.get(col as usize).and_then(visible)
+        match self.cells.get(col as usize) {
+            Some(c) => visible(c),
+            None => (col < self.width).then_some(("", &scrollback::DEFAULT_PEN)),
+        }
     }
 }
 
@@ -115,7 +122,7 @@ pub struct Grid {
     saved: Option<SavedCursor>,
     /// The stashed MAIN screen while the alternate screen is active (`?1049h`); `None` on the main screen.
     alt: Option<Box<AltState>>,
-    scrollback: VecDeque<Row>,
+    scrollback: VecDeque<ScrollRow>,
     /// `'scrollback'` and [`Grid::dropped_rows`] (#1847, `scrollback.rs`).
     scrollback_max: usize,
     dropped: u64,
@@ -370,12 +377,12 @@ impl Grid {
     /// Scrollback row `index`, oldest first (`0` is the oldest kept row, `scrollback_len() - 1` the row
     /// that scrolled off last, just above screen row 0). `None` past the end.
     pub fn scrollback_row(&self, index: usize) -> Option<RowView<'_>> {
-        self.scrollback.get(index).map(|cells| RowView { cells })
+        self.scrollback.get(index).map(ScrollRow::view)
     }
 
     /// Every scrollback row, oldest first; `.rev()` walks up from the screen.
     pub fn scrollback(&self) -> impl DoubleEndedIterator<Item = RowView<'_>> + ExactSizeIterator {
-        self.scrollback.iter().map(|cells| RowView { cells })
+        self.scrollback.iter().map(ScrollRow::view)
     }
 
     fn at(&self, row: u16, col: u16) -> Option<&GridCell> {
@@ -557,24 +564,19 @@ impl Grid {
     /// Scroll the scroll region up by `n` rows: rows move toward the top margin, blank rows fill the bottom.
     /// When the region starts at row 0 on the main screen, the departing top rows go to scrollback, as
     /// libvterm sends them (nvim 0.12.6 `:terminal`; a status line below the region does not stop it,
-    /// #1851): each row is moved out whole (`mem::take`), and the row evicted from a full scrollback is
-    /// reused as its blank.
+    /// #1851): each keeps its cells up to the last one that is not a default-pen blank (#1853), and its row
+    /// stays on screen to be blanked.
     fn scroll_region_up(&mut self, n: u16) {
         let (top, bottom) = (self.scroll_top, self.scroll_bottom);
         let n = n.min(bottom - top + 1);
         if top == 0 && self.alt.is_none() {
             for r in top..top + n {
-                let departing = std::mem::take(&mut self.cells[r as usize]);
+                let departing = ScrollRow::take_written(&mut self.cells[r as usize], self.cols);
                 self.scrollback.push_back(departing);
-                let mut reuse = None;
                 while self.scrollback.len() > self.scrollback_max {
-                    reuse = self.scrollback.pop_front();
+                    self.scrollback.pop_front();
                     self.dropped += 1;
                 }
-                // `shift_rows_up` blanks this row once it reaches the bottom; it only needs the width.
-                let mut row = reuse.unwrap_or_default();
-                row.resize(self.cols as usize, GridCell::default());
-                self.cells[r as usize] = row;
             }
         }
         self.shift_rows_up(top, bottom, n);
@@ -1205,7 +1207,12 @@ mod tests {
         let back: Vec<String> = g
             .scrollback
             .iter()
-            .map(|row| row.iter().map(|c| c.text.as_str()).collect())
+            .map(|row| {
+                (0..2)
+                    .filter_map(|c| row.view().cell(c))
+                    .map(|(t, _)| t)
+                    .collect()
+            })
             .collect();
         assert_eq!(back, ["a", "b"]);
         let rows = |g: &Grid| (0..g.rows).map(|r| row_text(g, r)).collect::<Vec<_>>();
