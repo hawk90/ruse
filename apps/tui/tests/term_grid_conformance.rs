@@ -119,6 +119,24 @@ fixtures! {
     vpa_sets_the_row: (3, 3, b"a\x1b[3dx") => ["a  ", "   ", " x "] @ (2, 2);
     decsc_decrc_restore_the_position: (2, 4, b"a\x1b7\x1b[2;4Hb\x1b8c") => ["ac  ", "   b"] @ (0, 2);
     scosc_scorc_restore_the_position: (2, 4, b"a\x1b[s\x1b[2;4Hb\x1b[uc") => ["ac  ", "   b"] @ (0, 2);
+    // DECSC/DECRC (#1803). Checked against libvterm (nvim 0.12.6 `:terminal`): DECRC with nothing saved
+    // homes, the pending wrap is not restored, and the position under DECOM is restored.
+    decrc_without_a_save_homes: (3, 4, b"\x1b[2;3H\x1b8x") => ["x   ", "    ", "    "] @ (0, 1);
+    decrc_does_not_restore_a_pending_wrap: (2, 4, b"abcd\x1b7\x1b[2;1H\x1b8x") => ["abcx", "    "] @ (0, 3);
+    decrc_restores_the_position_under_decom:
+        (5, 4, b"\x1b[2;4r\x1b[?6h\x1b[2;2H\x1b7\x1b[H\x1b8x") => ["    ", "    ", " x  ", "    ", "    "] @ (2, 2);
+    // DECOM and the charsets are saved, and reset when nothing was saved, as the VT510 manual and xterm do;
+    // libvterm saves neither (and ignores SCOSC/SCORC).
+    scorc_without_a_save_homes: (3, 4, b"\x1b[2;3H\x1b[ux") => ["x   ", "    ", "    "] @ (0, 1);
+    decrc_without_a_save_resets_decom:
+        (5, 4, b"\x1b[2;4r\x1b[?6h\x1b[2;2H\x1b8x\x1b[1;1Hy") => ["y   ", "    ", "    ", "    ", "    "] @ (0, 1);
+    decrc_without_a_save_resets_the_charsets: (1, 10, b"\x1b(0\x1b8q") => ["q         "] @ (0, 1);
+    decsc_saves_decom_set: (5, 4, b"\x1b[2;4r\x1b[?6h\x1b7\x1b[?6l\x1b8\x1b[1;1Hx") => ["    ", "x   ", "    ", "    ", "    "] @ (1, 1);
+    decsc_saves_decom_reset: (5, 4, b"\x1b[2;4r\x1b7\x1b[?6h\x1b8\x1b[1;1Hx") => ["x   ", "    ", "    ", "    ", "    "] @ (0, 1);
+    decsc_saves_g0: (1, 10, b"\x1b(0\x1b7\x1b(Bq\x1b8q") => ["─         "] @ (0, 1);
+    decsc_saves_g1: (1, 10, b"\x1b)0\x0e\x1b7\x1b)Bq\x1b8q") => ["─         "] @ (0, 1);
+    decsc_saves_the_shift: (1, 10, b"\x1b)0\x0e\x1b7\x0fq\x1b8q") => ["─         "] @ (0, 1);
+    scosc_saves_the_charsets: (1, 10, b"\x1b(0\x1b[s\x1b(Bq\x1b[uq") => ["─         "] @ (0, 1);
 
     // --- erase ---
     el0_erases_to_the_end_of_line: (1, 5, b"abcde\x1b[3G\x1b[K") => ["ab   "] @ (0, 2);
@@ -505,6 +523,16 @@ fn sgr_extended_colors_colon_form() {
 fn erase_uses_the_current_background() {
     let g = feed(1, 3, b"abc\x1b[44m\x1b[2K");
     assert_eq!(g.cell(0, 1).unwrap().1.bg, Color::AnsiValue(4));
+}
+
+/// DECSC saves the pen and DECRC restores it; with nothing saved DECRC resets it (#1803; libvterm, VT510).
+#[test]
+fn decsc_saves_the_pen_and_decrc_without_a_save_resets_it() {
+    let bold_red = pen(b"\x1b[1;31m\x1b7\x1b[0;32m\x1b8x");
+    assert!(bold_red.bold && bold_red.fg == Color::AnsiValue(1));
+    assert_eq!(pen(b"\x1b[1;31m\x1b8x"), CellStyle::default());
+    let scorc = pen(b"\x1b[4m\x1b[s\x1b[0m\x1b[ux");
+    assert!(scorc.underline);
 }
 
 #[test]

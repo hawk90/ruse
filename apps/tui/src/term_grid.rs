@@ -98,7 +98,7 @@ pub struct Grid {
     cx: u16,
     cy: u16,
     style: CellStyle,
-    saved: Option<(u16, u16)>,
+    saved: Option<SavedCursor>,
     /// The stashed MAIN screen while the alternate screen is active (`?1049h`); `None` on the main screen.
     alt: Option<Box<AltState>>,
     scrollback: VecDeque<Row>,
@@ -134,13 +134,25 @@ pub struct Grid {
     charsets: charset::Charsets,
 }
 
+/// What DECSC / SCOSC save and DECRC / SCORC restore (#1803): the position, the pen, DECOM and the
+/// charsets, as the VT510 manual and xterm list them. The default is what DECRC restores when nothing was
+/// saved: home, the default pen, DECOM reset, ASCII in G0 and G1.
+#[derive(Clone, Copy, Default)]
+struct SavedCursor {
+    cy: u16,
+    cx: u16,
+    style: CellStyle,
+    origin: bool,
+    charsets: charset::Charsets,
+}
+
 /// The saved main-screen state during alternate-screen mode.
 struct AltState {
     cells: Vec<Row>,
     cx: u16,
     cy: u16,
     style: CellStyle,
-    saved: Option<(u16, u16)>,
+    saved: Option<SavedCursor>,
     charsets: charset::Charsets,
 }
 
@@ -230,6 +242,31 @@ impl Grid {
             self.rows - 1
         };
         self.cy = self.cy.saturating_add(n).min(bottom);
+    }
+
+    /// DECSC / SCOSC.
+    fn save_cursor(&mut self) {
+        self.saved = Some(SavedCursor {
+            cy: self.cy,
+            cx: self.cx,
+            style: self.style,
+            origin: self.origin,
+            charsets: self.charsets,
+        });
+    }
+
+    /// DECRC / SCORC: restore what [`Grid::save_cursor`] saved, or the defaults when nothing was saved
+    /// (VT510: home, attributes off, DECOM reset, ASCII). The pending wrap is not saved, so it is cancelled
+    /// (libvterm). libvterm also homes and resets the pen with nothing saved, but saves neither DECOM nor the
+    /// charsets; the grid follows the DEC manual there.
+    fn restore_cursor(&mut self) {
+        let s = self.saved.unwrap_or_default();
+        self.cy = s.cy.min(self.rows - 1);
+        self.cx = s.cx.min(self.cols - 1);
+        self.style = s.style;
+        self.origin = s.origin;
+        self.charsets = s.charsets;
+        self.wrap_next = false;
     }
 
     /// Set (`h`) or reset (`l`) DEC private mode `mode`.
@@ -797,13 +834,8 @@ impl Perform for Grid {
                 }
             }
             'm' => self.apply_sgr(&params.iter().collect::<Vec<_>>()),
-            's' => self.saved = Some((self.cy, self.cx)),
-            'u' => {
-                if let Some((r, c)) = self.saved {
-                    self.cy = r.min(self.rows - 1);
-                    self.cx = c.min(self.cols - 1);
-                }
-            }
+            's' => self.save_cursor(),
+            'u' => self.restore_cursor(),
             _ => {} // mouse modes etc. — later
         }
     }
@@ -836,14 +868,8 @@ impl Perform for Grid {
                 self.line_feed();
             }
             b'M' => self.reverse_index(),
-            b'7' => self.saved = Some((self.cy, self.cx)),
-            b'8' => {
-                self.wrap_next = false;
-                if let Some((r, c)) = self.saved {
-                    self.cy = r.min(self.rows - 1);
-                    self.cx = c.min(self.cols - 1);
-                }
-            }
+            b'7' => self.save_cursor(),
+            b'8' => self.restore_cursor(),
             b'c' => self.full_reset(),
             _ => {}
         }
