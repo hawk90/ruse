@@ -5,7 +5,7 @@
 //!
 //! Scope (slice 2): printable + wrap + CR/LF/BS/TAB; cursor CUP/CUU/CUD/CUF/CUB/CHA/VPA + save/restore; SGR
 //! (16 + bright colors, truecolor, bold/underline/italic/reverse); erase ED/EL; alt-screen (`?1049h/l`);
-//! IND/NEL/RI scrolling; `?25` cursor visibility; settable tab stops (HTS/TBC/CHT/CBT); DECALN; DECOM; answers to DA/DSR/CPR/DECRQM/OSC 10/11 queries (`reply.rs`). Deferred to 2b: scrollback PAGING UI (rows accumulate here),
+//! IND/NEL/RI scrolling; DECAWM (`?7`); `?25` cursor visibility; settable tab stops (HTS/TBC/CHT/CBT); DECALN; DECOM; answers to DA/DSR/CPR/DECRQM/OSC 10/11 queries (`reply.rs`). Deferred to 2b: scrollback PAGING UI (rows accumulate here),
 //! scroll regions, insert/delete char/line, mouse. `vte` decodes UTF-8 itself, so `print` receives `char`.
 
 #![cfg(unix)]
@@ -108,6 +108,9 @@ pub struct Grid {
     /// Deferred wrap: a printable at the last column leaves the cursor there and arms this; the NEXT printable
     /// wraps first (so writing exactly `cols` chars does not scroll until char `cols+1`).
     wrap_next: bool,
+    /// DECAWM (`CSI ? 7 h`, on by default): a printable at the right margin arms [`Grid::wrap_next`]. Reset,
+    /// the cursor stays on the last column and the next printable overwrites it (#1800).
+    autowrap: bool,
     cursor_visible: bool,
     /// The child turned bracketed paste on (`CSI ? 2004 h`): a paste forwarded to it is wrapped in
     /// `CSI 200 ~` / `CSI 201 ~` (#600).
@@ -152,6 +155,7 @@ impl Grid {
             scroll_top: 0,
             scroll_bottom: rows - 1,
             wrap_next: false,
+            autowrap: true,
             cursor_visible: true,
             bracketed_paste: false,
             tabs: (0..cols as usize).map(default_tab_stop).collect(),
@@ -205,6 +209,7 @@ impl Grid {
         match mode {
             1049 | 1047 | 47 if on => self.enter_alt_screen(),
             1049 | 1047 | 47 => self.leave_alt_screen(),
+            7 => self.autowrap = on,
             25 => self.cursor_visible = on,
             2004 => self.bracketed_paste = on,
             6 => {
@@ -622,6 +627,7 @@ impl Grid {
         self.scroll_top = 0;
         self.scroll_bottom = self.rows - 1;
         self.wrap_next = false;
+        self.autowrap = true;
         self.cursor_visible = true;
         self.bracketed_paste = false;
         self.origin = false;
@@ -767,21 +773,23 @@ impl Perform for Grid {
             self.combine(c);
             return;
         }
+        // A wrap armed before DECAWM was reset still wraps, and a wide glyph that does not fit wraps even
+        // with DECAWM reset (libvterm).
         if self.wrap_next {
             self.carriage_return();
             self.line_feed();
-            self.wrap_next = false;
         }
         if w == 2 && self.cx + 1 >= self.cols {
             self.carriage_return();
             self.line_feed();
         }
         self.write_char(c, w);
-        self.cx += w;
-        if self.cx >= self.cols {
+        if self.cx + w < self.cols {
+            self.cx += w;
+        } else if self.autowrap {
             self.cx = self.cols - 1;
             self.wrap_next = true;
-        }
+        } // DECAWM reset: the cursor stays on the glyph it wrote
     }
 
     fn execute(&mut self, byte: u8) {

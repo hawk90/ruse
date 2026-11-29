@@ -67,7 +67,8 @@ Terminal output lands in a **VT screen grid** (`apps/tui/src/term_grid.rs`): a `
 wrap + CR/LF/BS/TAB; cursor `CUP`/`CUU`/`CUD`/`CUF`/`CUB`/`CHA`/`VPA` + save/restore; `SGR` (16 + bright
 colors, truecolor, bold/underline/italic/reverse); erase `ED`/`EL`; **alt-screen** (`?1049h/l` — stash/restore
 the main screen) so vim/htop don't corrupt it; `IND`/`NEL`/`RI` scrolling (each, like LF, cancels a pending
-wrap); `?25` cursor visibility; settable tab
+wrap); `?7` DECAWM (reset, a printable at the right margin overwrites the last column; a wrap already armed
+and a wide glyph that does not fit still wrap, as in libvterm); `?25` cursor visibility; settable tab
 stops (`HTS`, `TBC` 0/3, `CHT`, `CBT`; every 8 columns after `RIS`; a resize keeps the stops on kept columns
 and gives new columns the default stops, as libvterm does); `DECALN` (`ESC # 8`: fill with `E`, reset the
 scroll region, home the cursor, as DEC and xterm do). Any other `ESC` with intermediates (DEC line size, S7C1T/
@@ -82,7 +83,7 @@ fixed ruse identity, never by forwarding the outer terminal's answers: DA1 `CSI 
 ANSI colour; libvterm adds 52, which the grid does not act on), DA2 `CSI > 0 ; V ; 0 c` (V = ruse's version as
 `major*10000 + minor*100 + patch`), DSR 5 `CSI 0 n`, CPR `CSI row ; col R` (relative to the scroll region under
 DECOM, as VT510 and xterm report it; libvterm reports the absolute row), DECRQM for the DEC modes the grid
-tracks (`?6`, `?25`, `?47`/`?1047`/`?1049`, `?2004`; any other DEC mode and every ANSI mode answer 0, "not
+tracks (`?6`, `?7`, `?25`, `?47`/`?1047`/`?1049`, `?2004`; any other DEC mode and every ANSI mode answer 0, "not
 recognized"), and OSC 10/11 `?` with the default colours ruse's UI assumes (nvim's dark `Normal`,
 `rgb:e0e0/e2e2/eaea` on `rgb:1414/1616/1b1b`), ended with the query's own BEL or ST. An OSC cut at the cap is
 never answered. Not answered: DA3, XTGETTCAP (ruse sets no `TERM` of its own to answer from), XTVERSION,
@@ -95,7 +96,7 @@ chunk-split properties; `term_grid_replies.rs` the query answers. `term_grid_vtt
 vttest 2.7 (20251205) run of menu 1 (cursor movements) and menu 2 (screen features) at 24x80 and compares every
 screen's text with what nvim `:terminal` (libvterm) shows for the same bytes (#1752).
 `python3 tools/parity/vttest_record.py` records and regenerates the fixture. Screens the grid still gets wrong
-are listed in the test's `KNOWN_DIVERGENT`, each with its cause (DECAWM reset, CUU/CUD at the scroll
+are listed in the test's `KNOWN_DIVERGENT`, each with its cause (CUU/CUD at the scroll
 margins, the DEC line-drawing charset), and must keep differing until fixed.
 
 `screen::Cell` gained a `CellStyle` (bg + bold/underline/italic on top of fg/reverse); `flush_diff` emits the

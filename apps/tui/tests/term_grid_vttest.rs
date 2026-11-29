@@ -19,10 +19,6 @@ const FIXTURE: &str = include_str!("fixtures/vttest/menus-1-2.json");
 /// differ, so fixing the grid fails this test until the entry goes.
 const KNOWN_DIVERGENT: &[(&str, &str)] = &[
     (
-        "2.1 wrap around (DECAWM)",
-        "the grid always wraps: DECAWM reset (`CSI ? 7 l`) is not supported",
-    ),
-    (
         "2.7 soft scroll in region 12..13",
         "CUU/CUD from inside the scroll region do not stop at its margins",
     ),
