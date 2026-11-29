@@ -3,7 +3,7 @@
 //! `'autowrite'` / `'autowriteall'` (write it instead), and `'confirm'` / `:confirm` (ask instead of
 //! failing). The gate runs before the Ex commands that leave a buffer: `:e {other}`, `:enew`, `:b`,
 //! `:bn`, `:bp`, `:q` / `:close` of a window, `:only`, `:qa`, and the shell commands `'autowrite'` writes
-//! for (`:!`, `:r !`, `:{range}!`).
+//! for (`:!`, `:r !`, `:{range}!`, and `:suspend` / `:stop`, #988).
 //!
 //! The dialog is nvim's console dialog on one status line: `Save changes to "f.txt"?` and
 //! `[Y]es, (N)o, (C)ancel: `, or with several changed buffers `[Y]es, (N)o, Save (A)ll, (D)iscard All,
@@ -152,7 +152,8 @@ enum Leaves {
     },
     /// The other windows close (`:only`).
     Others,
-    /// A shell command runs: `'autowrite'` writes every changed buffer first.
+    /// A shell command runs, or the editor suspends to the shell: `'autowrite'` writes every changed
+    /// buffer first.
     Shell,
     Nothing,
 }
@@ -186,7 +187,10 @@ fn leaves(ex: &Ex, ws: &Workspace, files: &Files, opts: &BufferOptions) -> Leave
             aw: opts.autowriteall,
         },
         Ex::Only => Leaves::Others,
-        Ex::Shell(_)
+        // `:suspend` / `:stop` (#988) write as a shell command does (nvim's `ex_stop` calls `autowrite_all`);
+        // `!` skips it.
+        Ex::Suspend { bang: false }
+        | Ex::Shell(_)
         | Ex::Filter { .. }
         | Ex::Read {
             source: ReadSource::Command(_),

@@ -163,6 +163,8 @@ impl Session {
             EmacsAction::RevertBufferQuick => self.revert_buffer(true),
             EmacsAction::ReadOnlyMode => self.read_only_mode(),
             EmacsAction::FindSiblingFile => self.find_sibling_file(),
+            // The event loop suspends once this key is handled (#988).
+            EmacsAction::SuspendFrame => self.suspend = true,
             EmacsAction::WriteFile => {
                 let prompt = EmacsPrompt::ReadFile {
                     prompt: "Write file: ".into(),

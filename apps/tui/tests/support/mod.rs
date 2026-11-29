@@ -165,20 +165,165 @@ fn cstring(bytes: &[u8]) -> CString {
     CString::new(bytes).expect("no interior NUL")
 }
 
+/// `ruse` running as a job under [`Editor::start_job`]'s session leader: its pid (and process group) and
+/// the leader's report of each stop `waitpid(WUNTRACED)` saw.
+pub struct Job {
+    report: File,
+    /// `ruse`'s pid, also its process group.
+    pub pid: libc::pid_t,
+}
+
+impl Job {
+    /// The next report within `limit`: `b'S'`, the job stopped; `None` on a timeout or once the leader has
+    /// exited. A continue is not reported (on macOS `waitpid(WCONTINUED)` returned none here): the output
+    /// after a SIGCONT shows it.
+    pub fn next_report(&mut self, limit: Duration) -> Option<u8> {
+        use std::os::unix::io::AsRawFd;
+        let mut pfd = libc::pollfd {
+            fd: self.report.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ms = i32::try_from(limit.as_millis()).unwrap_or(i32::MAX);
+        // SAFETY: `pfd` is a valid pollfd for an fd this harness owns.
+        if unsafe { libc::poll(&mut pfd, 1, ms) } <= 0 {
+            return None;
+        }
+        let mut byte = [0u8; 1];
+        matches!(self.report.read(&mut byte), Ok(1)).then_some(byte[0])
+    }
+
+    /// Send `sig` to the job's process group, as a shell's `fg` sends SIGCONT. Only while the leader has
+    /// not reported the job's end, so the group cannot have been reused.
+    pub fn signal_group(&self, sig: libc::c_int) {
+        // SAFETY: a plain kill to the job's own process group.
+        unsafe {
+            libc::kill(-self.pid, sig);
+        }
+    }
+}
+
+/// The forkpty child of [`Editor::start_job`]: a minimal job-control shell. It forks `ruse` into its own
+/// process group, makes that the terminal's foreground group, writes `ruse`'s pid to `report`, then reports
+/// `S` for each stop and exits with `ruse`'s status (128 + the signal if it was killed).
+///
+/// # Safety
+///
+/// Called only in a fresh child of `fork`, with pointers built before the fork: it makes only
+/// async-signal-safe calls.
+unsafe fn job_shell(
+    report: libc::c_int,
+    cwd: &CString,
+    exe: &CString,
+    argv: &[*const libc::c_char],
+    envp: &[*const libc::c_char],
+) -> ! {
+    let child = libc::fork();
+    if child == 0 {
+        libc::setpgid(0, 0);
+        // A background group may not take the terminal while SIGTTOU stops it.
+        libc::signal(libc::SIGTTOU, libc::SIG_IGN);
+        libc::tcsetpgrp(0, libc::getpid());
+        libc::signal(libc::SIGTTOU, libc::SIG_DFL);
+        libc::chdir(cwd.as_ptr());
+        libc::execve(exe.as_ptr(), argv.as_ptr() as _, envp.as_ptr() as _);
+        libc::_exit(127);
+    }
+    if child < 0 {
+        libc::_exit(126);
+    }
+    libc::setpgid(child, child);
+    let pid = child.to_ne_bytes();
+    libc::write(report, pid.as_ptr().cast(), pid.len());
+    loop {
+        let mut st = 0;
+        if libc::waitpid(child, &mut st, libc::WUNTRACED) != child {
+            if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            libc::_exit(125);
+        }
+        if libc::WIFSTOPPED(st) {
+            libc::write(report, b"S".as_ptr().cast(), 1);
+        } else if libc::WIFEXITED(st) {
+            libc::_exit(libc::WEXITSTATUS(st));
+        } else {
+            libc::_exit(128 + libc::WTERMSIG(st));
+        }
+    }
+}
+
 impl Editor {
     /// Start `ruse <args>` in `scratch` with `env` (`NAME=value`) ahead of the defaults, so it can override
     /// them, and wait until its first frame has been drawn.
     pub fn start_env(scratch: &Scratch, args: &[&Path], env: &[&str]) -> Self {
-        Self::spawn(scratch, args, env, b"")
+        Self::spawn(scratch, args, env, b"", None)
     }
 
     /// Start `ruse <args>` with `early` already typed: written to the terminal right after the fork, so
     /// it is waiting in the input queue when the editor starts and its startup probe reads the terminal.
     pub fn start_typed(scratch: &Scratch, args: &[&Path], early: &[u8]) -> Self {
-        Self::spawn(scratch, args, &[], early)
+        Self::spawn(scratch, args, &[], early, None)
     }
 
-    fn spawn(scratch: &Scratch, args: &[&Path], env: &[&str], early: &[u8]) -> Self {
+    /// Start `ruse <args>` as a job of a minimal job-control shell (#988), so it can stop: the PTY's
+    /// session leader forks `ruse` into its own foreground process group and reports, through the returned
+    /// [`Job`], each stop `waitpid(WUNTRACED)` sees. A process the harness starts
+    /// directly leads its own session, and the kernel does not let such an orphaned group stop on SIGTSTP.
+    /// The [`Editor`]'s pid is the session leader, which exits with `ruse`'s status.
+    pub fn start_job(scratch: &Scratch, args: &[&Path]) -> (Self, Job) {
+        let mut fds = [-1; 2];
+        // SAFETY: `fds` is a valid two-element out-array; fcntl only sets flags on the fds just created.
+        unsafe {
+            assert_eq!(libc::pipe(fds.as_mut_ptr()), 0, "pipe");
+            for fd in fds {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC); // closed in `ruse` by its exec
+            }
+        }
+        let editor = Self::spawn(scratch, args, &[], b"", Some(fds[1]));
+        // SAFETY: the read end is this harness's own; the write end lives on in the session leader only.
+        let mut report = unsafe {
+            libc::close(fds[1]);
+            File::from_raw_fd(fds[0])
+        };
+        let mut pid = [0u8; 4];
+        report.read_exact(&mut pid).expect("the job's pid");
+        let job = Job {
+            report,
+            pid: libc::pid_t::from_ne_bytes(pid),
+        };
+        (editor, job)
+    }
+
+    /// The termios of the editor's terminal, read from the slave side.
+    pub fn slave_termios(&self) -> libc::termios {
+        use std::os::unix::io::AsRawFd;
+        // `ptsname` returns a static buffer.
+        static PTSNAME: Mutex<()> = Mutex::new(());
+        let _one = PTSNAME.lock().unwrap();
+        // SAFETY: a valid master fd; the name is copied before the lock is released; the slave fd is
+        // opened without becoming a controlling terminal, read and closed here; `t` is a valid out-pointer.
+        unsafe {
+            let name = libc::ptsname(self.master.as_raw_fd());
+            assert!(!name.is_null(), "ptsname");
+            let name = std::ffi::CStr::from_ptr(name).to_owned();
+            let fd = libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
+            assert!(fd >= 0, "open the slave");
+            let mut t: libc::termios = std::mem::zeroed();
+            let got = libc::tcgetattr(fd, &mut t);
+            libc::close(fd);
+            assert_eq!(got, 0, "tcgetattr");
+            t
+        }
+    }
+
+    fn spawn(
+        scratch: &Scratch,
+        args: &[&Path],
+        env: &[&str],
+        early: &[u8],
+        job: Option<libc::c_int>,
+    ) -> Self {
         // Build everything in the PARENT: nothing may allocate between fork and exec.
         let exe = cstring(env!("CARGO_BIN_EXE_ruse").as_bytes());
         let mut arg_store = vec![exe.clone()];
@@ -229,6 +374,10 @@ impl Editor {
             std::thread::sleep(Duration::from_millis(50));
         };
         if pid == 0 {
+            if let Some(report) = job {
+                // SAFETY: only async-signal-safe calls; all pointers were built before the fork.
+                unsafe { job_shell(report, &cwd, &exe, &argv, &envp) }
+            }
             // SAFETY: only async-signal-safe calls; all pointers were built before the fork.
             unsafe {
                 libc::chdir(cwd.as_ptr());

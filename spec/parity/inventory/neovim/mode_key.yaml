@@ -1044,7 +1044,8 @@ items:
   attestation:
   - D
   tag: CTRL-Z
-  status: unsupported
+  status: targeted
+  family: FAM-EDIT-VIM-GRAMMAR
 - id: nvim.key.normal.c_x5bx20Esc
   surface: mode_key.normal
   key: CTRL-[ <Esc>

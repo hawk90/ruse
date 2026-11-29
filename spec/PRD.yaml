@@ -878,15 +878,22 @@ features:
       # TERM-MOUSE-2 (focus 1004 — SET-only, never DA1-queried; ruse sets it from the ledger, #1220), TERM-GFX-4 (cell-pixel CSI 14/16 t),
       # TERM-OSC52-1 (clipboard write — a runtime provider, not a TUI probe). TERM-COLOR-1 (truecolor)
       # is NOT F-010's — it is a render concern already derived by F-006's trace.parity.
+      # Suspend/resume (#988 slice 1): CTRL-Z / `:suspend` / `:stop` / Emacs suspend-frame pop the pushed
+      # modes, leave the alt screen and raw mode, SIGTSTP the group, and re-push from the pinned ledger on
+      # SIGCONT (acceptance #3 across a suspend). Cited: nvim.key.normal.c_Z. The ex_command (`:suspend`,
+      # `:stop`) and Emacs key_binding (C-z, C-x C-z) items stay unclassified: classifying one would lock
+      # those whole surfaces.
       parity: [nvim.termmode.bracketedpaste, nvim.termmode.mousesgrext, nvim.termmode.mousebuttonevent,
                nvim.termmode.mouseanyevent, nvim.termmode.synchronizedoutput, nvim.termmode.resizeevents,
-               nvim.keyenc.kitty, nvim.keyenc.xterm, nvim.keyenc.legacy]
+               nvim.keyenc.kitty, nvim.keyenc.xterm, nvim.keyenc.legacy, nvim.key.normal.c_Z]
       design: [../docs/architecture/architecture.md#6]
-      verify: [../apps/tui/src/caps/ledger.rs, ../apps/tui/src/caps/probe.rs, ../apps/tui/tests/caps_probe.rs]
+      verify: [../apps/tui/src/caps/ledger.rs, ../apps/tui/src/caps/probe.rs, ../apps/tui/tests/caps_probe.rs,
+               ../apps/tui/tests/pty_suspend.rs, ../apps/tui/tests/suspend.rs]
     acceptance:
       - Capabilities are probed via queries fenced by DA1 (no arbitrary timeouts), not judged by TERM alone.
       - Each ledger entry carries {value, source, confidence}; a user override always wins.
       - Probe/enter sequences are pushed and popped/reset on exit (no parent-shell corruption).
+      - "A suspend (CTRL-Z, `:suspend`) pops the modes before the process stops and pushes them again on SIGCONT, without re-probing."
 
   F-011:
     title: PTY-backed terminal buffer

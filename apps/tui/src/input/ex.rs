@@ -189,6 +189,11 @@ pub enum Ex {
     /// `:checkt[ime]`: look at every file buffer's file on disk again (`[disk changed]`, W11/W12; RFC-0023
     /// §8). No reload is offered.
     CheckTime,
+    /// `:sus[pend][!]` / `:st[op][!]` (#988): suspend the editor to the shell, as CTRL-Z. Without `!`,
+    /// `'autowrite'` writes the changed buffers first.
+    Suspend {
+        bang: bool,
+    },
     /// `:enew` / `:ene` — open a new empty (scratch) buffer in the focused window (F-007 multi-buffer).
     Enew,
     /// `:e[dit][!] [++opt] [+cmd] [{file}]` — open `{file}` into a buffer and focus it (F-007), or, with no
@@ -604,6 +609,8 @@ pub fn parse_ex(line: &str) -> Ex {
         "noh" | "nohl" | "nohlsearch" => Ex::NoHighlight,
         "checkhealth" | "checkhealt" | "checkheal" | "che" => Ex::CheckHealth,
         "checktime" | "checktim" | "checkti" | "checkt" => Ex::CheckTime,
+        "suspend" | "stop" => Ex::Suspend { bang: false },
+        "suspend!" | "stop!" => Ex::Suspend { bang: true },
         "enew" | "ene" => Ex::Enew,
         "ls" | "buffers" | "files" => Ex::Buffers,
         "bnext" | "bn" => Ex::BufferNext,

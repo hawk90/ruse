@@ -293,6 +293,9 @@ pub(crate) struct Session {
     /// A `:startinsert`/`:stopinsert` waiting for its command line to end (#609): `None` inside is
     /// `:stopinsert`.
     pending_insert: Option<Option<(crate::input::StartKind, bool)>>,
+    /// A suspend asked for (`:suspend`, `:stop`, CTRL-Z, Emacs `suspend-frame`; #988), which the event loop
+    /// carries out once the key is handled: the terminal guard owns the terminal, not the session.
+    pub(crate) suspend: bool,
 }
 
 /// The start workspace over `initial`, with its file registry and highlighters, and the start buffer's id
@@ -459,6 +462,7 @@ impl Session {
             prev_dir: None,
             ex_filter: None,
             pending_insert: None,
+            suspend: false,
         }
     }
 

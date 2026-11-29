@@ -145,6 +145,8 @@ pub(crate) enum EmacsBinding {
     Prefix(char),
     /// Open the `M-x` minibuffer to read a command name. (`M-x`.)
     Minibuffer,
+    /// A command the session runs ([`EmacsAction`]); the count is ignored. (`C-z`.)
+    Action(EmacsAction),
 }
 
 /// A command whose count lives in a native field, named so the binding table stays declarative.
@@ -175,6 +177,7 @@ pub(crate) fn fold_emacs_count(binding: &EmacsBinding, count: u32) -> Feed {
         }),
         EmacsBinding::Repeat(cmd) => emacs_repeat(cmd.clone(), count),
         EmacsBinding::Fixed(cmd) => Feed::Cmd(cmd.clone()),
+        EmacsBinding::Action(a) => Feed::EmacsAction(*a),
         EmacsBinding::Prefix(_) | EmacsBinding::Minibuffer => Feed::Pending,
     }
 }
@@ -405,7 +408,12 @@ impl EmacsProfile {
             EmacsBinding::Repeat(Command::DeleteBack),
         )
         // Prefix map.
-        .bind(EmacsKey::ctrl('x'), EmacsBinding::Prefix('x'));
+        .bind(EmacsKey::ctrl('x'), EmacsBinding::Prefix('x'))
+        // C-z suspend-frame: on a terminal frame it suspends Emacs to the shell (#988).
+        .bind(
+            EmacsKey::ctrl('z'),
+            EmacsBinding::Action(EmacsAction::SuspendFrame),
+        );
         map.push(global)
             .expect("emacs tier ids and ranks are unique");
         EmacsProfile { map }
@@ -432,6 +440,9 @@ pub enum EmacsAction {
     WriteFile,
     /// `M-x find-sibling-file`.
     FindSiblingFile,
+    /// `C-z` / `C-x C-z` `suspend-frame` (#988): on a terminal frame, `suspend-emacs` — stop to the shell
+    /// until `fg`. Nothing is saved first.
+    SuspendFrame,
 }
 
 /// The `C-x` keys that run an [`EmacsAction`]: `(key, ctrl held, action)`.
@@ -441,6 +452,7 @@ pub(crate) const EMACS_CX_ACTIONS: &[(char, bool, EmacsAction)] = &[
     ('q', true, EmacsAction::ReadOnlyMode),
     ('f', true, EmacsAction::FindFile),
     ('w', true, EmacsAction::WriteFile),
+    ('z', true, EmacsAction::SuspendFrame),
 ];
 
 /// The `M-x` names of the [`EmacsAction`]s.
@@ -455,6 +467,7 @@ pub fn emacs_action_by_name(name: &str) -> Option<EmacsAction> {
         "find-file" => EmacsAction::FindFile,
         "write-file" => EmacsAction::WriteFile,
         "find-sibling-file" => EmacsAction::FindSiblingFile,
+        "suspend-frame" | "suspend-emacs" => EmacsAction::SuspendFrame,
         _ => return None,
     })
 }

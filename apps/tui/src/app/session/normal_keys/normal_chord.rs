@@ -1,7 +1,7 @@
 //! The session's own Normal (and Visual) chords at a command boundary (#1486): one predicate per chord
 //! family, tried in a fixed order by [`Session::normal_chord_owns`]. The order decides which owner wins a
-//! key, so it is part of the behaviour: `[z`/`]z`, the operator cancel, `C-w`, the LSP keys, the pickers,
-//! page scroll, `z`, `&`, `C-d`/`C-u`, `C-e`/`C-y`.
+//! key, so it is part of the behaviour: `[z`/`]z`, `C-z` (suspend), the operator cancel, `C-w`, the LSP
+//! keys, the pickers, page scroll, `z`, `&`, `C-d`/`C-u`, `C-e`/`C-y`.
 
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -52,7 +52,8 @@ impl Session {
             page: page_key(key, native),
             selection_base: at.visual && at.pending == Pending::Base,
         };
-        self.cancel_op_owns(key, at, keys)
+        self.suspend_owns(key, at, keys, frame)
+            || self.cancel_op_owns(key, at, keys)
             || self.window_chord_owns(key, at)
             || self.lsp_chord_owns(key, at, frame)
             || self.picker_chord_owns(key, at, keys)
@@ -91,6 +92,29 @@ impl Session {
                 place_cursor(ws, recorded, line_idx.nth_line_start(target));
             }
         }
+        true
+    }
+
+    /// CTRL-Z (#988), nvim's `nv_suspend`: in Normal (an armed operator and the count are dropped) or
+    /// Visual (it ends), `:stop` runs, so `'autowrite'` writes the changed buffers before the suspend.
+    fn suspend_owns(
+        &mut self,
+        key: KeyEvent,
+        at: KeyCtx,
+        keys: ChordKeys,
+        frame: &FrameCtx,
+    ) -> bool {
+        if self.emacs_profile
+            || !is_ctrl(key, 'z')
+            || !(at.chord || at.cancels_op || keys.selection_base)
+        {
+            return false;
+        }
+        self.engine.take_count();
+        if at.visual {
+            self.ed.run(ruse_core::Command::EnterNormal);
+        }
+        self.run_ex_pieces(vec!["stop".to_string()], frame);
         true
     }
 

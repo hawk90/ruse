@@ -1,5 +1,6 @@
 //! The terminal guard: enters raw mode + the alternate screen (pushing the capability-appropriate
-//! mode set) and restores everything on drop, even on panic (F-010 acceptance #3).
+//! mode set) and restores everything on drop, even on panic (F-010 acceptance #3). A suspend (`:suspend`,
+//! CTRL-Z, #988) restores the terminal the same way, stops the process, and enters it again on SIGCONT.
 
 use std::io::{self, Write};
 
@@ -48,6 +49,15 @@ impl TermGuard {
         let ledger = enter_with(&mut LiveTerminal, paste_early)?;
         Ok(TermGuard { ledger })
     }
+
+    /// Suspend the editor (#988), as nvim's `tui_suspend`: pop the pushed modes, leave the alternate screen
+    /// and raw mode, stop the process group with SIGTSTP, and once continued (SIGCONT, the shell's `fg`)
+    /// enter raw mode and the alternate screen again and push the same modes. The ledger is not probed
+    /// again (INV-RENDER-PROFILE). The caller repaints the whole screen at the terminal's size now. An
+    /// error re-entering leaves the terminal restored and the guard disarmed.
+    pub(crate) fn suspend(&self) -> io::Result<()> {
+        suspend_with(&mut LiveTerminal, &self.ledger)
+    }
 }
 
 /// The steps of [`TermGuard::enter`], as a seam so the unwind order unit-tests without a terminal (#786).
@@ -63,6 +73,8 @@ trait Setup {
     /// Undo whatever is armed — pop the pushed modes, leave the alternate screen, show the cursor, leave
     /// raw mode — and disarm.
     fn restore(&mut self);
+    /// Stop the process until it is continued (a suspend, #988).
+    fn stop(&mut self);
 }
 
 /// Bracketed paste on and off (mode 2004).
@@ -111,6 +123,32 @@ fn enter_after_raw(t: &mut impl Setup, paste_early: bool) -> io::Result<caps::le
     Ok(ledger)
 }
 
+/// A suspend (#988): restore the terminal, stop, and on SIGCONT enter it again with the ledger's modes.
+fn suspend_with(t: &mut impl Setup, ledger: &caps::ledger::Ledger) -> io::Result<()> {
+    t.restore();
+    t.stop();
+    resume_with(t, ledger)
+}
+
+/// Enter the terminal again after a suspend: raw mode, the alternate screen, and the modes the ledger
+/// enables (bracketed paste among them when it keeps it), armed as [`enter_with`] arms them. On an error
+/// after raw mode is on, every step taken is undone before the error returns.
+fn resume_with(t: &mut impl Setup, ledger: &caps::ledger::Ledger) -> io::Result<()> {
+    t.raw_mode_on()?;
+    t.arm(Vec::new());
+    let resumed = resume_after_raw(t, ledger);
+    if resumed.is_err() {
+        t.restore();
+    }
+    resumed
+}
+
+fn resume_after_raw(t: &mut impl Setup, ledger: &caps::ledger::Ledger) -> io::Result<()> {
+    t.alt_screen_on()?;
+    t.arm(caps::sequences::exit(ledger));
+    t.push(&caps::sequences::enter(ledger))
+}
+
 /// The real terminal behind [`Setup`].
 struct LiveTerminal;
 
@@ -146,6 +184,10 @@ impl Setup for LiveTerminal {
 
     fn restore(&mut self) {
         restore(false);
+    }
+
+    fn stop(&mut self) {
+        crate::signals::stop_process_group();
     }
 }
 
@@ -297,6 +339,44 @@ mod tests {
             self.log.push("restore");
             self.armed = false;
         }
+        fn stop(&mut self) {
+            self.log.push("stop");
+        }
+    }
+
+    /// #988: a suspend restores the terminal before it stops, and enters it again after: raw mode, the
+    /// alternate screen, then the ledger's modes, armed before they are pushed. No probe.
+    #[test]
+    fn a_suspend_restores_stops_and_enters_again() {
+        let mut t = Script::default();
+        let mut ledger = caps::ledger::Ledger::with_defaults();
+        ledger.set_override(
+            caps::ledger::Capability::BracketedPaste,
+            caps::ledger::CapValue::Bool(true),
+        );
+        assert!(suspend_with(&mut t, &ledger).is_ok());
+        assert_eq!(
+            t.log,
+            ["restore", "stop", "raw", "arm", "alt", "arm", "push"]
+        );
+        assert!(t.armed);
+        assert_eq!(t.pushed, [caps::sequences::enter(&ledger)]);
+        assert_eq!(t.exit, caps::sequences::exit(&ledger));
+        assert!(t.pushed[0].windows(PASTE_ON.len()).any(|w| w == PASTE_ON));
+    }
+
+    #[test]
+    fn a_failed_resume_leaves_the_terminal_restored() {
+        let ledger = caps::ledger::Ledger::with_defaults();
+        let mut t = Script::failing("alt");
+        assert!(suspend_with(&mut t, &ledger).is_err());
+        assert_eq!(t.log, ["restore", "stop", "raw", "arm", "alt", "restore"]);
+        assert!(!t.armed);
+
+        let mut t = Script::failing("raw");
+        assert!(suspend_with(&mut t, &ledger).is_err());
+        assert_eq!(t.log, ["restore", "stop", "raw"]);
+        assert!(!t.armed);
     }
 
     #[test]

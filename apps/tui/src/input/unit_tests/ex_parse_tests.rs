@@ -453,6 +453,17 @@ fn insert_mode_and_ex() {
     assert_eq!(parse_ex("che"), Ex::CheckHealth);
     assert_eq!(parse_ex("checktime"), Ex::CheckTime);
     assert_eq!(parse_ex("checkt"), Ex::CheckTime);
+    // `:sus[pend][!]` / `:st[op][!]` (#988), nvim v0.12.6's `fullcommand()`: `:su` is `:substitute`,
+    // `:stopi` is `:stopinsert`.
+    for w in ["sus", "susp", "suspend", "st", "sto", "stop"] {
+        assert_eq!(parse_ex(w), Ex::Suspend { bang: false }, ":{w}");
+        assert_eq!(
+            parse_ex(&format!("{w}!")),
+            Ex::Suspend { bang: true },
+            ":{w}!"
+        );
+    }
+    assert_ne!(parse_ex("stopi"), Ex::Suspend { bang: false });
     // `:rename {new}` / `:rn {new}` (F-014 LSP rename); a bare verb or a whitespaced name stays Unknown.
     assert_eq!(parse_ex("rename widget"), Ex::Rename("widget".into()));
     assert_eq!(parse_ex("rn widget"), Ex::Rename("widget".into()));
