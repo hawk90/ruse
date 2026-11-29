@@ -8,7 +8,8 @@
 //!
 //! The wait can be cancelled (#855, scheduler.md §8): while the shell runs, the editor thread polls the
 //! user-interrupt checkpoint ([`ruse_core::interrupt::breakcheck`], CTRL-C in the TUI). On an interrupt the
-//! shell's whole process group (it runs in its own) gets `SIGTERM`, then `SIGKILL` if it is still there
+//! shell's whole process group (it runs in its own session, so its own group with no controlling terminal:
+//! a read of `/dev/tty` fails at once, as in nvim, #1837) gets `SIGTERM`, then `SIGKILL` if it is still there
 //! after 2 s, as in nvim (#1748), and is reaped ([`crate::reap::SHELL`]). Unlike nvim, a group member
 //! that outlives the shell (one that ignores `SIGTERM`) is SIGKILLed when the grace runs out, without the
 //! cancel waiting for it ([`crate::reap::end_group`], #1787). The helper returns
@@ -220,7 +221,8 @@ pub fn filter(sh: &Shell, cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellE
     Ok(out)
 }
 
-/// The shared unix runner: spawn `sh`'s argv for `cmd` ([`Shell::argv`]) in its own process group with stdout and stderr on ONE
+/// The shared unix runner: spawn `sh`'s argv for `cmd` ([`Shell::argv`]) in its own session (so its own process
+/// group, with no controlling terminal) with stdout and stderr on ONE
 /// pipe, optionally feed `input` to stdin from a writer thread (dropping it to send EOF), drain the output
 /// from a reader thread, and wait, polling the interrupt checkpoint all along: CTRL-C ends the group
 /// (`SIGTERM`, then `SIGKILL`) and returns [`ShellError::Interrupted`]. Output past `limit` bytes ends the
@@ -235,7 +237,6 @@ fn run(
     input: Option<&[u8]>,
     limit: usize,
 ) -> Result<ShellOutput, ShellError> {
-    use std::os::unix::process::CommandExt;
     use std::sync::mpsc::{self, RecvTimeoutError};
 
     let (mut reader, writer) = std::io::pipe().map_err(ShellError::Spawn)?;
@@ -250,9 +251,10 @@ fn run(
             Stdio::null()
         })
         .stdout(writer)
-        .stderr(writer_err)
-        // Its own group, so an interrupt also kills what the shell started (`a | b`, `x &`).
-        .process_group(0);
+        .stderr(writer_err);
+    // Its own session, so no controlling terminal: `/dev/tty` fails at once, as in nvim (#1837). That is
+    // its own process group too, so an interrupt also kills what the shell started (`a | b`, `x &`).
+    crate::child_signals::new_session(&mut command);
     // Default signal dispositions, not the ones ruse ignores (#1819).
     crate::child_signals::reset_in_child(&mut command);
     let spawned = command.spawn();
@@ -739,5 +741,24 @@ mod tests {
         let (got, took) = interrupted(|| capture(&SH, "exec >&- 2>&-; sleep 30"));
         assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
         assert!(took < Duration::from_secs(5), "took {took:?}");
+    }
+
+    /// #1837: the shell has no controlling terminal and leads its own session and group, as nvim's `:!`
+    /// shell: a read of `/dev/tty` fails at once (ENXIO), whatever terminal the tests run on.
+    #[test]
+    fn the_shell_has_no_controlling_terminal() {
+        let t0 = Instant::now();
+        let out = capture(
+            &SH,
+            "read -r x </dev/tty; echo rc=$?; [ \"$(ps -o pgid= -p $$ | tr -d ' ')\" = $$ ] && echo leader",
+        )
+        .unwrap();
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        assert!(
+            out.text.contains("rc=1") || out.text.contains("rc=2"),
+            "{}",
+            out.text
+        );
+        assert!(out.text.contains("leader"), "{}", out.text);
     }
 }

@@ -91,6 +91,24 @@ fn ctrl_c_cancels_a_shell_command() {
     assert_eq!(std::fs::read(dir.path("f.txt")).unwrap(), b"a\n");
 }
 
+/// #1837: a shell command that reads `/dev/tty` fails at once instead of hanging until CTRL-C: as in nvim
+/// v0.12.6, the shell runs with no controlling terminal (its own session), so the open gives ENXIO. Before,
+/// the shell's group had the editor's terminal as a background group and SIGTTIN stopped it.
+#[test]
+fn a_shell_command_reading_dev_tty_fails_at_once() {
+    let dir = Scratch::new();
+    dir.file("f.txt", b"a\n");
+    let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
+    let t0 = Instant::now();
+    ed.send(b":r !read -r x </dev/tty; echo rc=$?\r");
+    ed.send(b":wq\r");
+    let status = ed.exit_within(RESPONSIVE);
+    assert_eq!(status, Some(0), "no exit {:?} after the read", t0.elapsed());
+    let text = String::from_utf8(std::fs::read(dir.path("f.txt")).unwrap()).unwrap();
+    assert!(text.starts_with("a\n") && text.contains("rc="), "{text:?}");
+    assert!(!text.contains("rc=0"), "{text:?}");
+}
+
 /// #855: a cancelled filter leaves the lines it was given as they were (the shell's partial output, here
 /// `x`, is not put in their place), so `:wq` writes the file back unchanged.
 #[test]

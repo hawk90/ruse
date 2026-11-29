@@ -351,8 +351,10 @@ pub enum CancelReason { Superseded, DeadlineMissed, Shutdown, BudgetRevoked, Deg
    sends the cancel request / on grace-timeout `SIGTERM` then `SIGKILL`. The process's CPU is metered and its
    slot freed. *Shipped today, before the scheduler:* the blocking shell-outs (`:!`, `:r !`, `:w !`, the
    `:{range}!` / `!` / `gq` / `=` filters, `apps/tui/src/shell.rs`) poll the same user-interrupt checkpoint
-   while they wait; CTRL-C sends `SIGTERM` to the shell's own process group, then `SIGKILL` if the shell is
-   still there after 2 s (nvim's `proc_stop` and `KILL_TIMEOUT_MS`), reaps it, and leaves the buffer
+   while they wait; the shell runs in its own session, so in its own process group with no controlling
+   terminal (`setsid`, as in nvim: a read of `/dev/tty` fails at once with ENXIO, #1837); CTRL-C sends
+   `SIGTERM` to that group, then `SIGKILL` if the shell is still there after 2 s (nvim's `proc_stop` and
+   `KILL_TIMEOUT_MS`), reaps it, and leaves the buffer
    unchanged (#855, #1748). **Deliberate improvement over nvim (#1787):** nvim stops at the shell, so a
    process in its group that ignores `SIGTERM` (`trap '' TERM`, a daemon-like helper) outlives the cancel
    (`children_kill_cb` skips a job that has exited). ruse watches the shell's exit with `waitid(WNOWAIT)`
