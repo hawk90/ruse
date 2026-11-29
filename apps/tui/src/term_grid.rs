@@ -551,13 +551,14 @@ impl Grid {
     }
 
     /// Scroll the scroll region up by `n` rows: rows move toward the top margin, blank rows fill the bottom.
-    /// When the region is the full screen (main buffer), the departing top rows go to scrollback: each row is
-    /// moved out whole (`mem::take`), and the row evicted from a full scrollback is reused as its blank.
+    /// When the region starts at row 0 on the main screen, the departing top rows go to scrollback, as
+    /// libvterm sends them (nvim 0.12.6 `:terminal`; a status line below the region does not stop it,
+    /// #1851): each row is moved out whole (`mem::take`), and the row evicted from a full scrollback is
+    /// reused as its blank.
     fn scroll_region_up(&mut self, n: u16) {
         let (top, bottom) = (self.scroll_top, self.scroll_bottom);
         let n = n.min(bottom - top + 1);
-        let full = top == 0 && bottom == self.rows - 1 && self.alt.is_none();
-        if full {
+        if top == 0 && self.alt.is_none() {
             for r in top..top + n {
                 let departing = std::mem::take(&mut self.cells[r as usize]);
                 self.scrollback.push_back(departing);

@@ -105,9 +105,11 @@ addressing relative to the scroll region); the DEC special graphics charset (#18
 `ESC ( 0` / `ESC ) 0` designate it into G0 / G1 (any other final designates ASCII), SO / SI select G1 / G0,
 and 0x60..0x7E print as libvterm maps them (`q` → `─`, `x` → `│`, ...). Each screen keeps its own charsets:
 the alternate screen starts with the main screen's, and leaving it restores the main screen's, as xterm's
-`?1049` does (libvterm keeps one set for both). Off-screen rows accumulate in a bounded
-scrollback (paging UI = slice 2b), readable oldest first through `Grid::scrollback` / `scrollback_row`. The grid
-ignores OSC; `ChunkParser` (`term_grid/chunk.rs`) hands vte at most 1 MiB of one OSC body (tmux's bound) and drops the rest up to the
+`?1049` does (libvterm keeps one set for both). Rows the main screen scrolls off its top (by LF, IND or SU, with
+no scroll region or one that starts at row 0, so a status line kept below the region does not stop it, as
+in libvterm, #1851) accumulate in a scrollback bounded at 1000 rows (`SCROLLBACK_MAX`; `ED 3` clears it; paging UI = slice 2b), readable oldest
+first through `Grid::scrollback` / `scrollback_row`; a row keeps the width it scrolled off with. The grid
+acts on no OSC but answers OSC 10/11 queries (below); `ChunkParser` (`term_grid/chunk.rs`) hands vte at most 1 MiB of one OSC body (tmux's bound) and drops the rest up to the
 terminator, so a child that opens an OSC and never ends it cannot grow ruse's memory (#1779).
 
 **Answers to the child's queries (#1780, `term_grid/reply.rs`).** The grid answers from its own state and a
@@ -137,8 +139,8 @@ the same way, and must keep differing until fixed.
 conformance fixtures:
 
 - **SU / SD** (`CSI n S` / `CSI n T`, terminfo `indn`/`rin`) scroll the scroll region by `n` (0 counts as 1)
-  whatever the cursor row, and keep the cursor and a pending wrap. SU on the whole main screen sends the
-  rows to the scrollback, as a LF at the bottom does. Five parameters (xterm's mouse highlight tracking)
+  whatever the cursor row, and keep the cursor and a pending wrap. SU on the main screen, with a region
+  that starts at row 0, sends the rows to the scrollback, as a LF at the bottom margin does. Five parameters (xterm's mouse highlight tracking)
   scroll by the first, as libvterm does.
 - **IRM** (`CSI 4 h` / `CSI 4 l`, `smir`/`rmir`): a printable first shifts the rest of the line right by
   its width (cells past the margin are lost, a wide glyph cut there is blanked whole); a combining mark

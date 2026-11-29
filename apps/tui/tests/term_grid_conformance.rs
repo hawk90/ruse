@@ -534,6 +534,46 @@ fn su_feeds_the_scrollback() {
     assert_eq!(screen(&g), ["  ", "  ", "c "]);
 }
 
+/// A scroll region that starts at row 0 feeds the scrollback on the main screen, a status line below it
+/// staying put, as libvterm does (#1851; nvim 0.12.6 `:terminal`, whose buffer then holds the rows above the
+/// screen). LF, IND and SU all count; a region lower down and the alternate screen keep none.
+#[test]
+fn a_region_at_the_top_feeds_the_scrollback() {
+    const STATUS: &[u8] = b"\x1b[4;1Hstat\x1b[1;3r\x1b[1;1H";
+    let lf = feed(
+        4,
+        6,
+        &[STATUS, b"r1\r\nr2\r\nr3\r\nr4\r\nr5\r\nr6"].concat(),
+    );
+    assert_eq!(scrollback(&lf), ["r1    ", "r2    ", "r3    "]);
+    assert_eq!(screen(&lf), ["r4    ", "r5    ", "r6    ", "stat  "]);
+    let su = feed(4, 6, &[STATUS, b"r1\r\nr2\r\nr3\x1b[2S"].concat());
+    assert_eq!(scrollback(&su), ["r1    ", "r2    "]);
+    assert_eq!(screen(&su), ["r3    ", "      ", "      ", "stat  "]);
+    let ind = feed(4, 6, &[STATUS, b"r1\r\nr2\r\nr3\x1bDx"].concat());
+    assert_eq!(scrollback(&ind), ["r1    "]);
+    assert_eq!(screen(&ind), ["r2    ", "r3    ", "  x   ", "stat  "]);
+    let decom = feed(
+        4,
+        6,
+        &[STATUS, b"\x1b[?6h\x1b[1;1Hr1\r\nr2\r\nr3\r\nr4"].concat(),
+    );
+    assert_eq!(scrollback(&decom), ["r1    "]);
+    let mid = feed(
+        4,
+        6,
+        b"\x1b[1;1Htop\x1b[2;4r\x1b[2;1Hr1\r\nr2\r\nr3\r\nr4\r\nr5",
+    );
+    assert!(scrollback(&mid).is_empty());
+    assert_eq!(screen(&mid), ["top   ", "r3    ", "r4    ", "r5    "]);
+    let alt = feed(
+        4,
+        6,
+        &[b"\x1b[?1049h", STATUS, b"r1\r\nr2\r\nr3\r\nr4\r\nr5"].concat(),
+    );
+    assert!(scrollback(&alt).is_empty());
+}
+
 /// REP copies take the current pen, not the pen the glyph was printed with (libvterm `putglyph`).
 #[test]
 fn rep_copies_take_the_current_pen() {
