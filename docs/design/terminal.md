@@ -93,7 +93,9 @@ colors, truecolor, bold/underline/italic/reverse); erase `ED`/`EL`; **alt-screen
 the main screen) so vim/htop don't corrupt it; `IND`/`NEL`/`RI` scrolling (each, like LF, cancels a pending
 wrap); `?7` DECAWM (reset, a printable at the right margin overwrites the last column; a wrap already armed
 and a wide glyph that does not fit still wrap, as in libvterm; a combining mark joins the cell last written
-while the cursor still sits on it, #1822); `?25` cursor visibility; settable tab
+while the cursor still sits on it, #1822); a combining mark joins the last glyph only while the cursor is on
+that glyph's row between its first column and the column just past it, and otherwise prints as a lone glyph
+one column wide at the cursor, which the painter draws on a space (libvterm, #1830); `?25` cursor visibility; settable tab
 stops (`HTS`, `TBC` 0/3, `CHT`, `CBT`; every 8 columns after `RIS`; a resize keeps the stops on kept columns
 and gives new columns the default stops, as libvterm does); `DECALN` (`ESC # 8`: fill with `E`, reset the
 scroll region, home the cursor, as DEC and xterm do). Any other `ESC` with intermediates (DEC line size, S7C1T/

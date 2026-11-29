@@ -294,7 +294,31 @@ fixtures! {
     combining_mark_joins_the_previous_glyph: (1, 3, "e\u{301}x".as_bytes()) => ["e\u{301}x "] @ (0, 2);
     combining_mark_joins_the_glyph_at_the_pending_wrap: (1, 2, "ab\u{301}".as_bytes()) => ["ab\u{301}"] @ (0, 1);
     combining_mark_joins_a_wide_glyph: (1, 3, "中\u{301}".as_bytes()) => ["中\u{301} "] @ (0, 2);
-    combining_mark_at_column_zero_is_dropped: (1, 2, "\u{301}a".as_bytes()) => ["a "] @ (0, 1);
+    // Once the cursor has left the last glyph, the mark prints as a lone glyph one column wide at the cursor
+    // and a mark after it joins it (libvterm, nvim 0.12.6, #1830).
+    combining_mark_with_nothing_written_is_a_lone_glyph:
+        (1, 4, "\u{301}a".as_bytes()) => ["\u{301}a  "] @ (0, 2);
+    combining_mark_after_a_carriage_return_is_a_lone_glyph:
+        (1, 3, "abc\r\u{301}".as_bytes()) => ["\u{301}bc"] @ (0, 1);
+    combining_mark_after_a_carriage_return_moves_the_cursor:
+        (1, 3, "abc\r\u{301}x".as_bytes()) => ["\u{301}xc"] @ (0, 2);
+    combining_mark_after_a_lone_mark_joins_it:
+        (1, 3, "abc\r\u{301}\u{302}".as_bytes()) => ["\u{301}\u{302}bc"] @ (0, 1);
+    combining_mark_moved_off_the_last_glyph_is_a_lone_glyph:
+        (1, 3, "abc\x1b[D\u{301}".as_bytes()) => ["a\u{301}c"] @ (0, 2);
+    combining_mark_moved_right_of_the_last_glyph_is_a_lone_glyph:
+        (1, 5, "a\x1b[C\u{301}x".as_bytes()) => ["a \u{301}x "] @ (0, 4);
+    combining_mark_on_a_blank_is_a_lone_glyph: (1, 5, "a\x1b[2C\u{301}".as_bytes()) => ["a  \u{301} "] @ (0, 4);
+    combining_mark_just_past_the_last_glyph_again_joins_it:
+        (1, 4, "ab\r\x1b[2C\u{301}".as_bytes()) => ["ab\u{301}  "] @ (0, 2);
+    combining_mark_after_a_backspace_onto_the_last_glyph_joins_it:
+        (1, 4, "ab\x08\u{301}x".as_bytes()) => ["ab\u{301}x "] @ (0, 3);
+    combining_mark_moved_back_one_from_past_the_last_glyph_joins_it:
+        (1, 4, "abc\x1b[D\u{301}".as_bytes()) => ["abc\u{301} "] @ (0, 3);
+    combining_mark_on_the_right_half_of_a_wide_last_glyph_joins_it:
+        (1, 5, "a中\x1b[D\u{301}x".as_bytes()) => ["a中\u{301}x "] @ (0, 4);
+    combining_mark_back_on_a_wrapped_last_glyph_arms_the_wrap_again:
+        (2, 3, "abc\r\x1b[2C\u{301}x".as_bytes()) => ["abc\u{301}", "x  "] @ (1, 1);
     // The cursor still on the cell last written: the mark joins that cell (libvterm, nvim 0.12.6, #1822).
     combining_mark_after_a_last_column_overwrite_joins_it:
         (1, 3, "\x1b[?7labc\u{301}".as_bytes()) => ["abc\u{301}"] @ (0, 2);

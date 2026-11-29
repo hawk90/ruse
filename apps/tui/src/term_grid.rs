@@ -126,10 +126,9 @@ pub struct Grid {
     /// DECAWM (`CSI ? 7 h`, on by default): a printable at the right margin arms [`Grid::wrap_next`]. Reset,
     /// the cursor stays on the last column and the next printable overwrites it (#1800).
     autowrap: bool,
-    /// The cell the last printable was written to (its left half for a wide glyph). With DECAWM reset a
-    /// printable at the right margin leaves the cursor ON that cell, so a combining mark that follows joins
-    /// it rather than the cell to the cursor's left (#1822).
-    last_glyph: Option<(u16, u16)>,
+    /// The last printable written, as `(row, col, width)` (`col` is its left half for a wide glyph): a
+    /// combining mark joins it while the cursor is on it or just past it (#1822, #1830).
+    last_glyph: Option<(u16, u16, u16)>,
     cursor_visible: bool,
     /// The child turned bracketed paste on (`CSI ? 2004 h`): a paste forwarded to it is wrapped in
     /// `CSI 200 ~` / `CSI 201 ~` (#600).
@@ -450,40 +449,34 @@ impl Grid {
         }
     }
 
-    /// Join a zero-width (combining) char to the last written glyph (#780). With a wrap pending the cursor
-    /// still sits ON that glyph (the last column), and so it does when the cursor is on the cell last written
-    /// (a right-margin overwrite with DECAWM reset, or a move back onto it; libvterm, #1822); otherwise it
-    /// is one left of the cursor. A continuation
-    /// cell means the glyph is wide, and the painter skips continuations, so the mark goes on its left half.
-    /// No glyph to the left (column 0, no wrap pending) drops the mark. At most [`COMBINING_MAX`] marks are
-    /// kept per cell, so a flood of marks cannot grow one cell without bound.
-    fn combine(&mut self, c: char) {
-        let on_last = !self.wrap_next
-            && self.last_glyph == Some((self.cy, self.cx))
-            && self
-                .at(self.cy, self.cx)
-                .is_some_and(|cell| !cell.continuation && !cell.text.is_empty());
-        let mut col = if self.wrap_next || on_last {
-            self.cx
-        } else if self.cx > 0 {
-            self.cx - 1
-        } else {
-            return;
+    /// Join a zero-width (combining) char to the last written glyph (#780), as libvterm does (nvim 0.12.6
+    /// `vterm/state.c`): only while the cursor is on that glyph's row, between its first column and the
+    /// column just past it. That covers a pending wrap (the cursor stays on the last column), a
+    /// right-margin overwrite with DECAWM reset, and a move back onto the glyph or its right half (#1822).
+    /// The mark goes on the glyph's left half (the painter skips continuations) and the cursor goes past
+    /// the glyph again, re-arming a wrap at the right margin. Returns `false` when the cursor has left the
+    /// glyph (a CR, a move elsewhere) or the glyph is gone; the caller then prints the mark as a lone glyph
+    /// at the cursor (#1830). At most [`COMBINING_MAX`] marks are kept per cell, so a flood of marks cannot
+    /// grow one cell without bound.
+    fn combine(&mut self, c: char) -> bool {
+        let Some((row, col, w)) = self.last_glyph else {
+            return false;
         };
-        if self.at(self.cy, col).is_some_and(|cell| cell.continuation) && col > 0 {
-            col -= 1;
+        let on_glyph = row == self.cy
+            && (col..=col + w).contains(&self.cx)
+            && self
+                .at(row, col)
+                .is_some_and(|cell| !cell.continuation && !cell.text.is_empty());
+        if !on_glyph {
+            return false;
         }
-        let cell = &mut self.cells[self.cy as usize][col as usize];
+        let cell = &mut self.cells[row as usize][col as usize];
         if cell.text.chars().count() <= COMBINING_MAX {
             cell.text.push(c);
         }
-        if on_last {
-            // libvterm redraws the glyph with its marks and leaves the cursor past it, as the print did.
-            let wide = self
-                .at(self.cy, col + 1)
-                .is_some_and(|cell| cell.continuation);
-            self.advance_past(col, 1 + u16::from(wide));
-        }
+        self.wrap_next = false;
+        self.advance_past(col, w);
+        true
     }
 
     /// Put the cursor past a glyph `w` columns wide written at column `col`: at the right margin with
@@ -805,10 +798,11 @@ impl Perform for Grid {
     fn print(&mut self, c: char) {
         let c = self.charsets.map(c);
         let w = UnicodeWidthChar::width(c).unwrap_or(0) as u16;
-        if w == 0 {
-            self.combine(c);
+        if w == 0 && self.combine(c) {
             return;
         }
+        // A mark with no glyph to join prints as a lone glyph one column wide, as libvterm counts it.
+        let w = w.max(1);
         // A wrap armed before DECAWM was reset still wraps, and a wide glyph that does not fit wraps even
         // with DECAWM reset (libvterm).
         if self.wrap_next {
@@ -820,7 +814,13 @@ impl Perform for Grid {
             self.line_feed();
         }
         self.write_char(c, w);
-        self.last_glyph = Some((self.cy, self.cx));
+        // A wide glyph on a 1-column screen is written one column wide (`write_char`).
+        let written = if w == 2 && self.cx + 1 < self.cols {
+            2
+        } else {
+            1
+        };
+        self.last_glyph = Some((self.cy, self.cx, written));
         self.advance_past(self.cx, w);
     }
 
@@ -1360,8 +1360,9 @@ mod tests {
         assert_eq!(text(&g, 2), "한\u{302}");
 
         let mut g = Grid::new(1, 4);
-        feed(&mut g, "\u{301}a".as_bytes()); // nothing to the left: dropped
-        assert_eq!(text(&g, 0), "a");
+        feed(&mut g, "\u{301}a".as_bytes()); // nothing to join: a lone glyph (#1830)
+        assert_eq!(text(&g, 0), "\u{301}");
+        assert_eq!(text(&g, 1), "a");
 
         let mut g = Grid::new(1, 4);
         feed(&mut g, format!("e{}", "\u{301}".repeat(1000)).as_bytes());
