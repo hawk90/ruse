@@ -19,8 +19,8 @@ const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
 
 /// The events `bytes` encode, in order: keys, and a [`Event::Paste`] per bracketed paste. Never panics;
-/// an unknown sequence or a malformed byte is skipped. A paste whose end code is missing (the probe
-/// stopped reading, or its typeahead cap cut the paste) is a paste of the rest: its text is never keys.
+/// an unknown sequence or a malformed byte is skipped. A paste whose end code is missing (the probe gave
+/// up waiting for it, #1789) is a paste of the rest: its text is never keys.
 #[must_use]
 pub fn decode(bytes: &[u8]) -> Vec<Event> {
     let mut out = Vec::new();

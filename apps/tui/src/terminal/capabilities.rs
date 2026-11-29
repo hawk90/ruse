@@ -65,6 +65,12 @@ fn build_ledger(
 /// 200 ms over a slow SSH link still lands, and the drain ends the moment the fence arrives (#777).
 const PROBE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// A paste still open when the fence (or [`PROBE_DEADLINE`]) ends the probe is read on until its end code
+/// (#1789), so its rest never reaches the event reader as keys. These bound that read: it stops once no
+/// byte came for [`PASTE_IDLE`], or [`PASTE_LIMIT`] after it began. The size bound is the parser's.
+const PASTE_IDLE: std::time::Duration = std::time::Duration::from_secs(1);
+const PASTE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Emit the probe batch and drain the terminal's replies until the DA1 fence (F-010 acceptance #1).
 /// [`PROBE_DEADLINE`] is a LIVENESS net for a terminal that never answers DA1 — NOT a per-capability
 /// timeout; the fence, not the clock, decides support (see `caps::probe`). What the user typed meanwhile
@@ -147,7 +153,8 @@ impl ProbeSource for StdinSource {
 
 /// Feed `src` into `parser` until the DA1 fence replies, the input ends, or `deadline` (measured on `now`)
 /// has passed since the drain began. Silence alone never ends the drain early: each wait is for whatever
-/// is left of the deadline, so a slow link's reply still counts (#777). Nothing after the fence is read.
+/// is left of the deadline, so a slow link's reply still counts (#777). Nothing after the fence is read,
+/// except the rest of a paste the input then ends inside ([`finish_paste`], #1789).
 #[cfg(any(unix, test))]
 fn drain_until_fence(
     src: &mut impl ProbeSource,
@@ -157,16 +164,49 @@ fn drain_until_fence(
     parser: &mut caps::probe::ProbeParser,
 ) -> io::Result<()> {
     let start = now();
-    let mut buf = [0u8; 512];
+    let mut buf = [0u8; 4096];
     while !parser.is_fenced() {
         let left = deadline.saturating_sub(now().saturating_duration_since(start));
         if left.is_zero() {
             break; // liveness net: whatever replied so far stands, defaults for the rest
         }
         match src.read_within(left, &mut buf)? {
-            None => {}        // nothing yet: wait out the rest of the deadline
-            Some(0) => break, // end of input
+            None => {}                // nothing yet: wait out the rest of the deadline
+            Some(0) => return Ok(()), // end of input
             Some(n) => {
+                parser.feed(&buf[..n], ledger);
+            }
+        }
+    }
+    finish_paste(src, now, ledger, parser, &mut buf)
+}
+
+/// Read on while the input ends inside a bracketed paste, until its end code arrives, the input ends, no
+/// byte came for [`PASTE_IDLE`], or [`PASTE_LIMIT`] has passed (#1789). The paste then replays whole as
+/// one paste event; a terminal that never ends it costs at most the idle wait.
+#[cfg(any(unix, test))]
+fn finish_paste(
+    src: &mut impl ProbeSource,
+    now: impl Fn() -> std::time::Instant,
+    ledger: &mut caps::ledger::Ledger,
+    parser: &mut caps::probe::ProbeParser,
+    buf: &mut [u8],
+) -> io::Result<()> {
+    let start = now();
+    let mut last = start;
+    while parser.in_paste() {
+        let at = now();
+        let left = PASTE_IDLE
+            .saturating_sub(at.saturating_duration_since(last))
+            .min(PASTE_LIMIT.saturating_sub(at.saturating_duration_since(start)));
+        if left.is_zero() {
+            break;
+        }
+        match src.read_within(left, buf)? {
+            None => {} // nothing yet (or a signal): the clock decides
+            Some(0) => break,
+            Some(n) => {
+                last = now();
                 parser.feed(&buf[..n], ledger);
             }
         }
@@ -427,6 +467,11 @@ mod tests {
 
     /// Run the real drain over `src`, from the default ledger.
     fn drain(src: &mut Scripted) -> (Ledger, bool) {
+        let (ledger, parser) = drain_parser(src);
+        (ledger, parser.is_fenced())
+    }
+
+    fn drain_parser(src: &mut Scripted) -> (Ledger, ProbeParser) {
         let mut ledger = Ledger::with_defaults();
         let mut parser = ProbeParser::new();
         let base = std::time::Instant::now();
@@ -439,11 +484,61 @@ mod tests {
             &mut parser,
         )
         .unwrap();
-        (ledger, parser.is_fenced())
+        (ledger, parser)
     }
 
     /// A terminal that never answers again: a reply scheduled far past any deadline.
     const NEVER: (u64, &[u8]) = (1 << 40, b"");
+
+    /// #1789: a paste open at the fence is read on to its end code, and replays as one paste.
+    #[test]
+    fn a_paste_open_at_the_fence_is_read_to_its_end() {
+        let mut src = Scripted::new(&[
+            (0, b"\x1b[200~dd"),
+            (5, b"\x1b[?62c"),
+            (400, b":q!"),
+            (1300, b"\r\x1b[201~x"),
+            (1310, b"y"),
+            NEVER,
+        ]);
+        let (_, mut parser) = drain_parser(&mut src);
+        assert!(parser.is_fenced() && !parser.in_paste());
+        // Nothing after the end code's read is waited for.
+        assert_eq!(src.ms(), 1300);
+        assert_eq!(parser.take_typed(), b"\x1b[200~dd:q!\r\x1b[201~x");
+    }
+
+    #[test]
+    fn a_paste_open_when_the_unanswered_probe_gives_up_is_read_to_its_end() {
+        let late = PROBE_DEADLINE.as_millis() as u64 + 500;
+        let mut src = Scripted::new(&[(0, b"\x1b[200~a"), (late, b"b\x1b[201~"), NEVER]);
+        let (_, mut parser) = drain_parser(&mut src);
+        assert!(!parser.is_fenced());
+        assert_eq!(parser.take_typed(), b"\x1b[200~ab\x1b[201~");
+    }
+
+    #[test]
+    fn a_paste_that_never_ends_stops_the_read_once_idle() {
+        let mut src = Scripted::new(&[(0, b"\x1b[200~dd"), (5, b"\x1b[?62c"), NEVER]);
+        let (_, parser) = drain_parser(&mut src);
+        assert!(parser.in_paste());
+        assert_eq!(src.ms(), 5 + PASTE_IDLE.as_millis());
+    }
+
+    #[test]
+    fn a_paste_that_keeps_trickling_stops_the_read_at_its_limit() {
+        let step = PASTE_IDLE.as_millis() as u64 / 2;
+        let mut script = vec![(0, &b"\x1b[200~\x1b[?62c"[..])];
+        script.extend((1..100).map(|i| (i * step, &b"d"[..])));
+        let mut src = Scripted::new(&script);
+        let (_, parser) = drain_parser(&mut src);
+        assert!(parser.in_paste());
+        let ms = src.ms();
+        assert!(
+            ms <= PASTE_LIMIT.as_millis() && ms + u128::from(step) > PASTE_LIMIT.as_millis(),
+            "{ms}"
+        );
+    }
 
     #[test]
     fn a_reply_over_a_slow_link_still_counts() {

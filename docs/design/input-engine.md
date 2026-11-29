@@ -420,7 +420,9 @@ Paste arrives as a **distinct event**, never as KeyEvents ([TERM-PASTE-1](../par
 `InputEvent::Paste(text)`. Mode 2004 goes on before the startup capability probe (unless `RUSE_NO_PASTE`)
 and is turned off again if the ledger does not keep it, so a paste made while the probe reads the terminal is
 marked too: the probe's typeahead (`caps::typeahead::decode`, #1013) replays a `CSI 200 ~ … CSI 201 ~` span
-as one paste event, not as keys (#1745). C-INPUT:
+as one paste event, not as keys (#1745). A paste still open when the DA1 fence ends the probe is read on to
+its end code, bounded by 1 s without a byte and 10 s in all; its text is not cut at the 4 KiB cap on typed
+keys, only at a 64 MiB memory bound past which the rest of the paste is read and dropped (#1789). C-INPUT:
 
 - **Bypasses INPUT-RESOLVE and the mode axes entirely** — no keymap, no operator-pending consumption, no
   count. A pasted `d` is the letter `d`, not the delete operator.

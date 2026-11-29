@@ -10,7 +10,8 @@
 //! This module is pure: [`query_batch`] builds the outbound bytes, [`ProbeParser`] folds an inbound
 //! byte stream into a [`Ledger`] and reports when the fence is reached. The live drain that pushes
 //! the bytes and reads the replies lives in `terminal::capabilities`: it reads until the fence, and its
-//! one overall deadline only stops it waiting on a terminal that never answers DA1 (#777). The
+//! one overall deadline only stops it waiting on a terminal that never answers DA1 (#777). A paste open
+//! at the fence is read on to its end ([`ProbeParser::in_paste`], #1789). The
 //! protocol logic is tested here against canned streams (see `tests/caps_probe.rs`).
 
 use super::ledger::{
@@ -60,8 +61,18 @@ enum Reply {
     NotOurs,
 }
 
-/// At most this many typed bytes are kept across the probe; more typeahead than this is dropped.
+/// At most this many typed bytes outside a bracketed paste are kept across the probe; more typeahead
+/// than this is dropped.
 const MAX_TYPED: usize = 4096;
+
+/// At most this many bytes inside bracketed pastes are kept across the probe (#1789). A memory bound only,
+/// far above any paste a person makes, so a paste is not cut at [`MAX_TYPED`]. Past it the rest of the
+/// paste is read and dropped, so none of it reaches the editor as keys.
+const MAX_PASTE: usize = 64 << 20;
+
+/// The bracketed-paste start and end codes after their `ESC [` (`CSI 200 ~`, `CSI 201 ~`).
+const PASTE_START: &[u8] = b"200~";
+const PASTE_END: &[u8] = b"201~";
 
 /// Incrementally folds terminal replies into a [`Ledger`]. Handles CSI sequences split across reads.
 /// Every byte that is not part of a reply is kept, in order, as input the user typed meanwhile
@@ -73,6 +84,11 @@ pub struct ProbeParser {
     fenced: bool,
     /// The bytes that were not a reply: keys typed before or during the probe, or after its fence.
     typed: Vec<u8>,
+    /// Inside a bracketed paste: its start code was kept and its end code has not come yet (#1789).
+    in_paste: bool,
+    /// The bytes kept outside a paste and inside one, for their caps ([`MAX_TYPED`], [`MAX_PASTE`]).
+    kept_keys: usize,
+    kept_paste: usize,
 }
 
 impl ProbeParser {
@@ -85,6 +101,12 @@ impl ProbeParser {
         self.fenced
     }
 
+    /// True while the input ends inside a bracketed paste: its start code came and its end code has not
+    /// yet (#1789). The probe's drain then reads on, past the fence, until the paste ends.
+    pub fn in_paste(&self) -> bool {
+        self.in_paste
+    }
+
     /// The input the user typed while the probe read the terminal, in order, with the replies taken
     /// out — for the event loop to read as keys. Call once the probe is over: an escape sequence still
     /// incomplete then is input too (a lone `Esc`).
@@ -94,10 +116,33 @@ impl ProbeParser {
         std::mem::take(&mut self.typed)
     }
 
+    /// Keep `bytes` of typed input, all inside or all outside a paste as [`Self::in_paste`] says, within
+    /// that side's cap.
     fn keep_typed(&mut self, bytes: &[u8]) {
-        let room = MAX_TYPED.saturating_sub(self.typed.len());
-        self.typed
-            .extend_from_slice(&bytes[..bytes.len().min(room)]);
+        let (kept, cap) = if self.in_paste {
+            (&mut self.kept_paste, MAX_PASTE)
+        } else {
+            (&mut self.kept_keys, MAX_TYPED)
+        };
+        let n = bytes.len().min(cap.saturating_sub(*kept));
+        *kept += n;
+        self.typed.extend_from_slice(&bytes[..n]);
+    }
+
+    /// Keep `seq`, a complete CSI sequence (`ESC [ … final`) that is no reply. A paste's start and end
+    /// codes are kept past any cap, so a kept paste is closed and none of its text decodes as keys.
+    fn keep_csi(&mut self, seq: &[u8]) {
+        match &seq[2..] {
+            PASTE_START if !self.in_paste => {
+                self.typed.extend_from_slice(seq);
+                self.in_paste = true;
+            }
+            PASTE_END if self.in_paste => {
+                self.typed.extend_from_slice(seq);
+                self.in_paste = false;
+            }
+            _ => self.keep_typed(seq),
+        }
     }
 
     /// Fold a chunk of terminal output into `ledger`. Recognises three CSI replies; everything else
@@ -106,44 +151,48 @@ impl ProbeParser {
     ///   * kitty report  `CSI ? <flags> u`            — the kitty keyboard protocol is present.
     ///   * DA1 report    `CSI ? <params> c`           — the fence; probing is done.
     pub fn feed(&mut self, bytes: &[u8], ledger: &mut Ledger) -> ProbeState {
-        self.pending.extend_from_slice(bytes);
-        let mut typed = Vec::new();
+        let mut pending = std::mem::take(&mut self.pending);
+        pending.extend_from_slice(bytes);
         let mut i = 0;
-        while i < self.pending.len() {
+        while i < pending.len() {
             // Seek the next CSI introducer (ESC '['); anything else is typed input.
-            if self.pending[i] != 0x1b {
-                typed.push(self.pending[i]);
-                i += 1;
+            if pending[i] != 0x1b {
+                let run = pending[i..]
+                    .iter()
+                    .position(|&b| b == 0x1b)
+                    .map_or(pending.len(), |n| i + n);
+                self.keep_typed(&pending[i..run]);
+                i = run;
                 continue;
             }
-            match self.pending.get(i + 1) {
+            match pending.get(i + 1) {
                 None => break, // ESC at the tail — wait for more bytes.
                 Some(&b'[') => {}
                 Some(_) => {
-                    typed.push(0x1b); // `Esc` or an Alt chord, not a reply
+                    self.keep_typed(b"\x1b"); // `Esc` or an Alt chord, not a reply
                     i += 1;
                     continue;
                 }
             }
             // Collect the parameter/intermediate bytes up to the FINAL byte (0x40..=0x7e).
             let mut j = i + 2;
-            while j < self.pending.len() && !(0x40..=0x7e).contains(&self.pending[j]) {
+            while j < pending.len() && !(0x40..=0x7e).contains(&pending[j]) {
                 j += 1;
             }
-            if j == self.pending.len() {
+            if j == pending.len() {
                 break; // Incomplete sequence — keep it in `pending` for the next feed.
             }
-            let seq = &self.pending[i + 2..=j]; // params.. + final byte
+            let seq = &pending[i + 2..=j]; // params.. + final byte
             match Self::classify(seq, ledger) {
                 Reply::Fence => self.fenced = true,
                 Reply::Answer => {}
-                Reply::NotOurs => typed.extend_from_slice(&self.pending[i..=j]),
+                Reply::NotOurs => self.keep_csi(&pending[i..=j]),
             }
             i = j + 1;
         }
-        self.keep_typed(&typed);
         // Drop everything we have consumed or skipped; keep only a trailing partial sequence.
-        self.pending.drain(..i);
+        pending.drain(..i);
+        self.pending = pending;
         if self.fenced {
             ProbeState::Fenced
         } else {
@@ -269,5 +318,60 @@ mod tests {
             l.get(Capability::InlineGraphics).map(|e| e.source),
             Some(Source::Probed)
         );
+    }
+
+    fn paste(body: &[u8]) -> Vec<u8> {
+        [&b"\x1b[200~"[..], body, b"\x1b[201~"].concat()
+    }
+
+    /// #1789: a paste is not cut at the 4 KiB cap on typed keys, and the keys around it still are capped.
+    #[test]
+    fn a_paste_over_the_typeahead_cap_is_kept_whole() {
+        let mut l = Ledger::with_defaults();
+        let mut p = ProbeParser::new();
+        let body = b"dd:q!\r".repeat(2 * MAX_TYPED / 6);
+        let mut input = b"ab".to_vec();
+        input.extend_from_slice(&paste(&body));
+        input.extend_from_slice(&[b'k'; MAX_TYPED]);
+        // Cut across reads, the DA1 reply among them.
+        let (one, two) = input.split_at(3000);
+        p.feed(one, &mut l);
+        assert!(p.in_paste());
+        p.feed(b"\x1b[?62c", &mut l);
+        assert!(p.in_paste(), "the fence does not close the paste");
+        p.feed(two, &mut l);
+        assert!(p.is_fenced() && !p.in_paste());
+        let mut want = b"ab".to_vec();
+        want.extend_from_slice(&paste(&body));
+        want.extend_from_slice(&[b'k'; MAX_TYPED - 2]);
+        assert_eq!(p.take_typed(), want);
+    }
+
+    /// Past [`MAX_PASTE`] the paste text is dropped, but its end code is kept, so what follows is keys.
+    #[test]
+    fn a_paste_past_its_memory_bound_is_still_closed() {
+        let mut l = Ledger::with_defaults();
+        let mut p = ProbeParser::new();
+        let mut input = b"\x1b[200~".to_vec();
+        input.resize(input.len() + MAX_PASTE + 10, b'd');
+        input.extend_from_slice(b"\x1b[201~x");
+        p.feed(&input, &mut l);
+        assert!(!p.in_paste());
+        let typed = p.take_typed();
+        assert_eq!(typed.len(), 6 + MAX_PASTE + 6 + 1);
+        assert!(typed.ends_with(b"d\x1b[201~x"));
+    }
+
+    /// A stray end code outside a paste, or a start code inside one, is input like any other CSI.
+    #[test]
+    fn only_a_start_code_opens_a_paste_and_only_an_end_code_closes_it() {
+        let mut l = Ledger::with_defaults();
+        let mut p = ProbeParser::new();
+        p.feed(b"\x1b[201~", &mut l);
+        assert!(!p.in_paste());
+        p.feed(b"\x1b[200~a\x1b[200~", &mut l);
+        assert!(p.in_paste());
+        p.feed(b"\x1b[201~", &mut l);
+        assert!(!p.in_paste());
     }
 }
