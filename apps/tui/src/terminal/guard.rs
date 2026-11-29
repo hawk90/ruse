@@ -44,7 +44,8 @@ impl TermGuard {
     }
 
     pub(crate) fn enter() -> io::Result<TermGuard> {
-        let ledger = enter_with(&mut LiveTerminal)?;
+        let paste_early = !caps::override_set(&std::env::var("RUSE_NO_PASTE").unwrap_or_default());
+        let ledger = enter_with(&mut LiveTerminal, paste_early)?;
         Ok(TermGuard { ledger })
     }
 }
@@ -64,29 +65,49 @@ trait Setup {
     fn restore(&mut self);
 }
 
+/// Bracketed paste on and off (mode 2004).
+const PASTE_ON: &[u8] = b"\x1b[?2004h";
+const PASTE_OFF: &[u8] = b"\x1b[?2004l";
+
 /// Enter raw mode and the alternate screen, probe, and push the ledger's modes. On an error after raw
 /// mode is on, every step already taken is undone and the restore disarmed before the error returns: no
-/// guard exists yet, so nothing else would leave the terminal raw-free (#786).
-fn enter_with(t: &mut impl Setup) -> io::Result<caps::ledger::Ledger> {
+/// guard exists yet, so nothing else would leave the terminal raw-free (#786). `paste_early` turns
+/// bracketed paste on for the probe (#1745); false when the user forced it off (`$RUSE_NO_PASTE`).
+fn enter_with(t: &mut impl Setup, paste_early: bool) -> io::Result<caps::ledger::Ledger> {
     t.raw_mode_on()?;
     // Armed at once, so a signal or panic from here on (the probe included) still leaves the alternate
     // screen and raw mode; the modes the ledger pushes are added once they are known.
     t.arm(Vec::new());
-    let entered = enter_after_raw(t);
+    let entered = enter_after_raw(t, paste_early);
     if entered.is_err() {
         t.restore();
     }
     entered
 }
 
-fn enter_after_raw(t: &mut impl Setup) -> io::Result<caps::ledger::Ledger> {
+fn enter_after_raw(t: &mut impl Setup, paste_early: bool) -> io::Result<caps::ledger::Ledger> {
     t.alt_screen_on()?;
+    // Bracketed paste goes on BEFORE the probe (#1745), as nvim sets it at startup unasked: a paste made
+    // while the probe reads the terminal then arrives in `CSI 200 ~ … CSI 201 ~`, and its typeahead
+    // replays as one paste instead of as typed keys. An unknown DEC private mode is a no-op to set.
+    if paste_early {
+        t.arm(PASTE_OFF.to_vec());
+        t.push(PASTE_ON)?;
+    }
     // Probe AFTER raw mode (so replies arrive as raw bytes) and inside the alt screen (so query echoes, if
     // any, never touch the parent scrollback).
     let ledger = t.probe();
+    let mut enter = Vec::new();
+    let mut exit = caps::sequences::exit(&ledger);
+    if paste_early && !ledger.enabled(caps::ledger::Capability::BracketedPaste) {
+        // The ledger does not keep it: off again, and popped on exit in case this write fails part way.
+        enter.extend_from_slice(PASTE_OFF);
+        exit.extend_from_slice(PASTE_OFF);
+    }
+    enter.extend_from_slice(&caps::sequences::enter(&ledger));
     // Armed before the push: a mode the terminal took is popped even if the write fails part way.
-    t.arm(caps::sequences::exit(&ledger));
-    t.push(&caps::sequences::enter(&ledger))?;
+    t.arm(exit);
+    t.push(&enter)?;
     Ok(ledger)
 }
 
@@ -109,9 +130,10 @@ impl Setup for LiveTerminal {
 
     fn probe(&mut self) -> caps::ledger::Ledger {
         let (ledger, typed) = detect_capabilities();
-        // Keys typed while the probe read the terminal are read first, before any new input (#1013).
-        for key in caps::typeahead::decode(&typed) {
-            crate::breakcheck::push(crossterm::event::Event::Key(key));
+        // Input typed while the probe read the terminal are read first, before any new input (#1013).
+        // A paste made meanwhile is one paste event (#1745).
+        for ev in caps::typeahead::decode(&typed) {
+            crate::breakcheck::push(ev);
         }
         ledger
     }
@@ -219,6 +241,11 @@ mod tests {
         fail: Option<&'static str>,
         log: Vec<&'static str>,
         armed: bool,
+        /// The bytes of each push, and the pops last armed.
+        pushed: Vec<Vec<u8>>,
+        exit: Vec<u8>,
+        /// The probe's ledger enables bracketed paste.
+        paste: bool,
     }
 
     impl Script {
@@ -243,18 +270,27 @@ mod tests {
         fn raw_mode_on(&mut self) -> io::Result<()> {
             self.step("raw")
         }
-        fn arm(&mut self, _: Vec<u8>) {
+        fn arm(&mut self, exit: Vec<u8>) {
             self.log.push("arm");
             self.armed = true;
+            self.exit = exit;
         }
         fn alt_screen_on(&mut self) -> io::Result<()> {
             self.step("alt")
         }
         fn probe(&mut self) -> caps::ledger::Ledger {
             self.log.push("probe");
-            caps::ledger::Ledger::with_defaults()
+            let mut l = caps::ledger::Ledger::with_defaults();
+            if self.paste {
+                l.set_override(
+                    caps::ledger::Capability::BracketedPaste,
+                    caps::ledger::CapValue::Bool(true),
+                );
+            }
+            l
         }
-        fn push(&mut self, _: &[u8]) -> io::Result<()> {
+        fn push(&mut self, bytes: &[u8]) -> io::Result<()> {
+            self.pushed.push(bytes.to_vec());
             self.step("push")
         }
         fn restore(&mut self) {
@@ -266,15 +302,49 @@ mod tests {
     #[test]
     fn a_clean_enter_stays_armed_and_never_restores() {
         let mut t = Script::default();
-        assert!(enter_with(&mut t).is_ok());
+        assert!(enter_with(&mut t, false).is_ok());
         assert_eq!(t.log, ["raw", "arm", "alt", "probe", "arm", "push"]);
         assert!(t.armed);
+    }
+
+    /// #1745: bracketed paste is on before the probe reads the terminal, so a paste made meanwhile is
+    /// marked. A ledger that keeps it pushes it again (a no-op) and pops it on exit; one that does not
+    /// turns it off at once.
+    #[test]
+    fn bracketed_paste_is_on_while_the_probe_reads() {
+        let mut t = Script::default();
+        assert!(enter_with(&mut t, true).is_ok());
+        assert_eq!(
+            t.log,
+            ["raw", "arm", "alt", "arm", "push", "probe", "arm", "push"]
+        );
+        assert_eq!(t.pushed, [PASTE_ON.to_vec(), PASTE_OFF.to_vec()]);
+        assert_eq!(
+            t.exit, PASTE_OFF,
+            "popped on exit if the switch-off write fails"
+        );
+
+        let mut t = Script {
+            paste: true,
+            ..Script::default()
+        };
+        assert!(enter_with(&mut t, true).is_ok());
+        assert_eq!(t.pushed, [PASTE_ON.to_vec(), PASTE_ON.to_vec()]);
+        assert_eq!(t.exit, PASTE_OFF);
+    }
+
+    #[test]
+    fn a_failed_early_paste_push_leaves_the_screen_before_probing() {
+        let mut t = Script::failing("push");
+        assert!(enter_with(&mut t, true).is_err());
+        assert_eq!(t.log, ["raw", "arm", "alt", "arm", "push", "restore"]);
+        assert!(!t.armed, "the restore is disarmed");
     }
 
     #[test]
     fn a_failed_raw_mode_leaves_nothing_to_undo() {
         let mut t = Script::failing("raw");
-        assert!(enter_with(&mut t).is_err());
+        assert!(enter_with(&mut t, false).is_err());
         assert_eq!(t.log, ["raw"]);
         assert!(!t.armed);
     }
@@ -282,7 +352,7 @@ mod tests {
     #[test]
     fn a_failed_alternate_screen_leaves_raw_mode() {
         let mut t = Script::failing("alt");
-        assert!(enter_with(&mut t).is_err());
+        assert!(enter_with(&mut t, false).is_err());
         assert_eq!(t.log, ["raw", "arm", "alt", "restore"]);
         assert!(!t.armed, "the restore is disarmed");
     }
@@ -290,7 +360,7 @@ mod tests {
     #[test]
     fn a_failed_mode_push_pops_the_modes_and_leaves_the_screen() {
         let mut t = Script::failing("push");
-        let err = enter_with(&mut t).unwrap_err();
+        let err = enter_with(&mut t, false).unwrap_err();
         assert_eq!(err.to_string(), "push");
         assert_eq!(
             t.log,

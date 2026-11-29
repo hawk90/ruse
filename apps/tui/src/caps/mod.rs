@@ -89,6 +89,13 @@ pub fn seed_env(ledger: &mut Ledger, term: &str, _colorterm: &str, term_program:
     }
 }
 
+/// Whether an override flag such as `$RUSE_NO_PASTE` is set (`1`/`true`/`yes`/`on`): see
+/// [`apply_overrides`].
+#[must_use]
+pub fn override_set(v: &str) -> bool {
+    matches!(v.trim(), "1" | "true" | "yes" | "on")
+}
+
 /// Apply user overrides — the highest authority, applied AFTER probing so they always win
 /// (acceptance #2; architecture §6.3 "always allow user override"). These are the escape hatch for
 /// a terminal that misreports its capabilities: each flag, when truthy (`1`/`true`/`yes`), forces a
@@ -107,7 +114,7 @@ pub fn apply_overrides(
     no_focus: &str,
     graphics: &str,
 ) {
-    let truthy = |v: &str| matches!(v.trim(), "1" | "true" | "yes" | "on");
+    let truthy = override_set;
     if truthy(no_kitty) {
         ledger.set_override(
             Capability::KeyEncoding,

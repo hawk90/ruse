@@ -2,24 +2,41 @@
 //!
 //! The probe ([`super::probe`]) reads stdin itself until the DA1 fence, before crossterm's event reader
 //! exists, so whatever the user typed in that window passes through the probe's reads. The probe keeps
-//! those bytes ([`super::probe::ProbeParser::take_typed`]); [`decode`] turns them into the key events
+//! those bytes ([`super::probe::ProbeParser::take_typed`]); [`decode`] turns them into the events
 //! crossterm would have reported for them, so the event loop reads them first, in order, instead of
 //! losing them. RFC-0005: the parser separates replies from input and buffers rather than drops.
 //!
 //! The probe runs before any keyboard protocol is pushed, so the bytes are legacy encoding: this mirrors
-//! crossterm 0.29's legacy parser (`event/sys/unix/parse.rs`) for keys. A sequence it does not know
-//! (mouse reports cannot occur yet) is skipped.
+//! crossterm 0.29's legacy parser (`event/sys/unix/parse.rs`) for keys. Bracketed paste (mode 2004) is
+//! on during the probe (#1745), so a paste made then is `CSI 200 ~ … CSI 201 ~`, which decodes as one
+//! [`Event::Paste`], as crossterm reads it. A sequence it does not know (mouse reports cannot occur yet)
+//! is skipped.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
-/// The keys `bytes` encode, in order. Never panics; an unknown sequence or a malformed byte is skipped.
+/// The bracketed-paste start and end codes (`CSI 200 ~`, `CSI 201 ~`).
+const PASTE_START: &[u8] = b"\x1b[200~";
+const PASTE_END: &[u8] = b"\x1b[201~";
+
+/// The events `bytes` encode, in order: keys, and a [`Event::Paste`] per bracketed paste. Never panics;
+/// an unknown sequence or a malformed byte is skipped. A paste whose end code is missing (the probe
+/// stopped reading, or its typeahead cap cut the paste) is a paste of the rest: its text is never keys.
 #[must_use]
-pub fn decode(bytes: &[u8]) -> Vec<KeyEvent> {
+pub fn decode(bytes: &[u8]) -> Vec<Event> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
+        if bytes[i..].starts_with(PASTE_START) {
+            let body = &bytes[i + PASTE_START.len()..];
+            let end = body.windows(PASTE_END.len()).position(|w| w == PASTE_END);
+            let text = &body[..end.unwrap_or(body.len())];
+            // As crossterm 0.29's `parse_csi_bracketed_paste`: the payload as text, invalid UTF-8 replaced.
+            out.push(Event::Paste(String::from_utf8_lossy(text).into_owned()));
+            i += PASTE_START.len() + text.len() + end.map_or(0, |_| PASTE_END.len());
+            continue;
+        }
         let (key, width) = one(bytes, i);
-        out.extend(key);
+        out.extend(key.map(Event::Key));
         i += width.max(1);
     }
     out
@@ -178,8 +195,12 @@ fn modifiers(param: u16) -> KeyModifiers {
 mod tests {
     use super::*;
 
-    fn k(code: KeyCode, m: KeyModifiers) -> KeyEvent {
-        KeyEvent::new(code, m)
+    fn k(code: KeyCode, m: KeyModifiers) -> Event {
+        Event::Key(KeyEvent::new(code, m))
+    }
+
+    fn paste(text: &str) -> Event {
+        Event::Paste(text.to_owned())
     }
 
     #[test]
@@ -223,10 +244,60 @@ mod tests {
     #[test]
     fn unknown_or_cut_sequences_are_skipped_without_panicking() {
         assert_eq!(
-            decode(b"\x1b[200~a"),
+            decode(b"\x1b[201~a"),
             vec![k(KeyCode::Char('a'), KeyModifiers::NONE)]
         );
         assert_eq!(decode(b"\x1b[1;5"), vec![]);
         assert_eq!(decode(b"\xff\xc3"), vec![]);
+    }
+
+    /// #1745: a bracketed paste is one paste event, its bytes never keys, between the keys around it.
+    #[test]
+    fn a_bracketed_paste_is_one_paste_event() {
+        let none = KeyModifiers::NONE;
+        assert_eq!(
+            decode(b"i\x1b[200~dd:q!\r\x1b\x1b[201~x"),
+            vec![
+                k(KeyCode::Char('i'), none),
+                paste("dd:q!\r\u{1b}"),
+                k(KeyCode::Char('x'), none),
+            ]
+        );
+        assert_eq!(
+            decode("\x1b[200~\x1b[201~\x1b[200~한\u{ff}\x1b[201~".as_bytes()),
+            vec![paste(""), paste("한\u{ff}")]
+        );
+        assert_eq!(decode(b"\x1b[200~d\xffd"), vec![paste("d\u{fffd}d")]);
+        // An end code cut short: the rest is the paste, never keys.
+        assert_eq!(
+            decode(b"a\x1b[200~dd\x1b[20"),
+            vec![k(KeyCode::Char('a'), none), paste("dd\u{1b}[20")]
+        );
+    }
+
+    /// #1745: a paste typed during the probe, mixed in with its replies and cut across reads (inside both
+    /// codes and the payload), comes out of the probe's typeahead as one paste.
+    #[test]
+    fn a_paste_among_probe_replies_split_across_reads_is_one_paste() {
+        use crate::caps::ledger::{Capability, Ledger};
+        use crate::caps::probe::ProbeParser;
+        let mut ledger = Ledger::with_defaults();
+        let mut parser = ProbeParser::new();
+        let reads: &[&[u8]] = &[
+            b"\x1b[?2004;2$y\x1b[2",
+            b"00~dd",
+            b":q!\x1b[?1006;0$",
+            b"y\r\x1b[20",
+            b"1~x\x1b[?62c",
+        ];
+        for r in reads {
+            parser.feed(r, &mut ledger);
+        }
+        assert!(parser.is_fenced());
+        assert!(ledger.enabled(Capability::BracketedPaste));
+        assert_eq!(
+            decode(&parser.take_typed()),
+            vec![paste("dd:q!\r"), k(KeyCode::Char('x'), KeyModifiers::NONE)]
+        );
     }
 }

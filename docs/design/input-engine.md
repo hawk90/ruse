@@ -417,7 +417,10 @@ This is the precise line between the two docs: **C-INPUT decodes + resolves + ro
 
 Paste arrives as a **distinct event**, never as KeyEvents ([TERM-PASTE-1](../parity/terminal.md),
 [TERMIN-5/6](../parity/terminal.md)). C-TERMINAL brackets the payload (mode `2004`) and emits
-`InputEvent::Paste(text)`. C-INPUT:
+`InputEvent::Paste(text)`. Mode 2004 goes on before the startup capability probe (unless `RUSE_NO_PASTE`)
+and is turned off again if the ledger does not keep it, so a paste made while the probe reads the terminal is
+marked too: the probe's typeahead (`caps::typeahead::decode`, #1013) replays a `CSI 200 ~ … CSI 201 ~` span
+as one paste event, not as keys (#1745). C-INPUT:
 
 - **Bypasses INPUT-RESOLVE and the mode axes entirely** — no keymap, no operator-pending consumption, no
   count. A pasted `d` is the letter `d`, not the delete operator.

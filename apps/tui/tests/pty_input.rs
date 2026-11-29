@@ -219,6 +219,26 @@ fn paste_in_insert_mode_inserts_the_text() {
 }
 
 #[test]
+fn a_paste_during_the_startup_probe_is_one_paste() {
+    // #1745: bracketed paste goes on before the probe's queries, so a paste made while the probe reads the
+    // terminal arrives marked; here it is already waiting in the input queue when the probe starts. It
+    // replays as one Normal-mode paste (`a{text}<Esc>`), not as the keys `ddx`, which would empty the line.
+    let dir = Scratch::new();
+    let file = dir.file("f.txt", b"abc\n");
+    let mut ed = Editor::start_typed(&dir, &[Path::new("f.txt")], &paste(b"ddx"));
+    let out = ed.screen_bytes();
+    let on = out.find("\x1b[?2004h").expect("bracketed paste is pushed");
+    let probe = out.find("\x1b[c").expect("the probe sends DA1");
+    assert!(
+        on < probe,
+        "bracketed paste is on before the probe: {out:?}"
+    );
+    ed.raw_chunks(&[b":wq\r"]);
+    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(std::fs::read(&file).unwrap(), b"addxbc\n");
+}
+
+#[test]
 fn paste_start_cut_after_its_esc_is_not_a_paste_yet() {
     // KNOWN GAP (#629): with no `ttimeoutlen`, a read holding only the ESC of `CSI 200 ~` decodes as the
     // Esc key at once, so the rest of the start code and the payload run as keys (`~` upcases `a`, `PP`
