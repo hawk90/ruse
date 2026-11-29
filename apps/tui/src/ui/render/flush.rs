@@ -33,7 +33,7 @@ pub(crate) fn flush_diff(
     queue!(
         out,
         ResetColor,
-        SetAttribute(Attribute::Reset) // clears bold/underline/italic/reverse to a known baseline
+        SetAttribute(Attribute::Reset) // clears every attribute to a known baseline
     )?;
     for (row, start, cells) in runs {
         queue!(out, cursor::MoveTo(start, row))?;
@@ -49,7 +49,10 @@ pub(crate) fn flush_diff(
             let attrs_off = (style.bold && !s.bold)
                 || (style.underline && !s.underline)
                 || (style.italic && !s.italic)
-                || (style.reverse && !s.reverse);
+                || (style.reverse && !s.reverse)
+                || (style.dim && !s.dim)
+                || (style.blink && !s.blink)
+                || (style.conceal && !s.conceal);
             if attrs_off {
                 queue!(out, SetAttribute(Attribute::Reset))?;
                 style = CellStyle::default();
@@ -65,6 +68,16 @@ pub(crate) fn flush_diff(
             }
             if s.reverse && !style.reverse {
                 queue!(out, SetAttribute(Attribute::Reverse))?;
+            }
+            // SGR 2, 5 and 8 from a terminal grid (#1844), passed on as nvim's TUI does.
+            if s.dim && !style.dim {
+                queue!(out, SetAttribute(Attribute::Dim))?;
+            }
+            if s.blink && !style.blink {
+                queue!(out, SetAttribute(Attribute::SlowBlink))?;
+            }
+            if s.conceal && !style.conceal {
+                queue!(out, SetAttribute(Attribute::Hidden))?;
             }
             if s.fg != style.fg {
                 queue!(out, SetForegroundColor(s.fg))?;

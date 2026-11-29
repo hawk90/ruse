@@ -1,5 +1,5 @@
-//! The SGR pen (`CSI … m`): attributes and the 16, 256 and truecolor colours, in the `;` and the `:`
-//! (ITU T.416) forms (#779, #1742).
+//! The SGR pen (`CSI … m`): attributes (bold, dim, italic, underline, blink, reverse, conceal; #1844) and the
+//! 16, 256 and truecolor colours, in the `;` and the `:` (ITU T.416) forms (#779, #1742).
 
 use crossterm::style::Color;
 
@@ -35,13 +35,19 @@ impl Grid {
             match code {
                 0 => self.style = CellStyle::default(),
                 1 => self.style.bold = true,
+                2 => self.style.dim = true,
                 3 => self.style.italic = true,
                 4 => self.style.underline = true,
+                5 => self.style.blink = true,
                 7 => self.style.reverse = true,
-                22 => self.style.bold = false,
+                8 => self.style.conceal = true,
+                // 22 is "normal intensity": neither bold nor dim (ECMA-48, libvterm).
+                22 => (self.style.bold, self.style.dim) = (false, false),
                 23 => self.style.italic = false,
                 24 => self.style.underline = false,
+                25 => self.style.blink = false,
                 27 => self.style.reverse = false,
+                28 => self.style.conceal = false,
                 30..=37 => self.style.fg = Color::AnsiValue((code - 30) as u8),
                 39 => self.style.fg = Color::Reset,
                 40..=47 => self.style.bg = Color::AnsiValue((code - 40) as u8),

@@ -199,6 +199,74 @@ fixtures! {
     ri_on_row_zero_above_the_region_stays: (3, 2, b"\x1b[2;3r\x1b[1;1H\x1bMx") => ["x ", "  ", "  "] @ (0, 1);
     ri_below_the_region_moves_up: (4, 2, b"a\r\nb\r\nc\r\nd\x1b[1;2r\x1b[4;1H\x1bMx") => ["a ", "b ", "x ", "d "] @ (2, 1);
 
+    // --- SU / SD, IRM, REP (#1844), checked against libvterm (nvim 0.12.6 `:terminal`) ---
+    // SU / SD scroll the region whatever the cursor row; the cursor and a pending wrap stay; 0 counts as 1.
+    su_scrolls_up: (5, 3, b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;2H\x1b[S") => ["b  ", "c  ", "d  ", "e  ", "   "] @ (1, 1);
+    su_scrolls_up_n: (5, 3, b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;2H\x1b[2S") => ["c  ", "d  ", "e  ", "   ", "   "] @ (1, 1);
+    su_0_is_su_1: (5, 3, b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;2H\x1b[0S") => ["b  ", "c  ", "d  ", "e  ", "   "] @ (1, 1);
+    su_clamps_its_count: (5, 3, b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;2H\x1b[99S") => ["   ", "   ", "   ", "   ", "   "] @ (1, 1);
+    su_below_the_region_scrolls_only_the_region:
+        (5, 3, b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;4r\x1b[5;2H\x1b[Sx") => ["a  ", "c  ", "d  ", "   ", "ex "] @ (4, 2);
+    su_above_the_region_scrolls_only_the_region:
+        (5, 3, b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;4r\x1b[1;1H\x1b[2Sx") => ["x  ", "d  ", "   ", "   ", "e  "] @ (0, 1);
+    sd_scrolls_down: (5, 3, b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;2H\x1b[T") => ["   ", "a  ", "b  ", "c  ", "d  "] @ (1, 1);
+    sd_scrolls_down_n: (5, 3, b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;2H\x1b[2T") => ["   ", "   ", "a  ", "b  ", "c  "] @ (1, 1);
+    sd_clamps_its_count: (5, 3, b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;2H\x1b[99T") => ["   ", "   ", "   ", "   ", "   "] @ (1, 1);
+    sd_below_the_region_scrolls_only_the_region:
+        (5, 3, b"a\r\nb\r\nc\r\nd\r\ne\x1b[2;4r\x1b[5;2H\x1b[Tx") => ["a  ", "   ", "b  ", "c  ", "ex "] @ (4, 2);
+    su_keeps_the_cursor: (3, 3, b"\x1b[2;2H\x1b[Sx") => ["   ", " x ", "   "] @ (1, 2);
+    su_keeps_the_pending_wrap: (3, 3, b"abc\x1b[Sx") => ["   ", "x  ", "   "] @ (1, 1);
+    sd_keeps_the_pending_wrap: (3, 3, b"abc\x1b[Tx") => ["   ", "xbc", "   "] @ (1, 1);
+    // xterm reads five parameters as mouse highlight tracking; libvterm (and the grid) scroll by the first.
+    sd_with_five_parameters_scrolls_by_the_first: (3, 3, b"a\r\nb\r\nc\x1b[1;1;1;1;1T") => ["   ", "a  ", "b  "] @ (2, 1);
+    sd_with_a_private_marker_is_not_sd: (3, 3, b"a\r\nb\r\nc\x1b[>1T") => ["a  ", "b  ", "c  "] @ (2, 1);
+    su_with_a_private_marker_is_not_su: (3, 3, b"a\r\nb\r\nc\x1b[?1;1S") => ["a  ", "b  ", "c  "] @ (2, 1);
+    su_on_the_alt_screen: (3, 3, b"\x1b[?1049ha\r\nb\r\nc\x1b[S") => ["b  ", "c  ", "   "] @ (2, 1);
+    // IRM: each printable first shifts the rest of the line right; cells pushed past the margin are lost.
+    irm_inserts: (1, 6, b"abcd\x1b[2G\x1b[4hXY") => ["aXYbcd"] @ (0, 3);
+    irm_reset_overwrites_again: (1, 6, b"abcd\x1b[2G\x1b[4hX\x1b[4lY") => ["aXYcd "] @ (0, 3);
+    irm_pushes_cells_off_the_margin: (1, 4, b"abcd\x1b[1G\x1b[4hXY") => ["XYab"] @ (0, 2);
+    irm_pushes_a_wide_glyph_whole: (1, 6, "ab中d\x1b[1G\x1b[4hX".as_bytes()) => ["Xab中d"] @ (0, 1);
+    // libvterm makes room for one column and the wide glyph overwrites `b` (`a中cd`); the grid makes room
+    // for the glyph's width, as xterm does.
+    irm_inserts_a_wide_glyph_by_its_width: (1, 6, "abcd\x1b[2G\x1b[4h中".as_bytes()) => ["a中bcd"] @ (0, 3);
+    irm_wraps_and_inserts_on_the_next_row: (2, 4, b"wxyz\r\n1234\x1b[1;1H\x1b[4habcdef") => ["abcd", "ef12"] @ (1, 2);
+    irm_combining_mark_does_not_insert: (1, 6, b"abcd\x1b[2G\x1b[4hX\xcc\x81Y") => ["aX\u{301}Ybcd"] @ (0, 3);
+    irm_at_the_margin_overwrites: (1, 4, b"abc\x1b[4G\x1b[4hX") => ["abcX"] @ (0, 3);
+    irm_with_decawm_reset: (1, 4, b"\x1b[?7labcd\x1b[4hX") => ["abcX"] @ (0, 3);
+    ris_resets_irm: (1, 6, b"\x1b[4h\x1bcabcd\x1b[2GX") => ["aXcd  "] @ (0, 2);
+    // libvterm's SM reads only its first parameter, so it leaves IRM off here; xterm (and the grid) set
+    // every mode listed.
+    sm_sets_every_mode_it_lists: (1, 6, b"abcd\x1b[2G\x1b[20;4hX") => ["aXbcd "] @ (0, 2);
+    decset_4_is_not_irm: (1, 6, b"abcd\x1b[2G\x1b[?4hX") => ["aXcd  "] @ (0, 2);
+    // REP repeats the last printed glyph (whatever came between), stops at the margin and arms the wrap.
+    rep_repeats_the_last_glyph: (1, 8, b"a\x1b[3b") => ["aaaa    "] @ (0, 4);
+    rep_0_is_rep_1: (1, 8, b"a\x1b[0b") => ["aa      "] @ (0, 2);
+    rep_without_a_count_is_rep_1: (1, 8, b"a\x1b[b") => ["aa      "] @ (0, 2);
+    rep_stops_at_the_margin: (2, 4, b"ab\x1b[4b") => ["abbb", "    "] @ (0, 3);
+    rep_at_the_margin_arms_the_wrap: (2, 4, b"ab\x1b[4bx") => ["abbb", "x   "] @ (1, 1);
+    rep_with_a_pending_wrap_writes_nothing: (2, 4, b"abcd\x1b[2b") => ["abcd", "    "] @ (0, 3);
+    rep_with_decawm_reset_stays_on_the_margin: (2, 4, b"\x1b[?7lab\x1b[4bx") => ["abbx", "    "] @ (0, 3);
+    rep_after_a_cr: (1, 8, b"ab\r\x1b[2b") => ["bb      "] @ (0, 2);
+    rep_after_a_cursor_move: (1, 8, b"ab\x1b[5G\x1b[2b") => ["ab  bb  "] @ (0, 6);
+    rep_after_a_line_feed: (2, 8, b"ab\n\x1b[2b") => ["ab      ", "  bb    "] @ (1, 4);
+    rep_after_sgr: (1, 8, b"ab\x1b[1m\x1b[2b") => ["abbb    "] @ (0, 4);
+    rep_after_a_bel: (1, 8, b"ab\x07\x1b[2b") => ["abbb    "] @ (0, 4);
+    rep_after_a_space: (1, 8, b"a \x1b[2b") => ["a       "] @ (0, 4);
+    rep_after_rep: (1, 8, b"a\x1b[2b\x1b[2b") => ["aaaaa   "] @ (0, 5);
+    rep_keeps_the_combining_marks: (1, 8, b"e\xcc\x81\x1b[2b") => ["e\u{301}e\u{301}e\u{301}     "] @ (0, 3);
+    rep_repeats_the_mapped_dec_graphic: (1, 8, b"\x1b(0q\x1b[2b") => ["───     "] @ (0, 3);
+    rep_overwrites_under_irm: (1, 8, b"xyz\x1b[1G\x1b[4ha\x1b[2b") => ["aaaz    "] @ (0, 3);
+    // A mark after REP joins the glyph REP copied, so here it prints alone past the copies.
+    rep_then_a_mark_does_not_join_a_copy: (1, 6, b"ab\x1b[2b\xcc\x81") => ["abbb\u{301} "] @ (0, 5);
+    // libvterm counts columns (`中中` at col 4); the grid repeats the glyph `Ps` times, as xterm does.
+    rep_repeats_a_wide_glyph_ps_times: (1, 8, "中\x1b[2b".as_bytes()) => ["中中中  "] @ (0, 6);
+    // libvterm loops forever here (nvim 0.12.6 hangs); the grid does nothing.
+    rep_before_any_glyph_does_nothing: (1, 4, b"\x1b[3bx") => ["x   "] @ (0, 1);
+    ris_forgets_the_rep_glyph: (1, 4, b"a\x1bc\x1b[3bx") => ["x   "] @ (0, 1);
+    // DECSCNM changes how the screen is painted, not its text.
+    decscnm_keeps_the_text: (1, 4, b"ab\x1b[?5hc") => ["abc "] @ (0, 3);
+
     // --- modes and reset ---
     // DECOM (`?6`, #1780), checked against libvterm (nvim 0.12.6 `:terminal`): addressing is relative to
     // the scroll region and clamped inside it; setting, resetting or a DECSTBM homes the cursor.
@@ -433,6 +501,33 @@ fn ed3_clears_the_scrollback() {
     assert_eq!(screen(&g), ["ccc", "d  "]);
 }
 
+/// SU on the whole main screen sends the rows it scrolls off to the scrollback, as a LF at the bottom does
+/// (libvterm, xterm); SD brings nothing back (#1844).
+#[test]
+fn su_feeds_the_scrollback() {
+    let mut g = feed(3, 2, b"a\r\nb\r\nc\x1b[2S");
+    assert_eq!(scrollback(&g), ["a ", "b "]);
+    ChunkParser::new().advance(&mut g, b"\x1b[2T");
+    assert_eq!(scrollback(&g), ["a ", "b "]);
+    assert_eq!(screen(&g), ["  ", "  ", "c "]);
+}
+
+/// REP copies take the current pen, not the pen the glyph was printed with (libvterm `putglyph`).
+#[test]
+fn rep_copies_take_the_current_pen() {
+    let g = feed(1, 3, b"a\x1b[31m\x1b[b");
+    assert_eq!(g.cell(0, 0).unwrap().1.fg, Color::Reset);
+    assert_eq!(g.cell(0, 1).unwrap().1.fg, Color::AnsiValue(1));
+}
+
+/// DECSCNM is a flag the painter reads; RIS clears it (#1844).
+#[test]
+fn decscnm_sets_the_reverse_screen_flag() {
+    assert!(feed(1, 2, b"\x1b[?5h").reverse_screen());
+    assert!(!feed(1, 2, b"\x1b[?5h\x1b[?5l").reverse_screen());
+    assert!(!feed(1, 2, b"\x1b[?5h\x1bc").reverse_screen());
+}
+
 /// The alternate screen keeps no scrollback.
 #[test]
 fn alt_screen_scrolls_keep_no_scrollback() {
@@ -500,6 +595,19 @@ fn sgr_basic_attributes_set_and_reset() {
         CellStyle::default(),
         "CSI m is SGR 0"
     );
+}
+
+/// SGR 2 / 5 / 8 (#1844), as libvterm keeps them (nvim 0.12.6 draws them as dim, blink and conceal):
+/// 22 ends both bold and dim, 25 blink, 28 conceal, 0 all of them.
+#[test]
+fn sgr_dim_blink_and_conceal_set_and_reset() {
+    let s = pen(b"\x1b[2;5;8mx");
+    assert!(s.dim && s.blink && s.conceal && !s.bold);
+    let s = pen(b"\x1b[1;2;5;8m\x1b[22;25;28mx");
+    assert!(!s.bold && !s.dim && !s.blink && !s.conceal);
+    let s = pen(b"\x1b[1;2m\x1b[22mx");
+    assert!(!s.bold && !s.dim, "22 is normal intensity");
+    assert_eq!(pen(b"\x1b[2;5;8m\x1b[0mx"), CellStyle::default());
 }
 
 #[test]

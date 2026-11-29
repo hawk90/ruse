@@ -44,18 +44,42 @@ pub(crate) type TermViews<'a> = std::collections::HashMap<ruse_core::DocumentId,
 /// Paint a terminal's VT grid into `rect` (F-011 slice 2): one grid cell per screen cell, with its full
 /// style. Continuation cells (right half of a wide glyph) are skipped — the wide glyph already covered them.
 /// A lone combining mark (#1830) is painted on a space, so the host terminal does not compose it onto the
-/// cell to its left.
+/// cell to its left. Under DECSCNM (`?5`, #1844) every cell, blanks too, paints with its reverse attribute
+/// flipped, as libvterm's `vterm_screen_get_cell` hands it to nvim.
 #[cfg(unix)]
 fn paint_grid(cur: &mut screen::Screen, rect: Rect, grid: &crate::term_grid::Grid) {
     let (grows, gcols) = grid.size();
+    let flip = grid.reverse_screen();
     for r in 0..grows.min(rect.h) {
         for c in 0..gcols.min(rect.w) {
             if let Some((text, style)) = grid.cell(r, c) {
                 let g = grid_cell_text(text);
-                cur.put_styled(rect.y + r, rect.x + c, &g, style);
+                let mut style = *style;
+                style.reverse ^= flip;
+                cur.put_styled(rect.y + r, rect.x + c, &g, &style);
             }
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn decscnm_paints_every_grid_cell_reversed() {
+    let mut grid = crate::term_grid::Grid::new(1, 3);
+    crate::term_grid::ChunkParser::new().advance(&mut grid, b"a\x1b[7mb\x1b[m\x1b[?5h");
+    let mut cur = screen::Screen::new(3, 1);
+    paint_grid(
+        &mut cur,
+        Rect {
+            x: 0,
+            y: 0,
+            w: 3,
+            h: 1,
+        },
+        &grid,
+    );
+    let reversed: Vec<bool> = (0..3).map(|c| cur.cell(0, c).style.reverse).collect();
+    assert_eq!(reversed, [true, false, true], "a, the reversed b, a blank");
 }
 
 /// What a grid cell paints: a space for a blank, a lone combining mark on a space, else the cell's text.

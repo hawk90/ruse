@@ -59,8 +59,11 @@ replies! {
     // libvterm answers 0 for 1049; the grid tracks the alternate screen, so it answers its state.
     decrqm_alt_screen: (2, 4, b"\x1b[?1049$p\x1b[?1049h\x1b[?1049$p\x1b[?47$p") => b"\x1b[?1049;2$y\x1b[?1049;1$y\x1b[?47;1$y";
     decrqm_untracked_mode_is_not_recognized: (2, 4, b"\x1b[?9999$p\x1b[?1000$p") => b"\x1b[?9999;0$y\x1b[?1000;0$y";
-    // The grid tracks no ANSI mode; xterm answers these, libvterm does not.
-    decrqm_ansi_mode_is_not_recognized: (2, 4, b"\x1b[4$p") => b"\x1b[4;0$y";
+    decrqm_reverse_screen: (2, 4, b"\x1b[?5$p\x1b[?5h\x1b[?5$p") => b"\x1b[?5;2$y\x1b[?5;1$y";
+    // IRM is the one ANSI mode the grid tracks; any other is "not recognized". xterm answers ANSI DECRQM
+    // this way; libvterm answers no ANSI DECRQM at all (#1844).
+    decrqm_insert_mode: (2, 4, b"\x1b[4$p\x1b[4h\x1b[4$p\x1b[4l\x1b[4$p") => b"\x1b[4;2$y\x1b[4;1$y\x1b[4;2$y";
+    decrqm_other_ansi_mode_is_not_recognized: (2, 4, b"\x1b[20$p") => b"\x1b[20;0$y";
     // Not answered: XTGETTCAP, the kitty keyboard query, XTVERSION.
     xtgettcap_is_not_answered: (2, 4, b"\x1bP+q544e\x1b\\") => b"";
     kitty_keyboard_query_is_not_answered: (2, 4, b"\x1b[?u") => b"";

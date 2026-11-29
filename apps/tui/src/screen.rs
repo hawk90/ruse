@@ -31,7 +31,9 @@ pub enum Content {
 
 /// The drawing attributes of a cell: colours + text styles. `reverse` swaps fg/bg at draw time. The
 /// terminal grid (F-011 slice 2) sets the full set; the editor text path only ever uses `fg`+`reverse`
-/// (via [`Screen::put`]), leaving the rest at their defaults.
+/// (via [`Screen::put`]), leaving the rest at their defaults. `dim`, `blink` and `conceal` (SGR 2, 5 and
+/// 8, #1844) are only set by the terminal grid; the flush passes them to the host terminal as nvim's
+/// `:terminal` does, so the host draws them (or not) as it draws them for nvim.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CellStyle {
     pub fg: Color,
@@ -40,6 +42,9 @@ pub struct CellStyle {
     pub underline: bool,
     pub italic: bool,
     pub reverse: bool,
+    pub dim: bool,
+    pub blink: bool,
+    pub conceal: bool,
 }
 
 impl Default for CellStyle {
@@ -51,6 +56,9 @@ impl Default for CellStyle {
             underline: false,
             italic: false,
             reverse: false,
+            dim: false,
+            blink: false,
+            conceal: false,
         }
     }
 }
