@@ -921,6 +921,7 @@ features:
     # closes when its shell exits 0 (nvim's default TermClose handler). #1844: the grid covers the rest of
     # the xterm-256color entry the child gets, SU/SD, IRM, REP, DECSCNM and SGR dim/blink/conceal (passed
     # to the host terminal, as nvim's TUI does); mouse reporting is still to come. #1850: DECSTR soft reset.
+    # #1851: a scroll region that starts at row 0 feeds the scrollback, as in libvterm.
     # Stays `planned`
     # — unix VT emulator, not yet cross-platform + scheduler-integrated. See docs/design/terminal.md.
     status: planned
