@@ -275,13 +275,15 @@ impl InputEngine {
             self.insert = InsertState::default();
             self.activations.retain(|a| a.resume != Ns::Insert);
         }
-        // The Normal-family grammar layer (Normal / Visual / Select, with operator-pending as its
-        // sub-state) owns count / operator / awaiting / forced-wise. They die when neither the family
-        // nor an `i_CTRL-O` one-shot — which runs a single Normal command from WITHIN Insert, so the
-        // family is momentarily active there — is in effect.
+        // The Normal-family grammar layer (Normal / Terminal-Normal / Visual / Select, with
+        // operator-pending as its sub-state) owns count / operator / awaiting / forced-wise. They die when
+        // neither the family nor an `i_CTRL-O` one-shot — which runs a single Normal command from WITHIN
+        // Insert, so the family is momentarily active there — is in effect. Terminal-Normal is ordinary
+        // Normal mode over a terminal buffer, so `2k`, `y2k` and `"ayy` keep their state between keys
+        // (#1781).
         let normal_family = matches!(
             mode,
-            Mode::Normal | Mode::Visual { .. } | Mode::Select { .. }
+            Mode::Normal | Mode::TerminalNormal | Mode::Visual { .. } | Mode::Select { .. }
         );
         if !normal_family && !self.in_one_shot() {
             self.normal = NormalState::default();
@@ -328,7 +330,8 @@ impl InputEngine {
         {
             let had_register = self.normal.register;
             self.reset();
-            return if mode == Mode::Normal {
+            // Terminal-Normal stays where it is, as Normal does.
+            return if matches!(mode, Mode::Normal | Mode::TerminalNormal) {
                 self.drop_aborted_register(had_register, Feed::Ignored)
             } else {
                 self.action(Command::EnterNormal)

@@ -84,6 +84,8 @@ The terminal is a first-class workspace buffer: `:terminal` creates an empty pla
 it, enters `Mode::Terminal`. Modes are per-view (VS-OBL-1): `Mode::Terminal` forwards keys to the PTY;
 `CTRL-\ CTRL-N` drops to `Mode::TerminalNormal` (the normal grammar over the empty doc — `:q`, `C-w`, window
 switch); `i`/`a`/`A` resume Terminal unless they are the argument of a pending command (`"a`, `fa`).
+Terminal-Normal belongs to the engine's Normal family, so a count, operator or register survives between
+keys there as in Normal (`2k`, `y2k`, `"ayy`, #1781); a resume drops any count or register typed before it.
 `CTRL-\ CTRL-O` (#1733) drops to Terminal-Normal for one command: the engine records a
 `Suspended { resume: Terminal }` return address (the `i_CTRL-O` construct) and keeps the count, register and
 operator alive between keys, and the session resumes Terminal once the engine is back at a clean boundary
