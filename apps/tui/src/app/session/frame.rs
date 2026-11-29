@@ -418,6 +418,9 @@ impl Session {
     /// the line index, reconcile folds, publish the crash-rescue state, follow a `:s///c` match, and scroll
     /// each pane to its cursor. `cols`×`term_rows` is the terminal size.
     pub(crate) fn pre_frame(&mut self, cols: u16, term_rows: u16) -> FrameCtx {
+        // A plain `:terminal` whose shell exited 0 closes before the frame is laid out (#1818).
+        #[cfg(unix)]
+        self.close_exited_terminals();
         // Snapshot the FOCUSED buffer once for the frame (line index, folds, highlight parse). `text_arc()`
         // is an Arc refcount bump (not an O(buffer) copy): a committed edit builds a fresh Arc, so this handle
         // keeps pointing at the bytes captured here even after the later `&mut ws` borrows edit the doc.

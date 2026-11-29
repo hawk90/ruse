@@ -60,10 +60,18 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   `Pty` is a trait so a future Windows ConPTY impl (slice 3) slots in without touching the session.
 - **Terminal state** (`apps/tui/src/term_buffer.rs`): a session-side `Terminal` owns the PTY, the receiver,
   and a VT `Grid` with a **bounded** scrollback. `drain()` feeds pending output to the `vte` parser, which drives the grid.
-  The `[process exited]` notice is drawn once the output backlog has drained, but `is_running()` (asked by
+  The `[Process exited N]` notice (nvim's text, #1818: `N` is the exit code, or 128 plus the signal that
+  killed the child) is drawn once the output backlog has drained and the child has exited, but `is_running()` (asked by
   `confirm-kill-processes`) reports the child itself: `UnixPty::has_exited` checks it with `waitid(WNOWAIT)`
   and leaves the zombie for the reaper, so an exited child with output still queued no longer counts as
   running (#1738).
+  As nvim's default `TermClose` handler does (v0.12.6), a terminal started without a command closes when
+  its shell exits 0 and its argv (with `argv[0]` looked up on `PATH`, as nvim records it) still reads as
+  `'shell'`: `Session::close_exited_terminals`, at the start of each frame, closes every window showing it
+  but the last (`Workspace::close_windows_showing`), which shows the alternate buffer, else the next one,
+  else a new empty one, and removes the buffer. A non-zero exit or a terminal started with `{cmd}` keeps
+  the buffer and its notice (#1818). nvim draws the notice as overlay virtual text (an extmark); ruse
+  writes it into the grid after the last output.
 - **Loop multiplex** (`apps/tui/src/app/session/event_loop.rs`; the poll timeout in `session/frame.rs`): gated so the common case is unchanged. With **no**
   terminal and no live language server, the loop keeps the pure blocking `event::read()` (no spin). With a terminal live, it `drain`s each
   frame and uses `event::poll(TERM_TICK_MS ≈ 33ms)` — a key is handled if ready, otherwise the loop re-renders
@@ -142,7 +150,7 @@ operator alive between keys, and the session resumes Terminal once the engine is
 with no session prefix, command line or selection open. So `yy`, `3yk`, `"ayy`, `<Esc>`, `:cmd<CR>` and
 `v…<Esc>` each return to Terminal mode, as in nvim 0.12.6 (mode `ntT`, then `t`). `CTRL-\ CTRL-N` in
 Terminal-Normal stays there and ends a one-shot without resuming; focus leaving the terminal ends it too.
-Once the child exits (`[process exited]` is drawn), a key in Terminal mode other than the `CTRL-\` prefix
+Once the child exits (`[Process exited N]` is drawn), a key in Terminal mode other than the `CTRL-\` prefix
 closes the terminal buffer and is used up, as nvim 0.12.6 wipes it (#1816): each window showing it moves to
 the alternate or next buffer, in Normal mode. `CTRL-\ CTRL-N` still leaves it open in Terminal-Normal.
 

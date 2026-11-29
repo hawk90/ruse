@@ -127,7 +127,10 @@ impl Session {
             let cols = rect.map_or(cols, |r| r.w).max(1);
             let rows = rect.map_or(text_rows, |r| r.h).max(1);
             match term_buffer::Terminal::spawn(&argv, rows, cols) {
-                Ok(term) => {
+                Ok(mut term) => {
+                    if cmd.is_none() {
+                        term.set_plain_shell(exec_argv_line(&argv));
+                    }
                     let shown = cmd.as_deref().unwrap_or(&ed.files.shell.program);
                     let name = term_name(term.pid(), shown);
                     let id = ed.ws.add_buffer(Vec::new(), Some(name));
@@ -144,6 +147,28 @@ impl Session {
             let _ = cmd;
             ed.status
                 .error("terminal is not supported on this platform");
+        }
+    }
+
+    /// Close each terminal whose shell exited cleanly (#1818), as nvim's default `TermClose` handler does
+    /// for a `:terminal` started without a command (`nvim --clean`, v0.12.6): the windows showing it
+    /// close, except the last one, which shows the alternate buffer (or the next one, or a new empty
+    /// one) instead, and the buffer goes. A non-zero exit, a terminal started with a command, or a
+    /// `'shell'` changed since keeps the buffer with its `[Process exited N]` notice.
+    #[cfg(unix)]
+    pub(in crate::app::session) fn close_exited_terminals(&mut self) {
+        let shell = &self.ed.files.shell.program;
+        let done: Vec<_> = self
+            .terminals
+            .iter()
+            .filter(|(_, t)| t.closes_on_exit(shell))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in done {
+            self.terminals.remove(&id);
+            self.ed.ws.close_windows_showing(id);
+            self.ed.ws.remove_buffer(id);
+            self.highlighters.remove(&id);
         }
     }
 
@@ -182,4 +207,138 @@ fn term_name(pid: u32, cmd: &str) -> String {
         .unwrap_or_default();
     let cwd = crate::input::home_relative(&cwd).unwrap_or(cwd);
     format!("term://{cwd}//{pid}:{cmd}")
+}
+
+/// `argv` as nvim records a job's argv (#1818): `argv[0]` looked up on `PATH` as `execvp` finds it (left
+/// as is when it holds a `/` or is not found), the words joined with spaces. nvim's `TermClose` default
+/// compares this with `'shell'`, so `'shell'` names the program by the path exec ran.
+#[cfg(unix)]
+fn exec_argv_line(argv: &[&str]) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let Some((&prog, rest)) = argv.split_first() else {
+        return String::new();
+    };
+    let found = (!prog.contains('/') && !prog.is_empty())
+        .then(|| std::env::var_os("PATH"))
+        .flatten()
+        .and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join(prog))
+                .find(|p| {
+                    std::fs::metadata(p)
+                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                })
+        });
+    let first = found.map_or_else(|| prog.to_owned(), |p| p.to_string_lossy().into_owned());
+    std::iter::once(first.as_str())
+        .chain(rest.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// #1818: a plain `:terminal` whose shell exits 0 closes, as in nvim 0.12.6 (`nvim --clean`, probed with
+/// `'shell'` set to `true`'s path): its windows close but the last, which shows the alternate buffer, and
+/// the buffer goes. A failed shell, a command, or a `'shell'` that does not name the path exec ran keeps it.
+#[cfg(all(test, unix))]
+mod terminal_close_tests {
+    use super::exec_argv_line;
+    use crate::headless::Headless;
+    use std::time::{Duration, Instant};
+
+    /// `true`'s and `false`'s paths, as exec finds them on `PATH`.
+    fn path_of(prog: &str) -> Option<String> {
+        let line = exec_argv_line(&[prog]);
+        line.starts_with('/').then_some(line)
+    }
+
+    /// Start `:terminal{arg}` under `'shell'` `shell`, from a buffer `a` with a split if `split`, then give
+    /// the child up to 3 s to exit, running a frame now and then. The buffers each window shows, and
+    /// whether the terminal buffer is still there.
+    fn run(shell: &str, arg: &str, split: bool) -> (Vec<String>, bool) {
+        let mut h = Headless::vim("a\n");
+        h.keys(&format!(":set shell={shell}<CR>"));
+        if split {
+            h.keys(":split<CR>");
+        }
+        let start_doc = h.workspace().focused_buffer();
+        h.keys(&format!(":terminal{arg}<CR>"));
+        assert!(h.status().contains("terminal started"), "{}", h.status());
+        // The frame after the key may already have closed it: a terminal then has the next buffer id.
+        let term = h
+            .workspace()
+            .buffers()
+            .iter()
+            .map(|b| b.id)
+            .find(|&id| id != start_doc);
+        let live =
+            |h: &Headless| term.is_some_and(|t| h.workspace().buffers().iter().any(|b| b.id == t));
+        if live(&h) {
+            h.keys("<C-\\><C-n>");
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while live(&h) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            h.keys("<Esc>");
+        }
+        let ws = h.workspace();
+        let shown = ws
+            .window_buffers()
+            .iter()
+            .map(|&d| {
+                if d == start_doc {
+                    "a"
+                } else if Some(d) == term {
+                    "term"
+                } else {
+                    "other"
+                }
+                .to_owned()
+            })
+            .collect();
+        (shown, live(&h))
+    }
+
+    #[test]
+    fn a_clean_exit_closes_a_plain_terminal_and_shows_the_alternate() {
+        let Some(t) = path_of("true") else { return };
+        let (shown, kept) = run(&t, "", false);
+        assert!(!kept, "the terminal buffer stayed");
+        assert_eq!(shown, vec!["a"], "the window shows the alternate buffer");
+    }
+
+    #[test]
+    fn a_clean_exit_closes_the_terminals_split() {
+        let Some(t) = path_of("true") else { return };
+        let (shown, kept) = run(&t, "", true);
+        assert!(!kept);
+        assert_eq!(shown, vec!["a"], "the terminal's window closed");
+    }
+
+    #[test]
+    fn a_failed_shell_keeps_its_terminal() {
+        let Some(f) = path_of("false") else { return };
+        let (shown, kept) = run(&f, "", false);
+        assert!(kept, "exit 1 closed the terminal");
+        assert_eq!(shown, vec!["term"]);
+    }
+
+    #[test]
+    fn a_terminal_with_a_command_stays_after_a_clean_exit() {
+        let Some(sh) = path_of("sh") else { return };
+        let (shown, kept) = run(&sh, " true", false);
+        assert!(kept, ":terminal true closed");
+        assert_eq!(shown, vec!["term"]);
+    }
+
+    /// nvim compares `'shell'` with the argv exec ran, whose `argv[0]` it looked up on `PATH`: `true` as
+    /// `'shell'` keeps the terminal, `/usr/bin/true` closes it.
+    #[test]
+    fn a_shell_named_without_its_path_keeps_its_terminal() {
+        if path_of("true").is_none() {
+            return;
+        }
+        let (shown, kept) = run("true", "", false);
+        assert!(kept);
+        assert_eq!(shown, vec!["term"]);
+    }
 }

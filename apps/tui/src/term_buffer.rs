@@ -45,9 +45,9 @@ struct Output {
     chunk: Vec<u8>,
     /// Bytes of `chunk` already fed.
     at: usize,
-    /// Set once the channel disconnects (child exited) and the backlog is fed. Guards `send` (no writes to
-    /// a dead child) and makes the `[process exited]` line appear exactly once; the buffer stays as a
-    /// readable screen until closed.
+    /// Set once the channel disconnects, the backlog is fed and the child has exited. Guards `send` (no
+    /// writes to a dead child) and makes the `[Process exited N]` line appear exactly once; the buffer
+    /// stays as a readable screen until closed.
     exited: bool,
     /// The last tick stopped on its budget, not because the channel ran dry (#1740): output may still be
     /// queued, so the event loop should drain again without waiting a full tick. A tick that stops on the
@@ -68,13 +68,16 @@ impl Output {
 
     /// One drain tick (#770): feed queued output to the parser in slices until it runs out or `budget` is
     /// spent; a tick always feeds at least one slice when output is pending, so a flood still progresses.
-    /// A disconnect appends `[process exited]` once and sets `exited`; it is only seen after the backlog,
-    /// so the last output lands first. `true` if anything changed.
+    /// A disconnect appends `[Process exited N]` once, as nvim's default `TermClose` handler shows it
+    /// (#1818), with `N` from `exit_code`, and sets `exited`; it is only seen after the backlog, so the last
+    /// output lands first. A child that closed its output but has not exited yet gets the notice on a
+    /// later tick. `true` if anything changed.
     fn drain_into(
         &mut self,
         parser: &mut ChunkParser,
         grid: &mut Grid,
         budget: DrainBudget,
+        exit_code: impl Fn() -> Option<i32>,
     ) -> bool {
         let start = Instant::now();
         let mut fed = 0usize;
@@ -94,9 +97,10 @@ impl Output {
                     }
                     Err(TryRecvError::Disconnected) => {
                         self.backlog = false;
-                        if !self.exited {
+                        if let (false, Some(code)) = (self.exited, exit_code()) {
                             self.exited = true;
-                            parser.advance(grid, b"\r\n[process exited]\r\n");
+                            let notice = format!("\r\n[Process exited {code}]\r\n");
+                            parser.advance(grid, notice.as_bytes());
                             changed = true;
                         }
                         break;
@@ -126,6 +130,9 @@ pub struct Terminal {
     /// Keys or a paste were dropped since the last [`Terminal::take_dropped_input`]: the child is not
     /// reading and the PTY's outgoing queue is full (#1805).
     dropped_input: bool,
+    /// For a terminal started without a command: its argv as exec ran it (`argv[0]` looked up on `PATH`),
+    /// joined with spaces. While it equals `'shell'`, a clean exit closes the terminal (#1818).
+    plain_shell: Option<String>,
 }
 
 impl Terminal {
@@ -138,7 +145,19 @@ impl Terminal {
             parser: ChunkParser::new(),
             grid: Grid::new(rows, cols),
             dropped_input: false,
+            plain_shell: None,
         })
+    }
+
+    /// Mark this terminal as started without a command, running `argv_line` (see [`Self::plain_shell`]).
+    pub fn set_plain_shell(&mut self, argv_line: String) {
+        self.plain_shell = Some(argv_line);
+    }
+
+    /// Whether the terminal should close now (#1818), as nvim's default `TermClose` handler closes it: it
+    /// was started without a command, its argv still reads as `'shell'` (`shell`), and the child exited 0.
+    pub fn closes_on_exit(&self, shell: &str) -> bool {
+        self.plain_shell.as_deref() == Some(shell) && self.pty.exit_code() == Some(0)
     }
 
     /// The child's pid (the `term://` buffer name holds it).
@@ -148,7 +167,7 @@ impl Terminal {
 
     /// Whether the child still runs (Emacs's `confirm-kill-processes` asks about it, #619). The child's own
     /// state, not the output's (#1738): an exited child stops counting at once, while its queued output
-    /// and the `[process exited]` notice after it are still drained tick by tick.
+    /// and the `[Process exited N]` notice after it are still drained tick by tick.
     pub fn is_running(&self) -> bool {
         !self.out.exited && !self.pty.has_exited()
     }
@@ -187,9 +206,12 @@ impl Terminal {
     /// the grid's answers to the child's queries (DA, CPR, OSC 10/11, #1780) back to it. Returns `true` if
     /// anything changed (new output or the child just exited) so the caller knows to re-render.
     pub fn drain(&mut self) -> bool {
+        let pty = &self.pty;
         let changed = self
             .out
-            .drain_into(&mut self.parser, &mut self.grid, DRAIN_BUDGET);
+            .drain_into(&mut self.parser, &mut self.grid, DRAIN_BUDGET, || {
+                pty.exit_code()
+            });
         let replies = self.grid.take_replies();
         if !replies.is_empty() {
             self.reply(&replies);
@@ -223,8 +245,9 @@ impl Terminal {
     /// whatever the PTY's read sizes are (macOS hands a flood over in small reads, #1740).
     #[cfg(test)]
     pub(crate) fn drain_within(&mut self, budget: DrainBudget) -> bool {
+        let pty = &self.pty;
         self.out
-            .drain_into(&mut self.parser, &mut self.grid, budget)
+            .drain_into(&mut self.parser, &mut self.grid, budget, || pty.exit_code())
     }
 }
 
@@ -272,6 +295,11 @@ mod tests {
         assert!(!grid.bracketed_paste(), "RIS resets the mode");
     }
 
+    /// The exit code a test's finished child reports.
+    fn exit_0() -> Option<i32> {
+        Some(0)
+    }
+
     /// `n` full chunks queued behind a disconnected sender (the child "exited" behind the backlog).
     fn backlog(n: usize) -> Output {
         let (tx, rx) = std::sync::mpsc::sync_channel(n);
@@ -294,7 +322,7 @@ mod tests {
 
         // One tick takes exactly the budget's worth and leaves the rest queued.
         let mut out = backlog(3 * per_tick);
-        assert!(out.drain_into(&mut parser, &mut grid, budget));
+        assert!(out.drain_into(&mut parser, &mut grid, budget, exit_0));
         assert!(!out.exited);
         assert!(out.backlog, "a tick stopped by the budget leaves a backlog");
         assert_eq!(out.rx.try_iter().count(), 2 * per_tick);
@@ -302,13 +330,13 @@ mod tests {
         // Draining the whole backlog takes three ticks; the fourth sees the disconnect.
         let mut out = backlog(3 * per_tick);
         for _ in 0..3 {
-            assert!(out.drain_into(&mut parser, &mut grid, budget));
+            assert!(out.drain_into(&mut parser, &mut grid, budget, exit_0));
             assert!(!out.exited, "exit reported before the backlog drained");
         }
-        assert!(out.drain_into(&mut parser, &mut grid, budget));
+        assert!(out.drain_into(&mut parser, &mut grid, budget, exit_0));
         assert!(out.exited);
         assert!(!out.backlog, "the disconnect means nothing is queued");
-        assert!(!out.drain_into(&mut parser, &mut grid, budget));
+        assert!(!out.drain_into(&mut parser, &mut grid, budget, exit_0));
     }
 
     /// #1740: a tick that runs the channel dry leaves no backlog; one stopped by the time budget mid-chunk
@@ -320,7 +348,7 @@ mod tests {
         tx.send(b"hi".to_vec()).unwrap();
         let mut out = Output::new(rx);
         assert!(!out.backlog);
-        assert!(out.drain_into(&mut parser, &mut grid, DRAIN_BUDGET));
+        assert!(out.drain_into(&mut parser, &mut grid, DRAIN_BUDGET, exit_0));
         assert!(!out.backlog, "the channel ran dry within the budget");
 
         let tight = DrainBudget {
@@ -328,14 +356,14 @@ mod tests {
             time: Duration::ZERO,
         };
         tx.send(vec![b'y'; 2 * DRAIN_SLICE]).unwrap();
-        assert!(out.drain_into(&mut parser, &mut grid, tight));
+        assert!(out.drain_into(&mut parser, &mut grid, tight, exit_0));
         assert!(out.backlog, "half the chunk is still unfed");
-        assert!(out.drain_into(&mut parser, &mut grid, tight));
+        assert!(out.drain_into(&mut parser, &mut grid, tight, exit_0));
         assert!(
             out.backlog,
             "a budget stop at a chunk boundary may still have output queued"
         );
-        assert!(!out.drain_into(&mut parser, &mut grid, tight));
+        assert!(!out.drain_into(&mut parser, &mut grid, tight, exit_0));
         assert!(!out.backlog, "the next tick ran dry");
         drop(tx);
     }
@@ -349,9 +377,9 @@ mod tests {
         };
         let (mut parser, mut grid) = (ChunkParser::new(), Grid::new(4, 10));
         let mut out = backlog(2);
-        assert!(out.drain_into(&mut parser, &mut grid, budget));
+        assert!(out.drain_into(&mut parser, &mut grid, budget, exit_0));
         assert_eq!(out.at, DRAIN_SLICE, "one slice per tick");
-        assert!(out.drain_into(&mut parser, &mut grid, budget));
+        assert!(out.drain_into(&mut parser, &mut grid, budget, exit_0));
         assert_eq!(out.at, 2 * DRAIN_SLICE, "the next tick resumes mid-chunk");
         assert_eq!(out.rx.try_iter().count(), 1);
     }
@@ -387,6 +415,26 @@ mod tests {
             "sending took {:?}",
             start.elapsed()
         );
+    }
+
+    /// #1818: the exit notice carries the status as nvim's `[Process exited N]` does: the exit code, or
+    /// 128 plus the signal that killed the child (`kill -TERM $$` is 143 in nvim 0.12.6 too).
+    #[test]
+    fn the_exit_notice_carries_the_status() {
+        for (script, want) in [
+            ("printf 'a\\nb\\n'; exit 3", "[Process exited 3]"),
+            ("kill -TERM $$", "[Process exited 143]"),
+        ] {
+            let Ok(mut term) = Terminal::spawn(&["/bin/sh", "-c", script], 24, 80) else {
+                return; // no PTY available (sandbox)
+            };
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !term.out.exited && Instant::now() < deadline {
+                term.drain();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(grid_contains(term.grid(), want), "{script}: no {want}");
+        }
     }
 
     fn grid_contains(grid: &Grid, needle: &str) -> bool {
@@ -449,6 +497,7 @@ mod tests {
             parser: ChunkParser::new(),
             grid: Grid::new(24, 80),
             dropped_input: false,
+            plain_shell: None,
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         while term.is_running() && Instant::now() < deadline {
@@ -468,7 +517,7 @@ mod tests {
             "the last output is drawn"
         );
         assert!(
-            grid_contains(term.grid(), "[process exited]"),
+            grid_contains(term.grid(), "[Process exited 0]"),
             "the notice follows the output"
         );
     }

@@ -124,6 +124,32 @@ impl Workspace {
         true
     }
 
+    /// Close every window that shows `doc`, but never the last one (Vim's `close_windows` when a buffer is
+    /// wiped, #1818). The focused window keeps the focus when it stays; when it closes, the focus moves to
+    /// the window that takes its place, as with [`Workspace::close_focused`]. A kept window still shows
+    /// `doc`: [`Workspace::remove_buffer`] then repoints it. Returns the number of windows closed.
+    pub fn close_windows_showing(&mut self, doc: DocumentId) -> usize {
+        let mut closed = 0;
+        let mut i = 0;
+        while i < self.windows.len() && self.windows.len() > 1 {
+            let vid = self.windows[i].view;
+            if self.views[vid.0].as_ref().map(View::doc) == Some(doc) {
+                self.windows.remove(i);
+                self.views[vid.0] = None;
+                if self.focus > i {
+                    self.focus -= 1;
+                }
+                closed += 1;
+            } else {
+                i += 1;
+            }
+        }
+        if self.focus >= self.windows.len() {
+            self.focus = self.windows.len() - 1;
+        }
+        closed
+    }
+
     /// Close every window except the focused one (`:only`). Retires the other windows' Views but — unlike
     /// [`Workspace::close_focused`] — keeps ALL Documents/buffers loaded: `:only` is about windows, not
     /// buffers, so the others become hidden (still `:ls`-listed, reopenable via `:b`). Returns the number

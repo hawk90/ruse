@@ -232,6 +232,14 @@ impl UnixPty {
         self.child_pid.unsigned_abs()
     }
 
+    /// The child's exit status as nvim reports it (#1818): its exit code, or 128 plus the signal that
+    /// killed it. `None` while it runs. Like [`UnixPty::has_exited`] it does not reap the child.
+    pub fn exit_code(&self) -> Option<i32> {
+        use std::os::unix::process::ExitStatusExt;
+        let status = crate::reap::peek(self.child_pid).ok()??;
+        status.code().or_else(|| status.signal().map(|s| 128 + s))
+    }
+
     /// Whether the child has exited (#1738), whatever output it left queued. It is not reaped here: its
     /// zombie stays for `Drop` to hand to the reaper, so the pid cannot be reused while this handle lives.
     pub fn has_exited(&self) -> bool {
