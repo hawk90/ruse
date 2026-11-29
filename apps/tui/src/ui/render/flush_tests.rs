@@ -53,3 +53,30 @@ fn sync_output_fences_the_batch_when_supported() {
         "no fence when unsupported"
     );
 }
+
+/// #1844: a grid cell's dim, blink and conceal reach the host terminal as SGR 2, 5 and 8, and turning
+/// them off resets the attributes before the next cell.
+#[test]
+fn dim_blink_and_conceal_are_emitted_and_reset() {
+    let a = screen::Screen::new(4, 1);
+    let mut b = screen::Screen::new(4, 1);
+    let on = screen::CellStyle {
+        dim: true,
+        blink: true,
+        conceal: true,
+        ..Default::default()
+    };
+    b.put_styled(0, 0, "x", &on);
+    b.put_styled(0, 1, "y", &screen::CellStyle::default());
+    let mut buf: Vec<u8> = Vec::new();
+    flush_diff(&mut buf, &b, &a, false).unwrap();
+    let s = String::from_utf8_lossy(&buf);
+    let (x, y) = (s.find('x').unwrap(), s.find('y').unwrap());
+    for sgr in ["\x1b[2m", "\x1b[5m", "\x1b[8m"] {
+        assert!(s[..x].contains(sgr), "{sgr:?} before x in {s:?}");
+    }
+    assert!(
+        s[x..y].contains("\x1b[0m"),
+        "reset between x and y in {s:?}"
+    );
+}

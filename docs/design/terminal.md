@@ -89,7 +89,8 @@ DECOM and the charsets, as VT510 and xterm list them; `DECRC`/`SCORC` with nothi
 reset those, #1803; `CUU`/`CUD` stop at a scroll margin the cursor
 starts at or inside of, as VT510 and xterm do; libvterm does so only under DECOM; `CNL`/`CPL` are
 `CUD`/`CUU` then column 0, #1821); `SGR` (16 + bright
-colors, truecolor, bold/underline/italic/reverse); erase `ED`/`EL`; **alt-screen** (`?1049h/l` — stash/restore
+colors, truecolor, bold/dim/italic/underline/blink/reverse/conceal; `22` ends bold and dim, as in
+libvterm); erase `ED`/`EL`; **alt-screen** (`?1049h/l` — stash/restore
 the main screen) so vim/htop don't corrupt it; `IND`/`NEL`/`RI` scrolling (each, like LF, cancels a pending
 wrap); `?7` DECAWM (reset, a printable at the right margin overwrites the last column; a wrap already armed
 and a wide glyph that does not fit still wrap, as in libvterm; a combining mark joins the cell last written
@@ -114,8 +115,9 @@ fixed ruse identity, never by forwarding the outer terminal's answers: DA1 `CSI 
 ANSI colour; libvterm adds 52, which the grid does not act on), DA2 `CSI > 0 ; V ; 0 c` (V = ruse's version as
 `major*10000 + minor*100 + patch`), DSR 5 `CSI 0 n`, CPR `CSI row ; col R` (relative to the scroll region under
 DECOM, as VT510 and xterm report it; libvterm reports the absolute row), DECRQM for the DEC modes the grid
-tracks (`?1`, `?6`, `?7`, `?25`, `?47`/`?1047`/`?1049`, `?2004`; any other DEC mode and every ANSI mode answer 0, "not
-recognized"), and OSC 10/11 `?` with the default colours ruse's UI assumes (nvim's dark `Normal`,
+tracks (`?1`, `?5`, `?6`, `?7`, `?25`, `?47`/`?1047`/`?1049`, `?2004`; any other DEC mode answers 0, "not
+recognized") and for ANSI mode 4, IRM (any other ANSI mode answers 0; xterm answers ANSI DECRQM this way,
+libvterm not at all), and OSC 10/11 `?` with the default colours ruse's UI assumes (nvim's dark `Normal`,
 `rgb:e0e0/e2e2/eaea` on `rgb:1414/1616/1b1b`), ended with the query's own BEL or ST. An OSC cut at the cap is
 never answered. Not answered: DA3, XTGETTCAP (ruse sets no `TERM` of its own to answer from), XTVERSION,
 DECRQSS and the kitty keyboard query (the grid speaks no kitty key protocol). The answers wait in a queue
@@ -131,8 +133,34 @@ but one, listed in the test's `KNOWN_DIVERGENT` with its cause: in 2.15 libvterm
 charsets, and the grid restores them as the VT100 and xterm do. A screen the grid gets wrong is listed there
 the same way, and must keep differing until fixed.
 
-`screen::Cell` gained a `CellStyle` (bg + bold/underline/italic on top of fg/reverse); `flush_diff` emits the
-extra SGR lazily. The renderer paints a terminal window from its grid (`paint_grid`) and places the terminal's
+**The rest of `xterm-256color` (#1844),** checked against libvterm (nvim 0.12.6 `:terminal`) by the
+conformance fixtures:
+
+- **SU / SD** (`CSI n S` / `CSI n T`, terminfo `indn`/`rin`) scroll the scroll region by `n` (0 counts as 1)
+  whatever the cursor row, and keep the cursor and a pending wrap. SU on the whole main screen sends the
+  rows to the scrollback, as a LF at the bottom does. Five parameters (xterm's mouse highlight tracking)
+  scroll by the first, as libvterm does.
+- **IRM** (`CSI 4 h` / `CSI 4 l`, `smir`/`rmir`): a printable first shifts the rest of the line right by
+  its width (cells past the margin are lost, a wide glyph cut there is blanked whole); a combining mark
+  inserts nothing. RIS resets it. Two differences from libvterm, both following xterm: a wide glyph makes
+  room for two columns (libvterm makes room for one and overwrites the next cell), and SM / RM apply every
+  mode they list (libvterm reads only the first). DECSTR (`CSI ! p`), which libvterm uses to reset IRM, is
+  not handled by the grid at all.
+- **REP** (`CSI n b`, `rep`; `term_grid/rep.rs`) writes the last printed glyph `n` more times with the
+  current pen: the glyph is the last one printed whatever came between (CR, moves, controls), with its
+  combining marks and as the charset mapped it. The copies overwrite even under IRM and stop at the right
+  margin, arming the pending wrap there, as libvterm does. `n` counts glyphs, as ECMA-48 and xterm do
+  (libvterm counts columns); REP before anything was printed does nothing (libvterm loops forever, which
+  hangs nvim 0.12.6).
+- **DECSCNM** (`?5`, `flash`) is a grid flag: `paint_grid` flips the reverse attribute of every cell, blanks
+  included, as libvterm's `vterm_screen_get_cell` does, so a reversed cell shows normal. RIS clears it.
+- **Dim, blink, conceal** (SGR 2 / 5 / 8, off by 22 / 25 / 28) are `CellStyle` fields. nvim 0.12.6 maps
+  them to `HL_DIM`/`HL_BLINK`/`HL_CONCEALED` and its TUI sends SGR 2/5/8 to the host terminal (seen in a
+  tmux pane running nvim); `flush_diff` does the same, so the host terminal draws them as it draws them
+  for nvim (a host that ignores blink shows steady text). Rapid blink (SGR 6) is ignored, as in libvterm.
+
+`screen::Cell` gained a `CellStyle` (bg + bold/underline/italic, and dim/blink/conceal for the grid, on top
+of fg/reverse); `flush_diff` emits the extra SGR lazily. The renderer paints a terminal window from its grid (`paint_grid`) and places the terminal's
 cursor at the grid cursor (hidden when the app hides it, e.g. vim). Resize (`Terminal::resize`) reallocates the
 grid **and** `ioctl(TIOCSWINSZ)`s the PTY so the child reflows.
 

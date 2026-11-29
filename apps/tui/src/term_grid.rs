@@ -4,9 +4,12 @@
 //! addressing, erases, and the alternate screen render correctly and full-screen TUIs (vim/htop) are usable.
 //!
 //! Scope (slice 2): printable + wrap + CR/LF/BS/TAB; cursor CUP/CUU/CUD/CUF/CUB/CHA/VPA + save/restore; SGR
-//! (16 + bright colors, truecolor, bold/underline/italic/reverse); erase ED/EL; alt-screen (`?1049h/l`);
-//! IND/NEL/RI scrolling; DECAWM (`?7`); the DEC special graphics charset (`charset.rs`); `?25` cursor visibility; settable tab stops (HTS/TBC/CHT/CBT); DECALN; DECOM; answers to DA/DSR/CPR/DECRQM/OSC 10/11 queries (`reply.rs`). Deferred to 2b: scrollback PAGING UI (rows accumulate here),
-//! scroll regions, insert/delete char/line, mouse. `vte` decodes UTF-8 itself, so `print` receives `char`.
+//! (16 + bright colors, truecolor, bold/dim/italic/underline/blink/reverse/conceal); erase ED/EL; alt-screen
+//! (`?1049h/l`); IND/NEL/RI and SU/SD scrolling; scroll regions; insert/delete char/line; IRM (`4h`); REP
+//! (`rep.rs`); DECSCNM (`?5`); DECAWM (`?7`); the DEC special graphics charset (`charset.rs`); `?25` cursor
+//! visibility; settable tab stops (`tabs.rs`); DECALN; DECOM; answers to DA/DSR/CPR/DECRQM/OSC 10/11
+//! queries (`reply.rs`). Deferred: the scrollback PAGING UI (rows accumulate here), mouse. `vte` decodes
+//! UTF-8 itself, so `print` receives `char`.
 
 #![cfg(unix)]
 
@@ -19,11 +22,14 @@ use crate::screen::CellStyle;
 
 mod charset;
 mod chunk;
+mod rep;
 mod reply;
 mod sgr;
+mod tabs;
 pub use chunk::ChunkParser;
 #[cfg(test)]
 use chunk::{incomplete_utf8_tail, OscTrack};
+use tabs::default_tab_stop;
 
 /// Off-screen rows kept above the visible screen (viewing them is slice 2b). Bounds memory.
 const SCROLLBACK_MAX: usize = 1000;
@@ -79,11 +85,6 @@ impl<'a> RowView<'a> {
     }
 }
 
-/// xterm's initial tab stops (`TabReset`): every 8 columns.
-fn default_tab_stop(col: usize) -> bool {
-    col.is_multiple_of(8)
-}
-
 /// A blank screen: `rows` rows of `cols` default cells.
 fn blank_screen(rows: u16, cols: u16) -> Vec<Row> {
     vec![vec![GridCell::default(); cols as usize]; rows as usize]
@@ -126,6 +127,13 @@ pub struct Grid {
     /// DECAWM (`CSI ? 7 h`, on by default): a printable at the right margin arms [`Grid::wrap_next`]. Reset,
     /// the cursor stays on the last column and the next printable overwrites it (#1800).
     autowrap: bool,
+    /// IRM (`CSI 4 h`, #1844): a printable first shifts the rest of the line right by its width, as ICH.
+    insert: bool,
+    /// DECSCNM (`CSI ? 5 h`, #1844): the painter shows every cell with its reverse attribute flipped.
+    reverse_screen: bool,
+    /// What REP (`CSI n b`) repeats: the last graphic char printed, with its combining marks
+    /// (`rep::RepGlyph`).
+    rep: rep::RepGlyph,
     /// The last printable written, as `(row, col, width)` (`col` is its left half for a wide glyph): a
     /// combining mark joins it while the cursor is on it or just past it (#1822, #1830).
     last_glyph: Option<(u16, u16, u16)>,
@@ -192,6 +200,9 @@ impl Grid {
             scroll_bottom: rows - 1,
             wrap_next: false,
             autowrap: true,
+            insert: false,
+            reverse_screen: false,
+            rep: rep::RepGlyph::default(),
             last_glyph: None,
             cursor_visible: true,
             bracketed_paste: false,
@@ -217,6 +228,11 @@ impl Grid {
 
     pub fn cursor_visible(&self) -> bool {
         self.cursor_visible
+    }
+
+    /// DECSCNM is set: the painter flips every cell's reverse attribute, blanks too (libvterm).
+    pub fn reverse_screen(&self) -> bool {
+        self.reverse_screen
     }
 
     /// The answers to the child's queries since the last call, for the PTY writer (#1780). Bounded: see
@@ -296,6 +312,7 @@ impl Grid {
             1049 | 1047 | 47 if on => self.enter_alt_screen(),
             1049 | 1047 | 47 => self.leave_alt_screen(),
             1 => self.key_modes.app_cursor = on,
+            5 => self.reverse_screen = on,
             7 => self.autowrap = on,
             25 => self.cursor_visible = on,
             2004 => self.bracketed_paste = on,
@@ -421,7 +438,8 @@ impl Grid {
         }
     }
 
-    fn write_char(&mut self, c: char, w: u16) {
+    /// Write one glyph `text` (a char, or a char with its marks for REP) `w` columns wide at the cursor.
+    fn write_glyph(&mut self, text: &str, w: u16) {
         if self.cx >= self.cols {
             return;
         }
@@ -436,7 +454,7 @@ impl Grid {
         );
         let line = self.row_mut(self.cy);
         line[i] = GridCell {
-            text: c.to_string(),
+            text: text.to_string(),
             style,
             continuation: false,
         };
@@ -474,6 +492,7 @@ impl Grid {
         if cell.text.chars().count() <= COMBINING_MAX {
             cell.text.push(c);
         }
+        self.rep.push_mark(c);
         self.wrap_next = false;
         self.advance_past(col, w);
         true
@@ -567,46 +586,6 @@ impl Grid {
             self.scroll_region_down(1); // at the top margin: scroll the region down
         } else if self.cy > 0 {
             self.cy -= 1;
-        }
-    }
-
-    /// HT / CHT: move to the `n`th next tab stop; with no stop left, to the right margin (xterm).
-    fn tab_forward(&mut self, n: u16) {
-        for _ in 0..n {
-            let from = self.cx as usize + 1;
-            match self
-                .tabs
-                .get(from..)
-                .and_then(|t| t.iter().position(|&s| s))
-            {
-                Some(i) => self.cx = (from + i) as u16,
-                None => {
-                    self.cx = self.cols - 1;
-                    return;
-                }
-            }
-        }
-    }
-
-    /// CBT: move to the `n`th previous tab stop; with no stop left, to column 0.
-    fn tab_backward(&mut self, n: u16) {
-        for _ in 0..n {
-            match self.tabs[..self.cx as usize].iter().rposition(|&s| s) {
-                Some(c) => self.cx = c as u16,
-                None => {
-                    self.cx = 0;
-                    return;
-                }
-            }
-        }
-    }
-
-    /// TBC: `0` clears the stop at the cursor column, `3` clears every stop; other values do nothing.
-    fn clear_tab_stops(&mut self, mode: u16) {
-        match mode {
-            0 => self.tabs[self.cx as usize] = false,
-            3 => self.tabs.fill(false),
-            _ => {}
         }
     }
 
@@ -759,6 +738,9 @@ impl Grid {
         self.scroll_bottom = self.rows - 1;
         self.wrap_next = false;
         self.autowrap = true;
+        self.insert = false;
+        self.reverse_screen = false;
+        self.rep = rep::RepGlyph::default();
         self.last_glyph = None;
         self.cursor_visible = true;
         self.bracketed_paste = false;
@@ -773,7 +755,7 @@ impl Grid {
 /// Copy the top-left overlap of `old` into a fresh `rows × cols` screen (blanks fill the rest). No reflow — good enough for slice 2.
 /// A wide glyph left without its right half becomes a blank with the glyph's pen, as xterm and VTE do, so no
 /// lone left half survives (#1785): one whose right half falls past the new right edge, and one a 1-column
-/// screen held alone (all `write_char` can do there) once the screen widens. A 1-column screen keeps it.
+/// screen held alone (all `write_glyph` can do there) once the screen widens. A 1-column screen keeps it.
 fn remap(old: &[Row], rows: u16, cols: u16) -> Vec<Row> {
     let mut out = blank_screen(rows, cols);
     for (dst, src) in out.iter_mut().zip(old) {
@@ -813,13 +795,17 @@ impl Perform for Grid {
             self.carriage_return();
             self.line_feed();
         }
-        self.write_char(c, w);
-        // A wide glyph on a 1-column screen is written one column wide (`write_char`).
+        // A wide glyph on a 1-column screen is written one column wide (`write_glyph`).
         let written = if w == 2 && self.cx + 1 < self.cols {
             2
         } else {
             1
         };
+        if self.insert {
+            self.insert_chars(written); // IRM: make room first, as libvterm and xterm do
+        }
+        self.write_glyph(c.encode_utf8(&mut [0; 4]), w);
+        self.rep.set(c);
         self.last_glyph = Some((self.cy, self.cx, written));
         self.advance_past(self.cx, w);
     }
@@ -909,6 +895,14 @@ impl Perform for Grid {
             '@' => self.insert_chars(n),
             'P' => self.delete_chars(n),
             'X' => self.erase_span(self.cy, self.cx, self.cx.saturating_add(n)), // ECH: erase n cells in place
+            // SU / SD scroll the region whatever the cursor row, and keep the cursor and a pending wrap
+            // (libvterm); SU on the whole main screen feeds the scrollback, as a LF there does.
+            'S' => self.scroll_region_up(n),
+            'T' => self.scroll_region_down(n),
+            'b' => self.repeat_last(n), // REP
+            // SM / RM: IRM is the only ANSI mode the grid keeps. Every listed mode applies, as in xterm
+            // (libvterm reads only the first).
+            'h' | 'l' if ps.contains(&4) => self.insert = action == 'h',
             'r' => {
                 // DECSTBM: set the scroll region `[top, bottom]` (1-based, inclusive) and home the cursor.
                 let top = ps.first().copied().unwrap_or(1).max(1) - 1;

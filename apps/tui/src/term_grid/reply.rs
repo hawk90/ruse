@@ -3,7 +3,7 @@
 //! never from the outer terminal, and waits in a bounded queue until `Terminal` writes it to the PTY.
 //!
 //! Answered: DA1 (`CSI c`), DA2 (`CSI > c`), DSR 5 (`CSI 5 n`), CPR (`CSI 6 n`, relative to the scroll
-//! region under DECOM), DECRQM (`CSI ? Ps $ p` and `CSI Ps $ p`), and OSC 10/11 `?`. Not answered: DA3,
+//! region under DECOM), DECRQM (`CSI ? Ps $ p` and `CSI Ps $ p`, which knows IRM), and OSC 10/11 `?`. Not answered: DA3,
 //! XTGETTCAP (ruse sets no `TERM` of its own, so there is no terminfo entry to answer from; libvterm does
 //! not answer it either), XTVERSION, DECRQSS and the kitty keyboard query (`CSI ? u`), which would claim a
 //! key protocol the grid does not speak.
@@ -78,8 +78,17 @@ impl Grid {
                 let reply = format!("\x1b[?{first};{state}$y");
                 self.replies.push(reply.as_bytes());
             }
-            // The grid tracks no ANSI mode (IRM, LNM, ...): "not recognized".
-            (b"$", 'p') => self.replies.push(format!("\x1b[{first};0$y").as_bytes()),
+            // IRM is the only ANSI mode the grid tracks; any other (LNM, ...) is "not recognized". xterm
+            // answers ANSI DECRQM the same way; libvterm does not answer it at all.
+            (b"$", 'p') => {
+                let state = match first {
+                    4 if self.insert => 1,
+                    4 => 2,
+                    _ => 0,
+                };
+                self.replies
+                    .push(format!("\x1b[{first};{state}$y").as_bytes());
+            }
             (b"" | b">", 'c' | 'n') => {}
             _ => return false,
         }
@@ -90,6 +99,7 @@ impl Grid {
     fn dec_mode(&self, mode: u16) -> u8 {
         let set = match mode {
             1 => self.key_modes.app_cursor,
+            5 => self.reverse_screen,
             6 => self.origin,
             7 => self.autowrap,
             25 => self.cursor_visible,
