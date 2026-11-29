@@ -26,6 +26,7 @@ impl AgentClient {
     /// agent's — a wanted-but-missing capability DEGRADES (dropped), it does not fail the connection.
     pub fn spawn(mut command: Command, want: &[&str]) -> io::Result<AgentClient> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        crate::child_signals::reset_in_child(&mut command); // #1819
         let mut child = command.spawn()?;
         let stdin = child
             .stdin

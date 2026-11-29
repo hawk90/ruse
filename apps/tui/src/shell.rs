@@ -253,6 +253,8 @@ fn run(
         .stderr(writer_err)
         // Its own group, so an interrupt also kills what the shell started (`a | b`, `x &`).
         .process_group(0);
+    // Default signal dispositions, not the ones ruse ignores (#1819).
+    crate::child_signals::reset_in_child(&mut command);
     let spawned = command.spawn();
     // `command` still owns the parent's copies of the write end; drop them so the reader sees EOF once
     // the shell (and anything it started) has closed its output.
@@ -446,6 +448,38 @@ mod tests {
         let out =
             capture(&SH, "(yes; echo \"yes=$?\" >&2) | head -n1 >/dev/null; :").expect("sh runs");
         assert_eq!(out.text.trim(), format!("yes={}", 128 + libc::SIGPIPE));
+    }
+
+    /// #1819: std resets only SIGPIPE, so a signal ignored when ruse started (SIGUSR2 stands in) reached
+    /// `:!` commands and filters still ignored. They now start with every signal at its default and none
+    /// blocked, as in nvim. `perl -e` as 'shell' 'shellcmdflag' runs the reporting script directly.
+    #[test]
+    fn a_shell_command_starts_with_default_dispositions() {
+        use crate::child_signals::{
+            has_perl, ignored_in, with_usr2_ignored_and_usr1_blocked, DISPOSITIONS_PL,
+        };
+        if !has_perl() {
+            return;
+        }
+        let out =
+            with_usr2_ignored_and_usr1_blocked(|| capture(&shell("perl", "-e"), DISPOSITIONS_PL))
+                .expect("perl runs");
+        let ignored = ignored_in(&out.text);
+        assert!(
+            !ignored.contains(&"USR2"),
+            "SIGUSR2 is ignored: {}",
+            out.text
+        );
+        assert!(
+            !ignored.contains(&"PIPE"),
+            "SIGPIPE is ignored: {}",
+            out.text
+        );
+        assert!(
+            out.text.contains("blk=[]"),
+            "a signal is blocked: {}",
+            out.text
+        );
     }
 
     #[test]
