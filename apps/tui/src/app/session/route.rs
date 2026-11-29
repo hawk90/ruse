@@ -235,6 +235,8 @@ impl Session {
             self.run_ex_pieces(vec![line.to_string()], frame);
         }
         #[cfg(unix)]
+        self.keep_terminal_normal();
+        #[cfg(unix)]
         self.settle_terminal_one_shot(terminal_shot);
     }
 

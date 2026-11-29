@@ -156,6 +156,27 @@ fn ctrl_backslash_ctrl_n_ends_a_terminal_one_shot_in_terminal_normal() {
     assert!(!e.in_terminal_one_shot());
 }
 
+/// #1831: `CTRL-C` inside a Terminal one-shot, bare or after a count or operator, cancels the pending
+/// state AND the one-shot (nvim `ntT` -> `nt`); it is never the `c` operator.
+#[test]
+fn ctrl_c_cancels_a_terminal_one_shot_in_terminal_normal() {
+    for prefix in [&[][..], &['2'][..], &['y'][..], &['"', 'a'][..]] {
+        let mut e = InputEngine::new();
+        e.begin_terminal_one_shot();
+        for &c in prefix {
+            // `"a` emits `SetRegister`; the rest are pending.
+            let _ = e.feed(k(c), Mode::TerminalNormal);
+        }
+        let out = e.feed(ctrl('c'), Mode::TerminalNormal);
+        assert!(
+            matches!(out, Feed::Ignored | Feed::Cmd(Command::SetRegister(None))),
+            "{prefix:?}: {out:?}"
+        );
+        assert!(!e.in_terminal_one_shot(), "{prefix:?}");
+        assert!(e.at_clean_boundary(), "{prefix:?}");
+    }
+}
+
 /// F-003 #7 (VS-OBL-1): mode is per-window/per-buffer — the same key resolves through DIFFERENT
 /// namespaces depending on the mode the engine is fed (F-007 gives each View its own mode, and the
 /// frontend feeds the focused View's mode). Here the same engine dispatches one window's Insert

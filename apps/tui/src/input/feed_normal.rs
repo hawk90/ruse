@@ -322,14 +322,17 @@ impl InputEngine {
         }
         // `CTRL-C` is Vim's interrupt (`:help CTRL-C`): it cancels whatever is pending (count, operator,
         // awaited key) and leaves Visual / Select; in a clean Normal it does nothing. It must never reach the
-        // bare-key arms, where it decoded as the `c` operator, so `<C-c><C-c>` was `cc` (#897).
+        // bare-key arms, where it decoded as the `c` operator, so `<C-c><C-c>` was `cc` (#897). Inside a
+        // `t_CTRL-\_CTRL-O` one-shot it also cancels the one-shot: nvim 0.12.6 stays in plain
+        // Terminal-Normal (`nt`), not Terminal (#1831).
         if normal_family
-            && !self.in_one_shot()
+            && (!self.in_one_shot() || self.in_terminal_one_shot())
             && key.code == KeyCode::Char('c')
             && key.modifiers.contains(KeyModifiers::CONTROL)
         {
             let had_register = self.normal.register;
             self.reset();
+            self.finish_terminal_one_shot();
             // Terminal-Normal stays where it is, as Normal does.
             return if matches!(mode, Mode::Normal | Mode::TerminalNormal) {
                 self.drop_aborted_register(had_register, Feed::Ignored)

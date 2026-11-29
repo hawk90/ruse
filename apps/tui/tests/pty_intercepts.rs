@@ -415,6 +415,37 @@ fn ctrl_backslash_ctrl_n_inside_the_one_shot_stays_in_terminal_normal() {
     assert_eq!(ed.exit_status(), 0, "`:q!` went to the shell");
 }
 
+// nvim 0.12.6 (`nvim --clean`, a `:terminal sh`): `CTRL-C` inside the one-shot (`ntT`), bare or after a
+// count or an operator, cancels it and leaves plain Terminal-Normal (`nt`, `:echo mode(1)`), so the next
+// `k` is an ordinary motion and the `i` after it resumes Terminal (#1831). Were the one-shot still in
+// flight, `k` would resume Terminal and `i` would reach the shell (`iok`); were `CTRL-C` read as the `c`
+// operator, `ck` would change lines.
+
+#[test]
+fn ctrl_c_inside_the_one_shot_cancels_it_into_terminal_normal() {
+    assert_eq!(terminal_after_one_shot("\u{3}ki"), b"ok\n");
+}
+
+#[test]
+fn ctrl_c_after_a_count_inside_the_one_shot_cancels_it() {
+    assert_eq!(terminal_after_one_shot("2\u{3}ki"), b"ok\n");
+}
+
+#[test]
+fn ctrl_c_after_an_operator_inside_the_one_shot_cancels_it() {
+    assert_eq!(terminal_after_one_shot("y\u{3}ki"), b"ok\n");
+}
+
+#[test]
+fn ctrl_c_in_a_selection_inside_the_one_shot_cancels_it() {
+    assert_eq!(terminal_after_one_shot("v\u{3}ki"), b"ok\n");
+}
+
+#[test]
+fn ctrl_c_after_a_register_inside_the_one_shot_cancels_it() {
+    assert_eq!(terminal_after_one_shot("\"a\u{3}ki"), b"ok\n");
+}
+
 /// #628: `:terminal {cmd}` runs `{cmd}` through `'shell'` `'shellcmdflag'` (`sh -c` here: the harness sets
 /// no SHELL) and names the buffer `term://{cwd}//{pid}:{cmd}`, as nvim v0.12.6 does.
 #[test]

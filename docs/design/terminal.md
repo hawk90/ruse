@@ -201,7 +201,9 @@ keys there as in Normal (`2k`, `y2k`, `"ayy`, #1781); a resume drops any count o
 operator alive between keys, and the session resumes Terminal once the engine is back at a clean boundary
 with no session prefix, command line or selection open. So `yy`, `3yk`, `"ayy`, `<Esc>`, `:cmd<CR>` and
 `v…<Esc>` each return to Terminal mode, as in nvim 0.12.6 (mode `ntT`, then `t`). `CTRL-\ CTRL-N` in
-Terminal-Normal stays there and ends a one-shot without resuming; focus leaving the terminal ends it too.
+Terminal-Normal stays there and ends a one-shot without resuming, and so does `CTRL-C`, bare or after a
+count, register, operator or `v` (#1831); focus leaving the terminal ends it too. Leaving a selection on a
+terminal buffer (`<Esc>`, `CTRL-C`) lands in Terminal-Normal, not Normal, as nvim shows `nt` there.
 Once the child exits (`[Process exited N]` is drawn), a key in Terminal mode other than the `CTRL-\` prefix
 closes the terminal buffer and is used up, as nvim 0.12.6 wipes it (#1816): each window showing it moves to
 the alternate or next buffer, in Normal mode. `CTRL-\ CTRL-N` still leaves it open in Terminal-Normal.
