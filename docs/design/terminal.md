@@ -144,14 +144,20 @@ conformance fixtures:
   its width (cells past the margin are lost, a wide glyph cut there is blanked whole); a combining mark
   inserts nothing. RIS resets it. Two differences from libvterm, both following xterm: a wide glyph makes
   room for two columns (libvterm makes room for one and overwrites the next cell), and SM / RM apply every
-  mode they list (libvterm reads only the first). DECSTR (`CSI ! p`), which libvterm uses to reset IRM, is
-  not handled by the grid at all.
+  mode they list (libvterm reads only the first). DECSTR resets it (below).
 - **REP** (`CSI n b`, `rep`; `term_grid/rep.rs`) writes the last printed glyph `n` more times with the
   current pen: the glyph is the last one printed whatever came between (CR, moves, controls), with its
   combining marks and as the charset mapped it. The copies overwrite even under IRM and stop at the right
   margin, arming the pending wrap there, as libvterm does. `n` counts glyphs, as ECMA-48 and xterm do
   (libvterm counts columns); REP before anything was printed does nothing (libvterm loops forever, which
   hangs nvim 0.12.6).
+- **DECSTR** (`CSI ! p`, soft reset, #1850; sent by `tput init` / `reset`) resets IRM, DECOM, DECAWM (to
+  set), DECTCEM (to visible), DECCKM, DECKPAM, bracketed paste, the scroll margins, the SGR pen, the
+  charsets (G0/G1 to ASCII, SI) and the DECSC state, and keeps the screen, the cursor position, a pending
+  wrap, the alternate screen and DECSCNM, as libvterm does; any parameter is ignored. Two differences
+  from libvterm, following the VT510 manual's DECSTR table: the saved cursor is reset (DECRC then homes,
+  as with nothing saved; libvterm keeps it) and the tab stops are kept (libvterm restores the default
+  stops). libvterm also reports `?5` reset after DECSTR while it keeps painting the screen reversed.
 - **DECSCNM** (`?5`, `flash`) is a grid flag: `paint_grid` flips the reverse attribute of every cell, blanks
   included, as libvterm's `vterm_screen_get_cell` does, so a reversed cell shows normal. RIS clears it.
 - **Dim, blink, conceal** (SGR 2 / 5 / 8, off by 22 / 25 / 28) are `CellStyle` fields. nvim 0.12.6 maps
