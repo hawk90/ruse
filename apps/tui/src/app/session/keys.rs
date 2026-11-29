@@ -364,6 +364,12 @@ impl Session {
                             *prefix = Prefix::TermEscape;
                             return true;
                         }
+                        // The child exited (`[process exited]` is drawn): any other key closes the
+                        // terminal buffer and is used up, as nvim 0.12.6 does in Terminal mode (#1816).
+                        if terminals.get(&tid).is_some_and(|t| !t.is_running()) {
+                            self.close_exited_terminal(tid);
+                            return true;
+                        }
                         if let Some(bytes) = pty::encode_key(key) {
                             if let Some(t) = terminals.get_mut(&tid) {
                                 t.send(&bytes);
@@ -389,6 +395,16 @@ impl Session {
             }
         }
         false
+    }
+
+    /// Close the terminal buffer `id` whose child has exited (#1816): nvim wipes it on the next key in
+    /// Terminal mode, without a message. Every window showing it moves to the alternate buffer, or the next
+    /// listed one, or a new empty buffer when it was the last, in Normal mode.
+    #[cfg(unix)]
+    fn close_exited_terminal(&mut self, id: ruse_core::DocumentId) {
+        self.ed.ws.remove_buffer(id);
+        self.highlighters.remove(&id);
+        self.terminals.remove(&id);
     }
 
     /// After a key, finish a `t_CTRL-\_CTRL-O` one-shot (#1733) whose command is complete: nvim returns
