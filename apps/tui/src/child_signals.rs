@@ -31,6 +31,30 @@ pub(crate) fn reset_in_child(command: &mut Command) {
     let _ = command;
 }
 
+/// Start `command`'s child in a new session with no controlling terminal (`setsid`, #1837), as nvim starts
+/// a `:!` shell: a read of `/dev/tty` then fails at once with `ENXIO` instead of stopping the child with
+/// SIGTTIN. A new session is a new process group too, led by the child, so its pid names the group for
+/// `killpg` as with `process_group(0)` (do not combine the two: `setsid` fails in a group leader). A
+/// no-op off unix.
+pub(crate) fn new_session(command: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: the hook runs in the forked child before exec and makes one async-signal-safe call
+        // (`setsid`); building the error from errno allocates nothing.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = command;
+}
+
 /// The highest signal number [`reset`] resets: past every platform's last one (Linux real-time signals end
 /// at 64, macOS at 31). Numbers a platform lacks or reserves just fail with `EINVAL`.
 #[cfg(unix)]
