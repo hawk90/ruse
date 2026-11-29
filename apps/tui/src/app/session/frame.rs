@@ -421,6 +421,9 @@ impl Session {
         // A plain `:terminal` whose shell exited 0 closes before the frame is laid out (#1818).
         #[cfg(unix)]
         self.close_exited_terminals();
+        // Terminal-Normal's lines follow the grid; Terminal mode drops them (#1007).
+        #[cfg(unix)]
+        self.refresh_terminal_lines();
         // Snapshot the FOCUSED buffer once for the frame (line index, folds, highlight parse). `text_arc()`
         // is an Arc refcount bump (not an O(buffer) copy): a committed edit builds a fresh Arc, so this handle
         // keeps pointing at the bytes captured here even after the later `&mut ws` borrows edit the doc.

@@ -193,8 +193,8 @@ the command as typed, or without one only the shell's program as exec found it o
 command `'shell'` `'shellcmdflag'` `{cmd}`, both options split into words as nvim's `shell_build_argv` does
 (`shell::Shell::argv`, #628); `%`/`#` in `{cmd}` expand, `|` is part of it, and an empty `'shell'` is E91.
 The shell-outs (`:!`, `:r !`, `:w !`, the filters, `'formatprg'`/`'equalprg'`) run through the same argv. Modes are per-view (VS-OBL-1): `Mode::Terminal` forwards keys to the PTY;
-`CTRL-\ CTRL-N` drops to `Mode::TerminalNormal` (the normal grammar over the empty doc — `:q`, `C-w`, window
-switch); `i`/`a`/`A` resume Terminal unless they are the argument of a pending command (`"a`, `fa`).
+`CTRL-\ CTRL-N` drops to `Mode::TerminalNormal`, the normal grammar over the terminal's lines (below);
+`i`/`a`/`A` resume Terminal unless they are the argument of a pending command (`"a`, `fa`).
 Terminal-Normal belongs to the engine's Normal family, so a count, operator or register survives between
 keys there as in Normal (`2k`, `y2k`, `"ayy`, #1781); a resume drops any count or register typed before it.
 `CTRL-\ CTRL-O` (#1733) drops to Terminal-Normal for one command: the engine records a
@@ -209,6 +209,22 @@ Once the child exits (`[Process exited N]` is drawn), a key in Terminal mode oth
 closes the terminal buffer and is used up, as nvim 0.12.6 wipes it (#1816): each window showing it moves to
 the alternate or next buffer, in Normal mode. `CTRL-\ CTRL-N` still leaves it open in Terminal-Normal.
 
+**Terminal-Normal's lines (#1007 slice 1).** Entering Terminal-Normal (`CTRL-\ CTRL-N`, `CTRL-\ CTRL-O`, or focusing
+a terminal window outside Terminal mode) fills the terminal's document with a read-only snapshot
+(`term_buffer::snapshot`, read through `Grid::scrollback()` / `RowView`): one line per scrollback row, oldest
+first, then one per screen row, each ending after its last written cell (a written space stays, an unwritten
+cell does not; a wide glyph's right half adds nothing), as nvim 0.12.6's terminal buffer holds them. So
+motions, counts, yanks, `/` and Visual run over the scrollback. The cursor starts on the grid's cursor (on the
+line's last char when it sits past the text) and the window on the screen rows, so nothing jumps. The document
+is `'nomodifiable'` (a change is E21) and the snapshot is `Workspace::replace_snapshot`, a fresh saved
+`Document` under the same id with no undo step, never a transaction. Output keeps arriving: before each frame
+a grid that changed re-snapshots, every view keeps its line and column, and one on the last line follows the
+new last line, as nvim's does. Terminal mode drops the lines again (the grid paints there, and the next
+Terminal-Normal snapshots afresh). A window paints the grid in Terminal mode or while the document is empty,
+else the document, styled with the cells' colours (`Terminal::snapshot_spans`). Limits: the grid keeps a fixed
+1000 rows (nvim's `'scrollback'` defaults to 10000 and is settable; ruse has no `'scrollback'`), and once the
+scrollback is full a cursor above the last line keeps its line number while the rows under it move up.
+
 A forwarded key is encoded as xterm sends it (`pty::encode_key`, #784), shaped by the key modes the child set
 and the grid records (`term_grid::KeyModes`, #1743; one set for both screens, reset by RIS): **DECCKM**
 (`?1h`) sends the unmodified cursor keys and Home/End as `SS3 A`..`D`/`H`/`F` (a modified one keeps
@@ -222,7 +238,7 @@ supported.
 
 **Slice 2b (partly landed):** scroll regions (`DECSTBM`) + insert/delete line (`IL`/`DL`) + insert/delete/erase
 char (`ICH`/`DCH`/`ECH`) are in, so region-scrolling apps (less, vim, git log, tmux) render correctly. Still
-deferred: the scrollback **paging UI**, mouse reporting, sixel. A bracketed paste in Terminal or
+deferred: mouse reporting, sixel; the scrollback is read in Terminal-Normal (above). A bracketed paste in Terminal or
 Terminal-Normal mode goes to the child (#600): ESC and C1 controls are dropped, and it is wrapped in
 `CSI 200 ~`/`CSI 201 ~` only when the child enabled mode 2004 (tracked by the grid). Once the child has
 exited, a paste is dropped without a message and, unlike a key, does not close the terminal (nvim 0.12.6,
@@ -232,7 +248,8 @@ exited, a paste is dropped without a message and, unlike a key, does not close t
 
 Terminal input and output are **external and non-deterministic**: terminal keystrokes are not recorded as
 `Command`s and never mutate a `Document`, and `--replay` ignores terminals. The trace/replay contract covers
-editor edits only — a terminal buffer's placeholder document stays empty.
+editor edits only — a terminal buffer's document is empty, or in Terminal-Normal holds a read-only snapshot
+that is not an edit (no transaction, no undo step, nothing recorded, #1007).
 
 ## Slicing
 
@@ -240,8 +257,8 @@ editor edits only — a terminal buffer's placeholder document stays empty.
 - **Slice 2 (landed):** VT grid — `screen::Cell` gained bg + bold/underline/italic (+ `flush_diff` SGR); the
   `term_grid::Grid` model + the `vte` parser (`DEP-TERM-PARSER`) + `paint_grid`; resize via `TIOCSWINSZ`.
   Unlocks full-screen TUIs (vim/htop).
-- **Slice 2b (partly landed):** scroll regions + IL/DL/ICH/DCH/ECH in `term_grid.rs`; remaining = scrollback
-  paging UI, mouse.
+- **Slice 2b (partly landed):** scroll regions + IL/DL/ICH/DCH/ECH in `term_grid.rs`; Terminal-Normal over the
+  scrollback (#1007 slice 1); remaining = mouse reporting.
 - **Slice 3:** Windows ConPTY behind the `Pty` trait; grid re-emission without byte round-trip assumptions.
 - **Slice 4:** fold the reader into the `C-SCHEDULER` deterministic executor (`docs/design/scheduler.md`),
   honoring INV-SCHED-1 / INV-ASYNC-ORDER.

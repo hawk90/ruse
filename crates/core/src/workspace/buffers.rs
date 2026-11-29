@@ -103,6 +103,51 @@ impl Workspace {
         self.place_focused_cursor(BytePos(0));
     }
 
+    /// Replace buffer `id`'s text with `bytes` as a snapshot of what it shows, not an edit: a fresh saved
+    /// Document under the SAME id, with no undo history and its `'modifiable'` kept (a terminal's lines in
+    /// Terminal-Normal, #1007). Every view of it keeps its cursor's line and column, clamped into the new
+    /// text; with `follow_end`, a view whose cursor was on the last line moves to the new last line, as
+    /// nvim's terminal buffer follows new output. Returns whether `id` is live.
+    pub fn replace_snapshot(&mut self, id: DocumentId, bytes: Vec<u8>, follow_end: bool) -> bool {
+        if !self.doc_is_live(id) {
+            return false;
+        }
+        let slot = Self::doc_slot(id);
+        let old = self.docs[slot].take().expect("live doc");
+        let mut doc = Document::replacing(id, bytes, old.revision());
+        doc.set_undo_limits(self.undo_limits);
+        doc.mark_saved();
+        doc.set_modifiable(old.is_modifiable());
+        let (old_b, new_b) = (old.bytes(), doc.bytes());
+        let old_last = line_count(old_b).saturating_sub(1);
+        let new_last = line_count(new_b).saturating_sub(1);
+        for v in self.views.iter_mut().flatten().filter(|v| v.doc() == id) {
+            let at = v.cursor().0.min(old_b.len());
+            let line = old.line_of(BytePos(at));
+            let col = at - old.nth_line_start(line).0;
+            let line = if follow_end && line == old_last {
+                new_last
+            } else {
+                line.min(new_last)
+            };
+            let start = if new_b.is_empty() {
+                0
+            } else {
+                doc.nth_line_start(line).0
+            };
+            let end = new_b[start..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(new_b.len(), |i| start + i);
+            // On the line's text, the last char at most (Normal mode); an empty line keeps its start.
+            let pos = (start + col).min(end.saturating_sub(1).max(start));
+            v.set_cursor(BytePos(crate::motion::snap(new_b, pos)));
+            v.snap_offsets(new_b);
+        }
+        self.docs[slot] = Some(doc);
+        true
+    }
+
     /// Re-read buffer `id` from its file's new `bytes` as ONE undoable change (nvim's `'autoread'` reload,
     /// which `u` takes back while the file is under `'undoreload'`), then mark it saved. Every view of it
     /// keeps its place, clamped into the new text. `'nomodifiable'` does not stop a reload. Returns whether
@@ -296,5 +341,15 @@ impl Workspace {
             self.alt = None;
         }
         true
+    }
+}
+
+/// How many lines `bytes` holds, Vim's way: a final `\n` ends the last line rather than opening one.
+fn line_count(bytes: &[u8]) -> usize {
+    let newlines = bytes.iter().filter(|&&b| b == b'\n').count();
+    if bytes.last().is_none_or(|&b| b != b'\n') {
+        newlines + 1
+    } else {
+        newlines
     }
 }

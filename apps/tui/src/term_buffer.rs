@@ -3,7 +3,8 @@
 //! `AnsiStrip` is gone — the grid handles colors, cursor addressing, erases, and the alternate screen.
 //!
 //! **Determinism boundary (F-022):** terminal input/output is external and non-deterministic — it is not
-//! recorded as `Command`s, never mutates a `Document`, and `--replay` ignores it.
+//! recorded as `Command`s, and `--replay` ignores it. The only text it puts in a `Document` is the
+//! read-only snapshot Terminal-Normal shows (#1007), which is not an edit (no transaction, no undo step).
 
 #![cfg(unix)]
 
@@ -12,6 +13,9 @@ use std::time::{Duration, Instant};
 
 use crate::pty::{Pty, UnixPty};
 use crate::term_grid::{ChunkParser, Grid};
+
+mod snapshot;
+pub use snapshot::Snapshot;
 
 /// How much output one [`Terminal::drain`] may feed the VT parser (#770). A child that floods output (`yes`)
 /// no longer keeps the event loop in `drain`: the rest waits for the next tick, so keys (CTRL-C, `:q!`) still
@@ -133,6 +137,10 @@ pub struct Terminal {
     /// For a terminal started without a command: its argv as exec ran it (`argv[0]` looked up on `PATH`),
     /// joined with spaces. While it equals `'shell'`, a clean exit closes the terminal (#1818).
     plain_shell: Option<String>,
+    /// The grid changed (output, the exit notice, a resize) since the last [`Terminal::take_snapshot`].
+    changed: bool,
+    /// The styles of the last snapshot's text (#1007), which the renderer paints Terminal-Normal with.
+    snapshot_spans: Vec<crate::highlight::Span>,
 }
 
 impl Terminal {
@@ -146,7 +154,28 @@ impl Terminal {
             grid: Grid::new(rows, cols),
             dropped_input: false,
             plain_shell: None,
+            changed: false,
+            snapshot_spans: Vec::new(),
         })
+    }
+
+    /// The grid's scrollback and screen as Terminal-Normal's text (#1007); keeps its styles for
+    /// [`Terminal::snapshot_spans`].
+    pub fn take_snapshot(&mut self) -> Snapshot {
+        self.changed = false;
+        let snap = snapshot::snapshot(&self.grid);
+        self.snapshot_spans.clone_from(&snap.spans);
+        snap
+    }
+
+    /// Whether the grid changed since the last [`Terminal::take_snapshot`].
+    pub fn changed_since_snapshot(&self) -> bool {
+        self.changed
+    }
+
+    /// The styles of the last snapshot's text, as byte ranges of it.
+    pub fn snapshot_spans(&self) -> &[crate::highlight::Span] {
+        &self.snapshot_spans
     }
 
     /// Mark this terminal as started without a command, running `argv_line` (see [`Self::plain_shell`]).
@@ -216,6 +245,7 @@ impl Terminal {
         if !replies.is_empty() {
             self.reply(&replies);
         }
+        self.changed |= changed;
         changed
     }
 
@@ -238,6 +268,7 @@ impl Terminal {
             return;
         }
         self.grid.resize(rows, cols);
+        self.changed = true;
         let _ = self.pty.resize(rows, cols);
     }
 
@@ -522,6 +553,8 @@ mod tests {
             grid: Grid::new(24, 80),
             dropped_input: false,
             plain_shell: None,
+            changed: false,
+            snapshot_spans: Vec::new(),
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         while term.is_running() && Instant::now() < deadline {

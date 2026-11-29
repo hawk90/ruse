@@ -757,10 +757,14 @@ pub(super) fn paint_windows(
 ) {
     for (i, &rect) in rects.iter().enumerate().take(f.ws.window_count()) {
         let p = f.ws.pane(i);
-        // F-011 slice 2: a terminal window paints its VT grid (colors, cursor, styles), not the empty
-        // placeholder document.
+        // F-011 slice 2: a terminal window paints its VT grid (colors, cursor, styles) in Terminal mode
+        // and while its document is empty; in Terminal-Normal it paints its lines, the document (#1007).
         #[cfg(unix)]
-        if let Some(&grid) = f.terminals.get(&p.view.doc()) {
+        if let Some(&grid) = f
+            .terminals
+            .get(&p.view.doc())
+            .filter(|_| p.view.mode() == Mode::Terminal || p.doc.is_empty())
+        {
             paint_grid(cur, rect, grid);
             continue;
         }

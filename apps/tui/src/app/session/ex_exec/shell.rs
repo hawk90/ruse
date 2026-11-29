@@ -138,6 +138,10 @@ impl Session {
                         .unwrap_or_else(|| exec_argv_line(&argv[..argv.len().min(1)]));
                     let name = term_name(term.pid(), &shown);
                     let id = ed.ws.add_buffer(Vec::new(), Some(name));
+                    // nvim's terminal buffer is `'nomodifiable'`: Terminal-Normal reads it only (#1007).
+                    if let Some(doc) = ed.ws.document_mut(id) {
+                        doc.set_modifiable(false);
+                    }
                     ed.ws.focus_buffer(id);
                     terminals.insert(id, term);
                     ed.run(Command::EnterTerminal);

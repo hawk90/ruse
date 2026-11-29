@@ -406,11 +406,28 @@ impl Painter {
         let focus_hl =
             s.focus_highlights(&mut self.cached_search, revision, snapshot, visible.clone());
         let overlay_rows = s.overlay_rows();
+        // A terminal's lines in Terminal-Normal keep the child's colours (#1007): its visible styled runs,
+        // copied out, as the grid lends itself mutably to the render below.
+        #[cfg(unix)]
+        let term_spans: Vec<highlight::Span> = s
+            .terminals
+            .get(&focused_id)
+            .filter(|_| s.ed.ws.focused().view.mode() != ruse_core::Mode::Terminal)
+            .map(|t| {
+                t.snapshot_spans()
+                    .iter()
+                    .filter(|sp| sp.end > visible.start && sp.start < visible.end)
+                    .copied()
+                    .collect()
+            })
+            .unwrap_or_default();
+        #[cfg(not(unix))]
+        let term_spans: Vec<highlight::Span> = Vec::new();
         // The syntax spans borrow the highlighter until the render, so they come after the two reads above.
         let (spans, virt_lines): (&[highlight::Span], &[highlight::VirtLine]) =
             match s.highlighters.get_mut(&focused_id) {
                 Some(h) => h.spans_and_virt(revision, snapshot, visible.clone()),
-                None => (&[], &[]),
+                None => (&term_spans, &[]),
             };
         // The Native leader (which-key) hint owns the command line while armed (F-013 NAT-2), shown with a
         // Space prefix — below the overlay, above the ordinary `:`/`/` line (none can co-occur).
