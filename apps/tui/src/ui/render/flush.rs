@@ -5,18 +5,45 @@ use crossterm::style::Print;
 
 use super::{io, queue, screen, Write};
 
+/// Whether the frame carries colour: not when `NO_COLOR` is set and non-empty (<https://no-color.org/>,
+/// the test crossterm makes). Read once. ruse drops the colour itself (#1808): crossterm under NO_COLOR
+/// writes `ESC[m` (SGR 0) in place of each colour SGR, which also cancels bold, reverse and the rest
+/// wherever a coloured face starts, so a Visual selection lost its reverse video. So crossterm's own
+/// NO_COLOR handling is turned off (`force_color_output`) and, under NO_COLOR, every cell's colours are
+/// `Color::Reset`, which the lazy diff below never needs to write.
+pub(crate) fn colour_output() -> bool {
+    static COLOUR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *COLOUR.get_or_init(|| {
+        crossterm::style::force_color_output(true);
+        std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+    })
+}
+
 /// Emit only the cells that changed between `cur` and `prev` (F-006 #1). Each changed run is one
 /// `MoveTo` then its cells, printed with lazy SGR (colour/reverse) changes; a continuation cell is
 /// skipped (the wide glyph to its left already advanced over it). When `sync` is set the whole batch
 /// is fenced in DEC synchronized-output (`?2026h`/`l`) so the terminal shows the frame atomically (#3).
+/// Under `NO_COLOR` the colours are dropped and the attributes kept (#1808, [`colour_output`]).
 pub(crate) fn flush_diff(
     out: &mut impl Write,
     cur: &screen::Screen,
     prev: &screen::Screen,
     sync: bool,
 ) -> io::Result<()> {
+    flush_diff_with(out, cur, prev, sync, colour_output())
+}
+
+/// [`flush_diff`] with the colour decision passed in: with `colour` false every cell's colours are
+/// written as `Color::Reset`.
+pub(crate) fn flush_diff_with(
+    out: &mut impl Write,
+    cur: &screen::Screen,
+    prev: &screen::Screen,
+    sync: bool,
+    colour: bool,
+) -> io::Result<()> {
     use crossterm::style::{
-        Attribute, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor,
+        Attribute, Color, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor,
     };
     use screen::CellStyle;
 
@@ -43,7 +70,15 @@ pub(crate) fn flush_diff(
                 screen::Content::Blank => " ",
                 screen::Content::Cluster(s) => s,
             };
-            let s = &cell.style;
+            let s = &if colour {
+                cell.style
+            } else {
+                CellStyle {
+                    fg: Color::Reset,
+                    bg: Color::Reset,
+                    ..cell.style
+                }
+            };
             // Attributes: if any boolean toggled OFF, `Attribute::Reset` is the only portable way back, so
             // reset then re-assert the ones still on (also re-emit colours, which Reset clears).
             let attrs_off = (style.bold && !s.bold)
