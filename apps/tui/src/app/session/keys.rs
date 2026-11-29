@@ -337,8 +337,9 @@ impl Session {
         } = self;
         // F-011 terminal routing: a terminal buffer owns the keystream. In Terminal mode keys forward to the
         // PTY child, except `CTRL-\ CTRL-N` which drops to Terminal-Normal and `CTRL-\ CTRL-O` which drops
-        // there for one command. In Terminal-Normal, `i`/`a`/`A` resume Terminal; every other key falls through to the normal grammar (so `:q`, `C-w`, etc. work) —
-        // the placeholder document is empty, so slice 1 has no scrollback paging (that arrives with the grid).
+        // there for one command; both fill the terminal's read-only document with its scrollback and screen
+        // (#1007). In Terminal-Normal, `i`/`a`/`A` resume Terminal; every other key falls through to the
+        // normal grammar over those lines (motions, yanks, `/`, `:q`, `C-w`).
         #[cfg(unix)]
         {
             let tid = ws.focused_buffer();
@@ -349,12 +350,14 @@ impl Session {
                             *prefix = Prefix::None;
                             if is_ctrl(key, 'n') {
                                 self.ed.run(Command::EnterTerminalNormal);
+                                self.enter_terminal_lines();
                                 return true;
                             }
                             // `t_CTRL-\_CTRL-O` (#1733): Terminal-Normal for one command, with Terminal
                             // as the return address; `settle_terminal_one_shot` resumes it.
                             if is_ctrl(key, 'o') {
                                 self.ed.run(Command::EnterTerminalNormal);
+                                self.enter_terminal_lines();
                                 self.engine.begin_terminal_one_shot();
                                 return true;
                             }
@@ -379,7 +382,7 @@ impl Session {
                         return true;
                     }
                     // Only the plain keys resume: `<C-a>` / `<C-i>` are not `a` / `i` (#1069). Anything else
-                    // falls through to the normal editor grammar (read-only over an empty doc).
+                    // falls through to the normal editor grammar (read-only over the terminal's lines).
                     Mode::TerminalNormal
                         if matches!(key.code, KeyCode::Char('i' | 'a' | 'A'))
                             && !crate::input::is_chord(key)

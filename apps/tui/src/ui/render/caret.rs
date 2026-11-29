@@ -126,9 +126,12 @@ pub(super) fn place_terminal_cursor(
         // The focused view owns the cursor; its DISPLAY column is grapheme-cluster / width based
         // (F-006 #4), offset into the focused window's rectangle (F-007).
         let frect = focus_rect(ws, rects, cols, text_rows);
-        // F-011: a focused terminal owns the cursor at its GRID position (and may hide it, e.g. in vim).
+        // F-011: a focused terminal owns the cursor at its GRID position (and may hide it, e.g. in vim)
+        // while it paints its grid: in Terminal mode, or with no lines taken yet (#1007).
         #[cfg(unix)]
-        if let Some(&grid) = terminals.get(&ws.focused_buffer()) {
+        if let Some(&grid) = terminals.get(&ws.focused_buffer()).filter(|_| {
+            ws.focused().view.mode() == ruse_core::Mode::Terminal || ws.focused().doc.is_empty()
+        }) {
             if grid.cursor_visible() {
                 let (gr, gc) = grid.cursor();
                 let sr = (frect.y + gr).min(rows.saturating_sub(1));

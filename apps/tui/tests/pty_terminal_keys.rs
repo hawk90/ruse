@@ -70,18 +70,115 @@ fn ctrl_backslash_then_another_key_after_exit_closes_the_terminal() {
 
 // ---- The Normal grammar in Terminal-Normal (#1781) ----------------------------------------------------
 
-/// nvim: Terminal-Normal is ordinary Normal mode, so `"ayy` yanks the cursor line into register `a`.
-/// The terminal's document is empty in ruse (scrollback is #1007), so the yank is one empty line, which
-/// `"ap` puts below the file's first line. The register and operator used to be dropped between keys.
+/// The shell prompt the Terminal-Normal tests set, so the lines they yank are the same on every platform.
+const PROMPT: &str = "PS1=P> ";
+
+/// Start ruse on `f.txt` holding `one`, open a `:terminal` whose shell prompts `P> `, and run `line` in it,
+/// waiting for `shown` to be drawn.
+fn terminal_after(dir: &Scratch, line: &str, shown: &str) -> (Editor, std::path::PathBuf) {
+    let file = dir.file("f.txt", b"one\n");
+    let mut ed = Editor::start_env(dir, &[Path::new("f.txt")], &[PROMPT]);
+    ed.keys_then_wait_for(":terminal\r", "P>");
+    ed.keys_then_wait_for(&format!("{line}\r"), shown);
+    (ed, file)
+}
+
+/// Yank with `keys` in Terminal-Normal into register `a`, then put it below the file's first line and
+/// write it: the file's bytes once they are `want`.
+fn yank_in_terminal_normal(ed: &mut Editor, file: &Path, keys: &str, want: &[u8]) -> Vec<u8> {
+    ed.keys_then_wait_for(&format!("{TO_NORMAL}{keys}:b1\r"), "f.txt");
+    ed.keys("\"ap:w\r");
+    support::wait_for_file(file, want)
+}
+
+/// nvim: Terminal-Normal is ordinary Normal mode, so `"ayy` yanks the cursor line into register `a`. On
+/// entry the cursor is on the grid's cursor, the prompt line (#1007), so `"ap` puts `P> ` below the
+/// file's first line. The register and operator used to be dropped between keys (#1781).
 #[test]
 fn a_registered_yank_in_terminal_normal_fills_the_register() {
     let dir = Scratch::new();
+    let (mut ed, file) = terminal_after(&dir, "echo hi", "hi");
+    let got = yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\nP> \n");
+    assert_eq!(got, b"one\nP> \n");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+// ---- Terminal-Normal over the scrollback and screen (#1007) -------------------------------------------
+
+// nvim 0.12.6 (`nvim --clean`, `:terminal sh` at 80x24, probed over `--listen`): Terminal-Normal's buffer
+// holds the scrollback rows, then every screen row; `seq 1 50` leaves its command line and `1`..`29` in the scrollback. The
+// cursor starts on the grid's cursor and the window on the screen rows; `/`, counts and yanks work over
+// them; new output keeps arriving; a change is E21 ('nomodifiable').
+
+/// `/^25` finds a line that scrolled off the screen, and `"ayy` yanks it.
+#[test]
+fn a_search_in_terminal_normal_reaches_the_scrollback() {
+    let dir = Scratch::new();
+    let (mut ed, file) = terminal_after(&dir, "seq 1 50", "50");
+    let got = yank_in_terminal_normal(&mut ed, &file, "/^25\r\"ayy", b"one\n25\n");
+    assert_eq!(got, b"one\n25\n");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// nvim: entering Terminal-Normal does not scroll: the window still shows the screen rows (`30`..`50`
+/// and the prompt; `w0` is line 31 of 52), the cursor on the prompt.
+#[test]
+fn entering_terminal_normal_keeps_the_screen_in_view() {
+    let dir = Scratch::new();
+    let (mut ed, _) = terminal_after(&dir, "seq 1 50", "50");
+    ed.keys_then_wait_for(TO_NORMAL, "NORMAL");
+    let rows = ed.rows();
+    assert_eq!(rows[0].trim_end(), "30", "{rows:#?}");
+    assert_eq!(rows[21].trim_end(), "P>", "{rows:#?}");
+    assert_eq!(ed.cursor().0, 21, "the cursor is on the prompt row");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// `gg` goes to the oldest line, and a count moves from it: `gg4j` is the line `4` (line 1 is the
+/// command line `P> seq 1 50`), and `"a2yy` yanks it and `5`.
+#[test]
+fn counts_and_motions_in_terminal_normal_walk_the_lines() {
+    let dir = Scratch::new();
+    let (mut ed, file) = terminal_after(&dir, "seq 1 50", "50");
+    let got = yank_in_terminal_normal(&mut ed, &file, "gg4j\"a2yy", b"one\n4\n5\n");
+    assert_eq!(got, b"one\n4\n5\n");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// The terminal's lines are 'nomodifiable': `x` is E21 and changes nothing.
+#[test]
+fn a_change_in_terminal_normal_is_e21() {
+    let dir = Scratch::new();
+    let (mut ed, _) = terminal_after(&dir, "echo hi", "hi");
+    ed.keys_then_wait_for(&format!("{TO_NORMAL}x"), "E21");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// Output that arrives in Terminal-Normal reaches its lines: `?^LATE` finds it and `"ayy` yanks it. Then
+/// `i` resumes Terminal mode at the prompt.
+#[test]
+fn output_keeps_arriving_in_terminal_normal() {
+    let dir = Scratch::new();
     let file = dir.file("f.txt", b"one\n");
-    let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
-    ed.keys_then_wait_for(":terminal\r", "$");
-    ed.keys_then_wait_for(&format!("{TO_NORMAL}\"ayy:b1\r"), "f.txt");
+    let out = dir.path("out.txt");
+    let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &[PROMPT]);
+    ed.keys_then_wait_for(":terminal\r", "P>");
+    ed.keys(&format!("sleep 1; echo LA''TE\r{TO_NORMAL}"));
+    ed.wait_for("LATE");
+    // A live terminal never goes quiet, so each settle runs to the harness's limit: type it at once.
+    ed.keys("?^LATE\r\"ayyiecho ok > out.txt\r");
+    assert_eq!(support::wait_for_file(&out, b"ok\n"), b"ok\n");
+    ed.keys_then_wait_for(&format!("{TO_NORMAL}:b1\r"), "f.txt");
     ed.keys("\"ap:w\r");
-    assert_eq!(support::wait_for_file(&file, b"one\n\n"), b"one\n\n");
+    assert_eq!(
+        support::wait_for_file(&file, b"one\nLATE\n"),
+        b"one\nLATE\n"
+    );
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }

@@ -496,6 +496,8 @@ mod normal_keys;
 mod replay;
 mod route;
 mod scroll;
+#[cfg(unix)]
+mod term_normal;
 use cmdline_ctx::{sync_special_registers, ExCompletion};
 use commands::*;
 use disk_watch::*;

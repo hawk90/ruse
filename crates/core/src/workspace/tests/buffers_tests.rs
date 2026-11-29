@@ -38,6 +38,33 @@ fn reload_continues_the_revision_and_clamps_other_views() {
     }
 }
 
+/// #1007: a snapshot replaces the text without an undo step, keeps `'modifiable'`, and keeps each view's
+/// line and column; with `follow_end` a cursor on the last line moves to the new last line.
+#[test]
+fn replace_snapshot_keeps_lines_and_follows_the_end() {
+    let mut w = Workspace::new(b"a1\nb2\nc3\n".to_vec());
+    w.focused_doc_mut().set_modifiable(false);
+    let id = w.focused_buffer();
+    w.apply(&Command::Move(1, Motion::Down));
+    w.apply(&Command::Move(1, Motion::Right));
+    assert!(w.replace_snapshot(id, b"a1\nB2\nc3\nd4\n".to_vec(), true));
+    assert_eq!(w.focused().doc.bytes(), b"a1\nB2\nc3\nd4\n");
+    assert_eq!(w.focused().view.cursor().0, 4, "line 2, column 1");
+    assert!(!w.focused().doc.is_modifiable());
+    assert!(!w.focused().doc.can_undo());
+    assert!(!w.focused().doc.is_modified());
+    // On the last line: it follows the end.
+    w.apply(&Command::Move(1, Motion::LastLine));
+    assert!(w.replace_snapshot(id, b"a1\nB2\nc3\nd4\ne5\nf6\n".to_vec(), true));
+    let at = w.focused().view.cursor().0;
+    assert_eq!(w.focused().doc.line_of(BytePos(at)), 5, "on `f6`");
+    // A shorter text clamps; an empty one puts the cursor at 0.
+    assert!(w.replace_snapshot(id, b"xy\n".to_vec(), false));
+    assert_eq!(w.focused().view.cursor().0, 1);
+    assert!(w.replace_snapshot(id, Vec::new(), false));
+    assert_eq!(w.focused().view.cursor().0, 0);
+}
+
 /// #686: an edit through one window moves the other window's cursor and marks with their lines, as
 /// nvim's `mark_adjust` does. nvim: `:split`, `jj`, `CTRL-W w`, `O999<Esc>`, `CTRL-W w`, `x` leaves
 /// `999 11 22 3`.
