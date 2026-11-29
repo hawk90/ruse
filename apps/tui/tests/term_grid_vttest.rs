@@ -19,18 +19,6 @@ const FIXTURE: &str = include_str!("fixtures/vttest/menus-1-2.json");
 /// differ, so fixing the grid fails this test until the entry goes.
 const KNOWN_DIVERGENT: &[(&str, &str)] = &[
     (
-        "1.1 DECALN and a border of * and +",
-        "IND (`ESC D`) and NEL (`ESC E`) do nothing in the grid, so the left border columns are not drawn",
-    ),
-    (
-        "1.2 the same after DECCOLM set (no 132 columns: 80 max)",
-        "IND and NEL, as in 1.1",
-    ),
-    (
-        "1.3 autowrap mixing control and print characters",
-        "the bottom border row 1.1 left without IND/NEL shows through",
-    ),
-    (
         "2.1 wrap around (DECAWM)",
         "the grid always wraps: DECAWM reset (`CSI ? 7 l`) is not supported",
     ),

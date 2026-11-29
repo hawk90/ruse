@@ -5,7 +5,7 @@
 //!
 //! Scope (slice 2): printable + wrap + CR/LF/BS/TAB; cursor CUP/CUU/CUD/CUF/CUB/CHA/VPA + save/restore; SGR
 //! (16 + bright colors, truecolor, bold/underline/italic/reverse); erase ED/EL; alt-screen (`?1049h/l`);
-//! RI/index scrolling; `?25` cursor visibility; settable tab stops (HTS/TBC/CHT/CBT); DECALN; DECOM; answers to DA/DSR/CPR/DECRQM/OSC 10/11 queries (`reply.rs`). Deferred to 2b: scrollback PAGING UI (rows accumulate here),
+//! IND/NEL/RI scrolling; `?25` cursor visibility; settable tab stops (HTS/TBC/CHT/CBT); DECALN; DECOM; answers to DA/DSR/CPR/DECRQM/OSC 10/11 queries (`reply.rs`). Deferred to 2b: scrollback PAGING UI (rows accumulate here),
 //! scroll regions, insert/delete char/line, mouse. `vte` decodes UTF-8 itself, so `print` receives `char`.
 
 #![cfg(unix)]
@@ -361,7 +361,10 @@ impl Grid {
         self.wrap_next = false;
     }
 
+    /// LF / VT / FF and IND: down one row, scrolling the region at its bottom margin. It cancels a pending
+    /// wrap, so the next printable lands in the new row's cursor column (libvterm).
     fn line_feed(&mut self) {
+        self.wrap_next = false;
         if self.cy == self.scroll_bottom {
             self.scroll_region_up(1); // at the bottom margin: scroll the region
         } else if self.cy + 1 < self.rows {
@@ -423,7 +426,9 @@ impl Grid {
         self.shift_rows_down(self.scroll_top, self.scroll_bottom, n);
     }
 
+    /// RI: up one row, scrolling the region down at its top margin; like LF it cancels a pending wrap.
     fn reverse_index(&mut self) {
+        self.wrap_next = false;
         if self.cy == self.scroll_top {
             self.scroll_region_down(1); // at the top margin: scroll the region down
         } else if self.cy > 0 {
@@ -886,6 +891,12 @@ impl Perform for Grid {
         }
         match byte {
             b'H' => self.tabs[self.cx as usize] = true, // HTS
+            b'D' => self.line_feed(),                   // IND
+            b'E' => {
+                // NEL
+                self.carriage_return();
+                self.line_feed();
+            }
             b'M' => self.reverse_index(),
             b'7' => self.saved = Some((self.cy, self.cx)),
             b'8' => {

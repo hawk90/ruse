@@ -139,6 +139,23 @@ fixtures! {
     ri_at_the_top_scrolls_down: (3, 2, b"a\r\nb\r\nc\x1b[1;1H\x1bM") => ["  ", "a ", "b "] @ (0, 0);
     ri_at_the_top_margin_scrolls_only_the_region:
         (4, 2, b"a\r\nb\r\nc\r\nd\x1b[2;3r\x1b[2;1H\x1bM") => ["a ", "  ", "b ", "d "] @ (1, 0);
+    // IND, NEL, and RI (#1799), checked against libvterm (nvim 0.12.6 `:terminal`): IND is LF, NEL is CR LF,
+    // and each cancels a pending wrap, as LF does.
+    ind_moves_down_and_keeps_the_column: (3, 4, b"ab\x1bDx") => ["ab  ", "  x ", "    "] @ (1, 3);
+    ind_at_the_bottom_scrolls: (2, 2, b"a\r\nb\x1bDx") => ["b ", " x"] @ (1, 1);
+    ind_at_the_bottom_margin_scrolls_only_the_region:
+        (4, 2, b"a\r\nb\r\nc\r\nd\x1b[2;3r\x1b[3;1H\x1bDx") => ["a ", "c ", "x ", "d "] @ (2, 1);
+    ind_above_the_region_moves_down: (4, 2, b"\x1b[3;4r\x1b[1;1H\x1bDx") => ["  ", "x ", "  ", "  "] @ (1, 1);
+    ind_on_the_last_row_below_the_region_stays: (3, 2, b"a\x1b[1;2r\x1b[3;1H\x1bDx") => ["a ", "  ", "x "] @ (2, 1);
+    ind_cancels_the_pending_wrap: (3, 4, b"abcd\x1bDx") => ["abcd", "   x", "    "] @ (1, 3);
+    nel_moves_to_the_next_line_start: (3, 4, b"ab\x1bEx") => ["ab  ", "x   ", "    "] @ (1, 1);
+    nel_at_the_bottom_scrolls: (2, 3, b"a\r\nbc\x1bEx") => ["bc ", "x  "] @ (1, 1);
+    nel_cancels_the_pending_wrap: (3, 4, b"abcd\x1bEx") => ["abcd", "x   ", "    "] @ (1, 1);
+    lf_cancels_the_pending_wrap: (3, 4, b"abcd\nx") => ["abcd", "   x", "    "] @ (1, 3);
+    ri_cancels_the_pending_wrap: (3, 4, b"\x1b[2;1Habcd\x1bMx") => ["   x", "abcd", "    "] @ (0, 3);
+    ri_above_the_region_moves_up: (4, 2, b"\x1b[3;4r\x1b[2;1H\x1bMx") => ["x ", "  ", "  ", "  "] @ (0, 1);
+    ri_on_row_zero_above_the_region_stays: (3, 2, b"\x1b[2;3r\x1b[1;1H\x1bMx") => ["x ", "  ", "  "] @ (0, 1);
+    ri_below_the_region_moves_up: (4, 2, b"a\r\nb\r\nc\r\nd\x1b[1;2r\x1b[4;1H\x1bMx") => ["a ", "b ", "x ", "d "] @ (2, 1);
 
     // --- modes and reset ---
     // DECOM (`?6`, #1780), checked against libvterm (nvim 0.12.6 `:terminal`): addressing is relative to
