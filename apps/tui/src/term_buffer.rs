@@ -417,6 +417,24 @@ mod tests {
         );
     }
 
+    /// #1804: the child sees the grid's TERM and COLORTERM and the nested marker, not the editor's, and a
+    /// bare program name is still found on PATH.
+    #[test]
+    fn the_child_gets_the_grids_term() {
+        let script =
+            "printf '<%s|%s|%s|%s>' \"$TERM\" \"$COLORTERM\" \"$RUSE\" \"${COLUMNS-unset}\"";
+        let Ok(mut term) = Terminal::spawn(&["sh", "-c", script], 24, 80) else {
+            return; // no PTY available (sandbox)
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !term.out.exited && Instant::now() < deadline {
+            term.drain();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let want = format!("<xterm-256color|truecolor|{}|unset>", std::process::id());
+        assert!(grid_contains(term.grid(), &want), "no {want}");
+    }
+
     /// #1818: the exit notice carries the status as nvim's `[Process exited N]` does: the exit code, or
     /// 128 plus the signal that killed the child (`kill -TERM $$` is 143 in nvim 0.12.6 too).
     #[test]

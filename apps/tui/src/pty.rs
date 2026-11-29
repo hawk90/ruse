@@ -6,8 +6,9 @@
 //! the same [`Pty`] boundary (`DEP-PTY`).
 //!
 //! `unsafe` is confined to this module. `forkpty` sets the child's controlling terminal up itself, so the
-//! child only needs an `execvp`; the shell `CString` is built in the PARENT before the fork so that nothing
-//! between fork and exec allocates (async-signal-safety: the editor may already be multi-threaded).
+//! child only needs an `execve`; the argv, environment and program-path `CString`s ([`child_env`], #1804) are
+//! built in the PARENT before the fork so that nothing between fork and exec allocates (async-signal-safety:
+//! the editor may already be multi-threaded).
 
 #![cfg(unix)]
 
@@ -25,6 +26,8 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::term_grid::KeyModes;
+
+pub mod child_env;
 
 /// Encode a key event as the bytes xterm sends on the child's stdin (F-011): printable chars (UTF-8),
 /// Enter/Tab/Backspace/Esc, `Ctrl-<key>` control codes, `Alt` as an ESC prefix (xterm `metaSendsEscape`),
@@ -256,12 +259,26 @@ impl UnixPty {
             .map(|a| CString::new(*a))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "argv has an interior NUL"))?;
-        let Some(c_prog) = c_args.first() else {
+        let Some(prog) = argv.first() else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty argv"));
         };
         let c_argv: Vec<*const libc::c_char> = c_args
             .iter()
             .map(|a| a.as_ptr())
+            .chain(std::iter::once(ptr::null()))
+            .collect();
+        // The child's own TERM, COLORTERM and nested marker (#1804), and the paths `execvp` would try for
+        // `argv[0]` on the child's PATH: `execve` takes an explicit environment but searches no PATH.
+        let env = child_env::child_env(std::env::vars_os(), std::process::id());
+        let path = env
+            .iter()
+            .find(|(k, _)| k == "PATH")
+            .map(|(_, v)| v.as_os_str());
+        let c_progs = child_env::exec_candidates(std::ffi::OsStr::new(prog), path);
+        let c_env = child_env::envp(&env);
+        let c_envp: Vec<*const libc::c_char> = c_env
+            .iter()
+            .map(|e| e.as_ptr())
             .chain(std::iter::once(ptr::null()))
             .collect();
         // The reader's wake pipe (close-on-exec), made before the fork like everything else that allocates.
@@ -287,11 +304,14 @@ impl UnixPty {
             // CHILD: `forkpty` already made the slave our controlling terminal on fds 0/1/2. Only
             // async-signal-safe calls here. `c_args`/`c_argv` live at the same COW addresses as the parent;
             // the wake pipe is close-on-exec, so the exec'd program never holds it.
-            // SAFETY: c_argv is NUL-terminated and points at valid CStrings; on success execvp never returns.
-            // `child_signals::reset` makes only async-signal-safe calls on a mask built before the fork.
+            // SAFETY: c_argv and c_envp are NULL-terminated and point at valid CStrings, as do the c_progs;
+            // on success execve never returns. `child_signals::reset` makes only async-signal-safe calls on a
+            // mask built before the fork.
             unsafe {
                 crate::child_signals::reset(&empty_mask);
-                libc::execvp(c_prog.as_ptr(), c_argv.as_ptr());
+                for c_prog in &c_progs {
+                    libc::execve(c_prog.as_ptr(), c_argv.as_ptr(), c_envp.as_ptr());
+                }
                 libc::_exit(127); // exec failed (e.g. no such shell)
             }
         }

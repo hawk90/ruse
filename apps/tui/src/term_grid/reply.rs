@@ -4,8 +4,8 @@
 //!
 //! Answered: DA1 (`CSI c`), DA2 (`CSI > c`), DSR 5 (`CSI 5 n`), CPR (`CSI 6 n`, relative to the scroll
 //! region under DECOM), DECRQM (`CSI ? Ps $ p` and `CSI Ps $ p`, which knows IRM), and OSC 10/11 `?`. Not answered: DA3,
-//! XTGETTCAP (ruse sets no `TERM` of its own, so there is no terminfo entry to answer from; libvterm does
-//! not answer it either), XTVERSION, DECRQSS and the kitty keyboard query (`CSI ? u`), which would claim a
+//! XTGETTCAP (the child's `TERM` is `xterm-256color`, #1804, but the grid keeps no terminfo entry to answer
+//! from; libvterm does not answer it either), XTVERSION, DECRQSS and the kitty keyboard query (`CSI ? u`), which would claim a
 //! key protocol the grid does not speak.
 
 use super::Grid;
