@@ -64,7 +64,8 @@ source and the loop multiplexing that renders it. The feature is intentionally s
 
 Terminal output lands in a **VT screen grid** (`apps/tui/src/term_grid.rs`): a `rows × cols` matrix of styled cells with a cursor, implementing
 `vte::Perform` so `Terminal::drain` feeds raw PTY bytes straight into the `vte` parser. Coverage: printable +
-wrap + CR/LF/BS/TAB; cursor `CUP`/`CUU`/`CUD`/`CUF`/`CUB`/`CHA`/`VPA` + save/restore; `SGR` (16 + bright
+wrap + CR/LF/BS/TAB; cursor `CUP`/`CUU`/`CUD`/`CUF`/`CUB`/`CHA`/`VPA` + save/restore (`CUU`/`CUD` stop at a scroll margin the cursor
+starts at or inside of, as VT510 and xterm do; libvterm does so only under DECOM); `SGR` (16 + bright
 colors, truecolor, bold/underline/italic/reverse); erase `ED`/`EL`; **alt-screen** (`?1049h/l` — stash/restore
 the main screen) so vim/htop don't corrupt it; `IND`/`NEL`/`RI` scrolling (each, like LF, cancels a pending
 wrap); `?7` DECAWM (reset, a printable at the right margin overwrites the last column; a wrap already armed
@@ -96,8 +97,8 @@ chunk-split properties; `term_grid_replies.rs` the query answers. `term_grid_vtt
 vttest 2.7 (20251205) run of menu 1 (cursor movements) and menu 2 (screen features) at 24x80 and compares every
 screen's text with what nvim `:terminal` (libvterm) shows for the same bytes (#1752).
 `python3 tools/parity/vttest_record.py` records and regenerates the fixture. Screens the grid still gets wrong
-are listed in the test's `KNOWN_DIVERGENT`, each with its cause (CUU/CUD at the scroll
-margins, the DEC line-drawing charset), and must keep differing until fixed.
+are listed in the test's `KNOWN_DIVERGENT`, each with its cause (the DEC line-drawing
+charset), and must keep differing until fixed.
 
 `screen::Cell` gained a `CellStyle` (bg + bold/underline/italic on top of fg/reverse); `flush_diff` emits the
 extra SGR lazily. The renderer paints a terminal window from its grid (`paint_grid`) and places the terminal's

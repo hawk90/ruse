@@ -104,6 +104,17 @@ fixtures! {
     hvp_is_cup: (2, 3, b"\x1b[2;2fx") => ["   ", " x "] @ (1, 2);
     cuu_cud_cuf_cub_move_and_clamp:
         (3, 4, b"\x1b[3;1H\x1b[9Aa\x1b[9Bb\x1b[9Cc\x1b[9Dd") => ["a   ", "    ", "db c"] @ (2, 1);
+    // CUU/CUD and the scroll margins (#1801). Under DECOM they stay inside the region (libvterm, nvim 0.12.6
+    // `:terminal`). Without it they stop at a margin the cursor starts at or inside of, as VT510 and xterm
+    // (`CursorUp`/`CursorDown`) do; libvterm clamps only to the screen there.
+    cuu_under_decom_stops_at_the_top_margin: (5, 2, b"\x1b[2;4r\x1b[?6h\x1b[3;1H\x1b[9Ax") => ["  ", "x ", "  ", "  ", "  "] @ (1, 1);
+    cud_under_decom_stops_at_the_bottom_margin: (5, 2, b"\x1b[2;4r\x1b[?6h\x1b[2;1H\x1b[9Bx") => ["  ", "  ", "  ", "x ", "  "] @ (3, 1);
+    cuu_inside_the_region_stops_at_the_top_margin: (5, 2, b"\x1b[2;4r\x1b[3;1H\x1b[9Ax") => ["  ", "x ", "  ", "  ", "  "] @ (1, 1);
+    cud_inside_the_region_stops_at_the_bottom_margin: (5, 2, b"\x1b[2;4r\x1b[3;1H\x1b[9Bx") => ["  ", "  ", "  ", "x ", "  "] @ (3, 1);
+    cuu_below_the_region_stops_at_the_top_margin: (5, 2, b"\x1b[2;3r\x1b[5;1H\x1b[9Ax") => ["  ", "x ", "  ", "  ", "  "] @ (1, 1);
+    cud_above_the_region_stops_at_the_bottom_margin: (5, 2, b"\x1b[3;4r\x1b[1;1H\x1b[9Bx") => ["  ", "  ", "  ", "x ", "  "] @ (3, 1);
+    cuu_above_the_region_stops_at_row_zero: (5, 2, b"\x1b[3;4r\x1b[2;1H\x1b[9Ax") => ["x ", "  ", "  ", "  ", "  "] @ (0, 1);
+    cud_below_the_region_stops_at_the_last_row: (5, 2, b"\x1b[2;3r\x1b[4;1H\x1b[9Bx") => ["  ", "  ", "  ", "  ", "x "] @ (4, 1);
     cuf_zero_means_one: (1, 4, b"\x1b[0Cx") => [" x  "] @ (0, 2);
     vpa_sets_the_row: (3, 3, b"a\x1b[3dx") => ["a  ", "   ", " x "] @ (2, 2);
     decsc_decrc_restore_the_position: (2, 4, b"a\x1b7\x1b[2;4Hb\x1b8c") => ["ac  ", "   b"] @ (0, 2);

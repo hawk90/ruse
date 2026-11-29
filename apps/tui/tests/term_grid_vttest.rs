@@ -19,14 +19,6 @@ const FIXTURE: &str = include_str!("fixtures/vttest/menus-1-2.json");
 /// differ, so fixing the grid fails this test until the entry goes.
 const KNOWN_DIVERGENT: &[(&str, &str)] = &[
     (
-        "2.7 soft scroll in region 12..13",
-        "CUU/CUD from inside the scroll region do not stop at its margins",
-    ),
-    (
-        "2.9 jump scroll in region 12..13",
-        "CUU/CUD and the scroll margins, as in 2.7",
-    ),
-    (
         "2.15 save and restore cursor, DEC line drawing",
         "the grid has no DEC special graphics charset (SCS `ESC ( 0`), so line-drawing characters print as ASCII",
     ),
