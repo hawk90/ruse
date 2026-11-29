@@ -405,6 +405,12 @@ mod tests {
             "no keys dropped after {sends} KiB"
         );
         assert!(!term.take_dropped_input(), "the flag clears once taken");
+        // The writer thread may drain a little into the tty between the refused send and this reply, so
+        // refill until a reply is refused rather than assuming the very next one is.
+        let mut replies = 0;
+        while term.reply(&chunk) && replies < 16 * 1024 {
+            replies += 1;
+        }
         assert!(!term.reply(&chunk), "a reply to a full queue is dropped");
         assert!(
             !term.take_dropped_input(),
