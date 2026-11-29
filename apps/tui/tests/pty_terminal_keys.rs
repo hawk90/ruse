@@ -98,3 +98,18 @@ fn a_count_in_terminal_normal_reaches_the_next_key() {
     ed.keys("\u{1b}:qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
+
+/// nvim: a selection's `<Esc>` on a terminal buffer leaves it in Terminal-Normal (`nt`), so `i` resumes
+/// Terminal and the shell line runs (#1831). ruse left it in plain Normal, where `i` entered Insert.
+#[test]
+fn a_selection_escape_in_terminal_normal_stays_in_terminal_normal() {
+    let dir = Scratch::new();
+    let out = dir.path("out.txt");
+    let mut ed = Editor::start(&dir, &[]);
+    ed.keys(&format!(
+        ":terminal\r{TO_NORMAL}v\u{1b}iecho ok > out.txt\r"
+    ));
+    assert_eq!(support::wait_for_file(&out, b"ok\n"), b"ok\n");
+    ed.keys(&format!("{TO_NORMAL}:qa!\r"));
+    assert_eq!(ed.exit_status(), 0);
+}

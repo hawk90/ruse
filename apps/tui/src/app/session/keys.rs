@@ -411,6 +411,17 @@ impl Session {
         self.terminals.remove(&id);
     }
 
+    /// After a key, a terminal buffer left in Normal mode (a selection's `<Esc>` or `CTRL-C`) is in
+    /// Terminal-Normal, as nvim 0.12.6 shows `nt` there, so `i` resumes Terminal mode (#1831).
+    #[cfg(unix)]
+    pub(super) fn keep_terminal_normal(&mut self) {
+        if self.ed.ws.focused().view.mode() == Mode::Normal
+            && self.terminals.contains_key(&self.ed.ws.focused_buffer())
+        {
+            self.ed.run(Command::EnterTerminalNormal);
+        }
+    }
+
     /// After a key, finish a `t_CTRL-\_CTRL-O` one-shot (#1733) whose command is complete: nvim returns
     /// to Terminal mode once the Normal command ends — after `yy`, `3yk`, `"ayy`, `<Esc>`, a `:` line's
     /// `<CR>`, or a `v` selection's `<Esc>` (verified against nvim 0.12.6). A count, register, operator,
@@ -431,8 +442,7 @@ impl Session {
             && !self.overlay_open();
         match self.ed.ws.focused().view.mode() {
             Mode::Terminal => self.engine.finish_terminal_one_shot(),
-            // A selection's `<Esc>` lands in Normal on a terminal buffer; Terminal resumes from it too.
-            Mode::TerminalNormal | Mode::Normal if idle => {
+            Mode::TerminalNormal if idle => {
                 self.engine.finish_terminal_one_shot();
                 self.ed.run(Command::EnterTerminal);
             }
