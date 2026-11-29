@@ -236,12 +236,15 @@ keep their local value, which sizes nothing. The terminal holds its own value (t
 registry holds the global value and the other buffers' (`app/set_exec/scrollback.rs`). Config key:
 `editor.scrollback`.
 
-Memory: a scrollback row keeps as many cells as the screen was wide when it scrolled off. A `GridCell` is 40
-bytes (a compile-time assert in `term_grid.rs`), and a written cell's text is one heap allocation (16-32 bytes
-as the allocator rounds it). So 10000 rows of 80 columns take about 32-58 MB per terminal, ten times the old
-fixed 1000 rows, and the 1000000 maximum a hundred times that (3-6 GB at 80 columns). Rows are allocated
-only as output scrolls them off, so the bound is reached only by that much output. Dropping the unwritten
-cells at a row's end when it scrolls off would cut most of this for shell output; it is not done yet.
+Memory (#1853): a row that scrolls off keeps its cells up to the last one that is not a blank in the default
+pen (`term_grid/scrollback.rs`, `ScrollRow`), and `RowView` pads it back to the width it had with such
+blanks, so every reader sees the full row. A `GridCell` is 40 bytes (a compile-time assert), a written
+cell's text is one heap allocation (16-32 bytes as the allocator rounds it), and a row's handle is 32
+bytes. So a row costs its text, not the screen's width: 10000 rows of 10-cell lines hold 4.7 MB counted
+(`tests/term_grid_scrollback_heap.rs`) at 80 or 200 columns, where they held 32.6 MB and 80.7 MB with full
+rows. At the 1000000 maximum, short lines take about 0.5 GB; a row written to its last column at 80
+columns takes 4.5-5.8 KB, so the worst case is 4.5-5.8 GB at 80 columns and 2.5 times that at 200. Rows
+are allocated only as output scrolls them off, so that bound is reached only by that much output.
 
 A forwarded key is encoded as xterm sends it (`pty::encode_key`, #784), shaped by the key modes the child set
 and the grid records (`term_grid::KeyModes`, #1743; one set for both screens, reset by RIS): **DECCKM**

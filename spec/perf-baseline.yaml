@@ -134,6 +134,9 @@ benches:
                                     # profile, 2026-11-29. Before (per-cell row copy + cloned scrollback row):
                                     # full_screen 255 ms, region 235 ms, reverse_index 244 ms (~25 us a line).
                                     # Rows are now `Vec` handles rotated in place: ~0.6 us a line.
-    term_scroll/full_screen_10k_lines: "6.07 ms"
+                                    # #1847's 10000-row scrollback kept every line here (the screen row
+                                    # was a fresh full-width allocation each): 11.3 ms. #1853 keeps only
+                                    # the written cells and reuses the screen row: 8.31 ms.
+    term_scroll/full_screen_10k_lines: "8.31 ms"
     term_scroll/region_10k_lines: "5.27 ms"
     term_scroll/reverse_index_10k: "6.27 ms"
