@@ -238,6 +238,41 @@ fn a_paste_during_the_startup_probe_is_one_paste() {
     assert_eq!(std::fs::read(&file).unwrap(), b"addxbc\n");
 }
 
+/// Start on `f.txt` holding `abc` with the start of a paste, `early`, already typed, so the startup probe
+/// reads it and its DA1 fence ends the probe inside the paste; then send `rest` and quit. Returns the file.
+fn paste_past_the_probe(early: &[u8], rest: &[u8]) -> Vec<u8> {
+    let dir = Scratch::new();
+    let file = dir.file("f.txt", b"abc\n");
+    let mut ed = Editor::start_typed(&dir, &[Path::new("f.txt")], early);
+    ed.raw_chunks(&[rest]);
+    ed.raw_chunks(&[b":wq\r"]);
+    assert_eq!(ed.exit_status(), 0);
+    std::fs::read(&file).unwrap()
+}
+
+#[test]
+fn a_paste_that_runs_past_the_startup_probe_is_one_paste() {
+    // #1789: the probe reads on past its fence while a paste is open, so the rest of the paste is paste
+    // text, not the keys `x` and Enter, and the key after the end code is a key.
+    assert_eq!(
+        paste_past_the_probe(b"\x1b[200~dd", b"x\r\x1b[201~x"),
+        b"addx\nc\n"
+    );
+}
+
+#[test]
+fn a_paste_over_4_kib_during_the_startup_probe_is_not_cut() {
+    // #1789: 8 KiB read by the probe, twice its cap on typed keys, arrives whole and ends as a paste.
+    let n = 8 * 1024 / 7;
+    let body = b"dd:q!\r\n".repeat(n);
+    let mut rest = body.clone();
+    rest.extend_from_slice(b"\x1b[201~x");
+    let mut want = b"a".to_vec();
+    want.extend_from_slice(&b"dd:q!\n".repeat(n));
+    want.extend_from_slice(b"c\n");
+    assert_eq!(paste_past_the_probe(b"\x1b[200~", &rest), want);
+}
+
 #[test]
 fn paste_start_cut_after_its_esc_is_not_a_paste_yet() {
     // KNOWN GAP (#629): with no `ttimeoutlen`, a read holding only the ESC of `CSI 200 ~` decodes as the
