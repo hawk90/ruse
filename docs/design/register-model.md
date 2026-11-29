@@ -405,7 +405,12 @@ Behavior:
 - **Write** (`"+y`, `"*y`, or `clipboard=unnamed`/`unnamedplus`; Emacs `select-enable-clipboard`): push the
   produced slot's text to the sink. OSC-52 **write is always attempted** (works over SSH/tmux where OS APIs
   don't) with tmux passthrough wrapping (TERM-PROBE-3); on OS-native availability, prefer it and use OSC-52 as
-  fallback. Writes carry the `RegisterType` only *internally*; the OS clipboard is plain text (types are lost
+  fallback. Landed (#625 slice 1, `apps/tui/src/clipboard.rs`): a write goes out as `OSC 52 ; c ; <base64>
+  ST` (nvim's `vim.ui.clipboard.osc52` form) when no tool can write the clipboard or ruse runs over SSH
+  (`SSH_TTY`/`SSH_CONNECTION`); inside tmux it is sent plain and again in tmux's passthrough DCS, so either
+  `set-clipboard on` or `allow-passthrough on` forwards it. The OSC body is bounded at 1 MiB (tmux's OSC
+  bound); longer text skips OSC 52. The session writes the last pending sequence between frames. Unlike
+  nvim it does not first ask the terminal (DA1 `52`, XTGETTCAP `Ms`). Writes carry the `RegisterType` only *internally*; the OS clipboard is plain text (types are lost
   crossing the boundary — a read from `"+` yields `Char`, or `Line` iff the payload ends in `\n`). The push
   carries the slot's exact bytes (`Clipboard::set(&[u8])`), so a register holding non-UTF-8 text reaches the
   OS clipboard unaltered (#1736); a read whose bytes are not UTF-8 yields nothing rather than a lossy copy.

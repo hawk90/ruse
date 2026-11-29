@@ -89,8 +89,11 @@ pub(crate) fn run(
     // `"+`/`"*` (`:help quoteplus`): inject the real OS-clipboard provider (shell-out to pbcopy/wl-copy/
     // xclip/clip, resolved once). Degrades to a no-op when no clipboard tool is on PATH, so a headless run
     // still works — `"+p` just pastes nothing.
-    s.ed.ws
-        .set_clipboard(Box::new(crate::clipboard::SystemClipboard::detect()));
+    // With no tool, or over SSH, a write also goes to the terminal as OSC 52 (#625): its sequence waits in
+    // `osc52` and is written between frames below.
+    let clipboard = crate::clipboard::SystemClipboard::detect();
+    let osc52 = clipboard.osc52();
+    s.ed.ws.set_clipboard(Box::new(clipboard));
     // CTRL-C (`C-g` in Emacs) interrupts a long command: the core's checkpoints poll the terminal (#898).
     crate::breakcheck::install(profile == "emacs");
 
@@ -116,6 +119,10 @@ pub(crate) fn run(
             if !s.ed.status.is_error() {
                 s.ed.status.clear();
             }
+        }
+        // A clipboard write since the last pass goes out before the frame, never inside it (#625).
+        if let Some(q) = &osc52 {
+            q.flush_to(&mut out);
         }
         let (cols, term_rows) = ct_terminal::size().unwrap_or((80, 24));
         s.idle_disk_check();
@@ -144,6 +151,10 @@ pub(crate) fn run(
     // the next start offers nothing. A signal ends the loop without `quit`, and its journals are kept.
     if s.ed.quit && crate::signals::pending().is_none() {
         s.discard_journals();
+    }
+    // A copy made by the key that quit (`"+yy:q` in one mapping) still reaches the terminal.
+    if let Some(q) = &osc52 {
+        q.flush_to(&mut out);
     }
     painter.clear_images(&mut out);
     Ok(())
