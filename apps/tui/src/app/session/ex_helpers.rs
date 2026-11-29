@@ -81,7 +81,7 @@ pub(super) fn runs_external(ex: &Ex) -> bool {
         ex,
         Ex::Shell(_)
             | Ex::Filter { .. }
-            | Ex::Terminal
+            | Ex::Terminal(_)
             | Ex::Read {
                 source: ReadSource::Command(_),
                 ..

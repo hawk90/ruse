@@ -23,6 +23,7 @@ impl Session {
             ed:
                 Editing {
                     ws,
+                    files,
                     recorded,
                     status,
                     ..
@@ -43,7 +44,7 @@ impl Session {
                     status.error(format!("E484: can't open {path}: {e}"));
                 }
             },
-            ReadSource::Command(cmd) => match crate::shell::capture(&cmd) {
+            ReadSource::Command(cmd) => match crate::shell::capture(&files.shell, &cmd) {
                 Ok(out) => {
                     let n = read_text(ws, recorded, addr, out.text.clone().into_bytes(), true);
                     let lines = if n == 1 {
@@ -75,7 +76,7 @@ impl Session {
             ..
         } = self;
         match ws.range_text(range) {
-            Some(input) => match crate::shell::filter(&cmd, {
+            Some(input) => match crate::shell::filter(&files.shell, &cmd, {
                 // The range's last line goes out as the file ends it (nvim: `:%!od -c` of `a\nb`
                 // without `'eol'` reads three bytes, RFC-0024 §3).
                 if crate::app::file_cmds::reaches_last_line(ws, range) {
@@ -107,21 +108,29 @@ impl Session {
         }
     }
 
-    /// `:terminal` (F-011): spawn a shell in a new PTY-backed buffer, sized to the focused
-    /// window, and enter Terminal mode. Unix-only in slice 1.
-    pub(in crate::app::session) fn ex_terminal(&mut self, frame: &FrameCtx) {
+    /// `:terminal [{cmd}]` (F-011): spawn `{cmd}` through `'shell'` `'shellcmdflag'`, or `'shell'` alone
+    /// (#628), in a new PTY-backed buffer named as nvim names it, sized to the focused window, and enter
+    /// Terminal mode. Unix-only.
+    pub(in crate::app::session) fn ex_terminal(&mut self, cmd: Option<String>, frame: &FrameCtx) {
         let Session { ed, terminals, .. } = self;
         let cols = frame.cols;
         let text_rows = frame.text_rows;
         let rects = &frame.rects;
         #[cfg(unix)]
         {
+            let argv = match ed.files.shell.argv(cmd.as_deref()) {
+                Ok(argv) => argv,
+                Err(e) => return ed.status.error(e.to_string()),
+            };
+            let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
             let rect = rects.get(ed.ws.focus());
             let cols = rect.map_or(cols, |r| r.w).max(1);
             let rows = rect.map_or(text_rows, |r| r.h).max(1);
-            match term_buffer::Terminal::spawn(rows, cols) {
+            match term_buffer::Terminal::spawn(&argv, rows, cols) {
                 Ok(term) => {
-                    let id = ed.ws.add_buffer(Vec::new(), Some("[terminal]".to_string()));
+                    let shown = cmd.as_deref().unwrap_or(&ed.files.shell.program);
+                    let name = term_name(term.pid(), shown);
+                    let id = ed.ws.add_buffer(Vec::new(), Some(name));
                     ed.ws.focus_buffer(id);
                     terminals.insert(id, term);
                     ed.run(Command::EnterTerminal);
@@ -132,6 +141,7 @@ impl Session {
         }
         #[cfg(not(unix))]
         {
+            let _ = cmd;
             ed.status
                 .error("terminal is not supported on this platform");
         }
@@ -142,10 +152,10 @@ impl Session {
     /// follow-up); an empty result echoes the command so the user sees it ran.
     pub(in crate::app::session) fn ex_shell(&mut self, cmd: String) {
         let Session {
-            ed: Editing { status, .. },
+            ed: Editing { files, status, .. },
             ..
         } = self;
-        match crate::shell::capture(&cmd) {
+        match crate::shell::capture(&files.shell, &cmd) {
             Ok(out) => {
                 let joined = out.text.trim_end_matches('\n').replace('\n', " | ");
                 let shown = if joined.is_empty() {
@@ -161,4 +171,15 @@ impl Session {
             Err(e) => status.error(e.to_string()),
         }
     }
+}
+
+/// nvim's terminal buffer name, `term://{cwd}//{pid}:{cmd}`, the working directory with the home directory
+/// written `~` (`:help terminal-start`). `{cmd}` is the command as typed, or `'shell'` without one.
+#[cfg(unix)]
+fn term_name(pid: u32, cmd: &str) -> String {
+    let cwd = std::env::current_dir()
+        .map(|d| d.display().to_string())
+        .unwrap_or_default();
+    let cwd = crate::input::home_relative(&cwd).unwrap_or(cwd);
+    format!("term://{cwd}//{pid}:{cmd}")
 }

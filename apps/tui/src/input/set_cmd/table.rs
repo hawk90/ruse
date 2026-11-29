@@ -121,6 +121,10 @@ pub enum Opt {
     /// `'undolevels'`: how many undo levels every buffer keeps, with the `editor.undo_max_bytes` budget
     /// (RFC-0026 §1, #1290). Negative: no undo; 0: Vi's `u` that undoes itself.
     UndoLevels,
+    /// `'shell'` and `'shellcmdflag'` (#628): what the shell-outs and `:terminal` run. The default
+    /// `'shell'` is `$SHELL`, so the table's is a placeholder (`set_exec::default_of`).
+    Shell,
+    ShellCmdFlag,
 }
 
 /// An option's value.
@@ -1126,6 +1130,30 @@ pub const OPTIONS: &[OptDef] = &[
         OptVal::Num(0),
         OptVal::Num(3),
         Locality::GlobalLocal,
+    ),
+    def(
+        Opt::Shell,
+        "shell",
+        "sh",
+        OptKind::Text {
+            list: ListKind::Plain,
+            check: TextCheck::None,
+        },
+        OptVal::text("sh"),
+        OptVal::text("sh"),
+        Locality::Global,
+    ),
+    def(
+        Opt::ShellCmdFlag,
+        "shellcmdflag",
+        "shcf",
+        OptKind::Text {
+            list: ListKind::Plain,
+            check: TextCheck::None,
+        },
+        OptVal::text("-c"),
+        OptVal::text("-c"),
+        Locality::Global,
     ),
     def(
         Opt::ShiftRound,

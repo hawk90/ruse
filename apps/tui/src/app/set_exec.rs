@@ -17,6 +17,7 @@ mod display;
 mod file_shape;
 mod fold;
 mod session_ui;
+mod shell_opts;
 mod values;
 mod write;
 
@@ -219,6 +220,7 @@ impl OptionHost<'_> {
             Opt::FileFormat | Opt::Binary | Opt::EndOfLine | Opt::EndOfFile | Opt::Bomb => {
                 self.get_file_shape(opt, buf)
             }
+            Opt::Shell | Opt::ShellCmdFlag => self.get_shell(opt),
             _ => unreachable!("core options are read above"),
         }
     }
@@ -312,6 +314,7 @@ impl OptionHost<'_> {
             Opt::FileFormat | Opt::Binary | Opt::EndOfLine | Opt::EndOfFile | Opt::Bomb => {
                 self.put_file_shape(opt, level, val, on, buf);
             }
+            Opt::Shell | Opt::ShellCmdFlag => self.put_shell(opt, text),
             _ => {}
         }
     }
@@ -501,6 +504,7 @@ pub(crate) fn default_of(def: &OptDef) -> OptVal {
         Opt::BackupDir => OptVal::Text(crate::persist::backup::default_backupdir().into()),
         Opt::Directory => OptVal::Text(journal_dir().into()),
         Opt::BackupSkip => OptVal::Text(crate::persist::backup::default_backupskip().into()),
+        Opt::Shell => OptVal::Text(crate::shell::default_program().into()),
         _ => def.default.clone(),
     }
 }
@@ -508,7 +512,7 @@ pub(crate) fn default_of(def: &OptDef) -> OptVal {
 /// nvim's default of `def` (`opt&vim`), environment-dependent as [`default_of`].
 fn vim_default_of(def: &OptDef) -> OptVal {
     match def.opt {
-        Opt::BackupDir | Opt::BackupSkip | Opt::Directory => default_of(def),
+        Opt::BackupDir | Opt::BackupSkip | Opt::Directory | Opt::Shell => default_of(def),
         _ => def.vim_default.clone(),
     }
 }

@@ -414,3 +414,41 @@ fn ctrl_backslash_ctrl_n_inside_the_one_shot_stays_in_terminal_normal() {
     ed.keys(":terminal\r\u{1c}\u{f}\u{1c}\u{e}:q!\r");
     assert_eq!(ed.exit_status(), 0, "`:q!` went to the shell");
 }
+
+/// #628: `:terminal {cmd}` runs `{cmd}` through `'shell'` `'shellcmdflag'` (`sh -c` here: the harness sets
+/// no SHELL) and names the buffer `term://{cwd}//{pid}:{cmd}`, as nvim v0.12.6 does.
+#[test]
+fn terminal_with_a_command_runs_it_through_the_shell() {
+    let dir = Scratch::new();
+    let mut ed = Editor::start(&dir, &[]);
+    ed.keys_then_wait_for(":terminal echo ruse_$((6*7)); sleep 300\r", "ruse_42");
+    ed.keys_then_wait_for("\u{1c}\u{e}:ls\r", "Press ENTER");
+    let listing = ed.rows().concat();
+    let cwd = std::fs::canonicalize(dir.path(""))
+        .unwrap()
+        .display()
+        .to_string();
+    let name = listing
+        .find("term://")
+        .map(|at| &listing[at..])
+        .unwrap_or_default();
+    assert!(
+        name.starts_with(&format!("term://{}/", cwd.trim_end_matches('/'))),
+        "the buffer name starts with term://{{cwd}}//: {listing:?}"
+    );
+    let after_pid = name
+        .split_once("//")
+        .and_then(|(_, rest)| rest.rsplit_once("//"))
+        .map(|(_, tail)| tail)
+        .unwrap_or_default();
+    let (pid, cmd) = after_pid.split_once(':').unwrap_or_default();
+    assert!(
+        !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()),
+        "{name:?}"
+    );
+    assert!(cmd.starts_with("echo ruse_$((6*7)); sleep 300"), "{name:?}");
+    // Ended by a signal: after the `:ls` prompt the keys stop reaching the command line (a separate
+    // divergence), so `:qa!` cannot be typed here.
+    ed.signal(libc::SIGTERM);
+    assert_eq!(ed.exit_status(), -libc::SIGTERM);
+}

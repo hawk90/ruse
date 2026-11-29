@@ -381,6 +381,8 @@ impl Session {
             }),
             Ex::Filter { range, cmd } => shell_cmd(&cmd).map(|cmd| Ex::Filter { range, cmd }),
             Ex::Shell(cmd) => shell_cmd(&cmd).map(Ex::Shell),
+            // `%` / `#` as in a file argument; `!` is no previous command here (nvim).
+            Ex::Terminal(Some(cmd)) => expand(&cmd).map(|c| Ex::Terminal(Some(c))),
             // `:cd -` is the previous directory, not a file name.
             Ex::Cd(Some(dir)) if dir != "-" => expand(&dir).map(|dir| Ex::Cd(Some(dir))),
             Ex::File(crate::input::FileCmd::Rename(name)) => {
@@ -449,7 +451,7 @@ impl Session {
             | Ex::Find { .. }
             | Ex::Drop(..)
             | Ex::SaveTrace(..)
-            | Ex::Terminal) => self.ex_files(ex, frame),
+            | Ex::Terminal(_)) => self.ex_files(ex, frame),
             ex @ (Ex::Delete(..)
             | Ex::Yank(..)
             | Ex::Join { .. }
@@ -696,7 +698,7 @@ impl Session {
         let mut after = ExAfter::default();
         let Session { .. } = self;
         match ex {
-            Ex::Terminal => self.ex_terminal(frame),
+            Ex::Terminal(cmd) => self.ex_terminal(cmd, frame),
             Ex::Edit(spec) => after.then_run = self.ex_edit(spec),
             Ex::Read { addr, source } => self.ex_read(addr, source),
             Ex::Write(spec) => self.ex_write(spec),

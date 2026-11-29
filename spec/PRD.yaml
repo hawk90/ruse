@@ -899,7 +899,7 @@ features:
     title: PTY-backed terminal buffer
     stage: post-mvp
     priority: should
-    # progress (slices 1+2): async seam + real VT grid. Slice 1 (#290): `:terminal` spawns `$SHELL` on a unix
+    # progress (slices 1+2): async seam + real VT grid. Slice 1 (#290): `:terminal` spawns 'shell' on a unix
     # PTY (`apps/tui/src/pty.rs`, forkpty via libc, reader thread → mpsc), the loop multiplexes PTY output via
     # `event::poll` (gated so no-terminal stays a blocking read), per-view Terminal/Terminal-Normal modes,
     # determinism boundary honored. Slice 2: a real VT screen — `term_grid::Grid` driven by the `vte` parser
@@ -913,7 +913,11 @@ features:
     # queries from its own state and a fixed identity (#1780), and draws the DEC special graphics
     # (line-drawing) charset (#1802). Forwarded keys follow the child's DECCKM and modifyOtherKeys modes
     # (#1743). REMAINING: scrollback paging UI + mouse (slice
-    # 2b), Windows ConPTY (slice 3), C-SCHEDULER integration (slice 4). Stays `planned`
+    # 2b), Windows ConPTY (slice 3), C-SCHEDULER integration (slice 4). #628 slice 1: `:te[rminal] [{cmd}]` runs
+    # `{cmd}` through 'shell' 'shellcmdflag' (the shell alone without one) in a buffer named
+    # `term://{cwd}//{pid}:{cmd}`, and the shell-outs read the same two options (editor.shell /
+    # editor.shellcmdflag). #1796: the PTY child starts with every signal at its default and none blocked.
+    # Stays `planned`
     # — unix VT emulator, not yet cross-platform + scheduler-integrated. See docs/design/terminal.md.
     status: planned
     depends_on: [C-TERMINAL, C-WORKSPACE, C-SCHEDULER]

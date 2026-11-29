@@ -558,7 +558,7 @@ mod tests {
             trusted: false,
             rescue: false,
         });
-        let Ok(mut term) = crate::term_buffer::Terminal::spawn(24, 80) else {
+        let Ok(mut term) = crate::term_buffer::Terminal::spawn(&["/bin/sh"], 24, 80) else {
             return; // no PTY available (sandbox) — nothing to assert
         };
         term.send(b"yes ruse_backlog | head -n 50000; exit\n");

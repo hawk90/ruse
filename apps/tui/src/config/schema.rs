@@ -289,6 +289,14 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         true,
     ),
+    key("editor.shell", Ty::Str, Scope::User, Merge::Replace, true),
+    key(
+        "editor.shellcmdflag",
+        Ty::Str,
+        Scope::User,
+        Merge::Replace,
+        true,
+    ),
     key(
         "editor.cinwords",
         Ty::Str,

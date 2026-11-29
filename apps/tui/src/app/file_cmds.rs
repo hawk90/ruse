@@ -382,7 +382,7 @@ pub(crate) fn ex_write(
     }
     let src = WriteSource::resolve(spec, ws, files, w);
     let result = match &spec.target {
-        WriteTarget::Command(cmd) => write_command(cmd, &src, w),
+        WriteTarget::Command(cmd) => write_command(&files.shell, cmd, &src, w),
         WriteTarget::Append(name) => write_append(name.as_deref(), &src, files, w),
         WriteTarget::File(name) => {
             write_to_file(spec, name.as_deref(), &src, ws, files, highlighters, w)
@@ -403,8 +403,14 @@ pub(crate) fn ex_write(
 /// `:w !cmd`: the lines go to the command's stdin; its output is shown and the buffer is untouched. A range
 /// that reaches the last line ends as the file does (nvim: `:w !od -c` of `a\nb` without `'eol'` sends three
 /// bytes, RFC-0024 §3).
-fn write_command(cmd: &str, src: &WriteSource, w: &WriteOptions) -> Result<String, WriteFailure> {
+fn write_command(
+    sh: &crate::shell::Shell,
+    cmd: &str,
+    src: &WriteSource,
+    w: &WriteOptions,
+) -> Result<String, WriteFailure> {
     match crate::shell::pipe(
+        sh,
         cmd,
         if src.to_end {
             w.lines_out(&src.text, src.fmt)

@@ -126,15 +126,20 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// Spawn a shell on a PTY sized `rows × cols`, with a matching grid.
-    pub fn spawn(rows: u16, cols: u16) -> std::io::Result<Terminal> {
-        let (pty, rx) = UnixPty::spawn(rows, cols)?;
+    /// Spawn `argv` on a PTY sized `rows × cols`, with a matching grid.
+    pub fn spawn(argv: &[&str], rows: u16, cols: u16) -> std::io::Result<Terminal> {
+        let (pty, rx) = UnixPty::spawn(argv, rows, cols)?;
         Ok(Terminal {
             pty,
             out: Output::new(rx),
             parser: ChunkParser::new(),
             grid: Grid::new(rows, cols),
         })
+    }
+
+    /// The child's pid (the `term://` buffer name holds it).
+    pub fn pid(&self) -> u32 {
+        self.pty.pid()
     }
 
     /// Whether the child still runs (Emacs's `confirm-kill-processes` asks about it, #619). The child's own
@@ -350,7 +355,7 @@ mod tests {
     // environment denies a PTY.
     #[test]
     fn pty_output_lands_in_the_grid() {
-        let Ok(mut term) = Terminal::spawn(24, 80) else {
+        let Ok(mut term) = Terminal::spawn(&["/bin/sh"], 24, 80) else {
             return; // no PTY available (sandbox) — nothing to assert
         };
         term.send(b"echo ruse_pty_ok\n");
@@ -381,7 +386,7 @@ mod tests {
             "-c",
             "head -c 3000 /dev/zero | tr '\\0' y; printf LAST",
         ];
-        let Ok((pty, rx)) = UnixPty::spawn_argv(&argv, 24, 80) else {
+        let Ok((pty, rx)) = UnixPty::spawn(&argv, 24, 80) else {
             return; // no PTY available (sandbox)
         };
         let mut term = Terminal {

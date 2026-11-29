@@ -32,7 +32,7 @@ source and the loop multiplexing that renders it. The feature is intentionally s
                                                         └──────────────────────────┘
 ```
 
-- **PTY** (`apps/tui/src/pty.rs`, unix-only): `UnixPty::spawn` uses `libc::forkpty` — the shell `CString` is
+- **PTY** (`apps/tui/src/pty.rs`, unix-only): `UnixPty::spawn(argv)` uses `libc::forkpty` — the argv `CString`s are
   built in the parent so nothing between fork and exec allocates (async-signal-safety; the editor may already
   be multi-threaded). Before `execvp` the child puts every signal back to its default action and empties
   its signal mask (#1796), as libuv does for an nvim job: an ignored signal and the mask survive exec, and
@@ -114,8 +114,12 @@ extra SGR lazily. The renderer paints a terminal window from its grid (`paint_gr
 cursor at the grid cursor (hidden when the app hides it, e.g. vim). Resize (`Terminal::resize`) reallocates the
 grid **and** `ioctl(TIOCSWINSZ)`s the PTY so the child reflows.
 
-The terminal is a first-class workspace buffer: `:terminal` creates an empty placeholder `Document`, focuses
-it, enters `Mode::Terminal`. Modes are per-view (VS-OBL-1): `Mode::Terminal` forwards keys to the PTY;
+The terminal is a first-class workspace buffer: `:te[rminal] [{cmd}]` creates an empty placeholder `Document`
+named as nvim names it, `term://{cwd}//{pid}:{cmd}` (the cwd with `~` for the home directory; `{cmd}` is
+`'shell'` without a command), focuses it, enters `Mode::Terminal`. The child is `'shell'` alone, or with a
+command `'shell'` `'shellcmdflag'` `{cmd}`, both options split into words as nvim's `shell_build_argv` does
+(`shell::Shell::argv`, #628); `%`/`#` in `{cmd}` expand, `|` is part of it, and an empty `'shell'` is E91.
+The shell-outs (`:!`, `:r !`, `:w !`, the filters, `'formatprg'`/`'equalprg'`) run through the same argv. Modes are per-view (VS-OBL-1): `Mode::Terminal` forwards keys to the PTY;
 `CTRL-\ CTRL-N` drops to `Mode::TerminalNormal` (the normal grammar over the empty doc — `:q`, `C-w`, window
 switch); `i`/`a`/`A` resume Terminal unless they are the argument of a pending command (`"a`, `fa`).
 Terminal-Normal belongs to the engine's Normal family, so a count, operator or register survives between
