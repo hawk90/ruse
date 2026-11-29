@@ -49,6 +49,10 @@ struct Output {
     /// a dead child) and makes the `[process exited]` line appear exactly once; the buffer stays as a
     /// readable screen until closed.
     exited: bool,
+    /// The last tick stopped on its budget, not because the channel ran dry (#1740): output may still be
+    /// queued, so the event loop should drain again without waiting a full tick. A tick that stops on the
+    /// budget exactly as the channel empties reports a backlog once; the next tick clears it.
+    backlog: bool,
 }
 
 impl Output {
@@ -58,6 +62,7 @@ impl Output {
             chunk: Vec::new(),
             at: 0,
             exited: false,
+            backlog: false,
         }
     }
 
@@ -74,6 +79,7 @@ impl Output {
         let start = Instant::now();
         let mut fed = 0usize;
         let mut changed = false;
+        self.backlog = true;
         while fed < budget.bytes && (fed == 0 || start.elapsed() < budget.time) {
             if self.at == self.chunk.len() {
                 match self.rx.try_recv() {
@@ -82,8 +88,12 @@ impl Output {
                         self.at = 0;
                         continue;
                     }
-                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Empty) => {
+                        self.backlog = false;
+                        break;
+                    }
                     Err(TryRecvError::Disconnected) => {
+                        self.backlog = false;
                         if !self.exited {
                             self.exited = true;
                             parser.advance(grid, b"\r\n[process exited]\r\n");
@@ -154,6 +164,13 @@ impl Terminal {
             .drain_into(&mut self.parser, &mut self.grid, DRAIN_BUDGET)
     }
 
+    /// Whether the last [`drain`](Self::drain) stopped on its budget with output still queued (#1740). The
+    /// session then polls for input with a zero timeout instead of a full tick, so a busy terminal drains
+    /// at the budget's pace while each pass still reads a key.
+    pub fn has_backlog(&self) -> bool {
+        self.out.backlog
+    }
+
     /// The VT screen grid (for the renderer).
     pub fn grid(&self) -> &Grid {
         &self.grid
@@ -167,6 +184,14 @@ impl Terminal {
         }
         self.grid.resize(rows, cols);
         let _ = self.pty.resize(rows, cols);
+    }
+
+    /// [`drain`](Self::drain) under another budget, so a test can stop a drain with output still queued
+    /// whatever the PTY's read sizes are (macOS hands a flood over in small reads, #1740).
+    #[cfg(test)]
+    pub(crate) fn drain_within(&mut self, budget: DrainBudget) -> bool {
+        self.out
+            .drain_into(&mut self.parser, &mut self.grid, budget)
     }
 }
 
@@ -238,6 +263,7 @@ mod tests {
         let mut out = backlog(3 * per_tick);
         assert!(out.drain_into(&mut parser, &mut grid, budget));
         assert!(!out.exited);
+        assert!(out.backlog, "a tick stopped by the budget leaves a backlog");
         assert_eq!(out.rx.try_iter().count(), 2 * per_tick);
 
         // Draining the whole backlog takes three ticks; the fourth sees the disconnect.
@@ -248,7 +274,37 @@ mod tests {
         }
         assert!(out.drain_into(&mut parser, &mut grid, budget));
         assert!(out.exited);
+        assert!(!out.backlog, "the disconnect means nothing is queued");
         assert!(!out.drain_into(&mut parser, &mut grid, budget));
+    }
+
+    /// #1740: a tick that runs the channel dry leaves no backlog; one stopped by the time budget mid-chunk
+    /// does, until a later tick runs dry.
+    #[test]
+    fn a_backlog_is_reported_only_while_output_stays_queued() {
+        let (mut parser, mut grid) = (ChunkParser::new(), Grid::new(4, 10));
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        tx.send(b"hi".to_vec()).unwrap();
+        let mut out = Output::new(rx);
+        assert!(!out.backlog);
+        assert!(out.drain_into(&mut parser, &mut grid, DRAIN_BUDGET));
+        assert!(!out.backlog, "the channel ran dry within the budget");
+
+        let tight = DrainBudget {
+            bytes: DRAIN_BUDGET.bytes,
+            time: Duration::ZERO,
+        };
+        tx.send(vec![b'y'; 2 * DRAIN_SLICE]).unwrap();
+        assert!(out.drain_into(&mut parser, &mut grid, tight));
+        assert!(out.backlog, "half the chunk is still unfed");
+        assert!(out.drain_into(&mut parser, &mut grid, tight));
+        assert!(
+            out.backlog,
+            "a budget stop at a chunk boundary may still have output queued"
+        );
+        assert!(!out.drain_into(&mut parser, &mut grid, tight));
+        assert!(!out.backlog, "the next tick ran dry");
+        drop(tx);
     }
 
     /// #770: a spent time budget stops a tick after one slice, inside the chunk; the next tick resumes there.
