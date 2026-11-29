@@ -43,17 +43,38 @@ pub(crate) type TermViews<'a> = std::collections::HashMap<ruse_core::DocumentId,
 
 /// Paint a terminal's VT grid into `rect` (F-011 slice 2): one grid cell per screen cell, with its full
 /// style. Continuation cells (right half of a wide glyph) are skipped — the wide glyph already covered them.
+/// A lone combining mark (#1830) is painted on a space, so the host terminal does not compose it onto the
+/// cell to its left.
 #[cfg(unix)]
 fn paint_grid(cur: &mut screen::Screen, rect: Rect, grid: &crate::term_grid::Grid) {
     let (grows, gcols) = grid.size();
     for r in 0..grows.min(rect.h) {
         for c in 0..gcols.min(rect.w) {
             if let Some((text, style)) = grid.cell(r, c) {
-                let g = if text.is_empty() { " " } else { text };
-                cur.put_styled(rect.y + r, rect.x + c, g, style);
+                let g = grid_cell_text(text);
+                cur.put_styled(rect.y + r, rect.x + c, &g, style);
             }
         }
     }
+}
+
+/// What a grid cell paints: a space for a blank, a lone combining mark on a space, else the cell's text.
+#[cfg(unix)]
+fn grid_cell_text(text: &str) -> std::borrow::Cow<'_, str> {
+    use unicode_width::UnicodeWidthChar;
+    match text.chars().next() {
+        None => " ".into(),
+        Some(base) if UnicodeWidthChar::width(base) == Some(0) => format!(" {text}").into(),
+        Some(_) => text.into(),
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_lone_combining_mark_in_a_grid_cell_paints_on_a_space() {
+    assert_eq!(grid_cell_text(""), " ");
+    assert_eq!(grid_cell_text("\u{301}"), " \u{301}");
+    assert_eq!(grid_cell_text("e\u{301}"), "e\u{301}");
 }
 
 /// The pattern a search command carries (turns on hlsearch for it), else `None` (F-009 #1).
