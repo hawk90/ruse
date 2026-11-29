@@ -83,6 +83,10 @@ Gate behind detection so it never leaks as visible text (guards TERMOUT-9).
 ## TERM-COLOR — Truecolor detection
 Source: termstandard/colors; terminfo.dev.
 - 24-bit SGR `CSI 38;2;r;g;b m`. `COLORTERM=truecolor|24bit` → certain; else `TERM` floor (`-256color`, `-direct`/`RGB`/`Tc`). Respect `NO_COLOR`.
+- `NO_COLOR` (set and non-empty) drops every colour SGR in ruse's own `flush_diff` and keeps the attributes
+  (bold, reverse, italic, ...), so a Visual selection stays reversed (#1808). crossterm's own NO_COLOR
+  handling is turned off (`force_color_output(true)`): it writes SGR 0 in place of a colour, which cancels
+  the attributes set before it.
 
 | ID | Capability | Fallback chain | Target | Compat | Weight |
 | --- | --- | --- | --- | --- | --- |

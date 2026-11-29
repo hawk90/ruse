@@ -470,3 +470,81 @@ fn a_failed_wait_reports_time_bytes_status_and_screen() {
     );
     assert!(msg.contains("visible"), "{msg}");
 }
+
+/// #1808: under NO_COLOR a Visual selection keeps its reverse video. crossterm, left to apply NO_COLOR
+/// itself, wrote `ESC[m` (SGR 0) for every colour SGR, which cancelled the reverse where the selection
+/// started (`ESC[7m ESC[m fn`, the keyword's colour); ruse now drops the colours and keeps the
+/// attributes.
+#[test]
+fn no_color_keeps_the_visual_selection_reversed() {
+    let dir = Scratch::new();
+    dir.file("f.rs", b"fn main() {}\n");
+    let mut ed = Editor::start_env(&dir, &[std::path::Path::new("f.rs")], &["NO_COLOR=1"]);
+    ed.settle();
+    let mark = ed.mark();
+    ed.keys("v$");
+    ed.settle();
+    let all = ed.screen_bytes();
+    let row1 = reverse_on_row1(&all[mark..]);
+    assert_eq!(
+        row1.trim_end_matches('-'),
+        "RRRRRRRRRRRR",
+        "every cell of `fn main() {{}}` is written reversed: {:?}",
+        &all[mark..]
+    );
+    assert!(
+        !all.contains("\x1b[m"),
+        "no bare SGR 0 under NO_COLOR: {all:?}"
+    );
+    assert!(!all.contains("\x1b[38;"), "no foreground colour: {all:?}");
+    ed.keys(&format!("{ESC}:q!\r"));
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// Replay `out` (CUP, SGR and printable bytes only) and tell, for each column of row 1 last written in
+/// it, whether that write was reversed: `R` reversed, `n` not, `-` not written.
+fn reverse_on_row1(out: &str) -> String {
+    let mut cells = vec!['-'; 80];
+    let (mut row, mut col, mut rev) = (0u16, 0usize, false);
+    let mut chars = out.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.next_if_eq(&'[').is_none() {
+                continue;
+            }
+            let mut params = String::new();
+            let mut fin = ' ';
+            for p in chars.by_ref() {
+                if ('\u{40}'..='\u{7e}').contains(&p) {
+                    fin = p;
+                    break;
+                }
+                params.push(p);
+            }
+            match fin {
+                'm' => {
+                    for p in params.split(';') {
+                        match p {
+                            "" | "0" => rev = false,
+                            "7" => rev = true,
+                            "27" => rev = false,
+                            _ => {}
+                        }
+                    }
+                }
+                'H' => {
+                    let mut it = params.split(';').map(|n| n.parse::<usize>().unwrap_or(1));
+                    row = it.next().unwrap_or(1) as u16;
+                    col = it.next().unwrap_or(1) - 1;
+                }
+                _ => {}
+            }
+        } else if !c.is_control() {
+            if row == 1 && col < cells.len() {
+                cells[col] = if rev { 'R' } else { 'n' };
+            }
+            col += 1;
+        }
+    }
+    cells.into_iter().collect()
+}
