@@ -92,7 +92,7 @@ fixed ruse identity, never by forwarding the outer terminal's answers: DA1 `CSI 
 ANSI colour; libvterm adds 52, which the grid does not act on), DA2 `CSI > 0 ; V ; 0 c` (V = ruse's version as
 `major*10000 + minor*100 + patch`), DSR 5 `CSI 0 n`, CPR `CSI row ; col R` (relative to the scroll region under
 DECOM, as VT510 and xterm report it; libvterm reports the absolute row), DECRQM for the DEC modes the grid
-tracks (`?6`, `?7`, `?25`, `?47`/`?1047`/`?1049`, `?2004`; any other DEC mode and every ANSI mode answer 0, "not
+tracks (`?1`, `?6`, `?7`, `?25`, `?47`/`?1047`/`?1049`, `?2004`; any other DEC mode and every ANSI mode answer 0, "not
 recognized"), and OSC 10/11 `?` with the default colours ruse's UI assumes (nvim's dark `Normal`,
 `rgb:e0e0/e2e2/eaea` on `rgb:1414/1616/1b1b`), ended with the query's own BEL or ST. An OSC cut at the cap is
 never answered. Not answered: DA3, XTGETTCAP (ruse sets no `TERM` of its own to answer from), XTVERSION,
@@ -129,6 +129,17 @@ Terminal-Normal stays there and ends a one-shot without resuming; focus leaving 
 Once the child exits (`[process exited]` is drawn), a key in Terminal mode other than the `CTRL-\` prefix
 closes the terminal buffer and is used up, as nvim 0.12.6 wipes it (#1816): each window showing it moves to
 the alternate or next buffer, in Normal mode. `CTRL-\ CTRL-N` still leaves it open in Terminal-Normal.
+
+A forwarded key is encoded as xterm sends it (`pty::encode_key`, #784), shaped by the key modes the child set
+and the grid records (`term_grid::KeyModes`, #1743; one set for both screens, reset by RIS): **DECCKM**
+(`?1h`) sends the unmodified cursor keys and Home/End as `SS3 A`..`D`/`H`/`F` (a modified one keeps
+`CSI 1;<mod>`), as nvim's `:terminal` does; **modifyOtherKeys** (`CSI > 4 ; n m`, off by `CSI > 4 m`,
+`CSI > 4 n`) sends a chord as `CSI 27;<mod>;<code>~`, at level 1 only a Ctrl chord the legacy bytes cannot
+tell apart (`C-1`, `C-S-a`, `C-M-a`) plus a modified Enter or Tab, at level 2 every modified char, Enter,
+Tab, Backspace and Esc (Shift alone is in the char; Shift-Tab stays `CSI Z`). nvim's `:terminal` ignores
+modifyOtherKeys, so these follow xterm. **DECKPAM**/**DECKPNM** (`ESC =`/`ESC >`) are recorded but change
+no key: the host terminal reports keypad keys as the plain keys. The kitty keyboard protocol is not
+supported.
 
 **Slice 2b (partly landed):** scroll regions (`DECSTBM`) + insert/delete line (`IL`/`DL`) + insert/delete/erase
 char (`ICH`/`DCH`/`ECH`) are in, so region-scrolling apps (less, vim, git log, tmux) render correctly. Still

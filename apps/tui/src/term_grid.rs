@@ -89,6 +89,20 @@ fn blank_screen(rows: u16, cols: u16) -> Vec<Row> {
     vec![vec![GridCell::default(); cols as usize]; rows as usize]
 }
 
+/// The key-encoding modes the child set (#1743), which `pty::encode_key` follows. One set for both
+/// screens, as in xterm; RIS resets them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyModes {
+    /// DECCKM (`CSI ? 1 h`): the unmodified cursor keys and Home/End send `SS3 A`, not `CSI A`.
+    pub app_cursor: bool,
+    /// DECKPAM (`ESC =`) set, DECKPNM (`ESC >`) reset: application keypad. Recorded only: the host
+    /// terminal reports keypad keys as the plain keys, so no key the encoder receives is a keypad key.
+    pub app_keypad: bool,
+    /// XTMODKEYS modifyOtherKeys (`CSI > 4 ; n m`): 0 off, 1 or 2. Chords with no legacy encoding (1), or
+    /// every modified key (2), are sent as `CSI 27 ; <mod> ; <code> ~`.
+    pub modify_other: u8,
+}
+
 /// The VT screen. `cells` holds one [`Row`] per screen row, so a scroll moves row handles, not cells
 /// (#1739); `cx`/`cy` are the cursor column/row; `style` is the active SGR.
 pub struct Grid {
@@ -120,6 +134,8 @@ pub struct Grid {
     /// The child turned bracketed paste on (`CSI ? 2004 h`): a paste forwarded to it is wrapped in
     /// `CSI 200 ~` / `CSI 201 ~` (#600).
     bracketed_paste: bool,
+    /// DECCKM, DECKPAM and modifyOtherKeys, for the key encoder (#1743).
+    key_modes: KeyModes,
     /// `tabs[c]`: column `c` has a tab stop. Set by HTS, cleared by TBC, every 8 columns after RIS (#1751).
     /// One set for both screens, as in xterm.
     tabs: Vec<bool>,
@@ -180,6 +196,7 @@ impl Grid {
             last_glyph: None,
             cursor_visible: true,
             bracketed_paste: false,
+            key_modes: KeyModes::default(),
             tabs: (0..cols as usize).map(default_tab_stop).collect(),
             lone_c1: false,
             origin: false,
@@ -279,6 +296,7 @@ impl Grid {
         match mode {
             1049 | 1047 | 47 if on => self.enter_alt_screen(),
             1049 | 1047 | 47 => self.leave_alt_screen(),
+            1 => self.key_modes.app_cursor = on,
             7 => self.autowrap = on,
             25 => self.cursor_visible = on,
             2004 => self.bracketed_paste = on,
@@ -288,6 +306,29 @@ impl Grid {
             }
             _ => {}
         }
+    }
+
+    /// XTMODKEYS (`CSI > Pp ; Pv m`) and its reset (`CSI > Pp n`): only `Pp` 4, modifyOtherKeys, is kept.
+    /// An omitted `Pv`, or `CSI > m` with no resource, restores the default (off), as xterm does; a level
+    /// past 2 is ignored.
+    fn set_modify_keys(&mut self, ps: &[u16], action: char) {
+        let resource = ps.first().copied();
+        if !matches!(resource, None | Some(4)) {
+            return;
+        }
+        let level = if action == 'm' {
+            ps.get(1).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        if let Ok(level @ 0..=2) = u8::try_from(level) {
+            self.key_modes.modify_other = level;
+        }
+    }
+
+    /// The key-encoding modes the child set (#1743).
+    pub fn key_modes(&self) -> KeyModes {
+        self.key_modes
     }
 
     /// Whether the child enabled bracketed paste (DEC private mode 2004).
@@ -728,6 +769,7 @@ impl Grid {
         self.last_glyph = None;
         self.cursor_visible = true;
         self.bracketed_paste = false;
+        self.key_modes = KeyModes::default();
         self.origin = false;
         self.charsets = charset::Charsets::default();
         self.tabs = (0..self.cols as usize).map(default_tab_stop).collect();
@@ -803,11 +845,15 @@ impl Perform for Grid {
 
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], _ignore: bool, action: char) {
         // The parser collects a private marker (`?`, `>`, `=`, `<`) and intermediate bytes (` `, `!`, `$`, …)
-        // into `intermediates`. The only such forms handled are the queries (`reply.rs`) and `CSI ? … h|l`
-        // (DECSET/DECRST); any other is a different control and must not run as the plain CSI —
-        // `CSI > 4 ; 2 m` (XTMODKEYS) is not SGR underline, `CSI > 1 u` (kitty keyboard) is not
+        // into `intermediates`. The only such forms handled are the queries (`reply.rs`), `CSI ? … h|l`
+        // (DECSET/DECRST) and XTMODKEYS (`CSI > … m|n`, #1743); any other is a different control and must
+        // not run as the plain CSI — `CSI > 4 ; 2 m` is not SGR underline, `CSI > 1 u` (kitty keyboard) is not
         // restore-cursor (#776).
         let ps: Vec<u16> = params.iter().flatten().copied().collect();
+        if intermediates == b">" && matches!(action, 'm' | 'n') {
+            self.set_modify_keys(&ps, action);
+            return;
+        }
         if self.answer_csi(&ps, intermediates, action) {
             return;
         }
@@ -911,6 +957,8 @@ impl Perform for Grid {
             b'7' => self.save_cursor(),
             b'8' => self.restore_cursor(),
             b'c' => self.full_reset(),
+            b'=' => self.key_modes.app_keypad = true, // DECKPAM
+            b'>' => self.key_modes.app_keypad = false, // DECKPNM
             _ => {}
         }
     }

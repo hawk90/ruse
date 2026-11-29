@@ -89,6 +89,7 @@ impl Grid {
     /// DECRQM's answer for DEC private mode `mode`: 1 set, 2 reset, 0 for a mode the grid does not track.
     fn dec_mode(&self, mode: u16) -> u8 {
         let set = match mode {
+            1 => self.key_modes.app_cursor,
             6 => self.origin,
             7 => self.autowrap,
             25 => self.cursor_visible,
