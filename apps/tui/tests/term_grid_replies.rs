@@ -63,6 +63,13 @@ replies! {
     // IRM is the one ANSI mode the grid tracks; any other is "not recognized". xterm answers ANSI DECRQM
     // this way; libvterm answers no ANSI DECRQM at all (#1844).
     decrqm_insert_mode: (2, 4, b"\x1b[4$p\x1b[4h\x1b[4$p\x1b[4l\x1b[4$p") => b"\x1b[4;2$y\x1b[4;1$y\x1b[4;2$y";
+    // DECSTR (#1850) resets these modes; libvterm answers the same for each.
+    decstr_resets_the_modes: (2, 4, b"\x1b[?25l\x1b[?2004h\x1b[?1h\x1b[?6h\x1b[?7l\x1b[!p\x1b[?25$p\x1b[?2004$p\x1b[?1$p\x1b[?6$p\x1b[?7$p")
+        => b"\x1b[?25;1$y\x1b[?2004;2$y\x1b[?1;2$y\x1b[?6;2$y\x1b[?7;1$y";
+    decstr_resets_irm: (2, 4, b"\x1b[4h\x1b[!p\x1b[4$p") => b"\x1b[4;2$y";
+    // DECSCNM survives DECSTR, as in the VT510 table. libvterm answers `?5;2` here but keeps painting the
+    // screen reversed (its `global_reverse` is never reset).
+    decstr_keeps_decscnm: (2, 4, b"\x1b[?5h\x1b[!p\x1b[?5$p") => b"\x1b[?5;1$y";
     decrqm_other_ansi_mode_is_not_recognized: (2, 4, b"\x1b[20$p") => b"\x1b[20;0$y";
     // Not answered: XTGETTCAP, the kitty keyboard query, XTVERSION.
     xtgettcap_is_not_answered: (2, 4, b"\x1bP+q544e\x1b\\") => b"";

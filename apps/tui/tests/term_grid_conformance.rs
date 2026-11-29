@@ -294,6 +294,28 @@ fixtures! {
     alt_screen_starts_blank: (2, 3, b"ab\x1b[?1049hz") => ["z  ", "   "] @ (0, 1);
     ris_clears_and_homes: (2, 3, b"abc\r\nd\x1bcx") => ["x  ", "   "] @ (0, 1);
     ris_resets_the_scroll_region: (3, 2, b"\x1b[1;2r\x1bc\x1b[3;1Ha\nb") => ["  ", "a ", " b"] @ (2, 1);
+    // DECSTR (`CSI ! p`, #1850), checked against libvterm (nvim 0.12.6 `:terminal`): the modes, margins,
+    // pen and charsets reset; the screen, the cursor, a pending wrap and the alternate screen stay.
+    decstr_keeps_the_screen_and_the_cursor: (3, 4, b"abc\r\nde\x1b[2;2H\x1b[!px") => ["abc ", "dx  ", "    "] @ (1, 2);
+    decstr_resets_irm: (1, 6, b"\x1b[4habcd\x1b[2G\x1b[!pX") => ["aXcd  "] @ (0, 2);
+    decstr_ignores_a_parameter: (1, 6, b"\x1b[4habcd\x1b[2G\x1b[1!pX") => ["aXcd  "] @ (0, 2);
+    decstr_resets_decom: (5, 4, b"\x1b[2;4r\x1b[?6h\x1b[!p\x1b[1;1Hx") => ["x   ", "    ", "    ", "    ", "    "] @ (0, 1);
+    decstr_under_decom_keeps_the_cursor: (5, 4, b"\x1b[2;4r\x1b[?6h\x1b[2;2H\x1b[!px") => ["    ", "    ", " x  ", "    ", "    "] @ (2, 2);
+    decstr_resets_the_scroll_region: (3, 2, b"\x1b[1;2r\x1b[!p\x1b[3;1Ha\nb") => ["  ", "a ", " b"] @ (2, 1);
+    decstr_does_not_home: (3, 3, b"\x1b[2;3r\x1b[3;3H\x1b[!px") => ["   ", "   ", "  x"] @ (2, 2);
+    decstr_sets_decawm: (2, 4, b"\x1b[?7l\x1b[!pabcde") => ["abcd", "e   "] @ (1, 1);
+    decstr_resets_g0: (1, 4, b"\x1b(0\x1b[!pq") => ["q   "] @ (0, 1);
+    decstr_resets_the_shift: (1, 4, b"\x1b)0\x0e\x1b[!pq") => ["q   "] @ (0, 1);
+    decstr_resets_g1: (1, 4, b"\x1b)0\x1b[!p\x0eq") => ["q   "] @ (0, 1);
+    decstr_keeps_the_pending_wrap: (2, 4, b"abcd\x1b[!px") => ["abcd", "x   "] @ (1, 1);
+    decstr_keeps_the_alt_screen: (2, 3, b"ab\x1b[?1049h\x1b[Hzz\x1b[!py") => ["zzy", "   "] @ (0, 2);
+    decstr_then_leaving_the_alt_screen_restores_the_main: (2, 3, b"ab\x1b[?1049hzz\x1b[!p\x1b[?1049l") => ["ab ", "   "] @ (0, 2);
+    decstr_keeps_the_glyph_a_mark_joins: (1, 4, b"ab\x1b[!p\xcc\x81") => ["ab\u{301}  "] @ (0, 2);
+    decstr_keeps_the_rep_glyph: (1, 6, b"ab\x1b[!p\x1b[2b") => ["abbb  "] @ (0, 4);
+    // The VT510 manual resets the DECSC state to home and keeps the tab stops. libvterm keeps the saved
+    // cursor (DECRC lands at (1, 2)) and restores the default tab stops (`x` at column 8).
+    decstr_resets_the_saved_cursor: (3, 4, b"\x1b[2;3H\x1b7\x1b[!p\x1b[1;1H\x1b8x") => ["x   ", "    ", "    "] @ (0, 1);
+    decstr_keeps_the_tab_stops: (1, 12, b"\x1b[3g\x1b[!p\tx") => ["           x"] @ (0, 11);
 
     // --- private markers and intermediates (#776) ---
     xtmodkeys_is_not_sgr: (1, 3, b"\x1b[>4;2mx") => ["x  "] @ (0, 1);
@@ -518,6 +540,15 @@ fn rep_copies_take_the_current_pen() {
     let g = feed(1, 3, b"a\x1b[31m\x1b[b");
     assert_eq!(g.cell(0, 0).unwrap().1.fg, Color::Reset);
     assert_eq!(g.cell(0, 1).unwrap().1.fg, Color::AnsiValue(1));
+}
+
+/// DECSTR resets the pen and the key modes, and keeps DECSCNM (#1850).
+#[test]
+fn decstr_resets_the_pen_and_the_key_modes() {
+    let g = feed(1, 2, b"\x1b[1;2;31;44m\x1b[?1h\x1b=\x1b[!px");
+    assert_eq!(*g.cell(0, 0).unwrap().1, CellStyle::default());
+    assert_eq!(g.key_modes(), ruse_tui::term_grid::KeyModes::default());
+    assert!(feed(1, 2, b"\x1b[?5h\x1b[!p").reverse_screen());
 }
 
 /// DECSCNM is a flag the painter reads; RIS clears it (#1844).

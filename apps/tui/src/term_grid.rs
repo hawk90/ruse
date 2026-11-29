@@ -7,7 +7,7 @@
 //! (16 + bright colors, truecolor, bold/dim/italic/underline/blink/reverse/conceal); erase ED/EL; alt-screen
 //! (`?1049h/l`); IND/NEL/RI and SU/SD scrolling; scroll regions; insert/delete char/line; IRM (`4h`); REP
 //! (`rep.rs`); DECSCNM (`?5`); DECAWM (`?7`); the DEC special graphics charset (`charset.rs`); `?25` cursor
-//! visibility; settable tab stops (`tabs.rs`); DECALN; DECOM; answers to DA/DSR/CPR/DECRQM/OSC 10/11
+//! visibility; settable tab stops (`tabs.rs`); DECALN; DECSTR; DECOM; answers to DA/DSR/CPR/DECRQM/OSC 10/11
 //! queries (`reply.rs`). Deferred: the scrollback PAGING UI (rows accumulate here), mouse. `vte` decodes
 //! UTF-8 itself, so `print` receives `char`.
 
@@ -728,6 +728,27 @@ impl Grid {
         self.wrap_next = false;
     }
 
+    /// DECSTR (`CSI ! p`, #1850): reset the modes and the pen but keep the screen, the cursor position, a
+    /// pending wrap and the alternate screen, as libvterm (nvim 0.12.6 `:terminal`) and the VT510 manual
+    /// do. Reset: IRM, DECOM, DECAWM (set), DECTCEM (visible), DECCKM, DECKPAM, bracketed paste, the scroll
+    /// margins, the SGR pen, the charsets (G0/G1 ASCII, SI) and the DECSC state (DECRC then homes, as with
+    /// nothing saved). Kept: the tab stops and DECSCNM, which the VT510 table leaves alone (libvterm
+    /// resets the tab stops and keeps a saved cursor; the grid follows the DEC manual there).
+    fn soft_reset(&mut self) {
+        self.insert = false;
+        self.origin = false;
+        self.autowrap = true;
+        self.cursor_visible = true;
+        self.key_modes.app_cursor = false;
+        self.key_modes.app_keypad = false;
+        self.bracketed_paste = false;
+        self.scroll_top = 0;
+        self.scroll_bottom = self.rows - 1;
+        self.style = CellStyle::default();
+        self.charsets = charset::Charsets::default();
+        self.saved = None;
+    }
+
     fn full_reset(&mut self) {
         self.alt = None;
         self.style = CellStyle::default();
@@ -832,9 +853,9 @@ impl Perform for Grid {
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], _ignore: bool, action: char) {
         // The parser collects a private marker (`?`, `>`, `=`, `<`) and intermediate bytes (` `, `!`, `$`, …)
         // into `intermediates`. The only such forms handled are the queries (`reply.rs`), `CSI ? … h|l`
-        // (DECSET/DECRST) and XTMODKEYS (`CSI > … m|n`, #1743); any other is a different control and must
-        // not run as the plain CSI — `CSI > 4 ; 2 m` is not SGR underline, `CSI > 1 u` (kitty keyboard) is not
-        // restore-cursor (#776).
+        // (DECSET/DECRST), DECSTR (`CSI ! p`) and XTMODKEYS (`CSI > … m|n`, #1743); any other is a different
+        // control and must not run as the plain CSI — `CSI > 4 ; 2 m` is not SGR underline, `CSI > 1 u`
+        // (kitty keyboard) is not restore-cursor (#776).
         let ps: Vec<u16> = params.iter().flatten().copied().collect();
         if intermediates == b">" && matches!(action, 'm' | 'n') {
             self.set_modify_keys(&ps, action);
@@ -847,6 +868,10 @@ impl Perform for Grid {
             for &mode in &ps {
                 self.set_dec_mode(mode, action == 'h');
             }
+            return;
+        }
+        if intermediates == b"!" && action == 'p' {
+            self.soft_reset(); // DECSTR; any parameter is ignored, as in libvterm
             return;
         }
         if !intermediates.is_empty() {
@@ -1282,7 +1307,6 @@ mod tests {
             b"\x1b[?2J",        // DECSED, not ED
             b"\x1b[?2K",        // DECSEL, not EL
             b"\x1b[2 q",        // DECSCUSR, not a cursor move
-            b"\x1b[!p",         // DECSTR, not handled
             b"\x1b[>c",         // secondary DA
         ] {
             feed(&mut g, b"\x1b[1;1Hab");
