@@ -335,7 +335,11 @@ only in the **TUI backend lowering**, and no provider or core code emits termina
   pixel size, replacing slice 3a's fixed 2. The row-coordinate model (3a) already handles any height.
 - **Decode safety.** ruse has no image decoder: Kitty decodes PNG itself (`f=100`) and ruse sends the raw file
   bytes, reading the IHDR for dimensions. The on-disk read is capped at 16 MiB and any IO error is a soft
-  failure. A non-PNG format or a downsampled preview rung would need a bounded decode step (reject dimensions
+  failure. Only a regular file is opened (`stat` first, then a non-blocking open whose descriptor is checked
+  again), so a FIFO or a device named by an image link keeps the placeholder and never stalls the frame
+  (#1920). Today's cache (`image_files.rs`) keys each path by length + mtime: an unchanged file costs one
+  `stat` per frame and no open; the bytes are held only until the transmit takes them. The read still runs
+  on the UI thread. A non-PNG format or a downsampled preview rung would need a bounded decode step (reject dimensions
   above a megapixel cap before allocation).
 
 ### 8.5 Failure modes & testing
