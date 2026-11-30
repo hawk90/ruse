@@ -166,16 +166,34 @@ Measured rows W1, W4 and W5 come from geometry, not from list membership. A′ m
   under all of them (W5).
 - `draw_separators` draws the tiling dividers among the undocked rectangles as it does now. It adds one
   horizontal divider above the docked rectangle.
-- **Index-keyed sites (C7):** none of the 32 change meaning, because the cmdwin has a real index. These
-  window-list walkers are reviewed in slice 1. `window_count()` callers that mean "user windows" include the
-  `:q` last-window test, `abandon.rs:269` and `C-w` cycling. They read a new `tiled_count()`. `:q` and `:close`
-  in the cmdwin are routed to `close_docked` before the last-window logic runs (W8).
-  `close_windows_showing` and `only` never close the docked window; `:only` is E11 anyway (W10).
-  `window_buffers()` stays as it is, and its consumers skip `Scratch`.
+- **Index-keyed sites (C7):** none of the 32 change meaning, because the cmdwin has a real index.
+- **Window-list walkers.** These are reviewed in slice 1. Each one either reads a new `tiled_count()` (the
+  undocked windows) or cannot be reached while a dock exists:
+
+  | Site | What it counts | With a dock |
+  | --- | --- | --- |
+  | `core/workspace/windows.rs:112` `close_focused` | refuses the last window (`len() <= 1`) | counts `tiled_count()`; refuses the dock itself, which only `close_docked` closes |
+  | `core/workspace/windows.rs:134` `close_windows_showing` | loops while `len() > 1` | loops while `tiled_count() > 1` and skips the dock, so the last tiled window is repointed, not closed |
+  | `core/workspace/windows.rs:158` `only` | keeps the focused window | returns 0 while a dock exists; `:only` is E11 anyway (W10) |
+  | `ui/render/status.rs:45-46` `[win N/M]` | `focus() + 1` of `window_count()` | `M` is `tiled_count()`; the tag is left out while the dock is focused |
+  | `app/abandon.rs:182,185` `:q`/`:close` leave a window or the editor | `window_count() > 1` | not reached: the session routes `:q`/`:close` in the cmdwin to `close_docked` first (W8) |
+  | `app/abandon.rs:269` other modified windows | walks every index | skips the dock (a `Scratch` is never "modified" for the quit guard) |
+  | `app/session/normal_keys.rs:583` `{count}<C-w>w` | `focus_window(n - 1)` | refused by the focus rule (E11, W10) |
+  | `app/session/ex_exec.rs:128` scroll height | `window_count() == 1` | `tiled_count() == 1`; the cmdwin's own height comes from its rect |
+  | `app/session/ex_exec/files.rs:238` "file already shown" search | `0..window_count()` | not reached: E11 by the allowlist |
+  | `app/session/ex_exec/listings.rs:50` health `buffers:` | `window_count()` | unchanged (it reports windows; the dock counts while open) |
+  | `headless.rs:684` test helper | `0..window_count()` pane search | unchanged (its tests open no dock) |
+  | `window_buffers()` consumers | every window | unchanged; consumers skip `Scratch` |
+
+- **Close paths keep a tiled window (C8).** The close paths switch to `tiled_count()`. The alternative, closing
+  the dock first, would drop the user's edit in the cmdwin just because a background terminal exited. The core
+  invariant is "a dock exists only with at least one tiled window", checked in `assert_invariants`. A terminal
+  exit (`close_exited_terminals`, `ex_exec/shell.rs:170-183`) runs `close_windows_showing` and then
+  `remove_buffer`. If the terminal was in the last tiled window, that window is repointed to the alternate or a
+  new empty buffer, as today, and the dock stays.
 - **Return target (C8):** the docked window stores `prev: ViewId`, not an index. On close, focus goes to the
   window that shows `prev`. If that window closed meanwhile, focus goes to the last tiled window, the nearest
-  equivalent of nvim's `wp == NULL` fallback. A test closes a `:terminal` window while the cmdwin is open and
-  then `:q`s.
+  equivalent of nvim's `wp == NULL` fallback. The invariant above guarantees that one exists.
 
 **The status line (rendering).** ruse has no per-window status lines. It draws one global bar and divider
 rows, like nvim's `'laststatus'` 3. The cmdwin needs nothing new. The bar describes the focused window, which
@@ -230,16 +248,46 @@ nvim's rule is default-deny: a command without `EX_CMDWIN` gives E11. ruse enfor
    If this RFC's slice 2 lands before RFC-0033 slice 1a, a temporary generated list of the 305 flagged names
    is used. A test checks it against the pinned `ex_cmds.lua`. This gives `:only`, `:args`, `:e`, `:b`, `:bd`
    and `:help` E11 (W10), while `:cd` and `:w` pass (W10c, W10d).
-2. **Workspace guard.** Commands that carry the flag can still switch windows (`:wincmd w`), and many switches
-   are not Ex commands at all. So `Workspace` refuses any change of focused window or focused buffer while a
-   docked window is focused, other than `close_docked`. The guard covers `focus_buffer`, `cycle_buffer`,
-   `focus_window`, `focus_next`/`focus_prev`, `split` and `remove_buffer` of a shown buffer. It returns a
-   `Refused::Cmdwin` that the session reports as E11. That covers `<C-^>` and cross-buffer `<C-o>`/`<C-i>`
-   (W10b), `gf`, `<C-]>`, `'A`, `<C-w>` moves, LSP goto definition, a mouse focus change if one is handled,
-   and `:b N` naming the Scratch buffer itself. The callers today are `dispatch/open.rs`,
-   `lsp_coordinator.rs`, `emacs_files.rs`, `ex_exec/files.rs`, `ex_exec/shell.rs`, `ex_line.rs`,
-   `session/keys.rs`, `normal_keys.rs` and `buffer_picker.rs`. They need no change beyond reporting the
-   refusal, because the guard sits in core.
+2. **Workspace guard: a docked window pins focus.** Commands that carry the flag can still switch windows
+   (`:wincmd w`), and many switches are not Ex commands at all. So `Workspace` enforces one generic rule: **a
+   docked window pins focus.** While a dock exists, no method may change the focused window or the buffer it
+   shows, except `close_docked`. Core knows nothing about the cmdwin, history or E11.
+   - The focus movers return `#[must_use] Result<_, Refused::FocusPinned>`. They are `focus_buffer`,
+     `cycle_buffer`, `focus_window`, `focus_next`/`focus_prev` and `split`. Today `focus_buffer` returns a
+     `bool` that callers may ignore. The `Result` makes the compiler list every caller, and each one must
+     handle the refusal.
+   - `remove_buffer` of a buffer other than the dock's stays allowed, because a terminal exit needs it. It
+     repoints tiled windows in place and never moves focus. `remove_buffer` of the dock's own buffer is refused
+     (`:bd`, or `:b N` naming it).
+   - The session maps `FocusPinned` to E11 for moves the user starts. These are `<C-^>` and cross-buffer
+     `<C-o>`/`<C-i>` (W10b), `gf`, `<C-]>`, `'A`, the `<C-w>` moves including `{count}<C-w>w`, LSP goto
+     definition, and a mouse focus change if one is handled.
+
+   **Code that moves focus temporarily.** Three sites move focus and then move it back:
+   - `apply_workspace_edit` (`lsp_coordinator.rs:708-751`) serves rename, code-action apply and server
+     `workspace/applyEdit`. It focuses each file, applies that file's edits, then refocuses the original
+     buffer. If a focus move were refused and the edits applied anyway, they would land in the Scratch buffer.
+     **Chosen: the edits wait until the dock closes.**
+     - While `docked()` is set, `apply_pending` keeps `pending_rename`, `pending_server_edits` and the edits
+       of a selected code action in their queues. The server's `{applied}` reply waits with them.
+     - They run on the first `apply_pending` after `close_docked`.
+     - Deferral is safe: file buffers cannot change while focus is pinned. Every edit then targets the
+       Scratch buffer, and `<CR>` closes the dock before it runs anything. So a deferred edit still applies to
+       the text the server saw.
+     - The reply waits as long as the user stays in the cmdwin. If a server times out its `applyEdit`, it
+       reports a failure and the user re-runs the action. That case is a re-evaluation condition.
+     - Applying the edits by `DocumentId` without a focus change was rejected for now. It needs a new core
+       edit path for a document that is not focused, and a trace rule for it: RFC-0020 R6 records only the
+       focused document.
+   - `write_new_file` (`emacs_files.rs:423-449`) focuses the buffer to write, then restores focus. It is
+     Emacs-profile only, and the Emacs profile opens no dock. It still handles the `Result` like every caller:
+     on a refusal it writes nothing and reports why.
+   - The open helper (`dispatch/open.rs:69,129`) is used by `apply_workspace_edit` (deferred, above), by `:e`
+     (E11 by the allowlist) and by LSP goto (E11 by the guard).
+
+   The other focus movers are `session/keys.rs:264`, `ex_line.rs:653,686`, `ex_exec/files.rs:241`,
+   `ex_exec/shell.rs:148` (`:terminal`, which the allowlist also refuses), `normal_keys.rs:584` and
+   `buffer_picker.rs:48`. Each reports the refusal.
 
 ## Guide-level explanation
 
@@ -256,7 +304,8 @@ include `:e`, `:b`, `:only`, `<C-^>` and `<C-w>w`.
   - `add_scratch_buffer(bytes, name)`.
   - The retirement Effect.
   - `Window::dock`, `open_docked`, `close_docked`, `tiled_count`, `docked()`.
-  - The focus/buffer-switch guard with `Refused::Cmdwin`.
+  - The generic rule "a docked window pins focus": `#[must_use] Result<_, Refused::FocusPinned>` on every
+    focus mover, and `remove_buffer` refused for the dock's own buffer.
   - `open_docked` refuses a second dock, which the session reports as E1292.
 - **Frontend:**
   - `InputEngine` keeps only the open kind, plus `Feed::CmdwinAccept` and `accept_cmdwin_line`. Every other
@@ -275,13 +324,20 @@ Sizes include tests.
    - The retirement Effect, with frontend map pruning and the debug assert.
    - The E382 behavior for `:w` and the quit-guard/journal exemptions.
    - No user-visible change.
-1. **Slice 1, docked window and focus guard (~1,000).**
+1. **Slice 1, docked window and focus guard (~1,400; the `Result` change touches about 12 callers).**
    - `Window::dock`, `open_docked`/`close_docked` with the `ViewId` return target.
    - `tiled_count` and the window-list walkers reviewed above; `window_rects` and `draw_separators` for the
      dock.
-   - The Workspace switch guard and `Refused`.
+   - The "a docked window pins focus" rule, the `Result` on every focus mover, and every caller handling it.
+   - LSP edits deferred while a dock exists.
    - The alternate save/restore.
-   - Unit tests plus a layout snapshot test. No user-visible entry point yet; tests open the dock directly.
+   - Unit tests plus a layout snapshot test. There is no user-visible entry point yet; tests open the dock
+     directly. Planned tests:
+     - A terminal exit closes the last tiled window while a dock is open. The tiled window is repointed, the
+       dock stays, and `close_docked` returns focus to that window.
+     - An LSP rename response arrives while a dock is open. No edit lands in the Scratch buffer. The edits
+       apply to the files after `close_docked`, and the server reply is sent then.
+     - Each window-list walker in the Q1 table, with a dock present.
 2. **Slice 2, editable `q:`/`q/`/`q?` (~1,300).**
    - `q:` opens a docked Scratch window: seeding, `'cmdwinheight'` (W4), the gutter, the `[Command Line]`
      name.
@@ -316,7 +372,8 @@ The work is about the same either way.
 | --- | --- |
 | Every `focused()` caller sees the Scratch buffer while the cmdwin is open (status bar, LSP, disk watch, `%` register) | `Scratch` has no `Files` entry, so path-keyed consumers (LSP, journal, disk watch) skip it as they skip `[No Name]`. A test opens `q:` over an LSP-attached file and asserts no `didChange` |
 | Code that walks `windows` treats the dock as a tile | walkers are reviewed in slice 1. `tiled_count` replaces `window_count` where "user windows" is meant. `assert_invariants` keeps the dock last and unique |
-| A window closes on its own while the cmdwin is open | the return target is a `ViewId` with a fallback (C8). A test covers a terminal exit |
+| A window closes on its own while the cmdwin is open | close paths count `tiled_count()`, so a tiled window always remains, and the return target is a `ViewId` with a fallback (C8). A slice 1 test covers a terminal exit that closes the last tiled window |
+| An LSP edit arrives while the cmdwin is open | it waits until the dock closes, and so does the server's `applyEdit` reply. A slice 1 test covers a rename |
 | A wiped buffer per `q:` leaks `DocumentId`-keyed frontend state | the slice 0 retirement Effect, plus the debug assert from the design doc's §Retirement |
 | The alternate file changes | it is saved and restored around the window (W6e, W13b) |
 | Trace and replay see cmdwin keys | keys are traced as keys, and the window is deterministic from the ring. `trace_check.rs` records `(focused_view, focus)`, and both stay valid because the dock has an index. A replay test covers `q:` with an edit and `<CR>` |
@@ -398,14 +455,15 @@ bottom-docked window.
   (RFC-0032 R-E2). Then decide whether more than one dock may exist.
 - A Vim grammar lands: slice 4's filetype divergence closes.
 - RFC-0033's table lands without `EX_CMDWIN`: the temporary generated list stays until it is added.
+- A language server times out a deferred `workspace/applyEdit`: apply the edits by `DocumentId` without a focus
+  change, with a trace rule for documents that are not focused.
 
 ## Open questions
 
 1. Should `'cmdwinheight'` be user-only, or also allowed in the workspace config? Proposed: the same scope as
    the other display options.
-2. Should the guard live on `Workspace` (proposed), or in the session's dispatch? Core placement covers
-   non-Ex callers such as LSP goto with no per-caller change. The session placement keeps core unaware of the
-   cmdwin.
+2. Resolved at re-review: the guard lives on `Workspace` as the generic rule "a docked window pins focus",
+   with no cmdwin knowledge in core. The session maps the refusal to E11.
 
 ## D-record draft
 
@@ -421,7 +479,10 @@ bottom-docked window.
     through a retirement Effect.
   - `<CR>` closes the window first, restoring focus to a `ViewId` return target and the saved alternate file.
     It then runs the line through the `:`/`/` prompt accept path, not the `:normal` driven executor.
-  - E11 is an `EX_CMDWIN` allowlist plus a Workspace guard on focus and buffer switches.
+  - E11 is an `EX_CMDWIN` allowlist plus a generic core rule, "a docked window pins focus". Every focus
+    mover returns a `#[must_use]` Result, and the session maps the refusal to E11.
+  - LSP workspace edits wait until the dock closes.
+  - Close paths count only tiled windows, so a tiled window always remains.
 - Consequences:
   - RFC-0033's table carries `EX_CMDWIN`.
   - RFC-0032 slice 5 (`'cedit'`) opens this window.
