@@ -10,6 +10,7 @@ pub mod codec;
 pub mod model;
 pub mod protocol;
 pub mod snippet;
+pub(crate) mod writer;
 
 pub use client::LspClient;
 pub use model::{counts, Diag};

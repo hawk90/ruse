@@ -5,16 +5,17 @@
 
 use std::io::BufReader;
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 
 use serde_json::{json, Value};
 
-use super::codec::{spawn_reader, write_message};
+use super::codec::spawn_reader;
 use super::protocol::{
     did_change_params, did_open_params, initialize_params, PublishDiagnosticsParams,
 };
+use super::writer::{coalesce_key, Sent, Writer};
 
 pub struct LspClient {
     child: Child,
@@ -22,13 +23,19 @@ pub struct LspClient {
     server: String,
     /// The server ended on its own and that was logged (#966).
     exited: bool,
-    stdin: ChildStdin,
+    /// The server's stdin, written by its own thread through a bounded queue (#1930).
+    writer: Writer,
+    /// The queue filled because the server stopped reading (#1930): a message was dropped, so the server's
+    /// view of the documents is stale; nothing more is sent for the session (logged once as `degrade`).
+    degraded: bool,
     rx: Receiver<Value>,
     reader: Option<JoinHandle<()>>,
     next_id: i64,
     init_id: i64,
     ready: bool,
-    /// Notifications (didOpen/didChange) issued before `initialized` — flushed once the server is ready.
+    /// Notifications (didOpen/didChange) issued before `initialized` — flushed once the server is ready. A
+    /// full-text `didChange` replaces a pending one for the same document (#1930), so a server that never
+    /// answers `initialize` holds at most one copy of each document here.
     pending: Vec<Value>,
 }
 
@@ -61,7 +68,8 @@ impl LspClient {
             child,
             server,
             exited: false,
-            stdin,
+            writer: Writer::spawn(stdin),
+            degraded: false,
             rx,
             reader: Some(reader),
             next_id: 1,
@@ -73,8 +81,16 @@ impl LspClient {
         Some(client)
     }
 
+    /// Queue `msg` for the writer thread; never blocks on the server. Once the queue has filled, the client
+    /// is degraded and sends nothing more.
     fn send(&mut self, msg: &Value) {
-        let _ = write_message(&mut self.stdin, msg);
+        if self.degraded {
+            return;
+        }
+        if self.writer.send(msg) == Sent::Full {
+            self.degraded = true;
+            crate::log::degrade("lsp", "write_queue_full", "");
+        }
     }
 
     /// Send a request, returning its id (correlate the reply via [`Polled::responses`]).
@@ -91,6 +107,10 @@ impl LspClient {
         if self.ready {
             self.send(&msg);
         } else {
+            if let Some(key) = coalesce_key(&msg) {
+                self.pending
+                    .retain(|p| coalesce_key(p).as_deref() != Some(key.as_str()));
+            }
             self.pending.push(msg);
         }
     }
@@ -152,7 +172,7 @@ impl LspClient {
         self.ready = true;
         self.send(&json!({"jsonrpc":"2.0","method":"initialized","params":{}}));
         for msg in std::mem::take(&mut self.pending) {
-            let _ = write_message(&mut self.stdin, &msg);
+            self.send(&msg);
         }
     }
 }
@@ -215,13 +235,13 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
 
 impl Drop for LspClient {
     fn drop(&mut self) {
-        // Best-effort graceful shutdown, then ensure the child is gone and the reader thread joined.
+        // Best-effort graceful shutdown, then ensure the child is gone and the reader thread joined. The two
+        // messages are only queued (#1930): a server that stopped reading cannot block this, and the kill
+        // makes a write still blocked on its stdin fail, which ends the writer thread.
         let id = self.next_id;
-        let _ = write_message(
-            &mut self.stdin,
-            &json!({"jsonrpc":"2.0","id":id,"method":"shutdown"}),
-        );
-        let _ = write_message(&mut self.stdin, &json!({"jsonrpc":"2.0","method":"exit"}));
+        self.send(&json!({"jsonrpc":"2.0","id":id,"method":"shutdown"}));
+        self.send(&json!({"jsonrpc":"2.0","method":"exit"}));
+        self.writer.close();
         let _ = self.child.kill();
         let _ = self.child.wait();
         if !self.exited {
@@ -236,6 +256,85 @@ impl Drop for LspClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1930: before `initialize` is answered, repeated full-text changes leave one pending entry per
+    /// document (behind its `didOpen`), so a server that never answers holds a bounded amount.
+    #[cfg(unix)]
+    #[test]
+    fn pending_changes_keep_one_entry_per_document() {
+        let mut silent = Command::new("sh");
+        silent.args(["-c", "exec cat >/dev/null"]);
+        let mut c = LspClient::spawn(silent, "file:///").expect("sh starts");
+        let text = "x".repeat(64 * 1024);
+        c.did_open("file:///a.rs", "rust", 1, &text);
+        c.did_open("file:///b.rs", "rust", 1, &text);
+        for v in 2..102 {
+            c.did_change("file:///a.rs", v, &text);
+            c.did_change("file:///b.rs", v, &text);
+        }
+        let methods: Vec<(&str, i64)> = c
+            .pending
+            .iter()
+            .map(|m| {
+                (
+                    m["method"].as_str().unwrap_or_default(),
+                    m["params"]["textDocument"]["version"].as_i64().unwrap_or(0),
+                )
+            })
+            .collect();
+        assert_eq!(
+            methods,
+            vec![
+                ("textDocument/didOpen", 1),
+                ("textDocument/didOpen", 1),
+                ("textDocument/didChange", 101),
+                ("textDocument/didChange", 101),
+            ]
+        );
+    }
+
+    /// #1930: a server that answers `initialize` and then never reads its stdin does not block the editor:
+    /// sending documents far larger than the pipe buffer, and dropping the client, finish well before the
+    /// server would exit on its own (a blocking write would wait the full 60 s; the bound leaves room for a
+    /// loaded runner serializing 1 MiB messages in a debug build).
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_stops_reading_never_blocks_the_editor() {
+        let reply = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+        let script = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'; exec sleep 60",
+            reply.len()
+        );
+        let mut stalled = Command::new("sh");
+        stalled.args(["-c", &script]);
+        let mut c = LspClient::spawn(stalled, "file:///").expect("sh starts");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !c.ready && std::time::Instant::now() < until {
+            c.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(c.ready, "initialize answered");
+        let text = "y".repeat(1024 * 1024);
+        let start = std::time::Instant::now();
+        c.did_open("file:///big.rs", "rust", 1, &text);
+        for v in 2..20 {
+            c.did_change("file:///big.rs", v, &text);
+            c.poll();
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "sending blocked for {:?}",
+            start.elapsed()
+        );
+        assert!(!c.degraded, "coalesced changes stay under the bound");
+        let start = std::time::Instant::now();
+        drop(c);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "drop blocked for {:?}",
+            start.elapsed()
+        );
+    }
 
     /// A server that cannot start, one that dies on its own, and one the editor stops are each logged
     /// (#966), by program name only.

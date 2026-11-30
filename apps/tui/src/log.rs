@@ -366,7 +366,7 @@ pub(crate) fn lsp_frame_error() {
 }
 
 /// `degrade`: a feature dropped to a lower level instead of failing (INV-CAP-DEGRADE). `component` is what
-/// degraded (`syntax`, `terminal`, `config` in safe mode), `reason` a fixed word for why, `ext` the file type when it applies.
+/// degraded (`syntax`, `terminal`, `lsp`, `config` in safe mode), `reason` a fixed word for why, `ext` the file type when it applies.
 pub(crate) fn degrade(component: &str, reason: &str, ext: &str) {
     tracing::warn!(event = "degrade", component, reason, ext);
 }
