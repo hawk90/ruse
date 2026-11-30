@@ -408,7 +408,8 @@ features:
     # input/cmdline.rs; <BS>/<Del> on an empty line abandon it. #1593: C-r = reads an expression on a `=`
     # prompt (the line set aside) and inserts the ruse_core::eval_expr result at the caret, with the error
     # `"=` gives when it fails; <Esc> on the prompt keeps the line. No `=` history yet. #609: Ex command words resolve through one
-    # abbreviation table (input/ex_cmd.rs, nvim's fullcommand() minima) and :silent[!]/:unsilent/:verbose/
+    # lookup over nvim's whole Ex table (input/ex_resolve.rs; input/ex_table.rs generated from the pinned ex_cmds.lua,
+    # RFC-0033 slice 1a; input/ex_cmd.rs lists the implemented ones) and :silent[!]/:unsilent/:verbose/
     # :noautocmd modifiers precede a command. Census rows stay unclassified (whole-surface lock).
     # #609 (v0.1.5; input/ex_extra.rs, app/ex_print.rs, app/ex_more.rs): the print family :p/:l/:nu/:#
     # with [count] [flags], :z[!][+-^.=][count], :=, :g/pat/p, and the :s p/#/l flags show their lines

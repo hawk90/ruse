@@ -4,120 +4,116 @@
 //!
 //! Neovim resolves a word to the FIRST command in its table that it is a prefix of (`find_ex_command`), so
 //! every command has a shortest accepted abbreviation and every longer prefix of its name resolves to it
-//! too. [`COMMANDS`] records that shortest length for each command ruse implements, measured with
-//! nvim v0.12.6's `fullcommand()`; a word shorter than it belongs to another command (`:s` is
-//! `:substitute`, `:sig` is `:sign`), which ruse does not implement, so it stays unknown (E492).
+//! too. The word is looked up in nvim's whole table ([`super::ex_resolve`], RFC-0033, D-074); a word that
+//! names a command ruse does not implement (`:s` is `:substitute`, `:ca` is `:cabbrev`) stays as typed, so
+//! it ends unknown (E492) instead of reaching another command's parser.
 
 use std::borrow::Cow;
 
-/// One implemented command: its full Vim name, the shortest abbreviation nvim accepts for it, and the
-/// spelling the ex parsers in `ex.rs` match.
-struct ExCommand {
-    name: &'static str,
-    min: usize,
-    canonical: &'static str,
-}
+use super::ex_resolve;
 
-const fn cmd(name: &'static str, min: usize, canonical: &'static str) -> ExCommand {
-    ExCommand {
-        name,
-        min,
-        canonical,
-    }
-}
+#[cfg(test)]
+mod resolver_tests;
 
-/// The implemented Vim commands with nvim v0.12.6's minimal abbreviations (`fullcommand()` probe).
-const COMMANDS: &[ExCommand] = &[
-    cmd("write", 1, "w"),
-    cmd("quit", 1, "q"),
-    cmd("wq", 2, "wq"),
-    cmd("xit", 1, "x"),
-    cmd("exit", 3, "exit"),
-    cmd("qall", 2, "qa"),
-    cmd("update", 2, "update"),
-    cmd("saveas", 3, "saveas"),
-    cmd("wall", 2, "wall"),
-    cmd("wqall", 3, "wqall"),
-    cmd("xall", 2, "xall"),
-    cmd("quitall", 5, "qa"),
-    cmd("hide", 3, "hide"),
-    cmd("split", 2, "split"),
-    cmd("vsplit", 2, "vsplit"),
-    cmd("close", 3, "close"),
-    cmd("only", 2, "only"),
-    cmd("terminal", 2, "terminal"),
-    cmd("registers", 3, "registers"),
-    cmd("display", 2, "display"),
-    cmd("digraphs", 3, "digraphs"),
-    cmd("marks", 5, "marks"),
-    cmd("jumps", 2, "jumps"),
-    cmd("changes", 7, "changes"),
-    cmd("ascii", 2, "ascii"),
-    cmd("nohlsearch", 3, "nohlsearch"),
-    cmd("checkhealth", 3, "checkhealth"),
-    cmd("checktime", 6, "checktime"),
-    cmd("edit", 1, "edit"),
-    cmd("enew", 3, "enew"),
-    cmd("ls", 2, "ls"),
-    cmd("buffers", 7, "buffers"),
-    cmd("files", 5, "files"),
-    cmd("bnext", 2, "bnext"),
-    cmd("bNext", 2, "bprevious"),
-    cmd("bprevious", 2, "bprevious"),
-    cmd("bdelete", 2, "bdelete"),
-    cmd("buffer", 1, "buffer"),
-    cmd("lmap", 2, "lmap"),
-    cmd("lunmap", 2, "lunmap"),
-    cmd("cquit", 2, "cquit"),
-    cmd("read", 1, "read"),
-    cmd("delete", 1, "delete"),
-    cmd("yank", 1, "yank"),
-    cmd("join", 1, "join"),
-    cmd("move", 1, "move"),
-    cmd("copy", 2, "copy"),
-    cmd("t", 1, "t"),
-    cmd("put", 2, "put"),
-    cmd("sort", 3, "sort"),
-    cmd("set", 2, "set"),
-    cmd("setlocal", 4, "setlocal"),
-    cmd("setglobal", 4, "setglobal"),
-    cmd("options", 2, "options"),
-    cmd("earlier", 2, "earlier"),
-    cmd("later", 3, "later"),
-    cmd("substitute", 1, "s"),
-    cmd("global", 1, "g"),
-    cmd("vglobal", 1, "v"),
-    cmd("normal", 4, "normal"),
-    cmd("trust", 3, "trust"),
+/// The nvim commands ruse implements: each one's full name (a row of `EX_TABLE`) and the spelling the ex
+/// parsers in `ex.rs` match. Lookup and the shortest abbreviation come from the table (RFC-0033 slice 1a);
+/// this list only says which commands have a parser.
+const IMPLEMENTED: &[(&str, &str)] = &[
+    ("write", "w"),
+    ("quit", "q"),
+    ("wq", "wq"),
+    ("xit", "x"),
+    ("exit", "exit"),
+    ("qall", "qa"),
+    ("update", "update"),
+    ("saveas", "saveas"),
+    ("wall", "wall"),
+    ("wqall", "wqall"),
+    ("xall", "xall"),
+    ("quitall", "qa"),
+    ("hide", "hide"),
+    ("split", "split"),
+    ("vsplit", "vsplit"),
+    ("close", "close"),
+    ("only", "only"),
+    ("terminal", "terminal"),
+    ("registers", "registers"),
+    ("display", "display"),
+    ("digraphs", "digraphs"),
+    ("marks", "marks"),
+    ("jumps", "jumps"),
+    ("changes", "changes"),
+    ("ascii", "ascii"),
+    ("nohlsearch", "nohlsearch"),
+    ("checkhealth", "checkhealth"),
+    ("checktime", "checktime"),
+    ("edit", "edit"),
+    ("enew", "enew"),
+    ("ls", "ls"),
+    ("buffers", "buffers"),
+    ("files", "files"),
+    ("bnext", "bnext"),
+    ("bNext", "bprevious"),
+    ("bprevious", "bprevious"),
+    ("bdelete", "bdelete"),
+    ("buffer", "buffer"),
+    ("lmap", "lmap"),
+    ("lunmap", "lunmap"),
+    ("cquit", "cquit"),
+    ("read", "read"),
+    ("delete", "delete"),
+    ("yank", "yank"),
+    ("join", "join"),
+    ("move", "move"),
+    ("copy", "copy"),
+    ("t", "t"),
+    ("put", "put"),
+    ("sort", "sort"),
+    ("set", "set"),
+    ("setlocal", "setlocal"),
+    ("setglobal", "setglobal"),
+    ("options", "options"),
+    ("earlier", "earlier"),
+    ("later", "later"),
+    ("substitute", "s"),
+    ("global", "g"),
+    ("vglobal", "v"),
+    ("normal", "normal"),
+    ("trust", "trust"),
     // #609: the print family, `:retab` and the Insert starters.
-    cmd("print", 1, "print"),
-    cmd("list", 1, "list"),
-    cmd("number", 2, "number"),
-    cmd("z", 1, "z"),
-    cmd("retab", 3, "retab"),
-    cmd("startinsert", 4, "startinsert"),
-    cmd("startreplace", 6, "startreplace"),
-    cmd("startgreplace", 6, "startgreplace"),
-    cmd("stopinsert", 5, "stopinsert"),
+    ("print", "print"),
+    ("list", "list"),
+    ("number", "number"),
+    ("z", "z"),
+    ("retab", "retab"),
+    ("startinsert", "startinsert"),
+    ("startreplace", "startreplace"),
+    ("startgreplace", "startgreplace"),
+    ("stopinsert", "stopinsert"),
     // #988: suspend to the shell.
-    cmd("stop", 2, "stop"),
-    cmd("suspend", 3, "suspend"),
+    ("stop", "stop"),
+    ("suspend", "suspend"),
     // #610: the working directory and the file name.
-    cmd("pwd", 2, "pwd"),
-    cmd("cd", 2, "cd"),
-    cmd("chdir", 3, "cd"),
-    cmd("file", 1, "file"),
-    cmd("find", 3, "find"),
-    cmd("sfind", 2, "sfind"),
-    cmd("drop", 2, "drop"),
-    cmd("visual", 2, "visual"),
+    ("pwd", "pwd"),
+    ("cd", "cd"),
+    ("chdir", "cd"),
+    ("file", "file"),
+    ("find", "find"),
+    ("sfind", "sfind"),
+    ("drop", "drop"),
+    ("visual", "visual"),
     // #1141: the fold commands.
-    cmd("fold", 2, "fold"),
-    cmd("foldopen", 5, "foldopen"),
-    cmd("foldclose", 5, "foldclose"),
-    cmd("folddoopen", 5, "folddoopen"),
-    cmd("folddoclosed", 7, "folddoclosed"),
+    ("fold", "fold"),
+    ("foldopen", "foldopen"),
+    ("foldclose", "foldclose"),
+    ("folddoopen", "folddoopen"),
+    ("folddoclosed", "folddoclosed"),
 ];
+
+/// nvim commands ruse answers with only a fixed error, kept apart from [`IMPLEMENTED`] so that the census
+/// and `:` completion do not count them as implemented: `:sig[n]` alone is `E471` (its `NEEDARG` flag),
+/// anything else on its line falls through to `E492` as before. Slice 3a's generic `NEEDARG` check replaces it.
+const STUB: &[&str] = &["sign"];
 
 /// ruse's own commands (no Vim counterpart). Matched by exact spelling and never abbreviated, so they
 /// cannot shadow a Vim abbreviation: none of these is a word nvim resolves (`:ca` is `:cabbrev` in nvim,
@@ -199,9 +195,9 @@ pub struct ExModifiers {
 /// Every command name `:` completion offers (`:help cmdline-completion`, #613): the implemented Vim
 /// commands' full names, ruse's own commands and the modifiers, unsorted.
 pub(crate) fn command_names() -> impl Iterator<Item = &'static str> {
-    COMMANDS
+    IMPLEMENTED
         .iter()
-        .map(|c| c.name)
+        .map(|c| c.0)
         .chain(RUSE_COMMANDS.iter().copied())
         .chain(MODIFIERS.iter().map(|m| m.0))
 }
@@ -213,7 +209,7 @@ pub(crate) fn full_command_name(word: &str) -> Option<&'static str> {
         .iter()
         .copied()
         .find(|&c| c == word)
-        .or_else(|| lookup(word).map(|c| c.name))
+        .or_else(|| lookup(word).map(|c| c.0))
 }
 
 /// Whether `word` is a command modifier (`:sil`, `:verbose`, …).
@@ -248,38 +244,38 @@ pub(crate) fn range_len(s: &str) -> usize {
     i
 }
 
-/// Vim's `:s` exception (`find_ex_command`): `s` directly followed by `c`, `g`, `i`, `I` or `r` is
-/// `:substitute` with flags (`:sg`, `:sI`), except where that spells another command — `:sc[riptnames]`,
-/// `:scs[cope]`, `:sre[wind]`, `:sim[alt]`, `:sig[n]`, `:sil[ent]`.
-fn is_substitute_with_flags(word: &[u8]) -> bool {
-    let at = |i: usize| word.get(i).copied().unwrap_or(0);
-    at(0) == b's'
-        && match at(1) {
-            b'c' => {
-                at(2) == 0
-                    || (at(2) != b's'
-                        && at(2) != b'r'
-                        && (at(3) == 0 || (at(3) != b'i' && at(4) != b'p')))
-            }
-            b'g' | b'I' => true,
-            b'i' => !matches!(at(2), b'm' | b'l' | b'g'),
-            b'r' => at(2) != b'e',
-            _ => false,
-        }
-}
-
-/// Whether the command word `word` is `:s` with its flags glued on (`:sg`, `:sI`; see
-/// [`is_substitute_with_flags`]).
+/// Whether the command word `word` is `:s` with its flags glued on (`:sg`, `:sI`): Vim's `:s` exception in
+/// `find_ex_command` ([`ex_resolve::is_one_letter_substitute`]).
 pub(crate) fn is_substitute_word(word: &str) -> bool {
-    is_substitute_with_flags(word.as_bytes())
+    ex_resolve::is_one_letter_substitute(word.as_bytes())
 }
 
-/// The full name of the command `word` abbreviates, among the implemented ones, with its canonical
-/// spelling.
-fn lookup(word: &str) -> Option<&'static ExCommand> {
-    COMMANDS
-        .iter()
-        .find(|c| word.len() >= c.min && c.name.starts_with(word))
+/// The nvim command the whole of `word` names (not `:k{x}`, `:s{flags}` or `:d{l,p}`, whose name is only
+/// part of the word), as its full name.
+fn whole_word_command(word: &str) -> Option<&'static str> {
+    match ex_resolve::resolve(word) {
+        Some((id, len)) if len == word.len() => Some(id.def().name),
+        _ => None,
+    }
+}
+
+/// The implemented command `word` abbreviates: its full name and the spelling the ex parsers match.
+fn lookup(word: &str) -> Option<&'static (&'static str, &'static str)> {
+    let name = whole_word_command(word)?;
+    IMPLEMENTED.iter().find(|c| c.0 == name)
+}
+
+/// Whether the trimmed ex line `line` is a [`STUB`] command's word alone (`:sig`, `:sign`) and that command
+/// needs an argument, so the line is `E471: Argument required`.
+pub(crate) fn is_bare_stub(line: &str) -> bool {
+    if line.is_empty() || !line.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    whole_word_command(line).is_some_and(|name| {
+        STUB.contains(&name)
+            && ex_resolve::CmdId::named(name)
+                .is_some_and(|id| id.def().flags & ex_resolve::flag::NEEDARG != 0)
+    })
 }
 
 /// The command word of `line` after its range: the run of letters, or `None` for a non-letter command
@@ -301,12 +297,12 @@ pub fn resolve_command_word(line: &str) -> Cow<'_, str> {
         return Cow::Borrowed(line);
     };
     let word = &line[start..end];
-    if RUSE_COMMANDS.contains(&word) || is_substitute_with_flags(word.as_bytes()) {
+    if RUSE_COMMANDS.contains(&word) || is_substitute_word(word) {
         return Cow::Borrowed(line);
     }
     match lookup(word) {
-        Some(c) if c.canonical != word => {
-            Cow::Owned(format!("{}{}{}", &line[..start], c.canonical, &line[end..]))
+        Some(&(_, canonical)) if canonical != word => {
+            Cow::Owned(format!("{}{}{}", &line[..start], canonical, &line[end..]))
         }
         _ => Cow::Borrowed(line),
     }

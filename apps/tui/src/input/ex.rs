@@ -599,8 +599,11 @@ const INVALID_RANGE: &str = "E16: Invalid range";
 pub fn parse_ex(line: &str) -> Ex {
     // Any accepted abbreviation of the command word becomes the one spelling the parsers below match
     // (`:wr` → `:w`, `:del` → `:delete`, #609).
-    let resolved = super::ex_cmd::resolve_command_word(line);
-    let line = &*resolved;
+    parse_resolved(&super::ex_cmd::resolve_command_word(line))
+}
+
+/// [`parse_ex`] after the command word has been rewritten to its canonical spelling.
+pub(crate) fn parse_resolved(line: &str) -> Ex {
     // `:[range]normal[!] {keys}` is parsed FIRST, on the RAW line: everything after the one delimiting space
     // is the verbatim key payload, so a trailing space in the keys must survive the `line.trim()` below.
     if let Some(ex) = parse_normal(line) {
@@ -655,9 +658,10 @@ pub fn parse_ex(line: &str) -> Ex {
         "bd" | "bdelete" => Ex::BufferDelete { force: false },
         "bd!" | "bdelete!" => Ex::BufferDelete { force: true },
         "b#" | "buffer#" => Ex::Buffer(BufTarget::Alternate),
-        // `:sign` with no argument (nvim reads `:sig` as `:sign`, not as `:s` with the `ig` flags); ruse
-        // has no signs, so every other `:sign` line stays unknown.
-        "sig" | "sign" => Ex::Fail(ARGUMENT_REQUIRED.into()),
+        // `:sign` with no argument (nvim reads `:sig` as `:sign`, not as `:s` with the `ig` flags): a `STUB`
+        // command whose table row needs an argument. ruse has no signs, so every other `:sign` line stays
+        // unknown.
+        l if super::ex_cmd::is_bare_stub(l) => Ex::Fail(ARGUMENT_REQUIRED.into()),
         // `:lmap`/`:lunmap` (F-027), then `:b {n}`, `:trace save`, `:[range]s///`, `:[range]g//` — each
         // returns `None`/falls through to the next so an unrecognised line lands on `Ex::Unknown`.
         _ => {
