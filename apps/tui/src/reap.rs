@@ -12,7 +12,8 @@
 //!
 //! [`end`] runs an escalation on the calling thread; [`end_in_background`] sends the first signal and hands
 //! the rest to one process-wide reaper thread, so closing a terminal never waits on its child (#1775).
-//! [`finish_background`] waits for that thread at exit. [`end_group`] (a cancelled `:!`, #1787) returns
+//! [`finish_background`] waits for that thread at exit, and [`hurry_background`] first cuts short the
+//! graces that only wait on a hangup (#1910). [`end_group`] (a cancelled `:!`, #1787) returns
 //! once the group leader exits and leaves the SIGKILL of what is left of its group, at the end of the grace,
 //! to that thread.
 //!
@@ -239,6 +240,15 @@ pub(crate) fn end_in_background(pid: libc::pid_t, escalation: &'static Escalatio
     }
 }
 
+/// At exit (#1910): every child handed to the reaper whose running step sent `signal` (and every child
+/// handed off later) has that step's grace cut to at most `floor` from now, so the reaper moves it to its
+/// next step then instead of when the full grace runs out. A grace is never lengthened, steps that sent
+/// another signal keep theirs, and a child that exits in the meantime is reaped without being signalled
+/// again ([`signal`] only reaches an unreaped child). Stays in force for the rest of the process.
+pub(crate) fn hurry_background(signal: libc::c_int, floor: Duration) {
+    reaper::hurry(signal, floor);
+}
+
 /// Wait (at most `limit`) for every child handed to the reaper to be reaped or given up on. Called once
 /// at exit, so no child outlives the editor (#1775).
 pub(crate) fn finish_background(limit: Duration) {
@@ -278,6 +288,13 @@ mod reaper {
     static PENDING: Mutex<usize> = Mutex::new(0);
     /// Signalled whenever `PENDING` drops.
     static IDLE: Condvar = Condvar::new();
+    /// Set by [`hurry`] at exit: a step that sent this signal waits at most this long from now (#1910).
+    static HURRY: Mutex<Option<(libc::c_int, Duration)>> = Mutex::new(None);
+
+    /// Cut short every grace that follows `signal` to at most `floor` from now (see `hurry_background`).
+    pub(super) fn hurry(signal: libc::c_int, floor: Duration) {
+        *HURRY.lock().unwrap_or_else(PoisonError::into_inner) = Some((signal, floor));
+    }
 
     /// Give `pid` to the reaper. `false` when there is no reaper thread, so the caller must end it itself.
     pub(super) fn hand_off(pid: libc::pid_t, escalation: &'static Escalation) -> bool {
@@ -372,6 +389,7 @@ mod reaper {
                 Err(RecvTimeoutError::Disconnected) => std::thread::sleep(POLL),
             }
             let now = Instant::now();
+            let hurry = *HURRY.lock().unwrap_or_else(PoisonError::into_inner);
             children.retain_mut(|c| {
                 if c.held {
                     if now < c.deadline {
@@ -385,6 +403,12 @@ mod reaper {
                 if !matches!(try_reap(c.pid), Ok(None)) {
                     done();
                     return false;
+                }
+                if let Some((sig, floor)) = hurry {
+                    if c.escalation.get(c.step).is_some_and(|s| s.signal == sig) {
+                        // The earliest cut wins: `now` only grows, so a later pass never extends it.
+                        c.deadline = c.deadline.min(now + floor);
+                    }
                 }
                 if now < c.deadline {
                     return true;
