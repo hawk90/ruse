@@ -123,8 +123,12 @@ pub(crate) enum Silence {
     All,
 }
 
+/// The most rows one output keeps (the `:messages` cap); the rest is dropped with a `(N more lines)` row,
+/// a guard against a runaway `:!` (RFC-0027 §Failure modes). nvim has no such cap.
+pub(crate) const OUTPUT_CAP: usize = 10_000;
+
 /// The status line's message, its kind, and the history it feeds.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Status {
     text: String,
     kind: Option<Kind>,
@@ -133,6 +137,39 @@ pub(crate) struct Status {
     serial: u64,
     silence: Silence,
     history: History,
+    /// The command line being run (`:ls`, with its `:`), while it runs: the first row of its output, and
+    /// of the last output a message it gives leaves (RFC-0027 §3).
+    typed: Option<String>,
+    /// The command line that ran and gave no message (`:set ts=4`, `/def`): nvim leaves it on the message
+    /// row (E45). Shown only on `'cmdheight'` rows of their own, never a message, cleared by the next.
+    residue: Option<String>,
+    /// The message is shell output: it is shown from its end, as nvim shows `:!` output (E18).
+    from_end: bool,
+    /// The last output `g<` shows again (RFC-0027 §4.2): the rows of the last message, the typed command
+    /// line first when one gave it. `last_hidden` of them (the typed row of a message that was not output)
+    /// are not on the screen when the message is.
+    last: Vec<String>,
+    last_hidden: usize,
+    /// `'more'`: when off, output is not kept for `g<` (nvim v0.12.6, E26).
+    more: bool,
+}
+
+impl Default for Status {
+    fn default() -> Status {
+        Status {
+            text: String::new(),
+            kind: None,
+            serial: 0,
+            silence: Silence::Off,
+            history: History::default(),
+            typed: None,
+            residue: None,
+            from_end: false,
+            last: Vec::new(),
+            last_hidden: 0,
+            more: true,
+        }
+    }
 }
 
 impl Status {
@@ -148,8 +185,14 @@ impl Status {
     /// Give `text` as a message of `kind`: show it, and keep it in the history when its kind is kept and
     /// no `:silent` hides it. An empty text clears the line.
     pub(crate) fn set(&mut self, kind: Kind, text: impl Into<String>) {
-        let text = text.into();
+        self.give_rows(kind, text.into(), false);
+    }
+
+    /// [`Status::set`], `output` saying whether `text` already starts with the typed command line.
+    fn give_rows(&mut self, kind: Kind, text: String, output: bool) {
         self.serial += 1;
+        self.residue = None;
+        self.from_end = false;
         if text.is_empty() {
             self.text.clear();
             self.kind = None;
@@ -167,8 +210,100 @@ impl Status {
         if self.silence != Silence::All {
             crate::log::message(kind, &text);
         }
+        // nvim keeps what it shows for `g<`, the command line that gave it first, but not under
+        // `'nomore'` (E26) or `:silent`.
+        if self.more && self.silence == Silence::Off {
+            let typed = self.typed.as_ref().filter(|_| !output);
+            self.last_hidden = usize::from(typed.is_some());
+            self.last = typed
+                .cloned()
+                .into_iter()
+                .chain(text.split('\n').map(str::to_string))
+                .collect();
+        }
         self.text = text;
         self.kind = Some(kind);
+    }
+
+    /// Give `rows` as output (RFC-0027 §3): the typed command line, when one is running, as the first row,
+    /// then the rows, paged from the top when they are taller than the screen. Not kept in `:messages`.
+    pub(crate) fn output(&mut self, rows: Vec<String>) {
+        let mut all: Vec<String> = self.typed.iter().cloned().collect();
+        let room = OUTPUT_CAP.saturating_sub(all.len());
+        let more = rows.len().saturating_sub(room);
+        all.extend(rows.into_iter().take(room));
+        if more > 0 {
+            all.push(format!("({more} more lines)"));
+        }
+        self.give_rows(Kind::Echo, all.join("\n"), true);
+    }
+
+    /// [`Status::output`] of a shell command (`:!`, `:w !`): shown from its end, as nvim v0.12.6 shows it
+    /// (E18: not paged on the way out; the hit-enter prompt scrolls back into it).
+    pub(crate) fn shell_output(&mut self, rows: Vec<String>) {
+        self.output(rows);
+        self.from_end = true;
+    }
+
+    /// The message is shown from its end ([`Status::shell_output`], `g<`).
+    pub(crate) fn shown_from_end(&self) -> bool {
+        self.from_end
+    }
+
+    /// Set the typed command line ([`Status::output`]'s first row) while a command line runs, `None` once
+    /// it has run; gives back the one before, for a command line run inside another (`:normal :ls`).
+    pub(crate) fn set_typed(&mut self, line: Option<String>) -> Option<String> {
+        std::mem::replace(&mut self.typed, line)
+    }
+
+    /// Leave the command line that ran and gave no message on the message row (E45).
+    pub(crate) fn leave_typed(&mut self, line: String) {
+        self.clear();
+        self.residue = Some(line);
+    }
+
+    /// The text the message rows show: the message, else the typed command line left there when it fits
+    /// the `room` cells the message rows have (none at `'cmdheight'` 0, where nvim's bar shows nothing;
+    /// a longer line is not worth a hit-enter prompt).
+    pub(crate) fn row_text(&self, room: usize) -> &str {
+        match &self.residue {
+            Some(line) if self.text.is_empty() && crate::ui::message::width(line) < room => line,
+            _ => &self.text,
+        }
+    }
+
+    /// `'more'` as set.
+    pub(crate) fn set_more(&mut self, on: bool) {
+        self.more = on;
+    }
+
+    /// The output was left at `-- More --` (`q`) after `seen` rows of it, wrapped at `cols`: the rows
+    /// never shown are not kept for `g<` (E21).
+    pub(crate) fn keep_seen(&mut self, seen: usize, cols: usize) {
+        let mut kept: Vec<String> = self
+            .last
+            .drain(..self.last_hidden.min(self.last.len()))
+            .collect();
+        let shown = crate::ui::message::wrap(&self.last.join("\n"), cols);
+        kept.extend(shown.into_iter().take(seen));
+        self.last = kept;
+    }
+
+    /// `g<` (RFC-0027 §4.2): show the last output again, from its end, once. Nothing when it is one row
+    /// or less (nvim: "typing a command without output results in one line") or `'nomore'` kept none.
+    /// Whether it showed it.
+    pub(crate) fn show_last(&mut self) -> bool {
+        if self.last.len() < 2 {
+            return false;
+        }
+        let rows = std::mem::take(&mut self.last);
+        self.serial += 1;
+        self.residue = None;
+        self.text = rows.join("\n");
+        self.kind = Some(Kind::Echo);
+        self.from_end = true;
+        self.last_hidden = 0;
+        true
     }
 
     pub(crate) fn error(&mut self, text: impl Into<String>) {
@@ -221,6 +356,8 @@ impl Status {
     /// Show `msg` again (one [`Status::take`] took off the line) without keeping it a second time.
     pub(crate) fn restore(&mut self, msg: Msg) {
         self.serial += 1;
+        self.residue = None;
+        self.from_end = false;
         self.kind = (!msg.text.is_empty()).then_some(msg.kind);
         self.text = msg.text;
     }
@@ -481,6 +618,73 @@ mod tests {
         assert_eq!(s.history().len(), 0);
     }
 
+    /// RFC-0027 §3: output starts with the typed command line, is not kept in `:messages`, and is capped.
+    #[test]
+    fn output_starts_with_the_typed_line() {
+        let mut s = Status::default();
+        let outer = s.set_typed(Some(":ls".into()));
+        s.output(vec!["  1 %a   \"f.txt\"".into()]);
+        assert_eq!(s.text(), ":ls\n  1 %a   \"f.txt\"");
+        assert!(!s.shown_from_end());
+        s.shell_output(vec!["a".into(), String::new()]);
+        assert_eq!(s.text(), ":ls\na\n");
+        assert!(s.shown_from_end());
+        s.set_typed(outer);
+        assert_eq!(s.history().len(), 0);
+        s.output((0..OUTPUT_CAP + 5).map(|n| n.to_string()).collect());
+        assert_eq!(s.text().lines().count(), OUTPUT_CAP + 1);
+        assert!(s.text().ends_with("(5 more lines)"));
+    }
+
+    /// RFC-0027 §4.2: `g<` shows the last output once, the typed line of a message first (E22); a one-row
+    /// message shows nothing; `q` keeps only the rows seen (E21); `'nomore'` keeps nothing (E26).
+    #[test]
+    fn g_less_shows_the_last_output_once() {
+        let mut s = Status::default();
+        s.set_typed(Some(":2,3p".into()));
+        s.echo("b\nc");
+        s.set_typed(None);
+        s.clear();
+        assert!(s.show_last());
+        assert_eq!(s.text(), ":2,3p\nb\nc");
+        assert!(s.shown_from_end());
+        assert!(!s.show_last(), "shown once");
+        s.info("Already at oldest change");
+        assert!(!s.show_last(), "one row");
+        s.set_typed(Some(":%p".into()));
+        s.echo(
+            (1..=60)
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        s.set_typed(None);
+        s.keep_seen(23, 80);
+        assert!(s.show_last());
+        assert_eq!(s.text().lines().count(), 24);
+        assert!(s.text().ends_with("\n23"));
+        s.set_more(false);
+        s.echo("x\ny");
+        assert!(!s.show_last());
+    }
+
+    /// E45, E53: a command line that ran with no message stays on the message rows that fit it, not at
+    /// `'cmdheight'` 0, and the next message replaces it.
+    #[test]
+    fn the_typed_line_stays_until_the_next_message() {
+        let mut s = Status::default();
+        s.error("E1: x");
+        s.leave_typed(":set ts=4".into());
+        assert_eq!(s.text(), "");
+        assert_eq!(s.row_text(80), ":set ts=4");
+        assert_eq!(s.row_text(0), "");
+        assert_eq!(s.row_text(5), "", "too long for its rows");
+        s.echo("hi");
+        assert_eq!(s.row_text(80), "hi");
+        s.clear();
+        assert_eq!(s.row_text(80), "");
+    }
+
     #[test]
     fn the_default_history_holds_500() {
         let mut s = Status::default();
@@ -525,6 +729,12 @@ mod tests {
             Some(500)
         );
         assert_eq!(messagesopt_history("wait:5,history:1"), Some(1));
+        // `wait:` counts only without `hit-enter` (RFC-0027 §5).
+        use crate::input::set_cmd::messagesopt_wait;
+        assert_eq!(messagesopt_wait("wait:2000,history:500"), Some(2000));
+        assert_eq!(messagesopt_wait("wait:0,history:1"), Some(0));
+        assert_eq!(messagesopt_wait("hit-enter,wait:5,history:1"), None);
+        assert_eq!(messagesopt_wait("hit-enter,history:500,progress:c"), None);
         assert_eq!(messagesopt_history("hit-enter,,history:01"), Some(1));
         assert_eq!(messagesopt_history("hit-enter,history:0"), Some(0));
         for bad in [

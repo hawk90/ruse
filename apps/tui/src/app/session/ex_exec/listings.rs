@@ -8,6 +8,18 @@ use crate::health;
 use crate::ui::overlay::Overlay;
 
 impl Session {
+    /// `:ls` / `:buffers` / `:files`: one row per buffer in nvim's columns, below the typed command line
+    /// (RFC-0027 §3).
+    pub(in crate::app::session) fn ex_buffers(&mut self) {
+        let Session { ed, terminals, .. } = self;
+        let rows = crate::app::dispatch::buffer_list_rows(&ed.ws, &ed.files, |id| {
+            terminals
+                .get(&id)
+                .map(crate::term_buffer::Terminal::is_running)
+        });
+        ed.status.output(rows);
+    }
+
     /// `:checkhealth` (F-030): gather the frontend snapshot (guard/profile/highlighter) and render
     /// the report's one-line summary into status.
     pub(in crate::app::session) fn ex_checkhealth(&mut self) {
@@ -25,7 +37,6 @@ impl Session {
             emacs_profile,
             term,
             config,
-            overlay,
             rescue,
             journals,
             journal_writers,
@@ -53,7 +64,7 @@ impl Session {
             config: crate::config::health_issue(config),
         };
         // Every check's line in the listing, the summary on the status line (RFC-0023 §8).
-        crate::app::ex_more::show_rows(health::lines(&health::report(&inputs)), status, overlay);
+        status.output(health::lines(&health::report(&inputs)));
     }
 
     /// `:inspect config [key]` (CFG-PROV-001): the layers, their state, every value a layer set
@@ -61,7 +72,6 @@ impl Session {
     pub(in crate::app::session) fn ex_inspect_config(&mut self, key: Option<String>) {
         let Session {
             config,
-            overlay,
             ed: Editing { status, .. },
             ..
         } = self;
@@ -70,7 +80,7 @@ impl Session {
             Some(k) => crate::config::inspect_key(config, k),
         };
         match rows {
-            Some(rows) => crate::app::ex_more::show_rows(rows, status, overlay),
+            Some(rows) => status.output(rows),
             None => {
                 status.error(format!("unknown config key: {}", key.unwrap_or_default()));
             }

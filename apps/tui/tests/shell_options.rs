@@ -47,8 +47,11 @@ fn read_and_filter_run_through_shell_and_cmdflag() {
 
 #[test]
 fn write_pipe_and_bang_run_through_shell_and_cmdflag() {
-    assert_eq!(status_after(&format!("{PRINTF}:w !wc<CR>")), "flag,wc,");
-    assert_eq!(status_after(&format!("{PRINTF}:!ls<CR>")), "flag,ls,");
+    assert_eq!(
+        status_after(&format!("{PRINTF}:w !wc<CR>")),
+        ":w !wc\nflag,wc,"
+    );
+    assert_eq!(status_after(&format!("{PRINTF}:!ls<CR>")), ":!ls\nflag,ls,");
 }
 
 #[test]
@@ -128,8 +131,8 @@ fn the_quotes_reach_every_shell_out() {
     let mut h = Headless::vim("x\n");
     h.keys(&format!("{q}:%!c<CR>"));
     assert_eq!(h.text(), "flag,XQcQX,\n");
-    assert_eq!(status_after(&format!("{q}:w !c<CR>")), "flag,XQcQX,");
-    assert_eq!(status_after(&format!("{q}:!c<CR>")), "flag,XQcQX,");
+    assert_eq!(status_after(&format!("{q}:w !c<CR>")), ":w !c\nflag,XQcQX,");
+    assert_eq!(status_after(&format!("{q}:!c<CR>")), ":!c\nflag,XQcQX,");
 }
 
 /// #1815: `'shelltemp'` with nvim's `'shellredir'` forms, through the key path: the output comes from the

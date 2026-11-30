@@ -125,10 +125,10 @@ fn messages_shows_the_history_and_clear_empties_it() {
     ed.keys(":set ts?\r");
     let rows = ed.wait_for_row("tabstop=4");
     assert!(!rows.iter().any(|r| r.contains(HIT_ENTER)), "{rows:#?}");
-    // Nothing to show: `:messages` leaves the message row empty.
+    // Nothing to show: the typed `:messages` stays on the message row, as nvim v0.12.6 leaves it (#1678).
     ed.keys(":messages\r");
     assert!(
-        support::wait_until(Duration::from_secs(10), || ed.rows()[23].is_empty()),
+        support::wait_until(Duration::from_secs(10), || ed.rows()[23] == ":messages"),
         "{:#?}",
         ed.rows()
     );

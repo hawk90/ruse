@@ -279,6 +279,23 @@ impl Workspace {
             .collect()
     }
 
+    /// The 1-based line of the cursor in buffer `id`, as `:ls` gives it (`line 3`): the focused window's
+    /// when it shows the buffer, else the view a window last left in it; 0 when no window has shown it.
+    /// Read-only (RFC-0027 §3).
+    #[must_use]
+    pub fn buffer_cursor_line(&self, id: DocumentId) -> usize {
+        let Some(doc) = self.document(id) else {
+            return 0;
+        };
+        let focused = self.focused();
+        let view = if focused.view.doc() == id {
+            Some(focused.view)
+        } else {
+            self.views.iter().flatten().find(|v| v.doc() == id)
+        };
+        view.map_or(0, |v| crate::pos::line_of(doc.bytes(), v.cursor()) + 1)
+    }
+
     /// Switch the focused window to the next (`:bnext`) or previous (`:bprevious`) live buffer in `:ls`
     /// order, wrapping. No-op with a single buffer. `forward` selects the direction.
     pub fn cycle_buffer(&mut self, forward: bool) {

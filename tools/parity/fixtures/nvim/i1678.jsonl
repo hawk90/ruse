@@ -1,0 +1,13 @@
+# #1678: output rows and the one pager (RFC-0027 slice 3). The state oracle sees the cursor, the mode and the
+# E-number, not the screen: where a print command leaves the cursor once its rows are shown, that `[I` and
+# `g<` move nothing, that `g<` under an operator is no motion, and that `'more'` is a known option. The rows,
+# the prompts and the pager keys were captured from `nvim --clean` in an 80x24 tmux PTY and are asserted by
+# apps/tui/tests/pty_pager.rs.
+{"name": "pager_1678_print_range_cursor", "lines": ["a", "b", "c", "d"], "keys": ":2,3p<CR>"}
+{"name": "pager_1678_global_print_cursor", "lines": ["ab", "b", "cb", "d"], "keys": ":g/b/p<CR>"}
+{"name": "pager_1678_keyword_list_stays", "lines": ["foo", "bar", "foo x"], "keys": "G[I"}
+{"name": "pager_1678_g_less_moves_nothing", "lines": ["abc", "def"], "keys": "jlg<"}
+{"name": "pager_1678_g_less_after_output", "lines": ["abc", "def"], "keys": ":%p<CR><CR>g<<CR>j"}
+{"name": "pager_1678_g_less_under_operator", "lines": ["abc", "def"], "keys": "dg<"}
+{"name": "pager_1678_nomore", "lines": ["abc"], "keys": ":set nomore<CR>:set more?<CR>"}
+{"name": "pager_1678_shell_keeps_cursor", "lines": ["abc", "def"], "keys": "jl:!true<CR>"}

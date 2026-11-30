@@ -461,6 +461,10 @@ impl Session {
             // into `Feed::Cmd` inside the engine, so the frontend only sees the ex case here.
             Feed::ExecuteEx(text) => self.execute_ex(text, frame),
             Feed::EmacsAction(a) => self.emacs_action(a, frame),
+            // `g<` (RFC-0027 §4.2): nothing to show beeps in nvim; ruse shows nothing.
+            Feed::LastOutput => {
+                self.ed.status.show_last();
+            }
             fed @ (Feed::CmdlineInsertUnder { .. }
             | Feed::CmdlineInsertLine
             | Feed::CmdlineComplete(_)

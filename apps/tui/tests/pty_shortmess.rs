@@ -70,8 +70,8 @@ fn ctrl_g_follows_m_and_r() {
     assert_eq!(ed.exit_status(), 0);
 }
 
-/// E31: `:e`, `:b` and `:e!` give no file info under the default `F` (nvim leaves its typed line there);
-/// without `F` they give nvim's: `"s.txt" 3L, 12B`, `"g.txt" [New]`, and for a buffer already loaded
+/// E31: `:e`, `:b` and `:e!` give no file info under the default `F` (nvim leaves its typed line there,
+/// and so does ruse since #1678); without `F` they give nvim's: `"s.txt" 3L, 12B`, `"g.txt" [New]`, and for a buffer already loaded
 /// CTRL-G's `"f.txt" 3 lines --33%--`.
 #[test]
 fn editing_gives_no_file_info_under_f_and_nvims_without_it() {
@@ -80,10 +80,10 @@ fn editing_gives_no_file_info_under_f_and_nvims_without_it() {
     ed.keys_then_wait_for(":w\r", "written");
     ed.keys(":e s.txt\r");
     ed.wait_for_row("NORMAL  s.txt");
-    wait_message(&mut ed, "");
+    wait_message(&mut ed, ":e s.txt");
     ed.keys(":w\r:bn\r");
     ed.wait_for_row("NORMAL  f.txt");
-    wait_message(&mut ed, "");
+    wait_message(&mut ed, ":bn");
     ed.keys(":set shm-=F\r:e s.txt\r");
     wait_message(&mut ed, "\"s.txt\" 3 lines --33%--");
     ed.keys(":e g.txt\r");

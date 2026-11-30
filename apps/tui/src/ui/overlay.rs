@@ -31,8 +31,6 @@ pub(crate) enum Overlay {
     Registers(Picker<char>),
     /// The `:digraphs` listing; view-only.
     Digraphs(Picker<char>),
-    /// The `[I`/`]I` keyword lines and multi-row print output (`:p`, `:z`, `:g`); view-only.
-    Listing(Picker<usize>),
     /// F-003: the `:marks` viewer; payload is the mark's byte offset.
     Marks(Picker<usize>),
     /// F-003: the `:jumps` / `:changes` position viewer; payload is a byte offset.
@@ -62,7 +60,6 @@ macro_rules! each_picker {
             Overlay::Palette($p) => $body,
             Overlay::Lines($p)
             | Overlay::Diagnostics($p)
-            | Overlay::Listing($p)
             | Overlay::Marks($p)
             | Overlay::Positions($p) => $body,
             Overlay::Buffers($p) => $body,
@@ -92,7 +89,6 @@ impl Overlay {
             Overlay::Diagnostics(_) => '✗',
             Overlay::Registers(_) => '"',
             Overlay::Digraphs(_) => '§',
-            Overlay::Listing(_) => 'i', // `[I`/`]I` identifiers
             Overlay::Marks(_) => '\'',
             Overlay::Positions(_) => '↕', // jumps / changes
         };
@@ -119,7 +115,7 @@ impl Overlay {
                 .cloned()
                 .map(|(uri, l, c)| Accepted::Location(uri, l, c)),
             Overlay::Actions(p) => p.selected().cloned().map(Accepted::Action),
-            Overlay::Registers(_) | Overlay::Digraphs(_) | Overlay::Listing(_) => None,
+            Overlay::Registers(_) | Overlay::Digraphs(_) => None,
         };
         (outcome, accepted)
     }
@@ -157,7 +153,7 @@ mod tests {
         assert!(matches!(outcome, PickOutcome::Accept));
         assert!(matches!(accepted, Some(Accepted::Jump(9))));
 
-        let mut listing = Overlay::Listing(picker(vec![1, 2]));
+        let mut listing = Overlay::Registers(picker(vec!['a', 'b']));
         let (outcome, accepted) = listing.on_key(key(KeyCode::Enter));
         assert!(matches!(outcome, PickOutcome::Accept));
         assert!(accepted.is_none(), "a view-only listing accepts nothing");

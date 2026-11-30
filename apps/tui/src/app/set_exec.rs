@@ -103,6 +103,8 @@ pub(crate) struct UiOptions {
     pub report: i64,
     /// `'cmdheight'`: the message rows below the bar (RFC-0027 §1); 0 shares the bar's row.
     pub cmdheight: i64,
+    /// `'more'`: output taller than the screen pauses at `-- More --` and is kept for `g<` (RFC-0027 §4).
+    pub more: bool,
     /// `'undolevels'` as set, and the `editor.undo_max_bytes` budget: the undo bound every buffer keeps
     /// (RFC-0026 §1, #1290). The workspace holds the limits made of them.
     pub undolevels: i64,
@@ -125,6 +127,12 @@ impl UiOptions {
         crate::input::set_cmd::messagesopt_history(&self.messagesopt)
             .unwrap_or(crate::app::messages::HISTORY_DEFAULT)
     }
+
+    /// `'messagesopt'` `wait:{n}` without `hit-enter` (RFC-0027 §5): how long output shows with no prompt.
+    pub(crate) fn message_wait(&self) -> Option<std::time::Duration> {
+        crate::input::set_cmd::messagesopt_wait(&self.messagesopt)
+            .map(std::time::Duration::from_millis)
+    }
 }
 
 impl Default for UiOptions {
@@ -138,6 +146,7 @@ impl Default for UiOptions {
             conceal: true,
             report: crate::app::report::REPORT_DEFAULT,
             cmdheight: CMDHEIGHT_DEFAULT,
+            more: true,
             undolevels: i64::from(ruse_core::UndoLimits::DEFAULT_LEVELS),
             undo_max_bytes: UNDO_MAX_BYTES_DEFAULT,
             buffers: crate::app::abandon::BufferOptions::default(),
@@ -149,6 +158,8 @@ impl Default for UiOptions {
 #[derive(Default, Debug)]
 pub(crate) struct SetOutcome {
     pub rows: Vec<String>,
+    /// The rows are the option listing (`:set`, `:set all`), shown below the typed command line.
+    pub listing: bool,
     pub error: Option<String>,
 }
 
@@ -198,6 +209,7 @@ impl OptionHost<'_> {
             | Opt::WildMenu
             | Opt::WildChar
             | Opt::WildCharM
+            | Opt::More
             | Opt::UndoLevels
             | Opt::History
             | Opt::CpOptions
@@ -312,6 +324,7 @@ impl OptionHost<'_> {
             | Opt::WildMenu
             | Opt::WildChar
             | Opt::WildCharM
+            | Opt::More
             | Opt::UndoLevels
             | Opt::History => self.put_session_ui(opt, val, on, text),
             Opt::FoldMethod | Opt::FoldLevel | Opt::FoldEnable => {
@@ -398,6 +411,7 @@ pub(crate) fn run_set(
             .filter(|(d, v)| *v != host.default_value(d) && d.opt != Opt::Scroll)
             .collect();
         out.rows = listing(title(line.scope), &items, cols);
+        out.listing = true;
         return out;
     }
     let mut notice = None;
@@ -450,6 +464,7 @@ pub(crate) fn run_set(
                     .map(|d| (d, host.read(d.opt, line.scope)))
                     .collect();
                 out.rows.extend(listing(title(line.scope), &items, cols));
+                out.listing = true;
             }
             SetArg::ResetAll => {
                 for d in OPTIONS {

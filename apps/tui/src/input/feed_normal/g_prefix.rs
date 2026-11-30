@@ -18,6 +18,11 @@ impl InputEngine {
             // ctrl modifier. `!ctrl` keeps `ga` distinct from the Visual `g CTRL-A` arm below.
             KeyCode::Char('g') if ctrl => self.g_info('g'),
             KeyCode::Char(c @ ('a' | '8')) if !ctrl => self.g_info(c),
+            // `g<`: the last output again, from Normal with no operator or count pending.
+            KeyCode::Char('<') if !ctrl && mode == Mode::Normal && self.normal.op.is_none() => {
+                self.reset();
+                Feed::LastOutput
+            }
             KeyCode::Char(c @ ('`' | '\'')) if !ctrl => self.g_mark_jump(c),
             KeyCode::Char(c @ (';' | ',')) => self.g_mark_jump(c),
             KeyCode::Char(c @ ('h' | 'H' | 'V'))

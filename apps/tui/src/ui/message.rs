@@ -138,7 +138,8 @@ pub(crate) enum Answer {
 }
 
 /// The rows of a message taller than the screen, paged with nvim's `-- More --` keys (#1235), and the
-/// prompt the last frame showed. A new message starts at its top.
+/// prompt the last frame showed. A new message starts at its top, or at its end when it is shell output
+/// or `g<`'s, or when `'more'` is off (RFC-0027 §4.1).
 #[derive(Debug, Default)]
 pub(crate) struct Pager {
     /// The message laid out ([`crate::app::messages::Status::serial`]).
@@ -148,22 +149,40 @@ pub(crate) struct Pager {
     /// The message's rows and how many the screen shows above the prompt, as the last frame laid them out.
     total: usize,
     page: usize,
+    /// How many of the message's rows have been on the screen (the ones `g<` keeps after `q`, E21).
+    seen: usize,
+    /// The screen width the rows were wrapped at.
+    pub(crate) cols: usize,
     /// A key `-- More --` does not take shows its help after it.
     help: bool,
+    /// The message is shown from its end ([`crate::app::messages::Status::shown_from_end`]).
+    pub(crate) from_end: bool,
+    /// `'nomore'`: no `-- More --`; the last page shows above the hit-enter prompt, which does not
+    /// scroll back (E25).
+    pub(crate) nomore: bool,
+    /// `'messagesopt'` `wait:` (RFC-0027 §5): output that would ask for `<CR>` shows with no prompt.
+    pub(crate) wait: bool,
+    /// The message the last frame showed with no prompt under `wait`, for its timer.
+    pub(crate) waiting: Option<u64>,
     pub(crate) prompt: Prompt,
 }
 
 impl Pager {
     /// Lay out a message of `total` rows over `page` rows: the first row to show, and the prompt.
     pub(crate) fn layout(&mut self, serial: u64, total: usize, page: usize) -> (usize, Prompt) {
-        if serial != self.serial {
-            self.serial = serial;
-            self.top = 0;
-            self.help = false;
-        }
         self.total = total;
         self.page = page.max(1);
+        if serial != self.serial {
+            self.serial = serial;
+            self.top = if self.from_end { self.last_top() } else { 0 };
+            self.seen = 0;
+            self.help = false;
+        }
+        if self.nomore {
+            self.top = self.last_top();
+        }
         self.top = self.top.min(self.last_top());
+        self.seen = self.seen.max((self.top + self.page).min(total));
         self.prompt = if self.top < self.last_top() {
             Prompt::More
         } else {
@@ -187,7 +206,12 @@ impl Pager {
 
     /// The message was taller than the screen: the hit-enter prompt then scrolls back too.
     fn paged(&self) -> bool {
-        self.total > self.page
+        !self.nomore && self.total > self.page
+    }
+
+    /// How many of the message's rows have been on the screen.
+    pub(crate) fn seen(&self) -> usize {
+        self.seen
     }
 
     fn scroll(&mut self, down: bool, rows: usize) {
@@ -295,7 +319,7 @@ fn cut_start(message: &str, room: usize) -> String {
 
 /// `message` broken into rows of at most `cols` cells, at any cell as nvim does (not at word ends), and at
 /// each newline.
-fn wrap(message: &str, cols: usize) -> Vec<String> {
+pub(crate) fn wrap(message: &str, cols: usize) -> Vec<String> {
     let cols = cols.max(1);
     let mut rows = Vec::new();
     for line in message.split('\n') {
@@ -431,6 +455,35 @@ mod tests {
         assert_eq!(p.more_key(key(KeyCode::Char(':'))), Answer::DoneThenRun);
         // A new message starts at its top.
         assert_eq!(p.layout(2, 50, 23), (0, Prompt::More));
+    }
+
+    /// E18: shell output starts at its end, and the hit-enter prompt scrolls back into it. E25: under
+    /// `'nomore'` the last page shows and nothing scrolls. E21: `seen` counts the rows shown.
+    #[test]
+    fn shell_output_and_nomore_start_at_the_end() {
+        let mut p = Pager {
+            from_end: true,
+            ..Pager::default()
+        };
+        assert_eq!(p.layout(1, 62, 23), (39, Prompt::HitEnter));
+        assert_eq!(p.hit_enter_key(key(KeyCode::Char('b'))), Answer::Stay);
+        assert_eq!(p.layout(1, 62, 23), (16, Prompt::More));
+        assert_eq!(p.seen(), 62);
+        let mut p = Pager {
+            nomore: true,
+            ..Pager::default()
+        };
+        assert_eq!(p.layout(1, 60, 23), (37, Prompt::HitEnter));
+        assert_eq!(
+            p.hit_enter_key(key(KeyCode::Char('b'))),
+            Answer::DoneThenRun
+        );
+        let mut p = Pager::default();
+        p.layout(1, 60, 23);
+        assert_eq!(p.seen(), 23);
+        p.more_key(key(KeyCode::Char('j')));
+        p.layout(1, 60, 23);
+        assert_eq!(p.seen(), 24);
     }
 
     #[test]

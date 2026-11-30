@@ -2,11 +2,11 @@
 //! command routed to its family. Split from `session.rs` (#1423).
 
 use super::{
-    buffer_list_line, dest_in_range, enter_message, give_report, goto_line, lines_outcome,
-    may_quit, parse_ex, place_cursor, pos_picker, quit_window, regex_error_msg, report, run_ex,
-    runs_external, to_i64, BufTarget, Command, DocumentId, EditSpec, Editing, Ex, ExCmd, ExOutcome,
-    ExRange, FrameCtx, KeyCode, KeyEvent, KeyModifiers, Mode, Overlay, ReadSource, Session,
-    Silence, SplitDir, SwapPrompt, WriteSpec, WriteTarget,
+    dest_in_range, enter_message, give_report, goto_line, lines_outcome, may_quit, parse_ex,
+    place_cursor, pos_picker, quit_window, regex_error_msg, report, run_ex, runs_external, to_i64,
+    BufTarget, Command, DocumentId, EditSpec, Editing, Ex, ExCmd, ExOutcome, ExRange, FrameCtx,
+    KeyCode, KeyEvent, KeyModifiers, Mode, Overlay, ReadSource, Session, Silence, SplitDir,
+    SwapPrompt, WriteSpec, WriteTarget,
 };
 
 impl Session {
@@ -21,7 +21,10 @@ impl Session {
         // Record the executed command-line for Vim's `":` register (`:help quote_:`), without the
         // leading `:` (the engine already strips it). Read by `C-r :` / `":p` / `@:`.
         self.last_ex_line = Some(text.clone());
+        // The typed line is the first row of the output it gives (RFC-0027 §3).
+        let outer = self.ed.status.set_typed(Some(format!(":{text}")));
         self.run_ex_pieces(crate::input::split_bar(&text), frame);
+        self.ed.status.set_typed(outer);
         if let Some(start) = self.pending_insert.take() {
             self.start_or_stop_insert(start);
         }
@@ -545,7 +548,7 @@ impl Session {
                 }
             }
             Ex::CheckHealth => self.ex_checkhealth(),
-            Ex::Buffers => status.echo(buffer_list_line(ws)),
+            Ex::Buffers => self.ex_buffers(),
             Ex::Print { range, flags } => self.ex_print(range, flags),
             Ex::Z(spec) => self.ex_z(spec, frame),
             Ex::LineNumber(range) => self.ex_line_number(range),

@@ -98,7 +98,6 @@ impl Session {
                     status,
                     ..
                 },
-            overlay,
             ex_filter,
             ui_opts,
             ..
@@ -160,7 +159,7 @@ impl Session {
             let at = crate::app::ex_more::line_start(b, curs);
             place_cursor(ws, recorded, at);
         }
-        crate::app::ex_more::show_rows(rows, status, overlay);
+        crate::app::ex_more::show_rows(rows, status);
     }
 
     /// `:set` / `:setlocal` / `:setglobal` (#614): the grammar is `input/set_cmd.rs`, the values it
@@ -188,7 +187,6 @@ impl Session {
             ui_opts,
             opt_sources,
             ex_verbose,
-            overlay,
             readonly,
             terminals,
             ..
@@ -218,7 +216,14 @@ impl Session {
         };
         let out = crate::app::set_exec::run_set(&line, &mut host, cols as usize, *ex_verbose);
         status.history_mut().set_cap(ui_opts.message_history());
-        crate::app::ex_more::show_rows(out.rows, status, overlay);
+        status.set_more(ui_opts.more);
+        // A listing (`:set`, `:set all`) starts on the row after the typed command line, as nvim's does;
+        // the values asked for (`:set ts? sw?`) take the command line's row.
+        if out.listing {
+            status.output(out.rows);
+        } else {
+            crate::app::ex_more::show_rows(out.rows, status);
+        }
         if let Some(e) = out.error {
             status.error(e);
         }
@@ -334,7 +339,6 @@ impl Session {
     pub(super) fn ex_print(&mut self, range: SubRange, flags: crate::input::PrintFlags) {
         let Session {
             ed,
-            overlay,
             ex_filter,
             ui_opts,
             ..
@@ -358,7 +362,7 @@ impl Session {
             &*keep,
         );
         goto_line(last, ed);
-        crate::app::ex_more::show_rows(rows, &mut ed.status, overlay);
+        crate::app::ex_more::show_rows(rows, &mut ed.status);
     }
 
     /// `:retab` (#609).

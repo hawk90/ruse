@@ -3,8 +3,8 @@
 
 use super::{
     highlight, indent, line_index, regex_error_msg, search_pattern, sync_special_registers,
-    Command, DocumentId, Editing, Files, FrameCtx, HashMap, InputEngine, Msg, OpenKind, Overlay,
-    Session, Status, Workspace, E35,
+    Command, DocumentId, Editing, Files, FrameCtx, HashMap, InputEngine, Msg, OpenKind, Session,
+    Status, Workspace, E35,
 };
 
 impl Session {
@@ -73,7 +73,6 @@ impl Session {
     pub(super) fn show_keyword_lines(&mut self, above: bool, list: bool, count: u32) {
         let Session {
             ed: Editing { ws, status, .. },
-            overlay,
             ..
         } = self;
         match ws.word_under_cursor() {
@@ -88,10 +87,16 @@ impl Session {
                             .into_iter()
                             .map(|l| (l, ruse_core::line_text(bytes, l)))
                             .collect();
-                    status.echo(format!("{} line(s) matching \"{keyword}\"", rows.len()));
-                    *overlay = Some(Overlay::Listing(crate::ui::keyword_lines_picker::open(
-                        &rows,
-                    )));
+                    // nvim v0.12.6 prints the file's name, then a row per match (RFC-0027 §4.3).
+                    if rows.is_empty() {
+                        status.error("E389: Couldn't find pattern");
+                    } else {
+                        let name = ws.buffer_name(ws.focused_buffer()).unwrap_or_default();
+                        let listing = std::iter::once(name.to_string())
+                            .chain(crate::ui::keyword_lines::rows(&rows))
+                            .collect();
+                        crate::app::ex_more::show_rows(listing, status);
+                    }
                 } else {
                     status.give(
                         match ruse_core::keyword_echo(&matches, cursor_line, above, count as usize)

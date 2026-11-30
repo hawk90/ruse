@@ -196,7 +196,12 @@ fn ranges_pipes_and_filters_end_as_the_file_does() {
     h.keys(&format!(":2w! {}<CR>", last.display()));
     assert_eq!(read(&last), b"b");
     h.keys(":w !wc -c<CR>");
-    assert!(h.status().trim_start().starts_with('3'), "{}", h.status());
+    assert_eq!(
+        h.status().lines().nth(1).map(str::trim),
+        Some("3"),
+        "{}",
+        h.status()
+    );
     h.keys(":%!cat<CR>:w<CR>");
     assert_eq!(read(&f), b"a\nb");
     // What the filter reads, counted: three bytes, for `:%!` and for `gq` through 'formatprg'.

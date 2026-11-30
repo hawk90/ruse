@@ -22,8 +22,11 @@ fn show_forms_print_like_nvim() {
     assert_eq!(status_after(":set so?<CR>"), "  scrolloff=3");
     assert_eq!(status_after(":set fixeol?<CR>"), "nofixendofline");
     assert_eq!(status_after(":set fdm?<CR>"), "  foldmethod=manual");
-    // Several shows: the listing opens, the last row stays on the status line.
-    assert_eq!(status_after(":set sw? ts?<CR>"), "  tabstop=4");
+    // Several shows: one row each, from the command line's row (RFC-0027 §3).
+    assert_eq!(
+        status_after(":set sw? ts?<CR>"),
+        "  shiftwidth=4\n  tabstop=4"
+    );
     // A plain set prints nothing.
     assert_eq!(status_after(":set ts=8 sw=2<CR>"), "");
 }
@@ -62,7 +65,7 @@ fn operators_and_defaults() {
     assert_eq!(status_after(":set invic<CR>:set ic?<CR>"), "noignorecase");
     assert_eq!(
         status_after(":set ts=8 sw=2 all&<CR>:set sw? ts?<CR>"),
-        "  tabstop=4"
+        "  shiftwidth=4\n  tabstop=4"
     );
     assert_eq!(status_after(":set so=-2<CR>:set so?<CR>"), "  scrolloff=-2");
 }
@@ -182,14 +185,17 @@ fn setlocal_and_setglobal_write_their_copy() {
 fn bare_set_lists_what_differs_from_the_default() {
     let mut h = Headless::vim("x");
     h.keys(":set ts=2 noic<CR>:set<CR>");
-    // The listing opens (title + rows); its last row is on the status line.
-    assert_eq!(h.status(), "noignorecase          tabstop=2");
+    // The listing goes below the typed command line, as nvim's does (RFC-0027 §3).
+    assert_eq!(
+        h.status(),
+        ":set\n--- Options ---\nnoignorecase          tabstop=2"
+    );
     let mut h = Headless::vim("x");
     h.keys(":set<CR>");
-    assert_eq!(h.status(), "--- Options ---");
+    assert_eq!(h.status(), ":set\n--- Options ---");
     let mut h = Headless::vim("x");
     h.keys(":setlocal ts=2<CR>:setglobal<CR>");
-    assert_eq!(h.status(), "--- Global option values ---");
+    assert_eq!(h.status(), ":setglobal\n--- Global option values ---");
 }
 
 #[test]
@@ -211,7 +217,7 @@ fn hlsearch_tildeop_and_folds_keep_working() {
     assert_eq!(status_after(":set top<CR>:set top?<CR>"), "  tildeop");
     assert_eq!(
         status_after(":set fdm=indent fdl=2<CR>:set fdm? fdl?<CR>"),
-        "  foldlevel=2"
+        "  foldmethod=indent\n  foldlevel=2"
     );
     assert_eq!(status_after(":set nofen<CR>:set fen?<CR>"), "nofoldenable");
 }
