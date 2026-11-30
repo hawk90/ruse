@@ -3,7 +3,7 @@
 //! the filesystem service set (`fs.readFile`/`writeFile`/`stat`/`list`) — enough to prove "execution is remote,
 //! UI is local" and to back remote-fs editing in a later slice. watch/search/git/pty/lsp/debug come later.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 
 use serde_json::{json, Value};
 
@@ -74,15 +74,45 @@ fn path_param<'a>(method: &'static str, params: &'a Value) -> Result<&'a str, Ag
 
 /// `fs.readFile` — read a file ON THE AGENT and return its text content. Slice 1 returns lossy UTF-8 (binary
 /// transfer / encoding fidelity is a later concern). Proves the client reads a file it never touches directly.
+///
+/// Only a regular file is read (#1931): a directory, FIFO, socket or device is refused with `NotRegularFile`
+/// before any read, so the single-threaded serve loop never waits on a FIFO or reads an endless device. The
+/// read stops one byte past [`MAX_FRAME_BYTES`]; a larger file is `ResponseTooLarge` without reading the
+/// rest. `O_NONBLOCK` keeps the open itself from waiting on a FIFO (it has no effect on a regular file), and
+/// the type is checked on the opened descriptor, so a path replaced after a check cannot slip one in.
 fn read_file(params: &Value) -> Result<Value, AgentError> {
     let path = path_param("fs/readFile", params)?;
-    match std::fs::read(path) {
-        Ok(bytes) => Ok(json!({ "content": String::from_utf8_lossy(&bytes) })),
-        Err(e) => Err(AgentError::Service {
-            method: "fs/readFile",
-            detail: format!("{path}: {e}"),
-        }),
+    let io_err = |e: io::Error| AgentError::Service {
+        method: "fs/readFile",
+        detail: format!("{path}: {e}"),
+    };
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK);
     }
+    let file = opts.open(path).map_err(io_err)?;
+    let meta = file.metadata().map_err(io_err)?;
+    if !meta.is_file() {
+        return Err(AgentError::NotRegularFile {
+            method: "fs/readFile",
+            path: path.to_string(),
+        });
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FRAME_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io_err)?;
+    if bytes.len() > MAX_FRAME_BYTES {
+        let len = usize::try_from(meta.len()).unwrap_or(usize::MAX);
+        return Err(AgentError::ResponseTooLarge {
+            bytes: len.max(bytes.len()),
+            limit: MAX_FRAME_BYTES,
+        });
+    }
+    Ok(json!({ "content": String::from_utf8_lossy(&bytes) }))
 }
 
 /// `fs.writeFile` — write text content to a file ON THE AGENT (create/truncate), returning the byte count.
@@ -210,6 +240,71 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("frame limit"));
+        let next = read_message(&mut r).unwrap().unwrap();
+        assert_eq!(next["result"]["protocolVersion"], json!(PROTOCOL_VERSION));
+    }
+
+    /// A file comfortably under the frame limit (response overhead included) still reads in full.
+    #[test]
+    fn a_file_under_the_frame_limit_reads_normally() {
+        let dir = crate::TestDir::new("agent-under");
+        let path = dir.join("under.txt");
+        let len = MAX_FRAME_BYTES - 256;
+        std::fs::write(&path, vec![b'a'; len]).unwrap();
+
+        let mut input = Vec::new();
+        write_message(
+            &mut input,
+            &request(1, "fs/readFile", json!({ "path": path.to_str().unwrap() })),
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        serve(Cursor::new(input), &mut out).unwrap();
+        let got = read_message(&mut Cursor::new(out)).unwrap().unwrap();
+        assert_eq!(got["result"]["content"].as_str().map(str::len), Some(len));
+    }
+
+    /// `fs/readFile` refuses anything but a regular file with a typed error reply, promptly: a directory, a
+    /// FIFO with no writer (which would otherwise wait forever) and an endless device. A following
+    /// `initialize` is still answered.
+    #[cfg(unix)]
+    #[test]
+    fn read_file_refuses_non_regular_files_and_serving_continues() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::time::{Duration, Instant};
+        let dir = crate::TestDir::new("agent-special");
+        let fifo = dir.join("p");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c` is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let paths = [
+            dir.to_str().unwrap().to_string(),
+            fifo.to_str().unwrap().to_string(),
+            "/dev/zero".to_string(),
+        ];
+
+        let mut input = Vec::new();
+        for (i, p) in paths.iter().enumerate() {
+            let id = i as i64 + 1;
+            write_message(
+                &mut input,
+                &request(id, "fs/readFile", json!({ "path": p })),
+            )
+            .unwrap();
+        }
+        write_message(&mut input, &request(9, "initialize", json!({}))).unwrap();
+
+        let t = Instant::now();
+        let mut out = Vec::new();
+        serve(Cursor::new(input), &mut out).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+
+        let mut r = Cursor::new(out);
+        for p in &paths {
+            let reply = read_message(&mut r).unwrap().unwrap();
+            let msg = reply["error"]["message"].as_str().unwrap_or_default();
+            assert!(msg.contains("not a regular file"), "{p}: {reply}");
+        }
         let next = read_message(&mut r).unwrap().unwrap();
         assert_eq!(next["result"]["protocolVersion"], json!(PROTOCOL_VERSION));
     }
