@@ -114,15 +114,19 @@ today is the first half, and the amendment records it.
 - **Text that is not UTF-8 (#1243, built).** The wrapped engine matches `&str`, so `pattern::Hay` spells a
   buffer for it: each byte that belongs to no valid UTF-8 char becomes an escape char, U+10FF00 plus the byte
   (U+10FF80-U+10FFFF), and match offsets map back to the buffer. As in nvim, such a byte is one char (`.` and
-  `[^a]` take it; a cut sequence is one char per byte), equals no typed char (`/ÿ` does not find byte 0xFF), and
+  `[^a]` take it; a cut sequence is one char per byte), equals the Latin-1 char of its value except where a
+  match starts (#1642: nvim's NFA engine decodes the byte as that char, so `/oÿ`, `/o\%xff` and `/\coŸ` find
+  `o` and byte 0xFF, but it skips to the pattern's start char by its UTF-8 form, so `/ÿ`, `/\(ÿb\)`, `/ÿ\+` and
+  `/ÿa\|ÿb` do not; `ÿ*b` and `ÿ\|x` have no start char and do; `\%#=1` never takes the byte), and
   has the class of the Latin-1 char of its value for `\k` `\i` `\f` `\p` and the `\<`/`\>` checks (0xFF is a
   keyword char, 0x80 is not). A pattern built from buffer text (`*`, `gd`, `[i`) spells such bytes the same way
   (`pattern::spell`); `"/` and a `:s` replacement turn them back into bytes. Every regex user (`/`, `?`, `n`,
   `*`, `gn`, `:s`, `:g`, `:sort`, `'formatlistpat'`) goes through it. Known differences: a real
   U+10FF80-U+10FFFF char in the text is taken for the byte it spells; `&` in a `:s` replacement keeps the byte
-  where nvim writes its Latin-1 char as UTF-8. Inside a collection, as in nvim, the byte is compared as its
+  where nvim writes its Latin-1 char as UTF-8; the start char is read the way nvim's `nfa_get_regstart` reads it
+  but without its depth limit, and a group that can end empty (`\(ÿ*\)ÿ`) is taken to have no start char. A match never starts at the byte in ruse, but nvim lets one start there when a thread from an earlier real char is still live (it then compares `utf_ptr2char` with the start char instead of skipping by the UTF-8 form): `ÿ[b]`, `ÿb\|ÿc` and `ÿx*b` on `ÿ<ff>b` match at the byte in nvim and not in ruse; the pure literal `ÿb` matches in neither. Inside a collection, as in nvim, the byte is compared as its
   Latin-1 char (#1252): an item or range covering U+0080-U+00FF also takes the escape chars of those bytes, so
-  `[ð-ÿ]`, `[ÿ]`, `[\x80-\xff]` and `[Ÿ]\c` take byte 0xFF and `[^ÿ]` does not (`/ÿ` and `\%xff` still do not).
+  `[ð-ÿ]`, `[ÿ]`, `[\x80-\xff]` and `[Ÿ]\c` take byte 0xFF and `[^ÿ]` does not (a collection is never a start char, so `[ÿ]b` finds a leading byte).
   So do the `[:lower:]`/`[:upper:]` classes (#1269): `[:lower:]` takes the bytes whose Latin-1 char nvim's
   `utf_islower` calls lowercase (0xB5, 0xDF-0xF6, 0xF8-0xFF), `[:upper:]` 0xC0-0xD6 and 0xD8-0xDE.
 - **Owned engine: still the plan, scheduled later (#1128, v0.3.2).** The Pike VM and bounded backtracker of §3 are for the

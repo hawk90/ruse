@@ -356,6 +356,21 @@ key-expectation tiers are still engine code ahead of the layer lookup; §Priorit
   `C-k`). The frontend only renders the prompt + buffer (control chars as `^X`) + caret.
 - **Precedence** stays the fixed ladder (input-mode → key-expectation tier → base keys); `Cmdline` sits at
   the input-mode level beside Insert, so it is total and testable by the same no-leak property.
+- **Buffer bytes that are not UTF-8 (#1642, decided and built).** The command line stays a `String`; no byte
+  command line and no private escape in it. nvim v0.12.6 (`--clean`) does not splice the raw byte for
+  `C-r C-w` / `C-r C-a` / `C-r C-l`: it feeds the text char by char, so byte 0xFF of `foo<ff>bar` arrives as the
+  Latin-1 char `ÿ` (U+00FF, UTF-8 `c3 bf`). That is what `getcmdline()`, the display (`fooÿbar`, not `<ff>`),
+  `histget(':')`, `@:`, a `:s` replacement (it writes `c3 bf`) and an `:e` file name hold. The pattern still
+  finds the byte because nvim's NFA engine decodes a byte that is not UTF-8 as the char of its value, so a
+  literal `ÿ` takes byte 0xFF — except as the char a match starts with, which nvim skips to by its UTF-8 form
+  (`:s/<C-r><C-w>/` on `<ff>bar` is E486). So the frontend splices `pattern::as_typed` (each such byte as its
+  Latin-1 char) and the regex front-end owns the matching rule ([vim-regex.md](vim-regex.md), "Text that is
+  not UTF-8"). Chosen over the alternatives because it is what nvim holds: splicing the engine's escape char
+  (U+10FF80-U+10FFFF) would match the leading byte nvim misses and leak the raw byte into a replacement, `@:`
+  and history, and a `Vec<u8>` command line would change every cmdline consumer for no nvim-visible gain.
+  Not covered (follow-up): the literal pastes `C-r C-r C-w` / `C-r C-o C-w` and `C-r {reg}` of a register
+  holding a raw byte, where nvim does put the byte itself on the line (shown `<ff>`, kept in history); ruse
+  splices the register's U+FFFD replacement there.
 
 **Shipped:** command-line & search **history** (`:help cmdline-history`, #452). The engine owns
 two SEPARATE rings — `:` ex lines and `/`+`?` search patterns (Vim keeps them apart; `/` and `?` share the
