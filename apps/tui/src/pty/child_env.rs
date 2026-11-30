@@ -9,8 +9,9 @@
 //!   256-color sequences are xterm's, and the key encoder sends xterm's keys.
 //! - `COLORTERM=truecolor`: the grid keeps 24-bit SGR colors and the renderer paints them (nvim sets it when
 //!   `'termguicolors'` is on; ruse always paints truecolor).
-//! - `RUSE=<the editor's pid>`: a nested-instance marker, ruse's counterpart of nvim's `NVIM` (which holds
-//!   the server address; ruse has no server).
+//! - `RUSE_PID=<the editor's pid>`: the nested-instance marker. `RUSE` itself is reserved for a future
+//!   server address, as nvim's `NVIM` holds `v:servername` (a socket that nvr, `--remote-ui` and child nvims
+//!   connect to); ruse has no server yet, so the child gets no `RUSE`, not even an inherited one (#1907).
 //! - No `COLUMNS`, `LINES`, `TERMCAP` or `COLORFGBG`: they describe the outer terminal. nvim drops the same.
 //!
 //! Every other variable is inherited unchanged.
@@ -25,14 +26,18 @@ pub const CHILD_TERM: &str = "xterm-256color";
 pub const CHILD_COLORTERM: &str = "truecolor";
 
 /// The nested-instance variable a PTY child gets, holding the editor's pid.
-pub const NESTED_VAR: &str = "RUSE";
+pub const NESTED_VAR: &str = "RUSE_PID";
+
+/// Reserved for the editor's server address (nvim's `NVIM`); unset in a PTY child until ruse has a server.
+const SERVER_VAR: &str = "RUSE";
 
 /// Outer-terminal variables a PTY child does not inherit (nvim's `pty_ignored_env_vars`, less the ones
 /// set below and nvim's own `VIM`/`VIMRUNTIME`).
 const DROPPED: [&str; 4] = ["COLUMNS", "LINES", "TERMCAP", "COLORFGBG"];
 
 /// The child's environment from the editor's `outer` one and the editor's `pid`: `outer` without the
-/// variables this module replaces or drops, then `TERM`, `COLORTERM` and [`NESTED_VAR`].
+/// variables this module replaces or drops (and the reserved `RUSE`), then `TERM`, `COLORTERM` and
+/// [`NESTED_VAR`].
 pub fn child_env(
     outer: impl IntoIterator<Item = (OsString, OsString)>,
     pid: u32,
@@ -44,7 +49,11 @@ pub fn child_env(
     ];
     let mut env: Vec<(OsString, OsString)> = outer
         .into_iter()
-        .filter(|(k, _)| !DROPPED.iter().any(|d| k == d) && !set.iter().any(|(name, _)| k == name))
+        .filter(|(k, _)| {
+            k != SERVER_VAR
+                && !DROPPED.iter().any(|d| k == d)
+                && !set.iter().any(|(name, _)| k == name)
+        })
         .collect();
     env.extend(set.into_iter().map(|(k, v)| (OsString::from(k), v)));
     env
@@ -109,7 +118,8 @@ mod tests {
     }
 
     /// #1804: the outer TERM and COLORTERM are replaced, the outer terminal's size and colors are dropped,
-    /// the nested marker is the pid, and everything else is kept as it was.
+    /// the nested marker is the pid in `RUSE_PID`, an inherited `RUSE` (reserved for a server address) is
+    /// dropped, and everything else is kept as it was.
     #[test]
     fn the_child_gets_the_grids_term_and_keeps_the_rest() {
         let outer = os(&[
@@ -119,14 +129,19 @@ mod tests {
             ("LINES", "24"),
             ("TERMCAP", "x"),
             ("COLORFGBG", "15;0"),
-            ("RUSE", "1"),
+            ("RUSE", "/tmp/outer.sock"),
+            ("RUSE_PID", "1"),
             ("PATH", "/bin"),
             ("TERM_PROGRAM", "tmux"),
         ]);
         let env = child_env(outer, 4242);
         assert_eq!(get(&env, "TERM"), [OsStr::new("xterm-256color")]);
         assert_eq!(get(&env, "COLORTERM"), [OsStr::new("truecolor")]);
-        assert_eq!(get(&env, "RUSE"), [OsStr::new("4242")]);
+        assert_eq!(get(&env, "RUSE_PID"), [OsStr::new("4242")]);
+        assert!(
+            get(&env, "RUSE").is_empty(),
+            "RUSE is reserved for a server address"
+        );
         for gone in ["COLUMNS", "LINES", "TERMCAP", "COLORFGBG"] {
             assert!(get(&env, gone).is_empty(), "{gone} is dropped");
         }

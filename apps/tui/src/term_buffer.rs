@@ -478,12 +478,13 @@ mod tests {
         );
     }
 
-    /// #1804: the child sees the grid's TERM and COLORTERM and the nested marker, not the editor's, and a
-    /// bare program name is still found on PATH.
+    /// #1804: the child sees the grid's TERM and COLORTERM and the nested marker `RUSE_PID`, not the
+    /// editor's, no `RUSE` (reserved for a server address, #1907), and a bare program name is still found on
+    /// PATH.
     #[test]
     fn the_child_gets_the_grids_term() {
         let script =
-            "printf '<%s|%s|%s|%s>' \"$TERM\" \"$COLORTERM\" \"$RUSE\" \"${COLUMNS-unset}\"";
+            "printf '<%s|%s|%s|%s|%s>' \"$TERM\" \"$COLORTERM\" \"$RUSE_PID\" \"${RUSE-unset}\" \"${COLUMNS-unset}\"";
         let Ok(mut term) = Terminal::spawn(&["sh", "-c", script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
@@ -492,7 +493,10 @@ mod tests {
             term.drain();
             std::thread::sleep(Duration::from_millis(10));
         }
-        let want = format!("<xterm-256color|truecolor|{}|unset>", std::process::id());
+        let want = format!(
+            "<xterm-256color|truecolor|{}|unset|unset>",
+            std::process::id()
+        );
         assert!(grid_contains(term.grid(), &want), "no {want}");
     }
 
