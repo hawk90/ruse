@@ -56,7 +56,21 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   process-wide reaper thread (`apps/tui/src/reap.rs`, shared with the shell-outs and
   the clipboard tools, #1774), so closing a terminal (`:bd!`) never waits on the child (#1775). As in nvim (`proc_stop`, `children_kill_cb`, `KILL_TIMEOUT_MS`), the reaper sends `SIGTERM` to a child still there after 2 s and `SIGKILL` after 2 s more (#1788), reaps it (`waitpid`), and gives up after 2 s
   more (an unkillable zombie leaks rather than holding the reaper). At exit the editor waits for the reaper
-  (`pty::finish_reaping`) so no child outlives it. A failure after `forkpty` (the master clone, the reader
+  (`pty::finish_reaping`) so no child outlives it.
+  **This exit wait is a deliberate divergence from nvim (#1788, recorded by #1907).** nvim v0.12.6 does not
+  signal or wait for a PTY job at exit: `proc_teardown` (`event/proc.c`) only closes its handles, so the
+  child gets the kernel's hangup and nothing more. Measured with `nvim --clean --headless`: a `jobstart`
+  PTY child running `trap '' HUP TERM` is still alive after `:qa!`, which returns at once (a non-PTY job,
+  by contrast, gets `SIGTERM` and nvim waits up to 2 s before `SIGKILL`). ruse ends PTY children at exit
+  with the same escalation as `:bd!`, so a child that ignores `SIGHUP` and `SIGTERM` holds the quit for
+  about 4 s (6 s at most, for one that `SIGKILL` cannot end). The reason: such a child keeps running with no
+  terminal and no owner (a dev server holding its port, a watcher writing files), and the user who quit has
+  no buffer left to find or stop it. A child that exits on `SIGHUP`, as shells do, costs no wait. Like
+  #1793, this is cheap to reverse (one call in `app/cli.rs`), so it is recorded here and in
+  [../parity/neovim.md](../parity/neovim.md) (NVIM-TERM), not as a `D-*` decision.
+  Recommendation (not implemented): keep the guarantee but shorten the wait to nvim's own bound for
+  non-PTY jobs, about 2 s, by sending `SIGTERM` at once at exit to every child still in its `SIGHUP` grace
+  instead of letting that grace run out. A failure after `forkpty` (the master clone, the reader
   thread spawn) drops the half-built PTY, so the child is still hung up and reaped (#1754).
   Writes never block the event loop (#1805): `Pty::write` appends to a bounded outgoing queue
   (`pty::WRITE_QUEUE`, 64 KiB; a write into an empty queue is taken whatever its size, so one large paste

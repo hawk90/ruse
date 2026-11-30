@@ -143,6 +143,14 @@ Source: `terminal.txt`. Full libvterm emulator inside an ordinary buffer; Termin
 Leave/Close/Request` autocmds; `b:channel` for input. In ruse this is a **PTY-backed workspace buffer**
 ([workspace.md](workspace.md)); needs ConPTY handling on Windows (see [terminal.md](terminal.md)).
 
+**Deliberate divergences from nvim v0.12.6** (Intentionally-different; recorded by #1907, details and
+evidence in the design docs):
+
+| Behaviour | nvim v0.12.6 | ruse | Reason | Where |
+| --- | --- | --- | --- | --- |
+| PTY jobs at exit (#1788) | not signalled or waited for (`proc_teardown` closes the handles only); a child that ignores `SIGHUP` keeps running | `SIGHUP`, `SIGTERM` after 2 s, `SIGKILL` after 2 s more; the quit waits for it (about 4 s for a child that ignores both) | no child outlives the editor with no terminal and no owner | [design/terminal.md](../design/terminal.md#the-async-seam-slice-1) |
+| External `SIGTSTP` (#1793) | ignored (the TUI keeps running; the server only runs `'autowriteall'`) | suspends as CTRL-Z does, terminal restored first, no `'autowrite'` (Vim 9.1's `sig_tstp`) | job control from outside (`kill -TSTP`, a job-control tool) is a request to stop; Vim and POSIX programs honour it | [design/render-and-frontends.md](../design/render-and-frontends.md#4-compatibility-path-vs-enhanced-path-pinned-per-client-view) (Suspend and resume) |
+
 ## NVIM-AU — Autocommands (Lua API + new events)
 Source: `autocmd.txt`. `nvim_create_autocmd` with structured event objects; Neovim-notable events:
 `TextYankPost`, `RecordingEnter/Leave`, `DirChanged`, `ModeChanged`, `Term*`, `UIEnter/Leave`, `Chan*`,

@@ -152,6 +152,13 @@ on explicit events (resize to a new terminal, user override change, reconnect).
 > (SIGWINCH), and the loop suspends through `TermGuard::suspend`. `signals::stop_process_group` puts SIGTSTP
 > back to its default action for its `kill(0, SIGTSTP)` and handles it again once continued. A SIGTSTP
 > ignored when ruse started stays ignored (Vim's `ignore_sigtstp`).
+> The reason (recorded by #1907): a SIGTSTP from outside is a job-control request to stop, and the sender
+> (a shell, a supervisor) waits for the process to stop; Vim and ordinary POSIX programs honour it, and
+> handling it, rather than leaving the default action, is what restores the outer terminal first. In nvim
+> v0.12.6 the server's handler (`os/signal.c`, `on_signal`) only runs `autowrite_all()` when
+> `'autowriteall'` is set and the TUI process keeps running (checked: `kill -TSTP` on `nvim --clean` in tmux
+> leaves it in state `S`, not `T`). The divergence is cheap to reverse (one handler), so it is recorded here
+> and in [../parity/neovim.md](../parity/neovim.md) (NVIM-TERM), not as a `D-*` decision.
 
 ## 5. The Transformation Pipeline (each stage dumpable)
 

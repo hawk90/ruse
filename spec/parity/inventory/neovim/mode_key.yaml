@@ -1045,7 +1045,7 @@ items:
   - D
   tag: CTRL-Z
   status: targeted
-  family: FAM-EDIT-VIM-GRAMMAR
+  family: FAM-SUSPEND-RESUME
 - id: nvim.key.normal.c_x5bx20Esc
   surface: mode_key.normal
   key: CTRL-[ <Esc>
