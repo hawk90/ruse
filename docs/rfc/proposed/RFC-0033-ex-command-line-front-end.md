@@ -330,13 +330,17 @@ rest. When a frame has to stop for input, its rest moves into the object that st
   prompt saves **a stack of rests**, innermost first: `pending: Vec<String>` holds one unparsed rest per frame
   between the prompt and the typed line. When the prompt is answered, the innermost rest runs in a fresh frame,
   and when it finishes, the next outer rest runs, and so on. That is the order the synchronous stack would have
-  used. When the prompt is cancelled (`n`, `<Esc>`, `CTRL-C`), every rest is dropped, as nvim drops the whole
-  command line on an interrupt. A prompt raised inside a `:normal` key pass also ends that pass: its remaining
-  keys are discarded, as when `:normal` stops on an incomplete command. (Not yet measured: slice 1b captures
-  nvim's behavior for these cases first and adjusts this rule to match before implementing it.) Fixtures in
-  slice 1b:
-  `:2,1d|3d` (prompt in the outer frame), `:g/a/2,1d|s/a/b/` and `:normal :2,1d|3d<CR>` (prompt in an inner
-  frame, answered `y` and `n`).
+  used. Declining or quitting the `:s///c` loop (`n`, `l`, `q`, `<Esc>`) ends only that substitute: the
+  stack of rests still runs. Measured in nvim 0.12.6 on `ax,b,ax,z`: `:s/a/b/c|$d` runs `$d` after `y`, `l`,
+  `n`, `q` and `<Esc>`, and `:g/a/s/a/b/c|s/x/X/` answered `nn` still runs the payload's rest for each match.
+  Only an interrupt (`CTRL-C`) drops the rests (not yet measured). For `SwapPrompt` and `ChangedPrompt`, a
+  "no" may legitimately drop the rest; that is also not yet measured. Slice 1b captures nvim's behaviour for
+  the unmeasured cases first and adjusts this rule to match before implementing it. A prompt raised inside a
+  `:normal` key pass also ends that pass: its remaining keys are discarded, as when `:normal` stops on an
+  incomplete command (likewise to be measured). Fixtures in slice 1b:
+  `:s/a/b/c|$d` answered `n`, `q` and `<Esc>` (the rest runs); `:2,1d|3d` (prompt in the outer frame);
+  `:g/a/2,1d|s/a/b/` and `:normal :2,1d|3d<CR>` (prompt in an inner frame, answered `y` and `n`); and the
+  same lines interrupted with `CTRL-C`.
 - **Fixtures for nesting:** `:normal :2d|3d<CR>` (the inner line runs both pieces), `:g/x/s/x/y/|s/y/z/` (the
   payload's bar belongs to the payload), and `:2d|normal x|3d`. `:normal` has no `TRLBAR`, so the last one
   runs `:2d` and then gives `:normal` the keys `x|3d`. `3d` is never an Ex command there.
