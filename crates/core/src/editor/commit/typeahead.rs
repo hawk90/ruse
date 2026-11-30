@@ -43,11 +43,13 @@ pub(super) fn settle(st: &mut EditorState, cmd: &Command, entry_mode: Mode, entr
     let Command::InsertChar(c) = *cmd else {
         return;
     };
-    // `'cindent'` re-indents on typed keys, Replace mode replaces char by char: nvim takes no run then.
+    // `'cindent'` and an indenter (nvim's `'indentexpr'`) re-indent on typed keys, Replace mode replaces
+    // char by char: nvim takes no run then (`cindent_on()`, `REPLACE_FLAG`).
     if !plain(c)
         || entry_mode != Mode::Insert
         || st.view.mode != Mode::Insert
         || st.view.format.cindent
+        || st.view.indenter
         || st.view.keep_jumps
         || st.doc.revision() == entry_rev
     {
@@ -60,10 +62,13 @@ pub(super) fn settle(st: &mut EditorState, cmd: &Command, entry_mode: Mode, entr
     if b.get(at) != Some(&(c as u8)) {
         return;
     }
-    let tw = st.view.text_width;
+    // nvim's `comp_textwidth`: `'textwidth'`, else the window less `'wrapmargin'`.
+    let tw = st.view.text_width_for(false);
     let run = match open {
+        // Only a char of the same batch continues the run: one typed after it was not pending with it.
         Some(r)
-            if r.next == at
+            if st.view.typeahead
+                && r.next == at
                 && r.rev == entry_rev
                 && r.len < INPUT_BUFLEN
                 && (tw == 0 || r.vcol < tw) =>

@@ -234,9 +234,18 @@ pub(super) fn select_replace_start(
         return;
     };
     let b = st.doc.bytes();
+    let ls = line_start(b, at);
     st.view.insert_start = Some(at);
     st.view.insstart = Some(at);
-    st.view.insert_col = col_of(b, line_start(b, at), at);
+    st.view.insert_col = col_of(b, ls, at);
+    // `Insstart_textlen`: the line's width before the char went in.
+    let mut line = b[ls..at].to_vec();
+    // (A `<CR>` replacing the area ends the line at the char: nothing of it follows.)
+    line.extend_from_slice(b.get(st.view.cursor..line_end(b, at)).unwrap_or_default());
+    st.view.insstart_line = Some((
+        crate::pos::raw::line_of(b, at),
+        range::text_cells(&line, st.view.indent.tabs()),
+    ));
     if !st.view.keep_jumps {
         if let Some(dot) = st.view.changes.last_mut() {
             *dot = at;

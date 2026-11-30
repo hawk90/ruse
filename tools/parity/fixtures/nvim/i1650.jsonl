@@ -32,3 +32,19 @@
 # char after it would be typeahead in this batch oracle, so these replace with one char.
 {"name": "i1650_select_replace", "lines": ["abc", "cd"], "keys": "lghm<Esc>", "observe": ["marks"]}
 {"name": "i1650_select_replace_wide", "lines": ["abcdef"], "keys": "lgh<Right>X<Esc>", "observe": ["marks"]}
+# The Insert a Select replace starts begins where the area was: CTRL-W stops there (Insstart), and
+# CTRL-G j goes to that column on the next line: the text and cursor pin both. Marks are not observed:
+# '[ after a CTRL-W or a CTRL-G j differs in a plain Insert too (`lliX<C-w><Esc>`), apart from #1650.
+{"name": "i1650_select_replace_ctrl_w", "lines": ["abcdef"], "keys": "llvl<C-g>X<C-w><Esc>"}
+{"name": "i1650_select_replace_ctrl_g_j", "lines": ["abcdef", "ghijklmn"], "keys": "llvl<C-g>X<C-g>jY<Esc>"}
+# A count's last repetition splits into runs as typed keys do: at `0` and `^`, and at a multibyte char.
+{"name": "i1650_count_insert_zero", "lines": ["abc", "cd"], "keys": "3ix0<Esc>", "observe": ["marks"]}
+{"name": "i1650_count_insert_multibyte", "lines": ["abc", "cd"], "keys": "3iéx<Esc>", "observe": ["marks"]}
+{"name": "i1650_count_insert_multibyte_mid", "lines": ["abc", "cd"], "keys": "2ixéy<Esc>", "observe": ["marks"]}
+{"name": "i1650_count_insert_zero_mid", "lines": ["abc", "cd"], "keys": "3ixy0z<Esc>", "observe": ["marks"]}
+{"name": "i1650_dot_count_zero", "lines": ["abc", "cd"], "keys": "ix0<Esc>j3.", "observe": ["marks"]}
+# An indenter (nvim's 'indentexpr' or 'cindent', cindent_on()) takes no run: '. on the last char.
+{"name": "i1650_normal_c_indenter", "lines": ["int x;"], "file": "fixture.c", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_python_indenter", "lines": ["x = 1"], "file": "fixture.py", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_js_indenter", "lines": ["var x;"], "file": "fixture.js", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_text_no_indenter", "lines": ["x = 1"], "file": "fixture.txt", "keys": ":normal ixyz<CR>", "observe": ["marks"]}

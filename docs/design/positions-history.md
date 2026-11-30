@@ -427,18 +427,29 @@ Every commit snaps `at` into the buffer.
     last inserted char, which a jump clamps. Keys typed inside the session do not touch `'[` `']`.
   - `'.` is the cursor the command leaves. For a change typed in Insert or Replace it is the start of the
     typed edit, the char just typed.
-  - Typeahead runs (#1650, `commit/typeahead.rs`). The keys of a `:normal`, a macro replay and a repeat
-    (`.`, a count's repeats, `i_CTRL-A`) are typeahead: the frontend marks them with
+  - Typeahead runs (#1650, `commit/typeahead.rs`). The keys of a `:normal` pass, a macro replay and a
+    repeat (`.`, a count's repeats, `i_CTRL-A`) are typeahead: the frontend marks them with
     `Workspace::set_typeahead`. When an Insert-mode char goes in while more keys are pending, nvim's
     `insertchar` takes it and the plain chars after it as one `ins_str`, marked at the run's first char.
-    So `'.` stays on that first char. A run takes only one-byte chars that are not ISSPECIAL (a control
-    char, DEL, `0`, `^`), at most 100 of them (`INPUT_BUFLEN`), and stops at `'textwidth'`. It takes none
-    in Replace mode or under `'cindent'`. Any other command ends the run. A count's repetitions
-    (`3ixy<Esc>`, `3.`) are stuffed one at a time after an `<Esc>` of their own, so each is a run, and `'.`
-    is on the last repetition's first char (`run_repeat` puts that repetition in on its own).
+    So `'.` stays on that first char.
+    - A run takes only one-byte chars that are not ISSPECIAL (a control char, DEL, `0`, `^`), at most 100
+      of them (`INPUT_BUFLEN`), and stops at the wrap width (`text_width_for(false)`, nvim's
+      `comp_textwidth`: `'textwidth'`, else the window less `'wrapmargin'`).
+    - It takes none in Replace mode, under `'cindent'`, or when the buffer has an indenter
+      (`Workspace::set_indenter`, set by the frontend before each command from
+      `indent_keys::has_indenter`: Python, the C rules, a tree-depth language's 'indentkeys'). These are
+      nvim's `cindent_on()`: `'cindent'` or `'indentexpr'`.
+    - The run ends with its batch. Turning the typeahead off closes it, and only a char that is itself
+      typeahead continues it. So a key typed after a `CTRL-A`, a `:normal` from `i_CTRL-O`, or a macro
+      that ends in Insert starts afresh (`apps/tui/tests/typeahead_marks.rs`). Any other command ends the
+      run too.
+    - A count's repetitions (`3ixy<Esc>`, `3.`) are stuffed one at a time after an `<Esc>` of their own,
+      so each is a batch. `run_repeat` splices the earlier ones as one paste and runs the last one key by
+      key, so its `0`, `^` and multibyte chars split it as typed keys do.
   - A Select-mode char that replaces the area (`ghl`) is nvim's `c` followed by that char typed in the
-    Insert it starts. So `'[`, `Insstart` and the char's `'.` are where the area was, not after the char
-    (#1650, `insert_state.rs` `select_replace_start`).
+    Insert it starts. So `'[`, `Insstart` (where `CTRL-W` stops), the column `CTRL-G j` keeps, the line
+    width 'formatoptions' `l` measures, and the char's `'.` are all taken where the area was, not after the
+    char (#1650, `insert_state.rs` `select_replace_start`).
 - *Operator marks* (`Plan.op_marks: Option<OpMarks>`, from the planners and `planner/op_marks.rs`). Each
   mark is a line of the text after the command plus a `MarkCol`. `resolve_op_marks` turns it into a mark
   once the edit is applied:

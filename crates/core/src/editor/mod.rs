@@ -222,8 +222,12 @@ pub struct View {
     /// `:normal` payload, a macro replay or a repeat, the keys nvim holds as typeahead (`vpeekc()`).
     pub(crate) typeahead: bool,
     /// The run of typeahead chars Insert mode is taking as one insert, whose first char is `'.` (#1650;
-    /// see `commit::typeahead`).
+    /// see `commit::typeahead`). Closed when the typeahead ends ([`View::set_typeahead`]).
     typeahead_run: Option<commit::TypeaheadRun>,
+    /// The buffer has an indenter that re-indents on typed keys (#1650): the frontend's Python and
+    /// tree-depth indenters, in nvim an `'indentexpr'` (or the C rules). Set by the frontend before each
+    /// command ([`View::set_indenter`]); nvim's `cindent_on()` takes no typeahead run then.
+    indenter: bool,
     /// The current cursor into [`changes`] for `g;`/`g,`. Equals `changes.len()` (past the newest) right
     /// after an edit, so the first `g;` lands on the newest change; walks toward 0 (oldest) on `g;` and back
     /// toward the newest on `g,`. Reset to `changes.len()` whenever a new change is pushed.

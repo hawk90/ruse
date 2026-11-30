@@ -160,6 +160,18 @@ pub(crate) enum After {
 /// Read a command before it runs: what it re-indents afterwards, and what it does to nvim's
 /// `can_cindent` (`can`), which a blank typed in the indent, a `<Tab>` or `<BS>` there clears until the
 /// next line or Insert.
+/// Whether the focused buffer has an indenter that re-indents on typed keys: Python's script, the C rules
+/// or a tree-depth language's 'indentkeys', the ones [`before`] runs (nvim's `'indentexpr'` or
+/// `'cindent'`, which `cindent_on()` reads).
+pub(crate) fn has_indenter(
+    ws: &Workspace,
+    highlighters: &HashMap<DocumentId, CachedHighlight>,
+) -> bool {
+    (is_python(ws, highlighters) && !ws.focused().view.lisp())
+        || is_cindent(ws, highlighters)
+        || depth_keys_lang(ws, highlighters).is_some()
+}
+
 pub(crate) fn before(
     cmd: &Command,
     ws: &Workspace,

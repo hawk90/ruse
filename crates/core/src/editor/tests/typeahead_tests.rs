@@ -111,4 +111,83 @@ mod typeahead_mark_tests {
         assert_eq!(st.view.change_mark_end().map(|p| p.0), Some(2));
         assert_eq!(dot(&st), 1);
     }
+
+    #[test]
+    fn a_select_replace_measures_the_line_before_the_char() {
+        // nvim's `Insstart_textlen` for 'formatoptions' `l`: "abcdef" with "cd" replaced is "abef" (4
+        // cells) when the Insert begins, before the X goes in.
+        let st = run(
+            "abcdef\n",
+            2,
+            false,
+            &[
+                Command::EnterVisual {
+                    kind: SelectKind::Charwise,
+                },
+                Command::Move(1, Motion::Right),
+                Command::EnterSelect {
+                    kind: SelectKind::Charwise,
+                },
+                Command::ReplaceSelection('X'),
+            ],
+        );
+        assert_eq!(String::from_utf8_lossy(st.bytes()), "abXef\n");
+        assert_eq!(st.view.insstart_line, Some((0, 4)));
+        assert_eq!(st.view.insstart, Some(2));
+    }
+
+    #[test]
+    fn an_indenter_takes_no_run() {
+        // nvim's `cindent_on()`: 'cindent' or an 'indentexpr' (the frontend's indenter) re-indents on
+        // typed keys, so each char goes in alone and '. ends on the last.
+        let mut st = EditorState::new(b"abc\n".to_vec());
+        st.view.typeahead = true;
+        st.view.set_indenter(true);
+        for c in typed(Command::EnterInsert, "xyz") {
+            apply_command(&mut st, &c);
+        }
+        assert_eq!(dot(&st), 2);
+    }
+
+    #[test]
+    fn the_end_of_the_typeahead_closes_the_run() {
+        // `A<C-a>z`: the CTRL-A text is a batch; z, typed after it, was not pending with it.
+        let mut st = EditorState::new(b"\n".to_vec());
+        st.view.set_typeahead(true);
+        apply_command(&mut st, &Command::EnterInsert);
+        apply_command(&mut st, &Command::InsertChar('x'));
+        apply_command(&mut st, &Command::InsertChar('y'));
+        assert_eq!(dot(&st), 0);
+        st.view.set_typeahead(false);
+        assert!(st.view.typeahead_run.is_none());
+        apply_command(&mut st, &Command::InsertChar('z'));
+        assert_eq!(dot(&st), 2);
+    }
+
+    #[test]
+    fn a_char_typed_after_a_run_does_not_join_it() {
+        // Even with the run still open, a char that is not typeahead starts afresh.
+        let mut st = EditorState::new(b"\n".to_vec());
+        st.view.typeahead = true;
+        apply_command(&mut st, &Command::EnterInsert);
+        apply_command(&mut st, &Command::InsertChar('x'));
+        apply_command(&mut st, &Command::InsertChar('y'));
+        st.view.typeahead = false;
+        apply_command(&mut st, &Command::InsertChar('z'));
+        assert_eq!(dot(&st), 2);
+    }
+
+    #[test]
+    fn wrapmargin_ends_a_run_as_textwidth_does() {
+        // nvim's `comp_textwidth`: with 'textwidth' 0, a window 80 wide less 'wrapmargin' 78 wraps at 2,
+        // so the run "xy" stops there and z starts the next.
+        let mut st = EditorState::new(b"\n".to_vec());
+        st.view.set_text_cols(80);
+        st.view.format.wrapmargin = 78;
+        st.view.typeahead = true;
+        for c in typed(Command::EnterInsert, "xyz") {
+            apply_command(&mut st, &c);
+        }
+        assert_eq!(dot(&st), 2);
+    }
 }

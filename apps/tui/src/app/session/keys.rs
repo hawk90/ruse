@@ -769,6 +769,8 @@ impl Session {
                     for cmd in std::iter::once(first).chain(cmds) {
                         let after =
                             crate::app::indent_keys::before(&cmd, &ed.ws, highlighters, can);
+                        let indenter = crate::app::indent_keys::has_indenter(&ed.ws, highlighters);
+                        ed.ws.set_indenter(indenter);
                         ed.run_reported(cmd, report);
                         if let Some(fix) =
                             crate::app::indent_keys::after(after, &ed.ws, highlighters)

@@ -232,6 +232,9 @@ impl Session {
             return;
         }
         let indent_after = crate::app::indent_keys::before(&cmd, &ed.ws, highlighters, can_cindent);
+        // An indenter takes no typeahead run in Insert mode (#1650).
+        let indenter = crate::app::indent_keys::has_indenter(&ed.ws, highlighters);
+        ed.ws.set_indenter(indenter);
         let cmd = resolve_tree_aware(cmd, &ed.ws, highlighters, line_idx, snapshot);
         // A completed search turns on hlsearch for that pattern (F-009 #1).
         if let Some(p) = search_pattern(&cmd) {

@@ -216828,6 +216828,490 @@
       }
     },
     {
+      "name": "i1650_select_replace_ctrl_w",
+      "lines": [
+        "abcdef"
+      ],
+      "keys": "llvl<C-g>X<C-w><Esc>",
+      "expect": {
+        "text": [
+          "abef"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "cd",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1650_select_replace_ctrl_g_j",
+      "lines": [
+        "abcdef",
+        "ghijklmn"
+      ],
+      "keys": "llvl<C-g>X<C-g>jY<Esc>",
+      "expect": {
+        "text": [
+          "abXef",
+          "ghYijklmn"
+        ],
+        "cursor": [
+          2,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "cd",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1650_count_insert_zero",
+      "lines": [
+        "abc",
+        "cd"
+      ],
+      "keys": "3ix0<Esc>",
+      "expect": {
+        "text": [
+          "x0x0x0abc",
+          "cd"
+        ],
+        "cursor": [
+          1,
+          5
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            6
+          ],
+          ".": [
+            1,
+            5
+          ],
+          "^": [
+            1,
+            6
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_count_insert_multibyte",
+      "lines": [
+        "abc",
+        "cd"
+      ],
+      "keys": "3iéx<Esc>",
+      "expect": {
+        "text": [
+          "éxéxéxabc",
+          "cd"
+        ],
+        "cursor": [
+          1,
+          8
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            9
+          ],
+          ".": [
+            1,
+            8
+          ],
+          "^": [
+            1,
+            9
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_count_insert_multibyte_mid",
+      "lines": [
+        "abc",
+        "cd"
+      ],
+      "keys": "2ixéy<Esc>",
+      "expect": {
+        "text": [
+          "xéyxéyabc",
+          "cd"
+        ],
+        "cursor": [
+          1,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            8
+          ],
+          ".": [
+            1,
+            7
+          ],
+          "^": [
+            1,
+            8
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_count_insert_zero_mid",
+      "lines": [
+        "abc",
+        "cd"
+      ],
+      "keys": "3ixy0z<Esc>",
+      "expect": {
+        "text": [
+          "xy0zxy0zxy0zabc",
+          "cd"
+        ],
+        "cursor": [
+          1,
+          11
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            12
+          ],
+          ".": [
+            1,
+            11
+          ],
+          "^": [
+            1,
+            12
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_dot_count_zero",
+      "lines": [
+        "abc",
+        "cd"
+      ],
+      "keys": "ix0<Esc>j3.",
+      "expect": {
+        "text": [
+          "x0abc",
+          "cx0x0x0d"
+        ],
+        "cursor": [
+          2,
+          6
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            1
+          ],
+          "]": [
+            2,
+            7
+          ],
+          ".": [
+            2,
+            6
+          ],
+          "^": [
+            2,
+            7
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_normal_c_indenter",
+      "lines": [
+        "int x;"
+      ],
+      "keys": ":normal ixyz<CR>",
+      "file": "fixture.c",
+      "expect": {
+        "text": [
+          "xyzint x;"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            3
+          ],
+          ".": [
+            1,
+            2
+          ],
+          "^": [
+            1,
+            3
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_normal_python_indenter",
+      "lines": [
+        "x = 1"
+      ],
+      "keys": ":normal ixyz<CR>",
+      "file": "fixture.py",
+      "expect": {
+        "text": [
+          "xyzx = 1"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            3
+          ],
+          ".": [
+            1,
+            2
+          ],
+          "^": [
+            1,
+            3
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_normal_js_indenter",
+      "lines": [
+        "var x;"
+      ],
+      "keys": ":normal ixyz<CR>",
+      "file": "fixture.js",
+      "expect": {
+        "text": [
+          "xyzvar x;"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            3
+          ],
+          ".": [
+            1,
+            2
+          ],
+          "^": [
+            1,
+            3
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_normal_text_no_indenter",
+      "lines": [
+        "x = 1"
+      ],
+      "keys": ":normal ixyz<CR>",
+      "file": "fixture.txt",
+      "expect": {
+        "text": [
+          "xyzx = 1"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            3
+          ],
+          ".": [
+            1,
+            0
+          ],
+          "^": [
+            1,
+            3
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
       "name": "increment_fuzz_1714_after_o",
       "lines": [
         "🇰🇷漢字"
