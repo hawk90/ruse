@@ -18,6 +18,12 @@ verified artifact.
 | [`scheduled-failure.yml`](scheduled-failure.yml) | a run of `ci` / `fuzz` / `oracle` / `perf` / `security` completes (`workflow_run`) / manual test | when a **scheduled** run fails, opens one tracking issue per workflow or comments on the open one; the next successful scheduled run closes it (#1358). `issues: write` is granted to its one job, not the workflow. A new scheduled workflow must join its `workflows:` list | — |
 | [`release.yml`](release.yml) | tag `v*` | **placeholder that fails on purpose** (#887) — build-once release (binaries + SHA256SUMS + SBOM + provenance) not implemented yet | — |
 
+Required checks are produced by the PR's own copy of these workflows (`pull_request`). PRs changing
+`.github/workflows/**`, `.github/actions/**` or the gate's code/policy (the path list is in
+[`AGENTS.md`](../../AGENTS.md) "Change rules") are merged by the maintainer only; Renovate's automerge excludes
+them (`renovate.json`, group "ci definitions"). `gate` is pinned to GitHub Actions (app 15368) like `rust` and
+`spec-validate`.
+
 Not yet as workflows (planned — see the ci-cd doc): `ci-full` (3-OS/integration/benchmarks), `compatibility`
 (parity/plugin/protocol fixtures), `nightly` (WSL/tmux/SSH matrix, soak, fault-injection); fuzzing runs weekly
 in `fuzz.yml`.
