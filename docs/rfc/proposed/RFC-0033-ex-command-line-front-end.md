@@ -48,7 +48,7 @@ none of which knows what nvim's command table knows:
   24 `else if` parsers then matches those spellings, and each parser checks its own `!`, count and trailing
   text.
 
-This RFC measures the divergences those stages still cause (11 classes, [§ 1.2](#12-divergences-not-in-the-issue)).
+This RFC measures the divergences those stages still cause (12 rows, two of them data-changing, [§ 1.2](#12-divergences-not-in-the-issue)).
 It records nvim's ground truth and proposes this:
 
 1. **One generated table.** All 557 nvim commands in `ex_cmds.lua` order, each with its flags and address type
@@ -59,9 +59,9 @@ It records nvim's ground truth and proposes this:
    `find_ex_command`), the bang, and an argument whose `|`/`"` boundary comes from the command's `TRLBAR`
    flag and nvim's own-bar exceptions. It returns the rest of the line unparsed, and the session parses that
    rest only after the first command has run.
-3. **Slices**, each 1,500 lines or fewer. Slice 1 is the table, the resolver, `|` separation and
-   address-only lines. It also pins `:sig`/`:ca` against the table. A differential test against the legacy
-   pipeline guards every slice.
+3. **Slices**, each 1,500 lines or fewer. Slice 1a is the table and the resolver, with no behavior change.
+   Slice 1b adds lazy `|` separation, `"` comments and address-only lines. Slice 1a also pins `:sig`/`:ca`
+   against the table. A differential test against the legacy pipeline guards every slice.
 
 ## Motivation / Problem
 
@@ -107,10 +107,11 @@ The same probe found these. All come from the stage layout, not from a single pa
 | Id | Line | ruse | nvim | Cause |
 | --- | --- | --- | --- | --- |
 | N1 | `:terminal echo a\|cat` | split into `terminal echo a` and `cat` | one command (`:terminal` has no `TRLBAR`) | `split_bar`'s hard-coded own-bar list leaves out `terminal`, even though `parse_terminal`'s doc says `\|` is part of its argument |
-| N2 | `:sort /a\|b/` | `E654: missing delimiter …: a` | sorts on the pattern `a\|b` | `split_bar` cuts inside the sort pattern (`:sort` has no `TRLBAR`) |
-| N3 | `:"x`, `:2d\|"x` | `E492: Not an editor command: "x` | comment, no-op | no `"` handling; nvim's `separate_nextcmd` ends a `TRLBAR` argument at `"` (so `:2y "\|put` never runs the `:put`) |
+| N2 | `:sort /a\|b/` on `b`,`x`,`a` | `E654: missing delimiter …: a` | no error; buffer unchanged (a bare `\|` is a literal bar in a magic pattern, so nothing matches and the sort keeps the order) | `split_bar` cuts inside the sort pattern (`:sort` has no `TRLBAR`) |
+| N3 | `:"x`, `:2d\|"x` | `E492: Not an editor command: "x` | comment, no-op | no `"` handling; nvim's `separate_nextcmd` ends a `TRLBAR` argument at `"` |
+| N3b | `:2y "\|put` | yanks line 2, then **runs the `:put`** (a line is added) | yanks line 2; `"\|put` is a comment, nothing is put | as N3. **Changes data.** |
 | N4 | `:2d\|` / `:2\|` / `:\|` | `E492: Not an editor command: ` (empty) | no-op / prints line 2 / prints the current line | an empty piece is passed on as a command; nvim's `ex_range_without_command` handles it |
-| N5 | `:silent! foo\|2d`, `:foo\|2d` | runs `2d`; message names `foo` | `foo\|2d` is the unknown command; `2d` never runs | splitting before lookup means an unknown command cannot own the rest of the line |
+| N5 | `:silent! foo\|2d`, `:foo\|2d` | `:silent! foo\|2d` **silently deletes line 2** (the E492 is hidden and the line goes on); `:foo\|2d` names only `foo` | `foo\|2d` is the unknown command; `2d` never runs | splitting before lookup means an unknown command cannot own the rest of the line. **Changes data.** |
 | N6 | Visual `:'<,'>silent d` | `E492: … 1,2silent d` | deletes the two lines | nvim's `parse_command_modifiers` hoists a leading `'<,'>` past the modifiers |
 | N7 | `:silent!2d`, `:verbose2d`, `:2verbose 2d` | `E492` | run | `strip_modifiers` requires a blank after a modifier; nvim's `checkforcmd` only requires a non-letter and accepts a count before `:verbose`/`:tab` |
 | N8 | `:keepj` (a modifier with no command) | `E492: Not an editor command: ` | no-op (`:keepj\|d` prints, then deletes) | as N4 |
@@ -122,7 +123,9 @@ These are not parity divergences, but they bear on the design:
 
 - **Census tooling bug.** `tools/parity/extract_neovim.py::_slug` strips `<` and `>`, so `:<` and `:>` both get
   the id `nvim.ex.empty` (`ex_command.yaml` lines 3930 and 3944: a duplicate id). #609's item list shows
-  `nvim.ex.empty` once. Slice 1 fixes the slug (`nvim.ex.x3c`/`nvim.ex.x3e`, like the existing `x21`…`x7e`).
+  `nvim.ex.empty` once (filed as #1964). `_slug` serves every surface: changing it globally would rename 133
+  `nvim.key.*` ids. Slice 1a therefore scopes the fix to `extract_ex_commands`, mapping only names that are
+  exactly `<` or `>` to `nvim.ex.x3c`/`nvim.ex.x3e` (like the existing `x21`…`x7e`); no other id changes.
 - **Double parse.** `execute_ex_one` parses the unresolved piece for the abandon gate, then
   `execute_ex_parsed` parses it again after range resolution. The front end's result can serve both.
 - **Range kinds.** `app::ex_range` resolves every range as lines. nvim has 12 address types (below), and
@@ -151,7 +154,7 @@ unchanged, but every parser still owns argument rules that nvim keeps in one tab
   nvim-shaped.
 - All of `app/ex_range.rs` (range resolution needs the document, so it stays in `app`). The front end hands
   it the range text plus the command's address type.
-- Every per-verb parser in `ex.rs`, `ex_extra.rs` and `ex/*.rs`. Slice 1 keeps them behind a bridge (§ 5.3).
+- Every per-verb parser in `ex.rs`, `ex_extra.rs` and `ex/*.rs`. Slices 1a/1b keep them behind a bridge (§ 5.6).
 - The modifier application in `run_ex_pieces` (keep/restore of patterns, alternate file and jumps; `hush`).
   The front end produces a wider `ExModifiers`, and the session applies it as today.
 - The `Ex` AST and the single dispatcher `execute_ex_parsed` (#892, "every `Ex` variant has exactly one arm").
@@ -187,8 +190,10 @@ below come from loading `ex_cmds.lua` in `nvim -l` and calling `fullcommand()` o
   5. With no built-in match and an uppercase start, user commands are searched (`find_ucmd`). Only these can
      be ambiguous: **E464** "Ambiguous use of user-defined command". Built-ins are never ambiguous, because
      the table order decides.
-  6. No match: **E492** "Not an editor command: {rest of line}". The whole remaining line is quoted, `|`
-     included, because an unknown command cannot know where its argument ends.
+  6. No match: **E492** "Not an editor command: {text}". The text is the line *after the modifiers*, with the
+     range kept and `|` included, because an unknown command cannot know where its argument ends:
+     `:silent foo|2d` → `foo|2d`, `:2foo` → `2foo`, `:tab 2 foo` → `2 foo` (`after_modifier` in
+     `do_one_cmd`).
 - `fullcommand(name)` = skip `:`s and the range, run `find_ex_command`, return the full name or `""`. It is the
   oracle for the minima. Some measured values: `ca`→`cabbrev`, `sig`→`sign`, `si`→`substitute`, `sil`→`silent`,
   `keep`/`kee`→`keepmarks`, `ke`→`k`, `cl`→`clist`, `mar`→`mark`, `no`/`nor`→`noremap`, `go`→`goto`,
@@ -254,7 +259,7 @@ pinned version is on `PATH`, the extractor checks it against `fullcommand()`.
 
 | Id | Criterion | Why |
 | --- | --- | --- |
-| C1 | **Resolution fidelity.** For every word, the resolver gives the same command as nvim's `fullcommand()` at the pinned version, including words that name commands ruse does not implement. | #609's core complaint; `:ca`/`:sig`-class misroutes |
+| C1 | **Resolution fidelity.** For every word that resolves to a command ruse implements, the resolver gives the same command as nvim's `fullcommand()` at the pinned version, and no other word reaches a ruse parser. (Whether a word naming an *unimplemented* nvim command is recognized as that command has no observable effect under 5A; it matters only for 5B, completion and the census, which § 5.2 weighs separately.) | #609's core complaint; `:ca`/`:sig`-class misroutes, which #1099's `min` field already prevents |
 | C2 | **Pin-bump drift is mechanical.** A new nvim pin changes the table only through a regenerated, reviewable diff, and a gate fails on staleness. | `upstreams.yaml` rule 1 (pin by SHA) |
 | C3 | **One home for argument rules.** Bang, range, count, register, trailing text, `\|`, comments and the address type come from one table, not from 24 parsers. | N3, N4, N9, N10, N11 are all the same missing rule |
 | C4 | **Boundary.** The front end is pure (`&str` in, data out) and lives in `input/`. Range resolution and execution stay in `app/`. The document changes only through `ExCmd`/`Command` transactions. | AGENTS.md; RFC-0020 |
@@ -276,12 +281,18 @@ pinned version is on `PATH`, the extractor checks it against `fullcommand()`.
 
 ### 5.2 Q2: what the table covers
 
-- **Recommended: all 557 nvim commands.** Each row is `{name, flags, addr_type, min}` in nvim order, plus a
-  hand-owned `IMPLEMENTED` map from `CmdId` to the ruse family that parses it. Resolution is then exactly nvim's
-  rule (C1). A word that resolves to a command ruse lacks is *recognized* as that command (`:ca` → `cabbrev`), so
-  it can never fall through to a ruse parser that happens to match it. That is the `:sig`/`:ca` class.
-- Rejected: implemented rows only (today). The first-match rule needs the commands in between. Without them,
-  each row has to carry a `min` that someone measured by hand.
+Both options below are generated (Q1 B) and both satisfy C1. #1099's `min` field already keeps a word that
+belongs to another nvim command (`:ca`, `:sig`) away from ruse's parsers; the full table does not add to that.
+
+| Option | What it is | What it buys | Verdict |
+| --- | --- | --- | --- |
+| **T1. All 557 nvim commands.** `{name, flags, addr_type, min}` in nvim order, plus a hand-owned `IMPLEMENTED` map from `CmdId` to the ruse family | nvim's first-match rule run over nvim's own order | (a) C7: the census tie-in is a direct check of `IMPLEMENTED` against every `ex_command` item, with no second list; (b) 5B: an unimplemented command can be named (`:ca` → `:cabbrev`); (c) completion and the #613 work get nvim's full name list and flags from one place (filtered by `IMPLEMENTED`, SE5); (d) slices 2–4 and F add a family without touching the table | **recommended** |
+| T2. Implemented rows only, generated. The generator computes each row's `min` over the full nvim order and emits only the rows in `IMPLEMENTED` (~100) | today's shape, with the hand measurement replaced | C1, C2 and C3 as T1; a smaller file | viable fallback; loses (a)–(c): the census check needs the inventory at test time anyway, 5B cannot name the command, and completion keeps a second source |
+| T0. Hand-maintained rows (today) | `COMMANDS` with hand-entered `min` | nothing new | rejected (Q1 A) |
+
+Cost of T1 over T2: a static array of ~557 small structs (about 20 KB in the binary), built at compile time,
+with no startup work and a scan bounded by the `cmdidxs` start. That cost is negligible, so the choice rests on
+(a)–(c).
 - `RUSE_COMMANDS` stay outside nvim's namespace and match only their exact spelling. They are checked first,
   and the generator **fails** if any of them resolves to an nvim command at the pinned version. Today none does
   (§ 3.1). A future nvim built-in named `:format` would therefore be caught at the pin bump and never shadowed
@@ -293,11 +304,31 @@ pinned version is on `PATH`, the extractor checks it against `fullcommand()`.
 | --- | --- | --- |
 | P1. Eager split before resolution (today) | needs a guessed own-bar list; an unknown command cannot own the rest (N1, N2, N5) | rejected |
 | **P2. Lazy, per command, after resolution (nvim's `do_one_cmd`)** | the front end returns `next: Option<&str>`; `run_ex_pieces` runs the first command, then parses `next` | **recommended** |
-| P3. Eager split after resolving every piece up front | same answers as P2 for `\|`, but an error in piece 3 is reported before piece 1 runs (nvim runs 1 and 2 first) | rejected |
+| P3. Eager split after resolving every piece up front | gives the same pieces as P2 today, but parses piece 3 before piece 1 has run | rejected |
 
-The prompts that pause a line (backwards range, `'confirm'`, `:s///c`) keep `pending: Vec<String>` today. Under
-P2 they keep the unparsed rest as a `String`. `:g`'s per-line payload (`ex/substitute.rs:277`,
-`app/session/nested.rs:340`) and `:` completion (#613) switch to the same front end.
+**Why lazy.** Parsing a piece can depend on state that an earlier piece on the same line sets. In nvim,
+`:set cpo+=b | …` changes how the next piece treats `\|`. User commands defined earlier on the line would change
+lookup (if ruse admits them, D-039), and so would anything else that later reads options while parsing. P2 is
+also exactly `do_one_cmd`'s contract (§ 3.3), so the oracle needs no reasoning about ordering. P3 would need a
+proof that no parse reads mutable state; P2 makes that proof unnecessary.
+
+**Where the unparsed rest lives.** It is held **per nesting level**, not in one session field. A `:` line
+re-enters the loop from inside a command: `:normal :2d|3d<CR>` runs an inner line while the outer line's
+rest waits, and each `:g` match runs its payload as a line. So the rest is a local of the `run_ex_line` frame
+that is parsing it (today `run_ex_pieces`'s `pieces` iterator), and an inner line gets its own frame and its own
+rest. When a frame has to stop for input, its rest moves into the object that stops it:
+
+- the prompts (backwards range `SwapPrompt`, `'confirm'` `ChangedPrompt`, the `:s///c` loop) hold it as
+  `pending: String` (today `Vec<String>`) and hand it back to a fresh frame when answered, as they do now;
+- **#1650** (`:normal` fed as typeahead, merging soon): an outer line's rest that follows a `:normal` is not run
+  until the typeahead `:normal` queued has been consumed. The rest is attached to that typeahead batch (a
+  continuation pushed with the batch, run when the batch drains or is aborted by an error), not to a session
+  field, so a `:normal` inside a `:g` inside a typed line keeps three separate rests. Slice 1b must land after
+  #1650, or rebase onto it, and carry fixtures for `:normal :2d|3d<CR>`, `:g/x/s/x/y/|s/y/z/` and
+  `:2d|normal x|3d`.
+
+`:g`'s per-line payload (`ex/substitute.rs:277`, `app/session/nested.rs:340`) and `:` completion (#613) switch
+to the same front end.
 
 ### 5.4 Q4: where modifiers sit
 
@@ -308,8 +339,8 @@ session applies it around the command as `run_ex_pieces` does today. Modifiers t
 
 ### 5.5 Q5: the message for a known command ruse does not implement
 
-- **5A (recommended):** `E492: Not an editor command: {rest of line}`, verbatim as nvim would word it for an
-  unknown command. The E-number stays the same for the oracle, users' muscle memory and `:silent!` scripts.
+- **5A (recommended):** `E492: Not an editor command: {text}`, with `{text}` as nvim quotes it (§ 3.1 step 6:
+  after the modifiers, range kept, `|` included). The E-number stays the same for the oracle, users' muscle memory and `:silent!` scripts.
 - 5B: `E492: Not an editor command: ca (:cabbrev is not implemented in ruse)`: better than vanilla and honest,
   but it adds text that oracle comparisons have to ignore.
 - Maintainer choice. 5B can be added later without changing anything else in this RFC.
@@ -325,18 +356,24 @@ typed line ──► session::execute_ex(text)
                      2. range text  (range_len — unchanged; not resolved here)
                      3. address-only?  ""/"|"/'"' after the range → AddressOnly{print: bool}
                      4. command     (find_ex_command over ex_table.rs; RUSE_COMMANDS exact first)
-                                    → Builtin(CmdId) | RuseOwn(&str) | Unknown(rest of line)
+                                    → Builtin(CmdId) | RuseOwn(&str) | Unknown(text after modifiers)
                      5. bang        (E477 unless BANG)
                      6. argument    TRLBAR → separate_nextcmd rules; own-bar commands → their scanner;
                                     usefilter (w !, r !, r!) → to end of line
                      → Front { mods, range: &str, addr_type, cmd, bang, arg: &str, next: Option<&str> }
                    app::ex_range::resolve(range, addr_type)    needs the document: stays in app
-                   family parser(cmd, range, bang, arg) → Ex   (slice 1: via the bridge below)
+                   family parser(cmd, range, bang, arg) → Ex   (slices 1a/1b: via the bridge below)
                    abandon gate, expand (slice F: by XFILE), execute_ex_parsed → ExCmd/Command
                    stop on error/quit/prompt; else rest = next
 ```
 
-**The bridge (slice 1 only).** Until a family moves to the structured input, the front end rebuilds the
+**Characters, not bytes (#1642).** Since #1956 the command line can hold a raw byte as its Latin-1 char
+(U+0080–U+00FF). The front end therefore walks `char`s, never bytes: the CTRL-V skip steps over one char, the
+`"` and `|` checks compare chars, and "is a letter" for command words is `is_ascii_alphabetic`, so a Latin-1
+char (`é`, `ÿ`, U+00A0) ends a word as nvim's `ASCII_ISALPHA` does. A byte-indexed scan would split a
+multi-byte char or read `0xC3` as part of a word.
+
+**The bridge (slices 1a/1b; removed family by family).** Until a family moves to the structured input, the front end rebuilds the
 spelling the legacy parser expects: `{range}{canonical}{!}{arg}`, where `canonical` is today's
 `COMMANDS.canonical`. It then calls `parse_ex` on that one command. Every legacy parser therefore sees exactly
 the string it sees today, minus the `|` tail (§ 7, DT-2). Later slices move families to
@@ -346,9 +383,11 @@ the string it sees today, minus the `|` tail (§ 7, DT-2). Later slices move fam
 
 What changes for a user, by slice:
 
-- Slice 1: `:"note` is a comment. `:2|` prints line 2. `:2d|` does not error. `:terminal make|tee log`
-  passes the whole pipeline to the shell. `:sort /a|b/` sorts on the alternation. `:foo|2d` reports
-  `E492: Not an editor command: foo|2d` and does not delete.
+- Slice 1a: nothing visible (the resolver is replaced; DT-1 proves it).
+- Slice 1b: `:"note` is a comment, and `:2y "|put` no longer puts. `:2|` prints line 2. `:2d|` does not
+  error. `:terminal make|tee log` passes the whole pipeline to the shell. `:sort /a|b/` no longer errors (as
+  in nvim the bare `|` is literal, so on most buffers nothing matches and the order is kept). `:foo|2d` and
+  `:silent! foo|2d` report `E492: Not an editor command: foo|2d` (hidden under `:silent!`) and do not delete.
 - Slice 2: `:'<,'>silent d` from Visual mode, `:silent!2d`, `:2verbose set ts?`, `:lockmarks`, `:noswapfile e x`,
   and `:vertical split`/`:topleft split`.
 - Slice 3: `:noh x` reports `E488` and `:2ascii` reports `E481`, as nvim does. `:bd 2`, `:3bn`, `:sp file`,
@@ -363,7 +402,9 @@ What changes for a user, by slice:
 - The extractor (`extract_ex_commands`) adds generated fields to each `ex_command` item: `order` (0-based
   index in `ex_cmds.lua`), `flags` (a list of names, for example `[RANGE, BANG, TRLBAR, COUNT]`) and `min_abbrev`
   (int). `HUMAN_FIELDS` is unchanged, so classification survives regeneration as it does today. The slug fix
-  gives `<`/`>` the ids `nvim.ex.x3c`/`nvim.ex.x3e`.
+  gives `<`/`>` the ids `nvim.ex.x3c`/`nvim.ex.x3e`. It lives in `extract_ex_commands` and applies only to names
+  that are exactly `<` or `>`; the shared `_slug` is unchanged, because it also builds the 133 `nvim.key.*` ids
+  that contain `<…>` key notation.
 - `min_abbrev` is computed by `find_ex_command`'s rule over `order` (with `one_letter_cmd` and `def`). When
   `nvim --version` equals the pinned `version_label`, every value is also checked with `fullcommand()`, and the
   run fails on any difference. Measured now: the 85 existing rows equal the algorithmic result.
@@ -410,27 +451,40 @@ Sizes count hand-written lines. The generated `ex_table.rs` (~600 lines) and inv
 reported apart. Every slice adds nvim oracle inputs to `tools/parity/fixtures/nvim/i609.jsonl` (or `i610.jsonl`)
 before the fix, per AGENTS.md, and re-verifies its census items' premise on main first.
 
-### Slice 1: table, resolver, lazy `|`, address-only lines (`feat/609-ex-front-end`, ~1,300)
+### Slice 1a: table and resolver, no behavior change (`feat/609-ex-table`, ~700)
 
-- Extractor fields and slug fix; `gen_ex_table.py`; `ex_table.rs`; `gov check ex_table_sync`.
-- `input/ex_front.rs`: steps 2–4 and 6 of § 5.6 (modifiers stay on `strip_modifiers` until slice 2), the
-  bridge, the `RUSE_COMMANDS` collision check, and a full-line E492 text.
-- `run_ex_pieces` becomes a lazy loop. The prompts keep the rest as a `String`. The `:g` payload path and
-  `split_bar`'s callers are moved over, and `split_bar` is kept only in `#[cfg(test)] mod legacy`.
-- **Pins `:sig`/`:ca`.** `:sig`/`:sign` resolve to `CmdId::sign`, which ruse does not implement, so
-  `E471: Argument required` stays as the bare-`:sign` message. `:ca`/`:cabbrev`/`:cabbr…` resolve to
-  `CmdId::cabbrev` and give E492, so they can never reach `:codeaction` or any other ruse parser. The tests
-  cover every prefix of `sign`, `cabbrev`, `codeaction` and each `RUSE_COMMANDS` word.
-- Fixes N1–N5, N8 (as an address-only line) and N9.
+- Extractor fields and the scoped slug fix (`<`/`>` only, in `extract_ex_commands`); `gen_ex_table.py`;
+  `ex_table.rs`; `gov check ex_table_sync`; the `RUSE_COMMANDS` collision check.
+- The resolver (R2) replaces `resolve_command_word`'s body. It still returns the canonical spelling, so
+  `split_bar`, `strip_modifiers` and every parser are untouched. The old body moves to `#[cfg(test)] mod legacy`.
+- **How `:sig` keeps E471.** Today it is a literal arm (`"sig" | "sign"`, `input/ex.rs:623`), and the generic
+  `NEEDARG` check arrives only in slice 3a. Slice 1a puts `sign` in `IMPLEMENTED` as a one-row stub family that
+  reads the table's `NEEDARG` bit for this command only: with no argument it gives `E471: Argument required`, and
+  with any argument it gives E492 (5A), as `:sign list` does today. The literal arm is deleted. In slice 3a the
+  generic check takes over, and the stub is reduced to the E492 path. `:ca`/`:cabbrev`/`:cabbr…` resolve to
+  `CmdId::cabbrev`, which is not in `IMPLEMENTED`, and give E492 as today.
+- Census items: pins for `.sign` and `.cabbrev` (routing only; neither command is implemented).
+- Tests: DT-1 (expected diff: empty); every prefix of `sign`, `cabbrev`, `codeaction` and each `RUSE_COMMANDS`
+  word; the `fullcommand()` property (`resolve(name[..min]) == name`, and `resolve(name[..min-1]) != name` where
+  `min > 1`) over all 557 rows.
+
+### Slice 1b: lazy `|`, `"` comments, address-only lines (`feat/609-ex-bar`, ~1,100)
+
+- `input/ex_front.rs`: steps 2–4 and 6 of § 5.6, working on chars (§ 5.6). Modifiers stay on
+  `strip_modifiers` until slice 2. Also the bridge, and the E492 text as nvim quotes it (§ 3.1 step 6).
+- `run_ex_pieces` becomes a lazy `run_ex_line` frame holding its own rest (§ 5.3), and the prompts hold
+  `pending: String`. The `:g` payload path and `split_bar`'s callers are moved over, and `split_bar` moves to
+  `mod legacy`. Lands after #1650, or rebases onto it (§ 5.3).
+- **Acceptance tests, first:** the two data-changing rows, `:silent! foo|2d` (N5: line 2 must survive) and
+  `:2y "|put` (N3b: nothing is put). Then N1–N4, N8 (as an address-only line), N9 and the nesting fixtures
+  of § 5.3.
 - Census items: `nvim.ex.global`, `.vglobal`, `.substitute`, `.sort`, `.terminal`, `.normal`, `.x21`, `.x26`,
-  `.x3d`, `.print` (`:2|`), `.delete` (`"`, `\|`), and pins for `.sign` and `.cabbrev` (routing only; neither
-  command is implemented).
-- Tests: DT-1, DT-2 and DT-3 (§ 7); i609 fixtures for N1–N5 and N9; unit tests for the `fullcommand()`
-  property (`resolve(name[..min]) == name`, and `resolve(name[..min-1]) != name` where `min > 1`).
+  `.x3d`, `.print` (`:2|`), `.delete` (`"`, `\|`).
+- Tests: DT-2 and DT-3 (§ 7); i609 fixtures for N1–N5, N3b and N9.
 
 ### Slice 2: modifiers to nvim's table (~900)
 
-- All 24 entries of `cmdmods` (§ 3.4); `'<,'>` hoist; counts; glued forms; `:hide` modifier rule. (Slice 1
+- All 24 entries of `cmdmods` (§ 3.4); `'<,'>` hoist; counts; glued forms; `:hide` modifier rule. (Slice 1b
   already makes a modifier-only line an address-only no-op.)
 - Semantics. `lockmarks`: save mark line numbers before the command and restore them after, as an `ExCmd`
   through the trace. `noswapfile`: buffers opened by the command get no journal (`write_opts.swapfile`).
@@ -488,13 +542,13 @@ review and gets only its row from this RFC. Census items: `.earlier`, `.later`.
 ### Slice F: #610 file arguments on the front end
 
 #610's remaining work is argument handling that nvim keeps in flags. It therefore lands on this front end, not
-beside it. **Depends on slices 1 and 3a.**
+beside it. **Depends on slices 1a, 1b and 3a.**
 
 - `XFILE`/`FILES`/`FILE1` drive one expansion stage. It replaces `expand_ex_args`'s per-variant match: `%`, `#`,
   `#n` and `#<n` (the last needs the old-files list), and the backtick-free subset of nvim's `expand_filename`.
 - `ARGOPT` (`++ff`, `++enc`, `++bin`, …) and `CMDARG` (`+cmd`) are parsed once in the front end. Today
   `ex/file.rs` parses them per verb.
-- `BUFNAME` (`:b name`), and `usefilter` already handled by slice 1.
+- `BUFNAME` (`:b name`), and `usefilter` already handled by slice 1b.
 - Then #610's verbs as table rows plus family parsers: `:vie[w]`/`:sv[iew]` (needs a readonly buffer flag),
   `:lcd`/`:lch[dir]`/`:tcd`/`:tch[dir]` (window-local cwd; `:tcd` waits for tab pages, see the open
   questions), `:ol[dfiles]` (needs persistent history: out of scope here), and `:file`'s `[Not edited]`.
@@ -508,22 +562,29 @@ beside it. **Depends on slices 1 and 3a.**
 ### 7.1 Differential tests (old resolution vs new)
 
 The legacy pipeline (`split_bar` → `strip_modifiers` → `resolve_command_word` → `parse_ex`) moves unchanged into
-`#[cfg(test)] mod legacy` in slice 1. It is deleted in the first slice after 3b, so it guards one milestone.
+`#[cfg(test)] mod legacy`: the resolver in slice 1a, `split_bar` in slice 1b. It is deleted in the first slice
+after 3b, so it guards one milestone.
 
 - **DT-1, word level.** The inputs: every prefix of every one of the 557 nvim names; every `RUSE_COMMANDS`
   word and its prefixes; `s`+{every ASCII letter}{0–2 more}, `k`+{letter}, `d`+{`l`,`p`} glued forms; the
   non-alpha names. For each, legacy `resolve_command_word` is compared with the new resolver projected to the
   canonical spelling. **Expected diff: empty**, because all 85 minima already match (§ 1). Any diff must be in
   an allowlist entry that names its nvim evidence.
-- **DT-2, line level.** The inputs: every Ex line in the repo's tests. That covers `parse_ex("…")` and `":…<CR>"`
-  literals in `apps/tui/**` tests (collected by a test-time scan), the `:` keys of the `exl_*` and other corpus
-  fixtures, and the `tools/parity/fixtures/nvim/*.jsonl` inputs. Each runs through both pipelines, and the
-  resulting `Vec<(ExModifiers, Ex)>` must be equal. The allowlist holds only the intended changes, each keyed to
-  an N-id and an i609 fixture: N1–N5, N8 and N9 in slice 1; N6 and N7 in slice 2; N10 and N11 in slice 3a.
+- **DT-2, line level.** The inputs are a **committed corpus file**, a new `dt2_lines.txt` next to `ex_front.rs` in `apps/tui/src/input/`
+  (one Ex line per line, escapes as in the jsonl fixtures). It is written by `tools/parity/collect_ex_lines.py`,
+  which collects: the string arguments of `parse_ex("…")` and `split_bar("…")` calls in `apps/tui/**/*.rs`;
+  `:…<CR>` runs in key strings passed to `Headless::keys` in `apps/tui/tests/*.rs`; the `:`-led keys of
+  `tests/parity/vim/fixtures/corpus.yaml` and `tools/parity/fixtures/nvim/*.jsonl`; and the probe lines of this
+  RFC (§ 1, § 1.2). A `tools/tests` unit test re-runs the collector and fails when the committed file is missing a
+  line, so new tests feed the corpus. The Rust test reads the file, runs each line through both pipelines and
+  requires equal `Vec<(ExModifiers, Ex)>`, except for an allowlist of intended changes, each keyed to an N-id and
+  an i609 fixture: N1–N5, N3b, N8 and N9 in slice 1b; N6 and N7 in slice 2; N10 and N11 in slice 3a.
 - **DT-3, property.** A proptest generator over ranges, modifiers, table-prefix words and argument tokens,
-  including `|`, `"`, `\|`, `/pat|x/` and `CTRL-V`. Properties: the new pipeline never panics; for a line with no
-  `|`, `"`, `\` or modifier, new == legacy; `next` is always a suffix of the input. A regression file is
-  committed as evidence.
+  including `|`, `"`, `\|`, `/pat|x/`, `CTRL-V`, and **chars from U+0080–U+00FF** (the Latin-1 chars that
+  #1642/#1956 put on the command line for raw bytes), placed inside command words, after `CTRL-V` and next to
+  `"`/`|`. Properties: the new pipeline never panics or slices inside a char; a Latin-1 char always ends a
+  command word; for a line with no `|`, `"`, `\` or modifier, new == legacy; `next` is always a suffix of the
+  input at a char boundary. A regression file is committed as evidence.
 - The oracle corpus (`tests/parity/`) and `ex_messages.rs` stay green unchanged. The new i609 fixtures turn
   each N-row into a parity case.
 
@@ -531,22 +592,28 @@ The legacy pipeline (`split_bar` → `strip_modifiers` → `resolve_command_word
 
 | Id | Effect | Mitigation |
 | --- | --- | --- |
-| SE1 | An unknown command swallows the rest of the line: `:foo\|2d` no longer deletes | nvim behavior; DT-2 allowlist N5; release note |
-| SE2 | `"` starts a comment after `TRLBAR` commands: `:2y "\|put` drops the `:put` | nvim behavior (measured); fixture |
+| SE1 | An unknown command swallows the rest of the line: `:foo\|2d` and `:silent! foo\|2d` no longer delete | nvim behavior; fixes a silent data change (N5); DT-2 allowlist; release note |
+| SE2 | `"` starts a comment after `TRLBAR` commands: `:2y "\|put` drops the `:put` | nvim behavior (measured); fixes a data change (N3b); fixture |
 | SE3 | `\|` loses its backslash for `TRLBAR` commands | nvim behavior; `:s`/`:sort`/`:g` are not `TRLBAR`, so their patterns are untouched (R3) |
-| SE4 | E492 text quotes the whole rest of the line | nvim behavior; `ex_messages.rs` updated |
-| SE5 | `:` completion (#613) and the `:g` payload change source | completion reads names from `EX_TABLE` + `RUSE_COMMANDS` + modifiers; coordinate with the #613 RFC (in flight on `rfc/613-cmdline-completion`) |
+| SE4 | E492 quotes the line after the modifiers, range kept, `\|` included (`:silent foo\|2d` → `foo\|2d`, `:2foo` → `2foo`, `:tab 2 foo` → `2 foo`) | nvim behavior (§ 3.1 step 6); `ex_messages.rs` updated; fixtures for all three |
+| SE5 | `:` completion (#613) and the `:g` payload change source | completion offers `EX_TABLE` names **filtered by `IMPLEMENTED`** (never a command ruse lacks), plus `RUSE_COMMANDS` and the modifiers ruse honors; coordinate with the #613 RFC (in flight on `rfc/613-cmdline-completion`) |
 | SE6 | ruse's own lowercase commands could collide with a future nvim built-in | the generator fails at the pin bump (R1) |
-| SE7 | The census inventory gains generated fields; two ids change (`nvim.ex.empty` → `x3c`/`x3e`) | extractor regeneration rules (`upstreams.yaml`); a full regen rewrites every surface, so unrelated surface files are restored before committing |
+| SE7 | The census inventory gains generated fields; two ids change (`nvim.ex.empty` → `x3c`/`x3e`) | the slug fix is scoped to `extract_ex_commands` and to names exactly `<`/`>`, so no `nvim.key.*` id moves (a global `_slug` change would rename 133); #1964 tracks the duplicate; a full regen rewrites every surface, so unrelated surface files are restored before committing |
 | SE8 | Per-command cost: a ≤557-entry scan from the `cmdidxs` start | negligible next to execution; no benchmark gate needed |
 
 ### 7.3 Rollback
 
-Every slice is one squash-merged PR and reverts on its own. In slice 1 the legacy parsers stay in place behind
-the bridge, and the table is additive, so reverting slice 1 restores today's behavior exactly. Nothing here
-touches a persistent format, the trace (which records resolved commands, RFC-0020) or config, so no rollback
-needs a migration. If the generated-table approach itself is rejected later, `ex_table.rs` is deleted and the
-hand-maintained `COMMANDS` table, which DT-1 proved equivalent, returns from `mod legacy`.
+Every slice is one squash-merged PR and reverts on its own. In slices 1a/1b the legacy parsers stay in place
+behind the bridge, and the table is additive, so reverting 1b and then 1a restores today's behavior exactly.
+Nothing here touches a persistent format, the trace (which records resolved commands, RFC-0020) or config, so no
+rollback needs a migration.
+
+**Limit.** Going back to the hand-maintained `COMMANDS` table (if the generated table itself is rejected) works
+only **before slice 3a**. Until then every parser still takes the bridge's canonical spelling, and DT-1 proves
+`COMMANDS` equivalent, so `ex_table.rs` can be deleted and `COMMANDS` restored from `mod legacy`. From 3a on,
+families read flags (`NEEDARG`, `EXTRA`, `COUNT`, `addr_type`) from `EX_TABLE` and no longer have spelling
+tables, so rolling back means reverting 3a and every later slice first. The decision to keep the generated table
+should therefore be confirmed before 3a starts.
 
 ## Reference Invariants
 
@@ -590,21 +657,23 @@ of intended behavior changes, and each slice's PR body reports it.
 
 ## Alternatives
 
-Q1 A/C/D, Q2 implemented-only, Q3 P1/P3, and Q5 5B are in § 5. Another option is a hand-written
+Q1 A/C/D, Q2 T2 (implemented rows only, generated), Q3 P1/P3, and Q5 5B are in § 5. Another option is a hand-written
 recursive-descent parser for Vim's whole Ex grammar, which nvim does not have either (its grammar is the table
 plus per-command code). It gains nothing over B and loses C1/C2.
 
 ## Rejected approaches
 
 - `build.rs` over the nvim checkout (C6).
-- An eager split, before or after resolution (§ 5.3).
+- An eager split, before or after resolution (§ 5.3): parsing a later piece can depend on state an earlier
+  piece sets.
 - Keeping `min` per row by hand (§ 5.2): it re-measures nvim manually for every verb, and nothing detects
   drift.
 
 ## Trade-offs
 
-- A 557-row table where ~100 rows have families is an upfront cost. It is what makes `:ca`-class misroutes
-  impossible and lets slice 5 classify the census mechanically.
+- A 557-row table where ~100 rows have families costs about 20 KB of static data and no startup work. It does
+  not add misroute protection (#1099's `min` already gives that, and T2 keeps it). What it buys is the census
+  check without a second list, the 5B message, and one name source for completion (§ 5.2, T1 vs T2).
 - The bridge doubles a string per command for the length of one milestone, in exchange for an exact
   differential guarantee.
 
@@ -643,7 +712,7 @@ To be added to `spec/DECISIONS.md` when this RFC is accepted. It is not added in
   table. The front end is pure (`input/`); range resolution and execution stay in `app/`, and the document
   changes only through `ExCmd`/`Command` transactions. A known-but-unimplemented command reports `E492`
   (open: verbatim or with a "not implemented" suffix).
-- **Rollout:** slices 1 (table, resolver, lazy `|`, address-only lines), 2 (modifiers), 3a/3b (argument
+- **Rollout:** slices 1a (table, resolver; no behavior change), 1b (lazy `|`, `"` comments, address-only lines), 2 (modifiers), 3a/3b (argument
   contract from flags, address types, missing argument forms), 4a/4b (missing text commands), 5 (census
   classification of `ex_command`), F (#610 file arguments on the front end); each guarded by a differential test
   against the legacy pipeline, kept as `#[cfg(test)] mod legacy` for one milestone.
