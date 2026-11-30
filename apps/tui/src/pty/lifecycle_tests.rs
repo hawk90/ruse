@@ -14,6 +14,7 @@
 //! short the hangup grace of every child the process-wide reaper holds, which would skew the `Drop`-timing
 //! tests running beside them.
 
+use std::io::Write as _;
 use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
@@ -429,34 +430,95 @@ fn the_master_is_close_on_exec() {
     assert_ne!(flags & libc::FD_CLOEXEC, 0, "the master is inheritable");
 }
 
-/// #1926: a process started after two terminals holds neither master. The child shell redirects from
-/// each master's descriptor number, which fails when that descriptor is not open in it; its own stdin,
-/// as a control, redirects fine.
+/// The identity `dev:ino:rdev` of what `fd` refers to in this process, or `None` when it is closed.
+fn fd_identity(fd: i32) -> Option<String> {
+    // SAFETY: an all-zero `stat` is a valid value of this plain C struct.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `st` is a valid out-pointer; fstat fails with EBADF on a closed fd.
+    if unsafe { libc::fstat(fd, &mut st) } != 0 {
+        return None;
+    }
+    Some(format!("{}:{}:{}", st.st_dev, st.st_ino, st.st_rdev))
+}
+
+/// Set in [`a_later_child_inherits_no_master_probe`]'s process: `label=fd=identity` entries, `;`-separated.
+const MASTERS_ENV: &str = "RUSE_PTY_MASTERS";
+
+/// Start a fresh copy of this test binary and return the labels of the `(label, fd)` masters it holds:
+/// an fd open at that number that refers to the same device as the master here.
+fn masters_held_by_a_later_child(masters: &[(&str, i32)]) -> String {
+    let masters = masters
+        .iter()
+        .map(|&(label, fd)| format!("{label}={fd}={}", fd_identity(fd).expect("a live master")))
+        .collect::<Vec<_>>()
+        .join(";");
+    let probe = "pty::lifecycle_tests::a_later_child_inherits_no_master_probe";
+    let out = Command::new(std::env::current_exe().expect("test binary path"))
+        .args([probe, "--exact", "--test-threads=1", "--nocapture"])
+        .env(PROBE_ENV, "a_later_child_inherits_no_master_probe")
+        .env(MASTERS_ENV, &masters)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("re-run the test binary");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "the probe did not run\n{stdout}\n{stderr}"
+    );
+    // On stderr, each on its own line: the harness's `test … ` prefix shares stdout's line.
+    stderr
+        .lines()
+        .filter_map(|l| l.strip_prefix("HELD "))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// #1926: a process started after two terminals holds neither master. A fresh copy of this test binary
+/// looks for each master by number and identity; as a control, it does find an inheritable duplicate.
+///
+/// Not by whether the number is open in a shell: `/bin/sh -c 'true <&10'` succeeds with fd 10 closed
+/// under bash (macOS's `/bin/sh`), which first saves stdin with `F_DUPFD` at 10, so a master that landed
+/// on fd 10 read as inherited.
 #[test]
 fn a_later_child_inherits_no_master() {
+    if std::env::var_os(PROBE_ENV).is_some() {
+        return; // this copy runs only its probe
+    }
     let Ok((first, _rx1)) = UnixPty::spawn(&["/bin/sh", "-c", "sleep 30"], 24, 80) else {
         return; // no PTY available (sandbox)
     };
     let (second, _rx2) =
         UnixPty::spawn(&["/bin/sh", "-c", "sleep 30"], 24, 80).expect("a second terminal");
-    let holds = |fd: i32| {
-        Command::new("/bin/sh")
-            .arg("-c")
-            .arg(format!("true <&{fd}"))
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .expect("run /bin/sh")
-            .success()
-    };
-    assert!(holds(0), "the control: the child's own stdin is open in it");
-    for (which, pty) in [("first", &first), ("second", &second)] {
-        let fd = master_fd(pty);
-        assert!(
-            !holds(fd),
-            "the child holds the {which} terminal's master (fd {fd})"
-        );
+    // SAFETY: `dup` of a live fd; the copy is inheritable (dup clears FD_CLOEXEC) and closed below.
+    let control = unsafe { libc::dup(master_fd(&first)) };
+    assert!(control >= 0, "dup the master");
+    let held = masters_held_by_a_later_child(&[
+        ("control", control),
+        ("first", master_fd(&first)),
+        ("second", master_fd(&second)),
+    ]);
+    // SAFETY: closing the duplicate made above, which nothing else owns.
+    unsafe { libc::close(control) };
+    assert_eq!(held, "control", "the masters a later child holds");
+}
+
+/// Inner half of [`a_later_child_inherits_no_master`]: print `HELD <label>` to stderr for each master it holds.
+#[test]
+fn a_later_child_inherits_no_master_probe() {
+    if !probing("a_later_child_inherits_no_master_probe") {
+        return;
+    }
+    let masters = std::env::var(MASTERS_ENV).expect("the masters to look for");
+    for m in masters.split(';') {
+        let mut parts = m.splitn(3, '=');
+        let (Some(label), Some(fd), Some(id)) = (parts.next(), parts.next(), parts.next()) else {
+            panic!("malformed entry {m:?}");
+        };
+        let fd: i32 = fd.parse().expect("an fd number");
+        if fd_identity(fd).as_deref() == Some(id) {
+            let _ = writeln!(std::io::stderr(), "HELD {label}");
+        }
     }
 }
 
