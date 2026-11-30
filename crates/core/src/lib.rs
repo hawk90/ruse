@@ -113,7 +113,7 @@ pub use registry::{
     available, command_by_id, ArgSchema, Category, CommandId, CommandSpec, Context, When,
 };
 pub use snapshot::{AnchorIndex, DocumentSnapshot};
-pub use trace::{doc_hash, Trace, TraceError, TRACE_FORMAT_VERSION};
+pub use trace::{doc_hash, Trace, TraceError, MAX_REPLAY_GROWTH, TRACE_FORMAT_VERSION};
 pub use transaction::{GroupHint, Transaction, TransactionOrigin};
 pub use undo::{MonotonicSeq, UndoHistory, UndoLimits, UndoStep};
 pub use undo_cursor::{ChangeMarks, UndoCursor};

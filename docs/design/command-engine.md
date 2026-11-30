@@ -725,6 +725,36 @@ session writes outside a command is recorded the same way (RFC-0020 R6, #1134): 
 (`ExCmd::Edits`), the `:keepjumps` switch (`ExCmd::KeepJumps`) and register values no recorded command produced
 (`ExCmd::Register`), plus the registers filled when the trace began.
 
+**Document growth (#1912).** Each command has its own size ceiling: a put or an indent is clamped to
+`MAX_PUT_BYTES` (64 MiB, #683/#1906), and a trace record is held to the live limits (RFC-0020 R6, `TooLarge`).
+A sequence of commands has no total: each `O` copies the line's indent (autoindent), so 20 `open_above`s on
+a 64 MiB indent build a 1.41 GB document in 28.6 s. The decision:
+
+- *Interactive editing has no document-size ceiling.* nvim has none (measured with nvim 0.12.6 `--clean`):
+  `'maxmem'` is gone (E518), a count stops at 999999999 and a line at `INT_MAX` (E1240), and past that only
+  memory and time bound it. `999999999P` of one space builds a 1 GB line (7.4 s, 2.0 GB RSS), and `Ox<Esc>`
+  copies the indent of a line however wide (as tabs under `noexpandtab`, verbatim under `expandtab`, which is
+  ruse's default style). nvim does not refuse a wide `O<Esc>`, it is only slow: 0.08 s at a 400 KB indent,
+  0.63 s at 1.6 MB, more than 120 s at 64 MiB. ruse drops the untyped indent on `<Esc>` too (`did_ai`), so
+  only lines the user types on keep it. Capping the total, or the width autoindent copies, would refuse
+  edits nvim makes; doubling a buffer with `ggyGP` is the same growth by another route.
+- *A replay has a growth budget.* `Trace::replay` (and so `ruse --replay` and the `:trace save` check) stops
+  with `TraceError::DocumentTooLarge { command, bytes }` once a command leaves the document more than
+  `MAX_REPLAY_GROWTH` past its initial size. The budget is `MAX_REGISTER_BYTES` (`INT_MAX`, the E1240 limit
+  a trace record is already held to), not a new knob. It counts growth, so a large file a trace does not grow
+  replays as before. It depends on byte counts only, so the result is as deterministic as the replay. The
+  replay is refused, never truncated: no partial document is printed. Undo history is held to its own budget
+  (RFC-0026 §1, 256 MiB; a trace cannot change it), so peak memory is bounded by the document budget plus
+  that, plus the copies a command and the printed result make (about 4× the document in a release build).
+- *The fuzz paths keep their smaller stop.* The `trace_parse` target and the proptest replay stop at 256 KiB
+  (`FUZZ_DOC_LIMIT`, #1224/#1906): they check that replay never panics, not long-line speed.
+
+Side effects: a session that really grows a document more than 2 GiB past its start can no longer save its
+trace (`:trace save` refuses, naming the error) — nvim cannot hold one line that long either. A trace
+that grows the document close to the budget can still make `ruse --replay` use several GB before it stops;
+that bound is the price of not refusing real sessions. Re-evaluate if replay must run where memory is small
+(replaying traces from other sources on a small machine would want a lower, configured budget).
+
 `:command[!] -nargs -range -complete Name {repl}` (VIM-EX user commands) is modeled as **registering a
 `CommandSpec`** whose `ArgSchema` is derived from `-nargs`/`-range`/`-complete` and whose handler is a bounded
 `:normal`-style body or a call to another command — *not* a Vimscript evaluator (L3 non-goal, D-007).
