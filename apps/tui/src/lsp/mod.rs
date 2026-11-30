@@ -94,19 +94,30 @@ pub fn path_to_uri(path: &Path) -> String {
     format!("file://{lead}{}", percent_encode(&raw, URI_PATH))
 }
 
-/// The filesystem path a `file://` URI names — the inverse of [`path_to_uri`], also accepting what servers
-/// send: an optional `localhost` authority and any percent-encoding (decoded byte-wise, so a non-UTF-8 Unix
-/// filename survives). A string without the `file://` scheme is taken as a plain path (lenient fallback).
-pub fn uri_to_path(uri: &str) -> PathBuf {
-    let Some(rest) = uri.strip_prefix("file://") else {
-        return PathBuf::from(uri);
-    };
-    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-    let bytes: Vec<u8> = percent_decode_str(rest).collect();
+/// The local filesystem path a `file` URI names — the inverse of [`path_to_uri`], also accepting what
+/// servers send: a `localhost` authority, any letter case in the scheme and authority, and any
+/// percent-encoding (decoded byte-wise, so a non-UTF-8 Unix filename survives).
+///
+/// Only a local file is accepted: the `file` scheme, an empty or exactly `localhost` authority, then an
+/// absolute path. Anything else (another host, another scheme, a bare string) is `None`, so a caller
+/// never resolves a server-supplied location against the working directory.
+pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
+    let (scheme, rest) = uri.split_at_checked(7)?;
+    if !scheme.eq_ignore_ascii_case("file://") {
+        return None;
+    }
+    let slash = rest.find('/')?;
+    let authority = &rest[..slash];
+    if !(authority.is_empty() || authority.eq_ignore_ascii_case("localhost")) {
+        return None;
+    }
+    // Only the path: a query or fragment is not part of a file name (`#` and `?` in one are escaped).
+    let path = rest[slash..].split(['?', '#']).next().unwrap_or_default();
+    let bytes: Vec<u8> = percent_decode_str(path).collect();
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;
-        PathBuf::from(std::ffi::OsString::from_vec(bytes))
+        Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
     }
     #[cfg(not(unix))]
     {
@@ -118,7 +129,7 @@ pub fn uri_to_path(uri: &str) -> PathBuf {
         } else {
             &s[..]
         };
-        PathBuf::from(s)
+        Some(PathBuf::from(s))
     }
 }
 
@@ -146,22 +157,76 @@ mod tests {
         ];
         for (path, uri) in cases {
             assert_eq!(path_to_uri(Path::new(path)), uri, "{path}");
-            assert_eq!(uri_to_path(uri), Path::new(path), "round trip {uri}");
+            assert_eq!(
+                uri_to_path(uri).as_deref(),
+                Some(Path::new(path)),
+                "round trip {uri}"
+            );
         }
     }
 
-    /// `uri_to_path` also accepts the shapes servers send: a `localhost` authority, lowercase hex escapes,
-    /// and a bare path (lenient fallback). A non-UTF-8 Unix filename survives the round trip.
+    /// `uri_to_path` also accepts the shapes servers send: a `localhost` authority, any letter case in the
+    /// scheme and authority, lowercase hex escapes. A non-UTF-8 Unix filename survives the round trip.
     #[cfg(unix)]
     #[test]
     fn uri_to_path_accepts_server_shapes() {
         use std::os::unix::ffi::OsStrExt;
-        assert_eq!(uri_to_path("file://localhost/a%20b"), Path::new("/a b"));
-        assert_eq!(uri_to_path("file:///x%c3%a9"), Path::new("/xé"));
-        assert_eq!(uri_to_path("/plain/path"), Path::new("/plain/path"));
+        let p = |u: &str| uri_to_path(u);
+        assert_eq!(p("file:///a/b").as_deref(), Some(Path::new("/a/b")));
+        assert_eq!(
+            p("file://localhost/a/b").as_deref(),
+            Some(Path::new("/a/b"))
+        );
+        assert_eq!(
+            p("file://localhost/a%20b").as_deref(),
+            Some(Path::new("/a b"))
+        );
+        assert_eq!(p("FILE://LocalHost/a").as_deref(), Some(Path::new("/a")));
+        assert_eq!(p("file:///x%c3%a9").as_deref(), Some(Path::new("/xé")));
+        assert_eq!(p("file:///a/b#frag").as_deref(), Some(Path::new("/a/b")));
+        // A drive-letter URI is a plain absolute path on Unix.
+        assert_eq!(p("file:///C:/a/b").as_deref(), Some(Path::new("/C:/a/b")));
         let odd = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/\xff\xfe"));
         assert_eq!(path_to_uri(odd), "file:///tmp/%FF%FE");
-        assert_eq!(uri_to_path(&path_to_uri(odd)), odd);
+        assert_eq!(p(&path_to_uri(odd)).as_deref(), Some(odd));
+    }
+
+    /// #1936: only a local file is accepted. Another host, an authority that merely starts with
+    /// `localhost`, another scheme, a URI with no path and a bare string are all rejected, so none of them
+    /// is resolved against the working directory.
+    #[test]
+    fn uri_to_path_rejects_non_local_uris() {
+        for uri in [
+            "file://host/a",
+            "file://localhostfoo/a",
+            "file://localhost:8080/a",
+            "file://user@localhost/a",
+            "file://localhost",
+            "file:",
+            "file:/a/b",
+            "http://a/b",
+            "https://localhost/a",
+            "/plain/path",
+            "relative/path",
+            "",
+        ] {
+            assert_eq!(uri_to_path(uri), None, "{uri:?}");
+        }
+    }
+
+    /// The Windows drive-letter form: `file:///C:/a/b` and its `localhost` spelling name `C:/a/b`.
+    #[cfg(not(unix))]
+    #[test]
+    fn uri_to_path_maps_a_drive_letter() {
+        assert_eq!(
+            uri_to_path("file:///C:/a/b").as_deref(),
+            Some(Path::new("C:/a/b"))
+        );
+        assert_eq!(
+            uri_to_path("file://localhost/c:/x").as_deref(),
+            Some(Path::new("c:/x"))
+        );
+        assert_eq!(uri_to_path("file://server/share/x"), None);
     }
 
     /// Each supported extension maps to the expected `(server key, languageId)`; extensions that share a

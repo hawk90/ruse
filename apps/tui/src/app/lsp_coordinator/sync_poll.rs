@@ -38,7 +38,7 @@ impl LspCoordinator {
         let focused_uri = self.sync_focused(id, files, revision, snapshot, status);
         // Diagnostics match by DECODED path, not URI string: servers may re-encode a URI differently (hex
         // case, which reserved chars they escape) than we sent it.
-        let focused_path = focused_uri.as_deref().map(lsp::uri_to_path);
+        let focused_path = focused_uri.as_deref().and_then(lsp::uri_to_path);
         let drained = self.poll_clients(id, focused_path.as_deref(), snapshot, status);
         self.apply_drained(ws, files, revision, snapshot, drained);
     }
@@ -119,7 +119,7 @@ impl LspCoordinator {
             let polled = client.poll();
             for params in polled.diagnostics {
                 if focused_path.is_some()
-                    && Some(lsp::uri_to_path(&params.uri).as_path()) == focused_path
+                    && lsp::uri_to_path(&params.uri).as_deref() == focused_path
                 {
                     self.diagnostics
                         .insert(id, lsp::protocol::to_diags(snapshot, &params));

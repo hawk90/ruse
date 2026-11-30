@@ -322,8 +322,15 @@ impl LspCoordinator {
         rec: Record<'_>,
     ) {
         // Goto: same file → move the cursor; another file → open it, then move.
-        if let Some((uri, l, c)) = self.goto_jump.take() {
+        // A location that is not a local file (#1936) is reported and not opened.
+        let goto = self.goto_jump.take().and_then(|(uri, l, c)| {
             let path = lsp::uri_to_path(&uri);
+            if path.is_none() {
+                status.error(not_local_file(&uri));
+            }
+            Some((path?, l, c))
+        });
+        if let Some((path, l, c)) = goto {
             let target = std::fs::canonicalize(&path).unwrap_or(path);
             let cur_path = files
                 .get(&ws.focused_buffer())
@@ -352,22 +359,29 @@ impl LspCoordinator {
         // Rename across every affected file (the multi-file WorkspaceEdit apply, shared with code actions).
         if !self.pending_rename.is_empty() {
             let edit = std::mem::take(&mut self.pending_rename);
-            let (files_n, edits_n) = apply_workspace_edit(edit, ws, files, highlighters, rec);
-            status.info(format!(
-                "renamed: {edits_n} edit(s) across {files_n} file(s)"
-            ));
+            let tally = apply_workspace_edit(edit, ws, files, highlighters, rec);
+            report_workspace_edit("renamed", tally, status);
         }
         // Server-initiated `workspace/applyEdit` (from an executeCommand): apply the TEXT edits as one
         // Lsp-origin transaction per file, then reply `{applied}` to the (blocked) server request. Trust:
         // text edits only (resource ops are already dropped by parse_workspace_edit), no process execution.
+        // An edit naming a file that is not local is skipped, and the reply says it was not fully applied.
         for (key, id, edit) in std::mem::take(&mut self.pending_server_edits) {
-            let applied = !edit.is_empty();
-            if applied {
-                apply_workspace_edit(edit, ws, files, highlighters, rec);
-                status.info("applied server edit");
+            let mut reply = serde_json::json!({ "applied": !edit.is_empty() });
+            if !edit.is_empty() {
+                let tally = apply_workspace_edit(edit, ws, files, highlighters, rec);
+                if tally.skipped > 0 {
+                    reply = serde_json::json!({
+                        "applied": false,
+                        "failureReason": format!("{} edited file(s) not local", tally.skipped),
+                    });
+                    report_workspace_edit("applied server edit", tally, status);
+                } else {
+                    status.info("applied server edit");
+                }
             }
             if let Some(client) = self.lsp.get_mut(&key) {
-                client.respond(id, serde_json::json!({ "applied": applied }));
+                client.respond(id, reply);
             }
         }
     }
@@ -414,11 +428,8 @@ impl LspCoordinator {
         rec: Record<'_>,
     ) {
         if !action.edit.is_empty() {
-            let (files_n, edits_n) =
-                apply_workspace_edit(action.edit.clone(), ws, files, highlighters, rec);
-            status.info(format!(
-                "applied: {edits_n} edit(s) across {files_n} file(s)"
-            ));
+            let tally = apply_workspace_edit(action.edit.clone(), ws, files, highlighters, rec);
+            report_workspace_edit("applied", tally, status);
         }
         if let Some((command, arguments)) = &action.command {
             if let Some((key_s, _uri)) = self.focused_server(ws, files) {
@@ -736,14 +747,18 @@ fn apply_workspace_edit(
     files: &mut Files,
     highlighters: &mut Highlighters,
     rec: Record<'_>,
-) -> (usize, usize) {
+) -> EditTally {
+    let mut tally = EditTally::default();
     if edit.is_empty() {
-        return (0, 0);
+        return tally;
     }
     let orig = ws.focused_buffer();
-    let (mut files_n, mut edits_n) = (0usize, 0usize);
     for (uri, ledits) in edit {
-        let path = lsp::uri_to_path(&uri);
+        // A file that is not local (#1936) is skipped and counted, never resolved against the cwd.
+        let Some(path) = lsp::uri_to_path(&uri) else {
+            tally.skipped += 1;
+            continue;
+        };
         let target = std::fs::canonicalize(&path).unwrap_or(path);
         // The open helper reuses a buffer already holding the file (#848). A file it could not open
         // (read error, or a recovery journal the user kept) is skipped rather than having its edits
@@ -764,16 +779,44 @@ fn apply_workspace_edit(
                 )
             })
             .collect();
-        edits_n += byte_edits.len();
+        tally.edits += byte_edits.len();
         if ws.focused_buffer() == orig {
             apply_lsp_edits(ws, rec, byte_edits);
         } else {
             ws.apply_edits(&byte_edits, TransactionOrigin::Lsp);
         }
-        files_n += 1;
+        tally.files += 1;
     }
     ws.focus_buffer(orig);
-    (files_n, edits_n)
+    tally
+}
+
+/// What [`apply_workspace_edit`] did: the files and edits applied, and how many files it skipped because
+/// their URI does not name a local file.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct EditTally {
+    files: usize,
+    edits: usize,
+    skipped: usize,
+}
+
+/// Report a [`apply_workspace_edit`] result on the status line as `<verb>: N edit(s) across M file(s)`,
+/// as a warning naming the skipped files when any URI was not a local file.
+fn report_workspace_edit(verb: &str, t: EditTally, status: &mut Status) {
+    let done = format!("{verb}: {} edit(s) across {} file(s)", t.edits, t.files);
+    if t.skipped > 0 {
+        status.warn(format!(
+            "{done}; skipped {} file(s) not on the local file system",
+            t.skipped
+        ));
+    } else {
+        status.info(done);
+    }
+}
+
+/// The status message for a server location whose URI does not name a local file.
+pub(crate) fn not_local_file(uri: &str) -> String {
+    format!("not a local file: {}", uri.escape_debug())
 }
 
 /// The byte length of the identifier run (`[A-Za-z0-9_]`) immediately before `cur` in `snapshot` — the
@@ -792,6 +835,55 @@ mod tests {
     use super::*;
     use crate::app::dispatch::run_ex;
     use serde_json::json;
+
+    /// #1936: a rename whose edits name files that are not local (another host, an authority that only
+    /// starts with `localhost`, another scheme, a bare path) opens and edits no buffer; the edit to a local
+    /// file in the same rename still applies, and the status line reports the skipped files.
+    #[test]
+    fn rename_skips_edits_to_files_that_are_not_local() {
+        let dir = crate::TestDir::new("lsp-rename-uri");
+        let local = dir.join("a.rs");
+        std::fs::write(&local, "old\n").unwrap();
+        let edit = |text: &str| vec![((0, 0), (0, 3), text.to_string())];
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut files = Files::new();
+        let mut highlighters = Highlighters::new();
+        let mut status = Status::default();
+        let mut c = LspCoordinator::new(dir.to_path_buf(), true);
+        c.pending_rename = vec![
+            ("file://host/a.rs".to_string(), edit("bad")),
+            ("file://localhostfoo/a.rs".to_string(), edit("bad")),
+            ("http://a/b".to_string(), edit("bad")),
+            ("a.rs".to_string(), edit("bad")),
+            (lsp::path_to_uri(&local), edit("new")),
+        ];
+        let snapshot = ws.focused().doc.bytes().to_vec();
+        let mut recorded = 0;
+        c.apply_pending(
+            &mut ws,
+            &mut files,
+            &mut highlighters,
+            &snapshot,
+            &mut status,
+            &mut |_, _| {
+                recorded += 1;
+                ExOutcome::Done
+            },
+        );
+        assert_eq!(recorded, 0, "the focused buffer is not edited");
+        assert_eq!(ws.focused().doc.bytes(), b"fn main() {}\n");
+        let docs: Vec<Vec<u8>> = ws
+            .buffers()
+            .iter()
+            .map(|b| ws.document(b.id).unwrap().bytes().to_vec())
+            .collect();
+        assert_eq!(docs.len(), 2, "only the local file was opened: {docs:?}");
+        assert!(docs.contains(&b"new\n".to_vec()), "{docs:?}");
+        assert_eq!(
+            status.text(),
+            "renamed: 1 edit(s) across 1 file(s); skipped 4 file(s) not on the local file system"
+        );
+    }
 
     fn item(label: &str) -> lsp::protocol::CompletionItem {
         lsp::protocol::CompletionItem {
