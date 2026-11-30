@@ -416,13 +416,25 @@ impl Drop for UnixPty {
     }
 }
 
-/// Wait (at most one full escalation, plus slack) for every child handed to the reaper to be reaped or
-/// given up on. Called once at exit, after the terminals are dropped, so a child that ignores SIGHUP and
-/// SIGTERM is still SIGKILLed before the editor exits, as when `Drop` did it inline (#1775). Bounded: about
-/// 4 s for a child that ignores both, at most the whole escalation (6 s) for one that SIGKILL cannot end.
+/// At exit, how long a child hung up by [`HANGUP`]'s first step still gets before `SIGTERM` (#1910): just
+/// long enough for one that exits on `SIGHUP`, as shells do, to act on it and never see `SIGTERM`.
+const EXIT_HANGUP_GRACE: Duration = Duration::from_millis(100);
+
+/// Wait for every child handed to the reaper to be reaped or given up on. Called once at exit, after the
+/// terminals are dropped, so a child that ignores SIGHUP and SIGTERM is still SIGKILLed before the editor
+/// exits, as when `Drop` did it inline (#1775). A child still in its hangup grace gets `SIGTERM` within
+/// [`EXIT_HANGUP_GRACE`] instead of after the full 2 s (#1910), so the wait is bounded by nvim's own for a
+/// non-PTY job: about 2 s for a child that ignores both signals, 2 s more at most for one that SIGKILL
+/// cannot end. Closing a terminal before exit keeps the full [`HANGUP`] schedule.
 pub fn finish_reaping() {
-    let escalation: Duration = HANGUP.iter().map(|s| s.grace).sum();
-    crate::reap::finish_background(escalation + Duration::from_millis(100));
+    crate::reap::hurry_background(libc::SIGHUP, EXIT_HANGUP_GRACE);
+    crate::reap::finish_background(exit_wait_limit());
+}
+
+/// The longest [`finish_reaping`] waits: the cut hangup grace, the rest of [`HANGUP`], and slack.
+fn exit_wait_limit() -> Duration {
+    let rest: Duration = HANGUP[1..].iter().map(|s| s.grace).sum();
+    EXIT_HANGUP_GRACE + rest + Duration::from_millis(100)
 }
 
 /// A close-on-exec pipe `(read end, write end)` that wakes the reader thread when the write end closes.
@@ -939,7 +951,8 @@ mod tests {
     }
 
     /// #1788: as in nvim, a closed terminal's child that ignores SIGHUP gets SIGTERM after the hangup grace,
-    /// not SIGKILL, so its TERM handler runs and it cleans up.
+    /// not SIGKILL, so its TERM handler runs and it cleans up. Outside exit the full 2 s hangup grace still
+    /// runs: only `finish_reaping` cuts it short (#1910).
     #[test]
     fn a_child_that_ignores_sighup_gets_sigterm_and_cleans_up() {
         assert_eq!(HANGUP[0].signal, libc::SIGHUP);
@@ -967,41 +980,6 @@ mod tests {
         assert!(
             gone < HANGUP[0].grace + HANGUP[1].grace,
             "the child went after {gone:?}: SIGKILLed, not let to clean up"
-        );
-    }
-
-    /// #1775, #1788: at exit `finish_reaping` waits for the reaper, so a child that ignores SIGHUP and SIGTERM
-    /// is SIGKILLed and reaped before the editor exits, never orphaned by it, and the wait stays bounded.
-    #[test]
-    fn finish_reaping_waits_out_the_escalation() {
-        let Ok((pty, rx)) = UnixPty::spawn(
-            &["/bin/sh", "-c", "trap '' HUP TERM; echo READY; sleep 30"],
-            24,
-            80,
-        ) else {
-            return; // no PTY available (sandbox)
-        };
-        assert!(
-            wait_for(&rx, "READY", Duration::from_secs(5)),
-            "child never got ready"
-        );
-        let pid = pty.child_pid;
-        let start = Instant::now();
-        drop(pty);
-        finish_reaping();
-        let took = start.elapsed();
-        let whole: Duration = HANGUP.iter().map(|s| s.grace).sum();
-        assert!(
-            took >= HANGUP[0].grace + HANGUP[1].grace - Duration::from_millis(50),
-            "SIGKILLed after {took:?}, before the HUP and TERM graces ran out"
-        );
-        assert!(took < whole + Duration::from_millis(500), "took {took:?}");
-        // SAFETY: signal 0 only probes whether `pid` exists; a zombie still does.
-        let r = unsafe { libc::kill(pid, 0) };
-        let err = io::Error::last_os_error().raw_os_error();
-        assert!(
-            r == -1 && err == Some(libc::ESRCH),
-            "the child outlived finish_reaping"
         );
     }
 

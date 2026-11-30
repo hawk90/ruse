@@ -61,16 +61,20 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   signal or wait for a PTY job at exit: `proc_teardown` (`event/proc.c`) only closes its handles, so the
   child gets the kernel's hangup and nothing more. Measured with `nvim --clean --headless`: a `jobstart`
   PTY child running `trap '' HUP TERM` is still alive after `:qa!`, which returns at once (a non-PTY job,
-  by contrast, gets `SIGTERM` and nvim waits up to 2 s before `SIGKILL`). ruse ends PTY children at exit
-  with the same escalation as `:bd!`, so a child that ignores `SIGHUP` and `SIGTERM` holds the quit for
-  about 4 s (6 s at most, for one that `SIGKILL` cannot end). The reason: such a child keeps running with no
+  by contrast, gets `SIGTERM` and nvim waits up to 2 s before `SIGKILL`). ruse ends PTY children at exit,
+  but with nvim's own bound for a non-PTY job (#1910): `finish_reaping` first tells the reaper
+  (`reap::hurry_background`) to cut every `SIGHUP` grace still running to at most 100 ms
+  (`pty::EXIT_HANGUP_GRACE`), so a child still there gets `SIGTERM` almost at once, then `SIGKILL` 2 s
+  later. A child that ignores `SIGHUP` and `SIGTERM` holds the quit for about 2 s (4 s at most, for one that
+  `SIGKILL` cannot end); before #1910 it was about 4 s (6 s at most). The 100 ms only lets a
+  child already hung up act on it, so one that exits on `SIGHUP`, as shells do, is reaped without ever
+  seeing `SIGTERM` and costs no wait. Closing a terminal before exit (`:bd!`) keeps the full schedule above.
+  The reason for killing at all: such a child keeps running with no
   terminal and no owner (a dev server holding its port, a watcher writing files), and the user who quit has
-  no buffer left to find or stop it. A child that exits on `SIGHUP`, as shells do, costs no wait. Like
+  no buffer left to find or stop it. Like
   #1793, this is cheap to reverse (one call in `app/cli.rs`), so it is recorded here and in
   [../parity/neovim.md](../parity/neovim.md) (NVIM-TERM), not as a `D-*` decision.
-  Recommendation (not implemented): keep the guarantee but shorten the wait to nvim's own bound for
-  non-PTY jobs, about 2 s, by sending `SIGTERM` at once at exit to every child still in its `SIGHUP` grace
-  instead of letting that grace run out. A failure after `forkpty` (the master clone, the reader
+  A failure after `forkpty` (the master clone, the reader
   thread spawn) drops the half-built PTY, so the child is still hung up and reaped (#1754).
   Writes never block the event loop (#1805): `Pty::write` appends to a bounded outgoing queue
   (`pty::WRITE_QUEUE`, 64 KiB; a write into an empty queue is taken whatever its size, so one large paste

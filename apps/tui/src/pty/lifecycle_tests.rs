@@ -2,20 +2,23 @@
 //! file descriptors, reader thread and child process are all gone, whether the child was still running,
 //! exited on its own, or failed to exec (the reaper thread reaps the child shortly after `Drop` returns,
 //! #1775); spawning under fd exhaustion fails cleanly, and so does a failure after the fork (#1754); resize
-//! reaches the child. The `Drop`-timing and backpressure cases live in `pty.rs`'s own `tests` module (#770,
-//! #771, #1775). The one reaper thread is started by each probe's warm-up spawn, so the thread baseline
+//! reaches the child; at exit `finish_reaping` ends a child that ignores SIGHUP within about 2 s and leaves
+//! one that exits on SIGHUP alone (#1910). The `Drop`-timing and backpressure cases live in `pty.rs`'s own
+//! `tests` module (#770, #771, #1775, #1788). The one reaper thread is started by each probe's warm-up spawn, so the thread baseline
 //! already counts it.
 //!
 //! Counting the process's fds and threads is only exact with nothing else running, but the unit-test
 //! binary runs many tests in parallel threads. So each counting probe re-runs this test binary with only
 //! that probe selected (`--exact`, one test thread) and the [`PROBE_ENV`] variable set; without the
-//! variable the probe returns at once.
+//! variable the probe returns at once. The exit probes are isolated the same way: `finish_reaping` cuts
+//! short the hangup grace of every child the process-wide reaper holds, which would skew the `Drop`-timing
+//! tests running beside them.
 
 use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
-use super::{inject_fault, FaultPoint, Pty, UnixPty};
+use super::{finish_reaping, inject_fault, FaultPoint, Pty, UnixPty, HANGUP};
 
 /// Set (to the probe's name) in the isolated child test process that runs one counting probe.
 const PROBE_ENV: &str = "RUSE_PTY_LEAK_PROBE";
@@ -496,4 +499,94 @@ fn queued_writes_reach_a_child_that_reads_later() {
         .expect("cksum runs");
     let want = String::from_utf8_lossy(&want.stdout).trim().to_owned();
     assert!(saw(&rx, &want), "the child did not read the bytes in order");
+}
+
+/// Spawn `script` on a PTY and wait until it prints `READY` (its traps are set). `None` with no PTY
+/// available (sandbox).
+fn spawn_ready(script: &str) -> Option<(UnixPty, libc::pid_t)> {
+    let (pty, rx) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80).ok()?;
+    assert!(saw(&rx, "READY"), "the child never got ready");
+    let pid = pty.child_pid;
+    Some((pty, pid))
+}
+
+/// Outer half of [`exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe`].
+#[test]
+fn exit_ends_a_child_that_ignores_hup_and_term_within_2_s() {
+    if std::env::var_os(PROBE_ENV).is_some() {
+        return; // this copy runs only its probe
+    }
+    run_isolated("exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe");
+}
+
+/// #1910: at exit a child that ignores SIGHUP and SIGTERM gets SIGTERM at once instead of after the 2 s
+/// hangup grace, then SIGKILL 2 s later, as nvim bounds a non-PTY job: the quit waits about 2 s, not 4 s,
+/// and the child is gone when it returns.
+#[test]
+fn exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe() {
+    if !probing("exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe") {
+        return;
+    }
+    let Some((pty, pid)) = spawn_ready("trap '' HUP TERM; echo READY; sleep 30") else {
+        return; // no PTY available (sandbox)
+    };
+    let start = Instant::now();
+    drop(pty);
+    finish_reaping();
+    let took = start.elapsed();
+    let term_grace = HANGUP[1].grace;
+    assert!(
+        took >= term_grace - Duration::from_millis(50),
+        "SIGKILLed after {took:?}, before the SIGTERM grace ran out"
+    );
+    // The old schedule waited out the hangup grace first: 4 s. Leave a loaded runner some slack.
+    assert!(
+        took < term_grace + Duration::from_millis(900),
+        "the quit waited {took:?}"
+    );
+    assert!(gone(pid), "the child outlived finish_reaping");
+}
+
+/// Outer half of [`exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe`].
+#[test]
+fn exit_leaves_a_child_that_exits_on_sighup_to_sighup() {
+    if std::env::var_os(PROBE_ENV).is_some() {
+        return; // this copy runs only its probe
+    }
+    run_isolated("exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe");
+}
+
+/// #1910: at exit a child that exits on SIGHUP, as shells do, still ends on the hangup alone: it never
+/// sees SIGTERM, and the quit does not wait for a SIGTERM grace.
+#[test]
+fn exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe() {
+    if !probing("exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe") {
+        return;
+    }
+    let marker = std::env::temp_dir().join(format!("ruse-1910-{}", std::process::id()));
+    let _ = std::fs::remove_file(&marker);
+    let script = format!(
+        "trap 'echo hup >> {m}; exit 0' HUP; trap 'echo term >> {m}' TERM; echo READY; \
+         while :; do sleep 0.05; done",
+        m = marker.display()
+    );
+    let Some((pty, pid)) = spawn_ready(&script) else {
+        return; // no PTY available (sandbox)
+    };
+    let start = Instant::now();
+    drop(pty);
+    finish_reaping();
+    let took = start.elapsed();
+    let seen = std::fs::read_to_string(&marker).unwrap_or_default();
+    let _ = std::fs::remove_file(&marker);
+    assert!(gone(pid), "the child outlived finish_reaping");
+    assert!(seen.contains("hup"), "the child never saw SIGHUP: {seen:?}");
+    assert!(
+        !seen.contains("term"),
+        "the child was sent SIGTERM: {seen:?}"
+    );
+    assert!(
+        took < HANGUP[1].grace,
+        "the quit waited {took:?}, as for a SIGTERM grace"
+    );
 }
