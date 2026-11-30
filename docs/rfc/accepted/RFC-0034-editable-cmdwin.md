@@ -11,7 +11,7 @@ summary: >
   path. E11 comes from an Ex allowlist plus a Workspace guard on buffer and focus switches. It reconciles
   RFC-0032's `'cedit'` slice with this window.
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../accepted/RFC-0018-multi-buffer-arena.md
   - ../accepted/RFC-0032-cmdline-completion.md
@@ -25,10 +25,10 @@ related:
 
 # RFC-0034: An editable command-line window as a bottom-docked member of the window list
 
-- **Status:** proposed (revised after independent review: Q1 now A′, Q3/Q4 specified, slices resized)
+- **Status:** accepted: D-075 decided (design), accepted by the maintainer 2026-11-30
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-11-30
-- **Decision link:** D-075 (draft at [§ D-record draft](#d-record-draft); not yet in `spec/DECISIONS.md`)
+- **Decision link:** [D-075](../../../spec/DECISIONS.md) (decided; recorded from [§ D-record draft](#d-record-draft))
 - **Issues:** #947 (editable `q:`, `q/`, `q?`); RFC-0032 slice 5 (`'cedit'`)
 
 <!-- Hard-to-reverse: this decides a window attribute that tiling skips, the lifetime of a special buffer, and
@@ -243,10 +243,9 @@ an error appears after the window is gone (W6c). This amends design-doc open que
 nvim's rule is default-deny: a command without `EX_CMDWIN` gives E11. ruse enforces it in two layers.
 
 1. **Ex allowlist.** While a docked cmdwin is open, the Ex dispatcher refuses any command whose table row lacks
-   `EX_CMDWIN`. The rows come from RFC-0033's table generated from `ex_cmds.lua`. **That table must carry
-   the `EX_CMDWIN` flag;** RFC-0033's flag list does not name it yet, and this RFC asks slice 1a to add it.
-   If this RFC's slice 2 lands before RFC-0033 slice 1a, a temporary generated list of the 305 flagged names
-   is used. A test checks it against the pinned `ex_cmds.lua`. This gives `:only`, `:args`, `:e`, `:b`, `:bd`
+   `EX_CMDWIN`. The rows come from RFC-0033's table generated from `ex_cmds.lua`. That table carries the
+   flag: RFC-0033 slice 1a landed with `CMDWIN` in `apps/tui/src/input/ex_table.rs`, and `gov check
+   ex_table_sync` keeps it in step with the pinned file. This gives `:only`, `:args`, `:e`, `:b`, `:bd`
    and `:help` E11 (W10), while `:cd` and `:w` pass (W10c, W10d).
 2. **Workspace guard: a docked window pins focus.** Commands that carry the flag can still switch windows
    (`:wincmd w`), and many switches are not Ex commands at all. So `Workspace` enforces one generic rule: **a
@@ -476,7 +475,6 @@ bottom-docked window.
 - Another bottom-docked window is proposed, such as a quickfix-style list or a `*Completions*` buffer
   (RFC-0032 R-E2). Then decide whether more than one dock may exist.
 - A Vim grammar lands: slice 4's filetype divergence closes.
-- RFC-0033's table lands without `EX_CMDWIN`: the temporary generated list stays until it is added.
 - A language server times out a deferred `workspace/applyEdit`: apply the edits by `DocumentId` without a focus
   change, with a trace rule for documents that are not focused.
 
@@ -489,8 +487,10 @@ bottom-docked window.
 
 ## D-record draft
 
+Recorded in `spec/DECISIONS.md` as D-075 on acceptance (2026-11-30); the text there is authoritative.
+
 ```markdown
-## D-075 — The command-line window is a bottom-docked member of the flat window list · open
+## D-075 — The command-line window is a bottom-docked member of the flat window list · decided (design)
 
 - Context: #947; RFC-0018 slice 4 promises an editable `q:` on a Scratch buffer, but the equal-tile flat
   layout cannot place it. RFC-0034 measures nvim v0.12.6.
@@ -506,7 +506,7 @@ bottom-docked window.
   - `apply_pending` (LSP edits) and disk reload wait until the dock closes; a pending goto is dropped.
   - Close paths count only tiled windows, so a tiled window always remains.
 - Consequences:
-  - RFC-0033's table carries `EX_CMDWIN`.
+  - The allowlist reads the `CMDWIN` flag of RFC-0033's generated table.
   - RFC-0032 slice 5 (`'cedit'`) opens this window.
   - The design doc's "Unlisted" and "driven executor" for `q:` are amended.
 - Re-evaluate: a layout tree, or a second docked window.

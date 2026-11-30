@@ -1257,3 +1257,27 @@ related:
   admitted (D-039 lifted); a second Ex upstream becomes a parity target.
 - Refs: [RFC-0033](../docs/rfc/accepted/RFC-0033-ex-command-line-front-end.md), #609, #610, #613, #1642,
   #1964, D-043, D-061 (RFC-0020), F-026, F-008, F-009.
+
+## D-075 — The command-line window is a bottom-docked member of the flat window list · decided (design)
+- **Decision:** a `Window` may carry `dock: Bottom { rows }`. At most one dock exists, it is the last entry of
+  `Workspace::windows`, and `window_rects` leaves it out of tiling, so the index-keyed focus (`ws.focus()`) is
+  unchanged. The editable `q:`/`q/`/`q?` window is a docked window, `'cmdwinheight'` rows tall, over a
+  `BufferKind::Scratch` buffer seeded with the history ring. The buffer is listed while open and wiped on close
+  through a retirement Effect. `<CR>` (Normal or Insert) closes the window first: focus returns to a `ViewId`
+  target and the saved alternate file is restored. The line then runs through the `:`/`/` prompt accept path,
+  not the `:normal` driven executor. E11 is an allowlist over the `CMDWIN` flag of the generated Ex table, plus
+  one generic core rule, "a docked window pins focus": every focus mover returns a `#[must_use]` Result, and the
+  session maps the refusal to E11. While a dock exists, the whole of LSP `apply_pending` and disk reload
+  (`autoread`) wait until it closes, and `open_docked` drops a pending goto. Close paths count only tiled
+  windows, so a tiled window always remains. Measurements and options:
+  [RFC-0034](../docs/rfc/accepted/RFC-0034-editable-cmdwin.md).
+- **Accepted by the maintainer 2026-11-30, with the RFC's recommended options: A′ (a docked member of the window list, not a slot outside it), the generic "a docked window pins focus" guard in `Workspace`, and deferring all of `apply_pending` plus disk reload while docked.** Left open for the slices that need them:
+  - whether `'cmdwinheight'` may be set from the workspace config.
+- **Rollout:** slices 0 (Scratch buffer kind, retirement Effect, E382), 1 (docked window, the focus rule and its
+  callers, deferrals), 2 (editable `q:`/`q/`/`q?`, replacing the read-only overlay), 3 (`<C-c>` and `'cedit'`,
+  RFC-0032 slice 5), 4 (completion in the window; `filetype` `vim` stays a divergence). Reverting slice 2
+  restores the overlay.
+- **Re-evaluate if:** a layout tree lands; a second docked window is proposed; a language server times out a
+  deferred `workspace/applyEdit` (then apply edits by `DocumentId`).
+- Refs: [RFC-0034](../docs/rfc/accepted/RFC-0034-editable-cmdwin.md), #947, D-057 (RFC-0018), D-073
+  (RFC-0032), D-074 (RFC-0033), D-061 (RFC-0020), F-026, F-032.
