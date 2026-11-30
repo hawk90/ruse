@@ -222,8 +222,11 @@ impl LspCoordinator {
         drained: Drained,
     ) {
         let cur = ws.focused().view.cursor().0.min(snapshot.len());
+        // Leaving Insert mode or the requesting buffer drops the pum and any in-flight request (#1921).
+        let insert_doc = Self::insert_doc(ws);
+        self.drop_completion_outside_insert(insert_doc);
         for (rid, req_rev, result) in drained.completions {
-            self.ingest_completion(rid, req_rev, &result, cur, snapshot, revision);
+            self.ingest_completion(rid, req_rev, &result, cur, snapshot, revision, insert_doc);
         }
         // Live-filter: a word char / backspace edited the buffer while the pum was open — re-request now the
         // edit is synced (the sync phase's didChange bumped the revision). One request per keystroke; stale

@@ -150,7 +150,10 @@ file → `open_file_into_buffer` then move), **deferred until after render** bec
   `request_completion` in `sync_and_poll`). A response is applied only when it is the LATEST request
   (`completion_req` id) at the CURRENT revision (`LspKind::Completion(Revision)`) — stale/out-of-order
   responses are discarded; the pum refreshes preserving the selected item by label; an empty prefix / no
-  matches closes it. `ingest_completion` is the pure core (mock-tested, no server); `isIncomplete` is moot
+  matches closes it. A response also opens the pum only while the buffer it was requested for
+  (`completion_doc`) is focused and in Insert mode; leaving Insert (`<Esc>` before the reply) or focusing
+  another buffer drops the in-flight request on the next tick (#1921, as nvim's `vim.lsp.completion` drops a
+  reply outside Insert). `ingest_completion` is the pure core (mock-tested, no server); `isIncomplete` is moot
   (we re-request on every input change). Non-word keys still dismiss.
 - **Completion snippets (landed, slice 1):** a snippet completion item (`insertTextFormat == 2`) keeps its
   raw body (`parse_completion` sets `CompletionItem.snippet`); accepting it runs the pure `lsp/snippet.rs`
