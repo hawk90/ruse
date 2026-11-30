@@ -136,7 +136,9 @@ on explicit events (resize to a new terminal, user override change, reconnect).
 > and `C-z` / `C-x C-z` `suspend-frame` (Emacs) suspend to the shell as nvim v0.12.6's `tui_suspend` does:
 > the terminal guard (`terminal/guard.rs`, `TermGuard::suspend`) pops every mode it pushed (focus reports,
 > mouse, bracketed paste, Kitty keyboard flags, …), leaves the alternate screen and raw mode, and stops the
-> process group with `kill(0, SIGTSTP)` (`signals::stop_process_group`); nothing is printed. On SIGCONT (the
+> process group with `kill(0, SIGTSTP)` (`signals::stop_process_group`); nothing is printed. Language servers lead
+> their own process groups (#1923), so each live server group is sent `SIGTSTP` first and `SIGCONT` on resume:
+> they still stop and continue with the editor. On SIGCONT (the
 > shell's `fg`) it enters raw mode and the alternate screen again and pushes the same modes from the frozen
 > ledger, which is **not** probed again; the event loop then repaints every cell at the terminal's current size
 > and clears a non-error message, as nvim's redraw does. Without `!`, `'autowrite'` writes the changed buffers

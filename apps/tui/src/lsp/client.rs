@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -49,6 +50,7 @@ impl LspClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         crate::child_signals::reset_in_child(&mut command); // #1819
+        super::process::own_group(&mut command); // #1923
         let server = Path::new(command.get_program())
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -62,6 +64,8 @@ impl LspClient {
         crate::log::lsp_spawned(&server, child.id());
         let stdin = child.stdin.take()?;
         let stdout = child.stdout.take()?;
+        #[cfg(unix)]
+        super::process::register(server_pid(&child));
         let (tx, rx) = mpsc::channel();
         let reader = spawn_reader(BufReader::new(stdout), tx);
         let mut client = LspClient {
@@ -135,8 +139,14 @@ impl LspClient {
         let mut out = Polled::default();
         // A server that ended on its own (a crash, or an exit the editor did not ask for) is logged once;
         // its features stop for the session (no restart yet).
+        // On Unix the exit is observed without reaping (#1923): the leader's zombie keeps its group id ours
+        // until `Drop` has ended whatever is left of the group.
         if !self.exited {
-            if let Ok(Some(status)) = self.child.try_wait() {
+            #[cfg(unix)]
+            let status = super::process::exited(server_pid(&self.child));
+            #[cfg(not(unix))]
+            let status = self.child.try_wait().ok().flatten();
+            if let Some(status) = status {
                 self.exited = true;
                 crate::log::lsp_exited(&self.server, status);
             }
@@ -233,22 +243,45 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
     }
 }
 
+/// How long `Drop` waits for the reader thread once the server's group is ended before detaching it (#1923).
+/// Ending the group closes every holder of the server's stdout, so the thread normally sees EOF at once; a
+/// process that left the group could still hold it, and must not hold up quitting.
+const READER_GRACE: Duration = Duration::from_millis(100);
+
+/// The server's pid, which on Unix is also its process group id (#1923).
+#[cfg(unix)]
+fn server_pid(child: &Child) -> libc::pid_t {
+    libc::pid_t::try_from(child.id()).unwrap_or(-1)
+}
+
 impl Drop for LspClient {
     fn drop(&mut self) {
-        // Best-effort graceful shutdown, then ensure the child is gone and the reader thread joined. The two
-        // messages are only queued (#1930): a server that stopped reading cannot block this, and the kill
-        // makes a write still blocked on its stdin fail, which ends the writer thread.
+        // Best-effort graceful shutdown, then a bounded end of the server and its group, then a bounded join
+        // of the reader thread. The two messages are only queued (#1930): a server that stopped reading
+        // cannot block this. Closing the queue closes the server's stdin once they are written (#1923); a
+        // write still blocked fails when the server is killed, which ends the writer thread.
         let id = self.next_id;
         self.send(&json!({"jsonrpc":"2.0","id":id,"method":"shutdown"}));
         self.send(&json!({"jsonrpc":"2.0","method":"exit"}));
         self.writer.close();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        #[cfg(unix)]
+        super::process::end(server_pid(&self.child));
+        #[cfg(not(unix))]
+        {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
         if !self.exited {
             crate::log::lsp_stopped(&self.server);
         }
         if let Some(h) = self.reader.take() {
-            let _ = h.join();
+            let deadline = Instant::now() + READER_GRACE;
+            while !h.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            if h.is_finished() {
+                let _ = h.join();
+            } // else detached: it ends when the last holder of the server's stdout closes it
         }
     }
 }
@@ -256,6 +289,117 @@ impl Drop for LspClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fake server that starts a helper holding its stdout open, records the helper's pid in `dir`, and
+    /// then reads its stdin until EOF. Returns the client and the helper's pid.
+    #[cfg(unix)]
+    fn server_with_helper(dir: &std::path::Path) -> (LspClient, libc::pid_t) {
+        let pid_file = dir.join("helper.pid");
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            "sleep 30 & echo $! > \"$1\"; exec cat >/dev/null",
+            "sh",
+        ])
+        .arg(&pid_file);
+        let c = LspClient::spawn(cmd, "file:///").expect("sh starts");
+        let until = Instant::now() + Duration::from_secs(10);
+        let helper = loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_file)
+                .ok()
+                .and_then(|s| s.trim().parse::<libc::pid_t>().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < until, "the helper never started");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        (c, helper)
+    }
+
+    /// Whether `pid` no longer exists, waiting up to 5 s (an orphaned helper is reaped by init).
+    #[cfg(unix)]
+    fn gone(pid: libc::pid_t) -> bool {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            // SAFETY: signal 0 only probes whether the pid exists.
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                return true;
+            }
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// `ps`'s state letters for `pid` (`T` while stopped).
+    #[cfg(unix)]
+    fn state(pid: libc::pid_t) -> String {
+        std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    }
+
+    /// #1923: a helper the server started keeps its stdout open. Dropping the client still returns
+    /// promptly (the reader join is bounded and the group is ended), and the helper is gone.
+    #[cfg(unix)]
+    #[test]
+    fn drop_is_prompt_and_ends_a_helper_holding_stdout() {
+        let dir = crate::TestDir::new("lsp-group-drop");
+        let (c, helper) = server_with_helper(&dir);
+        let start = Instant::now();
+        drop(c);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "drop took {:?}",
+            start.elapsed()
+        );
+        assert!(gone(helper), "the helper outlived the client");
+    }
+
+    /// #1923: suspending the editor stops each server's whole group (the server and its helper), and
+    /// resuming continues it, as when the servers shared the editor's group (#988). The server is registered
+    /// for `stop_all`/`continue_all`; the signals go through the same `signal_each` on this server alone, so
+    /// the servers of tests running alongside are not stopped.
+    #[cfg(unix)]
+    #[test]
+    fn suspend_and_resume_reach_the_server_group() {
+        use super::super::process::{is_live, signal_each};
+        let dir = crate::TestDir::new("lsp-group-stop");
+        let (c, helper) = server_with_helper(&dir);
+        let server = server_pid(&c.child);
+        assert!(is_live(server), "the server group is registered");
+        let stopped = |pid| state(pid).starts_with('T');
+        signal_each(&[server], libc::SIGTSTP);
+        let until = Instant::now() + Duration::from_secs(5);
+        while !(stopped(server) && stopped(helper)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let both_stopped = stopped(server) && stopped(helper);
+        signal_each(&[server], libc::SIGCONT);
+        assert!(
+            both_stopped,
+            "server {:?}, helper {:?}",
+            state(server),
+            state(helper)
+        );
+        let until = Instant::now() + Duration::from_secs(5);
+        while (stopped(server) || stopped(helper)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !stopped(server) && !stopped(helper),
+            "server {:?}, helper {:?}",
+            state(server),
+            state(helper)
+        );
+        drop(c);
+        assert!(!is_live(server), "teardown unregisters the group");
+        assert!(gone(helper));
+    }
 
     /// #1930: before `initialize` is answered, repeated full-text changes leave one pending entry per
     /// document (behind its `didOpen`), so a server that never answers holds a bounded amount.
