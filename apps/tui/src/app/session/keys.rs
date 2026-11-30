@@ -464,7 +464,8 @@ impl Session {
             fed @ (Feed::CmdlineInsertUnder { .. }
             | Feed::CmdlineInsertLine
             | Feed::CmdlineComplete(_)
-            | Feed::CmdlineInsertRegister(_)) => self.cmdline_splice(fed),
+            | Feed::CmdlineInsertRegister(_)
+            | Feed::CmdlineInsertExpr(_)) => self.cmdline_splice(fed),
             fed @ (Feed::FilterMotion { .. } | Feed::FilterSpan(_) | Feed::CountCmdline { .. }) => {
                 self.seeded_cmdline(fed);
             }
@@ -521,6 +522,7 @@ impl Session {
                     ws,
                     files,
                     recorded,
+                    status,
                     ..
                 },
             engine,
@@ -589,6 +591,18 @@ impl Session {
                 let bytes = ws.register_bytes(Some(name));
                 engine.cmdline_splice_register(&String::from_utf8_lossy(&bytes), linewise);
             }
+            // `c_CTRL-R_=` (#1593): the expression's result at the caret, as typed (nvim's
+            // `cmdline_paste_str`: a newline in it stays a newline, not the `^M` a register's gives). One
+            // that does not evaluate inserts nothing and shows the error `"=` shows (#1570); an empty one,
+            // with none typed before, says nothing.
+            Feed::CmdlineInsertExpr(expr) => match ruse_core::eval_expr(&expr) {
+                Ok(bytes) => engine.cmdline_splice(&String::from_utf8_lossy(&bytes)),
+                Err(e) => {
+                    if let Some(msg) = e.message() {
+                        status.error(msg);
+                    }
+                }
+            },
             _ => unreachable!("routed by feed_engine"),
         }
     }

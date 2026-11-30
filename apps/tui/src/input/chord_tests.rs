@@ -298,8 +298,8 @@ fn emacs_minibuffer_edits_with_emacs_keys() {
     );
 }
 
-/// `c_CTRL-R {reg}` asks the frontend for the register; `CTRL-R`/`CTRL-O` in between keep the prefix, and
-/// `C-r =` (not wired on the `:` line) leaves the line alone.
+/// `c_CTRL-R {reg}` asks the frontend for the register; `CTRL-R`/`CTRL-O` in between keep the prefix
+/// (`C-r =`, the expression prompt, is `cmdline_ctrl_r_equals_*` in `unit_tests/cmdline_tests.rs`).
 #[test]
 fn cmdline_ctrl_r_names_a_register() {
     for (keys, want) in [
@@ -313,7 +313,6 @@ fn cmdline_ctrl_r_names_a_register() {
             Feed::CmdlineInsertRegister('0'),
         ),
         (vec![ctrl('r'), ctrl('l')], Feed::CmdlineInsertLine),
-        (vec![ctrl('r'), key('=')], Feed::Pending),
     ] {
         let mut e = InputEngine::new();
         e.feed(key(':'), Mode::Normal);

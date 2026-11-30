@@ -291,6 +291,26 @@ impl InputEngine {
         });
     }
 
+    /// `c_CTRL-R_=` (#1593): set the open line aside and read an expression on the `=` prompt. Its `<CR>`
+    /// puts the line back with the result at the caret ([`Feed::CmdlineInsertExpr`]); `<Esc>` puts it
+    /// back as it was.
+    fn open_cmdline_expr_prompt(&mut self) {
+        let outer = self.cmdline.take().map(Box::new);
+        self.cmdline = Some(CmdLine {
+            expr: Some(ExprTarget::Cmdline),
+            outer,
+            ..CmdLine::new('=')
+        });
+    }
+
+    /// Close the open line. An expression prompt opened from a line (`c_CTRL-R_=`) puts that line back
+    /// and reports whether it did; any other line leaves the command line.
+    fn close_cmdline(&mut self) -> bool {
+        let outer = self.cmdline.take().and_then(|cl| cl.outer);
+        self.cmdline = outer.map(|cl| *cl);
+        self.cmdline.is_some()
+    }
+
     /// Route a key into the open command-line buffer (F-026). The namespace owns the buffer and its caret
     /// (`:help cmdline-editing`): a printable key types at the caret, `<Left>`/`<Right>`/`<Home>`/`<End>`
     /// and the word motions move it, `<BS>`/`<Del>`/`CTRL-U`/`CTRL-W` delete around it, `<Esc>` aborts, and
@@ -339,7 +359,12 @@ impl InputEngine {
                     cl.ctrl_r = true;
                     Feed::Pending
                 }
-                // `C-r =` (the expression register's prompt) is not wired on the command line yet.
+                // `c_CTRL-R_=`: read an expression on a prompt of its own and insert its result here
+                // (#1593). At an expression prompt `=` names nothing (nvim's `cmdline_paste` beeps).
+                KeyCode::Char('=') if cl.expr.is_none() => {
+                    self.open_cmdline_expr_prompt();
+                    Feed::Pending
+                }
                 KeyCode::Char('=') => Feed::Pending,
                 KeyCode::Char(c) if !is_chord(key) => Feed::CmdlineInsertRegister(c),
                 _ => Feed::Pending,
@@ -432,7 +457,10 @@ impl InputEngine {
         let cancels_empty = !cl.mx && !cl.ex_mode;
         match key.code {
             KeyCode::Esc => {
-                self.cmdline = None;
+                // `<Esc>` at a `c_CTRL-R_=` prompt inserts nothing and stays on the line (#1593).
+                if self.close_cmdline() {
+                    return Feed::Pending;
+                }
                 // Abandoning a `/` line abandons the operator/count it carried (`d/<Esc>`): left behind, a
                 // later `q/` window search would fold into it and delete (#798).
                 self.pending_search = None;
@@ -535,14 +563,16 @@ impl InputEngine {
         let text = std::mem::take(&mut cl.buffer);
         // Expression-register prompt (`"=` / `<C-r>=`): hand the collected expression to the editor,
         // which evaluates it. `Paste` arms the `"=` register for the next paste; `Insert` splices the
-        // result at the caret. A malformed expression degrades in the editor (empty result).
+        // result at the caret; `Cmdline` puts back the line the prompt was opened from and has the
+        // frontend splice the result there. A malformed expression degrades in the editor (empty result).
         if let Some(target) = expr {
-            self.cmdline = None;
+            self.close_cmdline();
             // An empty expression is the last one again (nvim's `expr_line`, #1342).
             let text = self.take_expr_line(text);
             return match target {
                 ExprTarget::Paste => Feed::Cmd(Command::SetExprRegister(text)),
                 ExprTarget::Insert => Feed::Cmd(Command::InsertEval(text)),
+                ExprTarget::Cmdline => Feed::CmdlineInsertExpr(text),
             };
         }
         if mx {

@@ -103,7 +103,8 @@ fn put_expression_puts_its_result_and_reports_a_bad_one() {
 }
 
 /// #1570: a failed `"=` expression shows nvim v0.12.6's error at every entry point — `"=…p`, `"=…P`,
-/// Insert `<C-r>=` and `:put =` — and puts nothing; Insert mode carries on after it, as in nvim.
+/// Insert and command-line `<C-r>=` and `:put =` — and puts nothing; Insert mode and the command line
+/// carry on after it, as in nvim.
 #[test]
 fn failed_expression_reports_nvims_error_at_every_entry_point() {
     let cases = [
@@ -130,7 +131,21 @@ fn failed_expression_reports_nvims_error_at_every_entry_point() {
         h.keys(&keys);
         assert_eq!(h.text(), "Xa\n", "{keys}");
         assert_eq!(h.emsg(), code, "{keys}");
+        // Command-line `<C-r>=` (#1593): the error shows while the line stays open, nothing inserted.
+        let keys = format!(":s/^/X<C-r>={expr}<CR>");
+        let mut h = Headless::vim("a\n");
+        h.keys(&keys);
+        assert_eq!(h.status(), want, "{keys}");
+        assert_eq!(h.engine().cmdline(), Some((':', "s/^/X", 5)), "{keys}");
+        h.keys("/<CR>");
+        assert_eq!(h.text(), "Xa\n", "{keys}");
+        assert_eq!(h.emsg(), code, "{keys}");
     }
+    // The command line takes a good result at its caret.
+    let mut h = Headless::vim("a\n");
+    h.keys(":s/^/<C-r>=1+2<CR>/<CR>");
+    assert_eq!(h.text(), "3a\n");
+    assert_eq!(h.emsg(), "");
     // A good expression says nothing.
     assert_eq!(status_after("a\n", "\"=1+2<CR>p"), "");
     let mut h = Headless::vim("a\n");

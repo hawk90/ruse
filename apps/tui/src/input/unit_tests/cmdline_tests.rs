@@ -457,3 +457,94 @@ fn cmdwin_q_question_searches_backward() {
         })
     );
 }
+
+/// Type `s` on the open line, one key per char.
+fn type_str(e: &mut InputEngine, s: &str) {
+    for c in s.chars() {
+        assert_eq!(e.feed(k(c), Mode::Normal), Feed::Pending);
+    }
+}
+
+/// Open the `=` prompt on the open line with `c_CTRL-R_=`.
+fn ctrl_r_equals(e: &mut InputEngine) {
+    assert_eq!(e.feed(ctrl('r'), Mode::Normal), Feed::Pending);
+    assert_eq!(e.feed(k('='), Mode::Normal), Feed::Pending);
+}
+
+#[test]
+fn cmdline_ctrl_r_equals_reads_an_expression_and_returns_to_the_line() {
+    // `c_CTRL-R_=` (#1593): the `=` prompt replaces the line while the expression is typed; `<CR>` puts
+    // the line back, caret where it was, and asks the frontend to evaluate and splice the result.
+    let mut e = InputEngine::new();
+    e.feed(k(':'), Mode::Normal);
+    type_str(&mut e, "ab");
+    e.feed(special(KeyCode::Left), Mode::Normal);
+    ctrl_r_equals(&mut e);
+    assert_eq!(e.cmdline(), Some(('=', "", 0)));
+    type_str(&mut e, "1+2");
+    assert_eq!(
+        e.feed(enter(), Mode::Normal),
+        Feed::CmdlineInsertExpr("1+2".into())
+    );
+    assert_eq!(e.cmdline(), Some((':', "ab", 1)));
+    // The frontend's splice lands at the caret; the line then runs as ever.
+    e.cmdline_splice("3");
+    assert_eq!(e.feed(enter(), Mode::Normal), Feed::ExecuteEx("a3b".into()));
+}
+
+#[test]
+fn cmdline_ctrl_r_equals_esc_ctrl_c_and_bs_keep_the_line() {
+    for abandon in [
+        vec![k('1'), esc()],
+        vec![k('1'), ctrl('c')],
+        vec![special(KeyCode::Backspace)],
+    ] {
+        let mut e = InputEngine::new();
+        e.feed(k(':'), Mode::Normal);
+        type_str(&mut e, "ab");
+        ctrl_r_equals(&mut e);
+        for key in abandon {
+            assert_eq!(e.feed(key, Mode::Normal), Feed::Pending);
+        }
+        assert_eq!(e.cmdline(), Some((':', "ab", 2)), "nothing inserted");
+    }
+}
+
+#[test]
+fn cmdline_ctrl_r_equals_shares_the_last_expression_and_ignores_a_nested_one() {
+    let mut e = InputEngine::new();
+    e.feed(k(':'), Mode::Normal);
+    ctrl_r_equals(&mut e);
+    type_str(&mut e, "'q'");
+    assert_eq!(
+        e.feed(enter(), Mode::Normal),
+        Feed::CmdlineInsertExpr("'q'".into())
+    );
+    ctrl_r_equals(&mut e);
+    // `<C-r>=` at the `=` prompt names nothing and keeps that prompt.
+    ctrl_r_equals(&mut e);
+    assert_eq!(e.cmdline(), Some(('=', "", 0)));
+    // An empty expression is the last one typed at any `=` prompt (nvim's `expr_line`).
+    assert_eq!(
+        e.feed(enter(), Mode::Normal),
+        Feed::CmdlineInsertExpr("'q'".into())
+    );
+    assert_eq!(e.cmdline(), Some((':', "", 0)));
+}
+
+#[test]
+fn search_ctrl_r_equals_keeps_the_operator_through_esc() {
+    // `d/<C-r>=…<Esc>3<CR>`: abandoning the `=` prompt keeps the `/` line and the `d` it carries.
+    let mut e = InputEngine::new();
+    e.feed(k('d'), Mode::Normal);
+    e.feed(k('/'), Mode::Normal);
+    ctrl_r_equals(&mut e);
+    e.feed(k('1'), Mode::Normal);
+    assert_eq!(e.feed(esc(), Mode::Normal), Feed::Pending);
+    assert_eq!(e.cmdline(), Some(('/', "", 0)));
+    e.feed(k('3'), Mode::Normal);
+    assert!(matches!(
+        e.feed(enter(), Mode::Normal),
+        Feed::Cmd(Command::Search { op: SearchOp::Delete, ref pattern, .. }) if pattern == "3"
+    ));
+}
