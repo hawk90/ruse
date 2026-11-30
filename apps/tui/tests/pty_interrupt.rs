@@ -109,16 +109,68 @@ fn a_shell_command_reading_dev_tty_fails_at_once() {
     assert!(!text.contains("rc=0"), "{text:?}");
 }
 
-/// #855: a cancelled filter leaves the lines it was given as they were (the shell's partial output, here
-/// `x`, is not put in their place), so `:wq` writes the file back unchanged.
-#[test]
-fn ctrl_c_cancels_a_filter_and_keeps_the_buffer() {
+/// #1747: CTRL-C during a filter keeps what the command wrote before it, as nvim v0.12.6's `do_filter`
+/// does with `'shelltemp'` on and off alike (measured in a tmux PTY: `:2,3!sh -c 'printf "a\nb\n"; sleep
+/// 5; echo c'` and CTRL-C give `one a b four`, and one `u` brings `two three` back). `run` is what starts
+/// the filter on lines 2-3 once the option is set: `:{range}!`, or `gq` with `'formatprg'`.
+fn interrupted_filter_keeps_partial_output(shelltemp: bool, run: &str) {
     let dir = Scratch::new();
-    dir.file("f.txt", b"one\ntwo\n");
+    dir.file("f.txt", b"one\ntwo\nthree\nfour\n");
+    let marker = dir.path("printed");
+    // The marker tells the test the partial output is written, so CTRL-C comes after it.
+    let slow = dir.file(
+        "slow.sh",
+        format!(
+            "printf 'a\\nb\\n'; : > '{}'; sleep 30; echo c\n",
+            marker.display()
+        )
+        .as_bytes(),
+    );
+    let part = dir.path("part.txt");
     let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
-    ed.send(b":%!echo x; sleep 30\r");
-    interrupt_then_wq(&mut ed);
-    assert_eq!(std::fs::read(dir.path("f.txt")).unwrap(), b"one\ntwo\n");
+    let opt = if shelltemp {
+        "shelltemp"
+    } else {
+        "noshelltemp"
+    };
+    ed.keys(&format!(":set {opt}\r"));
+    ed.keys(&run.replace("SLOW", &slow.display().to_string()));
+    assert!(
+        support::wait_until(Duration::from_secs(5), || marker.exists()),
+        "the filter never ran"
+    );
+    let t0 = Instant::now();
+    ed.send(CTRL_C);
+    // The buffer after the interrupt, written aside; then one undo, and the file itself.
+    ed.send(format!(":w {}\ru:wq\r", part.display()).as_bytes());
+    let status = ed.exit_within(RESPONSIVE);
+    assert_eq!(status, Some(0), "no exit {:?} after CTRL-C", t0.elapsed());
+    assert_eq!(
+        String::from_utf8(std::fs::read(&part).unwrap()).unwrap(),
+        "one\na\nb\nfour\n",
+        "{opt}: the partial output replaces the lines"
+    );
+    assert_eq!(
+        String::from_utf8(std::fs::read(dir.path("f.txt")).unwrap()).unwrap(),
+        "one\ntwo\nthree\nfour\n",
+        "{opt}: one undo restores the lines"
+    );
+}
+
+#[test]
+fn ctrl_c_keeps_a_filters_partial_output_through_a_pipe() {
+    interrupted_filter_keeps_partial_output(false, ":2,3!sh SLOW\r");
+}
+
+#[test]
+fn ctrl_c_keeps_a_filters_partial_output_through_temp_files() {
+    interrupted_filter_keeps_partial_output(true, ":2,3!sh SLOW\r");
+}
+
+#[test]
+fn ctrl_c_keeps_a_formatprg_filters_partial_output() {
+    interrupted_filter_keeps_partial_output(false, ":set formatprg=sh\\ SLOW\r2Ggqj");
+    interrupted_filter_keeps_partial_output(true, ":set formatprg=sh\\ SLOW\r2Ggqj");
 }
 
 #[test]

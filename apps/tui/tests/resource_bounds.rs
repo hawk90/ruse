@@ -288,6 +288,30 @@ fn an_interrupt_stops_a_ranged_normal() {
     assert_eq!(h.status(), "Interrupted");
 }
 
+/// #1747: a filter interrupted before it wrote anything replaces its lines with that nothing, as nvim
+/// v0.12.6's `do_filter` does (`:2,3!sh -c 'sleep 5'` and CTRL-C leave `one four`), says neither
+/// `Interrupted` nor `shell returned`, and one `u` brings the lines back.
+#[cfg(unix)]
+#[test]
+fn an_interrupted_filter_keeps_its_empty_output_and_undoes_in_one_step() {
+    for opt in ["noshelltemp", "shelltemp"] {
+        let mut h = interrupted(
+            "one\ntwo\nthree\nfour\n",
+            &format!(":set {opt}<CR>"),
+            ":2,3!sleep 30<CR>",
+        );
+        assert_eq!(h.text(), "one\nfour\n", "{opt}");
+        assert!(!h.status().contains("Interrupted"), "{opt}: {}", h.status());
+        assert!(
+            !h.status().contains("shell returned"),
+            "{opt}: {}",
+            h.status()
+        );
+        h.keys("u");
+        assert_eq!(h.text(), "one\ntwo\nthree\nfour\n", "{opt}");
+    }
+}
+
 // --- #898: extreme counts never panic and always return ------------------------------------------------
 
 /// Commands whose count is bounded by the buffer (or capped): an extreme count must return at once. The

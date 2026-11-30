@@ -354,8 +354,11 @@ pub enum CancelReason { Superseded, DeadlineMissed, Shutdown, BudgetRevoked, Deg
    while they wait; the shell runs in its own session, so in its own process group with no controlling
    terminal (`setsid`, as in nvim: a read of `/dev/tty` fails at once with ENXIO, #1837); CTRL-C sends
    `SIGTERM` to that group, then `SIGKILL` if the shell is still there after 2 s (nvim's `proc_stop` and
-   `KILL_TIMEOUT_MS`), reaps it, and leaves the buffer
-   unchanged (#855, #1748). **Deliberate improvement over nvim (#1787):** nvim stops at the shell, so a
+   `KILL_TIMEOUT_MS`), and reaps it (#855, #1748). `:!` and `:w !` then report `Interrupted`; a filter or
+   `:r !` keeps what the command wrote before CTRL-C, as nvim's `do_filter` does with `'shelltemp'` on and
+   off (the filtered lines are replaced by that partial output, removed when there was none, and one `u`
+   restores them), and takes the interrupt as `do_filter` resets `got_int`, so a macro or `:g` running
+   the filter goes on (#1747). **Deliberate improvement over nvim (#1787):** nvim stops at the shell, so a
    process in its group that ignores `SIGTERM` (`trap '' TERM`, a daemon-like helper) outlives the cancel
    (`children_kill_cb` skips a job that has exited). ruse watches the shell's exit with `waitid(WNOWAIT)`
    (Linux and macOS), returns as soon as it exits, and keeps its zombie unreaped until the 2 s grace runs
