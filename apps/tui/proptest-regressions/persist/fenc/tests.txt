@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c17382c371d2f5090d168d2ccdbf61dba17c20e7adb84a79de5d43544db40fb8 # shrinks to raw = [233, 128, 187, 97], list = "ucs-bom,utf-8", forced = Some("euc-jp")
+cc d736f280efa8aac518552bcbffccba4b14a3c67f8d0df220173cbafde04b87db # shrinks to raw = [27], list = "ucs-bom,utf-8", forced = Some("iso-2022-jp")
+cc 32de5ca70491a4aa6e56594e5d14ecd92236bb7f21ba86e3920ca37909fc6f41 # shrinks to raw = [233, 128, 128, 27], list = "ucs-bom,utf-8", forced = Some("iso-2022-jp")

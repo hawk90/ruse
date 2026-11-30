@@ -229,7 +229,8 @@ against Python's codecs on the evidence files.
 `[NOT converted]` (evidence 20). ruse has no iconv, so an unknown name is refused where it is given:
 `:set fenc=foo` and `:e ++enc=foo` fail with `E474: Invalid argument: fenc=foo`, and the file is not read. An
 unknown entry in `'fileencodings'` is skipped on read, and `:set fencs=` and the config loader warn about it
-(a config warning, D-062 provenance).
+(a config warning, D-062 provenance). Slice 2 status: `:set fencs=` gives the notice
+`fileencodings: unknown encoding skipped: {names}`; the config loader does not warn yet.
 
 ### 3. Reading
 
@@ -270,8 +271,49 @@ decoders accept sequences their encoders do not give back; counting two-byte seq
 (`encoding_rs` 0.8.44): Shift_JIS 2278 (for example `87 90` → `≒` → `81 E0`), Big5 3941, gb18030 130,
 EUC-JP 10 plus every JIS X 0212 triple, GBK 2, and some ISO-2022-JP escape forms. EUC-KR (cp949) and every
 single-byte set round-trip exactly. Such a file fails its `'fileencodings'` entry and falls through to the
-next one. What a forced `++enc` read of it does (keep the decode and warn, or refuse) is open for slice 2
-(Open questions).
+next one. A forced `++enc` read keeps such a sequence as its bytes, a conversion error (§3.2, decided in
+slice 2).
+
+**3.2 A forced read that does not come back (decided in slice 2, #1673).** The decode treats a sequence that
+a multi-byte set decodes but does not encode back to the same bytes as one it cannot decode: its bytes are
+kept in the buffer (shown `<87><90>`), the read message says `[converted][CONVERSION ERROR in line N]`, and
+the sequences around it decode as usual. `++bad` applies to the kept bytes as to any other. A write without
+`++enc` then gives the file back. `FileEncoding::decode` does this for every caller (the whole file is decoded
+and re-encoded first; only a file that does not come back is decoded sequence by sequence), so
+`'fileencodings'` entries, recovery and `DiskBase` hashing see the same text. Two cases go further:
+
+- ISO-2022-JP is stateful: one sequence's bytes depend on the escapes before it and cannot be kept alone. A
+  forced ISO-2022-JP read that does not decode exactly is not converted at all: `'fenc'` stays empty, the
+  file reads as UTF-8 with its bytes kept, and the message says `[NOT converted]` (nvim's tag for a read it
+  could not convert).
+- Kept bytes that run together into valid UTF-8 (an odd last byte of a UTF-16 file; `E9 80 BB` kept by
+  EUC-JP is `逻`) would be written as a character. A forced read whose decoded text, its kept bytes as they
+  are, does not encode back to the file is likewise not converted (`[NOT converted]`). This closes the
+  "Kept bytes that form valid UTF-8 together" failure mode below for reads; the property test
+  `an_unmodified_buffer_writes_back_its_bytes_in_any_encoding` (persist/fenc/tests.rs) checks every listed
+  and forced encoding.
+
+Measured with nvim v0.12.6 `--clean --headless` (macOS libiconv), one sample per set, `:e ++enc={name}` then
+`:w`:
+
+| File | `++enc` | nvim read | nvim `:w` | ruse |
+|---|---|---|---|---|
+| `61 87 90 62 0a` | `cp932` | `a≒b`, `[converted]` | writes `61 81 e0 62 0a`, no warning | `a<87><90>b`, conversion error, writes the file back |
+| same | `sjis` | `a?臣`, `[CONVERSION ERROR in line 1]`, sets `'readonly'` | E45 (`'readonly'`) | same as `cp932` |
+| `61 87 40 62 0a` | `big5` | U+F266 (private use), `[converted]` | writes it back | `encoding_rs` reads `䏰`, which it cannot write: kept |
+| same | `cp950` | `a?@b`, conversion error, `'readonly'` | E45 | kept |
+| `61 a3 a0 62 0a` | `gb18030` | U+E5E5, `[converted]` | writes it back | `encoding_rs` reads U+3000, written `a1 a1`: kept |
+| same | `cp936` | `a?燽`, conversion error, `'readonly'` | E45 | kept |
+| `61 ad f0 62 0a` | `euc-jp` | `a?鞨`, conversion error, `'readonly'` | E45 | `encoding_rs` reads `≒`, written `a2 e2`: kept |
+
+The criterion was nvim's behaviour where it never loses the original bytes on a later `:w` without `++enc`.
+nvim itself does three things, and only its private-use reads (big5, gb18030 under libiconv) keep the bytes;
+its cp932 changes them silently, and its conversion errors turn the byte into `?` (a write is then stopped by
+`'readonly'` only). Keeping the bytes as a conversion error matches nvim's message for the four sets where
+libiconv rejects the sequence, never changes the file, and needs no new rule (it is `++bad=keep`). Keeping the
+decode and warning would let an unmodified buffer write other bytes, breaking F-008 AC2 (§3). ruse does not set
+`'readonly'` after a conversion error: nvim does so because its `?` would change the file, and ruse's kept
+bytes do not (a recorded divergence).
 
 It does not guess. A list with `sjis` or `cp949` would read some files of another encoding as CJK, because both
 accept many high-byte sequences. The result then depends on the content, so such an encoding is listed only by
@@ -341,7 +383,9 @@ nvim's own advice: `:set fenc=` or another encoding.
   `'endoffile'` in the "file shape differs" check, which `Document::mark_unsaved` serves today. A successful
   write makes the written value the new start value. In a `'nomodifiable'` buffer `:set fenc=` fails with E21,
   as `:set ff=` does. `:setglobal fenc=` (config `files.fileencoding`) is the encoding of new buffers; empty
-  is UTF-8, as nvim's.
+  is UTF-8, as nvim's. Slice 2 status: the "unmodified again" part is not built. ruse's `mark_unsaved` drops
+  the saved state, and no file-shape option (`'fileformat'`, `'bomb'`) restores it yet; `'fenc'` behaves as
+  they do, a recorded divergence until the shape check exists for all of them.
 - `'fileencodings'` / `'fencs'` (global, comma list, config `files.fileencodings`): §3.
 - `:w ++enc={name} [file]` writes in that encoding and leaves `'fenc'` unchanged, also when it writes the
   buffer's own file, which then becomes unmodified (evidence 26, 27, as nvim). `++bad` on a write is accepted
@@ -466,7 +510,8 @@ Slice 2 depends on slice 1, and slice 3 on slice 2.
   file is accepted (BOM, valid UTF-8, or the all-fail UTF-8 read with its invalid bytes kept), and kept bytes
   are written as they are (§3, §4), so the property holds for every file;
   the round-trip property test gains the encodings. A listed encoding accepts a file only when it decodes
-  exactly (§3); a forced `++enc` read in a multi-byte set that does not is open for slice 2.
+  exactly (§3); a forced `++enc` read keeps what does not come back as its bytes, and is not converted when
+  even that would not write back (§3.2).
 - **INV-TEXT-TERMINATED (D-065):** unchanged; line endings are found after decoding.
 - **INV-ADDITIVE (RFC-0023):** RJ01 1.2 only appends a field.
 - **INV-TXN / INV-UNDO:** `:set fenc=` is file-shape metadata, like `:set ff=`: not a transaction, and it
@@ -482,7 +527,9 @@ Slice 2 depends on slice 1, and slice 3 on slice 2.
 - **Kept bytes that form valid UTF-8 together:** two adjacent kept bytes can, in principle, form a valid UTF-8
   sequence (a malformed pair in a forced `++enc` read), and a write then encodes that character instead of
   passing the bytes through. nvim's `++bad=keep` has the same limit; it needs a forced `++enc` that does not
-  match the file. Not mitigated.
+  match the file. Mitigated in slice 2 (§3.2): such a forced read is not converted. A user who types or
+  pastes text into a buffer next to kept bytes can still join them; that is an edit, and the write encodes
+  what the buffer holds.
 - **A wrong forced encoding** (`:e ++enc=sjis` of a Latin-1 file) reads mojibake with conversion errors,
   kept; `:e!` reads it again with detection (evidence 30).
 - **Downgrade with an unsaved non-UTF-8 buffer:** §7, the text recovers and saves as UTF-8.
@@ -566,18 +613,21 @@ any `files.fileencodings` entry was unknown. The `RUSE_LOG` trace logs the detec
 
 ## Open questions
 
-Open points that need the maintainer's approval (proposed above, not decided):
+Settled by the maintainer in the slice-2 issue (#1673), which scopes them as proposed:
 
-- **The `++bad` default for a forced `++enc` read** (§3.1): `keep` as proposed, or nvim's `?`. The all-fail
-  read under the default list keeps the bytes: that part is decided.
+- **The `++bad` default for a forced `++enc` read** (§3.1): `keep`.
 - **E513 for every encoding** (§4.1), where nvim writes a substitute byte for latin1, UTF-16 and UCS-4.
+
+Answered in slice 2 (#1673):
+
+- A forced `++enc` read of a file that a multi-byte set decodes but does not encode back to the same bytes
+  keeps those bytes as a conversion error (§3.2, with the nvim measurements).
+- `:set fenc=` in a `'nomodifiable'` buffer: probed, nvim v0.12.6 gives
+  `E21: Cannot make changes, 'modifiable' is off: fenc=latin1` (and the same for `:set ff=dos`); `:setglobal`
+  does not. ruse gives E21 for `'fenc'` (fixture `fenc_1673_nomodifiable`); `:set ff=`'s E21 is not in ruse
+  yet.
 
 Questions for the slices:
 
 - Slice 3: whether `C-x RET c` before `C-x C-s` keeps the coding system for later saves, and whether it makes the coding system "explicit" for later saves in ruse as
   in Emacs (`buffer-file-coding-system-explicit`'s cdr). To be probed before slice 3.
-- Slice 2: what a forced `++enc` read of a file that a multi-byte set decodes but does not encode back to
-  the same bytes does (§3): keep the decode and warn that a write changes those bytes, or refuse the read as
-  a conversion error. `'fileencodings'` entries already refuse such a file (slice 1).
-- Slice 2: nvim's exact message when `:set fenc=` is given in a `'nomodifiable'` buffer (§4.2 assumes E21,
-  as for `:set ff=`; not probed).

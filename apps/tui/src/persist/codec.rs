@@ -268,6 +268,36 @@ pub struct Decoded<'a> {
     pub malformed: Option<usize>,
 }
 
+/// What a read does with a byte it cannot decode (`++bad=`, RFC-0025 §3.1).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Bad {
+    /// `++bad=keep`, ruse's default: the byte stays in the text as it is and is written back as it is.
+    #[default]
+    Keep,
+    /// `++bad=drop`: the byte is removed.
+    Drop,
+    /// `++bad={c}`: each such byte becomes the single-byte character `c`.
+    Char(u8),
+}
+
+impl Bad {
+    /// `text` with each byte that is not part of valid UTF-8 (a byte a decode kept) treated as this says.
+    #[must_use]
+    pub fn apply(self, text: Vec<u8>) -> Vec<u8> {
+        if self == Bad::Keep || std::str::from_utf8(&text).is_ok() {
+            return text;
+        }
+        let mut out = Vec::with_capacity(text.len());
+        for chunk in text.utf8_chunks() {
+            out.extend_from_slice(chunk.valid().as_bytes());
+            if let Bad::Char(c) = self {
+                out.extend(std::iter::repeat_n(c, chunk.invalid().len()));
+            }
+        }
+        out
+    }
+}
+
 const BOM_UTF8: &[u8] = &[0xEF, 0xBB, 0xBF];
 const BOM_UTF16BE: &[u8] = &[0xFE, 0xFF];
 const BOM_UTF16LE: &[u8] = &[0xFF, 0xFE];
@@ -365,24 +395,39 @@ impl FileEncoding {
             },
             Codec::Utf16 { be, pairs } => decode_utf16(raw, be, pairs),
             Codec::Utf32 { be } => decode_utf32(raw, be),
-            Codec::Whatwg { enc, .. } => decode_whatwg(raw, enc),
+            Codec::Whatwg { enc, exact: true } => decode_whatwg(raw, enc),
+            Codec::Whatwg { enc, exact: false } => {
+                let d = decode_whatwg(raw, enc);
+                if d.malformed.is_none() && self.encode(&d.text).is_ok_and(|b| b.as_ref() == raw) {
+                    return d;
+                }
+                if self.is_stateful() {
+                    // ISO-2022-JP: a sequence's bytes depend on the escapes before it, so one that does not
+                    // come back cannot be kept on its own. The whole file is reported; a read refuses it.
+                    return Decoded {
+                        malformed: Some(d.malformed.unwrap_or(0)),
+                        ..d
+                    };
+                }
+                decode_checked(raw, enc)
+            }
         }
     }
 
     /// `raw` as text when the encoding reads it exactly: no byte it cannot decode, and the text encodes back
     /// to `raw`, so a buffer read in it and written unchanged gives the file back (F-008). This is what a
-    /// `'fileencodings'` entry accepts (RFC-0025 §3).
+    /// `'fileencodings'` entry accepts (RFC-0025 §3). [`FileEncoding::decode`] already reports a sequence a
+    /// multi-byte set does not give back as one it cannot decode.
     pub fn decode_exact(self, raw: &[u8]) -> Option<Cow<'_, [u8]>> {
         let d = self.decode(raw);
-        if d.malformed.is_some() {
-            return None;
-        }
-        if let Codec::Whatwg { exact: false, .. } = self.0.codec {
-            if self.encode(&d.text).ok()?.as_ref() != raw {
-                return None;
-            }
-        }
-        Some(d.text)
+        d.malformed.is_none().then_some(d.text)
+    }
+
+    /// Whether a byte sequence's meaning depends on the escapes before it (ISO-2022-JP). A forced read of
+    /// such a file that does not decode exactly is not converted at all (RFC-0025 §3.1).
+    #[must_use]
+    pub fn is_stateful(self) -> bool {
+        matches!(self.0.codec, Codec::Whatwg { enc, .. } if enc == e::ISO_2022_JP)
     }
 
     /// `text` in this encoding (without a BOM). A byte of `text` that is not valid UTF-8 is written as it is;
@@ -562,6 +607,55 @@ fn decode_whatwg<'a>(raw: &'a [u8], enc: &'static Encoding) -> Decoded<'a> {
     }
 }
 
+/// [`decode_whatwg`] for a stateless multi-byte set whose decoder accepts sequences its encoder does not give
+/// back (RFC-0025 §3.1, #1673): each sequence is decoded on its own and kept as its bytes, as one that cannot
+/// be decoded, unless its text encodes back to them. So a read never holds a character a write would turn
+/// into other bytes (cp932 `87 90` is `≒`, which writes as `81 E0`). Only called when the whole file does not
+/// come back, so a file that does pays nothing.
+fn decode_checked<'a>(raw: &'a [u8], enc: &'static Encoding) -> Decoded<'a> {
+    let mut out = Vec::with_capacity(raw.len() + raw.len() / 2);
+    let mut malformed = None;
+    let mut back = Vec::with_capacity(4);
+    let mut i = 0;
+    while i < raw.len() {
+        // A byte below 0x80 at a sequence's start is ASCII in every stateless set.
+        if raw[i] < 0x80 {
+            out.push(raw[i]);
+            i += 1;
+            continue;
+        }
+        // The sets' sequences are prefix-free and at most four bytes: the shortest that decodes is it.
+        let seq = (1..=4.min(raw.len() - i))
+            .map(|n| &raw[i..i + n])
+            .find(|s| decode_whatwg(s, enc).malformed.is_none());
+        let len = match seq {
+            Some(s) => {
+                let text = decode_whatwg(s, enc).text;
+                back.clear();
+                let exact = std::str::from_utf8(&text)
+                    .is_ok_and(|t| encode_whatwg(t, enc, &mut back).is_ok() && back == s);
+                if exact {
+                    out.extend_from_slice(&text);
+                } else {
+                    malformed.get_or_insert(i);
+                    out.extend_from_slice(s);
+                }
+                s.len()
+            }
+            None => {
+                malformed.get_or_insert(i);
+                out.push(raw[i]);
+                1
+            }
+        };
+        i += len;
+    }
+    Decoded {
+        text: Cow::Owned(out),
+        malformed,
+    }
+}
+
 /// Encode `s` with a fresh encoder that ends in its initial state (ISO-2022-JP returns to ASCII), so a kept
 /// byte written after it is not read in another state.
 fn encode_whatwg(s: &str, enc: &'static Encoding, out: &mut Vec<u8>) -> Result<(), (char, usize)> {
@@ -575,7 +669,16 @@ fn encode_whatwg(s: &str, enc: &'static Encoding, out: &mut Vec<u8>) -> Result<(
         match r {
             EncoderResult::InputEmpty => return Ok(()),
             EncoderResult::OutputFull => {}
-            EncoderResult::Unmappable(c) => return Err((c, pos - c.len_utf8())),
+            // Usually the character was read; ISO-2022-JP refuses ESC, SO and SI before reading them.
+            EncoderResult::Unmappable(c) => {
+                let len = c.len_utf8();
+                let at = if pos >= len && s.get(pos - len..).is_some_and(|t| t.starts_with(c)) {
+                    pos - len
+                } else {
+                    pos
+                };
+                return Err((c, at));
+            }
         }
     }
 }

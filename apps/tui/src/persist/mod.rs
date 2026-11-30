@@ -23,6 +23,7 @@ pub mod codec;
 pub mod diff;
 pub mod disk;
 pub mod encoding;
+pub mod fenc;
 pub mod journal;
 pub mod retention;
 pub mod rj01;
