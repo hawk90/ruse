@@ -1,0 +1,19 @@
+# #1648: `:&&`, `&` (nvim's `:&&` mapping) and `g&` keep every flag of the last `:s`, `c` included, so they
+# prompt again; `:&` and a bare `:s` drop them. The answers after each repeat use the #1628 keys.
+{"name": "i1648_amp_amp_after_gc", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/gc<CR>yyj:&&<CR>ny", "observe": ["marks"]}
+{"name": "i1648_amp_amp_after_c_no", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/c<CR>yj:&&<CR>n", "observe": ["marks"]}
+{"name": "i1648_amp_amp_after_c_yes", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/c<CR>yj:&&<CR>y", "observe": ["marks"]}
+{"name": "i1648_amp_amp_range_after_c", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/c<CR>y:2,3&&<CR>nq", "observe": ["marks"]}
+{"name": "i1648_amp_key_after_c", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/c<CR>yj&n", "observe": ["marks"]}
+{"name": "i1648_amp_key_count_after_gc", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/gc<CR>yyj2&ynny", "observe": ["marks"]}
+{"name": "i1648_g_amp_after_c", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/c<CR>yg&nyy", "observe": ["marks"]}
+{"name": "i1648_g_amp_after_gc", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/gc<CR>yyg&ynny", "observe": ["marks"]}
+{"name": "i1648_g_amp_after_c_quit", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/c<CR>yg&nq", "observe": ["marks"]}
+{"name": "i1648_amp_drops_gc", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/gc<CR>yyj:&<CR>", "observe": ["marks"]}
+{"name": "i1648_bare_s_drops_c", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/c<CR>yj:s<CR>", "observe": ["marks"]}
+{"name": "i1648_amp_amp_after_n_counts", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/n<CR>j:&&<CR>"}
+{"name": "i1648_amp_amp_after_e_quiet", "lines": ["a a", "b b", "a a"], "keys": ":s/a/x/e<CR>j:&&<CR>"}
+{"name": "i1648_amp_resets_stored_flags", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/gc<CR>yyj:&<CR>j&"}
+{"name": "i1648_amp_amp_toggles_c_off", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/c<CR>yj:s/a/y/&c<CR>j&"}
+{"name": "i1648_amp_key_after_n_keeps_n", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/gn<CR>j&"}
+{"name": "i1648_s_confirm_global_undo_marks", "lines": ["a a", "a a", "a a"], "keys": ":s/a/x/gc<CR>yyu", "observe": ["marks"]}

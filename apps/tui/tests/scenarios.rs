@@ -779,6 +779,28 @@ fn ex_double_ampersand_repeats_last_substitute_keeping_flags() {
     );
 }
 
+/// `:&&`, `&` and `g&` keep the `c` of the last `:s` and ask again; `:&` drops it and resets the record, so
+/// a later `&` neither asks nor keeps the `g` (#1648, nvim v0.12.6 `i1648_*`).
+#[test]
+fn substitute_repeats_keep_the_confirm_flag() {
+    let mut h = session("a a\na a\na a\n");
+    feed_str(&mut h, ":s/a/x/c<CR>y");
+    feed_str(&mut h, "j:&&<CR>n");
+    assert_eq!(buf(&h), "x a\na a\na a\n", "`:&&` asks: `n` skips line 2");
+    feed_str(&mut h, "&y");
+    assert_eq!(buf(&h), "x a\nx a\na a\n", "`&` asks too: `y` takes it");
+    feed_str(&mut h, "g&nny");
+    assert_eq!(buf(&h), "x a\nx a\nx a\n", "`g&` asks for every line");
+
+    let mut h = session("a a\na a\na a\n");
+    feed_str(&mut h, ":s/a/x/gc<CR>yyj:&<CR>j&");
+    assert_eq!(
+        buf(&h),
+        "x x\nx a\nx a\n",
+        "`:&` drops `g` and `c`, and `&` after it repeats the dropped flags"
+    );
+}
+
 /// `:s {flags}` (bare `s` followed by only flags) repeats with the GIVEN flags replacing the old ones. nvim:
 /// `:s/aaa/X/` (no g) then `:s g` on line 2 applies `g`, replacing every `aaa`.
 #[test]

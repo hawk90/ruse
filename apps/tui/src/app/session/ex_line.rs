@@ -273,7 +273,7 @@ impl Session {
         }
         let pats = crate::app::ex_range::AddrPatterns {
             search: engine.last_search(),
-            substitute: last_substitute.as_ref().map(|(p, _, _)| p.as_str()),
+            substitute: last_substitute.as_ref().map(|l| l.pattern.as_str()),
         };
         // Inside a `:g` a range does not grow to closed folds (nvim checks `global_busy`).
         let range_folds = (!*global_busy)

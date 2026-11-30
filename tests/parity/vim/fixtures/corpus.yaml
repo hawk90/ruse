@@ -214133,6 +214133,713 @@
       }
     },
     {
+      "name": "i1648_amp_amp_after_gc",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/gc<CR>yyj:&&<CR>ny",
+      "expect": {
+        "text": [
+          "x x",
+          "a x",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1648_amp_amp_after_c_no",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/c<CR>yj:&&<CR>n",
+      "expect": {
+        "text": [
+          "x a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1648_amp_amp_after_c_yes",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/c<CR>yj:&&<CR>y",
+      "expect": {
+        "text": [
+          "x a",
+          "x a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1648_amp_amp_range_after_c",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/c<CR>y:2,3&&<CR>nq",
+      "expect": {
+        "text": [
+          "x a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1648_amp_key_after_c",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/c<CR>yj&n",
+      "expect": {
+        "text": [
+          "x a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1648_amp_key_count_after_gc",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/gc<CR>yyj2&ynny",
+      "expect": {
+        "text": [
+          "x x",
+          "x a",
+          "a x"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            3,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1648_g_amp_after_c",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/c<CR>yg&nyy",
+      "expect": {
+        "text": [
+          "x a",
+          "x a",
+          "x a"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            3,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1648_g_amp_after_gc",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/gc<CR>yyg&ynny",
+      "expect": {
+        "text": [
+          "x x",
+          "x a",
+          "a x"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            3,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1648_g_amp_after_c_quit",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/c<CR>yg&nq",
+      "expect": {
+        "text": [
+          "x a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1648_amp_drops_gc",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/gc<CR>yyj:&<CR>",
+      "expect": {
+        "text": [
+          "x x",
+          "x a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1648_bare_s_drops_c",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/c<CR>yj:s<CR>",
+      "expect": {
+        "text": [
+          "x a",
+          "x a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1648_amp_amp_after_n_counts",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/n<CR>j:&&<CR>",
+      "expect": {
+        "text": [
+          "a a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1648_amp_amp_after_e_quiet",
+      "lines": [
+        "a a",
+        "b b",
+        "a a"
+      ],
+      "keys": ":s/a/x/e<CR>j:&&<CR>",
+      "expect": {
+        "text": [
+          "x a",
+          "b b",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1648_amp_resets_stored_flags",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/gc<CR>yyj:&<CR>j&",
+      "expect": {
+        "text": [
+          "x x",
+          "x a",
+          "x a"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1648_amp_amp_toggles_c_off",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/c<CR>yj:s/a/y/&c<CR>j&",
+      "expect": {
+        "text": [
+          "x a",
+          "y a",
+          "y a"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1648_amp_key_after_n_keeps_n",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/gn<CR>j&",
+      "expect": {
+        "text": [
+          "a a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1648_s_confirm_global_undo_marks",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/x/gc<CR>yyu",
+      "expect": {
+        "text": [
+          "a a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
       "name": "increment_fuzz_1714_after_o",
       "lines": [
         "🇰🇷漢字"
