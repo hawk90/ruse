@@ -183,6 +183,8 @@ impl Trace {
 
     /// [`Trace::replay`], stopping after the first command once `stop` holds for the state it left (a
     /// group then stays open). For fuzz tests that must bound the work a generated trace can ask for.
+    /// The `trace_parse` cargo-fuzz target (`fuzz/fuzz_targets/trace_parse.rs`) mirrors this loop through
+    /// the public API; keep the two in step.
     pub(crate) fn replay_until(
         &self,
         initial: &[u8],
@@ -454,30 +456,38 @@ mod tests {
         );
     }
 
-    /// #1906: parse time grows linearly with the trace — four times the lines take about four times as
-    /// long (under 8×, where a quadratic parse would take 16×). The best of three runs, to damp noise.
+    /// #1906: parse time grows linearly with the trace. Eight times the lines take about eight times as
+    /// long, where a quadratic parse would take 64×; the bound is 32×, a 4× margin either way. Each size's
+    /// time is the best of five runs, taken in turns so a busy moment hits both, and a measurement past
+    /// the bound is taken again (three tries) before it fails: a noisy runner cannot fail it, while a
+    /// quadratic parse fails every try.
     #[test]
     fn parse_time_grows_linearly_with_the_trace() {
         let text = String::from_utf8_lossy(INDENT_GROWTH);
         let (header, body) = text.split_once('\n').unwrap();
         let sized = |n: usize| format!("{header}\n{}", format!("{body}\n").repeat(n));
-        let best = |t: &str| {
-            (0..3)
-                .map(|_| {
-                    let started = std::time::Instant::now();
-                    let trace = Trace::from_text(t).unwrap();
-                    let took = started.elapsed();
-                    assert!(!trace.commands.is_empty());
-                    took
-                })
-                .min()
-                .unwrap()
+        let time = |t: &str| {
+            let started = std::time::Instant::now();
+            let trace = Trace::from_text(t).unwrap();
+            let took = started.elapsed();
+            assert!(!trace.commands.is_empty());
+            took
         };
-        let (small, large) = (sized(100), sized(400));
-        let (ts, tl) = (best(&small), best(&large));
-        assert!(
-            tl < ts * 8,
-            "parse of {} bytes took {ts:?}, of {} bytes {tl:?}",
+        let (small, large) = (sized(50), sized(400));
+        let mut tries = Vec::new();
+        for _ in 0..3 {
+            let (mut ts, mut tl) = (std::time::Duration::MAX, std::time::Duration::MAX);
+            for _ in 0..5 {
+                ts = ts.min(time(&small));
+                tl = tl.min(time(&large));
+            }
+            if tl < ts * 32 {
+                return;
+            }
+            tries.push((ts, tl));
+        }
+        panic!(
+            "parse of {} bytes vs {} bytes, (small, large) per try: {tries:?}",
             small.len(),
             large.len()
         );

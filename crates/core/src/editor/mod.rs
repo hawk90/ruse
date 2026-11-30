@@ -565,6 +565,7 @@ pub(crate) use lisp::line_comment as lisp_line_comment;
 mod planner;
 pub use planner::plan;
 pub(crate) use planner::word_search;
+pub(crate) use planner::MAX_PUT_BYTES;
 
 /// The `*_tracked` undo-tree steps the commit pipeline takes. Kept in this file, with
 /// [`EditorState::apply_planned_txn`] and [`EditorState::line_undo_at`], because only here may code build a

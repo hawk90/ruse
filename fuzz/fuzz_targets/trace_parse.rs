@@ -18,7 +18,9 @@ const DOC_LIMIT: usize = 256 << 10;
 const INITIAL: &[u8] = b"ab\ncd\n";
 
 /// [`Trace::replay`] on [`INITIAL`], stopping after the first command that leaves the document past
-/// [`DOC_LIMIT`]. An `ex_begin`/`ex_end` group holds one undo block open, as in `Trace::replay`.
+/// [`DOC_LIMIT`]. An `ex_begin`/`ex_end` group holds one undo block open, as in `Trace::replay`. This
+/// mirrors `Trace::replay_until` (`crates/core/src/trace.rs`, crate-private) through the public API; keep
+/// the two in step.
 fn bounded_replay(trace: &Trace) {
     if trace.doc_hash != doc_hash(INITIAL) {
         return; // `Trace::replay` refuses it with `HashMismatch`

@@ -8,7 +8,7 @@
 //! A line that continues a `'comments'` leader (`'formatoptions'` `r`/`o`, #618) takes its leader from
 //! [`super::format::open_leader`] instead; the planner tries that first.
 
-use super::planner::MAX_PUT_BYTES;
+use super::MAX_PUT_BYTES;
 use super::{IndentConfig, IndentStyle};
 use crate::cells::Tabs;
 use crate::pos::raw::{line_end, line_start};
