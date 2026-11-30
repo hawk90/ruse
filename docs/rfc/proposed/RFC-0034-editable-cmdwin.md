@@ -267,13 +267,29 @@ nvim's rule is default-deny: a command without `EX_CMDWIN` gives E11. ruse enfor
    - `apply_workspace_edit` (`lsp_coordinator.rs:708-751`) serves rename, code-action apply and server
      `workspace/applyEdit`. It focuses each file, applies that file's edits, then refocuses the original
      buffer. If a focus move were refused and the edits applied anyway, they would land in the Scratch buffer.
-     **Chosen: the edits wait until the dock closes.**
-     - While `docked()` is set, `apply_pending` keeps `pending_rename`, `pending_server_edits` and the edits
-       of a selected code action in their queues. The server's `{applied}` reply waits with them.
-     - They run on the first `apply_pending` after `close_docked`.
-     - Deferral is safe: file buffers cannot change while focus is pinned. Every edit then targets the
-       Scratch buffer, and `<CR>` closes the dock before it runs anything. So a deferred edit still applies to
-       the text the server saw.
+     **Chosen: the whole of `apply_pending` (`lsp_coordinator.rs:294-337`) waits until the dock closes.**
+     One rule covers every LSP result that `apply_pending` applies, not only the ones that move focus:
+     - **Format edits** (`pending_edits`) apply to the *focused* document without moving focus, so the focus
+       rule would never fire. A format response that arrives after `q:` would write into the Scratch buffer.
+       Deferring the whole function keeps them queued until focus is back on the buffer they were requested
+       for.
+     - **Rename, code-action and server `workspace/applyEdit` edits** (`pending_rename`,
+       `pending_server_edits`, the selected action's edit) stay queued. The server's `{applied}` reply waits
+       with them.
+     - **`goto_jump`** is not deferred: `open_docked` drops it. A goto requested before `q:` and applied after
+       the cmdwin line ran would jump out of context. Applied inside the dock it would give a late E11.
+       Dropping it matches a goto the user has abandoned by opening another window.
+     - Everything still queued runs on the first `apply_pending` after `close_docked`.
+     - The alternative, keying format edits by the `DocumentId` they were requested for, was not chosen. It
+       fixes format edits only, and every new kind of pending result would need the same care. "Nothing in
+       `apply_pending` runs while a dock exists" is one check at the top of the function.
+     - Deferral is safe because file buffers cannot change while focus is pinned. Every edit then targets the
+       Scratch buffer, and `<CR>` closes the dock before it runs anything. The one other writer is the disk
+       watcher: `autoread` in `disk_watch.rs` reloads a changed file with `reload_undoable` (line 131), and it
+       does so without a focus change. **Disk reload is deferred too while a dock exists.** The check sits in
+       `autoread` itself, so the periodic watcher and a user-run `:checktime` both leave the change for the
+       next check after `close_docked`. So a deferred LSP edit still applies to the text the server
+       saw, and a reload is never applied under an edit that is waiting.
      - The reply waits as long as the user stays in the cmdwin. If a server times out its `applyEdit`, it
        reports a failure and the user re-runs the action. That case is a re-evaluation condition.
      - Applying the edits by `DocumentId` without a focus change was rejected for now. It needs a new core
@@ -329,7 +345,8 @@ Sizes include tests.
    - `tiled_count` and the window-list walkers reviewed above; `window_rects` and `draw_separators` for the
      dock.
    - The "a docked window pins focus" rule, the `Result` on every focus mover, and every caller handling it.
-   - LSP edits deferred while a dock exists.
+   - `apply_pending` and the disk-reload check deferred while a dock exists; `open_docked` drops a pending
+     goto.
    - The alternate save/restore.
    - Unit tests plus a layout snapshot test. There is no user-visible entry point yet; tests open the dock
      directly. Planned tests:
@@ -337,7 +354,11 @@ Sizes include tests.
        dock stays, and `close_docked` returns focus to that window.
      - An LSP rename response arrives while a dock is open. No edit lands in the Scratch buffer. The edits
        apply to the files after `close_docked`, and the server reply is sent then.
-     - Each window-list walker in the Q1 table, with a dock present.
+     - An LSP format response arrives while a dock is open. The Scratch buffer is unchanged, and the format
+       edits apply to the file's buffer after `close_docked`.
+     - A file changes on disk while a dock is open. It is reloaded only after `close_docked`.
+     - The window-list walkers in the Q1 table, as one table-driven test: one row per walker with a dock
+       present, so the slice stays under 1,500 lines.
 2. **Slice 2, editable `q:`/`q/`/`q?` (~1,300).**
    - `q:` opens a docked Scratch window: seeding, `'cmdwinheight'` (W4), the gutter, the `[Command Line]`
      name.
@@ -373,7 +394,8 @@ The work is about the same either way.
 | Every `focused()` caller sees the Scratch buffer while the cmdwin is open (status bar, LSP, disk watch, `%` register) | `Scratch` has no `Files` entry, so path-keyed consumers (LSP, journal, disk watch) skip it as they skip `[No Name]`. A test opens `q:` over an LSP-attached file and asserts no `didChange` |
 | Code that walks `windows` treats the dock as a tile | walkers are reviewed in slice 1. `tiled_count` replaces `window_count` where "user windows" is meant. `assert_invariants` keeps the dock last and unique |
 | A window closes on its own while the cmdwin is open | close paths count `tiled_count()`, so a tiled window always remains, and the return target is a `ViewId` with a fallback (C8). A slice 1 test covers a terminal exit that closes the last tiled window |
-| An LSP edit arrives while the cmdwin is open | it waits until the dock closes, and so does the server's `applyEdit` reply. A slice 1 test covers a rename |
+| An LSP result arrives while the cmdwin is open | the whole of `apply_pending` waits until the dock closes, and so does the server's `applyEdit` reply. A pending goto is dropped when the dock opens. Slice 1 tests cover a rename and a format response |
+| A file changes on disk while the cmdwin is open | the reload check is deferred until the dock closes. A slice 1 test covers it |
 | A wiped buffer per `q:` leaks `DocumentId`-keyed frontend state | the slice 0 retirement Effect, plus the debug assert from the design doc's §Retirement |
 | The alternate file changes | it is saved and restored around the window (W6e, W13b) |
 | Trace and replay see cmdwin keys | keys are traced as keys, and the window is deterministic from the ring. `trace_check.rs` records `(focused_view, focus)`, and both stay valid because the dock has an index. A replay test covers `q:` with an edit and `<CR>` |
@@ -481,7 +503,7 @@ bottom-docked window.
     It then runs the line through the `:`/`/` prompt accept path, not the `:normal` driven executor.
   - E11 is an `EX_CMDWIN` allowlist plus a generic core rule, "a docked window pins focus". Every focus
     mover returns a `#[must_use]` Result, and the session maps the refusal to E11.
-  - LSP workspace edits wait until the dock closes.
+  - `apply_pending` (LSP edits) and disk reload wait until the dock closes; a pending goto is dropped.
   - Close paths count only tiled windows, so a tiled window always remains.
 - Consequences:
   - RFC-0033's table carries `EX_CMDWIN`.
