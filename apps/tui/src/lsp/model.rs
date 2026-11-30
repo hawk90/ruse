@@ -59,34 +59,87 @@ pub fn counts(diags: &[Diag]) -> (usize, usize) {
 /// Convert an LSP `(line, character)` position to a byte offset in `bytes`. LSP positions are **UTF-16**:
 /// `line` is 0-based; `character` counts UTF-16 code units from the line start (an astral-plane char like an
 /// emoji is 2 units). Clamps to the line end when `character` runs past it, and to EOF for a missing line.
+///
+/// Only the target line is decoded, and an ill-formed UTF-8 sequence counts as the one U+FFFD that
+/// `String::from_utf8_lossy` puts in the text the server receives, so bytes on other lines never change
+/// the result. One call scans to the line start; to map many positions against one buffer, index it once
+/// with [`LineStarts`].
 pub fn lsp_pos_to_byte(bytes: &[u8], line: u32, character: u32) -> usize {
     // Walk to the start of `line`.
     let mut idx = 0usize;
-    let mut cur_line = 0u32;
-    while cur_line < line {
+    for _ in 0..line {
         match bytes[idx..].iter().position(|&b| b == b'\n') {
-            Some(p) => {
-                idx += p + 1;
-                cur_line += 1;
-            }
+            Some(p) => idx += p + 1,
             None => return bytes.len(), // the requested line is past EOF
         }
     }
-    // Walk UTF-16 units across the line's characters to the target column.
-    let rest = std::str::from_utf8(&bytes[idx..]).unwrap_or("");
-    let mut units = 0u32;
-    for (off, ch) in rest.char_indices() {
-        if ch == '\n' || units >= character {
-            return idx + off;
-        }
-        units += ch.len_utf16() as u32;
+    column_to_byte(bytes, idx, character)
+}
+
+/// The byte offset of every line start in one buffer, indexed once so that each LSP position maps in
+/// O(line): a server reply carrying N positions (diagnostics, a format or workspace edit) then costs
+/// O(file + N x line) rather than O(N x file).
+pub struct LineStarts<'a> {
+    bytes: &'a [u8],
+    starts: Vec<usize>,
+}
+
+impl<'a> LineStarts<'a> {
+    /// Index the line starts of `bytes` (one pass over the buffer).
+    pub fn new(bytes: &'a [u8]) -> Self {
+        let mut starts = vec![0];
+        starts.extend(
+            bytes
+                .iter()
+                .enumerate()
+                .filter(|&(_, &b)| b == b'\n')
+                .map(|(i, _)| i + 1),
+        );
+        LineStarts { bytes, starts }
     }
-    idx + rest.len()
+
+    /// [`lsp_pos_to_byte`] against the indexed buffer.
+    pub fn lsp_pos_to_byte(&self, line: u32, character: u32) -> usize {
+        match self.starts.get(line as usize) {
+            Some(&start) => column_to_byte(self.bytes, start, character),
+            None => self.bytes.len(),
+        }
+    }
+}
+
+/// The byte offset `character` UTF-16 units into the line starting at `start`, clamped to the line end.
+/// Decodes only that line; each ill-formed UTF-8 sequence counts as one unit (its U+FFFD in the lossy
+/// text) and a column at it maps to its first byte.
+fn column_to_byte(bytes: &[u8], start: usize, character: u32) -> usize {
+    let end = bytes[start..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(bytes.len(), |p| start + p);
+    let mut units = 0u32;
+    let mut at = start;
+    for chunk in bytes[start..end].utf8_chunks() {
+        for (off, ch) in chunk.valid().char_indices() {
+            if units >= character {
+                return at + off;
+            }
+            units += ch.len_utf16() as u32;
+        }
+        at += chunk.valid().len();
+        if !chunk.invalid().is_empty() {
+            if units >= character {
+                return at;
+            }
+            units += 1;
+            at += chunk.invalid().len();
+        }
+    }
+    end
 }
 
 /// Convert a byte offset to an LSP `(line, character)` position — the inverse of [`lsp_pos_to_byte`]. `line`
-/// is 0-based; `character` counts UTF-16 code units from the line start. Used to send the cursor position on
-/// hover / goto requests.
+/// is 0-based; `character` counts UTF-16 code units from the line start, with each ill-formed UTF-8
+/// sequence counted as one unit (its U+FFFD in the lossy text the server holds). Used to send the cursor
+/// position on hover / goto requests.
 pub fn byte_to_lsp_pos(bytes: &[u8], byte: usize) -> (u32, u32) {
     let byte = byte.min(bytes.len());
     let line = ruse_core::pos::count_newlines(&bytes[..byte]) as u32;
@@ -94,8 +147,13 @@ pub fn byte_to_lsp_pos(bytes: &[u8], byte: usize) -> (u32, u32) {
         .iter()
         .rposition(|&b| b == b'\n')
         .map_or(0, |i| i + 1);
-    let seg = std::str::from_utf8(&bytes[line_start..byte]).unwrap_or("");
-    let character = seg.chars().map(|c| c.len_utf16() as u32).sum();
+    let character = bytes[line_start..byte]
+        .utf8_chunks()
+        .map(|chunk| {
+            let valid: u32 = chunk.valid().chars().map(|c| c.len_utf16() as u32).sum();
+            valid + u32::from(!chunk.invalid().is_empty())
+        })
+        .sum();
     (line, character)
 }
 
@@ -136,6 +194,99 @@ mod tests {
         let b = b"ab\ncd";
         assert_eq!(lsp_pos_to_byte(b, 0, 99), 2); // clamp to end of line 0 (the '\n')
         assert_eq!(lsp_pos_to_byte(b, 5, 0), b.len()); // line past EOF → buffer end
+    }
+
+    /// Every byte offset where the lossy decode of `b` has a boundary: each valid char's first byte, each
+    /// ill-formed sequence's first byte, and the buffer end.
+    fn unit_boundaries(b: &[u8]) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        for chunk in b.utf8_chunks() {
+            out.extend(chunk.valid().char_indices().map(|(i, _)| at + i));
+            at += chunk.valid().len();
+            if !chunk.invalid().is_empty() {
+                out.push(at);
+                at += chunk.invalid().len();
+            }
+        }
+        out.push(b.len());
+        out
+    }
+
+    #[test]
+    fn invalid_byte_on_a_later_line_leaves_earlier_lines_alone() {
+        // #1935: one ill-formed byte later in the file used to make every earlier position map to its
+        // line start, turning a format edit (0,2)-(0,4) into a zero-width insert at column 0.
+        let b = b"abcdef\nxyz\n\xff\n";
+        assert_eq!(lsp_pos_to_byte(b, 0, 2), 2);
+        assert_eq!(lsp_pos_to_byte(b, 0, 4), 4);
+        assert_eq!(lsp_pos_to_byte(b, 1, 3), 10);
+        assert_eq!(byte_to_lsp_pos(b, 4), (0, 4));
+    }
+
+    #[test]
+    fn invalid_byte_before_the_target_line_is_ignored() {
+        let b = b"\xff\xfe\nab\xc3\xa9c";
+        assert_eq!(lsp_pos_to_byte(b, 1, 3), 7); // after `é`, at `c`
+        assert_eq!(byte_to_lsp_pos(b, 7), (1, 3));
+    }
+
+    #[test]
+    fn invalid_sequence_on_the_target_line_counts_as_one_unit() {
+        // `a`, the truncated sequence E2 82 (one U+FFFD in the lossy text), a lone FF (another), then `b`.
+        let b = b"a\xe2\x82\xffb\n";
+        let lossy = String::from_utf8_lossy(b);
+        assert_eq!(lossy, "a\u{FFFD}\u{FFFD}b\n");
+        assert_eq!(lsp_pos_to_byte(b, 0, 1), 1); // the first U+FFFD starts at E2
+        assert_eq!(lsp_pos_to_byte(b, 0, 2), 3); // the second at FF
+        assert_eq!(lsp_pos_to_byte(b, 0, 3), 4); // `b`
+        assert_eq!(lsp_pos_to_byte(b, 0, 9), 5); // clamp to the line end
+        assert_eq!(byte_to_lsp_pos(b, 3), (0, 2));
+        assert_eq!(byte_to_lsp_pos(b, 4), (0, 3));
+    }
+
+    #[test]
+    fn line_starts_maps_like_the_single_call() {
+        let b = &[b"x\xff\n".as_slice(), "😀 y\n\nlast".as_bytes()].concat();
+        let idx = LineStarts::new(b);
+        for line in 0..6 {
+            for ch in 0..8 {
+                assert_eq!(
+                    idx.lsp_pos_to_byte(line, ch),
+                    lsp_pos_to_byte(b, line, ch),
+                    "({line},{ch})"
+                );
+            }
+        }
+    }
+
+    proptest::proptest! {
+        /// Over arbitrary bytes: at every boundary of the lossy decode, `byte_to_lsp_pos` agrees with the
+        /// UTF-16 position in the lossy text the server receives, and `lsp_pos_to_byte` (single call and
+        /// indexed) maps it back to the same byte.
+        #[test]
+        fn positions_round_trip_and_match_the_lossy_text(
+            b in proptest::collection::vec(
+                proptest::prop_oneof![
+                    proptest::prelude::Just(b'\n'),
+                    proptest::prelude::Just(b'a'),
+                    0x80u8..=0xff,
+                    proptest::prelude::any::<u8>(),
+                ],
+                0..48,
+            )
+        ) {
+            let idx = LineStarts::new(&b);
+            for at in unit_boundaries(&b) {
+                let lossy = String::from_utf8_lossy(&b[..at]);
+                let line = lossy.matches('\n').count() as u32;
+                let tail = lossy.rsplit('\n').next().unwrap_or("");
+                let ch = tail.encode_utf16().count() as u32;
+                proptest::prop_assert_eq!(byte_to_lsp_pos(&b, at), (line, ch), "byte {}", at);
+                proptest::prop_assert_eq!(lsp_pos_to_byte(&b, line, ch), at, "byte {}", at);
+                proptest::prop_assert_eq!(idx.lsp_pos_to_byte(line, ch), at, "byte {}", at);
+            }
+        }
     }
 
     #[test]

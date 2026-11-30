@@ -161,12 +161,13 @@ impl LspCoordinator {
             Some(LspKind::Goto) => self.goto_jump = lsp::protocol::parse_definition(&result),
             // Convert TextEdits (UTF-16 ranges) to byte ranges; applied after render.
             Some(LspKind::Format) => {
+                let lines = lsp::model::LineStarts::new(snapshot);
                 self.pending_edits = lsp::protocol::parse_text_edits(&result)
                     .into_iter()
                     .map(|((sl, sc), (el, ec), text)| {
                         (
-                            BytePos(lsp::model::lsp_pos_to_byte(snapshot, sl, sc)),
-                            BytePos(lsp::model::lsp_pos_to_byte(snapshot, el, ec)),
+                            BytePos(lines.lsp_pos_to_byte(sl, sc)),
+                            BytePos(lines.lsp_pos_to_byte(el, ec)),
                             text,
                         )
                     })
