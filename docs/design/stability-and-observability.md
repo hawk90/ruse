@@ -54,8 +54,8 @@ all now would be exactly the "pattern names first" over-design warned against ab
   `ErrorCode` *ecosystem-API* scheme (§2.1) is **deferred** — v0 keeps the typed enums.
 - **§6/§8 recovery on a core-invariant break + panic policy.** A core panic *is* an invariant violation
   (§8). The TUI installs a panic hook that first writes every modified buffer's exact text to its recovery
-  journal in `$XDG_STATE_HOME/ruse/journal/` (§6, `apps/tui/src/recover.rs`, #856, RFC-0023), logs `event="panic"` with the panic's message and
-  location, restores the terminal so the panic message prints on the main screen and stays visible (#866), and
+  journal in `$XDG_STATE_HOME/ruse/journal/` (§6, `apps/tui/src/recover.rs`, #856, RFC-0023), logs `event="panic"` with the panic's
+  location and its message's length and hash (never the text, #1928), restores the terminal so the panic message prints on the main screen and stays visible (#866), and
   then lets the panic unwind — it does
   **not** `catch_unwind`-swallow (anti-pattern **STAB-6 [P1]**) nor blanket `panic=abort` (**STAB-5 [P1]**).
 - **§7 fail-fast (internal) vs graceful (external).** Internal bad state → fail-fast (assert). External
@@ -77,8 +77,9 @@ all now would be exactly the "pattern names first" over-design warned against ab
   `config.diagnostic`. `tracing` has no `fatal` level: a fatal event is `error` with `severity="fatal"`.
   **Privacy (§10's default):** no field carries buffer text, a message's text (only its `E486`-style code),
   an environment variable or a path; a file is a stable 16-hex-digit hash of its path (`doc`, `journal`) and
-  its extension, and an error is its `io::ErrorKind` and OS error number. The one exception is a panic's
-  message and location, which the code writes. The exact never-log list stays open in D-017.
+  its extension, and an error is its `io::ErrorKind` and OS error number. A panic is logged by its
+  location and its message's length and hash (#1928); the full message reaches stderr only. A log file
+  `RUSE_LOG` creates is `0600`, and a symlink at that path is refused. The exact never-log list stays open in D-017.
 - **§11.4 the status bar is a view.** v0 renders one status line; it is not the source of truth for any
   subsystem state. INV-STATUS is not yet enforced: the Health Registry is deferred (below; see its marker in
   [reference-invariants.md](../invariants/reference-invariants.md)).

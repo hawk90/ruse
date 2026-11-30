@@ -11,8 +11,12 @@
 //! shown to the user (it can quote buffer text, a pattern or a command line), an environment variable, or
 //! a path: a file is logged as [`path_id`], a stable 16-hex-digit hash of its path, plus its extension. An
 //! error is logged by its [`io::ErrorKind`] and OS error number, never its message (a custom `io::Error`
-//! can name a path). The one exception is a panic's message and location, which the code itself writes
-//! (stability §8, #866).
+//! can name a path). A panic is logged by its location, which the code writes, and its message's length and
+//! [`text_id`] hash (#1928): the message itself can be formatted from buffer text. The full message still
+//! reaches stderr through the previous panic hook (stability §8, #866).
+//!
+//! **The file.** A log file `init` creates is owner-only (`0600`), and `init` does not follow a symlink
+//! at the `RUSE_LOG` path (#1928).
 //!
 //! **Levels.** `info`: a lifecycle change (`save`, `lsp.spawned`, `recover.chosen`); `warn`: recovered with
 //! possible user impact (a failure the user was told about, a degrade); `error`: a component or request
@@ -50,10 +54,7 @@ pub fn init() -> io::Result<()> {
     let Some(path) = std::env::var_os("RUSE_LOG").filter(|p| !p.is_empty()) else {
         return Ok(());
     };
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)?;
+    let file = open_log(Path::new(&path))?;
     let level = std::env::var("RUSE_LOG_LEVEL").unwrap_or_else(|_| "info".into());
     let filter = tracing_subscriber::EnvFilter::try_new(&level)
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
@@ -65,6 +66,20 @@ pub fn init() -> io::Result<()> {
         .with_env_filter(filter)
         .try_init();
     Ok(())
+}
+
+/// Open the log file at `path` for appending: created owner-only (`0600`) on unix, and refused when `path`
+/// itself is a symlink (`O_NOFOLLOW`), so the log never lands in a file the link points at (#1928). An
+/// existing file keeps its mode.
+fn open_log(path: &Path) -> io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    opts.open(path)
 }
 
 /// The line the user is told, on stderr, when the `RUSE_LOG` file cannot be opened: the OS reason, never
@@ -80,9 +95,13 @@ pub fn open_error_message(e: &io::Error) -> String {
 /// A file as the log names it: the 64-bit FNV-1a hash of its path's bytes, as 16 hex digits. Stable across
 /// runs and builds, so events about one file line up, and it never shows the path.
 pub(crate) fn path_id(path: &Path) -> String {
-    let bytes = crate::persist::journal::path_bytes(path);
+    text_id(&crate::persist::journal::path_bytes(path))
+}
+
+/// The 64-bit FNV-1a hash of `bytes`, as 16 hex digits: names a text in the log without showing it.
+pub(crate) fn text_id(bytes: &[u8]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in bytes {
+    for &b in bytes {
         h ^= u64::from(b);
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
@@ -148,15 +167,19 @@ pub(crate) fn message(kind: Kind, text: &str) {
 }
 
 /// `panic`: a core panic (fatal: an invariant broke). `recovered` is how many buffers went to their
-/// journals, `None` when the buffer store was busy and nothing could be journaled.
+/// journals, `None` when the buffer store was busy and nothing could be journaled. The message is logged
+/// as its length and [`text_id`], never its text (#1928).
 pub(crate) fn panic(message: &str, location: &str, recovered: Option<usize>) {
+    let message_len = message.len();
+    let message_id = text_id(message.as_bytes());
     match recovered {
         Some(n) => tracing::error!(
             event = "panic",
             severity = "fatal",
             recovered = n,
             location,
-            panic_message = message,
+            message_len,
+            message_id,
             "core panic"
         ),
         None => tracing::error!(
@@ -164,7 +187,8 @@ pub(crate) fn panic(message: &str, location: &str, recovered: Option<usize>) {
             severity = "fatal",
             store = "busy",
             location,
-            panic_message = message,
+            message_len,
+            message_id,
             "core panic"
         ),
     }
@@ -576,14 +600,57 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_panic_is_fatal_with_its_message_and_location() {
-        let lines = Capture::run(|| panic("boom", "a.rs:1:2", None));
+    fn a_panic_is_fatal_with_its_location_and_a_hash_of_its_message() {
+        let message = "line held MARKER-1928 from the buffer";
+        let lines = Capture::run(|| panic(message, "a.rs:1:2", None));
         let l = line(&lines, "panic");
         assert!(l.contains("ERROR"), "{l}");
         assert!(l.contains("severity=\"fatal\""), "{l}");
-        assert!(l.contains("panic_message=\"boom\""), "{l}");
         assert!(l.contains("location=\"a.rs:1:2\""), "{l}");
         assert!(l.contains("store=\"busy\""), "{l}");
+        assert!(l.contains(&format!("message_len={}", message.len())), "{l}");
+        let id = text_id(message.as_bytes());
+        assert!(l.contains(&format!("message_id=\"{id}\"")), "{l}");
+        assert!(
+            !l.contains("MARKER-1928"),
+            "the message text is logged: {l}"
+        );
+    }
+
+    /// A scratch directory of the test's own.
+    #[cfg(unix)]
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("ruse-log-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("scratch dir");
+        d
+    }
+
+    /// #1928: a new log file is owner-only whatever the umask leaves (`0644` under the usual `022`).
+    #[cfg(unix)]
+    #[test]
+    fn a_new_log_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("mode");
+        let p = dir.join("ruse.log");
+        drop(open_log(&p).expect("open"));
+        let mode = std::fs::metadata(&p).expect("stat").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{mode:o}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1928: a symlink at the log path is refused, and its target is left untouched.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_at_the_log_path_is_refused() {
+        let dir = scratch("link");
+        let target = dir.join("target");
+        std::fs::write(&target, b"keep").expect("target");
+        let link = dir.join("ruse.log");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        assert!(open_log(&link).is_err(), "the log followed a symlink");
+        assert_eq!(std::fs::read(&target).expect("read"), b"keep");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

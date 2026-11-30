@@ -109,15 +109,15 @@ enum Recovery {
     Failed(PathBuf, std::io::Error),
 }
 
-/// Install the panic hook: journal every modified buffer, log a structured event with the panic's message
-/// and location, restore the terminal, then chain to the previous hook (which prints and unwinds). Never
+/// Install the panic hook: journal every modified buffer, log a structured event with the panic's location
+/// (and its message's length and hash, never its text, #1928), restore the terminal, then chain to the previous hook (which prints and unwinds). Never
 /// swallows the panic.
 pub fn install_hook() {
     install_hook_with(|| crate::terminal::guard::restore(true));
 }
 
-/// A panic's message and `file:line:col` location, as the log event carries them (#866). A payload that is
-/// not a string is named the way the default hook names it.
+/// A panic's message and `file:line:col` location, for the log event (#866), which keeps only the message's
+/// length and hash (#1928). A payload that is not a string is named the way the default hook names it.
 fn describe(info: &std::panic::PanicHookInfo<'_>) -> (String, String) {
     let message = info.payload_as_str().unwrap_or("Box<dyn Any>").to_owned();
     let location = info
