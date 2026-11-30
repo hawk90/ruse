@@ -215,11 +215,15 @@ impl Session {
             changed_prompt,
             emacs_prompt,
             swap_answer,
+            confirm_rests,
             ..
         } = self;
-        // A `:s///c` confirm loop owns the keystream while active: y/n/a/l/q per match (F-009 #2).
+        // A `:s///c` confirm loop owns the keystream while active: y/n/a/l/q per match (F-009 #2). The
+        // `:`-line rests it held run once routing is done.
         if confirm.is_some() {
-            confirm_key(confirm, key, ws, recorded, status, report);
+            if let Some(rests) = confirm_key(confirm, key, ws, recorded, status, report) {
+                *confirm_rests = Some(rests);
+            }
             return true;
         }
         // A backwards-range prompt owns the next key; [`Session::on_key`] answers it once routing is done.

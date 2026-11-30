@@ -223,6 +223,9 @@ pub(crate) struct Session {
     ex_line: String,
     /// The key that answered [`Session::swap`], handed from the key routing to [`Session::answer_swap`].
     swap_answer: Option<KeyEvent>,
+    /// The `:`-line rests a `:s///c` loop held, handed from the key that ended it to the routing that runs
+    /// them ([`Session::after_confirm`]).
+    confirm_rests: Option<Vec<String>>,
     /// The hlsearch pattern (last `/`-search), until `:noh`.
     pub(crate) search_hl: Option<String>,
     /// hlsearch/incsearch render preferences (`:set (no)hlsearch/incsearch`); ON by default (better-than-Vim,
@@ -438,6 +441,7 @@ impl Session {
             ex_confirm: false,
             ex_line: String::new(),
             swap_answer: None,
+            confirm_rests: None,
             search_hl: None,
             hlsearch_on: true,
             incsearch_on: true,

@@ -34,6 +34,9 @@ pub(crate) struct Confirm {
     ex: ruse_core::ExCmd,
     /// The cursor when the loop began (the frame follows the current match meanwhile).
     from: usize,
+    /// The rests of the `:` lines the loop stopped, innermost first (RFC-0033 § 5.3): they run when the
+    /// loop ends, whatever the answers were.
+    pub(crate) pending: Vec<String>,
 }
 
 impl Confirm {
@@ -48,6 +51,7 @@ impl Confirm {
             answers: Vec::new(),
             ex,
             from,
+            pending: Vec::new(),
         }
     }
 }
@@ -67,7 +71,7 @@ pub(crate) fn confirm_prompt(c: &Confirm) -> String {
 }
 
 /// Handle one key of the `:s///c` confirm loop. Applies the accepted subset (one undo group) and clears
-/// `confirm` when the loop ends; otherwise advances to the next match.
+/// `confirm` when the loop ends, returning the `:`-line rests it held; otherwise advances to the next match.
 pub(crate) fn confirm_key(
     confirm: &mut Option<Confirm>,
     key: crossterm::event::KeyEvent,
@@ -75,10 +79,8 @@ pub(crate) fn confirm_key(
     recorded: &mut Vec<ruse_core::Command>,
     status: &mut crate::app::messages::Status,
     report: i64,
-) {
-    let Some(mut c) = confirm.take() else {
-        return;
-    };
+) -> Option<Vec<String>> {
+    let mut c = confirm.take()?;
     use ruse_core::SubAnswer;
     let n = c.subs.len();
     let answer = match key.code {
@@ -98,6 +100,7 @@ pub(crate) fn confirm_key(
             mut ex,
             answers,
             from,
+            pending,
             ..
         } = c;
         if let ruse_core::ExCmd::Substitute { answers: a, .. } = &mut ex {
@@ -113,7 +116,9 @@ pub(crate) fn confirm_key(
             });
         status.give(crate::app::dispatch::substituted_message(&out, report));
         // `confirm` was taken and stays None — the loop is over.
+        Some(pending)
     } else {
         *confirm = Some(c);
+        None
     }
 }

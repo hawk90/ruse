@@ -894,6 +894,8 @@ fn single_char(s: &str) -> Option<char> {
 #[cfg(test)]
 mod bar_and_expansion_tests;
 #[cfg(test)]
+mod bar_split_tests;
+#[cfg(test)]
 mod file_command_tests;
 #[cfg(test)]
 mod normal_parse_tests;

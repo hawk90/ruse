@@ -1,0 +1,30 @@
+# nvim oracle fixture inputs for #609 (RFC-0033 slice 1b): `|` is found after the command, `"` comments,
+# address-only lines, and the rests a prompt holds. One JSON object per line.
+{"name": "i609_n5_silent_unknown_owns_bar", "lines": ["a", "b", "c"], "keys": ":silent! foo|2d<CR>"}
+{"name": "i609_n5_unknown_owns_bar", "lines": ["a", "b", "c"], "keys": ":foo|2d<CR>"}
+{"name": "i609_n3b_comment_drops_put", "lines": ["a", "b", "c"], "keys": ":2y \"|put<CR>"}
+{"name": "i609_n3_comment_after_command", "lines": ["a", "b", "c"], "keys": ":2d|\"x<CR>"}
+{"name": "i609_n3_comment_line", "lines": ["a", "b", "c"], "keys": ":\"x|2d<CR>"}
+{"name": "i609_n3_comment_after_range", "lines": ["a", "b", "c"], "keys": ":3\"x<CR>x"}
+{"name": "i609_n2_sort_pattern_bar", "lines": ["b", "x", "a"], "keys": ":sort /a|b/<CR>"}
+{"name": "i609_n2_sort_then_bar", "lines": ["b", "x", "a"], "keys": ":sort|1d<CR>"}
+{"name": "i609_n4_trailing_bar", "lines": ["a", "b", "c"], "keys": ":2d|<CR>"}
+{"name": "i609_n4_range_bar_prints", "lines": ["a", "b", "c"], "keys": ":2|d<CR>"}
+{"name": "i609_n4_bar_alone", "lines": ["a", "b", "c"], "keys": "j:|d<CR>"}
+{"name": "i609_n8_modifier_alone", "lines": ["a", "b", "c"], "keys": ":keepj<CR>x"}
+{"name": "i609_n8_modifier_bar", "lines": ["a", "b", "c"], "keys": "j:keepj|d<CR>"}
+{"name": "i609_n9_escaped_bar_delete", "lines": ["a", "b", "c"], "keys": ":d\\|d<CR>"}
+{"name": "i609_nest_normal_line", "lines": ["a", "b", "c", "d", "e"], "keys": ":normal :2d|3d<C-v><CR><CR>"}
+{"name": "i609_nest_global_payload_bar", "lines": ["x", "b", "x", "c"], "keys": ":g/x/s/x/y/|s/y/z/<CR>"}
+{"name": "i609_nest_normal_takes_bar", "lines": ["a", "b", "c", "d", "e"], "keys": ":2d|normal x|3d<CR>"}
+{"name": "i609_confirm_y_runs_rest", "lines": ["ax", "b", "ax", "z"], "keys": ":s/a/b/c|$d<CR>y"}
+{"name": "i609_confirm_n_runs_rest", "lines": ["ax", "b", "ax", "z"], "keys": ":s/a/b/c|$d<CR>n"}
+{"name": "i609_confirm_q_runs_rest", "lines": ["ax", "b", "ax", "z"], "keys": ":%s/a/b/c|$d<CR>yq"}
+{"name": "i609_confirm_esc_runs_rest", "lines": ["ax", "b", "ax", "z"], "keys": ":%s/a/b/c|$d<CR><Esc>"}
+{"name": "i609_swap_y_runs_rest", "lines": ["a", "b", "c", "d"], "keys": ":2,1d|2d<CR>y"}
+{"name": "i609_swap_n_drops_rest", "lines": ["a", "b", "c", "d"], "keys": ":2,1d|2d<CR>n"}
+{"name": "i609_swap_esc_drops_rest", "lines": ["a", "b", "c", "d"], "keys": ":2,1d|2d<CR><Esc>"}
+{"name": "i609_nest_normal_swap_y", "lines": ["a", "b", "c", "d", "e"], "keys": ":normal :2,1d|3d<C-v><CR>y<CR>"}
+{"name": "i609_nest_normal_swap_n", "lines": ["a", "b", "c", "d", "e"], "keys": ":normal :2,1d|3d<C-v><CR>n<CR>"}
+{"name": "i609_nest_normal_swap_unanswered", "lines": ["a", "b", "c", "d", "e"], "keys": ":normal :2,1d|3d<C-v><CR><CR>"}
+{"name": "i609_global_backwards_range", "lines": ["a", "b", "c", "d"], "keys": ":g/c/2,1d|1d<CR>y"}

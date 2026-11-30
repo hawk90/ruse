@@ -1,0 +1,1850 @@
+!
+!!
+!c
+!echo hi
+!ls
+"x
+"x|2d
+#2
+$
+$-5,$d
+$;-2d
+$put
+$put =''
+$put ='z'
+$put!
+$put! a
+$r ins.txt
+%!
+%!c
+%!cat
+%!sort
+%!sort; echo err >&2
+%!tr a-z A-Z; echo err >&2
+%!wc -c
+%<<
+%>
+%d
+%d 2
+%d|put
+%j
+%join!
+%normal @a
+%normal A;
+%normal Ab
+%normal Axy
+%normal Ay
+%normal Az
+%normal I-
+%normal fcx
+%normal vl
+%normal vlx
+%nu
+%p #
+%retab
+%s
+%s/ \|\n/_/g
+%s/,/\r/g
+%s/./&&/|%s/^/-/
+%s/./X/
+%s/.\nb/Z/
+%s/<C-r>a/X/
+%s/\n/&&/
+%s/\n/,/
+%s/\n/-/
+%s/\n//
+%s/\n/\r\r/
+%s/\n\n/X/
+%s/\n\zs/X/
+%s/a*\n/X/g
+%s/a/A/gc
+%s/a/X/
+%s/a/b/
+%s/a/b/c|$d
+%s/a/b/gc
+%s/a/b/|j
+%s/a/c/
+%s/a/x/n
+%s/b/1\r  2/
+%s/b/1\r2/
+%s/b/c/g
+%s/b\na/X/g
+%s/b\nc/X/
+%s/foo/X/g
+%s/y/Z/
+%s/zzz/y/
+%sor
+%sort
+%sortx
+%wri<Tab><Home>s/^/<End>/
+%yank
+&
+&&
+&&|d
+''d
+'.d
+'1d
+'<,'>+1d
+'<,'>d
+'<d
+'Ad
+'Zd
+'[,']d
+'[d
+'a,'b
+'a,'bd
+'b,'ad
+'x-1,'x+1d
+'z
+*d
+,
+,+1d
+,d
+-
+-5
+.!tr a-z A-Z
+.+1,$-1d
+.,$!sort
+.,$d
+.,$j
+.,+1j
+.,.+1d
+.=
+.d<C-v>
+.m$
+.put
+/a//a/d
+/a/d
+/a1/d
+/a3/,$s/a/Z/
+/a\/3/d
+/a|1/d
+/b
+/b/
+/b/ d
+/b/+1d
+/b/,$d
+/b/,/a5/sort!
+/b/,/b/d
+/b/-d
+/b//a/d
+/b/;//d
+/b/;/b/d
+/b/;/zz/d
+/b/d
+/b/s/b/X/
+/zz/
+/zz/d
+0
+0d
+0f
+0put
+0put =
+0put ='z'
+0r OTHER
+0r ins.txt
+0r {}
+0r!echo hi
+1,2!sort
+1,2!true
+1,2>
+1,2> 2
+1,2fold
+1,2j
+1,2m$
+1,2m4
+1,2normal Vl
+1,2normal vl
+1,2p
+1,2put ='z'
+1,2s/\n/,/
+1,2s/\n//
+1,2t0
+1,3>
+1,3>>
+1,3d
+1,3d x
+1,3j
+1,3m$
+1,3m2
+1,3s/$/\r/
+1,3s/./b/g
+1,3s/[0-9]/Z/
+1,3s/\n//
+1,3s/a/b/
+1,3s/a/x/c
+1,3s/a/x/gc
+1,3s/a/x\r/c
+1,3s/a/x\r/gc
+1,3s/a/xy/gc
+1,3s/q/Z/
+1,3sort u
+1,3t$
+1,3t0
+1,3y
+1,3y a
+1,4norm dd
+1,4s/x/Z/
+1,5<
+1,5d
+1,5j
+1,5s/a/x/c
+1,5s/a/x/gc
+10 sbr=+
+1<
+1d
+1d|1d
+1d|undo
+1k>
+1messages clear
+1s/\n/,/
+1s/a/x/|2s/b/y/
+1s/aaa/X/g
+1t$
+1t.
+1t0
+1t0|1d
+1t0|4t0
+1t0|bogus|2t0
+1t3
+1w! {}
+1y
+2
+2!cat
+2!echo" "y
+2!tr a-z A-Z; echo err >&2
+2#
+2+3-2d
+2,$d
+2,/a/d
+2,1d|2d
+2,1d|3d
+2,1d|3d<C-v>
+2,3!echo x
+2,3!printf 'q\nr\ns\n'
+2,3!sleep 30
+2,3!sort
+2,3!sort|uniq
+2,3!tr a-z A-Z
+2,3!true
+2,3&&
+2,3<
+2,3>
+2,3co0|d
+2,3d
+2,3d 2
+2,3del _
+2,3fold
+2,3fold!
+2,3m$
+2,3m1
+2,3m3
+2,3p
+2,3print
+2,3retab! 4
+2,3s/a\|c/Z\r/g
+2,3s/b/X/
+2,3sort
+2,3t$
+2,3t0
+2,3y
+2,3y b
+2,3y|put
+2,4!sort -r
+2,4>
+2,4d
+2,4fold
+2,4foldopen
+2,4g/a/d
+2,4g/a/m0
+2,4j
+2,4join
+2,4k'
+2,4s/a/x/c
+2,4s/x/Z/
+2,4sort!
+2,5d
+2,6d
+2,6fold
+2,6foldclose
+2,6foldopen
+2,6j
+2,6m0
+2,6normal Ax
+2,6s/./X/
+2,6t0
+2,6y
+2,=2
+2;+1d
+2;+1d 2
+2;99d
+2=
+2>>
+2d
+2d "x
+2d 2
+2d 3
+2d a
+2dele
+2d|
+2d|"x
+2d|3d<C-v>
+2d|normal x|3d
+2foldo
+2foo
+2j 3
+2j!
+2k<
+2k[
+2ka
+2ka|'ad
+2l
+2m0
+2m1
+2m2
+2m3
+2mark a
+2messages
+2normal $wx
+2normal vl
+2normal x
+2nosuch
+2nu
+2p
+2p 2
+2p 2 l#
+2pl
+2put
+2put a
+2put!
+2put! a
+2r !echo hi; echo err >&2
+2r !printf 'p\nqq\n'
+2r ins.txt
+2r {}
+2retab! 4
+2s/\n/-/
+2s/\n//
+2s/a/b/ 5
+2s/b/y/
+2w! {}
+2wa
+2y "|put
+2yan
+2z
+2z#
+2z.
+2z^
+2|
+2|d
+3
+3 et
+3"x
+3,$s/^/X/
+3,2
+3,2d
+3,2s/a/X/
+3,3normal Ax
+3,4fold
+3,4foldopen
+3,4m0
+3,4t0
+3,5folddoc s/L/X/
+3,5m10
+3,6d
+3;+1y
+3;/b/d
+3>
+3d
+3delete
+3dl
+3dl a
+3fold
+3foldc
+3g/./s/L/X/
+3j
+3k <
+3k a " c
+3k a " why
+3k!
+3k"
+3k#
+3k'
+3k(
+3k-
+3k.
+3k0
+3k1
+3k<
+3k>
+3k[
+3k]
+3k^
+3k`
+3ka
+3kax
+3ke
+3k{
+3m$
+3m0
+3mark '
+3mark 9
+3mark [
+3mark ^
+3mark a
+3normal Ax
+3nu
+3put
+3put =
+3put ='z'
+3put =1+
+3put!
+3r ! ls -la
+3s/L/X/
+3s/c/X/
+3s/zz/y/
+3sort!
+3t$
+3t0
+3y
+3z-
+3z-2
+4,2d
+4,2d|1d
+4,2j
+4,5!true
+4,5d
+4,5fold
+4,5j
+4,5m1
+4<
+4>
+4d
+4d 9
+4foldclose
+4foldclose!
+4foldopen
+4foldopen!
+4k<
+4k>
+4k]
+4s/d/y/c
+4s/zz/y/c
+4t0
+4t1
+4z=1
+5
+5&
+5,/b/d
+5,6fold
+5d
+5d 2
+5dp
+5j
+5k>
+5s/\n//
+5t1
+7
+9
+9,2d
+99!tr a-z A-Z
+99,100d
+99m0
+99put
+99t0
+99y
+;+1d
+<
+<2
+<<
+<C-^>s/a/X/
+<C-p>
+<C-p><C-p>
+<C-u>
+<C-u>d
+<C-w>d
+=
+=|d
+>
+> 2
+> 5
+> x
+>2
+><
+>>
+>>>
+>x
+>|<
+?b?d
+@"
+P
+W
+Xfoo
+\&d
+\/d
+\?d
+]]
+]]\c
+a
+abc<C-u>
+abcnormal ia<Home><Right><Right><Right><C-u>
+as
+ascii
+b 0
+b 3
+b foo
+b#
+b0
+b1
+b2
+bd
+bd!
+bdelete
+bdelete!
+bn
+bnext
+bp
+bprevious
+bu 2
+buffer 0
+buffer 5
+buffers
+bx
+ca
+cd
+cd -
+cd sub
+cd! a\ b
+changes
+chd -
+che
+checkhealth
+checkt
+checktime
+clos
+close
+close!
+co2
+codeaction
+confirm q
+confirm qa
+cop $
+copy.
+copyx
+cq
+cq 3
+cq x
+cquit!
+d
+d " c
+d #
+d # 2
+d 0
+d 2
+d 2 #
+d 2 x
+d 3
+d 9
+d _
+d a
+d a 2
+d ab
+d x y
+d"2
+d2
+d2x
+d2|d
+d<Home><BS>
+dA
+d\|d
+d_2
+da2
+dd
+de
+de2
+del
+dela
+delel
+delete
+delete2
+deletel
+deletep
+deletex
+deletl
+deletp
+dell
+delp
+dep
+diag
+diagnostics
+diags
+diffthis
+display
+dl
+dl a
+dl a 2
+dl x y
+dl2
+dll
+dlp
+dlx
+dp
+dp 2
+dpl
+drop
+dx
+d|d
+e
+e + f.txt
+e ++bad=XY a
+e ++bin
+e ++enc=latin1 {}
+e ++ff=mac
+e src/main.rs
+e x | wri<Tab><Home>s/^/<End>/
+e {name}
+e {r}dir/foo.txt
+e {r}sub/a1
+e!
+e! ++bad=X
+e! ++bad=keep
+e! ++bin
+e! ++bin ++bad=drop
+e! ++enc=bogus
+e! ++enc=cp932 ++bad=drop
+e! ++enc=cp932 ++bad=keep
+e! ++enc=iso-2022-jp ++bad=drop
+e! ++enc=latin1
+e! ++enc=sjis
+e! ++enc=utf-8 ++bad=drop
+e! ++enc={name}
+ea 3
+earlier
+earlier 3
+earlier 4000000000
+earlier 999
+earlier x
+edit a.txt
+edit!
+ene
+enew
+exe "normal i\<C-r>z\<Esc>"
+f
+file x
+file x y
+filt /b/ %p|d
+filt c 1,2p
+filter /c/
+filter /c/ %p
+filter /c/ 2d
+filter! /c/ %p
+find
+find nosuch
+fmt|d
+fold
+foldd s/L/X/|s/X/Y/
+folddoclosed d
+folddoclosed s/L/X/
+folddoopen
+folddoopen normal Ax
+folddoopen s/L/X/
+foldopen
+foo
+foo|2d
+g!/b/d
+g/./j|s/^/-/
+g/./m-2
+g/./m-2|s/./X/
+g/./normal x
+g/./s/1/X/|s/a/Y/
+g//d
+g//s//X/
+g//s/^/#/
+g/1/d<C-v>
+g/<C-r><C-w>/d
+g/L3/d
+g/[/]/s/^/#/
+g/[0-9]/d
+g/[0-9]/m0
+g/\(/d
+g/^/m0
+g/a.b/d
+g/a/%g/1/d
+g/a/-1d
+g/a/.+1d
+g/a/.g/b/d
+g/a/>
+g/a/>2
+g/a/>|d
+g/a/d
+g/a/d #
+g/a/d 2
+g/a/d|d
+g/a/foo
+g/a/g/1/d
+g/a/g/b/d
+g/a/j
+g/a/m+1
+g/a/normal Ab
+g/a/normal Ax
+g/a/normal jdd
+g/a/normal vl
+g/a/nu
+g/a/p
+g/a/s//X/
+g/a/s/1/X/ 2
+g/a/s/1/X/|>|d
+g/a/s/1/X/|d
+g/a/s/\n/-/
+g/a/s/a/X/n
+g/a/s/b/Y/
+g/a/s/zzz/X/|d
+g/a/s/zzz/y/
+g/a/silent! .+1d
+g/a/t0
+g/a/v/1/d
+g/a[1-3]$/d
+g/a[12]$/s/./x/g
+g/a[12]$/s/a/x/
+g/a\nb/s/^/#/
+g/b/-1j
+g/b/-1y
+g/b/d
+g/b/d 2
+g/b/d A
+g/b/d _
+g/b/d a
+g/b/dl
+g/b/d|$d
+g/b/j
+g/b/ka
+g/b/m$
+g/b/m0
+g/b/nu
+g/b/s//X/
+g/b/s/a/X/
+g/b/t.
+g/b/y
+g/b/y 2
+g/b/y A
+g/b\|d/s/[0-9]/\r/
+g/c/2,1d|1d
+g/c/normal vl
+g/c/s/c/a/
+g/c\|a/d
+g/e/d
+g/f/m$
+g/foo/t$
+g/foo\|a/t$
+g/o/t$
+g/t/m0
+g/x/d
+g/x/d 2
+g/x/normal A;
+g/x/normal J
+g/x/normal ddp
+g/x/normal fbx
+g/x/normal jdd
+g/x/normal kdd
+g/x/normal yyGp
+g/x/s/x/Y/
+g/x/s/x/Z/
+g/x/s/x/y/
+g/x/s/x/y/|s/y/z/
+g/zz/s/b/y/
+g/zzz/d
+global!/a/s/b/c/
+hid
+hide
+inspect config
+inspect config editor.tab_width
+j
+j " c
+j 3
+j x
+j!
+j! 2
+j! 3
+j!3
+j2
+jo
+ju
+jumps
+jx
+j|j
+k
+k ax
+k b
+k!
+k"
+kee d
+keepj
+keepj norm Gx
+keepjumps %s/a/B/
+keepjumps 1d
+keepjumps 2,3s/./X/
+keepjumps normal g`ajjG
+keepjumps normal gg
+keepj|d
+keepmarks 2d
+keeppatterns /b/d
+keeppatterns s/a/X/
+keex
+kfoo
+l
+l2
+lat 1
+lat 5
+later
+later 2
+later 4000000000
+later 999
+let @a="\<Esc>jx"
+let @a="d\<Esc>jx"
+lmap a
+lmap a b
+lmap a b c
+lmap a б
+lmap ab cd
+lmapx
+ls
+lunmap a
+lunmapx
+m
+m .-2
+m 1-2
+m 3-1
+m$
+m$-1
+m+
+m++
+m+1
+m+x
+m-
+m-2
+m.+0
+m0
+m1
+m3
+m4
+m99
+mark
+mark ab
+mark a|'ad
+mark b
+mark! a
+marks
+messages
+messages clear
+messages foo
+mo $
+move$
+mx
+noh
+nohl
+nohlsearch
+nohx
+noh|2d
+norm 
+norm 3dd
+norm x
+norm!
+normal
+normal "a
+normal "aZqjx
+normal #x
+normal &
+normal *x
+normal 0
+normal 2uiy
+normal 3
+normal 3Jx
+normal 3Zqjx
+normal 3rzx
+normal 4Gzf8jgg
+normal <C-v><C-v>j
+normal >>
+normal @a
+normal A<C-r>"
+normal A<C-r><C-l>
+normal A<C-r><C-r>0
+normal Ax<C-r>q
+normal Axy
+normal Az<Left><C-r>0
+normal Hx
+normal Jx
+normal Lx
+normal R
+normal Rxy
+normal VJx
+normal Vj
+normal Zqjx
+normal axy
+normal axy<C-v><C-o>fQ
+normal cwxy
+normal d
+normal dZjx
+normal f
+normal gJx
+normal gKjx
+normal g`ajjG
+normal gg
+normal gh
+normal ghl
+normal i<C-v>065
+normal i<C-v>u00e9
+normal iA<C-v><Esc>x
+normal iA<lt>Esc>x
+normal ia b
+normal ia.b<Left><C-w>
+normal ia<C-v>u62<Left>c
+normal iaXb<Left><BS>
+normal iaXb<Left><C-h>
+normal iaXb<Left><Left><Del>
+normal iab  cd<C-Left>X
+normal iab cd<Home><C-Right>X
+normal iab cd<Home><S-Right><S-Right>X
+normal iab cd<S-Left>X
+normal iabX<Del>
+normal iabc<Left><Left><Insert>XYZ
+normal iac<Left><Insert><Insert>b
+normal ib<Left>a
+normal ix
+normal ix0y
+normal ixy
+normal ixy<Left>zw
+normal ixy^z
+normal ixyz
+normal ixéy
+normal iéxy
+normal l
+normal lixy
+normal oxy
+normal ujx
+normal v
+normal v3
+normal vZqjx
+normal vfzx
+normal viw
+normal vl
+normal vl"a
+normal vl<C-v><C-w>
+normal vld
+normal vlf
+normal vlg
+normal vli
+normal vlo
+normal vlq
+normal vlr
+normal vlv
+normal vlz
+normal x
+normal xjx
+normal xwx
+normal xx
+normal x|x
+normal zZjx
+normal!
+normal! Ax
+normalx
+normx
+nosuch
+nosuch arg
+nosuch!
+nosuch|d
+nox
+nu
+nu2
+on
+onl
+only
+only!
+opt
+options
+options x
+p
+p 0
+p l#
+p x
+p2
+pl
+pu
+pu 0
+pu ='z'
+put
+put "a
+put +
+put =
+put = 'z'
+put ="a"
+put ='  z'
+put =''
+put ='a' " c
+put ='a'.'b'
+put ='x'..'y'
+put ='y'
+put ='z'
+put ='z'|put ='w'
+put =0x10
+put =1+
+put =1.5
+put =\"a\"
+put =\"a\nb\"
+put =\"x\n\"
+put ={expr}
+put a
+put ab
+put b
+put!
+put! ='z'
+put! a
+put!='z'
+put='z'
+puta
+pw
+pwd
+q
+q!
+quit
+quit!
+r
+r !
+r !c
+r !echo $$
+r !echo b
+r !echo err >&2
+r !echo out; echo err >&2
+r !echo x
+r !echo z
+r !echo" "x
+r !echo" "y
+r !ls|wc
+r !sort
+r !the cmd
+r OTHER
+r ins.txt
+r!echo hi
+read
+read ins.txt
+redo
+ref
+references
+refs
+reg
+registers
+rename
+rename  spaced_out  
+rename a b
+rename foo
+rename widget
+ret
+retab
+retab 2
+retab 3
+retab 4
+retab 4,0
+retab 4,8
+retab 4,x
+retab 8
+retab x
+retab!
+retab! 4
+retab! 4,8
+rn
+rn widget
+s
+s 3
+s g
+s i
+s/$/!/
+s/,/\\r/
+s/,/\n/
+s/,/\r/
+s/.*/\L&/
+s/.*/\U&/
+s/./b/g
+s//Q/
+s//X/
+s//Y/
+s//y/
+s/<C-r><C-a>/Z/
+s/<C-r><C-l>/Z/
+s/<C-r><C-w>/Z/
+s/[/]/x/
+s/[/x/
+s/[|]/x/
+s/\(/x/
+s/\(/x/n
+s/\)/x/
+s/\>/-/g
+s/\v(ab)\zeab/-/g
+s/\v[/]/x/
+s/^/<C-r><C-r>=1+2
+s/^/<C-r>=
+s/^/<C-r>='n='.5
+s/^/<C-r>='q'
+s/^/<C-r>=1+2
+s/^/<C-r>=3.0/2
+s/^/<C-r>=<C-r>=1
+s/^/<Tab>/
+s/^/X<C-r>=1 2
+s/^/X<C-r>=1+
+s/^/X<C-r>=1+2<C-c>Y/
+s/^/X<C-r>=1+2<Esc>Y/
+s/^/X<C-r>=<BS>Y/
+s/^/X<C-r>=nosuch
+s/^/X<C-r>={expr}
+s/^/XY/<Left><Left><C-r>=7*6
+s/a/X/
+s/a/X/<C-v>
+s/a/X/g
+s/a/X/r
+s/a/X|Y/
+s/a/Y/
+s/a/b/
+s/a/b/ 0
+s/a/b/ 2
+s/a/b/ | j
+s/a/b/ | s/b/c/
+s/a/b/#
+s/a/b/&
+s/a/b/2
+s/a/b/c|$d
+s/a/b/g
+s/a/b/g "note
+s/a/b/g 2
+s/a/b/g2x
+s/a/b/g<C-b>%<C-e>
+s/a/b/gg
+s/a/b/g|j
+s/a/b/p
+s/a/b/r
+s/a/b/z
+s/a/b/|+1
+s/a/b/|d
+s/a/b/|s/a/c/
+s/a/c/&
+s/a/c/g&
+s/a/n/|normal x
+s/a/q/
+s/a/x/c
+s/a/x/e
+s/a/x/gc
+s/a/x/gn
+s/a/x/n
+s/a/y/&c
+s/a\{/x/
+s/a\{2}/x/
+s/a\|$/-/g
+s/aaa/X/
+s/aaa/X/g
+s/a|b/X/
+s/b.c/X/
+s/b/B/c
+s/b/X/
+s/b/X/<C-q>
+s/b/q/
+s/b/r/
+s/b/x/
+s/b/x/|
+s/baz/<C-r><C-w>/
+s/c/Q/
+s/foo/bar/
+s/foo\zsbar/X/g
+s/n/N/
+s/o/X/
+s/x*/-/g
+s/x/b/e
+s/x/y/
+s/xy/Z/g
+s/z/b/|d
+s/zzz/q/
+s/zzz/y/
+s/zzz/y/e
+s/ß/\u&/
+s/나/X/
+sav! n.txt
+saveas
+sefoo
+set
+set ai
+set aw
+set aw noro
+set awa
+set backupext=a/b
+set bdir&
+set bdir=/x
+set bdir?
+set bex=a/b
+set bex?
+set bin
+set bin?
+set bk?
+set bkc=yes,breakhardlink
+set bkc={bad}
+set bkc?
+set bogus
+set bomb?
+set bsk?
+set cc=1,+2,-3
+set cc=1,,2
+set cc?
+set cf nohid
+set cms=#%s
+set cms=#\ %s
+set cms=/*%s*/
+set cms=abc
+set com=abc
+set cpo+=Z
+set cpo=aABceFs_
+set cpo?
+set cuc?
+set cul cuc
+set cul?
+set culopt=line,screenline
+set culopt=number,line
+set culopt?
+set dir=/x
+set dir?
+set eof?
+set eol
+set eol?
+set ep=sort
+set et
+set et ts=4
+set et ts=8
+set et!
+set et=1
+set et?
+set fcs?
+set fdc=10
+set fdc?
+set fdm+=x
+set fdm=<Tab><Tab><Home>s/^/<End>/
+set fdm=bogus
+set fdm=i<Tab><Home>s/^/<End>/
+set fdm=indent
+set fdm=indent fdl=2
+set fdm=marker
+set fdm?
+set fdm? fdl?
+set fdo+=hor
+set fdo-=hor
+set fdo=
+set fdo= sw=4 et
+set fdo=hor
+set fdo=jump
+set fdo=mark
+set fdo=percent
+set fdo=search
+set fdo=xyz
+set fen?
+set fenc=
+set fenc=LATIN1
+set fenc=foo
+set fenc=latin1
+set fenc=shift_jis
+set fenc=utf-8
+set fenc={name}
+set fenc?
+set fencs=ucs-bom,bogus,latin1
+set fencs=ucs-bom,utf-8,cp949
+set fencs?
+set ff=dos
+set ff=foo
+set ff=mac
+set ff?
+set ffs=unix,dos,mac
+set ffs=unix,foo
+set ffs?
+set fixeol bin
+set fixeol&vim
+set fixeol?
+set fo+=B
+set fo+=M
+set fo+=o
+set fo+=o noai
+set fo+=r
+set fo+=ro
+set fo-=j
+set fo=xyz
+set foo=1
+set formatprg=wc\ -c
+set fp=sort
+set fs?
+set hi=-1
+set hi=0
+set hi=1
+set hi=10001
+set hi=5
+set hi?
+set hid?
+set history?
+set hls?
+set ic
+set ic scs
+set ic!
+set ic&
+set ic&vim
+set ic=1
+set ic?
+set invet
+set invic
+set js
+set js tw=40
+set lisp
+set lisp noai ts=8 sw=4 et
+set lisp sw=4 lispwords+=myform et
+set lisp sw=4 noai et
+set lisp sw=4 noet ts=4
+set lisp sw=4 ts=8 et
+set lisp ts=8 sw=4 et
+set lisp ts=8 sw=4 et lispwords=
+set ma
+set ma?
+set mod
+set mod?
+set modified?
+set mopt?
+set noai
+set nobin
+set noeol
+set noet
+set noet ts=4
+set nofen
+set nohid
+set nohls
+set noic
+set noic?
+set nolisp
+set noma
+set nomod
+set nomodifiable
+set nonu<C-d><Home>s/^/<End>/
+set nonu<Tab><Home>s/^/<End>/
+set noro
+set nosmd
+set nospell
+set nospell ts=6
+set nosta
+set nosuchoption
+set nosw
+set noswf
+set notop
+set nowrap
+set nowrapscan
+set nows
+set nu ts<Tab><Home>s/^/<End>/
+set nu<C-a><Home>s/^/<End>/
+set nu<S-Tab><Home>s/^/<End>/
+set nu<Tab><BS><Home>s/^/<End>/
+set nu<Tab><C-n><C-p><C-n><Home>s/^/<End>/
+set nu<Tab><Home>s/^/<End>/
+set nu<Tab><Right><Left><Right><Home>s/^/<End>/
+set nu<Tab><Tab><C-e><Home>s/^/<End>/
+set nu<Tab><Tab><C-y><Home>s/^/<End>/
+set nu<Tab><Tab><Home>s/^/<End>/
+set nu<Tab><Tab><Tab><Home>s/^/<End>/
+set nu<Tab><Tab><Tab><Tab><Home>s/^/<End>/
+set nu<Tab>X<Home>s/^/<End>/
+set numb<C-l><Home>s/^/<End>/
+set number
+set numberX<Left><Tab><C-y><Home>s/^/<End>/
+set patchmode=.orig backupext=.orig
+set patchmode=~
+set pm=.orig
+set pm?
+set report=-1
+set report=0
+set report={report}
+set report?
+set ro
+set ro?
+set scbk+=5
+set scbk=-2
+set scbk=0
+set scbk=1000001
+set scbk=5
+set scbk?
+set scr=-1
+set scr=0
+set scr=3
+set scr=8
+set scr=9
+set scr?
+set scroll?
+set sh?
+set shcf?
+set shell&
+set shell=
+set shell=bash\ -l
+set shell=printf\ %s, shcf=flag
+set shell=sh shcf=-c stmp
+set shell=zsh
+set shell?
+set shm&
+set shm+=I shm-=F shm^=W
+set shm+=lz
+set shm-=F
+set shm=
+set shm=,
+set shm=lmrwaoOstTWAIcqFSCfinx
+set shm=lr
+set shm=z
+set showmode?
+set shq=Q sxq=X
+set shq=\"
+set si
+set si noai
+set siso=3
+set smd?
+set sms?
+set so=-2
+set so=0
+set so=0 nowrap
+set so=0 nu
+set so=0 scroll=2
+set so=0 smoothscroll
+set so=0 smoothscroll nu showbreak=>>
+set so=0 sms
+set so=0 sms nu
+set so=0 ts=8
+set so=3
+set so=3 smoothscroll
+set so=5
+set so=7
+set so={so}
+set so?
+set srr&
+set srr=2>%s
+set srr=>
+set srr=>%%
+set srr=>%s\ 2>&1
+set srr=x%sy
+set srr=x%sy sh=csh
+set srr={v}
+set srr?
+set stc=%l
+set stmp
+set stmp srr=2>%s
+set stmp srr=>
+set stmp srr=x%sy
+set sts=4
+set sw+=4 sw-=2 sw^=2
+set sw-=1
+set sw=-1
+set sw=0
+set sw=0 sw-=1
+set sw=1
+set sw=100000000000
+set sw=12
+set sw=2
+set sw=2 bogus sw=6
+set sw=2 et?x
+set sw=2147483648
+set sw=2x
+set sw=4
+set sw=4 et
+set sw=8
+set sw=8 ts=2 vts=4,8
+set sw=8 ts=8 sts=4 vsts=2 et nosta
+set sw=8 ts=8 vsts=2,4 et nosta
+set sw=8 ts=8 vsts=2,4 noet nosta
+set sw=99999999999999999999
+set sw=x
+set sw?
+set sw? ts?
+set swf?
+set sxq=( sxe=z
+set sxq=\"
+set t_xx=1 <F1>
+set tildeop
+set top
+set top?
+set ts
+set ts!
+set ts&
+set ts&vim
+set ts&vim sw&vim et&vim
+set ts+=2
+set ts<
+set ts<Tab><Home>s/^/<End>/
+set ts=0
+set ts=0x8 sw=010 et
+set ts=10000
+set ts=2
+set ts=2 noic
+set ts=2 sw=2 et
+set ts=3
+set ts=4
+set ts=4 bogus sw=2
+set ts=4 sw=3 et si sr
+set ts=4 sw=4 et
+set ts=4 sw=4 et nopi
+set ts=4 sw=4 et pi
+set ts=4 sw=4 et si cinw+=loop
+set ts=4 sw=4 et si cinw=unless
+set ts=4 sw=4 noet pi
+set ts=4 sw=4 noet sts=2
+set ts=5 ts^=3
+set ts=6 ts-=3
+set ts=7
+set ts=8
+set ts=8 sw =2 et
+set ts=8 sw=0 et
+set ts=8 sw=2
+set ts=8 sw=2 all&
+set ts=8 sw=2 et
+set ts=8 sw=2 et "sw=6
+set ts=8 sw=2 et nosta
+set ts=8 sw=2 et sta
+set ts=8 sw=2 et sts=-1 nosta
+set ts=8 sw=4 et
+set ts=8 sw=4 et ci
+set ts=8 sw=4 et ci si
+set ts=8 sw=4 et cin
+set ts=8 sw=4 et cin cink+==break
+set ts=8 sw=4 et cin cink-=0}
+set ts=8 sw=4 et cin cink-=o noai
+set ts=8 sw=4 et cin cinsd=signals
+set ts=8 sw=4 et cino=#1
+set ts=8 sw=4 et cino=(0
+set ts=8 sw=4 et cino=(0,U1
+set ts=8 sw=4 et cino=(0,w1
+set ts=8 sw=4 et cino=(s
+set ts=8 sw=4 et cino=)3
+set ts=8 sw=4 et cino=*3
+set ts=8 sw=4 et cino=+2
+set ts=8 sw=4 et cino=/4
+set ts=8 sw=4 et cino==10
+set ts=8 sw=4 et cino=>2s
+set ts=8 sw=4 et cino=E-s
+set ts=8 sw=4 et cino=J1
+set ts=8 sw=4 et cino=L0
+set ts=8 sw=4 et cino=L2
+set ts=8 sw=4 et cino=M1
+set ts=8 sw=4 et cino=N-s
+set ts=8 sw=4 et cino=P1
+set ts=8 sw=4 et cino=W4
+set ts=8 sw=4 et cino=^-2
+set ts=8 sw=4 et cino=b1
+set ts=8 sw=4 et cino=c1,C1
+set ts=8 sw=4 et cino=c5
+set ts=8 sw=4 et cino=e-2
+set ts=8 sw=4 et cino=e2
+set ts=8 sw=4 et cino=f2
+set ts=8 sw=4 et cino=g0
+set ts=8 sw=4 et cino=h2
+set ts=8 sw=4 et cino=i8
+set ts=8 sw=4 et cino=j1
+set ts=8 sw=4 et cino=k2s
+set ts=8 sw=4 et cino=l1
+set ts=8 sw=4 et cino=m1
+set ts=8 sw=4 et cino=n2
+set ts=8 sw=4 et cino=p2
+set ts=8 sw=4 et cino=t0
+set ts=8 sw=4 et cino=u0
+set ts=8 sw=4 et cino={2
+set ts=8 sw=4 et cino=}2
+set ts=8 sw=4 et cinw=unless
+set ts=8 sw=4 et noai
+set ts=8 sw=4 et nocin
+set ts=8 sw=4 et nosr
+set ts=8 sw=4 et pi
+set ts=8 sw=4 et sr
+set ts=8 sw=4 et sts=2
+set ts=8 sw=4 et sts=4 nosta
+set ts=8 sw=4 noet
+set ts=8 sw=4 noet ci
+set ts=8 sw=4 noet nopi
+set ts=8 sw=4 noet pi
+set ts=8 sw=4 noet sts=4
+set ts=8 sw=4 noet sts=4 nosta
+set ts=8 sw=8
+set ts=8 sw=8 et
+set ts=8 sw=8 noet
+set ts=8 sw=8 noet vts=4,8
+set ts=8 sw=8 vts=2,3
+set ts=8 sw=8 vts=2,6
+set ts=8 sw=8 vts=3
+set ts=8 sw=8 vts=4,
+set ts=8 sw=8 vts=4,0
+set ts=8 sw=8 vts=4,8
+set ts=8 sw=8 vts=4,8 et
+set ts=8 sw=8 vts=4,8 et sts=0
+set ts=8 sw=8 vts=4,8 et sts=0 nosta
+set ts=8 sw=8 vts=4,8 noet
+set ts=8 sw=8 vts=4,8 noet ai
+set ts=8 sw=8 vts=4,8 noet nosta
+set ts=8 sw=8 vts=4,8 noet nosta sts=0
+set ts=8 sw=8 vts=4,8 noet sts=0
+set ts=8 sw=8 vts=4,8 vsts=3 noet nosta
+set ts=8 sw=8 vts=a
+set ts=8 t_xx=1 sw=2 et
+set ts=8 vts=2,6 sw=0 noet
+set ts=8 vts=3,8 sw=4 noet
+set ts=8 vts=4,8 sw=0 et
+set ts=8 vts=4,8 sw=0 et sr
+set ts=8 vts=4,8 sw=0 noet
+set ts=8 vts=4,8 sw=4 noet
+set ts=8 vts=4,8 sw=4 sta noet
+set ts=8 vts=4,8 sw=6 noet
+set ts=8|set sw=4|:set noet
+set ts=8|set sw=4|set noet
+set ts=<Tab><Home>s/^/<End>/
+set ts=abc
+set ts?
+set tw=10
+set tw=10 fo+=1
+set tw=10 fo+=2
+set tw=10 fo+=l
+set tw=10 fo+=n
+set tw=10 fo-=t
+set tw=10 noai
+set tw=10 wm=5
+set tw=12
+set tw=12 fo-=c
+set tw=12 fo-=q
+set tw=12 ts=4 et
+set tw=12 ts=8 noet
+set tw=20 wm=3 et
+set tw=2147483648
+set tw=40
+set tw=40 fo+=n
+set tw=5
+set tw=5 fo=t fo+=ct
+set tw=8
+set tw?
+set uc=0
+set uc?
+set ul&
+set ul=-1
+set ul=-5
+set ul=0
+set ul=1
+set ul=1000
+set ul=3
+set ul=7
+set ul=99999999999
+set ul?
+set undolevels?
+set vbs=2
+set vbs?
+set verbose?
+set vfile=log.txt
+set vfile?
+set vts=
+set vts=0
+set wa?
+set wb?
+set wm=70
+set wm=74
+set wm?
+set write?
+set ws
+set {opt}
+set {q}?
+setglobal
+setglobal fcs?
+setglobal fenc=latin1
+setglobal fenc?
+setglobal noic
+setglobal scbk?
+setglobal so=0
+setglobal so=6
+setglobal so=7
+setglobal so?
+setglobal sw=2
+setglobal ts=6
+setglobal ts?
+setl fenc=latin1
+setl noma
+setl sw=3
+setlocal ic?
+setlocal noic
+setlocal scbk=7
+setlocal so<
+setlocal so=-1
+setlocal so=0
+setlocal so=5
+setlocal so=8
+setlocal so?
+setlocal sw<
+setlocal sw=2
+setlocal ts<
+setlocal ts=2
+setlocal ts=3
+setlocal ts?
+sexy
+si
+sig
+sig list
+sign
+sign list
+sil 2d
+sil normal x|y
+sil s/z/y/|s/a/b/
+sil uns d
+silent 1,3d
+silent d
+silent normal x|x
+silent nosuch
+silent! foo|2d
+silent! nosuch2
+silent! s/z/y/|s/a/b/
+smagic/a/b/|d
+sor!|d
+sort
+sort " comment
+sort / /
+sort /./ n
+sort //
+sort /X/
+sort /[/
+sort /\(/
+sort /a
+sort /a/ /b/
+sort /a|b/
+sort /id=/
+sort /x./
+sort /x/ n
+sort b
+sort f
+sort fn
+sort i
+sort iu
+sort n
+sort n /x/
+sort nu
+sort nx
+sort o
+sort rn /\d\+/
+sort u
+sort x
+sort xu
+sort z
+sort! iu
+sort! n
+sort! u
+sort! x
+sortn
+sort|1d
+sort|d
+split
+st
+st!
+star
+startg
+startgreplace
+startinsert
+startinsert x
+startinsert!
+startinsert|s/a/Q/
+startr!
+startreplace
+startreplace!
+stopi
+stopinsert
+su/a/b/
+substitute/a/b/g
+sus
+sus!
+sx
+sx<Left><Up>
+t
+t$
+t+2
+t.
+t0
+t2
+t5
+t99
+te
+te echo  a | echo b
+term   
+terminal
+terminal echo a|cat
+terminal!
+terminal! make -j4
+terminalx
+trace save t.trace
+trace save {}
+trace save|d
+trust
+trust ++remove
+untrust
+v//d
+v/a/normal Az
+v/b/d
+v/b/j
+v/x\nx/s/^/#/
+verb noa d
+vs
+vsplit
+w
+w !a | b
+w !c
+w !cat|x
+w !wc
+w !wc -c
+w ++enc=bogus x.txt
+w ++enc=latin1
+w ++enc=latin1 ++bad=keep
+w ++enc=utf-16le {}
+w ++ff=foo a
+w a b
+w!
+w! a|q
+wa
+wall!
+wfoo
+wn
+wq
+wqa
+wqq
+wqx
+wr
+wri<Tab><Home>s/^/<End>/
+x
+x1
+x2
+x3
+x4
+x<Home>d<End><BS>
+x<PageUp>
+x<S-Up>
+xall
+xy
+y
+y #
+y # 2
+y 2
+y 3
+y a 2
+y a b
+y a2
+y a|2y A
+y3
+ya
+yan A
+yank
+yank2
+yx
+z
+z 0
+z 2
+z!#.
+z+
+z-
+z--3
+z-x
+z=1
+zq
+zx
+zzzq<Tab><Home>s/^/<End>/
+{line}
+{setup}
+|
+|d
+~|d
+…
