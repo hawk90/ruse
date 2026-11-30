@@ -165,6 +165,7 @@ impl LspClient {
                 Incoming::ApplyEdit(id, params) => out.apply_edits.push((id, params)),
                 Incoming::Diagnostics(p) => out.diagnostics.push(p),
                 Incoming::Response(id, result) => out.responses.push((id, result)),
+                Incoming::ErrorResponse(id, error) => out.errors.push((id, error)),
                 Incoming::InitResponse => self.become_ready(),
                 Incoming::Other => {}
             }
@@ -195,6 +196,9 @@ pub struct Polled {
     pub diagnostics: Vec<PublishDiagnosticsParams>,
     /// `(request id, result)` for each reply to one of our requests (hover, definition, …).
     pub responses: Vec<(i64, Value)>,
+    /// `(request id, error)` for each error reply to one of our requests, so the caller retires the
+    /// request it answers.
+    pub errors: Vec<(i64, Value)>,
     /// `(request id, applyEdit params)` for each `workspace/applyEdit` the server issued (F-014). The
     /// coordinator applies the edit then `respond`s `{applied}`.
     pub apply_edits: Vec<(Value, Value)>,
@@ -209,6 +213,8 @@ enum Incoming {
     Diagnostics(PublishDiagnosticsParams),
     /// A reply to one of our (non-initialize) requests: `(id, result)`.
     Response(i64, Value),
+    /// An error reply to one of our (non-initialize) requests: `(id, error)`.
+    ErrorResponse(i64, Value),
     /// The response to our `initialize` request (handshake complete).
     InitResponse,
     Other,
@@ -239,6 +245,9 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
                 } else {
                     Incoming::Response(id, msg.get("result").cloned().unwrap_or(Value::Null))
                 }
+            }
+            Some(id) if id != init_id && msg.get("error").is_some() => {
+                Incoming::ErrorResponse(id, msg.get("error").cloned().unwrap_or(Value::Null))
             }
             _ => Incoming::Other,
         },
@@ -538,6 +547,14 @@ mod tests {
         assert!(matches!(
             classify(&json!({"jsonrpc":"2.0","id":9,"result":{"x":1}}), 7),
             Incoming::Response(9, _)
+        ));
+        // An error reply to a non-init request is surfaced with its error, so its request is retired.
+        assert!(matches!(
+            classify(
+                &json!({"jsonrpc":"2.0","id":9,"error":{"code":-32603,"message":"x"}}),
+                7
+            ),
+            Incoming::ErrorResponse(9, _)
         ));
         // A server→client request (method + id) → reply.
         let req =

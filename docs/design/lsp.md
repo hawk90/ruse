@@ -228,8 +228,27 @@ request kind is #972.
   instead of null-replying: the coordinator stashes it, applies the TEXT edits (`apply_workspace_edit`, one
   `Lsp` transaction per file) in `apply_pending`, then `respond`s `{applied}`. **Trust posture:** apply text
   edits only (resource ops already dropped by `parse_workspace_edit`), NO process execution, `executeCommand`
-  fired ONLY for a user-selected action (never auto). A command-namespace allowlist + workspace-root sandbox
-  are noted as future hardening.
+  fired ONLY for a user-selected action (never auto). The edit scope is below.
+- **Server edit scope (#1937):** the client advertises `workspace.applyEdit: true` and applies a server
+  `workspace/applyEdit` only when it answers a user action: an `executeCommand` the user triggered (a
+  selected code action) is still pending on that server. Whether one is pending is taken per client BEFORE
+  that poll's responses are dispatched, so an edit arriving in the same poll as the command's reply still
+  counts; once the command's reply — a result or an error (`Polled.errors`, which retires the request and
+  reports a failed command) — is dispatched, an applyEdit in a later poll no longer counts. An unsolicited edit (nothing user-triggered pending) is declined — reply `{applied: false,
+  failureReason}` and a one-line status notice — and nothing is opened. There is no confirm prompt yet
+  (a follow-up). Every `WorkspaceEdit` (server applyEdit, rename, code action) also has a root check: an
+  entry for a file outside the working directory and the user's trusted roots (`trust::file_in_roots`, the
+  roots of the trust gate) is skipped before the file is opened and counted in the status; an applyEdit
+  with any skipped entry replies `applied: false` with the reason. **No command allowlist:** the command a
+  server offers in a code action is the server's own, run only when the user picks that action, so an
+  allowlist of command names would only restate the server's list (and need upkeep per server) without
+  narrowing what an edit may touch; the scope that matters — when an edit may arrive and which files it may
+  change — is enforced by the user-action correlation and the root check instead. **Divergence from nvim
+  0.12.6:** nvim's `workspace/applyEdit` handler applies every server edit, solicited or not, to any file
+  the URI names, and replies `applied: true` unless applying throws. ruse declines an edit that answers no
+  command the user ran and skips files outside the trusted roots, because the edited buffers become
+  modified buffers a later `:wa` writes, and a server may compute edits from project configuration the
+  user never reviewed.
 - **Later:** snippet slice 2 (tabstop navigation);
   a docs side-panel; signature help; trigger-character auto-popup; a
   source-preview line in the references picker; a floating name-input prompt + resource-op renames; a jumplist

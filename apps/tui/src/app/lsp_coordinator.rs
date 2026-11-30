@@ -25,7 +25,10 @@ use crate::lsp::{self, Diag, LspClient};
 mod sync_poll;
 mod workspace_edit;
 
-use workspace_edit::{apply_workspace_edit, report_workspace_edit, to_byte_edits};
+use workspace_edit::{
+    apply_workspace_edit, report_workspace_edit, server_edit_reply, to_byte_edits, EditOutcome,
+    UNSOLICITED_EDIT,
+};
 
 /// Where the coordinator's writes to the focused buffer go: the session records each resolved command in
 /// the trace and runs it (`dispatch::run_ex`, RFC-0020 R6).
@@ -100,8 +103,16 @@ struct Pending {
     origin: Origin,
 }
 
-/// A stashed server `workspace/applyEdit`: `(serverKey, reply-id, per-file edits)`.
-type ServerEdit = (String, Value, Vec<lsp::protocol::FileEdit>);
+/// A stashed server `workspace/applyEdit`.
+struct ServerEdit {
+    /// The server it came from (its reply goes back there).
+    key: String,
+    reply_id: Value,
+    edit: Vec<lsp::protocol::FileEdit>,
+    /// It answers a user action: an `executeCommand` the user triggered was pending on that server when
+    /// it arrived (#1937). An unsolicited edit is declined.
+    solicited: bool,
+}
 
 /// The open completion popup menu (pum): the parsed candidates and the highlighted index (F-014 #5). The
 /// typed prefix an accepted item replaces is recomputed at accept time, not stored (#1932).
@@ -459,29 +470,35 @@ impl LspCoordinator {
             if !origin.is_current(ws) {
                 status.warn(STALE_RENAME);
             } else if !edit.is_empty() {
-                let done = apply_workspace_edit(edit, &self.lsp_docs, ws, files, highlighters, rec);
+                let done =
+                    apply_workspace_edit(edit, &self.edit_scope(), ws, files, highlighters, rec);
                 report_workspace_edit("renamed", &done, status);
             }
         }
-        // Server-initiated `workspace/applyEdit` (from an executeCommand): apply the TEXT edits as one
-        // Lsp-origin transaction per file, then reply `{applied}` to the (blocked) server request. Trust:
-        // text edits only (resource ops are already dropped by parse_workspace_edit), no process execution.
-        // An entry naming a file that is not local, or a document that changed since, is skipped, and the
-        // reply says it was not fully applied.
-        for (key, id, edit) in std::mem::take(&mut self.pending_server_edits) {
-            let mut reply = serde_json::json!({ "applied": false });
-            if !edit.is_empty() {
-                let done = apply_workspace_edit(edit, &self.lsp_docs, ws, files, highlighters, rec);
-                if let Some(reason) = done.failure_reason() {
-                    reply["failureReason"] = Value::from(reason);
+        // Server-initiated `workspace/applyEdit`: applied only when it answers a user action (an
+        // executeCommand the user triggered was pending, #1937); an unsolicited one is declined. The TEXT
+        // edits apply as one Lsp-origin transaction per file (resource ops are already dropped by
+        // parse_workspace_edit), then the reply `{applied}` goes to the (blocked) server request. An entry
+        // naming a file that is not local, for a document that changed since, or for a file outside the
+        // trusted roots, is skipped, and the reply says it was not fully applied.
+        for se in std::mem::take(&mut self.pending_server_edits) {
+            let done = if !se.solicited {
+                status.warn(UNSOLICITED_EDIT);
+                None
+            } else if se.edit.is_empty() {
+                Some(EditOutcome::default())
+            } else {
+                let done =
+                    apply_workspace_edit(se.edit, &self.edit_scope(), ws, files, highlighters, rec);
+                if done.failure_reason().is_some() {
                     report_workspace_edit("applied server edit", &done, status);
                 } else {
-                    reply["applied"] = Value::Bool(true);
                     status.info("applied server edit");
                 }
-            }
-            if let Some(client) = self.lsp.get_mut(&key) {
-                client.respond(id, reply);
+                Some(done)
+            };
+            if let Some(client) = self.lsp.get_mut(&se.key) {
+                client.respond(se.reply_id, server_edit_reply(done.as_ref()));
             }
         }
     }
@@ -499,7 +516,7 @@ impl LspCoordinator {
             || self
                 .pending_server_edits
                 .iter()
-                .any(|(_, _, e)| !e.is_empty())
+                .any(|se| se.solicited && !se.edit.is_empty())
     }
 
     /// Queue format edits for the focused buffer at its current revision, as a server's formatting
@@ -530,8 +547,9 @@ impl LspCoordinator {
     /// Run a selected code action (from the action picker's accept, past the `spans` borrow): apply its
     /// inline `WorkspaceEdit` (multi-file, like rename), THEN — if it carries a `command` — fire
     /// `workspace/executeCommand` for it (its result is ignored; the effect returns as a server
-    /// `workspace/applyEdit`, applied in `apply_pending`). Executing only a user-SELECTED action's command
-    /// (never auto) is the trust boundary; a namespace allowlist is future hardening.
+    /// `workspace/applyEdit`, applied in `apply_pending` while this request is pending). Executing only a
+    /// user-SELECTED action's command (never auto) is the trust boundary; there is no command allowlist
+    /// (docs/design/lsp.md, #1937).
     pub(crate) fn apply_code_action(
         &mut self,
         action: &lsp::protocol::CodeAction,
@@ -554,7 +572,7 @@ impl LspCoordinator {
         if !action.edit.is_empty() {
             let done = apply_workspace_edit(
                 action.edit.clone(),
-                &self.lsp_docs,
+                &self.edit_scope(),
                 ws,
                 files,
                 highlighters,
@@ -886,7 +904,6 @@ const STALE_CODE_ACTION: &str = "code action discarded: the buffer changed since
 pub(crate) fn not_local_file(uri: &str) -> String {
     format!("not a local file: {}", uri.escape_debug())
 }
-
 /// The byte length of the identifier run (`[A-Za-z0-9_]`) immediately before `cur` in `snapshot` — the
 /// prefix a completion filters by and the accepted item replaces.
 fn identifier_prefix_len(snapshot: &[u8], cur: usize) -> usize {
@@ -900,7 +917,6 @@ fn identifier_prefix_len(snapshot: &[u8], cur: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::workspace_edit::EditOutcome;
     use super::*;
     use crate::app::dispatch::run_ex;
     use serde_json::json;
@@ -961,24 +977,29 @@ mod tests {
         );
     }
 
-    /// #1927 + #1936: files skipped for each cause are counted apart and each cause is named, in the status
-    /// note and in a server applyEdit's `failureReason`.
+    /// #1927 + #1936 + #1937: files skipped for each cause are counted apart and each cause is named, in the
+    /// status note and in a server applyEdit's `failureReason`.
     #[test]
     fn edit_outcome_names_each_skip_cause() {
-        let both = EditOutcome {
+        let all = EditOutcome {
             files: 1,
             edits: 2,
             not_local: 3,
             stale: 4,
+            outside: 5,
         };
         assert_eq!(
-            both.skipped_note(),
+            all.skipped_note(),
             "; skipped 3 file(s) not on the local file system; \
-             skipped 4 file(s) changed since the edit was computed"
+             skipped 4 file(s) changed since the edit was computed; \
+             skipped 5 file(s) outside the trusted workspace"
         );
         assert_eq!(
-            both.failure_reason().as_deref(),
-            Some("3 edited file(s) not local; 4 document(s) changed since the edit was computed")
+            all.failure_reason().as_deref(),
+            Some(
+                "3 edited file(s) not local; 4 document(s) changed since the edit was computed; \
+                 5 outside the trusted workspace"
+            )
         );
         let clean = EditOutcome {
             files: 1,
@@ -1567,11 +1588,13 @@ mod tests {
         let mut files = Files::new();
         let a = ws.focused_buffer();
         let b = ws.add_buffer(&b"use x;\n"[..], None);
-        file_at(&mut files, a, "/nonexistent-ruse-1927/a.rs");
-        file_at(&mut files, b, "/nonexistent-ruse-1927/b.rs");
-        let uri_a = lsp::path_to_uri(std::path::Path::new("/nonexistent-ruse-1927/a.rs"));
-        let uri_b = lsp::path_to_uri(std::path::Path::new("/nonexistent-ruse-1927/b.rs"));
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-1927"), true);
+        let root = crate::TestDir::new("lsp-1927");
+        let (path_a, path_b) = (root.join("a.rs"), root.join("b.rs"));
+        file_at(&mut files, a, &path_a.display().to_string());
+        file_at(&mut files, b, &path_b.display().to_string());
+        let uri_a = lsp::path_to_uri(&path_a);
+        let uri_b = lsp::path_to_uri(&path_b);
+        let mut c = LspCoordinator::new(root.to_path_buf(), true);
         // The versions last sent: A at 3, B at 2, each at the buffer's current revision.
         c.lsp_docs
             .insert(a, (uri_a.clone(), 3, ws.document(a).unwrap().revision()));
@@ -1627,5 +1650,196 @@ mod tests {
         );
         assert!(status.contains("code action discarded"), "{status}");
         assert_eq!(ws.document(a).unwrap().bytes(), b"// \nlet y = 1;\n");
+    }
+    /// A `documentChanges` edit renaming `x` (column 4) to `y` in the file at `uri`, at no version.
+    fn rename_x_in(uri: &str) -> lsp::protocol::FileEdit {
+        let target = lsp::protocol::EditTarget {
+            uri: uri.to_string(),
+            version: None,
+        };
+        (target, vec![((0, 4), (0, 5), "y".to_string())])
+    }
+
+    /// #1937: a server `workspace/applyEdit` applies only when it answers a command the user ran (one was
+    /// pending when it arrived); an unsolicited one is declined with a notice and changes nothing. An entry
+    /// for a file outside the working directory and every trusted root is skipped (never opened), and the
+    /// reply then says `applied: false` with a reason.
+    #[test]
+    fn server_edits_apply_only_for_a_user_command_and_inside_the_roots() {
+        let base = crate::TestDir::new("lsp-1937-server-edit");
+        let (cwd, other) = (base.join("cwd"), base.join("other"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        let path_a = cwd.join("a.rs");
+        file_at(&mut files, a, &path_a.display().to_string());
+        let uri_a = lsp::path_to_uri(&path_a);
+        let uri_out = lsp::path_to_uri(&other.join("o.rs"));
+        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let server_edit = |edit, solicited| ServerEdit {
+            key: "fake".into(),
+            reply_id: json!(1),
+            edit,
+            solicited,
+        };
+
+        // Unsolicited: declined, nothing changes.
+        c.pending_server_edits
+            .push(server_edit(vec![rename_x_in(&uri_a)], false));
+        assert!(!c.has_edit_batch(), "a declined edit is no edit batch");
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert!(status.contains("declined a server edit"), "{status}");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let x = 1;\n");
+
+        // Solicited: the in-root entry applies, the out-of-root one is skipped and never opened.
+        c.pending_server_edits.push(server_edit(
+            vec![rename_x_in(&uri_a), rename_x_in(&uri_out)],
+            true,
+        ));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert!(status.contains("applied server edit"), "{status}");
+        assert!(
+            status.contains("skipped 1 file(s) outside the trusted workspace"),
+            "{status}"
+        );
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let y = 1;\n");
+        assert_eq!(files.len(), 1, "the outside file was not opened");
+        assert_eq!(ws.focused_buffer(), a);
+
+        // The replies.
+        assert_eq!(
+            server_edit_reply(None),
+            json!({"applied": false, "failureReason": "no user-triggered command is pending"})
+        );
+        let all = EditOutcome {
+            files: 1,
+            edits: 1,
+            ..EditOutcome::default()
+        };
+        assert_eq!(server_edit_reply(Some(&all)), json!({"applied": true}));
+        let partial = EditOutcome { outside: 1, ..all };
+        let reply = server_edit_reply(Some(&partial));
+        assert_eq!(reply["applied"], json!(false));
+        assert!(reply["failureReason"]
+            .as_str()
+            .unwrap()
+            .contains("1 outside"));
+    }
+
+    /// #1937: the root check covers every `WorkspaceEdit`: a rename entry for a file outside the working
+    /// directory and every trusted root is skipped and counted, until that root is trusted.
+    #[test]
+    fn rename_skips_files_outside_the_trusted_roots() {
+        let base = crate::TestDir::new("lsp-1937-rename");
+        let (cwd, other) = (base.join("cwd"), base.join("other"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("o.rs"), "use x;\n").unwrap();
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        let path_a = cwd.join("a.rs");
+        file_at(&mut files, a, &path_a.display().to_string());
+        let edit = vec![
+            rename_x_in(&lsp::path_to_uri(&path_a)),
+            rename_x_in(&lsp::path_to_uri(&other.join("o.rs"))),
+        ];
+        let mut c = LspCoordinator::new(cwd.clone(), true);
+
+        c.pending_rename = Some((origin_of(&ws, a), edit.clone()));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert!(
+            status.contains("across 1 file(s); skipped 1 file(s) outside the trusted workspace"),
+            "{status}"
+        );
+        assert_eq!(files.len(), 1, "the outside file was not opened");
+
+        // Once its root is trusted, the same entry applies.
+        c.set_trusted_roots(vec![other.clone()]);
+        c.pending_rename = Some((origin_of(&ws, a), vec![edit[1].clone()]));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert!(status.contains("across 1 file(s)"), "{status}");
+        assert!(!status.contains("skipped"), "{status}");
+        assert_eq!(files.len(), 2);
+    }
+
+    /// #1937: a server may reply to the user's `executeCommand` in the same poll as the
+    /// `workspace/applyEdit` it caused (here the reply comes first). Whether a command was pending is taken
+    /// before the replies are dispatched, so that edit still counts as answering the user. Once the reply
+    /// (a result or an error) is dispatched the command is retired: an applyEdit in a later poll is
+    /// unsolicited, and so is one with no command pending at all.
+    #[test]
+    fn an_edit_answers_the_user_only_while_its_command_is_pending() {
+        let ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let focus = (ws.focused_buffer(), None);
+        let apply_edit = (json!("s1"), json!({"edit": {"changes": {}}}));
+        let solicited = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
+            let mut status = Status::default();
+            let mut drained = sync_poll::Drained::default();
+            c.ingest("fake", polled, focus, b"", &mut status, &mut drained);
+            let se = c
+                .pending_server_edits
+                .pop()
+                .expect("the applyEdit is stashed");
+            (se.solicited, status)
+        };
+        let command_pending = |c: &mut LspCoordinator| {
+            let origin = origin_of(&ws, ws.focused_buffer());
+            let kind = LspKind::ExecuteCommand;
+            c.pending
+                .insert(("fake".to_string(), 99), Pending { kind, origin });
+        };
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+
+        // The command's reply and the edit in one poll: the edit answers the user; the command retires.
+        command_pending(&mut c);
+        let polled = crate::lsp::client::Polled {
+            responses: vec![(99, Value::Null)],
+            apply_edits: vec![apply_edit.clone()],
+            ..Default::default()
+        };
+        assert!(solicited(&mut c, polled).0, "same poll as the reply");
+        assert!(c.pending.is_empty(), "the reply retired the command");
+
+        // A later poll: the command is no longer pending.
+        let polled = crate::lsp::client::Polled {
+            apply_edits: vec![apply_edit.clone()],
+            ..Default::default()
+        };
+        assert!(!solicited(&mut c, polled).0, "after the reply: unsolicited");
+
+        // An error reply retires the command too (and is reported); a later edit is unsolicited.
+        command_pending(&mut c);
+        let polled = crate::lsp::client::Polled {
+            errors: vec![(99, json!({"code": -32603, "message": "no such command"}))],
+            apply_edits: vec![apply_edit.clone()],
+            ..Default::default()
+        };
+        let (same_poll, status) = solicited(&mut c, polled);
+        assert!(same_poll, "same poll as the error reply");
+        assert!(
+            status.contains("command failed: no such command"),
+            "{status}"
+        );
+        assert!(c.pending.is_empty(), "the error reply retired the command");
+        let polled = crate::lsp::client::Polled {
+            apply_edits: vec![apply_edit],
+            ..Default::default()
+        };
+        let (later, _) = solicited(&mut c, polled);
+        assert!(!later, "after an error reply: unsolicited");
+
+        // Declined when applied.
+        c.pending_server_edits.push(ServerEdit {
+            key: "fake".into(),
+            reply_id: json!("s2"),
+            edit: Vec::new(),
+            solicited: later,
+        });
+        let mut ws = ws;
+        let status = apply(&mut c, &mut ws, &mut Files::new());
+        assert!(status.contains("declined a server edit"), "{status}");
     }
 }

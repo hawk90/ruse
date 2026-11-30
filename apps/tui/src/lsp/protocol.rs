@@ -57,12 +57,14 @@ pub fn to_diags(bytes: &[u8], params: &PublishDiagnosticsParams) -> Vec<Diag> {
 
 // --- outgoing param builders (the JSON-RPC envelope is added by the client) ---
 
-/// `initialize` params: announce the workspace root and the (minimal) client capabilities.
+/// `initialize` params: announce the workspace root and the (minimal) client capabilities. The client
+/// handles `workspace/applyEdit` (applied when it answers a command the user ran, #1937), so it says so.
 pub fn initialize_params(root_uri: &str) -> Value {
     json!({
         "processId": std::process::id(),
         "rootUri": root_uri,
         "capabilities": {
+            "workspace": { "applyEdit": true },
             "textDocument": {
                 "publishDiagnostics": { "relatedInformation": false },
                 "synchronization": { "didSave": false }
