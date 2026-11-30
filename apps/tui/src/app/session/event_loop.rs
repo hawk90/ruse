@@ -79,12 +79,8 @@ pub(crate) fn run(
     if let Some(rec) = recovered {
         s.apply_recovered(rec);
     }
-    if read_only {
-        for bf in s.ed.files.values_mut() {
-            bf.read_only = true; // the start buffer is the only one with a file yet
-        }
-    }
-    s.readonly.mode = read_only_mode;
+    s.start_read_only(read_only, read_only_mode);
+    s.shorten_startup_line(&raw);
     s.ed.files.write.binary_mode = binary;
     // `"+`/`"*` (`:help quoteplus`): inject the real OS-clipboard provider (shell-out to pbcopy/wl-copy/
     // xclip/clip, resolved once). Degrades to a no-op when no clipboard tool is on PATH, so a headless run
@@ -195,10 +191,7 @@ fn ask_recovery(
             } => (
                 recovered,
                 read_only,
-                note.map_or_else(
-                    || String::from("ruse — :q to quit"),
-                    |n| format!("ruse — {n}"),
-                ),
+                note.map_or_else(|| String::from(STARTUP_LINE), |n| format!("ruse — {n}")),
                 format,
             ),
             // The journal stays for the next start.
@@ -292,7 +285,7 @@ fn load_startup(safe_mode: bool, status: String) -> Startup {
         crate::log::config_diagnostic(d.code);
     }
     let status = match crate::config::startup_notice(&config) {
-        Some(note) if status == "ruse — :q to quit" => note,
+        Some(note) if status == STARTUP_LINE => note,
         Some(note) => format!("{status} · {note}"),
         None => status,
     };
@@ -505,6 +498,7 @@ impl Painter {
             s.emacs_prompt.is_some() || s.changed_prompt.is_some(),
             &mut s.pager,
             s.ui_opts.cmdheight,
+            s.ed.files.shortmess.has('t'),
         )?;
         // F-031 slice 3b-2b: the graphics pass — after the cell flush, draw real pixels for the focused
         // pane's image blocks on a graphics-capable terminal (else the placeholder painted above stands).
@@ -548,7 +542,43 @@ impl Painter {
     }
 }
 
+/// ruse's startup line, its stand-in for nvim's intro screen (`'shortmess'` `I` drops it).
+const STARTUP_LINE: &str = "ruse — :q to quit";
+
 impl Session {
+    /// `'readonly'` at the start: on the start buffer when the recovery prompt opened it read-only, and
+    /// `ruse -R`'s mode for the files opened later (#1211).
+    fn start_read_only(&mut self, read_only: bool, read_only_mode: bool) {
+        if read_only {
+            for bf in self.ed.files.values_mut() {
+                bf.read_only = true; // the start buffer is the only one with a file yet
+            }
+        }
+        self.readonly.mode = read_only_mode;
+    }
+
+    /// The startup line as `'shortmess'` says (RFC-0027 §2), once the config has set it. Without `F`, the
+    /// start file's edit message takes its place, as nvim gives it for `nvim f.txt`. Else `I` drops it.
+    /// A recovery note or a config notice is never dropped. `raw` is the start file's bytes.
+    fn shorten_startup_line(&mut self, raw: &[u8]) {
+        if self.ed.status.text() != STARTUP_LINE {
+            return;
+        }
+        let id = self.ed.ws.focused_buffer();
+        let shm = &self.ed.files.shortmess;
+        if let (false, Some(bf)) = (shm.has('F'), self.ed.files.get(&id)) {
+            let buffer = self.ed.ws.focused().doc.bytes();
+            let new = raw.is_empty() && std::fs::symlink_metadata(&bf.path).is_err();
+            let read_only = self.readonly.get(&self.ed.files, id);
+            let name = self.ed.ws.buffer_name(id).unwrap_or_default();
+            let msg =
+                crate::app::file_cmds::edit_message(name, raw, buffer, bf.fmt, new, read_only, shm);
+            self.ed.status.restore(msg);
+        } else if shm.has('I') {
+            self.ed.status.clear();
+        }
+    }
+
     /// The focused pane's extra reverse-video highlights: a `:s///c` confirm match, else the
     /// incsearch pattern being typed in `/`…`?`, else the last search (hlsearch) — F-009 #1. The
     /// search matches are viewport-cached (CachedSearch), not a per-frame full-buffer regex.

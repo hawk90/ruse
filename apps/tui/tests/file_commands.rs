@@ -99,7 +99,8 @@ fn edit_variants() {
         "a\nc\n",
         ":e! dropped the change"
     );
-    ed.keys_then_wait_for(":e new.txt\r", "\"new.txt\" [New]");
+    // `'shortmess'` `F` (the default) gives no file message; nvim's `[New]` is shown without it.
+    ed.keys_then_wait_for(":set shm-=F\r:e new.txt\r", "\"new.txt\" [New]");
     ed.keys(&format!("ihello{ESC}:w\r"));
     // A new file has 'endofline', so it gets a final newline, as in nvim (#1107).
     assert_eq!(read_written(&dir, "new.txt", "hello\n"), "hello\n");

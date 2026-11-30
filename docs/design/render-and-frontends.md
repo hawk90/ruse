@@ -309,6 +309,20 @@ leaves the windows no row is clamped to `rows − 2` when set (nvim's `:set ch=3
 frame, so a smaller screen narrows only the layout. At 0 the bar is the last row and shares it with the
 message, as described next; ruse's 0 is not nvim's (which asks for `<CR>` after every message).
 
+**`'shortmess'` (#1677, D-068, RFC-0027 §2).** `app/shortmess.rs` holds the value (global, default
+`ltToOCF` as nvim, `render.shortmess`) on `Files`, next to the file messages it words. Every nvim v0.12.6
+flag is taken (`ACFIOSTWacfilmnoqrstwx`, the removed `f i n x` too) and `:set` treats it as a flag list (the
+last of a flag given twice is kept); any other character is `E539: Illegal character <x>`. In effect:
+`l` (`3L, 12B` for `3 lines, 12 bytes`), `m` (`[+]` for `[Modified]` in CTRL-G), `r` (`[RO]` for
+`[readonly]` in CTRL-G and the edit message), `w` (`[w]`/`[a]` for `written`/`appended`), `a` (all four),
+`W` (no verb after a write), `F` (no file info when a file is edited or a buffer entered: `:e`, `:e!`, `:b`,
+`:bn`, `:e #`, CTRL-^ and the start file; without it the edit message is nvim's `"f.txt" [readonly][noeol][dos]
+3L, 12B` / `"g.txt" [New]`, and entering a loaded buffer gives CTRL-G's file info), `t` (a too-long file
+message is cut at its start; without it the message waits at the hit-enter prompt) and `I` (no startup line
+`ruse — :q to quit`, ruse's stand-in for nvim's intro screen; a recovery note or a config notice is kept).
+`:r file` follows `l`. The other flags have no effect: ruse gives none of their messages (no search-wrap
+`W`, no search count, no `recording @a`, no completion messages).
+
 **Long messages at `'cmdheight'` 0 (#1222).** The last row is both the status bar and the message area: the
 message follows the mode, name and flags. A message that does not fit in the rest of that row is not cut. It is shown the way
 nvim v0.12.6 shows a message longer than its command line (probed in a PTY at 80x24, `:help hit-enter`):
@@ -334,9 +348,12 @@ yanked`, `3 lines >ed 1 time`, `3 substitutions on 2 lines`) is given only when 
 - At `'cmdheight'` 0 the message shares the row with the bar, so a message that would fit nvim's row, but
   not the space left after a long file name, also asks for `<CR>`.
 - The pager's first page starts at the message, not at the typed command line nvim scrolls up with it; there
-  is no `g<`, `'more'`, or `'shortmess'` flag other than the built-in `t`; `'messagesopt'` `wait:` and
-  `progress:` are checked and kept but ruse always behaves as `hit-enter` (RFC-0027 slices 2–4).
-- A command line closed with `<Esc>` gives back the message it covered; nvim leaves the message row empty.
+  is no `g<` or `'more'`; `'messagesopt'` `wait:` and `progress:` are checked and kept but ruse always behaves
+  as `hit-enter` (RFC-0027 slices 3–4).
+- A command line that closes with no new message (`<Esc>`, CTRL-C, a command that gives none) leaves the
+  message row empty, as nvim's does (#1677); nvim then shows the typed line there, ruse an empty row.
+- Without `'shortmess'` `F`, an edit message too long for the row is cut at its start with `<` (`t`), where
+  nvim cuts it in the middle with `...` (`T`).
 - There is no undo/redo report (`1 more line; before #2  0 seconds ago`), nor the `3 lines changed` /
   `indented` / `filtered` reports of `g~`, `=` and `!`. A Visual put over a charwise selection reports the
   net line change, where nvim counts the lines the put itself added.

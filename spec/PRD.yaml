@@ -618,8 +618,15 @@ features:
     # it takes at most N rows (a last row filling the width adds an empty one), a longer file message is cut
     # at its start to N rows less one cell ('shortmess' t), any other grows over the windows, a blank row
     # above it, to the hit-enter prompt or -- More --; the command line opens on the first message row.
-    # 0 is the shared row as before. Not yet: 'shortmess' (slice 2), output rows, g<, 'more' and the pager
-    # for listings (slice 3), 'messagesopt' wait: (slice 4).
+    # 0 is the shared row as before. Not yet: output rows, g<, 'more' and the pager for listings (slice 3),
+    # 'messagesopt' wait: (slice 4).
+    # #1677 slice 2 (D-068, RFC-0027 §2): 'shortmess' (global, default ltToOCF as nvim, every nvim flag taken,
+    # E539 for any other character; render.shortmess). l m r w a word the file messages (:w, :w >>, :r, the
+    # edit message, CTRL-G), W drops the write verb, F drops the file info of :e, :e!, :b, :bn, :e #, CTRL-^
+    # and the start file (without it nvim's wording: "f.txt" [readonly][noeol][dos] 3L, 12B / "g.txt" [New],
+    # and CTRL-G's info for a loaded buffer), t cuts a too-long file message (without it, hit-enter), I drops
+    # the startup line. The other flags have no effect: ruse gives none of their messages. A command line
+    # closed with no new message leaves the message row empty, as nvim's does.
     # Repoint (D-043): TERM-SYNC-1 -> census nvim.termmode.synchronizedoutput (from #91); the render-
     # architecture / heuristic / post-MVP-graphics ids (TERM-COLOR-1 truecolor, TERM-WIDTH-1 width,
     # TERM-GFX-1/2/3 images) are backlogged; NVIM-UI-2 stays derived via its other UI citer.

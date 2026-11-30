@@ -112,6 +112,11 @@ const fn shell_key(name: &'static str, ty: Ty) -> KeyDef {
     key(name, ty, Scope::User, Merge::Replace, true)
 }
 
+/// A string key the user layers set and a later layer replaces, not locked: most option-backed keys.
+const fn user_str(name: &'static str) -> KeyDef {
+    key(name, Ty::Str, Scope::User, Merge::Replace, false)
+}
+
 const fn int(min: i64, max: i64) -> Ty {
     Ty::Int { min, max }
 }
@@ -217,13 +222,7 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
-    key(
-        "editor.foldopen",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
+    user_str("editor.foldopen"),
     key(
         "editor.sidescroll",
         int(0, 999),
@@ -500,13 +499,7 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
-    key(
-        "render.showbreak",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
+    user_str("render.showbreak"),
     key(
         "render.number",
         Ty::Bool,
@@ -528,21 +521,9 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
-    key(
-        "render.signcolumn",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
+    user_str("render.signcolumn"),
     key("render.list", Ty::Bool, Scope::User, Merge::Replace, false),
-    key(
-        "render.listchars",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
+    user_str("render.listchars"),
     key(
         "render.cursorline",
         Ty::Bool,
@@ -550,13 +531,7 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
-    key(
-        "render.cursorlineopt",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
+    user_str("render.cursorlineopt"),
     key(
         "render.cursorcolumn",
         Ty::Bool,
@@ -564,27 +539,9 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
-    key(
-        "render.colorcolumn",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
-    key(
-        "render.fillchars",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
-    key(
-        "render.foldcolumn",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
+    user_str("render.colorcolumn"),
+    user_str("render.fillchars"),
+    user_str("render.foldcolumn"),
     key(
         "render.smoothscroll",
         Ty::Bool,
@@ -599,6 +556,7 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
+    user_str("render.shortmess"),
     key(
         "files.watcher",
         Ty::Enum(&["native", "poll", "off"]),
@@ -624,41 +582,11 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
-    key(
-        "files.backupdir",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
-    key(
-        "files.backupext",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
-    key(
-        "files.backupcopy",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
-    key(
-        "files.backupskip",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
-    key(
-        "files.patchmode",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
+    user_str("files.backupdir"),
+    user_str("files.backupext"),
+    user_str("files.backupcopy"),
+    user_str("files.backupskip"),
+    user_str("files.patchmode"),
     key("files.write", Ty::Bool, Scope::User, Merge::Replace, false),
     key(
         "files.writeany",
@@ -773,20 +701,8 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
-    key(
-        "emacs.temporary_file_directory",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
-    key(
-        "emacs.small_temporary_file_directory",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
+    user_str("emacs.temporary_file_directory"),
+    user_str("emacs.small_temporary_file_directory"),
     key(
         "emacs.view_read_only",
         Ty::Bool,
@@ -843,13 +759,7 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
-    key(
-        "files.fileformats",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        false,
-    ),
+    user_str("files.fileformats"),
     key(
         "emacs.large_file_warning_threshold",
         int(-1, 9223372036854775807),

@@ -123,6 +123,8 @@ pub(crate) struct Files {
     pub(crate) shell: crate::shell::Shell,
     /// `'scrollback'` (#1847): the global value a new `:terminal` takes, and other buffers' own.
     pub(crate) scrollback: crate::app::set_exec::Scrollback,
+    /// `'shortmess'` (RFC-0027 §2): how the file messages are worded and whether they are given.
+    pub(crate) shortmess: crate::app::shortmess::Shortmess,
 }
 
 impl Files {

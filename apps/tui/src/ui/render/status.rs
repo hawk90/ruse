@@ -14,6 +14,8 @@ pub(super) struct StatusInput<'a> {
     /// The message is a question (it keeps its whole row).
     pub(super) question: bool,
     pub(super) status_serial: u64,
+    /// `'shortmess'` `t`: a file message too long is cut at its start.
+    pub(super) cut_file: bool,
 }
 
 /// The bar's prefix: the mode, the focused buffer's name and flags, the window position and the diagnostic
@@ -86,7 +88,12 @@ fn status_text(
     let shown = if question {
         fit_question(status, usize::from(cols))
     } else {
-        fit(crate::ui::message::width(prefix), status, usize::from(cols))
+        fit(
+            crate::ui::message::width(prefix),
+            status,
+            usize::from(cols),
+            s.cut_file,
+        )
     };
     match shown {
         Shown::Fits => format!("{prefix}{status}"),
@@ -199,7 +206,12 @@ fn message_rows(
             _ => unreachable!("a question is cut to its row"),
         }
     } else {
-        fit_rows(s.status, usize::from(cols), usize::from(layout.msg_rows))
+        fit_rows(
+            s.status,
+            usize::from(cols),
+            usize::from(layout.msg_rows),
+            s.cut_file,
+        )
     };
     match shown {
         Rows::Fit(lines) => {
