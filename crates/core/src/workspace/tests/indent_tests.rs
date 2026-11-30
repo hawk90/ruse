@@ -1,6 +1,7 @@
 //! Indentation and case operators over line spans.
 
 use super::*;
+use crate::editor::{EditorOption, MAX_OPTION_INT, MAX_PUT_BYTES};
 
 /// `SetIndents` (the tree-aware `=` seam) sets each line's leading whitespace to `level × shiftwidth`,
 /// leaves blank lines empty, and is one undo group.
@@ -56,6 +57,82 @@ fn set_indent_cols_sets_columns_or_keeps() {
     assert_eq!(w.focused().doc.bytes(), "if a:\n    x\nelse\n".as_bytes());
     assert_eq!(w.focused().view.cursor().0, 16);
     assert_eq!(w.focused().view.mode(), crate::Mode::Insert);
+}
+
+/// The leading-blank width of each line of the focused buffer.
+fn indent_widths(w: &Workspace) -> Vec<usize> {
+    w.focused()
+        .doc
+        .bytes()
+        .split(|&c| c == b'\n')
+        .map(|l| l.iter().take_while(|&&c| c == b' ' || c == b'\t').count())
+        .collect()
+}
+
+/// #1906: a `set_indents` level whose width does not fit a `usize` (or does but is far past any
+/// interactive indent) is clamped to the put ceiling, the way a put's count is, instead of panicking on
+/// the allocation. The line keeps its text, and one undo restores the buffer.
+#[test]
+fn a_huge_set_indents_level_is_clamped_to_the_ceiling() {
+    for line in [
+        "set_indents 0 1 2305843009213693952",
+        "set_indents 0 1 18446744073709551615 1",
+    ] {
+        let mut w = Workspace::new("a\nb\n".as_bytes().to_vec());
+        w.apply(&Command::from_line(line).unwrap());
+        let widths = indent_widths(&w);
+        assert_eq!(widths[0], MAX_PUT_BYTES, "{line}");
+        assert!(widths[..2].iter().sum::<usize>() <= MAX_PUT_BYTES, "{line}");
+        assert!(w.focused().doc.bytes().ends_with(b"a\nb\n"), "{line}");
+        w.apply(&Command::Undo);
+        assert_eq!(w.focused().doc.bytes(), b"a\nb\n", "{line}");
+    }
+}
+
+/// #1906: an `open_line_indent` level (`o`/`O` with an indenter's level) is clamped to the put ceiling
+/// the same way: the opened line's indent is exactly the ceiling, with no panic on the allocation.
+#[test]
+fn a_huge_open_line_indent_level_is_clamped_to_the_ceiling() {
+    for line in [
+        "open_line_indent above 2305843009213693952",
+        "open_line_indent below 30000000",
+        "open_line_indent split 18446744073709551615",
+    ] {
+        let mut w = Workspace::new("a\n".as_bytes().to_vec());
+        w.apply(&Command::from_line(line).unwrap());
+        let widths = indent_widths(&w);
+        assert_eq!(widths.iter().max(), Some(&MAX_PUT_BYTES), "{line}");
+        assert_eq!(w.focused().view.mode(), crate::Mode::Insert, "{line}");
+    }
+}
+
+/// #1906: with `'shiftwidth'` at its largest (`i32::MAX`), `o` at one indent level opens a line whose
+/// indent is clamped to the put ceiling rather than a 2 GiB one.
+#[test]
+fn o_under_the_largest_shiftwidth_is_clamped_to_the_ceiling() {
+    let mut w = Workspace::new("a\n".as_bytes().to_vec());
+    w.set_option(EditorOption::ShiftWidth(MAX_OPTION_INT));
+    w.apply(&Command::OpenLineIndent {
+        kind: crate::OpenKind::Below,
+        level: 1,
+    });
+    assert_eq!(indent_widths(&w)[1], MAX_PUT_BYTES);
+    assert!(w.focused().doc.bytes().starts_with(b"a\n"));
+}
+
+/// #1906: `set_indent_cols` clamps the same way, over all its lines together: the first line takes the
+/// whole ceiling and the next is left none.
+#[test]
+fn a_huge_set_indent_cols_width_is_clamped_to_the_ceiling() {
+    let mut w = Workspace::new("a\nb\n".as_bytes().to_vec());
+    w.apply(&Command::SetIndentCols {
+        first_line: 0,
+        last_line: 1,
+        cols: vec![Some(usize::MAX), Some(usize::MAX)],
+    });
+    assert_eq!(indent_widths(&w)[..2], [MAX_PUT_BYTES, 0]);
+    w.apply(&Command::Undo);
+    assert_eq!(w.focused().doc.bytes(), b"a\nb\n");
 }
 
 /// `=` reindents lines by the C rules (nvim's `get_c_indent`, #1163: an unclosed `(` takes cino-`(`,

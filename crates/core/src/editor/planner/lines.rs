@@ -3,7 +3,7 @@
 //!
 //! Split out of `planner/mod.rs` (#1392); the items are as they were there.
 
-use super::{beep, edit, hspace_end, indent_cols, mark_line_target, nop, one};
+use super::{beep, edit, hspace_end, indent_cols, mark_line_target, nop, one, MAX_PUT_BYTES};
 use crate::editor::{format, op_landing, want_col, MarkAt, MarkCol, OpMarks, MAXCOL};
 use crate::motion::{self, line_end, line_start, next_grapheme};
 use crate::{BytePos, Command, Edit, EditList, EditorState, GroupHint, Mode, Motion, Plan, Tabs};
@@ -173,6 +173,9 @@ pub(in crate::editor) fn plan_set_indents(
     let insert = st.view.mode == Mode::Insert;
     let cur = st.view.cursor;
     let mut first_cursor = if insert { cur } else { line_starts[first] };
+    // Bounded like a put over many rows ([`MAX_PUT_BYTES`] over all the lines): each indent this sets is
+    // clamped to the width left of the ceiling. An indent takes no more bytes than its columns.
+    let mut budget = MAX_PUT_BYTES;
     #[allow(clippy::needless_range_loop)]
     for li in first..=last {
         let ls = line_starts[li];
@@ -182,7 +185,11 @@ pub(in crate::editor) fn plan_set_indents(
             Vec::new() // blank line → no indent
         } else {
             match cols.get(li - first).copied().unwrap_or(Some(0)) {
-                Some(c) => st.view.indent.rebuilt(&b[ls..fnb], c),
+                Some(c) => {
+                    let ws = st.view.indent.rebuilt(&b[ls..fnb], c.min(budget));
+                    budget = budget.saturating_sub(ws.len());
+                    ws
+                }
                 None => b[ls..fnb].to_vec(), // keep it
             }
         };

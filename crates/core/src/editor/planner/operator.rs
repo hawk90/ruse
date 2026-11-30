@@ -210,7 +210,8 @@ fn plan_indent_set(st: &EditorState, cur: usize, hint: GroupHint, cmd: &Command)
             levels,
         } => {
             let sw = st.view.indent.shift_width();
-            let cols: Vec<Option<usize>> = levels.iter().map(|l| Some(l * sw)).collect();
+            let cols: Vec<Option<usize>> =
+                levels.iter().map(|l| Some(l.saturating_mul(sw))).collect();
             plan_set_indents(st, *first_line, *last_line, &cols, hint)
         }
         Command::SetIndentCols {

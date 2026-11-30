@@ -34,11 +34,13 @@ impl EditorState {
     }
 
     /// The leading whitespace for an indent of `level` shiftwidths, in the configured style (spaces, or
-    /// tabs at the tabstop plus a spaces remainder) — Vim's `set_indent(level * sw)`.
+    /// tabs at the tabstop plus a spaces remainder) — Vim's `set_indent(level * sw)`. The width is clamped to
+    /// [`super::MAX_PUT_BYTES`], as a put's count is (#1906).
     pub(super) fn indent_for_level(&self, level: usize) -> Vec<u8> {
+        let sw = self.view.indent.shift_width();
         self.view
             .indent
-            .whitespace(level * self.view.indent.shift_width())
+            .whitespace(level.saturating_mul(sw).min(super::MAX_PUT_BYTES))
     }
 
     /// The effective shiftwidth in columns (see [`View::shift_width`]).

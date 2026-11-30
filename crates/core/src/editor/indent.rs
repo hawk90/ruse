@@ -8,6 +8,7 @@
 //! A line that continues a `'comments'` leader (`'formatoptions'` `r`/`o`, #618) takes its leader from
 //! [`super::format::open_leader`] instead; the planner tries that first.
 
+use super::MAX_PUT_BYTES;
 use super::{IndentConfig, IndentStyle};
 use crate::cells::Tabs;
 use crate::pos::raw::{line_end, line_start};
@@ -147,7 +148,9 @@ impl IndentConfig {
 
     /// The whitespace a CHANGED indent of `cols` columns gets, over the line's current leading whitespace
     /// `old`: [`IndentConfig::keeping`] under `'preserveindent'`, else rebuilt in the configured style.
+    /// `cols` is clamped to [`MAX_PUT_BYTES`], as a put's count is.
     pub(super) fn rebuilt(self, old: &[u8], cols: usize) -> Vec<u8> {
+        let cols = cols.min(MAX_PUT_BYTES);
         if self.preserveindent {
             self.keeping(old, cols)
         } else {
