@@ -3,12 +3,17 @@
 !c
 !echo hi
 !ls
+!true
 "x
 "x|2d
 #2
 $
 $-5,$d
 $;-2d
+$iput ='a\|b'
+$pu ='a\|b'
+$pu ='a\|b'|1d
+$pu! ='x'|1d
 $put
 $put =''
 $put ='z'
@@ -40,6 +45,7 @@ $r ins.txt
 %normal vl
 %normal vlx
 %nu
+%p
 %p #
 %retab
 %s
@@ -217,6 +223,7 @@ $r ins.txt
 2+3-2d
 2,$d
 2,/a/d
+2,1d<C-v>
 2,1d|2d
 2,1d|3d
 2,1d|3d<C-v>
@@ -493,6 +500,9 @@ ascii
 b 0
 b 3
 b foo
+b zq613<C-a><Home>s/^/<End>/
+b zq613<Tab><Home>s/^/<End>/
+b zq613<Tab><Tab><Home>s/^/<End>/
 b#
 b0
 b1
@@ -602,6 +612,8 @@ e ++enc=latin1 {}
 e ++ff=mac
 e src/main.rs
 e x | wri<Tab><Home>s/^/<End>/
+e zq613a
+e zq613b
 e {name}
 e {r}dir/foo.txt
 e {r}sub/a1
@@ -630,6 +642,7 @@ ene
 enew
 exe "normal i\<C-r>z\<Esc>"
 f
+f<Tab><Home>s/^/<End>/
 file x
 file x y
 filt /b/ %p|d
@@ -651,6 +664,8 @@ folddoopen s/L/X/
 foldopen
 foo
 foo|2d
+full
+full,full
 g!/b/d
 g/./j|s/^/-/
 g/./m-2
@@ -697,6 +712,7 @@ g/a/s/1/X/|>|d
 g/a/s/1/X/|d
 g/a/s/\n/-/
 g/a/s/a/X/n
+g/a/s/a/b/c|$d
 g/a/s/b/Y/
 g/a/s/zzz/X/|d
 g/a/s/zzz/y/
@@ -721,6 +737,7 @@ g/b/ka
 g/b/m$
 g/b/m0
 g/b/nu
+g/b/p
 g/b/s//X/
 g/b/s/a/X/
 g/b/t.
@@ -793,6 +810,7 @@ keex
 kfoo
 l
 l2
+lastused
 lat 1
 lat 5
 later
@@ -807,6 +825,7 @@ lmap a b c
 lmap a б
 lmap ab cd
 lmapx
+longest
 ls
 lunmap a
 lunmapx
@@ -1292,6 +1311,24 @@ set invet
 set invic
 set js
 set js tw=40
+set lin<C-x><Home>s/^/<End>/
+set lin<C-z><C-z><Home>s/^/<End>/
+set lin<C-z><Home>s/^/<End>/
+set lin<C-z><Tab><Home>s/^/<End>/
+set lin<S-Tab><Home>s/^/<End>/
+set lin<Tab><C-e><Home>s/^/<End>/
+set lin<Tab><C-e>X<Home>s/^/<End>/
+set lin<Tab><C-n><Home>s/^/<End>/
+set lin<Tab><Home>s/^/<End>/
+set lin<Tab><Left>X<Home>s/^/<End>/
+set lin<Tab><Right><Home>s/^/<End>/
+set lin<Tab><Right><Right><Home>s/^/<End>/
+set lin<Tab><Tab><C-e><Home>s/^/<End>/
+set lin<Tab><Tab><Home>s/^/<End>/
+set lin<Tab><Tab><Tab><Home>s/^/<End>/
+set lin<Tab><Tab><Tab><Tab><Home>s/^/<End>/
+set lin<Tab><Tab><Tab><Tab><Tab><Home>s/^/<End>/
+set lin<Tab>e<BS><Tab><Home>s/^/<End>/
 set lisp
 set lisp noai ts=8 sw=4 et
 set lisp sw=4 lispwords+=myform et
@@ -1306,6 +1343,7 @@ set mod
 set mod?
 set modified?
 set mopt?
+set more?
 set noai
 set nobin
 set noeol
@@ -1320,6 +1358,7 @@ set nolisp
 set noma
 set nomod
 set nomodifiable
+set nomore
 set nonu<C-d><Home>s/^/<End>/
 set nonu<Tab><Home>s/^/<End>/
 set noro
@@ -1331,6 +1370,7 @@ set nosuchoption
 set nosw
 set noswf
 set notop
+set nowmnu
 set nowrap
 set nowrapscan
 set nows
@@ -1350,6 +1390,7 @@ set nu<Tab>X<Home>s/^/<End>/
 set numb<C-l><Home>s/^/<End>/
 set number
 set numberX<Left><Tab><C-y><Home>s/^/<End>/
+set numberw<Tab><Home>s/^/<End>/
 set patchmode=.orig backupext=.orig
 set patchmode=~
 set pm=.orig
@@ -1637,9 +1678,41 @@ set vts=
 set vts=0
 set wa?
 set wb?
+set wc=26
+set wc=<C-z><Home>s/^/<End>/
+set wc=<Tab><Home>s/^/<End>/
+set wc=<lt>C-z>
+set wc=<lt>CR>
+set wc=<lt>x>
+set wc=^Z
+set wc=foo
+set wcm=<Tab><Home>s/^/<End>/
+set wcm=<lt>C-x>
+set wild<C-a><Home>s/^/<End>/
+set wild<Tab><Home>s/^/<End>/
+set wild<Tab><Tab><Home>s/^/<End>/
+set wim+=<C-a><Home>s/^/<End>/
+set wim+=full
+set wim-=<C-a><Home>s/^/<End>/
+set wim-=l<C-a><Home>s/^/<End>/
+set wim=
+set wim=<C-a><Home>s/^/<End>/
+set wim=<Tab><Home>s/^/<End>/
+set wim=<Tab><Tab><Home>s/^/<End>/
+set wim=foo
+set wim=full,full
+set wim=full,full,full,full,full
+set wim=full,l<C-a><Home>s/^/<End>/
+set wim=l<C-a><Home>s/^/<End>/
+set wim=lastused
+set wim=lastused,full
+set wim=longest
+set wim=longest,full
+set wim=longest,list
 set wm=70
 set wm=74
 set wm?
+set wmnu=<Tab><Home>s/^/<End>/
 set write?
 set ws
 set {opt}

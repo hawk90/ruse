@@ -37,6 +37,10 @@ pub(crate) struct Confirm {
     /// The rests of the `:` lines the loop stopped, innermost first (RFC-0033 § 5.3): they run when the
     /// loop ends, whatever the answers were.
     pub(crate) pending: Vec<String>,
+    /// The loop was started by a `:g` payload. ruse cannot resume a `:g` after the loop (#1978), so the loop
+    /// ends the whole command line, as before RFC-0033 slice 1b: no rest is kept, rather than running one
+    /// half-way, outside the `:g`.
+    pub(crate) in_global: bool,
 }
 
 impl Confirm {
@@ -52,6 +56,7 @@ impl Confirm {
             ex,
             from,
             pending: Vec::new(),
+            in_global: false,
         }
     }
 }

@@ -343,6 +343,9 @@ rest. When a frame has to stop for input, its rest moves into the object that st
     remaining keys still run (`:normal :2,1d|3d^My` swaps, runs `3d`, then the keys after `y`). A prompt the
     keys leave unanswered is declined by the pass's closing `<Esc>`, as `n`.
   - Inside a `:g`, nvim does not ask at all: a backwards range is `E16: Invalid range`.
+  - A `:s///c` loop inside a `:g` keeps prompting for each remaining match and runs the payload's rest after
+    each, inside the `:g`. ruse cannot resume a `:g` after the loop yet (#1978), so a loop a `:g` started
+    keeps no rest at all (the behaviour before slice 1b) rather than running one once, outside the `:g`.
   - `CTRL-C` typed into the `:s///c` loop acts as `q` (the rest runs). A real interrupt (`got_int`) is not
     observable through the headless oracle; ruse leaves the loop's `CTRL-C` as before.
   - `ChangedPrompt` (`'confirm'` dialog) could not be measured headless (the dialog does not read the fed

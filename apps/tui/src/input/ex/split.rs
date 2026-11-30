@@ -202,11 +202,18 @@ fn split_sort(cmd: &str, arg_at: usize) -> (String, Option<String>) {
 /// nvim's `separate_nextcmd` for a `TRLBAR` command whose argument starts at byte `arg_at`: the command
 /// ends at an unescaped `|`, a newline, or a `"` (a comment, unless `NOTRLCOM`). A `\` before a `|` is
 /// removed and the `|` stays in the argument; a command that takes no free text (no `EXTRA`) ignores the
-/// argument from that `|` on, as nvim's trailing-text check does. `CTRL-V` quotes the next char (and stays
-/// for a `CTRLV`/`XFILE` command; otherwise it is removed).
+/// argument from that `|` on, as nvim's trailing-text check does — except a `REGSTR` command given the `=`
+/// register (`:put ='a\|b'`), whose expression is the rest of the argument, `|` included. `CTRL-V` quotes
+/// the next char (and stays for a `CTRLV`/`XFILE` command; otherwise it is removed).
 fn separate_nextcmd(cmd: &str, arg_at: usize, flags: u32) -> (String, Option<String>) {
     let keep_ctrl_v = flags & (flag::CTRLV | flag::XFILE) != 0;
     let comments = flags & flag::NOTRLCOM == 0;
+    let expr_register = flags & flag::REGSTR != 0
+        && cmd[arg_at..]
+            .trim_start_matches('!')
+            .trim_start()
+            .starts_with('=');
+    let takes_text = flags & flag::EXTRA != 0 || expr_register;
     let mut piece = cmd[..arg_at].to_string();
     let mut ignored = false;
     let mut chars = cmd[arg_at..].char_indices().peekable();
@@ -225,7 +232,7 @@ fn separate_nextcmd(cmd: &str, arg_at: usize, flags: u32) -> (String, Option<Str
             }
             '\\' if matches!(chars.peek(), Some((_, '|'))) => {
                 chars.next();
-                if flags & flag::EXTRA == 0 {
+                if !takes_text {
                     ignored = true;
                 } else if !ignored {
                     piece.push('|');

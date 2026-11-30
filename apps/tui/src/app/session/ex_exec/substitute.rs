@@ -255,7 +255,10 @@ impl Session {
                     Some(Vec::new()),
                 );
                 let from = ws.focused().view.cursor().0;
-                *confirm = Some(Confirm::new(subs, ex, from));
+                let mut c = Confirm::new(subs, ex, from);
+                // Inside a `:g` the loop ends the `:g` (#1978 is the resume), so no rest may run after it.
+                c.in_global = *global_busy;
+                *confirm = Some(c);
             }
             Err(e) => status.error(crate::app::dispatch::invalid_command_msg(&e)),
         }

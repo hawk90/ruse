@@ -52,6 +52,10 @@ const INTENDED: &[(&str, &str)] = &[
         "d\\|d",
         "N9: `\\|` is part of `:d`'s argument, which it ignores",
     ),
+    (
+        "$iput ='a\\|b'",
+        "N9: `\\|` is a `|` in the `=` expression (`:iput` is still unknown)",
+    ),
 ];
 
 /// The parsed commands of `pieces`, as the session runs them: modifiers stripped, empty commands
@@ -104,11 +108,15 @@ fn the_data_changing_rows_are_fixed() {
     );
     assert_eq!(next_command("foo|2d"), ("foo|2d".into(), None));
     assert_eq!(next_command("2y \"|put"), ("2y ".into(), None));
-    for (keys, want) in [
-        (":silent! foo|2d<CR>", "a\nb\nc"),
-        (":2y \"|put<CR>", "a\nb\nc"),
+    for (text, keys, want) in [
+        ("a\nb\nc", ":silent! foo|2d<CR>", "a\nb\nc"),
+        ("a\nb\nc", ":2y \"|put<CR>", "a\nb\nc"),
+        ("a\nb\nc", ":$pu ='a\\|b'|1d<CR>", "b\nc\na|b"),
+        // A `:s///c` loop a `:g` started ends the `:g` with no rest run, as before slice 1b (#1978 is
+        // the resume): never the rest once, outside the `:g`.
+        ("ax\nb\nax\nz", ":g/a/s/a/b/c|$d<CR>yy", "bx\nb\nax\nz"),
     ] {
-        let mut h = crate::headless::Headless::vim("a\nb\nc");
+        let mut h = crate::headless::Headless::vim(text);
         h.keys(keys);
         assert_eq!(h.text().trim_end_matches('\n'), want, "{keys}");
     }
@@ -156,6 +164,12 @@ fn commands_end_where_nvim_ends_them() {
     // `:@"` runs a register; ruse's own commands split at `|` as before.
     assert_eq!(split("@\"|d"), ["@\"", "d"]);
     assert_eq!(split("fmt|d"), ["fmt", "d"]);
+    // The `=` register takes the rest of `:put`'s argument as its expression: `\|` is a `|` in it, not the
+    // end of what `:put` reads (nvim v0.12.6: `:$pu ='a\|b'` appends `a|b`).
+    assert_eq!(split("$pu ='a\\|b'"), ["$pu ='a|b'"]);
+    assert_eq!(split("$pu ='a\\|b'|1d"), ["$pu ='a|b'", "1d"]);
+    assert_eq!(split("$iput ='a\\|b'"), ["$iput ='a|b'"]);
+    assert_eq!(split("pu! ='x'|1d"), ["pu! ='x'", "1d"]);
     // Latin-1 chars (a raw byte, #1642) end a command word and are never a separator.
     assert_eq!(split("d\u{e9}|d"), ["d\u{e9}", "d"]);
     assert_eq!(split("s/\u{ff}/x/|d"), ["s/\u{ff}/x/", "d"]);

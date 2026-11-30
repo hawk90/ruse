@@ -171,7 +171,10 @@ impl Session {
         } else if let Some(prompt) = &mut self.changed_prompt {
             prompt.pending.extend(rests);
         } else if let Some(c) = &mut self.confirm {
-            c.pending.extend(rests);
+            // A loop a `:g` started drops every rest (see `Confirm::in_global`, #1978).
+            if !c.in_global {
+                c.pending.extend(rests);
+            }
         } else {
             return false;
         }

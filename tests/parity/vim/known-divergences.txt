@@ -64,3 +64,7 @@ v_put_marks_line_line_undo # #1654: '] after undoing a linewise Visual put of a 
 # #1613: fixtures for '] on a multibyte char that observe other marks; '[ '] verify.
 i1613_gp_char_wide # #1665: '. after a charwise gp at a line's end: nvim leaves it at the put's start (col 8), ruse on the cursor gp left past the line's end (col 11)
 i1613_ygn_wide # #1665: '< '> and visualmode() after ygn: nvim's gn selects the match in Visual mode, so the yank leaves the Visual marks; ruse's gn yank sets none
+
+# #609 slice 1b: a :s///c loop started by :g ends the :g and drops the line's rest (parent behaviour kept).
+i609_global_confirm_rest_yy # #1978: nvim prompts for every :g match and runs the payload's rest after each (bx b); ruse's :g stops at the first confirm loop and keeps no rest (bx b ax z)
+i609_iput_expr_escaped_bar # #609: :iput is not implemented yet (RFC-0033 slice 4a); the fixture pins that its `=` expression keeps `\|` as `|`
