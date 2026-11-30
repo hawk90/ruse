@@ -328,8 +328,8 @@ directory), not a returned `write()`.
       (<name> shortened to keep the whole within NAME_MAX), O_WRONLY|O_CREAT|O_EXCL, mode 0600 initially,
       a fresh <rand> on EEXIST; a user's file of any name is never removed. EACCES/EROFS on an existing
       target → IN PLACE.
-4. write encoded bytes (fileformat/EOL, then the fileencoding (RFC-0025, persist/codec.rs; from its
-      slice 2 an unencodable character fails the write before step 3), then the optional BOM — TEXT-19,
+4. write encoded bytes (fileformat/EOL, then the fileencoding (RFC-0025, persist/codec.rs; an
+      unencodable character fails the write with E513 before step 1), then the optional BOM — TEXT-19,
       VIM-STATE); handle no-trailing-newline ('binary'/'noeol') exactly.
 5. fchown temp to the captured uid/gid when they differ (EPERM → IN PLACE); fchmod to the captured mode;
       copy every xattr (on Linux this includes the POSIX ACL; a value that cannot be set → IN PLACE).
@@ -441,6 +441,19 @@ buffer of such a file comes back with its format; a journal a 1.0 build wrote st
 1.2 (RFC-0025 §7, RFC-0023 Amendment 2) adds the file's encoding to the same records; a 1.0 or 1.1 journal
 recovers with the default encoding (UTF-8, invalid bytes kept), which is what those builds wrote. The startup file is not asked about with the Emacs
 large-file question (the question needs the session, which starts after the file is read).
+
+**File encodings (v0.2.9, RFC-0025 slice 2, #1673; `persist/codec.rs`, `persist/fenc.rs`).** A read decodes
+the file in the first `'fileencodings'` entry that reads it exactly (`files.fileencodings`, default
+`ucs-bom,utf-8`, also for the start file: the config is read for it before the session exists), or in the
+one `++enc=` forces; a file no entry takes reads as UTF-8 with its invalid bytes kept and `'fenc'` empty.
+A byte a forced read cannot decode, and a multi-byte sequence that does not encode back to its bytes, is kept
+as it is (`++bad=keep`, or `drop` / `{c}`), so an unmodified buffer always writes its file back (F-008); a
+forced read whose kept bytes would not survive the write is not converted (`[NOT converted]`). The read
+message carries nvim's `[converted]`, `[ILLEGAL BYTE in line N]` and `[converted][CONVERSION ERROR in line N]`;
+the write report starts with `[converted]`, and the status line flags the encoding (`[latin1]`). `'fenc'` is
+per buffer (`:set fenc=` modifies, E474 for a name outside the table, E21 in a `'nomodifiable'` buffer;
+`:setglobal fenc=` / `files.fileencoding` for new buffers). `:w ++enc=` writes one file in that encoding.
+A character the encoding cannot hold fails every write with E513 before any file is opened.
 
 ### 4. Three-way crash recovery
 

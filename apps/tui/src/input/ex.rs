@@ -341,12 +341,49 @@ pub enum FileFormatOpt {
     Mac,
 }
 
-/// The `++opt` arguments of a file command (`:help ++opt`): `++ff` and `++bin` / `++nobin`.
+/// The `++opt` arguments of a file command (`:help ++opt`): `++ff`, `++bin` / `++nobin`, `++enc` and `++bad`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct FileOpts {
     pub ff: Option<FileFormatOpt>,
     /// `++bin` (`Some(true)`) / `++nobin` (`Some(false)`): read or write with `'binary'` on or off (#619).
     pub bin: Option<bool>,
+    /// `++enc=`: read or write in this encoding (RFC-0025 §3, §4.2), as typed; the command looks it up.
+    pub enc: Option<EncName>,
+    /// `++bad=`: what a read does with a byte it cannot decode; ignored on a write (nvim).
+    pub bad: Option<BadOpt>,
+}
+
+/// A `++enc=` name as typed (at most 31 bytes, longer than any encoding name). The file command looks it up
+/// in the encoding table and gives E474 for a name it lacks (RFC-0025 §2.2); the parser does not know
+/// encodings.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct EncName {
+    bytes: [u8; 31],
+    len: u8,
+}
+
+impl EncName {
+    /// `name`, or `None` when it is longer than 31 bytes.
+    #[must_use]
+    pub fn new(name: &str) -> Option<EncName> {
+        let len = u8::try_from(name.len()).ok().filter(|&n| n <= 31)?;
+        let mut bytes = [0u8; 31];
+        bytes[..name.len()].copy_from_slice(name.as_bytes());
+        Some(EncName { bytes, len })
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+}
+
+/// `++bad=` (`:help ++bad`): keep the byte, drop it, or put this single-byte character in its place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BadOpt {
+    Keep,
+    Drop,
+    Char(u8),
 }
 
 /// A parsed `:e[dit][!] [++opt] [+cmd] [{file}]` (#610).

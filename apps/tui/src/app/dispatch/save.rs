@@ -8,13 +8,16 @@ use crate::persist;
 
 /// The bytes a write of `buffer` puts on disk for a file read as `fmt`: the final newline a buffer with
 /// `'endofline'` (or `:set fixeol`) always gets (#1107), then the file's BOM and line endings (F-008 #2).
-/// `ruse --replay` prints the same image of the replayed buffer, so it equals what `:w` wrote (#690).
+/// `ruse --replay` prints the same image of the replayed buffer, so it equals what `:w` wrote (#690). A
+/// character the file's encoding cannot hold is `E513` (RFC-0025 §4.1).
 pub(crate) fn disk_image(
     fmt: persist::encoding::FileFormat,
     buffer: &[u8],
     w: &crate::app::write_opts::WriteOptions,
-) -> Vec<u8> {
-    w.encode(buffer, fmt).disk
+) -> Result<Vec<u8>, String> {
+    w.encode(buffer, fmt)
+        .map(|e| e.disk)
+        .map_err(persist::fenc::e513)
 }
 
 /// Returns whether the focused buffer reached disk.
@@ -35,7 +38,14 @@ pub(crate) fn save(ws: &mut Workspace, files: &Files, status: &mut Status) -> bo
     }
     // Restore the original encoding/line-endings (F-008 #2) with the final newline the write options add,
     // then write durably (fsync + rename, #1) under the backup policy (#619).
-    let enc = files.write.encode(ws.focused().doc.bytes(), bf.fmt);
+    // A character the encoding cannot hold fails the write before any file is touched (E513).
+    let enc = match files.write.encode(ws.focused().doc.bytes(), bf.fmt) {
+        Ok(enc) => enc,
+        Err(u) => {
+            status.error(persist::fenc::e513(u));
+            return false;
+        }
+    };
     let bytes = &enc.disk;
     // A command-driven write is never forced: a read-only file is `E505`, as nvim's `ZZ` is, and a file
     // changed on disk since ruse read or saved it is not overwritten (RFC-0023 §8).

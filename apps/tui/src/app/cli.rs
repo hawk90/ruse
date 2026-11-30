@@ -307,7 +307,9 @@ fn replay(args: &[String]) -> ExitCode {
     };
     // The file is read as the editor opens it (F-008): the trace starts from the buffer, without the BOM
     // and with LF line endings, and the result is printed as `:w` writes it back (#690).
-    let fmt = FileFormat::detect(&raw);
+    // It is decoded with the default `'fileencodings'` (RFC-0025 §3).
+    let w = crate::app::write_opts::WriteOptions::default();
+    let mut fmt = w.read_format(&raw);
     let buffer = fmt.to_buffer(&raw);
     let replayed = match trace.replay(&buffer) {
         // A trace recorded before RFC-0024 started from a file without a final newline as it was, not
@@ -317,11 +319,26 @@ fn replay(args: &[String]) -> ExitCode {
         }
         r => r,
     };
-    match replayed {
-        Ok(st) => {
-            let _ = io::stdout().write_all(&disk_image(fmt, st.bytes(), &Default::default()));
-            ExitCode::SUCCESS
+    // One recorded before RFC-0025 slice 2 started from the raw bytes of a file it now decodes (a BOM
+    // UTF-16 file): replay from them, and write them back as they were.
+    let replayed = match replayed {
+        Err(ruse_core::TraceError::HashMismatch { .. }) if !fmt.encoding.is_utf8() => {
+            fmt = FileFormat::detect(&raw);
+            trace.replay(&fmt.to_buffer(&raw))
         }
+        r => r,
+    };
+    match replayed {
+        Ok(st) => match disk_image(fmt, st.bytes(), &w) {
+            Ok(image) => {
+                let _ = io::stdout().write_all(&image);
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("ruse: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Err(e) => {
             eprintln!("ruse: replay failed: {e:?}");
             ExitCode::FAILURE

@@ -217641,6 +217641,141 @@
       }
     },
     {
+      "name": "fenc_1673_set_latin1",
+      "lines": [
+        "café"
+      ],
+      "keys": ":set fenc=latin1<CR>",
+      "expect": {
+        "text": [
+          "café"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "fenc_1673_nomodifiable",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":setl noma<CR>:set fenc=latin1<CR>",
+      "expect": {
+        "text": [
+          "abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E21",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "fenc_1673_setlocal_nomodifiable",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":setl noma<CR>:setl fenc=latin1<CR>",
+      "expect": {
+        "text": [
+          "abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E21",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "fenc_1673_setglobal_nomodifiable",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":setl noma<CR>:setglobal fenc=latin1<CR>",
+      "expect": {
+        "text": [
+          "abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "fenc_1673_fencs_unknown_kept",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":set fencs=ucs-bom,bogus,latin1<CR>",
+      "expect": {
+        "text": [
+          "abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
       "name": "increment_fuzz_1714_after_o",
       "lines": [
         "🇰🇷漢字"

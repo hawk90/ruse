@@ -1,0 +1,11 @@
+# #1673 (RFC-0025 slice 2): 'fileencoding' and 'fileencodings' as the oracle can show them. Its buffer has no
+# file, so these are the option errors: `:set fenc=` in a 'nomodifiable' buffer is E21 (the RFC's open
+# question), `:setglobal fenc=` is not, and nvim keeps any 'fencs' with an unknown name. nvim also takes an
+# unknown 'fenc' name, which ruse refuses with E474 (RFC-0025 §2.2, a recorded divergence: it has no iconv), so
+# that case is not a fixture. The reads, writes and messages are measured on files with
+# `nvim --clean --headless` and covered by apps/tui/tests/file_encodings.rs.
+{"name": "fenc_1673_set_latin1", "lines": ["café"], "keys": ":set fenc=latin1<CR>"}
+{"name": "fenc_1673_nomodifiable", "lines": ["abc"], "keys": ":setl noma<CR>:set fenc=latin1<CR>"}
+{"name": "fenc_1673_setlocal_nomodifiable", "lines": ["abc"], "keys": ":setl noma<CR>:setl fenc=latin1<CR>"}
+{"name": "fenc_1673_setglobal_nomodifiable", "lines": ["abc"], "keys": ":setl noma<CR>:setglobal fenc=latin1<CR>"}
+{"name": "fenc_1673_fencs_unknown_kept", "lines": ["abc"], "keys": ":set fencs=ucs-bom,bogus,latin1<CR>"}

@@ -30,6 +30,8 @@ pub(crate) fn config_key(opt: Opt) -> Option<&'static str> {
         Opt::AutoWriteAll => "editor.autowriteall",
         Opt::AutoRead => "editor.autoread",
         Opt::FileFormats => "files.fileformats",
+        Opt::FileEncodings => "files.fileencodings",
+        Opt::FileEncoding => "files.fileencoding",
         Opt::SwapFile => "files.swapfile",
         Opt::UpdateCount => "files.updatecount",
         Opt::UndoLevels => "editor.undolevels",
@@ -100,12 +102,27 @@ pub(crate) fn config_key(opt: Opt) -> Option<&'static str> {
     })
 }
 
+/// The level a config value is installed at: both copies (`:set`), except `files.fileencoding`, which is
+/// `:setglobal fenc=` (the encoding of new buffers): installing it in the focused buffer would change how
+/// its file is written (RFC-0025 §4.2).
+fn config_level(opt: Opt) -> OptionLevel {
+    if opt == Opt::FileEncoding {
+        OptionLevel::Global
+    } else {
+        OptionLevel::Both
+    }
+}
+
 /// A config value as the option's value (`editor.indent_style = "space"` is `'expandtab'`). A string
 /// option's value passes the check `:set` gives it (`editor.formatoptions = "xyz"` is ignored, E539).
 fn option_value(opt: Opt, v: &crate::config::Value) -> Option<OptVal> {
     use crate::config::Value;
     match (opt, v) {
         (Opt::ExpandTab, Value::Str(s)) => Some(OptVal::Bool(s == "space")),
+        // A name the encoding table lacks is ignored, as `:set fenc=` refuses it (E474).
+        (Opt::FileEncoding, Value::Str(s)) => crate::persist::codec::FileEncoding::from_name(s)
+            .ok()
+            .map(|e| OptVal::Text(e.name().into())),
         (_, Value::Str(s)) if matches!(opt_def(opt).kind, OptKind::Text { .. }) => {
             let def = opt_def(opt);
             let raw = crate::input::set_cmd::RawVal::Str(s.clone());
@@ -208,7 +225,7 @@ pub(crate) fn apply_config_keys(
             .and_then(|e| Some((e, option_value(def.opt, &e.value)?)));
         match found {
             Some((e, v)) => {
-                host.put(def.opt, OptionLevel::Both, v);
+                host.put(def.opt, config_level(def.opt), v);
                 host.sources.insert(
                     def.opt,
                     OptSource::Config {
@@ -220,7 +237,7 @@ pub(crate) fn apply_config_keys(
             }
             None => {
                 if host.sources.remove(&def.opt).is_some() {
-                    host.put(def.opt, OptionLevel::Both, default_of(def));
+                    host.put(def.opt, config_level(def.opt), default_of(def));
                 }
             }
         }

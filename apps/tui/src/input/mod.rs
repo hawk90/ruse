@@ -801,9 +801,9 @@ pub use ex_extra::{FileCmd, PrintFlags, StartKind, ZSpec};
 // `GlobalPayload` is referenced by the non-test dispatch/run-loop (routing `:g/pat/normal` vs `d`/`s`) and
 // by the integration scenarios that drive `:g` directly, so it is part of the input surface like `Ex`.
 pub use ex::{
-    expand_bang, expand_filename, parse_ex, split_bar, BufTarget, EditSpec, Ex, ExpandError,
-    FileFormatOpt, FileNames, FileOpts, FoldMethod, GlobalPayload, ReadSource, WriteSpec,
-    WriteTarget,
+    expand_bang, expand_filename, parse_ex, split_bar, BadOpt, BufTarget, EditSpec, EncName, Ex,
+    ExpandError, FileFormatOpt, FileNames, FileOpts, FoldMethod, GlobalPayload, ReadSource,
+    WriteSpec, WriteTarget,
 };
 #[cfg(test)]
 pub(crate) use ex::{parse_substitute, GlobalSpec, SubSpec};

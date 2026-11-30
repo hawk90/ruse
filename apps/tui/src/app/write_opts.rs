@@ -17,6 +17,7 @@ use ruse_core::DocumentId;
 
 use crate::persist::atomic::{self, Copy};
 use crate::persist::backup::{self, Copying, DeleteOld, VersionControl};
+use crate::persist::codec::{Bad, Unencodable};
 use crate::persist::encoding::FileFormat;
 
 /// Emacs's `require-final-newline` / `mode-require-final-newline`.
@@ -331,6 +332,10 @@ pub(crate) struct WriteOptions {
     pub fileformats: String,
     /// The global `'fileformat'`: a read under an empty `'fileformats'`, and a buffer without a file.
     pub fileformat: crate::persist::encoding::Eol,
+    /// `'fileencodings'`: the encodings a read tries, in order (RFC-0025 §3).
+    pub fileencodings: String,
+    /// The global `'fileencoding'`: the encoding of a buffer without a file, and of a new file.
+    pub fileencoding: crate::persist::codec::FileEncoding,
     /// `ruse -b` (nvim's `-b`): every file is read with `'binary'`.
     pub binary_mode: bool,
     /// `'textwidth'`, `'wrapmargin'` and `'expandtab'` as they were before `:set binary` zeroed them.
@@ -366,6 +371,8 @@ impl WriteOptions {
             nofile_fmt: HashMap::new(),
             fileformats: "unix,dos".into(),
             fileformat: crate::persist::encoding::Eol::Lf,
+            fileencodings: crate::persist::fenc::DEFAULT_FENCS.into(),
+            fileencoding: crate::persist::codec::FileEncoding::default(),
             binary_mode: false,
             bin_saved: None,
             updatecount: crate::persist::journal::SYNC_EVERY,
@@ -471,18 +478,28 @@ impl WriteOptions {
     /// line-terminated (RFC-0024), so its final newline is written only when the write policy asks for one
     /// ([`WriteOptions::add_final_newline`]); the emptied buffer writes nothing. `text` is the whole
     /// buffer, or a range that ends at its last line; a range that ends earlier is whole lines, see
-    /// [`WriteOptions::encode_lines`].
-    pub(crate) fn encode(&self, text: &[u8], fmt: FileFormat) -> Encoded {
+    /// [`WriteOptions::encode_lines`]. A character `'fenc'` cannot hold fails the write (`E513`, RFC-0025
+    /// §4.1) before any file is touched.
+    pub(crate) fn encode(&self, text: &[u8], fmt: FileFormat) -> Result<Encoded, Unencodable> {
         self.encode_as(text, fmt, self.add_final_newline(fmt))
     }
 
     /// [`WriteOptions::encode`] for a range that ends before the buffer's last line: every line keeps its
     /// newline, whatever `'endofline'` says (nvim: `:1w part` of `a\nb` without `'eol'` writes `a\n`).
-    pub(crate) fn encode_lines(&self, text: &[u8], fmt: FileFormat) -> Encoded {
+    pub(crate) fn encode_lines(
+        &self,
+        text: &[u8],
+        fmt: FileFormat,
+    ) -> Result<Encoded, Unencodable> {
         self.encode_as(text, fmt, true)
     }
 
-    fn encode_as(&self, text: &[u8], fmt: FileFormat, final_newline: bool) -> Encoded {
+    fn encode_as(
+        &self,
+        text: &[u8],
+        fmt: FileFormat,
+        final_newline: bool,
+    ) -> Result<Encoded, Unencodable> {
         let mut source = text.to_vec();
         // The newline is added before `to_disk`, so a CRLF file gets `\r\n`. A buffer is line-terminated
         // (RFC-0024), but the emptied buffer's typed text is not until the Document keeps the newline.
@@ -494,15 +511,12 @@ impl WriteOptions {
             final_newline,
             ..fmt
         }
-        .to_disk(&source)
-        // RFC-0025 slice 1: every buffer has the default encoding, which holds any text. Slice 2 gives
-        // buffers an encoding and refuses the write here instead (E513, §4.1).
-        .expect("the default encoding encodes every text");
-        Encoded {
+        .to_disk(&source)?;
+        Ok(Encoded {
             noeol: !final_newline && !source.is_empty(),
             source,
             disk,
-        }
+        })
     }
 
     /// The bytes of `text` (the whole buffer, or a range ending at its last line) as a write would end
@@ -515,20 +529,34 @@ impl WriteOptions {
         }
     }
 
-    /// The shape of a file read now: `'binary'` under `ruse -b`, else by `'fileformats'`.
+    /// The shape of a file read now: `'binary'` under `ruse -b`, else by `'fileformats'` and
+    /// `'fileencodings'`.
     pub(crate) fn read_format(&self, raw: &[u8]) -> FileFormat {
-        if self.binary_mode {
-            FileFormat::binary(raw)
-        } else {
-            FileFormat::detect_with(raw, &self.fileformats, self.fileformat)
+        crate::persist::fenc::format(raw, &self.read_opts(None, Bad::Keep)).0
+    }
+
+    /// How a file is read now, with a command's `++enc` and `++bad`.
+    pub(crate) fn read_opts(
+        &self,
+        enc: Option<crate::persist::codec::FileEncoding>,
+        bad: Bad,
+    ) -> crate::persist::fenc::ReadOpts<'_> {
+        crate::persist::fenc::ReadOpts {
+            ffs: &self.fileformats,
+            ff: self.fileformat,
+            fencs: &self.fileencodings,
+            binary: self.binary_mode,
+            enc,
+            bad,
         }
     }
 
-    /// The shape a buffer without a file is written with: the global `'fileformat'`.
+    /// The shape a buffer without a file is written with: the global `'fileformat'` and `'fileencoding'`.
     pub(crate) fn new_format(&self) -> FileFormat {
         FileFormat {
             eol: self.fileformat,
             binary: self.binary_mode,
+            encoding: self.fileencoding,
             ..FileFormat::default()
         }
     }
@@ -584,19 +612,19 @@ mod tests {
             ..FileFormat::default()
         };
         let mut vim = WriteOptions::new(false);
-        assert_eq!(vim.encode(b"a", noeol).disk, b"a");
+        assert_eq!(vim.encode(b"a", noeol).unwrap().disk, b"a");
         vim.fixeol = true;
-        assert_eq!(vim.encode(b"a", noeol).disk, b"a\n");
+        assert_eq!(vim.encode(b"a", noeol).unwrap().disk, b"a\n");
         let mut emacs = WriteOptions::new(true);
         assert_eq!(
-            emacs.encode(b"a", noeol).disk,
+            emacs.encode(b"a", noeol).unwrap().disk,
             b"a\n",
             "mode-require-final-newline t"
         );
         if let Some(e) = &mut emacs.emacs {
             e.require_final_newline = Some(FinalNewline::Never);
         }
-        assert_eq!(emacs.encode(b"a", noeol).disk, b"a");
+        assert_eq!(emacs.encode(b"a", noeol).unwrap().disk, b"a");
     }
 
     /// RFC-0024: the buffer is line-terminated; its final newline is written only as the policy says, a
@@ -608,31 +636,34 @@ mod tests {
             ..FileFormat::default()
         };
         let mut vim = WriteOptions::new(false);
-        let e = vim.encode(b"a\nb\n", noeol);
+        let e = vim.encode(b"a\nb\n", noeol).unwrap();
         assert_eq!((&e.disk[..], e.noeol), (&b"a\nb"[..], true));
         assert_eq!(
-            vim.encode(b"\n", noeol).disk,
+            vim.encode(b"\n", noeol).unwrap().disk,
             b"",
             "one empty line without eol"
         );
-        assert!(vim.encode(b"\n", noeol).noeol);
-        assert_eq!(vim.encode(b"", noeol).disk, b"");
+        assert!(vim.encode(b"\n", noeol).unwrap().noeol);
+        assert_eq!(vim.encode(b"", noeol).unwrap().disk, b"");
         assert!(
-            !vim.encode(b"", noeol).noeol,
+            !vim.encode(b"", noeol).unwrap().noeol,
             "the emptied buffer is not [noeol]"
         );
-        assert_eq!(vim.encode_lines(b"a\n", noeol).disk, b"a\n");
+        assert_eq!(vim.encode_lines(b"a\n", noeol).unwrap().disk, b"a\n");
         assert_eq!(vim.lines_out(b"a\nb\n", noeol), b"a\nb");
-        assert_eq!(vim.encode(b"a\n", FileFormat::default()).disk, b"a\n");
+        assert_eq!(
+            vim.encode(b"a\n", FileFormat::default()).unwrap().disk,
+            b"a\n"
+        );
         vim.fixeol = true;
-        assert_eq!(vim.encode(b"a\n", noeol).disk, b"a\n");
+        assert_eq!(vim.encode(b"a\n", noeol).unwrap().disk, b"a\n");
         assert_eq!(vim.lines_out(b"a\n", noeol), b"a\n");
         let crlf = FileFormat {
             eol: crate::persist::encoding::Eol::Crlf,
             ..noeol
         };
         vim.fixeol = false;
-        assert_eq!(vim.encode(b"a\nb\n", crlf).disk, b"a\r\nb");
+        assert_eq!(vim.encode(b"a\nb\n", crlf).unwrap().disk, b"a\r\nb");
     }
 
     #[test]
@@ -642,9 +673,9 @@ mod tests {
             ..FileFormat::default()
         };
         let mut w = WriteOptions::new(false);
-        assert_eq!(w.encode(b"a\n", fmt).disk, b"a\n\x1a");
+        assert_eq!(w.encode(b"a\n", fmt).unwrap().disk, b"a\n\x1a");
         w.fixeol = true;
-        assert_eq!(w.encode(b"a\n", fmt).disk, b"a\n");
+        assert_eq!(w.encode(b"a\n", fmt).unwrap().disk, b"a\n");
     }
 
     #[test]

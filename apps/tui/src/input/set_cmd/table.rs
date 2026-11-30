@@ -115,6 +115,9 @@ pub enum Opt {
     Binary,
     /// The line endings a read tries (#619).
     FileFormats,
+    /// Per buffer, the encoding a write uses, and the encodings a read tries (RFC-0025).
+    FileEncoding,
+    FileEncodings,
     /// The recovery journal as Vim's swap file (#619, RFC-0023): per buffer, how often it syncs, and
     /// where it lives (read-only: ruse's journal directory).
     SwapFile,
@@ -496,6 +499,34 @@ pub const OPTIONS: &[OptDef] = &[
         },
         OptVal::text("unix,dos"),
         OptVal::text("unix,dos"),
+        Locality::Global,
+    ),
+    // The name is looked up, folded and refused (E474) where the option is set (`set_exec`): the encoding
+    // table is the frontend's (RFC-0025 §2.2).
+    def(
+        Opt::FileEncoding,
+        "fileencoding",
+        "fenc",
+        OptKind::Text {
+            list: ListKind::Plain,
+            check: TextCheck::None,
+        },
+        OptVal::text(""),
+        OptVal::text(""),
+        Locality::PerBuffer,
+    ),
+    // ruse's default leaves out nvim's `default,latin1` (RFC-0025 §3). nvim keeps the value as given, and
+    // a read skips a name it does not know.
+    def(
+        Opt::FileEncodings,
+        "fileencodings",
+        "fencs",
+        OptKind::Text {
+            list: ListKind::Comma,
+            check: TextCheck::None,
+        },
+        OptVal::text("ucs-bom,utf-8,default,latin1"),
+        OptVal::text("ucs-bom,utf-8"),
         Locality::Global,
     ),
     def(

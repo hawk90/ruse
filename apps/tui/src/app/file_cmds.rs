@@ -17,19 +17,23 @@ use crate::app::dispatch::{
 use crate::app::messages::{Msg, Status};
 use crate::app::shortmess::Shortmess;
 use crate::app::write_opts::{write_file, WriteOptions};
-use crate::input::{EditSpec, FileFormatOpt, FileOpts, WriteSpec, WriteTarget};
+use crate::input::{BadOpt, EditSpec, FileFormatOpt, FileOpts, WriteSpec, WriteTarget};
 use crate::persist;
 use crate::persist::encoding::{Eol, FileFormat};
 
-/// `fmt` with the line ending a `++ff=` forces and the `'binary'` a `++bin` / `++nobin` sets.
+/// `fmt` with the line ending a `++ff=` forces and the `'binary'` a `++bin` / `++nobin` sets. A read's
+/// `++enc` is chosen before the line endings are found ([`persist::fenc::read`]); a write's is
+/// [`with_write_opts`]'s.
 pub(crate) fn with_ff(fmt: FileFormat, opts: FileOpts) -> FileFormat {
     let fmt = match opts.bin {
-        // `++bin` reads with no conversion: the line ending and BOM detection do not apply.
+        // `++bin` reads with no conversion: the line ending, BOM and encoding detection do not apply (nvim's
+        // `'fenc'` is empty after `:e ++bin`).
         Some(true) => FileFormat {
             eol: Eol::Lf,
             bom: false,
             eof: false,
             binary: true,
+            encoding: persist::codec::FileEncoding::default(),
             ..fmt
         },
         Some(false) => FileFormat {
@@ -55,9 +59,40 @@ pub(crate) fn with_ff(fmt: FileFormat, opts: FileOpts) -> FileFormat {
     }
 }
 
+/// The format a write uses: `fmt` with the command's `++ff`, `++bin` and `++enc` (`:w ++enc=latin1` writes
+/// Latin-1 and leaves `'fenc'` as it was, RFC-0025 §4.2).
+pub(crate) fn with_write_opts(fmt: FileFormat, opts: FileOpts) -> FileFormat {
+    let fmt = with_ff(fmt, opts);
+    match enc_opt(opts) {
+        Ok(Some(encoding)) => FileFormat { encoding, ..fmt },
+        _ => fmt,
+    }
+}
+
+/// The encoding `++enc=` names, or nvim's E474 for a name ruse's table lacks (RFC-0025 §2.2: nvim takes any
+/// name and hands it to iconv). Every file command checks it before it reads or writes anything.
+pub(crate) fn enc_opt(opts: FileOpts) -> Result<Option<persist::codec::FileEncoding>, String> {
+    opts.enc
+        .map(|n| {
+            persist::codec::FileEncoding::from_name(n.as_str())
+                .map_err(|_| format!("E474: Invalid argument: fenc={}", n.as_str()))
+        })
+        .transpose()
+}
+
+/// What `++bad=` asks a read to do with a byte it cannot decode; `keep` without one (RFC-0025 §3.1).
+pub(crate) fn bad_opt(opts: FileOpts) -> persist::codec::Bad {
+    match opts.bad {
+        None | Some(BadOpt::Keep) => persist::codec::Bad::Keep,
+        Some(BadOpt::Drop) => persist::codec::Bad::Drop,
+        Some(BadOpt::Char(c)) => persist::codec::Bad::Char(c),
+    }
+}
+
 /// The Vim write report: `"f.txt" [New] 3L, 6B written` (`appended` for `:w >>`), with `[noeol]` when the
 /// text has no final newline (ruse keeps a missing one, so it is never a silent surprise), worded as
-/// `'shortmess'` says (`l`, `w`, `W`).
+/// `'shortmess'` says (`l`, `w`, `W`). A write in another encoding than UTF-8 starts with nvim's
+/// `[converted]` (`"f" [converted][New][dos]`, probed for #1673).
 pub(crate) fn write_report(
     name: &str,
     new: bool,
@@ -67,19 +102,27 @@ pub(crate) fn write_report(
     shm: &Shortmess,
 ) -> String {
     let (source, disk) = (&written.source[..], written.disk.len());
-    let tags = if new { "[New]" } else { "" };
+    let mut tags = String::new();
+    if !fmt.binary && !fmt.encoding.is_utf8() {
+        tags.push_str("[converted]");
+    }
+    if new {
+        tags.push_str("[New]");
+    }
     // nvim counts the emptied buffer as no lines (`0L, 0B`), though it shows one empty line.
     let lines = if source.is_empty() {
         0
     } else {
         line_count(source)
     };
-    file_message(name, tags, written.noeol, fmt, lines, disk, shm) + shm.write_verb(append)
+    file_message(name, &tags, written.noeol, "", fmt, lines, disk, shm) + shm.write_verb(append)
 }
 
 /// The message for editing a file (nvim's `readfile`, probed with `'shortmess'` `-=F`): `"f.txt"
-/// [readonly][noeol][dos] 2L, 4B` for the `raw` bytes read into `buffer`, `"g.txt" [New]` for a file that
-/// does not exist yet. Under `F` (the default) there is none: the line is cleared.
+/// [readonly][noeol][converted][dos] 2L, 4B` for the `raw` bytes read into `buffer`, `note` being what the
+/// read's encoding says (RFC-0025 §5, the order probed for #1673), `"g.txt" [New]` for a file that does not
+/// exist yet. Under `F` (the default) there is none: the line is cleared.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn edit_message(
     name: &str,
     raw: &[u8],
@@ -87,6 +130,7 @@ pub(crate) fn edit_message(
     fmt: FileFormat,
     new: bool,
     read_only: bool,
+    note: persist::fenc::ReadNote,
     shm: &Shortmess,
 ) -> Msg {
     if shm.has('F') {
@@ -102,16 +146,39 @@ pub(crate) fn edit_message(
         line_count(buffer)
     };
     let noeol = !fmt.binary && !fmt.final_newline;
-    Msg::echo(file_message(name, ro, noeol, fmt, lines, raw.len(), shm))
+    // nvim counts a converted file's bytes after the conversion, before the line endings are taken off
+    // (`"f" [converted] 2 lines, 13 bytes` for Latin-1 `café\nnaïve\n`, probed for #1673); a BOM counts as
+    // its bytes in the file.
+    let bytes = if fmt.binary || fmt.encoding.is_utf8() {
+        raw.len()
+    } else {
+        let bom = fmt.encoding.bom().filter(|b| fmt.bom && raw.starts_with(b));
+        let skip = bom.map_or(0, <[u8]>::len);
+        skip + fmt.encoding.text(&raw[skip..]).len()
+    };
+    Msg::echo(file_message(
+        name,
+        ro,
+        noeol,
+        &note.tag(),
+        fmt,
+        lines,
+        bytes,
+        shm,
+    ))
 }
 
-/// A file message without its verb: `"f.txt" [New][noeol][dos] 3L, 12B`. `tags` go first (`[New]`,
-/// `[readonly]`), then nvim's `[noeol]` and fileformat (`msg_add_fileformat`), all after one blank; a binary
-/// file has no fileformat. The size is worded as `'shortmess'` `l` says.
+/// A file message without its verb: `"f.txt" [New][noeol][converted][dos] 3L, 12B`. `tags` go first
+/// (`[New]`, `[readonly]`; a write's `[converted]`), then nvim's `[noeol]`, a read's encoding `note`
+/// (`[converted]`, `[ILLEGAL BYTE in line N]`, …) and the fileformat (`msg_add_fileformat`), all after one
+/// blank; a binary file has no fileformat. The size is worded as `'shortmess'` `l` says; no `'shortmess'`
+/// flag shortens the encoding tags (nvim v0.12.6, probed).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn file_message(
     name: &str,
     tags: &str,
     noeol: bool,
+    note: &str,
     fmt: FileFormat,
     lines: usize,
     bytes: usize,
@@ -121,6 +188,7 @@ pub(crate) fn file_message(
     if noeol {
         tags.push_str("[noeol]");
     }
+    tags.push_str(note);
     if !fmt.binary && fmt.eol != Eol::Lf {
         tags.push_str(&format!("[{}]", fmt.eol.name()));
     }
@@ -324,6 +392,8 @@ enum WriteFailure {
     Shell(crate::shell::ShellError),
     /// The target check or the durable write failed.
     File(FileError),
+    /// `E513`: the text holds a character the encoding cannot write (RFC-0025 §4.1).
+    Encode(persist::codec::Unencodable),
 }
 
 impl std::fmt::Display for WriteFailure {
@@ -335,6 +405,7 @@ impl std::fmt::Display for WriteFailure {
             WriteFailure::Append(e) => write!(f, "E212: Can't open file for writing: {e}"),
             WriteFailure::Shell(e) => write!(f, "{e}"),
             WriteFailure::File(e) => write!(f, "{e}"),
+            WriteFailure::Encode(u) => f.write_str(&persist::fenc::e513(*u)),
         }
     }
 }
@@ -352,6 +423,9 @@ struct WriteSource {
     own: Option<(PathBuf, FileFormat)>,
     read_only: bool,
     fmt: FileFormat,
+    /// The format a buffer without a file takes with the file it is written to: `fmt` without `++enc`,
+    /// which is this write's only (`'fenc'` stays as it was, nvim).
+    adopted: FileFormat,
 }
 
 impl WriteSource {
@@ -365,13 +439,11 @@ impl WriteSource {
         };
         let own = files.get(&id).map(|bf| (bf.path.clone(), bf.fmt));
         let read_only = files.get(&id).is_some_and(|bf| bf.read_only);
-        let fmt = with_ff(
-            own.as_ref()
-                .map(|o| o.1)
-                .or_else(|| w.nofile_fmt.get(&id).copied())
-                .unwrap_or_else(|| w.new_format()),
-            spec.opts,
-        );
+        let base = own
+            .as_ref()
+            .map(|o| o.1)
+            .or_else(|| w.nofile_fmt.get(&id).copied())
+            .unwrap_or_else(|| w.new_format());
         WriteSource {
             id,
             whole,
@@ -379,17 +451,19 @@ impl WriteSource {
             text,
             own,
             read_only,
-            fmt,
+            fmt: with_write_opts(base, spec.opts),
+            adopted: with_ff(base, spec.opts),
         }
     }
 
     /// The bytes a file write puts on disk: the text as the file ends when it reaches the last line, else
     /// whole lines (RFC-0024 §3).
-    fn encode(&self, w: &WriteOptions) -> crate::app::write_opts::Encoded {
+    fn encode(&self, w: &WriteOptions) -> Result<crate::app::write_opts::Encoded, WriteFailure> {
         if self.to_end {
-            w.encode(&self.text, self.fmt)
+            w.encode(&self.text, self.fmt).map_err(WriteFailure::Encode)
         } else {
             w.encode_lines(&self.text, self.fmt)
+                .map_err(WriteFailure::Encode)
         }
     }
 
@@ -413,6 +487,10 @@ pub(crate) fn ex_write(
     highlighters: &mut Highlighters,
     status: &mut Status,
 ) -> bool {
+    if let Err(e) = enc_opt(spec.opts) {
+        status.error(e);
+        return false;
+    }
     let w = &files.write.clone();
     if spec.if_modified && !ws.focused().doc.is_modified() {
         return true;
@@ -485,7 +563,7 @@ fn write_append(
         (None, Some((p, _))) => p.clone(),
         (None, None) => return Err(WriteFailure::NoFileName),
     };
-    let enc = src.encode(w);
+    let enc = src.encode(w)?;
     // An append to the buffer's own file is ruse's own write, not a change on disk (#1221).
     let before = src
         .names_own(files, name)
@@ -519,7 +597,7 @@ fn write_to_file(
     w: &WriteOptions,
 ) -> Result<String, WriteFailure> {
     let to_own = name.is_none() || src.names_own(files, name);
-    let enc = src.encode(w);
+    let enc = src.encode(w)?;
     if to_own {
         write_to_own(spec, src, &enc, ws, files, w)
     } else {
@@ -582,7 +660,7 @@ fn write_to_other(
                 // written whole, it is then saved.
                 if src.own.is_none() {
                     persist::disk::saw(&target, disk);
-                    adopt_file(ws, files, highlighters, src.id, name, src.fmt);
+                    adopt_file(ws, files, highlighters, src.id, name, src.adopted);
                     if src.whole {
                         ws.focused_doc_mut().mark_saved();
                         persist::journal::clear(Some(&target));
@@ -610,6 +688,10 @@ pub(crate) fn ex_saveas(
     highlighters: &mut Highlighters,
     status: &mut Status,
 ) -> bool {
+    if let Err(e) = enc_opt(opts) {
+        status.error(e);
+        return false;
+    }
     let w = &files.write.clone();
     let id = ws.focused_buffer();
     if let Err(e) = w.check_write() {
@@ -637,14 +719,19 @@ pub(crate) fn ex_saveas(
             return false;
         }
     };
-    let fmt = with_ff(
-        own.as_ref()
-            .map(|o| o.1)
-            .or_else(|| w.nofile_fmt.get(&id).copied())
-            .unwrap_or_else(|| w.new_format()),
-        opts,
-    );
-    let enc = w.encode(ws.focused().doc.bytes(), fmt);
+    let base = own
+        .as_ref()
+        .map(|o| o.1)
+        .or_else(|| w.nofile_fmt.get(&id).copied())
+        .unwrap_or_else(|| w.new_format());
+    let fmt = with_write_opts(base, opts);
+    let enc = match w.encode(ws.focused().doc.bytes(), fmt) {
+        Ok(enc) => enc,
+        Err(u) => {
+            status.error(persist::fenc::e513(u));
+            return false;
+        }
+    };
     let disk = &enc.disk;
     match write_file(w, &target, disk, bang) {
         Ok(written) => {
@@ -652,7 +739,8 @@ pub(crate) fn ex_saveas(
             if let Some((old, _)) = &own {
                 persist::journal::clear(Some(old)); // the changes are on disk under the new name
             }
-            adopt_file(ws, files, highlighters, id, name, fmt);
+            // `++enc` is this write's: `'fenc'` stays as it was (nvim).
+            adopt_file(ws, files, highlighters, id, name, with_ff(base, opts));
             ws.focused_doc_mut().mark_saved();
             persist::journal::clear(Some(&target));
             status.echo(
@@ -700,7 +788,13 @@ pub(crate) fn ex_write_all(
         let Some(text) = ws.document(b.id).map(|d| d.bytes().to_vec()) else {
             continue;
         };
-        let enc = w.encode(&text, bf.fmt);
+        let enc = match w.encode(&text, bf.fmt) {
+            Ok(enc) => enc,
+            Err(u) => {
+                error = Some(persist::fenc::e513(u));
+                continue;
+            }
+        };
         match write_own(
             ws,
             b.id,
@@ -740,19 +834,21 @@ pub(crate) fn reload_focused_file(ws: &mut Workspace, files: &mut Files, opts: F
         Ok(raw) => {
             persist::disk::saw(&path, &raw);
             persist::backup::visited(&path);
-            let fmt = with_ff(files.write.read_format(&raw), opts).reading(&raw);
-            let buffer = fmt.to_buffer(&raw);
+            // `++enc` is this read's only: the next `:e` detects again (nvim, RFC-0025 evidence 30).
+            let read = crate::app::dispatch::read_with(&files.write, &raw, opts, false);
+            let fmt = read.fmt;
             let read_only = files.get(&id).is_some_and(|bf| bf.read_only);
             let msg = edit_message(
                 &path.display().to_string(),
                 &raw,
-                &buffer,
+                &read.text,
                 fmt,
                 false,
                 read_only,
+                read.note,
                 &files.shortmess,
             );
-            ws.reload_focused(buffer);
+            ws.reload_focused(read.text);
             // The changes were thrown away on purpose (`:e!`); a journal of them must not be offered on
             // the next start (#862). Neovim's swap file then holds the re-read text, which offers nothing.
             persist::journal::discard(Some(&path));
@@ -782,6 +878,10 @@ pub(crate) fn ex_edit(
     highlighters: &mut Highlighters,
     status: &mut Status,
 ) -> bool {
+    if let Err(e) = enc_opt(spec.opts) {
+        status.error(e);
+        return false;
+    }
     let focused = ws.focused_buffer();
     let own = spec
         .file
@@ -789,7 +889,7 @@ pub(crate) fn ex_edit(
         .is_none_or(|f| buffer_for_path(files, Path::new(f)) == Some(focused));
     if !own {
         let file = spec.file.as_deref().expect("another file is named");
-        let opened = open_file_with(file, ws, files, highlighters, |fmt| with_ff(fmt, spec.opts));
+        let opened = open_file_with(file, ws, files, highlighters, spec.opts);
         status.give(opened.status);
         return opened.id.is_some();
     }

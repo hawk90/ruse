@@ -16,7 +16,7 @@ pub(crate) fn run(
     safe_mode: bool,
     binary: bool,
 ) -> io::Result<()> {
-    let (fmt, disk, offer) = open_offer(path.as_deref(), &raw, binary);
+    let (fmt, disk, offer) = open_offer(path.as_deref(), &raw, binary, safe_mode);
     let guard = TermGuard::enter()?;
     let mut out = io::stdout();
     // Create crossterm's event source now, so its SIGWINCH registration exists before a fatal signal can
@@ -208,16 +208,21 @@ fn ask_recovery(
 }
 
 /// F-008: read the file's format, then the recovery journal's offer for it: the format, the buffer text,
-/// and what the journal offers.
+/// and what the journal offers. `safe_mode` is `ruse --safe`, which decides the config layers read.
 fn open_offer(
     path: Option<&std::path::Path>,
     raw: &[u8],
     binary: bool,
+    safe_mode: bool,
 ) -> (persist::encoding::FileFormat, Vec<u8>, persist::Recovery) {
     // Detect the original encoding/line-ending once, edit in clean LF, restore it on save. `-b` reads
-    // the bytes as they are (#619).
+    // the bytes as they are (#619). The encoding is the first of `'fileencodings'` that reads the file
+    // exactly (RFC-0025 §3); a start without a file, or a new one, has the empty one.
     let fmt = if binary {
         persist::encoding::FileFormat::binary(raw)
+    } else if path.is_some_and(|p| p.exists()) {
+        let enc = persist::fenc::detect(raw, &startup_fileencodings(safe_mode));
+        persist::encoding::FileFormat::detect_in(raw, "unix,dos", persist::encoding::Eol::Lf, enc)
     } else {
         persist::encoding::FileFormat::detect(raw)
     };
@@ -233,6 +238,23 @@ fn open_offer(
     let offer =
         persist::journal::current().map_or(persist::Recovery::None, |j| j.offer(path, &disk));
     (fmt, disk, offer)
+}
+
+/// The `'fileencodings'` the start file is read with: the config's `files.fileencodings`, which must be
+/// known before the file is read, so before [`load_startup`] (after the recovery prompt) loads the config for
+/// the session. Reading the layers twice changes nothing: loading has no side effect.
+fn startup_fileencodings(safe_mode: bool) -> String {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let paths = crate::config::ConfigPaths::from_env(&cwd);
+    let failed = crate::config::boot::BootRecord::from_env()
+        .as_ref()
+        .map_or(0, crate::config::boot::BootRecord::failed);
+    let safe = crate::config::boot::decide(safe_mode, failed);
+    let config = crate::config::load_mode(&paths, safe);
+    match config.get("files.fileencodings").map(|e| &e.value) {
+        Some(crate::config::Value::Str(s)) => s.clone(),
+        _ => persist::fenc::DEFAULT_FENCS.into(),
+    }
 }
 
 /// What the start-up reads before the session exists: the config layers and what they decide.
@@ -571,8 +593,11 @@ impl Session {
             let new = raw.is_empty() && std::fs::symlink_metadata(&bf.path).is_err();
             let read_only = self.readonly.get(&self.ed.files, id);
             let name = self.ed.ws.buffer_name(id).unwrap_or_default();
-            let msg =
-                crate::app::file_cmds::edit_message(name, raw, buffer, bf.fmt, new, read_only, shm);
+            // The start file's encoding tags (`[converted]`, …), as its read gives them (RFC-0025 §5).
+            let note = persist::fenc::note(bf.fmt, raw);
+            let msg = crate::app::file_cmds::edit_message(
+                name, raw, buffer, bf.fmt, new, read_only, note, shm,
+            );
             self.ed.status.restore(msg);
         } else if shm.has('I') {
             self.ed.status.clear();

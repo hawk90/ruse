@@ -209,6 +209,7 @@ impl OptionHost<'_> {
             | Opt::ReadOnly => self.get_buffer_state(opt, buf),
             Opt::FixEol
             | Opt::FileFormats
+            | Opt::FileEncodings
             | Opt::SwapFile
             | Opt::UpdateCount
             | Opt::Directory
@@ -222,9 +223,15 @@ impl OptionHost<'_> {
             | Opt::BackupExt
             | Opt::BackupCopy
             | Opt::PatchMode => self.get_write(opt, buf),
-            Opt::FileFormat | Opt::Binary | Opt::EndOfLine | Opt::EndOfFile | Opt::Bomb => {
-                self.get_file_shape(opt, buf)
+            Opt::FileEncoding if global => {
+                OptVal::Text(self.files.write.fileencoding.name().into())
             }
+            Opt::FileFormat
+            | Opt::Binary
+            | Opt::EndOfLine
+            | Opt::EndOfFile
+            | Opt::Bomb
+            | Opt::FileEncoding => self.get_file_shape(opt, buf),
             Opt::Shell
             | Opt::ShellCmdFlag
             | Opt::ShellQuote
@@ -312,6 +319,7 @@ impl OptionHost<'_> {
             | Opt::ReadOnly => self.put_buffer_state(opt, level, on, buf),
             Opt::FixEol
             | Opt::FileFormats
+            | Opt::FileEncodings
             | Opt::SwapFile
             | Opt::UpdateCount
             | Opt::Backup
@@ -324,7 +332,12 @@ impl OptionHost<'_> {
             | Opt::BackupExt
             | Opt::BackupCopy
             | Opt::PatchMode => self.put_write(opt, level, val, on, text, buf),
-            Opt::FileFormat | Opt::Binary | Opt::EndOfLine | Opt::EndOfFile | Opt::Bomb => {
+            Opt::FileFormat
+            | Opt::Binary
+            | Opt::EndOfLine
+            | Opt::EndOfFile
+            | Opt::Bomb
+            | Opt::FileEncoding => {
                 self.put_file_shape(opt, level, val, on, buf);
             }
             Opt::Shell
@@ -489,6 +502,7 @@ fn assign(
                 "E589: 'backupext' and 'patchmode' are equal".into(),
             ))
         }
+        Ok(OptVal::Text(t)) if opt == Opt::FileEncoding => fenc_value(host, scope, &t),
         v => v,
     };
     match value {
@@ -499,11 +513,39 @@ fn assign(
             Ok(Some(format!("option not supported: {}", text.trim_end())))
         }
         Ok(v) => {
+            // nvim keeps any `'fencs'`; ruse keeps it too, and says which names a read will skip (RFC-0025
+            // §2.2).
+            let unknown = match (&v, opt) {
+                (OptVal::Text(t), Opt::FileEncodings) => {
+                    crate::persist::fenc::unknown(t).join(", ")
+                }
+                _ => String::new(),
+            };
             write_typed(host, lvl, opt, v);
-            Ok(None)
+            Ok((!unknown.is_empty())
+                .then(|| format!("fileencodings: unknown encoding skipped: {unknown}")))
         }
         Err(e) => Err(format!("{}: {text}", e.message())),
     }
+}
+
+/// The `'fileencoding'` value `name` sets (RFC-0025 §2.2, §4.2): the canonical name of a row of the encoding
+/// table, as nvim folds `LATIN1` to `latin1`; E474 for a name the table lacks (nvim takes any and hands it to
+/// iconv, which ruse does not have); E21 in a `'nomodifiable'` buffer, unless `:setglobal` (nvim, probed for
+/// #1673), since the option changes the buffer's file.
+fn fenc_value(
+    host: &OptionHost<'_>,
+    scope: SetScope,
+    name: &str,
+) -> Result<OptVal, crate::input::set_cmd::ValueError> {
+    use crate::input::set_cmd::ValueError;
+    let enc =
+        crate::persist::codec::FileEncoding::from_name(name).map_err(|_| ValueError::Invalid)?;
+    if scope != SetScope::Global && matches!(host.get(Opt::Modifiable, false), OptVal::Bool(false))
+    {
+        return Err(ValueError::Message(ruse_core::E21.into()));
+    }
+    Ok(OptVal::Text(enc.name().into()))
 }
 
 /// `'directory'`'s value: the recovery journal directory (`$XDG_STATE_HOME/ruse/journal`), with nvim's `//`
