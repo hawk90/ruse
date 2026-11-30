@@ -224,6 +224,42 @@ fn a_large_document_journals_against_the_disk_text() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// RFC-0025 §7 (#1673): a large file read with `++enc=cp932`, edited, then lost to a crash is offered at
+/// the next open, which decodes it with the default list (its bytes as they are): the journal's `DiskBase`
+/// is checked against the file decoded with the Header's format.
+#[test]
+fn a_large_file_read_in_another_encoding_recovers() {
+    let (j, dir) = scratch("large-enc");
+    let file = dir.join("big.txt");
+    let mut raw = vec![b'a'; rj01::LARGE_FILE + 1];
+    raw[..2].copy_from_slice(b"\x82\xa0"); // `あ` in cp932
+    *raw.last_mut().unwrap() = b'\n';
+    fs::write(&file, &raw).unwrap();
+    let fmt = FileFormat {
+        encoding: crate::persist::codec::FileEncoding::from_name("cp932").unwrap(),
+        ..FileFormat::default()
+    };
+    let buffer = fmt.to_buffer(&raw);
+    assert!(buffer.starts_with("あ".as_bytes()));
+    let mut d = opened(&buffer);
+    let mut w = Writer::new(&j, &file, fmt);
+    let step_in = |w: &mut Writer, d: &mut Document| {
+        w.absorb(d, fmt, std::time::Instant::now());
+        w.flush(d).unwrap();
+    };
+    step_in(&mut w, &mut d);
+    insert(&mut d, 0, "+");
+    step_in(&mut w, &mut d);
+    // The next open reads the file under `ucs-bom,utf-8`: the bytes as they are.
+    let detected = FileFormat::default().to_buffer(&raw);
+    assert_ne!(detected, buffer);
+    let offer = available(j.offer(Some(&file), &detected));
+    assert!(offer.recovered.starts_with("+あ".as_bytes()));
+    assert_eq!(offer.format.map(|f| f.encoding), Some(fmt.encoding));
+    drop(w);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// #1203: the base hash of a large document starts when the writer first sees the clean text, and the
 /// first change only buffers its record behind a held Header; the flush writes the Header and its
 /// `DiskBase` first, waiting for the hash if it still runs. A risky operation's flush always writes.

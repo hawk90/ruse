@@ -30,6 +30,7 @@ impl OptionHost<'_> {
             }
             Opt::Directory => OptVal::Text(journal_dir().into()),
             Opt::FileFormats => OptVal::Text(self.files.write.fileformats.clone().into()),
+            Opt::FileEncodings => OptVal::Text(self.files.write.fileencodings.clone().into()),
             _ => unreachable!(),
         }
     }
@@ -47,6 +48,7 @@ impl OptionHost<'_> {
         match (opt, val) {
             (Opt::FixEol, _) => self.files.write.fixeol = on,
             (Opt::FileFormats, _) => self.files.write.fileformats = text,
+            (Opt::FileEncodings, _) => self.files.write.fileencodings = text,
             // `:setlocal noswf` is the buffer's; `:set` also sets the default of buffers opened later.
             (Opt::SwapFile, _) => {
                 if let Some(bf) = self.files.get_mut(&buf) {

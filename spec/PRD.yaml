@@ -797,6 +797,26 @@ features:
     # confirm-nonexistent-file-or-buffer, directory-abbrev-alist, auto-mode-case-fold, C-x C-w write-file with
     # change-major-mode-with-file-name, M-x find-sibling-file with find-sibling-rules. Divergences:
     # major-mode-remap-alist, mounted-file-systems, remote-shell-program, save-abbrevs, existing-other-name nil.
+    # v0.2.9 RFC-0025 file encodings (D-066, CAP-FILE-ENCODING). Slice 1 (#1667): persist/codec.rs (ruse's name
+    # table, encoding_rs behind it, latin1 = ISO-8859-1), FileFormat's encoding field, RJ01 schema 1.2. Slice 2
+    # (#1673; persist/fenc.rs, tests/file_encodings.rs, tests/pty_file_encoding.rs), nvim v0.12.6: per-buffer
+    # 'fileencoding' (:set fenc folds names as nvim, modifies, E21 in a nomodifiable buffer; :setglobal and
+    # files.fileencoding for new buffers), 'fileencodings' detection in order (files.fileencodings, also for
+    # the start file), ++enc and ++bad=keep|drop|{c} on :e/:e!, :w ++enc (one file, 'fenc' unchanged), the
+    # read tags [converted] / [ILLEGAL BYTE in line N] / [converted][CONVERSION ERROR in line N] /
+    # [NOT converted], [converted] first in the write report, and the [{fenc}] status flag. Recorded
+    # divergences: the default list is ucs-bom,utf-8 (no default,latin1); every-entry-fails reads UTF-8 with
+    # the bytes kept, and ++bad defaults to keep (nvim: ?); E513 for every encoding, before any file is
+    # touched (nvim writes \xBF for latin1/UTF-16/UCS-4), and :w! does not override it; an unknown 'fenc' or
+    # ++enc name is E474 (no iconv); a forced multi-byte read keeps a sequence that does not encode back to
+    # its bytes as those bytes, a conversion error (nvim's cp932 reads 87 90 as ≒ and writes 81 E0), and a
+    # forced read whose kept bytes would not write back is not converted at all; :set fenc back to the read
+    # value does not unmodify the buffer (as 'fileformat' today); a conversion error does not set 'readonly'
+    # (nvim does: its ? would change the file, ruse's kept bytes do not), while ++bad=drop|{c} that changed
+    # bytes does, as nvim, with [readonly] first in the read message (nvim shows none: it sets it after the message); ++bad is ignored under ++bin and for a read
+    # that was not converted. A large file's journal (DiskBase) is checked against the file decoded with its
+    # Header's format, so a ++enc buffer recovers. Divergences listed in docs/parity/vim.md VIM-STATE. The
+    # Emacs profile is slice 3.
     status: done
     depends_on: [C-DOCUMENT, C-WORKSPACE, C-PERSIST]
     summary: Atomic save preserving encoding/line-endings; append-only per-transaction recovery journal.

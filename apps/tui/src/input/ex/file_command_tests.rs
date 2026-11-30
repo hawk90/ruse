@@ -49,6 +49,35 @@ fn write_forms_parse() {
     assert_eq!(write("w ++ff=mac a").opts.ff, Some(FileFormatOpt::Mac));
     assert_eq!(write("w ++bin a").opts.bin, Some(true));
     assert_eq!(write("w ++nobin a").opts.bin, Some(false));
+    // RFC-0025 §4.2: `++enc` keeps the name as typed (the command looks it up and gives E474, §2.2), `++bad`
+    // takes keep, drop or one byte.
+    let w = write("w ++enc=LATIN1 ++bad=X a");
+    assert_eq!(
+        w.opts.enc.map(|e| e.as_str().to_owned()),
+        Some("LATIN1".into())
+    );
+    assert_eq!(w.opts.bad, Some(BadOpt::Char(b'X')));
+    assert_eq!(write("w ++bad=drop a").opts.bad, Some(BadOpt::Drop));
+    assert_eq!(write("w ++bad=keep a").opts.bad, Some(BadOpt::Keep));
+    assert_eq!(
+        write("w ++encoding=shift_jis a")
+            .opts
+            .enc
+            .map(|e| e.as_str().to_owned()),
+        Some("shift_jis".into())
+    );
+    assert_eq!(
+        write("w ++enc=latin1 a").target,
+        WriteTarget::File(Some("a".into()))
+    );
+    assert_eq!(
+        parse_ex(&format!("e ++enc={} a", "x".repeat(32))),
+        Ex::Fail(format!("E474: Invalid argument: fenc={}", "x".repeat(32)))
+    );
+    assert_eq!(
+        parse_ex("e ++bad=XY a"),
+        Ex::Fail("E474: Invalid argument: ++bad=XY".into())
+    );
     assert_eq!(
         parse_ex("w ++ff=foo a"),
         Ex::Fail("E474: Invalid argument".into())
@@ -85,7 +114,7 @@ fn saveas_wall_and_edit_parse() {
             cmd: Some("/a b".into()),
             opts: FileOpts {
                 ff: Some(FileFormatOpt::Unix),
-                bin: None,
+                ..FileOpts::default()
             },
         })
     );

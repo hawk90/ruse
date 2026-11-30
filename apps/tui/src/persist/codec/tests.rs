@@ -241,8 +241,9 @@ fn ucs_2_refuses_what_utf_16_pairs() {
 #[test]
 fn an_inexact_decode_is_not_accepted() {
     let sjis = enc("sjis");
-    assert_eq!(sjis.text(&[0x87, 0x90]), "≒".as_bytes());
+    // encoding_rs reads `87 90` as `≒`, which it writes as `81 E0`: ruse keeps the two bytes instead (#1673).
     assert_eq!(&sjis.encode("≒".as_bytes()).unwrap()[..], [0x81, 0xE0]);
+    assert_eq!(&sjis.text(&[0x87, 0x90])[..], [0x87, 0x90]);
     assert_eq!(sjis.decode_exact(&[0x87, 0x90]), None);
     assert_eq!(enc("big5").decode_exact(&[0x88, 0x62]), None);
     assert_eq!(enc("cp936").decode_exact(&[0xA2, 0xE3]), None);
@@ -257,6 +258,51 @@ fn an_inexact_decode_is_not_accepted() {
             }
         }
     }
+}
+
+/// #1673: in a multi-byte set, a sequence that decodes but does not encode back to its bytes is kept as its
+/// bytes and reported, while the sequences around it decode, so a write gives the file back. The samples are
+/// the RFC-0025 decision's (one per set nvim v0.12.6 was measured on).
+#[test]
+fn a_sequence_that_does_not_come_back_is_kept() {
+    for (name, raw, first) in [
+        ("cp932", &b"a\x82\xa0\x87\x90b\n"[..], 3),
+        ("big5", b"a\xa4\x40\x87\x40b\n", 3),
+        ("gb18030", b"a\xb0\xa1\xa3\xa0b\n", 3),
+        ("euc-jp", b"a\xa4\xa2\xad\xf0b\n", 3),
+    ] {
+        let e = enc(name);
+        let d = e.decode(raw);
+        assert_eq!(d.malformed, Some(first), "{name}");
+        // The good character before decodes; the bad sequence is its two bytes, kept.
+        let text = d.text.into_owned();
+        assert!(
+            std::str::from_utf8(&text[..text.len() - 4]).is_ok_and(|t| t.chars().count() == 2),
+            "{name}"
+        );
+        assert_eq!(
+            &text[text.len() - 4..],
+            [raw[3], raw[4], b'b', b'\n'],
+            "{name}"
+        );
+        assert_eq!(&e.encode(&text).unwrap()[..], raw, "{name}");
+        assert_eq!(e.decode_exact(raw), None, "{name}");
+    }
+    // A file that does come back is decoded whole.
+    assert_eq!(enc("cp932").text(b"\x82\xa0"), "あ".as_bytes());
+    // ISO-2022-JP cannot keep one sequence: the whole file is reported at its first sequence.
+    let d = enc("iso-2022-jp").decode(b"\x1b(Jab\x1b(B");
+    assert_eq!(d.malformed, Some(0));
+}
+
+/// `++bad=`: keep, drop, or one byte for each byte the decode kept (nvim evidence 16).
+#[test]
+fn bad_bytes_are_kept_dropped_or_replaced() {
+    let text = b"a\xe9\xe9b\n".to_vec();
+    assert_eq!(Bad::Keep.apply(text.clone()), text);
+    assert_eq!(Bad::Drop.apply(text.clone()), b"ab\n");
+    assert_eq!(Bad::Char(b'X').apply(text), b"aXXb\n");
+    assert_eq!(Bad::Drop.apply("é".as_bytes().to_vec()), "é".as_bytes());
 }
 
 /// A byte sequence a WHATWG decoder rejects is kept as it is, in order, and reported at its offset; the

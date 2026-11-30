@@ -9,9 +9,9 @@
 //!
 //! The file's encoding ([`FileFormat::encoding`], RFC-0025) is the outermost step: a read decodes the file
 //! (without its BOM) into UTF-8 text before the line endings are looked at, and a write encodes the text
-//! after they are restored, then adds the BOM. Until `'fileencoding'` lands (RFC-0025 slice 2) the encoding
-//! is always the default, UTF-8 with invalid bytes kept, whose decode and encode are the bytes themselves:
-//! a file that is not valid UTF-8 is still preserved byte-for-byte.
+//! after they are restored, then adds the BOM. Which encoding a read uses (`'fileencodings'`, `++enc`) is
+//! [`super::fenc`]'s. A byte the encoding cannot decode is kept as it is and written back as it is, so a
+//! file read in any encoding is preserved byte-for-byte.
 
 use std::borrow::Cow;
 

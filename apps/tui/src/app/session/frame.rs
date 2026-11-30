@@ -510,13 +510,18 @@ impl Session {
         poll_ms
     }
 
-    /// The status-line flags after the focused buffer's `[+]` (RFC-0023 §8): `[RO]` for a `'readonly'` buffer (nvim's `%r`, #1211), `[journal!]` when the last
+    /// The status-line flags after the focused buffer's `[+]` (RFC-0023 §8): `[RO]` for a `'readonly'` buffer (nvim's `%r`, #1211), `[{fenc}]` for one not in UTF-8 (RFC-0025 §5), `[journal!]` when the last
     /// write or sync of its modified buffer's journal failed (#938).
     pub(crate) fn status_flags(&self) -> String {
         let mut flags = String::new();
         let id = self.ed.ws.focused_buffer();
         if self.readonly.get(&self.ed.files, id) {
             flags.push_str("[RO]");
+        }
+        // RFC-0025 §5: the encoding a save writes, when it is not UTF-8 (`[latin1]`, `[utf-16le]`).
+        let fmt = crate::app::file_cmds::buffer_format(&self.ed.files, id);
+        if !fmt.binary && !fmt.encoding.is_utf8() {
+            flags.push_str(&format!("[{}]", fmt.encoding.name()));
         }
         if self.journal_failed.contains(&id) && self.ed.ws.focused().doc.is_modified() {
             flags.push_str("[journal!]");

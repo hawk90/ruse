@@ -14,7 +14,8 @@ pub(crate) use labels::{
     substituted_message,
 };
 pub(crate) use open::{
-    apply_recovery, attach_file, buffer_for_path, mark_large, open_file_into_buffer, open_file_with,
+    apply_recovery, attach_file, buffer_for_path, mark_large, open_file_into_buffer,
+    open_file_with, read_with,
 };
 pub(crate) use quit::{exit_status, may_quit, quit_window, set_exit_status};
 pub(crate) use save::{disk_image, save};

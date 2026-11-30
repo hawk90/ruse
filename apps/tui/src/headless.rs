@@ -111,7 +111,8 @@ impl Headless {
     #[must_use]
     pub fn visiting(profile: Profile, path: &std::path::Path) -> Headless {
         let raw = std::fs::read(path).unwrap_or_default();
-        let fmt = crate::persist::encoding::FileFormat::detect(&raw);
+        // The default `'fileencodings'` decodes it, as `ruse {path}` does without a config (RFC-0025 §3).
+        let fmt = crate::app::write_opts::WriteOptions::default().read_format(&raw);
         crate::persist::disk::saw(path, &raw);
         Headless::build(
             profile,
@@ -371,6 +372,12 @@ impl Headless {
     #[must_use]
     pub fn status(&self) -> &str {
         self.s.ed.status.text()
+    }
+
+    /// The status line's flags after `[+]` (`[RO]`, `[latin1]`, `[large]`, …).
+    #[must_use]
+    pub fn status_flags(&self) -> String {
+        self.s.status_flags()
     }
 
     /// The `:messages` history, oldest first (#1235).

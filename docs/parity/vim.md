@@ -216,6 +216,18 @@ Source: `insert.txt`, `digraph.txt`, `spell.txt`.
 Source: `starting.txt`, `mbyte.txt`.
 - `:mksession` / `:mkview`; viminfo persists registers, marks `A-Z 0-9`, histories, jumplist.
 - `encoding`/`fileencoding(s)`, BOM `bomb`, `fileformat` (unix/dos/mac), `++enc=`/`++ff=`.
+  ruse (RFC-0025, #1673) records these deliberate divergences from nvim v0.12.6, all so that a read then
+  `:w` never changes a file's bytes unasked:
+  - Bytes are kept, not replaced by `?`. A byte a read cannot decode stays in the buffer (`<xx>`) and is
+    written back as it is (`++bad=keep` is the default; nvim's is `?`). The default `'fencs'` is
+    `ucs-bom,utf-8`, not nvim's `ucs-bom,utf-8,default,latin1`.
+  - There is no cp932 rewrite. nvim's `:e ++enc=cp932` reads `87 90` as `≒` and a plain `:w` silently
+    writes `81 e0`. ruse keeps a multi-byte sequence that does not encode back to its bytes as those bytes,
+    reported as `[CONVERSION ERROR in line N]` (RFC-0025 §3.2).
+  - A conversion error does not set `'readonly'` when the bytes were kept: nvim sets it because its `?` would
+    change the file. ruse does set `'readonly'` when `++bad=drop` or `++bad={c}` changed bytes, as nvim does.
+  - E513 is given for every encoding (nvim writes `\xBF` for latin1, UTF-16 and UCS-4), and an unknown
+    `'fenc'` or `++enc` name is E474 (nvim hands any name to iconv).
 - Large files: `swapfile`, `binary`/`-b`, syntax-off patterns.
 - **⚠️ VIM-STATE-1**: uppercase/numbered marks & registers **persist across sessions**; encoding detection order + BOM; `dos` fileformat hides `^M`. ruse must separate encoding/line-endings from document data (TEXT-19).
 

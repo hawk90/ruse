@@ -1,5 +1,5 @@
-//! The file-shape family: the focused buffer's line endings (`'fileformat'`), `'binary'`, its last line
-//! (`'endofline'`, `'endoffile'`) and its BOM (`'bomb'`).
+//! The file-shape family: the focused buffer's line endings (`'fileformat'`), its encoding
+//! (`'fileencoding'`), `'binary'`, its last line (`'endofline'`, `'endoffile'`) and its BOM (`'bomb'`).
 
 use ruse_core::{DocumentId, OptionLevel};
 
@@ -15,6 +15,11 @@ impl OptionHost<'_> {
             Opt::Binary => OptVal::Bool(self.file_format(buf).binary),
             Opt::EndOfFile => OptVal::Bool(self.file_format(buf).eof),
             Opt::Bomb => OptVal::Bool(self.file_format(buf).bom),
+            // nvim's `'fenc'` is empty under `'binary'` (`:e ++bin`).
+            Opt::FileEncoding => {
+                let fmt = self.file_format(buf);
+                OptVal::Text(if fmt.binary { "" } else { fmt.encoding.name() }.into())
+            }
             _ => unreachable!(),
         }
     }
@@ -43,6 +48,23 @@ impl OptionHost<'_> {
                     }
                     if level == OptionLevel::Both && !self.files.contains_key(&buf) {
                         self.files.write.fileformat = eol;
+                    }
+                }
+            }
+            // `'fileencoding'` (RFC-0025 §4.2): the encoding the next write uses, so the buffer is modified
+            // when it changes (nvim); `:setglobal` sets the encoding of buffers without a file.
+            (Opt::FileEncoding, OptVal::Text(name)) => {
+                let enc = crate::persist::codec::FileEncoding::from_name(&name).unwrap_or_default();
+                if level == OptionLevel::Global {
+                    self.files.write.fileencoding = enc;
+                } else {
+                    let before = self.file_format(buf);
+                    self.set_file_format(buf, |f| f.encoding = enc);
+                    if before.encoding != enc {
+                        self.ws.focused_doc_mut().mark_unsaved();
+                    }
+                    if level == OptionLevel::Both && !self.files.contains_key(&buf) {
+                        self.files.write.fileencoding = enc;
                     }
                 }
             }

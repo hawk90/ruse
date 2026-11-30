@@ -45,17 +45,24 @@ pub(crate) fn open_file_into_buffer(
     files: &mut Files,
     highlighters: &mut Highlighters,
 ) -> Opened {
-    open_file_with(file, ws, files, highlighters, |fmt| fmt)
+    open_file_with(
+        file,
+        ws,
+        files,
+        highlighters,
+        crate::input::FileOpts::default(),
+    )
 }
 
-/// [`open_file_into_buffer`], with `format` adjusting the detected file format (`:e ++ff=dos`). A file
-/// that does not exist yet opens as an empty buffer that `:w` creates (`"new.txt" [New]`, as in nvim).
+/// [`open_file_into_buffer`] with a command's `++opt`s (`:e ++ff=dos`, `++enc=latin1`, `++bad=drop`). A file
+/// that does not exist yet opens as an empty buffer that `:w` creates (`"new.txt" [New]`, as in nvim), in
+/// the global `'fileencoding'` (or `++enc`).
 pub(crate) fn open_file_with(
     file: &str,
     ws: &mut Workspace,
     files: &mut Files,
     highlighters: &mut Highlighters,
-    format: impl FnOnce(persist::encoding::FileFormat) -> persist::encoding::FileFormat,
+    opts: crate::input::FileOpts,
 ) -> Opened {
     let p = PathBuf::from(file);
     if let Some(id) = buffer_for_path(files, &p) {
@@ -79,9 +86,9 @@ pub(crate) fn open_file_with(
             };
         }
     };
-    // A forced format (`++ff=`, `++bin`) reads the final newline anew (RFC-0024).
-    let mut f = format(files.write.read_format(&raw)).reading(&raw);
-    let disk = f.to_buffer(&raw);
+    let read = read_with(&files.write, &raw, opts, new);
+    let mut f = read.fmt;
+    let disk = read.text;
     // The same prompt as at startup (RFC-0023 §7); `q` cancels this open and keeps the journal.
     let offer =
         persist::journal::current().map_or(persist::Recovery::None, |j| j.offer(Some(&p), &disk));
@@ -126,7 +133,8 @@ pub(crate) fn open_file_with(
         ws.place_focused_cursor(BytePos(0));
     }
     // A file message: shown, not kept (nvim's `:e` message is not in `:messages`). A recovery's note is
-    // shown whatever `'shortmess'` says; the file info is nvim's, and none under `F`.
+    // shown whatever `'shortmess'` says; the file info is nvim's, with the encoding's tags, and none under
+    // `F`.
     let status = match note {
         Some(note) => Msg::echo(format!("\"{file}\" {note}")),
         None => crate::app::file_cmds::edit_message(
@@ -135,7 +143,8 @@ pub(crate) fn open_file_with(
             ws.focused().doc.bytes(),
             f,
             new,
-            read_only,
+            read_only || read.bad_changed,
+            read.note,
             &files.shortmess,
         ),
     };
@@ -143,12 +152,30 @@ pub(crate) fn open_file_with(
     attach_file(files, highlighters, id, p, f);
     mark_large(files, highlighters, id, raw.len());
     if let Some(bf) = files.get_mut(&id) {
-        bf.read_only = read_only;
+        // nvim makes a buffer whose `++bad` dropped or replaced bytes 'readonly': a `:w` would lose them.
+        bf.read_only = read_only || read.bad_changed;
     }
     Opened {
         status,
         id: Some(id),
     }
+}
+
+/// Read `raw` as a buffer: by `'fileformats'` and `'fileencodings'`, or as `opts` force it (`++ff`, `++bin`,
+/// `++enc`, `++bad`, RFC-0025 §3). A new file (`new`) takes the global `'fileencoding'`, or `++enc`.
+pub(crate) fn read_with(
+    w: &crate::app::write_opts::WriteOptions,
+    raw: &[u8],
+    opts: crate::input::FileOpts,
+    new: bool,
+) -> persist::fenc::Read {
+    let enc = crate::app::file_cmds::enc_opt(opts).ok().flatten();
+    let ro = w.read_opts(enc, crate::app::file_cmds::bad_opt(opts));
+    let mut read = persist::fenc::read(raw, &ro, |f| crate::app::file_cmds::with_ff(f, opts));
+    if new && !read.fmt.binary {
+        read.fmt.encoding = enc.unwrap_or(w.fileencoding);
+    }
+    read
 }
 
 /// Put a recovered text over the focused buffer's disk text (#863, #1194) so the buffer is modified (`:q`

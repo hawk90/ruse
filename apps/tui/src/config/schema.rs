@@ -760,6 +760,8 @@ pub const SCHEMA: &[KeyDef] = &[
         false,
     ),
     user_str("files.fileformats"),
+    user_str("files.fileencodings"),
+    user_str("files.fileencoding"),
     key(
         "emacs.large_file_warning_threshold",
         int(-1, 9223372036854775807),

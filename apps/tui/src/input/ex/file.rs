@@ -1,8 +1,8 @@
 //! The file commands (`:w`, `:sav`, `:e`, `:r`) and their `++opt` options. Split from `ex.rs` (#1385).
 
 use super::{
-    parse_line_addr, parse_sub_range, EditSpec, Ex, FileFormatOpt, FileOpts, LineAddr, ReadSource,
-    WriteSpec, WriteTarget, ARGUMENT_REQUIRED,
+    parse_line_addr, parse_sub_range, BadOpt, EditSpec, EncName, Ex, FileFormatOpt, FileOpts,
+    LineAddr, ReadSource, WriteSpec, WriteTarget, ARGUMENT_REQUIRED,
 };
 
 /// The file commands [`parse_file_command`] reads.
@@ -60,13 +60,36 @@ fn file_verb(verb: &str) -> Option<FileVerb> {
 const INVALID_ARGUMENT: &str = "E474: Invalid argument";
 
 /// Read the leading `++opt` arguments of a file command (`:help ++opt`): `++ff=unix|dos|mac` (or
-/// `++fileformat=`) and `++bin` / `++binary` / `++nobin` / `++nobinary` are honoured; any other `++opt`
-/// is an [`Ex::Fail`]. Returns the options and the text after them.
+/// `++fileformat=`), `++bin` / `++binary` / `++nobin` / `++nobinary`, `++enc=` (or `++encoding=`; the
+/// command looks the name up, RFC-0025 §2.2) and `++bad=keep|drop|{c}` are honoured; any other `++opt` is an
+/// [`Ex::Fail`]. Returns the options and the text after them.
 fn parse_file_opts(mut rest: &str) -> Result<(FileOpts, &str), Ex> {
     let mut opts = FileOpts::default();
     while let Some(opt) = rest.strip_prefix("++") {
         let end = opt.find(char::is_whitespace).unwrap_or(opt.len());
-        match &opt[..end] {
+        let word = &opt[..end];
+        if let Some(name) = word
+            .strip_prefix("enc=")
+            .or_else(|| word.strip_prefix("encoding="))
+        {
+            let enc = EncName::new(name)
+                .ok_or_else(|| Ex::Fail(format!("{INVALID_ARGUMENT}: fenc={name}")))?;
+            opts.enc = Some(enc);
+            rest = opt[end..].trim_start();
+            continue;
+        }
+        if let Some(arg) = word.strip_prefix("bad=") {
+            let bad = match arg.as_bytes() {
+                b"keep" => BadOpt::Keep,
+                b"drop" => BadOpt::Drop,
+                &[c] if c.is_ascii() => BadOpt::Char(c),
+                _ => return Err(Ex::Fail(format!("{INVALID_ARGUMENT}: ++{word}"))),
+            };
+            opts.bad = Some(bad);
+            rest = opt[end..].trim_start();
+            continue;
+        }
+        match word {
             "bin" | "binary" => {
                 opts.bin = Some(true);
                 rest = opt[end..].trim_start();
@@ -229,6 +252,8 @@ pub(super) fn parse_file_command(line: &str) -> Option<Ex> {
                 opts: FileOpts {
                     ff: more.ff.or(opts.ff),
                     bin: more.bin.or(opts.bin),
+                    enc: more.enc.or(opts.enc),
+                    bad: more.bad.or(opts.bad),
                 },
             };
             match verb {
