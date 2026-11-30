@@ -8,6 +8,7 @@
 mod support;
 
 use std::path::Path;
+use std::time::Duration;
 use support::{Editor, Scratch};
 
 /// `CTRL-\ CTRL-N` in the legacy key encoding (0x1c 0x0e).
@@ -74,12 +75,20 @@ fn ctrl_backslash_then_another_key_after_exit_closes_the_terminal() {
 const PROMPT: &str = "PS1=P> ";
 
 /// Start ruse on `f.txt` holding `one`, open a `:terminal` whose shell prompts `P> `, and run `line` in it,
-/// waiting for `shown` to be drawn.
-fn terminal_after(dir: &Scratch, line: &str, shown: &str) -> (Editor, std::path::PathBuf) {
+/// waiting until its output has all been drawn: `last`, its last line, on a row of its own with the next
+/// prompt below it (#1913). Waiting for `last` alone is met by the echoed command line (`P> seq 1 50`
+/// holds `50`) before any output has arrived.
+fn terminal_after(dir: &Scratch, line: &str, last: &str) -> (Editor, std::path::PathBuf) {
     let file = dir.file("f.txt", b"one\n");
     let mut ed = Editor::start_env(dir, &[Path::new("f.txt")], &[PROMPT]);
     ed.keys_then_wait_for(":terminal\r", "P>");
-    ed.keys_then_wait_for(&format!("{line}\r"), shown);
+    ed.keys(&format!("{line}\r"));
+    let done = support::wait_until(Duration::from_secs(10), || {
+        ed.rows()
+            .windows(2)
+            .any(|w| w[0].trim_end() == last && w[1].trim_end() == "P>")
+    });
+    assert!(done, "no {last:?} above a prompt: {:#?}", ed.rows());
     (ed, file)
 }
 
@@ -183,8 +192,15 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     ed.send(b"seq 1 50; echo MA''RK; sleep 2; seq 100 102\r");
     ed.wait_for("MARK");
     ed.send(format!("{TO_NORMAL}gg4j").as_bytes());
-    // The window follows the cursor, so `102` is never drawn: wait out the sleep instead.
-    std::thread::sleep(std::time::Duration::from_secs(3));
+    // The window follows the cursor, so `102` is never drawn: ask `:.=` for the cursor's line until the
+    // drop has moved it from 5 to 2 (bounded, #1913), rather than sleeping past the shell's `sleep 2`.
+    let moved = support::wait_until(Duration::from_secs(10), || {
+        ed.send(b":.=\r");
+        support::wait_until(Duration::from_millis(500), || {
+            ed.rows()[23].trim_end() == "2"
+        })
+    });
+    assert!(moved, "the cursor never reached line 2: {:#?}", ed.rows());
     let got = yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\n30\n");
     assert_eq!(got, b"one\n30\n");
     ed.keys(":qa!\r");
