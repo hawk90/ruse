@@ -1,19 +1,39 @@
 //! What the command line reads from the session (#1496): the `:` completion context (#613) and the
 //! sync of the read-only special registers before a dispatch. Split from `session.rs`.
 
+use std::collections::HashMap;
+
 use ruse_core::{Command, DocumentId, Workspace};
 
 use crate::app::dispatch::{write_register, Files};
+use crate::input::complete::BufferUse;
+use crate::input::wildmode::WildOptions;
 use crate::input::InputEngine;
 
-/// What `:` completion reads from the session (#613): buffer names, the current and alternate file,
-/// and the values of the options ruse keeps. Files come from the real file system (the default).
+/// What `:` completion reads from the session (#613): buffer names and when each was last used, the
+/// current and alternate file, and the values of the options ruse keeps. Files come from the real file
+/// system (the default).
 pub(super) struct ExCompletion<'a> {
     pub(super) ws: &'a Workspace,
     pub(super) files: &'a Files,
     pub(super) alt_file: &'a Option<crate::app::ex_more::AltFile>,
     pub(super) fold_method: Option<crate::input::FoldMethod>,
     pub(super) foldlevel: Option<usize>,
+    pub(super) buffer_used: &'a HashMap<DocumentId, u64>,
+    pub(super) wild: &'a WildOptions,
+}
+
+impl super::Session {
+    /// Note that the focused buffer is in use now (nvim sets `b_last_used` when a buffer is entered and
+    /// at each Normal-mode redraw), while no command line is open.
+    pub(super) fn stamp_buffer_use(&mut self) {
+        if self.engine.cmdline().is_none() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            self.buffer_used.insert(self.ed.ws.focused_buffer(), now);
+        }
+    }
 }
 
 impl ExCompletion<'_> {
@@ -26,6 +46,17 @@ impl ExCompletion<'_> {
 impl crate::input::complete::CompletionContext for ExCompletion<'_> {
     fn buffer_names(&self) -> Vec<String> {
         self.ws.buffers().into_iter().map(|b| b.name).collect()
+    }
+    fn buffer_recency(&self) -> Vec<BufferUse> {
+        self.ws
+            .buffers()
+            .into_iter()
+            .map(|b| BufferUse {
+                last_used: self.buffer_used.get(&b.id).copied().unwrap_or(0),
+                current: b.current,
+                name: b.name,
+            })
+            .collect()
     }
     fn current_file(&self) -> Option<String> {
         self.file_name(Some(self.ws.focused_buffer()))
@@ -42,6 +73,9 @@ impl crate::input::complete::CompletionContext for ExCompletion<'_> {
     fn option_value(&self, long: &str) -> Option<String> {
         match long {
             "tabstop" => Some(self.ws.focused().view.tab_width().to_string()),
+            "wildmode" => Some(self.wild.mode().to_string()),
+            "wildchar" => Some(crate::input::key_option::show_key(self.wild.chr)),
+            "wildcharm" => Some(crate::input::key_option::show_key(self.wild.chrm)),
             "foldlevel" => Some(self.foldlevel.unwrap_or(0).to_string()),
             "foldmethod" => Some(
                 match self.fold_method.unwrap_or(crate::input::FoldMethod::Manual) {

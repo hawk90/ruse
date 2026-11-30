@@ -419,3 +419,35 @@ fn shellredir_follows_the_configured_shell() {
     assert_eq!(option(&mut s, Opt::ShellRedir).0, OptVal::Text(">".into()));
     assert_eq!(option(&mut s, Opt::ShellTemp).0, OptVal::Bool(true));
 }
+
+/// #613: `editor.wildchar` takes a key as `:set wc=` does, or a number; a key that would end the line,
+/// and a `'wildmode'` nvim refuses, leave the option at its default.
+#[test]
+fn wild_keys_load_as_set_takes_them() {
+    use crate::input::set_cmd::Opt;
+    let dir = crate::TestDir::new("config-wild");
+    let start = |toml: &str| {
+        let machine = dir.join("machine.toml");
+        std::fs::write(&machine, toml).unwrap();
+        let mut s = session(&dir);
+        s.config = crate::config::load_mode(
+            &ConfigPaths {
+                machine: Some(machine),
+                ..ConfigPaths::default()
+            },
+            None,
+        );
+        s.apply_config(true);
+        s
+    };
+    let mut s = start("editor.wildchar = \"<C-z>\"\neditor.wildcharm = \"24\"\n");
+    assert_eq!(option(&mut s, Opt::WildChar).0, OptVal::Num(26));
+    assert_eq!(option(&mut s, Opt::WildCharM).0, OptVal::Num(24));
+    assert_eq!(s.engine.wild_options().chr, 26);
+    let mut s = start("editor.wildchar = \"<CR>\"\neditor.wildmode = \"foo\"\n");
+    assert_eq!(option(&mut s, Opt::WildChar).0, OptVal::Num(9));
+    assert_eq!(option(&mut s, Opt::WildMode).0, OptVal::Text("full".into()));
+    let s = start("editor.wildmode = \"longest:full,full\"\neditor.wildmenu = false\n");
+    assert_eq!(s.engine.wild_options().mode(), "longest:full,full");
+    assert!(!s.engine.wild_options().menu);
+}

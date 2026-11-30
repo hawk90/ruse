@@ -529,6 +529,7 @@ impl Session {
             fold_method,
             foldlevel,
             alt_file,
+            buffer_used,
             ..
         } = self;
         match fed {
@@ -563,12 +564,15 @@ impl Session {
             // (buffer names, `%`/`#`, option values); the engine owns the line and the wildmenu.
             Feed::CmdlineComplete(key) => {
                 let buf = ws.focused_buffer();
+                let wild = engine.wild_options().clone();
                 let ctx = ExCompletion {
                     ws,
                     files,
                     alt_file,
                     fold_method: fold_method.get(&buf).copied(),
                     foldlevel: foldlevel.get(&buf).copied(),
+                    buffer_used,
+                    wild: &wild,
                 };
                 engine.cmdline_complete(key, &ctx);
             }

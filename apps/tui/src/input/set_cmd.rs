@@ -319,6 +319,19 @@ fn parse_assign(item: &Item<'_>, op: AssignOp, value_at: usize) -> Parsed {
         return Err((E474, item.start));
     }
     let opt = item.def.opt;
+    // `'wildchar'` / `'wildcharm'` take a key (`<C-z>`, `^Z`, `x`) as well as a number (nvim's
+    // `string_to_key`); an unknown key name is E474.
+    if matches!(opt, Opt::WildChar | Opt::WildCharM) {
+        let (arg, end) = string_value(item.s, value_at);
+        match crate::input::key_option::parse_key(&arg) {
+            Ok(Some(code)) => {
+                let val = RawVal::Num(code);
+                return Ok((SetArg::Assign { opt, op, val }, end, false));
+            }
+            Err(_) => return Err((E474, item.start)),
+            Ok(None) => {}
+        }
+    }
     match item.def.kind {
         OptKind::Num { .. } => {
             let (n, end) = parse_number(b, value_at).ok_or((E521, value_at))?;

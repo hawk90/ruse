@@ -1,0 +1,75 @@
+{"name": "wim_613_nowildmenu_tab1", "lines": ["abc"], "keys": ":set nowmnu<CR>:set lin<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_nowildmenu_tab2", "lines": ["abc"], "keys": ":set nowmnu<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_nowildmenu_tab4", "lines": ["abc"], "keys": ":set nowmnu<CR>:set lin<Tab><Tab><Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_nowildmenu_ctrl_n", "lines": ["abc"], "keys": ":set nowmnu<CR>:set lin<Tab><C-n><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_nowildmenu_left_moves", "lines": ["abc"], "keys": ":set nowmnu<CR>:set lin<Tab><Left>X<Home>s/^/<End>/<CR>"}
+{"name": "wim_613_nowildmenu_s_tab", "lines": ["abc"], "keys": ":set nowmnu<CR>:set lin<S-Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_full_tab1", "lines": ["abc"], "keys": ":set wim=longest:full<CR>:set lin<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_full_tab3", "lines": ["abc"], "keys": ":set wim=longest:full<CR>:set lin<Tab><Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_full_ctrl_n", "lines": ["abc"], "keys": ":set wim=longest:full<CR>:set lin<Tab><C-n><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_full_right", "lines": ["abc"], "keys": ":set wim=longest:full<CR>:set lin<Tab><Right><Right><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_full_ctrl_e", "lines": ["abc"], "keys": ":set wim=longest:full<CR>:set lin<Tab><C-e><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_full_full_tab2", "lines": ["abc"], "keys": ":set wim=longest:full,full<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_full_full_tab3", "lines": ["abc"], "keys": ":set wim=longest:full,full<CR>:set lin<Tab><Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_full_full_wraps", "lines": ["abc"], "keys": ":set wim=longest:full,full<CR>:set lin<Tab><Tab><Tab><Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_full_full_no_prefix", "lines": ["abc"], "keys": ":set wim=longest:full,full<CR>:set wild<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_comma_full_tab1", "lines": ["abc"], "keys": ":set wim=longest,full<CR>:set lin<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_comma_full_tab2", "lines": ["abc"], "keys": ":set wim=longest,full<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_comma_full_tab3", "lines": ["abc"], "keys": ":set wim=longest,full<CR>:set lin<Tab><Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_comma_full_no_prefix", "lines": ["abc"], "keys": ":set wim=longest,full<CR>:set wild<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_comma_full_no_prefix_tab2", "lines": ["abc"], "keys": ":set wim=longest,full<CR>:set wild<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_unique", "lines": ["abc"], "keys": ":set wim=longest<CR>:set numberw<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_only_ctrl_n", "lines": ["abc"], "keys": ":set wim=longest<CR>:set lin<Tab><C-n><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_list_longest_tab2", "lines": ["abc"], "keys": ":set wim=list:longest<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_list_tab2", "lines": ["abc"], "keys": ":set wim=longest,list<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_list_full_tab1", "lines": ["abc"], "keys": ":set wim=list:full<CR>:set lin<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_list_full_tab2", "lines": ["abc"], "keys": ":set wim=list:full<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_list_full_ctrl_e", "lines": ["abc"], "keys": ":set wim=list:full<CR>:set lin<Tab><Tab><C-e><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_list_full_unique", "lines": ["abc"], "keys": ":set wim=list:full<CR>:set numberw<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_full_full_tab2", "lines": ["abc"], "keys": ":set wim=full,full<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_noselect_full_tab1", "lines": ["abc"], "keys": ":set wim=noselect:full<CR>:set lin<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_noselect_full_tab2", "lines": ["abc"], "keys": ":set wim=noselect:full<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_noselect_full_tab3", "lines": ["abc"], "keys": ":set wim=noselect:full<CR>:set lin<Tab><Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_noselect_unique", "lines": ["abc"], "keys": ":set wim=noselect:full<CR>:set numberw<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_noselect_s_tab", "lines": ["abc"], "keys": ":set wim=noselect:full<CR>:set lin<S-Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_lastused_alone_tab1", "lines": ["abc"], "keys": ":set wim=lastused<CR>:set lin<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_lastused_alone_tab2", "lines": ["abc"], "keys": ":set wim=lastused<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_empty_tab2", "lines": ["abc"], "keys": ":set wim=<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_typing_restarts_parts", "lines": ["abc"], "keys": ":set wim=longest,full<CR>:set lin<Tab>e<BS><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_buffers_full", "lines": ["abc"], "keys": ":e zq613a<CR>:e zq613b<CR>:b#<CR>:b zq613<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_buffers_lastused", "lines": ["abc"], "keys": ":e zq613a<CR>:e zq613b<CR>:b#<CR>:set wim=full:lastused<CR>:b zq613<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_buffers_lastused_tab2", "lines": ["abc"], "keys": ":e zq613a<CR>:e zq613b<CR>:b#<CR>:set wim=full:lastused<CR>:b zq613<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_buffers_lastused_ctrl_a", "lines": ["abc"], "keys": ":e zq613a<CR>:e zq613b<CR>:b#<CR>:set wim=full:lastused<CR>:b zq613<C-a><Home>s/^/<End>/<CR>"}
+{"name": "wc_613_ctrl_z_completes", "lines": ["abc"], "keys": ":set wc=<lt>C-z><CR>:set lin<C-z><Home>s/^/<End>/<CR>"}
+{"name": "wc_613_ctrl_z_steps", "lines": ["abc"], "keys": ":set wc=<lt>C-z><CR>:set lin<C-z><C-z><Home>s/^/<End>/<CR>"}
+{"name": "wc_613_tab_is_typed", "lines": ["abc"], "keys": ":set wc=<lt>C-z><CR>:set lin<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wc_613_s_tab_still_completes", "lines": ["abc"], "keys": ":set wc=<lt>C-z><CR>:set lin<S-Tab><Home>s/^/<End>/<CR>"}
+{"name": "wc_613_tab_ends_matches", "lines": ["abc"], "keys": ":set wc=<lt>C-z><CR>:set lin<C-z><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wc_613_number", "lines": ["abc"], "keys": ":set wc=26<CR>:set lin<C-z><Home>s/^/<End>/<CR>"}
+{"name": "wc_613_caret_form", "lines": ["abc"], "keys": ":set wc=^Z<CR>:set wc=<C-z><Home>s/^/<End>/<CR>"}
+{"name": "wc_613_shows_key", "lines": ["abc"], "keys": ":set wc=<lt>C-z><CR>:set wc=<C-z><Home>s/^/<End>/<CR>"}
+{"name": "wc_613_default_shows_tab", "lines": ["abc"], "keys": ":set wc=<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wc_613_not_a_number", "lines": ["abc"], "keys": ":set wc=foo<CR>"}
+{"name": "wc_613_enter_refused", "lines": ["abc"], "keys": ":set wc=<lt>CR><CR>"}
+{"name": "wc_613_unknown_key", "lines": ["abc"], "keys": ":set wc=<lt>x><CR>"}
+{"name": "wc_613_refused_keeps_tab", "lines": ["abc"], "keys": ":set wc=<lt>CR><CR>:set lin<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wcm_613_typed_completes", "lines": ["abc"], "keys": ":set wcm=<lt>C-x><CR>:set lin<C-x><Home>s/^/<End>/<CR>"}
+{"name": "wcm_613_default_shows_zero", "lines": ["abc"], "keys": ":set wcm=<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_unknown_part", "lines": ["abc"], "keys": ":set wim=foo<CR>"}
+{"name": "wim_613_five_parts", "lines": ["abc"], "keys": ":set wim=full,full,full,full,full<CR>"}
+{"name": "wim_613_refused_keeps_full", "lines": ["abc"], "keys": ":set wim=foo<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_add_repeats", "lines": ["abc"], "keys": ":set wim+=full<CR>:set wim=<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_values", "lines": ["abc"], "keys": ":set wim=<C-a><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_values_tab2", "lines": ["abc"], "keys": ":set wim=<Tab><Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_values_prefix", "lines": ["abc"], "keys": ":set wim=l<C-a><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_values_after_comma", "lines": ["abc"], "keys": ":set wim=full,l<C-a><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_values_after_colon", "lines": ["abc"], "keys": ":set wim=longest:f<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_values_current_first", "lines": ["abc"], "keys": ":set wim=longest:full<CR>:set wim=<C-a><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_values_add", "lines": ["abc"], "keys": ":set wim=lastused,full<CR>:set wim+=<C-a><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_values_remove", "lines": ["abc"], "keys": ":set wim=lastused,full<CR>:set wim-=<C-a><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_values_remove_prefix", "lines": ["abc"], "keys": ":set wim=lastused,full<CR>:set wim-=l<C-a><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_wildmenu_value_typed", "lines": ["abc"], "keys": ":set wmnu=<Tab><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_option_names", "lines": ["abc"], "keys": ":set wild<C-a><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_nowildmenu_ctrl_e", "lines": ["abc"], "keys": ":set nowmnu<CR>:set lin<Tab><C-e>X<Home>s/^/<End>/<CR>"}
+{"name": "wim_613_list_full_right", "lines": ["abc"], "keys": ":set wim=list:full<CR>:set lin<Tab><Right><Home>s/^/<End>/<CR>"}
+{"name": "wim_613_longest_left_moves", "lines": ["abc"], "keys": ":set wim=longest<CR>:set lin<Tab><Left>X<Home>s/^/<End>/<CR>"}

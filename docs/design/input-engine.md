@@ -392,6 +392,20 @@ The engine has no buffers or options, so `<Tab>`/`<S-Tab>`/`CTRL-D`/`CTRL-L`/`CT
 `CTRL-E`/`CTRL-Y`, `<Up>`/`<Down>` over directories) is `CmdLine` state. Where nothing completes, `<Tab>` is typed
 literally (`:s/a/<Tab>`); the `/` line completes nothing.
 
+**Shipped:** `'wildmode'`, `'wildmenu'`, `'wildchar'` and `'wildcharm'` (RFC-0032 slice 1, D-073). They live on
+the engine (`InputEngine::wild_options`, `input/wildmode.rs`), pushed by `:set` and the `editor.wild*` config
+keys. The state machine copies nvim's `command_line_wildchar_complete`: the first wildchar expands the word with
+the first `'wildmode'` part and keeps the matches in `CmdLine.wild` (with or without the menu shown, nvim's
+`xp_numfiles` > 0); each later wildchar uses the next part (the last repeats) to list them once, insert their
+common part or step to the next. `CTRL-N`/`CTRL-P`/`<S-Tab>` step through kept matches and open the menu under
+`'wildmenu'`; `<Left>`/`<Right>`/`CTRL-E`/`CTRL-Y` act on them only while the menu or a `list` listing is shown.
+The machine consumes the sources' `Item`s and never asks a source (RFC-0032 §2.3). `lastused` passes a flag to
+the buffer source, which orders by a session map of when each buffer was last current (`Session::buffer_used`,
+seconds, stamped while no command line is open), the current buffer last. `'wildchar'`/`'wildcharm'` are nvim
+key codes (`input/key_option.rs`); a typed `'wildcharm'` completes too, as in nvim v0.12.6. A wildchar that
+finds nothing to complete types itself if it is `<Tab>` or a printable key; another `<Tab>` on the `:` line
+types `^I`.
+
 **Shipped:** `c_CTRL-R_=` (#1593) on the `:` and `/` lines. The engine sets the open line aside in
 `CmdLine::outer` and opens the `=` prompt (`ExprTarget::Cmdline`). `<CR>` puts the line back and surfaces the
 expression as `Feed::CmdlineInsertExpr` (an empty one is the last expression, shared with `"=` and
@@ -399,7 +413,7 @@ expression as `Feed::CmdlineInsertExpr` (an empty one is the last expression, sh
 typed, or shows the `ExprError` message `"=` shows. `<Esc>`/`CTRL-C`, and `<BS>` on the empty prompt, put the
 line back unchanged, with the operator a `/` line carries. `CTRL-R =` at the `=` prompt is ignored, as in nvim.
 
-**Deferred:** the `'wildmode'`/`'wildoptions'`/`'wildignore'`/`'wildchar'` options (the defaults are fixed),
+**Deferred:** the `'wildoptions'`/`'wildignore'` options (RFC-0032 slices 2-3), nvim 0.12's `c_CTRL-Z`,
 incsearch `c_CTRL-G`/`c_CTRL-T`, `M-x` completion, `c_CTRL-R_CTRL-F`/`_CTRL-P` on the `:` line, the expression prompt's history,
 `c_CTRL-^`, the `'digraph'` `{char1} <BS> {char2}` form, and the full INPUT-RESOLVE timeout/priority machinery
 above.

@@ -300,6 +300,8 @@ pub struct InputEngine {
     lang_active: bool,
     /// Vim 'tildeop' (`:set top`): `~` is an operator (`~w`, `~~`) instead of switching `count` chars.
     tildeop: bool,
+    /// `'wildmode'`, `'wildmenu'`, `'wildchar'`, `'wildcharm'` (#613): how the `:` line completes.
+    wild_opts: wildmode::WildOptions,
     /// The Emacs prefix argument being read (F-012 / D-049): `Some` while `C-u`/digits accumulate an
     /// argument that the NEXT command consumes. `None` in steady state and always `None` under the Vim
     /// profile (that profile folds the count into its own grammar). The value is held OPAQUE — each
@@ -376,6 +378,7 @@ impl InputEngine {
             lang_map: HashMap::new(),
             lang_active: false,
             tildeop: false,
+            wild_opts: wildmode::WildOptions::default(),
             emacs_arg: None,
             emacs_prefix: None,
             emacs_meta: false,
@@ -771,6 +774,8 @@ mod cmdwin;
 pub mod complete;
 pub(crate) mod display_opts;
 mod feed_cmdline;
+pub mod key_option;
+pub mod wildmode;
 #[cfg(test)]
 use feed_cmdline::split_search_offset;
 mod feed_emacs;

@@ -227,6 +227,9 @@ pub(crate) struct Session {
     /// which defaults hlsearch off — a slow-terminal-era default; matches are viewport-cached here).
     pub(crate) hlsearch_on: bool,
     pub(crate) incsearch_on: bool,
+    /// When each buffer was last the current one, in seconds since the epoch (nvim's `b_last_used`), for
+    /// `'wildmode'` `lastused` (#613). Session state, not the Document's.
+    pub(crate) buffer_used: HashMap<DocumentId, u64>,
     /// The global `'scrolloff'` as set (nvim keeps any number; a negative one keeps no context here). A
     /// window's own value (`:setlocal so`) is on its View and wins (#1151).
     scrolloff: i64,
@@ -435,6 +438,7 @@ impl Session {
             search_hl: None,
             hlsearch_on: true,
             incsearch_on: true,
+            buffer_used: HashMap::new(),
             scrolloff: SCROLLOFF,
             ui_opts: start_ui_opts(emacs_profile),
             screen_want: None,

@@ -23,6 +23,10 @@ pub(crate) fn config_key(opt: Opt) -> Option<&'static str> {
         Opt::HlSearch => "editor.hlsearch",
         Opt::IncSearch => "editor.incsearch",
         Opt::TildeOp => "editor.tildeop",
+        Opt::WildMode => "editor.wildmode",
+        Opt::WildMenu => "editor.wildmenu",
+        Opt::WildChar => "editor.wildchar",
+        Opt::WildCharM => "editor.wildcharm",
         Opt::FixEol => "editor.fixeol",
         Opt::Hidden => "editor.hidden",
         Opt::Confirm => "editor.confirm",
@@ -123,6 +127,15 @@ fn option_value(opt: Opt, v: &crate::config::Value) -> Option<OptVal> {
         (Opt::FileEncoding, Value::Str(s)) => crate::persist::codec::FileEncoding::from_name(s)
             .ok()
             .map(|e| OptVal::Text(e.name().into())),
+        // `editor.wildchar = "<C-z>"`: a key as `:set wc=` takes it, or a number (#613).
+        (Opt::WildChar | Opt::WildCharM, Value::Str(s)) => {
+            let code = match crate::input::key_option::parse_key(s) {
+                Ok(Some(code)) => code,
+                Ok(None) => s.parse().ok()?,
+                Err(_) => return None,
+            };
+            crate::input::key_option::wildchar_allowed(code).then_some(OptVal::Num(code))
+        }
         (_, Value::Str(s)) if matches!(opt_def(opt).kind, OptKind::Text { .. }) => {
             let def = opt_def(opt);
             let raw = crate::input::set_cmd::RawVal::Str(s.clone());

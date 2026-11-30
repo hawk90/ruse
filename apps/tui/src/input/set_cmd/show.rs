@@ -9,6 +9,10 @@ pub fn show_one(def: &OptDef, val: OptVal) -> String {
     match val {
         OptVal::Bool(true) => format!("  {}", def.name),
         OptVal::Bool(false) => format!("no{}", def.name),
+        // `'wildchar'` / `'wildcharm'` show their key (`wildchar=<Tab>`), as nvim's `wc_use_keyname`.
+        OptVal::Num(n) if matches!(def.opt, super::Opt::WildChar | super::Opt::WildCharM) => {
+            format!("  {}={}", def.name, crate::input::key_option::show_key(n))
+        }
         OptVal::Num(n) => format!("  {}={n}", def.name),
         OptVal::Str(s) => format!("  {}={s}", def.name),
         OptVal::Text(s) => format!("  {}={s}", def.name),

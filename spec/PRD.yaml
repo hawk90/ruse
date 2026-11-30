@@ -437,6 +437,18 @@ features:
     # :set option names and values), the wildmenu cycles with <Tab>/CTRL-N/<Right> and back, CTRL-E/CTRL-Y
     # cancel/accept, <Up>/<Down> walk directories, CTRL-D lists, CTRL-L/CTRL-A insert; a popup menu above
     # the line. Sources are pluggable (Completer::register). The `/` line completes nothing (as nvim).
+    # #613 RFC-0032 slice 1 (D-073; input/wildmode.rs, input/key_option.rs): 'wildmode' (full, longest,
+    # list, noselect, lastused and their `:`/`,` combinations, nvim's state machine: each wildchar uses the
+    # next part, the last repeats), 'wildmenu' (off: no menu, the matches still step), 'wildchar' and
+    # 'wildcharm' (a key name, ^X, a char or a number; E474/E521 as nvim; a typed wildcharm completes, as in
+    # nvim) are :set options and editor.* config keys; `lastused` orders buffers by a session map of when
+    # each was last current (one-second resolution, the current buffer last). Value completion for
+    # 'wildmode', 'wildchar' and 'wildcharm' (`:set wim=<Tab>`, after a `,`/`:`, `+=`/`-=`). Oracle fixtures
+    # i613.jsonl (`wim_613_*`, `wc_613_*`), PTY tests for the `list` listing. Census items
+    # nvim.key.cmdline.{Tab,S-Tab,c_I,c_A,c_D,c_L,c_N,c_P,other,x27wildcharx27}, nvim.opt.{wildmode,
+    # wildmenu,wildchar,wildcharm} and VIM-B-EX-4 stay unclassified (whole-surface lock). Not yet: nvim
+    # 0.12's c_CTRL-Z (always completes), 'wildoptions' and the status-line bar (slice 2), the file options
+    # (slice 3).
     # #614: the full :set grammar (input/set_cmd.rs, app/set_exec.rs) at nvim v0.12.6: many options per
     # command, opt / noopt / invopt / opt! / opt? / opt& / opt&vim / opt< / opt=v / opt:v / += / -= / ^=,
     # :set all, all&, bare :set (options that differ from ruse's default), :setlocal / :setglobal (local
@@ -472,7 +484,7 @@ features:
     acceptance:
       - "':' / '/' enter the namespace, <CR> executes and <Esc> aborts; it is engine-routed with a single mode owner, not an ad-hoc text buffer (anti-patterns command-line P2)."
       - "An unmatched printable key is typed at the caret (open/append); the namespace owns line buffer, cursor and history index, and edits mid-line (#612)."
-      - "Ex mode is entered by `gQ` only — `Q` is not an Ex-mode key at the pinned Neovim revision (see vim-style.yaml census_corrections). Command-line & search history shipped (#452: separate `:`/`/` rings, prefix-filtered <Up> vs raw <C-p> recall). The command-line window `q:`/`q/`/`q?` (`:help cmdwin`) shipped as a REDUCED list-overlay slice (#455): a navigable read-only list of the ex/search history with Vim's trailing empty line, `<CR>` runs the selected line through the same ex/search dispatch the `:`/`/` prompt uses, `<Esc>`/`<C-c>` close; full in-window EDITING (a real editable scratch buffer) is deferred pending a hostable secondary editable buffer (the same multi-buffer arena the buffer/file pickers wait on). Command-line completion shipped (#613): `<Tab>`/`<S-Tab>` and the wildmenu at nvim's `wildmode=full` + `wildoptions=pum` defaults, `CTRL-D`/`CTRL-L`/`CTRL-A`, from pluggable sources. The `wildmode`/`wildoptions`/`wildignore` options and the incsearch `CTRL-G`/`CTRL-T` steps remain deferred."
+      - "Ex mode is entered by `gQ` only — `Q` is not an Ex-mode key at the pinned Neovim revision (see vim-style.yaml census_corrections). Command-line & search history shipped (#452: separate `:`/`/` rings, prefix-filtered <Up> vs raw <C-p> recall). The command-line window `q:`/`q/`/`q?` (`:help cmdwin`) shipped as a REDUCED list-overlay slice (#455): a navigable read-only list of the ex/search history with Vim's trailing empty line, `<CR>` runs the selected line through the same ex/search dispatch the `:`/`/` prompt uses, `<Esc>`/`<C-c>` close; full in-window EDITING (a real editable scratch buffer) is deferred pending a hostable secondary editable buffer (the same multi-buffer arena the buffer/file pickers wait on). Command-line completion shipped (#613): `<Tab>`/`<S-Tab>` and the wildmenu at nvim's `wildmode=full` + `wildoptions=pum` defaults, `CTRL-D`/`CTRL-L`/`CTRL-A`, from pluggable sources. `wildmode`, `wildmenu`, `wildchar` and `wildcharm` are settable (RFC-0032 slice 1). The `wildoptions`/`wildignore` options and the incsearch `CTRL-G`/`CTRL-T` steps remain deferred."
 
   F-027:
     title: Lang-Arg namespace

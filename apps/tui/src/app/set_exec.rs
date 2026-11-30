@@ -194,6 +194,10 @@ impl OptionHost<'_> {
             | Opt::Report
             | Opt::CmdHeight
             | Opt::ShortMess
+            | Opt::WildMode
+            | Opt::WildMenu
+            | Opt::WildChar
+            | Opt::WildCharM
             | Opt::UndoLevels
             | Opt::History
             | Opt::CpOptions
@@ -304,6 +308,10 @@ impl OptionHost<'_> {
             | Opt::Report
             | Opt::CmdHeight
             | Opt::ShortMess
+            | Opt::WildMode
+            | Opt::WildMenu
+            | Opt::WildChar
+            | Opt::WildCharM
             | Opt::UndoLevels
             | Opt::History => self.put_session_ui(opt, val, on, text),
             Opt::FoldMethod | Opt::FoldLevel | Opt::FoldEnable => {
