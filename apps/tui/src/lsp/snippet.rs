@@ -5,6 +5,13 @@
 //! Grammar (LSP): `$N` / `${N}` (tabstop, empty), `${N:default}` (tabstop with default text), `$0` / `${0}`
 //! (final position), `${N|a,b,c|}` (choice — first choice is the default here), `$var` / `${var}` /
 //! `${var:default}` (variable — unresolved, so its default text or empty), escapes `\$` `\}` `\\`.
+//!
+//! Nesting is bounded: a `${` opened more than [`MAX_NESTING`] levels deep is kept as literal text, the way
+//! other malformed syntax is, so the recursive parser's depth (and stack use) stays fixed whatever the body.
+
+/// The deepest `${...}` nesting expanded; a `${` deeper than this renders literally (#1925). Far above any
+/// real snippet, and low enough that the recursion fits any thread stack.
+pub const MAX_NESTING: usize = 64;
 
 /// The result of expanding a snippet: the plain `text` to insert and the `cursor` BYTE offset within it (the
 /// first tabstop, else `$0`, else the end).
@@ -21,6 +28,7 @@ pub fn expand(body: &str) -> Expansion {
         i: 0,
         out: String::new(),
         tabs: Vec::new(),
+        depth: 0,
     };
     p.parse(false);
     let cursor = pick_cursor(&p.tabs, p.out.len());
@@ -36,6 +44,8 @@ struct Parser {
     out: String,
     /// `(tabstop number, byte offset in `out` at the tabstop's start)`.
     tabs: Vec<(u32, usize)>,
+    /// How many `${...}` bodies enclose the current position.
+    depth: usize,
 }
 
 impl Parser {
@@ -76,6 +86,8 @@ impl Parser {
     fn parse_dollar(&mut self) {
         self.i += 1; // past '$'
         match self.peek() {
+            // Too deep: keep the `$` literally; the `{` and the rest follow as text (#1925).
+            Some('{') if self.depth >= MAX_NESTING => self.out.push('$'),
             Some('{') => self.parse_braced(),
             Some(c) if c.is_ascii_digit() => {
                 let n = self.read_number();
@@ -91,6 +103,13 @@ impl Parser {
         }
     }
 
+    /// A nested body: `parse(true)` one level deeper.
+    fn parse_nested(&mut self) {
+        self.depth += 1;
+        self.parse(true);
+        self.depth -= 1;
+    }
+
     fn parse_braced(&mut self) {
         self.i += 1; // past '{'
         let n = self.read_number();
@@ -100,7 +119,7 @@ impl Parser {
                 Some(':') => {
                     self.i += 1;
                     self.tabs.push((n, self.out.len())); // cursor at the default's start
-                    self.parse(true); // the default may itself contain tabstops/text
+                    self.parse_nested(); // the default may itself contain tabstops/text
                     self.consume('}');
                 }
                 Some('|') => {
@@ -125,7 +144,7 @@ impl Parser {
             match self.peek() {
                 Some(':') => {
                     self.i += 1;
-                    self.parse(true);
+                    self.parse_nested();
                     self.consume('}');
                 }
                 _ => self.consume('}'),
@@ -246,6 +265,54 @@ mod tests {
     fn nested_default_flattens() {
         // `${1:${2:x}}` → text "x"; the lowest positive tabstop is $1 at offset 0.
         assert_eq!(ex("${1:${2:x}}"), ("x".to_string(), 0));
+    }
+
+    /// `depth` nested `${N:` (N = 1..=depth), then `x`, then the closing braces.
+    fn nested(depth: usize) -> String {
+        let open: String = (1..=depth).map(|n| format!("${{{n}:")).collect();
+        format!("{open}x{}", "}".repeat(depth))
+    }
+
+    /// #1925: nesting up to `MAX_NESTING` expands every level; one level past it keeps that `${` and the
+    /// rest of the innermost body as literal text, while the enclosing levels still expand.
+    #[test]
+    fn nesting_at_the_limit_expands_and_past_it_is_literal() {
+        let at = expand(&nested(MAX_NESTING));
+        assert_eq!(
+            at,
+            Expansion {
+                text: "x".to_string(),
+                cursor: 0
+            }
+        );
+
+        let past = expand(&nested(MAX_NESTING + 1));
+        let deepest = MAX_NESTING + 1;
+        assert_eq!(past.text, format!("${{{deepest}:x}}"));
+        assert_eq!(past.cursor, 0, "$1 still expands, at the start");
+
+        // A variable's default nests the same way.
+        let vars = format!(
+            "{}x{}",
+            "${V:".repeat(MAX_NESTING + 1),
+            "}".repeat(MAX_NESTING + 1)
+        );
+        assert_eq!(expand(&vars).text, "${V:x}");
+    }
+
+    /// #1925: a body nesting `${1:` half a million times parses on a small stack (no overflow) and
+    /// renders the over-deep part as text.
+    #[test]
+    fn very_deep_nesting_parses_on_a_small_stack() {
+        let body = format!("{}x", "${1:".repeat(500_000));
+        let text = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || expand(&body).text)
+            .expect("spawn")
+            .join()
+            .expect("no stack overflow");
+        assert!(text.ends_with("${1:x"), "the over-deep part is literal");
+        assert_eq!(text.len(), (500_000 - MAX_NESTING) * 4 + 1);
     }
 
     #[test]

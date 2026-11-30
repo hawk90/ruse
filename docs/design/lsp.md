@@ -158,7 +158,8 @@ file → `open_file_into_buffer` then move), **deferred until after render** bec
   (we re-request on every input change). Non-word keys still dismiss.
 - **Completion snippets (landed, slice 1):** a snippet completion item (`insertTextFormat == 2`) keeps its
   raw body (`parse_completion` sets `CompletionItem.snippet`); accepting it runs the pure `lsp/snippet.rs`
-  `expand(body) -> {text, cursor}` (handles `$N`/`${N:default}`/`$0`/choices/escapes/`$var`), inserts the
+  `expand(body) -> {text, cursor}` (handles `$N`/`${N:default}`/`$0`/choices/escapes/`$var`; a `${` nested
+  more than `MAX_NESTING` = 64 levels deep is kept as literal text, so parser depth is bounded, #1925), inserts the
   plain `text`, and lands the cursor at the FIRST tabstop. Multi-tabstop `<Tab>`/`<S-Tab>` navigation +
   placeholder selection is slice 2 (a snippet session over core `AnchorStore`) — not built.
 - **Completion resolve (landed):** `completionItem/resolve` fills the extras servers omit for latency. The
