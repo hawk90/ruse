@@ -225,7 +225,7 @@ after `<CR>`, or `[line, col]` (0-based column) where the column matters.
 | E52 | `d/foo<C-g><CR>` | deletes lines 1-3 (up to the stepped match on line 4) |
 | E53 | `:s/foo/X/<CR>`; `:s/foo<C-g>/X/<CR>`; `:s/foo<C-g><C-g>/X/<CR>` | `E486` (line 1 has no `foo`); line 2 becomes `X 1`; line 4 changes, cursor on line 4. The step moves the cursor, and `:s` with no range runs on the line it moved to. |
 | E54 | `:g/foo<C-g>/d<CR>` | every `foo` line deleted; the step does not change `:g` |
-| E63 | `:s/foo<C-g>/X/<CR>` then `getjumplist()` and `<C-o>`; `j:s/foo/X/<CR>`; `:s/foo<C-g><C-g>/X/<CR>` | one entry `[1,0]` and `<C-o>` back to line 1; the same single entry with no step; with two steps a real terminal shows two entries, `[1,0]` and `[2,3]` (PTY-only: the `feedkeys` harness shows one) |
+| E63 | `:clearjumps`, then `:s/foo<C-g>/X/<CR>` and `getjumplist()`; the same with `j:s/foo/X/<CR>`; `:s/foo<C-g><C-g>/X/<CR>` | single step: empty jumplist, the same as with no step (without `:clearjumps` both show `[1,0]`, from opening the file); two steps: a real terminal shows `[2,3]`, the first step's preview (PTY-only: the `feedkeys` harness shows none) |
 | E55 | `noincsearch`, `/foo<C-g><CR>` — **PTY-only** | the line shows `/foo^G`; `<CR>` gives `E486: Pattern not found: foo^G`; the cursor stays on line 1 |
 | E56 | `/foo<C-g><C-g><Esc>`; `/foo<C-g><C-c>` — **PTY-only** | the cursor goes back to line 1, column 0 in both. (The `feedkeys` harness reports `[4,3]`/`[4,4]` or `E486` here, which is the harness, not nvim.) |
 
@@ -443,12 +443,14 @@ Neither is completion, but both are #613 census items on the same line.
   `Command::Move(_, Motion::GotoLine)` is not used: it is classified as a jump
   (`editor/commit/classify.rs:41-44`) and would add a jumplist entry that the step does not add in nvim.
   `:g` needs nothing special (E54).
-- **The jumplist (E63).** Measured: after `:s/foo<C-g>/X/<CR>` the jumplist holds exactly one entry,
-  `[1,0]`, the same as after `j:s/foo/X/<CR>` with no step, so a single step adds no entry of its own (in
-  both harnesses; `<C-o>` then returns to line 1). With two steps a real terminal shows a second entry at the
-  first step's preview position (`[2,3]`), which the `feedkeys` harness does not show. The slice 4 fixture
-  for E53 asserts the single-step case through `<C-o>` (oracle-observable); the two-step entry is a PTY
-  test, and if `Place` plus `:s` does not reproduce it, slice 4 lists it as a divergence.
+- **The jumplist (E63).** Measured after `:clearjumps`: a single step (`:s/foo<C-g>/X/<CR>`) leaves the
+  jumplist empty, as `j:s/foo/X/<CR>` does; the `[1,0]` entry seen without `:clearjumps` comes from opening
+  the file at startup, not from `:s`. With two steps a real terminal records the first step's preview
+  position (`[2,3]`); the `feedkeys` harness does not. The slice 4 fixture for E53 runs `:clearjumps` first
+  and asserts an empty jumplist after a single step. `Place` records no jump, so ruse does not reproduce the
+  two-step `[2,3]` entry: this is a recorded divergence under F-026 (an incsearch preview position, while
+  the cursor, the buffer and a single step all match nvim). Re-evaluate if a `Place` variant that records a
+  jump is ever added.
 - `<Esc>` and `<C-c>` drop the step with the line; the cursor is where it was (E56).
 
 **`'cedit'` (slice 5).** The cedit key on a `:`, `/` or `?` line opens the existing `q:` window with the
