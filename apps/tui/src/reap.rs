@@ -5,7 +5,10 @@
 //! An escalation is a list of steps: send a signal, then give the child a grace period to exit. When the
 //! last grace runs out the child is given up on (a process stuck in an uninterruptible sleep cannot be
 //! reaped; leaking that zombie beats freezing the editor). Every signal goes to the child's process group
-//! and to the child itself, so the child must lead its own group (`forkpty`, `process_group(0)`).
+//! and to the child itself, so the child must lead its own group (`forkpty`, `process_group(0)`), and only
+//! while the child is still unreaped ([`signal`]): a child already reaped is never signalled by its old pid.
+//! The kernel holds a zombie for us to reap only while SIGCHLD is not ignored, so ruse puts SIGCHLD back to
+//! its default action at startup (`crate::signals::reset_child_reaping`).
 //!
 //! [`end`] runs an escalation on the calling thread; [`end_in_background`] sends the first signal and hands
 //! the rest to one process-wide reaper thread, so closing a terminal never waits on its child (#1775).
@@ -53,14 +56,26 @@ pub(crate) const SHELL: &Escalation = &[
 /// How often a blocking wait polls `waitpid`.
 const POLL: Duration = Duration::from_millis(2);
 
-/// Send `sig` to `pid`'s process group and to `pid` itself (in case it left its group). `pid` must be an
-/// unreaped child that leads its own group, so neither id can name anyone else's process.
+/// Send `sig` to `pid`'s process group and to `pid` itself (in case it left its group), but only while
+/// `pid` is still our unreaped child ([`held`]): running, or exited and not yet waited for. Its pid and
+/// group id stay reserved for it until it is reaped, so neither id can then name anyone else's process.
+/// A pid that is no longer ours (already reaped, here or by the kernel) is left alone. The child must lead
+/// its own group.
 pub(crate) fn signal(pid: libc::pid_t, sig: libc::c_int) {
+    if !held(pid) {
+        return;
+    }
     // SAFETY: `pid` is our own unreaped child and leads its own process group; kill touches no memory.
     unsafe {
         libc::kill(-pid, sig);
         libc::kill(pid, sig);
     }
+}
+
+/// Whether `pid` is still our child and unreaped, so its pid and group id are still its own: [`peek`]
+/// answers (running or a zombie) instead of failing with `ECHILD`. Nothing is reaped.
+fn held(pid: libc::pid_t) -> bool {
+    pid > 0 && peek(pid).is_ok()
 }
 
 /// Reap `pid` if it has exited, without blocking. `Ok(None)` while it runs; `Err` when it is not (or no
@@ -431,6 +446,18 @@ mod tests {
         (child, pid, line)
     }
 
+    /// Spawn `sleep 30` in process group `group` (0: a new group it leads).
+    fn spawn_sleep(group: libc::pid_t) -> (Child, libc::pid_t) {
+        let child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .process_group(group)
+            .spawn()
+            .expect("sleep spawns");
+        let pid = libc::pid_t::try_from(child.id()).expect("pid fits");
+        (child, pid)
+    }
+
     /// Whether `pid` no longer exists (reaped; a zombie would still answer signal 0).
     fn gone(pid: libc::pid_t) -> bool {
         // SAFETY: signal 0 only probes whether `pid` exists.
@@ -527,6 +554,27 @@ mod tests {
         let status = end_group(pid, QUICK).expect("reaped");
         assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
         assert!(gone(pid));
+    }
+
+    /// #1905: once a child is reaped, `signal` leaves its old pid and group id alone. Here the group id
+    /// still names a live process (a second child that joined the group), so a signal sent without the
+    /// check would reach it.
+    #[test]
+    fn a_reaped_child_is_not_signalled() {
+        let (mut leader, pid) = spawn_sleep(0);
+        let (mut member, member_pid) = spawn_sleep(pid);
+        let _ = leader.kill();
+        let status = wait(pid, Some(Instant::now() + Duration::from_secs(5)), || false);
+        assert!(matches!(status, Ok(Some(_))), "{status:?}");
+        // SAFETY: signal 0 only probes whether the group has a member.
+        let group_alive = unsafe { libc::kill(-pid, 0) } == 0;
+        assert!(group_alive, "the group id no longer names a process");
+        signal(pid, libc::SIGTERM);
+        std::thread::sleep(Duration::from_millis(100));
+        let survived = matches!(try_reap(member_pid), Ok(None));
+        let _ = member.kill();
+        let _ = member.wait();
+        assert!(survived, "the reaped leader's pid was still signalled");
     }
 
     /// #1775: a background end returns at once and the reaper still runs the escalation to the end.

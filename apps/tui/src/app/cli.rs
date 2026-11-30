@@ -134,6 +134,8 @@ fn parse(args: &[OsString]) -> Invocation {
 // Headless CLI: stderr is the correct channel here (no TUI, no tracing sink yet). D-041 scoped allow.
 #[allow(clippy::print_stderr)]
 pub fn run() -> ExitCode {
+    // Before any child or thread exists: children must stay ours to wait for and reap (#1905).
+    crate::signals::reset_child_reaping();
     // Said here, before the UI starts, so the one line stays on the screen the editor returns to (#1324).
     if let Err(e) = crate::log::init() {
         eprintln!("{}", crate::log::open_error_message(&e));
