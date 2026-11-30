@@ -11,6 +11,41 @@ use crate::app::session::{Editing, Session, Trace};
 use crate::input::{EditSpec, FileOpts, WriteSpec, WriteTarget};
 use crate::persist;
 
+/// Write a trace to `path`. On unix the file is owner-only, as RFC-0012 asks, since a trace holds register
+/// and clipboard text (#1938): a new file is created `0600`, an existing one is set to `0600`, a symlink
+/// at `path` is refused (`O_NOFOLLOW`) and so is anything but a regular file, checked on the opened
+/// descriptor before it is truncated. `O_NONBLOCK` keeps the open from waiting on a FIFO. Elsewhere it is
+/// a plain write.
+fn write_trace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        let meta = f.metadata()?;
+        if !meta.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "not a regular file",
+            ));
+        }
+        if meta.permissions().mode() & 0o777 != 0o600 {
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        f.set_len(0)?;
+        f.write_all(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, bytes)
+    }
+}
+
 impl Session {
     /// `:savetrace`.
     pub(in crate::app::session) fn ex_save_trace(&mut self, p: String) {
@@ -37,7 +72,8 @@ impl Session {
         let checked = crate::app::trace_check::check(&trace, initial, ws, files, trace_watch)
             .map_err(|r| r.to_string());
         match checked.and_then(|()| {
-            std::fs::write(&p, trace.to_text()).map_err(|e| format!("trace save failed: {e}"))
+            write_trace_file(std::path::Path::new(&p), trace.to_text().as_bytes())
+                .map_err(|e| format!("trace save failed: {e}"))
         }) {
             Ok(()) => status.info(format!(
                 "trace saved: {p} ({} commands; includes registers and clipboard text)",
