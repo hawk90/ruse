@@ -40,6 +40,10 @@ python3 tools/ruse.py verify --full                     # what pre-push (lefthoo
 - A user-visible feature updates `spec/PRD.yaml`, `spec/capabilities.yaml`, and `spec/config-schema.yaml`
   in the same PR when they are affected — not only the design doc. Drift here has bitten before.
 - New crate → D-034 policy + `spec/dependencies.yaml` entry first.
+- Merge-gate paths: never merge (or `--admin`) a PR whose diff touches `.github/workflows/**`, `.github/actions/**`,
+  `.github/CODEOWNERS`, `renovate.json`, `spec/change-kinds.yaml`, `tools/ruse.py`, `tools/rusekit/__init__.py`,
+  `tools/rusekit/change/**` or `tools/rusekit/{repo,contract,model,render}.py`; a PR's own workflows produce its
+  required checks, so these go to the maintainer (#1922). Renovate does not automerge them either.
 - Docs are written in English and structured for agents to parse, whatever language the chat is in.
 
 ## Architecture boundaries to preserve

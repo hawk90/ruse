@@ -96,6 +96,15 @@
       "automerge": false,
       "commitMessageTopic": "Rust toolchain",
       "minimumReleaseAge": "14 days"
+    },
+    {
+      "description": "CI definitions produce the required checks of the PR that changes them (#1922): never automerged; the maintainer merges. Last rule, so it overrides the automerge and group of the rules above",
+      "matchFileNames": [
+        ".github/workflows/**",
+        ".github/actions/**"
+      ],
+      "groupName": "ci definitions",
+      "automerge": false
     }
   ],
   "customManagers": [

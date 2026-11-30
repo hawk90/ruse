@@ -98,6 +98,12 @@ The repository Wiki is disabled (D-035).
 - Branch protection on `main` requires the `gate`, `rust` and `spec-validate` checks and requires the branch to be
   up to date with `main`. There is no merge queue: GitHub offers it only to organization-owned repositories
   (see [ci-cd-and-release.md](ci-cd-and-release.md) §13).
+- All three required checks are pinned to the GitHub Actions app (app 15368). Under `pull_request` they are produced
+  by the PR's own copy of the workflows, so a PR whose diff touches `.github/workflows/**`, `.github/actions/**`,
+  `.github/CODEOWNERS`, `renovate.json`, `spec/change-kinds.yaml`, `tools/ruse.py`, `tools/rusekit/__init__.py`,
+  `tools/rusekit/change/**` or `tools/rusekit/{repo,contract,model,render}.py` is merged by the maintainer, never
+  by an agent or other automation (#1922). Renovate's automerge excludes these paths (`renovate.json`, group
+  "ci definitions").
 
 ## 7. Automation
 
