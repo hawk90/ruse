@@ -111,6 +111,8 @@ families:
     excludes:
       - "selection-first primitives (multi-cursor, regex split/filter, structural expand/shrink) -> FAM-EDIT-SELECTION"
       - "which primitive the kernel actually uses -> PILLAR-HYBRID-GRAMMAR (a choice, not a fact)"
+      - "keys that sit in mode_key.normal but are not operator, motion, text object, register or count (#1909):
+         CTRL-Z -> FAM-SUSPEND-RESUME; ZZ/ZQ -> FAM-WINDOW-LIFECYCLE; u/CTRL-R (undo-tree walk) -> FAM-PERSISTENCE"
     tension: >
       The measurable half of #1: operator×motion IS enumerable against the nvim census. Kept separate from
       the selection half so each is measured against its own denominator.
@@ -264,14 +266,20 @@ families:
     title: Persistence — undo tree + persistent undo, session/workspace save
     axis: parity-fact
     layer: host
-    covers_surfaces: [option, ex_command]
+    covers_surfaces: [option, ex_command, mode_key]
     upstreams: { vim: not-surveyed, neovim: pinned }
     census_status: measured
     caps: [CAP-EDIT-CORE, CAP-RECOVERY]
     prd: [F-008]
+    excludes:
+      - "`U` (line undo) -> not moved here: :help U says it is itself a change that `U` undoes, so it is an edit as
+         much as an undo-tree walk; it stays on FAM-EDIT-VIM-GRAMMAR until that call is made (#1909)"
     tension: >
       Undo comparable vim↔nvim ONLY (undotree seq-tree vs Emacs pair-list); behavioral fixtures declared per
       editor pair, never global. 'undofile'/'undodir'/'undolevels' + :mksession give a clean denominator.
+      mode_key joined for #1909: normal `u` ("Undo [count] changes", :help u) and CTRL-R ("Redo [count] changes
+      which were undone", :help CTRL-R) walk the undo tree and were tagged FAM-EDIT-VIM-GRAMMAR as stand-ins;
+      g-/g+ and the :undo/:redo/:earlier/:later ex_commands stay unclassified until classified one by one.
 
   FAM-FILE-PROJECT:
     title: File / project — dired-style editable file manager, project abstraction, kill ring, bookmarks
@@ -325,8 +333,8 @@ families:
     excludes:
       - "probing what the outer terminal supports -> FAM-TERMINAL-CAPABILITY; this family only pops and re-pushes
          what was already negotiated (F-010's suspend acceptance criterion), it never probes again"
-      - "quitting the editor (ZZ, ZQ, :q, save-buffers-kill-terminal) -> not this family; the process ends instead
-         of stopping"
+      - "quitting the editor (ZZ, ZQ, :q, save-buffers-kill-terminal) -> FAM-WINDOW-LIFECYCLE; the process ends
+         instead of stopping"
       - "a terminal buffer's child process (:terminal, F-011) -> FAM-BUFFER-MODEL; this family is the editor's
          own process"
     tension: >
@@ -338,6 +346,30 @@ families:
       mode_key item is tagged; the ex_command and Emacs items stay unclassified until those surfaces are
       opened. Behaviour beyond the keys (an external SIGTSTP suspends, as in Vim; nvim ignores it, #1793) is a
       recorded divergence in docs/design/render-and-frontends.md, not a census fact.
+
+  FAM-WINDOW-LIFECYCLE:
+    title: Window / editor lifecycle — close a window, quit the editor, and the write-or-abandon check on a modified buffer
+    axis: parity-fact
+    layer: host
+    covers_surfaces: [mode_key, ex_command, key_binding, command]
+    upstreams: { vim: not-surveyed, neovim: pinned, emacs: pinned }
+    census_status: measured
+    caps: [CAP-BUFFER-ARENA]
+    prd: [F-007, F-023]                  # F-007 owns the quit policy; F-023's trace cites ZZ/ZQ (they share it)
+    excludes:
+      - "what a close does to the buffer (hidden, kept, retired when no view names it) -> FAM-BUFFER-MODEL; this
+         family owns when a window or the editor ends, not the buffer object"
+      - "stopping the process and resuming it (CTRL-Z, :suspend) -> FAM-SUSPEND-RESUME; the process does not end"
+      - "split layout and window geometry (CTRL-W s/v, resize) -> layer:host UI, not this family"
+    tension: >
+      Added for #1909: nvim.key.normal.ZZ and ZQ were tagged FAM-EDIT-VIM-GRAMMAR as stand-ins, but neither is an
+      operator, motion or register. :help ZZ: "Write current file, if modified, and close the current window
+      (same as \":x\")"; :help ZQ: "Quit without checking for changes (same as \":q!\")". No mode_key family owned
+      window or editor lifecycle (a missing-family residual); FAM-BUFFER-MODEL says it owns the object model,
+      not the pane. The denominator is small and closed: nvim ZZ, ZQ, CTRL-W q/c/o, `:quit`, `:wq`, `:xit`,
+      `:exit`, `:qall`, `:close`, `:only`, `:cquit`; Emacs C-x C-c (save-buffers-kill-terminal), kill-emacs,
+      C-x 0/1 (delete-window, delete-other-windows). Only the two mode_key items are tagged; the CTRL-W keys,
+      ex_command and Emacs items stay unclassified until those surfaces are opened.
 
   # ============================ RUSE-CHOICE PILLARS (host/presentation) ============================
 
@@ -417,8 +449,8 @@ families:
 surface_cover:
   # --- neovim ---
   map_mode:    { primary: [FAM-KEYMAP-MODEL], secondary: [FAM-EDIT-VIM-GRAMMAR], note: "8/8 classified via vim-style.yaml — the one real cover today" }
-  mode_key:    { primary: [FAM-EDIT-VIM-GRAMMAR, FAM-EDIT-SELECTION, FAM-NAVIGATION, FAM-SUSPEND-RESUME], note: "each key by PRIMARY role; residuals triage to non-goal or FAM-EDIT-SELECTION (not-in-census)" }
-  ex_command:  { primary: [FAM-BATCH-EX, FAM-FILE-PROJECT, FAM-PERSISTENCE, FAM-BUFFER-MODEL, FAM-SUSPEND-RESUME], note: "most FAM-BATCH-EX; file/session/window subsets peel off" }
+  mode_key:    { primary: [FAM-EDIT-VIM-GRAMMAR, FAM-EDIT-SELECTION, FAM-NAVIGATION, FAM-SUSPEND-RESUME, FAM-WINDOW-LIFECYCLE, FAM-PERSISTENCE], note: "each key by PRIMARY role; residuals triage to non-goal or FAM-EDIT-SELECTION (not-in-census)" }
+  ex_command:  { primary: [FAM-BATCH-EX, FAM-FILE-PROJECT, FAM-PERSISTENCE, FAM-BUFFER-MODEL, FAM-SUSPEND-RESUME, FAM-WINDOW-LIFECYCLE], note: "most FAM-BATCH-EX; file/session/window subsets peel off" }
   ex_command.scripting: { primary: [], note: "the 29 Vimscript-language commands (:let/:if/:function/:call/:eval/...); intentionally-different by MVP non_goal 'running-vimscript-or-elisp', owned by no family — sub-surfaced so it opens without locking the 528-command editing set" }
   option:      { primary: [], classified_by: subsystem, note: "unowned by families; covered by config-schema derivation (D-042)" }
   event:       { primary: [FAM-EVENT-HOOKS], note: "Vim-side hook denominator only" }
@@ -427,8 +459,8 @@ surface_cover:
   # --- emacs (D-044) ---
   keymap_tier: { primary: [FAM-KEYMAP-MODEL], note: "the 9-tier precedence stack; the Emacs counterpart of map_mode and the evidence for CONCEPT-KEYMAP-DISPATCH" }
   keymap:      { primary: [FAM-KEYMAP-MODEL], secondary: [FAM-BUFFER-MODEL, FAM-FILE-PROJECT], note: "87 named keymap variables; a major-mode map is BOTH a namespace (this family) and evidence that a buffer carries its own command surface (FAM-BUFFER-MODEL)" }
-  key_binding: { primary: [FAM-EDIT-VIM-GRAMMAR, FAM-FILE-PROJECT, FAM-NAVIGATION, FAM-SUSPEND-RESUME], filter: "event_class == key", note: "partition applies to the 1,952 keyboard bindings; menu/tool-bar/chrome/mouse/remap are enumerated for discovery honesty and owned by NO family — that is correct, not a hole" }
-  command:     { primary: [FAM-BATCH-EX, FAM-FILE-PROJECT, FAM-BUFFER-MODEL, FAM-PERSISTENCE, FAM-SUSPEND-RESUME], note: "derived from key_binding, so an item's family should agree with the family of the key that reaches it — a disagreement is a cover bug worth investigating, not a tie to break arbitrarily" }
+  key_binding: { primary: [FAM-EDIT-VIM-GRAMMAR, FAM-FILE-PROJECT, FAM-NAVIGATION, FAM-SUSPEND-RESUME, FAM-WINDOW-LIFECYCLE], filter: "event_class == key", note: "partition applies to the 1,952 keyboard bindings; menu/tool-bar/chrome/mouse/remap are enumerated for discovery honesty and owned by NO family — that is correct, not a hole" }
+  command:     { primary: [FAM-BATCH-EX, FAM-FILE-PROJECT, FAM-BUFFER-MODEL, FAM-PERSISTENCE, FAM-SUSPEND-RESUME, FAM-WINDOW-LIFECYCLE], note: "derived from key_binding, so an item's family should agree with the family of the key that reaches it — a disagreement is a cover bug worth investigating, not a tie to break arbitrarily" }
   hook:        { primary: [FAM-EVENT-HOOKS], note: "declared -hook/-functions only; unlike auevents.lua this surface cannot claim completeness" }
   # --- helix (D-043; role reference — a cover here proves the evidence is classified, NOT that ruse
   # promises any of it. FAM-EDIT-SELECTION carries prd: [] and that is the whole point.) ---
