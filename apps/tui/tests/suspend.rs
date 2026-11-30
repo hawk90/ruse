@@ -25,6 +25,12 @@ fn file(text: &str) -> PathBuf {
     f
 }
 
+/// Whether the focused buffer counts as changed.
+fn modified(h: &Headless) -> bool {
+    let ws = h.workspace();
+    ws.document(ws.focused_buffer()).unwrap().is_modified()
+}
+
 fn read(f: &Path) -> String {
     std::fs::read_to_string(f).unwrap()
 }
@@ -56,6 +62,60 @@ fn a_suspend_without_autowrite_writes_nothing() {
         assert_eq!(h.emsg(), "", ":{line}");
     }
     assert_eq!(read(&f), "hello\n");
+}
+
+/// #1908, nvim 0.12.6 (`nvim --clean` in tmux): `'autowriteall'` implies `'autowrite'`, so `:sus`, `:st`
+/// and CTRL-Z write the changed buffer first and say `"a.txt" 1L, 7B written`; `:st!` / `:sus!` write
+/// nothing.
+#[test]
+fn autowriteall_writes_before_a_suspend_unless_bang() {
+    let f = file("hello\n");
+    let mut h = Headless::visiting(Profile::Vim, &f);
+    h.keys(":set awa<CR>ix<Esc>:sus!<CR>");
+    assert!(h.take_suspend());
+    assert_eq!(read(&f), "hello\n");
+    h.keys(":st!<CR>");
+    assert!(h.take_suspend());
+    assert_eq!(read(&f), "hello\n");
+    h.keys(":sus<CR>");
+    assert!(h.take_suspend());
+    assert_eq!(read(&f), "xhello\n");
+    assert!(h.status().ends_with("1L, 7B written"), "{:?}", h.status());
+    h.keys("iy<Esc><C-z>");
+    assert!(h.take_suspend());
+    assert_eq!(read(&f), "yxhello\n");
+    assert_eq!(h.emsg(), "");
+}
+
+/// #1908, nvim's `autowrite_all`: a `'readonly'` buffer is skipped without a message, and `'nowrite'`
+/// writes nothing; the suspend still happens and the buffer stays changed.
+#[test]
+fn a_suspend_autowrite_skips_readonly_and_nowrite() {
+    for setup in ["set aw ro", "set awa nowrite"] {
+        let f = file("hello\n");
+        let mut h = Headless::visiting(Profile::Vim, &f);
+        h.keys(&format!(":{setup}<CR>ix<Esc>:sus<CR>"));
+        assert!(h.take_suspend(), "{setup}");
+        assert_eq!(read(&f), "hello\n", "{setup}");
+        assert_eq!(h.emsg(), "", "{setup}");
+        assert!(modified(&h), "{setup}");
+    }
+}
+
+/// #1908, nvim 0.12.6 on a mode-444 file with `'noreadonly'`: the autowrite fails with E505, the buffer
+/// stays changed, and the suspend still happens (nvim's `ex_stop` ignores `autowrite_all`'s result).
+#[cfg(unix)]
+#[test]
+fn a_failed_autowrite_reports_and_still_suspends() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = file("hello\n");
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let mut h = Headless::visiting(Profile::Vim, &f);
+    h.keys(":set aw noro<CR>ix<Esc>:sus<CR>");
+    assert!(h.take_suspend());
+    assert_eq!(read(&f), "hello\n");
+    assert_eq!(h.emsg(), "E505");
+    assert!(modified(&h));
 }
 
 /// nvim's `nv_suspend`: CTRL-Z clears the operator and the count, and ends Visual.
