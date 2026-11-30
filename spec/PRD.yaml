@@ -880,7 +880,8 @@ features:
       # is NOT F-010's — it is a render concern already derived by F-006's trace.parity.
       # Suspend/resume (#988 slice 1): CTRL-Z / `:suspend` / `:stop` / Emacs suspend-frame pop the pushed
       # modes, leave the alt screen and raw mode, SIGTSTP the group, and re-push from the pinned ledger on
-      # SIGCONT (acceptance #3 across a suspend). Cited: nvim.key.normal.c_Z. The ex_command (`:suspend`,
+      # SIGCONT (acceptance #3 across a suspend). Cited: nvim.key.normal.c_Z, family FAM-SUSPEND-RESUME (#1907;
+      # FAM-EDIT-VIM-GRAMMAR was a stand-in). The ex_command (`:suspend`,
       # `:stop`) and Emacs key_binding (C-z, C-x C-z) items stay unclassified: classifying one would lock
       # those whole surfaces.
       parity: [nvim.termmode.bracketedpaste, nvim.termmode.mousesgrext, nvim.termmode.mousebuttonevent,
