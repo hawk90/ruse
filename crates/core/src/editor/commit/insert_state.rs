@@ -211,3 +211,44 @@ pub(super) fn track_insert_start(
         st.view.insert_jumped = true;
     }
 }
+
+/// A Select-mode char that replaces the area (`ghl`) is, in nvim, the `c` that deletes the area and then
+/// that char typed in the Insert it starts (`ins_char_typebuf`): the Insert begins where the area was, so
+/// `'[`, `Insstart` and the char's `'.` are there, not after the char (#1650).
+pub(super) fn select_replace_start(
+    st: &mut EditorState,
+    cmd: &Command,
+    entry_mode: Mode,
+    entry_rev: crate::Revision,
+) {
+    let Command::ReplaceSelection(c) = *cmd else {
+        return;
+    };
+    if !matches!(entry_mode, Mode::Select { .. })
+        || st.view.mode != Mode::Insert
+        || st.doc.revision() == entry_rev
+    {
+        return;
+    }
+    let Some(at) = st.view.cursor.checked_sub(c.len_utf8()) else {
+        return;
+    };
+    let b = st.doc.bytes();
+    let ls = line_start(b, at);
+    st.view.insert_start = Some(at);
+    st.view.insstart = Some(at);
+    st.view.insert_col = col_of(b, ls, at);
+    // `Insstart_textlen`: the line's width before the char went in.
+    let mut line = b[ls..at].to_vec();
+    // (A `<CR>` replacing the area ends the line at the char: nothing of it follows.)
+    line.extend_from_slice(b.get(st.view.cursor..line_end(b, at)).unwrap_or_default());
+    st.view.insstart_line = Some((
+        crate::pos::raw::line_of(b, at),
+        range::text_cells(&line, st.view.indent.tabs()),
+    ));
+    if !st.view.keep_jumps {
+        if let Some(dot) = st.view.changes.last_mut() {
+            *dot = at;
+        }
+    }
+}

@@ -171,7 +171,17 @@ impl Session {
     /// keys remain, and only a key read after the last one is `<Esc>` (`vgetorpeek` under
     /// `ex_normal_busy`). A Visual or Select mode the keys started, at a finished command, stays (#1307):
     /// `:normal vl` ends in Visual, and a range's next line extends it.
+    ///
+    /// The keys are typeahead (#1650): a `:normal` holds all of its keys, and an `<Esc>` after the last.
+    /// The typeahead ends with the pass, closing any run its keys left open.
     pub(super) fn normal_pass(&mut self, events: &[KeyEvent], frame: &FrameCtx) {
+        let typeahead = self.ed.ws.typeahead();
+        self.ed.ws.set_typeahead(true);
+        self.normal_pass_keys(events, frame);
+        self.ed.ws.set_typeahead(typeahead);
+    }
+
+    fn normal_pass_keys(&mut self, events: &[KeyEvent], frame: &FrameCtx) {
         for &ev in events {
             if self.ed.quit {
                 return;

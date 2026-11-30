@@ -21,11 +21,15 @@ mod classify;
 mod curswant;
 mod insert_state;
 mod placement;
+mod typeahead;
 
 use classify::{adds_text, is_jump, uses_reg_one};
 use curswant::{keeps_curswant_on_failure, update_curswant};
-use insert_state::{drop_opened_line_undo, set_insert_state, track_insert_start, Opened};
+use insert_state::{
+    drop_opened_line_undo, select_replace_start, set_insert_state, track_insert_start, Opened,
+};
 use placement::{change_start, edit_bracket, undo_step, undo_target};
+pub(crate) use typeahead::TypeaheadRun;
 
 /// Whether `mode` is one of the text-entry sessions (Insert / Replace / VirtualReplace) — used to decide how
 /// the `[`/`]` change marks are bounded (a whole typed run, tracked from session entry to exit) versus a
@@ -628,6 +632,7 @@ fn apply_command_here(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
         && entry_mode.selection().is_some()
         && !st.view.redo_visual;
     let mut effects = commit(st, p);
+    typeahead::settle(st, cmd, entry_mode, entry_rev);
     if visual_put && st.view.mode.selection().is_none() {
         if let (Some((_, _, kind)), Some(s), Some(e)) = (
             st.view.last_visual,
@@ -655,6 +660,7 @@ fn apply_command_here(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
         && st.view.mode == entry_mode;
     let kept_col = failed && keeps_curswant_on_failure(st, cmd, effects.contains(&Effect::Beep));
     track_insert_start(st, cmd, entry_mode, entry_cursor, entry_rev, &entry_col);
+    select_replace_start(st, cmd, entry_mode, entry_rev);
     drop_opened_line_undo(st, cmd, entry_rev);
     // `CTRL-G U` + `<Left>`/`<Right>` moves without starting a new undo group.
     if matches!(cmd, Command::InsertCaretStep { .. }) {

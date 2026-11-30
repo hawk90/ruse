@@ -427,6 +427,30 @@ Every commit snaps `at` into the buffer.
     last inserted char, which a jump clamps. Keys typed inside the session do not touch `'[` `']`.
   - `'.` is the cursor the command leaves. For a change typed in Insert or Replace it is the start of the
     typed edit, the char just typed.
+  - Typeahead runs (#1650, `commit/typeahead.rs`). The keys of a `:normal` pass, a macro replay and a
+    repeat (`.`, a count's repeats, `i_CTRL-A`) are typeahead: the frontend marks them with
+    `Workspace::set_typeahead`. When an Insert-mode char goes in while more keys are pending, nvim's
+    `insertchar` takes it and the plain chars after it as one `ins_str`, marked at the run's first char.
+    So `'.` stays on that first char.
+    - A run takes only one-byte chars that are not ISSPECIAL (a control char, DEL, `0`, `^`), at most 100
+      of them (`INPUT_BUFLEN`), and stops at the wrap width (`text_width_for(false)`, nvim's
+      `comp_textwidth`: `'textwidth'`, else the window less `'wrapmargin'`).
+    - It takes none in Replace mode or when nvim's `cindent_on()` holds: `'cindent'` is set, or the
+      filetype's indent script sets `'indentexpr'` or `'cindent'`. The frontend says so before each
+      command (`Workspace::set_indenter` from `indent_keys::has_indenter`). Each bundled grammar records
+      whether nvim's `runtime/indent/<filetype>.vim` does (`highlight/grammars.rs` `nvim_indenter`):
+      every one but Markdown (and Org) does. `'lisp'` does not change it.
+    - The run ends with its batch. Turning the typeahead off closes it, and only a char that is itself
+      typeahead continues it. So a key typed after a `CTRL-A`, a `:normal` from `i_CTRL-O`, or a macro
+      that ends in Insert starts afresh (`apps/tui/tests/typeahead_marks.rs`). Any other command ends the
+      run too.
+    - A count's repetitions (`3ixy<Esc>`, `3.`) are stuffed one at a time after an `<Esc>` of their own,
+      so each is a batch. `run_repeat` splices the earlier ones as one paste and runs the last one key by
+      key, so its `0`, `^` and multibyte chars split it as typed keys do.
+  - A Select-mode char that replaces the area (`ghl`) is nvim's `c` followed by that char typed in the
+    Insert it starts. So `'[`, `Insstart` (where `CTRL-W` stops), the column `CTRL-G j` keeps, the line
+    width 'formatoptions' `l` measures, and the char's `'.` are all taken where the area was, not after the
+    char (#1650, `insert_state.rs` `select_replace_start`).
 - *Operator marks* (`Plan.op_marks: Option<OpMarks>`, from the planners and `planner/op_marks.rs`). Each
   mark is a line of the text after the command plus a `MarkCol`. `resolve_op_marks` turns it into a mark
   once the edit is applied:
@@ -461,7 +485,7 @@ changed. The `'.` column assumes the command makes a change.
 | `gq`, `gw` | operator start | the cursor `gq` leaves | the last change `format_lines` made: a join's (next line, 0), a break's (line, col), an indent change's (line, 0) | `cm_gq_*`, `cm_gw_keeps_cursor` |
 | charwise/blockwise put (`p`, `P`, `gp`, `gP`) | put start | the last put char's **first** byte | `'[` | `i1613_*` |
 | linewise put (`yyjp`, `:put`) | (first put line, 0) | last put line `LastChar` | (first put line, 0) | `cm_put_*`, `i1303_*` |
-| Insert / Replace session (`i…<Esc>`, `R…<Esc>`) | where it began | exit caret (one past the last inserted char) | the char each typed change put in (`ins_char` → `changed_bytes`), so the last one typed | `cm_insert_one_char`, `cm_insert_cr` |
+| Insert / Replace session (`i…<Esc>`, `R…<Esc>`) | where it began | exit caret (one past the last inserted char) | the char each typed change put in (`ins_char` → `changed_bytes`), so the last one typed; for typeahead, the first char of the last run (`ins_str`) | `cm_insert_one_char`, `cm_insert_cr`, `i1650_*` |
 | Insert `<Esc>` that drops an unused autoindent | where the blanks were | where the blanks were | — | — |
 | block shift (`<C-v>…>`/`<`) | (top line, the block's left-edge byte column before the shift), raw | bottom line `LastByte`, raw, whichever rows were changed or skipped | (top line, 0); a no-op `<` sets all three | `vb_shift_*` |
 | block `d` `D` `x` `X` | top-left | (bottom line, top-left's byte column) | cursor after `check_cursor_col` | `vb_mk_*` |
@@ -541,12 +565,12 @@ line. A transaction's `UndoEntry` says how its edits map onto Vim undo entries:
 | a mark on deleted lines goes to the first deleted line in nvim (`one_adjust_nodel`), past the end if need be; ruse moves it to the line above | `v_dollar_D_to_eol_column` (`'<`) | #1646 |
 | `gq` replaces the lines as one edit, so a mark on the joined line goes to the line's end instead of moving with its text | `v_gq_joins_short` (`'>`) | #1652 |
 | `` `. `` before any change (oracle: (1,0); ruse beeps); no E20 message for a bare unset `` `. ``/`'.` jump; the `(` `)` `{` `}` `"` marks; a context mark on a deleted line | — | #1661 |
-| `'.` / `'[` after `:normal ixy` and a Select-mode replace (`:normal` typeahead) | `i1307_normal_ixy`, `i1307_normal_ghl` | #1650 |
+| `` `^ `` after `:normal Rxy`: nvim sets it where Replace ended, ruse leaves it unset (`'.` verifies) | `i1650_normal_replace_no_run` | #1651 |
 | `'>` (and `']`) after `<C-v>jj$ge` / `$<BS>`: a Visual-block motion difference, not a mark one | `vb_dollar_ge_y`, `vb_dollar_bs_y` | #1649 |
 | `` `. `` past a shortened line rests on the newline | `sc_mark_last_change_exact` | #728 (closed; the entry remains) |
-| not a divergence: the oracle feeds `xyz` as one batch, so nvim puts `'.` on the run's first char, as it does for typeahead | `cm_insert_typed_run` | — |
+| not a divergence: the oracle feeds `xyz` as one batch, so nvim puts `'.` on the run's first char, as it does for typeahead; keys typed one by one put it on the last (checked over RPC, one key per event-loop turn) | `cm_insert_typed_run` | #1622 |
 
-Unit tests: `crates/core/src/editor/tests/op_marks_tests.rs`; undo-entry shapes are tested in
+Unit tests: `crates/core/src/editor/tests/op_marks_tests.rs`, `typeahead_tests.rs`; undo-entry shapes are tested in
 `crates/core/src/undo_cursor.rs`.
 
 #### 4.4 Emacs mark ring + global ring (EMACS-REGION-2)

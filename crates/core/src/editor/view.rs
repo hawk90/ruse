@@ -223,6 +223,9 @@ impl View {
             changes: Vec::new(),
             dot_past_end: false,
             new_change: false,
+            typeahead: false,
+            typeahead_run: None,
+            indenter: false,
             change_idx: 0,
             named_marks: [None; 62],
             visual_one_end: None,
@@ -753,6 +756,20 @@ impl View {
     /// `'wrapmargin'` and a `gq` without `'textwidth'` measure against (frontend layout pass).
     pub fn set_text_cols(&mut self, cols: usize) {
         self.text_cols = cols.max(1);
+    }
+
+    /// Whether the keys applied now are typeahead (#1650, see [`crate::Workspace::set_typeahead`]). Turning
+    /// it off closes the open run: a key that comes after the batch was not pending with it.
+    pub(crate) fn set_typeahead(&mut self, on: bool) {
+        self.typeahead = on;
+        if !on {
+            self.typeahead_run = None;
+        }
+    }
+
+    /// Whether the buffer has an indenter that re-indents on typed keys (#1650, see [`View::indenter`]).
+    pub(crate) fn set_indenter(&mut self, on: bool) {
+        self.indenter = on;
     }
 
     /// The width text wraps at (nvim's `comp_textwidth`): `'textwidth'`, else the text area less

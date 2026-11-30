@@ -216,3 +216,30 @@ fn incremental_matches_full_parse_across_edits() {
         );
     }
 }
+
+/// #1650: whether nvim's `cindent_on()` holds is read per grammar (each entry must say), and found from
+/// the parsed language even for a grammar without a name (JSON). nvim v0.12.6's runtime/indent has an
+/// `'indentexpr'` or `'cindent'` for every bundled filetype but Markdown (and Org, parsed as Markdown).
+#[test]
+fn nvim_has_an_indenter_for_every_bundled_filetype_but_markdown() {
+    for (ext, want) in [
+        ("rs", true),
+        ("json", true),
+        ("py", true),
+        ("sh", true),
+        ("c", true),
+        ("go", true),
+        ("js", true),
+        ("css", true),
+        ("md", false),
+    ] {
+        let (lang, _) = grammar_for(ext).expect("bundled");
+        assert_eq!(nvim_has_indenter(&lang), want, "{ext}");
+    }
+    let mut parser = Parser::new();
+    parser
+        .set_language(&grammar_for("json").expect("json").0)
+        .expect("language");
+    let tree = parser.parse("{}", None).expect("parse");
+    assert!(nvim_has_indenter(&tree.language()));
+}

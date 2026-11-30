@@ -162,4 +162,29 @@ impl Workspace {
     pub fn keep_jumps(&self) -> bool {
         self.views.iter().flatten().any(|v| v.keep_jumps)
     }
+
+    /// Mark the keys applied from now on as typeahead (#1650): more keys are pending after each, as for
+    /// the keys of a `:normal`, a macro replay or a `.`. A run of plain chars Insert mode takes from them
+    /// leaves `'.` on its first char, as nvim inserts it with one `ins_str`.
+    pub fn set_typeahead(&mut self, on: bool) {
+        for view in self.views.iter_mut().flatten() {
+            view.set_typeahead(on);
+        }
+    }
+
+    /// Say whether the FOCUSED buffer has an indenter that re-indents on typed keys (#1650): the
+    /// frontend's Python or tree-depth indenter, or the C rules, which play nvim's `'indentexpr'` and
+    /// `'cindent'`. Insert mode then takes no typeahead run, as nvim's `cindent_on()`.
+    pub fn set_indenter(&mut self, on: bool) {
+        let vid = self.windows[self.focus].view;
+        if let Some(view) = self.views[vid.0].as_mut() {
+            view.set_indenter(on);
+        }
+    }
+
+    /// Whether keys are being applied as typeahead (see [`Workspace::set_typeahead`]).
+    #[must_use]
+    pub fn typeahead(&self) -> bool {
+        self.views.iter().flatten().any(|v| v.typeahead)
+    }
 }

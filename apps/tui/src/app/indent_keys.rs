@@ -157,6 +157,20 @@ pub(crate) enum After {
     Change,
 }
 
+/// Whether nvim's `cindent_on()` holds for the focused buffer (#1650): `'cindent'` is set, or its
+/// filetype's indent script sets `'indentexpr'` or `'cindent'` ([`crate::highlight::nvim_has_indenter`]).
+/// `'lisp'` does not change it, as in nvim.
+pub(crate) fn has_indenter(
+    ws: &Workspace,
+    highlighters: &HashMap<DocumentId, CachedHighlight>,
+) -> bool {
+    let script = highlighters
+        .get(&ws.focused_buffer())
+        .and_then(CachedHighlight::tree)
+        .is_some_and(|t| crate::highlight::nvim_has_indenter(&t.language()));
+    script || ws.focused().view.cindent()
+}
+
 /// Read a command before it runs: what it re-indents afterwards, and what it does to nvim's
 /// `can_cindent` (`can`), which a blank typed in the indent, a `<Tab>` or `<BS>` there clears until the
 /// next line or Insert.

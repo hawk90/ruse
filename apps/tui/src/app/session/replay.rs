@@ -77,6 +77,8 @@ impl Session {
         if ruse_core::interrupt::take() {
             self.macros.interrupt_replay();
             self.end_macro_undo();
+            // The dropped keys were the typeahead: a run they left open ends here (#1650).
+            self.ed.ws.set_typeahead(false);
             self.ed.status.info("Interrupted");
         }
     }

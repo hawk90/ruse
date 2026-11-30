@@ -1,53 +1,94 @@
 //! File extension to tree-sitter grammar, highlights query and injections query.
 
-/// The grammar + highlights query for a file extension, or `None` for an unsupported type. Adding a
-/// language is one arm here plus its `tree-sitter-<lang>` dep — the rest of the pipeline is generic.
+/// A bundled grammar: the file extensions it serves, its language and its highlights query.
+pub(super) struct Grammar {
+    pub(super) exts: &'static [&'static str],
+    pub(super) language: fn() -> tree_sitter::Language,
+    pub(super) highlights: &'static str,
+    /// Whether nvim's indent script for this filetype (`runtime/indent/<filetype>.vim`, nvim v0.12.6)
+    /// sets `'indentexpr'` or `'cindent'`, which its `cindent_on()` reads (#1650).
+    pub(super) nvim_indenter: bool,
+}
+
+/// Every bundled grammar. Adding a language is one entry here plus its `tree-sitter-<lang>` dep, with its
+/// `nvim_indenter` looked up in nvim's runtime — the rest of the pipeline is generic.
+// Grammar crates disagree on the query const's name — some export HIGHLIGHTS_QUERY, some the singular
+// HIGHLIGHT_QUERY — so each entry names its own.
+pub(super) const GRAMMARS: &[Grammar] = &[
+    Grammar {
+        exts: &["rs"],
+        language: || tree_sitter_rust::LANGUAGE.into(),
+        highlights: tree_sitter_rust::HIGHLIGHTS_QUERY,
+        nvim_indenter: true, // cindent + indentexpr=GetRustIndent(v:lnum)
+    },
+    Grammar {
+        exts: &["json"],
+        language: || tree_sitter_json::LANGUAGE.into(),
+        highlights: tree_sitter_json::HIGHLIGHTS_QUERY,
+        nvim_indenter: true, // indentexpr=GetJSONIndent(v:lnum)
+    },
+    Grammar {
+        exts: &["py"],
+        language: || tree_sitter_python::LANGUAGE.into(),
+        highlights: tree_sitter_python::HIGHLIGHTS_QUERY,
+        nvim_indenter: true, // indentexpr=python#GetIndent(v:lnum)
+    },
+    Grammar {
+        exts: &["sh", "bash"],
+        language: || tree_sitter_bash::LANGUAGE.into(),
+        highlights: tree_sitter_bash::HIGHLIGHT_QUERY,
+        nvim_indenter: true, // indentexpr=GetShIndent()
+    },
+    Grammar {
+        exts: &["c", "h"],
+        language: || tree_sitter_c::LANGUAGE.into(),
+        highlights: tree_sitter_c::HIGHLIGHT_QUERY,
+        nvim_indenter: true, // cindent
+    },
+    Grammar {
+        exts: &["go"],
+        language: || tree_sitter_go::LANGUAGE.into(),
+        highlights: tree_sitter_go::HIGHLIGHTS_QUERY,
+        nvim_indenter: true, // indentexpr=GoIndent(v:lnum)
+    },
+    Grammar {
+        exts: &["js", "mjs", "cjs", "jsx"],
+        language: || tree_sitter_javascript::LANGUAGE.into(),
+        highlights: tree_sitter_javascript::HIGHLIGHT_QUERY,
+        nvim_indenter: true, // indentexpr=GetJavascriptIndent()
+    },
+    Grammar {
+        exts: &["css"],
+        language: || tree_sitter_css::LANGUAGE.into(),
+        highlights: tree_sitter_css::HIGHLIGHTS_QUERY,
+        nvim_indenter: true, // indentexpr=GetCSSIndent()
+    },
+    // Markdown (F-031): the BLOCK grammar only. Its decorations (conceal + heading faces) are produced by
+    // a tree walk ([`markdown_decorations`]), not this query, so the query is empty — the parser is what
+    // we need here. The inline grammar (emphasis/links) is a following slice.
+    Grammar {
+        exts: &["md", "markdown"],
+        language: || tree_sitter_md::LANGUAGE.into(),
+        highlights: "",
+        nvim_indenter: false, // no runtime/indent/markdown.vim
+    },
+    // Org (F-031 slice 4) has NO tree-sitter grammar here (tree-sitter-org pins an incompatible
+    // tree-sitter 0.20). This filler language/parser is never used — the org path is a hand-rolled line
+    // scanner (`crate::org`) that `recompute` calls before any parse.
+    Grammar {
+        exts: &["org", "orgmode"],
+        language: || tree_sitter_md::LANGUAGE.into(),
+        highlights: "",
+        nvim_indenter: false, // no runtime/indent/org.vim
+    },
+];
+
+/// The grammar + highlights query for a file extension, or `None` for an unsupported type.
 pub(super) fn grammar_for(ext: &str) -> Option<(tree_sitter::Language, &'static str)> {
-    // Grammar crates disagree on the query const's name — some export HIGHLIGHTS_QUERY, some the
-    // singular HIGHLIGHT_QUERY — so each arm names its own.
-    Some(match ext {
-        "rs" => (
-            tree_sitter_rust::LANGUAGE.into(),
-            tree_sitter_rust::HIGHLIGHTS_QUERY,
-        ),
-        "json" => (
-            tree_sitter_json::LANGUAGE.into(),
-            tree_sitter_json::HIGHLIGHTS_QUERY,
-        ),
-        "py" => (
-            tree_sitter_python::LANGUAGE.into(),
-            tree_sitter_python::HIGHLIGHTS_QUERY,
-        ),
-        "sh" | "bash" => (
-            tree_sitter_bash::LANGUAGE.into(),
-            tree_sitter_bash::HIGHLIGHT_QUERY,
-        ),
-        "c" | "h" => (
-            tree_sitter_c::LANGUAGE.into(),
-            tree_sitter_c::HIGHLIGHT_QUERY,
-        ),
-        "go" => (
-            tree_sitter_go::LANGUAGE.into(),
-            tree_sitter_go::HIGHLIGHTS_QUERY,
-        ),
-        "js" | "mjs" | "cjs" | "jsx" => (
-            tree_sitter_javascript::LANGUAGE.into(),
-            tree_sitter_javascript::HIGHLIGHT_QUERY,
-        ),
-        "css" => (
-            tree_sitter_css::LANGUAGE.into(),
-            tree_sitter_css::HIGHLIGHTS_QUERY,
-        ),
-        // Markdown (F-031): the BLOCK grammar only. Its decorations (conceal + heading faces) are produced
-        // by a tree walk ([`markdown_decorations`]), not this query, so the query is empty — the parser is
-        // what we need here. The inline grammar (emphasis/links) is a following slice.
-        "md" | "markdown" => (tree_sitter_md::LANGUAGE.into(), ""),
-        // Org (F-031 slice 4) has NO tree-sitter grammar here (tree-sitter-org pins an incompatible
-        // tree-sitter 0.20). This filler language/parser is never used — the org path is a hand-rolled
-        // line scanner (`crate::org`) that `recompute` calls before any parse.
-        "org" | "orgmode" => (tree_sitter_md::LANGUAGE.into(), ""),
-        _ => return None,
-    })
+    GRAMMARS
+        .iter()
+        .find(|g| g.exts.contains(&ext))
+        .map(|g| ((g.language)(), g.highlights))
 }
 
 /// The tree-sitter injections query for `ext`, or `None` if the grammar ships none. Rust injects Rust
