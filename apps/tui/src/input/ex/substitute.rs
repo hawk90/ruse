@@ -121,8 +121,8 @@ pub(crate) fn parse_substitute(line: &str, gdefault: bool) -> Option<Result<SubS
 }
 
 /// The `:s`/`:&` repeat-substitute flag chars this MVP honors, mirroring [`parse_substitute`]: `g` (all
-/// matches), `i`/`I` (case override). `c` (confirm) is the interactive-loop form and is NOT wired through the
-/// repeat path (it needs the frontend confirm loop, and no confirm state is stored in the `:s` history).
+/// matches), `i`/`I` (case override). `c`, `e`, `n` and `p`/`#`/`l` are not parsed here yet; the ones a
+/// `:s///` stored are kept by `:&&`, `&` and `g&` (#1648) and dropped by these forms.
 const REPEAT_SUB_FLAG_CHARS: &[char] = &['g', 'i', 'I'];
 
 /// Build [`ruse_core::SubFlags`] from a flag run (used for `:s {flags}`). `I` wins over `i` if both appear

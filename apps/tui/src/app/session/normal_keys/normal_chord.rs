@@ -7,7 +7,6 @@ use crossterm::event::{KeyCode, KeyEvent};
 
 use super::KeyCtx;
 use crate::app::dispatch::{is_ctrl, place_cursor};
-use crate::app::session::commands::repeat_substitute_lines;
 // The pickers come through the session's own imports; this module is their only user.
 use crate::app::session::{
     buffer_picker, file_picker, focused_context, line_picker, page_key, palette, Editing, FrameCtx,
@@ -234,32 +233,13 @@ impl Session {
     }
 
     /// `&` repeats the last `:s` on the current line, keeping its flags (nvim's `&-default` mapping). The
-    /// session owns the key so it can read the count; see [`repeat_substitute_lines`].
+    /// session owns the key so it can read the count; see [`Session::repeat_substitute_lines`].
     fn repeat_substitute_owns(&mut self, key: KeyEvent, at: KeyCtx) -> bool {
         if !(at.chord && key.code == KeyCode::Char('&') && key.modifiers.is_empty()) {
             return false;
         }
-        let report = self.ui_opts.report;
-        let Session {
-            ed:
-                Editing {
-                    ws,
-                    recorded,
-                    status,
-                    ..
-                },
-            engine,
-            last_substitute,
-            ..
-        } = self;
-        let count = engine.take_count().max(1) as usize;
-        status.give(repeat_substitute_lines(
-            ws,
-            recorded,
-            last_substitute.as_ref(),
-            count,
-            report,
-        ));
+        let count = self.engine.take_count().max(1) as usize;
+        self.repeat_substitute_lines(count);
         true
     }
 

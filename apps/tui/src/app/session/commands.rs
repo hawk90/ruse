@@ -2,9 +2,9 @@
 //! resolution and the dispatch, and the free helpers they use. Split from `session.rs` (#1423).
 
 use super::{
-    highlight, indent, line_index, regex_error_msg, run_ex, search_pattern, sub_outcome,
-    substitute_cmd, sync_special_registers, Command, DocumentId, Editing, Files, FrameCtx, HashMap,
-    InputEngine, Msg, OpenKind, Overlay, Session, Status, Workspace, E35,
+    highlight, indent, line_index, regex_error_msg, search_pattern, sync_special_registers,
+    Command, DocumentId, Editing, Files, FrameCtx, HashMap, InputEngine, Msg, OpenKind, Overlay,
+    Session, Status, Workspace, E35,
 };
 
 impl Session {
@@ -30,50 +30,23 @@ impl Session {
     /// The commands the session answers on the status line or in an overlay, never planned: `g&`, `&`
     /// picked from the palette, the INFO commands and `[i`/`[I`. Whether `cmd` was one.
     pub(super) fn display_cmd(&mut self, cmd: &Command) -> bool {
-        let report = self.ui_opts.report;
-        let Session {
-            ed:
-                Editing {
-                    ws,
-                    files,
-                    recorded,
-                    status,
-                    ..
-                },
-            last_substitute,
-            ..
-        } = self;
-        // `g&` — repeat the last `:s` over the WHOLE FILE with its flags. Resolved here (the engine
-        // has no substitute history); like the current-line `&`, it calls `substitute` directly.
+        // `g&` — repeat the last `:s` over the WHOLE FILE with all its flags, `c` included (#1648):
+        // nvim's `:%s//~/&`. Resolved here (the engine has no substitute history), like `&`.
         if matches!(*cmd, Command::RepeatSubstituteGlobal) {
-            status.give(match &last_substitute {
-                Some((pat, rep, flags)) => {
-                    // Recorded as the resolved `:%s` it repeats (RFC-0020); a match is a jump (#1119).
-                    let range = ruse_core::SubRange::WholeFile;
-                    let ex = substitute_cmd(ws, range, pat, rep, *flags, None);
-                    match sub_outcome(run_ex(ex, ws, recorded)) {
-                        Ok(out) if out.replacements == 0 => {
-                            Msg::error(format!("E486: Pattern not found: {pat}"))
-                        }
-                        Ok(out) => crate::app::dispatch::substituted_message(&out, report),
-                        Err(e) => Msg::error(crate::app::dispatch::regex_error_msg(&e)),
-                    }
-                }
-                None => Msg::error("E33: No previous substitute regular expression"),
-            });
+            self.ex_repeat_substitute(ruse_core::SubRange::WholeFile, None);
             return true;
         }
         // `&` picked by its command id (the palette): the typed `&` with no count.
         if matches!(*cmd, Command::RepeatSubstituteLine) {
-            status.give(repeat_substitute_lines(
-                ws,
-                recorded,
-                last_substitute.as_ref(),
-                1,
-                report,
-            ));
+            self.repeat_substitute_lines(1);
             return true;
         }
+        let Session {
+            ed: Editing {
+                ws, files, status, ..
+            },
+            ..
+        } = self;
         // INFO commands (`ga`/`:ascii`, `CTRL-G`, `g CTRL-G`): print to the status line, no buffer
         // mutation. Like `*`/`gd`, the engine has no buffer, so the frontend reads the focused
         // buffer's bytes + cursor here and formats the message via the pure `ruse_core::info` helpers.
@@ -428,38 +401,6 @@ pub(super) fn resolve_tree_aware(
             Command::InsertCloser { ch: c }
         }
         other => other,
-    }
-}
-
-/// `{count}&`: repeat the last `:s` on the cursor's line and the `count - 1` after it, KEEPING its flags.
-/// nvim's default mapping is `nnoremap & :&&<CR>` (`:help &-default`), so `{count}&` is
-/// `:.,.+{count-1}&&` and `j&` after `:s/a/b/g` replaces every match. A range past the last line is E16,
-/// a line without a match E486, and nothing to repeat E33, as there. This is the only `&` path: the typed
-/// key and the `RepeatSubstituteLine` command both come here.
-pub(super) fn repeat_substitute_lines(
-    ws: &mut Workspace,
-    recorded: &mut Vec<Command>,
-    last: Option<&(String, String, ruse_core::SubFlags)>,
-    count: usize,
-    report: i64,
-) -> Msg {
-    let Some((pat, rep, flags)) = last else {
-        return Msg::error("E33: No previous substitute regular expression");
-    };
-    let bytes = ws.focused().doc.bytes();
-    let first = ruse_core::pos::line_of(bytes, ws.focused().view.cursor()) + 1;
-    let lines = bytes.split(|b| *b == b'\n').count() - usize::from(bytes.ends_with(b"\n"));
-    let last = first + count - 1;
-    if last > lines.max(1) {
-        return Msg::error("E16: Invalid range");
-    }
-    // Recorded as the resolved `:s` it repeats (RFC-0020); a match is a jump, as `:s` is (#1119).
-    let range = ruse_core::SubRange::Lines(first, last);
-    let ex = substitute_cmd(ws, range, pat, rep, *flags, None);
-    match sub_outcome(run_ex(ex, ws, recorded)) {
-        Ok(out) if out.replacements == 0 => Msg::error(format!("E486: Pattern not found: {pat}")),
-        Ok(out) => crate::app::dispatch::substituted_message(&out, report),
-        Err(e) => Msg::error(crate::app::dispatch::regex_error_msg(&e)),
     }
 }
 

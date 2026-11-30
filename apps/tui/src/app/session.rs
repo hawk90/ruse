@@ -19,8 +19,7 @@ use ruse_core::{
 use crate::app::dispatch::{
     attach_file, buffer_list_line, dest_in_range, focused_buffer_label, is_ctrl, lines_outcome,
     match_count_message, may_quit, note_ex, open_file_into_buffer, place_cursor, quit_window,
-    record_register_writes, regex_error_msg, run_ex, run_repeat, sub_outcome, substitute_cmd,
-    Files, Highlighters,
+    record_register_writes, regex_error_msg, run_ex, run_repeat, Files, Highlighters,
 };
 use crate::app::ex_range::ExRange;
 use crate::app::lsp_coordinator::LspCoordinator;
@@ -253,8 +252,9 @@ pub(crate) struct Session {
     config_stamp: crate::config::Stamp,
     /// The crash-loop record (CFG-SAFE-001): `:config-reload` clears it when it leaves safe mode.
     pub(crate) boot_record: Option<crate::config::boot::BootRecord>,
-    /// The last `:s` (pattern, replacement, flags) — recorded on every substitute so `&` can repeat it (F-009).
-    last_substitute: Option<(String, String, ruse_core::SubFlags)>,
+    /// The last `:s` (pattern, replacement, every flag) — recorded on every substitute so `&`, `:&&` and
+    /// `g&` can repeat it (F-009, #1648).
+    last_substitute: Option<ex_exec::LastSubstitute>,
     /// The last executed Ex command-line (WITHOUT the leading `:`) — Vim's `":` register (`:help quote_:`),
     /// read by `C-r :`. Recorded on every `Feed::ExecuteEx`.
     last_ex_line: Option<String>,
