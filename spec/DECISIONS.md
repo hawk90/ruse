@@ -1243,7 +1243,7 @@ related:
   Range resolution and execution stay in `app/`, and the document changes only through `ExCmd`/`Command`
   transactions. A known-but-unimplemented command reports `E492`, quoting the line after the modifiers.
   Measurements and options: [RFC-0033](../docs/rfc/accepted/RFC-0033-ex-command-line-front-end.md).
-- **Accepted by the maintainer 2026-11-30.** Left open for the slices that need them:
+- **Accepted by the maintainer 2026-11-30, with the RFC's recommended options: T1 (the full generated table), 5A (nvim's exact E492 text), lazy `|` per `do_one_cmd`.** Left open for the slices that need them:
   - whether E492 for a known-but-unimplemented command gets a "not implemented in ruse" suffix (5B);
   - bare `:r`;
   - `:tab` and `:tcd` while ruse has no tab pages;
