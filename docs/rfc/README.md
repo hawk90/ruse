@@ -38,6 +38,7 @@ row says which decision did it. Each RFC is in exactly one row below.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
+| [RFC-0034](proposed/RFC-0034-editable-cmdwin.md) | An editable command-line window in a bottom slot outside the flat window list | D-075 (draft) | review; D-075 not yet recorded | [buffer-arena-and-global-state](../design/buffer-arena-and-global-state.md) |
 ## Accepted
 
 | RFC | Title | Decisions | Note | Design detail |
