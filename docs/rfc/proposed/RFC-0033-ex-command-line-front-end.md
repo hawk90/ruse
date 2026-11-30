@@ -286,13 +286,14 @@ belongs to another nvim command (`:ca`, `:sig`) away from ruse's parsers; the fu
 
 | Option | What it is | What it buys | Verdict |
 | --- | --- | --- | --- |
-| **T1. All 557 nvim commands.** `{name, flags, addr_type, min}` in nvim order, plus a hand-owned `IMPLEMENTED` map from `CmdId` to the ruse family | nvim's first-match rule run over nvim's own order | (a) C7: the census tie-in is a direct check of `IMPLEMENTED` against every `ex_command` item, with no second list; (b) 5B: an unimplemented command can be named (`:ca` → `:cabbrev`); (c) completion and the #613 work get nvim's full name list and flags from one place (filtered by `IMPLEMENTED`, SE5); (d) slices 2–4 and F add a family without touching the table | **recommended** |
-| T2. Implemented rows only, generated. The generator computes each row's `min` over the full nvim order and emits only the rows in `IMPLEMENTED` (~100) | today's shape, with the hand measurement replaced | C1, C2 and C3 as T1; a smaller file | viable fallback; loses (a)–(c): the census check needs the inventory at test time anyway, 5B cannot name the command, and completion keeps a second source |
+| **T1. All 557 nvim commands.** `{name, flags, addr_type, min}` in nvim order, plus a hand-owned `IMPLEMENTED` map from `CmdId` to the ruse family | nvim's first-match rule run over nvim's own order | C1–C3 and C7; a new family (slices 2–4, F) needs no table regeneration, only an `IMPLEMENTED` entry; 5B stays open (an unimplemented command can be named, `:ca` → `:cabbrev`) | **recommended** |
+| T2. Implemented rows only, generated. The generator computes each row's `min` over the full nvim order and emits only the rows the generator is told are implemented (~100) | today's shape, with the hand measurement replaced | C1–C3 and C7 as T1: a test can check the implemented set against the inventory just as well, and the generated rows *are* the completion list, so there is no second source | viable; loses only two things: every new family needs a regeneration (the generator's implemented list changes with each verb), and 5B is closed |
 | T0. Hand-maintained rows (today) | `COMMANDS` with hand-entered `min` | nothing new | rejected (Q1 A) |
 
-Cost of T1 over T2: a static array of ~557 small structs (about 20 KB in the binary), built at compile time,
-with no startup work and a scan bounded by the `cmdidxs` start. That cost is negligible, so the choice rests on
-(a)–(c).
+T1 wins because what it costs is negligible: a static array of ~557 small structs (about 20 KB in the binary),
+built at compile time, with no startup work and a scan bounded by the `cmdidxs` start. In return a family lands
+without touching generated code, and 5B can still be chosen later. Under the recommended 5A, the 5B point has no
+effect today.
 - `RUSE_COMMANDS` stay outside nvim's namespace and match only their exact spelling. They are checked first,
   and the generator **fails** if any of them resolves to an nvim command at the pinned version. Today none does
   (§ 3.1). A future nvim built-in named `:format` would therefore be caught at the pin bump and never shadowed
@@ -318,14 +319,27 @@ rest waits, and each `:g` match runs its payload as a line. So the rest is a loc
 that is parsing it (today `run_ex_pieces`'s `pieces` iterator), and an inner line gets its own frame and its own
 rest. When a frame has to stop for input, its rest moves into the object that stops it:
 
-- the prompts (backwards range `SwapPrompt`, `'confirm'` `ChangedPrompt`, the `:s///c` loop) hold it as
-  `pending: String` (today `Vec<String>`) and hand it back to a fresh frame when answered, as they do now;
-- **#1650** (`:normal` fed as typeahead, merging soon): an outer line's rest that follows a `:normal` is not run
-  until the typeahead `:normal` queued has been consumed. The rest is attached to that typeahead batch (a
-  continuation pushed with the batch, run when the batch drains or is aborted by an error), not to a session
-  field, so a `:normal` inside a `:g` inside a typed line keeps three separate rests. Slice 1b must land after
-  #1650, or rebase onto it, and carry fixtures for `:normal :2d|3d<CR>`, `:g/x/s/x/y/|s/y/z/` and
-  `:2d|normal x|3d`.
+- **Nested lines run synchronously.** `:normal` feeds its keys in a synchronous pass (`normal_pass`), and #1650
+  does not change that: its `View::typeahead` is only a flag that groups Insert-mode chars into one run for
+  `'.`, with no queued batch. A `:` line inside the keys therefore runs to completion *inside* that pass, in its
+  own frame, while the outer frame's rest stays a local that waits on the call stack. The same holds for each
+  `:g` match. No continuation object is needed, and slice 1b has no ordering dependency on #1650.
+- **A prompt in an inner frame.** The prompts (backwards range `SwapPrompt`, `'confirm'` `ChangedPrompt`, the
+  `:s///c` loop) stop the frame that raised them. Today only that innermost frame's rest is saved
+  (`pending: Vec<String>`), and the outer frames' rests are lost when the stack unwinds. Under this RFC the
+  prompt saves **a stack of rests**, innermost first: `pending: Vec<String>` holds one unparsed rest per frame
+  between the prompt and the typed line. When the prompt is answered, the innermost rest runs in a fresh frame,
+  and when it finishes, the next outer rest runs, and so on. That is the order the synchronous stack would have
+  used. When the prompt is cancelled (`n`, `<Esc>`, `CTRL-C`), every rest is dropped, as nvim drops the whole
+  command line on an interrupt. A prompt raised inside a `:normal` key pass also ends that pass: its remaining
+  keys are discarded, as when `:normal` stops on an incomplete command. (Not yet measured: slice 1b captures
+  nvim's behavior for these cases first and adjusts this rule to match before implementing it.) Fixtures in
+  slice 1b:
+  `:2,1d|3d` (prompt in the outer frame), `:g/a/2,1d|s/a/b/` and `:normal :2,1d|3d<CR>` (prompt in an inner
+  frame, answered `y` and `n`).
+- **Fixtures for nesting:** `:normal :2d|3d<CR>` (the inner line runs both pieces), `:g/x/s/x/y/|s/y/z/` (the
+  payload's bar belongs to the payload), and `:2d|normal x|3d`. `:normal` has no `TRLBAR`, so the last one
+  runs `:2d` and then gives `:normal` the keys `x|3d`. `3d` is never an Ex command there.
 
 `:g`'s per-line payload (`ex/substitute.rs:277`, `app/session/nested.rs:340`) and `:` completion (#613) switch
 to the same front end.
@@ -458,11 +472,16 @@ before the fix, per AGENTS.md, and re-verifies its census items' premise on main
 - The resolver (R2) replaces `resolve_command_word`'s body. It still returns the canonical spelling, so
   `split_bar`, `strip_modifiers` and every parser are untouched. The old body moves to `#[cfg(test)] mod legacy`.
 - **How `:sig` keeps E471.** Today it is a literal arm (`"sig" | "sign"`, `input/ex.rs:623`), and the generic
-  `NEEDARG` check arrives only in slice 3a. Slice 1a puts `sign` in `IMPLEMENTED` as a one-row stub family that
-  reads the table's `NEEDARG` bit for this command only: with no argument it gives `E471: Argument required`, and
-  with any argument it gives E492 (5A), as `:sign list` does today. The literal arm is deleted. In slice 3a the
-  generic check takes over, and the stub is reduced to the E492 path. `:ca`/`:cabbrev`/`:cabbr…` resolve to
-  `CmdId::cabbrev`, which is not in `IMPLEMENTED`, and give E492 as today.
+  `NEEDARG` check arrives only in slice 3a. Slice 1a adds a separate `STUB` set, next to `IMPLEMENTED` but not
+  part of it, holding `CmdId::sign` and nothing else. A stub reads the table's `NEEDARG` bit for its command
+  only. With no argument it gives `E471: Argument required`. With any argument it gives the same E492 as legacy,
+  as `:sign list` does today. The literal arm is deleted. Because `sign` is not in `IMPLEMENTED`, slice 5's
+  two-way C7 test does not force `nvim.ex.sign` to `targeted` (it can be `deferred`), and completion (SE5) does not
+  offer `:sign`. In slice 3a the generic `NEEDARG` check covers every non-implemented row and `STUB` is deleted.
+  The stub's error texts must equal legacy's byte for byte: DT-2 carries `:sig`, `:sign`, `:sig list` and
+  `:sign list` (legacy: `E471: Argument required`, `E471: Argument required`,
+  `E492: Not an editor command: sig list` and `E492: Not an editor command: sign list`).
+  `:ca`/`:cabbrev`/`:cabbr…` resolve to `CmdId::cabbrev`, which is in neither set, and give E492 as today.
 - Census items: pins for `.sign` and `.cabbrev` (routing only; neither command is implemented).
 - Tests: DT-1 (expected diff: empty); every prefix of `sign`, `cabbrev`, `codeaction` and each `RUSE_COMMANDS`
   word; the `fullcommand()` property (`resolve(name[..min]) == name`, and `resolve(name[..min-1]) != name` where
@@ -472,9 +491,9 @@ before the fix, per AGENTS.md, and re-verifies its census items' premise on main
 
 - `input/ex_front.rs`: steps 2–4 and 6 of § 5.6, working on chars (§ 5.6). Modifiers stay on
   `strip_modifiers` until slice 2. Also the bridge, and the E492 text as nvim quotes it (§ 3.1 step 6).
-- `run_ex_pieces` becomes a lazy `run_ex_line` frame holding its own rest (§ 5.3), and the prompts hold
-  `pending: String`. The `:g` payload path and `split_bar`'s callers are moved over, and `split_bar` moves to
-  `mod legacy`. Lands after #1650, or rebases onto it (§ 5.3).
+- `run_ex_pieces` becomes a lazy `run_ex_line` frame holding its own rest (§ 5.3). The prompts hold the stack
+  of rests (innermost first). The `:g` payload path and `split_bar`'s callers are moved over, and `split_bar`
+  moves to `mod legacy`.
 - **Acceptance tests, first:** the two data-changing rows, `:silent! foo|2d` (N5: line 2 must survive) and
   `:2y "|put` (N3b: nothing is put). Then N1–N4, N8 (as an address-only line), N9 and the nesting fixtures
   of § 5.3.
@@ -532,7 +551,8 @@ before the fix, per AGENTS.md, and re-verifies its census items' premise on main
   points to F-026). The rest become `deferred`/`unsupported` with reasons. Ratchet ceilings are set to the
   actual counts.
 - A Rust test reads the inventory and fails both ways: an `IMPLEMENTED` command whose item is not `targeted`,
-  or a `targeted` item with no `IMPLEMENTED` row (C7).
+  or a `targeted` item with no `IMPLEMENTED` row (C7). `STUB` commands, if any remain, are not `IMPLEMENTED` and
+  must not be `targeted`.
 
 ### Slice 5x: `:earlier`/`:later` time units (core, separate)
 
@@ -596,7 +616,7 @@ after 3b, so it guards one milestone.
 | SE2 | `"` starts a comment after `TRLBAR` commands: `:2y "\|put` drops the `:put` | nvim behavior (measured); fixes a data change (N3b); fixture |
 | SE3 | `\|` loses its backslash for `TRLBAR` commands | nvim behavior; `:s`/`:sort`/`:g` are not `TRLBAR`, so their patterns are untouched (R3) |
 | SE4 | E492 quotes the line after the modifiers, range kept, `\|` included (`:silent foo\|2d` → `foo\|2d`, `:2foo` → `2foo`, `:tab 2 foo` → `2 foo`) | nvim behavior (§ 3.1 step 6); `ex_messages.rs` updated; fixtures for all three |
-| SE5 | `:` completion (#613) and the `:g` payload change source | completion offers `EX_TABLE` names **filtered by `IMPLEMENTED`** (never a command ruse lacks), plus `RUSE_COMMANDS` and the modifiers ruse honors; coordinate with the #613 RFC (in flight on `rfc/613-cmdline-completion`) |
+| SE5 | `:` completion (#613) and the `:g` payload change source | completion offers `EX_TABLE` names **filtered by `IMPLEMENTED`** (never a command ruse lacks, and never a `STUB` such as `:sign`), plus `RUSE_COMMANDS` and the modifiers ruse honors; coordinate with the #613 RFC (in flight on `rfc/613-cmdline-completion`) |
 | SE6 | ruse's own lowercase commands could collide with a future nvim built-in | the generator fails at the pin bump (R1) |
 | SE7 | The census inventory gains generated fields; two ids change (`nvim.ex.empty` → `x3c`/`x3e`) | the slug fix is scoped to `extract_ex_commands` and to names exactly `<`/`>`, so no `nvim.key.*` id moves (a global `_slug` change would rename 133); #1964 tracks the duplicate; a full regen rewrites every surface, so unrelated surface files are restored before committing |
 | SE8 | Per-command cost: a ≤557-entry scan from the `cmdidxs` start | negligible next to execution; no benchmark gate needed |
@@ -672,8 +692,8 @@ plus per-command code). It gains nothing over B and loses C1/C2.
 ## Trade-offs
 
 - A 557-row table where ~100 rows have families costs about 20 KB of static data and no startup work. It does
-  not add misroute protection (#1099's `min` already gives that, and T2 keeps it). What it buys is the census
-  check without a second list, the 5B message, and one name source for completion (§ 5.2, T1 vs T2).
+  not add misroute protection (#1099's `min` already gives that, and T2 keeps it). Over T2 it buys only this: a
+  new family needs no table regeneration, and 5B stays open (§ 5.2).
 - The bridge doubles a string per command for the length of one milestone, in exchange for an exact
   differential guarantee.
 
