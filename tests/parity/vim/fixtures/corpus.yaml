@@ -214133,6 +214133,178 @@
       }
     },
     {
+      "name": "i1642_cword_search",
+      "lines": [
+        "fooÿbar baz",
+        "x fooÿbar"
+      ],
+      "keys": "/<C-r><C-w><CR>",
+      "bytes": true,
+      "expect": {
+        "text": [
+          "fooÿbar baz",
+          "x fooÿbar"
+        ],
+        "cursor": [
+          2,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1642_cword_global",
+      "lines": [
+        "fooÿbar baz",
+        "x",
+        "fooÿbar"
+      ],
+      "keys": ":g/<C-r><C-w>/d<CR>",
+      "bytes": true,
+      "expect": {
+        "text": [
+          "x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "fooÿbar\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1642_cbigword_s",
+      "lines": [
+        "fooÿbar baz"
+      ],
+      "keys": ":s/<C-r><C-a>/Z/<CR>",
+      "bytes": true,
+      "expect": {
+        "text": [
+          "Z baz"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1642_cline_s",
+      "lines": [
+        "fooÿbar baz"
+      ],
+      "keys": ":s/<C-r><C-l>/Z/<CR>",
+      "bytes": true,
+      "expect": {
+        "text": [
+          "Z"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1642_cword_leading_byte",
+      "lines": [
+        "ÿbar baz"
+      ],
+      "keys": ":s/<C-r><C-w>/Z/<CR>",
+      "bytes": true,
+      "expect": {
+        "text": [
+          "ÿbar baz"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E486",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1642_cword_replacement",
+      "lines": [
+        "fooÿbar baz"
+      ],
+      "keys": ":s/baz/<C-r><C-w>/<CR>",
+      "bytes": true,
+      "expect": {
+        "text": [
+          "fooÿbar fooÃ¿bar"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
       "name": "i1648_amp_amp_after_gc",
       "lines": [
         "a a",

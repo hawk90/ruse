@@ -2,7 +2,8 @@
 //!
 //! The engine matches `&str`. A buffer byte that belongs to no valid UTF-8 char is one char to nvim's regex
 //! (`.` takes it, `[^a]` takes it), with the class of the Latin-1 char of its value for the class atoms and
-//! `\<`/`\>` (`\k` takes 0xFF, not 0x80), and it equals no typed char (`/ÿ` does not find it). The engine
+//! `\<`/`\>` (`\k` takes 0xFF, not 0x80), and it equals the Latin-1 char of its value except where a match
+//! starts (`/oÿ` finds it, `/ÿ` does not, #1642: see the `parse` module's `literal`). The engine
 //! sees such a byte as an ESCAPE char: byte `b` (0x80-0xFF) is U+10FF00 + `b`, a char at the end of plane
 //! 16 that real text does not use. [`Hay`] spells a buffer that way and maps offsets back; a pattern built
 //! from buffer text (`*`, `gd`) spells its bytes the same way ([`spell`]), and [`unspell`] turns such text
@@ -39,6 +40,23 @@ pub fn spell(b: &[u8]) -> std::borrow::Cow<'_, str> {
     for chunk in b.utf8_chunks() {
         out.push_str(chunk.valid());
         out.extend(chunk.invalid().iter().map(|&x| escape_char(x)));
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// `b` as nvim types buffer text into the command line (`c_CTRL-R_CTRL-W`, `c_CTRL-R_CTRL-A`,
+/// `c_CTRL-R_CTRL-L`, which feed it char by char): each byte that belongs to no valid UTF-8 char is the
+/// Latin-1 char of its value (`ÿ` for 0xFF), which a pattern's literal matches with that byte again
+/// (#1642). Borrowed when `b` is UTF-8.
+#[must_use]
+pub fn as_typed(b: &[u8]) -> std::borrow::Cow<'_, str> {
+    if let Ok(s) = std::str::from_utf8(b) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(b.len() + 8);
+    for chunk in b.utf8_chunks() {
+        out.push_str(chunk.valid());
+        out.extend(chunk.invalid().iter().map(|&x| char::from(x)));
     }
     std::borrow::Cow::Owned(out)
 }
@@ -185,6 +203,79 @@ mod tests {
             spans(&format!("\\<{word}\\>"), b"foo\xffbar x foo\xffbar foo"),
             vec![(0, 7), (10, 17)]
         );
+    }
+
+    /// #1642: a literal in U+0080-U+00FF also takes the byte of its value that is not UTF-8, as nvim's NFA
+    /// engine decodes that byte, except where a match starts with it: nvim skips to the pattern's start
+    /// char by its UTF-8 form. `\%#=1` (the backtracking engine) never takes the byte. Each row is nvim
+    /// v0.12.6's `matchstrpos()` on `<ff>bar` and on `o<ff>bar`.
+    #[test]
+    fn a_latin1_literal_takes_the_byte_except_at_the_start() {
+        let first = |pat: &str, b: &[u8], ic: bool| -> Option<(usize, usize)> {
+            let hay = Hay::new(b);
+            let opts = Options {
+                ignore_case: ic,
+                ..Options::default()
+            };
+            let re = Regex::compile(pat, opts).expect("compiles");
+            let m = re.find_at(hay.as_str(), BytePos(0))?;
+            Some((hay.to_buf(m.start.0), hay.to_buf(m.end.0)))
+        };
+        type Span = Option<(usize, usize)>;
+        let rows: &[(&str, bool, Span, Span)] = &[
+            ("ÿ", false, None, None),
+            ("oÿ", false, None, Some((0, 2))),
+            ("\\(ÿb\\)", false, None, None),
+            ("o\\(ÿb\\)", false, None, Some((0, 3))),
+            ("^ÿ", false, None, None),
+            ("\\<ÿ", false, None, None),
+            ("\\zsÿ", false, None, None),
+            ("ÿ\\|x", false, Some((0, 1)), Some((1, 2))),
+            ("x\\|ÿ", false, Some((0, 1)), Some((1, 2))),
+            ("[ÿ]b", false, Some((0, 2)), Some((1, 3))),
+            ("o[ÿ]", false, None, Some((0, 2))),
+            ("ÿ*b", false, Some((0, 2)), Some((1, 3))),
+            ("ÿ\\=b", false, Some((0, 2)), Some((1, 3))),
+            ("ÿ\\{0,2}b", false, Some((0, 2)), Some((1, 3))),
+            ("ÿ\\+b", false, None, None),
+            ("ÿ\\{1,2}b", false, None, None),
+            ("ÿb\\|ÿa", false, None, None),
+            ("ÿb\\|ÿ", false, None, None),
+            ("\\(ÿ\\|ÿb\\)", false, None, None),
+            ("\\(ÿ\\)\\+b", false, None, None),
+            ("\\%xffb", false, None, None),
+            ("\\%u00ffb", false, None, None),
+            ("o\\%xff", false, None, Some((0, 2))),
+            ("o\\%d255", false, None, Some((0, 2))),
+            ("o\\%o377", false, None, Some((0, 2))),
+            ("\\cÿ", false, None, None),
+            ("\\coÿ", false, None, Some((0, 2))),
+            ("\\coŸ", false, None, Some((0, 2))),
+            ("oŸ", false, None, None),
+            ("\\Vÿ", false, None, None),
+            ("\\v(ÿ)", false, None, None),
+            ("\\%(ÿ\\)b", false, None, None),
+            (".\\{-}ÿ", false, Some((0, 1)), Some((0, 2))),
+            ("\\%#=1oÿ", false, None, None),
+            ("ÿ", true, None, None),
+            ("oÿ", true, None, Some((0, 2))),
+            ("Ÿ", true, None, None),
+            ("oŸ", true, None, Some((0, 2))),
+        ];
+        for &(pat, ic, at_start, after_o) in rows {
+            assert_eq!(
+                first(pat, b"\xffbar", ic),
+                at_start,
+                "{pat:?} ic={ic} on <ff>bar"
+            );
+            assert_eq!(
+                first(pat, b"o\xffbar", ic),
+                after_o,
+                "{pat:?} ic={ic} on o<ff>bar"
+            );
+        }
+        // The `<cword>` that `c_CTRL-R_CTRL-W` splices for `foo<ff>bar` (`fooÿbar`) finds it.
+        assert_eq!(first("fooÿbar", b"foo\xffbar baz", false), Some((0, 7)));
     }
 
     /// #1243: [`spell`] and [`unspell`] are inverse, borrow UTF-8 text as it is, and [`Hay`] maps every

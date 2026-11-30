@@ -42,7 +42,6 @@ vb_forced_d_redo # #1632: a forced-blockwise operator (d<C-v>j) leaves '< '> on 
 # #1269: display-width leftovers ruse does not match yet (split out of #1269).
 i1269_block_A_cut_invalid # #1641: blockwise A whose edge cuts <ff>: nvim's op_insert copies the cut byte with the typed text into the rows below; ruse copies only the typed text (as for a split char, #1149)
 i1269_block_A_cut_wide # #1641: blockwise A whose edge cuts a wide char: nvim copies the char's bytes after the cut (invalid UTF-8) into the rows below; ruse copies only the typed text
-i1269_cword_invalid # #1642: c_CTRL-R_CTRL-W on a <cword> holding a byte that is not UTF-8: the command line is a String, so ruse splices nothing (then E476 on the empty :s pattern)
 
 # #1631: text typed after an Insert <CR> makes no undo entry of its own; these fixtures lock that in except for
 # the mark each line names, a difference of its own.

@@ -554,7 +554,7 @@ impl Session {
                     .iter()
                     .position(|&c| c == b'\n')
                     .map_or(b.len(), |n| start + n);
-                let text = String::from_utf8_lossy(&b[start..end]).into_owned();
+                let text = ruse_core::pattern::as_typed(&b[start..end]).into_owned();
                 engine.cmdline_splice(&text);
             }
             // `<Tab>`, `<S-Tab>`, `c_CTRL-D`/`CTRL-L`/`CTRL-A` (#613): complete with what the workspace knows

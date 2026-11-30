@@ -1,0 +1,11 @@
+# #1642: c_CTRL-R_CTRL-W / CTRL-A / CTRL-L on a line holding a byte that is not UTF-8 (lines are Latin-1
+# spellings of bytes: `ÿ` is byte 0xFF, `Ã¿` is the UTF-8 form of U+00FF). nvim feeds the word char by char,
+# so the byte reaches the command line as its Latin-1 char U+00FF; its NFA engine matches that char with the
+# byte again, except as the char a match starts with (`ÿbar` finds nothing), and a replacement writes it as
+# UTF-8.
+{"name": "i1642_cword_search", "lines": ["fooÿbar baz", "x fooÿbar"], "keys": "/<C-r><C-w><CR>", "bytes": true}
+{"name": "i1642_cword_global", "lines": ["fooÿbar baz", "x", "fooÿbar"], "keys": ":g/<C-r><C-w>/d<CR>", "bytes": true}
+{"name": "i1642_cbigword_s", "lines": ["fooÿbar baz"], "keys": ":s/<C-r><C-a>/Z/<CR>", "bytes": true}
+{"name": "i1642_cline_s", "lines": ["fooÿbar baz"], "keys": ":s/<C-r><C-l>/Z/<CR>", "bytes": true}
+{"name": "i1642_cword_leading_byte", "lines": ["ÿbar baz"], "keys": ":s/<C-r><C-w>/Z/<CR>", "bytes": true}
+{"name": "i1642_cword_replacement", "lines": ["fooÿbar baz"], "keys": ":s/baz/<C-r><C-w>/<CR>", "bytes": true}
