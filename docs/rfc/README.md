@@ -38,6 +38,7 @@ row says which decision did it. Each RFC is in exactly one row below.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
+| [RFC-0032](proposed/RFC-0032-cmdline-completion.md) | One completion engine for the Vim command line and the Emacs minibuffer | D-073 (draft in the RFC) | the maintainer: D-073 and its open questions | [input-engine](../design/input-engine.md) |
 
 ## Accepted
 
