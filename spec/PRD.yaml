@@ -405,7 +405,9 @@ features:
     # VIM-MODE-8 (Ex mode, Adapted, gQ-only) has no map_mode census home -> backlogged.
     # #612/#811: the line editor (caret motion by char/word, <Home>/<End>, <BS>/<Del>/C-u/C-w around the
     # caret, <Insert> overstrike, C-v/C-q literal + numeric codes, C-k digraphs, C-r {reg}/C-r C-l) lives in
-    # input/cmdline.rs; <BS>/<Del> on an empty line abandon it. #609: Ex command words resolve through one
+    # input/cmdline.rs; <BS>/<Del> on an empty line abandon it. #1593: C-r = reads an expression on a `=`
+    # prompt (the line set aside) and inserts the ruse_core::eval_expr result at the caret, with the error
+    # `"=` gives when it fails; <Esc> on the prompt keeps the line. No `=` history yet. #609: Ex command words resolve through one
     # abbreviation table (input/ex_cmd.rs, nvim's fullcommand() minima) and :silent[!]/:unsilent/:verbose/
     # :noautocmd modifiers precede a command. Census rows stay unclassified (whole-surface lock).
     # #609 (v0.1.5; input/ex_extra.rs, app/ex_print.rs, app/ex_more.rs): the print family :p/:l/:nu/:#

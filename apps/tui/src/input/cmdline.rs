@@ -26,6 +26,10 @@ pub(crate) struct CmdLine {
     /// what to do with the result — arm the `"=` register for the next paste, or insert it at the caret.
     /// `None` for the ordinary `:`/`/` line and the `M-x` minibuffer.
     pub(crate) expr: Option<ExprTarget>,
+    /// The line an expression prompt was opened FROM (`c_CTRL-R_=`, #1593): set aside while the prompt
+    /// reads the expression and put back when it closes, by `<CR>` (the result then goes in at its caret)
+    /// or by `<Esc>` (nothing is inserted and the line stays open). `None` for every other line.
+    pub(crate) outer: Option<Box<CmdLine>>,
     /// `c_CTRL-R` prefix armed: the NEXT key names the register (or `CTRL-W`/`CTRL-A`/`CTRL-L` the text
     /// under the cursor) to splice at the caret. The frontend resolves the text (the engine has no
     /// registers or document). Reset per key.
@@ -83,6 +87,9 @@ pub(crate) enum ExprTarget {
     /// Insert-mode `<C-r>=<expr><CR>`: splice the result at the caret right now
     /// ([`ruse_core::Command::InsertEval`]).
     Insert,
+    /// Command-line `<C-r>=<expr><CR>` (#1593): splice the result at the caret of the line the prompt was
+    /// opened from ([`super::Feed::CmdlineInsertExpr`]).
+    Cmdline,
 }
 
 /// The `c_CTRL-V` collector's position, the same grammar as `i_CTRL-V` (`:help i_CTRL-V_digit`).
@@ -122,6 +129,7 @@ impl CmdLine {
             ex_mode: false,
             mx: false,
             expr: None,
+            outer: None,
             ctrl_r: false,
             walk: super::history::HistWalk::default(),
             overstrike: false,

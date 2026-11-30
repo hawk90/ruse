@@ -392,8 +392,15 @@ The engine has no buffers or options, so `<Tab>`/`<S-Tab>`/`CTRL-D`/`CTRL-L`/`CT
 `CTRL-E`/`CTRL-Y`, `<Up>`/`<Down>` over directories) is `CmdLine` state. Where nothing completes, `<Tab>` is typed
 literally (`:s/a/<Tab>`); the `/` line completes nothing.
 
+**Shipped:** `c_CTRL-R_=` (#1593) on the `:` and `/` lines. The engine sets the open line aside in
+`CmdLine::outer` and opens the `=` prompt (`ExprTarget::Cmdline`). `<CR>` puts the line back and surfaces the
+expression as `Feed::CmdlineInsertExpr` (an empty one is the last expression, shared with `"=` and
+`i_CTRL-R_=`). The session evaluates it with `ruse_core::eval_expr` and splices the result at the caret as
+typed, or shows the `ExprError` message `"=` shows. `<Esc>`/`CTRL-C`, and `<BS>` on the empty prompt, put the
+line back unchanged, with the operator a `/` line carries. `CTRL-R =` at the `=` prompt is ignored, as in nvim.
+
 **Deferred:** the `'wildmode'`/`'wildoptions'`/`'wildignore'`/`'wildchar'` options (the defaults are fixed),
-incsearch `c_CTRL-G`/`c_CTRL-T`, `M-x` completion, `c_CTRL-R_CTRL-F`/`_CTRL-P` and `C-r =` on the `:` line,
+incsearch `c_CTRL-G`/`c_CTRL-T`, `M-x` completion, `c_CTRL-R_CTRL-F`/`_CTRL-P` on the `:` line, the expression prompt's history,
 `c_CTRL-^`, the `'digraph'` `{char1} <BS> {char2}` form, and the full INPUT-RESOLVE timeout/priority machinery
 above.
 

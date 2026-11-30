@@ -89,6 +89,11 @@ pub enum Feed {
     /// the open command line at the caret. The engine has no registers, so the frontend reads it and calls
     /// [`InputEngine::cmdline_splice_register`]. The command line stays open.
     CmdlineInsertRegister(char),
+    /// `c_CTRL-R_=` (#1593): the expression typed at the `=` prompt (an empty one already replaced by the
+    /// last, nvim's `expr_line`). The frontend evaluates it ([`ruse_core::eval_expr`]) and splices the
+    /// result into the open command line with [`InputEngine::cmdline_splice`], or reports the error `"=`
+    /// reports ([`ruse_core::ExprError::message`]). The command line stays open.
+    CmdlineInsertExpr(String),
     /// A command-line completion key with no wildmenu open (`:help cmdline-completion`): `<Tab>`,
     /// `<S-Tab>`, `c_CTRL-D`, `c_CTRL-L` or `c_CTRL-A`. Completion needs buffer names, the current file and
     /// option values the engine does not have, so the frontend answers with

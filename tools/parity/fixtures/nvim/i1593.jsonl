@@ -1,0 +1,33 @@
+# #1593: command-line <C-r>= reads an expression on a `=` prompt of its own and inserts the result at the
+# caret of the line it was opened from. The result is observed through what the line then does (`:s`
+# puts it in the text, `/` searches for it). An expression that does not evaluate inserts nothing and
+# gives the error `"=` gives (#1570); <Esc>, CTRL-C and <BS> on the empty prompt insert nothing and stay
+# on the line; an empty expression is the last one, shared with `"=`; <C-r>= at the `=` prompt is ignored.
+{"name": "i1593_cmdline_expr_sum", "lines": ["abc"], "keys": ":s/^/<C-r>=1+2<CR>/<CR>"}
+{"name": "i1593_cmdline_expr_float", "lines": ["abc"], "keys": ":s/^/<C-r>=3.0/2<CR>/<CR>"}
+{"name": "i1593_cmdline_expr_string", "lines": ["abc"], "keys": ":s/^/<C-r>='n='.5<CR>/<CR>"}
+{"name": "i1593_cmdline_expr_mid_line", "lines": ["abc"], "keys": ":s/^/XY/<Left><Left><C-r>=7*6<CR><CR>"}
+{"name": "i1593_cmdline_expr_literal_prefix", "lines": ["abc"], "keys": ":s/^/<C-r><C-r>=1+2<CR>/<CR>"}
+{"name": "i1593_cmdline_expr_invalid", "lines": ["abc"], "keys": ":s/^/X<C-r>=1+<CR>/<CR>"}
+{"name": "i1593_cmdline_expr_undefined", "lines": ["abc"], "keys": ":s/^/X<C-r>=nosuch<CR>/<CR>"}
+{"name": "i1593_cmdline_expr_trailing", "lines": ["abc"], "keys": ":s/^/X<C-r>=1 2<CR>/<CR>"}
+{"name": "i1593_cmdline_expr_esc", "lines": ["abc"], "keys": ":s/^/X<C-r>=1+2<Esc>Y/<CR>"}
+{"name": "i1593_cmdline_expr_ctrl_c", "lines": ["abc"], "keys": ":s/^/X<C-r>=1+2<C-c>Y/<CR>"}
+{"name": "i1593_cmdline_expr_bs_empty", "lines": ["abc"], "keys": ":s/^/X<C-r>=<BS>Y/<CR>"}
+{"name": "i1593_cmdline_expr_empty_reuses_last", "lines": ["abc"], "keys": ":s/^/<C-r>='q'<CR>/<CR>:s/^/<C-r>=<CR>/<CR>"}
+{"name": "i1593_cmdline_expr_empty_after_quote_eq", "lines": ["abc"], "keys": "\"='q'<CR>p:s/^/<C-r>=<CR>/<CR>"}
+{"name": "i1593_cmdline_expr_then_quote_eq", "lines": ["abc"], "keys": ":s/^/<C-r>='q'<CR>/<CR>\"=<CR>p"}
+{"name": "i1593_cmdline_expr_nested_ignored", "lines": ["abc"], "keys": ":s/^/<C-r>=<C-r>=1<CR>/<CR>"}
+{"name": "i1593_search_expr", "lines": ["ab3c"], "keys": "/<C-r>=1+2<CR><CR>"}
+{"name": "i1593_search_expr_invalid", "lines": ["ab3c"], "keys": "/3<C-r>=1+<CR><CR>"}
+{"name": "i1593_search_expr_operator", "lines": ["ab3c"], "keys": "d/<C-r>=1+2<CR><CR>"}
+{"name": "i1593_search_expr_esc_keeps_operator", "lines": ["ab3c"], "keys": "d/<C-r>=1<Esc>3<CR>"}
+# Not fixtures, because ruse differs on purpose or has no such feature (nvim 0.12.6, `nvim --clean`):
+# - A List: `:s/^/<C-r>=[1,2]<CR>/<CR>` on "abc" gives "1\x002\x00abc" (each item and a newline, inserted
+#   as typed, so `:s` puts a NUL), with no error. ruse's evaluator has no Lists: E15, as `"=` gives.
+# - A string with a newline: `:s/^/<C-r>="a\nb"<CR>/<CR>` gives "a\x00babc". ruse also inserts the newline
+#   as typed, but its `:s` breaks the line at a literal newline in the replacement ("a", "babc") where
+#   nvim puts a NUL: a `:s` difference, not this one's.
+# - The `=` history: `:s/^/<C-r>='q'<CR>/<CR>:s/^/<C-r>='r'<CR>/<CR>:s/^/<C-r>=<C-p><C-p><CR>/<CR>` recalls
+#   'q' in nvim (`<Up>`/`<C-p>` walk the expression history, shared with `"=` and i_CTRL-R_=). ruse keeps no
+#   expression history: the keys pass through and the empty line is the last expression, 'r'.

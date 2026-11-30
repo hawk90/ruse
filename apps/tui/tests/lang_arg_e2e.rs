@@ -54,6 +54,7 @@ fn step(engine: &mut InputEngine, st: &mut EditorState, key: KeyEvent) -> Feed {
         Feed::CmdlineInsertUnder { .. }
         | Feed::CmdlineInsertLine
         | Feed::CmdlineInsertRegister(_)
+        | Feed::CmdlineInsertExpr(_)
         | Feed::CmdlineComplete(_)
         | Feed::EmacsAction(_)
         | Feed::FilterMotion { .. }

@@ -214305,6 +214305,519 @@
       }
     },
     {
+      "name": "i1593_cmdline_expr_sum",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/<C-r>=1+2<CR>/<CR>",
+      "expect": {
+        "text": [
+          "3abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_float",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/<C-r>=3.0/2<CR>/<CR>",
+      "expect": {
+        "text": [
+          "1.5abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_string",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/<C-r>='n='.5<CR>/<CR>",
+      "expect": {
+        "text": [
+          "n=5abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_mid_line",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/XY/<Left><Left><C-r>=7*6<CR><CR>",
+      "expect": {
+        "text": [
+          "X42Yabc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_literal_prefix",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/<C-r><C-r>=1+2<CR>/<CR>",
+      "expect": {
+        "text": [
+          "3abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_invalid",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/X<C-r>=1+<CR>/<CR>",
+      "expect": {
+        "text": [
+          "Xabc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E15",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_undefined",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/X<C-r>=nosuch<CR>/<CR>",
+      "expect": {
+        "text": [
+          "Xabc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E121",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_trailing",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/X<C-r>=1 2<CR>/<CR>",
+      "expect": {
+        "text": [
+          "Xabc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E488",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_esc",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/X<C-r>=1+2<Esc>Y/<CR>",
+      "expect": {
+        "text": [
+          "XYabc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_ctrl_c",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/X<C-r>=1+2<C-c>Y/<CR>",
+      "expect": {
+        "text": [
+          "XYabc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_bs_empty",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/X<C-r>=<BS>Y/<CR>",
+      "expect": {
+        "text": [
+          "XYabc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_empty_reuses_last",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/<C-r>='q'<CR>/<CR>:s/^/<C-r>=<CR>/<CR>",
+      "expect": {
+        "text": [
+          "qqabc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_empty_after_quote_eq",
+      "lines": [
+        "abc"
+      ],
+      "keys": "\"='q'<CR>p:s/^/<C-r>=<CR>/<CR>",
+      "expect": {
+        "text": [
+          "qaqbc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_then_quote_eq",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/<C-r>='q'<CR>/<CR>\"=<CR>p",
+      "expect": {
+        "text": [
+          "qqabc"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_cmdline_expr_nested_ignored",
+      "lines": [
+        "abc"
+      ],
+      "keys": ":s/^/<C-r>=<C-r>=1<CR>/<CR>",
+      "expect": {
+        "text": [
+          "1abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_search_expr",
+      "lines": [
+        "ab3c"
+      ],
+      "keys": "/<C-r>=1+2<CR><CR>",
+      "expect": {
+        "text": [
+          "ab3c"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_search_expr_invalid",
+      "lines": [
+        "ab3c"
+      ],
+      "keys": "/3<C-r>=1+<CR><CR>",
+      "expect": {
+        "text": [
+          "ab3c"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E15",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_search_expr_operator",
+      "lines": [
+        "ab3c"
+      ],
+      "keys": "d/<C-r>=1+2<CR><CR>",
+      "expect": {
+        "text": [
+          "3c"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "ab",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1593_search_expr_esc_keeps_operator",
+      "lines": [
+        "ab3c"
+      ],
+      "keys": "d/<C-r>=1<Esc>3<CR>",
+      "expect": {
+        "text": [
+          "3c"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "ab",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
       "name": "i1648_amp_amp_after_gc",
       "lines": [
         "a a",
