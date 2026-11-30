@@ -174,7 +174,13 @@ fn shelltemp_reads_what_shellredir_writes() {
     assert_eq!((out.text.as_str(), out.shown.as_str()), ("TWO\n", "err\n"));
     let out = filter(&temp_sh("2>%s"), cmd, b"two\n").unwrap();
     assert_eq!((out.text.as_str(), out.shown.as_str()), ("err\n", "TWO\n"));
-    let out = read(&temp_sh(">&"), "echo hi; echo err >&2; exit 3").unwrap();
+    // `>&` is the csh form; Linux's `sh` (dash) rejects `cmd >& file`, so this case runs under bash.
+    let csh_form = Shell {
+        temp: true,
+        redir: ">&".into(),
+        ..Shell::new("bash", DEFAULT_CMDFLAG)
+    };
+    let out = read(&csh_form, "echo hi; echo err >&2; exit 3").unwrap();
     assert_eq!(out.text, "hi\nerr\n");
     assert_eq!(out.failure().as_deref(), Some("shell returned 3"));
     let out = filter(
