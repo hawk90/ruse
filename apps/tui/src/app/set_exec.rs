@@ -193,6 +193,7 @@ impl OptionHost<'_> {
             | Opt::FoldOpen
             | Opt::Report
             | Opt::CmdHeight
+            | Opt::ShortMess
             | Opt::UndoLevels
             | Opt::History
             | Opt::CpOptions
@@ -295,6 +296,7 @@ impl OptionHost<'_> {
             | Opt::FoldOpen
             | Opt::Report
             | Opt::CmdHeight
+            | Opt::ShortMess
             | Opt::UndoLevels
             | Opt::History => self.put_session_ui(opt, val, on, text),
             Opt::FoldMethod | Opt::FoldLevel | Opt::FoldEnable => {

@@ -57,8 +57,18 @@ impl Session {
         let trace_before = (self.ed.recorded.len(), self.ed.ws.focused_buffer());
         // A replayed key's edits are the macro's (INV-ORIGIN, #880).
         self.key_typed = !from_replay;
+        let cmdline_open = self.engine.cmdline().is_some();
         self.route_as(raw_key, from_replay, frame);
         self.key_typed = false;
+        // A command line that closes with no new message (`<Esc>`, CTRL-C, `<BS>` on an empty line, a
+        // command that gives none) leaves the message row empty, as nvim v0.12.6's does: the message it
+        // covered is not shown again (#1677). The history keeps it.
+        if cmdline_open
+            && self.engine.cmdline().is_none()
+            && self.ed.status.serial() == status_before
+        {
+            self.ed.status.clear();
+        }
         self.readonly
             .warn(ro_watch, &self.ed.ws, &mut self.ed.status);
         self.trace_watch

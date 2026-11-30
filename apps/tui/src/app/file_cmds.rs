@@ -15,6 +15,7 @@ use crate::app::dispatch::{
     Highlighters,
 };
 use crate::app::messages::{Msg, Status};
+use crate::app::shortmess::Shortmess;
 use crate::app::write_opts::{write_file, WriteOptions};
 use crate::input::{EditSpec, FileFormatOpt, FileOpts, WriteSpec, WriteTarget};
 use crate::persist;
@@ -54,23 +55,70 @@ pub(crate) fn with_ff(fmt: FileFormat, opts: FileOpts) -> FileFormat {
     }
 }
 
-/// The Vim write report: `"f.txt" [New] 3L, 6B written`, with `[noeol]` when the text has no final
-/// newline (ruse keeps a missing one, so it is never a silent surprise).
+/// The Vim write report: `"f.txt" [New] 3L, 6B written` (`appended` for `:w >>`), with `[noeol]` when the
+/// text has no final newline (ruse keeps a missing one, so it is never a silent surprise), worded as
+/// `'shortmess'` says (`l`, `w`, `W`).
 pub(crate) fn write_report(
     name: &str,
     new: bool,
     written: &crate::app::write_opts::Encoded,
-    verb: &str,
+    append: bool,
     fmt: FileFormat,
+    shm: &Shortmess,
 ) -> String {
     let (source, disk) = (&written.source[..], written.disk.len());
-    // nvim's `[New][noeol][dos]` (`msg_add_fileformat`): the tags follow each other after one blank; a
-    // binary write uses no fileformat.
-    let mut tags = String::new();
-    if new {
-        tags.push_str("[New]");
+    let tags = if new { "[New]" } else { "" };
+    // nvim counts the emptied buffer as no lines (`0L, 0B`), though it shows one empty line.
+    let lines = if source.is_empty() {
+        0
+    } else {
+        line_count(source)
+    };
+    file_message(name, tags, written.noeol, fmt, lines, disk, shm) + shm.write_verb(append)
+}
+
+/// The message for editing a file (nvim's `readfile`, probed with `'shortmess'` `-=F`): `"f.txt"
+/// [readonly][noeol][dos] 2L, 4B` for the `raw` bytes read into `buffer`, `"g.txt" [New]` for a file that
+/// does not exist yet. Under `F` (the default) there is none: the line is cleared.
+pub(crate) fn edit_message(
+    name: &str,
+    raw: &[u8],
+    buffer: &[u8],
+    fmt: FileFormat,
+    new: bool,
+    read_only: bool,
+    shm: &Shortmess,
+) -> Msg {
+    if shm.has('F') {
+        return Msg::echo("");
     }
-    if written.noeol {
+    let ro = shm.readonly_tag(read_only);
+    if new {
+        return Msg::echo(format!("\"{name}\" [New]"));
+    }
+    let lines = if raw.is_empty() {
+        0
+    } else {
+        line_count(buffer)
+    };
+    let noeol = !fmt.binary && !fmt.final_newline;
+    Msg::echo(file_message(name, ro, noeol, fmt, lines, raw.len(), shm))
+}
+
+/// A file message without its verb: `"f.txt" [New][noeol][dos] 3L, 12B`. `tags` go first (`[New]`,
+/// `[readonly]`), then nvim's `[noeol]` and fileformat (`msg_add_fileformat`), all after one blank; a binary
+/// file has no fileformat. The size is worded as `'shortmess'` `l` says.
+pub(crate) fn file_message(
+    name: &str,
+    tags: &str,
+    noeol: bool,
+    fmt: FileFormat,
+    lines: usize,
+    bytes: usize,
+    shm: &Shortmess,
+) -> String {
+    let mut tags = tags.to_string();
+    if noeol {
         tags.push_str("[noeol]");
     }
     if !fmt.binary && fmt.eol != Eol::Lf {
@@ -81,13 +129,7 @@ pub(crate) fn write_report(
     } else {
         format!(" {tags}")
     };
-    // nvim counts the emptied buffer as no lines (`0L, 0B`), though it shows one empty line.
-    let lines = if source.is_empty() {
-        0
-    } else {
-        line_count(source)
-    };
-    format!("\"{name}\"{tags} {lines}L, {disk}B {verb}")
+    format!("\"{name}\"{tags} {}", shm.lines_bytes(lines, bytes))
 }
 
 /// Why a write could not be made. `Display` is the status line: nvim's message where it has one.
@@ -156,6 +198,7 @@ fn write_own(
     force: bool,
     fmt: FileFormat,
     w: &WriteOptions,
+    shm: &Shortmess,
 ) -> Result<String, FileError> {
     let disk = &enc.disk[..];
     // A file changed by another program since ruse read or saved it is not overwritten without `!`.
@@ -173,7 +216,7 @@ fn write_own(
             }
             crate::log::save(path, disk.len());
             Ok(
-                write_report(&path.display().to_string(), false, enc, "written", fmt)
+                write_report(&path.display().to_string(), false, enc, false, fmt, shm)
                     + &written.note(),
             )
         }
@@ -456,8 +499,9 @@ fn write_append(
                 &path.display().to_string(),
                 false,
                 &enc,
-                "appended",
+                true,
                 src.fmt,
+                &files.shortmess,
             ))
         }
         Err(e) => Err(WriteFailure::Append(e)),
@@ -499,8 +543,11 @@ fn write_to_own(
         Some(_) if src.read_only && !spec.bang => Err(WriteFailure::ReadOnly),
         Some(_) if !src.whole && !spec.bang => Err(WriteFailure::Partial),
         Some((path, _)) => {
-            let written = write_own(ws, src.id, path, enc, src.whole, spec.bang, src.fmt, w)
-                .map_err(WriteFailure::File);
+            let shm = files.shortmess.clone();
+            let written = write_own(
+                ws, src.id, path, enc, src.whole, spec.bang, src.fmt, w, &shm,
+            )
+            .map_err(WriteFailure::File);
             // `:w!` over a 'readonly' buffer's own file resets 'readonly' (nvim, without 'cpoptions' `Z`).
             if written.is_ok() && spec.bang {
                 if let Some(bf) = files.get_mut(&src.id) {
@@ -541,7 +588,10 @@ fn write_to_other(
                         persist::journal::clear(Some(&target));
                     }
                 }
-                Ok(write_report(name, new, enc, "written", src.fmt) + &written.note())
+                Ok(
+                    write_report(name, new, enc, false, src.fmt, &files.shortmess)
+                        + &written.note(),
+                )
             }
             Err(e) => Err(WriteFailure::File(FileError::Write(e))),
         },
@@ -605,7 +655,9 @@ pub(crate) fn ex_saveas(
             adopt_file(ws, files, highlighters, id, name, fmt);
             ws.focused_doc_mut().mark_saved();
             persist::journal::clear(Some(&target));
-            status.echo(write_report(name, new, &enc, "written", fmt) + &written.note());
+            status.echo(
+                write_report(name, new, &enc, false, fmt, &files.shortmess) + &written.note(),
+            );
             true
         }
         Err(e) => {
@@ -649,7 +701,17 @@ pub(crate) fn ex_write_all(
             continue;
         };
         let enc = w.encode(&text, bf.fmt);
-        match write_own(ws, b.id, &bf.path, &enc, true, false, bf.fmt, w) {
+        match write_own(
+            ws,
+            b.id,
+            &bf.path,
+            &enc,
+            true,
+            false,
+            bf.fmt,
+            w,
+            &files.shortmess,
+        ) {
             Ok(msg) => last = Some(msg),
             Err(e) => error = Some(e.to_string()),
         }
@@ -679,7 +741,18 @@ pub(crate) fn reload_focused_file(ws: &mut Workspace, files: &mut Files, opts: F
             persist::disk::saw(&path, &raw);
             persist::backup::visited(&path);
             let fmt = with_ff(files.write.read_format(&raw), opts).reading(&raw);
-            ws.reload_focused(fmt.to_buffer(&raw));
+            let buffer = fmt.to_buffer(&raw);
+            let read_only = files.get(&id).is_some_and(|bf| bf.read_only);
+            let msg = edit_message(
+                &path.display().to_string(),
+                &raw,
+                &buffer,
+                fmt,
+                false,
+                read_only,
+                &files.shortmess,
+            );
+            ws.reload_focused(buffer);
             // The changes were thrown away on purpose (`:e!`); a journal of them must not be offered on
             // the next start (#862). Neovim's swap file then holds the re-read text, which offers nothing.
             persist::journal::discard(Some(&path));
@@ -690,7 +763,7 @@ pub(crate) fn reload_focused_file(ws: &mut Workspace, files: &mut Files, opts: F
                 bf.fmt = fmt;
                 bf.reloads = bf.reloads.saturating_add(1);
             }
-            Msg::echo(format!("\"{}\" reloaded", path.display()))
+            msg
         }
         Err(e) => {
             crate::log::open_failed("reload", &path, &e);

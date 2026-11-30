@@ -133,13 +133,16 @@ impl Session {
             },
             highlighters,
             alt_file,
+            readonly,
             ..
         } = self;
         let id = ws.focused_buffer();
         let old = files.get(&id).map(|bf| bf.path.display().to_string());
         match cmd {
             crate::input::FileCmd::Info => {
-                if let Some(msg) = info_status(&Command::FileInfo, ws, true) {
+                let read_only = readonly.get(files, id);
+                let shm = &files.shortmess;
+                if let Some(msg) = info_status(&Command::FileInfo, ws, true, shm, read_only) {
                     status.give(msg);
                 }
             }

@@ -45,12 +45,15 @@ impl Session {
             ed: Editing {
                 ws, files, status, ..
             },
+            readonly,
             ..
         } = self;
         // INFO commands (`ga`/`:ascii`, `CTRL-G`, `g CTRL-G`): print to the status line, no buffer
         // mutation. Like `*`/`gd`, the engine has no buffer, so the frontend reads the focused
         // buffer's bytes + cursor here and formats the message via the pure `ruse_core::info` helpers.
-        if let Some(msg) = info_status(cmd, ws, writes_final_newline(files, ws)) {
+        let read_only = readonly.get(files, ws.focused_buffer());
+        let final_newline = writes_final_newline(files, ws);
+        if let Some(msg) = info_status(cmd, ws, final_newline, &files.shortmess, read_only) {
             status.give(msg);
             return true;
         }
@@ -547,8 +550,15 @@ fn search_hits_edge(cmd: &Command, ws: &mut Workspace, status: &mut Status) -> b
 }
 
 /// `final_newline` is whether a write of the focused buffer ends it with a newline (`g CTRL-G` counts the
-/// bytes a write gives, RFC-0024 §3).
-pub(super) fn info_status(cmd: &Command, ws: &Workspace, final_newline: bool) -> Option<Msg> {
+/// bytes a write gives, RFC-0024 §3). CTRL-G's tags follow `shm` (`m`, `r`) and `read_only`, the focused
+/// buffer's `'readonly'`.
+pub(super) fn info_status(
+    cmd: &Command,
+    ws: &Workspace,
+    final_newline: bool,
+    shm: &crate::app::shortmess::Shortmess,
+    read_only: bool,
+) -> Option<Msg> {
     match cmd {
         Command::AsciiInfo => {
             let pane = ws.focused();
@@ -568,9 +578,10 @@ pub(super) fn info_status(cmd: &Command, ws: &Workspace, final_newline: bool) ->
             let id = ws.focused_buffer();
             let name = ws.buffer_name(id);
             let pane = ws.focused();
-            Some(Msg::info(ruse_core::file_info(
+            Some(Msg::info(shm.file_info(
                 name,
                 pane.doc.is_modified(),
+                read_only,
                 pane.doc.bytes(),
                 pane.view.cursor(),
             )))

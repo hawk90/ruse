@@ -17,7 +17,7 @@ use ruse_core::{
 };
 
 use crate::app::dispatch::{
-    attach_file, buffer_list_line, dest_in_range, focused_buffer_label, is_ctrl, lines_outcome,
+    attach_file, buffer_list_line, dest_in_range, enter_message, is_ctrl, lines_outcome,
     match_count_message, may_quit, note_ex, open_file_into_buffer, place_cursor, quit_window,
     record_register_writes, regex_error_msg, run_ex, run_repeat, Files, Highlighters,
 };
@@ -554,7 +554,7 @@ mod info_tests {
         let mut ws = Workspace::new(&b"Hi"[..]);
         ws.place_focused_cursor(ruse_core::BytePos(1)); // on 'i'
         assert_eq!(
-            info_status(&Command::AsciiInfo, &ws, true)
+            info_status(&Command::AsciiInfo, &ws, true, &Default::default(), false)
                 .map(|m| m.text)
                 .as_deref(),
             Some("<i>  105,  Hex 69,  Octal 151")
@@ -567,7 +567,7 @@ mod info_tests {
         ws.set_focused_buffer_name("f.txt");
         ws.place_focused_cursor(ruse_core::BytePos(0)); // line 1 of 3 -> 33%
         assert_eq!(
-            info_status(&Command::FileInfo, &ws, true)
+            info_status(&Command::FileInfo, &ws, true, &Default::default(), false)
                 .map(|m| m.text)
                 .as_deref(),
             Some("\"f.txt\" 3 lines --33%--")
@@ -579,7 +579,7 @@ mod info_tests {
         let mut ws = Workspace::new(&b"x\n"[..]);
         ws.place_focused_cursor(ruse_core::BytePos(0));
         assert_eq!(
-            info_status(&Command::FileInfo, &ws, true)
+            info_status(&Command::FileInfo, &ws, true, &Default::default(), false)
                 .map(|m| m.text)
                 .as_deref(),
             Some("\"[No Name]\" 1 line --100%--")
@@ -591,7 +591,7 @@ mod info_tests {
         let mut ws = Workspace::new(&b"foo bar baz\n"[..]);
         ws.place_focused_cursor(ruse_core::BytePos(4)); // on 'b' of "bar" (byte 4, word 2)
         assert_eq!(
-            info_status(&Command::CursorInfo, &ws, true)
+            info_status(&Command::CursorInfo, &ws, true, &Default::default(), false)
                 .map(|m| m.text)
                 .as_deref(),
             Some("Col 5 of 11; Line 1 of 1; Word 2 of 3; Byte 5 of 12")
@@ -601,7 +601,7 @@ mod info_tests {
     #[test]
     fn non_info_command_is_none() {
         let ws = Workspace::new(&b"x\n"[..]);
-        assert!(info_status(&Command::Undo, &ws, true).is_none());
+        assert!(info_status(&Command::Undo, &ws, true, &Default::default(), false).is_none());
     }
 }
 

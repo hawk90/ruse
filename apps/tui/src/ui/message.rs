@@ -48,13 +48,15 @@ pub(crate) fn width(s: &str) -> usize {
     s.graphemes(true).map(cells).sum()
 }
 
-/// How `message` is shown after a bar prefix `prefix_cells` wide on a screen `cols` wide.
-pub(crate) fn fit(prefix_cells: usize, message: &str, cols: usize) -> Shown {
+/// How `message` is shown after a bar prefix `prefix_cells` wide on a screen `cols` wide. `cut` is
+/// `'shortmess'` `t`: a file message too long is cut at its start; without it, it waits for `<CR>` as any
+/// other message does (nvim's `msg_may_trunc`).
+pub(crate) fn fit(prefix_cells: usize, message: &str, cols: usize, cut: bool) -> Shown {
     let room = cols.saturating_sub(prefix_cells);
     if !message.contains('\n') && width(message) <= room {
         return Shown::Fits;
     }
-    if is_file_message(message) && !message.contains('\n') {
+    if cut && is_file_message(message) && !message.contains('\n') {
         if room > 1 {
             return Shown::Cut(cut_start(message, room));
         }
@@ -81,8 +83,8 @@ pub(crate) enum Rows {
 /// cells at `ch=2` take two rows and fit, at `ch=1` they wait for `<CR>`. It fits when that is at most `n`
 /// rows. A file message that does not fit is cut at its start to `n` rows less one cell, as the default
 /// `'shortmess'` flag `t` does (`"…/f.txt" 1L, 4B written` is cut to 79 cells at `ch=1`, wrapped whole at
-/// `ch=2`). Any other grows over the windows.
-pub(crate) fn fit_rows(message: &str, cols: usize, n: usize) -> Rows {
+/// `ch=2`). Any other grows over the windows, and so does a file message without `cut` (`'shortmess'` `t`).
+pub(crate) fn fit_rows(message: &str, cols: usize, n: usize, cut: bool) -> Rows {
     let mut rows = wrap(message, cols);
     if rows.last().is_some_and(|r| width(r) >= cols) {
         rows.push(String::new());
@@ -90,7 +92,7 @@ pub(crate) fn fit_rows(message: &str, cols: usize, n: usize) -> Rows {
     if rows.len() <= n {
         return Rows::Fit(rows);
     }
-    if is_file_message(message) && !message.contains('\n') {
+    if cut && is_file_message(message) && !message.contains('\n') {
         let cut = cut_start(message, (n * cols).saturating_sub(1));
         return Rows::Fit(wrap(&cut, cols).into_iter().take(n).collect());
     }
@@ -319,14 +321,17 @@ mod tests {
 
     #[test]
     fn a_message_that_fits_is_left_alone() {
-        assert_eq!(fit(20, "E37: No write since last change", 80), Shown::Fits);
-        assert_eq!(fit(0, &"x".repeat(80), 80), Shown::Fits);
+        assert_eq!(
+            fit(20, "E37: No write since last change", 80, true),
+            Shown::Fits
+        );
+        assert_eq!(fit(0, &"x".repeat(80), 80, true), Shown::Fits);
     }
 
     #[test]
     fn a_long_message_wraps_at_the_screen_width() {
         let msg = format!("E303: {}", "y".repeat(100));
-        let Shown::More(rows) = fit(20, &msg, 80) else {
+        let Shown::More(rows) = fit(20, &msg, 80, true) else {
             panic!("not wrapped");
         };
         assert_eq!(rows.len(), 2);
@@ -338,13 +343,13 @@ mod tests {
     fn a_message_too_long_after_the_prefix_waits_for_enter_too() {
         // 60 cells fit the screen but not after a 30-cell prefix.
         let msg = "W".repeat(60);
-        assert_eq!(fit(30, &msg, 80), Shown::More(vec![msg.clone()]));
+        assert_eq!(fit(30, &msg, 80, true), Shown::More(vec![msg.clone()]));
     }
 
     #[test]
     fn a_newline_starts_a_row() {
         assert_eq!(
-            fit(0, "one\ntwo", 80),
+            fit(0, "one\ntwo", 80, true),
             Shown::More(vec!["one".into(), "two".into()])
         );
     }
@@ -352,7 +357,7 @@ mod tests {
     #[test]
     fn a_file_message_is_cut_at_its_start() {
         let msg = format!("\"{}/f.txt\" 3L, 12B written", "d".repeat(80));
-        let Shown::Cut(shown) = fit(20, &msg, 80) else {
+        let Shown::Cut(shown) = fit(20, &msg, 80, true) else {
             panic!("not cut");
         };
         assert_eq!(width(&shown), 60);
@@ -370,19 +375,19 @@ mod tests {
             "j".repeat(80)
         );
         assert!(!is_file_message(&refused));
-        assert!(matches!(fit(20, &refused, 80), Shown::More(_)));
+        assert!(matches!(fit(20, &refused, 80, true), Shown::More(_)));
     }
 
     #[test]
     fn a_file_message_after_a_too_wide_prefix_is_cut_to_the_row() {
         let msg = format!("\"{}/f.txt\" 3L, 12B written", "d".repeat(80));
-        let Shown::CutRow(shown) = fit(85, &msg, 80) else {
+        let Shown::CutRow(shown) = fit(85, &msg, 80, true) else {
             panic!("not cut to the row");
         };
         assert_eq!(width(&shown), 80);
         assert!(shown.starts_with("<ddd"), "{shown}");
         assert_eq!(
-            fit(85, "\"f.txt\" [New]", 80),
+            fit(85, "\"f.txt\" [New]", 80, true),
             Shown::CutRow("\"f.txt\" [New]".into())
         );
     }
@@ -446,28 +451,34 @@ mod tests {
     fn a_message_fits_its_rows_as_nvim_fits_it() {
         let x = |n: usize| "x".repeat(n);
         assert_eq!(
-            fit_rows("a\nb", 80, 2),
+            fit_rows("a\nb", 80, 2, true),
             Rows::Fit(vec!["a".into(), "b".into()])
         );
         assert_eq!(
-            fit_rows(&x(80), 80, 2),
+            fit_rows(&x(80), 80, 2, true),
             Rows::Fit(vec![x(80), String::new()])
         );
-        assert_eq!(fit_rows(&x(159), 80, 2), Rows::Fit(vec![x(80), x(79)]));
         assert_eq!(
-            fit_rows("a\nb\nc", 80, 2),
+            fit_rows(&x(159), 80, 2, true),
+            Rows::Fit(vec![x(80), x(79)])
+        );
+        assert_eq!(
+            fit_rows("a\nb\nc", 80, 2, true),
             Rows::More(vec!["a".into(), "b".into(), "c".into()])
         );
         assert_eq!(
-            fit_rows(&x(160), 80, 2),
+            fit_rows(&x(160), 80, 2, true),
             Rows::More(vec![x(80), x(80), String::new()])
         );
-        assert_eq!(fit_rows(&x(79), 80, 1), Rows::Fit(vec![x(79)]));
+        assert_eq!(fit_rows(&x(79), 80, 1, true), Rows::Fit(vec![x(79)]));
         assert_eq!(
-            fit_rows(&x(80), 80, 1),
+            fit_rows(&x(80), 80, 1, true),
             Rows::More(vec![x(80), String::new()])
         );
-        assert_eq!(fit_rows(&x(150), 80, 3), Rows::Fit(vec![x(80), x(70)]));
+        assert_eq!(
+            fit_rows(&x(150), 80, 3, true),
+            Rows::Fit(vec![x(80), x(70)])
+        );
     }
 
     /// A file message too long for its rows is cut at its start to the rows less one cell (`ch=1`: 79
@@ -475,19 +486,19 @@ mod tests {
     #[test]
     fn a_long_file_message_is_cut_to_its_rows() {
         let msg = format!("\"{}/f.txt\" 1L, 4B written", "d".repeat(80));
-        let Rows::Fit(rows) = fit_rows(&msg, 80, 1) else {
+        let Rows::Fit(rows) = fit_rows(&msg, 80, 1, true) else {
             panic!("not cut");
         };
         assert_eq!(rows.len(), 1);
         assert_eq!(width(&rows[0]), 79);
         assert!(rows[0].starts_with("<ddd"), "{rows:?}");
         assert!(rows[0].ends_with("/f.txt\" 1L, 4B written"), "{rows:?}");
-        let Rows::Fit(rows) = fit_rows(&msg, 80, 2) else {
+        let Rows::Fit(rows) = fit_rows(&msg, 80, 2, true) else {
             panic!("not whole");
         };
         assert_eq!(rows.concat(), msg);
         let long = format!("\"{}/f.txt\" 1L, 4B written", "d".repeat(200));
-        let Rows::Fit(rows) = fit_rows(&long, 80, 2) else {
+        let Rows::Fit(rows) = fit_rows(&long, 80, 2, true) else {
             panic!("not cut");
         };
         assert_eq!(rows.iter().map(|r| width(r)).collect::<Vec<_>>(), [80, 79]);
@@ -496,7 +507,7 @@ mod tests {
 
     #[test]
     fn wide_chars_do_not_split_across_rows() {
-        let Shown::More(rows) = fit(0, &"界".repeat(41), 81) else {
+        let Shown::More(rows) = fit(0, &"界".repeat(41), 81, true) else {
             panic!("not wrapped");
         };
         assert_eq!(rows.iter().map(|r| width(r)).collect::<Vec<_>>(), [80, 2]);

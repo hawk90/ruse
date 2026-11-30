@@ -22,7 +22,8 @@ related:
 
 # RFC-0027: The message area: 'cmdheight', 'shortmess' flags and one pager for listing output
 
-- **Status:** proposed: D-068 open, waiting for the maintainer
+- **Status:** accepted: D-068 decided 2026-11-28. Slice 1 landed in #1686, slice 2 in #1677. The
+  corrections that slice 1 and slice 2 found are applied in place and listed in §Amendments.
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-11-28
 - **Decision link:** D-068
@@ -117,6 +118,19 @@ PTY. Rows are 1-based screen rows.
 | E30 | CTRL-G modified, `shm+=m` | `"f.txt" [+] 3 lines --33%--` (default: `[Modified]`) |
 | E31 | `:e g.txt`, `:e #` (default `F`) | no file message; the row keeps the typed `:e g.txt`. `shm-=F`: `"g.txt" [New] --No lines in buffer--` |
 | E32 | `nvim --clean f.txt` | last row empty (no file info, `F`) |
+| E33 | `:set shm+=W` / `shm-=l` / `shm+=w` / `shm=a` / `shm=`, `:w` (slice 2) | `"f.txt" 3L, 12B` / `"f.txt" 3 lines, 12 bytes written` / `"f.txt" 3L, 12B [w]` / `"f.txt" 3L, 12B [w]` / `"f.txt" 3 lines, 12 bytes written` |
+| E34 | `:w >> s.txt` default / `shm+=w` / `shm+=W` / `shm=`; `:w new.txt` with `shm+=W` | `"s.txt" 3L, 12B appended` / `… [a]` / `"s.txt" 3L, 12B` / `"s.txt" 3 lines, 12 bytes appended`; `"new.txt" [New] 3L, 12B` |
+| E35 | CTRL-G on `ro.txt` (no write permission): default / `shm+=r` / after `x` / `shm=a` after `x` | `"ro.txt" [readonly] 2 lines --50%--` / `[RO]` / `[Modified][readonly]` / `[+][RO]`. The same after `:set ro` on a writable file |
+| E36 | `shm-=F`: `:e s.txt` / `:e g.txt` (new) / `:e ro.txt` / `shm+=r` `:e ro.txt` / `shm=` `:e s.txt` / an empty file | `"s.txt" 3L, 12B` / `"g.txt" [New]` / `"ro.txt" [readonly] 2L, 8B` / `[RO]` / `"s.txt" 3 lines, 12 bytes` / `"empty.txt" 0L, 0B` |
+| E37 | `shm-=F`: `:e #`, `:b1`, CTRL-^ to a loaded buffer; `:e!`, `:e`; default `F`: `:bn`, `:e!` | CTRL-G's form `"f.txt" 3 lines --33%--`; `"f.txt" 3L, 12B`; the row keeps the typed `:bn` / `:e!` |
+| E38 | `nvim --cmd 'set shm-=F' f.txt` / `zz.txt` (new); default `zz.txt` | `"f.txt" 3L, 12B` / `"zz.txt" [New]`; last row empty |
+| E39 | tags: `-R` on a `a\r\nb` file, `a\nb`, `a\r\nb\r\n` (`shm-=F`) | `"d.txt" [readonly][noeol][dos] 2L, 4B` / `[noeol] 2L, 3B` / `[dos] 2L, 6B` |
+| E40 | `:r s.txt` default / `shm-=l` / `shm-=F` | `"s.txt" 3L, 12B` / `"s.txt" 3 lines, 12 bytes` / `"s.txt" 3L, 12B` (`F` does not apply to `:r`) |
+| E41 | a 90-char directory: `:w` default; `shm-=t` `:w`; `shm-=F` `:e` (with and without `t`) | cut at its start with `<` to 68 cells (`'showcmd'`); wrapped whole above hit-enter (nvim also repeats the first row above, a scrollback artefact); the edit message cut **in the middle** with `...` to 79 cells whatever `t` says (that is `T`) |
+| E42 | `G/foo` wrapping: default / `shm+=s` / `shm-=S` / `?bar` wrapping at the top | `/foo … W [1/2]` / `/foo … [1/2]` (no `W`) / `W [1/2]` / `W [1/1]`: with the search count, the wrap is the `W` before it, not a `search hit BOTTOM` row |
+| E43 | `:set shm=z` / `shm+=lz` / `shm=X` / `shm=,`; `vim.o.shortmess = c` for each printable char | `E539: Illegal character <z>: shm=z` / `<z>: shm+=lz` / `<X>` / `<,>`; taken: exactly `ACFIOSTWacfilmnoqrstwx` |
+| E44 | `:set shm=lltt` / `shm+=ll` / `shm+=OCF` / `shm-=tT` / `shm=ltToOCFlmrwaoOstTWAIcqFSC` | `lt` / `tToOCFl` / unchanged / `loOCF` / `lmrwaoOstTWAIcqFSC`: a flag list that keeps the last of a flag given twice |
+| E45 | `:w`, then `:` `<Esc>` (also after an error, `/` `<Esc>`, ch=2); `:set ts=4` | the message row is empty; the typed `:set ts=4` stays on the row |
 | ruse-1 | startup `ruse f.txt` | `NORMAL  f.txt  ruse — :q to quit` |
 | ruse-2 | `:e g.txt` | `NORMAL  g.txt  "g.txt" 0 bytes`, a file message nvim's default `F` drops |
 | ruse-3 | `/foo` wrapping past the end; `qa` | no wrap message, no search count, no `recording @a` |
@@ -158,7 +172,9 @@ PTY. Rows are 1-based screen rows.
 There is one function, `BottomLayout::new(rows, cmdheight) -> { text_rows, bar_row, msg_rows }`, in
 `ui/layout.rs`. It replaces the places that assume `rows - 1` today: `ui/render.rs:106` and `:197`,
 `app/session/frame.rs:207`, `ui/render/caret.rs:118`/`:125` (the command-line caret row) and
-`ui/recovery.rs:604` (the recovery prompt's page).
+`ui/recovery.rs:604` (the recovery prompt's page). Two more sites count (found in slice 1): `:z!`, which
+counts the screen less one row whatever `'cmdheight'` is (nvim's `Rows - 1`), and the menus, the wildmenu
+popup and the `c_CTRL-D` listing, which sit just above the command line's row, over the bar.
 
 | `'cmdheight'` | window rows | bar | message area |
 | --- | --- | --- | --- |
@@ -171,18 +187,21 @@ There is one function, `BottomLayout::new(rows, cmdheight) -> { text_rows, bar_r
   default is §1.3.
 - A negative value gives `E487: Argument must be positive` (E2).
 - A value that leaves less than one window row is clamped silently to `rows − 2`, as nvim clamps it (E2).
-  ruse clamps every frame, so a resize to a smaller screen keeps the option's value and narrows only the
-  layout. Whether nvim does the same on resize was not probed.
+  ruse clamps it when it is set (`:set ch=30` reads 22, as nvim's does) and again every frame, so a resize to
+  a smaller screen narrows only the layout. Whether nvim does the same on resize was not probed.
 
 #### 1.2 What fits without a prompt (N ≥ 1)
 
-- **Fits:** a message is shown on the message rows, starting at the first row (E6, E8), when it wraps to at
-  most N rows and its last row takes at most `cols − 1` cells. That is nvim's `v:echospace` with
-  `'noshowcmd'` (E9), and ruse has no `'showcmd'`.
+- **Fits:** a message is shown on the message rows, starting at the first row (E6, E8), when it fits in N
+  rows once wrapped at the screen width, a last row that fills the width taking one more, empty row (the
+  cursor wraps): 80 cells fit `ch=2` and not `ch=1`. That is nvim's `v:echospace` with `'noshowcmd'` (E9),
+  and ruse has no `'showcmd'`.
 - **Does not fit:**
-  - The message area grows up over the windows. The bar's row and the window rows above are painted over, and
-    the rows above them stay where they are, with no scroll (E16). The last row becomes the hit-enter prompt,
-    or `-- More --` when the output is taller than the screen (§4).
+  - The message area grows up over the windows, with a blank row above the message. The bar's row and the
+    window rows above are painted over, and the rows above them stay where they are, with no scroll (E16).
+    The last row becomes the hit-enter prompt, or `-- More --` when the output is taller than the screen (§4).
+  - A file message is cut at its start with `<` to `N·cols − 1` cells instead (`'shortmess'` `t`, §2): 79
+    cells at `ch=1`. nvim cuts to 68 there because of `'showcmd'` (E41).
   - The `CutRow` special case of #1235 and the prefix arithmetic in `fit()` apply only at 0. At N ≥ 1 the
     message has the whole row, as nvim's does.
 - **At 0:** today's rules stay as they are: `fit(prefix, …)`, `Cut`, `CutRow` and `More`.
@@ -204,27 +223,37 @@ There is one function, `BottomLayout::new(rows, cmdheight) -> { text_rows, bar_r
 ### 2. `'shortmess'`
 
 - **Value:** a string, default `ltToOCF` (E1). Every nvim flag is accepted: `l m r w a o O s t T W A I c q F
-  S C`. Any other character gives `E539: Illegal character <x>` (E3).
+  S C`, and the removed `f i n x` that nvim still takes (E43). Any other character gives `E539: Illegal
+  character <x>` (E3, E43). `:set` treats the value as a flag list: the last of a flag given twice is kept
+  (E44). The value lives on `Files` (`app/shortmess.rs`), next to the file messages it words.
 - **Rule (D-068):** a flag takes effect for every message ruse gives that the flag names. A feature that later
   adds such a message honours its flag in the same PR.
 
 | Flag | Effect in ruse | Evidence |
 | --- | --- | --- |
 | `l` | file messages say `3L, 12B` (set) or `3 lines, 12 bytes` (unset) | E29 |
-| `m` | `[+]` for `[Modified]` in CTRL-G and file messages | E30 |
-| `r` | `[RO]` for `[readonly]` in file messages. ruse's file messages carry no `[readonly]` today; the one place it is shown is the recovery prompt's read-only note (`ui/recovery.rs:316`), and `r` applies there | `:help shm-r` (not probed) |
+| `m` | `[+]` for `[Modified]` in CTRL-G and the message for entering a loaded buffer | E30, E35 |
+| `r` | `[RO]` for `[readonly]` in CTRL-G and the edit message of a `'readonly'` buffer, which now carry the tag as nvim's do. ruse sets `'readonly'` for `-R`, `:set ro` and a recovery opened read-only, not for a file without write permission (a separate divergence). The recovery prompt's own `[readonly]: …` note (`ui/recovery.rs:316`) is the prompt's wording, not a file message, and keeps it | E35, E36 |
 | `w` | `[w]` for `written`, `[a]` for `appended` | E29 |
 | `a` | all of `l m r w` | `:help shm-a` |
-| `W` | no `written` / `[w]` in the write message | E28 |
-| `F` | no file info when a file is edited (`:e` and startup were probed; `:b` and the others follow `:help shm-F` and were not probed). **Default on, so the `:e` message of ruse-2 goes away.** With `F` unset, the edit message uses nvim's wording (`"g.txt" [New] --No lines in buffer--`, `"f.txt" 3L, 12B`) and not ruse's `"g.txt" 0 bytes` (`app/dispatch/open.rs:132`) | E31, E32, ruse-2 |
-| `t` | the existing `<` cut of a too-long file message (#1222). Unset: the message goes to the hit-enter prompt instead | `:help shm-t`. The unset case was not probed |
-| `I` | no startup line (`ruse — :q to quit`). This is a ruse mapping: nvim's `I` hides its intro screen, and ruse's startup line plays that part | ruse-1 |
-| `o O s S A c C q T` | **no effect**: ruse gives none of these messages (ruse-3: no search-wrap message, no search count, no `recording @a`, no completion messages, no swap-file `ATTENTION`). A new message replaces the old one on the row, so `o`/`O` already hold. Which messages nvim's `T` cuts in the middle was not probed | ruse-3 |
+| `W` | no `written` / `[w]` (nor `appended` / `[a]`) in the write message | E28, E33, E34 |
+| `F` | no file info when a file is edited or a buffer entered: `:e`, `:e!`, `:e #`, `:b`, `:bn`, `:bp`, CTRL-^ and the start file (E31, E37, E38). **Default on, so the `:e` message of ruse-2 and the `buffer 1: f.txt` of `:b` go away.** With `F` unset, the edit message uses nvim's wording, `"f.txt" [readonly][noeol][dos] 3L, 12B` or `"g.txt" [New]`, not ruse's `"g.txt" 0 bytes` or `"f.txt" reloaded`; entering a buffer that is already loaded gives CTRL-G's file info (`"f.txt" 3 lines --33%--`, E37); and the start file's edit message takes the startup line's place (E38). A recovery's note on the edit message is shown whatever `F` says. `:r` is no edit and keeps its message (E40) | E31, E32, E36–E38, ruse-2 |
+| `t` | the existing `<` cut of a too-long file message (#1222). Unset: the message goes to the hit-enter prompt instead (E41). nvim cuts its edit message in the middle with `...` whatever `t` says: that is `T`, which ruse does not implement (a known divergence; ruse cuts it with `<` under `t`) | E41 |
+| `I` | no startup line (`ruse — :q to quit`). This is a ruse mapping: nvim's `I` hides its intro screen, and ruse's startup line plays that part. A recovery note or a config notice on the startup line is kept | ruse-1 |
+| `o O s S A c C q T` and `f i n x` | **no effect**: ruse gives none of these messages (ruse-3: no search-wrap message, no search count, no `recording @a`, no completion messages, no swap-file `ATTENTION`). With its default `S` unset, nvim shows the search wrap as a `W` before the search count, not as `search hit BOTTOM`, and `s` drops that `W` (E42); ruse has no search count. A new message replaces the old one on the row, so `o`/`O` already hold. `T` cuts nvim's edit message in the middle (E41) | ruse-3, E41, E42 |
 
 `'shortmess'` changes only how messages are worded and whether they are shown. The `:messages` history keeps
-what it kept before. For `W`/`F`, a message that is not given is not kept, which matches nvim's `:silent`-like
-wording in `:help shm-F`. Whether nvim keeps a `W`-shortened write message in `:messages` was not probed, and
-it is probed in slice 2.
+what it kept before. The file messages `W`, `w`, `l` and `F` touch are not kept in `:messages` at all (nvim
+v0.12.6 keeps neither the `:w` nor the `:e` message, `app/messages.rs`), so how a `W`-shortened one would be
+kept does not arise. CTRL-G's file info is kept, with the tags as shown.
+
+**The command line closed with no message (decided in slice 2).** In slice 1 a command line closed with
+`<Esc>` gave back the message it covered; nvim leaves the message row empty (E45). This slice matches nvim:
+a key that closes the command line without giving a new message (`<Esc>`, CTRL-C, `<BS>` on an empty line, a
+command that gives none) clears the message. No invariant needs the old message back: the history keeps it,
+an error has already failed its command when it was given, and a question is never covered by the command
+line (#619). Where nvim then shows the typed command line (`:set ts=4`, `/def [1/1]`), ruse shows an empty
+row; the typed row is slice 3's (§3).
 
 ### 3. Output as rows
 
@@ -416,9 +445,11 @@ These are listed in D-068 for the maintainer:
    clamping), the message rows and the fit rule (§1.2), the command line on the first message row, and the
    default from D-068. It also adds the `render.cmdheight` key, an F-006 note and PTY tests E4–E10 and E12,
    E15.
-2. **slice 2 (#1275): `'shortmess'`.** Adds the option and its E539 check, the effective flags `l m r w a W F
+2. **slice 2 (#1677): `'shortmess'`.** Adds the option and its E539 check, the effective flags `l m r w a W F
    t I` (§2), and the no-effect list in the option's help text. It also adds the `render.shortmess` key, an
-   F-006 note and PTY tests E28–E32 and ruse-1/2.
+   F-006 note and PTY tests E28–E32 and ruse-1/2 (`apps/tui/tests/pty_shortmess.rs`), the empty message row after a
+   closed command line (§2), and the oracle fixtures `tools/parity/fixtures/nvim/i1677.jsonl` (E539 and the
+   flag-list `:set` forms; the state oracle does not see message text).
 3. **slice 3 (#1275): output rows and the pager for listings.** Adds `Status::output` (§3), multi-row `:!` and
    `:w !`, the `:ls` columns, the typed command row and the blank row, `show_rows` routed through the pager,
    and the removal of `Overlay::Listing`. It also adds `g<` and the last-output store, `'more'` and the
@@ -426,3 +457,19 @@ These are listed in D-068 for the maintainer:
 4. **slice 4 (#1275): `'messagesopt'` `wait:`** (§5), if D-068 says to implement it, with PTY test E27.
 
 Each slice keeps `cargo test --workspace` and the parity census green. No slice touches `crates/core`.
+
+## Amendments
+
+Corrections applied in place after acceptance, each from a probe of nvim v0.12.6:
+
+- **Slice 1 (#1686):** the fit rule wraps at the width and adds an empty row when the last row is full, not
+  "the last row takes at most `cols − 1` cells" (§1.2); a message that grows leaves a blank row above it
+  (§1.2); the file-message cut at N ≥ 1 is `N·cols − 1` cells (§1.2); `:z!` and the menus are layout sites
+  (§1.1); the clamp also happens at set time (§1.1).
+- **Slice 2 (#1677):** nvim also takes the removed flags `f i n x` and treats `:set shm` as a flag list
+  (§2, E43, E44); the `:e` of a new file says `"g.txt" [New]`, not `"g.txt" [New] --No lines in buffer--`,
+  which is CTRL-G's wording for an empty buffer (E31, E36); `F` also covers `:e!`, `:b`, `:bn`, `:e #`,
+  CTRL-^ and the start file, and entering a loaded buffer without `F` gives CTRL-G's info (E37, E38); `t`
+  unset sends a long write message to the hit-enter prompt, and the edit message is cut in the middle by `T`,
+  not by `t` (E41); with its default `S` unset nvim shows the search wrap as a `W` before the search count
+  (E42); a command line closed with no message leaves the message row empty (§2, E45).

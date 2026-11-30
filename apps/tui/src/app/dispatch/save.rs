@@ -56,8 +56,9 @@ pub(crate) fn save(ws: &mut Workspace, files: &Files, status: &mut Status) -> bo
                     &bf.path.display().to_string(),
                     false,
                     &enc,
-                    "written",
+                    false,
                     bf.fmt,
+                    &files.shortmess,
                 ) + &written.note(),
             );
             true

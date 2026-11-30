@@ -145,6 +145,7 @@ pub(crate) fn render(
     question: bool,
     pager: &mut crate::ui::message::Pager,
     cmdheight: i64,
+    cut_file: bool,
 ) -> io::Result<Vec<(String, graphics::Placement)>> {
     let (cols, rows) = terminal::size().unwrap_or((80, 24));
     // The windows, the bar and the `'cmdheight'` message rows (RFC-0027 §1.1).
@@ -207,6 +208,7 @@ pub(crate) fn render(
         showmode,
         question,
         status_serial,
+        cut_file,
     };
     let prefix = bar_prefix(ws, &input);
     paint_bar(&mut cur, &prefix, bottom);

@@ -2,7 +2,7 @@
 //! command routed to its family. Split from `session.rs` (#1423).
 
 use super::{
-    buffer_list_line, dest_in_range, focused_buffer_label, give_report, goto_line, lines_outcome,
+    buffer_list_line, dest_in_range, enter_message, give_report, goto_line, lines_outcome,
     may_quit, parse_ex, place_cursor, pos_picker, quit_window, regex_error_msg, report, run_ex,
     runs_external, to_i64, BufTarget, Command, DocumentId, EditSpec, Editing, Ex, ExCmd, ExOutcome,
     ExRange, FrameCtx, KeyCode, KeyEvent, KeyModifiers, Mode, Overlay, ReadSource, Session,
@@ -655,11 +655,11 @@ impl Session {
             }
             Ex::BufferNext => {
                 ws.cycle_buffer(true);
-                status.echo(focused_buffer_label(ws));
+                status.give(enter_message(ws, files));
             }
             Ex::BufferPrev => {
                 ws.cycle_buffer(false);
-                status.echo(focused_buffer_label(ws));
+                status.give(enter_message(ws, files));
             }
             Ex::Buffer(BufTarget::Alternate)
                 if crate::app::ex_more::AltFile::current(alt_file, ws).is_some() =>
@@ -683,7 +683,7 @@ impl Session {
                     BufTarget::Alternate => ws.alternate(),
                 };
                 match id {
-                    Some(id) if ws.focus_buffer(id) => status.echo(focused_buffer_label(ws)),
+                    Some(id) if ws.focus_buffer(id) => status.give(enter_message(ws, files)),
                     Some(id) => status.error(format!("E86: buffer {} does not exist", id.0)),
                     None => status.error("E23: no alternate buffer"),
                 }

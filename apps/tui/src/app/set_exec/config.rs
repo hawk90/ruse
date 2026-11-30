@@ -95,6 +95,7 @@ pub(crate) fn config_key(opt: Opt) -> Option<&'static str> {
         Opt::FillChars => "render.fillchars",
         Opt::SmoothScroll => "render.smoothscroll",
         Opt::CmdHeight => "render.cmdheight",
+        Opt::ShortMess => "render.shortmess",
         _ => return None,
     })
 }
