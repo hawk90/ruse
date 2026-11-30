@@ -43,8 +43,9 @@ use emacs::plan_emacs;
 
 /// The most bytes one counted repeat of text may produce (`{count}p`, `{count}gr`): 64 MiB is far beyond
 /// any interactive intent, and clamping the count keeps a hostile one (a digit run that saturates) from
-/// requesting a multi-gigabyte allocation (#683).
-const MAX_PUT_BYTES: usize = 1 << 26;
+/// requesting a multi-gigabyte allocation (#683). An indent setter clamps its width to the same ceiling
+/// (`set_indents`, `set_indent_cols`, #1906).
+pub(in crate::editor) const MAX_PUT_BYTES: usize = 1 << 26;
 
 /// The shared `cc`-style linewise-change body over a whole-line span `[ls, content_end)` where
 /// `content_end` is the CONTENT end (the trailing newline EXCLUDED). Vim keeps the first line's leading
