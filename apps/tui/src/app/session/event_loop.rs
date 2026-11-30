@@ -71,6 +71,7 @@ pub(crate) fn run(
     {
         persist::disk::saw(&p, &raw);
     }
+    s.lsp.set_trusted_roots(user_trusted_roots(&config));
     s.config = config;
     s.config_stamp = crate::config::Stamp::of(&config_paths);
     s.config_paths = Some(config_paths);
@@ -342,6 +343,15 @@ pub(super) fn startup_profile(env: Option<String>, config: &crate::config::Confi
         Some("native") => "native",
         _ => "vim",
     }
+}
+
+/// The user's trusted roots besides the working directory, from the same sources as the startup trust
+/// decision (`RUSE_TRUSTED_WORKSPACES`, `workspace.trusted_roots`): a buffer's file must lie in a trusted
+/// root before a language server is given it (#1933).
+fn user_trusted_roots(config: &crate::config::Config) -> Vec<PathBuf> {
+    let mut roots = crate::trust::env_trusted_roots();
+    roots.extend(configured_roots(config));
+    roots
 }
 
 /// The config's `workspace.trusted_roots` (none when unset).
