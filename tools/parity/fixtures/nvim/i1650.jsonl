@@ -1,0 +1,34 @@
+# #1650: where '. lands after an insert whose keys are typeahead. nvim's insertchar (edit.c) inserts a char
+# and the plain chars pending after it as one ins_str run when vpeekc() sees more input, and ins_str marks
+# the change at the run's first char. :normal, a macro replay and `.` all feed their keys as typeahead.
+# A run stops at a special char (ISSPECIAL: < ' ', >= DEL, '0', '^'), a multibyte char, Replace mode.
+# Interactive control (keys one per event-loop turn over RPC, not expressible in this batch oracle):
+# `ixy<Esc>` leaves '. on y (col 1), the last char typed; `qaixy<Esc>q@a`, `inoremap Z xy` + `iZ<Esc>` and
+# `nnoremap Z ixy<Esc>` + `Z` leave '. on the run's first char, as batched here (mappings: ruse has none).
+{"name": "i1650_normal_ixyz", "lines": ["abc", "cd"], "keys": ":normal ixyz<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_mid_line", "lines": ["abc", "cd"], "keys": ":normal lixy<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_space_joins", "lines": ["abc", "cd"], "keys": ":normal ia b<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_zero_splits", "lines": ["abc", "cd"], "keys": ":normal ix0y<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_caret_splits", "lines": ["abc", "cd"], "keys": ":normal ixy^z<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_multibyte_splits", "lines": ["abc", "cd"], "keys": ":normal ixéy<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_multibyte_first", "lines": ["abc", "cd"], "keys": ":normal iéxy<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_left_two_runs", "lines": ["abc", "cd"], "keys": ":normal ixy<Left>zw<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_replace_no_run", "lines": ["abc", "cd"], "keys": ":normal Rxy<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_a_eol", "lines": ["abc", "cd"], "keys": ":normal Axy<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_o", "lines": ["abc", "cd"], "keys": ":normal oxy<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_range", "lines": ["abc", "cd"], "keys": ":%normal Axy<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_cw", "lines": ["abc def", "cd"], "keys": ":normal cwxy<CR>", "observe": ["marks"]}
+{"name": "i1650_macro_replay", "lines": ["abc", "cd"], "keys": "qaixy<Esc>jq@a", "observe": ["marks"]}
+{"name": "i1650_macro_replay_count", "lines": ["abc", "cd", "ef"], "keys": "qaAxy<Esc>jq2@a", "observe": ["marks"]}
+{"name": "i1650_dot_repeat", "lines": ["abc", "cd"], "keys": "ixy<Esc>j.", "observe": ["marks"]}
+# A count's repeats (`3i`, `3.`) are stuffed one at a time, each after an <Esc> of its own, so '. is on the
+# last repetition's first char (also when typed one by one). `i_CTRL-A` stuffs its text as one run.
+{"name": "i1650_count_insert", "lines": ["abc", "cd"], "keys": "3ixy<Esc>", "observe": ["marks"]}
+{"name": "i1650_count_insert_long", "lines": ["abc", "cd"], "keys": "60ixy<Esc>", "observe": ["marks"]}
+{"name": "i1650_dot_count", "lines": ["abc", "cd"], "keys": "ixy<Esc>j3.", "observe": ["marks"]}
+{"name": "i1650_ctrl_a", "lines": ["abc", "cd"], "keys": "ixy<Esc>jA<C-a><Esc>", "observe": ["marks"]}
+# Not typeahead: a Select-mode char replacing the area is nvim's `c` and then that char typed in the
+# Insert it starts, so '[ and '. are where the area was; keys typed one by one give the same. A second
+# char after it would be typeahead in this batch oracle, so these replace with one char.
+{"name": "i1650_select_replace", "lines": ["abc", "cd"], "keys": "lghm<Esc>", "observe": ["marks"]}
+{"name": "i1650_select_replace_wide", "lines": ["abcdef"], "keys": "lgh<Right>X<Esc>", "observe": ["marks"]}

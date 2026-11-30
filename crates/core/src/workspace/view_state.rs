@@ -162,4 +162,19 @@ impl Workspace {
     pub fn keep_jumps(&self) -> bool {
         self.views.iter().flatten().any(|v| v.keep_jumps)
     }
+
+    /// Mark the keys applied from now on as typeahead (#1650): more keys are pending after each, as for
+    /// the keys of a `:normal`, a macro replay or a `.`. A run of plain chars Insert mode takes from them
+    /// leaves `'.` on its first char, as nvim inserts it with one `ins_str`.
+    pub fn set_typeahead(&mut self, on: bool) {
+        for view in self.views.iter_mut().flatten() {
+            view.typeahead = on;
+        }
+    }
+
+    /// Whether keys are being applied as typeahead (see [`Workspace::set_typeahead`]).
+    #[must_use]
+    pub fn typeahead(&self) -> bool {
+        self.views.iter().flatten().any(|v| v.typeahead)
+    }
 }

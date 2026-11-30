@@ -310,20 +310,35 @@ pub(crate) fn run_repeat(
             Some(text) if done > 0 && splice_is_typing(ws) => {
                 let per = (REPEAT_CHUNK_BYTES / text.len()).max(1);
                 let reps = (done as usize).min(per).min((r.times - done) as usize);
-                run_cmd(
-                    Command::InsertPaste(text.repeat(reps)),
-                    ws,
-                    files,
-                    recorded,
-                    status,
-                    quit,
-                );
+                // nvim stuffs each repetition after an `<Esc>` of its own, so `'.` is on the last one's
+                // first char (#1650): the final splice puts that repetition in on its own.
+                let last = done as usize + reps == r.times as usize && reps > 1;
+                let pastes = if last {
+                    vec![text.repeat(reps - 1), text.clone()]
+                } else {
+                    vec![text.repeat(reps)]
+                };
+                for paste in pastes {
+                    run_cmd(
+                        Command::InsertPaste(paste),
+                        ws,
+                        files,
+                        recorded,
+                        status,
+                        quit,
+                    );
+                }
                 done += u32::try_from(reps).unwrap_or(u32::MAX);
             }
             _ => {
-                for cmd in &r.unit {
+                // Each repetition is typeahead of its own (#1650): a run of its chars ends with it.
+                let typeahead = ws.typeahead();
+                let end = r.unit.len().saturating_sub(1);
+                for (i, cmd) in r.unit.iter().enumerate() {
+                    ws.set_typeahead(typeahead && i < end);
                     run_cmd_reported(cmd.clone(), ws, files, recorded, status, quit, report);
                 }
+                ws.set_typeahead(typeahead);
                 done += 1;
             }
         }

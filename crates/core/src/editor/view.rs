@@ -223,6 +223,8 @@ impl View {
             changes: Vec::new(),
             dot_past_end: false,
             new_change: false,
+            typeahead: false,
+            typeahead_run: None,
             change_idx: 0,
             named_marks: [None; 62],
             visual_one_end: None,

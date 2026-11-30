@@ -102,7 +102,17 @@ impl Session {
     ///
     /// Returns whether a command failed: the rest of the replay it started is dropped then, and the caller
     /// drops the rest of its `:normal` keys too (#1085).
+    ///
+    /// The keys are typeahead (#1650): a `:normal` holds all of its keys, and an `<Esc>` after the last.
     pub(super) fn nested_key(&mut self, key: KeyEvent, frame: &FrameCtx) -> bool {
+        let typeahead = self.ed.ws.typeahead();
+        self.ed.ws.set_typeahead(true);
+        let failed = self.nested_key_run(key, frame);
+        self.ed.ws.set_typeahead(typeahead);
+        failed
+    }
+
+    fn nested_key_run(&mut self, key: KeyEvent, frame: &FrameCtx) -> bool {
         // CTRL-C stops a `:normal` (and the `:g` or range driving it) between keys.
         if ruse_core::interrupt::breakcheck() {
             self.macros.flush_replay();

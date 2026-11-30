@@ -58,7 +58,13 @@ impl Session {
         // A replayed key's edits are the macro's (INV-ORIGIN, #880).
         self.key_typed = !from_replay;
         let cmdline_open = self.engine.cmdline().is_some();
+        // A replayed key has the rest of the replay pending after it, as typeahead (#1650).
+        let typeahead = self.ed.ws.typeahead();
+        if from_replay {
+            self.ed.ws.set_typeahead(self.macros.replay_pending());
+        }
         self.route_as(raw_key, from_replay, frame);
+        self.ed.ws.set_typeahead(typeahead);
         self.key_typed = false;
         // A command line that closes with no new message (`<Esc>`, CTRL-C, `<BS>` on an empty line, a
         // command that gives none) leaves the message row empty, as nvim v0.12.6's does: the message it

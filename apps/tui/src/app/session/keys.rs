@@ -720,8 +720,12 @@ impl Session {
 
     /// `.` and the other repeats: each replayed command is recorded and applied, so the trace (F-022)
     /// captures the resolved edit, not the key.
+    /// The commands go in as typeahead (#1650): nvim stuffs a `.` (and a count's repeats, `i_CTRL-A`) into
+    /// the input, so a run of their chars leaves `'.` on its first.
     fn repeat_fed(&mut self, fed: Feed, frame: &FrameCtx) {
         let report = self.ui_opts.report;
+        let typeahead = self.ed.ws.typeahead();
+        self.ed.ws.set_typeahead(true);
         let Session {
             ed,
             line_idx,
@@ -795,5 +799,6 @@ impl Session {
             }
             _ => unreachable!("routed by feed_engine"),
         }
+        ed.ws.set_typeahead(typeahead);
     }
 }

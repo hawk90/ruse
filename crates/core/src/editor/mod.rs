@@ -218,6 +218,12 @@ pub struct View {
     /// Vim's `b_new_change`: an undo step began since the change list last took a new entry, so the next
     /// change far enough from the newest entry takes one (#722).
     new_change: bool,
+    /// More keys are pending right after the one being applied (#1650): the frontend sets it while it feeds a
+    /// `:normal` payload, a macro replay or a repeat, the keys nvim holds as typeahead (`vpeekc()`).
+    pub(crate) typeahead: bool,
+    /// The run of typeahead chars Insert mode is taking as one insert, whose first char is `'.` (#1650;
+    /// see `commit::typeahead`).
+    typeahead_run: Option<commit::TypeaheadRun>,
     /// The current cursor into [`changes`] for `g;`/`g,`. Equals `changes.len()` (past the newest) right
     /// after an edit, so the first `g;` lands on the newest change; walks toward 0 (oldest) on `g;` and back
     /// toward the newest on `g,`. Reset to `changes.len()` whenever a new change is pushed.
