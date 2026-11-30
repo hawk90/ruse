@@ -217265,6 +217265,335 @@
       }
     },
     {
+      "name": "i1650_normal_json_indenter",
+      "lines": [
+        "{}"
+      ],
+      "keys": ":normal ixyz<CR>",
+      "file": "fixture.json",
+      "expect": {
+        "text": [
+          "xyz{}"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            3
+          ],
+          ".": [
+            1,
+            2
+          ],
+          "^": [
+            1,
+            3
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_normal_rust_indenter",
+      "lines": [
+        "fn f() {}"
+      ],
+      "keys": ":normal ixyz<CR>",
+      "file": "fixture.rs",
+      "expect": {
+        "text": [
+          "xyzfn f() {}"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            3
+          ],
+          ".": [
+            1,
+            2
+          ],
+          "^": [
+            1,
+            3
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_normal_go_indenter",
+      "lines": [
+        "package x"
+      ],
+      "keys": ":normal ixyz<CR>",
+      "file": "fixture.go",
+      "expect": {
+        "text": [
+          "xyzpackage x"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            3
+          ],
+          ".": [
+            1,
+            2
+          ],
+          "^": [
+            1,
+            3
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_normal_sh_indenter",
+      "lines": [
+        "echo x"
+      ],
+      "keys": ":normal ixyz<CR>",
+      "file": "fixture.sh",
+      "expect": {
+        "text": [
+          "xyzecho x"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            3
+          ],
+          ".": [
+            1,
+            2
+          ],
+          "^": [
+            1,
+            3
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_normal_css_indenter",
+      "lines": [
+        "a {}"
+      ],
+      "keys": ":normal ixyz<CR>",
+      "file": "fixture.css",
+      "expect": {
+        "text": [
+          "xyza {}"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            3
+          ],
+          ".": [
+            1,
+            2
+          ],
+          "^": [
+            1,
+            3
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_normal_markdown_no_indenter",
+      "lines": [
+        "# x"
+      ],
+      "keys": ":normal ixyz<CR>",
+      "file": "fixture.md",
+      "expect": {
+        "text": [
+          "xyz# x"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            3
+          ],
+          ".": [
+            1,
+            0
+          ],
+          "^": [
+            1,
+            3
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1650_normal_c_lisp_indenter",
+      "lines": [
+        "int x;"
+      ],
+      "keys": ":set lisp<CR>:normal ixyz<CR>",
+      "file": "fixture.c",
+      "expect": {
+        "text": [
+          "xyzint x;"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            3
+          ],
+          ".": [
+            1,
+            2
+          ],
+          "^": [
+            1,
+            3
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
       "name": "i1650_normal_text_no_indenter",
       "lines": [
         "x = 1"

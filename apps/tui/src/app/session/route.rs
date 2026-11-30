@@ -58,11 +58,6 @@ impl Session {
         // A replayed key's edits are the macro's (INV-ORIGIN, #880).
         self.key_typed = !from_replay;
         let cmdline_open = self.engine.cmdline().is_some();
-        // A replayed key has the rest of the replay pending after it, as typeahead (#1650).
-        let typeahead = self.ed.ws.typeahead();
-        if from_replay {
-            self.ed.ws.set_typeahead(self.macros.replay_pending());
-        }
         // A replayed key is typeahead, and stays so while more of the replay is queued; a typed key is
         // not, so it never continues a run the replay left open (#1650).
         self.ed.ws.set_typeahead(from_replay);

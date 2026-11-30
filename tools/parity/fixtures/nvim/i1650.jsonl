@@ -47,4 +47,11 @@
 {"name": "i1650_normal_c_indenter", "lines": ["int x;"], "file": "fixture.c", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
 {"name": "i1650_normal_python_indenter", "lines": ["x = 1"], "file": "fixture.py", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
 {"name": "i1650_normal_js_indenter", "lines": ["var x;"], "file": "fixture.js", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_json_indenter", "lines": ["{}"], "file": "fixture.json", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_rust_indenter", "lines": ["fn f() {}"], "file": "fixture.rs", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_go_indenter", "lines": ["package x"], "file": "fixture.go", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_sh_indenter", "lines": ["echo x"], "file": "fixture.sh", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_css_indenter", "lines": ["a {}"], "file": "fixture.css", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_markdown_no_indenter", "lines": ["# x"], "file": "fixture.md", "keys": ":normal ixyz<CR>", "observe": ["marks"]}
+{"name": "i1650_normal_c_lisp_indenter", "lines": ["int x;"], "file": "fixture.c", "keys": ":set lisp<CR>:normal ixyz<CR>", "observe": ["marks"]}
 {"name": "i1650_normal_text_no_indenter", "lines": ["x = 1"], "file": "fixture.txt", "keys": ":normal ixyz<CR>", "observe": ["marks"]}

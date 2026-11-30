@@ -435,10 +435,11 @@ Every commit snaps `at` into the buffer.
     - A run takes only one-byte chars that are not ISSPECIAL (a control char, DEL, `0`, `^`), at most 100
       of them (`INPUT_BUFLEN`), and stops at the wrap width (`text_width_for(false)`, nvim's
       `comp_textwidth`: `'textwidth'`, else the window less `'wrapmargin'`).
-    - It takes none in Replace mode, under `'cindent'`, or when the buffer has an indenter
-      (`Workspace::set_indenter`, set by the frontend before each command from
-      `indent_keys::has_indenter`: Python, the C rules, a tree-depth language's 'indentkeys'). These are
-      nvim's `cindent_on()`: `'cindent'` or `'indentexpr'`.
+    - It takes none in Replace mode or when nvim's `cindent_on()` holds: `'cindent'` is set, or the
+      filetype's indent script sets `'indentexpr'` or `'cindent'`. The frontend says so before each
+      command (`Workspace::set_indenter` from `indent_keys::has_indenter`). Each bundled grammar records
+      whether nvim's `runtime/indent/<filetype>.vim` does (`highlight/grammars.rs` `nvim_indenter`):
+      every one but Markdown (and Org) does. `'lisp'` does not change it.
     - The run ends with its batch. Turning the typeahead off closes it, and only a char that is itself
       typeahead continues it. So a key typed after a `CTRL-A`, a `:normal` from `i_CTRL-O`, or a macro
       that ends in Insert starts afresh (`apps/tui/tests/typeahead_marks.rs`). Any other command ends the
