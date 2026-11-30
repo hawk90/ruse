@@ -88,8 +88,14 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   the grid implements that entry's cursor, erase, insert/delete, scroll-region, alt-screen and 256-color
   SGR sequences, and the key encoder sends its keys. It gets `COLORTERM=truecolor` because the grid keeps
   24-bit SGR colors and the renderer always paints them (nvim sets it when `'termguicolors'` is on). It
-  gets `RUSE=<the editor's pid>` as the nested-instance marker, ruse's counterpart of nvim's `NVIM` (which
-  holds the server address; ruse has no server); a later server address would get a variable of its own.
+  gets `RUSE_PID=<the editor's pid>` as the nested-instance marker. `RUSE` is reserved for a server
+  address (#1907): nvim's `NVIM` holds `v:servername`, a socket path (checked on v0.12.6: a `jobstart` child
+  sees `$NVIM` equal to `v:servername`), and what reads it connects to it (nvr; `--remote-ui` refuses to
+  attach a `:terminal` child to its parent; the log names a child `c/<parent>`). Putting a pid in `RUSE`
+  now would make every such consumer of a future ruse server parse two kinds of value, so ruse has no
+  `RUSE` until it has a server, and the child does not inherit one either (it would name another
+  instance). Migration from v0.2.7/v0.2.8, which set `RUSE=<pid>`: a script that tests `$RUSE` for nesting
+  tests `$RUSE_PID`.
   `COLUMNS`, `LINES`, `TERMCAP` and `COLORFGBG` describe the outer terminal and are dropped, as nvim drops
   them; every other variable is inherited. The one part of `xterm-256color` the grid does not implement
   yet is mouse reporting (`kmous`); `indn`/`rin`, `smir`/`rmir`, `rep`, `flash` and `dim`/`blink`/`invis`
