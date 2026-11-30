@@ -366,7 +366,10 @@ pub enum CancelReason { Superseded, DeadlineMissed, Shutdown, BudgetRevoked, Deg
    the same way and the output reported truncated (a filter refuses it instead) (#855). The caps stay
    constants, not options: nvim has no cap at all, and an option would need the config loader, which does
    not exist yet (#1748). The wait-signal-kill-reap steps live in one helper, `apps/tui/src/reap.rs`,
-   shared with the terminal's PTY child and the clipboard tools (#1774).
+   shared with the terminal's PTY child and the clipboard tools (#1774). It signals a child only while
+   `waitid(WNOWAIT)` still finds it unreaped (running or a zombie), and ruse puts SIGCHLD back to its
+   default action at startup, so an ignored SIGCHLD handed down by a parent cannot make the kernel reap
+   the children first (#1905).
 3. **WASM plugin instances** (post-MVP, D-004/D-009) — `cancel` bumps the wasmtime **epoch** (fuel
    interruption), so a spinning guest is unwound at the next epoch boundary rather than trusted to poll.
 

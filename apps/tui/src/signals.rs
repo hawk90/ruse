@@ -66,6 +66,24 @@ pub fn install() {
     }
 }
 
+/// Put SIGCHLD back to its default action, with no flags (#1905). Call first thing at startup, before any
+/// child is spawned or any thread started. An ignored SIGCHLD survives `execve`, so a parent can hand it
+/// down; on Linux the kernel then reaps every child by itself (macOS keeps the ignored disposition but
+/// drops that at exec), `waitpid`/`waitid` fail with `ECHILD`, and an exited child keeps neither its exit
+/// status nor its pid and group id for ruse (`crate::reap` relies on both). A no-op off unix.
+pub fn reset_child_reaping() {
+    #[cfg(unix)]
+    // SAFETY: a zeroed sigaction is a valid starting value on every unix libc; SIG_DFL with no flags and
+    // an empty mask, and every pointer is valid.
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = libc::SIG_DFL;
+        sa.sa_flags = 0;
+        libc::sigemptyset(&mut sa.sa_mask);
+        libc::sigaction(libc::SIGCHLD, &sa, std::ptr::null_mut());
+    }
+}
+
 /// Point `sig` at `handler`, restarting interrupted system calls.
 #[cfg(unix)]
 fn set_handler(sig: libc::c_int, handler: extern "C" fn(libc::c_int)) {
@@ -233,4 +251,135 @@ pub fn reraise(sig: i32) -> ! {
         libc::raise(sig);
     }
     std::process::exit(128 + sig)
+}
+
+/// #1905: SIGCHLD inherited as ignored. Each probe re-runs this test binary with only that probe selected
+/// and SIGCHLD ignored from the start, as a parent would hand it down through `execve`; the disposition is
+/// process-wide, so it cannot be changed inside the shared test process. Without [`PROBE_ENV`] a probe
+/// returns at once.
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// Set (to the probe's name) in the re-run test process that runs one probe.
+    const PROBE_ENV: &str = "RUSE_SIGCHLD_PROBE";
+
+    /// Run `probe` alone in a fresh copy of this test binary started with SIGCHLD ignored, and require it
+    /// passed.
+    fn run_with_sigchld_ignored(probe: &str) {
+        let name = format!("signals::tests::{probe}");
+        let mut command = Command::new(std::env::current_exe().expect("test binary path"));
+        command
+            .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
+            .env(PROBE_ENV, probe)
+            .stdin(Stdio::null());
+        // SAFETY: the hook runs in the forked child before exec and makes one async-signal-safe call.
+        unsafe {
+            command.pre_exec(|| {
+                libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+                Ok(())
+            });
+        }
+        let out = command.output().expect("re-run the test binary");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "probe {name} failed\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
+        );
+        assert!(
+            stdout.contains("1 passed"),
+            "probe {name} did not run\n--- stdout\n{stdout}"
+        );
+    }
+
+    /// Whether this process is the re-run copy that should run `probe`.
+    fn probing(probe: &str) -> bool {
+        std::env::var(PROBE_ENV).is_ok_and(|v| v == probe)
+    }
+
+    /// Check that SIGCHLD came in ignored, then ignore it again in-process. Linux keeps the kernel's
+    /// auto-reaping of an ignored SIGCHLD across `execve`; macOS keeps the ignored disposition but drops the
+    /// auto-reaping at exec, so setting it again gives both platforms the state Linux inherits.
+    fn start_ignored() {
+        assert!(
+            sigchld_ignored(),
+            "the probe did not start with SIGCHLD ignored"
+        );
+        // SAFETY: a plain disposition change in this single-test process.
+        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
+    }
+
+    /// Whether SIGCHLD is ignored in this process right now.
+    fn sigchld_ignored() -> bool {
+        // SAFETY: reads the current disposition into a valid out-struct; nothing is changed.
+        unsafe {
+            let mut old: libc::sigaction = std::mem::zeroed();
+            libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut old) == 0
+                && old.sa_sigaction == libc::SIG_IGN
+        }
+    }
+
+    /// Spawn `sh -c script` leading its own group. The `Child` is never waited on: `crate::reap` waits by pid.
+    fn spawn_sh(script: &str) -> (Child, libc::pid_t) {
+        let child = Command::new("sh")
+            .args(["-c", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .expect("sh spawns");
+        let pid = libc::pid_t::try_from(child.id()).expect("pid fits");
+        (child, pid)
+    }
+
+    /// The premise: started with SIGCHLD ignored and not reset, an exited child is reaped by the kernel, so
+    /// waiting for it fails with ECHILD and its exit status is lost.
+    #[test]
+    fn an_inherited_ignored_sigchld_loses_the_child() {
+        if !probing("an_inherited_ignored_sigchld_loses_the_child") {
+            return run_with_sigchld_ignored("an_inherited_ignored_sigchld_loses_the_child");
+        }
+        start_ignored();
+        let (_child, pid) = spawn_sh("exit 3");
+        let got = crate::reap::wait(pid, Some(Instant::now() + Duration::from_secs(10)), || {
+            false
+        });
+        assert_eq!(
+            got.as_ref().map_err(std::io::Error::raw_os_error).err(),
+            Some(Some(libc::ECHILD)),
+            "{got:?}"
+        );
+    }
+
+    /// #1905: the startup reset puts SIGCHLD back to its default action, so a child is ours again: its exit
+    /// status is waited for and reaped, and a running child is signalled and reaped by `reap::end`.
+    #[test]
+    fn the_startup_reset_restores_reaping() {
+        if !probing("the_startup_reset_restores_reaping") {
+            return run_with_sigchld_ignored("the_startup_reset_restores_reaping");
+        }
+        start_ignored();
+        super::reset_child_reaping();
+        assert!(!sigchld_ignored());
+        let (_child, pid) = spawn_sh("exit 3");
+        let got = crate::reap::wait(pid, Some(Instant::now() + Duration::from_secs(10)), || {
+            false
+        });
+        assert_eq!(
+            got.as_ref().ok().copied().flatten().and_then(|s| s.code()),
+            Some(3),
+            "{got:?}"
+        );
+        let (_child, pid) = spawn_sh("exec sleep 30");
+        let status = crate::reap::end(pid, crate::reap::SHELL).expect("signalled and reaped");
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(libc::SIGTERM),
+            "{status:?}"
+        );
+    }
 }
