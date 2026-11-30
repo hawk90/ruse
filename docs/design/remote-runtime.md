@@ -39,7 +39,9 @@ before "remote."
 
 - **Slice 1 — client↔agent transport foundation (F-017, #315): SHIPPED, local pipe (no SSH yet).**
   `apps/tui/src/remote/` hosts the versioned wire protocol (`Content-Length` framing, identical to
-  `lsp/codec.rs`; a body is capped at `MAX_FRAME_BYTES` = the `CONTRACT-REMOTE` `frame_max_bytes` budget,
+  `lsp/codec.rs`, whose `read_headers` both readers share: header names match case-insensitively, and a
+  missing or unparsable `Content-Length` is an `InvalidData` framing error, so a call fails instead of
+  waiting on a stream it can no longer frame (#1929); a body is capped at `MAX_FRAME_BYTES` = the `CONTRACT-REMOTE` `frame_max_bytes` budget,
   4 MiB — an over-limit `Content-Length` is an `InvalidData` error checked before allocating, the sender
   refuses to write one, and the agent answers an over-limit response with a typed `ResponseTooLarge` error
   reply instead), a headless serve loop (`ruse agent`), and a local `AgentClient` that spawns the agent,

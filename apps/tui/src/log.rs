@@ -358,6 +358,13 @@ pub(crate) fn lsp_frame_dropped(len: usize, limit: usize) {
     tracing::warn!(event = "lsp.frame_dropped", len, limit);
 }
 
+/// `lsp.frame_error`: a language server's output could not be framed (a missing or unparsable
+/// `Content-Length`, or an over-long header line). The stream cannot be resynchronised, so its reader stops
+/// and the server's features stop for the session. No field carries the server's bytes.
+pub(crate) fn lsp_frame_error() {
+    tracing::error!(event = "lsp.frame_error");
+}
+
 /// `degrade`: a feature dropped to a lower level instead of failing (INV-CAP-DEGRADE). `component` is what
 /// degraded (`syntax`, `terminal`, `config` in safe mode), `reason` a fixed word for why, `ext` the file type when it applies.
 pub(crate) fn degrade(component: &str, reason: &str, ext: &str) {

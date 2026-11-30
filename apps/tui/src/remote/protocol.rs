@@ -2,11 +2,12 @@
 //! JSON-body framing as the LSP codec, plus the version/capability negotiation contract. A message is a
 //! request `{ id, method, params }` or a response `{ id, result }` / `{ id, error: { message } }`.
 
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Write};
 
 use serde_json::{json, Value};
 
 use super::error::AgentError;
+use crate::lsp::codec::read_headers;
 
 /// The wire protocol version. A handshake records the peer's version; incompatible versions DEGRADE (a
 /// smaller negotiated capability set), they do not fail the connection (F-017 acceptance #3).
@@ -15,10 +16,6 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// The largest frame body either side accepts or sends: `CONTRACT-REMOTE` `budgets.frame_max_bytes`
 /// (`spec/contracts/remote-runtime.yaml`, 4 MiB). Bounds the allocation a peer's `Content-Length` can request.
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
-
-/// The longest header line accepted (`Content-Length: <digits>\r\n` needs ~40). Without a cap, a peer that
-/// never sends `\n` grows the header buffer without bound — the same exhaustion the body cap prevents.
-const MAX_HEADER_LINE: u64 = 1024;
 
 /// An `InvalidData` error for a frame body of `len` bytes over [`MAX_FRAME_BYTES`].
 fn frame_too_large(len: usize) -> io::Error {
@@ -45,35 +42,15 @@ pub(crate) fn write_body<W: Write>(w: &mut W, body: &[u8]) -> io::Result<()> {
     w.flush()
 }
 
-/// Read one framed message. `Ok(None)` at EOF; a header block with no `Content-Length` yields `Value::Null`
-/// so the reader can skip a malformed frame rather than desync. A `Content-Length` over [`MAX_FRAME_BYTES`]
-/// (or a header line over 1 KiB) is an `InvalidData` error — checked BEFORE allocating, so a hostile or
-/// corrupt peer cannot make the reader allocate an arbitrary amount of memory. The connection is unusable
-/// after that error (the body was not consumed).
+/// Read one framed message. `Ok(None)` at EOF. The header block is parsed by the shared
+/// `lsp::codec::read_headers`: a missing or unparsable `Content-Length`, or a header
+/// line over 1 KiB, is an `InvalidData` framing error. A `Content-Length` over [`MAX_FRAME_BYTES`] is also an
+/// `InvalidData` error, checked BEFORE allocating, so a peer's header cannot make the reader allocate an
+/// arbitrary amount of memory. The connection is unusable after any of these errors (the body was not
+/// consumed). A body that is not JSON yields `Value::Null` (its bytes were consumed; the stream stays in sync).
 pub fn read_message<R: BufRead>(r: &mut R) -> io::Result<Option<Value>> {
-    let mut len: Option<usize> = None;
-    loop {
-        let mut line = String::new();
-        let n = r.by_ref().take(MAX_HEADER_LINE).read_line(&mut line)?;
-        if n == 0 {
-            return Ok(None); // EOF
-        }
-        if n as u64 == MAX_HEADER_LINE && !line.ends_with('\n') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("frame header line exceeds {MAX_HEADER_LINE} bytes"),
-            ));
-        }
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
-            break; // end of the header block
-        }
-        if let Some(v) = trimmed.strip_prefix("Content-Length:") {
-            len = v.trim().parse::<usize>().ok();
-        }
-    }
-    let Some(len) = len else {
-        return Ok(Some(Value::Null)); // malformed header — skip
+    let Some(len) = read_headers(r)? else {
+        return Ok(None); // EOF
     };
     if len > MAX_FRAME_BYTES {
         return Err(frame_too_large(len));
@@ -152,6 +129,30 @@ mod tests {
         let mut r = Cursor::new(vec![b'a'; 64 * 1024]);
         let err = read_message(&mut r).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// A missing or unparsable `Content-Length` is a framing error, not a skipped frame, so the body is never
+    /// misread as the next header block.
+    #[test]
+    fn bad_content_length_is_a_framing_error() {
+        for head in [
+            "Content-Length: abc",
+            "Content-Length: -3",
+            "Content-Type: x",
+        ] {
+            let mut buf = format!("{head}\r\n\r\n{{\"id\":1}}").into_bytes();
+            write_message(&mut buf, &json!({ "id": 2, "result": 7 })).unwrap();
+            let err = read_message(&mut Cursor::new(buf)).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{head}");
+        }
+    }
+
+    /// Header names are case-insensitive: `content-length` frames normally.
+    #[test]
+    fn lowercase_content_length_frames_normally() {
+        let mut r = Cursor::new(b"content-length: 8\r\n\r\n{\"id\":3}".to_vec());
+        assert_eq!(read_message(&mut r).unwrap().unwrap()["id"], json!(3));
+        assert!(read_message(&mut r).unwrap().is_none());
     }
 
     /// The sender refuses an oversized body and writes NOTHING, so the stream never carries a frame the peer

@@ -25,12 +25,19 @@ pub const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 /// The longest header line accepted (`Content-Length: <digits>\r\n` needs ~40); bounds a newline-less stream.
 const MAX_HEADER_LINE: u64 = 1024;
 
-/// Read one frame: parse `Content-Length` from the header block, then that many body bytes. Returns `Ok(None)`
-/// at EOF. A header block with no `Content-Length` (malformed) yields `Value::Null` so the reader can skip it.
-/// A body over [`MAX_FRAME_BYTES`] is DRAINED (streamed to a sink, never allocated) and also yields
-/// `Value::Null`, so one oversized reply is dropped without desyncing the stream. A header line over 1 KiB is
-/// an `InvalidData` error (the reader thread ends).
-pub(crate) fn read_frame<R: BufRead>(r: &mut R) -> io::Result<Option<Value>> {
+/// An `InvalidData` framing error: the stream cannot be resynchronised past it, so the reader stops.
+fn framing_error(msg: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, msg)
+}
+
+/// Read one header block (lines up to a blank line) and return its `Content-Length`. Shared by both
+/// `Content-Length` framings (this LSP codec and `remote::protocol`); each caller applies its own over-limit
+/// policy to the returned length. Header names are matched case-insensitively, as base-protocol headers are.
+///
+/// `Ok(None)` at EOF. A header line over 1 KiB, a `Content-Length` that is not a non-negative integer, or a
+/// block with no `Content-Length` is an `InvalidData` framing error: without a length the body cannot be
+/// skipped, so every later frame would be misread.
+pub(crate) fn read_headers<R: BufRead>(r: &mut R) -> io::Result<Option<usize>> {
     let mut len: Option<usize> = None;
     loop {
         let mut line = String::new();
@@ -39,21 +46,38 @@ pub(crate) fn read_frame<R: BufRead>(r: &mut R) -> io::Result<Option<Value>> {
             return Ok(None); // EOF
         }
         if n as u64 == MAX_HEADER_LINE && !line.ends_with('\n') {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("LSP header line exceeds {MAX_HEADER_LINE} bytes"),
-            ));
+            return Err(framing_error(format!(
+                "frame header line exceeds {MAX_HEADER_LINE} bytes"
+            )));
         }
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break; // end of the header block
         }
-        if let Some(v) = trimmed.strip_prefix("Content-Length:") {
-            len = v.trim().parse::<usize>().ok();
+        let Some((name, value)) = trimmed.split_once(':') else {
+            continue; // not a `Name: value` line; ignored like an unknown header
+        };
+        if name.trim().eq_ignore_ascii_case("Content-Length") {
+            let value = value.trim();
+            let parsed = value
+                .parse::<usize>()
+                .map_err(|_| framing_error(format!("invalid Content-Length {value:?}")))?;
+            len = Some(parsed);
         }
     }
-    let Some(len) = len else {
-        return Ok(Some(Value::Null)); // malformed header block — skip
+    len.map(Some)
+        .ok_or_else(|| framing_error("frame header block has no Content-Length".into()))
+}
+
+/// Read one frame: parse `Content-Length` from the header block ([`read_headers`]), then that many body bytes.
+/// Returns `Ok(None)` at EOF. A missing or unparsable `Content-Length` (or a header line over 1 KiB) is an
+/// `InvalidData` error, and the reader thread ends as it does when the server exits. A body over
+/// [`MAX_FRAME_BYTES`] is DRAINED (streamed to a sink, never allocated) and yields `Value::Null`, so one
+/// oversized reply is dropped without desyncing the stream; a body that is not JSON also yields `Value::Null`
+/// (its bytes were consumed, so the stream stays in sync).
+pub(crate) fn read_frame<R: BufRead>(r: &mut R) -> io::Result<Option<Value>> {
+    let Some(len) = read_headers(r)? else {
+        return Ok(None); // EOF
     };
     if len > MAX_FRAME_BYTES {
         crate::log::lsp_frame_dropped(len, MAX_FRAME_BYTES);
@@ -69,16 +93,29 @@ pub(crate) fn read_frame<R: BufRead>(r: &mut R) -> io::Result<Option<Value>> {
 }
 
 /// Read frames off `r` on a dedicated thread, forwarding each parsed message to `tx`. Ends on EOF (server
-/// exit), an I/O error, or once the receiver is dropped.
-pub fn spawn_reader<R: BufRead + Send + 'static>(mut r: R, tx: Sender<Value>) -> JoinHandle<()> {
-    thread::spawn(move || {
-        // Ends when `read_frame` yields `Ok(None)` (EOF) or `Err` — both fail the `while let` pattern.
-        while let Ok(Some(v)) = read_frame(&mut r) {
-            if !v.is_null() && tx.send(v).is_err() {
-                break; // receiver dropped
+/// exit), an I/O error, a framing error (logged as `lsp.frame_error`), or once the receiver is dropped.
+pub fn spawn_reader<R: BufRead + Send + 'static>(r: R, tx: Sender<Value>) -> JoinHandle<()> {
+    thread::spawn(move || forward_frames(r, &tx))
+}
+
+/// The body of the [`spawn_reader`] thread: forward frames until EOF, an error, or a dropped receiver.
+fn forward_frames<R: BufRead>(mut r: R, tx: &Sender<Value>) {
+    loop {
+        match read_frame(&mut r) {
+            Ok(Some(v)) => {
+                if !v.is_null() && tx.send(v).is_err() {
+                    break; // receiver dropped
+                }
+            }
+            Ok(None) => break, // EOF
+            Err(e) => {
+                if e.kind() == io::ErrorKind::InvalidData {
+                    crate::log::lsp_frame_error();
+                }
+                break;
             }
         }
-    })
+    }
 }
 
 #[cfg(test)]
@@ -140,7 +177,61 @@ pub(crate) mod tests {
         );
     }
 
-    /// One piece of a hostile server stream: a well-formed frame, a header with a lying length, a bare
+    /// A `Content-Length` that is not a number is a framing error, not a skipped frame: the reader cannot
+    /// know where the body ends, so it must not go on to misread the body as the next header block.
+    #[test]
+    fn unparsable_content_length_is_a_framing_error() {
+        for bad in ["abc", "-1", "", "12x"] {
+            let mut buf = format!("Content-Length: {bad}\r\n\r\n{{\"a\":1}}").into_bytes();
+            write_message(&mut buf, &json!({"b": 2})).unwrap();
+            let err = read_frame(&mut Cursor::new(buf)).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{bad:?}");
+        }
+    }
+
+    /// A header block with no `Content-Length` at all is also a framing error.
+    #[test]
+    fn missing_content_length_is_a_framing_error() {
+        let mut cur = Cursor::new(b"Content-Type: x\r\n\r\n{}".to_vec());
+        assert_eq!(
+            read_frame(&mut cur).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    /// Header names are case-insensitive: a lowercase `content-length` frames normally, next to other
+    /// headers in any order.
+    #[test]
+    fn header_names_are_case_insensitive() {
+        let mut buf =
+            b"content-type: application/vscode-jsonrpc\r\ncontent-length: 7\r\n\r\n{\"a\":1}"
+                .to_vec();
+        buf.extend_from_slice(b"CONTENT-LENGTH:7\r\n\r\n{\"b\":2}");
+        let mut cur = Cursor::new(buf);
+        assert_eq!(read_frame(&mut cur).unwrap().unwrap(), json!({"a": 1}));
+        assert_eq!(read_frame(&mut cur).unwrap().unwrap(), json!({"b": 2}));
+        assert!(read_frame(&mut cur).unwrap().is_none());
+    }
+
+    /// The reader thread stops at a framing error, logged once, instead of forwarding later frames misread.
+    #[test]
+    fn reader_thread_ends_at_a_framing_error() {
+        let mut buf = b"Content-Length: abc\r\n\r\n{\"a\":1}".to_vec();
+        write_message(&mut buf, &json!({"after": 1})).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let lines = crate::log::tests::Capture::run(|| forward_frames(Cursor::new(buf), &tx));
+        assert!(rx.try_recv().is_err());
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.contains("lsp.frame_error"))
+                .count(),
+            1,
+            "{lines:#?}"
+        );
+    }
+
+    /// One piece of a slow or broken server stream: a well-formed frame, a header with a lying length, a bare
     /// header line, or raw bytes.
     pub(crate) fn chunk() -> impl proptest::strategy::Strategy<Value = Vec<u8>> {
         use proptest::prelude::*;
