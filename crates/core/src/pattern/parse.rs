@@ -6,6 +6,29 @@ use super::collection::{char_class_at, coll_element_at, equi_class_at, skip_anyo
 use super::lex::{backslash_trans, is_multi, Lexer, Tok, ABBR, CLASS_CHARS, IN_RANGE};
 use super::{Magic, RegexError};
 
+/// What a match of a piece, branch or group must begin with: nvim's `nfa_get_regstart` (v0.12.6), which
+/// looks through the zero-width atoms and group opens for the char every match starts with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum First {
+    /// A zero-width atom (`^`, `$`, `\<`, `\>`, `\zs`, `\ze`): the char comes from what follows it.
+    Zero,
+    /// This char.
+    Char(char),
+    /// No single char (a class, a collection, `.`, an optional piece whose rest starts otherwise).
+    Any,
+}
+
+impl First {
+    /// The start of a split between two paths (an alternation, an optional piece and its rest): a char
+    /// only when both paths start with it.
+    fn merge(self, other: First) -> First {
+        match (self, other) {
+            (First::Char(a), First::Char(b)) if a == b => self,
+            _ => First::Any,
+        }
+    }
+}
+
 /// What a group is: the whole pattern, a capturing `\(…\)`, or a non-capturing `\%(…\)`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Paren {
@@ -32,6 +55,11 @@ pub(super) struct Lowered {
     /// The pattern has a multi, an alternation or a `\%[`: a match at one start can end in more than
     /// one place.
     pub(super) variable: bool,
+    /// The char every match starts with is a literal that also takes a byte that is not UTF-8 (see
+    /// [`literal`]), yet a match may not start at that byte: nvim's NFA engine skips to its start char by
+    /// searching for the char's UTF-8 form (`skip_to_start`), so `/ÿ` and `/\(ÿ\)` never find byte
+    /// 0xFF while `/oÿ` does (#1642).
+    pub(super) byte_start: bool,
 }
 
 /// Lower a Vim pattern to Rust-`regex` syntax under a starting magic level. `ci` is the final
@@ -39,9 +67,13 @@ pub(super) struct Lowered {
 pub(super) fn lower(pattern: &str, magic0: Magic, ci: bool) -> Result<Lowered, RegexError> {
     let mut chars: Vec<char> = pattern.chars().collect();
     // `\%#=0` / `\%#=1` / `\%#=2` at the very start selects Vim's regexp engine. ruse has one engine
-    // (design §7), so the selector is an accepted no-op; anything else after `\%#=` is Vim's E864.
+    // (design §7), so the selector is an accepted no-op, except that the backtracking engine (`\%#=1`)
+    // compares a literal with the text byte by byte, so its Latin-1 literals take no byte that is not
+    // UTF-8 ([`literal`]); anything else after `\%#=` is Vim's E864.
+    let mut bytes = true;
     if chars.starts_with(&['\\', '%', '#', '=']) {
         if matches!(chars.get(4), Some('0'..='2')) {
+            bytes = chars[4] != '1';
             chars.drain(..5);
         } else {
             return Err(RegexError::Syntax(
@@ -62,8 +94,14 @@ pub(super) fn lower(pattern: &str, magic0: Magic, ci: bool) -> Result<Lowered, R
         edges: (false, false),
         asserts: 0,
         variable: false,
+        bytes,
+        first: None,
     };
     let rust = p.reg(Paren::Top)?;
+    let byte_start = match p.first.take() {
+        Some(First::Char(c)) => bytes && takes_bytes(c, ci),
+        _ => false,
+    };
     let case = if p.saw_ic {
         Some(true)
     } else if p.saw_noic {
@@ -81,6 +119,7 @@ pub(super) fn lower(pattern: &str, magic0: Magic, ci: bool) -> Result<Lowered, R
         eow: p.edges.1,
         asserts: p.asserts,
         variable: p.variable,
+        byte_start,
     })
 }
 
@@ -109,6 +148,11 @@ struct Parser<'a> {
     asserts: usize,
     /// See [`Lowered::variable`].
     variable: bool,
+    /// A Latin-1 literal also takes the byte of its value that is not UTF-8 (not under `\%#=1`).
+    bytes: bool,
+    /// The [`First`] of the group [`Parser::reg`] just read, or of the literal [`Parser::atom_inner`] or
+    /// [`Parser::percent`] just read, for the atom that called it.
+    first: Option<First>,
 }
 
 /// One parsed atom, whether it is a `\zs`/`\ze` marker (which cannot take a multi), and the `<` / `>`
@@ -117,6 +161,7 @@ struct Atom {
     rust: String,
     marker: bool,
     edge: Option<char>,
+    first: First,
 }
 
 impl Atom {
@@ -125,14 +170,32 @@ impl Atom {
             rust: rust.into(),
             marker: false,
             edge: None,
+            first: First::Any,
         }
     }
 }
 
-/// One parsed piece: its Rust syntax and, for a bare `\<` / `\>` (no multi), which one.
+/// One parsed piece: its Rust syntax and, for a bare `\<` / `\>` (no multi), which one; its atom's
+/// [`First`], and whether a multi lets it match nothing (`*`, `\=`, `\{0,n}`).
 struct Piece {
     rust: String,
     edge: Option<char>,
+    first: First,
+    optional: bool,
+}
+
+/// The [`First`] of a sequence of pieces: the first one that is not zero-width decides, and an optional
+/// one splits between itself and the rest.
+fn seq_first(pieces: &[Piece]) -> First {
+    let mut acc: Option<First> = None;
+    for p in pieces.iter().filter(|p| p.first != First::Zero) {
+        let f = acc.map_or(p.first, |a| a.merge(p.first));
+        if !p.optional || f == First::Any {
+            return f;
+        }
+        acc = Some(f);
+    }
+    First::Any
 }
 
 fn join(pieces: &[Piece]) -> String {
@@ -148,12 +211,15 @@ impl Parser<'_> {
     /// approximated by Rust's Unicode `\b{start}` / `\b{end}`.
     fn reg(&mut self, paren: Paren) -> Result<String, RegexError> {
         let mut pieces = self.branch()?;
+        let mut first = seq_first(&pieces);
         let mut alternatives = String::new();
         while self.lx.peek() == Tok::Op('|') {
             self.lx.skip();
             self.variable = true;
             alternatives.push('|');
-            alternatives.push_str(&join(&self.branch()?));
+            let branch = self.branch()?;
+            first = first.merge(seq_first(&branch));
+            alternatives.push_str(&join(&branch));
         }
         if paren == Paren::Top && alternatives.is_empty() {
             if pieces.first().is_some_and(|p| p.edge == Some('<')) {
@@ -181,6 +247,7 @@ impl Parser<'_> {
                 "E53: Unmatched \\%("
             }));
         }
+        self.first = Some(first);
         Ok(out)
     }
 
@@ -237,6 +304,8 @@ impl Parser<'_> {
             return Ok(Piece {
                 rust: atom.rust,
                 edge: atom.edge,
+                first: atom.first,
+                optional: false,
             });
         }
         self.variable = true;
@@ -256,9 +325,12 @@ impl Parser<'_> {
         if is_multi(self.lx.peek()) {
             return Err(syntax("E871: Can't have a multi follow a multi"));
         }
+        let optional = quant.starts_with(['*', '?']) || quant.starts_with("{0");
         Ok(Piece {
             rust: format!("(?:{}){quant}", atom.rust),
             edge: None,
+            first: atom.first,
+            optional,
         })
     }
 
@@ -347,7 +419,21 @@ impl Parser<'_> {
 
     /// Vim's `nfa_regatom`.
     fn atom(&mut self) -> Result<Atom, RegexError> {
+        self.first = None;
+        let mut atom = self.atom_inner()?;
+        if let Some(first) = self.first.take() {
+            atom.first = first;
+        }
+        Ok(atom)
+    }
+
+    fn atom_inner(&mut self) -> Result<Atom, RegexError> {
         let t = self.lx.get();
+        if matches!(t, Tok::Op('^' | '$'))
+            || (t == Tok::Op('_') && matches!(self.lx.peek().ch(), Some('^' | '$')))
+        {
+            self.first = Some(First::Zero);
+        }
         if matches!(t, Tok::Op('^' | '$' | '<' | '>'))
             || (t == Tok::Op('_') && matches!(self.lx.peek().ch(), Some('^' | '$')))
         {
@@ -370,6 +456,7 @@ impl Parser<'_> {
                     rust: if c == '<' { r"\b{start}" } else { r"\b{end}" }.to_string(),
                     marker: false,
                     edge: Some(c),
+                    first: First::Zero,
                 })
             }
             Tok::Op('_') => match self.lx.get().ch() {
@@ -422,7 +509,10 @@ impl Parser<'_> {
                 None => regex::escape("["),
             },
             // Every other character, magic or not, is itself (Vim's default case).
-            Tok::Op(c) | Tok::Lit(c) => literal(c, self.ci),
+            Tok::Op(c) | Tok::Lit(c) => {
+                self.first = Some(First::Char(c));
+                literal(c, self.ci, self.bytes)
+            }
         }))
     }
 
@@ -442,6 +532,7 @@ impl Parser<'_> {
             rust: "()".to_string(),
             marker: true,
             edge: None,
+            first: First::Zero,
         })
     }
 
@@ -457,7 +548,8 @@ impl Parser<'_> {
                 let ch = char::from_u32(n).ok_or_else(|| {
                     syntax("E1541: Value too large, max Unicode codepoint is U+10FFFF")
                 })?;
-                literal(ch, self.ci)
+                self.first = Some(First::Char(ch));
+                literal(ch, self.ci, self.bytes)
             }
             Some('[') => self.optional_sequence()?,
             Some('#') => {
@@ -621,18 +713,43 @@ impl Parser<'_> {
 
 /// A literal character, under 'ignorecase' (`ci`) as the class of every character nvim's `utf_fold`
 /// makes equal to it ([`crate::casemap::vim_fold_class`]).
-fn literal(c: char, ci: bool) -> String {
-    match crate::casemap::vim_fold_class(c) {
-        Some(class) if ci => {
-            let mut out = String::from("[");
-            for &m in class {
-                out.push_str(&format!(r"\x{{{m:X}}}"));
-            }
-            out.push(']');
-            out
-        }
-        _ => regex::escape(&c.to_string()),
+///
+/// With `bytes`, a char of that class in U+0080-U+00FF also takes the escape char of the byte of its
+/// value that is not UTF-8 ([`escape_char`](super::bytes::escape_char)): nvim's NFA engine decodes such
+/// a byte as the char of its value, so `/oÿ` finds `o` and byte 0xFF (#1642). The pattern's start char
+/// is the exception ([`Lowered::byte_start`]).
+fn literal(c: char, ci: bool, bytes: bool) -> String {
+    let class = crate::casemap::vim_fold_class(c).filter(|_| ci);
+    let own = [u32::from(c)];
+    let chars = class.unwrap_or(&own);
+    let escapes: String = chars
+        .iter()
+        .filter_map(|&m| latin1(m))
+        .filter(|_| bytes)
+        .map(|b| format!(r"\x{{{:X}}}", u32::from(super::bytes::escape_char(b))))
+        .collect();
+    if class.is_none() && escapes.is_empty() {
+        return regex::escape(&c.to_string());
     }
+    let mut out = String::from("[");
+    for &m in chars {
+        out.push_str(&format!(r"\x{{{m:X}}}"));
+    }
+    out.push_str(&escapes);
+    out.push(']');
+    out
+}
+
+/// The byte of a char in U+0080-U+00FF: the byte that is not UTF-8 nvim decodes as that char.
+fn latin1(c: u32) -> Option<u8> {
+    u8::try_from(c).ok().filter(|&b| b >= 0x80)
+}
+
+/// Whether [`literal`] makes `c` take a byte that is not UTF-8.
+fn takes_bytes(c: char, ci: bool) -> bool {
+    let own = [u32::from(c)];
+    let class = crate::casemap::vim_fold_class(c).filter(|_| ci);
+    class.unwrap_or(&own).iter().any(|&m| latin1(m).is_some())
 }
 
 fn to_char(n: i64) -> Result<char, RegexError> {

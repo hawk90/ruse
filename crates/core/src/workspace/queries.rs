@@ -62,6 +62,8 @@ impl Workspace {
     /// The `<cword>` under the focused caret — the keyword (or, failing that, non-blank run) Vim's
     /// command-line `c_CTRL-R_CTRL-W` splices at the cmdline caret. `None` when the rest of the line is
     /// blank. See [`crate::motion::cword_under_cursor`] for the exact (nvim-verified) resolution.
+    /// A byte that is not UTF-8 comes back as the Latin-1 char of its value, as nvim feeds it into the
+    /// command line ([`crate::pattern::as_typed`], #1642).
     #[must_use]
     pub fn cword_under_cursor(&self) -> Option<String> {
         self.cword_impl(false)
@@ -78,7 +80,7 @@ impl Workspace {
         let pane = self.focused();
         let b = pane.doc.bytes();
         let (s, e) = crate::motion::cword_under_cursor(b, pane.view.cursor().0, big)?;
-        std::str::from_utf8(&b[s..e]).ok().map(str::to_string)
+        Some(crate::pattern::as_typed(&b[s..e]).into_owned())
     }
 
     /// The character on the line directly ABOVE (`above == true`) or BELOW the focused caret, at the

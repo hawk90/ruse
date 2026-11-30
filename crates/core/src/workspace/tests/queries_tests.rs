@@ -59,6 +59,14 @@ fn cword_and_cbig_word_under_cursor() {
         // Non-ASCII is keyword-class; `_`/digits too.
         ("café x\n".as_bytes(), 2, Some("café"), Some("café")), // caret on the 'f'
         (b"a1_b2 z\n", 0, Some("a1_b2"), Some("a1_b2")),
+        // #1642: a byte that is not UTF-8 comes back as the Latin-1 char of its value, as nvim feeds it
+        // into the command line (`getcmdline()` holds `fooÿbar`, 0xFF as U+00FF).
+        (
+            b"foo\xffbar baz\n",
+            0,
+            Some("foo\u{ff}bar"),
+            Some("foo\u{ff}bar"),
+        ),
         // Empty buffer.
         (b"", 0, None, None),
     ];

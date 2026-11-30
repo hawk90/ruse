@@ -46,7 +46,7 @@ mod parse;
 mod skip;
 
 pub(crate) use bytes::escaped_byte;
-pub use bytes::{spell, unspell, Hay};
+pub use bytes::{as_typed, spell, unspell, Hay};
 pub use skip::skip_regexp;
 
 use collection::skip_anyof;
@@ -138,6 +138,9 @@ pub struct Regex {
     /// first end failed the `\>` check. Without assertions a slice match is exact, since nothing in the
     /// pattern looks outside the slice.
     retry: Option<RawRegex>,
+    /// A match may not start at a byte that is not UTF-8, though the pattern's start char takes one
+    /// elsewhere (nvim's `skip_to_start`, #1642): such a candidate is skipped.
+    byte_start: bool,
 }
 
 /// A candidate match: the whole span (before `\zs`/`\ze`) and the reported one.
@@ -195,6 +198,7 @@ impl Regex {
             bow: low.bow,
             eow: low.eow,
             retry,
+            byte_start: low.byte_start,
         })
     }
 
@@ -341,14 +345,15 @@ impl Regex {
     /// ([`Regex::other_end`]); either way the search goes on from the next character.
     fn next(&self, hay: &str, from: usize) -> Option<Hit> {
         let mut at = from.min(hay.len());
-        if !self.bow && !self.eow {
+        if !self.bow && !self.eow && !self.byte_start {
             let caps = self.inner.captures_at(hay, at)?;
             return Some(self.hit(&caps, 0));
         }
         loop {
             let m = self.inner.find_at(hay, at)?;
             let (s, e) = (m.start(), m.end());
-            if !self.bow || crate::charclass::at_word_start(hay, s) {
+            let byte = self.byte_start && hay[s..].chars().next().and_then(escaped_byte).is_some();
+            if !byte && (!self.bow || crate::charclass::at_word_start(hay, s)) {
                 if !self.eow || crate::charclass::at_word_end(hay, e) {
                     return Some(self.resolve(hay, s, e));
                 }
