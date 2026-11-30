@@ -247,6 +247,7 @@ fn spawn((prog, args): Tool, stdin: Stdio, stdout: Stdio) -> Option<Child> {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     crate::child_signals::reset_in_child(&mut command); // #1819
+    crate::child_env::apply(&mut command, crate::child_env::ChildClass::Helper); // #1934
     command.spawn().ok()
 }
 
@@ -479,6 +480,8 @@ fn has(program: &str) -> bool {
         c.arg("-c").arg(format!("command -v {program}"));
         c
     };
+    // The same environment, so the same `PATH`, as the tool it probes for (#1934).
+    crate::child_env::apply(&mut cmd, crate::child_env::ChildClass::Helper);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
