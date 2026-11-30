@@ -214984,6 +214984,202 @@
         "failed": false,
         "mode": "n"
       }
+    },
+    {
+      "name": "suspend_1908_aw_noname",
+      "lines": [
+        "hello"
+      ],
+      "keys": "ix<Esc>:sus<CR>",
+      "setup": "set aw",
+      "expect": {
+        "text": [
+          "xhello"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "suspend_1908_awa_bang",
+      "lines": [
+        "hello"
+      ],
+      "keys": "ix<Esc>:sus!<CR>",
+      "setup": "set awa",
+      "expect": {
+        "text": [
+          "xhello"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "suspend_1908_awa_stop",
+      "lines": [
+        "hello"
+      ],
+      "keys": "ix<Esc>:st<CR>",
+      "setup": "set awa",
+      "expect": {
+        "text": [
+          "xhello"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "suspend_1908_aw_stop_bang",
+      "lines": [
+        "hello"
+      ],
+      "keys": "ix<Esc>:st!<CR>",
+      "setup": "set aw",
+      "expect": {
+        "text": [
+          "xhello"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "suspend_1908_awa_ctrl_z",
+      "lines": [
+        "hello"
+      ],
+      "keys": "ix<Esc><C-z>",
+      "setup": "set awa",
+      "expect": {
+        "text": [
+          "xhello"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "suspend_1908_awa_readonly",
+      "lines": [
+        "hello"
+      ],
+      "keys": "ix<Esc>:sus<CR>",
+      "setup": "set awa ro",
+      "expect": {
+        "text": [
+          "xhello"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "suspend_1908_awa_nowrite",
+      "lines": [
+        "hello"
+      ],
+      "keys": "ix<Esc>:sus<CR>",
+      "setup": "set awa nowrite",
+      "expect": {
+        "text": [
+          "xhello"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
     }
   ]
 }

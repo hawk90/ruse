@@ -159,6 +159,30 @@ on explicit events (resize to a new terminal, user override change, reconnect).
 > `'autowriteall'` is set and the TUI process keeps running (checked: `kill -TSTP` on `nvim --clean` in tmux
 > leaves it in state `S`, not `T`). The divergence is cheap to reverse (one handler), so it is recorded here
 > and in [../parity/neovim.md](../parity/neovim.md) (NVIM-TERM), not as a `D-*` decision.
+>
+> **`'autowrite'` / `'autowriteall'` before a suspend (#1908), the rule:** a user-initiated suspend (`:sus`,
+> `:st`, Normal/Visual CTRL-Z) without `!` writes every changed buffer that has a file, is not `'readonly'`,
+> when `'write'` is on, if `'autowrite'` or `'autowriteall'` is set (`'autowriteall'` implies `'autowrite'`;
+> nvim v0.12.6's `ex_stop` → `autowrite_all`, `abandon.rs` `Leaves::Shell`). `:sus!` / `:st!` write nothing.
+> The write says `"a.txt" 1L, 7B written`, which the redraw on resume clears (nvim's `v:statusmsg` keeps it).
+> A buffer without a file, a `'readonly'` one and `'nowrite'` are skipped without a message. A write that
+> fails (a mode-444 file with `'noreadonly'`: E505; a deleted file in a read-only directory: E212) reports
+> the error, keeps the buffer changed, and the suspend still happens: nothing is lost and nothing blocks.
+> An external SIGTSTP writes nothing, whatever the options say: Vim 9.1's `sig_tstp` only sets `got_tstp`,
+> and `RealWaitForChar` then calls `ex_stop` with `forceit = TRUE`, which skips `autowrite_all`
+> (`os_unix.c`). nvim's server handler instead writes when `'autowriteall'` is set, without suspending; ruse
+> keeps Vim's rule, because it suspends as Vim does.
+> Measured (`nvim --clean` 0.12.6 in tmux, file content and `v:statusmsg` / `v:errmsg` after `fg`): `aw` or
+> `awa` with `:suspend`, `:stop` or CTRL-Z wrote (`written`, `'modified'` off); `:suspend!`, `:stop!`, `:st!`
+> and neither option wrote nothing; a file opened mode 444 (nvim sets `'readonly'`) was skipped silently;
+> with `:set noro` it failed with E505 and suspended; a deleted file in a mode-555 directory failed with E212
+> and suspended; `'nowrite'` wrote nothing. `kill -TSTP` to the TUI process wrote nothing under any option;
+> to the server (`nvim --embed`) it wrote under `awa` only, and neither process stopped. Vim 9.1 under
+> `kill -TSTP` with `aw` or `awa` wrote nothing. Not measured: the "written" message between the write and
+> the terminal being restored (the alternate screen is left at once), and a suspend with several changed
+> buffers whose writes fail partway (`ex_write_all` reports the last error, as `:wa` does).
+> Known gap, not part of #1908: ruse does not set `'readonly'` when it opens a file it cannot write, as nvim
+> does, so that autowrite reports E505 and suspends where nvim skips the buffer without a message.
 
 ## 5. The Transformation Pipeline (each stage dumpable)
 

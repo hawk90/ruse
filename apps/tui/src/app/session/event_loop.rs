@@ -111,7 +111,7 @@ pub(crate) fn run(
             break;
         }
         // `:suspend`, CTRL-Z, Emacs `C-z` (#988), or an external SIGTSTP (#1793, Vim 9.1's `:stop!`: no
-        // `'autowrite'`; its handler wakes the loop with a resize event; `|` takes both): stopped until the
+        // `'autowrite'`, not even under `'autowriteall'`, #1908; its handler wakes the loop with a resize event; `|` takes both): stopped until the
         // shell's `fg`, then a full repaint at the current size. As in nvim, files are not checked on resume.
         if std::mem::take(&mut s.suspend) | crate::signals::take_stop_request() {
             painter.suspend(&mut out, &guard)?;
