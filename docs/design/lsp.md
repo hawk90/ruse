@@ -126,6 +126,19 @@ the bottom **overlay-rows panel** (dismissed on the next key); goto jumps the cu
 file → `open_file_into_buffer` then move), **deferred until after render** because opening a buffer mutates
 `highlighters` which the frame's live `spans` borrow forbids.
 
+**Edit-reply freshness (#1927).** Each pending request records its origin — the buffer it was sent for and
+that buffer's revision as last synced to the server (`Origin`, filled in `send`). An edit-bearing reply is
+applied only while its origin is current, checked in `apply_pending` at the moment of application: a
+formatting reply applies only to the focused buffer it was computed for, unchanged since; a rename reply,
+and a code action picked from the picker, are dropped whole when their buffer changed since the request.
+Each drop shows a "… discarded: the buffer changed since the request" status. Within a `WorkspaceEdit`
+(rename, code action, server `workspace/applyEdit`), a `documentChanges` entry whose
+`textDocument.version` differs from the version last sent for that document (or whose buffer changed after
+that send) is skipped and counted in the status; a server `workspace/applyEdit` with a skipped entry replies
+`{applied: false, failureReason}`. A null or non-positive version (or the `changes` map form) names no
+version and is not checked, as in nvim. Hover is display-only and not gated; goto freshness is #948, and the shared rule for every
+request kind is #972.
+
 ## Slicing
 
 - **Slice 1 (landed):** local diagnostics for Rust; underline + status count; full-document `didChange`.

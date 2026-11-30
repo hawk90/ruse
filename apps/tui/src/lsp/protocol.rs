@@ -151,18 +151,34 @@ pub fn rename_params(uri: &str, line: u32, character: u32, new_name: &str) -> Va
     })
 }
 
-/// Parse a `WorkspaceEdit` (a rename response) into per-file edits: `[(uri, TextEdit[])]`. Handles both the
-/// `changes: { uri: TextEdit[] }` map and the `documentChanges: [{ textDocument: { uri }, edits: [...] }]`
-/// array forms. Resource operations (rename/create/delete files, which lack an `edits` array) are skipped —
-/// this slice only rewrites text. Empty / null → no edits.
-pub fn parse_workspace_edit(result: &Value) -> Vec<(String, Vec<LspTextEdit>)> {
+/// The document one `WorkspaceEdit` entry edits: its `uri` and the document `version` the server computed
+/// the edits against (`documentChanges[].textDocument.version`; `None` for the `changes` map form or a
+/// null version, which name no version).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditTarget {
+    pub uri: String,
+    pub version: Option<i64>,
+}
+
+/// The edits a `WorkspaceEdit` makes to one file: its [`EditTarget`] and the [`LspTextEdit`]s in that
+/// document's UTF-16 positions.
+pub type FileEdit = (EditTarget, Vec<LspTextEdit>);
+
+/// Parse a `WorkspaceEdit` (a rename response) into per-file edits. Handles both the
+/// `changes: { uri: TextEdit[] }` map and the `documentChanges: [{ textDocument: { uri, version }, edits }]`
+/// array forms, keeping each entry's version so the caller can skip one computed against a document state
+/// it no longer has. Resource operations (rename/create/delete files, which lack an `edits` array) are
+/// skipped — this slice only rewrites text. Empty / null → no edits.
+pub fn parse_workspace_edit(result: &Value) -> Vec<FileEdit> {
     if let Some(dcs) = result.get("documentChanges").and_then(Value::as_array) {
         return dcs
             .iter()
             .filter_map(|dc| {
-                let uri = dc.get("textDocument")?.get("uri")?.as_str()?.to_string();
+                let doc = dc.get("textDocument")?;
+                let uri = doc.get("uri")?.as_str()?.to_string();
+                let version = doc.get("version").and_then(Value::as_i64);
                 let edits = parse_edit_array(dc.get("edits")?.as_array()?);
-                (!edits.is_empty()).then_some((uri, edits))
+                (!edits.is_empty()).then_some((EditTarget { uri, version }, edits))
             })
             .collect();
     }
@@ -171,7 +187,11 @@ pub fn parse_workspace_edit(result: &Value) -> Vec<(String, Vec<LspTextEdit>)> {
             .iter()
             .filter_map(|(uri, edits)| {
                 let edits = parse_edit_array(edits.as_array()?);
-                (!edits.is_empty()).then_some((uri.clone(), edits))
+                let target = EditTarget {
+                    uri: uri.clone(),
+                    version: None,
+                };
+                (!edits.is_empty()).then_some((target, edits))
             })
             .collect();
     }
@@ -203,7 +223,7 @@ pub fn code_action_params(uri: &str, line: u32, character: u32, diagnostics: Val
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeAction {
     pub title: String,
-    pub edit: Vec<(String, Vec<LspTextEdit>)>,
+    pub edit: Vec<FileEdit>,
     /// `(command id, arguments)` when the action runs a server command; `None` for a pure edit.
     pub command: Option<(String, Vec<Value>)>,
 }
@@ -474,19 +494,29 @@ mod tests {
         // `changes` map form.
         let changes = json!({"changes": {"file:///a.rs": [te(4, 7, "bar")], "file:///b.rs": [te(0, 3, "bar")]}});
         let mut parsed = parse_workspace_edit(&changes);
-        parsed.sort_by(|a, b| a.0.cmp(&b.0));
+        parsed.sort_by(|a, b| a.0.uri.cmp(&b.0.uri));
         assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].0, "file:///a.rs");
+        assert_eq!(parsed[0].0.uri, "file:///a.rs");
         assert_eq!(parsed[0].1, vec![((0, 4), (0, 7), "bar".to_string())]);
-        assert_eq!(parsed[1].0, "file:///b.rs");
+        assert_eq!(
+            parsed[0].0.version, None,
+            "the changes map names no version"
+        );
+        assert_eq!(parsed[1].0.uri, "file:///b.rs");
         // `documentChanges` array form.
         let docs = json!({"documentChanges": [
             {"textDocument": {"uri": "file:///a.rs", "version": 1}, "edits": [te(4, 7, "baz")]}
         ]});
         let parsed = parse_workspace_edit(&docs);
         assert_eq!(parsed.len(), 1);
-        assert_eq!(parsed[0].0, "file:///a.rs");
+        assert_eq!(parsed[0].0.uri, "file:///a.rs");
+        assert_eq!(parsed[0].0.version, Some(1), "the document version is kept");
         assert_eq!(parsed[0].1, vec![((0, 4), (0, 7), "baz".to_string())]);
+        // A null version (a document the server does not track as open) names no version.
+        let unversioned = json!({"documentChanges": [
+            {"textDocument": {"uri": "file:///a.rs", "version": null}, "edits": [te(4, 7, "baz")]}
+        ]});
+        assert_eq!(parse_workspace_edit(&unversioned)[0].0.version, None);
         // A resource operation (no `edits`) is skipped; null → empty.
         let rename_op = json!({"documentChanges": [{"kind": "rename", "oldUri": "file:///a.rs", "newUri": "file:///c.rs"}]});
         assert!(parse_workspace_edit(&rename_op).is_empty());
@@ -603,7 +633,7 @@ mod tests {
             "edit-only + command-only(x2) kept; empty dropped"
         );
         assert_eq!(actions[0].title, "Import Foo");
-        assert_eq!(actions[0].edit[0].0, "file:///a.rs");
+        assert_eq!(actions[0].edit[0].0.uri, "file:///a.rs");
         assert!(actions[0].command.is_none());
         assert_eq!(actions[1].command.as_ref().unwrap().0, "rust-analyzer.fmt");
         assert_eq!(actions[1].command.as_ref().unwrap().1.len(), 2); // arguments

@@ -23,6 +23,9 @@ use crate::input::Ex;
 use crate::lsp::{self, Diag, LspClient};
 
 mod sync_poll;
+mod workspace_edit;
+
+use workspace_edit::{apply_workspace_edit, report_workspace_edit, to_byte_edits};
 
 /// Where the coordinator's writes to the focused buffer go: the session records each resolved command in
 /// the trace and runs it (`dispatch::run_ex`, RFC-0020 R6).
@@ -67,12 +70,32 @@ enum LspKind {
     ExecuteCommand,
 }
 
+/// The document state a request was computed against: the buffer it was sent for and that buffer's
+/// revision as last synced to the server. An edit-bearing reply applies only while the buffer is still at
+/// this revision (#1927).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Origin {
+    doc: DocumentId,
+    rev: Revision,
+}
+
+impl Origin {
+    /// Whether the document is still open and unchanged since the request was sent.
+    fn is_current(self, ws: &Workspace) -> bool {
+        ws.document(self.doc)
+            .is_some_and(|d| d.revision() == self.rev)
+    }
+}
+
+/// A sent request awaiting its response: what it was for and the document state it was computed against.
+#[derive(Clone, Copy)]
+struct Pending {
+    kind: LspKind,
+    origin: Origin,
+}
+
 /// A stashed server `workspace/applyEdit`: `(serverKey, reply-id, per-file edits)`.
-type ServerEdit = (
-    String,
-    Value,
-    Vec<(String, Vec<lsp::protocol::LspTextEdit>)>,
-);
+type ServerEdit = (String, Value, Vec<lsp::protocol::FileEdit>);
 
 /// The open completion popup menu (pum): the parsed candidates and the highlighted index (F-014 #5). The
 /// typed prefix an accepted item replaces is recomputed at accept time, not stored (#1932).
@@ -98,7 +121,7 @@ pub(crate) struct LspCoordinator {
     lsp_tried: HashSet<String>,
     diagnostics: HashMap<DocumentId, Vec<Diag>>,
     /// Pending requests keyed by (server command, request id).
-    pending: HashMap<(String, i64), LspKind>,
+    pending: HashMap<(String, i64), Pending>,
     /// The transient hover panel (shown in the overlay slot; cleared on the next key).
     hover_panel: Option<Vec<String>>,
     /// The open completion pum (persists across frames until dismissed).
@@ -120,10 +143,13 @@ pub(crate) struct LspCoordinator {
     pending_resolve: Option<usize>,
     // Deferred results — set while polling (inside the frame's `spans` borrow) and drained AFTER render.
     goto_jump: Option<(String, u32, u32)>,
-    pending_edits: Vec<(BytePos, BytePos, String)>,
-    pending_rename: Vec<(String, Vec<lsp::protocol::LspTextEdit>)>,
+    /// A formatting reply's edits (UTF-16 positions), mapped to bytes when applied after render.
+    pending_format: Option<(Origin, Vec<lsp::protocol::LspTextEdit>)>,
+    pending_rename: Option<(Origin, Vec<lsp::protocol::FileEdit>)>,
     pending_refs: Option<Vec<(String, u32, u32)>>,
     pending_actions: Option<Vec<lsp::protocol::CodeAction>>,
+    /// The document state the code actions handed to the picker were computed against.
+    actions_origin: Option<Origin>,
     /// Server `workspace/applyEdit` requests to apply + reply after render.
     pending_server_edits: Vec<ServerEdit>,
 }
@@ -148,10 +174,11 @@ impl LspCoordinator {
             resolve_req: None,
             pending_resolve: None,
             goto_jump: None,
-            pending_edits: Vec::new(),
-            pending_rename: Vec::new(),
+            pending_format: None,
+            pending_rename: None,
             pending_refs: None,
             pending_actions: None,
+            actions_origin: None,
             pending_server_edits: Vec::new(),
         }
     }
@@ -191,12 +218,26 @@ impl LspCoordinator {
         Some((key, uri))
     }
 
-    /// Send a request to `key`'s client and record its pending kind; returns the request id (or `None` if
-    /// the client is gone).
-    fn send(&mut self, key: &str, method: &str, params: Value, kind: LspKind) -> Option<i64> {
+    /// Send a request about buffer `doc` to `key`'s client and record its pending kind with the revision of
+    /// `doc` the server last saw (the state the reply is computed against); returns the request id (or
+    /// `None` if the client is gone).
+    fn send(
+        &mut self,
+        key: &str,
+        method: &str,
+        params: Value,
+        kind: LspKind,
+        doc: DocumentId,
+    ) -> Option<i64> {
+        let rev = self
+            .lsp_docs
+            .get(&doc)
+            .map_or(Revision::ZERO, |(_, _, rev)| *rev);
         let client = self.lsp.get_mut(key)?;
         let rid = client.request(method, params);
-        self.pending.insert((key.to_string(), rid), kind);
+        let origin = Origin { doc, rev };
+        self.pending
+            .insert((key.to_string(), rid), Pending { kind, origin });
         Some(rid)
     }
 
@@ -217,6 +258,7 @@ impl LspCoordinator {
                 "textDocument/completion",
                 lsp::protocol::completion_params(&uri, line, ch),
                 LspKind::Completion(revision),
+                ws.focused_buffer(),
             );
             self.completion_doc = Some(ws.focused_buffer());
         }
@@ -351,32 +393,41 @@ impl LspCoordinator {
                 }
             }
         }
-        // Format edits: one Lsp-origin undo group.
-        if !self.pending_edits.is_empty() {
-            apply_lsp_edits(ws, rec, std::mem::take(&mut self.pending_edits));
-            status.info("formatted");
+        // Format edits: one Lsp-origin undo group — only into the buffer they were computed for, and only
+        // while it is unchanged since the request (a reply for a buffer since edited or left is dropped).
+        if let Some((origin, ledits)) = self.pending_format.take() {
+            if origin.doc != ws.focused_buffer() || !origin.is_current(ws) {
+                status.warn(STALE_FORMAT);
+            } else if !ledits.is_empty() {
+                let bytes = ws.focused().doc.bytes().to_vec();
+                apply_lsp_edits(ws, rec, to_byte_edits(&bytes, ledits));
+                status.info("formatted");
+            }
         }
-        // Rename across every affected file (the multi-file WorkspaceEdit apply, shared with code actions).
-        if !self.pending_rename.is_empty() {
-            let edit = std::mem::take(&mut self.pending_rename);
-            let tally = apply_workspace_edit(edit, ws, files, highlighters, rec);
-            report_workspace_edit("renamed", tally, status);
+        // Rename across every affected file (the multi-file WorkspaceEdit apply, shared with code actions),
+        // dropped whole when the buffer it was requested from changed since.
+        if let Some((origin, edit)) = self.pending_rename.take() {
+            if !origin.is_current(ws) {
+                status.warn(STALE_RENAME);
+            } else if !edit.is_empty() {
+                let done = apply_workspace_edit(edit, &self.lsp_docs, ws, files, highlighters, rec);
+                report_workspace_edit("renamed", &done, status);
+            }
         }
         // Server-initiated `workspace/applyEdit` (from an executeCommand): apply the TEXT edits as one
         // Lsp-origin transaction per file, then reply `{applied}` to the (blocked) server request. Trust:
         // text edits only (resource ops are already dropped by parse_workspace_edit), no process execution.
-        // An edit naming a file that is not local is skipped, and the reply says it was not fully applied.
+        // An entry naming a file that is not local, or a document that changed since, is skipped, and the
+        // reply says it was not fully applied.
         for (key, id, edit) in std::mem::take(&mut self.pending_server_edits) {
-            let mut reply = serde_json::json!({ "applied": !edit.is_empty() });
+            let mut reply = serde_json::json!({ "applied": false });
             if !edit.is_empty() {
-                let tally = apply_workspace_edit(edit, ws, files, highlighters, rec);
-                if tally.skipped > 0 {
-                    reply = serde_json::json!({
-                        "applied": false,
-                        "failureReason": format!("{} edited file(s) not local", tally.skipped),
-                    });
-                    report_workspace_edit("applied server edit", tally, status);
+                let done = apply_workspace_edit(edit, &self.lsp_docs, ws, files, highlighters, rec);
+                if let Some(reason) = done.failure_reason() {
+                    reply["failureReason"] = Value::from(reason);
+                    report_workspace_edit("applied server edit", &done, status);
                 } else {
+                    reply["applied"] = Value::Bool(true);
                     status.info("applied server edit");
                 }
             }
@@ -389,18 +440,32 @@ impl LspCoordinator {
     /// Whether [`LspCoordinator::apply_pending`] has an edit batch to apply (format edits, a rename, a
     /// server's `workspace/applyEdit`): the session syncs the journal before it (RFC-0023 §4).
     pub(crate) fn has_edit_batch(&self) -> bool {
-        !self.pending_edits.is_empty()
-            || !self.pending_rename.is_empty()
+        self.pending_format
+            .as_ref()
+            .is_some_and(|(_, e)| !e.is_empty())
+            || self
+                .pending_rename
+                .as_ref()
+                .is_some_and(|(_, e)| !e.is_empty())
             || self
                 .pending_server_edits
                 .iter()
                 .any(|(_, _, e)| !e.is_empty())
     }
 
-    /// Queue format edits as a server's formatting response does, for a test without a server.
+    /// Queue format edits for the focused buffer at its current revision, as a server's formatting
+    /// response does, for a test without a server.
     #[cfg(test)]
-    pub(crate) fn queue_format_edits(&mut self, edits: Vec<(BytePos, BytePos, String)>) {
-        self.pending_edits = edits;
+    pub(crate) fn queue_format_edits(
+        &mut self,
+        ws: &Workspace,
+        edits: Vec<lsp::protocol::LspTextEdit>,
+    ) {
+        let origin = Origin {
+            doc: ws.focused_buffer(),
+            rev: ws.focused().doc.revision(),
+        };
+        self.pending_format = Some((origin, edits));
     }
 
     /// The references locations resolved this frame (the loop opens its generic picker from these).
@@ -427,9 +492,26 @@ impl LspCoordinator {
         status: &mut Status,
         rec: Record<'_>,
     ) {
+        // The actions were computed against the buffer at request time; one picked after that buffer
+        // changed (or closed) would edit at stale positions, so it is dropped whole.
+        if self
+            .actions_origin
+            .take()
+            .is_some_and(|origin| !origin.is_current(ws))
+        {
+            status.warn(STALE_CODE_ACTION);
+            return;
+        }
         if !action.edit.is_empty() {
-            let tally = apply_workspace_edit(action.edit.clone(), ws, files, highlighters, rec);
-            report_workspace_edit("applied", tally, status);
+            let done = apply_workspace_edit(
+                action.edit.clone(),
+                &self.lsp_docs,
+                ws,
+                files,
+                highlighters,
+                rec,
+            );
+            report_workspace_edit("applied", &done, status);
         }
         if let Some((command, arguments)) = &action.command {
             if let Some((key_s, _uri)) = self.focused_server(ws, files) {
@@ -438,6 +520,7 @@ impl LspCoordinator {
                     "workspace/executeCommand",
                     serde_json::json!({ "command": command, "arguments": arguments }),
                     LspKind::ExecuteCommand,
+                    ws.focused_buffer(),
                 );
                 status.echo(format!("running: {}", action.title));
             }
@@ -606,6 +689,7 @@ impl LspCoordinator {
                 method,
                 lsp::protocol::position_params(&uri, line, ch),
                 if hover { LspKind::Hover } else { LspKind::Goto },
+                ws.focused_buffer(),
             );
             return true;
         }
@@ -646,6 +730,7 @@ impl LspCoordinator {
                     "textDocument/formatting",
                     lsp::protocol::formatting_params(&uri, 4, true),
                     LspKind::Format,
+                    ws.focused_buffer(),
                 );
                 status.echo("formatting…");
             }
@@ -657,6 +742,7 @@ impl LspCoordinator {
                     "textDocument/rename",
                     lsp::protocol::rename_params(&uri, line, ch, new_name),
                     LspKind::Rename,
+                    ws.focused_buffer(),
                 );
                 status.echo(format!("renaming → {new_name}…"));
             }
@@ -668,6 +754,7 @@ impl LspCoordinator {
                     "textDocument/references",
                     lsp::protocol::references_params(&uri, line, ch, true),
                     LspKind::References,
+                    ws.focused_buffer(),
                 );
                 status.echo("finding references…");
             }
@@ -699,6 +786,7 @@ impl LspCoordinator {
                     "textDocument/codeAction",
                     lsp::protocol::code_action_params(&uri, line, ch, Value::Array(ctx)),
                     LspKind::CodeAction,
+                    ws.focused_buffer(),
                 );
                 status.echo("finding code actions…");
             }
@@ -734,85 +822,10 @@ impl LspCoordinator {
     }
 }
 
-/// Apply a `WorkspaceEdit` (per-file UTF-16 `TextEdit`s) across every affected file, returning
-/// `(files, edits)` applied. Each file is focused in turn (reuse an open buffer, else open it), its edits
-/// are mapped to byte offsets against ITS OWN bytes, and applied as one `Lsp`-origin undo group; then the
-/// original buffer is refocused. Opened files are modified buffers the user saves. Shared by rename and
-/// code-action apply. Must run AFTER render (opening a buffer mutates `highlighters`). The edits to the
-/// buffer that was focused go through `rec` (the trace, RFC-0020 R6); a trace follows one document, so the
-/// edits to other files are applied without a record, as a cursor placed there is.
-fn apply_workspace_edit(
-    edit: Vec<(String, Vec<lsp::protocol::LspTextEdit>)>,
-    ws: &mut Workspace,
-    files: &mut Files,
-    highlighters: &mut Highlighters,
-    rec: Record<'_>,
-) -> EditTally {
-    let mut tally = EditTally::default();
-    if edit.is_empty() {
-        return tally;
-    }
-    let orig = ws.focused_buffer();
-    for (uri, ledits) in edit {
-        // A file that is not local (#1936) is skipped and counted, never resolved against the cwd.
-        let Some(path) = lsp::uri_to_path(&uri) else {
-            tally.skipped += 1;
-            continue;
-        };
-        let target = std::fs::canonicalize(&path).unwrap_or(path);
-        // The open helper reuses a buffer already holding the file (#848). A file it could not open
-        // (read error, or a recovery journal the user kept) is skipped rather than having its edits
-        // land in whatever buffer happens to be focused.
-        let opened = open_file_into_buffer(&target.display().to_string(), ws, files, highlighters);
-        if opened.id.is_none() {
-            continue;
-        }
-        let bytes = ws.focused().doc.bytes().to_vec();
-        let lines = lsp::model::LineStarts::new(&bytes);
-        let byte_edits: Vec<(BytePos, BytePos, String)> = ledits
-            .into_iter()
-            .map(|((sl, sc), (el, ec), text)| {
-                (
-                    BytePos(lines.lsp_pos_to_byte(sl, sc)),
-                    BytePos(lines.lsp_pos_to_byte(el, ec)),
-                    text,
-                )
-            })
-            .collect();
-        tally.edits += byte_edits.len();
-        if ws.focused_buffer() == orig {
-            apply_lsp_edits(ws, rec, byte_edits);
-        } else {
-            ws.apply_edits(&byte_edits, TransactionOrigin::Lsp);
-        }
-        tally.files += 1;
-    }
-    ws.focus_buffer(orig);
-    tally
-}
-
-/// What [`apply_workspace_edit`] did: the files and edits applied, and how many files it skipped because
-/// their URI does not name a local file.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-struct EditTally {
-    files: usize,
-    edits: usize,
-    skipped: usize,
-}
-
-/// Report a [`apply_workspace_edit`] result on the status line as `<verb>: N edit(s) across M file(s)`,
-/// as a warning naming the skipped files when any URI was not a local file.
-fn report_workspace_edit(verb: &str, t: EditTally, status: &mut Status) {
-    let done = format!("{verb}: {} edit(s) across {} file(s)", t.edits, t.files);
-    if t.skipped > 0 {
-        status.warn(format!(
-            "{done}; skipped {} file(s) not on the local file system",
-            t.skipped
-        ));
-    } else {
-        status.info(done);
-    }
-}
+/// Status shown when a reply is dropped because its buffer changed since the request (#1927).
+const STALE_FORMAT: &str = "formatting discarded: the buffer changed since the request";
+const STALE_RENAME: &str = "rename discarded: the buffer changed since the request";
+const STALE_CODE_ACTION: &str = "code action discarded: the buffer changed since the request";
 
 /// The status message for a server location whose URI does not name a local file.
 pub(crate) fn not_local_file(uri: &str) -> String {
@@ -832,6 +845,7 @@ fn identifier_prefix_len(snapshot: &[u8], cur: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use super::workspace_edit::EditOutcome;
     use super::*;
     use crate::app::dispatch::run_ex;
     use serde_json::json;
@@ -850,13 +864,20 @@ mod tests {
         let mut highlighters = Highlighters::new();
         let mut status = Status::default();
         let mut c = LspCoordinator::new(dir.to_path_buf(), true);
-        c.pending_rename = vec![
-            ("file://host/a.rs".to_string(), edit("bad")),
-            ("file://localhostfoo/a.rs".to_string(), edit("bad")),
-            ("http://a/b".to_string(), edit("bad")),
-            ("a.rs".to_string(), edit("bad")),
-            (lsp::path_to_uri(&local), edit("new")),
-        ];
+        let at = |uri: &str| lsp::protocol::EditTarget {
+            uri: uri.to_string(),
+            version: None,
+        };
+        c.pending_rename = Some((
+            origin_of(&ws, ws.focused_buffer()),
+            vec![
+                (at("file://host/a.rs"), edit("bad")),
+                (at("file://localhostfoo/a.rs"), edit("bad")),
+                (at("http://a/b"), edit("bad")),
+                (at("a.rs"), edit("bad")),
+                (at(&lsp::path_to_uri(&local)), edit("new")),
+            ],
+        ));
         let snapshot = ws.focused().doc.bytes().to_vec();
         let mut recorded = 0;
         c.apply_pending(
@@ -883,6 +904,34 @@ mod tests {
             status.text(),
             "renamed: 1 edit(s) across 1 file(s); skipped 4 file(s) not on the local file system"
         );
+    }
+
+    /// #1927 + #1936: files skipped for each cause are counted apart and each cause is named, in the status
+    /// note and in a server applyEdit's `failureReason`.
+    #[test]
+    fn edit_outcome_names_each_skip_cause() {
+        let both = EditOutcome {
+            files: 1,
+            edits: 2,
+            not_local: 3,
+            stale: 4,
+        };
+        assert_eq!(
+            both.skipped_note(),
+            "; skipped 3 file(s) not on the local file system; \
+             skipped 4 file(s) changed since the edit was computed"
+        );
+        assert_eq!(
+            both.failure_reason().as_deref(),
+            Some("3 edited file(s) not local; 4 document(s) changed since the edit was computed")
+        );
+        let clean = EditOutcome {
+            files: 1,
+            edits: 2,
+            ..EditOutcome::default()
+        };
+        assert_eq!(clean.skipped_note(), "");
+        assert_eq!(clean.failure_reason(), None);
     }
 
     fn item(label: &str) -> lsp::protocol::CompletionItem {
@@ -1305,5 +1354,162 @@ mod tests {
         assert!(c.trusted && status.contains("trusted"), "{status}");
         c.grant_trust(&mut status);
         assert_eq!(status, "workspace already trusted");
+    }
+
+    /// A file buffer at `path` registered in `files` (the file need not exist).
+    fn file_at(files: &mut Files, id: DocumentId, path: &str) {
+        files.insert(
+            id,
+            crate::app::dispatch::BufferFile {
+                path: PathBuf::from(path),
+                fmt: Default::default(),
+                read_only: false,
+                reloads: 0,
+                large: false,
+                swapfile: true,
+            },
+        );
+    }
+
+    /// Run `apply_pending` the way the session does after render, returning the status it left.
+    fn apply(c: &mut LspCoordinator, ws: &mut Workspace, files: &mut Files) -> Status {
+        let mut highlighters = Highlighters::new();
+        let mut status = Status::default();
+        let mut recorded = Vec::new();
+        let snapshot = ws.focused().doc.bytes().to_vec();
+        c.apply_pending(
+            ws,
+            files,
+            &mut highlighters,
+            &snapshot,
+            &mut status,
+            &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+        );
+        status
+    }
+
+    fn origin_of(ws: &Workspace, doc: DocumentId) -> Origin {
+        Origin {
+            doc,
+            rev: ws.document(doc).unwrap().revision(),
+        }
+    }
+
+    /// #1927: a formatting reply computed for buffer A that arrives while buffer B is focused changes
+    /// neither buffer; the same reply with A focused and unchanged applies.
+    #[test]
+    fn format_reply_for_another_buffer_changes_neither() {
+        let mut ws = Workspace::new(&b"fn a() {}\n"[..]);
+        let mut files = Files::new();
+        let a = ws.focused_buffer();
+        let b = ws.add_buffer(&b"fn b() {}\n"[..], None);
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let edit = vec![((0, 0), (0, 0), "// f\n".to_string())];
+
+        c.pending_format = Some((origin_of(&ws, a), edit.clone()));
+        ws.focus_buffer(b);
+        assert!(c.has_edit_batch());
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert!(status.contains("discarded"), "{status}");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"fn a() {}\n");
+        assert_eq!(ws.document(b).unwrap().bytes(), b"fn b() {}\n");
+
+        // Control: the reply applies to the buffer it was computed for while that buffer is unchanged.
+        ws.focus_buffer(a);
+        c.pending_format = Some((origin_of(&ws, a), edit));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(status, "formatted");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"// f\nfn a() {}\n");
+    }
+
+    /// #1927: a formatting reply that arrives after the user edited the same buffer is dropped, so the
+    /// typed text survives instead of being overwritten at the old offsets.
+    #[test]
+    fn format_reply_after_an_edit_is_dropped() {
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut files = Files::new();
+        let a = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        // The server's reply replaces `main` (bytes 3..7) — computed before the user typed.
+        c.pending_format = Some((
+            origin_of(&ws, a),
+            vec![((0, 3), (0, 7), "start".to_string())],
+        ));
+        let typed = vec![(BytePos(0), BytePos(0), "pub ".to_string())];
+        assert!(ws.apply_edits(&typed, TransactionOrigin::UserInput));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert!(status.contains("discarded"), "{status}");
+        assert_eq!(ws.focused().doc.bytes(), b"pub fn main() {}\n");
+    }
+
+    /// #1927: a rename reply whose `documentChanges` entry names a version other than the one last sent for
+    /// that document skips that entry (and says so), while an entry at the current version applies; a rename
+    /// reply computed before an edit to its buffer, and a code action picked after one, are dropped whole.
+    #[test]
+    fn stale_document_changes_entries_and_replies_are_skipped() {
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let mut files = Files::new();
+        let a = ws.focused_buffer();
+        let b = ws.add_buffer(&b"use x;\n"[..], None);
+        file_at(&mut files, a, "/nonexistent-ruse-1927/a.rs");
+        file_at(&mut files, b, "/nonexistent-ruse-1927/b.rs");
+        let uri_a = lsp::path_to_uri(std::path::Path::new("/nonexistent-ruse-1927/a.rs"));
+        let uri_b = lsp::path_to_uri(std::path::Path::new("/nonexistent-ruse-1927/b.rs"));
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-1927"), true);
+        // The versions last sent: A at 3, B at 2, each at the buffer's current revision.
+        c.lsp_docs
+            .insert(a, (uri_a.clone(), 3, ws.document(a).unwrap().revision()));
+        c.lsp_docs
+            .insert(b, (uri_b.clone(), 2, ws.document(b).unwrap().revision()));
+        let target = |uri: &str, version| lsp::protocol::EditTarget {
+            uri: uri.to_string(),
+            version: Some(version),
+        };
+        let rename_x = |line_char: u32| vec![((0, line_char), (0, line_char + 1), "y".to_string())];
+        let edit = vec![
+            (target(&uri_a, 3), rename_x(4)),
+            (target(&uri_b, 1), rename_x(4)), // B is at version 2 now: stale
+        ];
+
+        c.pending_rename = Some((origin_of(&ws, a), edit.clone()));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert!(status.contains("skipped 1 file(s)"), "{status}");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let y = 1;\n");
+        assert_eq!(
+            ws.document(b).unwrap().bytes(),
+            b"use x;\n",
+            "stale entry skipped"
+        );
+        assert_eq!(ws.focused_buffer(), a, "the original buffer stays focused");
+
+        // A rename reply requested before the buffer changed is dropped whole.
+        let before = origin_of(&ws, a);
+        let typed = vec![(BytePos(0), BytePos(0), "// \n".to_string())];
+        assert!(ws.apply_edits(&typed, TransactionOrigin::UserInput));
+        c.pending_rename = Some((before, edit));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert!(status.contains("rename discarded"), "{status}");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"// \nlet y = 1;\n");
+
+        // A code action computed before that edit is dropped when picked.
+        c.actions_origin = Some(before);
+        let action = lsp::protocol::CodeAction {
+            title: "Rename".into(),
+            edit: vec![(target(&uri_a, 3), rename_x(4))],
+            command: None,
+        };
+        let mut highlighters = Highlighters::new();
+        let mut status = Status::default();
+        let mut recorded = Vec::new();
+        c.apply_code_action(
+            &action,
+            &mut ws,
+            &mut files,
+            &mut highlighters,
+            &mut status,
+            &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+        );
+        assert!(status.contains("code action discarded"), "{status}");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"// \nlet y = 1;\n");
     }
 }

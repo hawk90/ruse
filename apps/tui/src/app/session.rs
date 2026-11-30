@@ -670,7 +670,7 @@ mod journal_tests {
         assert!(s.ed.ws.apply_edits(&typed, TransactionOrigin::UserInput));
         assert!(!j.path_for(&file).exists(), "nothing is due yet");
         s.lsp
-            .queue_format_edits(vec![(BytePos(0), BytePos(0), "// f\n".to_string())]);
+            .queue_format_edits(&s.ed.ws, vec![((0, 0), (0, 0), "// f\n".to_string())]);
         let frame = s.pre_frame(80, 24);
         s.post_render(&frame);
         assert_eq!(
