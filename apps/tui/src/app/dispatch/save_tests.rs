@@ -20,25 +20,26 @@ fn write_report_tags_follow_nvim() {
         disk: vec![0; disk],
         noeol,
     };
+    let shm = crate::app::shortmess::Shortmess::default();
     assert_eq!(
-        write_report("f", false, &enc(b"a\n", 2, false), "written", unix),
+        write_report("f", false, &enc(b"a\n", 2, false), false, unix, &shm),
         "\"f\" 1L, 2B written"
     );
     assert_eq!(
-        write_report("f", false, &enc(b"a\n", 1, true), "written", unix),
+        write_report("f", false, &enc(b"a\n", 1, true), false, unix, &shm),
         "\"f\" [noeol] 1L, 1B written"
     );
     // RFC-0024: one empty line without 'endofline' is a line and zero bytes; the emptied buffer is none.
     assert_eq!(
-        write_report("f", false, &enc(b"\n", 0, true), "written", unix),
+        write_report("f", false, &enc(b"\n", 0, true), false, unix, &shm),
         "\"f\" [noeol] 1L, 0B written"
     );
     assert_eq!(
-        write_report("f", false, &enc(b"", 0, false), "written", unix),
+        write_report("f", false, &enc(b"", 0, false), false, unix, &shm),
         "\"f\" 0L, 0B written"
     );
     assert_eq!(
-        write_report("f", true, &enc(b"a\n", 3, false), "written", dos),
+        write_report("f", true, &enc(b"a\n", 3, false), false, dos, &shm),
         "\"f\" [New][dos] 1L, 3B written"
     );
     assert_eq!(
@@ -46,11 +47,12 @@ fn write_report_tags_follow_nvim() {
             "f",
             false,
             &enc(b"a\n", 1, true),
-            "written",
+            false,
             FileFormat {
                 eol: Eol::Cr,
                 ..unix
-            }
+            },
+            &shm,
         ),
         "\"f\" [noeol][mac] 1L, 1B written"
     );
@@ -59,7 +61,7 @@ fn write_report_tags_follow_nvim() {
         ..dos
     };
     assert_eq!(
-        write_report("f", false, &enc(b"a\n", 2, false), "written", bin),
+        write_report("f", false, &enc(b"a\n", 2, false), false, bin, &shm),
         "\"f\" 1L, 2B written"
     );
 }

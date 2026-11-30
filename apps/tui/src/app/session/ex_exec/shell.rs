@@ -37,7 +37,8 @@ impl Session {
                     // buffer's format is applied on save (#860).
                     let clean = persist::encoding::FileFormat::normalize(&raw);
                     let n = read_text(ws, recorded, addr, clean.to_vec(), false);
-                    status.echo(format!("\"{path}\" {n}L, {}B", raw.len()));
+                    let size = files.shortmess.lines_bytes(n, raw.len());
+                    status.echo(format!("\"{path}\" {size}"));
                 }
                 Err(e) => {
                     crate::log::open_failed("read", std::path::Path::new(&path), &e);

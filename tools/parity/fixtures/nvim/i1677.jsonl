@@ -1,0 +1,12 @@
+# #1677: 'shortmess' (RFC-0027 slice 2). The state oracle sees the E-number and the state, not the message
+# text: E539 for a character that is no flag, every nvim flag taken (the removed f i n x too), and `+=`, `-=`
+# as a flag list. The messages each flag shortens (`:w`, `:e`, CTRL-G, `:r`, `/` wrapping) were captured
+# from `nvim --clean` in an 80x24 tmux PTY and are asserted by apps/tui/tests/pty_shortmess.rs.
+{"name": "shortmess_1677_e539", "lines": ["abc"], "keys": ":set shm=z<CR>"}
+{"name": "shortmess_1677_e539_add", "lines": ["abc"], "keys": ":set shm+=lz<CR>"}
+{"name": "shortmess_1677_e539_comma", "lines": ["abc"], "keys": ":set shm=,<CR>"}
+{"name": "shortmess_1677_every_flag", "lines": ["abc"], "keys": ":set shm=lmrwaoOstTWAIcqFSCfinx<CR>"}
+{"name": "shortmess_1677_add_sub", "lines": ["abc"], "keys": ":set shm+=I shm-=F shm^=W<CR>"}
+{"name": "shortmess_1677_search_wrap", "lines": ["foo", "bar", "foo"], "keys": "G/foo<CR>"}
+{"name": "shortmess_1677_search_wrap_s", "lines": ["foo", "bar", "foo"], "keys": "G/foo<CR>", "setup": "set shm+=s"}
+{"name": "shortmess_1677_search_wrap_top_s", "lines": ["foo", "bar", "foo"], "keys": "?bar<CR>?bar<CR>", "setup": "set shm+=s shm-=S"}

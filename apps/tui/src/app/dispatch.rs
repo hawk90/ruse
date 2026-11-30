@@ -10,8 +10,8 @@ mod save;
 
 pub(crate) use files::{BufferFile, Files, ReadOnly, E45};
 pub(crate) use labels::{
-    buffer_list_line, focused_buffer_label, invalid_command_msg, match_count_message,
-    regex_error_msg, substituted_message,
+    buffer_list_line, enter_message, invalid_command_msg, match_count_message, regex_error_msg,
+    substituted_message,
 };
 pub(crate) use open::{
     apply_recovery, attach_file, buffer_for_path, mark_large, open_file_into_buffer, open_file_with,

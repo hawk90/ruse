@@ -61,7 +61,7 @@ pub(crate) fn open_file_with(
     if let Some(id) = buffer_for_path(files, &p) {
         ws.focus_buffer(id);
         return Opened {
-            status: Msg::echo(format!("\"{file}\" (already open)")),
+            status: super::enter_message(ws, files),
             id: Some(id),
         };
     }
@@ -125,12 +125,20 @@ pub(crate) fn open_file_with(
         apply_recovery(ws, rec, &mut Vec::new());
         ws.place_focused_cursor(BytePos(0));
     }
-    // A file message: shown, not kept (nvim's `:e` message is not in `:messages`).
-    let status = Msg::echo(match note {
-        Some(note) => format!("\"{file}\" {note}"),
-        None if new => format!("\"{file}\" [New]"),
-        None => format!("\"{file}\" {} bytes", raw.len()),
-    });
+    // A file message: shown, not kept (nvim's `:e` message is not in `:messages`). A recovery's note is
+    // shown whatever `'shortmess'` says; the file info is nvim's, and none under `F`.
+    let status = match note {
+        Some(note) => Msg::echo(format!("\"{file}\" {note}")),
+        None => crate::app::file_cmds::edit_message(
+            file,
+            &raw,
+            ws.focused().doc.bytes(),
+            f,
+            new,
+            read_only,
+            &files.shortmess,
+        ),
+    };
     persist::disk::saw(&p, &raw);
     attach_file(files, highlighters, id, p, f);
     mark_large(files, highlighters, id, raw.len());

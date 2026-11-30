@@ -52,7 +52,9 @@ fn readonly_mode_covers_files_opened_later() {
     ed.keys_then_wait_for(":e g.txt\r", "g.txt [RO]");
     // `:set noro` resets the focused g.txt and ends the readonly mode.
     ed.keys(":set noro\r:e! f.txt\r");
-    ed.keys_then_wait_for(":e g.txt\r", "\"g.txt\"");
+    // `'shortmess'` `F` gives no file message: the bar names the buffer.
+    ed.keys(":e g.txt\r");
+    ed.wait_for_row("NORMAL  g.txt");
     assert_eq!(ed.rows()[22], "NORMAL  g.txt");
     ed.keys(":qa\r");
     assert_eq!(ed.exit_status(), 0);

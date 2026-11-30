@@ -1,8 +1,9 @@
 //! Applying a `:set` value: type checks, `+=`/`-=`/`^=`, and validation. Split from `set_cmd.rs` (#1388).
 
 use super::{
-    backupcopy_valid, foldopen_valid, messagesopt_history, AssignOp, Cow, ListKind, Opt, OptDef,
-    OptKind, OptVal, RawVal, TextCheck, E474, FILE_FORMATS, INT_MAX, INT_MIN,
+    backupcopy_valid, foldopen_valid, messagesopt_history, shortmess_check, AssignOp, Cow,
+    ListKind, Opt, OptDef, OptKind, OptVal, RawVal, TextCheck, E474, FILE_FORMATS, INT_MAX,
+    INT_MIN,
 };
 
 /// Why a value cannot be assigned to an option (the message prefix; the argument text follows it).
@@ -127,6 +128,7 @@ pub fn assign_value(
                         Err(ValueError::Invalid)
                     };
                 }
+                TextCheck::ShortMess => shortmess_check(&new),
                 TextCheck::MessagesOpt => {
                     return messagesopt_history(&new)
                         .map(|_| OptVal::Text(Cow::Owned(new)))

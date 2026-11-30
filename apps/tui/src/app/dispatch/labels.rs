@@ -4,16 +4,21 @@ use ruse_core::Workspace;
 
 use crate::app::messages::Msg;
 
-/// A short label for the focused buffer (name + `[+]` when modified) — the status after `:b`/`:bn`/`:bp`.
-pub(crate) fn focused_buffer_label(ws: &Workspace) -> String {
+/// The message for entering the focused buffer when it is already loaded (`:b`, `:bn`, `:e #`, CTRL-^):
+/// none under `'shortmess'` `F` (the default), else CTRL-G's file info, as nvim v0.12.6 gives them.
+pub(crate) fn enter_message(ws: &Workspace, files: &super::Files) -> Msg {
+    if files.shortmess.has('F') {
+        return Msg::echo("");
+    }
     let id = ws.focused_buffer();
-    let name = ws.buffer_name(id).unwrap_or("[No Name]");
-    let dirty = if ws.focused().doc.is_modified() {
-        " [+]"
-    } else {
-        ""
-    };
-    format!("buffer {}: {name}{dirty}", id.0)
+    let pane = ws.focused();
+    Msg::echo(files.shortmess.file_info(
+        ws.buffer_name(id),
+        pane.doc.is_modified(),
+        files.get(&id).is_some_and(|bf| bf.read_only),
+        pane.doc.bytes(),
+        pane.view.cursor(),
+    ))
 }
 
 /// The one-line `:ls` buffer list: `1%a name  2  # other  3 + scratch …` (`%`=current, `#`=alternate,

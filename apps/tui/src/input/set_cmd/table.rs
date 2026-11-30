@@ -84,6 +84,8 @@ pub enum Opt {
     Report,
     /// `'cmdheight'`: the message rows below the bar (RFC-0027 §1); 0 shares the bar's row.
     CmdHeight,
+    /// `'shortmess'`: the flags that shorten or drop a message (RFC-0027 §2, `app/shortmess.rs`).
+    ShortMess,
     /// The write options (#619): `app/write_opts.rs` holds their values.
     Backup,
     BackupCopy,
@@ -196,6 +198,8 @@ pub enum TextCheck {
     FileFormats,
     /// `'shellredir'`: a `%` starts `%%` or `%s`, and `%s` comes once at most (`E1577`, #1815).
     ShellRedir,
+    /// `'shortmess'`: nvim's flags only (`E539`).
+    ShortMess,
 }
 
 /// An option's type, with its value rules.
@@ -297,6 +301,24 @@ pub fn backupcopy_valid(value: &str) -> bool {
         }
     }
     method == 1
+}
+
+/// nvim's default `'shortmess'` (RFC-0027 §2; `app/shortmess.rs` reads the flags).
+pub const SHORTMESS: &str = "ltToOCF";
+
+/// Every `'shortmess'` flag nvim v0.12.6 takes: `vim.o.shortmess = c` succeeds for exactly these printable
+/// characters (the removed `f i n x` too).
+pub const SHORTMESS_FLAGS: &str = "ACFIOSTWacfilmnoqrstwx";
+
+/// `E539` for the first character of a `'shortmess'` value that is no flag, as nvim's check gives it.
+///
+/// # Errors
+/// [`ruse_core::editor::OptionValueError::IllegalChar`] for that character.
+pub fn shortmess_check(value: &str) -> Result<(), ruse_core::editor::OptionValueError> {
+    match value.chars().find(|c| !SHORTMESS_FLAGS.contains(*c)) {
+        Some(c) => Err(ruse_core::editor::OptionValueError::IllegalChar(c)),
+        None => Ok(()),
+    }
 }
 
 /// nvim's default `'messagesopt'`.
@@ -1047,6 +1069,18 @@ pub const OPTIONS: &[OptDef] = &[
         },
         OptVal::text(MESSAGESOPT),
         OptVal::text(MESSAGESOPT),
+        Locality::Global,
+    ),
+    def(
+        Opt::ShortMess,
+        "shortmess",
+        "shm",
+        OptKind::Text {
+            list: ListKind::Flags,
+            check: TextCheck::ShortMess,
+        },
+        OptVal::text(SHORTMESS),
+        OptVal::text(SHORTMESS),
         Locality::Global,
     ),
     def(
