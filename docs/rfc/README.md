@@ -38,8 +38,6 @@ row says which decision did it. Each RFC is in exactly one row below.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0033](proposed/RFC-0033-ex-command-line-front-end.md) | A table-driven Ex command-line front end generated from nvim's ex_cmds.lua | D-074 (drafted in the RFC) | maintainer review; D-074 is added to `spec/DECISIONS.md` on acceptance | [input-engine](../design/input-engine.md), [command-engine §7.3](../design/command-engine.md) |
-
 ## Accepted
 
 | RFC | Title | Decisions | Note | Design detail |
@@ -73,6 +71,7 @@ row says which decision did it. Each RFC is in exactly one row below.
 | [RFC-0028](accepted/RFC-0028-trace-exact-text-and-result-hash.md) | Exact free text and a result hash in the trace (amends RFC-0020) | D-069 | approved 2026-11-28 | [command-engine §7.3](../design/command-engine.md) |
 | [RFC-0029](accepted/RFC-0029-spec-test-links.md) | Acceptance criteria and capabilities are linked to the tests that prove them | D-070 | approved 2026-11-28 | [spec-validate](../operations/spec-validate.md) |
 | [RFC-0032](accepted/RFC-0032-cmdline-completion.md) | Command-line completion: extend the Ex completer, extract a shared engine when the minibuffer needs it | D-073 | approved 2026-11-30 | [input-engine](../design/input-engine.md) |
+| [RFC-0033](accepted/RFC-0033-ex-command-line-front-end.md) | A table-driven Ex command-line front end generated from nvim's ex_cmds.lua | D-074 | approved 2026-11-30; lands in slices 1a–5 and F | [input-engine](../design/input-engine.md), [command-engine §7.3](../design/command-engine.md) |
 
 ## Rejected (do-not-relitigate)
 

@@ -1229,3 +1229,31 @@ related:
   needs completion outside `apps/tui`.
 - Refs: [RFC-0032](../docs/rfc/accepted/RFC-0032-cmdline-completion.md), D-039, D-063, D-069, #613, #1108,
   #1963, #1642.
+
+## D-074 — Ex command lines are parsed by a front end over a table generated from nvim's ex_cmds.lua · decided (design)
+- **Decision:** ruse parses a `:` line one command at a time, as nvim's `do_one_cmd` does: modifiers (all 24 of
+  `cmdmods`), range text, command lookup, bang, and an argument whose `|`/`"` boundary comes from the command's
+  flags (`TRLBAR`, `NOTRLCOM`, `CTRLV`, `usefilter`, nvim's own-bar commands). The rest of the line is parsed only
+  after the command has run, and each nesting level (`:normal`, `:g`) keeps its own rest. Command lookup follows
+  `find_ex_command` over all 557 commands of the pinned `ex_cmds.lua` (first match in table order,
+  `one_letter_cmd`, `d{l,p}`). The table (order, flags, addr_type, `fullcommand()`-checked minimum abbreviation)
+  is extracted into the census inventory, and a generated `ex_table.rs` in `apps/tui/src/input/` is checked in.
+  `gov check ex_table_sync` fails when that file is stale. ruse's own commands (`RUSE_COMMANDS`) match by exact
+  spelling and must not resolve in the pinned table. The front end is pure (`input/`) and walks chars, not bytes.
+  Range resolution and execution stay in `app/`, and the document changes only through `ExCmd`/`Command`
+  transactions. A known-but-unimplemented command reports `E492`, quoting the line after the modifiers.
+  Measurements and options: [RFC-0033](../docs/rfc/accepted/RFC-0033-ex-command-line-front-end.md).
+- **Accepted by the maintainer 2026-11-30.** Left open for the slices that need them:
+  - whether E492 for a known-but-unimplemented command gets a "not implemented in ruse" suffix (5B);
+  - bare `:r`;
+  - `:tab` and `:tcd` while ruse has no tab pages;
+  - whether the census slice runs before slice 2.
+- **Rollout:** slices 1a (table, resolver; no behavior change), 1b (lazy `|`, `"` comments, address-only lines),
+  2 (modifiers), 3a/3b (argument contract from flags, address types, missing argument forms), 4a/4b (missing text
+  commands), 5 (census classification of `ex_command`), F (#610 file arguments on the front end). Each slice is
+  guarded by a differential test against the legacy pipeline, which is kept as `#[cfg(test)] mod legacy` for one
+  milestone. Going back to the hand-maintained table is possible only before slice 3a.
+- **Re-evaluate if:** nvim changes `find_ex_command` or the `ex_cmds.lua` format; user or plugin commands are
+  admitted (D-039 lifted); a second Ex upstream becomes a parity target.
+- Refs: [RFC-0033](../docs/rfc/accepted/RFC-0033-ex-command-line-front-end.md), #609, #610, #613, #1642,
+  #1964, D-043, D-061 (RFC-0020), F-026, F-008, F-009.

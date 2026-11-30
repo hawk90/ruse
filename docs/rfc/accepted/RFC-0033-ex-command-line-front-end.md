@@ -11,8 +11,9 @@ summary: >
   comes from the command's flags. The stage parses one command at a time and stays pure (string in, struct
   out), and #610's file-argument work lands on it too.
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
+  - ../../../spec/DECISIONS.md
   - ../../../spec/PRD.yaml
   - ../../../spec/parity/upstreams.yaml
   - ../../../spec/parity/inventory/neovim/ex_command.yaml
@@ -24,10 +25,10 @@ related:
 
 # RFC-0033: A table-driven Ex command-line front end generated from nvim's ex_cmds.lua
 
-- **Status:** proposed
+- **Status:** accepted: D-074 decided (design), accepted by the maintainer 2026-11-30
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-11-30
-- **Decision link:** D-074 (draft in [§ D-record draft](#d-record-draft); not yet in `spec/DECISIONS.md`)
+- **Decision link:** [D-074](../../../spec/DECISIONS.md) (decided; recorded from [§ D-record draft](#d-record-draft))
 - **Issues:** #609 (abbreviations, arguments, modifiers; 72 census items), #610 (file write/open variants and
   filename expansion; 27 census items, landing place in [§ Slice F](#slice-f-610-file-arguments-on-the-front-end))
 
@@ -721,7 +722,7 @@ plus per-command code). It gains nothing over B and loses C1/C2.
 
 ## D-record draft
 
-To be added to `spec/DECISIONS.md` when this RFC is accepted. It is not added in this PR.
+Recorded in `spec/DECISIONS.md` as D-074 on acceptance (2026-11-30); the text there is authoritative.
 
 ```markdown
 ## D-074 — Ex command lines are parsed by a front end over a table generated from nvim's ex_cmds.lua · open
