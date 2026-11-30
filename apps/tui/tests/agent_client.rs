@@ -83,3 +83,23 @@ fn client_writes_stats_and_lists_through_the_agent() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A transport that starts but never runs the agent (here `sleep`, standing in for an `ssh` session whose
+/// remote command never answers) fails the handshake with `TimedOut` within the deadline instead of blocking.
+#[cfg(unix)]
+#[test]
+fn a_peer_that_never_replies_fails_the_handshake_with_timed_out() {
+    use std::time::{Duration, Instant};
+    let mut cmd = Command::new("sleep");
+    cmd.arg("30");
+    let t = Instant::now();
+    let err = AgentClient::spawn_with_timeout(cmd, &["fs.readFile"], Duration::from_millis(200))
+        .err()
+        .expect("a silent peer must not connect");
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert!(
+        t.elapsed() < Duration::from_secs(10),
+        "returned promptly: {:?}",
+        t.elapsed()
+    );
+}
