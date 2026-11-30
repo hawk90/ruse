@@ -373,6 +373,8 @@ struct Painter {
     /// Inside tmux the graphics escapes are wrapped so tmux forwards them (needs `allow-passthrough on`).
     in_tmux: bool,
     resident: HashSet<graphics::ImageId>,
+    /// The image files read so far, cached per path while unchanged (#1920).
+    image_files: crate::image_files::ImageFiles,
     last_paint: std::time::Instant,
 }
 
@@ -388,6 +390,7 @@ impl Painter {
             image_rows: if has_graphics { 12 } else { 2 },
             in_tmux: std::env::var_os("TMUX").is_some(),
             resident: HashSet::new(),
+            image_files: crate::image_files::ImageFiles::default(),
             last_paint: std::time::Instant::now(),
         }
     }
@@ -476,9 +479,9 @@ impl Painter {
         s.lsp
             .sync_and_poll(&s.ed.ws, &s.ed.files, revision, snapshot, &mut s.ed.status);
         let focus_diags = s.lsp.diagnostics_for(s.ed.ws.focused_buffer());
-        // F-031 3b-2c: read each visible image's pixel dimensions (IHDR only) so render can size it to its
-        // natural aspect and centre it. Cheap — only the 24-byte header, only when graphics are on.
-        let image_dims = read_image_dims(self.has_graphics, virt_lines);
+        // F-031 3b-2c: each visible image's pixel dimensions so render can size it to its natural aspect
+        // and centre it. Only when graphics are on, and only regular files, read once while unchanged.
+        let image_dims = read_image_dims(self.has_graphics, virt_lines, &mut self.image_files);
         // A mid-session recovery prompt (#859) cleared the terminal: repaint every cell this frame.
         if crate::ui::prompts::take_screen_clobbered() {
             self.prev_frame = screen::Screen::new(0, 0);
@@ -538,15 +541,13 @@ impl Painter {
         // F-031 slice 3b-2b: the graphics pass — after the cell flush, draw real pixels for the focused
         // pane's image blocks on a graphics-capable terminal (else the placeholder painted above stands).
         if self.has_graphics {
-            let read_png = |path: &str| -> Option<Vec<u8>> {
-                let meta = std::fs::metadata(path).ok()?;
-                if meta.len() > (16 << 20) {
-                    return None; // coarse decode-bomb / runaway guard (16 MiB)
-                }
-                let bytes = std::fs::read(path).ok()?;
-                graphics::png_dimensions(&bytes).is_some().then_some(bytes)
-            };
-            graphics::graphics_pass(out, &images, &mut self.resident, self.in_tmux, read_png)?;
+            let files = &mut self.image_files;
+            let read_png = |path: &str| files.take_png(path);
+            let sent =
+                graphics::graphics_pass(out, &images, &mut self.resident, self.in_tmux, read_png);
+            // Bytes no transmit took (a resident image's) are not kept past the frame.
+            self.image_files.release();
+            sent?;
         }
         Ok(())
     }
@@ -784,24 +785,22 @@ fn visible_byte_range(
     }
 }
 
-/// Read each on-screen virtual image's pixel dimensions from its PNG IHDR (the 24-byte header only), so the
-/// renderer can size it to its natural aspect. Cheap and only when the terminal is graphics-capable; a
-/// missing/invalid file is silently skipped. Pure over the virt-line set (lifted out of the `run` loop).
+/// Each on-screen virtual image's pixel dimensions from its PNG IHDR, so the renderer can size it to its
+/// natural aspect. Only when the terminal is graphics-capable; a missing, non-regular or invalid file is
+/// skipped and keeps its placeholder. `files` reads each path once while it is unchanged (#1920).
 fn read_image_dims(
     has_graphics: bool,
     virt_lines: &[highlight::VirtLine],
+    files: &mut crate::image_files::ImageFiles,
 ) -> HashMap<String, (u32, u32)> {
     if !has_graphics {
         return HashMap::new();
     }
-    use std::io::Read;
     virt_lines
         .iter()
         .filter_map(|v| {
             let p = v.path.as_ref()?;
-            let mut hdr = [0u8; 24];
-            std::fs::File::open(p).ok()?.read_exact(&mut hdr).ok()?;
-            graphics::png_dimensions(&hdr).map(|d| (p.clone(), d))
+            files.dims(p).map(|d| (p.clone(), d))
         })
         .collect()
 }
