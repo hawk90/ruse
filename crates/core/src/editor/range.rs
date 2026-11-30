@@ -522,6 +522,9 @@ pub(crate) fn cluster_cells(b: &[u8], i: usize, le: usize, v: usize, ts: Tabs) -
 fn grapheme_end(b: &[u8], i: usize, le: usize) -> usize {
     use unicode_segmentation::GraphemeCursor;
     let le = le.min(b.len()).max(i + 1);
+    if let Some(end) = lone_char_end(b, i, le) {
+        return end;
+    }
     let mut window = 8; // two 4-byte characters: most clusters end inside it
     loop {
         let end = (i + window).min(le);
@@ -545,6 +548,28 @@ fn grapheme_end(b: &[u8], i: usize, le: usize) -> usize {
             _ => window *= 2,
         }
     }
+}
+
+/// The end of a cluster that is one non-ASCII char followed by an ASCII byte (or the line's end), told
+/// without the segmenter (#1643): a CJK, Hangul, Latin or Cyrillic char before punctuation or a space. UAX#29
+/// keeps an ASCII char out of the cluster before it unless that is a Prepend char (GB9b): ASCII is no
+/// Extend, SpacingMark, ZWJ, Hangul jamo, Regional Indicator or Extended_Pictographic, and a control breaks
+/// (GB5). Only blocks with no Prepend char take this path; `lone_char_end_agrees` checks each against the
+/// segmenter. `None` sends everything else to it.
+fn lone_char_end(b: &[u8], i: usize, le: usize) -> Option<usize> {
+    let w = motion::char_len_at(b, i).filter(|&w| w > 1)?;
+    let end = i + w;
+    if end > le || (end < le && b[end] >= 0x80) {
+        return None;
+    }
+    let c = std::str::from_utf8(&b[i..end]).ok()?.chars().next()?;
+    no_prepend(c).then_some(end)
+}
+
+/// Whether `c` lies in a block holding no grapheme Prepend char: below the Arabic block, or Hangul through
+/// the CJK, Hangul syllable and compatibility blocks.
+fn no_prepend(c: char) -> bool {
+    matches!(u32::from(c), 0x80..0x600 | 0x1100..0xD800 | 0xF900..0x10000)
 }
 
 /// The virtual columns `[start, end]` (inclusive) the cluster at `pos` covers on its line; at the line end
@@ -893,6 +918,30 @@ pub(crate) fn advance_graphemes(b: &[u8], from: usize, count: u32, limit: usize)
 #[cfg(test)]
 mod grapheme_end_tests {
     use super::*;
+
+    /// #1643: every char `lone_char_end` measures without the segmenter ends its cluster before an ASCII
+    /// char, a control, a CR and the line's end, as the segmenter says.
+    #[test]
+    fn lone_char_end_agrees() {
+        use unicode_segmentation::GraphemeCursor;
+        for c in (0x80..0x11_0000)
+            .filter_map(char::from_u32)
+            .filter(|&c| no_prepend(c))
+        {
+            for next in ["", "a", "\u{1}", "\r"] {
+                let s = format!("{c}{next}");
+                let mut gc = GraphemeCursor::new(0, s.len(), true);
+                let want = gc.next_boundary(&s, 0).unwrap().unwrap();
+                assert_eq!(want, c.len_utf8(), "{c:?} then {next:?}");
+                let b = s.as_bytes();
+                assert_eq!(
+                    lone_char_end(b, 0, b.len()),
+                    Some(want),
+                    "{c:?} then {next:?}"
+                );
+            }
+        }
+    }
 
     /// #1163: measuring a long line with tabs under 'vartabstop' against plain 'tabstop':
     /// `cargo test -p ruse-core vts_long_line_cost -- --ignored --nocapture`.
