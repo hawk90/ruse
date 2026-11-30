@@ -812,7 +812,11 @@ features:
     # its bytes as those bytes, a conversion error (nvim's cp932 reads 87 90 as ≒ and writes 81 E0), and a
     # forced read whose kept bytes would not write back is not converted at all; :set fenc back to the read
     # value does not unmodify the buffer (as 'fileformat' today); a conversion error does not set 'readonly'
-    # (nvim does: its ? would change the file, ruse's kept bytes do not). The Emacs profile is slice 3.
+    # (nvim does: its ? would change the file, ruse's kept bytes do not), while ++bad=drop|{c} that changed
+    # bytes does, as nvim, with [readonly] first in the read message (nvim shows none: it sets it after the message); ++bad is ignored under ++bin and for a read
+    # that was not converted. A large file's journal (DiskBase) is checked against the file decoded with its
+    # Header's format, so a ++enc buffer recovers. Divergences listed in docs/parity/vim.md VIM-STATE. The
+    # Emacs profile is slice 3.
     status: done
     depends_on: [C-DOCUMENT, C-WORKSPACE, C-PERSIST]
     summary: Atomic save preserving encoding/line-endings; append-only per-transaction recovery journal.

@@ -118,7 +118,7 @@ impl Journals {
                 }
             }
         };
-        let r = rj01::replay(&raw, Some(disk));
+        let r = disk_base_replay(&raw, doc, disk);
         match r.unreplayable {
             Some(rj01::Unreplayable::NewerMajor(v)) => {
                 return Recovery::Unreplayable {
@@ -216,6 +216,35 @@ impl Journals {
             self.archive(&offer.journal)?;
         }
         Ok(written)
+    }
+}
+
+/// Replay the journal `raw` over `disk`, the document's text as this open decoded it. A `DiskBase` journal
+/// (above 32 MiB) hashed the text its Header's format decoded (RFC-0025 §7): a file read with `++enc` then,
+/// or under another `'fileencodings'`, now decodes differently. So when `disk` does not match, the file is
+/// decoded again with the Header's format, and the journal replays over that if it matches.
+fn disk_base_replay(raw: &[u8], doc: Option<&Path>, disk: &[u8]) -> rj01::Replay {
+    let r = rj01::replay(raw, Some(disk));
+    let header_fmt = match (&r.unreplayable, &r.header) {
+        (Some(rj01::Unreplayable::DiskChanged { .. }), Some(h))
+            if matches!(h.base, rj01::Base::Disk { .. }) =>
+        {
+            h.format
+        }
+        _ => return r,
+    };
+    let Some(file) = doc.and_then(|d| fs::read(d).ok()) else {
+        return r;
+    };
+    let text = header_fmt.to_buffer(&file);
+    if text == disk {
+        return r;
+    }
+    let again = rj01::replay(raw, Some(&text));
+    if again.unreplayable.is_none() {
+        again
+    } else {
+        r
     }
 }
 

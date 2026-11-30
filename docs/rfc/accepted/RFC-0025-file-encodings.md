@@ -343,7 +343,14 @@ buffer's `'fenc'` does not change (evidence 34). `ruse --replay` and `headless` 
   they are (§4). **Proposed as ruse's default** (open point, needs the maintainer's approval); it differs
   from nvim's.
 - `++bad=drop`: removed. `++bad={c}` (one single-byte character): replaced by `{c}`. These are as in nvim
-  (evidence 16).
+  (evidence 16). When either changed bytes, the buffer is made `'readonly'`, as nvim does, so a `:w` (E45)
+  does not write the file without them. This matters more in ruse than in nvim: under §3.2 a valid sequence
+  that does not come back is a kept byte too. The read message shows `[readonly]` where nvim puts it
+  (`"f" [readonly][noeol][converted][CONVERSION ERROR in line N][dos] …`, probed); nvim itself sets
+  `'readonly'` only after its message, so its message for this read has no `[readonly]` (a small recorded
+  divergence: ruse says why the next `:w` will fail).
+- `++bad` applies only to what a conversion could not decode: it is ignored under `'binary'` (`++bin`) and
+  for a read that was not converted (`[NOT converted]`), whose bytes are kept, as nvim keeps them.
 
 nvim's default is `?` (evidence 15, 17, 18), so a read followed by a `:w` replaces the byte in the file without
 saying so at the write. ruse keeps it, so the write gives back what was read; this is the RFC-0017 rule (a
@@ -455,7 +462,9 @@ way its Amendment 1 did, strictly by appending (INV-ADDITIVE):
 - **Recovery** takes the encoding the journal last recorded over the disk file's (RFC-0023 Amendment 1): a
   buffer recovered from a Latin-1 file writes Latin-1, whatever the file now detects as.
 - **`DiskBase`** (above 32 MiB) hashes the disk file's text decoded with the Header's format, which now
-  includes the encoding, so the check compares like with like.
+  includes the encoding, so the check compares like with like. The offer first checks the text the open
+  decoded; when that does not match, it decodes the file again with the Header's format (a file read with
+  `++enc`, or under another `'fileencodings'`) and replays over that (slice 2, `journal/offer.rs`).
 
 **Compatibility.** A 1.2 reader reads a 1.1 or 1.0 record with an empty encoding. That is what those builds
 did, raw bytes as UTF-8 with invalid bytes kept, so the recovered buffer writes back the same bytes. A

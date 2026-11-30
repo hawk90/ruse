@@ -143,7 +143,7 @@ pub(crate) fn open_file_with(
             ws.focused().doc.bytes(),
             f,
             new,
-            read_only,
+            read_only || read.bad_changed,
             read.note,
             &files.shortmess,
         ),
@@ -152,7 +152,8 @@ pub(crate) fn open_file_with(
     attach_file(files, highlighters, id, p, f);
     mark_large(files, highlighters, id, raw.len());
     if let Some(bf) = files.get_mut(&id) {
-        bf.read_only = read_only;
+        // nvim makes a buffer whose `++bad` dropped or replaced bytes 'readonly': a `:w` would lose them.
+        bf.read_only = read_only || read.bad_changed;
     }
     Opened {
         status,

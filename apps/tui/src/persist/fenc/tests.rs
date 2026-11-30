@@ -167,14 +167,28 @@ fn bad_applies_to_the_buffer_text() {
         bad: Bad::Char(b'X'),
         ..opts(DEFAULT_FENCS)
     };
-    assert_eq!(read_as(b"a\xe9\xe9b\n", &x).text, b"aXXb\n");
+    let r = read_as(b"a\xe9\xe9b\n", &x);
+    assert_eq!((r.text, r.bad_changed), (b"aXXb\n".to_vec(), true));
+    // Nothing to change: not reported.
+    assert!(!read_as(b"ab\n", &x).bad_changed);
+    // A file that was not converted keeps its bytes (nvim).
+    let iso = ReadOpts {
+        enc: Some(enc("iso-2022-jp")),
+        bad: Bad::Drop,
+        ..opts(DEFAULT_FENCS)
+    };
+    let raw = b"\x1b(Ja\xffb\x1b(B\n";
+    let r = read_as(raw, &iso);
+    assert_eq!((r.text, r.bad_changed), (raw.to_vec(), false));
 }
 
 /// `'binary'` and `++bin` convert nothing and say nothing.
 #[test]
 fn binary_is_not_converted() {
+    // `++bad` does not apply under `'binary'` (nvim keeps the bytes).
     let o = ReadOpts {
         binary: true,
+        bad: Bad::Drop,
         ..opts(DEFAULT_FENCS)
     };
     let raw = b"\xFF\xFEa\x00";

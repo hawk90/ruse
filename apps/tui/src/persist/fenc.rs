@@ -106,6 +106,9 @@ pub struct Read {
     /// The buffer's text (line-terminated, RFC-0024), with `++bad` applied.
     pub text: Vec<u8>,
     pub note: ReadNote,
+    /// `++bad=drop` or `++bad={c}` changed bytes of the file: the buffer is made `'readonly'` (nvim), so a
+    /// `:w` does not silently write the file without them.
+    pub bad_changed: bool,
 }
 
 /// The shape of `raw` read under `o`, before a `++ff` / `++bin` adjusts it, and whether a forced encoding
@@ -143,12 +146,25 @@ pub fn read(raw: &[u8], o: &ReadOpts<'_>, adjust: impl FnOnce(FileFormat) -> Fil
     let (base, given_up) = format(raw, o);
     // A forced format (`++ff=`, `++bin`) reads the final newline anew (RFC-0024).
     let fmt = adjust(base).reading(raw);
-    let text = o.bad.apply(fmt.to_buffer(raw));
     let note = match note(fmt, raw) {
         ReadNote::Plain | ReadNote::Illegal(_) if given_up => ReadNote::NotConverted,
         n => n,
     };
-    Read { fmt, text, note }
+    // `++bad` applies to what a conversion could not decode: never under `'binary'` or to a file that was
+    // not converted, whose bytes are kept as nvim keeps them.
+    let bad_changed =
+        o.bad != Bad::Keep && matches!(note, ReadNote::Illegal(_) | ReadNote::ConversionError(_));
+    let text = if bad_changed {
+        o.bad.apply(fmt.to_buffer(raw))
+    } else {
+        fmt.to_buffer(raw)
+    };
+    Read {
+        fmt,
+        text,
+        note,
+        bad_changed,
+    }
 }
 
 /// What the read message says about `raw` read as `fmt`: the first line holding a byte the encoding could

@@ -844,7 +844,7 @@ pub(crate) fn reload_focused_file(ws: &mut Workspace, files: &mut Files, opts: F
                 &read.text,
                 fmt,
                 false,
-                read_only,
+                read_only || read.bad_changed,
                 read.note,
                 &files.shortmess,
             );
@@ -858,6 +858,10 @@ pub(crate) fn reload_focused_file(ws: &mut Workspace, files: &mut Files, opts: F
             if let Some(bf) = files.get_mut(&id) {
                 bf.fmt = fmt;
                 bf.reloads = bf.reloads.saturating_add(1);
+                // `++bad` dropped or replaced bytes: 'readonly', as nvim, so a `:w` does not lose them.
+                if read.bad_changed {
+                    bf.read_only = true;
+                }
             }
             msg
         }

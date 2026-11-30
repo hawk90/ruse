@@ -334,6 +334,57 @@ fn write_enc_writes_one_file() {
     );
 }
 
+/// `++bad=drop` / `++bad={c}` that changed bytes make the buffer `'readonly'`, as nvim does, so a later `:w`
+/// is E45 and the file keeps its bytes. With #1673's rule this matters for a valid cp932 sequence too: it is
+/// kept as bytes, so `++bad=drop` would drop it.
+#[test]
+fn bad_that_changed_bytes_makes_the_buffer_readonly() {
+    let f = scratch("c.txt", b"a\x87\x90b\n");
+    let mut h = vim(&f);
+    h.keys(":e! ++enc=cp932 ++bad=drop<CR>");
+    assert_eq!(h.bytes(), b"ab\n");
+    assert_eq!(
+        h.status(),
+        format!(
+            "\"{}\" [readonly][converted][CONVERSION ERROR in line 1] 1L, 5B",
+            f.display()
+        )
+    );
+    assert_eq!(h.keys(":set ro?<CR>").status(), "  readonly");
+    assert_eq!(h.status_flags(), "[RO][cp932]");
+    h.keys(":w<CR>");
+    assert!(h.status().starts_with("E45"), "{}", h.status());
+    assert_eq!(read(&f), b"a\x87\x90b\n");
+    // `++bad=keep` changes nothing and leaves the buffer writable.
+    let g = scratch("k.txt", b"a\x87\x90b\n");
+    let mut h = vim(&g);
+    h.keys(":e! ++enc=cp932 ++bad=keep<CR>");
+    assert_eq!(h.keys(":set ro?<CR>").status(), "noreadonly");
+}
+
+/// `++bad` applies only to what a conversion could not decode: not under `++bin`, and not to a file that was
+/// not converted (nvim keeps the bytes in both).
+#[test]
+fn bad_is_ignored_without_a_conversion() {
+    let raw = b"a\xff\xfeb\n";
+    let f = scratch("b.txt", raw);
+    let mut h = vim(&f);
+    h.keys(":e! ++bin ++bad=drop<CR>");
+    assert_eq!(h.bytes(), raw);
+    assert_eq!(h.keys(":set ro?<CR>").status(), "noreadonly");
+    // A forced ISO-2022-JP read that does not come back is not converted: its bytes stay.
+    let raw = b"\x1b(Ja\xffb\x1b(B\n";
+    let g = scratch("j.txt", raw);
+    let mut h = vim(&g);
+    h.keys(":e! ++enc=iso-2022-jp ++bad=drop<CR>");
+    assert_eq!(
+        h.status(),
+        format!("\"{}\" [NOT converted] 1L, 10B", g.display())
+    );
+    assert_eq!(h.bytes(), raw);
+    assert_eq!(h.keys(":set ro?<CR>").status(), "noreadonly");
+}
+
 /// `++bin` reads with no conversion and an empty `'fenc'` (nvim, RFC-0025 evidence 32).
 #[test]
 fn bin_converts_nothing() {
