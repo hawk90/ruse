@@ -979,7 +979,7 @@ items:
   tag: CTRL-R
   undoable: true
   status: deferred
-  family: FAM-EDIT-VIM-GRAMMAR
+  family: FAM-PERSISTENCE
 - id: nvim.key.normal.c_S
   surface: mode_key.normal
   key: CTRL-S
@@ -1824,7 +1824,7 @@ items:
   - D
   tag: ZZ
   status: targeted
-  family: FAM-EDIT-VIM-GRAMMAR
+  family: FAM-WINDOW-LIFECYCLE
 - id: nvim.key.normal.ZQ
   surface: mode_key.normal
   key: ZQ
@@ -1833,7 +1833,7 @@ items:
   - D
   tag: ZQ
   status: targeted
-  family: FAM-EDIT-VIM-GRAMMAR
+  family: FAM-WINDOW-LIFECYCLE
 - id: nvim.key.normal.x5bx7bcharx7d
   surface: mode_key.normal
   key: '[{char}'
@@ -2238,7 +2238,7 @@ items:
   tag: u
   undoable: true
   status: deferred
-  family: FAM-EDIT-VIM-GRAMMAR
+  family: FAM-PERSISTENCE
 - id: nvim.key.normal.v
   surface: mode_key.normal
   key: v
