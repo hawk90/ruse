@@ -1291,6 +1291,7 @@ features:
       - "`:trace save` writes a trace only if it replays to the buffer it follows (#690): it replays the trace first, and a session it cannot follow (the file re-read by `:e!`, commands run in another buffer, the start buffer closed) is refused with the reason and nothing is written. A switch to another window on the buffer records that window's cursor and wanted column (`ex_place`, `ex_want`, #1272)."
       - "`ruse --replay <trace> <file>` reads the file as the editor opens it (BOM dropped, CRLF as LF) and prints the result as `:w` writes it back (BOM, line endings, final newline), so a trace saved on a CRLF or BOM file replays onto that file and prints the bytes the session wrote."
       - A trace round-trips through its text form (to_text/from_text) without changing what it replays to.
+      - "A replay that grows the document more than `MAX_REPLAY_GROWTH` (`INT_MAX` bytes) past its start stops with a typed error naming the command (`TraceError::DocumentTooLarge`), never a truncated result; interactive editing has no document-size ceiling, as nvim has none (#1912)."
       - The trace records semantic Commands (not keystrokes), so it survives keymap changes.
 
   F-031:

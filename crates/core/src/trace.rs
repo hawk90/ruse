@@ -21,7 +21,15 @@
 
 use crate::command::{Command, CommandParseError};
 use crate::editor::{apply_command, EditorOption, EditorState, ExCmd};
-use crate::register::Register;
+use crate::register::{Register, MAX_REGISTER_BYTES};
+
+/// How far a replay may grow the document past its initial size (#1912): one maximal register value
+/// ([`MAX_REGISTER_BYTES`], the `INT_MAX` E1240 limit a trace line is already held to). Each command has
+/// its own ceiling (`MAX_PUT_BYTES` for a put or an indent), but a sequence of them does
+/// not: `O` copies a wide indent each time, so a short trace can build gigabytes. Interactive editing has
+/// no such ceiling, as nvim has none; a replay reads a file it did not write and stops with
+/// [`TraceError::DocumentTooLarge`] instead (docs/design/command-engine.md §7.3).
+pub const MAX_REPLAY_GROWTH: usize = MAX_REGISTER_BYTES;
 
 /// The trace file format version.
 pub const TRACE_FORMAT_VERSION: u32 = 1;
@@ -57,6 +65,12 @@ pub enum TraceError {
     /// `apply_edits` takes, or an `ex_register` value past the register size limit (RFC-0020 R6).
     TooLarge {
         line: usize,
+    },
+    /// The replay stopped: command number `command` (1-based, counting [`Trace::commands`]) left the
+    /// document at `bytes`, more than [`MAX_REPLAY_GROWTH`] past its initial size (#1912).
+    DocumentTooLarge {
+        command: usize,
+        bytes: usize,
     },
 }
 
@@ -176,7 +190,9 @@ impl Trace {
     }
 
     /// Replay this trace onto a document with `initial` bytes, returning the final editor state. Fails if
-    /// the initial bytes don't match the recorded `doc_hash` (the determinism contract's precondition).
+    /// the initial bytes don't match the recorded `doc_hash` (the determinism contract's precondition), and
+    /// stops with [`TraceError::DocumentTooLarge`] once a command grows the document more than
+    /// [`MAX_REPLAY_GROWTH`] past `initial`.
     pub fn replay(&self, initial: &[u8]) -> Result<EditorState, TraceError> {
         self.replay_until(initial, |_| false)
     }
@@ -188,8 +204,20 @@ impl Trace {
     pub(crate) fn replay_until(
         &self,
         initial: &[u8],
+        stop: impl FnMut(&EditorState) -> bool,
+    ) -> Result<EditorState, TraceError> {
+        self.replay_within(initial, MAX_REPLAY_GROWTH, stop)
+    }
+
+    /// [`Trace::replay_until`] with a `growth` budget in place of [`MAX_REPLAY_GROWTH`], so a test can
+    /// reach it without building gigabytes.
+    fn replay_within(
+        &self,
+        initial: &[u8],
+        growth: usize,
         mut stop: impl FnMut(&EditorState) -> bool,
     ) -> Result<EditorState, TraceError> {
+        let limit = initial.len().saturating_add(growth);
         let actual = doc_hash(initial);
         if actual != self.doc_hash {
             return Err(TraceError::HashMismatch {
@@ -201,7 +229,7 @@ impl Trace {
         // An `ex_begin`/`ex_end` group undoes as one step, as `:normal` and a macro replay do live: the
         // OUTERMOST group holds one undo block open (an inner one folds into it, as the live block does).
         let mut depth = 0usize;
-        for c in &self.commands {
+        for (i, c) in self.commands.iter().enumerate() {
             match c {
                 Command::Ex(ExCmd::Begin(_)) => {
                     if depth == 0 {
@@ -217,6 +245,13 @@ impl Trace {
                 }
                 _ => {
                     let _effects = apply_command(&mut st, c);
+                    let bytes = st.bytes().len();
+                    if bytes > limit {
+                        return Err(TraceError::DocumentTooLarge {
+                            command: i + 1,
+                            bytes,
+                        });
+                    }
                 }
             }
             if stop(&st) {
@@ -642,6 +677,70 @@ mod tests {
             Trace::from_text(&format!("{head}ex_edits lsp {many}\n")),
             Err(TraceError::TooLarge { line: 2 })
         );
+    }
+
+    /// The #1912 growth sequence at a test size: a put of `width` spaces before `a` makes that line's
+    /// indent `width` wide, then each `open_above` copies the indent (autoindent) and `undo_newer` changes
+    /// nothing. With `leave` an `enter_normal` follows each open instead, which drops the untyped indent
+    /// as nvim does.
+    fn growth_trace(initial: &[u8], width: usize, opens: usize, leave: bool) -> Trace {
+        let mut lines = vec![
+            "ex_register - c 20".to_string(),
+            format!("paste_before {width}"),
+        ];
+        for _ in 0..opens {
+            lines.push("open_above".into());
+            lines.push(if leave { "enter_normal" } else { "undo_newer" }.into());
+        }
+        let text = format!(
+            "# ruse-trace v1 doc_hash={:016x}\n{}\n",
+            doc_hash(initial),
+            lines.join("\n")
+        );
+        Trace::from_text(&text).unwrap()
+    }
+
+    /// #1912: a trace whose commands each stay within their own ceiling, but which together grow the
+    /// document past the replay budget, stops with a typed error naming the command that crossed it, not
+    /// with a silently truncated result.
+    #[test]
+    fn a_trace_that_grows_the_document_past_the_budget_stops_with_a_typed_error() {
+        let initial = b"a\n";
+        let mib = 1 << 20;
+        let trace = growth_trace(initial, mib, 20, false);
+        let Err(err) = trace.replay_within(initial, 4 * mib, |_| false) else {
+            panic!("the replay ran past the budget");
+        };
+        // The put (command 2) adds 1 MiB; each open adds 1 MiB and a newline more, so the third open,
+        // command 7 (two records per open after the first two), is the first past 4 MiB of growth.
+        let TraceError::DocumentTooLarge { command, bytes } = err else {
+            panic!("{err:?}");
+        };
+        assert_eq!(command, 7);
+        assert_eq!(bytes, initial.len() + 4 * mib + 3);
+    }
+
+    /// #1912: the budget counts growth past the initial document, so a large file that a trace does not
+    /// grow replays as before, and a session that leaves insert after each open (dropping the untyped
+    /// indent, as nvim does) stays within it.
+    #[test]
+    fn the_replay_budget_counts_growth_and_leaves_normal_traces_alone() {
+        let mib = 1 << 20;
+        let initial = b"a\n";
+        let st = growth_trace(initial, mib, 20, true)
+            .replay_within(initial, 4 * mib, |_| false)
+            .unwrap();
+        assert_eq!(st.bytes().len(), mib + initial.len() + 20);
+
+        let big = vec![b'x'; 8 * mib];
+        let trace = Trace::from_text(&format!(
+            "# ruse-trace v1 doc_hash={:016x}\nenter_insert\ninsert_char 104\nenter_normal\n",
+            doc_hash(&big)
+        ))
+        .unwrap();
+        let st = trace.replay_within(&big, mib, |_| false).unwrap();
+        assert_eq!(st.bytes().len(), 8 * mib + 1);
+        assert_eq!(MAX_REPLAY_GROWTH, MAX_REGISTER_BYTES);
     }
 
     #[test]
