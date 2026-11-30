@@ -197,7 +197,7 @@ features:
     # no longer cross lines either. Also bound: `<Del>` (= `x`; `{count}<Del>` drops a count digit),
     # `<Space>`/`<BS>` (wrap across lines, nvim's default 'whichwrap' b,s), `<Home>`/`<End>` (`0`/`$`;
     # `{count}$` now reaches the end of the line count-1 below), `<Insert>` (= `i`), and `ZZ`/`ZQ` (= `:x`
-    # / `:q!`, sharing F-007's quit policy). Page scroll (#605): CTRL-F/CTRL-B, <PageDown>/<PageUp>,
+    # / `:q!`, sharing F-007's quit policy; family FAM-WINDOW-LIFECYCLE, #1909). Page scroll (#605): CTRL-F/CTRL-B, <PageDown>/<PageUp>,
     # <S-Down>/<S-Up>, <S-CR> (counted pages, Normal + Visual) and CTRL-D/CTRL-U with the window 'scroll' a
     # count sets; under the Native profile CTRL-F/CTRL-B stay the file / buffer pickers. Modified cursor keys:
     # <S-Left>/<C-Left> = b, <S-Right>/<C-Right> = w, <C-Home> = gg, <C-End>, g<Down>/g<Up>/g<Home>/g<End>.
