@@ -1201,3 +1201,31 @@ related:
   generator (D-022, #982) lands.
 - Refs: [RFC-0029](../docs/rfc/accepted/RFC-0029-spec-test-links.md), D-022, D-033, D-034, RA-TEST-030,
   RA-RUSE-010, #1321, #1705, #989, #886, #884.
+
+## D-073 — Command-line completion extends the Ex completer; the shared engine is extracted at its second consumer · decided (design)
+- **Decision:** Completion stays in `apps/tui`. The Vim-only work (`'wildmode'`, `'wildoptions'`, the file
+  options, incsearch CTRL-G/CTRL-T, `'cedit'`) extends today's Ex completer (`input/complete.rs`, #1108).
+  `M-x` completion is an Emacs-only source and matcher. A profile-neutral engine (sources keyed by a
+  `SourceKey` they own, one matcher under a `Policy`) is extracted when the Emacs `find-file` prompt becomes
+  the second consumer of file names. Until then a seam is kept: the file policy is a pure function over raw
+  names with Ex escaping applied after it, the case-folding and common-prefix helpers take plain
+  parameters, and a seam test keeps Ex knowledge out of them. An incsearch step is carried as
+  `Command::Search.from: Option<BytePos>`, traced with the additive verb `search_from` (the trace stays v1),
+  and on a `:` line as an `ExCmd::Place` dispatched before the Ex line, which is not a jump; the input
+  engine never moves the cursor. Every Vim behaviour copies nvim v0.12.6 and every Emacs behaviour Emacs
+  31.1, as measured in RFC-0032. The work lands in RFC-0032's nine slices. Full design:
+  [RFC-0032](../docs/rfc/accepted/RFC-0032-cmdline-completion.md).
+- **Accepted by the maintainer 2026-11-30.** The RFC's open questions take its recommendations unless a
+  slice reopens them: nvim's defaults (`wildmode=full`, `wildoptions=pum,tagfile`); one `editor.*` config
+  key per option; the Emacs completion listing through the CTRL-D listing painter in slice 6 (a real
+  `*Completions*` window later); slices 1-3 stay on #613 and slices 4-9 are filed as their own issues.
+- **Reason:** #613. Building the neutral engine first (option A) would move the 832-line completer and add
+  a layer in slice 3, for slices whose only consumer is the Vim command line, and would tie the rollback of
+  the Emacs slices to that move. The first source both profiles need is file names. EMACS-MINI-1 and
+  command-engine.md (CMD-4) ask for one completion contract; the extraction delivers it when there is a
+  second user to test it against.
+- **Re-evaluate if:** a second consumer appears earlier (LSP or project-file completion in both profiles,
+  the palette moving onto the completer); a plugin API exposes completion sources; or a second frontend
+  needs completion outside `apps/tui`.
+- Refs: [RFC-0032](../docs/rfc/accepted/RFC-0032-cmdline-completion.md), D-039, D-063, D-069, #613, #1108,
+  #1963, #1642.
