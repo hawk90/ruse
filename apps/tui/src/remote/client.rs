@@ -136,7 +136,7 @@ impl AgentClient {
 
     /// A blocking request→response round-trip: returns the `result`, or an `Err` for an error reply, EOF, a
     /// framing error, or `ErrorKind::TimedOut` when no reply with this call's id arrives within the deadline.
-    /// Frames that are not the reply (other ids, skipped malformed frames) are discarded while waiting but
+    /// Frames that are not the reply (other ids, frames whose body is not JSON) are discarded while waiting but
     /// never extend the deadline. After a timeout, EOF or framing error the connection is unusable: later
     /// calls return `ErrorKind::NotConnected` at once. An error reply or a refused oversized request leaves
     /// it usable.
@@ -167,7 +167,7 @@ impl AgentClient {
                 Err(RecvTimeoutError::Timeout) => return Err(self.timed_out()),
             };
             if msg.get("id").and_then(Value::as_i64) != Some(id) {
-                continue; // a skipped malformed frame (`Null`) or not our reply
+                continue; // a body that was not JSON (`Null`) or not our reply
             }
             if let Some(err) = msg.get("error") {
                 let m = err
@@ -359,7 +359,7 @@ mod tests {
     fn frames_that_are_not_the_reply_do_not_extend_the_deadline() {
         let mut bytes = Vec::new();
         write_message(&mut bytes, &json!({ "id": 999, "result": null })).unwrap();
-        bytes.extend_from_slice(b"X-Other: 1\r\n\r\n"); // a malformed frame (no Content-Length)
+        bytes.extend_from_slice(b"Content-Length: 3\r\n\r\nxyz"); // a body that is not JSON (skipped)
         let peer = Repeat { bytes, pos: 0 };
         let mut c = AgentClient::connect(None, peer, io::sink(), SHORT).unwrap();
         let t = Instant::now();
@@ -384,5 +384,21 @@ mod tests {
         assert!(c.stat("/").unwrap().is_dir);
         drop(c); // sends `shutdown`; the serve loop returns
         agent.join().unwrap();
+    }
+
+    /// A reply whose `Content-Length` is unparsable (even one followed by a valid reply) is a framing error
+    /// (#1929): the reader thread hands it to the call, which returns it at once instead of waiting out the
+    /// deadline, and the connection is unusable afterwards.
+    #[test]
+    fn a_framing_error_fails_the_call_and_breaks_the_connection() {
+        let mut bytes = b"Content-Length: abc\r\n\r\n{\"id\":1,\"result\":{}}".to_vec();
+        write_message(&mut bytes, &json!({ "id": 1, "result": {} })).unwrap();
+        let mut c = AgentClient::connect(None, io::Cursor::new(bytes), io::sink(), PROMPT).unwrap();
+        let t = Instant::now();
+        let err = c.call("initialize", json!({})).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{err}");
+        assert!(t.elapsed() < PROMPT, "{:?}", t.elapsed());
+        let again = c.call("fs/stat", json!({ "path": "/" })).unwrap_err();
+        assert_eq!(again.kind(), io::ErrorKind::NotConnected);
     }
 }
