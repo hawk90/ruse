@@ -3,7 +3,7 @@
 //! exited on its own, or failed to exec (the reaper thread reaps the child shortly after `Drop` returns,
 //! #1775); spawning under fd exhaustion fails cleanly, and so does a failure after the fork (#1754); resize
 //! reaches the child; at exit `finish_reaping` ends a child that ignores SIGHUP within about 2 s and leaves
-//! one that exits on SIGHUP alone (#1910). The `Drop`-timing and backpressure cases live in `pty.rs`'s own
+//! one that exits on SIGHUP alone (#1910); the master is close-on-exec, so a later child holds none (#1926). The `Drop`-timing and backpressure cases live in `pty.rs`'s own
 //! `tests` module (#770, #771, #1775, #1788). The one reaper thread is started by each probe's warm-up spawn, so the thread baseline
 //! already counts it.
 //!
@@ -387,7 +387,11 @@ fn a_failure_after_fork_reaps_the_child_probe() {
         "warm-up child not reaped"
     );
     let fds = open_fds().len();
-    for point in [FaultPoint::CloneMaster, FaultPoint::SpawnReader] {
+    for point in [
+        FaultPoint::CloexecMaster,
+        FaultPoint::CloneMaster,
+        FaultPoint::SpawnReader,
+    ] {
         inject_fault(point);
         let spawned = UnixPty::spawn(&["/bin/sh", "-c", "trap '' HUP TERM; sleep 30"], 24, 80);
         let err = spawned.err().expect("the injected fault fails the spawn");
@@ -403,6 +407,55 @@ fn a_failure_after_fork_reaps_the_child_probe() {
         assert_eq!(
             after, fds,
             "{point:?}: fds leaked ({fds} before, {after} after)"
+        );
+    }
+}
+
+/// The descriptor number of `pty`'s master.
+fn master_fd(pty: &UnixPty) -> i32 {
+    use std::os::unix::io::AsRawFd;
+    pty.master.as_ref().expect("a live master").as_raw_fd()
+}
+
+/// #1926: the master is close-on-exec once `spawn` returns.
+#[test]
+fn the_master_is_close_on_exec() {
+    let Ok((pty, _rx)) = UnixPty::spawn(&["/bin/sh", "-c", "sleep 30"], 24, 80) else {
+        return; // no PTY available (sandbox)
+    };
+    // SAFETY: F_GETFD only reads the descriptor flags of a live fd.
+    let flags = unsafe { libc::fcntl(master_fd(&pty), libc::F_GETFD) };
+    assert!(flags >= 0, "F_GETFD failed");
+    assert_ne!(flags & libc::FD_CLOEXEC, 0, "the master is inheritable");
+}
+
+/// #1926: a process started after two terminals holds neither master. The child shell redirects from
+/// each master's descriptor number, which fails when that descriptor is not open in it; its own stdin,
+/// as a control, redirects fine.
+#[test]
+fn a_later_child_inherits_no_master() {
+    let Ok((first, _rx1)) = UnixPty::spawn(&["/bin/sh", "-c", "sleep 30"], 24, 80) else {
+        return; // no PTY available (sandbox)
+    };
+    let (second, _rx2) =
+        UnixPty::spawn(&["/bin/sh", "-c", "sleep 30"], 24, 80).expect("a second terminal");
+    let holds = |fd: i32| {
+        Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!("true <&{fd}"))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("run /bin/sh")
+            .success()
+    };
+    assert!(holds(0), "the control: the child's own stdin is open in it");
+    for (which, pty) in [("first", &first), ("second", &second)] {
+        let fd = master_fd(pty);
+        assert!(
+            !holds(fd),
+            "the child holds the {which} terminal's master (fd {fd})"
         );
     }
 }

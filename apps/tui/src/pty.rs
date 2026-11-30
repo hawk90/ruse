@@ -316,7 +316,11 @@ impl UnixPty {
             }
         }
 
-        // PARENT: keep the master; the child inherited it but it is close-on-exec so it is already gone there.
+        // PARENT: keep the master. `forkpty` returns it inheritable (#1926), so it is marked close-on-exec
+        // below, once `pty` owns the child: every process started after this one (another terminal's
+        // shell, a `:!` command, a language server) would otherwise hold it, and a closed terminal's shell
+        // would see no hangup while such a process lived. A thread that forks and execs between `forkpty`
+        // and that `fcntl` can still inherit it; `posix_openpt` with `O_CLOEXEC` would close that window.
         // SAFETY: `master` is a fresh, owned fd returned by forkpty.
         let master = unsafe { File::from_raw_fd(master) };
         // Own the child BEFORE anything else can fail (#1754): from here every early return drops `pty`,
@@ -330,6 +334,9 @@ impl UnixPty {
             out: Arc::default(),
             wake: Some(wake_tx),
         };
+        if let Some(m) = pty.master.as_ref() {
+            fault(FaultPoint::CloexecMaster).and_then(|()| set_cloexec(m))?;
+        }
         let (tx, rx) = mpsc::sync_channel(CHANNEL_CHUNKS);
         let (reader_fd, writer_fd) = match pty.master.as_ref() {
             Some(m) => (
@@ -561,6 +568,18 @@ fn spawn_reader(mut fd: File, wake: File, tx: SyncSender<Vec<u8>>) -> io::Result
 }
 
 /// Set `O_NONBLOCK` on `f`'s open file description.
+/// Mark `f` close-on-exec, so no child started later inherits it (#1926).
+fn set_cloexec(f: &File) -> io::Result<()> {
+    let fd = f.as_raw_fd();
+    // SAFETY: a live fd we own; F_GETFD/F_SETFD only read and set its descriptor flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    // SAFETY: as above.
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 fn set_nonblocking(f: &File) -> io::Result<()> {
     let fd = f.as_raw_fd();
     // SAFETY: a live fd we own; F_GETFL/F_SETFL only read and set its status flags.
@@ -623,6 +642,8 @@ fn spawn_writer(mut fd: File, wake: File, out: Arc<Outgoing>) -> io::Result<Join
 /// cannot reach them, because `forkpty` itself needs at least as many fds as the clone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FaultPoint {
+    /// Marking the master close-on-exec.
+    CloexecMaster,
     /// `try_clone` of the master for the reader.
     CloneMaster,
     /// Spawning the reader thread.
