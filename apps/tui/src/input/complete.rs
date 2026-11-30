@@ -57,17 +57,41 @@ pub enum Expand<'a> {
     Buffer,
     /// A `:set` option name; `bool_only` after a `no`/`inv` prefix.
     Option { bool_only: bool },
-    /// The value after `:set {name}=` (`name` is the option's long name).
-    OptionValue { name: &'static str },
+    /// The value after `:set {name}=` (`name` is the option's long name), or one part of it after a `,`
+    /// or `:` for an option with fixed values (`:set wim=full,l`).
+    OptionValue { name: &'static str, mode: ValueMode },
     /// The argument of `command` (its full name), which no built-in source completes.
     Arg { command: &'a str },
 }
 
-/// One completion request: the context and the word typed so far (still escaped as on the line).
+/// Which values `:set {name}=` offers besides the fixed ones that match (nvim v0.12.6, E40).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ValueMode {
+    /// `=` or `:` with nothing typed after it: the current value first.
+    Current,
+    /// `+=`/`^=`, or a part after a `,`/`:`: the fixed values only (an option without fixed values
+    /// still offers its current value for an empty word).
+    Added,
+    /// `-=`: the parts of the current value.
+    Removed,
+}
+
+/// One completion request: the context, the word typed so far (still escaped as on the line), and
+/// whether buffers come most recently used first (`'wildmode'` `lastused`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Request<'a> {
     pub expand: Expand<'a>,
     pub word: &'a str,
+    pub lastused: bool,
+}
+
+/// A listed buffer as `'wildmode'` `lastused` orders it: its name, when it was last the current buffer
+/// (seconds, nvim's `b_last_used`; 0 if never), and whether it is the current one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BufferUse {
+    pub name: String,
+    pub last_used: u64,
+    pub current: bool,
 }
 
 /// What completion needs from outside the command line. The frontend implements it over its workspace;
@@ -76,6 +100,17 @@ pub trait CompletionContext {
     /// The listed buffers' names, in buffer-number order.
     fn buffer_names(&self) -> Vec<String> {
         Vec::new()
+    }
+    /// The listed buffers in buffer-number order with when each was last used, for `lastused`.
+    fn buffer_recency(&self) -> Vec<BufferUse> {
+        self.buffer_names()
+            .into_iter()
+            .map(|name| BufferUse {
+                name,
+                last_used: 0,
+                current: false,
+            })
+            .collect()
     }
     /// The current file name (`%`).
     fn current_file(&self) -> Option<String> {
@@ -164,10 +199,23 @@ impl Completer {
     /// any source handles — there the wildchar is typed literally, as in nvim (`:s/a/<Tab>`).
     #[must_use]
     pub fn complete(&self, before: &str, ctx: &dyn CompletionContext) -> Option<Completion> {
+        self.complete_with(before, ctx, false)
+    }
+
+    /// [`Completer::complete`], with buffers most recently used first when `lastused` (nvim's
+    /// `WILD_BUFLASTUSED`).
+    #[must_use]
+    pub fn complete_with(
+        &self,
+        before: &str,
+        ctx: &dyn CompletionContext,
+        lastused: bool,
+    ) -> Option<Completion> {
         let (start, expand) = context(before)?;
         let req = Request {
             expand,
             word: &before[start..],
+            lastused,
         };
         let matches = self.sources.iter().find_map(|s| s.complete(&req, ctx))?;
         Some(Completion {
@@ -302,7 +350,19 @@ fn set_context(piece: &str) -> Option<(usize, Expand<'static>)> {
         if is_boolean(long) {
             return None; // `:set ic=<Tab>` types the Tab
         }
-        return Some((op + 1, Expand::OptionValue { name: long }));
+        // An option with fixed values completes the part after the last `,` or `:` (`wim=full,l`).
+        let mut at = op + 1;
+        if !option_values(long).is_empty() {
+            at += piece[at..].rfind([',', ':']).map_or(0, |k| k + 1);
+        }
+        let mode = if op == name.len() && at == op + 1 {
+            ValueMode::Current
+        } else if piece[..op].ends_with('-') {
+            ValueMode::Removed
+        } else {
+            ValueMode::Added
+        };
+        return Some((at, Expand::OptionValue { name: long, mode }));
     }
     if piece.contains(['?', '&', '!']) {
         return None;
@@ -336,6 +396,7 @@ fn is_boolean(long: &str) -> bool {
 fn option_values(long: &str) -> &'static [&'static str] {
     match long {
         "foldmethod" => &["manual", "expr", "marker", "indent", "syntax", "diff"],
+        "wildmode" => &["full", "longest", "list", "lastused", "noselect"],
         _ => &[],
     }
 }
@@ -497,21 +558,34 @@ impl CompletionSource for BufferNames {
             return None;
         }
         let pat = unescape(req.word);
-        let items = ctx
-            .buffer_names()
-            .into_iter()
-            .filter(|n| n != "[No Name]")
-            .filter(|n| {
-                if file_ignore_case() {
+        let matching = |n: &String| {
+            n != "[No Name]"
+                && if file_ignore_case() {
                     n.to_lowercase().contains(&pat.to_lowercase())
                 } else {
                     n.contains(&pat)
                 }
-            })
-            .map(|n| Item::plain(escape_file(&n)))
-            .collect();
+        };
+        let names: Vec<String> = if req.lastused {
+            let used = ctx.buffer_recency();
+            by_last_use(used.into_iter().filter(|b| matching(&b.name)).collect())
+        } else {
+            ctx.buffer_names().into_iter().filter(matching).collect()
+        };
+        let items = names.iter().map(|n| Item::plain(escape_file(n))).collect();
         Some(Matches { items, pum_at: 0 })
     }
+}
+
+/// Matching buffers in `'wildmode'` `lastused` order (nvim's `ExpandBufnames`): the most recently used
+/// first, buffers used in the same second in buffer-number order, and the current buffer moved to the
+/// end when it would come first.
+fn by_last_use(mut used: Vec<BufferUse>) -> Vec<String> {
+    used.sort_by_key(|b| std::cmp::Reverse(b.last_used));
+    if used.first().is_some_and(|b| b.current) {
+        used.rotate_left(1);
+    }
+    used.into_iter().map(|b| b.name).collect()
 }
 
 /// `:set` option names (long names, matched by long or short name, in nvim's order with `all` first)
@@ -536,12 +610,24 @@ impl CompletionSource for OptionNames {
                 );
                 Some(Matches { items, pum_at: 0 })
             }
-            Expand::OptionValue { name } => {
+            Expand::OptionValue { name, mode } => {
                 let values = option_values(name);
                 let mut items: Vec<Item> = Vec::new();
+                if mode == ValueMode::Removed && !values.is_empty() {
+                    // `-=`: the parts the current value has (nvim `:set wim-=<Tab>`).
+                    let current = ctx.option_value(name).unwrap_or_default();
+                    for part in current.split(',').filter(|p| p.starts_with(word)) {
+                        if !part.is_empty() && !items.iter().any(|i| i.text == part) {
+                            items.push(Item::plain(part));
+                        }
+                    }
+                    return Some(Matches { items, pum_at: 0 });
+                }
                 if word.is_empty() {
-                    if let Some(v) = ctx.option_value(name) {
-                        items.push(Item::plain(v));
+                    if mode == ValueMode::Current || values.is_empty() {
+                        if let Some(v) = ctx.option_value(name) {
+                            items.push(Item::plain(v));
+                        }
                     }
                 } else if values.is_empty() {
                     return None; // `:set ts=4<Tab>` types the Tab
@@ -718,7 +804,13 @@ mod tests {
         );
         assert_eq!(
             context("set fdm="),
-            Some((8, Expand::OptionValue { name: "foldmethod" }))
+            Some((
+                8,
+                Expand::OptionValue {
+                    name: "foldmethod",
+                    mode: ValueMode::Current
+                }
+            ))
         );
         // Nothing to complete: a pattern, a shell command, a boolean's value, `:normal` keys.
         for line in ["s/a/", "!ls ", "set ic=", "set ic&", "b2", "normal x|e "] {
@@ -828,5 +920,52 @@ mod tests {
             list_columns(&items, 15),
             ["a1     a2", "a1.c   a3/", "a1.d/"]
         );
+    }
+
+    /// E14: buffers `alpha.txt`, `x.c`, `alpha.c`, `x.txt` (1-4) used in turn about a second apart, then
+    /// `x.c` again. nvim v0.12.6 `wim=full:lastused` `:b <Tab>`: `x.txt alpha.c alpha.txt x.c`; buffers
+    /// used in the same second keep their number order, and the current buffer goes last only when it
+    /// would come first.
+    #[test]
+    fn lastused_orders_buffers_as_nvim() {
+        let b = |name: &str, last_used, current| BufferUse {
+            name: name.into(),
+            last_used,
+            current,
+        };
+        let used = vec![
+            b("alpha.txt", 10, false),
+            b("x.c", 14, true),
+            b("alpha.c", 12, false),
+            b("x.txt", 13, false),
+        ];
+        assert_eq!(by_last_use(used), ["x.txt", "alpha.c", "alpha.txt", "x.c"]);
+        let same = vec![b("a", 5, false), b("b", 5, true), b("c", 5, false)];
+        assert_eq!(by_last_use(same), ["a", "b", "c"]);
+        let first = vec![b("a", 5, true), b("b", 5, false)];
+        assert_eq!(by_last_use(first), ["b", "a"]);
+    }
+
+    /// E40: nvim v0.12.6 `:set wim=<C-a>` gives the current value, then the values; after `+=`, a `,` or
+    /// a `:` only the values; after `-=` the current value's parts.
+    #[test]
+    fn wildmode_values_as_nvim() {
+        assert_eq!(
+            texts("set wim=").unwrap(),
+            ["full", "longest", "list", "lastused", "noselect"]
+        );
+        assert_eq!(texts("set wim=l").unwrap(), ["longest", "list", "lastused"]);
+        assert_eq!(
+            texts("set wim=full,l").unwrap(),
+            ["longest", "list", "lastused"]
+        );
+        assert_eq!(texts("set wim=longest:f").unwrap(), ["full"]);
+        let value = |mode| Expand::OptionValue {
+            name: "wildmode",
+            mode,
+        };
+        assert_eq!(context("set wim-=l"), Some((9, value(ValueMode::Removed))));
+        assert_eq!(context("set wim+="), Some((9, value(ValueMode::Added))));
+        assert_eq!(context("set wim=a,"), Some((10, value(ValueMode::Added))));
     }
 }

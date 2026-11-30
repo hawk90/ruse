@@ -86,6 +86,12 @@ pub enum Opt {
     CmdHeight,
     /// `'shortmess'`: the flags that shorten or drop a message (RFC-0027 §2, `app/shortmess.rs`).
     ShortMess,
+    /// The command-line completion options (#613, RFC-0032 slice 1): `input/wildmode.rs` holds them.
+    WildMode,
+    WildMenu,
+    /// `'wildchar'` / `'wildcharm'`: a key, stored as nvim's key code (`input/key_option.rs`).
+    WildChar,
+    WildCharM,
     /// The write options (#619): `app/write_opts.rs` holds their values.
     Backup,
     BackupCopy,
@@ -171,6 +177,9 @@ pub enum ListKind {
     /// A comma-separated list (`'comments'`): items are added with a comma, unless present, and removed
     /// whole.
     Comma,
+    /// A comma-separated list that may hold an item twice (`'wildmode'`: nvim's `+=` appends `full` to
+    /// `full`).
+    CommaRepeat,
 }
 
 /// The check a free-form string value must pass (nvim's `did_set_*` callbacks).
@@ -203,6 +212,8 @@ pub enum TextCheck {
     ShellRedir,
     /// `'shortmess'`: nvim's flags only (`E539`).
     ShortMess,
+    /// `'wildmode'`: nvim's parts (`E474`, `input/wildmode.rs`).
+    WildMode,
 }
 
 /// An option's type, with its value rules.
@@ -1475,6 +1486,52 @@ pub const OPTIONS: &[OptDef] = &[
         OptKind::Bool,
         OptVal::Bool(false),
         OptVal::Bool(false),
+        Locality::Global,
+    ),
+    // #613 (RFC-0032 slice 1): command-line completion.
+    def(
+        Opt::WildMode,
+        "wildmode",
+        "wim",
+        OptKind::Text {
+            list: ListKind::CommaRepeat,
+            check: TextCheck::WildMode,
+        },
+        OptVal::text(crate::input::wildmode::WILDMODE),
+        OptVal::text(crate::input::wildmode::WILDMODE),
+        Locality::Global,
+    ),
+    def(
+        Opt::WildMenu,
+        "wildmenu",
+        "wmnu",
+        OptKind::Bool,
+        OptVal::Bool(true),
+        OptVal::Bool(true),
+        Locality::Global,
+    ),
+    def(
+        Opt::WildChar,
+        "wildchar",
+        "wc",
+        OptKind::Num {
+            min: INT_MIN,
+            max: INT_MAX,
+        },
+        OptVal::Num(9),
+        OptVal::Num(9),
+        Locality::Global,
+    ),
+    def(
+        Opt::WildCharM,
+        "wildcharm",
+        "wcm",
+        OptKind::Num {
+            min: INT_MIN,
+            max: INT_MAX,
+        },
+        OptVal::Num(0),
+        OptVal::Num(0),
         Locality::Global,
     ),
     // RFC-0026 slice 1 (#1290): the undo bound. Global here; nvim's is global-local.

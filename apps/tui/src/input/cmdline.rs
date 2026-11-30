@@ -44,8 +44,15 @@ pub(crate) struct CmdLine {
     pub(crate) literal: Option<Literal>,
     /// `c_CTRL-K` digraph entry in flight: `Some(None)` awaits the first char, `Some(Some(c1))` the second.
     pub(crate) digraph: Option<Option<char>>,
-    /// The wildmenu (`:help wildmenu`, #613): `Some` while `<Tab>` cycles through several matches.
+    /// The kept matches (`:help wildmenu`, #613; nvim's `xpc` with `xp_numfiles` > 0): `Some` while the
+    /// wildchar and `CTRL-N`/`CTRL-P` step through several matches, with or without the menu shown.
     pub(crate) wild: Option<Wild>,
+    /// The `'wildmode'` part the next wildchar uses (nvim's `wim_index`): 0 when the line opens or a key
+    /// other than a completion key is typed, one more after each wildchar, at most 3.
+    pub(crate) wim_index: usize,
+    /// What the wildchar that asked for completion types when there is nothing to complete there (a
+    /// `<Tab>` its `^I`, a printable wildchar itself); `None` for a key that types nothing.
+    pub(crate) wild_literal: Option<char>,
     /// The matches `c_CTRL-D` listed, shown above the line until it closes or completes again.
     pub(crate) listing: Option<Vec<super::complete::Item>>,
     /// Whether the language map (`:lmap`) rewrites what is typed on THIS line (nvim `State & MODE_LANGMAP`
@@ -68,6 +75,11 @@ pub(crate) struct Wild {
     pub(crate) pum_at: usize,
     /// The matches are file names (`<Up>`/`<Down>` walk directories).
     pub(crate) files: bool,
+    /// The popup menu is shown (nvim's `cmdline_pum_active`). `'wildmode'` can keep the matches with no
+    /// menu (`longest`, `list`, `nowildmenu`); a step through them then opens it under `'wildmenu'`.
+    pub(crate) menu: bool,
+    /// `'wildmode'` `list` has listed the matches (nvim's `did_wild_list`).
+    pub(crate) did_list: bool,
 }
 
 impl Wild {
@@ -136,6 +148,8 @@ impl CmdLine {
             literal: None,
             digraph: None,
             wild: None,
+            wim_index: 0,
+            wild_literal: None,
             listing: None,
             lang: false,
         }
@@ -149,14 +163,15 @@ impl CmdLine {
         self.edited();
     }
 
-    /// Open the wildmenu over `items` for the word at byte `start`, selecting `first`.
+    /// Keep `items` for the word at byte `start`, showing match `first` in the line (`None`: the word as
+    /// typed). No menu is shown yet.
     pub(crate) fn start_wild(
         &mut self,
         start: usize,
         items: Vec<super::complete::Item>,
         pum_at: usize,
         files: bool,
-        first: usize,
+        first: Option<usize>,
     ) {
         self.wild = Some(Wild {
             orig: self.buffer.clone(),
@@ -167,8 +182,10 @@ impl CmdLine {
             selected: None,
             pum_at,
             files,
+            menu: false,
+            did_list: false,
         });
-        self.wild_select(Some(first));
+        self.wild_select(first);
     }
 
     /// Show match `sel` (or the original word for `None`) in the line.
@@ -202,6 +219,17 @@ impl CmdLine {
             (Some(i), false) => i.checked_sub(1),
         };
         self.wild_select(sel);
+    }
+
+    /// Put `text` (`'wildmode'` `longest`: the matches' common part) in place of the completed word, with
+    /// no match selected; the kept matches stay.
+    pub(crate) fn wild_longest(&mut self, text: &str) {
+        let Some(w) = self.wild.as_mut() else {
+            return;
+        };
+        w.selected = None;
+        let start = w.start;
+        self.replace_word(start, text);
     }
 
     /// `c_CTRL-E` in the wildmenu: back to the text before completion.

@@ -773,3 +773,17 @@ The order puts no split before slice 8, so nothing in slices 1-7 is reworked by 
 
 No slice changes a stored format. Slice 4 adds a `Command` field and the additive trace verb
 `search_from`; that is the only change outside `apps/tui`.
+
+## Amendments
+
+Corrections applied in place after acceptance, each from a probe of nvim v0.12.6:
+
+- **Slice 1 (#613):** a typed `'wildcharm'` completes too: `command_line_execute` tests `s->c == p_wcm`
+  without `KeyTyped` (`:set wcm=<C-x>` then `:set nu<C-x>` gives `set number`). Slice 1 therefore honours
+  it instead of storing it with no effect (§4 and Trade-offs read "no observable effect until user
+  mappings"); the E35/E36 mapping tests still wait for user mappings. nvim 0.12 also completes on a typed
+  `CTRL-Z` whatever `'wildchar'` is (`|| s->c == Ctrl_Z`); that key is in no slice here and is listed as
+  not yet done in F-026. The slice 1 fixtures use option and buffer names instead of the file tree: the
+  oracle has no file tree, and the macOS file order is #1963's. A `list` or `noselect` part keeps a single
+  match without inserting it (`wim=list:full`, `:set numberw<Tab>` leaves `numberw`), and a `list` listing
+  stays on the screen under the menu a later Tab opens (E11).

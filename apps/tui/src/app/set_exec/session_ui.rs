@@ -17,6 +17,10 @@ impl OptionHost<'_> {
             Opt::Report => OptVal::Num(self.ui.report),
             Opt::CmdHeight => OptVal::Num(self.ui.cmdheight),
             Opt::ShortMess => OptVal::Text(self.files.shortmess.value().to_string().into()),
+            Opt::WildMode => OptVal::Text(self.engine.wild_options().mode().to_string().into()),
+            Opt::WildMenu => OptVal::Bool(self.engine.wild_options().menu),
+            Opt::WildChar => OptVal::Num(self.engine.wild_options().chr),
+            Opt::WildCharM => OptVal::Num(self.engine.wild_options().chrm),
             Opt::UndoLevels => OptVal::Num(self.ui.undolevels),
             Opt::History => {
                 OptVal::Num(i64::try_from(self.engine.history_len()).unwrap_or(i64::MAX))
@@ -49,6 +53,14 @@ impl OptionHost<'_> {
                 self.ui.cmdheight = n.min(i64::from(self.screen_rows - 2));
             }
             (Opt::CmdHeight, OptVal::Num(n)) => self.ui.cmdheight = n,
+            // The command-line completion options live on the input engine (#613); `:set` has checked
+            // the value.
+            (Opt::WildMode, _) => {
+                self.engine.wild_options_mut().set_mode(&text);
+            }
+            (Opt::WildMenu, _) => self.engine.wild_options_mut().menu = on,
+            (Opt::WildChar, OptVal::Num(n)) => self.engine.wild_options_mut().chr = n,
+            (Opt::WildCharM, OptVal::Num(n)) => self.engine.wild_options_mut().chrm = n,
             (Opt::ShortMess, _) => {
                 self.files.shortmess = crate::app::shortmess::Shortmess::new(&text);
             }

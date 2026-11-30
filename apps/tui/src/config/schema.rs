@@ -435,6 +435,16 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
+    user_str("editor.wildmode"),
+    key(
+        "editor.wildmenu",
+        Ty::Bool,
+        Scope::User,
+        Merge::Replace,
+        false,
+    ),
+    user_str("editor.wildchar"),
+    user_str("editor.wildcharm"),
     key(
         "editor.fixeol",
         Ty::Bool,

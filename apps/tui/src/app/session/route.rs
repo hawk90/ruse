@@ -61,11 +61,13 @@ impl Session {
         // A replayed key is typeahead, and stays so while more of the replay is queued; a typed key is
         // not, so it never continues a run the replay left open (#1650).
         self.ed.ws.set_typeahead(from_replay);
+        self.stamp_buffer_use();
         self.route_as(raw_key, from_replay, frame);
         self.ed
             .ws
             .set_typeahead(from_replay && self.macros.replay_pending());
         self.key_typed = false;
+        self.stamp_buffer_use();
         // A command line that closes with no new message (`<Esc>`, CTRL-C, `<BS>` on an empty line, a
         // command that gives none) leaves the message row empty, as nvim v0.12.6's does: the message it
         // covered is not shown again (#1677). The history keeps it.

@@ -54,6 +54,12 @@ pub fn assign_value(
             if matches!(def.opt, Opt::ScrollJump | Opt::Scroll) && v < min {
                 return Err(ValueError::Message("E49: Invalid scroll size".into()));
             }
+            // A wildchar that would end or abandon the line is nvim's E474 (`did_set_wildchar`).
+            if matches!(def.opt, Opt::WildChar | Opt::WildCharM)
+                && !crate::input::key_option::wildchar_allowed(v)
+            {
+                return Err(ValueError::Invalid);
+            }
             // A 'scrollback' below -1 is nvim's E474.
             if def.opt == Opt::ScrollBack && v < min {
                 return Err(ValueError::Invalid);
@@ -129,6 +135,12 @@ pub fn assign_value(
                     };
                 }
                 TextCheck::ShortMess => shortmess_check(&new),
+                TextCheck::WildMode => {
+                    return match crate::input::wildmode::parse_wildmode(&new) {
+                        Some(_) => Ok(OptVal::Text(Cow::Owned(new))),
+                        None => Err(ValueError::Invalid),
+                    };
+                }
                 TextCheck::MessagesOpt => {
                     return messagesopt_history(&new)
                         .map(|_| OptVal::Text(Cow::Owned(new)))
@@ -221,8 +233,8 @@ fn combine(list: ListKind, cur: &str, op: AssignOp, v: &str) -> String {
         (AssignOp::Set, _) => v.to_string(),
         (AssignOp::Add, ListKind::Flags) => dedup_flags(&format!("{cur}{v}")),
         (AssignOp::Prepend, ListKind::Flags) => dedup_flags(&format!("{v}{cur}")),
-        (AssignOp::Add | AssignOp::Prepend, ListKind::Comma) => {
-            if v.is_empty() || cur.split(',').any(|item| item == v) {
+        (AssignOp::Add | AssignOp::Prepend, ListKind::Comma | ListKind::CommaRepeat) => {
+            if v.is_empty() || (list == ListKind::Comma && cur.split(',').any(|item| item == v)) {
                 return cur.to_string();
             }
             match (cur.is_empty(), op) {
@@ -233,7 +245,7 @@ fn combine(list: ListKind, cur: &str, op: AssignOp, v: &str) -> String {
         }
         (AssignOp::Add, ListKind::Plain) => format!("{cur}{v}"),
         (AssignOp::Prepend, ListKind::Plain) => format!("{v}{cur}"),
-        (AssignOp::Sub, ListKind::Comma) => {
+        (AssignOp::Sub, ListKind::Comma | ListKind::CommaRepeat) => {
             let items: Vec<&str> = cur.split(',').collect();
             match items.iter().position(|item| *item == v) {
                 Some(i) => {
