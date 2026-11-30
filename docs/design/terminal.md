@@ -237,7 +237,37 @@ command `'shell'` `'shellcmdflag'` `{cmd}`, both options split into words as nvi
 The options are the config keys `editor.shell` (default `$SHELL`, else `sh`) and `editor.shellcmdflag`
 (default `-c`), set at runtime with `:set sh` / `:set shcf`; both are `security_locked`, so a workspace
 config cannot set them (INV-TRUST-1).
-The shell-outs (`:!`, `:r !`, `:w !`, the filters, `'formatprg'`/`'equalprg'`) run through the same argv. Modes are per-view (VS-OBL-1): `Mode::Terminal` forwards keys to the PTY;
+The shell-outs (`:!`, `:r !`, `:w !`, the filters, `'formatprg'`/`'equalprg'`) run through the same argv.
+
+**Shell quoting, redirection and temp files (#1815).** The rest of nvim's shell family, probed in nvim
+v0.12.6 with a `'shell'` script that logs its argv, shapes the command line (`shell::Shell::ex_line`, then
+`Shell::argv`); all five are config keys (`editor.shellquote`, `editor.shellxquote`, `editor.shellxescape`,
+`editor.shellredir`, `editor.shelltemp`), `security_locked` like `editor.shell`:
+
+| Option | Default (Unix) | `:!` | `:r !` | `:w !` | `:{range}!`, `gq`/`=` filters | `:terminal {cmd}` |
+|---|---|---|---|---|---|---|
+| `'shellquote'` | empty | `Q{cmd}Q` | `Q{cmd}Q` | `Q{cmd}Q` | `Q{cmd}Q` | not used |
+| `'shellxquote'` | empty | around all | around all, redirection included | around all | around all | around the command |
+| `'shellxescape'` | empty | `^` before each listed character, with `'sxq'` `(` only | the same, the redirection's too | the same | the same | the same |
+| `'shelltemp'` | off | pipes always | output from a temp file | input from a temp file | both | not used |
+| `'shellredir'` | `>%s 2>&1` for sh-like shells and fish, `>&` for csh/tcsh, else `>` | not used | with `'stmp'` only | not used | with `'stmp'` only | not used |
+
+Off `'shelltemp'` (the default) the command goes to the shell as typed, in `'shellquote'`, and stdout and
+stderr are both read (nvim reads two pipes, ruse one, so their order is the order written) whatever
+`'shellredir'` says. With it the line is nvim's `make_filter_cmd`: `(Q{cmd}Q) < {in}` followed by the
+redirection, ` {srr}` with `%s` the output file (`%%` a `%`), or ` {srr} {out}` when there is no `%s`
+(fish gets `begin; …; end` for the parentheses); `'shellxquote'` then wraps that whole line, `(` adding `)`
+and `"(` adding `)"`. The files are `0` and `1` in a fresh owner-only (`0700`) directory under the system
+temp directory, made with `mkdir` so it never reuses a name, and removed afterwards. The output file is read
+back up to the same cap as a pipe; a redirection that writes no file is nvim's `E485: Can't read file` and
+changes nothing. What the command still wrote to the pipe (its stderr under `'shellredir'` `>`) is shown on
+the status line before the line count, where nvim shows it above the prompt. `'shellredir'`'s default is
+derived from `'shell'`'s name (after the last `/`, up to the first space) once the config is installed, as
+nvim derives it after its startup files; `:set shell` later leaves it, and `:set srr&` restores the derived
+value. A `%` that starts neither `%s` nor `%%`, or a second `%s`, is E1577. `system()` (which in nvim takes
+`'shellxquote'` but not `'shellquote'`) and nvim's `pwsh` command forms are not implemented.
+
+Modes are per-view (VS-OBL-1): `Mode::Terminal` forwards keys to the PTY;
 `CTRL-\ CTRL-N` drops to `Mode::TerminalNormal`, the normal grammar over the terminal's lines (below);
 `i`/`a`/`A` resume Terminal unless they are the argument of a pending command (`"a`, `fa`).
 Terminal-Normal belongs to the engine's Normal family, so a count, operator or register survives between

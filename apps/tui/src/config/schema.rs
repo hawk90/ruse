@@ -107,6 +107,11 @@ const fn keymap(name: &'static str) -> KeyDef {
     key(name, Ty::Map, Scope::User, Merge::Deep, false)
 }
 
+/// A shell-family key (#628, #1815): user scope and locked, since each decides what the shell executes.
+const fn shell_key(name: &'static str, ty: Ty) -> KeyDef {
+    key(name, ty, Scope::User, Merge::Replace, true)
+}
+
 const fn int(min: i64, max: i64) -> Ty {
     Ty::Int { min, max }
 }
@@ -289,14 +294,13 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         true,
     ),
-    key("editor.shell", Ty::Str, Scope::User, Merge::Replace, true),
-    key(
-        "editor.shellcmdflag",
-        Ty::Str,
-        Scope::User,
-        Merge::Replace,
-        true,
-    ),
+    shell_key("editor.shell", Ty::Str),
+    shell_key("editor.shellcmdflag", Ty::Str),
+    shell_key("editor.shellquote", Ty::Str),
+    shell_key("editor.shellxquote", Ty::Str),
+    shell_key("editor.shellxescape", Ty::Str),
+    shell_key("editor.shellredir", Ty::Str),
+    shell_key("editor.shelltemp", Ty::Bool),
     // A terminal's history size (#1847).
     key(
         "editor.scrollback",

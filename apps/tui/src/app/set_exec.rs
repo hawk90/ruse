@@ -224,7 +224,13 @@ impl OptionHost<'_> {
             Opt::FileFormat | Opt::Binary | Opt::EndOfLine | Opt::EndOfFile | Opt::Bomb => {
                 self.get_file_shape(opt, buf)
             }
-            Opt::Shell | Opt::ShellCmdFlag => self.get_shell(opt),
+            Opt::Shell
+            | Opt::ShellCmdFlag
+            | Opt::ShellQuote
+            | Opt::ShellXQuote
+            | Opt::ShellXEscape
+            | Opt::ShellRedir
+            | Opt::ShellTemp => self.get_shell(opt),
             Opt::ScrollBack => self.get_scrollback(global, buf),
             _ => unreachable!("core options are read above"),
         }
@@ -319,7 +325,13 @@ impl OptionHost<'_> {
             Opt::FileFormat | Opt::Binary | Opt::EndOfLine | Opt::EndOfFile | Opt::Bomb => {
                 self.put_file_shape(opt, level, val, on, buf);
             }
-            Opt::Shell | Opt::ShellCmdFlag => self.put_shell(opt, text),
+            Opt::Shell
+            | Opt::ShellCmdFlag
+            | Opt::ShellQuote
+            | Opt::ShellXQuote
+            | Opt::ShellXEscape
+            | Opt::ShellRedir
+            | Opt::ShellTemp => self.put_shell(opt, text, on),
             Opt::ScrollBack => self.put_scrollback(level, &val, buf),
             _ => {}
         }
@@ -360,7 +372,7 @@ pub(crate) fn run_set(
             .iter()
             .map(|d| (d, host.read(d.opt, line.scope)))
             // 'scroll' follows the window's height; it lists only as `:set all` shows it.
-            .filter(|(d, v)| *v != default_of(d) && d.opt != Opt::Scroll)
+            .filter(|(d, v)| *v != host.default_value(d) && d.opt != Opt::Scroll)
             .collect();
         out.rows = listing(title(line.scope), &items, cols);
         return out;
@@ -382,16 +394,12 @@ pub(crate) fn run_set(
             }
             SetArg::Default { opt, vim } => {
                 let def = opt_def(*opt);
-                write_typed(
-                    host,
-                    lvl,
-                    *opt,
-                    if *vim {
-                        vim_default_of(def)
-                    } else {
-                        default_of(def)
-                    },
-                );
+                let v = if *vim {
+                    host.default_value_vim(def)
+                } else {
+                    host.default_value(def)
+                };
+                write_typed(host, lvl, *opt, v);
             }
             SetArg::FromGlobal(opt) => {
                 if matches!(
@@ -422,7 +430,8 @@ pub(crate) fn run_set(
             }
             SetArg::ResetAll => {
                 for d in OPTIONS {
-                    write_typed(host, lvl, d.opt, default_of(d));
+                    let v = host.default_value(d);
+                    write_typed(host, lvl, d.opt, v);
                 }
             }
             SetArg::Unsupported(_) => {
@@ -511,6 +520,9 @@ pub(crate) fn default_of(def: &OptDef) -> OptVal {
         Opt::Directory => OptVal::Text(journal_dir().into()),
         Opt::BackupSkip => OptVal::Text(crate::persist::backup::default_backupskip().into()),
         Opt::Shell => OptVal::Text(crate::shell::default_program().into()),
+        Opt::ShellRedir => {
+            OptVal::Text(crate::shell::default_redir(&crate::shell::default_program()).into())
+        }
         _ => def.default.clone(),
     }
 }
@@ -518,8 +530,29 @@ pub(crate) fn default_of(def: &OptDef) -> OptVal {
 /// nvim's default of `def` (`opt&vim`), environment-dependent as [`default_of`].
 fn vim_default_of(def: &OptDef) -> OptVal {
     match def.opt {
-        Opt::BackupDir | Opt::BackupSkip | Opt::Directory | Opt::Shell => default_of(def),
+        Opt::BackupDir | Opt::BackupSkip | Opt::Directory | Opt::Shell | Opt::ShellRedir => {
+            default_of(def)
+        }
         _ => def.vim_default.clone(),
+    }
+}
+
+impl OptionHost<'_> {
+    /// What `:set {opt}&` restores: [`default_of`], except `'shellredir'`, whose default is what startup
+    /// derived from the `'shell'` a config set (#1815; nvim gives `srr&` and `srr&vim` that value too).
+    pub(crate) fn default_value(&self, def: &OptDef) -> OptVal {
+        match def.opt {
+            Opt::ShellRedir => OptVal::Text(self.files.shell.redir_default.clone().into()),
+            _ => default_of(def),
+        }
+    }
+
+    /// What `:set {opt}&vim` restores: [`vim_default_of`], `'shellredir'` as [`OptionHost::default_value`].
+    pub(crate) fn default_value_vim(&self, def: &OptDef) -> OptVal {
+        match def.opt {
+            Opt::ShellRedir => self.default_value(def),
+            _ => vim_default_of(def),
+        }
     }
 }
 

@@ -273,6 +273,12 @@ fn every_spec_default_is_the_runtime_default() {
         }
         let want = option(&mut fresh, def.opt);
         let got = match ENV_TEMPLATES.contains(&key) {
+            // 'shellredir' follows the shell's name (#1815): the spec's default is the Bourne shells'.
+            _ if key == "editor.shellredir" => {
+                let shell = crate::shell::default_program();
+                let v = OptVal::Text(crate::shell::default_redir(&shell).into());
+                (v.clone(), v)
+            }
             true => {
                 let raw = &spec.iter().find(|(k, _)| k == key).expect("spec key").1;
                 let v = OptVal::Text(expand_template(raw).into());
@@ -381,4 +387,35 @@ fn every_spec_default_is_the_runtime_default() {
         fixed.is_empty(),
         "now matching, drop from KNOWN_MISMATCHES: {fixed:?}"
     );
+}
+
+/// #1815: `'shellredir'` follows the `'shell'` a config sets, as nvim's follows the vimrc's
+/// (`--cmd 'set sh=csh'` gives `>&`), unless the config sets `'shellredir'` too; `:set srr&` restores the
+/// value startup derived.
+#[test]
+fn shellredir_follows_the_configured_shell() {
+    use crate::input::set_cmd::Opt;
+    let dir = crate::TestDir::new("config-shellredir");
+    let start = |toml: &str| {
+        let machine = dir.join("machine.toml");
+        std::fs::write(&machine, toml).unwrap();
+        let mut s = session(&dir);
+        s.config = crate::config::load_mode(
+            &ConfigPaths {
+                machine: Some(machine),
+                ..ConfigPaths::default()
+            },
+            None,
+        );
+        s.apply_config(true);
+        s
+    };
+    let mut s = start("editor.shell = \"/bin/csh\"\n");
+    assert_eq!(option(&mut s, Opt::ShellRedir).0, OptVal::Text(">&".into()));
+    assert_eq!(s.ed.files.shell.redir_default, ">&");
+    let mut s = start("editor.shell = \"/bin/csh\"\neditor.shellredir = \">\"\n");
+    assert_eq!(option(&mut s, Opt::ShellRedir).0, OptVal::Text(">".into()));
+    let mut s = start("editor.shell = \"/x/unknown\"\neditor.shelltemp = true\n");
+    assert_eq!(option(&mut s, Opt::ShellRedir).0, OptVal::Text(">".into()));
+    assert_eq!(option(&mut s, Opt::ShellTemp).0, OptVal::Bool(true));
 }

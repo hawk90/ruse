@@ -42,12 +42,18 @@ pub(super) fn read_text(
 }
 
 /// The status line after a `:r !cmd` / filter: nvim shows `shell returned {n}` ahead of the line count when
-/// the command failed (#861).
+/// the command failed (#861). Under `'shelltemp'`, what the command wrote to the pipe instead of the temp
+/// file comes first, as nvim shows it above the message (#1815).
 pub(super) fn with_shell_failure(out: &crate::shell::ShellOutput, lines: String) -> String {
-    match (out.failure(), lines.is_empty()) {
+    let note = match (out.failure(), lines.is_empty()) {
         (Some(note), true) => note,
         (Some(note), false) => format!("{note}; {lines}"),
         (None, _) => lines,
+    };
+    match out.shown_line() {
+        Some(shown) if note.is_empty() => shown,
+        Some(shown) => format!("{shown} | {note}"),
+        None => note,
     }
 }
 

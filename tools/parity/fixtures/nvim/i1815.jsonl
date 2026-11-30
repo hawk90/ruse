@@ -1,0 +1,18 @@
+# #1815: 'shellquote', 'shellxquote', 'shellxescape', 'shellredir' and 'shelltemp' shape the command the
+# shell runs and where a read or filter takes its output from. Each command is the same in sh, bash and zsh.
+# 'shellxquote' ( wraps the command in ( ) and puts ^ before each 'shellxescape' character: (echo ^z).
+{"name": "i1815_sxq_paren_escapes_read", "lines": ["a"], "keys": ":set sxq=( sxe=z<CR>:r !echo z<CR>"}
+# Any other 'shellxquote' goes on both sides: "echo" "x" runs, echo" "x alone would not.
+{"name": "i1815_sxq_quotes_read", "lines": ["a"], "keys": ":set sxq=\\\"<CR>:r !echo\" \"x<CR>"}
+# 'shellquote' too, on :r ! and on a filter.
+{"name": "i1815_shq_quotes_read", "lines": ["a"], "keys": ":set shq=\\\"<CR>:r !echo\" \"y<CR>"}
+{"name": "i1815_shq_quotes_filter", "lines": ["a", "b"], "keys": ":set shq=\\\"<CR>:2!echo\" \"y<CR>"}
+# Without 'shelltemp' (the default) 'shellredir' is not used: stderr is read with stdout.
+{"name": "i1815_srr_ignored_without_stmp", "lines": ["a"], "keys": ":set srr=><CR>:r !echo err >&2<CR>"}
+# With 'shelltemp' the output comes from the file 'shellredir' writes: 2>%s takes stderr alone, > stdout alone.
+{"name": "i1815_stmp_srr_stderr_only", "lines": ["a"], "keys": ":set stmp srr=2>%s<CR>:r !echo out; echo err >&2<CR>"}
+{"name": "i1815_stmp_srr_stdout_only_filter", "lines": ["a", "b"], "keys": ":set stmp srr=><CR>:%!tr a-z A-Z; echo err >&2<CR>"}
+# The default 'shellredir' (>%s 2>&1 for these shells) takes both, and the input comes from a temp file.
+{"name": "i1815_stmp_default_filter", "lines": ["b", "a"], "keys": ":set stmp<CR>:%!sort; echo err >&2<CR>"}
+# A 'shellredir' that writes no file: E485, the lines stay.
+{"name": "i1815_stmp_no_output_file", "lines": ["a", "b"], "keys": ":set stmp srr=x%sy<CR>:%!cat<CR>"}

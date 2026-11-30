@@ -59,6 +59,11 @@ pub(crate) fn config_key(opt: Opt) -> Option<&'static str> {
         Opt::EqualPrg => "editor.equalprg",
         Opt::Shell => "editor.shell",
         Opt::ShellCmdFlag => "editor.shellcmdflag",
+        Opt::ShellQuote => "editor.shellquote",
+        Opt::ShellXQuote => "editor.shellxquote",
+        Opt::ShellXEscape => "editor.shellxescape",
+        Opt::ShellRedir => "editor.shellredir",
+        Opt::ShellTemp => "editor.shelltemp",
         Opt::ScrollBack => "editor.scrollback",
         Opt::CinWords => "editor.cinwords",
         Opt::Lisp => "editor.lisp",
@@ -218,5 +223,12 @@ pub(crate) fn apply_config_keys(
                 }
             }
         }
+    }
+    // `'shellredir'` follows the `'shell'` the config set, as nvim's follows the vimrc's (#1815).
+    if only.is_none_or(|keys| {
+        keys.iter()
+            .any(|k| matches!(*k, "editor.shell" | "editor.shellredir"))
+    }) {
+        host.derive_shellredir();
     }
 }
