@@ -270,7 +270,9 @@ feat|fix|spec|rfc|spike/<issue>-<name>     short-lived; squash-merged into main,
 Verify combined changes before they land. A GitHub **merge queue** would do this, but merge queues are only
 available to organization-owned repositories, and ruse lives under a personal account (`hawk90/ruse`). Instead,
 branch protection on `main` requires the `gate`, `rust` and `spec-validate` checks and **requires the branch to
-be up to date with `main` before merging**, so every merged head was tested on top of the current `main`. The
+be up to date with `main` before merging**, so every merged head was tested on top of the current `main`. All
+three are pinned to the GitHub Actions app. Because a PR's own workflow files produce them, PRs touching CI
+definitions or the gate's code are merged by the maintainer, never automatically (#1922). The
 repository allows squash merges only and deletes the head branch on merge. Revisit the merge queue if the repo
 moves to an organization. Test **quarantine entries carry an expiry + owner**.
 Observe CI's own performance and stability.

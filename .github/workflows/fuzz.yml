@@ -63,10 +63,14 @@ jobs:
         with:
           tool: cargo-fuzz@0.13.1
       - name: build ${{ matrix.target }} (ASan)
-        run: cargo +nightly fuzz build --target "$FUZZ_TRIPLE" ${{ matrix.target }}
+        env:
+          FUZZ_TARGET: ${{ matrix.target }}
+        run: cargo +nightly fuzz build --target "$FUZZ_TRIPLE" "$FUZZ_TARGET"
       - name: fuzz ${{ matrix.target }} for 15 minutes
+        env:
+          FUZZ_TARGET: ${{ matrix.target }}
         run: >-
-          cargo +nightly fuzz run --target "$FUZZ_TRIPLE" ${{ matrix.target }} --
+          cargo +nightly fuzz run --target "$FUZZ_TRIPLE" "$FUZZ_TARGET" --
           -max_total_time=900 -timeout=30 -rss_limit_mb=2048
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
