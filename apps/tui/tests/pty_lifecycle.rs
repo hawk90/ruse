@@ -554,8 +554,8 @@ fn a_legacy_sidecar_journal_is_offered_then_archived() {
     opened_without_offer(&mut ed, "legacy work", "offered once");
 }
 
-/// #966: with `RUSE_LOG` set, a panic is logged as a fatal `panic` event with its message and location,
-/// after the modified buffer's `recover.written`, and the log names neither the buffer's text nor its file.
+/// #966: with `RUSE_LOG` set, a panic is logged as a fatal `panic` event with its location and its
+/// message's length and hash, never the message's text (#1928), after the modified buffer's `recover.written`, and the log names neither the buffer's text nor its file.
 /// The panic comes from a debug build's `RUSE_DEBUG_PANIC_FILE` trigger, created once the edit is in.
 #[cfg(debug_assertions)]
 #[test]
@@ -576,13 +576,29 @@ fn ruse_log_gets_the_panic_event() {
         101,
         "a panic exits with Rust's panic status"
     );
+    // The log file is owner-only (#1928).
+    let mode = std::os::unix::fs::PermissionsExt::mode(
+        &std::fs::metadata(dir.path("ruse.log"))
+            .unwrap()
+            .permissions(),
+    );
+    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
     let log = String::from_utf8(std::fs::read(dir.path("ruse.log")).unwrap()).unwrap();
     let panic = log
         .lines()
         .find(|l| l.contains("event=\"panic\""))
         .unwrap_or_else(|| panic!("no panic event in {log}"));
     assert!(panic.contains("severity=\"fatal\""), "{panic}");
-    assert!(panic.contains("RUSE_DEBUG_PANIC_FILE exists"), "{panic}");
+    let message = "RUSE_DEBUG_PANIC_FILE exists";
+    assert!(
+        !panic.contains(message),
+        "the message text is logged: {panic}"
+    );
+    assert!(
+        panic.contains(&format!("message_len={}", message.len())),
+        "{panic}"
+    );
+    assert!(panic.contains("message_id=\""), "{panic}");
     assert!(panic.contains("location=\"apps/tui/src/log.rs:"), "{panic}");
     assert!(panic.contains("recovered=1"), "{panic}");
     assert!(
