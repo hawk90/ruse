@@ -44,7 +44,11 @@ before "remote."
   refuses to write one, and the agent answers an over-limit response with a typed `ResponseTooLarge` error
   reply instead), a headless serve loop (`ruse agent`), and a local `AgentClient` that spawns the agent,
   handshakes (exchange `PROTOCOL_VERSION` + negotiate capabilities), and issues blocking request→response
-  calls. Capability negotiation **degrades** a wanted-but-unoffered service (dropped, never a failed
+  calls. Each call (the handshake included) has a deadline (`DEFAULT_CALL_TIMEOUT`, 30 s;
+  `AgentClient::spawn_with_timeout` overrides it): the agent's stdout is read on a reader thread into a
+  bounded channel and requests go out on a writer thread, so a peer that never replies, or sends only frames
+  that are not the reply, yields `ErrorKind::TimedOut` ("remote agent did not respond") instead of a hang;
+  after a timeout, EOF or framing error the connection is unusable (#1919). Capability negotiation **degrades** a wanted-but-unoffered service (dropped, never a failed
   connect — the mechanism behind acceptance #3, built now so the SSH slice inherits it). One trivial service,
   `fs.readFile`, proves *execution on the agent, UI on the client* end-to-end; `ruse ssh <host>` is wired as
   the local proof path. It lives as a **module, not the deferred `workspace-runtime` crate** — per
