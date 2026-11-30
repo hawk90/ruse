@@ -792,6 +792,8 @@ use repeat::{change_kind, ChangeIntent, ChangeKind};
 mod ex;
 mod ex_cmd;
 mod ex_extra;
+mod ex_resolve;
+mod ex_table;
 mod nvim_options;
 pub(crate) mod set_cmd;
 pub(crate) use ex::{comment_free, delete_print_flags, home_relative, reuse_last_search};

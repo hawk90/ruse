@@ -122,7 +122,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - Command-line completion extends the Ex completer; a shared engine is extracted when Emacs `find-file` needs file names; an incsearch step is `Command::Search.from` (trace verb `search_from`). (D-073)
   Slices not yet shipped: none of RFC-0032's nine slices is built (#1108's default `:` completion predates it).
 - Ex lines are parsed one command at a time by a pure front end over a table generated from the pinned nvim `ex_cmds.lua` (lookup, flags, `|`/`"` boundaries, modifiers). (D-074)
-  Slices not yet shipped: all of them; RFC-0033 slice 1a (the generated table and the resolver) is next.
+  Shipped: slice 1a (the generated table `input/ex_table.rs` and the resolver over it). Not yet shipped: 1b (lazy `|`, `"`, address-only lines) and later slices.
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)

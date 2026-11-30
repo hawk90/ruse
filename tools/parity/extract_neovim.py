@@ -277,21 +277,123 @@ SCRIPTING_EX = frozenset({
 })
 
 
-def extract_ex_commands(root: str) -> list[dict]:
-    """src/nvim/ex_cmds.lua — source of record. The runtime API for builtins is unreliable."""
+def _ex_slug(name: str) -> str:
+    """The id fragment of an Ex command. `_slug` strips `<`/`>` (key notation on the key surfaces), which
+    gave `:<` and `:>` the same id (#1964), so those two names alone are spelled like the other symbol
+    commands (`x21` for `!`). Scoped here so no key-surface id moves (RFC-0033)."""
+    return {"<": "x3c", ">": "x3e"}.get(name) or _slug(name)
+
+
+def _ex_flag_bits(text: str) -> dict[str, int]:
+    """The `local NAME = 0x…` / `local NAME = bit.bor(A, B)` flag constants at the head of ex_cmds.lua."""
+    bits: dict[str, int] = {}
+    for m in re.finditer(r"^local ([A-Z][A-Z0-9_]*) = (0x[0-9a-fA-F]+|bit\.bor\(([^)]*)\))\s*$", text, re.M):
+        name, value, parts = m.group(1), m.group(2), m.group(3)
+        if parts is None:
+            bits[name] = int(value, 16)
+        else:
+            bits[name] = 0
+            for p in parts.split(","):
+                bits[name] |= bits[p.strip()]
+    return bits
+
+
+def ex_min_abbrevs(names: list[str]) -> list[int]:
+    """Each command's shortest abbreviation under nvim's `find_ex_command` (ex_docmd.c, v0.12.6): the
+    `one_letter_cmd` exceptions (`k`, `s{c,g,i,I,r}`), `:def` forced unknown, the `d{l,p}` flag rule, then
+    the FIRST name in table order with the word as a prefix, starting from the `cmdidxs` index of the
+    word's first one or two letters. A symbol command is its one character. `names` is the table, in
+    order; the minimum is a consequence of that order and is stored nowhere upstream."""
+    first1: dict[str, int] = {}
+    first2: dict[str, int] = {}
+    for i, n in enumerate(names):
+        if "a" <= n[0] <= "z":
+            first1.setdefault(n[0], i)
+            if len(n) > 1 and "a" <= n[1] <= "z":
+                first2.setdefault(n[:2], i)
+    next_idx = names.index("Next") if "Next" in names else len(names)
+
+    def at(w: str, i: int) -> str:
+        return w[i] if i < len(w) else "\0"
+
+    def find(w: str) -> str | None:
+        if at(w, 0) == "k" and (at(w, 1) != "e" or at(w, 2) != "e"):
+            return "k"
+        if at(w, 0) == "s" and (
+            (at(w, 1) == "c" and (at(w, 2) == "\0" or (at(w, 2) not in "sr"
+                                                        and (at(w, 3) == "\0"
+                                                             or (at(w, 3) != "i" and at(w, 4) != "p")))))
+            or at(w, 1) == "g"
+            or (at(w, 1) == "i" and at(w, 2) not in "mlg")
+            or at(w, 1) == "I"
+            or (at(w, 1) == "r" and at(w, 2) != "e")
+        ):
+            return "substitute"
+        n = len(w)
+        if w[0] == "d" and w[-1] in "lp":
+            i = 0
+            while i < n and i < len("delete") and w[i] == "delete"[i]:
+                i += 1
+            if i == n - 1:
+                n -= 1
+        if n == 3 and w[:3] == "def":
+            return None
+        if "a" <= w[0] <= "z":
+            start = first1.get(w[0], len(names))
+            if n > 1 and "a" <= w[1] <= "z":
+                start = first2.get(w[:2], start)
+        elif "A" <= w[0] <= "Z":
+            start = next_idx
+        else:
+            return None
+        for name in names[start:]:
+            if name.startswith(w[:n]):
+                return name
+        return None
+
+    out = []
+    for name in names:
+        if not name[0].isalpha():
+            out.append(1)
+            continue
+        out.append(next((k for k in range(1, len(name) + 1) if find(name[:k]) == name), 0))
+    return out
+
+
+def extract_ex_commands(root: str, fullcommand: dict[str, int] | None = None) -> list[dict]:
+    """src/nvim/ex_cmds.lua — source of record. The runtime API for builtins is unreliable.
+    Each item also carries the table facts the Ex front end is generated from (RFC-0033): its `order`
+    in the table, its `flags` (bit names, low bit first) and its `min_abbrev`. `fullcommand` (shortest
+    prefix per name, from the runtime probe of the pinned nvim) cross-checks every computed minimum."""
     path = os.path.join(root, "src/nvim/ex_cmds.lua")
     text = open(path, encoding="utf-8", errors="replace").read()
-    out, seen = [], set()
-    for m in re.finditer(r"^\s*command\s*=\s*'([^']+)',\s*$", text, re.M):
+    bits = _ex_flag_bits(text)
+    base = sorted(((v, k) for k, v in bits.items() if v and v & (v - 1) == 0))
+    starts = [m for m in re.finditer(r"^\s*command\s*=\s*'([^']+)',\s*$", text, re.M)]
+    rows, seen = [], set()
+    for k, m in enumerate(starts):
         name = m.group(1)
-        tail = text[m.end():m.end() + 400]
-        addr = re.search(r"addr_type\s*=\s*'([A-Z_]+)'", tail)
+        block = text[m.end(): starts[k + 1].start() if k + 1 < len(starts) else len(text)]
+        addr = re.search(r"addr_type\s*=\s*'([A-Z_]+)'", block)
+        fl = re.search(r"flags\s*=\s*(bit\.bor\(([^)]*)\)|[A-Z][A-Z0-9_]*)", block)
+        value = 0
+        if fl:
+            for p in (fl.group(2) if fl.group(2) is not None else fl.group(1)).split(","):
+                value |= bits[p.strip()]
         if name in seen:
             continue
         seen.add(name)
+        rows.append((name, addr.group(1) if addr else None, [n for v, n in base if value & v]))
+    mins = ex_min_abbrevs([r[0] for r in rows])
+    out = []
+    for order, ((name, addr, flags), mn) in enumerate(zip(rows, mins)):
+        if fullcommand and name in fullcommand and fullcommand[name] != mn:
+            raise SystemExit(f"ex_cmds.lua: computed min abbreviation of :{name} is {mn}, "
+                             f"nvim's fullcommand() says {fullcommand[name]}")
         surface = "ex_command.scripting" if name in SCRIPTING_EX else "ex_command"
-        out.append({"id": f"nvim.ex.{_slug(name)}", "surface": surface, "command": name,
-                    "addr_type": addr.group(1) if addr else None, "attestation": ["S"]})
+        out.append({"id": f"nvim.ex.{_ex_slug(name)}", "surface": surface, "command": name,
+                    "addr_type": addr, "attestation": ["S"], "order": order, "flags": flags,
+                    "min_abbrev": mn})
     return out
 
 
@@ -356,8 +458,11 @@ def nvim_probe() -> dict | None:
         "local opts = {} for k, v in pairs(o) do "
         "opts[#opts+1] = {name=k, type=v.type, scope=v.scope, default=v.default, "
         "abbreviation=v.shortname, was_set=v.was_set} end "
+        "local cmds = vim.fn.getcompletion('', 'command') local ab = {} "
+        "for _, c in ipairs(cmds) do for k = 1, #c do "
+        "if vim.fn.fullcommand(c:sub(1, k)) == c then ab[c] = k break end end end "
         "io.stdout:write(vim.json.encode({version=vim.version(), options=opts, "
-        "ex_commands=vim.fn.getcompletion('', 'command'), "
+        "ex_commands=cmds, ex_min_abbrevs=ab, "
         "events=vim.fn.getcompletion('', 'event')}))"
     )
     try:
@@ -374,6 +479,16 @@ def nvim_probe() -> dict | None:
         return json.loads(raw[start:])
     except json.JSONDecodeError:
         return None
+
+
+def _pinned_fullcommand(probe: dict | None, label: str) -> dict[str, int] | None:
+    """The runtime's shortest abbreviations (`fullcommand()`), only when the probed nvim IS the pin."""
+    if not probe:
+        return None
+    v = probe.get("version") or {}
+    if f"v{v.get('major')}.{v.get('minor')}.{v.get('patch')}" != label:
+        return None
+    return probe.get("ex_min_abbrevs") or None
 
 
 def extract_options(root: str, probe: dict | None) -> tuple[list[dict], dict]:
@@ -436,6 +551,9 @@ def merge(fresh: list[dict], prior: dict[str, dict]) -> tuple[list[dict], int, i
 
 def write_surface(surface_file: str, title: str, source: str, items: list[dict],
                   revision: str, label: str, dry: bool) -> dict:
+    dup = sorted({i["id"] for i in items if sum(1 for j in items if j["id"] == i["id"]) > 1})
+    if dup:
+        raise SystemExit(f"{surface_file}: duplicate item ids {dup} — ids must be unique (#1964)")
     prior = load_existing(surface_file)
     merged, added, gone = merge(items, prior)
     unclassified = sum(1 for i in merged if i.get("status") == "unclassified")
@@ -497,7 +615,8 @@ def main(argv=None) -> int:
         ("mode_key.yaml", "mode_key", "D: runtime/doc/index.txt", keys),
         ("map_mode.yaml", "map_mode", "D: runtime/doc/map.txt", extract_map_modes(root)),
         ("option.yaml", "option", "R: nvim_get_all_options_info() (S: src/nvim/options.lua)", options),
-        ("ex_command.yaml", "ex_command", "S: src/nvim/ex_cmds.lua", extract_ex_commands(root)),
+        ("ex_command.yaml", "ex_command", "S: src/nvim/ex_cmds.lua",
+         extract_ex_commands(root, _pinned_fullcommand(probe, label))),
         ("event.yaml", "event", "S: src/nvim/auevents.lua", extract_events(root)),
         ("term_mode.yaml", "term_mode", "S: src/nvim/tui/tui_defs.h", extract_term_modes(root)),
         ("key_encoding.yaml", "key_encoding", "S: src/nvim/tui/input.h", extract_key_encodings(root)),

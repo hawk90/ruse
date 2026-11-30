@@ -18,6 +18,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 0
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - ZEROR
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.abbreviate
   surface: ex_command
@@ -25,6 +35,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 1
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.abclear
   surface: ex_command
@@ -32,6 +51,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 2
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.aboveleft
   surface: ex_command
@@ -39,6 +65,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 3
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.all
   surface: ex_command
@@ -46,6 +78,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 4
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.amenu
   surface: ex_command
@@ -53,6 +92,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 5
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.anoremenu
   surface: ex_command
@@ -60,6 +110,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 6
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.args
   surface: ex_command
@@ -67,6 +128,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 7
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.argadd
   surface: ex_command
@@ -74,6 +144,15 @@ items:
   addr_type: ADDR_ARGUMENTS
   attestation:
   - S
+  order: 8
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.argdelete
   surface: ex_command
@@ -81,6 +160,14 @@ items:
   addr_type: ADDR_ARGUMENTS
   attestation:
   - S
+  order: 9
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.argdo
   surface: ex_command
@@ -88,6 +175,15 @@ items:
   addr_type: ADDR_ARGUMENTS
   attestation:
   - S
+  order: 10
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.argdedupe
   surface: ex_command
@@ -95,6 +191,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 11
+  flags:
+  - TRLBAR
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.argedit
   surface: ex_command
@@ -102,6 +202,18 @@ items:
   addr_type: ADDR_ARGUMENTS
   attestation:
   - S
+  order: 12
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - ZEROR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.argglobal
   surface: ex_command
@@ -109,6 +221,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 13
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.arglocal
   surface: ex_command
@@ -116,6 +237,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 14
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.argument
   surface: ex_command
@@ -123,6 +253,16 @@ items:
   addr_type: ADDR_ARGUMENTS
   attestation:
   - S
+  order: 15
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.ascii
   surface: ex_command
@@ -130,6 +270,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 16
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.autocmd
   surface: ex_command
@@ -137,6 +284,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 17
+  flags:
+  - BANG
+  - EXTRA
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.augroup
   surface: ex_command
@@ -144,6 +300,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 18
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.aunmenu
   surface: ex_command
@@ -151,6 +316,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 19
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.buffer
   surface: ex_command
@@ -158,6 +332,17 @@ items:
   addr_type: ADDR_BUFFERS
   attestation:
   - S
+  order: 20
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  - BUFNAME
+  - BUFUNL
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.bNext
   surface: ex_command
@@ -165,6 +350,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 21
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.ball
   surface: ex_command
@@ -172,6 +365,12 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 22
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.badd
   surface: ex_command
@@ -179,6 +378,17 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 23
+  flags:
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - TRLBAR
+  - CMDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.balt
   surface: ex_command
@@ -186,6 +396,17 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 24
+  flags:
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - TRLBAR
+  - CMDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.bdelete
   surface: ex_command
@@ -193,6 +414,15 @@ items:
   addr_type: ADDR_BUFFERS
   attestation:
   - S
+  order: 25
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - BUFNAME
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.belowright
   surface: ex_command
@@ -200,6 +430,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 26
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.bfirst
   surface: ex_command
@@ -207,6 +443,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 27
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - CMDARG
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.blast
   surface: ex_command
@@ -214,6 +457,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 28
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - CMDARG
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.bmodified
   surface: ex_command
@@ -221,6 +471,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 29
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.bnext
   surface: ex_command
@@ -228,6 +486,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 30
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.botright
   surface: ex_command
@@ -235,6 +501,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 31
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.bprevious
   surface: ex_command
@@ -242,6 +514,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 32
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.brewind
   surface: ex_command
@@ -249,6 +529,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 33
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - CMDARG
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.break
   surface: ex_command
@@ -256,6 +543,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 34
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.breakadd
   surface: ex_command
@@ -263,6 +557,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 35
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.breakdel
   surface: ex_command
@@ -270,6 +571,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 36
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.breaklist
   surface: ex_command
@@ -277,6 +585,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 37
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.browse
   surface: ex_command
@@ -284,6 +598,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 38
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.buffers
   surface: ex_command
@@ -291,6 +613,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 39
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.bufdo
   surface: ex_command
@@ -298,6 +628,15 @@ items:
   addr_type: ADDR_BUFFERS
   attestation:
   - S
+  order: 40
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.bunload
   surface: ex_command
@@ -305,6 +644,15 @@ items:
   addr_type: ADDR_LOADED_BUFFERS
   attestation:
   - S
+  order: 41
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - BUFNAME
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.bwipeout
   surface: ex_command
@@ -312,6 +660,16 @@ items:
   addr_type: ADDR_BUFFERS
   attestation:
   - S
+  order: 42
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - BUFNAME
+  - BUFUNL
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.change
   surface: ex_command
@@ -319,6 +677,17 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 43
+  flags:
+  - RANGE
+  - BANG
+  - WHOLEFOLD
+  - TRLBAR
+  - COUNT
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.cNext
   surface: ex_command
@@ -326,6 +695,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 44
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cNfile
   surface: ex_command
@@ -333,6 +709,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 45
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.cabbrev
   surface: ex_command
@@ -340,6 +723,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 46
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cabclear
   surface: ex_command
@@ -347,6 +739,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 47
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.cabove
   surface: ex_command
@@ -354,6 +753,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 48
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.caddbuffer
   surface: ex_command
@@ -361,6 +766,13 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 49
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.caddexpr
   surface: ex_command
@@ -368,6 +780,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 50
+  flags:
+  - EXTRA
+  - NOSPC
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.caddfile
   surface: ex_command
@@ -375,6 +794,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 51
+  flags:
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.cafter
   surface: ex_command
@@ -382,6 +808,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 52
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.call
   surface: ex_command.scripting
@@ -389,6 +821,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 53
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -398,6 +840,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 54
+  flags:
+  - EXTRA
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -407,6 +856,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 55
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cbefore
   surface: ex_command
@@ -414,6 +871,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 56
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.cbelow
   surface: ex_command
@@ -421,6 +884,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 57
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.cbottom
   surface: ex_command
@@ -428,6 +897,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 58
+  flags:
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.cc
   surface: ex_command
@@ -435,6 +908,13 @@ items:
   addr_type: ADDR_QUICKFIX
   attestation:
   - S
+  order: 59
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cclose
   surface: ex_command
@@ -442,6 +922,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 60
+  flags:
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.cd
   surface: ex_command
@@ -449,6 +933,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 61
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cdo
   surface: ex_command
@@ -456,6 +950,15 @@ items:
   addr_type: ADDR_QUICKFIX_VALID
   attestation:
   - S
+  order: 62
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.center
   surface: ex_command
@@ -463,6 +966,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 63
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - TRLBAR
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cexpr
   surface: ex_command
@@ -470,6 +983,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 64
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.cfile
   surface: ex_command
@@ -477,6 +998,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 65
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cfdo
   surface: ex_command
@@ -484,6 +1013,15 @@ items:
   addr_type: ADDR_QUICKFIX_VALID
   attestation:
   - S
+  order: 66
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.cfirst
   surface: ex_command
@@ -491,6 +1029,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 67
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.cgetfile
   surface: ex_command
@@ -498,6 +1043,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 68
+  flags:
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cgetbuffer
   surface: ex_command
@@ -505,6 +1057,13 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 69
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.cgetexpr
   surface: ex_command
@@ -512,6 +1071,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 70
+  flags:
+  - EXTRA
+  - NOSPC
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.chdir
   surface: ex_command
@@ -519,6 +1085,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 71
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.changes
   surface: ex_command
@@ -526,6 +1102,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 72
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.checkhealth
   surface: ex_command
@@ -533,6 +1115,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 73
+  flags:
+  - EXTRA
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.checkpath
   surface: ex_command
@@ -540,6 +1127,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 74
+  flags:
+  - BANG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.checktime
   surface: ex_command
@@ -547,6 +1141,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 75
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - BUFNAME
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.chistory
   surface: ex_command
@@ -554,6 +1156,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 76
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.clist
   surface: ex_command
@@ -561,6 +1169,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 77
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.clast
   surface: ex_command
@@ -568,6 +1184,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 78
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.close
   surface: ex_command
@@ -575,6 +1198,15 @@ items:
   addr_type: ADDR_WINDOWS
   attestation:
   - S
+  order: 79
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.clearjumps
   surface: ex_command
@@ -582,6 +1214,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 80
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.cmap
   surface: ex_command
@@ -589,6 +1227,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 81
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cmapclear
   surface: ex_command
@@ -596,6 +1243,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 82
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.cmenu
   surface: ex_command
@@ -603,6 +1257,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 83
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.cnext
   surface: ex_command
@@ -610,6 +1275,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 84
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cnewer
   surface: ex_command
@@ -617,6 +1289,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 85
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.cnfile
   surface: ex_command
@@ -624,6 +1302,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 86
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.cnoremap
   surface: ex_command
@@ -631,6 +1316,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 87
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.cnoreabbrev
   surface: ex_command
@@ -638,6 +1332,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 88
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.cnoremenu
   surface: ex_command
@@ -645,6 +1348,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 89
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.copy
   surface: ex_command
@@ -652,6 +1366,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 90
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - TRLBAR
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.colder
   surface: ex_command
@@ -659,6 +1383,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 91
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.colorscheme
   surface: ex_command
@@ -666,6 +1396,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 92
+  flags:
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.command
   surface: ex_command
@@ -673,6 +1411,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 93
+  flags:
+  - BANG
+  - EXTRA
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.comclear
   surface: ex_command
@@ -680,6 +1427,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 94
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.compiler
   surface: ex_command
@@ -687,6 +1440,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 95
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.continue
   surface: ex_command
@@ -694,6 +1456,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 96
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.confirm
   surface: ex_command
@@ -701,6 +1470,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 97
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.connect
   surface: ex_command
@@ -708,6 +1485,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 98
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.const
   surface: ex_command.scripting
@@ -715,6 +1501,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 99
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -724,6 +1518,12 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 100
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.cprevious
   surface: ex_command
@@ -731,6 +1531,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 101
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cpfile
   surface: ex_command
@@ -738,6 +1545,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 102
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.cquit
   surface: ex_command
@@ -745,6 +1559,14 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 103
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  - ZEROR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.crewind
   surface: ex_command
@@ -752,6 +1574,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 104
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cunmap
   surface: ex_command
@@ -759,6 +1588,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 105
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.cunabbrev
   surface: ex_command
@@ -766,6 +1604,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 106
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.cunmenu
   surface: ex_command
@@ -773,6 +1620,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 107
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.cwindow
   surface: ex_command
@@ -780,6 +1636,12 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 108
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.delete
   surface: ex_command
@@ -787,6 +1649,17 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 109
+  flags:
+  - RANGE
+  - WHOLEFOLD
+  - TRLBAR
+  - REGSTR
+  - COUNT
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.delmarks
   surface: ex_command
@@ -794,6 +1667,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 110
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.debug
   surface: ex_command
@@ -801,6 +1682,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 111
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.debuggreedy
   surface: ex_command
@@ -808,6 +1698,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 112
+  flags:
+  - RANGE
+  - TRLBAR
+  - ZEROR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.defer
   surface: ex_command
@@ -815,6 +1713,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 113
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.delcommand
   surface: ex_command
@@ -822,6 +1729,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 114
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - NEEDARG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.delfunction
   surface: ex_command.scripting
@@ -829,6 +1746,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 115
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -838,6 +1764,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 116
+  flags:
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.display
   surface: ex_command
@@ -845,6 +1775,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 117
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.diffupdate
   surface: ex_command
@@ -852,6 +1791,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 118
+  flags:
+  - BANG
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.diffget
   surface: ex_command
@@ -859,6 +1803,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 119
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - ZEROR
+  - MODIFY
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.diffoff
   surface: ex_command
@@ -866,6 +1818,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 120
+  flags:
+  - BANG
+  - TRLBAR
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.diffpatch
   surface: ex_command
@@ -873,6 +1830,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 121
+  flags:
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - MODIFY
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.diffput
   surface: ex_command
@@ -880,6 +1845,13 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 122
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.diffsplit
   surface: ex_command
@@ -887,6 +1859,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 123
+  flags:
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.diffthis
   surface: ex_command
@@ -894,6 +1873,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 124
+  flags:
+  - TRLBAR
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.digraphs
   surface: ex_command
@@ -901,6 +1884,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 125
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.djump
   surface: ex_command
@@ -908,6 +1899,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 126
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.dlist
   surface: ex_command
@@ -915,6 +1914,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 127
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.doautocmd
   surface: ex_command
@@ -922,6 +1931,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 128
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.doautoall
   surface: ex_command
@@ -929,6 +1945,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 129
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.drop
   surface: ex_command
@@ -936,6 +1959,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 130
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.dsearch
   surface: ex_command
@@ -943,6 +1976,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 131
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.dsplit
   surface: ex_command
@@ -950,6 +1993,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 132
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.edit
   surface: ex_command
@@ -957,6 +2008,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 133
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.earlier
   surface: ex_command
@@ -964,6 +2025,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 134
+  flags:
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.echo
   surface: ex_command.scripting
@@ -971,6 +2040,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 135
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -980,6 +2057,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 136
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -989,6 +2074,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 137
+  flags:
+  - EXTRA
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -998,6 +2091,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 138
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1007,6 +2108,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 139
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1016,6 +2125,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 140
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1025,6 +2141,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 141
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1034,6 +2158,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 142
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - TRLBAR
+  - NOTRLCOM
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.endif
   surface: ex_command.scripting
@@ -1041,6 +2175,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 143
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1050,6 +2191,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 144
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1059,6 +2206,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 145
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1068,6 +2222,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 146
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.endwhile
   surface: ex_command.scripting
@@ -1075,6 +2236,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 147
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1084,6 +2252,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 148
+  flags:
+  - BANG
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.eval
   surface: ex_command.scripting
@@ -1091,6 +2264,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 149
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1100,6 +2281,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 150
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.execute
   surface: ex_command.scripting
@@ -1107,6 +2298,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 151
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1116,6 +2315,20 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 152
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - DFLALL
+  - WHOLEFOLD
+  - TRLBAR
+  - ARGOPT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.exusage
   surface: ex_command
@@ -1123,6 +2336,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 153
+  flags:
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.file
   surface: ex_command
@@ -1130,6 +2347,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 154
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.files
   surface: ex_command
@@ -1137,6 +2364,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 155
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.filetype
   surface: ex_command
@@ -1144,6 +2379,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 156
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.filter
   surface: ex_command
@@ -1151,6 +2393,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 157
+  flags:
+  - BANG
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.find
   surface: ex_command
@@ -1158,6 +2407,18 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 158
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.finally
   surface: ex_command.scripting
@@ -1165,6 +2426,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 159
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1174,6 +2442,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 160
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.first
   surface: ex_command
@@ -1181,6 +2456,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 161
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.fold
   surface: ex_command
@@ -1188,6 +2471,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 162
+  flags:
+  - RANGE
+  - WHOLEFOLD
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.foldclose
   surface: ex_command
@@ -1195,6 +2487,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 163
+  flags:
+  - RANGE
+  - BANG
+  - WHOLEFOLD
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.folddoopen
   surface: ex_command
@@ -1202,6 +2504,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 164
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.folddoclosed
   surface: ex_command
@@ -1209,6 +2519,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 165
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.foldopen
   surface: ex_command
@@ -1216,6 +2534,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 166
+  flags:
+  - RANGE
+  - BANG
+  - WHOLEFOLD
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.for
   surface: ex_command.scripting
@@ -1223,6 +2551,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 167
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1232,6 +2568,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 168
+  flags:
+  - BANG
+  - EXTRA
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1241,6 +2585,12 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 169
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.global
   surface: ex_command
@@ -1248,6 +2598,17 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 170
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.goto
   surface: ex_command
@@ -1255,6 +2616,15 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 171
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.grep
   surface: ex_command
@@ -1262,6 +2632,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 172
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - NOTRLCOM
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.grepadd
   surface: ex_command
@@ -1269,6 +2649,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 173
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - NOTRLCOM
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.gui
   surface: ex_command
@@ -1276,6 +2666,17 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 174
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.gvim
   surface: ex_command
@@ -1283,6 +2684,17 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 175
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.help
   surface: ex_command
@@ -1290,6 +2702,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 176
+  flags:
+  - BANG
+  - EXTRA
+  - NOTRLCOM
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.helpclose
   surface: ex_command
@@ -1297,6 +2715,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 177
+  flags:
+  - TRLBAR
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.helpgrep
   surface: ex_command
@@ -1304,6 +2726,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 178
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.helptags
   surface: ex_command
@@ -1311,6 +2739,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 179
+  flags:
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.highlight
   surface: ex_command
@@ -1318,6 +2755,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 180
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.hide
   surface: ex_command
@@ -1325,6 +2771,14 @@ items:
   addr_type: ADDR_WINDOWS
   attestation:
   - S
+  order: 181
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.history
   surface: ex_command
@@ -1332,6 +2786,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 182
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.horizontal
   surface: ex_command
@@ -1339,6 +2800,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 183
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.insert
   surface: ex_command
@@ -1346,6 +2813,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 184
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.iabbrev
   surface: ex_command
@@ -1353,6 +2829,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 185
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.iabclear
   surface: ex_command
@@ -1360,6 +2845,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 186
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.if
   surface: ex_command.scripting
@@ -1367,6 +2859,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 187
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1376,6 +2876,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 188
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.ilist
   surface: ex_command
@@ -1383,6 +2891,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 189
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.imap
   surface: ex_command
@@ -1390,6 +2908,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 190
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.imapclear
   surface: ex_command
@@ -1397,6 +2924,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 191
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.imenu
   surface: ex_command
@@ -1404,6 +2938,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 192
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.inoremap
   surface: ex_command
@@ -1411,6 +2956,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 193
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.inoreabbrev
   surface: ex_command
@@ -1418,6 +2972,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 194
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.inoremenu
   surface: ex_command
@@ -1425,6 +2988,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 195
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.intro
   surface: ex_command
@@ -1432,6 +3006,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 196
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.iput
   surface: ex_command
@@ -1439,6 +3019,18 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 197
+  flags:
+  - RANGE
+  - BANG
+  - WHOLEFOLD
+  - TRLBAR
+  - REGSTR
+  - ZEROR
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.isearch
   surface: ex_command
@@ -1446,6 +3038,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 198
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.isplit
   surface: ex_command
@@ -1453,6 +3055,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 199
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.iunmap
   surface: ex_command
@@ -1460,6 +3070,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 200
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.iunabbrev
   surface: ex_command
@@ -1467,6 +3086,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 201
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.iunmenu
   surface: ex_command
@@ -1474,6 +3102,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 202
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.join
   surface: ex_command
@@ -1481,6 +3118,18 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 203
+  flags:
+  - RANGE
+  - BANG
+  - WHOLEFOLD
+  - TRLBAR
+  - COUNT
+  - CMDWIN
+  - MODIFY
+  - FLAGS
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.jumps
   surface: ex_command
@@ -1488,6 +3137,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 204
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.k
   surface: ex_command
@@ -1495,6 +3150,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 205
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.keepmarks
   surface: ex_command
@@ -1502,6 +3167,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 206
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.keepjumps
   surface: ex_command
@@ -1509,6 +3180,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 207
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.keeppatterns
   surface: ex_command
@@ -1516,6 +3193,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 208
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.keepalt
   surface: ex_command
@@ -1523,6 +3206,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 209
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.list
   surface: ex_command
@@ -1530,6 +3219,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 210
+  flags:
+  - RANGE
+  - WHOLEFOLD
+  - TRLBAR
+  - COUNT
+  - CMDWIN
+  - FLAGS
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.lNext
   surface: ex_command
@@ -1537,6 +3236,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 211
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lNfile
   surface: ex_command
@@ -1544,6 +3250,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 212
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.last
   surface: ex_command
@@ -1551,6 +3264,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 213
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.labove
   surface: ex_command
@@ -1558,6 +3279,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 214
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.language
   surface: ex_command
@@ -1565,6 +3292,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 215
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.laddexpr
   surface: ex_command
@@ -1572,6 +3306,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 216
+  flags:
+  - EXTRA
+  - NOSPC
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.laddbuffer
   surface: ex_command
@@ -1579,6 +3320,13 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 217
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.laddfile
   surface: ex_command
@@ -1586,6 +3334,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 218
+  flags:
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.lafter
   surface: ex_command
@@ -1593,6 +3348,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 219
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.later
   surface: ex_command
@@ -1600,6 +3361,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 220
+  flags:
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lbuffer
   surface: ex_command
@@ -1607,6 +3376,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 221
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lbefore
   surface: ex_command
@@ -1614,6 +3391,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 222
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lbelow
   surface: ex_command
@@ -1621,6 +3404,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 223
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.lbottom
   surface: ex_command
@@ -1628,6 +3417,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 224
+  flags:
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lcd
   surface: ex_command
@@ -1635,6 +3428,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 225
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lchdir
   surface: ex_command
@@ -1642,6 +3445,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 226
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lclose
   surface: ex_command
@@ -1649,6 +3462,12 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 227
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.ldo
   surface: ex_command
@@ -1656,6 +3475,15 @@ items:
   addr_type: ADDR_QUICKFIX_VALID
   attestation:
   - S
+  order: 228
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.left
   surface: ex_command
@@ -1663,6 +3491,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 229
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - TRLBAR
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.leftabove
   surface: ex_command
@@ -1670,6 +3508,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 230
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.let
   surface: ex_command.scripting
@@ -1677,6 +3521,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 231
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1686,6 +3538,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 232
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lfile
   surface: ex_command
@@ -1693,6 +3553,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 233
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lfdo
   surface: ex_command
@@ -1700,6 +3568,15 @@ items:
   addr_type: ADDR_QUICKFIX_VALID
   attestation:
   - S
+  order: 234
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lfirst
   surface: ex_command
@@ -1707,6 +3584,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 235
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.lgetfile
   surface: ex_command
@@ -1714,6 +3598,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 236
+  flags:
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lgetbuffer
   surface: ex_command
@@ -1721,6 +3612,13 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 237
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.lgetexpr
   surface: ex_command
@@ -1728,6 +3626,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 238
+  flags:
+  - EXTRA
+  - NOSPC
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.lgrep
   surface: ex_command
@@ -1735,6 +3640,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 239
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lgrepadd
   surface: ex_command
@@ -1742,6 +3657,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 240
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - NOTRLCOM
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.lhelpgrep
   surface: ex_command
@@ -1749,6 +3674,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 241
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lhistory
   surface: ex_command
@@ -1756,6 +3687,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 242
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.ll
   surface: ex_command
@@ -1763,6 +3700,13 @@ items:
   addr_type: ADDR_QUICKFIX
   attestation:
   - S
+  order: 243
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.llast
   surface: ex_command
@@ -1770,6 +3714,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 244
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.llist
   surface: ex_command
@@ -1777,6 +3728,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 245
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lmap
   surface: ex_command
@@ -1784,6 +3743,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 246
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lmapclear
   surface: ex_command
@@ -1791,6 +3759,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 247
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.lmake
   surface: ex_command
@@ -1798,6 +3773,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 248
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - NOTRLCOM
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.lnoremap
   surface: ex_command
@@ -1805,6 +3788,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 249
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lnext
   surface: ex_command
@@ -1812,6 +3804,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 250
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lnewer
   surface: ex_command
@@ -1819,6 +3818,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 251
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.lnfile
   surface: ex_command
@@ -1826,6 +3831,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 252
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.loadview
   surface: ex_command
@@ -1833,6 +3845,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 253
+  flags:
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.loadkeymap
   surface: ex_command
@@ -1840,6 +3859,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 254
+  flags:
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.lockmarks
   surface: ex_command
@@ -1847,6 +3871,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 255
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lockvar
   surface: ex_command.scripting
@@ -1854,6 +3884,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 256
+  flags:
+  - BANG
+  - EXTRA
+  - NEEDARG
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -1863,6 +3902,12 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 257
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lopen
   surface: ex_command
@@ -1870,6 +3915,12 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 258
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lprevious
   surface: ex_command
@@ -1877,6 +3928,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 259
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lpfile
   surface: ex_command
@@ -1884,6 +3942,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 260
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.lrewind
   surface: ex_command
@@ -1891,6 +3956,13 @@ items:
   addr_type: ADDR_UNSIGNED
   attestation:
   - S
+  order: 261
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.ltag
   surface: ex_command
@@ -1898,6 +3970,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 262
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lunmap
   surface: ex_command
@@ -1905,6 +3984,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 263
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lua
   surface: ex_command
@@ -1912,6 +4000,13 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 264
+  flags:
+  - RANGE
+  - EXTRA
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.luado
   surface: ex_command
@@ -1919,6 +4014,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 265
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.luafile
   surface: ex_command
@@ -1926,6 +4030,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 266
+  flags:
+  - RANGE
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.lvimgrep
   surface: ex_command
@@ -1933,6 +4047,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 267
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - NOTRLCOM
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lvimgrepadd
   surface: ex_command
@@ -1940,6 +4065,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 268
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - NOTRLCOM
+  - LOCK_OK
+  min_abbrev: 9
   status: unclassified
 - id: nvim.ex.lwindow
   surface: ex_command
@@ -1947,6 +4083,12 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 269
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.ls
   surface: ex_command
@@ -1954,6 +4096,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 270
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.lsp
   surface: ex_command
@@ -1961,6 +4111,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 271
+  flags:
+  - EXTRA
+  - NEEDARG
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.move
   surface: ex_command
@@ -1968,6 +4123,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 272
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - TRLBAR
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.mark
   surface: ex_command
@@ -1975,6 +4140,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 273
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.make
   surface: ex_command
@@ -1982,6 +4157,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 274
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.map
   surface: ex_command
@@ -1989,6 +4172,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 275
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.mapclear
   surface: ex_command
@@ -1996,6 +4189,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 276
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.marks
   surface: ex_command
@@ -2003,6 +4204,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 277
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.match
   surface: ex_command
@@ -2010,6 +4218,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 278
+  flags:
+  - RANGE
+  - EXTRA
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.menu
   surface: ex_command
@@ -2017,6 +4232,18 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 279
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.menutranslate
   surface: ex_command
@@ -2024,6 +4251,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 280
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.messages
   surface: ex_command
@@ -2031,6 +4267,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 281
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.mkexrc
   surface: ex_command
@@ -2038,6 +4282,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 282
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.mksession
   surface: ex_command
@@ -2045,6 +4299,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 283
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.mkspell
   surface: ex_command
@@ -2052,6 +4314,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 284
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - NOTRLCOM
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.mkvimrc
   surface: ex_command
@@ -2059,6 +4330,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 285
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.mkview
   surface: ex_command
@@ -2066,6 +4347,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 286
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.mode
   surface: ex_command
@@ -2073,6 +4362,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 287
+  flags:
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.mzscheme
   surface: ex_command
@@ -2080,6 +4377,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 288
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.mzfile
   surface: ex_command
@@ -2087,6 +4394,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 289
+  flags:
+  - RANGE
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.next
   surface: ex_command
@@ -2094,6 +4411,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 290
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.new
   surface: ex_command
@@ -2101,6 +4428,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 291
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.nmap
   surface: ex_command
@@ -2108,6 +4446,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 292
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.nmapclear
   surface: ex_command
@@ -2115,6 +4462,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 293
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.nmenu
   surface: ex_command
@@ -2122,6 +4476,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 294
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.nnoremap
   surface: ex_command
@@ -2129,6 +4494,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 295
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.nnoremenu
   surface: ex_command
@@ -2136,6 +4510,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 296
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.noremap
   surface: ex_command
@@ -2143,6 +4528,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 297
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.noautocmd
   surface: ex_command
@@ -2150,6 +4545,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 298
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.nohlsearch
   surface: ex_command
@@ -2157,6 +4558,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 299
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.noreabbrev
   surface: ex_command
@@ -2164,6 +4572,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 300
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.noremenu
   surface: ex_command
@@ -2171,6 +4588,18 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 301
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.noswapfile
   surface: ex_command
@@ -2178,6 +4607,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 302
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.normal
   surface: ex_command
@@ -2185,6 +4620,18 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 303
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  - CTRLV
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.number
   surface: ex_command
@@ -2192,6 +4639,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 304
+  flags:
+  - RANGE
+  - WHOLEFOLD
+  - TRLBAR
+  - COUNT
+  - CMDWIN
+  - FLAGS
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.nunmap
   surface: ex_command
@@ -2199,6 +4656,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 305
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.nunmenu
   surface: ex_command
@@ -2206,6 +4672,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 306
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.oldfiles
   surface: ex_command
@@ -2213,6 +4688,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 307
+  flags:
+  - BANG
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.omap
   surface: ex_command
@@ -2220,6 +4703,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 308
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.omapclear
   surface: ex_command
@@ -2227,6 +4719,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 309
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.omenu
   surface: ex_command
@@ -2234,6 +4733,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 310
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.only
   surface: ex_command
@@ -2241,6 +4751,13 @@ items:
   addr_type: ADDR_WINDOWS
   attestation:
   - S
+  order: 311
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.onoremap
   surface: ex_command
@@ -2248,6 +4765,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 312
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.onoremenu
   surface: ex_command
@@ -2255,6 +4781,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 313
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.options
   surface: ex_command
@@ -2262,6 +4799,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 314
+  flags:
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.ounmap
   surface: ex_command
@@ -2269,6 +4810,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 315
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.ounmenu
   surface: ex_command
@@ -2276,6 +4826,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 316
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.ownsyntax
   surface: ex_command
@@ -2283,6 +4842,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 317
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.print
   surface: ex_command
@@ -2290,6 +4857,17 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 318
+  flags:
+  - RANGE
+  - WHOLEFOLD
+  - TRLBAR
+  - COUNT
+  - SBOXOK
+  - CMDWIN
+  - FLAGS
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.packadd
   surface: ex_command
@@ -2297,6 +4875,18 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 319
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.packloadall
   surface: ex_command
@@ -2304,6 +4894,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 320
+  flags:
+  - BANG
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.pbuffer
   surface: ex_command
@@ -2311,6 +4909,17 @@ items:
   addr_type: ADDR_BUFFERS
   attestation:
   - S
+  order: 321
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  - BUFNAME
+  - BUFUNL
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.pclose
   surface: ex_command
@@ -2318,6 +4927,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 322
+  flags:
+  - BANG
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.perl
   surface: ex_command
@@ -2325,6 +4939,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 323
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.perldo
   surface: ex_command
@@ -2332,6 +4956,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 324
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.perlfile
   surface: ex_command
@@ -2339,6 +4972,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 325
+  flags:
+  - RANGE
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.pedit
   surface: ex_command
@@ -2346,6 +4989,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 326
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.pop
   surface: ex_command
@@ -2353,6 +5006,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 327
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  - ZEROR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.popup
   surface: ex_command
@@ -2360,6 +5021,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 328
+  flags:
+  - BANG
+  - EXTRA
+  - NEEDARG
+  - TRLBAR
+  - NOTRLCOM
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.ppop
   surface: ex_command
@@ -2367,6 +5038,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 329
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  - ZEROR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.preserve
   surface: ex_command
@@ -2374,6 +5053,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 330
+  flags:
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.previous
   surface: ex_command
@@ -2381,6 +5064,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 331
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.profile
   surface: ex_command
@@ -2388,6 +5081,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 332
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.profdel
   surface: ex_command
@@ -2395,6 +5096,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 333
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.psearch
   surface: ex_command
@@ -2402,6 +5110,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 334
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.ptag
   surface: ex_command
@@ -2409,6 +5125,15 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 335
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.ptNext
   surface: ex_command
@@ -2416,6 +5141,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 336
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.ptfirst
   surface: ex_command
@@ -2423,6 +5155,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 337
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.ptjump
   surface: ex_command
@@ -2430,6 +5169,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 338
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.ptlast
   surface: ex_command
@@ -2437,6 +5183,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 339
+  flags:
+  - BANG
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.ptnext
   surface: ex_command
@@ -2444,6 +5195,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 340
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.ptprevious
   surface: ex_command
@@ -2451,6 +5209,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 341
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.ptrewind
   surface: ex_command
@@ -2458,6 +5223,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 342
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.ptselect
   surface: ex_command
@@ -2465,6 +5237,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 343
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.put
   surface: ex_command
@@ -2472,6 +5251,18 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 344
+  flags:
+  - RANGE
+  - BANG
+  - WHOLEFOLD
+  - TRLBAR
+  - REGSTR
+  - ZEROR
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.pwd
   surface: ex_command
@@ -2479,6 +5270,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 345
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.python
   surface: ex_command
@@ -2486,6 +5283,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 346
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.pydo
   surface: ex_command
@@ -2493,6 +5298,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 347
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.pyfile
   surface: ex_command
@@ -2500,6 +5314,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 348
+  flags:
+  - RANGE
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.py3
   surface: ex_command
@@ -2507,6 +5331,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 349
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.py3do
   surface: ex_command
@@ -2514,6 +5346,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 350
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.python3
   surface: ex_command
@@ -2521,6 +5362,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 351
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.py3file
   surface: ex_command
@@ -2528,6 +5377,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 352
+  flags:
+  - RANGE
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.pyx
   surface: ex_command
@@ -2535,6 +5394,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 353
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.pyxdo
   surface: ex_command
@@ -2542,6 +5409,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 354
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.pythonx
   surface: ex_command
@@ -2549,6 +5425,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 355
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.pyxfile
   surface: ex_command
@@ -2556,6 +5440,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 356
+  flags:
+  - RANGE
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.quit
   surface: ex_command
@@ -2563,6 +5457,15 @@ items:
   addr_type: ADDR_WINDOWS
   attestation:
   - S
+  order: 357
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.quitall
   surface: ex_command
@@ -2570,6 +5473,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 358
+  flags:
+  - BANG
+  - TRLBAR
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.qall
   surface: ex_command
@@ -2577,6 +5485,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 359
+  flags:
+  - BANG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.read
   surface: ex_command
@@ -2584,6 +5499,21 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 360
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - WHOLEFOLD
+  - TRLBAR
+  - ZEROR
+  - ARGOPT
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.recover
   surface: ex_command
@@ -2591,6 +5521,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 361
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.redo
   surface: ex_command
@@ -2598,6 +5536,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 362
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.redir
   surface: ex_command
@@ -2605,6 +5549,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 363
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.redraw
   surface: ex_command
@@ -2612,6 +5565,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 364
+  flags:
+  - BANG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.redrawstatus
   surface: ex_command
@@ -2619,6 +5579,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 365
+  flags:
+  - BANG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.redrawtabline
   surface: ex_command
@@ -2626,6 +5593,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 366
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.registers
   surface: ex_command
@@ -2633,6 +5606,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 367
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.resize
   surface: ex_command
@@ -2640,6 +5622,15 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 368
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.restart
   surface: ex_command
@@ -2647,6 +5638,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 369
+  flags:
+  - BANG
+  - EXTRA
+  - NOTRLCOM
+  - CMDARG
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.retab
   surface: ex_command
@@ -2654,6 +5652,19 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 370
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NOSPC
+  - DFLALL
+  - WHOLEFOLD
+  - TRLBAR
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.return
   surface: ex_command.scripting
@@ -2661,6 +5672,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 371
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -2670,6 +5689,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 372
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.right
   surface: ex_command
@@ -2677,6 +5704,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 373
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - TRLBAR
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.rightbelow
   surface: ex_command
@@ -2684,6 +5721,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 374
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.rshada
   surface: ex_command
@@ -2691,6 +5734,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 375
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.runtime
   surface: ex_command
@@ -2698,6 +5751,17 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 376
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.rundo
   surface: ex_command
@@ -2705,6 +5769,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 377
+  flags:
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.ruby
   surface: ex_command
@@ -2712,6 +5783,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 378
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.rubydo
   surface: ex_command
@@ -2719,6 +5798,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 379
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.rubyfile
   surface: ex_command
@@ -2726,6 +5814,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 380
+  flags:
+  - RANGE
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.rviminfo
   surface: ex_command
@@ -2733,6 +5831,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 381
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.substitute
   surface: ex_command
@@ -2740,6 +5848,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 382
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - CMDWIN
+  - LOCK_OK
+  - PREVIEW
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.sNext
   surface: ex_command
@@ -2747,6 +5864,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 383
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.sargument
   surface: ex_command
@@ -2754,6 +5881,16 @@ items:
   addr_type: ADDR_ARGUMENTS
   attestation:
   - S
+  order: 384
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.sall
   surface: ex_command
@@ -2761,6 +5898,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 385
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sandbox
   surface: ex_command
@@ -2768,6 +5912,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 386
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.saveas
   surface: ex_command
@@ -2775,6 +5925,17 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 387
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - ARGOPT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sbuffer
   surface: ex_command
@@ -2782,6 +5943,17 @@ items:
   addr_type: ADDR_BUFFERS
   attestation:
   - S
+  order: 388
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  - BUFNAME
+  - BUFUNL
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.sbNext
   surface: ex_command
@@ -2789,6 +5961,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 389
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sball
   surface: ex_command
@@ -2796,6 +5975,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 390
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sbfirst
   surface: ex_command
@@ -2803,6 +5989,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 391
+  flags:
+  - TRLBAR
+  - CMDARG
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sblast
   surface: ex_command
@@ -2810,6 +6001,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 392
+  flags:
+  - TRLBAR
+  - CMDARG
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sbmodified
   surface: ex_command
@@ -2817,6 +6013,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 393
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sbnext
   surface: ex_command
@@ -2824,6 +6027,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 394
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sbprevious
   surface: ex_command
@@ -2831,6 +6041,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 395
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sbrewind
   surface: ex_command
@@ -2838,6 +6055,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 396
+  flags:
+  - TRLBAR
+  - CMDARG
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.scriptnames
   surface: ex_command
@@ -2845,6 +6067,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 397
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - COUNT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.scriptencoding
   surface: ex_command
@@ -2852,6 +6085,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 398
+  flags:
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.set
   surface: ex_command
@@ -2859,6 +6100,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 399
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.setfiletype
   surface: ex_command
@@ -2866,6 +6116,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 400
+  flags:
+  - EXTRA
+  - NEEDARG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.setglobal
   surface: ex_command
@@ -2873,6 +6131,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 401
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.setlocal
   surface: ex_command
@@ -2880,6 +6147,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 402
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.sfind
   surface: ex_command
@@ -2887,6 +6163,18 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 403
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.sfirst
   surface: ex_command
@@ -2894,6 +6182,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 404
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.simalt
   surface: ex_command
@@ -2901,6 +6197,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 405
+  flags:
+  - EXTRA
+  - NOSPC
+  - NEEDARG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sign
   surface: ex_command
@@ -2908,6 +6213,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 406
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.silent
   surface: ex_command
@@ -2915,6 +6228,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 407
+  flags:
+  - BANG
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sleep
   surface: ex_command
@@ -2922,6 +6245,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 408
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.slast
   surface: ex_command
@@ -2929,6 +6262,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 409
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.smagic
   surface: ex_command
@@ -2936,6 +6277,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 410
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - CMDWIN
+  - LOCK_OK
+  - PREVIEW
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.smap
   surface: ex_command
@@ -2943,6 +6293,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 411
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.smapclear
   surface: ex_command
@@ -2950,6 +6309,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 412
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.smenu
   surface: ex_command
@@ -2957,6 +6323,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 413
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.snext
   surface: ex_command
@@ -2964,6 +6341,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 414
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.snomagic
   surface: ex_command
@@ -2971,6 +6358,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 415
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - CMDWIN
+  - LOCK_OK
+  - PREVIEW
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.snoremap
   surface: ex_command
@@ -2978,6 +6374,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 416
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.snoremenu
   surface: ex_command
@@ -2985,6 +6390,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 417
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.source
   surface: ex_command
@@ -2992,6 +6408,19 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 418
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - DFLALL
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.sort
   surface: ex_command
@@ -2999,6 +6428,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 419
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  - NOTRLCOM
+  - MODIFY
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.split
   surface: ex_command
@@ -3006,6 +6445,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 420
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.spellgood
   surface: ex_command
@@ -3013,6 +6463,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 421
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NEEDARG
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.spelldump
   surface: ex_command
@@ -3020,6 +6478,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 422
+  flags:
+  - BANG
+  - TRLBAR
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.spellinfo
   surface: ex_command
@@ -3027,6 +6490,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 423
+  flags:
+  - TRLBAR
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.spellrepall
   surface: ex_command
@@ -3034,6 +6501,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 424
+  flags:
+  - TRLBAR
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.spellrare
   surface: ex_command
@@ -3041,6 +6512,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 425
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NEEDARG
+  - TRLBAR
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.spellundo
   surface: ex_command
@@ -3048,6 +6527,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 426
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NEEDARG
+  - TRLBAR
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.spellwrong
   surface: ex_command
@@ -3055,6 +6542,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 427
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NEEDARG
+  - TRLBAR
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.sprevious
   surface: ex_command
@@ -3062,6 +6557,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 428
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.srewind
   surface: ex_command
@@ -3069,6 +6574,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 429
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.stop
   surface: ex_command
@@ -3076,6 +6589,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 430
+  flags:
+  - BANG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.stag
   surface: ex_command
@@ -3083,6 +6603,15 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 431
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.startinsert
   surface: ex_command
@@ -3090,6 +6619,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 432
+  flags:
+  - BANG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.startgreplace
   surface: ex_command
@@ -3097,6 +6633,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 433
+  flags:
+  - BANG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.startreplace
   surface: ex_command
@@ -3104,6 +6647,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 434
+  flags:
+  - BANG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.stopinsert
   surface: ex_command
@@ -3111,6 +6661,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 435
+  flags:
+  - BANG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.stjump
   surface: ex_command
@@ -3118,6 +6675,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 436
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.stselect
   surface: ex_command
@@ -3125,6 +6689,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 437
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sunhide
   surface: ex_command
@@ -3132,6 +6703,12 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 438
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sunmap
   surface: ex_command
@@ -3139,6 +6716,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 439
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.sunmenu
   surface: ex_command
@@ -3146,6 +6732,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 440
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.suspend
   surface: ex_command
@@ -3153,6 +6748,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 441
+  flags:
+  - BANG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.sview
   surface: ex_command
@@ -3160,6 +6762,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 442
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.swapname
   surface: ex_command
@@ -3167,6 +6780,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 443
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.syntax
   surface: ex_command
@@ -3174,6 +6793,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 444
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.syntime
   surface: ex_command
@@ -3181,6 +6807,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 445
+  flags:
+  - EXTRA
+  - NOSPC
+  - NEEDARG
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.syncbind
   surface: ex_command
@@ -3188,6 +6823,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 446
+  flags:
+  - TRLBAR
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.t
   surface: ex_command
@@ -3195,6 +6834,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 447
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - TRLBAR
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.tcd
   surface: ex_command
@@ -3202,6 +6851,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 448
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.tchdir
   surface: ex_command
@@ -3209,6 +6868,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 449
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.tNext
   surface: ex_command
@@ -3216,6 +6885,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 450
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.tag
   surface: ex_command
@@ -3223,6 +6899,15 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 451
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.tags
   surface: ex_command
@@ -3230,6 +6915,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 452
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tab
   surface: ex_command
@@ -3237,6 +6928,14 @@ items:
   addr_type: ADDR_TABS
   attestation:
   - S
+  order: 453
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  - ZEROR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.tabclose
   surface: ex_command
@@ -3244,6 +6943,17 @@ items:
   addr_type: ADDR_TABS
   attestation:
   - S
+  order: 454
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tabdo
   surface: ex_command
@@ -3251,6 +6961,14 @@ items:
   addr_type: ADDR_TABS
   attestation:
   - S
+  order: 455
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tabedit
   surface: ex_command
@@ -3258,6 +6976,18 @@ items:
   addr_type: ADDR_TABS
   attestation:
   - S
+  order: 456
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tabfind
   surface: ex_command
@@ -3265,6 +6995,19 @@ items:
   addr_type: ADDR_TABS
   attestation:
   - S
+  order: 457
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - TRLBAR
+  - ZEROR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tabfirst
   surface: ex_command
@@ -3272,6 +7015,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 458
+  flags:
+  - TRLBAR
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.tabmove
   surface: ex_command
@@ -3279,6 +7026,14 @@ items:
   addr_type: ADDR_TABS
   attestation:
   - S
+  order: 459
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tablast
   surface: ex_command
@@ -3286,6 +7041,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 460
+  flags:
+  - TRLBAR
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tabnext
   surface: ex_command
@@ -3293,6 +7052,14 @@ items:
   addr_type: ADDR_TABS
   attestation:
   - S
+  order: 461
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tabnew
   surface: ex_command
@@ -3300,6 +7067,18 @@ items:
   addr_type: ADDR_TABS
   attestation:
   - S
+  order: 462
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 6
   status: unclassified
 - id: nvim.ex.tabonly
   surface: ex_command
@@ -3307,6 +7086,17 @@ items:
   addr_type: ADDR_TABS
   attestation:
   - S
+  order: 463
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tabprevious
   surface: ex_command
@@ -3314,6 +7104,14 @@ items:
   addr_type: ADDR_TABS_RELATIVE
   attestation:
   - S
+  order: 464
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tabNext
   surface: ex_command
@@ -3321,6 +7119,14 @@ items:
   addr_type: ADDR_TABS_RELATIVE
   attestation:
   - S
+  order: 465
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tabrewind
   surface: ex_command
@@ -3328,6 +7134,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 466
+  flags:
+  - TRLBAR
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tabs
   surface: ex_command
@@ -3335,6 +7145,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 467
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tcl
   surface: ex_command
@@ -3342,6 +7158,14 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 468
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.tcldo
   surface: ex_command
@@ -3349,6 +7173,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 469
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.tclfile
   surface: ex_command
@@ -3356,6 +7189,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 470
+  flags:
+  - RANGE
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.terminal
   surface: ex_command
@@ -3363,6 +7206,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 471
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.tfirst
   surface: ex_command
@@ -3370,6 +7221,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 472
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.throw
   surface: ex_command.scripting
@@ -3377,6 +7235,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 473
+  flags:
+  - EXTRA
+  - NEEDARG
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -3386,6 +7252,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 474
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.tlast
   surface: ex_command
@@ -3393,6 +7266,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 475
+  flags:
+  - BANG
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.tlmenu
   surface: ex_command
@@ -3400,6 +7278,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 476
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.tlnoremenu
   surface: ex_command
@@ -3407,6 +7296,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 477
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.tlunmenu
   surface: ex_command
@@ -3414,6 +7314,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 478
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.tmenu
   surface: ex_command
@@ -3421,6 +7330,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 479
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.tmap
   surface: ex_command
@@ -3428,6 +7348,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 480
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.tmapclear
   surface: ex_command
@@ -3435,6 +7364,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 481
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.tnext
   surface: ex_command
@@ -3442,6 +7378,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 482
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.tnoremap
   surface: ex_command
@@ -3449,6 +7392,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 483
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.topleft
   surface: ex_command
@@ -3456,6 +7408,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 484
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.tprevious
   surface: ex_command
@@ -3463,6 +7421,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 485
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.trewind
   surface: ex_command
@@ -3470,6 +7435,13 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 486
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - ZEROR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.trust
   surface: ex_command
@@ -3477,6 +7449,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 487
+  flags:
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.try
   surface: ex_command.scripting
@@ -3484,6 +7464,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 488
+  flags:
+  - TRLBAR
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -3493,6 +7480,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 489
+  flags:
+  - BANG
+  - EXTRA
+  - NOSPC
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.tunmenu
   surface: ex_command
@@ -3500,6 +7494,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 490
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.tunmap
   surface: ex_command
@@ -3507,6 +7510,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 491
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.undo
   surface: ex_command
@@ -3514,6 +7526,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 492
+  flags:
+  - RANGE
+  - BANG
+  - TRLBAR
+  - COUNT
+  - ZEROR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.undojoin
   surface: ex_command
@@ -3521,6 +7543,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 493
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.undolist
   surface: ex_command
@@ -3528,6 +7556,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 494
+  flags:
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.unabbreviate
   surface: ex_command
@@ -3535,6 +7569,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 495
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.unhide
   surface: ex_command
@@ -3542,6 +7585,12 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 496
+  flags:
+  - RANGE
+  - TRLBAR
+  - COUNT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.uniq
   surface: ex_command
@@ -3549,6 +7598,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 497
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  - NOTRLCOM
+  - MODIFY
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.unlet
   surface: ex_command.scripting
@@ -3556,6 +7615,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 498
+  flags:
+  - BANG
+  - EXTRA
+  - NEEDARG
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -3565,6 +7633,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 499
+  flags:
+  - BANG
+  - EXTRA
+  - NEEDARG
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -3574,6 +7651,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 500
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.unmenu
   surface: ex_command
@@ -3581,6 +7668,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 501
+  flags:
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.unsilent
   surface: ex_command
@@ -3588,6 +7685,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 502
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.update
   surface: ex_command
@@ -3595,6 +7701,18 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 503
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - DFLALL
+  - WHOLEFOLD
+  - TRLBAR
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.vglobal
   surface: ex_command
@@ -3602,6 +7720,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 504
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - WHOLEFOLD
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.version
   surface: ex_command
@@ -3609,6 +7736,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 505
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.verbose
   surface: ex_command
@@ -3616,6 +7750,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 506
+  flags:
+  - RANGE
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.vertical
   surface: ex_command
@@ -3623,6 +7767,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 507
+  flags:
+  - EXTRA
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.visual
   surface: ex_command
@@ -3630,6 +7780,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 508
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.view
   surface: ex_command
@@ -3637,6 +7797,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 509
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.vimgrep
   surface: ex_command
@@ -3644,6 +7814,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 510
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - NOTRLCOM
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.vimgrepadd
   surface: ex_command
@@ -3651,6 +7832,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 511
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NEEDARG
+  - TRLBAR
+  - NOTRLCOM
+  - LOCK_OK
+  min_abbrev: 8
   status: unclassified
 - id: nvim.ex.viusage
   surface: ex_command
@@ -3658,6 +7850,10 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 512
+  flags:
+  - TRLBAR
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.vmap
   surface: ex_command
@@ -3665,6 +7861,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 513
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.vmapclear
   surface: ex_command
@@ -3672,6 +7877,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 514
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.vmenu
   surface: ex_command
@@ -3679,6 +7891,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 515
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.vnoremap
   surface: ex_command
@@ -3686,6 +7909,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 516
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.vnew
   surface: ex_command
@@ -3693,6 +7925,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 517
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.vnoremenu
   surface: ex_command
@@ -3700,6 +7943,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 518
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.vsplit
   surface: ex_command
@@ -3707,6 +7961,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 519
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.vunmap
   surface: ex_command
@@ -3714,6 +7979,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 520
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.vunmenu
   surface: ex_command
@@ -3721,6 +7995,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 521
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.write
   surface: ex_command
@@ -3728,6 +8011,20 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 522
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - DFLALL
+  - WHOLEFOLD
+  - TRLBAR
+  - ARGOPT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.wNext
   surface: ex_command
@@ -3735,6 +8032,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 523
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - WHOLEFOLD
+  - TRLBAR
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.wall
   surface: ex_command
@@ -3742,6 +8050,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 524
+  flags:
+  - BANG
+  - TRLBAR
+  - ARGOPT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.while
   surface: ex_command.scripting
@@ -3749,6 +8065,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 525
+  flags:
+  - EXTRA
+  - NOTRLCOM
+  - SBOXOK
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: intentionally-different
   note: Vimscript language command (control flow / variables / functions / eval bridge / :echo). MVP non_goal 'running-vimscript-or-elisp'
     (spec/PRD.yaml mvp.non_goals) — screened by decision, not guess.
@@ -3758,6 +8082,12 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 526
+  flags:
+  - EXTRA
+  - NEEDARG
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.wincmd
   surface: ex_command
@@ -3765,6 +8095,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 527
+  flags:
+  - RANGE
+  - EXTRA
+  - NOSPC
+  - NEEDARG
+  - COUNT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.windo
   surface: ex_command
@@ -3772,6 +8112,14 @@ items:
   addr_type: ADDR_WINDOWS
   attestation:
   - S
+  order: 528
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - NEEDARG
+  - NOTRLCOM
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.winpos
   surface: ex_command
@@ -3779,6 +8127,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 529
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 4
   status: unclassified
 - id: nvim.ex.wnext
   surface: ex_command
@@ -3786,6 +8141,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 530
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.wprevious
   surface: ex_command
@@ -3793,6 +8158,16 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 531
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.wq
   surface: ex_command
@@ -3800,6 +8175,18 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 532
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - DFLALL
+  - WHOLEFOLD
+  - TRLBAR
+  - ARGOPT
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.wqall
   surface: ex_command
@@ -3807,6 +8194,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 533
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - ARGOPT
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.wshada
   surface: ex_command
@@ -3814,6 +8210,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 534
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.wundo
   surface: ex_command
@@ -3821,6 +8227,14 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 535
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - NEEDARG
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.wviminfo
   surface: ex_command
@@ -3828,6 +8242,16 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 536
+  flags:
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.xit
   surface: ex_command
@@ -3835,6 +8259,20 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 537
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - NOSPC
+  - DFLALL
+  - WHOLEFOLD
+  - TRLBAR
+  - ARGOPT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.xall
   surface: ex_command
@@ -3842,6 +8280,11 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 538
+  flags:
+  - BANG
+  - TRLBAR
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.xmap
   surface: ex_command
@@ -3849,6 +8292,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 539
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.xmapclear
   surface: ex_command
@@ -3856,6 +8308,13 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 540
+  flags:
+  - EXTRA
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.xmenu
   surface: ex_command
@@ -3863,6 +8322,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 541
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 3
   status: unclassified
 - id: nvim.ex.xnoremap
   surface: ex_command
@@ -3870,6 +8340,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 542
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.xnoremenu
   surface: ex_command
@@ -3877,6 +8356,17 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 543
+  flags:
+  - RANGE
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - ZEROR
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 7
   status: unclassified
 - id: nvim.ex.xunmap
   surface: ex_command
@@ -3884,6 +8374,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 544
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 2
   status: unclassified
 - id: nvim.ex.xunmenu
   surface: ex_command
@@ -3891,6 +8390,15 @@ items:
   addr_type: ADDR_NONE
   attestation:
   - S
+  order: 545
+  flags:
+  - EXTRA
+  - TRLBAR
+  - NOTRLCOM
+  - CTRLV
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 5
   status: unclassified
 - id: nvim.ex.yank
   surface: ex_command
@@ -3898,6 +8406,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 546
+  flags:
+  - RANGE
+  - WHOLEFOLD
+  - TRLBAR
+  - REGSTR
+  - COUNT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.z
   surface: ex_command
@@ -3905,6 +8423,17 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 547
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - WHOLEFOLD
+  - TRLBAR
+  - CMDWIN
+  - FLAGS
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.x21
   surface: ex_command
@@ -3912,6 +8441,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 548
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - XFILE
+  - WHOLEFOLD
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.x23
   surface: ex_command
@@ -3919,6 +8458,16 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 549
+  flags:
+  - RANGE
+  - WHOLEFOLD
+  - TRLBAR
+  - COUNT
+  - CMDWIN
+  - FLAGS
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.x26
   surface: ex_command
@@ -3926,13 +8475,33 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 550
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
-- id: nvim.ex.empty
+- id: nvim.ex.x3c
   surface: ex_command
   command: <
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 551
+  flags:
+  - RANGE
+  - WHOLEFOLD
+  - TRLBAR
+  - COUNT
+  - CMDWIN
+  - MODIFY
+  - FLAGS
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.x3d
   surface: ex_command
@@ -3940,13 +8509,33 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 552
+  flags:
+  - RANGE
+  - EXTRA
+  - DFLALL
+  - ARGOPT
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
-- id: nvim.ex.empty
+- id: nvim.ex.x3e
   surface: ex_command
   command: '>'
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 553
+  flags:
+  - RANGE
+  - WHOLEFOLD
+  - TRLBAR
+  - COUNT
+  - CMDWIN
+  - MODIFY
+  - FLAGS
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.x40
   surface: ex_command
@@ -3954,6 +8543,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 554
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - TRLBAR
+  - CMDWIN
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.x7e
   surface: ex_command
@@ -3961,6 +8559,15 @@ items:
   addr_type: ADDR_LINES
   attestation:
   - S
+  order: 555
+  flags:
+  - RANGE
+  - EXTRA
+  - WHOLEFOLD
+  - CMDWIN
+  - MODIFY
+  - LOCK_OK
+  min_abbrev: 1
   status: unclassified
 - id: nvim.ex.Next
   surface: ex_command
@@ -3968,4 +8575,14 @@ items:
   addr_type: ADDR_OTHER
   attestation:
   - S
+  order: 556
+  flags:
+  - RANGE
+  - BANG
+  - EXTRA
+  - TRLBAR
+  - COUNT
+  - CMDARG
+  - ARGOPT
+  min_abbrev: 1
   status: unclassified
