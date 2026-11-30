@@ -45,6 +45,53 @@ fn save(h: &mut Headless) -> Result<String, String> {
     }
 }
 
+/// #1938: a saved trace is owner-only on unix, whatever the umask leaves (`0644` under the usual `022`),
+/// and an existing file it replaces becomes owner-only too.
+#[cfg(unix)]
+#[test]
+fn a_saved_trace_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let fresh = scratch("fresh.trace");
+    let old = scratch("old.trace");
+    std::fs::write(&old, b"older and longer text than any trace header").unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mut h = Headless::vim("abc\n");
+    h.keys("x");
+    for path in [&fresh, &old] {
+        h.keys(&format!("<Esc>:trace save {}<CR>", path.display()));
+        assert!(h.status().starts_with("trace saved"), "{}", h.status());
+        assert_eq!(mode(path), 0o600, "{}", path.display());
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(
+            Trace::from_text(&text).is_ok(),
+            "the whole file is the trace"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// #1938: `:trace save` onto a symlink is refused, and the link's target is left as it was.
+#[cfg(unix)]
+#[test]
+fn a_trace_is_not_saved_through_a_symlink() {
+    let target = scratch("target");
+    let link = scratch("link.trace");
+    std::fs::write(&target, b"keep").unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let mut h = Headless::vim("abc\n");
+    h.keys("x");
+    h.keys(&format!("<Esc>:trace save {}<CR>", link.display()));
+    assert!(
+        h.status().starts_with("trace save failed"),
+        "{}",
+        h.status()
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_file(&target);
+}
+
 #[test]
 fn a_window_switch_records_the_cursor_it_brings() {
     let text = "abc\ndef\nghi\n";
