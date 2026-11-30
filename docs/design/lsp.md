@@ -121,7 +121,8 @@ file → `open_file_into_buffer` then move), **deferred until after render** bec
   snippet items keep their body, see Completion snippets). The pum is drawn into the cell grid at the cursor
   (`cursor_cell` anchor, flips above when it would overflow) — the existing diff emits it and repaints the
   covered cells on dismiss. `<C-n>/<C-p>`/`↓↑` move, `<CR>/<Tab>` accept (a single edit replacing the typed
-  identifier prefix via `Workspace::apply_edits`, staying in Insert), `<Esc>`/typing dismisses. Verified
+  identifier prefix via `Workspace::apply_edits`, staying in Insert; the prefix is recomputed from the
+  current bytes at accept time, so keys typed since the last reply are replaced too, #1932), `<Esc>`/typing dismisses. Verified
   end-to-end (the `live_lsp_pipeline` smoke asserts ≥1 real item).
 - **Slice 6 (landed):** references (`:references` / `:refs` / `:ref`) — `textDocument/references` at the cursor
   → `parse_locations` (every `Location`/`LocationLink`; `parse_definition` is now `parse_locations(..).next()`)
