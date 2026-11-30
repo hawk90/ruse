@@ -74,12 +74,11 @@ type ServerEdit = (
     Vec<(String, Vec<lsp::protocol::LspTextEdit>)>,
 );
 
-/// The open completion popup menu (pum): the parsed candidates, the highlighted index, and the typed
-/// identifier prefix length the accepted item replaces (F-014 #5).
+/// The open completion popup menu (pum): the parsed candidates and the highlighted index (F-014 #5). The
+/// typed prefix an accepted item replaces is recomputed at accept time, not stored (#1932).
 struct CompletionMenu {
     items: Vec<lsp::protocol::CompletionItem>,
     selected: usize,
-    prefix_len: usize,
 }
 
 /// Owns the app-side LSP state and drives one [`LspClient`] per language server.
@@ -287,11 +286,7 @@ impl LspCoordinator {
         let selected = keep
             .and_then(|lbl| items.iter().position(|it| it.label == lbl))
             .unwrap_or(0);
-        self.completion = Some(CompletionMenu {
-            items,
-            selected,
-            prefix_len,
-        });
+        self.completion = Some(CompletionMenu { items, selected });
         self.pending_resolve = Some(selected); // lazily resolve the shown selection
     }
 
@@ -488,10 +483,13 @@ impl LspCoordinator {
         }
         if matches!(key.code, KeyCode::Enter | KeyCode::Tab) {
             let item = menu.items[menu.selected].clone();
-            let prefix_len = menu.prefix_len;
             self.close_completion();
-            let cursor = ws.focused().view.cursor().0;
-            let start = cursor.saturating_sub(prefix_len);
+            // The replaced span is the identifier typed before the cursor NOW, recomputed from the current
+            // bytes: keys typed since the last reply (live-filter) changed it (#1932). The run is ASCII, so
+            // `start` is never inside a UTF-8 sequence.
+            let bytes = ws.focused().doc.bytes().to_vec();
+            let cursor = ws.focused().view.cursor().0.min(bytes.len());
+            let start = cursor - identifier_prefix_len(&bytes, cursor);
             // A snippet item's `insert` is a snippet body → expand to plain text + the first-tabstop cursor;
             // a plain item inserts literally (cursor after it).
             let (text, caret) = if item.snippet {
@@ -503,7 +501,6 @@ impl LspCoordinator {
             // The resolved `additionalTextEdits` (e.g. an auto-import), converted to byte edits against the
             // CURRENT bytes and combined with the main insert into ONE Lsp-origin transaction. Cross-file
             // edits (uri != focused) are dropped this slice. The caret is shifted by imports landing before it.
-            let bytes = ws.focused().doc.bytes().to_vec();
             let mut edits = vec![(BytePos(start), BytePos(cursor), text)];
             let mut shift: isize = 0;
             for (uri, ledits) in &item.additional {
@@ -791,6 +788,7 @@ fn identifier_prefix_len(snapshot: &[u8], cur: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::dispatch::run_ex;
     use serde_json::json;
 
     fn item(label: &str) -> lsp::protocol::CompletionItem {
@@ -810,7 +808,6 @@ mod tests {
         CompletionMenu {
             items: items.iter().map(|l| item(l)).collect(),
             selected,
-            prefix_len: 1,
         }
     }
 
@@ -846,7 +843,6 @@ mod tests {
         c.ingest_completion(1, rev, &result, cur, bytes, rev, ins);
         let m = c.completion.as_ref().expect("fresh response opens the pum");
         assert_eq!(m.items.len(), 3);
-        assert_eq!(m.prefix_len, 2);
 
         // SELECTION PRESERVED across a refilter when the selected label survives.
         c.completion = Some(menu(&["width", "window", "wibble"], 1)); // "window" selected
@@ -972,6 +968,88 @@ mod tests {
             c.completion.is_none(),
             "reply for another buffer is dropped"
         );
+    }
+
+    /// Open the pum on a reply for the focused buffer of `ws` (Insert mode, cursor at the end of `text`).
+    fn open_menu(text: &str) -> (Workspace, LspCoordinator) {
+        let mut ws = Workspace::new(text.as_bytes());
+        ws.apply(&ruse_core::Command::EnterInsert);
+        ws.place_focused_cursor(BytePos(text.len()));
+        let rev = ws.focused().doc.revision();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        c.completion_req = Some(1);
+        c.completion_doc = Some(ws.focused_buffer());
+        let result = json!({"items": [{"label": "width"}]});
+        let ins = LspCoordinator::insert_doc(&ws);
+        c.ingest_completion(1, rev, &result, text.len(), text.as_bytes(), rev, ins);
+        assert!(c.completion.is_some(), "the reply opens the pum");
+        (ws, c)
+    }
+
+    /// Edit the buffer as a keystroke typed past the pum does: replace `[s, e)` with `t`, cursor after it.
+    fn type_edit(ws: &mut Workspace, s: usize, e: usize, t: &str) {
+        let mut recorded = Vec::new();
+        let edits = vec![(BytePos(s), BytePos(e), t.to_string())];
+        assert!(apply_lsp_edits(
+            ws,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+            edits
+        ));
+        ws.place_focused_cursor(BytePos(s + t.len()));
+    }
+
+    /// Accept the selected item with `<CR>`; return the buffer.
+    fn accept(ws: &mut Workspace, c: &mut LspCoordinator) -> String {
+        let mut recorded = Vec::new();
+        let mut status = Status::default();
+        let enter = KeyEvent::from(KeyCode::Enter);
+        assert!(
+            c.on_completion_key(enter, ws, &mut status, &mut |ws, ex| run_ex(
+                ex,
+                ws,
+                &mut recorded
+            ))
+        );
+        String::from_utf8(ws.focused().doc.bytes().to_vec()).expect("valid UTF-8")
+    }
+
+    /// #1932: accepting replaces the identifier typed before the cursor at accept time, not the prefix the
+    /// last reply saw. Ground truth, Neovim 0.12.6 (`nvim --clean`, an `omnifunc` returning `width`/`window`,
+    /// `completeopt=menuone,noinsert`): `A wi<C-x><C-o>d<CR>` on `let ` gives `let  width`; with
+    /// `noselect`, `A wid<C-x><C-o><BS><C-n><C-y>` gives `let  width`.
+    #[test]
+    fn accept_replaces_the_prefix_typed_since_the_reply() {
+        // `wi` at the reply, then `d` typed before the refilter reply: `wid` is replaced.
+        let (mut ws, mut c) = open_menu("let wi");
+        type_edit(&mut ws, 6, 6, "d");
+        assert_eq!(accept(&mut ws, &mut c), "let width");
+
+        // `éwi` at the reply, then Backspace: `w` is replaced and the `é` stays whole.
+        let (mut ws, mut c) = open_menu("éwi");
+        type_edit(&mut ws, 3, 4, "");
+        assert_eq!(accept(&mut ws, &mut c), "éwidth");
+    }
+
+    proptest::proptest! {
+        /// Whatever the text and the char boundary the cursor sits on, accepting never splits a UTF-8
+        /// sequence: the result is the text with the ASCII identifier run before the cursor replaced.
+        #[test]
+        fn accept_never_splits_a_utf8_sequence(
+            before in "[a-z_é한 ]{0,8}[ é한]wi",
+            typed in "[a-zé한_ ]{0,3}",
+            after in "[a-z é]{0,4}",
+        ) {
+            let (mut ws, mut c) = open_menu(&before);
+            let at = before.len();
+            type_edit(&mut ws, at, at, &typed);
+            let text = format!("{before}{typed}");
+            let after_at = text.len();
+            type_edit(&mut ws, after_at, after_at, &after);
+            ws.place_focused_cursor(BytePos(after_at));
+            let got = accept(&mut ws, &mut c);
+            let keep = text.trim_end_matches(|ch: char| ch.is_ascii_alphanumeric() || ch == '_');
+            proptest::prop_assert_eq!(got, format!("{keep}width{after}"));
+        }
     }
 
     /// `ingest_resolve` merges only for the latest request at the current revision with a valid index; every

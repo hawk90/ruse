@@ -75,3 +75,14 @@ fn completion_reply_after_esc_opens_no_menu() {
     type_until(&mut ed, "\rix", "INSERT");
     assert_eq!(finish(&dir, ed), "wi\nx\n");
 }
+
+/// #1932: a key typed while the pum is open extends the identifier before the refilter reply arrives (the
+/// server never answers the refilter request here); accepting then replaces the whole typed identifier.
+/// Neovim 0.12.6 with `completeopt=menuone,noinsert`: `wi<C-x><C-o>d<CR>` gives `width`.
+#[test]
+fn accept_before_the_refilter_reply_replaces_the_typed_identifier() {
+    let (dir, mut ed) = start("\n", "");
+    type_until(&mut ed, &format!("iwi{CTRL_X}{CTRL_O}"), "window");
+    type_until(&mut ed, "d\r", "completed: width");
+    assert_eq!(finish(&dir, ed), "width\n");
+}
