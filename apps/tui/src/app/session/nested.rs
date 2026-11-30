@@ -111,6 +111,7 @@ impl Session {
         let f = self.nested_frame(frame);
         let status_before = self.ed.status.serial();
         self.route(key, true, &f);
+        self.settle_prompt_answer(&f);
         self.open_folds_in_insert();
         if self.failed_since(status_before) {
             self.macros.flush_replay();
@@ -134,6 +135,7 @@ impl Session {
             let f = self.nested_frame(frame);
             let status_before = self.ed.status.serial();
             self.route_as(k, true, &f);
+            self.settle_prompt_answer(&f);
             self.open_folds_in_insert();
             if self.failed_since(status_before) {
                 self.macros.flush_replay();
@@ -336,9 +338,12 @@ impl Session {
             s.normal_pass(&events, frame);
             true
         });
-        self.ed
-            .status
-            .info(format!("{} lines changed", marks.len()));
+        // An error a line inside the keys gave (`:g/b/normal :2,1d^M` is E16) stays on the status line.
+        if !self.ed.status.is_error() {
+            self.ed
+                .status
+                .info(format!("{} lines changed", marks.len()));
+        }
     }
 
     /// Execute `:[range]g/pat/{cmd}` for any command but the ones core runs in one pass (#1245): `cmd`, `|`
@@ -347,12 +352,12 @@ impl Session {
     /// command that fails ends the `:g` (Vim's `emsg` bumps `global_busy`); one a `:silent!` hid does not.
     /// The whole `:g` is one undo step, and the trace records it as a group of the commands it ran.
     pub(super) fn ex_global_ex(&mut self, marks: &[usize], cmd: &str, frame: &FrameCtx) {
-        let pieces = crate::input::split_bar(cmd);
         let lines = |s: &Session| crate::app::dispatch::line_count(s.ed.ws.focused().doc.bytes());
         let before = lines(self);
         let mut last = None;
         self.over_global_marks(marks, |s| {
-            s.run_ex_pieces(pieces.clone(), frame);
+            // Each line runs the payload as a line of its own (its own `|` rest, RFC-0033 § 5.3).
+            s.run_ex_line(cmd.to_string(), frame);
             if !s.ed.status.is_empty() {
                 last = Some(s.ed.status.shown());
             }

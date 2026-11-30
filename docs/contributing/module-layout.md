@@ -32,7 +32,7 @@ re-measured by `python3 tools/ruse.py docs check` (see [Re-measuring](#re-measur
 | L2 | Leave the existing `x/mod.rs` directories as they are. Move one only as part of a split of that module that you are making anyway. | 16 directories, listed below |
 | T1 | A small test module stays inline: `#[cfg(test)] mod tests { ... }` at the end of the file. | 113 files |
 | T2 | An out-of-line test file of module `x` is `x/tests.rs`, declared by `#[cfg(test)] mod tests;`. | 23 files (2 of them T3 hubs) |
-| T3 | Several topic suites for one module are `<topic>_tests.rs`, each declared by that module with `#[cfg(test)] mod <topic>_tests;`. | 28 files beside the module, 35 under a test directory |
+| T3 | Several topic suites for one module are `<topic>_tests.rs`, each declared by that module with `#[cfg(test)] mod <topic>_tests;`. | 29 files beside the module, 35 under a test directory |
 | T4 | Every out-of-line unit-test file name is `tests.rs` or ends in `_tests.rs`. | all but 3 helper files |
 | T5 | An integration test is one file per target in `<crate>/tests/`, named for the behavior it covers; shared helpers are `tests/<name>/mod.rs`. | one target per file in each crate |
 

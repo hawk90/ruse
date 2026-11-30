@@ -113,7 +113,7 @@ impl Session {
         if at.visual {
             self.ed.run(ruse_core::Command::EnterNormal);
         }
-        self.run_ex_pieces(vec!["stop".to_string()], frame);
+        self.run_ex_line("stop".to_string(), frame);
         true
     }
 

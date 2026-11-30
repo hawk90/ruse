@@ -15,6 +15,25 @@ impl Session {
     /// key, `<Esc>` too, then runs as typed, `:` opening the command line, as nvim v0.12.6's `wait_return`
     /// puts it back into the typeahead. At `-- More --` (#1235) the paging keys move the message and `q`
     /// ends it ([`crate::ui::message::Pager::more_key`]).
+    /// Act on the key a prompt took during routing ([`Session::prompt_owns`]): answer the backwards-range,
+    /// `'confirm'` or Emacs prompt, and run the `:`-line rests a finished `:s///c` loop held. Also after each
+    /// key of a `:normal` pass, so a key the pass feeds answers a prompt a line inside it raised (nvim
+    /// v0.12.6: `:normal :2,1d|3d^My` swaps and runs `3d`).
+    pub(super) fn settle_prompt_answer(&mut self, frame: &FrameCtx) {
+        if let Some(key) = self.swap_answer.take() {
+            if let Some(prompt) = self.swap.take() {
+                self.answer_swap(prompt, key, frame);
+            } else if let Some(prompt) = self.changed_prompt.take() {
+                self.answer_changed(prompt, key, frame);
+            } else if let Some(prompt) = self.emacs_prompt.take() {
+                self.answer_emacs(prompt, key);
+            }
+        }
+        if let Some(rests) = self.confirm_rests.take() {
+            self.after_confirm(rests, frame);
+        }
+    }
+
     pub(super) fn answer_prompt(&mut self, key: KeyEvent) -> bool {
         use crate::ui::message::{Answer, Prompt};
         let prompt = std::mem::take(&mut self.pager.prompt);
@@ -106,15 +125,7 @@ impl Session {
                 note_ex(ExCmd::Begin(GroupKind::Macro), &mut self.ed.recorded);
             }
         }
-        if let Some(key) = self.swap_answer.take() {
-            if let Some(prompt) = self.swap.take() {
-                self.answer_swap(prompt, key, frame);
-            } else if let Some(prompt) = self.changed_prompt.take() {
-                self.answer_changed(prompt, key, frame);
-            } else if let Some(prompt) = self.emacs_prompt.take() {
-                self.answer_emacs(prompt, key);
-            }
-        }
+        self.settle_prompt_answer(frame);
 
         if self.failed_since(status_before) {
             self.macros.flush_replay();
@@ -267,7 +278,7 @@ impl Session {
         // key, through the Ex dispatch and its unsaved-changes gate (#619).
         if let Some(line) = self.window_ex.take() {
             self.ed.status.clear();
-            self.run_ex_pieces(vec![line.to_string()], frame);
+            self.run_ex_line(line.to_string(), frame);
         }
         #[cfg(unix)]
         self.keep_terminal_normal();

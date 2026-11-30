@@ -334,14 +334,24 @@ rest. When a frame has to stop for input, its rest moves into the object that st
   used. Declining or quitting the `:s///c` loop (`n`, `l`, `q`, `<Esc>`) ends only that substitute: the
   stack of rests still runs. Measured in nvim 0.12.6 on `ax,b,ax,z`: `:s/a/b/c|$d` runs `$d` after `y`, `l`,
   `n`, `q` and `<Esc>`, and `:g/a/s/a/b/c|s/x/X/` answered `nn` still runs the payload's rest for each match.
-  Only an interrupt (`CTRL-C`) drops the rests (not yet measured). For `SwapPrompt` and `ChangedPrompt`, a
-  "no" may legitimately drop the rest; that is also not yet measured. Slice 1b captures nvim's behaviour for
-  the unmeasured cases first and adjusts this rule to match before implementing it. A prompt raised inside a
-  `:normal` key pass also ends that pass: its remaining keys are discarded, as when `:normal` stops on an
-  incomplete command (likewise to be measured). Fixtures in slice 1b:
-  `:s/a/b/c|$d` answered `n`, `q` and `<Esc>` (the rest runs); `:2,1d|3d` (prompt in the outer frame);
-  `:g/a/2,1d|s/a/b/` and `:normal :2,1d|3d<CR>` (prompt in an inner frame, answered `y` and `n`); and the
-  same lines interrupted with `CTRL-C`.
+  **Measured in slice 1b** (nvim 0.12.6, `i609_*` fixtures and headless probes); these replace the
+  unmeasured parts of the rule above:
+  - `SwapPrompt`: `y` runs the swapped command, its line's rest, then the outer rests. `n`, `<Esc>` and
+    `CTRL-C` drop the command **and its own line's rest only**; the frames around it go on
+    (`:exe "normal :2,1d|3d\<CR>n"|$d` still runs `$d`).
+  - A prompt raised inside a `:normal` pass does **not** end the pass: the pass's next key answers it and the
+    remaining keys still run (`:normal :2,1d|3d^My` swaps, runs `3d`, then the keys after `y`). A prompt the
+    keys leave unanswered is declined by the pass's closing `<Esc>`, as `n`.
+  - Inside a `:g`, nvim does not ask at all: a backwards range is `E16: Invalid range`.
+  - A `:s///c` loop inside a `:g` keeps prompting for each remaining match and runs the payload's rest after
+    each, inside the `:g`. ruse cannot resume a `:g` after the loop yet (#1978), so a loop a `:g` started
+    keeps no rest at all (the behaviour before slice 1b) rather than running one once, outside the `:g`.
+  - `CTRL-C` typed into the `:s///c` loop acts as `q` (the rest runs). A real interrupt (`got_int`) is not
+    observable through the headless oracle; ruse leaves the loop's `CTRL-C` as before.
+  - `ChangedPrompt` (`'confirm'` dialog) could not be measured headless (the dialog does not read the fed
+    keys); ruse keeps today's rule: a successful answer runs the command and every rest, cancel drops them.
+  Fixtures in slice 1b: `:s/a/b/c|$d` answered `y`, `n`, `q` and `<Esc>`; `:2,1d|2d` answered `y`, `n`, `<Esc>`;
+  `:normal :2,1d|3d^M` answered `y`, `n` and unanswered; `:g/c/2,1d|1d`.
 - **Fixtures for nesting:** `:normal :2d|3d<CR>` (the inner line runs both pieces), `:g/x/s/x/y/|s/y/z/` (the
   payload's bar belongs to the payload), and `:2d|normal x|3d`. `:normal` has no `TRLBAR`, so the last one
   runs `:2d` and then gives `:normal` the keys `x|3d`. `3d` is never an Ex command there.

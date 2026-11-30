@@ -212,6 +212,14 @@ pub(crate) fn full_command_name(word: &str) -> Option<&'static str> {
         .or_else(|| lookup(word).map(|c| c.0))
 }
 
+/// Whether `s` (an ex line after its range) starts with one of ruse's own commands, as a whole word.
+pub(crate) fn is_ruse_command_at(s: &str) -> bool {
+    RUSE_COMMANDS.iter().any(|w| {
+        s.strip_prefix(w)
+            .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-'))
+    })
+}
+
 /// Whether `word` is a command modifier (`:sil`, `:verbose`, …).
 pub(crate) fn is_modifier(word: &str) -> bool {
     MODIFIERS
@@ -332,7 +340,7 @@ pub fn strip_modifiers(line: &str) -> (ExModifiers, &str) {
             after = &after[1..];
         }
         // A modifier is a separate word: `:silentx` is not `:silent x`.
-        if !after.is_empty() && !after.starts_with([' ', '\t', ':']) {
+        if !after.is_empty() && !after.starts_with([' ', '\t', ':', '|', '"']) {
             return (mods, rest);
         }
         match m {

@@ -10,9 +10,9 @@ use super::{
 };
 
 impl Session {
-    /// Run a finished `:`-line (F-026): split it at its `|` separators (`:help :bar`) and run each command
-    /// in turn. As in Vim, a command that fails (an `E…:` status, `E492` if unknown) drops the rest of the
-    /// line, and so do a quit and an interactive `:s///c` (which owns the keys until it ends).
+    /// Run a finished `:`-line (F-026) one command at a time ([`Session::run_ex_line`]). As in Vim, a
+    /// command that fails (an `E…:` status, `E492` if unknown) drops the rest of the line, and so does a
+    /// quit.
     pub(super) fn execute_ex(&mut self, text: String, frame: &FrameCtx) {
         // An empty line (`:<CR>`, `:<C-u><CR>`) does nothing, as in Vim; it is no unknown command.
         if text.trim_matches([' ', '\t', ':']).is_empty() {
@@ -23,7 +23,7 @@ impl Session {
         self.last_ex_line = Some(text.clone());
         // The typed line is the first row of the output it gives (RFC-0027 §3).
         let outer = self.ed.status.set_typed(Some(format!(":{text}")));
-        self.run_ex_pieces(crate::input::split_bar(&text), frame);
+        self.run_ex_line(text, frame);
         self.ed.status.set_typed(outer);
         if let Some(start) = self.pending_insert.take() {
             self.start_or_stop_insert(start);
@@ -70,20 +70,30 @@ impl Session {
         ed.run(enter);
     }
 
-    /// Run the `|`-separated commands of one line in turn (see [`Session::execute_ex`]). A backwards range
-    /// stops the line at its prompt; the commands after it wait in the prompt for its answer.
-    pub(super) fn run_ex_pieces(&mut self, pieces: Vec<String>, frame: &FrameCtx) {
-        let mut pieces = pieces.into_iter();
-        while let Some(cmd) = pieces.next() {
+    /// Run one `:`-line, one command at a time (RFC-0033 slice 1b, D-074): take its first command
+    /// ([`crate::input::next_command`]), run it, and only then parse the rest, as nvim's `do_one_cmd` does.
+    /// The rest is this frame's own: a line a command runs inside it (`:normal`, `:g`) is a frame of its
+    /// own. A prompt the command raised (backwards range, `'confirm'`, `:s///c`) stops the line, and the
+    /// frame hands its rest to the prompt, one entry per frame, innermost first; an empty entry keeps the
+    /// frames counted.
+    pub(super) fn run_ex_line(&mut self, line: String, frame: &FrameCtx) {
+        let mut next = Some(line);
+        while let Some(text) = next.take() {
+            let (cmd, rest) = crate::input::next_command(&text);
+            next = rest;
             self.ed.status.clear();
             self.ex_line = cmd.clone();
             // Command modifiers (`:silent`, `:verbose`, …) come first (#609). `:silent` hides the command's
             // message but not an error; `:silent!` hides the error too, and the line goes on after it. The
             // hidden error is still the last error (Vim's `v:errmsg`).
             let (mods, cmd) = crate::input::strip_modifiers(&cmd);
-            if mods.filter.is_some() && cmd.trim().is_empty() {
-                self.ed.status.error("E476: Invalid command");
-                break;
+            if cmd.trim().is_empty() {
+                if mods.filter.is_some() {
+                    self.ed.status.error("E476: Invalid command");
+                    break;
+                }
+                // An empty command (`:2d|`, `:"x`, a modifier alone) does nothing.
+                continue;
             }
             // `:keeppatterns`, `:keepalt` and `:keepjumps` (#609): put back what the command changed.
             let kept_patterns = mods.keep_patterns.then(|| {
@@ -138,12 +148,8 @@ impl Session {
                 self.alt_file = alt_file;
             }
             self.ex_confirm = false;
-            if let Some(prompt) = &mut self.swap {
-                prompt.pending.extend(pieces);
-                return;
-            }
-            if let Some(prompt) = &mut self.changed_prompt {
-                prompt.pending.extend(pieces);
+            if self.swap.is_some() || self.changed_prompt.is_some() || self.confirm.is_some() {
+                self.hand_rests_to_prompt(std::iter::once(next.take().unwrap_or_default()));
                 return;
             }
             if mods.silent_errors && self.ed.status.is_error() {
@@ -151,30 +157,78 @@ impl Session {
             } else if mods.silent && !self.ed.status.is_error() {
                 self.ed.status.clear();
             }
-            if self.ed.quit || self.confirm.is_some() || self.ed.status.is_error() {
+            if self.ed.quit || self.ed.status.is_error() {
                 break;
             }
         }
     }
 
-    /// The key that answered a backwards-range prompt (`ask_yesno` in nvim): `y` swaps the range and runs
-    /// the rest of the line, `n`, `<Esc>` or `CTRL-C` drop the whole line, and any other key is ignored
-    /// while the prompt stays up.
+    /// If a prompt is up (backwards range, `'confirm'`, `:s///c`), give it `rests` (the unparsed rests of
+    /// the frames it stopped, innermost first) to run once it is answered, and say so.
+    fn hand_rests_to_prompt(&mut self, rests: impl IntoIterator<Item = String>) -> bool {
+        if let Some(prompt) = &mut self.swap {
+            prompt.pending.extend(rests);
+        } else if let Some(prompt) = &mut self.changed_prompt {
+            prompt.pending.extend(rests);
+        } else if let Some(c) = &mut self.confirm {
+            // A loop a `:g` started drops every rest (see `Confirm::in_global`, #1978).
+            if !c.in_global {
+                c.pending.extend(rests);
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Run the lines a prompt held, in order (a command, then one rest per frame it stopped, innermost
+    /// first). A new prompt takes the ones not run yet; an error or a quit drops them.
+    pub(super) fn run_ex_rests(&mut self, rests: Vec<String>, frame: &FrameCtx) {
+        let mut rests = rests.into_iter();
+        while let Some(line) = rests.next() {
+            if !line.trim().is_empty() {
+                self.run_ex_line(line, frame);
+            }
+            if self.hand_rests_to_prompt(rests.by_ref())
+                || self.ed.quit
+                || self.ed.status.is_error()
+            {
+                return;
+            }
+        }
+    }
+
+    /// The key that answered a backwards-range prompt (`ask_yesno` in nvim). `y` swaps the range and runs
+    /// the rest of the line, and then the rests of the frames around it. `n`, `<Esc>` or `CTRL-C` drop the
+    /// command and the rest of its own line, but the frames around it go on (nvim v0.12.6: `:exe "normal
+    /// :2,1d|3d\<CR>n"|$d` still runs `$d`). Any other key is ignored while the prompt stays up.
     pub(super) fn answer_swap(&mut self, prompt: SwapPrompt, key: KeyEvent, frame: &FrameCtx) {
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
-        match key.code {
+        let declined = match key.code {
             KeyCode::Char('y') if plain => {
                 self.ed.status.clear();
-                self.run_ex_pieces(prompt.pending, frame);
+                self.run_ex_rests(prompt.pending, frame);
+                return;
             }
-            KeyCode::Char('n') | KeyCode::Esc if plain => self.ed.status.clear(),
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.ed.status.clear()
-            }
-            _ => self.swap = Some(prompt),
+            KeyCode::Char('n') | KeyCode::Esc => plain,
+            KeyCode::Char('c') => key.modifiers.contains(KeyModifiers::CONTROL),
+            _ => false,
+        };
+        if !declined {
+            self.swap = Some(prompt);
+            return;
         }
+        self.ed.status.clear();
+        // [the swapped command, its line's rest, the rests of the frames around it…]
+        self.run_ex_rests(prompt.pending.into_iter().skip(2).collect(), frame);
+    }
+
+    /// The `:s///c` loop ended (any answer: nvim v0.12.6 runs the rest of the line after `y`, `n`, `l`, `q`
+    /// and `<Esc>`): run the rests it held.
+    pub(super) fn after_confirm(&mut self, rests: Vec<String>, frame: &FrameCtx) {
+        self.run_ex_rests(rests, frame);
     }
 
     /// The key that answered a `'confirm'` dialog (#619, [`crate::app::abandon`]): act on it and run the
@@ -199,7 +253,7 @@ impl Session {
         ) && !self.ed.status.is_error()
         {
             self.ed.status.clear();
-            self.run_ex_pieces(prompt.pending, frame);
+            self.run_ex_rests(prompt.pending, frame);
         }
     }
 
@@ -294,6 +348,11 @@ impl Session {
         }
         match resolved.range {
             Ok(ExRange::Line(text)) => Some(text),
+            // Inside a `:g` nvim does not ask: a backwards range is E16 (v0.12.6, `:g/c/2,1d`).
+            Ok(ExRange::Backwards(_)) if *global_busy => {
+                ed.status.error("E16: Invalid range");
+                None
+            }
             Ok(ExRange::Backwards(swapped)) => {
                 ed.status.echo("Backwards range given, OK to swap (y/n)?");
                 *swap = Some(SwapPrompt {
