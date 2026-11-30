@@ -38,6 +38,32 @@ fn replicate_marks(
     })
 }
 
+/// What ends a blockwise insert-replicate session: `<Esc>` back to Normal, or `i_CTRL-O`, after which the
+/// Insert goes on (#2009). nvim's `ins_esc` steps the caret left only for `<Esc>`; under `CTRL-O`
+/// (`restart_edit`) it stays where the typing left it, unless `op_insert` puts it back on the block.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Exit {
+    Esc,
+    OneShot,
+}
+
+impl Exit {
+    fn mode(self) -> Mode {
+        match self {
+            Exit::Esc => Mode::Normal,
+            Exit::OneShot => Mode::Insert,
+        }
+    }
+
+    /// The caret `<Esc>` would leave at `esc`, or, for `CTRL-O`, the caret `cur` as typing left it.
+    fn rest(self, esc: usize, cur: usize) -> usize {
+        match self {
+            Exit::Esc => esc,
+            Exit::OneShot => cur,
+        }
+    }
+}
+
 /// Finish a blockwise insert-replicate session (`<Esc>` after `CTRL-V` `I`/`A`/`c`): take the text typed
 /// on the top row since `session.insert_start` and insert it at `session.target_col` on each of the
 /// `rows_below` rows beneath the top line. `append` rows pad short lines with spaces; non-append (`I`/`c`)
@@ -45,7 +71,8 @@ fn replicate_marks(
 /// replicate (Vim). For `I`/`A` the cursor returns to the block's top-left corner (`session.top_left`);
 /// for `c` (change) it rests one char left of the top row's typed text — the normal Insert-exit position,
 /// which Vim keeps for a block change (matters only when more than one char was typed). `entry_start` is
-/// where the Insert began (the view's `insert_start`), for the change marks.
+/// where the Insert began (the view's `insert_start`), for the change marks. Under `exit` `CTRL-O` the
+/// mode stays Insert and a caret `<Esc>` would step left stays put.
 pub(super) fn block_replicate(
     b: &[u8],
     cur: usize,
@@ -53,8 +80,9 @@ pub(super) fn block_replicate(
     entry_start: Option<usize>,
     hint: GroupHint,
     ts: Tabs,
+    exit: Exit,
 ) -> Plan {
-    let nop = |cursor: usize| nop(cursor, Mode::Normal);
+    let nop = |cursor: usize| nop(exit.rest(cursor, cur), exit.mode());
     let mut start = session.insert_start;
     // Insert left the block's top line (a `<BS>` at its start joined it onto the line above): nothing is
     // replicated, as Vim's `op_insert` gives up when the cursor's line changed, and the cursor steps left
@@ -62,7 +90,7 @@ pub(super) fn block_replicate(
     let cur_ls = line_start(b, cur);
     let tls = session.top_line_start;
     if session.change && cur_ls > tls && line_start(b, tls) == tls {
-        return block_change_split(b, cur, &session, entry_start, hint, ts);
+        return block_change_split(b, cur, &session, entry_start, hint, ts, exit);
     }
     if cur_ls != tls {
         return nop(motion::prev_boundary(b, cur).max(cur_ls));
@@ -86,9 +114,11 @@ pub(super) fn block_replicate(
     if b[start..cur].contains(&b'\n') {
         return nop(end_cursor);
     }
+    // `op_insert` puts the caret back on the block's corner after copying, under `CTRL-O` too; a block
+    // change leaves it where typing (or `<Esc>`) did.
     let typed = &b[start..cur];
     let rest_cursor = if session.change {
-        motion::prev_boundary(b, cur)
+        exit.rest(motion::prev_boundary(b, cur), cur)
     } else {
         end_cursor
     };
@@ -134,7 +164,7 @@ pub(super) fn block_replicate(
     if edits.is_empty() {
         return Plan {
             op_marks,
-            ..nop(rest_cursor)
+            ..super::nop(rest_cursor, exit.mode())
         };
     }
     let list = EditList::new(edits).expect("block-replicate inserts are disjoint (one per line)");
@@ -148,7 +178,7 @@ pub(super) fn block_replicate(
     Plan {
         op_marks,
         undo_entry,
-        ..edit(list, rest_cursor, Mode::Normal, hint)
+        ..edit(list, rest_cursor, exit.mode(), hint)
     }
 }
 
@@ -165,20 +195,24 @@ fn block_change_split(
     entry_start: Option<usize>,
     hint: GroupHint,
     ts: Tabs,
+    exit: Exit,
 ) -> Plan {
     let cur_ls = line_start(b, cur);
-    let rest = motion::prev_boundary(b, cur).max(cur_ls);
+    let rest = exit.rest(motion::prev_boundary(b, cur).max(cur_ls), cur);
     let tls = session.top_line_start;
     let tle = line_end(b, tls);
-    let at = session.insert_start.clamp(tls, tle);
+    let mut at = session.insert_start.clamp(tls, tle);
     let grew = (tle - tls).saturating_sub(session.top_len);
     let mut end = (at + grew).min(tle);
-    // nvim copies bytes; a character the cut would split is left out.
+    // nvim copies bytes; a character the cut would split is left out, at either end (#2009).
     while end > at && end < tle && (b[end] & 0xC0) == 0x80 {
         end -= 1;
     }
+    while at < end && (b[at] & 0xC0) == 0x80 {
+        at += 1;
+    }
     if end <= at {
-        return nop(rest, Mode::Normal);
+        return nop(rest, exit.mode());
     }
     let text = &b[at..end];
     let mut edits: Vec<Edit> = Vec::new();
@@ -201,7 +235,7 @@ fn block_change_split(
     if edits.is_empty() {
         return Plan {
             op_marks,
-            ..nop(rest, Mode::Normal)
+            ..nop(rest, exit.mode())
         };
     }
     // The lines above the cursor's grew; its own line keeps the cursor's byte column.
@@ -215,6 +249,6 @@ fn block_change_split(
     Plan {
         op_marks,
         undo_entry: UndoEntry::Covered,
-        ..edit(list, rest + shift, Mode::Normal, hint)
+        ..edit(list, rest + shift, exit.mode(), hint)
     }
 }

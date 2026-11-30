@@ -520,6 +520,11 @@ pub enum Command {
     /// edit-continuation state (Vim `i_CTRL-G_u`). Undo-of-a-session is not observable via the parity
     /// oracle (its `set_lines` is not an undo boundary), so this is verified by a core unit test.
     BreakUndo,
+    /// `i_CTRL-O` entering its one-shot Normal command (#2009). nvim's `ins_ctrl_o` ends the Insert through
+    /// `ins_esc`, so `edit()` returns to the operator that began it: a blockwise `I`/`A`/`c` session's
+    /// `op_insert` / `op_change` copies the text typed so far down the block NOW, and the Insert the command
+    /// returns to is a plain one. Stays in Insert; with no block session it only breaks the undo group.
+    InsertOneShot,
     /// `{count}>>` — shift `count` lines one indent level to the right (Vim `>>`). Linewise: the count
     /// is a LINE count, not a motion. The indent unit comes from the editor's indent config.
     ShiftRight(u32),

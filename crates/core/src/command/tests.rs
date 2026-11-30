@@ -233,6 +233,7 @@ fn samples() -> Vec<Command> {
             offset: SearchOffset::None,
         },
         Command::BreakUndo,
+        Command::InsertOneShot,
         Command::ShiftRight(1),
         Command::ShiftRight(3),
         Command::ShiftLeft(1),

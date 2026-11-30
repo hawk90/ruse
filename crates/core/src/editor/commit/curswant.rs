@@ -65,6 +65,8 @@ pub(super) fn keeps_curswant_on_failure(st: &EditorState, cmd: &Command, beeped:
         | Command::JoinLines(_)
         | Command::JoinLinesNoSpace(_)
         | Command::ReplaceChar(..) => true,
+        // `i_CTRL-O` with no block session to end moves nothing (#2009).
+        Command::InsertOneShot => true,
         Command::ToggleCase(_) => {
             let b = st.doc.bytes();
             line_start(b, st.view.cursor) == line_end(b, st.view.cursor)

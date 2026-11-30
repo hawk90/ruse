@@ -657,10 +657,13 @@ fn expression_prompt_aborts_on_escape() {
 
 #[test]
 fn ctrl_o_runs_one_normal_command_then_returns_to_insert() {
-    // In Insert, CTRL-O arms a one-shot (Pending); the next key resolves through the NORMAL grammar
+    // In Insert, CTRL-O arms a one-shot (and tells the core, #2009); the next key resolves through the NORMAL grammar
     // (here `x` → DeleteUnder), then the engine returns to plain Insert routing.
     let mut e = InputEngine::new();
-    assert_eq!(e.feed(ctrl('o'), Mode::Insert), Feed::Pending);
+    assert_eq!(
+        e.feed(ctrl('o'), Mode::Insert),
+        Feed::Cmd(Command::InsertOneShot)
+    );
     assert_eq!(
         e.feed(k('x'), Mode::Insert),
         Feed::Cmd(Command::DeleteUnder(1))
@@ -677,7 +680,10 @@ fn ctrl_o_spans_a_multi_key_normal_command() {
     // A one-shot survives the intermediate Pending keys of a multi-key command (`dw`), disarming only
     // when the command completes.
     let mut e = InputEngine::new();
-    assert_eq!(e.feed(ctrl('o'), Mode::Insert), Feed::Pending);
+    assert_eq!(
+        e.feed(ctrl('o'), Mode::Insert),
+        Feed::Cmd(Command::InsertOneShot)
+    );
     assert_eq!(e.feed(k('d'), Mode::Insert), Feed::Pending); // operator armed
     assert_eq!(
         e.feed(k('w'), Mode::Insert),

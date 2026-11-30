@@ -59,6 +59,11 @@ impl InputEngine {
         let Feed::Cmd(cmd) = out else {
             return;
         };
+        // `i_CTRL-O` already ended the change it interrupts (`end_insert_change_for_one_shot`); the core
+        // hears it only to end a block session (#2009), so it is neither that change's body nor a new one's.
+        if *cmd == Command::InsertOneShot {
+            return;
+        }
         self.replaced_change = None;
         // Replace / Virtual Replace (`R`/`gR`) are insert sessions too: their overwrites are the body.
         if matches!(mode, Mode::Insert | Mode::Replace | Mode::VirtualReplace) {

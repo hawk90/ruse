@@ -221712,6 +221712,467 @@
         "failed": false,
         "mode": "n"
       }
+    },
+    {
+      "name": "i2009_block_change_ctrl_o_I_cr",
+      "lines": [
+        "0a",
+        "漢字"
+      ],
+      "keys": "Ev<C-v>eC<C-o>Iéh<CR><Esc>",
+      "expect": {
+        "text": [
+          "éh",
+          "0",
+          " "
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "a\n 字",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_change_ctrl_o_I",
+      "lines": [
+        "0a",
+        "漢字"
+      ],
+      "keys": "Ev<C-v>eC<C-o>Iéh<Esc>",
+      "expect": {
+        "text": [
+          "éh0",
+          " "
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "a\n 字",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_change_wide_split",
+      "lines": [
+        "0a",
+        "漢字"
+      ],
+      "keys": "Ev<C-v>eCéh<Esc>",
+      "expect": {
+        "text": [
+          "0éh",
+          " éh"
+        ],
+        "cursor": [
+          1,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "a\n 字",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_change_ctrl_o_zero",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>jlCxy<C-o>0z<Esc>",
+      "expect": {
+        "text": [
+          "z0xy",
+          "0xy",
+          "0abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "abc\nabc",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_insert_ctrl_o_zero",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>jIxy<C-o>0z<Esc>",
+      "expect": {
+        "text": [
+          "z0xyabc",
+          "0xyabc",
+          "0abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_append_ctrl_o_zero",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>jAxy<C-o>0z<Esc>",
+      "expect": {
+        "text": [
+          "z0axybc",
+          "0axybc",
+          "0abc"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_insert_ctrl_o_l",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>jIxy<C-o>lz<Esc>",
+      "expect": {
+        "text": [
+          "0xzyabc",
+          "0xyabc",
+          "0abc"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_change_ctrl_o_colon",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>jCxy<C-o>:<Esc>z<Esc>",
+      "expect": {
+        "text": [
+          "0xyz",
+          "0xy",
+          "0abc"
+        ],
+        "cursor": [
+          1,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "abc\nabc",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_insert_empty_ctrl_o",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>jI<C-o>:<Esc>Z<Esc>",
+      "expect": {
+        "text": [
+          "0Zabc",
+          "0abc",
+          "0abc"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_append_ctrl_o_corner",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>jAxy<C-o>:<Esc>Z<Esc>",
+      "expect": {
+        "text": [
+          "0Zaxybc",
+          "0axybc",
+          "0abc"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_change_mid_ctrl_o",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>jlcxy<C-o>:<Esc>Z<Esc>",
+      "expect": {
+        "text": [
+          "0xyZc",
+          "0xyc",
+          "0abc"
+        ],
+        "cursor": [
+          1,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "ab\nab",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_change_split_ctrl_o",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>jlcx<CR>y<C-o>:<Esc>Z<Esc>",
+      "expect": {
+        "text": [
+          "0x",
+          "yZc",
+          "0c",
+          "0abc"
+        ],
+        "cursor": [
+          2,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "ab\nab",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_append_eol_ctrl_o",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>j$Axy<C-o>:<Esc>Z<Esc>",
+      "expect": {
+        "text": [
+          "0Zabcxy",
+          "0abcxy",
+          "0abc"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_change_empty_ctrl_o",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>jlc<C-o>:<Esc>Z<Esc>",
+      "expect": {
+        "text": [
+          "0Zc",
+          "0c",
+          "0abc"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "ab\nab",
+          "type": "blockwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i2009_block_insert_ctrl_o_esc",
+      "lines": [
+        "0abc",
+        "0abc",
+        "0abc"
+      ],
+      "keys": "lv<C-v>jIxy<C-o><Esc>Z<Esc>",
+      "expect": {
+        "text": [
+          "0Zxyabc",
+          "0xyabc",
+          "0abc"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
     }
   ]
 }
