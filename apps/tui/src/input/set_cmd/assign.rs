@@ -111,6 +111,15 @@ pub fn assign_value(
                         Err(ValueError::Invalid)
                     };
                 }
+                TextCheck::ShellRedir => {
+                    return if shellredir_valid(&new) {
+                        Ok(OptVal::Text(Cow::Owned(new)))
+                    } else {
+                        Err(ValueError::Message(
+                            "E1577: Invalid format string, only one \"%s\" is allowed".into(),
+                        ))
+                    };
+                }
                 TextCheck::FoldOpen => {
                     return if foldopen_valid(&new) {
                         Ok(OptVal::Text(Cow::Owned(new)))
@@ -160,6 +169,34 @@ fn display_check(
         TextCheck::ColorColumn => d::parse_colorcolumn(v).map(|_| ()),
         TextCheck::FoldColumn => d::parse_foldcolumn(v).map(|_| ()),
         _ => Ok(()),
+    }
+}
+
+/// Whether `value` is a `'shellredir'` nvim accepts (#1815): every `%` starts `%%` or `%s`, and `%s` comes
+/// once at most (else E1577).
+fn shellredir_valid(value: &str) -> bool {
+    let mut items = 0;
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            match chars.next() {
+                Some('%') => {}
+                Some('s') => items += 1,
+                _ => return false,
+            }
+        }
+    }
+    items <= 1
+}
+
+/// #1815: nvim v0.12.6's E1577 check (`:set srr=...`), probed value by value.
+#[test]
+fn shellredir_values_nvim_accepts() {
+    for ok in [">", ">%s 2>&1", ">&", ">%%", ">%%s", ">%% >%s", "", "2>%s"] {
+        assert!(shellredir_valid(ok), "{ok}");
+    }
+    for bad in [">%d", ">%s%s", "%", ">%s %s"] {
+        assert!(!shellredir_valid(bad), "{bad}");
     }
 }
 

@@ -44,7 +44,7 @@ impl Session {
                     status.error(format!("E484: can't open {path}: {e}"));
                 }
             },
-            ReadSource::Command(cmd) => match crate::shell::capture(&files.shell, &cmd) {
+            ReadSource::Command(cmd) => match crate::shell::read(&files.shell, &cmd) {
                 Ok(out) => {
                     let n = read_text(ws, recorded, addr, out.text.clone().into_bytes(), true);
                     let lines = if n == 1 {

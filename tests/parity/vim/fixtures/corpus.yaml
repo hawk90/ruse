@@ -215352,6 +215352,263 @@
         "failed": false,
         "mode": "n"
       }
+    },
+    {
+      "name": "i1815_sxq_paren_escapes_read",
+      "lines": [
+        "a"
+      ],
+      "keys": ":set sxq=( sxe=z<CR>:r !echo z<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "^z"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1815_sxq_quotes_read",
+      "lines": [
+        "a"
+      ],
+      "keys": ":set sxq=\\\"<CR>:r !echo\" \"x<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "x"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1815_shq_quotes_read",
+      "lines": [
+        "a"
+      ],
+      "keys": ":set shq=\\\"<CR>:r !echo\" \"y<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "y"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1815_shq_quotes_filter",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": ":set shq=\\\"<CR>:2!echo\" \"y<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "y"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1815_srr_ignored_without_stmp",
+      "lines": [
+        "a"
+      ],
+      "keys": ":set srr=><CR>:r !echo err >&2<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "err"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1815_stmp_srr_stderr_only",
+      "lines": [
+        "a"
+      ],
+      "keys": ":set stmp srr=2>%s<CR>:r !echo out; echo err >&2<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "err"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1815_stmp_srr_stdout_only_filter",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": ":set stmp srr=><CR>:%!tr a-z A-Z; echo err >&2<CR>",
+      "expect": {
+        "text": [
+          "A",
+          "B"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1815_stmp_default_filter",
+      "lines": [
+        "b",
+        "a"
+      ],
+      "keys": ":set stmp<CR>:%!sort; echo err >&2<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b",
+          "err"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1815_stmp_no_output_file",
+      "lines": [
+        "a",
+        "b"
+      ],
+      "keys": ":set stmp srr=x%sy<CR>:%!cat<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E485",
+        "failed": true,
+        "mode": "n"
+      }
     }
   ]
 }

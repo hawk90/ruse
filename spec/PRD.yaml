@@ -922,7 +922,11 @@ features:
     # 2b), Windows ConPTY (slice 3), C-SCHEDULER integration (slice 4). #628 slice 1: `:te[rminal] [{cmd}]` runs
     # `{cmd}` through 'shell' 'shellcmdflag' (the shell alone without one) in a buffer named
     # `term://{cwd}//{pid}:{cmd}`, and the shell-outs read the same two options (editor.shell /
-    # editor.shellcmdflag). #1796: the PTY child starts with every signal at its default and none blocked.
+    # editor.shellcmdflag). #1815: 'shellquote', 'shellxquote' and 'shellxescape' wrap the command as nvim
+    # does, and 'shelltemp' sends the :r ! read, :w ! and the filters through owner-only temp files, the
+    # output one written through 'shellredir' (default from 'shell''s name; unused without 'shelltemp', where
+    # stdout and stderr are both read) (editor.shellquote/shellxquote/shellxescape/shellredir/shelltemp).
+    # #1796: the PTY child starts with every signal at its default and none blocked.
     # #1818: the exit notice is nvim's `[Process exited N]`, and a `:terminal` started without a command
     # closes when its shell exits 0 (nvim's default TermClose handler). #1844: the grid covers the rest of
     # the xterm-256color entry the child gets, SU/SD, IRM, REP, DECSCNM and SGR dim/blink/conceal (passed

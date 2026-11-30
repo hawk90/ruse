@@ -125,6 +125,14 @@ pub enum Opt {
     /// `'shell'` is `$SHELL`, so the table's is a placeholder (`set_exec::default_of`).
     Shell,
     ShellCmdFlag,
+    /// The rest of the shell family (#1815): the quoting round a shell-out's command, and the temp files
+    /// of `'shelltemp'` with the `'shellredir'` that writes the output one. `'shellredir'`'s default
+    /// follows `'shell'` at startup, so the table's is a placeholder (`OptionHost::default_value`).
+    ShellQuote,
+    ShellRedir,
+    ShellTemp,
+    ShellXEscape,
+    ShellXQuote,
     /// `'scrollback'` (#1847): the rows a terminal keeps above its screen. Per buffer, with a global
     /// value a new terminal takes (`-1`: 10000).
     ScrollBack,
@@ -186,6 +194,8 @@ pub enum TextCheck {
     BackupExt,
     /// `'fileformats'`: `unix`, `dos`, `mac`, comma-separated (`E474`).
     FileFormats,
+    /// `'shellredir'`: a `%` starts `%%` or `%s`, and `%s` comes once at most (`E1577`, #1815).
+    ShellRedir,
 }
 
 /// An option's type, with its value rules.
@@ -1172,6 +1182,63 @@ pub const OPTIONS: &[OptDef] = &[
         },
         OptVal::text("-c"),
         OptVal::text("-c"),
+        Locality::Global,
+    ),
+    def(
+        Opt::ShellQuote,
+        "shellquote",
+        "shq",
+        OptKind::Text {
+            list: ListKind::Plain,
+            check: TextCheck::None,
+        },
+        OptVal::text(""),
+        OptVal::text(""),
+        Locality::Global,
+    ),
+    def(
+        Opt::ShellRedir,
+        "shellredir",
+        "srr",
+        OptKind::Text {
+            list: ListKind::Plain,
+            check: TextCheck::ShellRedir,
+        },
+        OptVal::text(">%s 2>&1"),
+        OptVal::text(">%s 2>&1"),
+        Locality::Global,
+    ),
+    def(
+        Opt::ShellTemp,
+        "shelltemp",
+        "stmp",
+        OptKind::Bool,
+        OptVal::Bool(false),
+        OptVal::Bool(false),
+        Locality::Global,
+    ),
+    def(
+        Opt::ShellXEscape,
+        "shellxescape",
+        "sxe",
+        OptKind::Text {
+            list: ListKind::Plain,
+            check: TextCheck::None,
+        },
+        OptVal::text(""),
+        OptVal::text(""),
+        Locality::Global,
+    ),
+    def(
+        Opt::ShellXQuote,
+        "shellxquote",
+        "sxq",
+        OptKind::Text {
+            list: ListKind::Plain,
+            check: TextCheck::None,
+        },
+        OptVal::text(""),
+        OptVal::text(""),
         Locality::Global,
     ),
     def(

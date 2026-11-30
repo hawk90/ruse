@@ -142,8 +142,10 @@ pub(crate) fn run_prg_operator(
                         .count();
                 place_cursor(ws, recorded, at);
             }
-            if let Some(note) = out.failure() {
-                status.echo(note);
+            match (out.shown_line(), out.failure()) {
+                (Some(shown), Some(note)) => status.echo(format!("{shown} | {note}")),
+                (Some(note), None) | (None, Some(note)) => status.echo(note),
+                (None, None) => {}
             }
         }
         Err(e) => status.error(e.to_string()),
