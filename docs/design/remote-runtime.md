@@ -68,7 +68,10 @@ before "remote."
 - **Slice 2b — remote filesystem service set (F-017, #317): SHIPPED.** The agent grows from one service to
   four: `fs.readFile` / `fs.writeFile` (create+truncate, echoes byte count) / `fs.stat` (exists·isDir·isFile·len;
   a missing path is `exists:false`, not an error — probe before read/write) / `fs.list` (non-recursive
-  `{name,isDir}`). `AgentClient` gains `write_file`/`stat`/`list` (typed `FileStat`/`DirEntry`); each is proven
+  `{name,isDir}`). `fs.readFile` reads only a regular file (a directory, FIFO, socket or device is a typed
+  `NotRegularFile` error reply; the open is non-blocking and the type is checked on the opened descriptor)
+  and stops reading one byte past `MAX_FRAME_BYTES`, so a larger file is `ResponseTooLarge` without being
+  read in full and the serve loop keeps answering (#1931). `AgentClient` gains `write_file`/`stat`/`list` (typed `FileStat`/`DirEntry`); each is proven
   end-to-end over the real `ruse agent` subprocess (write→read-back, stat present+absent, list finds the file)
   plus mock `serve` tests. These are the primitives **remote-fs editing** consumes; they are **not yet wired
   into buffer open/save** (that carries path/URI identity questions — a design-first slice). Text/UTF-8 only.
