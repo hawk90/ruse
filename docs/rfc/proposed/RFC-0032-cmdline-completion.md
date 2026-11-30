@@ -225,6 +225,7 @@ after `<CR>`, or `[line, col]` (0-based column) where the column matters.
 | E52 | `d/foo<C-g><CR>` | deletes lines 1-3 (up to the stepped match on line 4) |
 | E53 | `:s/foo/X/<CR>`; `:s/foo<C-g>/X/<CR>`; `:s/foo<C-g><C-g>/X/<CR>` | `E486` (line 1 has no `foo`); line 2 becomes `X 1`; line 4 changes, cursor on line 4. The step moves the cursor, and `:s` with no range runs on the line it moved to. |
 | E54 | `:g/foo<C-g>/d<CR>` | every `foo` line deleted; the step does not change `:g` |
+| E63 | `:s/foo<C-g>/X/<CR>` then `getjumplist()` and `<C-o>`; `j:s/foo/X/<CR>`; `:s/foo<C-g><C-g>/X/<CR>` | one entry `[1,0]` and `<C-o>` back to line 1; the same single entry with no step; with two steps a real terminal shows two entries, `[1,0]` and `[2,3]` (PTY-only: the `feedkeys` harness shows one) |
 | E55 | `noincsearch`, `/foo<C-g><CR>` — **PTY-only** | the line shows `/foo^G`; `<CR>` gives `E486: Pattern not found: foo^G`; the cursor stays on line 1 |
 | E56 | `/foo<C-g><C-g><Esc>`; `/foo<C-g><C-c>` — **PTY-only** | the cursor goes back to line 1, column 0 in both. (The `feedkeys` harness reports `[4,3]`/`[4,4]` or `E486` here, which is the harness, not nvim.) |
 
@@ -313,12 +314,14 @@ seam is what makes slice 8's extraction a move, not a rewrite:
    Emacs's own rules (no escaping).
 2. **Helpers take plain parameters.** `longest_common(items, fold: bool)` replaces today's
    `longest_common(items, files: bool)` plus the platform constant. Case folding is one function,
-   `fold_eq(a, b)`, using Unicode simple case folding as nvim does (E61), shared by matching, ordering and
+   in two functions using Unicode simple case folding as nvim does (E61): `fold_eq(a, b)` for matching and
+   the common prefix, and `fold_cmp(a, b) -> Ordering` for ordering (compare the folded strings, then the
+   raw bytes to break ties, so the order is total and stable). Both are shared by matching, ordering and
    the common prefix.
 3. **The state machine consumes `Item`s.** The `'wildmode'` machine (slice 1) and the displays (slice 2)
    take `Vec<Item>` and never call a source. Slice 8 changes what produces the `Item`s, not what consumes
    them, so slices 1-2 are not reworked.
-4. **A seam test** (slice 3) asserts the files holding `file_candidates`, `FilePolicy`, `fold_eq` and
+4. **A seam test** (slice 3) asserts the files holding `file_candidates`, `FilePolicy`, `fold_eq`, `fold_cmp` and
    `longest_common` do not mention `escape_file`, `Expand`, `KeyCode`, `'wild`, `mx` or `emacs`.
 
 ### 3. The engine extracted in slice 8 (target shape)
@@ -417,18 +420,35 @@ Neither is completion, but both are #613 census items on the same line.
   position (RFC-0022) through `InputEngine::set_search_step(pos)`. Without `'incsearch'` the key is typed
   (E55).
 - On `<CR>` the search line becomes
-  `Command::Search { op, count, pattern, backward, offset, from: Option<MatchStart> }`, a new field.
+  `Command::Search { op, count, pattern, backward, offset, from: Option<BytePos> }`, a new field (`BytePos`
+  is the RFC-0022 byte position, `crates/core/src/pos.rs`).
   `from: Some(p)` means "the match that starts at `p` is the first match". Core checks that the pattern
   matches at `p` (if not, it searches as if `from` were `None`, so a stale step cannot land on a non-match),
   then applies `count - 1` further matches and the offset as today. `@/` and the history get the pattern
   only (E49), so `n` continues from where the cursor lands (E50). An operator uses the same motion
-  (`d/foo<C-g>` deletes to line 4, E52). The command is recorded in the trace with `from` (RFC-0020: the
-  trace holds resolved commands), so replay is exact.
+  (`d/foo<C-g>` deletes to line 4, E52).
+- **The trace line.** The existing verb cannot take another field: `line_form/decode.rs:549` reads
+  `search {op} {count} {fwd|bwd} {offset} {pattern...}`, and the pattern is the untrimmed rest of the line,
+  so nothing can be appended or inserted. Slice 4 adds a **new verb**,
+  `search_from {pos} {op} {count} {fwd|bwd} {offset} {pattern...}`, written only when `from` is `Some`; a
+  search without a step is written as `search …` exactly as today. This is an additive change under
+  RFC-0020 and INV-ADDITIVE: the trace stays **v1**, with no RFC-0020 version bump. Every trace written
+  before slice 4 reads unchanged; an older ruse reading a newer trace that contains `search_from` reports
+  `UnknownVerb` (`line_form.rs:353`), as it does for any verb it does not know. Replay of a `search_from`
+  line is exact.
 - **`:s` and the step (E53).** On a `:` line the step moves the cursor that the Ex command uses. The engine
-  does not move it: `<CR>` returns `Feed::ExecuteExAt { line, text }`, and the frontend first dispatches
-  the existing goto-line motion (`Command::Move` with `Motion::GotoLine`, the motion `:{n}` uses) and then
-  the Ex line, both through the normal dispatch and trace (INV-CMD-SEMANTIC). A line is enough: an Ex
-  command with no range uses only the cursor line. `:g` needs nothing special (E54).
+  does not move it: `<CR>` returns `Feed::ExecuteExAt { at: BytePos, text }`, and the frontend first
+  dispatches `Command::Ex(ExCmd::Place(at))` (the existing placement, `editor/ex_cmd/mod.rs:150`, trace verb
+  `ex_place`) and then the Ex line, both through the normal dispatch and trace (INV-CMD-SEMANTIC).
+  `Command::Move(_, Motion::GotoLine)` is not used: it is classified as a jump
+  (`editor/commit/classify.rs:41-44`) and would add a jumplist entry that the step does not add in nvim.
+  `:g` needs nothing special (E54).
+- **The jumplist (E63).** Measured: after `:s/foo<C-g>/X/<CR>` the jumplist holds exactly one entry,
+  `[1,0]`, the same as after `j:s/foo/X/<CR>` with no step, so a single step adds no entry of its own (in
+  both harnesses; `<C-o>` then returns to line 1). With two steps a real terminal shows a second entry at the
+  first step's preview position (`[2,3]`), which the `feedkeys` harness does not show. The slice 4 fixture
+  for E53 asserts the single-step case through `<C-o>` (oracle-observable); the two-step entry is a PTY
+  test, and if `Place` plus `:s` does not reproduce it, slice 4 lists it as a divergence.
 - `<Esc>` and `<C-c>` drop the step with the line; the cursor is where it was (E56).
 
 **`'cedit'` (slice 5).** The cedit key on a `:`, `/` or `?` line opens the existing `q:` window with the
@@ -478,8 +498,9 @@ Not added to `spec/DECISIONS.md` by this PR. Proposed text:
 >   the second consumer of file names. Until then a seam is kept: the file policy is a pure function over raw
 >   names with Ex escaping applied after it, the case-folding and common-prefix helpers take plain
 >   parameters, and a seam test keeps Ex knowledge out of them. An incsearch step is carried as
->   `Command::Search.from` (a typed match start), and on a `:` line as a cursor motion dispatched before the
->   Ex line; the input engine never moves the cursor. Every Vim behaviour copies nvim v0.12.6 and every Emacs
+>   `Command::Search.from: Option<BytePos>`, traced with the additive verb `search_from` (the trace stays v1),
+>   and on a `:` line as an `ExCmd::Place` dispatched before the Ex line, which is not a jump; the input
+>   engine never moves the cursor. Every Vim behaviour copies nvim v0.12.6 and every Emacs
 >   behaviour Emacs 31.1, as measured in RFC-0032. Full design: RFC-0032
 >   (`docs/rfc/proposed/RFC-0032-cmdline-completion.md`; the link is written relative to `spec/` when this
 >   record is added there).
@@ -498,11 +519,12 @@ Not added to `spec/DECISIONS.md` by this PR. Proposed text:
   added to the other profile's key space. The seam test (§2.4) and the engine boundary test (§3) guard the
   shared parts.
 - **INV-CMD-SEMANTIC / "input engines never mutate the document":** completion only rewrites the command
-  line, which `InputEngine` owns. Incsearch steps become `Command::Search.from` or a goto-line motion
+  line, which `InputEngine` owns. Incsearch steps become `Command::Search.from` or an `ExCmd::Place`
   dispatched by the frontend before the Ex line (§5); the input engine never moves the cursor itself.
 - **"Document never depends on View":** buffer last-used times (`lastused`) are a session map, not Document
   state.
-- No new invariant. `Command::Search` gains a field; the trace records it (RFC-0020).
+- **INV-ADDITIVE:** the trace gains the verb `search_from` and stays v1 (§5).
+- No new invariant.
 
 ## Failure modes & Recovery
 
@@ -530,17 +552,23 @@ any filtering, which costs about 160 ms of the 220 ms on 100 100 entries. Slice 
   directory);
 - filters by the typed prefix before anything else, so ignore globs, folding and sorting run only on the
   entries that match;
-- adds a bench (`python3 tools/ruse.py bench`) on a generated 100 000-entry tree with two budgets that fail
-  the bench when exceeded: `:e d/f0999<Tab>` (10 matches) at most 100 ms, and `:e d/<Tab>` (all entries) at
-  most 410 ms, nvim's time on the same tree. The budgets are re-measured on Linux CI before they are fixed.
+- adds a bench (`python3 tools/ruse.py bench`) on a generated 100 000-entry tree. Fixed millisecond budgets
+  do not travel between machines (a reviewer's machine took 120 ms for nvim's 10-match case, against 75 ms
+  here), so the budgets are **ratios to a baseline measured in the same run**: the baseline *B* is a raw
+  `std::fs::read_dir` over the tree with `file_type()` per entry and nothing else. The bench fails when
+  `:e d/f0999<Tab>` (10 matches) takes more than 2 × *B*, or `:e d/<Tab>` (all entries) more than 8 × *B*.
+  On this machine *B* corresponds to the 58-62 ms `scandir` row, and nvim's own times are 1.25 × and
+  about 6.8 × that, so the ratios leave nvim-level headroom. When `nvim` is on `PATH`, the bench also runs
+  nvim's `getcompletion` on the same tree in the same run and reports both ratios, for information only.
 
 `M-x` names are a static table of a few hundred entries.
 
 ## Compatibility & Migration
 
-- No stored format changes. The new things are `:set` options, config keys and one `Command::Search` field
-  (in memory and in the trace; slice 4 checks how the trace serialises `Command::Search` and adds the field
-  with a default so traces written before it still read).
+- No stored format changes beyond one additive trace verb. The new things are `:set` options, config keys,
+  one `Command::Search` field (`from: Option<BytePos>`, `None` everywhere it is not set) and the trace verb
+  `search_from`, written only when `from` is `Some` (§5). The trace stays v1 under RFC-0020 and
+  INV-ADDITIVE: old traces read unchanged, and no RFC-0020 bump is needed.
 - **Config keys** (`spec/config-schema.yaml`, `editor.*` group like `editor.incsearch`, `derives_from:
   [F-026]`): `editor.wildmode`, `editor.wildmenu`, `editor.wildoptions`, `editor.wildchar`,
   `editor.wildcharm`, `editor.wildignore`, `editor.wildignorecase`, `editor.fileignorecase`,
@@ -610,7 +638,10 @@ would bring the extraction forward.
 - **Unescaping Ex output for Emacs (E):** lossy, and it routes Ex contexts into the Emacs path.
 - **Folding an incsearch step into `Command::Search.count`:** E46 shows no count reproduces CTRL-T.
 - **Letting the input engine move the cursor for E53:** it would break INV-CMD-SEMANTIC; the frontend
-  dispatches a goto-line motion instead.
+  dispatches `ExCmd::Place` instead.
+- **A goto-line motion for E53:** it is a jump in ruse and adds a jumplist entry nvim does not add (E63).
+- **Appending `from` to the `search` trace verb:** the pattern is the untrimmed rest of the line, so the
+  line cannot be extended; a new verb is additive instead.
 - **Completing non-UTF-8 names with #1642's Latin-1 rule:** `:e` would open a file that does not exist (§6).
 - **Reusing the picker's `fuzzy_score` for `'wildoptions'` `fuzzy`:** its order is not nvim's (E23). Slice 9
   ports nvim's scorer instead.
@@ -664,13 +695,15 @@ touches `crates/core` (the `Command::Search.from` field). Line counts are estima
    mappings exist. Tests: `i613.jsonl` fixtures for E5-E8, E12-E14, E34, E40; PTY tests for E9-E11 (the
    listing). Census: `nvim.key.cmdline.{Tab,S-Tab,c_I,c_A,c_D,c_L,c_N,c_P,other,x27wildcharx27}`,
    `nvim.opt.{wildmode,wildmenu,wildchar,wildcharm}`, `VIM-B-EX-4`. Useful alone:
-   `:set wildmode=longest:full,full` and `:set wildmode=full:lastused` work.
+   `:set wildmode=longest:full,full` and `:set wildmode=full:lastused` work. If slice 1 runs over about 1500
+   lines, the `lastused` order and the buffer last-used map move to a slice 1b; until 1b lands, slice 1
+   refuses `lastused` with E474 rather than accept a part it does not honour.
 2. **Slice 2: `'wildoptions'` display (about 700 lines).** Adds the option (`pum`, `tagfile`, `exacttext`
    and `fuzzy` accepted; `fuzzy` matching is slice 9, `tagfile` has no effect without tags) and the
    status-line wildmenu bar for `wildoptions` without `pum`, with `<`/`>` scroll markers (E20). Tests: PTY
    captures of E20/E21. Census: `nvim.opt.wildoptions` (partial until slice 9).
 3. **Slice 3: the file policy and the seam (about 1200 lines).** Builds on #1963 (case-folded order, CTRL-L
-   in the menu). Adds `FilePolicy`, `file_candidates`, `fold_eq` (Unicode, E61) and
+   in the menu). Adds `FilePolicy`, `file_candidates`, `fold_eq` and `fold_cmp` (Unicode, E61) and
    `longest_common(fold)` (§2) with the seam test; `'wildignore'` with the as-typed/tail/full-path rule and
    case folding (E25-E27, E57-E60), `'wildignorecase'`, settable `'fileignorecase'` (E29, E30, E62),
    `'suffixes'` (E31-E33), buffer names matched by full path, the non-UTF-8 rule (§6) and the large-directory
@@ -678,9 +711,10 @@ touches `crates/core` (the `Command::Search.from` field). Line counts are estima
    explicitly so they run on Linux too); the bench. Census: `nvim.opt.{wildignore,wildignorecase,
    fileignorecase,suffixes}`.
 4. **Slice 4: incsearch CTRL-G / CTRL-T (about 700 lines).** `Feed::IncsearchStep`, the frontend's step
-   resolution, `Command::Search.from` in core with the match check, `Feed::ExecuteExAt` for `:` lines, every
+   resolution, `Command::Search.from` in core with the match check and the `search_from` trace verb,
+   `Feed::ExecuteExAt` with `ExCmd::Place` for `:` lines, every
    rule of E44-E56. Tests: oracle fixtures E44-E54 (cursor and buffer state); PTY tests for E55 and E56; a
-   trace round-trip test for `from`. Census: `nvim.key.cmdline.{c_G,c_T}`.
+   trace round-trip test for `search_from`; the E53 fixture with `<C-o>` for E63. Census: `nvim.key.cmdline.{c_G,c_T}`.
 5. **Slice 5: `'cedit'` (about 500 lines).** The option and key, opening the read-only `q:` list with the
    line as its last selected entry, for `:` and `/`/`?` (E37, E38). Tests: PTY tests only (§Evidence).
    Census: `nvim.opt.cedit`.
@@ -716,7 +750,7 @@ The order puts no split before slice 8, so nothing in slices 1-7 is reworked by 
 | Slice 1 | 2 (the bar steps through the slice 1 state machine), 9 (uses `'wildmode'` parts) | consumers of the state machine |
 | Slice 2 | 9 only for its `'wildoptions'` parsing | 9 reads `wop=fuzzy` |
 | Slice 3 | 8 (calls `file_candidates`) | the seam |
-| Slice 4 | none | nothing else produces or reads `from`. A revert keeps the field (defaulting to `None`) so traces recorded with it still read, and removes the keys and producers |
+| Slice 4 | none | nothing else produces or reads `from`. A revert keeps the field and the `search_from` decoder so traces recorded with them still read, and removes the keys and producers |
 | Slice 5 | none | |
 | Slice 6 | 8 (uses the Emacs driver) | |
 | Slice 7 | none | |
@@ -729,12 +763,13 @@ The order puts no split before slice 8, so nothing in slices 1-7 is reworked by 
 | --- | --- | --- |
 | The new options make the command line depend on session state pushed into `InputEngine` | One `WildConfig` struct pushed on `:set` and config load, like `set_tildeop`; a unit test checks the defaults equal today's constants | revert the slice; the constants come back |
 | `Command::Search` gains `from` (core) | Defaults to `None`, so every existing producer is unchanged; core verifies the match at `from` | keep the field, remove the producers |
-| E53 copies an nvim quirk (`:s` runs on the stepped line) | Copied on purpose, with a fixture, because users of `:s` with incsearch see it in nvim | drop `Feed::ExecuteExAt` only |
+| E53 copies an nvim quirk (`:s` runs on the stepped line) | Copied on purpose, with a fixture and the E63 jumplist assertion, because users of `:s` with incsearch see it in nvim | drop `Feed::ExecuteExAt` only |
+| A new trace verb `search_from` | Written only when a step was used; additive, trace stays v1 (§5) | keep the decoder for the verb, remove the producers |
 | `M-x` TAB changes what TAB does in the minibuffer (today it is typed) | It is Emacs's behaviour; there is no case for a literal TAB in a command name | revert slice 6 (and 8) |
 | The `M-x` name table must list every name the two `match` statements accept | A unit test resolves every table name and checks it against the old functions before they are removed | revert to the `match` statements |
 | Slice 8 moves the file source | The 29 fixtures, `cmdline_completion.rs` and the slice 3 fixtures run unchanged | revert slice 8 alone |
 | Non-UTF-8 names stop completing to a U+FFFD name | Listed in F-026 as a divergence | revert the filter in slice 3 |
 | PTY tests are slower and timing-sensitive | They wait for the expected rows instead of sleeping, as the terminal tests do since #1947 | n/a |
 
-No slice changes a stored format. Slice 4 adds a `Command` field that the trace carries; that is the only
-change outside `apps/tui`.
+No slice changes a stored format. Slice 4 adds a `Command` field and the additive trace verb
+`search_from`; that is the only change outside `apps/tui`.
