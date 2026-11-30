@@ -1,0 +1,77 @@
+//! End-to-end checks of the LSP completion pum against a scripted language server
+//! (`tests/fixtures/lsp/scripted_server.py`, installed as `rust-analyzer` on the child's `PATH`). The server
+//! answers completion requests at points the test controls (on a later hover request), so a reply that
+//! arrives late is reproduced without timing. Each case types keys into the real binary on a PTY, writes
+//! the buffer, and checks the file.
+//!
+//! The editor redraws on every poll tick while a language server is live, so the output never goes quiet
+//! and [`Editor::keys`] (which settles) would wait out its limit after every chunk. These tests write with
+//! [`Editor::send`] and synchronize on screen text instead; only the start-up settle waits out its limit.
+
+#![cfg(unix)]
+
+mod support;
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use support::{Editor, Scratch};
+
+const ESC: &str = "\u{1b}";
+const CTRL_X: &str = "\u{18}";
+const CTRL_O: &str = "\u{f}";
+
+/// Start ruse on `a.rs` (holding `text`) in a trusted scratch workspace whose `rust-analyzer` is the
+/// scripted server, run with `server_args`.
+fn start(text: &str, server_args: &str) -> (Scratch, Editor) {
+    let dir = Scratch::new();
+    dir.file("a.rs", text.as_bytes());
+    let server =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lsp/scripted_server.py");
+    let bin = dir.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let shim = bin.join("rust-analyzer");
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\nexec python3 '{}' {server_args}\n",
+            server.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let root = std::fs::canonicalize(dir.path("")).unwrap();
+    let path_env = format!("PATH={}:/usr/bin:/bin", bin.display());
+    let trust_env = format!("RUSE_TRUSTED_WORKSPACES={}", root.display());
+    let ed = Editor::start_env(&dir, &[Path::new("a.rs")], &[&path_env, &trust_env]);
+    (dir, ed)
+}
+
+/// Type `keys`, then wait until the output written after them shows `text`.
+fn type_until(ed: &mut Editor, keys: &str, text: &str) {
+    let mark = ed.mark();
+    ed.send(keys.as_bytes());
+    ed.wait_for_after(mark, text);
+}
+
+/// Leave Insert mode (a lone ESC, confirmed by the mode indicator), write the buffer, quit, and return
+/// the file.
+fn finish(dir: &Scratch, mut ed: Editor) -> String {
+    type_until(&mut ed, ESC, "NORMAL");
+    ed.send(b":w\r:qa!\r");
+    assert_eq!(ed.exit_status(), 0, "ruse kept running");
+    String::from_utf8(std::fs::read(dir.path("a.rs")).unwrap()).unwrap()
+}
+
+/// #1921: a completion reply that arrives after Esc opens no pum, so the following Normal-mode Enter is a
+/// plain cursor move rather than an accept. The server holds the reply until `K` asks for a hover; once
+/// the hover text is drawn, the completion reply has been read too. Neovim 0.12.6's LSP completion drops a
+/// reply that arrives outside Insert mode (`vim/lsp/completion.lua`, `trigger`).
+#[test]
+fn completion_reply_after_esc_opens_no_menu() {
+    let (dir, mut ed) = start("\n\n", "--defer-first");
+    type_until(&mut ed, &format!("iwi{CTRL_X}{CTRL_O}"), "completing");
+    type_until(&mut ed, ESC, "NORMAL");
+    type_until(&mut ed, "K", "HOVERMARK");
+    type_until(&mut ed, "\rix", "INSERT");
+    assert_eq!(finish(&dir, ed), "wi\nx\n");
+}

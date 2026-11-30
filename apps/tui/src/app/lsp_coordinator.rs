@@ -108,6 +108,9 @@ pub(crate) struct LspCoordinator {
     /// out-of-order) completion response is discarded. Cleared to `None` whenever the pum closes, so a
     /// response arriving after a close is dropped too (F-014 live-filter, request-id invalidation).
     completion_req: Option<i64>,
+    /// The buffer the latest completion request was sent for. A reply opens the pum only while that
+    /// buffer is focused and in Insert mode (#1921); leaving either clears the request.
+    completion_doc: Option<DocumentId>,
     /// A keystroke (word char / backspace) edited the buffer while the pum was open → re-request completion
     /// once the edit is synced (set in `on_completion_key`, consumed in `sync_and_poll`).
     refilter: bool,
@@ -141,6 +144,7 @@ impl LspCoordinator {
             hover_panel: None,
             completion: None,
             completion_req: None,
+            completion_doc: None,
             refilter: false,
             resolve_req: None,
             pending_resolve: None,
@@ -215,14 +219,31 @@ impl LspCoordinator {
                 lsp::protocol::completion_params(&uri, line, ch),
                 LspKind::Completion(revision),
             );
+            self.completion_doc = Some(ws.focused_buffer());
+        }
+    }
+
+    /// The buffer a completion reply may open the pum in now: the focused one, while it is in Insert mode.
+    fn insert_doc(ws: &Workspace) -> Option<DocumentId> {
+        matches!(ws.focused().view.mode(), Mode::Insert).then(|| ws.focused_buffer())
+    }
+
+    /// Close the pum and drop any in-flight completion request once the focused buffer is no longer the
+    /// one it was requested for in Insert mode (Esc, a buffer switch), so a late reply is discarded.
+    fn drop_completion_outside_insert(&mut self, insert_doc: Option<DocumentId>) {
+        let live = self.completion_req.is_some() || self.completion.is_some();
+        if live && insert_doc != self.completion_doc {
+            self.close_completion();
         }
     }
 
     /// Apply a completion response — the pure core of the live-filter contract, unit-tested without a client.
     /// DISCARDS the response unless it is the LATEST request (`rid == completion_req`) AND the buffer has not
-    /// moved since (`req_rev == current_rev`). Recomputes the typed identifier prefix from the CURRENT cursor,
+    /// moved since (`req_rev == current_rev`), and closes it unless `insert_doc` (the focused buffer, when it
+    /// is in Insert mode) is the buffer the request was sent for (#1921). Recomputes the typed identifier prefix from the CURRENT cursor,
     /// filters items by it, and refreshes the pum — preserving the selected item by label when it survives.
     /// An empty prefix or no surviving items closes the pum.
+    #[allow(clippy::too_many_arguments)] // the reply, its request, and the buffer state it is checked against
     fn ingest_completion(
         &mut self,
         rid: i64,
@@ -231,9 +252,14 @@ impl LspCoordinator {
         cur: usize,
         snapshot: &[u8],
         current_rev: Revision,
+        insert_doc: Option<DocumentId>,
     ) {
         if Some(rid) != self.completion_req || req_rev != current_rev {
             return; // stale: a newer request is in flight, or the buffer moved since this one
+        }
+        if insert_doc != self.completion_doc {
+            self.close_completion(); // Insert mode was left, or another buffer is focused
+            return;
         }
         let prefix_len = identifier_prefix_len(snapshot, cur);
         if prefix_len == 0 {
@@ -427,6 +453,7 @@ impl LspCoordinator {
     fn close_completion(&mut self) {
         self.completion = None;
         self.completion_req = None;
+        self.completion_doc = None;
         self.resolve_req = None;
         self.pending_resolve = None;
     }
@@ -796,23 +823,27 @@ mod tests {
         let cur = bytes.len();
         let rev = Revision::ZERO;
         let newer = rev.next();
+        let ins = Some(Workspace::new(&b""[..]).focused_buffer()); // the requesting buffer, in Insert
         let result =
             json!({"items": [{"label": "width"}, {"label": "window"}, {"label": "wibble"}]});
 
         // STALE by request-id: a response whose id isn't the latest is discarded.
         let mut c = LspCoordinator::new(std::path::PathBuf::from("/"), true);
         c.completion_req = Some(9);
-        c.ingest_completion(1, rev, &result, cur, bytes, rev);
+        c.completion_doc = ins;
+        c.ingest_completion(1, rev, &result, cur, bytes, rev, ins);
         assert!(c.completion.is_none(), "wrong id → discarded");
 
         // STALE by revision: the buffer moved on since the request → discarded.
         c.completion_req = Some(1);
-        c.ingest_completion(1, rev, &result, cur, bytes, newer);
+        c.completion_doc = ins;
+        c.ingest_completion(1, rev, &result, cur, bytes, newer, ins);
         assert!(c.completion.is_none(), "req_rev != current → discarded");
 
         // FRESH: latest id + matching revision → open, filtered to the "wi" prefix (width/window/wibble).
         c.completion_req = Some(1);
-        c.ingest_completion(1, rev, &result, cur, bytes, rev);
+        c.completion_doc = ins;
+        c.ingest_completion(1, rev, &result, cur, bytes, rev, ins);
         let m = c.completion.as_ref().expect("fresh response opens the pum");
         assert_eq!(m.items.len(), 3);
         assert_eq!(m.prefix_len, 2);
@@ -820,7 +851,8 @@ mod tests {
         // SELECTION PRESERVED across a refilter when the selected label survives.
         c.completion = Some(menu(&["width", "window", "wibble"], 1)); // "window" selected
         c.completion_req = Some(2);
-        c.ingest_completion(2, rev, &result, cur, bytes, rev);
+        c.completion_doc = ins;
+        c.ingest_completion(2, rev, &result, cur, bytes, rev, ins);
         let m = c.completion.as_ref().unwrap();
         assert_eq!(
             m.items[m.selected].label, "window",
@@ -830,11 +862,115 @@ mod tests {
         // EMPTY PREFIX closes the pum (cursor not after an identifier char).
         c.completion = Some(menu(&["width"], 0));
         c.completion_req = Some(3);
-        c.ingest_completion(3, rev, &result, 0, b" ", rev);
+        c.completion_doc = ins;
+        c.ingest_completion(3, rev, &result, 0, b" ", rev, ins);
         assert!(c.completion.is_none(), "empty prefix → closed");
         assert!(
             c.completion_req.is_none(),
             "closing clears the latest-id guard"
+        );
+    }
+
+    /// #1921: a completion reply opens the pum only in the buffer it was requested for, while that buffer
+    /// is in Insert mode. Leaving Insert (Esc) or focusing another buffer before the reply drops the
+    /// in-flight request on the next tick, and a reply ingested in that state closes instead of opening.
+    /// Ground truth, Neovim 0.12.6 `runtime/lua/vim/lsp/completion.lua` (`trigger`'s reply handler): it
+    /// returns without showing a menu when `nvim_get_mode().mode` is not `i`/`ic` or the cursor row
+    /// changed; and `complete()` outside Insert mode is `E785: complete() can only be used in Insert mode`.
+    #[test]
+    fn completion_reply_after_leaving_insert_or_the_buffer_is_dropped() {
+        let result = json!({"items": [{"label": "width"}]});
+        let bytes = b"wi";
+        let mut ws = Workspace::new(&bytes[..]);
+        let rev = ws.focused().doc.revision();
+        let doc = ws.focused_buffer();
+        let files = Files::new();
+        let mut status = Status::default();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let arm = |c: &mut LspCoordinator| {
+            c.completion_req = Some(1);
+            c.completion_doc = Some(doc);
+        };
+
+        // Insert mode in the requesting buffer: the reply opens the pum.
+        ws.apply(&ruse_core::Command::EnterInsert);
+        arm(&mut c);
+        c.sync_and_poll(&ws, &files, rev, bytes, &mut status);
+        assert!(
+            c.completion_req.is_some(),
+            "still in Insert: the request stays in flight"
+        );
+        c.ingest_completion(
+            1,
+            rev,
+            &result,
+            2,
+            bytes,
+            rev,
+            LspCoordinator::insert_doc(&ws),
+        );
+        assert!(c.completion.is_some(), "reply in Insert opens the pum");
+
+        // Esc before the reply: the next tick drops the request, and a late reply opens nothing.
+        c.close_completion();
+        arm(&mut c);
+        ws.apply(&ruse_core::Command::EnterNormal);
+        c.sync_and_poll(&ws, &files, rev, bytes, &mut status);
+        assert!(
+            c.completion_req.is_none(),
+            "leaving Insert drops the request"
+        );
+        c.ingest_completion(
+            1,
+            rev,
+            &result,
+            2,
+            bytes,
+            rev,
+            LspCoordinator::insert_doc(&ws),
+        );
+        assert!(
+            c.completion.is_none(),
+            "late reply in Normal mode is dropped"
+        );
+
+        // Even a reply ingested before that tick (same frame as the Esc) closes instead of opening.
+        arm(&mut c);
+        c.ingest_completion(
+            1,
+            rev,
+            &result,
+            2,
+            bytes,
+            rev,
+            LspCoordinator::insert_doc(&ws),
+        );
+        assert!(c.completion.is_none() && c.completion_req.is_none());
+
+        // Another buffer focused (in Insert) before the reply: dropped too.
+        arm(&mut c);
+        let other = ws.add_buffer(&b"wi"[..], None);
+        assert!(ws.focus_buffer(other));
+        ws.apply(&ruse_core::Command::EnterInsert);
+        assert_eq!(LspCoordinator::insert_doc(&ws), Some(other));
+        c.sync_and_poll(&ws, &files, rev, bytes, &mut status);
+        assert!(
+            c.completion_req.is_none(),
+            "a buffer switch drops the request"
+        );
+        arm(&mut c);
+        c.ingest_completion(
+            1,
+            rev,
+            &result,
+            2,
+            bytes,
+            rev,
+            LspCoordinator::insert_doc(&ws),
+        );
+        assert!(
+            c.completion.is_none(),
+            "reply for another buffer is dropped"
         );
     }
 
