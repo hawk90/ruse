@@ -429,6 +429,60 @@ mod tests {
         );
     }
 
+    /// The `trace_parse` fuzz input of #1906, kept in the fuzz corpus: a `set_indents` line of level
+    /// 9333334 grows the line to tens of MiB, then each `open_above` copies that indent. Unbounded, its
+    /// replay took over 30 s in the fuzz build; parsing it takes microseconds.
+    const INDENT_GROWTH: &[u8] = include_bytes!("../../../fuzz/corpus/trace_parse/indent-growth");
+
+    /// #1906: the input parses within 1 s, and the fuzz replay stops after the indent grows the buffer.
+    #[test]
+    fn the_indent_growth_fuzz_input_parses_and_replays_in_bounded_time() {
+        let text = String::from_utf8_lossy(INDENT_GROWTH);
+        let started = std::time::Instant::now();
+        let trace = Trace::from_text(&text).unwrap();
+        let parsed = started.elapsed();
+        assert!(parsed < std::time::Duration::from_secs(1), "{parsed:?}");
+        assert_eq!(trace.commands.len(), 70);
+        let initial = b"ab\ncd\n";
+        let started = std::time::Instant::now();
+        let st = fuzz_replay(initial, trace.commands).unwrap();
+        assert!(st.bytes().len() > FUZZ_DOC_LIMIT, "the indent ran");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// #1906: parse time grows linearly with the trace — four times the lines take about four times as
+    /// long (under 8×, where a quadratic parse would take 16×). The best of three runs, to damp noise.
+    #[test]
+    fn parse_time_grows_linearly_with_the_trace() {
+        let text = String::from_utf8_lossy(INDENT_GROWTH);
+        let (header, body) = text.split_once('\n').unwrap();
+        let sized = |n: usize| format!("{header}\n{}", format!("{body}\n").repeat(n));
+        let best = |t: &str| {
+            (0..3)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    let trace = Trace::from_text(t).unwrap();
+                    let took = started.elapsed();
+                    assert!(!trace.commands.is_empty());
+                    took
+                })
+                .min()
+                .unwrap()
+        };
+        let (small, large) = (sized(100), sized(400));
+        let (ts, tl) = (best(&small), best(&large));
+        assert!(
+            tl < ts * 8,
+            "parse of {} bytes took {ts:?}, of {} bytes {tl:?}",
+            small.len(),
+            large.len()
+        );
+    }
+
     /// A `v1` trace written before RFC-0020 (no `ex_*` verbs, no starting options) still parses and
     /// replays as it did (INV-ADDITIVE).
     #[test]
