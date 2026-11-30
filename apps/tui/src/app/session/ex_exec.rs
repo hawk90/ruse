@@ -20,6 +20,8 @@ mod listings;
 mod shell;
 mod substitute;
 
+pub(super) use substitute::LastSubstitute;
+
 impl Session {
     /// `:[line]put [reg]` — put a register's text LINEWISE as new whole line(s) after the addressed
     /// line (a charwise register is still put as whole lines — the linewise-forcing rule).
