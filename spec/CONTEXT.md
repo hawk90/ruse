@@ -119,6 +119,8 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Slices not yet shipped: the structural save check and `line_hex` (slices 1–2, #721) and the result hash (slice 3, #1264) are not built.
 - Acceptance criteria get permanent ids `F-NNN.ACk`; tests link them with `// covers:`; done criteria are linked or `legacy-unlinked` waived, ratcheted. (D-070)
   Slices not yet shipped: no criterion ids, scanner, gate or `acceptance_unlinked` bucket exist yet (RFC-0029 slice 1 is next).
+- Command-line completion extends the Ex completer; a shared engine is extracted when Emacs `find-file` needs file names; an incsearch step is `Command::Search.from` (trace verb `search_from`). (D-073)
+  Slices not yet shipped: none of RFC-0032's nine slices is built (#1108's default `:` completion predates it).
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)

@@ -10,7 +10,7 @@ summary: >
   shared part when a second consumer arrives (F), and chooses F with a stated seam. The work is cut into
   nine slices.
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../design/input-engine.md
   - ../../design/command-engine.md
@@ -27,10 +27,10 @@ related:
 
 # RFC-0032: Command-line completion: extend the Ex completer, extract a shared engine when the minibuffer needs it
 
-- **Status:** proposed: D-073 (draft text in §D-record draft) open, waiting for the maintainer
+- **Status:** accepted 2026-11-30 (D-073 decided)
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-11-30 (revised the same day after an independent review)
-- **Decision link:** D-073 (draft; not yet in `spec/DECISIONS.md`)
+- **Decision link:** [D-073](../../../spec/DECISIONS.md)
 
 <!-- Hard-to-reverse: the completion contract later sources plug into (EMACS-MINI-1 "single contract",
      command-engine.md CMD-4), the seam that keeps the Ex completer reusable by the Emacs minibuffer, and the
@@ -488,9 +488,9 @@ five parts (`wim=full,full,full,full,full`), for an unknown `'wildoptions'` flag
   screen shows and for the PTY-only rows (E37, E38, E55, E56), with the tmux captures above as expected rows.
 - **The seam test** (§2.4) from slice 3, and the engine boundary test (§3) from slice 8.
 
-## D-record draft
+## D-record
 
-Not added to `spec/DECISIONS.md` by this PR. Proposed text:
+As proposed; the decided record is D-073 in `spec/DECISIONS.md`. Proposed text:
 
 > ## D-073 — Command-line completion extends the Ex completer; the shared engine is extracted at its second consumer · proposed
 > - **Decision:** Completion stays in `apps/tui`. The Vim-only work (`'wildmode'`, `'wildoptions'`, the file
@@ -503,9 +503,7 @@ Not added to `spec/DECISIONS.md` by this PR. Proposed text:
 >   `Command::Search.from: Option<BytePos>`, traced with the additive verb `search_from` (the trace stays v1),
 >   and on a `:` line as an `ExCmd::Place` dispatched before the Ex line, which is not a jump; the input
 >   engine never moves the cursor. Every Vim behaviour copies nvim v0.12.6 and every Emacs
->   behaviour Emacs 31.1, as measured in RFC-0032. Full design: RFC-0032
->   (`docs/rfc/proposed/RFC-0032-cmdline-completion.md`; the link is written relative to `spec/` when this
->   record is added there).
+>   behaviour Emacs 31.1, as measured in RFC-0032. Full design: RFC-0032 (this document).
 > - **Reason:** #613. Building the neutral engine first (option A) would move the 832-line completer and add
 >   a layer in slice 3, for slices whose only consumer is the Vim command line, and would tie the rollback of
 >   the Emacs slices to that move. The first source both profiles need is file names. EMACS-MINI-1 and

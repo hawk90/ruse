@@ -38,7 +38,6 @@ row says which decision did it. Each RFC is in exactly one row below.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0032](proposed/RFC-0032-cmdline-completion.md) | Command-line completion: extend the Ex completer, extract a shared engine when the minibuffer needs it | D-073 (draft in the RFC) | the maintainer: D-073 and its open questions | [input-engine](../design/input-engine.md) |
 
 ## Accepted
 
@@ -72,6 +71,7 @@ row says which decision did it. Each RFC is in exactly one row below.
 | [RFC-0027](accepted/RFC-0027-cmdheight-shortmess-pager.md) | The message area: 'cmdheight', 'shortmess' flags and one pager for listing output | D-068 | approved 2026-11-28 | [render-and-frontends](../design/render-and-frontends.md) |
 | [RFC-0028](accepted/RFC-0028-trace-exact-text-and-result-hash.md) | Exact free text and a result hash in the trace (amends RFC-0020) | D-069 | approved 2026-11-28 | [command-engine §7.3](../design/command-engine.md) |
 | [RFC-0029](accepted/RFC-0029-spec-test-links.md) | Acceptance criteria and capabilities are linked to the tests that prove them | D-070 | approved 2026-11-28 | [spec-validate](../operations/spec-validate.md) |
+| [RFC-0032](accepted/RFC-0032-cmdline-completion.md) | Command-line completion: extend the Ex completer, extract a shared engine when the minibuffer needs it | D-073 | approved 2026-11-30 | [input-engine](../design/input-engine.md) |
 
 ## Rejected (do-not-relitigate)
 
