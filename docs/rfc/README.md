@@ -72,6 +72,7 @@ row says which decision did it. Each RFC is in exactly one row below.
 | [RFC-0029](accepted/RFC-0029-spec-test-links.md) | Acceptance criteria and capabilities are linked to the tests that prove them | D-070 | approved 2026-11-28 | [spec-validate](../operations/spec-validate.md) |
 | [RFC-0032](accepted/RFC-0032-cmdline-completion.md) | Command-line completion: extend the Ex completer, extract a shared engine when the minibuffer needs it | D-073 | approved 2026-11-30 | [input-engine](../design/input-engine.md) |
 | [RFC-0033](accepted/RFC-0033-ex-command-line-front-end.md) | A table-driven Ex command-line front end generated from nvim's ex_cmds.lua | D-074 | approved 2026-11-30; lands in slices 1a–5 and F | [input-engine](../design/input-engine.md), [command-engine §7.3](../design/command-engine.md) |
+| [RFC-0034](accepted/RFC-0034-editable-cmdwin.md) | An editable command-line window as a bottom-docked member of the window list | D-075 | approved 2026-11-30; lands in slices 0–4 | [buffer-arena-and-global-state](../design/buffer-arena-and-global-state.md), [view-window-workspace](../design/view-window-workspace.md) |
 
 ## Rejected (do-not-relitigate)
 
