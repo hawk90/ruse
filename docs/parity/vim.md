@@ -168,6 +168,17 @@ Source: `cmdline.txt`, `change.txt`, `map.txt`.
 - `:global` `:[range]g/pat/cmd` (default `:p`), `:g!`/`:v`. `:normal[!]`.
 - User commands: `:command[!] -nargs= -range= -complete= Name {repl}` with `<args> <line1> <count> <q-args> <f-args> <bang>`.
 - Cmdline editing: history, `q:` window, `wildmenu`/`wildmode`, `C-r`.
+- **VIM-EX-FILTER-INT** (#1747): CTRL-C during a filter (`:{range}!`, `!`, `gq` with `'formatprg'`, `=` with
+  `'equalprg'`) or a `:r !` read KEEPS what the command wrote before it. Source: nvim's and Vim 9.1's
+  `do_filter` reset `got_int` after `call_shell` ("it may still have produced some useful output"), read the
+  output (pipe or temp file) and delete the original lines. Measured in a tmux PTY (nvim v0.12.6 and Vim 9.1,
+  `'shelltemp'` on and off alike): `:2,3!sh -c 'printf "a\nb\n"; sleep 5; echo c'` on `one two three four`
+  plus CTRL-C leaves `one a b four`; with no output yet the lines are removed (`one four`); `:r !` keeps its
+  partial lines too. One `u` restores the original (`undotree().seq_last` 1). nvim shows no message
+  (`v:shell_error` -2, `N lines filtered` in `:messages` past `'report'`); Vim shows `Command terminated` at a
+  hit-enter prompt (`v:shell_error` -1). With `got_int` reset, a macro running the filter goes on (nvim:
+  `3@a` of `:.!sh -c 'echo X; sleep 2'<CR>j` with CTRL-C in the first run filters all three lines). ruse
+  follows nvim; `:!` and `:w !` still report `Interrupted`.
 - **⚠️ VIM-EX-GLOBAL**: `:g` is **two-pass** (mark matching lines first, then run) — this makes deletes/moves predictable; per-command default ranges differ; support address `0` and `;`.
 
 ## VIM-AU — Autocommands & Events

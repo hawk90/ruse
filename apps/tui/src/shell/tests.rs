@@ -494,7 +494,7 @@ fn gone(pid: libc::pid_t) -> bool {
 }
 
 /// #855: CTRL-C (the interrupt checkpoint) ends a running command at once: the shell's whole process
-/// group is killed, a background job included, and the caller gets `Interrupted`, not the output.
+/// group is killed, a background job included, and `:!` gets `Interrupted`, not the output.
 #[test]
 fn an_interrupt_kills_the_running_command_and_its_group() {
     let dir = std::env::temp_dir().join(format!("ruse-shell-855-{}", std::process::id()));
@@ -502,7 +502,7 @@ fn an_interrupt_kills_the_running_command_and_its_group() {
     let pidfile = dir.join("pid");
     let _ = std::fs::remove_file(&pidfile);
     let cmd = format!("sleep 30 & echo $! > '{}'; wait", pidfile.display());
-    let (got, took) = interrupted(|| filter(&SH, &cmd, b"keep\n"));
+    let (got, took) = interrupted(|| capture(&SH, &cmd));
     assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
     assert!(took < Duration::from_secs(5), "took {took:?}");
     let pid: libc::pid_t = std::fs::read_to_string(&pidfile)
@@ -617,4 +617,57 @@ fn the_shell_has_no_controlling_terminal() {
         out.text
     );
     assert!(out.text.contains("leader"), "{}", out.text);
+}
+
+/// Run `f` with [`ctrl_c_after_200ms`] as this thread's interrupt hook, for a filter or `:r !` read: they
+/// take the interrupt themselves (nvim's `do_filter` resets `got_int`), so none is left raised.
+fn interrupted_taken<T>(f: impl FnOnce() -> T) -> T {
+    STARTED.with(|s| s.set(Some(Instant::now())));
+    ruse_core::interrupt::set_hook(Some(ctrl_c_after_200ms));
+    let got = f();
+    ruse_core::interrupt::set_hook(None);
+    assert!(
+        !ruse_core::interrupt::take(),
+        "a filter or read takes the interrupt, as do_filter resets got_int"
+    );
+    got
+}
+
+/// #1747: an interrupted filter keeps what the command wrote before CTRL-C, through a pipe and through
+/// `'shelltemp'`'s temp file alike, as nvim v0.12.6's `do_filter` does (it reads that output and deletes
+/// the lines); what it would have written later is not there, and no `shell returned` note is given.
+#[test]
+fn an_interrupted_filter_keeps_its_partial_output() {
+    let cmd = "printf 'a\\nb\\n'; sleep 30; echo c";
+    for sh in [SH.clone(), temp_sh(">%s 2>&1")] {
+        let t0 = Instant::now();
+        let out = interrupted_taken(|| filter(&sh, cmd, b"one\ntwo\n")).expect("partial output");
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+        assert!(out.interrupted, "temp={}", sh.temp);
+        assert_eq!(out.raw, b"a\nb\n", "temp={}", sh.temp);
+        assert_eq!(out.failure(), None, "temp={}", sh.temp);
+        // Nothing written yet: the output is empty, so the filter removes the lines, as in nvim.
+        let out =
+            interrupted_taken(|| filter(&sh, "sleep 30; echo c", b"one\n")).expect("no output");
+        assert!(out.interrupted && out.raw.is_empty(), "{out:?}");
+    }
+}
+
+/// #1747: an interrupted `:r !` read keeps its partial output too (nvim's `do_filter` with no input).
+#[test]
+fn an_interrupted_read_keeps_its_partial_output() {
+    for sh in [SH.clone(), temp_sh(">%s 2>&1")] {
+        let out = interrupted_taken(|| read(&sh, "echo a; sleep 30")).expect("partial output");
+        assert!(out.interrupted, "temp={}", sh.temp);
+        assert_eq!(out.text, "a\n", "temp={}", sh.temp);
+    }
+}
+
+/// #1747: `:w !` still reports the interrupt as an error and leaves it raised for the caller.
+#[test]
+fn an_interrupted_write_pipe_is_an_error() {
+    for sh in [SH.clone(), temp_sh(">%s 2>&1")] {
+        let (got, _) = interrupted(|| pipe(&sh, "echo a; sleep 30", b"x\n"));
+        assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
+    }
 }

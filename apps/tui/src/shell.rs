@@ -16,8 +16,11 @@
 //! a read of `/dev/tty` fails at once, as in nvim, #1837) gets `SIGTERM`, then `SIGKILL` if it is still there
 //! after 2 s, as in nvim (#1748), and is reaped ([`crate::reap::SHELL`]). Unlike nvim, a group member
 //! that outlives the shell (one that ignores `SIGTERM`) is SIGKILLed when the grace runs out, without the
-//! cancel waiting for it ([`crate::reap::end_group`], #1787). The helper returns
-//! [`ShellError::Interrupted`], so a cancelled filter or read leaves the buffer as it was. The captured
+//! cancel waiting for it ([`crate::reap::end_group`], #1787). A cancelled filter or `:r !` read keeps what
+//! the command wrote before it was stopped, as nvim's `do_filter` does (#1747): a filter's lines are
+//! replaced by that partial output (removed when there was none), one undo step brings them back, and the
+//! interrupt is taken, as `do_filter` resets `got_int`, so a macro or `:g` running the filter goes on.
+//! `:!` and `:w !` return [`ShellError::Interrupted`] and leave the interrupt raised. The captured
 //! output is bounded too: past [`MAX_OUTPUT`] the command is killed and its output kept up to the cap,
 //! reported as truncated; a filter, whose output replaces lines, refuses a truncated result instead.
 //!
@@ -46,7 +49,7 @@ pub enum ShellError {
     Spawn(std::io::Error),
     /// Waiting for the shell to finish / capturing its output failed.
     Wait(std::io::Error),
-    /// The user interrupted the command (CTRL-C); it was killed and nothing was changed.
+    /// The user interrupted a `:!` or `:w !` command (CTRL-C); it was killed.
     Interrupted,
     /// A filter wrote more than its output limit (bytes); it was killed and the lines were left alone.
     TooLarge(usize),
@@ -329,13 +332,20 @@ pub struct ShellOutput {
     /// The command wrote more than its output limit: it was killed, and `text` / `raw` hold what it wrote
     /// up to the limit.
     pub truncated: bool,
+    /// The user interrupted the command (CTRL-C): it was killed, and `text` / `raw` hold what it wrote
+    /// before that (#1747). `code` is then `None`.
+    pub interrupted: bool,
 }
 
 impl ShellOutput {
     /// Vim's `shell returned {n}` message for a failed command, or the note that the output was cut off at
-    /// [`MAX_OUTPUT`]; `None` when it exited 0.
+    /// [`MAX_OUTPUT`]; `None` when it exited 0, or when it was interrupted: nvim's `shell returned -2` then
+    /// goes to the screen only, overdrawn at once, and is not kept in `:messages` (#1747).
     #[must_use]
     pub fn failure(&self) -> Option<String> {
+        if self.interrupted {
+            return None;
+        }
         if self.truncated {
             return Some(format!(
                 "output truncated at {} MiB, shell killed",
@@ -364,20 +374,42 @@ impl ShellOutput {
 /// Returns [`ShellError`] when the shell cannot be spawned/awaited, is interrupted, or on a non-unix
 /// platform.
 pub fn capture(sh: &Shell, cmd: &str) -> Result<ShellOutput, ShellError> {
-    run(sh, &sh.ex_line(cmd, None, None), None, MAX_OUTPUT)
+    refuse_interrupted(run(sh, &sh.ex_line(cmd, None, None), None, MAX_OUTPUT)?)
+}
+
+/// `:!` and `:w !`: an interrupted command is an error the caller reports, with the interrupt left raised.
+fn refuse_interrupted(out: ShellOutput) -> Result<ShellOutput, ShellError> {
+    if out.interrupted {
+        return Err(ShellError::Interrupted);
+    }
+    Ok(out)
+}
+
+/// A filter or `:r !` read: an interrupted command's partial output is kept, and the interrupt taken, as
+/// nvim's `do_filter` resets `got_int` after the shell (#1747): what runs the filter (a macro, `:g`) goes
+/// on, as in nvim.
+fn keep_interrupted(out: ShellOutput) -> ShellOutput {
+    if out.interrupted {
+        ruse_core::interrupt::take();
+    }
+    out
 }
 
 /// Run `cmd` through `sh` and READ its output into the buffer (`:r !{cmd}`): as [`capture`], or under
 /// `'shelltemp'` the output `'shellredir'` writes to a temp file. Output past [`MAX_OUTPUT`] is cut off
-/// and marked truncated.
+/// and marked truncated. Interrupted, it returns what the command wrote so far, marked
+/// [`ShellOutput::interrupted`], and takes the interrupt (#1747).
 ///
 /// # Errors
-/// As [`capture`], and under `'shelltemp'` [`ShellError::TempFile`] or [`ShellError::NoOutputFile`].
+/// As [`capture`] (but not [`ShellError::Interrupted`]), and under `'shelltemp'` [`ShellError::TempFile`]
+/// or [`ShellError::NoOutputFile`].
 pub fn read(sh: &Shell, cmd: &str) -> Result<ShellOutput, ShellError> {
-    if sh.temp {
-        return through_temp(sh, cmd, None, true, MAX_OUTPUT);
-    }
-    capture(sh, cmd)
+    let out = if sh.temp {
+        through_temp(sh, cmd, None, true, MAX_OUTPUT)?
+    } else {
+        run(sh, &sh.ex_line(cmd, None, None), None, MAX_OUTPUT)?
+    };
+    Ok(keep_interrupted(out))
 }
 
 /// Run `cmd` through `sh`, feeding `input` on stdin (under `'shelltemp'`, from a temp file), and CAPTURE
@@ -388,18 +420,21 @@ pub fn read(sh: &Shell, cmd: &str) -> Result<ShellOutput, ShellError> {
 /// Returns [`ShellError`] when the shell cannot be spawned/awaited, is interrupted, or on a non-unix
 /// platform, and under `'shelltemp'` [`ShellError::TempFile`].
 pub fn pipe(sh: &Shell, cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellError> {
-    if sh.temp {
-        return through_temp(sh, cmd, Some(input), false, MAX_OUTPUT);
-    }
-    run(sh, &sh.ex_line(cmd, None, None), Some(input), MAX_OUTPUT)
+    refuse_interrupted(if sh.temp {
+        through_temp(sh, cmd, Some(input), false, MAX_OUTPUT)?
+    } else {
+        run(sh, &sh.ex_line(cmd, None, None), Some(input), MAX_OUTPUT)?
+    })
 }
 
 /// Run `cmd` through `sh`, feeding `input` on stdin and CAPTURING its output (`:{range}!{cmd}` filter),
 /// both through temp files under `'shelltemp'`. As in Vim the returned text REPLACES the piped lines
-/// whatever the exit status (#861).
+/// whatever the exit status (#861), and when the command was interrupted too: then it is what the
+/// command wrote before CTRL-C, marked [`ShellOutput::interrupted`], and the interrupt is taken (nvim's
+/// `do_filter`, #1747).
 ///
 /// # Errors
-/// Returns [`ShellError`] when the shell cannot be spawned/awaited, is interrupted, writes more than
+/// Returns [`ShellError`] when the shell cannot be spawned/awaited, writes more than
 /// [`MAX_OUTPUT`] and [`FILTER_GROWTH`] times its input ([`ShellError::TooLarge`]: replacing the lines
 /// with a cut-off output would lose text), or on a non-unix platform; under `'shelltemp'` also
 /// [`ShellError::TempFile`] or [`ShellError::NoOutputFile`].
@@ -413,14 +448,16 @@ pub fn filter(sh: &Shell, cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellE
     if out.truncated {
         return Err(ShellError::TooLarge(limit));
     }
-    Ok(out)
+    Ok(keep_interrupted(out))
 }
 
 /// `'shelltemp'` (#1815): run `cmd` as nvim's `do_filter` does with temp files. `input` goes to a temp
 /// file the command reads with `<`; with `read_output`, the command's output goes through `'shellredir'`
 /// to another, which is then read (at most `limit` bytes; past it the result is marked truncated), and
 /// what it still wrote to the pipe is [`ShellOutput::shown`]. Without `read_output` the pipe output is
-/// the result, as for `:w !`. The files live in a fresh owner-only directory, removed afterwards.
+/// the result, as for `:w !`. An interrupted command's output file is read all the same: it holds what
+/// the command wrote before it was stopped (nvim reads it, #1747). The files live in a fresh owner-only
+/// directory, removed afterwards.
 fn through_temp(
     sh: &Shell,
     cmd: &str,
@@ -462,6 +499,7 @@ fn through_temp(
         shown: piped.text,
         code: piped.code,
         truncated,
+        interrupted: piped.interrupted,
     })
 }
 
@@ -525,9 +563,8 @@ fn read_capped(path: &std::path::Path, limit: usize) -> std::io::Result<Vec<u8>>
 /// stdout and stderr on ONE
 /// pipe, optionally feed `input` to stdin from a writer thread (dropping it to send EOF), drain the output
 /// from a reader thread, and wait, polling the interrupt checkpoint all along: CTRL-C ends the group
-/// (`SIGTERM`, then `SIGKILL`) and returns [`ShellError::Interrupted`]. Output past `limit` bytes ends the
-/// group too and comes back cut to
-/// `limit`, marked truncated. A non-zero exit is still `Ok` — Vim inserts / filters whatever the command
+/// (`SIGTERM`, then `SIGKILL`) and returns what it wrote so far, marked interrupted (the interrupt stays
+/// raised). Output past `limit` bytes ends the group too and comes back cut to `limit`, marked truncated. A non-zero exit is still `Ok` — Vim inserts / filters whatever the command
 /// produced and only reports `shell returned {n}` — unless the shell could not be spawned. stderr must not
 /// be inherited: it would land on the editor's own terminal, under the TUI.
 #[cfg(unix)]
@@ -621,7 +658,9 @@ fn run(
         }
         if ruse_core::interrupt::breakcheck() {
             stop(pid);
-            return Err(ShellError::Interrupted);
+            // The shell is gone; keep what reached the pipe before it was stopped (#1747).
+            truncated = drain(&rx, &mut out, limit);
+            return Ok(partial(out, truncated));
         }
     }
     // The output is closed, but the shell may still run (`exec >&-; sleep 9`), so the wait polls too.
@@ -633,7 +672,7 @@ fn run(
             .map_err(ShellError::Wait)?;
         let Some(status) = waited else {
             stop(pid);
-            return Err(ShellError::Interrupted);
+            return Ok(partial(out, false));
         };
         status.code()
     };
@@ -647,7 +686,49 @@ fn run(
         shown: String::new(),
         code,
         truncated,
+        interrupted: false,
     })
+}
+
+/// How long an interrupted command's output is still read after the shell is gone: what it wrote before
+/// it was stopped may still sit in the pipe, and a group member that ignores `SIGTERM` may hold the pipe
+/// open until the grace runs out, so the read does not wait for EOF.
+#[cfg(unix)]
+const DRAIN: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Add the output the reader hands over until EOF or [`DRAIN`] to `out`, up to `limit` bytes; whether any
+/// was cut.
+#[cfg(unix)]
+fn drain(
+    rx: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    out: &mut Vec<u8>,
+    limit: usize,
+) -> bool {
+    let until = std::time::Instant::now() + DRAIN;
+    while let Ok(Ok(chunk)) =
+        rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+    {
+        let room = limit - out.len();
+        if chunk.len() > room {
+            out.extend_from_slice(&chunk[..room]);
+            return true;
+        }
+        out.extend_from_slice(&chunk);
+    }
+    false
+}
+
+/// What an interrupted command wrote before it was stopped (#1747).
+#[cfg(unix)]
+fn partial(out: Vec<u8>, truncated: bool) -> ShellOutput {
+    ShellOutput {
+        text: String::from_utf8_lossy(&out).into_owned(),
+        raw: out,
+        shown: String::new(),
+        code: None,
+        truncated,
+        interrupted: true,
+    }
 }
 
 /// End the shell's process group (the shell leads it) and reap the shell, so no zombie stays behind:
