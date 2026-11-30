@@ -567,6 +567,7 @@ pub const SCHEMA: &[KeyDef] = &[
         false,
     ),
     user_str("render.shortmess"),
+    key("render.more", Ty::Bool, Scope::User, Merge::Replace, false),
     key(
         "files.watcher",
         Ty::Enum(&["native", "poll", "off"]),

@@ -1500,9 +1500,13 @@ fn keyword_line_lookup_end_to_end_echo_and_list() {
     assert_eq!(echo("]i"), "theta foo iota");
     // `2[i` → second match from the top = line 2, with its indentation preserved verbatim.
     assert_eq!(echo("2[i"), "    indented foo here");
-    // The list forms (`[I`/`]I`) open a listing: lines 1, 2, 3, 5 above-and-at, line 5 below.
-    assert_eq!(echo("[I"), "4 line(s) matching \"foo\"");
-    assert_eq!(echo("]I"), "1 line(s) matching \"foo\"");
+    // The list forms (`[I`/`]I`) go through the pager: the file name (an empty row for `[No Name]`, as
+    // nvim v0.12.6 shows it), then lines 1, 2, 3, 5 above-and-at, line 5 below.
+    assert_eq!(
+        echo("[I"),
+        "\n  1:    1 alpha foo beta\n  2:    2     indented foo here\n  3:    3 foo epsilon\n  4:    5 theta foo iota"
+    );
+    assert_eq!(echo("]I"), "\n  1:    5 theta foo iota");
 }
 
 #[test]

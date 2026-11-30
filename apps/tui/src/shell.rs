@@ -359,6 +359,17 @@ impl ShellOutput {
         }
     }
 
+    /// The rows `:!{cmd}` and `:w !{cmd}` show below the typed command line, as nvim v0.12.6 shows them
+    /// (RFC-0027 §3, probed at 80x24): one per output line, a trailing newline leaving one blank row and no
+    /// output one blank row (`:!true`); then [`ShellOutput::failure`] on a row of its own (`:!false` is a
+    /// blank row and `shell returned 1`).
+    #[must_use]
+    pub fn rows(&self) -> Vec<String> {
+        let mut rows: Vec<String> = self.text.split('\n').map(str::to_string).collect();
+        rows.extend(self.failure());
+        rows
+    }
+
     /// [`ShellOutput::shown`] on one status line (lines joined with ` | `); `None` when there is none.
     #[must_use]
     pub fn shown_line(&self) -> Option<String> {

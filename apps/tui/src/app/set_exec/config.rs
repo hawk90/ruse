@@ -102,6 +102,7 @@ pub(crate) fn config_key(opt: Opt) -> Option<&'static str> {
         Opt::SmoothScroll => "render.smoothscroll",
         Opt::CmdHeight => "render.cmdheight",
         Opt::ShortMess => "render.shortmess",
+        Opt::More => "render.more",
         _ => return None,
     })
 }

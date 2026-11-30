@@ -180,7 +180,6 @@ impl Session {
                     status,
                     ..
                 },
-            overlay,
             ex_filter,
             ui_opts,
             ..
@@ -202,6 +201,8 @@ impl Session {
             .collect();
         let at = crate::app::ex_more::line_start(b, last_marked);
         place_cursor(ws, recorded, at);
-        crate::app::ex_more::show_rows(rows, status, overlay);
+        if !rows.is_empty() {
+            status.output(rows);
+        }
     }
 }

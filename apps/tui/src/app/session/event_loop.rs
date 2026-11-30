@@ -123,6 +123,7 @@ pub(crate) fn run(
         let (cols, term_rows) = ct_terminal::size().unwrap_or((80, 24));
         s.idle_disk_check();
         s.idle_auto_save_visited();
+        s.expire_message();
         let frame = s.pre_frame(cols, term_rows);
         if painter.due(s.replaying()) {
             painter.paint(&mut out, &mut s, &frame)?;
@@ -491,12 +492,18 @@ impl Painter {
         } else {
             crate::ui::render::CmdMenu::default()
         };
+        // How the pager lays the message out (RFC-0027 §4.1): from its end for shell output and `g<`, and
+        // whether `'more'` pages it.
+        s.pager.from_end = s.ed.status.shown_from_end();
+        s.pager.nomore = !s.ui_opts.more;
+        let wait = s.ui_opts.message_wait();
+        s.pager.wait = wait.is_some();
         let images = render(
             out,
             &s.ed.ws,
             cmd_line.map(|(pfx, t)| (pfx, t, cmd_caret)),
             &cmd_menu,
-            s.ed.status.text(),
+            s.ed.status.row_text(message_room(s.ui_opts.cmdheight)),
             spans,
             virt_lines,
             rects,
@@ -522,6 +529,12 @@ impl Painter {
             s.ui_opts.cmdheight,
             s.ed.files.shortmess.has('t'),
         )?;
+        // A message shown with no prompt under `wait:` is cleared once its time is up (RFC-0027 §5).
+        if let (Some(serial), Some(wait)) = (s.pager.waiting, wait) {
+            if s.message_until.is_none_or(|(shown, _)| shown != serial) {
+                s.message_until = Some((serial, std::time::Instant::now() + wait));
+            }
+        }
         // F-031 slice 3b-2b: the graphics pass — after the cell flush, draw real pixels for the focused
         // pane's image blocks on a graphics-capable terminal (else the placeholder painted above stands).
         if self.has_graphics {
@@ -566,6 +579,13 @@ impl Painter {
 
 /// ruse's startup line, its stand-in for nvim's intro screen (`'shortmess'` `I` drops it).
 const STARTUP_LINE: &str = "ruse — :q to quit";
+
+/// The cells the `'cmdheight'` message rows hold on this screen (0 at `'cmdheight'` 0).
+fn message_room(cmdheight: i64) -> usize {
+    let (cols, rows) = ct_terminal::size().unwrap_or((80, 24));
+    let msg_rows = crate::ui::layout::BottomLayout::new(rows, cmdheight).msg_rows;
+    usize::from(cols) * usize::from(msg_rows)
+}
 
 impl Session {
     /// `'readonly'` at the start: on the start buffer when the recovery prompt opened it read-only, and

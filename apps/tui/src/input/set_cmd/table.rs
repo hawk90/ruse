@@ -92,6 +92,8 @@ pub enum Opt {
     /// `'wildchar'` / `'wildcharm'`: a key, stored as nvim's key code (`input/key_option.rs`).
     WildChar,
     WildCharM,
+    /// `'more'`: output taller than the screen pauses at `-- More --` (RFC-0027 §4.1).
+    More,
     /// The write options (#619): `app/write_opts.rs` holds their values.
     Backup,
     BackupCopy,
@@ -368,6 +370,17 @@ pub fn messagesopt_history(value: &str) -> Option<usize> {
         }
     }
     history.filter(|_| hit_enter || wait)
+}
+
+/// The `wait:{n}` milliseconds of a `'messagesopt'` value already checked by [`messagesopt_history`], when
+/// it has no `hit-enter` (RFC-0027 §5): output that would ask for `<CR>` shows that long with no prompt.
+#[must_use]
+pub fn messagesopt_wait(value: &str) -> Option<u64> {
+    let items = || value.split(',');
+    if items().any(|i| i == "hit-enter") {
+        return None;
+    }
+    items().find_map(|i| i.strip_prefix("wait:")?.parse().ok())
 }
 
 /// nvim's default `'breakat'` and `'listchars'`.
@@ -1123,6 +1136,15 @@ pub const OPTIONS: &[OptDef] = &[
         },
         OptVal::text(SHORTMESS),
         OptVal::text(SHORTMESS),
+        Locality::Global,
+    ),
+    def(
+        Opt::More,
+        "more",
+        "more",
+        OptKind::Bool,
+        OptVal::Bool(true),
+        OptVal::Bool(true),
         Locality::Global,
     ),
     def(

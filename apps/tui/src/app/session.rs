@@ -17,9 +17,9 @@ use ruse_core::{
 };
 
 use crate::app::dispatch::{
-    attach_file, buffer_list_line, dest_in_range, enter_message, is_ctrl, lines_outcome,
-    match_count_message, may_quit, note_ex, open_file_into_buffer, place_cursor, quit_window,
-    record_register_writes, regex_error_msg, run_ex, run_repeat, Files, Highlighters,
+    attach_file, dest_in_range, enter_message, is_ctrl, lines_outcome, match_count_message,
+    may_quit, note_ex, open_file_into_buffer, place_cursor, quit_window, record_register_writes,
+    regex_error_msg, run_ex, run_repeat, Files, Highlighters,
 };
 use crate::app::ex_range::ExRange;
 use crate::app::lsp_coordinator::LspCoordinator;
@@ -180,6 +180,8 @@ pub(crate) struct Session {
     /// The rows of a message shown above the hit-enter or `-- More --` prompt (#1222, #1235), and the
     /// prompt the last frame showed: the next key answers it.
     pager: crate::ui::message::Pager,
+    /// The message shown with no prompt under `'messagesopt'` `wait:` and when it is cleared (RFC-0027 §5).
+    message_until: Option<(u64, std::time::Instant)>,
     term: TermInfo,
     /// The armed session key prefix, if any (`C-w`, `z`, `zf`, `[`/`]`, `CTRL-\`).
     prefix: Prefix,
@@ -415,6 +417,7 @@ impl Session {
             emacs_profile,
             engine: profile_engine(profile),
             pager: crate::ui::message::Pager::default(),
+            message_until: None,
             term,
             prefix: Prefix::None,
             folds: HashMap::new(),

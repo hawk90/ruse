@@ -63,6 +63,7 @@ fn step(engine: &mut InputEngine, st: &mut EditorState, key: KeyEvent) -> Feed {
         | Feed::ScreenMotion { .. }
         | Feed::Pending
         | Feed::Ignored
+        | Feed::LastOutput
         | Feed::Beep { .. } => {}
     }
     out

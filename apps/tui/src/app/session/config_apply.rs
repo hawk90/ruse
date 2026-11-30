@@ -62,6 +62,7 @@ impl Session {
             screen_rows: 0,
         };
         crate::app::set_exec::apply_config_keys(config, &mut host, only);
+        self.ed.status.set_more(self.ui_opts.more);
         let notes = if only.is_none_or(|k| k.contains(&"keymap.lang")) {
             crate::app::set_exec::install_lang_keymap(config, engine, &mut self.config_lmaps)
         } else {

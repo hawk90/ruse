@@ -125,6 +125,9 @@ pub enum Feed {
     /// [`InputEngine::screen_motion_to`], [`InputEngine::screen_motion_lines`] or
     /// [`InputEngine::screen_motion_fail`]. The operator, count and register stay armed until then.
     ScreenMotion { motion: ScreenMotion, count: u32 },
+    /// `g<`: show the last output again (RFC-0027 §4.2). The message store is the frontend's, so the
+    /// frontend shows it; no document command (INV-CMD-SEMANTIC).
+    LastOutput,
     /// Nothing bound, and Vim beeps (`nv_error`): the frontend records the failure, so the rest of a macro
     /// or a `:normal` is not run (#1111). `clear_register` abandons a `"x` prefix already handed to the
     /// core, as [`Feed::Ignored`]'s caller does with `Command::SetRegister(None)`.

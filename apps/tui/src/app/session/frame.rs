@@ -501,6 +501,7 @@ impl Session {
             self.journal_wake_ms(),
             self.disk_wake_ms(),
             self.auto_save_wake_ms(),
+            self.message_wake_ms(),
         ]
         .into_iter()
         .flatten()
@@ -508,6 +509,26 @@ impl Session {
             poll_ms = Some(poll_ms.map_or(ms, |p| p.min(ms)));
         }
         poll_ms
+    }
+
+    /// How long until the message shown under `'messagesopt'` `wait:` is cleared, for the poll timeout.
+    fn message_wake_ms(&self) -> Option<u64> {
+        let (_, until) = self.message_until?;
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        Some((left.as_millis() as u64).max(1))
+    }
+
+    /// Clear the message shown under `'messagesopt'` `wait:` once its time is up, unless another has
+    /// replaced it (RFC-0027 §5, E27).
+    pub(crate) fn expire_message(&mut self) {
+        if let Some((serial, until)) = self.message_until {
+            if std::time::Instant::now() >= until {
+                self.message_until = None;
+                if self.ed.status.serial() == serial {
+                    self.ed.status.clear();
+                }
+            }
+        }
     }
 
     /// The status-line flags after the focused buffer's `[+]` (RFC-0023 §8): `[RO]` for a `'readonly'` buffer (nvim's `%r`, #1211), `[{fenc}]` for one not in UTF-8 (RFC-0025 §5), `[journal!]` when the last

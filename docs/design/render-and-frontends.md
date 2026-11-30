@@ -344,21 +344,42 @@ fail the command, and all but echoes are kept in the history `:[count]mes[sages]
 `:[count]mes[sages] clear` trims, sized by `'messagesopt'` `history:` (default 500). What nvim keeps and does
 not keep is listed at the top of `app/messages.rs`. A command's line-count report (`3 fewer lines`, `3 lines
 yanked`, `3 lines >ed 1 time`, `3 substitutions on 2 lines`) is given only when its count is more than
-`'report'` (default 2), with nvim's wording; `app/report.rs` lists them (#1276). Differences from nvim:
+`'report'` (default 2), with nvim's wording; `app/report.rs` lists them (#1276).
+
+**Output rows and the one pager (#1678, D-068, RFC-0027 §3–§4).** Every multi-row output goes through the
+pager above; no listing opens a view-only overlay. `Status::output` gives a listing below the typed command
+line, as nvim v0.12.6 does for `:ls` (one row per buffer in nvim's columns, `  1 %a   "f.txt"` and `line N`
+at column 40), `:set`/`:set all`, `:g//p`, `:checkhealth` and `:inspect config`; the print commands (`:p`,
+`:nu`, `:l`, `:#`, `:z`), `:set ts? sw?`, `:messages` and `[I` (the file name, then a row per match) start on
+the command line's row instead, one row needing no prompt. `:!{cmd}` and `:w !{cmd}` show the typed line,
+a row per output line (a trailing newline leaves a blank row, no output is one blank row) and
+`shell returned N` on its own row, from their end, not paged on the way out; the hit-enter prompt scrolls
+back into them. Output is capped at 10 000 rows with a `(N more lines)` row. The typed row counts toward the
+`'cmdheight'` rows (`:ls` with one buffer fits `ch=2`). A command line that ran and gave no message stays on
+the message row (`:set ts=4`, `/def`), at N ≥ 1 only; one closed with `<Esc>` leaves it empty. `g<` shows
+the last output again from its end, once: the rows of the last message, the typed command line first when
+one gave it; after `q` at `-- More --` only the rows that were on the screen; a one-row message shows
+nothing. `'more'` (default on, `render.more`): off, there is no `-- More --`, the last page shows above a
+hit-enter prompt that does not scroll back, and output is not kept for `g<`. The interactive pickers
+(`:reg`, `:marks`, `:jumps`, `:changes`, `:dig`, `:diagnostics`) stay, as D-068 decided. Differences from
+nvim:
 - At `'cmdheight'` 0 the message shares the row with the bar, so a message that would fit nvim's row, but
   not the space left after a long file name, also asks for `<CR>`.
-- The pager's first page starts at the message, not at the typed command line nvim scrolls up with it; there
-  is no `g<` or `'more'`; `'messagesopt'` `wait:` and `progress:` are checked and kept but ruse always behaves
-  as `hit-enter` (RFC-0027 slices 3–4).
-- A command line that closes with no new message (`<Esc>`, CTRL-C, a command that gives none) leaves the
-  message row empty, as nvim's does (#1677); nvim then shows the typed line there, ruse an empty row.
+- `'messagesopt'` `wait:{n}` without `hit-enter` (RFC-0027 §5, slice 4) shows output that would ask for
+  `<CR>` with no prompt, on the prompt's row too, and clears it after `n` ms, as nvim's does; nvim blocks
+  for those `n` ms, ruse takes keys meanwhile. `progress:` is checked and has no effect (ruse gives no
+  progress messages).
+- `g<` keeps nvim's rules for what it shows, not its message scrollback: nvim sometimes shows a tall output
+  again on a second `g<` and adds a typed line run after it; ruse shows the last output once. A hidden
+  buffer's `:ls` line is where its cursor was left; for a buffer shown in another window nvim gives the line
+  the window last left it at (often 0), ruse the cursor line of a view kept for it.
 - Without `'shortmess'` `F`, an edit message too long for the row is cut at its start with `<` (`t`), where
   nvim cuts it in the middle with `...` (`T`).
 - There is no undo/redo report (`1 more line; before #2  0 seconds ago`), nor the `3 lines changed` /
   `indented` / `filtered` reports of `g~`, `=` and `!`. A Visual put over a charwise selection reports the
   net line change, where nvim counts the lines the put itself added.
-- Listings ruse shows in an overlay (`:reg`, `:marks`, `:jumps`, `[I`, multi-row `:p`) and `:!` output (one
-  row joined with ` | `) do not go through the pager.
+- The pickers above stay interactive where nvim prints a list (`:reg` in nvim: the typed line, `Type Name
+  Content`, a row per register).
 
 ## Reference Invariants (this doc)
 

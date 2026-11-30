@@ -10,7 +10,7 @@ mod save;
 
 pub(crate) use files::{BufferFile, Files, ReadOnly, E45};
 pub(crate) use labels::{
-    buffer_list_line, enter_message, invalid_command_msg, match_count_message, regex_error_msg,
+    buffer_list_rows, enter_message, invalid_command_msg, match_count_message, regex_error_msg,
     substituted_message,
 };
 pub(crate) use open::{

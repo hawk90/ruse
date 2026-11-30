@@ -13,16 +13,20 @@ fn status_after(text: &str, keys: &str) -> String {
 
 #[test]
 fn print_commands_show_lines_like_nvim() {
-    // One line goes on the status line; more open the listing, with the last on the status line.
+    // One line goes on the message row; more grow up from it to the hit-enter prompt (RFC-0027 §4.3).
+    // `:g` starts below its typed command line, as nvim v0.12.6 shows it.
     assert_eq!(status_after("a\nb\nc\nd", ":2p<CR>"), "b");
-    assert_eq!(status_after("a\nb\nc\nd", ":2,3p<CR>"), "c");
+    assert_eq!(status_after("a\nb\nc\nd", ":2,3p<CR>"), "b\nc");
     assert_eq!(status_after("a\nb\nc\nd", ":2#<CR>"), "  2 b");
     assert_eq!(status_after("a\nb\nc\nd", ":3nu<CR>"), "  3 c");
     // `:list` with ruse's default tabstop of 4: a tab is `>` and blanks, trailing spaces `-`.
     assert_eq!(status_after("a\tb  \nx", ":l<CR>"), "a>  b--");
     assert_eq!(status_after("a\u{1}b", ":p<CR>"), "a^Ab");
     assert_eq!(status_after("aa\naa", ":s/a/b/#<CR>"), "  1 ba");
-    assert_eq!(status_after("ab\nb\ncb", ":g/b/nu<CR>"), "  3 cb");
+    assert_eq!(
+        status_after("ab\nb\ncb", ":g/b/nu<CR>"),
+        ":g/b/nu\n  1 ab\n  2 b\n  3 cb"
+    );
 }
 
 #[test]
@@ -30,7 +34,7 @@ fn line_number_and_filter() {
     assert_eq!(status_after("a\nb\nc\nd", ":=<CR>"), "4");
     assert_eq!(status_after("a\nb\nc\nd", ":.=<CR>"), "1");
     assert_eq!(status_after("ab\nb\ncb", ":filter /c/ %p<CR>"), "cb");
-    assert_eq!(status_after("ab\nb\ncb", ":filter! /c/ %p<CR>"), "b");
+    assert_eq!(status_after("ab\nb\ncb", ":filter! /c/ %p<CR>"), "ab\nb");
     assert_eq!(status_after("ab\nb\ncb", ":filt c 1,2p<CR>"), "");
     assert_eq!(
         status_after("ab", ":filter /c/<CR>"),

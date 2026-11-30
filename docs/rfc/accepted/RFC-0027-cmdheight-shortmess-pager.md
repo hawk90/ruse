@@ -22,8 +22,9 @@ related:
 
 # RFC-0027: The message area: 'cmdheight', 'shortmess' flags and one pager for listing output
 
-- **Status:** accepted: D-068 decided 2026-11-28. Slice 1 landed in #1686, slice 2 in #1677. The
-  corrections that slice 1 and slice 2 found are applied in place and listed in §Amendments.
+- **Status:** accepted: D-068 decided 2026-11-28. Slice 1 landed in #1686, slice 2 in #1677, slice 3 in
+  #1678 together with slice 4. The corrections that slices 1–4 found are applied in place and listed in
+  §Amendments.
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-11-28
 - **Decision link:** D-068
@@ -131,6 +132,14 @@ PTY. Rows are 1-based screen rows.
 | E43 | `:set shm=z` / `shm+=lz` / `shm=X` / `shm=,`; `vim.o.shortmess = c` for each printable char | `E539: Illegal character <z>: shm=z` / `<z>: shm+=lz` / `<X>` / `<,>`; taken: exactly `ACFIOSTWacfilmnoqrstwx` |
 | E44 | `:set shm=lltt` / `shm+=ll` / `shm+=OCF` / `shm-=tT` / `shm=ltToOCFlmrwaoOstTWAIcqFSC` | `lt` / `tToOCFl` / unchanged / `loOCF` / `lmrwaoOstTWAIcqFSC`: a flag list that keeps the last of a flag given twice |
 | E45 | `:w`, then `:` `<Esc>` (also after an error, `/` `<Esc>`, ch=2); `:set ts=4` | the message row is empty; the typed `:set ts=4` stays on the row |
+| E46 | `:p` (one line); `:%p`, `:%nu`, `:1,2#`, `:1z`, `:set ts? sw?`, `:messages` (2 errors); `[I` on `xyz` (slice 3) | `one` on row 24, no prompt; the rows start on the command line's row (no typed row), a blank row above, hit-enter; `[I`: blank, `f.txt`, `  1:    3 xyz`, hit-enter |
+| E47 | `:ls`; `:g/./p` with one match; `:set`; `:set all`; `:reg` | the typed line, then the rows, hit-enter (`:set all`: from row 1 with `-- More --`) |
+| E48 | `:!false`; `:!echo x; exit 3`; `:w !cat` of `abc\ndef\nxyz` | `:!false`, blank, `shell returned 1`; `:!echo x; exit 3`, `x`, blank, `shell returned 3`; `:w !cat`, `abc`, `def`, `xyz`, blank |
+| E49 | `:ls` after `:e g.txt`; after `:set ro`, `x`, `:new` | `  1 #h   "f.txt"                        line 2` / `  2 %a   "g.txt"                        line 1`; `  1 #a=+ "f.txt"                        line 0` / `  2 %a   "[No Name]"                    line 1` |
+| E50 | E20's keys in turn: `<Space>` `j` `<CR>` `d` `b` `u` `k` `x` `G` `g` | `24`–`46`, `25`–`47`, `26`–`48`, `38`–`60` with hit-enter, `15`–`37`, `3`–`25`, `2`–`24`, the key help after `-- More --`, `38`–`60`, the top (with the typed line nvim's scrollback holds above `1`) |
+| E51 | `:!seq 1 60`, `b`, `q`, `g<`; E50 to the end, `q`, `g<`, `<CR>`, `g<` | `39`…`60`, blank, hit-enter: `q` after every row was shown keeps them all; the second `g<` shows them again (after `:echo "zz"` it shows nothing, E24) |
+| E52 | `:set nomore`, E20, `b` at the hit-enter prompt, `g<` | `b` runs as typed (no scroll back); `g<` shows the output kept before `'nomore'`, not E20's |
+| E53 | ch=0: `:set ts=4` | nothing on the last row (the status line) |
 | ruse-1 | startup `ruse f.txt` | `NORMAL  f.txt  ruse — :q to quit` |
 | ruse-2 | `:e g.txt` | `NORMAL  g.txt  "g.txt" 0 bytes`, a file message nvim's default `F` drops |
 | ruse-3 | `/foo` wrapping past the end; `qa` | no wrap message, no search count, no `recording @a` |
@@ -253,7 +262,8 @@ a key that closes the command line without giving a new message (`<Esc>`, CTRL-C
 command that gives none) clears the message. No invariant needs the old message back: the history keeps it,
 an error has already failed its command when it was given, and a question is never covered by the command
 line (#619). Where nvim then shows the typed command line (`:set ts=4`, `/def [1/1]`), ruse shows an empty
-row; the typed row is slice 3's (§3).
+row; the typed row is slice 3's (§3). Slice 3 leaves a line that ran (`<CR>`) with no message on the
+message row at N ≥ 1 (at 0 the bar shows none, E53); `<Esc>` still clears it.
 
 ### 3. Output as rows
 
@@ -262,11 +272,14 @@ row; the typed row is slice 3's (§3).
   `:messages` (#1235).
 - **`:!cmd` and `:w !cmd`:** rows are the command's output lines. A trailing newline adds one blank row, as
   E16 and E17 show. No output gives the typed row and one blank row (E17). The shell failure note
-  (`with_shell_failure`) is its own last row. nvim's exact wording of `shell returned N` in this position was
-  not probed, and it is probed in slice 3.
-- **`:ls`:** one row per buffer in nvim's columns: `  1 %a   "f.txt"                        line 1` (E11).
-- **The typed command line:** it is the first row of any output that scrolls (E16, E19). It counts toward
-  what fits in N rows (E11).
+  (`shell returned N`) is its own last row, after the blank row a trailing newline leaves (E48).
+- **`:ls`:** one row per buffer in nvim's columns: `  1 %a   "f.txt"                        line 1` (E11,
+  E49): `%`/`#`, `a` shown in a window or `h` hidden, `R`/`F` a terminal, `-` `'nomodifiable'`, `=`
+  `'readonly'`, `+` modified, and `line N` at column 40. The line of a hidden buffer is its cursor's in the
+  view kept for it (a read-only `Workspace::buffer_cursor_line`, the one `crates/core` addition).
+- **The typed command line:** it is the first row of a listing (`:ls`, `:set`, `:set all`, `:g//p`, `:reg`,
+  `:!`, `:w !`; E16, E19, E47), and counts toward what fits in N rows (E11). The print commands, `:set ts?`,
+  `:messages` and `[I` start on the command line's row instead (E46); their rows are an ordinary message.
 - **The blank row above it** (E16 row 18, E19 row 16) is copied as nvim shows it. Why nvim leaves it was not
   checked in the source.
 
@@ -283,20 +296,23 @@ row; the typed row is slice 3's (§3).
 
 #### 4.2 `g<`
 
-- When an output or a message is dismissed, `Status` keeps the rows that were shown as **last output**. After
-  `q` at `-- More --`, the rest of the rows are dropped (E21).
-- `g<` (a frontend Normal-mode key, like `ga`) shows the last output again at the hit-enter prompt, and the
-  store is then emptied. A second `g<` shows nothing (E24).
+- When an output or a message is given, `Status` keeps its rows as **last output**, the typed command line
+  first when a command line gave it (E22). After `q` at `-- More --`, the rows never on the screen are
+  dropped (E21; after every row was shown, all are kept, E51).
+- `g<` (a frontend Normal-mode key, like `ga`; `Feed::LastOutput`, no core `Command`) shows the last output
+  again from its end at the hit-enter prompt, and the store is then emptied. A second `g<` shows nothing
+  (E24; nvim sometimes shows a tall output again, E51, an effect of its scrollback that is not copied). A
+  last output of one row shows nothing (E22's `u` case).
 - Motions and edits in between leave the store alone (E22, E23).
-- With `'nomore'`, `g<` does nothing (E26).
+- With `'nomore'`, output is not kept: `g<` shows nothing new (E26, E52).
 - The store is one `Vec<String>` per session, frontend-only, and never kept across sessions.
 
 #### 4.3 Which listings go through the pager
 
 - **Through the pager:** every view-only listing. That is all `show_rows` callers (`:p :nu :l :# :z :g//p
   :set :set all [I ]I :checkhealth :inspect config`), `:ls`, `:!`, `:w !` and `:messages`. A view-only
-  overlay holds nothing the pager loses. `Overlay::Listing` and `keyword_lines_picker::open_rows` then have no
-  callers and are removed.
+  overlay holds nothing the pager loses. `Overlay::Listing` and the `[I` picker (`keyword_lines_picker`, now
+  `ui/keyword_lines.rs`, its rows only) then have no callers and are removed.
 - **Interactive pickers stay** (open in D-068, recommended): `:reg`/`:di`, `:marks`, `:jumps`, `:changes`,
   `:dig`, `:diagnostics`. Enter there acts (jumps or inserts), which nvim's printed list cannot do. These are
   ruse's better-than-vanilla surfaces (RFC-0017). Their rows are not stored as last output. The alternative is
@@ -305,7 +321,9 @@ row; the typed row is slice 3's (§3).
 ### 5. `'messagesopt'` `wait:` and `progress:`
 
 - **`wait:{n}`** (used only without `hit-enter`): output that would ask for `<CR>` is shown with no prompt for
-  `n` ms and then cleared (E27). `wait:0` clears it at once. The event loop already waits until a deadline
+  `n` ms and then cleared (E27). It takes the prompt's row too: `:%p` of three lines is on rows 22–24, and
+  `:!seq 1 30` fills all 24 rows from its end (probed in slice 4). `wait:0` clears it at once. nvim blocks
+  for the `n` ms; ruse keeps taking keys, and a new message replaces the one shown. The event loop already waits until a deadline
   (autosave). nvim marks `wait:` as deprecated with ui2, so it is implemented only because an accepted value
   that does nothing misleads users (open in D-068).
 - **`progress:`** stays checked and has **no effect**: ruse gives no progress messages (`lsp/client.rs:199`
@@ -456,7 +474,8 @@ These are listed in D-068 for the maintainer:
    `render.more` key (§4), and PTY tests E11, E16–E26.
 4. **slice 4 (#1275): `'messagesopt'` `wait:`** (§5), if D-068 says to implement it, with PTY test E27.
 
-Each slice keeps `cargo test --workspace` and the parity census green. No slice touches `crates/core`.
+Each slice keeps `cargo test --workspace` and the parity census green. No slice changes `crates/core` but
+slice 3's read-only `Workspace::buffer_cursor_line` for `:ls` (§3).
 
 ## Amendments
 
@@ -473,3 +492,10 @@ Corrections applied in place after acceptance, each from a probe of nvim v0.12.6
   unset sends a long write message to the hit-enter prompt, and the edit message is cut in the middle by `T`,
   not by `t` (E41); with its default `S` unset nvim shows the search wrap as a `W` before the search count
   (E42); a command line closed with no message leaves the message row empty (§2, E45).
+- **Slice 3 (#1678):** the typed row starts only a listing; the print commands, `:set ts?`, `:messages` and
+  `[I` start on the command line's row (§3, E46, E47); `shell returned N` follows the blank row of a
+  trailing newline (E48); `:ls` needs each buffer's cursor line, a read-only core accessor (§3, E49); `q`
+  keeps every row once all were shown, and under `'nomore'` output is not kept rather than `g<` doing
+  nothing (§4.2, E51, E52); the typed row left by a command that ran is not shown at `ch=0` (§2, E53).
+- **Slice 4 (#1678):** output shown under `wait:` takes the prompt's row too, and ruse does not block for
+  the wait as nvim does (§5).

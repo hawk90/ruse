@@ -183,27 +183,15 @@ impl Session {
         }
     }
 
-    /// `:!{cmd}` — run the command and show its output on the status line; NO buffer change.
-    /// Multi-line output is collapsed to one status line (a scrolling message pane is a
-    /// follow-up); an empty result echoes the command so the user sees it ran.
+    /// `:!{cmd}` — run the command and show its output below the typed command line, from its end, as
+    /// nvim shows it (RFC-0027 §3, §4.1); NO buffer change.
     pub(in crate::app::session) fn ex_shell(&mut self, cmd: String) {
         let Session {
             ed: Editing { files, status, .. },
             ..
         } = self;
         match crate::shell::capture(&files.shell, &cmd) {
-            Ok(out) => {
-                let joined = out.text.trim_end_matches('\n').replace('\n', " | ");
-                let shown = if joined.is_empty() {
-                    format!(":!{cmd}")
-                } else {
-                    joined
-                };
-                status.echo(match out.failure() {
-                    Some(note) => format!("{shown} | {note}"),
-                    None => shown,
-                });
-            }
+            Ok(out) => status.shell_output(out.rows()),
             Err(e) => status.error(e.to_string()),
         }
     }

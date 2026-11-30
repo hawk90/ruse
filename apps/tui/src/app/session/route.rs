@@ -17,11 +17,16 @@ impl Session {
     /// ends it ([`crate::ui::message::Pager::more_key`]).
     pub(super) fn answer_prompt(&mut self, key: KeyEvent) -> bool {
         use crate::ui::message::{Answer, Prompt};
-        let answer = match std::mem::take(&mut self.pager.prompt) {
+        let prompt = std::mem::take(&mut self.pager.prompt);
+        let answer = match prompt {
             Prompt::None => return false,
             Prompt::HitEnter => self.pager.hit_enter_key(key),
             Prompt::More => self.pager.more_key(key),
         };
+        // Output left at `-- More --` keeps for `g<` only the rows that were on the screen (E21).
+        if prompt == Prompt::More && answer != Answer::Stay {
+            self.ed.status.keep_seen(self.pager.seen(), self.pager.cols);
+        }
         match answer {
             Answer::Stay => true,
             Answer::Done => {
@@ -58,6 +63,13 @@ impl Session {
         // A replayed key's edits are the macro's (INV-ORIGIN, #880).
         self.key_typed = !from_replay;
         let cmdline_open = self.engine.cmdline().is_some();
+        // The line a `:`, `/` or `?` command line holds: nvim leaves it on the message row once it has
+        // run and given no message (E45).
+        let typed = self
+            .engine
+            .cmdline()
+            .filter(|(c, _, _)| matches!(c, ':' | '/' | '?'))
+            .map(|(c, text, _)| format!("{c}{text}"));
         // A replayed key is typeahead, and stays so while more of the replay is queued; a typed key is
         // not, so it never continues a run the replay left open (#1650).
         self.ed.ws.set_typeahead(from_replay);
@@ -70,12 +82,17 @@ impl Session {
         self.stamp_buffer_use();
         // A command line that closes with no new message (`<Esc>`, CTRL-C, `<BS>` on an empty line, a
         // command that gives none) leaves the message row empty, as nvim v0.12.6's does: the message it
-        // covered is not shown again (#1677). The history keeps it.
+        // covered is not shown again (#1677). The history keeps it. A line that ran (`<CR>`) stays on the
+        // row instead, as nvim's typed `:set ts=4` and `/def` do (#1678).
+        // A command that gave only an empty message (`:e` under `'shortmess'` `F`) leaves it too.
         if cmdline_open
             && self.engine.cmdline().is_none()
-            && self.ed.status.serial() == status_before
+            && (self.ed.status.serial() == status_before || self.ed.status.text().is_empty())
         {
-            self.ed.status.clear();
+            match typed.filter(|_| ran_line(raw_key)) {
+                Some(line) => self.ed.status.leave_typed(line),
+                None => self.ed.status.clear(),
+            }
         }
         self.readonly
             .warn(ro_watch, &self.ed.ws, &mut self.ed.status);
@@ -299,5 +316,15 @@ impl Session {
             .rects
             .get(self.ed.ws.focus())
             .map_or(frame.text_rows as usize, |r| r.h as usize)
+    }
+}
+
+/// The key runs the command line: `<CR>`, CTRL-M or CTRL-J (`<NL>`).
+fn ran_line(key: KeyEvent) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    match key.code {
+        KeyCode::Enter => true,
+        KeyCode::Char('m' | 'j') => key.modifiers.contains(KeyModifiers::CONTROL),
+        _ => false,
     }
 }

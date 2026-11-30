@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use ruse_core::{DocumentId, LineAddr, Workspace};
 
 use crate::app::dispatch::Files;
-use crate::ui::overlay::Overlay;
 
 /// The alternate file name (`#`) a `:w {file}`, `:sav` or `:file {name}` set (#610). nvim gives the name
 /// an (unlisted) buffer; ruse keeps it here, and it holds while the focused and alternate buffers are the
@@ -50,22 +49,14 @@ pub(crate) fn alternate_name(
     })
 }
 
-/// Show print output (#609): nothing for no rows, one row on the status line, more in the view-only
-/// listing overlay (the message area ruse has), with the last row on the status line.
-pub(crate) fn show_rows(
-    rows: Vec<String>,
-    status: &mut crate::app::messages::Status,
-    listing: &mut Option<Overlay>,
-) {
-    match rows.len() {
-        0 => {}
-        1 => status.echo(rows.into_iter().next().unwrap_or_default()),
-        _ => {
-            *listing = Some(Overlay::Listing(
-                crate::ui::keyword_lines_picker::open_rows(&rows),
-            ));
-            status.echo(rows.last().cloned().unwrap_or_default());
-        }
+/// Show print output (#609): nothing for no rows, else the rows as one message from the command line's
+/// row, as nvim v0.12.6 shows `:p`, `:nu`, `:z`, `:#` and `[I`: one row on the message row, more growing
+/// up to the hit-enter prompt, paged from the top with `-- More --` when taller than the screen
+/// (RFC-0027 §4.3). A listing that starts below the typed command line (`:ls`, `:g//p`) is
+/// [`crate::app::messages::Status::output`].
+pub(crate) fn show_rows(rows: Vec<String>, status: &mut crate::app::messages::Status) {
+    if !rows.is_empty() {
+        status.echo(rows.join("\n"));
     }
 }
 

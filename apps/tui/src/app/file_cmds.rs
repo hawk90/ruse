@@ -503,7 +503,14 @@ pub(crate) fn ex_write(
     }
     let src = WriteSource::resolve(spec, ws, files, w);
     let result = match &spec.target {
-        WriteTarget::Command(cmd) => write_command(&files.shell, cmd, &src, w),
+        // Shell output, below the typed command line from its end (RFC-0027 §3).
+        WriteTarget::Command(cmd) => match write_command(&files.shell, cmd, &src, w) {
+            Ok(rows) => {
+                status.shell_output(rows);
+                return true;
+            }
+            Err(e) => Err(e),
+        },
         WriteTarget::Append(name) => write_append(name.as_deref(), &src, files, w),
         WriteTarget::File(name) => {
             write_to_file(spec, name.as_deref(), &src, ws, files, highlighters, w)
@@ -529,7 +536,7 @@ fn write_command(
     cmd: &str,
     src: &WriteSource,
     w: &WriteOptions,
-) -> Result<String, WriteFailure> {
+) -> Result<Vec<String>, WriteFailure> {
     match crate::shell::pipe(
         sh,
         cmd,
@@ -539,14 +546,7 @@ fn write_command(
             &src.text
         },
     ) {
-        Ok(out) => {
-            let shown = out.text.trim_end_matches('\n').replace('\n', " | ");
-            Ok(match out.failure() {
-                Some(note) if shown.is_empty() => note,
-                Some(note) => format!("{shown} | {note}"),
-                None => shown,
-            })
-        }
+        Ok(out) => Ok(out.rows()),
         Err(e) => Err(WriteFailure::Shell(e)),
     }
 }

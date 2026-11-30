@@ -117,6 +117,12 @@ fn paint_paged(
     page: u16,
     gap: bool,
 ) -> String {
+    pager.cols = usize::from(cols);
+    // Under `'messagesopt'` `wait:`, output that will not page takes the prompt's row too (RFC-0027 §5,
+    // E27: `:%p` of three lines on rows 22–24, `:!seq 1 30` on all 24).
+    let no_prompt =
+        pager.wait && (lines.len() <= usize::from(page) + 1 || pager.from_end || pager.nomore);
+    let page = page + u16::from(no_prompt);
     let (first, prompt) = pager.layout(serial, lines.len(), usize::from(page));
     let shown = &lines[first..lines.len().min(first + usize::from(page))];
     let top = page - shown.len() as u16;
@@ -125,6 +131,12 @@ fn paint_paged(
     }
     for (i, line) in shown.iter().enumerate() {
         paint_row(cur, top + i as u16, cols, 0, line, false);
+    }
+    // No hit-enter prompt: the message shows until its time is up.
+    if pager.wait && prompt == crate::ui::message::Prompt::HitEnter {
+        pager.prompt = crate::ui::message::Prompt::None;
+        pager.waiting = Some(serial);
+        return String::new();
     }
     pager.prompt_text(prompt)
 }
@@ -161,6 +173,7 @@ pub(super) fn paint_bottom(
 ) -> String {
     use crossterm::style::Color;
     pager.prompt = crate::ui::message::Prompt::None;
+    pager.waiting = None;
     if bottom.msg_rows == 0 {
         let bar = match cmd {
             Some(shown) => shown.to_string(),

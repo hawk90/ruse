@@ -21,19 +21,44 @@ pub(crate) fn enter_message(ws: &Workspace, files: &super::Files) -> Msg {
     ))
 }
 
-/// The one-line `:ls` buffer list: `1%a name  2  # other  3 + scratch …` (`%`=current, `#`=alternate,
-/// `+`=modified). Vim renders a multi-line list; the single status line shows a compact form for MVP.
-pub(crate) fn buffer_list_line(ws: &Workspace) -> String {
+/// The `:ls` rows, one per buffer in nvim v0.12.6's columns (`buflist_list`, RFC-0027 §3):
+/// `  1 %a   "f.txt"                        line 2`. The number right-aligned in 3 cells; ` ` (ruse lists
+/// every buffer); `%` current, `#` alternate; `a` shown in a window, `h` hidden (every ruse buffer is
+/// loaded); `R`/`F` a running / finished terminal, `-` `'nomodifiable'`, `=` `'readonly'`; `+` modified;
+/// the quoted name (home as `~`); then blanks to column 40 (one at least) and the cursor's line.
+/// `running` says whether a buffer is a terminal and whether it still runs.
+pub(crate) fn buffer_list_rows(
+    ws: &Workspace,
+    files: &super::Files,
+    running: impl Fn(ruse_core::DocumentId) -> Option<bool>,
+) -> Vec<String> {
+    let shown = ws.window_buffers();
     ws.buffers()
         .iter()
         .map(|b| {
-            let cur = if b.current { "%" } else { "" };
-            let alt = if b.alt { "#" } else { "" };
-            let modified = if b.modified { "+" } else { "" };
-            format!("{}{cur}{alt} {}{modified}", b.id.0, b.name)
+            let which = match (b.current, b.alt) {
+                (true, _) => '%',
+                (false, true) => '#',
+                _ => ' ',
+            };
+            let active = if shown.contains(&b.id) { 'a' } else { 'h' };
+            let modifiable = ws.document(b.id).is_none_or(|d| d.is_modifiable());
+            let state = match running(b.id) {
+                Some(true) => 'R',
+                Some(false) => 'F',
+                None if !modifiable => '-',
+                None if files.get(&b.id).is_some_and(|bf| bf.read_only) => '=',
+                None => ' ',
+            };
+            let changed = if b.modified { '+' } else { ' ' };
+            let name = crate::input::home_relative(&b.name).unwrap_or_else(|| b.name.clone());
+            let head = format!("{:3} {which}{active}{state}{changed} \"{name}\"", b.id.0);
+            let pad = 40usize
+                .saturating_sub(crate::ui::message::width(&head))
+                .max(1);
+            format!("{head}{:pad$}line {}", "", ws.buffer_cursor_line(b.id))
         })
-        .collect::<Vec<_>>()
-        .join("  ")
+        .collect()
 }
 
 /// The `:s///n` report-only status line. Wording + per-noun pluralization verified vs nvim v0.12.4:
