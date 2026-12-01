@@ -20,7 +20,8 @@ pub(crate) fn open(locs: Vec<(String, u32, u32)>, root: &Path) -> Picker<(String
                 .strip_prefix(root)
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|_| path.display().to_string());
-            let display = format!("{}:{}:{}", rel, line + 1, col + 1);
+            // Widened before the +1: a server may send any `u32`, and `u32::MAX + 1` would overflow (#1924).
+            let display = format!("{}:{}:{}", rel, u64::from(line) + 1, u64::from(col) + 1);
             Some(PickItem {
                 search: display.clone(),
                 display,
@@ -69,5 +70,17 @@ mod ref_picker_tests {
             .map(|(r, _)| r)
             .collect();
         assert_eq!(rows, vec!["src/b.rs:2:3".to_string()]);
+    }
+
+    /// #1924: the largest `u32` line and column a server can send build a row (1-based, one past
+    /// `u32::MAX`) without overflowing, and the payload keeps the raw values.
+    #[test]
+    fn u32_max_line_and_column_build_a_row() {
+        let root = Path::new("/home/u/proj");
+        let uri = "file:///home/u/proj/a.rs".to_string();
+        let p = open(vec![(uri.clone(), u32::MAX, u32::MAX)], root);
+        let rows: Vec<String> = p.rows().into_iter().map(|(r, _)| r).collect();
+        assert_eq!(rows, vec!["a.rs:4294967296:4294967296".to_string()]);
+        assert_eq!(p.selected(), Some(&(uri, u32::MAX, u32::MAX)));
     }
 }
