@@ -16,7 +16,9 @@
 //! one file per root, named by the SHA-256 of the canonical absolute root path (Helix's workspace trust
 //! model), and are never written into the repository.
 //!
-//! The workspace root is the process working directory (the same root the LSP `rootUri` uses).
+//! The workspace root is the process working directory (the same root the LSP `rootUri` uses). A buffer is
+//! given to a language server only when its file also lies inside a trusted root ([`file_in_roots`]: the
+//! trusted working directory or a listed root, #1933).
 
 use std::ffi::OsStr;
 use std::io;
@@ -40,6 +42,37 @@ pub fn is_trusted(root: &Path, trusted_roots: impl IntoIterator<Item = PathBuf>)
         .filter(|r| r.is_absolute())
         .filter_map(|r| std::fs::canonicalize(r).ok())
         .any(|r| root.starts_with(r))
+}
+
+/// Whether the file at `path` lies inside one of `roots` (absolute entries only, compared after
+/// canonicalization like [`is_trusted`]). A file that does not exist yet (a new buffer `:w` will create)
+/// is placed by its canonical parent directory; a path whose directory cannot be resolved matches nothing.
+/// A symbolic link that cannot be resolved (dangling, or a loop) matches nothing either: its parent says
+/// nothing about where its target is, and a write through it creates that target.
+pub fn file_in_roots(path: &Path, roots: impl IntoIterator<Item = PathBuf>) -> bool {
+    let file = std::fs::canonicalize(path).ok().or_else(|| {
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return None;
+        }
+        let dir = std::fs::canonicalize(path.parent()?).ok()?;
+        Some(dir.join(path.file_name()?))
+    });
+    let Some(file) = file else {
+        return false;
+    };
+    roots
+        .into_iter()
+        .filter(|r| r.is_absolute())
+        .filter_map(|r| std::fs::canonicalize(r).ok())
+        .any(|r| file.starts_with(r))
+}
+
+/// The roots listed in the user's `RUSE_TRUSTED_WORKSPACES` (relative entries are kept here and ignored by
+/// the checks); unset lists nothing.
+pub fn env_trusted_roots() -> Vec<PathBuf> {
+    std::env::var_os(TRUSTED_WORKSPACES_ENV)
+        .map(|v| std::env::split_paths(&v).collect())
+        .unwrap_or_default()
 }
 
 /// [`is_trusted`] against an OS path-list value (the `RUSE_TRUSTED_WORKSPACES` format). `None` (unset) trusts
@@ -293,6 +326,68 @@ mod tests {
             std::env::join_paths([PathBuf::from("/nonexistent-ruse-root"), ws.clone()]).unwrap();
         assert!(is_trusted_by_list(&ws.join("deeper"), Some(&list)));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #1933: a file is inside a root when its canonical path is; a file not created yet is placed by its
+    /// parent directory, and one whose directory is missing matches nothing.
+    #[test]
+    fn file_in_roots_places_existing_and_new_files() {
+        let base = scratch("file-in-roots");
+        let ws = base.join("sub");
+        std::fs::write(ws.join("main.rs"), "fn main() {}\n").unwrap();
+        assert!(file_in_roots(&ws.join("main.rs"), vec![ws.clone()]));
+        assert!(
+            file_in_roots(&ws.join("new.rs"), vec![ws.clone()]),
+            "new file"
+        );
+        assert!(file_in_roots(&ws.join("deeper/x.rs"), vec![ws.clone()]));
+        assert!(
+            !file_in_roots(&base.join("x.rs"), vec![ws.clone()]),
+            "outside"
+        );
+        assert!(!file_in_roots(&ws.join("missing/x.rs"), vec![ws.clone()]));
+        assert!(
+            !file_in_roots(&ws.join("../x.rs"), vec![ws.clone()]),
+            "`..` resolves outside"
+        );
+        assert!(!file_in_roots(&ws.join("main.rs"), Vec::new()), "no roots");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// #1933: a dangling link inside a root whose target lies outside it is not placed by its in-root
+    /// parent; neither is a link loop. A link that resolves is judged by its target.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_is_in_no_root() {
+        let root = scratch("dangling-root");
+        let outside = scratch("dangling-outside");
+        let ws = root.join("sub");
+        let link = ws.join("escape.rs");
+        std::os::unix::fs::symlink(outside.join("sub/new.rs"), &link).unwrap();
+        assert!(
+            !file_in_roots(&link, vec![ws.clone()]),
+            "dangling, target outside"
+        );
+        let inner = ws.join("inner.rs");
+        std::os::unix::fs::symlink(ws.join("deeper/new.rs"), &inner).unwrap();
+        assert!(
+            !file_in_roots(&inner, vec![ws.clone()]),
+            "dangling, even with the target inside: it cannot be resolved"
+        );
+        let (l1, l2) = (ws.join("loop1"), ws.join("loop2"));
+        std::os::unix::fs::symlink(&l2, &l1).unwrap();
+        std::os::unix::fs::symlink(&l1, &l2).unwrap();
+        assert!(!file_in_roots(&l1, vec![ws.clone()]), "a link loop");
+        std::fs::write(outside.join("sub/real.rs"), "").unwrap();
+        let resolved = ws.join("resolved.rs");
+        std::os::unix::fs::symlink(outside.join("sub/real.rs"), &resolved).unwrap();
+        assert!(
+            !file_in_roots(&resolved, vec![ws.clone()]),
+            "judged by its target"
+        );
+        assert!(file_in_roots(&resolved, vec![outside.join("sub")]));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     /// A symlink cannot fake trust: a link that lives inside a trusted root but points outside it resolves

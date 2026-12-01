@@ -49,6 +49,12 @@ pub(crate) fn apply_lsp_edits(
 const UNTRUSTED_NOTICE: &str =
     "language server not started: workspace untrusted (:trust to allow, or RUSE_TRUSTED_WORKSPACES)";
 
+/// Status shown when a buffer's file lies outside every trusted root, so no language server is given it
+/// (INV-TRUST-1, #1933).
+const OUTSIDE_ROOT_NOTICE: &str =
+    "language server not started: file outside the trusted workspace \
+     (add its root to RUSE_TRUSTED_WORKSPACES or workspace.trusted_roots)";
+
 /// What a pending LSP request was for, so its response (correlated by id) is dispatched correctly.
 #[derive(Clone, Copy)]
 enum LspKind {
@@ -114,6 +120,13 @@ pub(crate) struct LspCoordinator {
     trusted: bool,
     /// The one-time "language servers held back: untrusted" notice was shown (not re-set every frame).
     trust_notice_shown: bool,
+    /// The user's trusted roots besides the working directory (`workspace.trusted_roots`,
+    /// `RUSE_TRUSTED_WORKSPACES`): a buffer's file must lie inside the working directory or one of these
+    /// before a server is given it (#1933).
+    trusted_roots: Vec<PathBuf>,
+    /// The per-buffer location check, cached by the path it was made for: `(path, inside a trusted root,
+    /// outside-root notice shown)`. Cleared when the trust decision changes.
+    file_trust: HashMap<DocumentId, (PathBuf, bool, bool)>,
     /// One client per server (keyed by server command); the buffers opened into them; the servers already
     /// tried to spawn (so a missing binary is not retried each frame); the normalized diagnostics.
     lsp: HashMap<String, LspClient>,
@@ -161,6 +174,8 @@ impl LspCoordinator {
             cwd,
             trusted,
             trust_notice_shown: false,
+            trusted_roots: Vec::new(),
+            file_trust: HashMap::new(),
             lsp: HashMap::new(),
             lsp_docs: HashMap::new(),
             lsp_tried: HashSet::new(),
@@ -190,6 +205,7 @@ impl LspCoordinator {
             "workspace already trusted".to_string()
         } else {
             self.trusted = true;
+            self.file_trust.clear();
             format!(
                 "workspace trusted for this session: language servers enabled ({})",
                 self.cwd.display()
@@ -202,6 +218,39 @@ impl LspCoordinator {
     pub(crate) fn revoke_trust(&mut self) {
         self.trusted = false;
         self.trust_notice_shown = false;
+        self.file_trust.clear();
+    }
+
+    /// Install the user's trusted roots besides the working directory (`workspace.trusted_roots` and
+    /// `RUSE_TRUSTED_WORKSPACES`, read at startup).
+    pub(crate) fn set_trusted_roots(&mut self, roots: Vec<PathBuf>) {
+        self.trusted_roots = roots;
+        self.file_trust.clear();
+    }
+
+    /// Whether buffer `id`'s file at `path` lies inside a trusted root: the working directory (trusted, as
+    /// every server is started with it as the root) or one of the user's `trusted_roots`. Cached per buffer
+    /// and path so the check does not touch the filesystem every frame.
+    fn file_trusted(&mut self, id: DocumentId, path: &std::path::Path) -> bool {
+        if let Some((p, ok, _)) = self.file_trust.get(&id) {
+            if p == path {
+                return *ok;
+            }
+        }
+        let roots = std::iter::once(self.cwd.clone()).chain(self.trusted_roots.iter().cloned());
+        let ok = crate::trust::file_in_roots(path, roots);
+        self.file_trust.insert(id, (path.to_path_buf(), ok, false));
+        ok
+    }
+
+    /// Show the outside-root notice for buffer `id` once (its cache entry records that it was shown).
+    fn notice_outside_root(&mut self, id: DocumentId, status: &mut Status) {
+        if let Some((_, _, shown)) = self.file_trust.get_mut(&id) {
+            if !*shown {
+                *shown = true;
+                status.warn(OUTSIDE_ROOT_NOTICE);
+            }
+        }
     }
 
     /// The `(server key, uri)` for the FOCUSED buffer, if it is backed by a spawned+opened language server.
@@ -713,11 +762,17 @@ impl LspCoordinator {
             return false;
         }
         let Some((key_s, uri)) = self.focused_server(ws, files) else {
+            let outside = files
+                .get(&ws.focused_buffer())
+                .and_then(|bf| self.file_trust.get(&ws.focused_buffer()).map(|t| (bf, t)))
+                .is_some_and(|(bf, (p, ok, _))| *p == bf.path && !ok);
             status.warn(
-                if self.trusted {
-                    "no language server for this buffer"
-                } else {
+                if !self.trusted {
                     UNTRUSTED_NOTICE
+                } else if outside {
+                    OUTSIDE_ROOT_NOTICE
+                } else {
+                    "no language server for this buffer"
                 }
                 .to_string(),
             );
@@ -1354,6 +1409,67 @@ mod tests {
         assert!(c.trusted && status.contains("trusted"), "{status}");
         c.grant_trust(&mut status);
         assert_eq!(status, "workspace already trusted");
+    }
+
+    /// #1933: with the working directory trusted, a focused file under it is given to its server; a file
+    /// outside it and outside every trusted root is not (no didOpen, a one-time notice, and LSP commands
+    /// say why), until its root is among the user's trusted roots. A live fake server stands in for the
+    /// real one so nothing is spawned.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_outside_every_trusted_root_is_not_given_to_a_server() {
+        let base = crate::TestDir::new("lsp-file-trust");
+        let (cwd, other) = (base.join("cwd"), base.join("other"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let inside = ws.focused_buffer();
+        let outside = ws.add_buffer(&b"fn x() {}\n"[..], None);
+        let mut files = Files::new();
+        file_at(
+            &mut files,
+            inside,
+            &cwd.join("main.rs").display().to_string(),
+        );
+        file_at(
+            &mut files,
+            outside,
+            &other.join("x.rs").display().to_string(),
+        );
+        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut fake = std::process::Command::new("sh");
+        fake.args(["-c", "cat >/dev/null"]);
+        let client = LspClient::spawn(fake, "file:///").expect("sh starts");
+        c.lsp.insert("rust-analyzer".to_string(), client);
+        let sync = |c: &mut LspCoordinator, ws: &Workspace| {
+            let mut status = Status::default();
+            let bytes = ws.focused().doc.bytes().to_vec();
+            c.sync_and_poll(ws, &files, ws.focused().doc.revision(), &bytes, &mut status);
+            status
+        };
+
+        // Under the trusted working directory: opened to the server.
+        sync(&mut c, &ws);
+        assert!(c.lsp_docs.contains_key(&inside), "didOpen under the cwd");
+
+        // Outside it and outside every trusted root: not opened, and the user is told once.
+        ws.focus_buffer(outside);
+        let status = sync(&mut c, &ws);
+        assert!(!c.lsp_docs.contains_key(&outside), "no didOpen outside");
+        assert!(status.contains("outside the trusted workspace"), "{status}");
+        assert_eq!(sync(&mut c, &ws), "", "the notice is shown once");
+        let mut status = Status::default();
+        let bytes = ws.focused().doc.bytes().to_vec();
+        assert!(c.on_ex(&Ex::Format, &ws, &files, &bytes, &mut status));
+        assert!(status.contains("outside the trusted workspace"), "{status}");
+
+        // Its root among the user's trusted roots: opened.
+        c.set_trusted_roots(vec![other.clone()]);
+        sync(&mut c, &ws);
+        assert!(
+            c.lsp_docs.contains_key(&outside),
+            "didOpen once its root is trusted"
+        );
     }
 
     /// A file buffer at `path` registered in `files` (the file need not exist).

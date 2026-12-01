@@ -68,6 +68,13 @@ impl LspCoordinator {
             }
             return None;
         }
+        // INV-TRUST-1 / #1933: trusting the working directory does not trust a file elsewhere — a server
+        // given it loads the project configuration found next to it. Only a file inside a trusted root is
+        // handed to a server (no spawn for it, no didOpen / didChange).
+        if !self.file_trusted(id, &bf.path) {
+            self.notice_outside_root(id, status);
+            return None;
+        }
         // Spawn the server once (track attempts so a missing binary is not retried each frame).
         if !self.lsp.contains_key(key) && self.lsp_tried.insert(key.to_string()) {
             if let Some(c) = LspClient::spawn(cmd, &self.root_uri) {

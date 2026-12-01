@@ -95,6 +95,18 @@ spawns **nothing** until the workspace (the working directory) is trusted — IN
 session. Untrusted: focusing a code buffer shows a one-time status notice, LSP commands (`:fmt`, `:rename`,
 …) report the untrusted state, and no `spawn`/`didOpen` happens.
 
+Trust follows the file, not only the session (#1933). Trusting the working directory does not trust a file
+elsewhere: many servers load the project configuration found next to the file they are given. So before a
+buffer is handed to a server (spawn, `didOpen`, `didChange`), its canonical path must lie inside a trusted
+root — the working directory, or one of the user's `workspace.trusted_roots` / `RUSE_TRUSTED_WORKSPACES`
+roots (`trust::file_in_roots`; a file not created yet is placed by its parent directory, and a symbolic link
+that cannot be resolved is in no root). The working
+directory must still be trusted as well, since every server is started with it as `rootUri`. A file outside
+every trusted root gets a one-time "file outside the trusted workspace" notice per buffer, LSP commands on it
+say the same, and no server sees it until its root is listed. The check is cached per buffer and path and
+cleared when the trust decision changes. `:trust` still trusts the working directory only; trusting another
+root from inside the session is the per-root trust of #1010.
+
 This gate is root-bound. The workspace *config* layer is additionally content-bound (D-062): the user-side
 trust record also holds a hash of the workspace's `.ruse/` contents, and if they change after the grant the
 workspace config is stale and not loaded until the user re-confirms
