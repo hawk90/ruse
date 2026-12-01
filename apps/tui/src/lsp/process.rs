@@ -8,7 +8,9 @@
 //! - **Suspend** ([`stop_all`] / [`continue_all`]): a server in its own group no longer stops with ruse's
 //!   foreground job, so `signals::stop_process_group` forwards `SIGTSTP` to every live server group before
 //!   stopping its own group and `SIGCONT` once continued, keeping #988's rule that CTRL-Z stops the servers
-//!   with the editor (as nvim's servers, which share its group, do).
+//!   with the editor (as nvim's servers, which share its group, do). macOS undoes any stop signal (SIGSTOP
+//!   too) that reaches a process inside `execve` once the exec completes, so a server process caught
+//!   mid-exec (a wrapper exec'ing the real server, a helper being started) keeps running.
 //! - **Fatal signal** ([`hang_up_all`]): when the signal watchdog ends a stuck process, the server groups are
 //!   sent `SIGHUP`, as the terminal's hangup reaches a foreground job.
 //!
