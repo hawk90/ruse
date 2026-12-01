@@ -23,6 +23,7 @@ pub(crate) fn open(actions: Vec<CodeAction>) -> Picker<CodeAction> {
 #[cfg(test)]
 mod action_picker_tests {
     use super::*;
+    use crate::lsp::protocol::EditTarget;
 
     #[test]
     fn rows_show_titles_payload_keeps_edit() {
@@ -30,7 +31,10 @@ mod action_picker_tests {
             CodeAction {
                 title: "Import Foo".into(),
                 edit: vec![(
-                    "file:///a.rs".into(),
+                    EditTarget {
+                        uri: "file:///a.rs".into(),
+                        version: None,
+                    },
                     vec![((0, 0), (0, 0), "use x;\n".into())],
                 )],
                 command: None,
@@ -38,7 +42,10 @@ mod action_picker_tests {
             CodeAction {
                 title: "Add derive".into(),
                 edit: vec![(
-                    "file:///a.rs".into(),
+                    EditTarget {
+                        uri: "file:///a.rs".into(),
+                        version: None,
+                    },
                     vec![((1, 0), (1, 0), "#[derive(Debug)]\n".into())],
                 )],
                 command: None,

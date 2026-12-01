@@ -6,10 +6,10 @@
 
 use std::path::Path;
 
-use ruse_core::{BytePos, DocumentId, Revision, Workspace};
+use ruse_core::{DocumentId, Revision, Workspace};
 use serde_json::Value;
 
-use super::{LspCoordinator, LspKind, UNTRUSTED_NOTICE};
+use super::{LspCoordinator, LspKind, Pending, UNTRUSTED_NOTICE};
 use crate::app::dispatch::Files;
 use crate::app::messages::Status;
 use crate::lsp::{self, LspClient};
@@ -126,7 +126,7 @@ impl LspCoordinator {
                 }
             }
             for (rid, result) in polled.responses {
-                self.on_response(key, rid, result, snapshot, status, &mut drained);
+                self.on_response(key, rid, result, status, &mut drained);
             }
             // Server `workspace/applyEdit` requests: stash (key, reply-id, parsed edit) to apply + reply
             // after render (applying needs `&mut ws`).
@@ -144,52 +144,46 @@ impl LspCoordinator {
     }
 
     /// Dispatch one response by the pending request it answers (removing it). Results that open a buffer
-    /// or edit are stashed for after render; completion and resolve go to `drained` for `apply_drained`.
+    /// or edit are stashed for after render with the document state they were computed against, so
+    /// `apply_pending` drops one whose buffer changed since (#1927); completion and resolve go to `drained`
+    /// for `apply_drained`.
     fn on_response(
         &mut self,
         key: &str,
         rid: i64,
         result: Value,
-        snapshot: &[u8],
         status: &mut Status,
         drained: &mut Drained,
     ) {
-        match self.pending.remove(&(key.to_string(), rid)) {
-            Some(LspKind::Hover) => self.hover_panel = lsp::protocol::parse_hover(&result),
+        let Some(Pending { kind, origin }) = self.pending.remove(&(key.to_string(), rid)) else {
+            return;
+        };
+        match kind {
+            LspKind::Hover => self.hover_panel = lsp::protocol::parse_hover(&result),
             // Defer the jump until AFTER render — it may open a buffer (mutating `highlighters`), which
             // the frame's live `spans` borrow forbids here.
-            Some(LspKind::Goto) => self.goto_jump = lsp::protocol::parse_definition(&result),
-            // Convert TextEdits (UTF-16 ranges) to byte ranges; applied after render.
-            Some(LspKind::Format) => {
-                let lines = lsp::model::LineStarts::new(snapshot);
-                self.pending_edits = lsp::protocol::parse_text_edits(&result)
-                    .into_iter()
-                    .map(|((sl, sc), (el, ec), text)| {
-                        (
-                            BytePos(lines.lsp_pos_to_byte(sl, sc)),
-                            BytePos(lines.lsp_pos_to_byte(el, ec)),
-                            text,
-                        )
-                    })
-                    .collect();
+            LspKind::Goto => self.goto_jump = lsp::protocol::parse_definition(&result),
+            // TextEdits (UTF-16 ranges), mapped to byte ranges against the buffer when applied after render.
+            LspKind::Format => {
+                self.pending_format = Some((origin, lsp::protocol::parse_text_edits(&result)));
             }
             // A WorkspaceEdit spans files; keep the raw per-file UTF-16 edits and convert each against
             // its own bytes when applied after render (offsets are per-document).
-            Some(LspKind::Rename) => {
-                self.pending_rename = lsp::protocol::parse_workspace_edit(&result);
+            LspKind::Rename => {
+                self.pending_rename = Some((origin, lsp::protocol::parse_workspace_edit(&result)));
             }
             // Completion: stash for after the drain (ingested against the post-drain cursor).
-            Some(LspKind::Completion(req_rev)) => {
+            LspKind::Completion(req_rev) => {
                 drained.completions.push((rid, req_rev, result));
             }
             // Resolve: stash for after the drain (merged after the live-filter re-request).
-            Some(LspKind::Resolve(req_rev, idx)) => {
+            LspKind::Resolve(req_rev, idx) => {
                 drained.resolves.push((rid, req_rev, idx, result));
             }
             // executeCommand result is ignored — the effect returns via `workspace/applyEdit`.
-            Some(LspKind::ExecuteCommand) => {}
+            LspKind::ExecuteCommand => {}
             // References: stash the locations; the loop opens its picker after render.
-            Some(LspKind::References) => {
+            LspKind::References => {
                 let locs = lsp::protocol::parse_locations(&result);
                 if locs.is_empty() {
                     status.echo("no references");
@@ -199,16 +193,16 @@ impl LspCoordinator {
                 }
             }
             // Code actions: stash the edit-bearing actions; the loop opens its picker after render.
-            Some(LspKind::CodeAction) => {
+            LspKind::CodeAction => {
                 let actions = lsp::protocol::parse_code_actions(&result);
                 if actions.is_empty() {
                     status.echo("no code actions");
                 } else {
                     status.echo(format!("{} code action(s)", actions.len()));
                     self.pending_actions = Some(actions);
+                    self.actions_origin = Some(origin);
                 }
             }
-            None => {}
         }
     }
 
@@ -259,6 +253,7 @@ impl LspCoordinator {
                         "completionItem/resolve",
                         raw,
                         LspKind::Resolve(revision, idx),
+                        ws.focused_buffer(),
                     );
                 }
             }
