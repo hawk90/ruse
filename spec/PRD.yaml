@@ -1088,7 +1088,9 @@ features:
     # completion docs panel + cross-file additionalTextEdits, workspace-wide diagnostics list (needs per-buffer
     # bytes) + multi-SOURCE merge by namespace, more languages, remote (C-AGENT), C-SCHEDULER. #313: command
     # code actions — executeCommand + the server workspace/applyEdit is now surfaced+applied (Lsp origin,
-    # text-only, user-selected only; namespace allowlist deferred). #314: MULTI-LANGUAGE — server_for_ext maps
+    # text-only, user-selected only; no command allowlist, #1937: an applyEdit applies only while a
+    # user-triggered executeCommand is pending, and every WorkspaceEdit skips files outside the trusted
+    # roots — a deliberate divergence from nvim, which applies every server edit). #314: MULTI-LANGUAGE — server_for_ext maps
     # rust/python/ts/js/go/c/cpp/lua (ts+js share one server, c/cpp share clangd; missing binary = silent
     # no-op); the hard-coded map is the seam a config-driven registry replaces. Stays `planned` — local,
     # no remote/multi-source merge, hard-coded server map yet. TRUST GATE (D-058, INV-TRUST-1): no server is
@@ -1111,6 +1113,7 @@ features:
       - No duplicate per-plugin LSP process is spawned for the same server.
       - No language server is spawned for an untrusted workspace; trust comes only from the user (INV-TRUST-1, D-058).
       - A file outside the trusted working directory and every user-trusted root is not given to a language server (no spawn, no didOpen) (INV-TRUST-1, #1933).
+      - A server workspace/applyEdit applies only while a user-triggered executeCommand is pending (else it is declined with applied:false), and no WorkspaceEdit (applyEdit, rename, code action) edits a file outside the trusted roots (#1937).
 
   F-015:
     title: Tree-sitter highlighting

@@ -1,12 +1,14 @@
 //! Applying a server `WorkspaceEdit` (rename, code action, server `workspace/applyEdit`) across files:
-//! the per-entry checks (a local file, at the document version last sent, #1936/#1927), the multi-file
-//! apply, and its status report.
+//! the per-entry checks (inside a trusted root, at the document version last sent, #1927/#1937), the
+//! multi-file apply, and the reply to a server `workspace/applyEdit`.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use ruse_core::{BytePos, DocumentId, Revision, TransactionOrigin, Workspace};
+use serde_json::Value;
 
-use super::{apply_lsp_edits, Record};
+use super::{apply_lsp_edits, LspCoordinator, Record};
 use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters};
 use crate::app::messages::Status;
 use crate::lsp;
@@ -29,15 +31,19 @@ pub(super) fn to_byte_edits(
         .collect()
 }
 
+/// Status shown when a server `workspace/applyEdit` arrives with no user-triggered command pending (#1937).
+pub(super) const UNSOLICITED_EDIT: &str = "declined a server edit: no command you ran is pending";
+
 /// What [`apply_workspace_edit`] did: files edited and edits applied, and the files skipped for each
-/// cause — a URI that does not name a local file (#1936), or a versioned entry whose document changed
-/// since the edit was computed (#1927).
+/// cause — a URI that does not name a local file (#1936), a versioned entry whose document changed since
+/// the edit was computed (#1927), or a file outside every trusted root (#1937).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct EditOutcome {
     pub(super) files: usize,
     pub(super) edits: usize,
     pub(super) not_local: usize,
     pub(super) stale: usize,
+    pub(super) outside: usize,
 }
 
 impl EditOutcome {
@@ -45,22 +51,28 @@ impl EditOutcome {
     pub(super) fn skipped_note(&self) -> String {
         let mut note = String::new();
         if self.not_local > 0 {
-            note.push_str(&format!(
+            note += &format!(
                 "; skipped {} file(s) not on the local file system",
                 self.not_local
-            ));
+            );
         }
         if self.stale > 0 {
-            note.push_str(&format!(
+            note += &format!(
                 "; skipped {} file(s) changed since the edit was computed",
                 self.stale
-            ));
+            );
+        }
+        if self.outside > 0 {
+            note += &format!(
+                "; skipped {} file(s) outside the trusted workspace",
+                self.outside
+            );
         }
         note
     }
 
     /// The `failureReason` of a server `workspace/applyEdit` reply that skipped files, naming each cause;
-    /// `None` when every file applied.
+    /// `None` when no entry was skipped.
     pub(super) fn failure_reason(&self) -> Option<String> {
         let mut reasons = Vec::new();
         if self.not_local > 0 {
@@ -72,7 +84,59 @@ impl EditOutcome {
                 self.stale
             ));
         }
+        if self.outside > 0 {
+            reasons.push(format!("{} outside the trusted workspace", self.outside));
+        }
         (!reasons.is_empty()).then(|| reasons.join("; "))
+    }
+}
+
+/// Report a [`apply_workspace_edit`] result on the status line as `<verb>: N edit(s) across M file(s)`,
+/// followed by a note for each cause of skipped files; a warning when any URI was not a local file
+/// (#1936).
+pub(super) fn report_workspace_edit(verb: &str, done: &EditOutcome, status: &mut Status) {
+    let msg = format!(
+        "{verb}: {} edit(s) across {} file(s){}",
+        done.edits,
+        done.files,
+        done.skipped_note()
+    );
+    if done.not_local > 0 {
+        status.warn(msg);
+    } else {
+        status.info(msg);
+    }
+}
+
+/// The reply to a server `workspace/applyEdit`: `None` for one declined as unsolicited, else what applying
+/// it did. `applied` is true only when no entry was skipped; otherwise `failureReason` says why.
+pub(super) fn server_edit_reply(done: Option<&EditOutcome>) -> Value {
+    let reason = match done {
+        None => Some("no user-triggered command is pending".to_string()),
+        Some(d) => d.failure_reason(),
+    };
+    match reason {
+        None => serde_json::json!({ "applied": true }),
+        Some(r) => serde_json::json!({ "applied": false, "failureReason": r }),
+    }
+}
+
+/// What a `WorkspaceEdit` may touch: the versions last sent per document (for the version check) and the
+/// trusted roots its files must lie in — the working directory and the user's trusted roots (#1937).
+pub(super) struct EditScope<'a> {
+    lsp_docs: &'a HashMap<DocumentId, (String, i64, Revision)>,
+    roots: Vec<PathBuf>,
+}
+
+impl LspCoordinator {
+    /// The [`EditScope`] for a `WorkspaceEdit` applied now.
+    pub(super) fn edit_scope(&self) -> EditScope<'_> {
+        EditScope {
+            lsp_docs: &self.lsp_docs,
+            roots: std::iter::once(self.cwd.clone())
+                .chain(self.trusted_roots.iter().cloned())
+                .collect(),
+        }
     }
 }
 
@@ -100,15 +164,16 @@ fn version_matches(
 
 /// Apply a `WorkspaceEdit` (per-file UTF-16 `TextEdit`s) across every affected file. Each file is focused
 /// in turn (reuse an open buffer, else open it), its edits are mapped to byte offsets against ITS OWN bytes,
-/// and applied as one `Lsp`-origin undo group; then the original buffer is refocused. A versioned entry
-/// whose version no longer matches the document (`version_matches`) is skipped and counted. Opened files
+/// and applied as one `Lsp`-origin undo group; then the original buffer is refocused. An entry whose URI
+/// does not name a local file is skipped and counted, as is an entry for a file outside every trusted root of `scope` is skipped and counted (it is never opened), as is a versioned
+/// entry whose version no longer matches the document (`version_matches`). Opened files
 /// are modified buffers the user saves. Shared by rename and code-action apply. Must run AFTER render
 /// (opening a buffer mutates `highlighters`). The edits to the buffer that was focused go through `rec`
 /// (the trace, RFC-0020 R6); a trace follows one document, so the edits to other files are applied without
 /// a record, as a cursor placed there is.
 pub(super) fn apply_workspace_edit(
     edit: Vec<lsp::protocol::FileEdit>,
-    lsp_docs: &HashMap<DocumentId, (String, i64, Revision)>,
+    scope: &EditScope<'_>,
     ws: &mut Workspace,
     files: &mut Files,
     highlighters: &mut Highlighters,
@@ -126,9 +191,13 @@ pub(super) fn apply_workspace_edit(
             continue;
         };
         let target = std::fs::canonicalize(&path).unwrap_or(path);
+        if !crate::trust::file_in_roots(&target, scope.roots.iter().cloned()) {
+            done.outside += 1;
+            continue;
+        }
         if doc
             .version
-            .is_some_and(|v| !version_matches(lsp_docs, ws, &target, v))
+            .is_some_and(|v| !version_matches(scope.lsp_docs, ws, &target, v))
         {
             done.stale += 1;
             continue;
@@ -152,21 +221,4 @@ pub(super) fn apply_workspace_edit(
     }
     ws.focus_buffer(orig);
     done
-}
-
-/// Report a [`apply_workspace_edit`] result on the status line as `<verb>: N edit(s) across M file(s)`,
-/// followed by a note for each cause of skipped files: a warning when any URI was not a local file
-/// (#1936), and a note when a versioned entry no longer matched its document (#1927).
-pub(super) fn report_workspace_edit(verb: &str, done: &EditOutcome, status: &mut Status) {
-    let msg = format!(
-        "{verb}: {} edit(s) across {} file(s){}",
-        done.edits,
-        done.files,
-        done.skipped_note()
-    );
-    if done.not_local > 0 {
-        status.warn(msg);
-    } else {
-        status.info(msg);
-    }
 }

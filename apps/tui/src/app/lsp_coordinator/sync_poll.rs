@@ -9,15 +9,16 @@ use std::path::Path;
 use ruse_core::{DocumentId, Revision, Workspace};
 use serde_json::Value;
 
-use super::{LspCoordinator, LspKind, Pending, UNTRUSTED_NOTICE};
+use super::{LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
 use crate::app::dispatch::Files;
 use crate::app::messages::Status;
+use crate::lsp::client::Polled;
 use crate::lsp::{self, LspClient};
 
 /// The responses drained during the poll whose ingest is `&mut self` (`ingest_completion`,
 /// `ingest_resolve`), stashed until the drain is done.
 #[derive(Default)]
-struct Drained {
+pub(super) struct Drained {
     completions: Vec<(i64, Revision, Value)>,
     resolves: Vec<(i64, Revision, usize, Value)>,
 }
@@ -124,30 +125,78 @@ impl LspCoordinator {
         let mut clients = std::mem::take(&mut self.lsp);
         for (key, client) in clients.iter_mut() {
             let polled = client.poll();
-            for params in polled.diagnostics {
-                if focused_path.is_some()
-                    && lsp::uri_to_path(&params.uri).as_deref() == focused_path
-                {
-                    self.diagnostics
-                        .insert(id, lsp::protocol::to_diags(snapshot, &params));
-                }
-            }
-            for (rid, result) in polled.responses {
-                self.on_response(key, rid, result, status, &mut drained);
-            }
-            // Server `workspace/applyEdit` requests: stash (key, reply-id, parsed edit) to apply + reply
-            // after render (applying needs `&mut ws`).
-            for (reply_id, params) in polled.apply_edits {
-                let edit = params
-                    .get("edit")
-                    .map(lsp::protocol::parse_workspace_edit)
-                    .unwrap_or_default();
-                self.pending_server_edits
-                    .push((key.clone(), reply_id, edit));
-            }
+            self.ingest(
+                key,
+                polled,
+                (id, focused_path),
+                snapshot,
+                status,
+                &mut drained,
+            );
         }
         self.lsp = clients;
         drained
+    }
+
+    /// Take in what one poll of server `key` collected, in this order: its diagnostics for the focused
+    /// buffer (`focus` = its id and path), its responses and error replies (dispatched by their pending
+    /// `(serverKey, id)`), then its server `workspace/applyEdit`s, stashed to apply or decline after render.
+    pub(super) fn ingest(
+        &mut self,
+        key: &str,
+        polled: Polled,
+        focus: (DocumentId, Option<&Path>),
+        snapshot: &[u8],
+        status: &mut Status,
+        drained: &mut Drained,
+    ) {
+        let (id, focused_path) = focus;
+        for params in polled.diagnostics {
+            if focused_path.is_some() && lsp::uri_to_path(&params.uri).as_deref() == focused_path {
+                self.diagnostics
+                    .insert(id, lsp::protocol::to_diags(snapshot, &params));
+            }
+        }
+        // Whether a user-triggered executeCommand is pending on this server, taken BEFORE its replies are
+        // dispatched: a server may send the command's reply in the same poll as the `workspace/applyEdit`
+        // it caused, and that edit still answers the user's action (#1937). Once the reply (result or
+        // error) is dispatched the request is retired, so an applyEdit in a later poll is unsolicited.
+        let command_pending = self
+            .pending
+            .iter()
+            .any(|((k, _), p)| k == key && matches!(p.kind, LspKind::ExecuteCommand));
+        for (rid, result) in polled.responses {
+            self.on_response(key, rid, result, status, drained);
+        }
+        for (rid, error) in polled.errors {
+            self.on_error(key, rid, &error, status);
+        }
+        // Server `workspace/applyEdit` requests: stash them to apply (or decline) + reply after render
+        // (applying needs `&mut ws`).
+        for (reply_id, params) in polled.apply_edits {
+            let edit = params
+                .get("edit")
+                .map(lsp::protocol::parse_workspace_edit)
+                .unwrap_or_default();
+            self.pending_server_edits.push(ServerEdit {
+                key: key.to_string(),
+                reply_id,
+                edit,
+                solicited: command_pending,
+            });
+        }
+    }
+
+    /// Retire the request an error reply answers. A failed command the user ran is reported; other
+    /// failed requests end quietly (their feature shows nothing).
+    fn on_error(&mut self, key: &str, rid: i64, error: &Value, status: &mut Status) {
+        let Some(Pending { kind, .. }) = self.pending.remove(&(key.to_string(), rid)) else {
+            return;
+        };
+        if matches!(kind, LspKind::ExecuteCommand) {
+            let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+            status.error(format!("command failed: {message}"));
+        }
     }
 
     /// Dispatch one response by the pending request it answers (removing it). Results that open a buffer
