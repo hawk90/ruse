@@ -7,7 +7,7 @@ from unittest import mock
 
 from . import _support  # noqa: F401
 from rusekit.arch import size_scan as ss  # noqa: E402
-from rusekit.gov import ratchet  # noqa: E402
+from rusekit.gov import ratchet, size_report  # noqa: E402
 
 
 def fn(name, body_lines, indent=""):
@@ -88,26 +88,35 @@ class TestPaths(unittest.TestCase):
             put("apps/tui/src/input/emacs.rs", "impl EmacsProfile {\n" + fn("new", 160, "    ") + "}\n")
             put("apps/tui/src/b.rs", "\n" * 1001)
             r = ss.scan(root)
-        self.assertEqual(r["fn_over_150"], [("crates/core/src/a.rs", 1, "long", 162)])
-        self.assertEqual(r["file_over_1000"], [("apps/tui/src/b.rs", 1, "", 1001)])
+        self.assertEqual(r["long_fns"], [("crates/core/src/a.rs", 1, "long", 162)])
+        self.assertEqual(r["big_files"], [("apps/tui/src/b.rs", 1, "", 1001)])
 
 
-class TestRatchetGate(unittest.TestCase):
-    def test_a_risen_size_bucket_lists_its_offenders(self):
-        rows = {"fn_over_150": [("x.rs", 3, "f", 200)], "file_over_1000": []}
-        real_load = ratchet._load
-        head = real_load(ratchet.BASELINE)
-        head = {**head, "buckets": {**head["buckets"], "fn_over_150": 0}}
+class TestSizeReport(unittest.TestCase):
+    def test_offenders_are_warnings_and_never_fail(self):
+        rows = {"long_fns": [("x.rs", 3, "f", 200)], "big_files": [("y.rs", 1, "", 1200)]}
         out = io.StringIO()
-        with mock.patch.object(ss, "scan", return_value=rows), \
-                mock.patch.object(ratchet, "_load",
-                                  side_effect=lambda p: head if p == ratchet.BASELINE else real_load(p)), \
-                mock.patch.object(ratchet, "base_baseline", return_value=({}, "test")), \
-                contextlib.redirect_stdout(out):
-            code = ratchet.main([])
-        self.assertEqual(code, 1)
-        self.assertIn("fn_over_150 rose to 1, above ceiling 0", out.getvalue())
-        self.assertIn("fn_over_150: x.rs:3 f 200", out.getvalue())
+        with mock.patch.object(ss, "scan", return_value=rows), contextlib.redirect_stdout(out):
+            code = size_report.main([])
+        self.assertEqual(code, 0)
+        self.assertIn("x.rs:3 f 200", out.getvalue())
+        self.assertIn("y.rs 1200", out.getvalue())
+        self.assertIn("ADVISORY", out.getvalue())
+
+
+class TestRatchetHasNoSizeBuckets(unittest.TestCase):
+    def test_ratchet_neither_counts_nor_declares_size(self):
+        with mock.patch.object(ss, "scan", side_effect=AssertionError("ratchet must not scan sizes")):
+            current = ratchet.current_buckets()
+        baseline = ratchet._load(ratchet.BASELINE).get("buckets") or {}
+        for gone in ("fn_over_150", "file_over_1000"):
+            self.assertNotIn(gone, current)
+            self.assertNotIn(gone, baseline)
+
+    def test_a_bucket_dropped_from_the_baseline_is_not_a_finding(self):
+        base = {"buckets": {"backlog": 5, "fn_over_150": 3}}
+        head = {"buckets": {"backlog": 5}}
+        self.assertEqual(ratchet.unexplained_raises(base, head, {"backlog": 5}), [])
 
 
 if __name__ == "__main__":
