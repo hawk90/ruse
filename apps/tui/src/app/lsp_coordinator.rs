@@ -501,6 +501,7 @@ impl LspCoordinator {
             // The resolved `additionalTextEdits` (e.g. an auto-import), converted to byte edits against the
             // CURRENT bytes and combined with the main insert into ONE Lsp-origin transaction. Cross-file
             // edits (uri != focused) are dropped this slice. The caret is shifted by imports landing before it.
+            let lines = lsp::model::LineStarts::new(&bytes);
             let mut edits = vec![(BytePos(start), BytePos(cursor), text)];
             let mut shift: isize = 0;
             for (uri, ledits) in &item.additional {
@@ -508,8 +509,8 @@ impl LspCoordinator {
                     continue; // additionalTextEdits target the completed (focused) doc; others deferred
                 }
                 for &((sl, sc), (el, ec), ref t) in ledits {
-                    let s = lsp::model::lsp_pos_to_byte(&bytes, sl, sc);
-                    let e = lsp::model::lsp_pos_to_byte(&bytes, el, ec);
+                    let s = lines.lsp_pos_to_byte(sl, sc);
+                    let e = lines.lsp_pos_to_byte(el, ec);
                     if e <= start {
                         shift += t.len() as isize - (e as isize - s as isize);
                     }
@@ -752,12 +753,13 @@ fn apply_workspace_edit(
             continue;
         }
         let bytes = ws.focused().doc.bytes().to_vec();
+        let lines = lsp::model::LineStarts::new(&bytes);
         let byte_edits: Vec<(BytePos, BytePos, String)> = ledits
             .into_iter()
             .map(|((sl, sc), (el, ec), text)| {
                 (
-                    BytePos(lsp::model::lsp_pos_to_byte(&bytes, sl, sc)),
-                    BytePos(lsp::model::lsp_pos_to_byte(&bytes, el, ec)),
+                    BytePos(lines.lsp_pos_to_byte(sl, sc)),
+                    BytePos(lines.lsp_pos_to_byte(el, ec)),
                     text,
                 )
             })

@@ -5,7 +5,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::model::{lsp_pos_to_byte, Diag, Severity};
+use super::model::{Diag, LineStarts, Severity};
 
 #[derive(Deserialize)]
 pub struct LspPosition {
@@ -36,12 +36,15 @@ pub struct PublishDiagnosticsParams {
 
 /// Convert an LSP `publishDiagnostics` payload to normalized byte-range [`Diag`]s against `bytes`.
 pub fn to_diags(bytes: &[u8], params: &PublishDiagnosticsParams) -> Vec<Diag> {
+    let lines = LineStarts::new(bytes);
     params
         .diagnostics
         .iter()
         .map(|d| {
-            let start = lsp_pos_to_byte(bytes, d.range.start.line, d.range.start.character);
-            let end = lsp_pos_to_byte(bytes, d.range.end.line, d.range.end.character).max(start);
+            let start = lines.lsp_pos_to_byte(d.range.start.line, d.range.start.character);
+            let end = lines
+                .lsp_pos_to_byte(d.range.end.line, d.range.end.character)
+                .max(start);
             Diag {
                 start,
                 end,

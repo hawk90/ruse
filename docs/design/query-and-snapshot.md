@@ -463,6 +463,12 @@ Because the index is part of the snapshot, a batch of LSP conversions for one re
 **one consistent revision** and share the prefix-sum arrays (built once at commit, §2). The conversion is
 per-request-region, not per-request-document.
 
+**Current state (#1935).** Before the snapshot index exists, the TUI's LSP layer (`apps/tui/src/lsp/model.rs`)
+builds a `LineStarts` index over the reply's snapshot bytes once per reply (diagnostics, format and workspace
+edits, completion imports) and maps each position in O(line) by decoding only the target line. An
+ill-formed UTF-8 sequence counts as one UTF-16 unit, matching the U+FFFD in the lossy text sent to the
+server, so bytes on other lines never shift a mapping.
+
 ## Failure modes
 
 - **Live-object leakage (the invariant this doc exists to prevent).** Structurally impossible: `Query::Output:

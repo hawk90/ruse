@@ -140,3 +140,9 @@ benches:
     term_scroll/full_screen_10k_lines: "8.31 ms"
     term_scroll/region_10k_lines: "5.27 ms"
     term_scroll/reverse_index_10k: "6.27 ms"
+  lsp_pos:                          # #1935 LSP position mapping: 20,000 positions on a ~1.6 MB buffer
+                                    # (two per diagnostic in a large publishDiagnostics). Bench profile,
+                                    # 2026-12-01. Before (decode to the end of the file per position):
+                                    # ~15 s for 20,000 diagnostics; the one-shot scan-to-line call still
+                                    # takes ~5.7 s here, so reply handlers index the line starts first.
+    lsp_pos/indexed_20k_on_1_6mb: "1.63 ms"
