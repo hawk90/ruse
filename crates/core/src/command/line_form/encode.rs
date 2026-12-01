@@ -199,6 +199,7 @@ impl Command {
             | Command::GotoNamedMarkLine(..)
             | Command::OpToMark { .. } => self.encode_mark(),
             Command::BreakUndo
+            | Command::InsertOneShot
             | Command::ShiftRight(..)
             | Command::ShiftLeft(..)
             | Command::ShiftMotion { .. }
@@ -407,6 +408,7 @@ impl Command {
     fn encode_operator(&self) -> String {
         match self {
             Command::BreakUndo => "break_undo".into(),
+            Command::InsertOneShot => "insert_one_shot".into(),
             Command::ShiftRight(n) => format!("shift_right {n}"),
             Command::ShiftLeft(n) => format!("shift_left {n}"),
             Command::ShiftMotion {

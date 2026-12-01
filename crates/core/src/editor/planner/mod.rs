@@ -662,6 +662,7 @@ fn plan_cmd(st: &EditorState, cmd: &Command, target: Option<usize>) -> Plan {
         | Command::OpenBelow
         | Command::OpenAbove
         | Command::EnterNormal
+        | Command::InsertOneShot
         | Command::EnterTerminal
         | Command::EnterTerminalNormal
         | Command::EnterReplace

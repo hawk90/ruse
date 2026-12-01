@@ -666,6 +666,12 @@ fn apply_command_here(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
     if matches!(cmd, Command::InsertCaretStep { .. }) {
         st.view.last_was_edit = entry_was_edit;
     }
+    // `i_CTRL-O` ended the Insert (nvim's `ins_esc`, #2009): a block session it closed is gone, and the
+    // Insert the one-shot command returns to starts a fresh undo step.
+    if matches!(cmd, Command::InsertOneShot) {
+        st.view.block_insert = None;
+        st.view.last_was_edit = false;
+    }
     // A failed jump (a search that matches nowhere) records nothing.
     if let Some(from) = jump_from.filter(|_| !effects.contains(&Effect::Beep)) {
         // A jump edits nothing, except the untouched autoindent an Insert one-shot leaves behind

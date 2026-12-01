@@ -483,10 +483,12 @@ impl InputEngine {
                 // through the Normal grammar; on completion `reset()` pops the address and Insert routing
                 // resumes. Core mode stays Insert throughout. Reset first so the one-shot begins from a clean
                 // count/operator/awaiting state (the pop is a no-op — the stack is empty here).
+                // The core hears it too (`InsertOneShot`): nvim's `ins_ctrl_o` ends the Insert, so a
+                // blockwise `I`/`A`/`c` copies its typed text down the block now (#2009).
                 self.reset();
                 self.end_insert_change_for_one_shot();
                 self.activations.push(Suspended { resume: Ns::Insert });
-                Feed::Pending
+                Feed::Cmd(Command::InsertOneShot)
             }
             KeyCode::Char('g') => {
                 self.reset();

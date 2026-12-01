@@ -233,6 +233,7 @@ pub(super) fn decode_operator(parts: LineParts<'_>) -> Result<Option<Command>, C
     } = parts;
     Ok(Some(match verb {
         "break_undo" => Command::BreakUndo,
+        "insert_one_shot" => Command::InsertOneShot,
         "shift_right" => {
             let n = arg_u32(arg, line)?;
             Command::ShiftRight(n)

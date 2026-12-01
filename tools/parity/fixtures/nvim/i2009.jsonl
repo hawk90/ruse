@@ -1,0 +1,21 @@
+# #2009: a blockwise I/A/c whose Insert runs an i_CTRL-O command. The fuzzer's minimal input (block from `a`
+# down over the wide `漢字`, `C`, then <C-o>I, é h <CR>, <Esc>) left ruse's buffer invalid UTF-8: the block
+# session outlived the <C-o>, so <Esc> copied bytes from a column inside the `é` the later I typed. nvim's
+# ins_ctrl_o ends the Insert through ins_esc, so edit() returns to op_insert / op_change, which copy the
+# text typed SO FAR down the block then; the Insert the one-shot returns to is a plain one. The caret stays
+# where typing left it (restart_edit), except that op_insert puts it back on the block's corner after a copy.
+{"name": "i2009_block_change_ctrl_o_I_cr", "lines": ["0a", "漢字"], "keys": "Ev<C-v>eC<C-o>Iéh<CR><Esc>"}
+{"name": "i2009_block_change_ctrl_o_I", "lines": ["0a", "漢字"], "keys": "Ev<C-v>eC<C-o>Iéh<Esc>"}
+{"name": "i2009_block_change_wide_split", "lines": ["0a", "漢字"], "keys": "Ev<C-v>eCéh<Esc>"}
+{"name": "i2009_block_change_ctrl_o_zero", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>jlCxy<C-o>0z<Esc>"}
+{"name": "i2009_block_insert_ctrl_o_zero", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>jIxy<C-o>0z<Esc>"}
+{"name": "i2009_block_append_ctrl_o_zero", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>jAxy<C-o>0z<Esc>"}
+{"name": "i2009_block_insert_ctrl_o_l", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>jIxy<C-o>lz<Esc>"}
+{"name": "i2009_block_change_ctrl_o_colon", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>jCxy<C-o>:<Esc>z<Esc>"}
+{"name": "i2009_block_insert_empty_ctrl_o", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>jI<C-o>:<Esc>Z<Esc>"}
+{"name": "i2009_block_append_ctrl_o_corner", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>jAxy<C-o>:<Esc>Z<Esc>"}
+{"name": "i2009_block_change_mid_ctrl_o", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>jlcxy<C-o>:<Esc>Z<Esc>"}
+{"name": "i2009_block_change_split_ctrl_o", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>jlcx<CR>y<C-o>:<Esc>Z<Esc>"}
+{"name": "i2009_block_append_eol_ctrl_o", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>j$Axy<C-o>:<Esc>Z<Esc>"}
+{"name": "i2009_block_change_empty_ctrl_o", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>jlc<C-o>:<Esc>Z<Esc>"}
+{"name": "i2009_block_insert_ctrl_o_esc", "lines": ["0abc", "0abc", "0abc"], "keys": "lv<C-v>jIxy<C-o><Esc>Z<Esc>"}

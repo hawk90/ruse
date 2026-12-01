@@ -17,7 +17,7 @@ mod block_replicate;
 mod replace;
 mod typed;
 
-use block_replicate::block_replicate;
+use block_replicate::{block_replicate, Exit};
 use replace::plan_replace_typed;
 use typed::plan_typed;
 
@@ -34,6 +34,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd:
         | Command::OpenBelow
         | Command::OpenAbove
         | Command::EnterNormal
+        | Command::InsertOneShot
         | Command::EnterTerminal
         | Command::EnterTerminalNormal
         | Command::EnterReplace
@@ -110,6 +111,7 @@ fn plan_mode_entry(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd:
             )
         }
         Command::EnterNormal => enter_normal(st, b, cur, hint),
+        Command::InsertOneShot => insert_one_shot(st, b, cur, hint),
         // F-011: mode-only transitions; the frontend owns the PTY + scrollback (the core never edits a
         // terminal buffer). Cursor is unchanged — a terminal buffer's document is an empty placeholder.
         Command::EnterTerminal => nop(cur, Mode::Terminal),
@@ -450,6 +452,21 @@ fn open_below(b: &[u8], cur: usize, hint: GroupHint) -> Plan {
     )
 }
 
+/// `i_CTRL-O` (#2009): nvim's `ins_ctrl_o` returns from `edit()` through `ins_esc`, so a blockwise
+/// insert-replicate session ends here as at `<Esc>` (its typed text goes down the block before the
+/// one-shot command runs), but the mode stays Insert and the caret does not step left (`restart_edit`).
+/// `commit` drops the session. Anything else stays put.
+fn insert_one_shot(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint) -> Plan {
+    match st.view.block_insert {
+        Some(session) if st.view.mode == Mode::Insert => {
+            let entry_start = st.view.insert_start;
+            let ts = st.view.indent.tabs();
+            block_replicate(b, cur, session, entry_start, hint, ts, Exit::OneShot)
+        }
+        _ => nop(cur, st.view.mode),
+    }
+}
+
 /// `<Esc>`: back to Normal. Leaving Insert or Replace moves the cursor one left (never before the line
 /// start), after a blockwise insert replicates its text or an unused auto-indent is dropped; leaving a
 /// selection keeps the cursor, off the newline.
@@ -459,7 +476,8 @@ fn enter_normal(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint) -> Plan
     if st.view.mode == Mode::Insert {
         if let Some(session) = st.view.block_insert {
             let entry_start = st.view.insert_start;
-            return block_replicate(b, cur, session, entry_start, hint, st.view.indent.tabs());
+            let ts = st.view.indent.tabs();
+            return block_replicate(b, cur, session, entry_start, hint, ts, Exit::Esc);
         }
         // Autoindent cleanup (Vim): if this Insert session opened a line with auto-indent and
         // nothing non-blank was typed on it, leaving Insert removes the indent so no trailing

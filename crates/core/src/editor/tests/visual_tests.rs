@@ -2409,6 +2409,37 @@ mod visual_op_tests {
             &typed(Command::BlockInsert(BlockInsertKind::Insert), "x\ny"),
         );
         assert_eq!(text(&st), "ax\nybcd\nefgh\nijkl");
+        // `<BS>` past the start, then wider text: the copy would begin inside the first `é`, so it starts at
+        // the next char and the buffer stays UTF-8 (nvim copies the split bytes, #2009).
+        let mut cmds = typed(
+            Command::VisualOp(VisualOp::BlockToEol(OpKind::Change)),
+            "éé\nyz",
+        );
+        cmds.insert(4, Command::DeleteBack);
+        let st = run("abcd\nefgh", &cmds);
+        assert!(std::str::from_utf8(st.doc.bytes()).is_ok());
+    }
+
+    /// #2009: `i_CTRL-O` ends a block session as nvim's `ins_ctrl_o` returns from `edit()` to
+    /// `op_change`: the text typed so far goes down the block, the mode stays Insert with the caret where
+    /// typing left it, and what is typed after it is a plain insert (`l<C-v>jCxy<C-o>`, then `z`).
+    #[test]
+    fn insert_one_shot_ends_a_block_change() {
+        let st = run(
+            "abcd\nefgh\nijkl",
+            &[
+                Command::MoveRight,
+                visual(BLOCK),
+                Command::MoveDown,
+                Command::VisualOp(VisualOp::BlockToEol(OpKind::Change)),
+                Command::InsertChar('x'),
+                Command::InsertChar('y'),
+                Command::InsertOneShot,
+                Command::InsertChar('z'),
+                Command::EnterNormal,
+            ],
+        );
+        assert_eq!(text(&st), "axyz\nexy\nijkl");
     }
 
     /// The change marks `'[` `']` `'.` as `(line, byte col)`, 0-based, each `None` when unset.

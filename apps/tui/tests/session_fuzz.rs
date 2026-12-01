@@ -375,3 +375,35 @@ fn a_fold_left_on_an_emptied_buffer_does_not_outlive_a_put_above() {
     assert_eq!(h.text(), "\u{a1}\n\n");
     assert_eq!(h.folds(), &[]);
 }
+
+/// #2009, the fuzzer's minimal repro: a block `C` over the wide `漢字`, then `<C-o>I` and `éh<CR><Esc>`. The
+/// block session outlived the `<C-o>`, so `<Esc>` copied the bytes the top row grew by from the block's
+/// column, which now fell inside the `é` the `I` typed at the line start: a split char went into the row
+/// below. nvim v0.12.6 (`ins_ctrl_o` ends the Insert, so `op_change` copies the nothing typed so far)
+/// replicates nothing: `['éh', '0', ' ']`, cursor on the `0`.
+#[test]
+fn a_block_change_ends_at_ctrl_o_and_keeps_the_buffer_utf8() {
+    let mut h = Headless::vim("0a\n漢字");
+    for k in [
+        "E", "v", "<C-v>", "e", "C", "<C-o>", "I", "é", "h", "<CR>", "<Esc>",
+    ] {
+        h.keys(k);
+        h.assert_invariants();
+    }
+    assert_eq!(h.text(), "éh\n0\n ");
+    assert_eq!(h.workspace().focused().view.cursor().0, "éh\n".len());
+}
+
+/// #2009: the text typed before `<C-o>` goes down the block then, and an edit after the one-shot is a
+/// plain Insert in its own undo step. nvim v0.12.6 (`lv<C-v>jlCxy<C-o>:<Esc>Z<Esc>`): `['0xyZ', '0xy',
+/// '0abc']`; `u` takes back the `Z` alone, a second `u` the whole block change.
+#[test]
+fn a_block_change_replicates_at_ctrl_o_and_undoes_apart_from_the_resumed_insert() {
+    let mut h = Headless::vim("0abc\n0abc\n0abc");
+    h.keys("lv<C-v>jlCxy<C-o>:<Esc>Z<Esc>");
+    assert_eq!(h.text(), "0xyZ\n0xy\n0abc");
+    h.keys("u");
+    assert_eq!(h.text(), "0xy\n0xy\n0abc");
+    h.keys("u");
+    assert_eq!(h.text(), "0abc\n0abc\n0abc");
+}

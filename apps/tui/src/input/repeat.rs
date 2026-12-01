@@ -283,6 +283,7 @@ pub(crate) fn change_kind(cmd: &Command) -> ChangeKind {
         C::InsertStartColumnLine { .. } | C::InsertCaretStep { .. } => K::NotAChange,
         C::InsertTab | C::InsertNewline | C::OpenLineIndent { .. } => K::NotAChange,
         C::InsertCloser { .. } | C::BreakUndo | C::InsertReindent => K::NotAChange,
+        C::InsertOneShot => K::NotAChange,
         C::SetIndents { .. } | C::SetIndentCols { .. } => K::NotAChange,
         // Not a change — change-list, mark and jump-list jumps.
         C::GotoLastChange | C::GotoLastChangeLine => K::NotAChange,
@@ -511,6 +512,7 @@ pub(crate) fn with_count(cmd: &Command, n: u32) -> Command {
         C::InsertStartColumnLine { .. } | C::InsertCaretStep { .. } => cmd.clone(),
         C::InsertTab | C::InsertNewline | C::OpenLineIndent { .. } => cmd.clone(),
         C::InsertCloser { .. } | C::DeleteBack | C::BreakUndo | C::InsertReindent => cmd.clone(),
+        C::InsertOneShot => cmd.clone(),
         C::SetIndents { .. } | C::SetIndentCols { .. } => cmd.clone(),
         // Count-free — Visual-selection changes (`:help visual-repeat`, above).
         C::ReplaceSelectionChar(..) | C::CaseSelection(..) => cmd.clone(),

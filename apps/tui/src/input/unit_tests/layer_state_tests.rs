@@ -32,7 +32,10 @@ fn normal_grammar_state_dies_when_the_layer_deactivates() {
 #[test]
 fn insert_one_shot_activation_is_abandoned_when_insert_deactivates() {
     let mut e = InputEngine::new();
-    assert_eq!(e.feed(ctrl('o'), Mode::Insert), Feed::Pending);
+    assert_eq!(
+        e.feed(ctrl('o'), Mode::Insert),
+        Feed::Cmd(Command::InsertOneShot)
+    );
     assert!(
         !e.activations.is_empty(),
         "CTRL-O pushed a one-shot activation"
@@ -51,7 +54,10 @@ fn insert_one_shot_activation_is_abandoned_when_insert_deactivates() {
 #[test]
 fn one_shot_keeps_normal_state_alive_inside_insert() {
     let mut e = InputEngine::new();
-    assert_eq!(e.feed(ctrl('o'), Mode::Insert), Feed::Pending);
+    assert_eq!(
+        e.feed(ctrl('o'), Mode::Insert),
+        Feed::Cmd(Command::InsertOneShot)
+    );
     // Build a count through the Normal grammar while the mode is still Insert.
     assert_eq!(e.feed(k('2'), Mode::Insert), Feed::Pending);
     assert_eq!(
@@ -67,7 +73,10 @@ fn one_shot_keeps_normal_state_alive_inside_insert() {
 #[test]
 fn one_shot_records_a_return_address_and_pops_it_on_completion() {
     let mut e = InputEngine::new();
-    assert_eq!(e.feed(ctrl('o'), Mode::Insert), Feed::Pending);
+    assert_eq!(
+        e.feed(ctrl('o'), Mode::Insert),
+        Feed::Cmd(Command::InsertOneShot)
+    );
     assert_eq!(
         e.activations,
         vec![Suspended { resume: Ns::Insert }],

@@ -180,8 +180,10 @@ fn insert_chord_table() {
             'd' => Some(Feed::Cmd(Command::InsertDedent)),
             // Re-indent (`!^F` in 'indentkeys'), resolved by the frontend's indenter (#1206).
             'f' => Some(Feed::Cmd(Command::InsertReindent)),
-            // Prefixes: `CTRL-G`, `CTRL-R`, `CTRL-X`, `CTRL-K`, `CTRL-V`/`CTRL-Q`, `CTRL-O`, `CTRL-^`.
-            'g' | 'r' | 'x' | 'k' | 'v' | 'q' | 'o' | '6' | '^' => Some(Feed::Pending),
+            // Prefixes: `CTRL-G`, `CTRL-R`, `CTRL-X`, `CTRL-K`, `CTRL-V`/`CTRL-Q`, `CTRL-^`.
+            'g' | 'r' | 'x' | 'k' | 'v' | 'q' | '6' | '^' => Some(Feed::Pending),
+            // `CTRL-O` arms its one-shot and tells the core, which ends a block session there (#2009).
+            'o' => Some(Feed::Cmd(Command::InsertOneShot)),
             // `CTRL-A`/`CTRL-@` re-insert the last text (none yet); `CTRL-E`/`CTRL-Y`/`CTRL-N`/`CTRL-P`/
             // `CTRL-L` are resolved by the frontend, which needs the buffer.
             'a' | ' ' | '@' | 'e' | 'y' | 'n' | 'p' | 'l' => None,
