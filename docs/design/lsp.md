@@ -51,7 +51,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
 - **`client.rs`** — `LspClient`: one server process; `spawn` (→ `None` if the binary is missing, so a missing
   server is a silent no-op); the `initialize`→`initialized`→`didOpen` handshake (notifications before ready are
   queued); `poll()` drains messages via the pure `classify`, **replies to server→client requests** so the
-  server never blocks, and returns diagnostics; `did_open`/`did_change`; `Drop` = shutdown/exit + reap + join.
+  server never blocks, and returns diagnostics; `did_open`/`did_change`; `Drop` = queue shutdown/exit, end the server's process group (`process.rs`), and a
+  join of the reader thread bounded to 100 ms (detached after that).
   Pending notifications coalesce: a full-text `didChange` replaces a pending one for the same document, so a
   server that never answers `initialize` holds one copy per document (#1930).
 - **`writer.rs`** — the outgoing side (#1930): every message is framed and queued for one writer thread per
@@ -59,8 +60,18 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   (`WRITE_QUEUE_BYTES`, 32 MiB; an empty queue takes one message of any size) and coalesces full-text
   `didChange` per document (the newer one moves to the back). A refused message marks the client degraded
   (logged once as `degrade` `component=lsp reason=write_queue_full`) and nothing more is sent to that server
-  for the session. `Drop` only queues `shutdown`/`exit`, then kills the server, which fails any write still
-  blocked; the writer thread is never joined.
+  for the session. `Drop` only queues `shutdown`/`exit` and closes the queue (the thread closes the server's
+  stdin once they are written); ending the server fails any write still blocked; the writer thread is never
+  joined.
+- **`process.rs`** — the server's process group (#1923). On Unix each server leads its own group
+  (`process_group(0)`), so a wrapper script's real server and helpers that inherit its stdout are signalled
+  with it. Teardown: stdin closed, up to 100 ms for the server to exit, `SIGTERM` to the group, 100 ms more,
+  then `SIGKILL` to the group (always, so no helper survives) and the leader is reaped. `poll()` notices the
+  server's exit without reaping it, so the group id stays ours until teardown. The rule for suspend (#988):
+  servers are not in the editor's foreground job any more, so `signals::stop_process_group` sends `SIGTSTP` to
+  every live server group before stopping its own group and `SIGCONT` once continued; they stop and continue
+  with the editor as nvim's servers (which share its group) do. When the signal watchdog ends a stuck
+  process, the server groups get `SIGHUP`. Off Unix the server is killed and waited for directly.
 - **`model.rs`** — the UI-facing `Diag { start, end, severity, message }` and `lsp_pos_to_byte` (LSP positions
   are UTF-16 line/character — an emoji is 2 units; this walks a line's UTF-16 units to a byte offset).
 - **`mod.rs`** — `server_for_ext` maps an extension to `(server key, launch Command, languageId)`, one

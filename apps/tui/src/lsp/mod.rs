@@ -8,6 +8,7 @@
 pub mod client;
 pub mod codec;
 pub mod model;
+pub(crate) mod process;
 pub mod protocol;
 pub mod snippet;
 pub(crate) mod writer;

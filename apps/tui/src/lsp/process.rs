@@ -1,0 +1,133 @@
+//! A language server's process group (#1923). On Unix each server starts as the leader of its own process
+//! group (`process_group(0)`), so everything it starts (a wrapper script's real server, helpers that inherit
+//! its stdout) can be signalled together:
+//!
+//! - **Teardown** ([`end`]): once its stdin is closed, the server gets [`EXIT_GRACE`] to exit; then its group
+//!   is sent `SIGTERM`, given [`TERM_GRACE`], and sent `SIGKILL`, and the leader is reaped. Quit is bounded
+//!   whatever the server spawned, and no helper outlives the editor holding the server's stdout open.
+//! - **Suspend** ([`stop_all`] / [`continue_all`]): a server in its own group no longer stops with ruse's
+//!   foreground job, so `signals::stop_process_group` forwards `SIGTSTP` to every live server group before
+//!   stopping its own group and `SIGCONT` once continued, keeping #988's rule that CTRL-Z stops the servers
+//!   with the editor (as nvim's servers, which share its group, do).
+//! - **Fatal signal** ([`hang_up_all`]): when the signal watchdog ends a stuck process, the server groups are
+//!   sent `SIGHUP`, as the terminal's hangup reaches a foreground job.
+//!
+//! A server's group is signalled only while its leader is unreaped (`reap::signal`), so the editor never
+//! signals a recycled id: `LspClient::poll` watches for the leader's exit without reaping it, and [`end`]
+//! reaps it last. Off Unix the server is killed and waited for directly.
+
+#[cfg(unix)]
+use std::sync::{Mutex, PoisonError};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
+
+/// How long a server whose stdin was closed (after `shutdown`/`exit` were queued) gets to exit on its own.
+#[cfg(unix)]
+pub(crate) const EXIT_GRACE: Duration = Duration::from_millis(100);
+
+/// How long the group gets after `SIGTERM` before `SIGKILL`.
+#[cfg(unix)]
+pub(crate) const TERM_GRACE: Duration = Duration::from_millis(100);
+
+/// The live server group leaders, for suspend and fatal-signal forwarding.
+#[cfg(unix)]
+static LIVE: Mutex<Vec<libc::pid_t>> = Mutex::new(Vec::new());
+
+/// Make `command`'s child lead its own process group, and so be signalled with everything it starts.
+pub(crate) fn own_group(command: &mut std::process::Command) {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(not(unix))]
+    let _ = command;
+}
+
+/// Record a spawned server's group leader as live.
+#[cfg(unix)]
+pub(crate) fn register(pid: libc::pid_t) {
+    LIVE.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(pid);
+}
+
+#[cfg(unix)]
+fn unregister(pid: libc::pid_t) {
+    LIVE.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|&p| p != pid);
+}
+
+/// Send `sig` to every live server group. Never blocks on the registry (the fatal-signal watchdog calls it
+/// while the main thread may be stuck).
+#[cfg(unix)]
+fn signal_all(sig: libc::c_int) {
+    let Ok(live) = LIVE.try_lock() else { return };
+    signal_each(&live, sig);
+}
+
+/// Send `sig` to each server group in `leaders` (only while its leader is unreaped).
+#[cfg(unix)]
+pub(crate) fn signal_each(leaders: &[libc::pid_t], sig: libc::c_int) {
+    for &pid in leaders {
+        crate::reap::signal(pid, sig);
+    }
+}
+
+/// Whether `pid` is registered as a live server group leader.
+#[cfg(all(test, unix))]
+pub(crate) fn is_live(pid: libc::pid_t) -> bool {
+    LIVE.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&pid)
+}
+
+/// Stop every live server group (`SIGTSTP`), ahead of the editor's own suspend.
+pub(crate) fn stop_all() {
+    #[cfg(unix)]
+    signal_all(libc::SIGTSTP);
+}
+
+/// Continue every live server group (`SIGCONT`), once the editor is continued.
+pub(crate) fn continue_all() {
+    #[cfg(unix)]
+    signal_all(libc::SIGCONT);
+}
+
+/// Hang up every live server group (`SIGHUP`): the process is ending on a fatal signal without its normal
+/// teardown.
+pub(crate) fn hang_up_all() {
+    #[cfg(unix)]
+    signal_all(libc::SIGHUP);
+}
+
+/// Whether the server `pid` has exited, without reaping it (its zombie keeps the group id ours).
+#[cfg(unix)]
+pub(crate) fn exited(pid: libc::pid_t) -> Option<std::process::ExitStatus> {
+    crate::reap::peek(pid).ok().flatten()
+}
+
+/// End the server `pid` and its whole group, bounded (see the module docs), and reap it. Its stdin must
+/// already be closed (or about to be) so a server that exits on EOF can do so within [`EXIT_GRACE`].
+#[cfg(unix)]
+pub(crate) fn end(pid: libc::pid_t) {
+    wait_exit(pid, EXIT_GRACE);
+    crate::reap::signal(pid, libc::SIGTERM);
+    wait_exit(pid, TERM_GRACE);
+    // Always: helpers left in the group after the leader exited are ended too.
+    crate::reap::signal(pid, libc::SIGKILL);
+    unregister(pid);
+    let _ = crate::reap::wait(pid, Some(Instant::now() + crate::reap::KILL_GRACE), || {
+        false
+    });
+}
+
+/// Wait up to `grace` for `pid` to exit, without reaping it.
+#[cfg(unix)]
+fn wait_exit(pid: libc::pid_t, grace: Duration) {
+    let deadline = Instant::now() + grace;
+    while Instant::now() < deadline {
+        if !matches!(crate::reap::peek(pid), Ok(None)) {
+            return; // exited (or not ours)
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}

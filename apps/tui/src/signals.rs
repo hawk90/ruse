@@ -174,6 +174,9 @@ fn start_watchdog() {
             // The exit path holds EXIT once it has started; then it finishes the job.
             let Ok(_exit) = EXIT.try_lock() else { return };
             crate::recover::rescue_on_exit("signal_watchdog");
+            // The stuck main thread will not drop the language servers; their groups get the hangup the
+            // terminal would have sent a foreground job (#1923).
+            crate::lsp::process::hang_up_all();
             restore_terminal();
             reraise(sig);
         });
@@ -212,15 +215,18 @@ pub fn pending() -> Option<i32> {
 }
 
 /// Stop this process's group with SIGTSTP, as the terminal's suspend character would (#988), and return once
-/// it is continued. nvim's `tui_suspend` does the same `kill(0, SIGTSTP)`: the whole foreground job stops, so
-/// the language servers ruse started stop with it, and the shell's `fg` continues them all. A group the
-/// kernel does not let stop (an orphaned one, such as a session leader's) returns at once. The caller has
-/// restored the terminal first: raw mode keeps the terminal from sending the signal itself. While ruse
-/// handles SIGTSTP itself (#1793), it goes back to its default action for the stop and is handled again
-/// once continued.
+/// it is continued. nvim's `tui_suspend` does the same `kill(0, SIGTSTP)`: the whole foreground job stops,
+/// and the shell's `fg` continues it. The language servers ruse started lead their own process groups
+/// (#1923), so they are not part of that job: each live server group is sent SIGTSTP first and SIGCONT once
+/// ruse is continued, so they still stop and continue with the editor as nvim's servers (which share its
+/// group) do. A group the kernel does not let stop (an orphaned one, such as a session leader's) returns at
+/// once, and the servers are continued at once too. The caller has restored the terminal first: raw mode
+/// keeps the terminal from sending the signal itself. While ruse handles SIGTSTP itself (#1793), it goes
+/// back to its default action for the stop and is handled again once continued.
 pub fn stop_process_group() {
     #[cfg(unix)]
     {
+        crate::lsp::process::stop_all();
         let handled = STOP_HANDLED.load(Ordering::SeqCst);
         // SAFETY: `signal` with a valid number and the default action, then a plain kill to this process's
         // own group. POSIX delivers a signal sent to the calling process before `kill` returns, so the
@@ -234,6 +240,7 @@ pub fn stop_process_group() {
         if handled {
             set_handler(libc::SIGTSTP, on_stop);
         }
+        crate::lsp::process::continue_all();
     }
 }
 

@@ -158,11 +158,13 @@ pub(crate) fn peek(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
             if got != pid {
                 return Ok(None); // still running (POSIX leaves si_pid zero)
             }
-            // Rebuild the wait(2) status word `ExitStatus` wraps from the siginfo's code.
+            // Rebuild the wait(2) status word `ExitStatus` wraps from the siginfo's code. macOS also reports
+            // a stop or a continue here despite `WEXITED` alone (#1923): the child still runs.
             let raw = match info.si_code {
                 libc::CLD_EXITED => (status & 0xff) << 8,
                 libc::CLD_DUMPED => status | 0x80,
-                _ => status, // CLD_KILLED: the signal number
+                libc::CLD_KILLED => status, // the signal number
+                _ => return Ok(None),       // CLD_STOPPED / CLD_CONTINUED / CLD_TRAPPED
             };
             return Ok(Some(ExitStatus::from_raw(raw)));
         }
@@ -487,6 +489,22 @@ mod tests {
         // SAFETY: signal 0 only probes whether `pid` exists.
         let r = unsafe { libc::kill(pid, 0) };
         r == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+
+    /// #1923: a stopped (then continued) child is still running: `peek` does not report the stop as an exit.
+    #[test]
+    fn a_stopped_child_has_not_exited() {
+        let (mut child, pid) = spawn_sleep(0);
+        signal(pid, libc::SIGSTOP);
+        std::thread::sleep(Duration::from_millis(50));
+        let stopped = peek(pid);
+        signal(pid, libc::SIGCONT);
+        std::thread::sleep(Duration::from_millis(50));
+        let continued = peek(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(matches!(stopped, Ok(None)), "stopped: {stopped:?}");
+        assert!(matches!(continued, Ok(None)), "continued: {continued:?}");
     }
 
     /// #1748: a child that traps SIGTERM gets to clean up and exit within the grace; it is not SIGKILLed.
