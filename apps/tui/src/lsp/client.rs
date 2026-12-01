@@ -303,13 +303,19 @@ mod tests {
 
     /// A fake server that starts a helper holding its stdout open, records the helper's pid in `dir`, and
     /// then reads its stdin until EOF. Returns the client and the helper's pid.
+    ///
+    /// Neither process execs once the pid file is written: the server reads with the shell's `read`, and the
+    /// helper is a subshell blocked opening a FIFO nobody writes. macOS undoes a stop signal that reaches a
+    /// process inside `execve` once the exec completes, so a server that wrote the file and then ran
+    /// `exec cat` (or a helper still exec'ing `sleep`) could miss the caller's SIGTSTP and keep running.
     #[cfg(unix)]
     fn server_with_helper(dir: &std::path::Path) -> (LspClient, libc::pid_t) {
         let pid_file = dir.join("helper.pid");
         let mut cmd = Command::new("sh");
         cmd.args([
             "-c",
-            "sleep 30 & echo $! > \"$1\"; exec cat >/dev/null",
+            "mkfifo \"$1.fifo\" || exit; ( : <\"$1.fifo\" ) & echo $! >\"$1\"; \
+             while read -r _; do :; done",
             "sh",
         ])
         .arg(&pid_file);
@@ -323,7 +329,9 @@ mod tests {
                 break pid;
             }
             assert!(Instant::now() < until, "the helper never started");
-            std::thread::sleep(Duration::from_millis(5));
+            // No sleep: the caller's signals follow the pid file as closely as they can, so a fake server
+            // that execs after writing it fails here every few runs instead of once in a while on a busy CI.
+            std::thread::yield_now();
         };
         (c, helper)
     }
@@ -389,13 +397,12 @@ mod tests {
         while !(stopped(server) && stopped(helper)) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let both_stopped = stopped(server) && stopped(helper);
+        // Read before the SIGCONT below, so a failure reports the states that failed it.
+        let (server_state, helper_state) = (state(server), state(helper));
         signal_each(&[server], libc::SIGCONT);
         assert!(
-            both_stopped,
-            "server {:?}, helper {:?}",
-            state(server),
-            state(helper)
+            server_state.starts_with('T') && helper_state.starts_with('T'),
+            "server {server_state:?}, helper {helper_state:?}"
         );
         let until = Instant::now() + Duration::from_secs(5);
         while (stopped(server) || stopped(helper)) && Instant::now() < until {
