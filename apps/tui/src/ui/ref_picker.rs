@@ -10,21 +10,22 @@ use crate::ui::picker::{PickItem, Picker};
 /// Open a references picker over the LSP `Location`s (`(uri, line, character)`, LSP 0-based). Each row
 /// shows `relpath:line:col` (1-based, human-facing), relativized to `root` when possible; the payload is
 /// the raw location so the caller can jump there. Preserves the server's order (usually by file/position).
+/// A location whose URI is not a local file (#1936) is left out: it cannot be jumped to.
 pub(crate) fn open(locs: Vec<(String, u32, u32)>, root: &Path) -> Picker<(String, u32, u32)> {
     let items = locs
         .into_iter()
-        .map(|(uri, line, col)| {
-            let path = crate::lsp::uri_to_path(&uri);
+        .filter_map(|(uri, line, col)| {
+            let path = crate::lsp::uri_to_path(&uri)?;
             let rel = path
                 .strip_prefix(root)
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|_| path.display().to_string());
             let display = format!("{}:{}:{}", rel, line + 1, col + 1);
-            PickItem {
+            Some(PickItem {
                 search: display.clone(),
                 display,
                 payload: (uri, line, col),
-            }
+            })
         })
         .collect();
     Picker::new(items)
@@ -50,5 +51,23 @@ mod ref_picker_tests {
             p.selected(),
             Some(&("file:///home/u/proj/src/a.rs".to_string(), 0, 0))
         );
+    }
+
+    /// #1936: a location that is not a local file is left out of the picker, so it cannot be opened.
+    #[test]
+    fn non_local_locations_are_left_out() {
+        let root = Path::new("/home/u/proj");
+        let locs = vec![
+            ("file://host/home/u/proj/a.rs".to_string(), 0, 0),
+            ("http://a/b".to_string(), 0, 0),
+            ("src/rel.rs".to_string(), 0, 0),
+            ("file:///home/u/proj/src/b.rs".to_string(), 1, 2),
+        ];
+        let rows: Vec<String> = open(locs, root)
+            .rows()
+            .into_iter()
+            .map(|(r, _)| r)
+            .collect();
+        assert_eq!(rows, vec!["src/b.rs:2:3".to_string()]);
     }
 }

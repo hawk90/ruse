@@ -279,8 +279,12 @@ impl Session {
                 // needed (unlike the response-loop goto). The open helper focuses the buffer already
                 // holding this file (#848), so the current file and another open file both move without a
                 // second Document.
-                Some(Accepted::Location(uri, l, c)) => {
-                    let path = crate::lsp::uri_to_path(&uri);
+                Some(Accepted::Location(uri, l, c)) => 'jump: {
+                    // A location that is not a local file (#1936) is reported and not opened.
+                    let Some(path) = crate::lsp::uri_to_path(&uri) else {
+                        status.error(crate::app::lsp_coordinator::not_local_file(&uri));
+                        break 'jump;
+                    };
                     let target = std::fs::canonicalize(&path).unwrap_or(path);
                     let before = ws.focused_buffer();
                     let opened = open_file_into_buffer(
