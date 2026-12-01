@@ -125,6 +125,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Shipped: slices 1a (the generated table `input/ex_table.rs`, the resolver) and 1b (lazy `|` per frame, `"` comments, address-only lines). Not yet shipped: 2 and later.
 - The command-line window is a bottom-docked member of the window list over a wiped Scratch buffer; a dock pins focus (E11), `<CR>` closes it then runs the line through the prompt accept path; LSP `apply_pending` and disk reload wait while docked. (D-075)
   Slices not yet shipped: none of RFC-0034's five slices is built (the read-only `q:` overlay remains).
+- Function and file size is guidance, not a merge gate: `gov size_report` lists refactor candidates and never fails; splits go through refactor issues. (D-076)
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)

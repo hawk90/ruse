@@ -11,7 +11,7 @@ audience: [maintainers, contributors, llm-agents]
 status: draft
 related:
   - README.md
-  - size-ceilings.md
+  - size-guidance.md
   - ../operations/testing-and-benchmarks.md
   - ../../spec/review-axes.yaml
   - ../reviews/2026-11-16-v0.2.1.md
@@ -73,8 +73,8 @@ Integration-test helpers under `<crate>/tests/` are not exceptions: see T5.
 ## Unit tests
 
 Unit tests live inside `src/`, next to the code they test. Pick the form by how much test code there is and
-how many topics it covers. Moving tests out of line is not required by the size ceilings: lines of a
-`#[cfg(test)]` module do not count toward a file ([size-ceilings.md](size-ceilings.md)).
+how many topics it covers. Moving tests out of line is not required by the size guidance: lines of a
+`#[cfg(test)]` module do not count toward a file ([size-guidance.md](size-guidance.md)).
 
 ### T1: inline `mod tests`
 

@@ -1,7 +1,8 @@
-"""Size scan for `gov ratchet` (RA-STRUCT-005): non-test functions over 150 lines, files over 1,000 lines.
+"""Size scan for RA-STRUCT-005: non-test functions over 150 lines, files over 1,000 non-test lines.
 
-The rule and its targets (100 lines for a function, 800 for a file) are in
-docs/contributing/size-ceilings.md; this module only measures. The scan reads the non-test `.rs` files under
+It feeds `gov size_report`, an advisory list of refactor candidates that never fails (D-076). The guidance
+and its targets (100 lines for a function, 800 for a file) are in docs/contributing/size-guidance.md; this
+module only measures. The scan reads the non-test `.rs` files under
 `crates/` and `apps/`:
 
   - a test path is skipped: any file under a `tests/` or `benches/` directory, and files named `tests.rs`,
@@ -19,8 +20,8 @@ from __future__ import annotations
 import os
 import re
 
-FN_LIMIT = 150     # a function longer than this counts in `fn_over_150`
-FILE_LIMIT = 1000  # a file with more non-test lines than this counts in `file_over_1000`
+FN_LIMIT = 150     # a function longer than this is listed in `long_fns`
+FILE_LIMIT = 1000  # a file with more non-test lines than this is listed in `big_files`
 
 EXEMPT_FILES = {
     "crates/core/src/case_tables.rs": "generated Unicode case tables",
@@ -183,7 +184,7 @@ def source_files(root: str) -> list[str]:
 
 
 def scan(root: str) -> dict:
-    """`{"fn_over_150": [(path, line, name, length)], "file_over_1000": [(path, 1, "", lines)]}`, each
+    """`{"long_fns": [(path, line, name, length)], "big_files": [(path, 1, "", lines)]}`, each
     sorted longest first, the exempt tables left out."""
     long_fns, big_files = [], []
     for rel in source_files(root):
@@ -196,7 +197,7 @@ def scan(root: str) -> dict:
         long_fns.extend((rel, ln, name, length) for ln, name, length in fns
                         if length > FN_LIMIT and (rel, name) not in EXEMPT_FNS)
     key = (lambda r: (-r[3], r[0], r[1]))
-    return {"fn_over_150": sorted(long_fns, key=key), "file_over_1000": sorted(big_files, key=key)}
+    return {"long_fns": sorted(long_fns, key=key), "big_files": sorted(big_files, key=key)}
 
 
 def describe(row: tuple[str, int, str, int]) -> str:

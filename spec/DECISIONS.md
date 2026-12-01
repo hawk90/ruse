@@ -1281,3 +1281,23 @@ related:
   deferred `workspace/applyEdit` (then apply edits by `DocumentId`).
 - Refs: [RFC-0034](../docs/rfc/accepted/RFC-0034-editable-cmdwin.md), #947, D-057 (RFC-0018), D-073
   (RFC-0032), D-074 (RFC-0033), D-061 (RFC-0020), F-026, F-032.
+
+## D-076 — Function and file size is guidance and a refactor trigger, not a merge gate · decided
+- **Decision:** `gov ratchet` no longer holds the two size buckets of RA-STRUCT-005 that #1512 added
+  (`fn_over_150`, non-test functions over 150 lines; `file_over_1000`, files over 1,000 non-test lines). Size
+  never blocks a merge. `tools/rusekit/arch/size_scan.py` stays and feeds `gov size_report`, an advisory
+  report in `gov check` that lists those functions and files as refactor candidates and always passes.
+  RA-STRUCT-005 becomes a review item (`method: mixed`, no `automated_by`). A split is refactoring work with
+  its own issue, one per file or function. The targets (functions under 100 lines, files under 800) stay as
+  guidance in [docs/contributing/size-guidance.md](../docs/contributing/size-guidance.md). This supersedes the
+  gate part of #1512; its measure is kept. Options and rollback:
+  [RFC-0036](../docs/rfc/accepted/RFC-0036-size-as-guidance.md).
+- **Accepted by the maintainer 2026-12-01** (#2027).
+- **Reason:** a line-count ceiling stops an unrelated PR at an arbitrary number and pushes code to be split to
+  fit the count rather than along a responsibility. In v0.2.10 a stacked LSP fix had to move a module one
+  commit earlier only to pass `file_over_1000`. Splitting already runs through refactor issues, which choose
+  the boundary by responsibility.
+- **Re-evaluate if:** the report's lists grow release over release while no refactor issues are filed for
+  them, or a review finds size hiding defects that a review item does not catch.
+- Refs: [RFC-0036](../docs/rfc/accepted/RFC-0036-size-as-guidance.md), #2027, #1512, #1476, RA-STRUCT-005,
+  `spec/parity/ratchet.yaml`, `tools/rusekit/gov/size_report.py`.
