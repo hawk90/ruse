@@ -20,6 +20,7 @@ pub const DEFAULT_REMOTE_AGENT_CMD: &[&str] = &["ruse", "agent"];
 pub fn local_command(exe: impl AsRef<OsStr>) -> Command {
     let mut c = Command::new(exe);
     c.arg("agent");
+    crate::child_env::apply(&mut c, crate::child_env::ChildClass::Transport); // #1934
     c
 }
 
@@ -43,6 +44,8 @@ pub fn ssh_command(host: &str, remote_cmd: &[&str]) -> io::Result<Command> {
     c.arg("--");
     c.arg(host);
     c.args(remote_cmd);
+    // ssh reaches the agent socket through `SSH_AUTH_SOCK` (#1934).
+    crate::child_env::apply(&mut c, crate::child_env::ChildClass::Transport);
     Ok(c)
 }
 

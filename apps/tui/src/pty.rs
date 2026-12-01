@@ -6,7 +6,7 @@
 //! the same [`Pty`] boundary (`DEP-PTY`).
 //!
 //! `unsafe` is confined to this module. `forkpty` sets the child's controlling terminal up itself, so the
-//! child only needs an `execve`; the argv, environment and program-path `CString`s ([`child_env`], #1804) are
+//! child only needs an `execve`; the argv, environment and program-path `CString`s ([`execve`], #1804) are
 //! built in the PARENT before the fork so that nothing between fork and exec allocates (async-signal-safety:
 //! the editor may already be multi-threaded).
 
@@ -27,7 +27,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::term_grid::KeyModes;
 
-pub mod child_env;
+pub mod execve;
 
 /// Encode a key event as the bytes xterm sends on the child's stdin (F-011): printable chars (UTF-8),
 /// Enter/Tab/Backspace/Esc, `Ctrl-<key>` control codes, `Alt` as an ESC prefix (xterm `metaSendsEscape`),
@@ -269,13 +269,18 @@ impl UnixPty {
             .collect();
         // The child's own TERM, COLORTERM and nested marker (#1804), and the paths `execvp` would try for
         // `argv[0]` on the child's PATH: `execve` takes an explicit environment but searches no PATH.
-        let env = child_env::child_env(std::env::vars_os(), std::process::id());
+        let env = crate::child_env::build(
+            crate::child_env::ChildClass::Terminal {
+                pid: std::process::id(),
+            },
+            std::env::vars_os(),
+        );
         let path = env
             .iter()
             .find(|(k, _)| k == "PATH")
             .map(|(_, v)| v.as_os_str());
-        let c_progs = child_env::exec_candidates(std::ffi::OsStr::new(prog), path);
-        let c_env = child_env::envp(&env);
+        let c_progs = execve::exec_candidates(std::ffi::OsStr::new(prog), path);
+        let c_env = execve::envp(&env);
         let c_envp: Vec<*const libc::c_char> = c_env
             .iter()
             .map(|e| e.as_ptr())

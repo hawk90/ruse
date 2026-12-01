@@ -605,6 +605,8 @@ fn run(
     crate::child_signals::new_session(&mut command);
     // Default signal dispositions, not the ones ruse ignores (#1819).
     crate::child_signals::reset_in_child(&mut command);
+    // The user's own command: the editor's environment (#1934).
+    crate::child_env::apply(&mut command, crate::child_env::ChildClass::Shell);
     let spawned = command.spawn();
     // `command` still owns the parent's copies of the write end; drop them so the reader sees EOF once
     // the shell (and anything it started) has closed its output.

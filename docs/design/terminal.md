@@ -86,8 +86,8 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   queries, #1780) drops them silently. nvim queues without a bound (libuv), so it shows no such notice.
   `Drop` closes the queue and wakes the writer with the reader.
   `Pty` is a trait so a future Windows ConPTY impl (slice 3) slots in without touching the session.
-- **Child environment** (`apps/tui/src/pty/child_env.rs`, #1804): the child talks to the grid, not to the
-  terminal ruse runs in, so it does not inherit the outer `TERM` (`tmux-256color`, `xterm-kitty`, ...). As
+- **Child environment** (`apps/tui/src/child_env.rs`, `ChildClass::Terminal`; #1804, #1934): the child
+  talks to the grid, not to the terminal ruse runs in, so it does not inherit the outer `TERM` (`tmux-256color`, `xterm-kitty`, ...). As
   nvim 0.12.6 does for `:terminal` (`create_environment`, `eval/funcs.c`), it gets `TERM=xterm-256color`:
   the grid implements that entry's cursor, erase, insert/delete, scroll-region, alt-screen and 256-color
   SGR sequences, and the key encoder sends its keys. It gets `COLORTERM=truecolor` because the grid keeps
@@ -101,10 +101,12 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   instance). Migration from v0.2.7/v0.2.8, which set `RUSE=<pid>`: a script that tests `$RUSE` for nesting
   tests `$RUSE_PID`.
   `COLUMNS`, `LINES`, `TERMCAP` and `COLORFGBG` describe the outer terminal and are dropped, as nvim drops
-  them; every other variable is inherited. The one part of `xterm-256color` the grid does not implement
-  yet is mouse reporting (`kmous`); `indn`/`rin`, `smir`/`rmir`, `rep`, `flash` and `dim`/`blink`/`invis`
-  are covered (#1844, below). The environment, `KEY=VALUE` strings and the `PATH` candidates for
-  `argv[0]` are built before the fork; the child tries `execve` on each candidate in turn, as `execvp`
+  them; every other variable is inherited. The same builder gives every other child (`:!` and the filters,
+  the clipboard tools, the remote transport, language servers) the editor's environment unchanged; which
+  variables a language server should receive is still open (#1934). The one part of `xterm-256color` the
+  grid does not implement yet is mouse reporting (`kmous`); `indn`/`rin`, `smir`/`rmir`, `rep`, `flash` and
+  `dim`/`blink`/`invis` are covered (#1844, below). The environment, `KEY=VALUE` strings
+  (`apps/tui/src/pty/execve.rs`) and the `PATH` candidates for `argv[0]` are built before the fork; the child tries `execve` on each candidate in turn, as `execvp`
   would.
 - **Terminal state** (`apps/tui/src/term_buffer.rs`): a session-side `Terminal` owns the PTY, the receiver,
   a `ChunkParser` and a VT `Grid` with a **bounded** scrollback. `drain()` feeds pending output through the

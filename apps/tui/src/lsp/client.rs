@@ -49,8 +49,10 @@ impl LspClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        // A program started on the workspace's behalf; what its environment should hold is still open (#1934).
         crate::child_signals::reset_in_child(&mut command); // #1819
         super::process::own_group(&mut command); // #1923
+        crate::child_env::apply(&mut command, crate::child_env::ChildClass::Workspace);
         let server = Path::new(command.get_program())
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
