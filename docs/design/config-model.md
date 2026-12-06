@@ -272,7 +272,7 @@ for every core setting. Each entry declares `type`, `default`, `scope`, `merge`,
 optional `enum`/`min`/`max`, and a one-line `desc`. From it C-CONFIG derives, with **no manual upkeep**:
 
 - **Autocomplete** — key names + enum values + type hints in config files and the command line.
-- **Type-check** — a value of the wrong type / out-of-range int / non-enum string is rejected *for that key*
+- **Type-check** — a value of the wrong type / out-of-range int / non-enum string / list with an item that breaks the key's item rule is rejected *for that key*
   (falls back per Failure modes), not accepted silently.
 - **Deprecation** — a key marked `deprecated` (optionally `replaced_by`) warns and, where lossless, aliases
   to its replacement for a deprecation window (INV-ADDITIVE).
@@ -337,7 +337,7 @@ degrades locally.
 | Failure | Handling |
 |---------|----------|
 | Unknown key | Warn (`config.unknown_key`), keep the value opaque (may belong to a not-yet-active plugin), do not abort. |
-| Wrong type / out-of-range / non-enum | Reject **that key only**; fall back to the next lower layer's value, else the schema default; diagnostic `config.invalid_value`. |
+| Wrong type / out-of-range / non-enum / a list item that breaks the key's item rule | Reject **that key only** (a list is rejected whole); fall back to the next lower layer's value, else the schema default; diagnostic `config.invalid_value`. |
 | Malformed layer (parse error) | **Quarantine the whole layer** (mark inert), keep lower layers; diagnostic `config.layer_quarantined` with the parse location. |
 | Workspace sets a security-locked / out-of-scope key | Drop the entry, `config.locked_key_ignored` (CFG-LOCK-001). |
 | Untrusted workspace | Entire workspace layer inert until trust granted; `:inspect` shows it as `untrusted`. |
