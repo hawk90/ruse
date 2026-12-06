@@ -44,6 +44,14 @@ class TestPrCheckBotGate(unittest.TestCase):
         files = ["Cargo.lock", "apps/tui/Cargo.toml", "crates/core/Cargo.toml", "pyproject.toml", "rust-toolchain.toml"]
         self.assertEqual(_run(files, actor="renovate[bot]"), 0)
 
+    def test_trusted_bot_fuzz_lock_refresh_passes(self):
+        # The fuzz crate is a separate workspace: a lock refresh touches both locks (#2040).
+        files = ["Cargo.lock", "fuzz/Cargo.lock", "fuzz/Cargo.toml"]
+        self.assertEqual(_run(files, actor="renovate[bot]"), 0)
+
+    def test_trusted_bot_fuzz_target_source_still_fails(self):
+        self.assertEqual(_run(["fuzz/Cargo.lock", "fuzz/fuzz_targets/x.rs"], actor="renovate[bot]"), 1)
+
     def test_trusted_bot_manifest_and_source_still_fails(self):
         # The manifest exemption needs the WHOLE diff to be manifests.
         files = ["apps/tui/Cargo.toml", "apps/tui/src/main.rs"]
