@@ -218,7 +218,7 @@ impl EditorState {
         Want(WantKind::At {
             text: self.doc.text_arc(),
             pos: self.view.cursor,
-            ts: self.view.indent.tabs(),
+            ts: self.view.cell_rules(),
             tab_end,
             col: std::sync::OnceLock::new(),
         })

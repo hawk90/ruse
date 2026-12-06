@@ -234,12 +234,15 @@ pub(crate) fn render(
             text_rows,
         );
     }
-    paint_cmd_menus(&mut cur, cmd_menu, cmd_line, cols, cmd_row);
+    // `'display'` is global: every window holds the same `uhex`.
+    let uhex = wins.first().is_some_and(|w| w.uhex);
+    paint_cmd_menus(&mut cur, cmd_menu, cmd_line, (cols, cmd_row), uhex);
 
-    // The command line shows control chars as `^X` (a literal `<CR>` typed with `c_CTRL-V` is `^M`) and
-    // puts the terminal caret on its own caret, not at the end (F-026 line editor).
+    // The command line shows control chars as `^X` (`<xx>` under `uhex`; a literal `<CR>` typed with
+    // `c_CTRL-V` is `^M`) and puts the terminal caret on its own caret, not at the end (F-026 line editor).
     let cmd_shown = cmd_line.map(|(prefix, text, caret)| {
-        let (shown, col) = crate::input::display_with_caret(text, caret.unwrap_or(usize::MAX));
+        let (shown, col) =
+            crate::input::display_with_caret(text, caret.unwrap_or(usize::MAX), uhex);
         (format!("{prefix}{shown}"), col)
     });
     let last = paint_bottom(

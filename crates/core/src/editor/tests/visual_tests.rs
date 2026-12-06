@@ -1098,7 +1098,7 @@ mod blockwise_tests {
         // Geometry directly on explicit corners. Cols [1,3] over three rows; the middle line "x" ends at
         // col 1, so it contributes an empty range at its end.
         let b = b"abcd\nx\nefgh";
-        let block = block_geom(b, 3, 8, 4, false); // (row0,col3) .. (row2,col1)
+        let block = block_geom(b, 3, 8, crate::cells::CellRules::plain(4), false); // (row0,col3) .. (row2,col1)
         assert_eq!((block.lo, block.hi), (1, 3));
         assert_eq!(block.spans(), vec![(1, 4), (6, 6), (8, 11)]);
         assert_eq!(block.yank_text(b), b"bcd\n\nfgh");
@@ -1109,24 +1109,24 @@ mod blockwise_tests {
         // `a<Tab>bc` at ts=4: the tab covers cells 1-3. A corner on the tab takes all of it, so the block
         // over `abcdefgh` below is cells 1-3 (nvim v0.12.6 `jll<C-v>ky`: `\t` / `bcd`).
         let b = b"a\tbc\nabcdefgh";
-        let block = block_geom(b, 1, 7, 4, false);
+        let block = block_geom(b, 1, 7, crate::cells::CellRules::plain(4), false);
         assert_eq!((block.lo, block.hi, block.width()), (1, 3, 3));
         assert_eq!(block.yank_text(b), b"\t\nbcd");
         // A block edge inside the tab yanks its inside cells as spaces (`<C-v>jfby`: `a ` / `ab`).
-        let block = block_geom(b, 0, 6, 4, false);
+        let block = block_geom(b, 0, 6, crate::cells::CellRules::plain(4), false);
         assert_eq!((block.lo, block.hi), (0, 1));
         assert_eq!(block.yank_text(b), b"a \nab");
         let top = block.rows[0];
         assert_eq!((top.ds, top.de, top.in_r, top.out_r), (0, 2, 1, 2));
         // A wide char is two cells: `a宽bc` over `abcdefgh`, corners on `宽` and `c` → cells 1-2.
         let b = "a宽bc\nabcdefgh".as_bytes();
-        let block = block_geom(b, 1, 9, 4, false);
+        let block = block_geom(b, 1, 9, crate::cells::CellRules::plain(4), false);
         assert_eq!((block.lo, block.hi), (1, 2));
         assert_eq!(block.yank_text(b), "宽\nbc".as_bytes());
         // A line that ends before the block's left edge yanks as the block's width in spaces (Vim
         // `block_prep`: `is_short` with `endspaces = width`).
         let b = b"abcdef\na\nabcdef";
-        let block = block_geom(b, 2, 12, 4, false);
+        let block = block_geom(b, 2, 12, crate::cells::CellRules::plain(4), false);
         assert_eq!(block.yank_text(b), b"cd\n  \ncd");
     }
 
@@ -1135,52 +1135,59 @@ mod blockwise_tests {
     #[test]
     fn vcol_helpers_count_the_cells_nvim_draws() {
         let b = b"\xff\x01\xc2\x85a";
-        assert_eq!(vcols_at(b, 0, 8), (0, 3));
-        assert_eq!(vcols_at(b, 1, 8), (4, 5));
-        assert_eq!(vcols_at(b, 2, 8), (6, 9));
-        assert_eq!(vcols_at(b, 4, 8), (10, 10));
-        assert_eq!(line_cells(b, 0, 8), 11);
+        assert_eq!(vcols_at(b, 0, crate::cells::CellRules::plain(8)), (0, 3));
+        assert_eq!(vcols_at(b, 1, crate::cells::CellRules::plain(8)), (4, 5));
+        assert_eq!(vcols_at(b, 2, crate::cells::CellRules::plain(8)), (6, 9));
+        assert_eq!(vcols_at(b, 4, crate::cells::CellRules::plain(8)), (10, 10));
+        assert_eq!(line_cells(b, 0, crate::cells::CellRules::plain(8)), 11);
         let b = b"a\x80\xcc\x81b";
         assert_eq!(
-            vcols_at(b, 4, 8),
+            vcols_at(b, 4, crate::cells::CellRules::plain(8)),
             (5, 5),
             "the mark after <80> takes no cell"
         );
-        assert_eq!(line_cells(b, 0, 8), 6);
+        assert_eq!(line_cells(b, 0, crate::cells::CellRules::plain(8)), 6);
         assert_eq!(
-            text_cells(b"\xcc\x81", 8),
+            text_cells(b"\xcc\x81", crate::cells::CellRules::plain(8)),
             1,
             "a lone mark at a line start shows on a cell"
         );
         // A cut 3-byte char is one `<xx>` per byte.
-        assert_eq!(line_cells(b"\xea\xb0a", 0, 8), 9);
+        assert_eq!(
+            line_cells(b"\xea\xb0a", 0, crate::cells::CellRules::plain(8)),
+            9
+        );
     }
 
     #[test]
     fn vcol_helpers_round_trip_tabs_and_wide_chars() {
         let b = "\tx宽y".as_bytes();
-        assert_eq!(vcols_at(b, 0, 4), (0, 3));
-        assert_eq!(vcols_at(b, 1, 4), (4, 4));
-        assert_eq!(vcols_at(b, 2, 4), (5, 6));
-        assert_eq!(vcols_at(b, 5, 4), (7, 7));
+        assert_eq!(vcols_at(b, 0, crate::cells::CellRules::plain(4)), (0, 3));
+        assert_eq!(vcols_at(b, 1, crate::cells::CellRules::plain(4)), (4, 4));
+        assert_eq!(vcols_at(b, 2, crate::cells::CellRules::plain(4)), (5, 6));
+        assert_eq!(vcols_at(b, 5, crate::cells::CellRules::plain(4)), (7, 7));
         assert_eq!(
-            vcols_at(b, b.len(), 4),
+            vcols_at(b, b.len(), crate::cells::CellRules::plain(4)),
             (8, 8),
             "line end is the cell past the last char"
         );
-        assert_eq!(at_vcol(b, 0, 2, 4), 0, "a cell inside the tab is the tab");
         assert_eq!(
-            at_vcol(b, 0, 6, 4),
+            at_vcol(b, 0, 2, crate::cells::CellRules::plain(4)),
+            0,
+            "a cell inside the tab is the tab"
+        );
+        assert_eq!(
+            at_vcol(b, 0, 6, crate::cells::CellRules::plain(4)),
             2,
             "the second cell of the wide char is that char"
         );
         assert_eq!(
-            at_vcol(b, 0, 99, 4),
+            at_vcol(b, 0, 99, crate::cells::CellRules::plain(4)),
             5,
             "past the end stops on the last char"
         );
-        assert_eq!(line_cells(b, 0, 4), 8);
-        assert_eq!(text_cells(b"a\tb", 4), 5);
+        assert_eq!(line_cells(b, 0, crate::cells::CellRules::plain(4)), 8);
+        assert_eq!(text_cells(b"a\tb", crate::cells::CellRules::plain(4)), 5);
     }
 
     /// `<C-v>j` from the start of `text`, then `cmds`.

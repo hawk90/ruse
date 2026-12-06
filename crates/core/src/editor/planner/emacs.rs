@@ -221,7 +221,7 @@ fn emacs_yank(st: &EditorState, b: &[u8], cur: usize, count: u32) -> Plan {
         st.view.caret,
         false, // Emacs yank is not `gp` — normal cursor placement
         true,
-        st.view.indent.tabs(),
+        st.view.cell_rules(),
     );
     if !matches!(p.action, Action::Nop) {
         p.set_mark = Some(MarkWrite::Set(cur));

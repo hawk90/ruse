@@ -221,8 +221,8 @@ pub(super) fn paint_cmd_menus(
     cur: &mut screen::Screen,
     cmd_menu: &CmdMenu<'_>,
     cmd_line: Option<(char, &str, Option<usize>)>,
-    cols: u16,
-    text_rows: u16,
+    (cols, text_rows): (u16, u16),
+    uhex: bool,
 ) {
     // `c_CTRL-D` lists the matches in columns just above the command line (#613).
     if let Some(items) = cmd_menu.listing {
@@ -238,7 +238,7 @@ pub(super) fn paint_cmd_menus(
         // The entries align with the completed word's text, one cell right of the prompt glyph.
         let text_col = cmd_line.map_or(0, |(_, text, _)| {
             let head: String = text.chars().take(*col).collect();
-            crate::input::display_with_caret(&head, usize::MAX).1 + 1
+            crate::input::display_with_caret(&head, usize::MAX, uhex).1 + 1
         });
         paint_cmd_pum(
             cur,

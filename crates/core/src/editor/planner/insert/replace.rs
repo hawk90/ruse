@@ -5,7 +5,7 @@ use super::{
     auto_indents, edit, motion, next_boundary, nop, one, prev_boundary, prev_grapheme, BytePos,
     Command, Edit, EditorState, GroupHint, Mode, Plan,
 };
-use crate::cells::Tabs;
+use crate::cells::CellRules;
 use crate::editor::planner::MAX_PUT_BYTES;
 use crate::editor::{cluster_cells, Action};
 use crate::motion::{line_end, line_start};
@@ -138,7 +138,11 @@ fn replace_backspace(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint) ->
         return nop(c, st.view.mode);
     }
     let ls = line_start(b, cur);
-    let from = match st.view.indent.backspace(b, ls, cur, st.view.typed_space) {
+    let from = match st
+        .view
+        .indent
+        .backspace(b, ls, cur, st.view.typed_space, st.view.uhex)
+    {
         // A step that lands between two stops would retype spaces; that rare case takes one char.
         Some((from, 0)) => from,
         _ => prev_boundary(b, cur),
@@ -160,7 +164,7 @@ fn replace_backspace(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint) ->
         }
     }
     let to = if st.view.mode == Mode::VirtualReplace {
-        vreplace_unpad(b, ls, from, cur, &restored, st.view.indent.tabs())
+        vreplace_unpad(b, ls, from, cur, &restored, st.view.cell_rules())
     } else {
         cur
     };
@@ -177,7 +181,7 @@ fn replace_backspace(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint) ->
 }
 
 /// The cells `text` takes when it starts at virtual column `v`.
-fn cells_from(text: &[u8], v: usize, ts: Tabs) -> usize {
+fn cells_from(text: &[u8], v: usize, ts: CellRules) -> usize {
     let (mut i, mut at) = (0, v);
     while i < text.len() {
         let (j, w) = cluster_cells(text, i, text.len(), at, ts);
@@ -196,7 +200,7 @@ fn vreplace_unpad(
     from: usize,
     cur: usize,
     restored: &[u8],
-    ts: Tabs,
+    ts: CellRules,
 ) -> usize {
     let tab = b[from..cur].contains(&b'\t') || restored.contains(&b'\t');
     let v = if tab {
@@ -225,7 +229,7 @@ fn vreplace_span(
     le: usize,
     v: usize,
     typed: &[u8],
-    ts: Tabs,
+    ts: CellRules,
 ) -> (usize, usize) {
     let want = v + cells_from(typed, v, ts);
     let (mut end, mut at, mut pad) = (p, v, 0);
@@ -255,7 +259,7 @@ fn plan_virtual_replace_type(
     let typed = c.encode_utf8(&mut buf).as_bytes();
     let tn = typed.len();
     let (ls, le) = (line_start(b, cur), line_end(b, cur));
-    let ts = st.view.indent.tabs();
+    let ts = st.view.cell_rules();
     // The virtual column matters only to a tab, typed or taken: skip the scan from the line start without
     // one (a keystroke on a long line stays cheap).
     let (mut end, mut pad) = vreplace_span(b, cur, le, 0, typed, ts);
@@ -298,7 +302,7 @@ fn plan_virtual_replace_char(
     // trace can carry one: plan it as 1, like the other counted commands, so the loop below always runs
     // and the cursor arithmetic after it cannot underflow (#1347).
     let count = count.max(1);
-    let tabw = st.view.indent.tabs();
+    let tabw = st.view.cell_rules();
     let ls = line_start(b, cur);
     let le = line_end(b, cur);
     // Work on an owned copy of the whole line so tab virtual-column math sees the evolving text; positions

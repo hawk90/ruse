@@ -94,7 +94,12 @@ pub(super) fn settle(st: &mut EditorState, cmd: &Command, entry_mode: Mode, entr
             vcol: if tw == 0 {
                 0
             } else {
-                crate::motion::vcol_of(b, crate::motion::line_start(b, at), at, st.view.tabs()) + 1
+                crate::motion::vcol_of(
+                    b,
+                    crate::motion::line_start(b, at),
+                    at,
+                    st.view.cell_rules(),
+                ) + 1
             },
             rev: st.doc.revision(),
         },

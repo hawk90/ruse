@@ -220,6 +220,7 @@ impl View {
             keep_jumps: false,
             search_case: ViewOptions::DEFAULT.search_case,
             caret: ViewOptions::DEFAULT.caret,
+            uhex: ViewOptions::DEFAULT.uhex,
             changes: Vec::new(),
             dot_past_end: false,
             new_change: false,
@@ -606,6 +607,7 @@ impl View {
             format: self.format.clone(),
             search_case: self.search_case,
             caret: self.caret,
+            uhex: self.uhex,
         }
     }
 
@@ -616,6 +618,7 @@ impl View {
         self.format = o.format;
         self.search_case = o.search_case;
         self.caret = o.caret;
+        self.uhex = o.uhex;
     }
 
     /// The values of every option the core reads while editing (`ic`, `scs`, `sw`, `ts`, `et`, `tw`, and
@@ -653,6 +656,13 @@ impl View {
     #[must_use]
     pub fn tabs(&self) -> Tabs {
         self.indent.tabs()
+    }
+
+    /// How this View counts a line's cells: its tab stops and `'display'` `uhex` (#1640). Every core
+    /// virtual column (`|`, `j`/`k`, blockwise Visual, `gR`) is measured with these.
+    #[must_use]
+    pub fn cell_rules(&self) -> crate::cells::CellRules {
+        crate::cells::CellRules::new(self.indent.tabs(), self.uhex)
     }
 
     /// This View's effective `'shiftwidth'` in columns (`editor.shift_width`, `:set shiftwidth`): one indent
@@ -712,7 +722,7 @@ impl View {
 
     fn c_env(&self, cino: cindent::CinOptions) -> cindent::CEnv<'_> {
         cindent::CEnv {
-            ts: self.indent.tabs(),
+            ts: self.cell_rules(),
             cino,
             cinwords: &self.format.cinwords,
             cinscopedecls: &self.format.cinscopedecls,
@@ -882,7 +892,7 @@ impl View {
                     bytes,
                     self.anchor?,
                     self.cursor,
-                    self.indent.tabs(),
+                    self.cell_rules(),
                     self.curswant == MAXCOL,
                 )
                 .spans()
@@ -910,7 +920,7 @@ impl View {
                 bytes,
                 anchor,
                 cur,
-                self.indent.tabs(),
+                self.cell_rules(),
                 self.curswant == MAXCOL,
             )
             .yank_text(bytes),

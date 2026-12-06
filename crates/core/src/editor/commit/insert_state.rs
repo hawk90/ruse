@@ -197,7 +197,7 @@ pub(super) fn track_insert_start(
         let ls = line_start(b, st.view.cursor);
         st.view.insstart_line = Some((
             crate::pos::raw::line_of(b, st.view.cursor),
-            range::line_cells(b, ls, st.view.indent.tabs()),
+            range::line_cells(b, ls, st.view.cell_rules()),
         ));
         st.view.insert_jumped = false;
     } else if st.doc.revision() != entry_rev {
@@ -244,7 +244,7 @@ pub(super) fn select_replace_start(
     line.extend_from_slice(b.get(st.view.cursor..line_end(b, at)).unwrap_or_default());
     st.view.insstart_line = Some((
         crate::pos::raw::line_of(b, at),
-        range::text_cells(&line, st.view.indent.tabs()),
+        range::text_cells(&line, st.view.cell_rules()),
     ));
     if !st.view.keep_jumps {
         if let Some(dot) = st.view.changes.last_mut() {

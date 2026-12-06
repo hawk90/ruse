@@ -5,7 +5,7 @@
 //! `pub(crate)` (the `planner/` modules' `use super::{..}` imports and `View::{selection_span,block_spans}`
 //! resolve these names through that re-export).
 
-use crate::cells::Tabs;
+use crate::cells::CellRules;
 use crate::command::ForcedWise;
 use crate::motion::{self, line_end, line_start, next_boundary, prev_boundary, Motion};
 
@@ -226,7 +226,7 @@ pub(crate) fn op_landing(
     m: Motion,
     count: u32,
     curswant: &super::Want,
-    ts: Tabs,
+    ts: CellRules,
     yank: bool,
 ) -> usize {
     match m {
@@ -346,7 +346,7 @@ pub(crate) fn forced_span(
     count: u32,
     wise: ForcedWise,
     curswant: &super::Want,
-    ts: Tabs,
+    ts: CellRules,
 ) -> OpSpan {
     let plain = op_span_full(b, cur, m, count);
     let whole = |lo: usize, hi: usize| {
@@ -487,12 +487,18 @@ pub(crate) fn selection_range(
 
 /// One display cluster at byte `i` of a line ending at `le`, starting at virtual column `v`: its end byte
 /// and its width in cells. A grapheme cluster is one cell run (a combining mark rides on its base); a
-/// `<Tab>` reaches the next multiple of `ts`; anything else takes the cells the renderer paints it in
-/// ([`crate::cells`], #1251): `<ff>` for a byte that is not UTF-8, `^A` for a control char, else its base
-/// char's terminal width, at least 1.
-pub(crate) fn cluster_cells(b: &[u8], i: usize, le: usize, v: usize, ts: Tabs) -> (usize, usize) {
+/// `<Tab>` reaches the next tab stop of `rules`; anything else takes the cells the renderer paints it in
+/// ([`crate::cells`], #1251): `<ff>` for a byte that is not UTF-8, `^A` for a control char (`<01>` under
+/// `'display'` `uhex`, #1640), else its base char's terminal width, at least 1.
+pub(crate) fn cluster_cells(
+    b: &[u8],
+    i: usize,
+    le: usize,
+    v: usize,
+    rules: CellRules,
+) -> (usize, usize) {
     if b[i] == b'\t' {
-        return (i + 1, ts.padding(v));
+        return (i + 1, rules.tabs.padding(v));
     }
     // A printable ASCII char not followed by a combining mark is one cell: skip the line-wide grapheme scan,
     // which made walking a long line quadratic (the wanted column is measured after every command, #1090).
@@ -507,7 +513,7 @@ pub(crate) fn cluster_cells(b: &[u8], i: usize, le: usize, v: usize, ts: Tabs) -
                 && i > 0
                 && b[i - 1] >= 0x80
                 && motion::char_len_at(b, motion::prev_boundary(b, i)).is_none();
-            crate::cells::text_cells(s, after_invalid, false)
+            rules.text_cells(s, after_invalid)
         }
         Err(_) => crate::cells::INVALID_BYTE_CELLS,
     };
@@ -574,8 +580,7 @@ fn no_prepend(c: char) -> bool {
 
 /// The virtual columns `[start, end]` (inclusive) the cluster at `pos` covers on its line; at the line end
 /// (no char there) both are the column just past the line's last cell, as Vim's `getvvcol` reports on NUL.
-pub(crate) fn vcols_at(b: &[u8], pos: usize, ts: impl Into<Tabs>) -> (usize, usize) {
-    let ts: Tabs = ts.into();
+pub(crate) fn vcols_at(b: &[u8], pos: usize, ts: CellRules) -> (usize, usize) {
     let ls = line_start(b, pos);
     let le = line_end(b, ls);
     let (mut i, mut v) = (ls, 0);
@@ -591,14 +596,12 @@ pub(crate) fn vcols_at(b: &[u8], pos: usize, ts: impl Into<Tabs>) -> (usize, usi
 }
 
 /// The cells a whole line (from `ls`) spans: the virtual column just past its last character.
-pub(crate) fn line_cells(b: &[u8], ls: usize, ts: impl Into<Tabs>) -> usize {
-    let ts: Tabs = ts.into();
+pub(crate) fn line_cells(b: &[u8], ls: usize, ts: CellRules) -> usize {
     vcols_at(b, line_end(b, ls), ts).0
 }
 
 /// The cells `text` spans when laid out from column 0 (a register row's width).
-pub(crate) fn text_cells(text: &[u8], ts: impl Into<Tabs>) -> usize {
-    let ts: Tabs = ts.into();
+pub(crate) fn text_cells(text: &[u8], ts: CellRules) -> usize {
     let (mut i, mut v) = (0, 0);
     while i < text.len() {
         let (j, w) = cluster_cells(text, i, text.len(), v, ts);
@@ -611,8 +614,7 @@ pub(crate) fn text_cells(text: &[u8], ts: impl Into<Tabs>) -> usize {
 /// The byte of the character covering virtual column `vcol` on the line starting at `ls` — Vim's
 /// `coladvance` in Normal/Visual: past the last character it stops ON that last character (an empty line
 /// gives its start).
-pub(crate) fn at_vcol(b: &[u8], ls: usize, vcol: usize, ts: impl Into<Tabs>) -> usize {
-    let ts: Tabs = ts.into();
+pub(crate) fn at_vcol(b: &[u8], ls: usize, vcol: usize, ts: CellRules) -> usize {
     let le = line_end(b, ls);
     let (mut i, mut v) = (ls, 0);
     let mut last = ls;
@@ -632,8 +634,7 @@ pub(crate) fn at_vcol(b: &[u8], ls: usize, vcol: usize, ts: impl Into<Tabs>) -> 
 /// `ls` — Vim's `coladvance`: the character covering that cell (a `<Tab>` or a wide char spans several), or
 /// the line end when the line is shorter or `want` is [`MAXCOL`]. The caller pulls a Normal-mode caret off
 /// the line end (#1090).
-pub(crate) fn want_col(b: &[u8], ls: usize, want: usize, ts: impl Into<Tabs>) -> usize {
-    let ts: Tabs = ts.into();
+pub(crate) fn want_col(b: &[u8], ls: usize, want: usize, ts: CellRules) -> usize {
     let le = line_end(b, ls);
     let (mut i, mut v) = (ls, 0);
     while i < le {
@@ -650,8 +651,7 @@ pub(crate) fn want_col(b: &[u8], ls: usize, want: usize, ts: impl Into<Tabs>) ->
 /// The wanted column (`curswant`) a caret at `pos` sets: its virtual column. On a `<Tab>` an on-char caret
 /// (`tab_end`: Normal, or Visual at or past the anchor) stands on the tab's LAST cell, as Vim draws and
 /// counts it (`getvcol`'s cursor column); otherwise the first (#1090).
-pub(crate) fn wanted_vcol(b: &[u8], pos: usize, ts: impl Into<Tabs>, tab_end: bool) -> usize {
-    let ts: Tabs = ts.into();
+pub(crate) fn wanted_vcol(b: &[u8], pos: usize, ts: CellRules, tab_end: bool) -> usize {
     let (s, e) = vcols_at(b, pos, ts);
     if tab_end && b.get(pos) == Some(&b'\t') {
         e
@@ -745,7 +745,7 @@ impl Block {
 }
 
 /// The slice of the line at `ls` that the block `lo..=hi` covers (see [`BlockRow`]).
-pub(crate) fn block_row(b: &[u8], ls: usize, lo: usize, hi: usize, ts: Tabs) -> BlockRow {
+pub(crate) fn block_row(b: &[u8], ls: usize, lo: usize, hi: usize, ts: CellRules) -> BlockRow {
     let le = line_end(b, ls);
     let mut r = BlockRow {
         ls,
@@ -822,10 +822,9 @@ pub(crate) fn block_geom(
     b: &[u8],
     anchor: usize,
     cursor: usize,
-    ts: impl Into<Tabs>,
+    ts: CellRules,
     to_eol: bool,
 ) -> Block {
-    let ts: Tabs = ts.into();
     let (a0, a1) = vcols_at(b, anchor, ts);
     let (c0, c1) = vcols_at(b, cursor, ts);
     let hi = if to_eol { MAXCOL } else { a1.max(c1) };
@@ -847,7 +846,7 @@ pub(crate) fn block_at(
     cursor: usize,
     width: usize,
     height: usize,
-    ts: Tabs,
+    ts: CellRules,
     to_eol: bool,
 ) -> Block {
     let lo = vcols_at(b, cursor, ts).0;
@@ -863,7 +862,7 @@ pub(crate) fn block_at(
 }
 
 /// The rows of the block `lo..=hi` on every line from the one holding `top` down to the one holding `bot`.
-fn block_from(b: &[u8], top: usize, bot: usize, lo: usize, hi: usize, ts: Tabs) -> Block {
+fn block_from(b: &[u8], top: usize, bot: usize, lo: usize, hi: usize, ts: CellRules) -> Block {
     let bot_ls = line_start(b, bot);
     let mut rows = Vec::new();
     let mut rs = line_start(b, top);
@@ -953,19 +952,23 @@ mod grapheme_end_tests {
         let b = line.as_bytes();
         let stops: Vec<String> = (1..=64).map(|n| (n % 7 + 2).to_string()).collect();
         for (name, tabs) in [
-            ("ts=8", Tabs::uniform(8)),
+            ("ts=8", crate::cells::Tabs::uniform(8)),
             (
                 "vts=4,8",
-                Tabs::new(8, crate::cells::VarStops::parse("4,8").unwrap()),
+                crate::cells::Tabs::new(8, crate::cells::VarStops::parse("4,8").unwrap()),
             ),
             (
                 "vts=64 stops",
-                Tabs::new(8, crate::cells::VarStops::parse(&stops.join(",")).unwrap()),
+                crate::cells::Tabs::new(
+                    8,
+                    crate::cells::VarStops::parse(&stops.join(",")).unwrap(),
+                ),
             ),
         ] {
             let t = std::time::Instant::now();
-            let cells = line_cells(b, 0, tabs);
-            let mid = want_col(b, 0, cells / 2, tabs);
+            let rules = CellRules::new(tabs, false);
+            let cells = line_cells(b, 0, rules);
+            let mid = want_col(b, 0, cells / 2, rules);
             println!(
                 "{name}: line_cells + want_col over 300k bytes: {:?}",
                 t.elapsed()

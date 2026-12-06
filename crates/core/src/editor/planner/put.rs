@@ -32,7 +32,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Pla
             st.view.caret,
             *move_after,
             true,
-            st.view.indent.tabs(),
+            st.view.cell_rules(),
         ),
         // `zp` / `zP` — `p` / `P`, but a block's short rows get no trailing spaces (nvim `PUT_BLOCK_INNER`).
         Command::PasteBlockInner { after, count } => paste(
@@ -45,7 +45,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Pla
             st.view.caret,
             false,
             false,
-            st.view.indent.tabs(),
+            st.view.cell_rules(),
         ),
         // `]p`/`[p` — indent-adjusting paste. For a linewise register, reindent its lines to the current
         // line's indent before pasting; a charwise/blockwise register pastes unchanged (Vim `]p` = `p`).
@@ -73,7 +73,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Pla
                     st.view.caret,
                     false,
                     true,
-                    st.view.indent.tabs(),
+                    st.view.cell_rules(),
                 )
             } else {
                 paste(
@@ -86,7 +86,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Pla
                     st.view.caret,
                     false,
                     true,
-                    st.view.indent.tabs(),
+                    st.view.cell_rules(),
                 )
             }
         }
@@ -140,7 +140,7 @@ pub(super) fn plan_paste_selection(
     let (Some(kind), Some(anchor)) = (st.view.mode.selection(), st.view.anchor) else {
         return nop(cur, Mode::Normal);
     };
-    let ts = st.view.indent.tabs();
+    let ts = st.view.cell_rules();
     let reg = st.view.registers.get(st.view.pending_register).clone();
     // 1. The delete: its edits, the captured text, and where the cursor sits afterwards. The emptied
     //    buffer's line is no text to delete.
@@ -218,7 +218,7 @@ fn delete_selection(
     kind: SelectKind,
     anchor: usize,
     cur: usize,
-    ts: Tabs,
+    ts: crate::cells::CellRules,
     to_eol: bool,
 ) -> SelectionDelete {
     match kind {
@@ -307,7 +307,7 @@ struct SelectionPut<'a> {
     caret: CaretGravity,
     /// `gp`/`gP`: the cursor rests just after the put text.
     move_after: bool,
-    ts: Tabs,
+    ts: crate::cells::CellRules,
 }
 
 /// What a [`SelectionPut`] leaves: the text after the put, the cursor, and the put's change marks `'[`
@@ -558,7 +558,7 @@ fn paste_block(
     count: usize,
     pad: bool,
     move_after: bool,
-    ts: Tabs,
+    ts: crate::cells::CellRules,
 ) -> Plan {
     let units: Vec<&[u8]> = reg.text().split(|&c| c == b'\n').collect();
     let block_width = reg.block_width();
@@ -693,7 +693,7 @@ pub(super) fn paste(
     gravity: CaretGravity,
     move_after: bool,
     pad_block: bool,
-    ts: Tabs,
+    ts: crate::cells::CellRules,
 ) -> Plan {
     let nop = nop(cur, mode);
     if reg.is_empty() {

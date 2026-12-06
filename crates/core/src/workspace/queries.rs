@@ -97,7 +97,7 @@ impl Workspace {
         let pane = self.focused();
         let b = pane.doc.bytes();
         let cur = pane.view.cursor().0.min(b.len());
-        let tabw = pane.view.tabs();
+        let tabw = pane.view.cell_rules();
         let vcol = crate::editor::vcols_at(b, cur, tabw).0;
         // The adjacent row. `checked_sub` guards "no line above" on the first line; a row past the last
         // line resolves to an empty slice below, which yields no char (so "no line below" also → None).

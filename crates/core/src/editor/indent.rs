@@ -10,7 +10,7 @@
 
 use super::MAX_PUT_BYTES;
 use super::{IndentConfig, IndentStyle};
-use crate::cells::Tabs;
+use crate::cells::{CellRules, Tabs};
 use crate::pos::raw::{line_end, line_start};
 
 /// `'cinwords'` at its nvim default: the keywords after which `'smartindent'` indents the next line.
@@ -378,7 +378,7 @@ impl IndentConfig {
     /// A real tab unless `'expandtab'`, `'softtabstop'` or `'smarttab'` in the indent (at a shiftwidth
     /// unlike the tabstop) asks for columns; then spaces to the next stop, which `noexpandtab` turns back
     /// into tabs over the whitespace run before the caret.
-    pub(super) fn tab(self, b: &[u8], ls: usize, cur: usize) -> (usize, Vec<u8>) {
+    pub(super) fn tab(self, b: &[u8], ls: usize, cur: usize, uhex: bool) -> (usize, Vec<u8>) {
         let ts = self.tabs();
         let sw = self.shift_width();
         let smart = self.smarttab && b[ls..cur].iter().all(|&c| is_white(c));
@@ -392,7 +392,7 @@ impl IndentConfig {
         if !et && !(smart && ts_ne_sw) && !self.soft_tabs_on() {
             return (cur, vec![b'\t']);
         }
-        let vcol = crate::motion::vcol_of(b, ls, cur, ts);
+        let vcol = crate::motion::vcol_of(b, ls, cur, CellRules::new(ts, uhex));
         let pad = if smart {
             sw - vcol % sw
         } else if self.soft_tabs_on() {
@@ -408,7 +408,7 @@ impl IndentConfig {
         while from > ls && is_white(b[from - 1]) {
             from -= 1;
         }
-        let mut v = crate::motion::vcol_of(b, ls, from, ts);
+        let mut v = crate::motion::vcol_of(b, ls, from, CellRules::new(ts, uhex));
         let mut run = Vec::new();
         while v + ts.padding(v) <= want {
             run.push(b'\t');
@@ -428,6 +428,7 @@ impl IndentConfig {
         ls: usize,
         cur: usize,
         typed_space: bool,
+        uhex: bool,
     ) -> Option<(usize, usize)> {
         if cur <= ls {
             return None;
@@ -439,7 +440,7 @@ impl IndentConfig {
         if !(smart || (soft && (prev == b'\t' || (prev == b' ' && !typed_space)))) {
             return None;
         }
-        let vcol = crate::motion::vcol_of(b, ls, cur, ts);
+        let vcol = crate::motion::vcol_of(b, ls, cur, CellRules::new(ts, uhex));
         let want = if smart {
             let sw = self.shift_width();
             (vcol - 1) / sw * sw
@@ -449,7 +450,7 @@ impl IndentConfig {
         let (mut from, mut v) = (cur, vcol);
         while v > want && from > ls && is_white(b[from - 1]) {
             from -= 1;
-            v = crate::motion::vcol_of(b, ls, from, ts);
+            v = crate::motion::vcol_of(b, ls, from, CellRules::new(ts, uhex));
         }
         if from == cur {
             return None;

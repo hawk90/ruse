@@ -6,7 +6,9 @@
 use super::{beep, edit, hspace_end, indent_cols, mark_line_target, nop, one, MAX_PUT_BYTES};
 use crate::editor::{format, op_landing, want_col, MarkAt, MarkCol, OpMarks, MAXCOL};
 use crate::motion::{self, line_end, line_start, next_grapheme};
-use crate::{BytePos, Command, Edit, EditList, EditorState, GroupHint, Mode, Motion, Plan, Tabs};
+use crate::{
+    BytePos, CellRules, Command, Edit, EditList, EditorState, GroupHint, Mode, Motion, Plan,
+};
 
 /// Plan a `[count]J` / `[count]gJ` join (nvim's `do_join`). `count` joins `count-1` seams (Vim: `J`/`2J` =
 /// one join, `3J` = two), leaving the cursor on the LAST join. `J` strips the next line's leading blanks
@@ -395,7 +397,7 @@ pub(super) fn plan_reindent(
         // 'indentexpr' is set (#1163).
         let fc = &st.view.format;
         let e = super::cindent::CEnv {
-            ts: ind.tabs(),
+            ts: st.view.cell_rules(),
             cino: super::cindent::CinOptions::parse(&fc.cinoptions, ind.shift_width()),
             cinwords: &fc.cinwords,
             cinscopedecls: &fc.cinscopedecls,
@@ -417,13 +419,13 @@ fn reindented_cursor(st: &EditorState, indent: &[u8], text: &[u8]) -> usize {
     }
     let mut line = indent.to_vec();
     line.extend_from_slice(text);
-    line_col_cursor(&line, st.view.curswant.get(), st.view.indent.tabs())
+    line_col_cursor(&line, st.view.curswant.get(), st.view.cell_rules())
 }
 
 /// The byte offset in `line` (one line's bytes, no newline) of a Normal-mode cursor at the wanted column
 /// `want` (Vim's `coladvance`): the char covering that virtual column, the last char past the end or at
 /// [`MAXCOL`], `0` on an empty line.
-fn line_col_cursor(line: &[u8], want: usize, ts: Tabs) -> usize {
+fn line_col_cursor(line: &[u8], want: usize, ts: CellRules) -> usize {
     let last = || motion::prev_grapheme(line, line.len());
     if line.is_empty() {
         0
@@ -460,7 +462,7 @@ pub(in crate::editor) fn refused_linewise_cursor(
 ) -> Option<usize> {
     let b = st.bytes();
     let cur = st.view.cursor;
-    let ts = st.view.indent.tabs();
+    let ts = st.view.cell_rules();
     let start = if st.view.mode.selection().is_some() {
         line_start(b, st.view.anchor?.min(cur))
     } else {
@@ -557,7 +559,7 @@ pub(super) fn plan_shift_times(
         let (_, old_ws) = indent_cols(&b[first_ls..first_le], st.view.indent.tabs());
         let mut line = first_new_ws;
         line.extend_from_slice(&b[first_ls + old_ws..first_le]);
-        first_ls + line_col_cursor(&line, st.view.curswant.get(), st.view.indent.tabs())
+        first_ls + line_col_cursor(&line, st.view.curswant.get(), st.view.cell_rules())
     };
 
     // nvim's `op_shift` marks the lines whatever it changed (#1302): `'[` on the first line (at column 0

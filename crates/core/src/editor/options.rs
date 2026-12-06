@@ -235,6 +235,8 @@ pub(crate) struct ViewOptions {
     pub(super) format: FormatConfig,
     pub(super) search_case: SearchCase,
     pub(super) caret: CaretGravity,
+    /// `'display'` `uhex` (#1640).
+    pub(super) uhex: bool,
 }
 
 impl ViewOptions {
@@ -279,6 +281,7 @@ impl ViewOptions {
             wrap: true,
         },
         caret: CaretGravity::OnChar,
+        uhex: false,
     };
 
     /// Set one `:set` option, clamped as [`EditorState::set_option`](super::EditorState::set_option) documents.
@@ -401,6 +404,11 @@ impl ViewOptions {
     /// Set the caret gravity (D-050).
     pub(crate) fn set_caret(&mut self, caret: CaretGravity) {
         self.caret = caret;
+    }
+
+    /// Set `'display'` `uhex` (#1640).
+    pub(crate) fn set_uhex(&mut self, uhex: bool) {
+        self.uhex = uhex;
     }
 }
 
