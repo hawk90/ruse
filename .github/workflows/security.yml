@@ -45,7 +45,7 @@ jobs:
       - if: steps.detect.outputs.run == '0'
         run: echo "No dependency manifest change in this PR — rustsec deferred to the weekly scan."
       - if: steps.detect.outputs.have == '1' && steps.detect.outputs.run == '1'
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-audit@0.23.0
       - if: steps.detect.outputs.have == '1' && steps.detect.outputs.run == '1'
