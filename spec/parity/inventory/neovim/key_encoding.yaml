@@ -7,8 +7,8 @@ version: 1
 generated: true
 generator: tools/parity/extract_neovim.py
 upstream: neovim
-revision: 779c36969e31080503be2dfccbcc3f999e289606
-version_label: v0.12.6
+revision: 96097f57c767ade032da024a1be55686e8c4badd
+version_label: v0.12.7
 surface: key_encoding
 source_of_record: 'S: src/nvim/tui/input.h'
 items:
@@ -37,5 +37,6 @@ items:
   attestation:
   - S
   status: targeted
-  note: F-010 TERM-KBD-3 — xterm modifyOtherKeys (XTMODKEYS); not requested until the input parser decodes its `CSI 27;mods;code~` keys (#772), so xterm and tmux stay on the legacy encoding
+  note: F-010 TERM-KBD-3 — xterm modifyOtherKeys (XTMODKEYS); not requested until the input parser decodes its `CSI 27;mods;code~`
+    keys (#772), so xterm and tmux stay on the legacy encoding
   family: FAM-TERMINAL-CAPABILITY

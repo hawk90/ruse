@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import json
 import os
 import sys
 from collections import Counter
@@ -134,8 +135,10 @@ def build(ups_doc: dict, inventories: dict) -> dict:
     out["oracles"] = {k: {"status": v.get("status"),
                           "hazards": len(v.get("hazards") or [])} for k, v in sorted(oracles.items())}
     try:
+        # The corpus is JSON (a subset of YAML 1.2); PyYAML refuses the C1 control characters some
+        # fixtures carry, so it is read as what it is.
         with open(repo.path("tests/parity/vim/fixtures/corpus.yaml"), encoding="utf-8") as fh:
-            corpus = yaml.safe_load(fh) or {}
+            corpus = json.load(fh) or {}
         n_fixtures = len(corpus.get("fixtures") or [])
     except FileNotFoundError:
         n_fixtures = 0
