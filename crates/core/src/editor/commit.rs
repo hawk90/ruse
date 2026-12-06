@@ -38,6 +38,19 @@ fn is_text_entry(mode: Mode) -> bool {
     matches!(mode, Mode::Insert | Mode::Replace | Mode::VirtualReplace)
 }
 
+/// The text-entry commands that splice text at the caret in one step, and change nothing when the text is
+/// empty (#2018).
+fn splices_text(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::InsertRegister(_)
+            | Command::InsertEval(_)
+            | Command::InsertPaste(_)
+            | Command::ReplacePaste(_)
+            | Command::EmacsPaste(_)
+    )
+}
+
 /// The `'>`-side end of a Visual area left with the cursor at `cursor`: where the cursor is, except that a
 /// charwise or blockwise area whose cursor last moved with `curswant` at MAXCOL (`v$`, `$vj`;
 /// [`View::visual_eol`]) ends one past its line's last char, where nvim's Visual cursor rests
@@ -664,6 +677,12 @@ fn apply_command_here(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
     drop_opened_line_undo(st, cmd, entry_rev);
     // `CTRL-G U` + `<Left>`/`<Right>` moves without starting a new undo group.
     if matches!(cmd, Command::InsertCaretStep { .. }) {
+        st.view.last_was_edit = entry_was_edit;
+    }
+    // A text-entry splice that inserts nothing (`i_CTRL-R` of an empty register, an `i_CTRL-R_=` with an
+    // empty result, an empty paste) keeps the undo step going: nvim's `insert_reg` / `ins_eval` change
+    // nothing and leave `ins_need_undo` alone, so the text typed after it joins the same step (#2018).
+    if is_text_entry(entry_mode) && splices_text(cmd) && st.doc.revision() == entry_rev {
         st.view.last_was_edit = entry_was_edit;
     }
     // `i_CTRL-O` ended the Insert (nvim's `ins_esc`, #2009): a block session it closed is gone, and the

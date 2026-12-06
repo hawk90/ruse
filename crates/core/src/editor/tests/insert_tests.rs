@@ -706,6 +706,66 @@ mod insert_entry_tests {
             "only the valid expression inserted text"
         );
     }
+
+    /// `cmds` run on `initial`, then one `u`: the text it leaves (#2018).
+    fn after_one_undo(initial: &str, cmds: &[Command]) -> String {
+        let mut st = run(initial, cmds);
+        apply_command(&mut st, &Command::EnterNormal);
+        apply_command(&mut st, &Command::Undo);
+        text(&st)
+    }
+
+    fn typed_around(splice: Command) -> Vec<Command> {
+        vec![
+            Command::EnterInsert,
+            Command::InsertChar('a'),
+            Command::InsertChar('b'),
+            splice,
+            Command::InsertChar('x'),
+            Command::InsertChar('y'),
+        ]
+    }
+
+    #[test]
+    fn an_empty_splice_keeps_the_insert_undo_step() {
+        // nvim v0.12.6: `iab<C-r>9xy<Esc>u` with `"9` empty restores the text in one `u`; so does an
+        // `i_CTRL-R_=` whose result is empty, and an empty paste (#2018).
+        for splice in [
+            Command::InsertRegister('9'),
+            Command::InsertEval(String::new()),
+            Command::InsertEval("1 +".into()),
+            Command::InsertPaste(String::new()),
+        ] {
+            assert_eq!(
+                after_one_undo("é漢\n", &typed_around(splice.clone())),
+                "é漢\n",
+                "{splice:?} split the undo step"
+            );
+        }
+        // `O<C-r>9xy<Esc>u`: the opened line and the typed text are one step.
+        let open = [
+            Command::OpenAbove,
+            Command::InsertRegister('9'),
+            Command::InsertChar('x'),
+            Command::InsertChar('y'),
+        ];
+        assert_eq!(after_one_undo("abc\n", &open), "abc\n");
+    }
+
+    #[test]
+    fn an_empty_splice_after_ctrl_g_u_still_breaks() {
+        // nvim v0.12.6: `iab<C-g>u<C-r>9xy<Esc>u` undoes only "xy"; the empty splice keeps the break.
+        let cmds = [
+            Command::EnterInsert,
+            Command::InsertChar('a'),
+            Command::InsertChar('b'),
+            Command::BreakUndo,
+            Command::InsertRegister('9'),
+            Command::InsertChar('x'),
+            Command::InsertChar('y'),
+        ];
+        assert_eq!(after_one_undo("c\n", &cmds), "abc\n");
+    }
 }
 
 #[cfg(test)]
