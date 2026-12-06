@@ -222173,6 +222173,251 @@
         "failed": false,
         "mode": "n"
       }
+    },
+    {
+      "name": "i2018_open_above_empty_reg",
+      "lines": [
+        "abc"
+      ],
+      "keys": "O<C-r>9xy<Esc>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "xy",
+          "abc"
+        ],
+        "cursor": [
+          1,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "undo": [
+          [
+            "abc"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2018_insert_empty_reg_mid",
+      "lines": [
+        "abc"
+      ],
+      "keys": "iab<C-r>9xy<Esc>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "abxyabc"
+        ],
+        "cursor": [
+          1,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "undo": [
+          [
+            "abc"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2018_count_open_above_empty_reg",
+      "lines": [
+        "abc"
+      ],
+      "keys": "5O<C-r>9xy<Esc>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "xy",
+          "xy",
+          "xy",
+          "xy",
+          "xy",
+          "abc"
+        ],
+        "cursor": [
+          5,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "undo": [
+          [
+            "abc"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2018_count_open_above_empty_reg_last",
+      "lines": [
+        "abc"
+      ],
+      "keys": "5Oxy<C-r>9<Esc>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "xy",
+          "xy",
+          "xy",
+          "xy",
+          "xy",
+          "abc"
+        ],
+        "cursor": [
+          5,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "undo": [
+          [
+            "abc"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2018_insert_empty_eval",
+      "lines": [
+        "abc"
+      ],
+      "keys": "iab<C-r>=<CR>xy<Esc>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "abxyabc"
+        ],
+        "cursor": [
+          1,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "undo": [
+          [
+            "abc"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2018_insert_empty_reg_multibyte",
+      "lines": [
+        "漢字é"
+      ],
+      "keys": "a<C-r>9ü<C-r>9<Esc>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "漢ü字é"
+        ],
+        "cursor": [
+          1,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "undo": [
+          [
+            "漢字é"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "i2018_ctrl_g_u_still_breaks",
+      "lines": [
+        "abc"
+      ],
+      "keys": "iab<C-g>u<C-r>9xy<Esc>",
+      "setup": "let &undolevels = &undolevels",
+      "expect": {
+        "text": [
+          "abxyabc"
+        ],
+        "cursor": [
+          1,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "undo": [
+          [
+            "ababc"
+          ],
+          [
+            "abc"
+          ]
+        ]
+      }
     }
   ]
 }

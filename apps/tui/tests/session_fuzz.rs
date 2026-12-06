@@ -407,3 +407,25 @@ fn a_block_change_replicates_at_ctrl_o_and_undoes_apart_from_the_resumed_insert(
     h.keys("u");
     assert_eq!(h.text(), "0abc\n0abc\n0abc");
 }
+
+/// #2018, the `key_session` fuzzer's input decoded: `w99"h99O99<C-r>9?$9<Esc>` on the hard text (the
+/// harness drops a third count digit). `"9` is empty, so each of the 9801 repeats of the Insert body began
+/// a new undo step at the empty `<C-r>9`, past 'undolevels' (1000), and a full undo no longer reached the
+/// starting buffer. nvim v0.12.6 (`O<C-r>9xy<Esc>`, `5O<C-r>9xy<Esc>`): one undo step. The counts are
+/// cut to `9"h9O` (81 repeats) here, since the 9801 take seconds in a debug build: one `u` still tells
+/// one step from 81.
+#[test]
+fn a_counted_insert_with_an_empty_register_splice_is_one_undo_step() {
+    let init = "👨\u{200d}👩\u{200d}👧漢字👨\u{200d}👩\u{200d}👧e\u{301}\t\t";
+    let mut h = Headless::vim(init);
+    h.keys("w9\"h9O99<C-r>9?$9<Esc>");
+    assert_eq!(h.text().lines().count(), 81 + 1);
+    h.keys("u");
+    assert_eq!(h.text(), init);
+
+    let mut h = Headless::vim("abc");
+    h.keys("5O<C-r>9xy<Esc>");
+    assert_eq!(h.text(), "xy\nxy\nxy\nxy\nxy\nabc");
+    h.keys("u");
+    assert_eq!(h.text(), "abc");
+}
