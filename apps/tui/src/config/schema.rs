@@ -80,6 +80,9 @@ pub enum Ty {
     Map,
 }
 
+/// A list key's item rule: `Ok`, or why the item is rejected ("is empty").
+pub type ItemRule = fn(&str) -> Result<(), &'static str>;
+
 /// One schema key.
 #[derive(Clone, Copy, Debug)]
 pub struct KeyDef {
@@ -90,6 +93,9 @@ pub struct KeyDef {
     pub locked: bool,
     /// The default of a list key, which the layers' `append` / `set-union` fold onto.
     pub list_default: &'static [&'static str],
+    /// For a list key: the rule every item must meet, or why one does not. A list with a failing item is
+    /// rejected whole, so the layer below stands (RFC-0035 slice 2a).
+    pub list_item: Option<ItemRule>,
 }
 
 const fn key(key: &'static str, ty: Ty, scope: Scope, merge: Merge, locked: bool) -> KeyDef {
@@ -100,6 +106,7 @@ const fn key(key: &'static str, ty: Ty, scope: Scope, merge: Merge, locked: bool
         merge,
         locked,
         list_default: &[],
+        list_item: None,
     }
 }
 

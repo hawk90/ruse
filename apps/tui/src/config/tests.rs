@@ -668,3 +668,54 @@ fn the_stamp_sees_each_layer_file() {
     d.trust();
     assert_ne!(s3, Stamp::of(&p), "the trust record is watched too");
 }
+
+/// A list key whose items must be non-empty and hold no `=` (the shape of RFC-0035's name patterns).
+fn no_equals(item: &str) -> Result<(), &'static str> {
+    if item.is_empty() {
+        Err("is empty")
+    } else if item.contains('=') {
+        Err("holds '='")
+    } else {
+        Ok(())
+    }
+}
+
+fn convert_list(def: &KeyDef, toml_list: &str) -> Result<Value, super::parse::Rejected> {
+    let text = format!("k = {toml_list}\n");
+    let t = toml::de::DeTable::parse(&text).unwrap();
+    let v = t.get_ref().get("k").unwrap();
+    super::parse::convert(def, v.get_ref())
+}
+
+#[test]
+fn a_list_item_rule_rejects_the_whole_list() {
+    let def = KeyDef {
+        list_item: Some(no_equals),
+        ..*key_def("files.exclude").unwrap()
+    };
+    assert_eq!(
+        convert_list(&def, r#"["*TOKEN", "A*"]"#).ok(),
+        Some(Value::List(vec!["*TOKEN".into(), "A*".into()]))
+    );
+    let bad = convert_list(&def, r#"["*TOKEN", "A=B", ""]"#).unwrap_err();
+    // The first failing item is named, with the rule's reason.
+    assert_eq!(bad.to_string(), r#"item "A=B" holds '='"#);
+    let empty = convert_list(&def, r#"["ok", ""]"#).unwrap_err();
+    assert_eq!(empty.to_string(), r#"item "" is empty"#);
+    // An empty list has no item to fail.
+    assert_eq!(convert_list(&def, "[]").ok(), Some(Value::List(vec![])));
+}
+
+#[test]
+fn a_list_key_without_a_rule_takes_any_string() {
+    let def = *key_def("files.exclude").unwrap();
+    assert!(def.list_item.is_none());
+    assert!(convert_list(&def, r#"["", "A=B"]"#).is_ok());
+}
+
+#[test]
+fn no_schema_key_has_an_item_rule_on_a_non_list() {
+    for def in SCHEMA {
+        assert!(def.list_item.is_none() || def.ty == Ty::List, "{}", def.key);
+    }
+}
