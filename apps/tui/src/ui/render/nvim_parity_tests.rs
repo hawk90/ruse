@@ -48,6 +48,7 @@ fn window_rows(
         cursor_line: cursor,
         virt: &[],
         folds: &[],
+        fold_index: crate::folds::FoldIndex::empty(),
         signs: &[],
         visual: false,
         graphics_on: false,

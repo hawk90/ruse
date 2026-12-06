@@ -15,7 +15,7 @@ pub(crate) fn cursor_screen(
     text: PaneText<'_>,
     win: &WinView,
     top: usize,
-    folds: &[crate::folds::Fold],
+    folds: &crate::folds::FoldIndex,
     virt: &[highlight::VirtLine],
     pos: usize,
     mode: ruse_core::Mode,
@@ -23,12 +23,12 @@ pub(crate) fn cursor_screen(
     let sat = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
     let pos = pos.min(text.bytes.len());
     let cline = text.idx.line_of(pos);
-    let shown = crate::folds::snap_out(folds, cline);
+    let shown = folds.snap_out(cline);
     let mut row = 0usize;
     let mut l = top;
     while l < shown {
-        if !crate::folds::hidden(folds, l) {
-            let rows = if crate::folds::closed_starting_at(folds, l).is_some() || !win.wrap {
+        if !folds.hidden(l) {
+            let rows = if folds.closed_starting_at(l).is_some() || !win.wrap {
                 1
             } else {
                 let limit = (win.skip + 1 + (1 << 12)).saturating_mul(win.width);
@@ -45,7 +45,7 @@ pub(crate) fn cursor_screen(
         l += 1;
     }
     let gutter = win.gutter();
-    if shown != cline || crate::folds::closed_starting_at(folds, cline).is_some() {
+    if shown != cline || folds.closed_starting_at(cline).is_some() {
         return (sat(row), sat(gutter));
     }
     let v = match win.cursor {
@@ -90,7 +90,7 @@ pub(crate) fn cursor_cell(
         },
         &win,
         top,
-        folds,
+        &crate::folds::FoldIndex::new(folds),
         virt,
         pos,
         ruse_core::Mode::Insert,

@@ -17,10 +17,12 @@
 
 mod anchored;
 mod indent;
+mod index;
 mod motion_keys;
 
 pub use anchored::Anchored;
 pub use indent::{apply_foldlevel, compute_indent_folds, max_level};
+pub use index::FoldIndex;
 pub use motion_keys::{parse_fold_motion, FoldMotionParse};
 
 /// One fold: the inclusive buffer line range `[start, end]`, whether it is currently collapsed, and its
@@ -365,15 +367,6 @@ pub fn snap_out(folds: &[Fold], line: usize) -> usize {
     closed_range(folds, line).map_or(line, |r| r.0)
 }
 
-/// The count of buffer lines hidden by closed folds strictly ABOVE `line` — the number of display rows the
-/// folds remove before `line`. `visible_row = line − hidden_before(line)` maps a buffer row to its display
-/// row (a hidden line maps to its fold's start's display row). Counts DISTINCT hidden lines, so overlapping
-/// (nested) closed folds — where an inner fold's rows are a subset of its parent's — are not double-counted.
-#[must_use]
-pub fn hidden_before(folds: &[Fold], line: usize) -> usize {
-    (0..line).filter(|&l| hidden(folds, l)).count()
-}
-
 /// The count of lines in `[a, b)` hidden by closed folds (nested folds counted once), without walking the
 /// lines: what `'relativenumber'` skips between two lines (#616).
 #[must_use]
@@ -394,12 +387,6 @@ pub fn hidden_between(folds: &[Fold], a: usize, b: usize) -> usize {
         }
     }
     n
-}
-
-/// Buffer row → display (visible) row, subtracting the rows collapsed by closed folds above it.
-#[must_use]
-pub fn visible_row(folds: &[Fold], line: usize) -> usize {
-    line - hidden_before(folds, line)
 }
 
 /// Panic unless `folds` is a well-formed fold set over a buffer of `lines` lines (the invariant walker,
