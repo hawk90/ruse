@@ -719,3 +719,43 @@ fn no_schema_key_has_an_item_rule_on_a_non_list() {
         assert!(def.list_item.is_none() || def.ty == Ty::List, "{}", def.key);
     }
 }
+
+/// D-077: the language-server environment keys. A workspace never sets them; each key is pinned on its
+/// own, so an enforced drop list pins `pass` too; a bad pattern drops the whole list to the layer below.
+#[test]
+fn lsp_env_keys_are_locked_pinned_per_key_and_validated() {
+    let list = |items: &[&str]| Value::List(items.iter().map(|s| (*s).to_string()).collect());
+    let d = Dirs::new("lsp-env-ws");
+    d.write("ws/.ruse/config.toml", "lsp.env.pass = [\"*\"]\n");
+    d.trust();
+    let cfg = load(&d.paths());
+    assert_eq!(value(&cfg, "lsp.env.pass"), None);
+    assert_eq!(codes(&cfg), ["config.locked_key_ignored"]);
+
+    let d = Dirs::new("lsp-env-pin");
+    d.write(
+        "machine.toml",
+        "lsp.env.drop = [\"*TOKEN\"]\nlsp.env.pass = []\n",
+    );
+    d.write("user.toml", "lsp.env.drop = []\nlsp.env.pass = [\"*\"]\n");
+    let cfg = load(&d.paths());
+    assert_eq!(value(&cfg, "lsp.env.drop"), Some(list(&["*TOKEN"])));
+    assert_eq!(value(&cfg, "lsp.env.pass"), Some(list(&[])));
+
+    let d = Dirs::new("lsp-env-bad");
+    d.write("machine.toml", "lsp.env.drop = [\"*SECRET*\"]\n");
+    d.write(
+        "user.toml",
+        "lsp.env.drop = [\"*TOKEN\", \"A=B\"]\nlsp.env.pass = [\"\"]\n",
+    );
+    let cfg = load(&d.paths());
+    assert_eq!(value(&cfg, "lsp.env.drop"), Some(list(&["*SECRET*"])));
+    assert_eq!(
+        value(&cfg, "lsp.env.pass"),
+        None,
+        "an invalid value does not count as set"
+    );
+    let mut c = codes(&cfg);
+    c.sort_unstable();
+    assert_eq!(c, ["config.invalid_value", "config.invalid_value"]);
+}

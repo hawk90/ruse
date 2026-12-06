@@ -44,18 +44,38 @@ impl LspClient {
     /// Spawn `command` (already carrying its args) as a language server rooted at `root_uri`, sending the
     /// `initialize` request. Returns `None` if the server binary cannot be launched (e.g. not installed) so a
     /// missing server is a silent no-op, never a hang.
-    pub fn spawn(mut command: Command, root_uri: &str) -> Option<LspClient> {
+    #[cfg(test)]
+    pub fn spawn(command: Command, root_uri: &str) -> Option<LspClient> {
+        let policy = crate::child_env::EnvPolicy::default();
+        Self::spawn_with(command, root_uri, &policy, std::env::vars_os()).0
+    }
+
+    /// [`LspClient::spawn`] with the environment policy (`lsp.env.*`, D-077) over the editor's `outer`
+    /// environment. The report names (never values) what the server received and what was held back; it is
+    /// made whether or not the server starts.
+    pub fn spawn_with(
+        mut command: Command,
+        root_uri: &str,
+        policy: &crate::child_env::EnvPolicy,
+        outer: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    ) -> (Option<LspClient>, crate::child_env::EnvReport) {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        // A program started on the workspace's behalf; what its environment should hold is still open (#1934).
         crate::child_signals::reset_in_child(&mut command); // #1819
         super::process::own_group(&mut command); // #1923
-        crate::child_env::apply(&mut command, crate::child_env::ChildClass::Workspace);
+                                                 // A program started on the workspace's behalf: the user's policy decides its environment (D-077).
+        let report = crate::child_env::apply_workspace(&mut command, policy, outer);
         let server = Path::new(command.get_program())
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        crate::log::lsp_env(&server, report.received.len(), report.held_back.len());
+        (Self::start(command, server, root_uri), report)
+    }
+
+    /// Start the configured `command` as server `server` and send `initialize`.
+    fn start(mut command: Command, server: String, root_uri: &str) -> Option<LspClient> {
         let mut child = match command.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -300,6 +320,78 @@ impl Drop for LspClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D-077 end to end: a fake server writes the environment it was started with. The default policy
+    /// reports the credential-shaped names it received; `lsp.env.drop` keeps them from it, and
+    /// `lsp.env.pass` hands one back. The outer environment is injected, never set on the process.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_gets_its_environment_from_the_policy() {
+        use crate::child_env::EnvPolicy;
+        let dir = crate::TestDir::new("lsp-env");
+        let sh = std::env::var_os("PATH").unwrap_or_default();
+        let outer = || {
+            [
+                ("PATH", sh.clone()),
+                ("RUSE_TEST_TOKEN", "a".into()),
+                ("CARGO_REGISTRIES_X_TOKEN", "b".into()),
+                ("SSH_AUTH_SOCK", "/s".into()),
+                ("RUSTUP_HOME", "/r".into()),
+            ]
+            .map(|(k, v)| (std::ffi::OsString::from(k), v))
+        };
+        let run = |policy: &EnvPolicy, n: usize| {
+            let out = dir.join(format!("env{n}"));
+            let mut cmd = Command::new("sh");
+            cmd.args([
+                "-c",
+                "env > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"; cat >/dev/null",
+                "sh",
+            ])
+            .arg(&out);
+            let (client, report) = LspClient::spawn_with(cmd, "file:///", policy, outer());
+            let client = client.expect("sh starts");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !out.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            drop(client);
+            let env = std::fs::read_to_string(&out).expect("the server wrote its environment");
+            let names: Vec<String> = env
+                .lines()
+                .filter_map(|l| l.split_once('=').map(|(k, _)| k.to_string()))
+                .collect();
+            (names, report)
+        };
+        let policy = |drop: &[&str], pass: &[&str]| EnvPolicy {
+            drop: drop.iter().map(|s| (*s).to_string()).collect(),
+            pass: pass.iter().map(|s| (*s).to_string()).collect(),
+        };
+
+        let (_, report) = run(&EnvPolicy::default(), 0);
+        assert_eq!(
+            report.received,
+            ["RUSE_TEST_TOKEN", "CARGO_REGISTRIES_X_TOKEN"]
+        );
+        assert!(report.held_back.is_empty());
+
+        let (names, report) = run(&policy(&["*TOKEN"], &[]), 1);
+        assert!(!names.iter().any(|n| n.ends_with("TOKEN")), "{names:?}");
+        for kept in ["PATH", "SSH_AUTH_SOCK", "RUSTUP_HOME"] {
+            assert!(names.iter().any(|n| n == kept), "{kept} missing: {names:?}");
+        }
+        assert_eq!(
+            report.held_back,
+            ["RUSE_TEST_TOKEN", "CARGO_REGISTRIES_X_TOKEN"]
+        );
+
+        let (names, _) = run(&policy(&["*TOKEN"], &["CARGO_REGISTRIES_*_TOKEN"]), 2);
+        assert!(
+            names.iter().any(|n| n == "CARGO_REGISTRIES_X_TOKEN"),
+            "{names:?}"
+        );
+        assert!(!names.iter().any(|n| n == "RUSE_TEST_TOKEN"), "{names:?}");
+    }
 
     /// A fake server that starts a helper holding its stdout open, records the helper's pid in `dir`, and
     /// then reads its stdin until EOF. Returns the client and the helper's pid.

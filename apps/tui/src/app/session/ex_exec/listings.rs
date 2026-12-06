@@ -40,8 +40,10 @@ impl Session {
             rescue,
             journals,
             journal_writers,
+            lsp,
             ..
         } = self;
+        let (lsp_env, lsp_env_acknowledged) = lsp.env_health();
         let inputs = health::HealthInputs {
             profile: profile_name,
             caret: if *emacs_profile {
@@ -62,6 +64,8 @@ impl Session {
             trace_commands: recorded.len(),
             journaling: journal_health(*rescue, *journals, files, ws, journal_writers),
             config: crate::config::health_issue(config),
+            lsp_env,
+            lsp_env_acknowledged,
         };
         // Every check's line in the listing, the summary on the status line (RFC-0023 §8).
         status.output(health::lines(&health::report(&inputs)));

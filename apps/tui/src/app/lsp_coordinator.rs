@@ -52,6 +52,16 @@ pub(crate) fn apply_lsp_edits(
 const UNTRUSTED_NOTICE: &str =
     "language server not started: workspace untrusted (:trust to allow, or RUSE_TRUSTED_WORKSPACES)";
 
+/// Status shown once a session when a language server starts with credential-shaped variables and the
+/// user has not set `lsp.env.drop` / `lsp.env.pass` (D-077). Counts only; `:checkhealth` lists the names.
+fn env_notice(server: &str, received: usize) -> String {
+    let s = if received == 1 { "" } else { "s" };
+    format!(
+        "{server} received {received} credential-shaped environment variable{s}; :checkhealth lists them \
+         (lsp.env.drop holds them back)"
+    )
+}
+
 /// Status shown when a buffer's file lies outside every trusted root, so no language server is given it
 /// (INV-TRUST-1, #1933).
 const OUTSIDE_ROOT_NOTICE: &str =
@@ -138,6 +148,15 @@ pub(crate) struct LspCoordinator {
     /// The per-buffer location check, cached by the path it was made for: `(path, inside a trusted root,
     /// outside-root notice shown)`. Cleared when the trust decision changes.
     file_trust: HashMap<DocumentId, (PathBuf, bool, bool)>,
+    /// What a server does not inherit and keeps anyway (`lsp.env.*`, D-077), read at startup.
+    env_policy: crate::child_env::EnvPolicy,
+    /// The user or machine config sets `lsp.env.drop` or `lsp.env.pass` (even to `[]`): the user has
+    /// decided, so the credential notice is not shown and `:checkhealth` reports `OK`.
+    env_acknowledged: bool,
+    /// The once-per-session "server received credential-shaped variables" notice was shown.
+    env_notice_shown: bool,
+    /// Per server (its table key), the names its environment was reported by at spawn.
+    env_reports: std::collections::BTreeMap<String, crate::child_env::EnvReport>,
     /// One client per server (keyed by server command); the buffers opened into them; the servers already
     /// tried to spawn (so a missing binary is not retried each frame); the normalized diagnostics.
     lsp: HashMap<String, LspClient>,
@@ -187,6 +206,10 @@ impl LspCoordinator {
             trust_notice_shown: false,
             trusted_roots: Vec::new(),
             file_trust: HashMap::new(),
+            env_policy: crate::child_env::EnvPolicy::default(),
+            env_acknowledged: false,
+            env_notice_shown: false,
+            env_reports: std::collections::BTreeMap::new(),
             lsp: HashMap::new(),
             lsp_docs: HashMap::new(),
             lsp_tried: HashSet::new(),
@@ -230,6 +253,28 @@ impl LspCoordinator {
         self.trusted = false;
         self.trust_notice_shown = false;
         self.file_trust.clear();
+    }
+
+    /// Install the language-server environment policy (`lsp.env.*`, read at startup; both keys are locked,
+    /// so a reload never changes them) and whether the user or machine config set either key.
+    pub(crate) fn set_env_policy(
+        &mut self,
+        policy: crate::child_env::EnvPolicy,
+        acknowledged: bool,
+    ) {
+        self.env_policy = policy;
+        self.env_acknowledged = acknowledged;
+    }
+
+    /// `:checkhealth`'s language-server environment rows: per started server, its report, and whether
+    /// the user has decided (D-077).
+    pub(crate) fn env_health(&self) -> (Vec<(String, crate::child_env::EnvReport)>, bool) {
+        let rows = self
+            .env_reports
+            .iter()
+            .map(|(k, r)| (k.clone(), r.clone()))
+            .collect();
+        (rows, self.env_acknowledged)
     }
 
     /// Install the user's trusted roots besides the working directory (`workspace.trusted_roots` and
@@ -1841,5 +1886,51 @@ mod tests {
         let mut ws = ws;
         let status = apply(&mut c, &mut ws, &mut Files::new());
         assert!(status.contains("declined a server edit"), "{status}");
+    }
+
+    fn env_report(received: &[&str]) -> crate::child_env::EnvReport {
+        crate::child_env::EnvReport {
+            received: received.iter().map(|s| (*s).to_string()).collect(),
+            held_back: Vec::new(),
+        }
+    }
+
+    /// D-077: the credential notice is shown once a session, for the first server that receives such
+    /// names, and never once the user has set `lsp.env.drop` / `lsp.env.pass`.
+    #[test]
+    fn the_credential_notice_is_shown_once_and_not_after_the_user_decides() {
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-env"), true);
+        let mut status = Status::default();
+        c.note_env("c", env_report(&[]), &mut status);
+        assert_eq!(
+            status.text(),
+            "",
+            "no notice for a server without such names"
+        );
+        c.note_env(
+            "rust",
+            env_report(&["GITHUB_TOKEN", "NPM_TOKEN"]),
+            &mut status,
+        );
+        assert!(status
+            .text()
+            .contains("rust received 2 credential-shaped environment variables"));
+        assert!(
+            !status.text().contains("GITHUB_TOKEN"),
+            "the notice carries counts, not names"
+        );
+        let mut status = Status::default();
+        c.note_env("python", env_report(&["GH_TOKEN"]), &mut status);
+        assert_eq!(status.text(), "", "once a session");
+        let (rows, ack) = c.env_health();
+        assert_eq!(rows.len(), 3);
+        assert!(!ack);
+
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-env"), true);
+        c.set_env_policy(crate::child_env::EnvPolicy::default(), true);
+        let mut status = Status::default();
+        c.note_env("rust", env_report(&["GITHUB_TOKEN"]), &mut status);
+        assert_eq!(status.text(), "", "acknowledged");
+        assert!(c.env_health().1);
     }
 }

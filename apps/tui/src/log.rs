@@ -323,6 +323,13 @@ pub(crate) fn lsp_spawned(server: &str, pid: u32) {
     tracing::info!(event = "lsp.spawned", server, pid);
 }
 
+/// `lsp.env`: the environment language server `server` is started with (D-077): how many received names
+/// look like credentials and how many `lsp.env.drop` held back. Counts only: no field carries a variable's
+/// name or value (`:checkhealth` shows the names on screen).
+pub(crate) fn lsp_env(server: &str, received: usize, held_back: usize) {
+    tracing::info!(event = "lsp.env", server, received, held_back);
+}
+
 /// `lsp.spawn_failed`: the language server `server` could not be started (most often: not installed).
 pub(crate) fn lsp_spawn_failed(server: &str, e: &io::Error) {
     tracing::warn!(
@@ -559,6 +566,7 @@ pub(crate) mod tests {
                 },
             );
             stale_temp_removed(doc);
+            lsp_env("rust-analyzer", 2, 1);
             lsp_spawned("rust-analyzer", 42);
             lsp_spawn_failed("rust-analyzer", &io::Error::from(io::ErrorKind::NotFound));
             lsp_stopped("rust-analyzer");
@@ -579,6 +587,7 @@ pub(crate) mod tests {
             "save",
             "save.failed",
             "save.stale_temp_removed",
+            "lsp.env",
             "lsp.spawned",
             "lsp.spawn_failed",
             "lsp.stopped",

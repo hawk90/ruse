@@ -53,6 +53,10 @@ pub struct HealthInputs {
     /// What is wrong with the config, `None` when every layer loaded cleanly
     /// ([`crate::config::health_issue`]: `safe-mode (…)` or `degraded (…)`).
     pub config: Option<String>,
+    /// Per started language server, the names its environment was reported by (D-077).
+    pub lsp_env: Vec<(String, crate::child_env::EnvReport)>,
+    /// The user or machine config sets `lsp.env.drop` or `lsp.env.pass`.
+    pub lsp_env_acknowledged: bool,
 }
 
 /// Where the session's recovery journals stand, for the journal rows.
@@ -215,7 +219,42 @@ pub fn report(i: &HealthInputs) -> Vec<HealthRow> {
         None => row("config", Status::Ok, "ok".into()),
         Some(issue) => row("config", Status::Warn, issue.clone()),
     }))
+    .chain(
+        i.lsp_env
+            .iter()
+            .map(|(server, r)| lsp_env_row(server, r, i.lsp_env_acknowledged)),
+    )
     .collect()
+}
+
+/// One started language server's environment (D-077): the credential-shaped names it received, `WARN`
+/// until the user sets `lsp.env.drop` / `lsp.env.pass`, and the names `lsp.env.drop` held back.
+fn lsp_env_row(server: &str, r: &crate::child_env::EnvReport, acknowledged: bool) -> HealthRow {
+    let mut parts = Vec::new();
+    if !r.received.is_empty() {
+        parts.push(format!(
+            "received {} credential-shaped variable{}: {}",
+            r.received.len(),
+            if r.received.len() == 1 { "" } else { "s" },
+            r.received.join(", ")
+        ));
+    }
+    if !r.held_back.is_empty() {
+        parts.push(format!(
+            "held back by lsp.env.drop: {}",
+            r.held_back.join(", ")
+        ));
+    }
+    let status = if r.received.is_empty() || acknowledged {
+        Status::Ok
+    } else {
+        parts.push("hold them back with lsp.env.drop".into());
+        Status::Warn
+    };
+    if parts.is_empty() {
+        parts.push("no credential-shaped variables".into());
+    }
+    row(&format!("lsp env: {server}"), status, parts.join("; "))
 }
 
 /// The report as the lines `:checkhealth` lists, the summary last: one `OK` / `WARN` / `n/a` line per check.
@@ -252,6 +291,8 @@ mod tests {
 
     fn sample() -> HealthInputs {
         HealthInputs {
+            lsp_env: Vec::new(),
+            lsp_env_acknowledged: false,
             profile: "emacs",
             caret: "between-char",
             sgr_mouse: true,
@@ -380,5 +421,48 @@ mod tests {
         );
         i.journaling = Journaling::NoStateDir;
         assert!(summary_line(&report(&i)).contains("recovery journal WARN"));
+    }
+
+    fn env_report(received: &[&str], held_back: &[&str]) -> crate::child_env::EnvReport {
+        crate::child_env::EnvReport {
+            received: received.iter().map(|s| (*s).to_string()).collect(),
+            held_back: held_back.iter().map(|s| (*s).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_server_with_credential_names_warns_until_the_user_decides() {
+        let mut i = sample();
+        i.lsp_env = vec![
+            (
+                "rust".into(),
+                env_report(&["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"], &[]),
+            ),
+            ("c".into(), env_report(&[], &[])),
+        ];
+        let rows = report(&i);
+        let ra = rows.iter().find(|r| r.label == "lsp env: rust").unwrap();
+        assert_eq!(ra.status, Status::Warn);
+        assert!(ra.detail.contains(
+            "received 2 credential-shaped variables: GITHUB_TOKEN, AWS_SECRET_ACCESS_KEY"
+        ));
+        let c = rows.iter().find(|r| r.label == "lsp env: c").unwrap();
+        assert_eq!(c.status, Status::Ok);
+        assert_eq!(c.detail, "no credential-shaped variables");
+        i.lsp_env_acknowledged = true;
+        let rows = report(&i);
+        let ra = rows.iter().find(|r| r.label == "lsp env: rust").unwrap();
+        assert_eq!(ra.status, Status::Ok);
+        assert!(!ra.detail.contains("hold them back"));
+    }
+
+    #[test]
+    fn held_back_names_are_listed() {
+        let mut i = sample();
+        i.lsp_env = vec![("rust".into(), env_report(&[], &["RUSE_TEST_TOKEN"]))];
+        let rows = report(&i);
+        let ra = rows.iter().find(|r| r.label == "lsp env: rust").unwrap();
+        assert_eq!(ra.status, Status::Ok);
+        assert_eq!(ra.detail, "held back by lsp.env.drop: RUSE_TEST_TOKEN");
     }
 }

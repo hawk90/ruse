@@ -9,7 +9,7 @@ use std::path::Path;
 use ruse_core::{DocumentId, Revision, Workspace};
 use serde_json::Value;
 
-use super::{LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
+use super::{env_notice, LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
 use crate::app::dispatch::Files;
 use crate::app::messages::Status;
 use crate::lsp::client::Polled;
@@ -78,7 +78,10 @@ impl LspCoordinator {
         }
         // Spawn the server once (track attempts so a missing binary is not retried each frame).
         if !self.lsp.contains_key(key) && self.lsp_tried.insert(key.to_string()) {
-            if let Some(c) = LspClient::spawn(cmd, &self.root_uri) {
+            let (client, report) =
+                LspClient::spawn_with(cmd, &self.root_uri, &self.env_policy, std::env::vars_os());
+            if let Some(c) = client {
+                self.note_env(key, report, status);
                 self.lsp.insert(key.to_string(), c);
             }
         }
@@ -314,5 +317,22 @@ impl LspCoordinator {
                 }
             }
         }
+    }
+}
+
+impl LspCoordinator {
+    /// Keep server `key`'s environment report for `:checkhealth`, and show the credential notice the first
+    /// time in the session a server receives such names while the user has not decided (D-077).
+    pub(super) fn note_env(
+        &mut self,
+        key: &str,
+        report: crate::child_env::EnvReport,
+        status: &mut Status,
+    ) {
+        if !report.received.is_empty() && !self.env_acknowledged && !self.env_notice_shown {
+            self.env_notice_shown = true;
+            status.warn(env_notice(key, report.received.len()));
+        }
+        self.env_reports.insert(key.to_string(), report);
     }
 }
