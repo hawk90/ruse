@@ -194,7 +194,7 @@ pub struct View {
     cursors: SmallVec<[Caret; 1]>,   // multi-cursor: primary + secondaries (Helix/Native, Emacs mark)
     selections: SmallVec<[Selection; 1]>, // region(s); Vim Visual / Emacs region live here, not on Doc
     viewport: Viewport,              // top line-anchor, left col, height/width in cells, scrolloff
-    folds: FoldState,                // fold ranges (anchor pairs) + open/closed — VIEW-LOCAL, see §1.1
+    // fold state is VIEW-LOCAL but NOT stored here: the frontend keeps it keyed by ViewId (§1.1, D-078)
     mode_view: ViewModeBits,         // e.g. wrap on/off, number/relnumber, conceal level, list
     jumplist: JumpListHandle,        // per-view (splits have independent jumplists; positions-history)
     render_cache: RenderCacheSlot,   // §11 perf: keyed by (doc revision, viewport, layout epoch)
@@ -217,6 +217,20 @@ may be **computed** from a document-scoped source (indent/syntax/marker via the 
 computed ranges are a snapshot the View copies into its `FoldState` as anchor pairs; the View owns the
 open/closed bit. This keeps INV-DOC-VIEW intact (no fold state on the Document) while allowing shared
 fold *providers*. `foldmethod=manual` folds are purely view-local anchor pairs.
+
+**Where it is stored (D-078, [RFC-0037](../rfc/accepted/RFC-0037-view-local-folds.md)).** The View owns its fold
+state logically, but folds are frontend-only (AGENTS.md). So the TUI keeps one `FoldState` (ranges, open/closed,
+line anchors) per `ViewId` in a side table, not as a field of the core `View`. The fold *options* (`'foldmethod'`,
+`'foldlevel'`, `'foldenable'`) are option values in the core's per-window `WindowOptions`, beside `'foldcolumn'`.
+The rules:
+
+- **Copy:** every copy (a split, `:sfind`, a View created for a buffer already on screen) first follows the
+  source's anchors to the current revision, then clones it and anchors the clone at once. An edit made in the same
+  command (`:split | 1d`) therefore moves both.
+- **Away from the buffer:** a View that is hidden keeps its folds, and they follow edits by their anchors. This is
+  an intentional divergence from nvim, which leaves them on stale line numbers (`docs/parity/vim.md` VIM-FOLD).
+- **Which View a window gets back on `:e`/`:b`** (#2079): the window's own hidden View, else a clone of the
+  buffer's most recently hidden View, else a fresh View, as nvim's `wininfo` does.
 
 ### 2. The layout tree (VW-LAYOUT)
 
@@ -335,7 +349,8 @@ fn retire_view(ws, view: ViewId) {
         ws.scheduler.cancel_view_tasks(view);     // 3. CANCEL parse/index/decoration/LSP-didClose owned
                                                   //    by this view (INV-SCHED-1) — no orphaned tasks
         let doc = ws.view(view).document;
-        ws.free_view(view);                       // 4. release ViewId generation + its anchors/folds
+        ws.free_view(view);                       // 4. release ViewId generation + its anchors; the TUI's
+                                                  //    retire pass drops its FoldState and fold anchors (D-078)
         ws.gc_document_if_unreferenced(doc);      // 5. Document lifetime is SEPARATE (below)
     }
 }
@@ -858,7 +873,9 @@ later multi-client/remote work extends them without a break.
 
 - **OQ-1** — Detached-View reuse policy: should closing a split ever *retain* a detached `ViewId` (its
   cursor/folds) for a later re-open in a new window, or always retire it? Default here is retire-when-
-  view-less-and-unpinned (§3); pinning semantics need a real workflow to validate.
+  view-less-and-unpinned (§3); pinning semantics need a real workflow to validate. **Partly answered by D-078**
+  (#2079): a closing window's View stays hidden while it is its buffer's most recent View, and another window
+  opening the buffer gets a clone of it (cursor and folds), as nvim's `wininfo` does. Pinning stays open.
 - **OQ-2** — Exact session fidelity for view-local ephemera beyond cursor/viewport/folds (e.g. multi-cursor
   sets, transient marks) — depends on positions-history (D-027) landing; the session scope boundary (§8.3)
   is fixed, the ring contents are deferred.

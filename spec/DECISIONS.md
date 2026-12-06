@@ -1331,3 +1331,42 @@ related:
   pinning in the loader, RFC-0006 (remote agent environment).
 - Refs: [RFC-0035](../docs/rfc/accepted/RFC-0035-child-process-environment.md), #1934, #2026, #2042, #2002,
   TRUST-003, F-014, D-058, INV-TRUST-1.
+
+## D-078 — Folds and the fold options belong to the view: fold state keyed by ViewId, fold options in WindowOptions · decided (design)
+- **Context:** #881. Folds, their anchors and `'foldmethod'`/`'foldlevel'`/`'foldenable'` were keyed by `DocumentId`,
+  and only the focused pane showed folds. F-007 acceptance 2 and `view-window-workspace.md` §1.1 commit them as
+  view-local. RFC-0037 probes nvim 0.12.7: folds and the three options are per window; `:split` copies them; an
+  edit through any window moves every displaying window's manual folds; `:e`/`:b` restore the window's own
+  `wininfo` entry, else a copy of the most recent one, closed windows included.
+- **Decision:**
+  - The TUI keeps one `FoldState` (folds, line anchors, computed-fold revision) per `ViewId`. Every pane
+    reconciles, scrolls and paints its own folds. Retired Views drop their state and release their anchors.
+  - Every copy (`:split`, `:vsplit`, `C-w s`/`v`, `:sfind`, a fresh View) follows the source's anchors to the
+    current revision, clones it and anchors the clone at once.
+  - A hidden View's folds **follow** edits made while it is away. This is an intentional divergence from nvim's
+    stale line numbers (RFC-0017 style), recorded in `docs/parity/vim.md` VIM-FOLD. The trade-off is H2u: a
+    deletion undone before the window returns loses the fold, where nvim's copy survives.
+  - `'foldmethod'`, `'foldlevel'` and `'foldenable'` move into the core's per-window `WindowOptions`, beside
+    `'foldcolumn'`. Fold ranges and open/closed bits stay frontend-only.
+  - Which View a window gets on `:e`/`:b` is a core rule, for cursor and folds. It picks the window's own hidden
+    View (`Window.last_views`), else a clone of the buffer's most recently hidden View, else a fresh View. A
+    closed window's View stays hidden while it is its buffer's most recent View. `:ls` reads the own View, else
+    the most recent. F2 (a shown source's current cursor is cloned) is a recorded divergence.
+  - A shared provider for computed folds stays deferred behind the `FoldState` seam.
+- **Accepted by the maintainer 2026-12-07** with every recommendation. Rollout:
+  - v0.2.11: this acceptance, slice 1 (ViewId keying and the copy rule, after #841), and slice 2 (per-pane folds,
+    with #1003);
+  - v0.2.12: slice 3 (#2078, fold options window-local) and indent-fold open state across edits (#2081);
+  - v0.3.1: slice 4 (#2079, View reuse), the per-window global option copy for all window options (#2080), and
+    `:new`/`:vnew`/`C-w n` (#2082).
+- **Consequences:**
+  - Splits stop sharing folds, and unfocused panes show their own.
+  - Until #2078, the fold options stay per buffer under per-view folds (interim semantics in the RFC).
+  - Until #2079, View reuse takes the lowest-index hidden View (H1, H2, S3, Z1, Z2, W1, W3 recorded).
+  - Until #2080, `:set` in one window reaches the next buffer opened in another. `:setlocal` does not leak (verified).
+  - `view-window-workspace.md` §1 keeps the View as the logical owner, but the storage is a TUI table.
+- **Re-evaluate if:** a stable `WindowId` lands with the layout tree, a second computed fold method (tree-sitter,
+  expr, marker), a measurement of the per-view indent recompute, generational `ViewId`s, or a fixture the slice-4
+  retention rule gets wrong.
+- Refs: [RFC-0037](../docs/rfc/accepted/RFC-0037-view-local-folds.md), F-007, F-026, INV-DOC-VIEW, INV-ANCHOR,
+  INV-HANDLE, ARCH-OWN-001, D-034, RFC-0017, #881, #1003, #820, #841, #2056, #2078, #2079, #2080, #2081, #2082.
