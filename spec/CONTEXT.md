@@ -126,6 +126,8 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - The command-line window is a bottom-docked member of the window list over a wiped Scratch buffer; a dock pins focus (E11), `<CR>` closes it then runs the line through the prompt accept path; LSP `apply_pending` and disk reload wait while docked. (D-075)
   Slices not yet shipped: none of RFC-0034's five slices is built (the read-only `q:` overlay remains).
 - Function and file size is guidance, not a merge gate: `gov size_report` lists refactor candidates and never fails; splits go through refactor issues. (D-076)
+- Every child process gets its environment from one builder by class; language servers inherit everything, ruse reports the credential-shaped names each received (`:checkhealth`, a once-per-session notice), and opt-in `lsp.env.drop`/`lsp.env.pass` (user/machine only, locked) hold names back. (D-077)
+  Shipped: slice 1 (`crate::child_env`, #2026). Not yet shipped: 2a, 2b.
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)
