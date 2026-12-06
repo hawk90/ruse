@@ -136,6 +136,8 @@ pub enum Rejected {
         value: String,
         values: &'static [&'static str],
     },
+    /// A list item that breaks the key's item rule.
+    BadItem { item: String, why: &'static str },
 }
 
 impl fmt::Display for Rejected {
@@ -152,12 +154,13 @@ impl fmt::Display for Rejected {
             Rejected::NotInEnum { value, values } => {
                 write!(f, "{value:?} is not one of {}", values.join(", "))
             }
+            Rejected::BadItem { item, why } => write!(f, "item {item:?} {why}"),
         }
     }
 }
 
 /// A TOML value as `def`'s type, or why it is not one.
-fn convert(def: &KeyDef, v: &toml::de::DeValue<'_>) -> Result<Value, Rejected> {
+pub(super) fn convert(def: &KeyDef, v: &toml::de::DeValue<'_>) -> Result<Value, Rejected> {
     use toml::de::DeValue;
     let want = |expected: &'static str| Rejected::WrongType {
         expected,
@@ -206,7 +209,8 @@ fn convert(def: &KeyDef, v: &toml::de::DeValue<'_>) -> Result<Value, Rejected> {
                         .map(str::to_string)
                         .ok_or_else(|| want("an array of strings"))
                 })
-                .collect::<Result<_, _>>()
+                .collect::<Result<Vec<String>, _>>()
+                .and_then(|items| check_items(def, items))
                 .map(Value::List)
         }
         Ty::Map => map_value(v).ok_or_else(|| want("a table")),
@@ -232,4 +236,17 @@ fn map_value(v: &toml::de::DeValue<'_>) -> Option<Value> {
         ),
         _ => return None,
     })
+}
+
+/// `items` when every one meets `def`'s item rule; otherwise the first that does not.
+fn check_items(def: &KeyDef, items: Vec<String>) -> Result<Vec<String>, Rejected> {
+    if let Some(rule) = def.list_item {
+        if let Some((item, why)) = items.iter().find_map(|i| rule(i).err().map(|why| (i, why))) {
+            return Err(Rejected::BadItem {
+                item: item.clone(),
+                why,
+            });
+        }
+    }
+    Ok(items)
 }
