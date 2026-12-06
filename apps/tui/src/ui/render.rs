@@ -254,6 +254,7 @@ pub(crate) fn render(
         at_prompt,
         cmd_shown.map(|(_, col)| col),
         focus_cursor,
+        wins.get(ws.focus()).is_none_or(|w| w.wrap),
         (cols, rows, text_rows, cmd_row),
     );
     // Diff the finished grid against the previous frame and emit ONLY the changed runs (F-006 #1),
