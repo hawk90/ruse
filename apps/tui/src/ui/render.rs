@@ -25,6 +25,7 @@ pub(crate) use chrome::*;
 use columns::*;
 pub(crate) use flush::*;
 use image::*;
+pub(crate) use status::OneShot;
 use status::*;
 pub(crate) use window::*;
 
@@ -139,6 +140,7 @@ pub(crate) fn render(
     line_idx: &crate::line_index::LineIndex,
     pane_idx: &crate::line_index::PaneIndexes,
     showmode: bool,
+    one_shot: Option<OneShot>,
     conceal_on: bool,
     flags: &str,
     status_serial: u64,
@@ -206,6 +208,7 @@ pub(crate) fn render(
         flags,
         diagnostics,
         showmode,
+        one_shot,
         question,
         status_serial,
         cut_file,
