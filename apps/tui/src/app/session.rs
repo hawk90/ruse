@@ -41,7 +41,7 @@ use crate::ui::{
     layout::{window_rects, Rect},
     line_picker, marks_picker, palette, pos_picker, ref_picker, register_picker,
 };
-use crate::{graphics, health, highlight, indent, line_index, persist, recover, screen, viewport};
+use crate::{graphics, health, highlight, indent, line_index, persist, recover, viewport};
 #[cfg(unix)]
 use crate::{pty, term_buffer};
 
