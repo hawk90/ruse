@@ -250,3 +250,208 @@ fn a_resized_frame_puts_the_cursor_back() {
     assert!(out.contains("hello"), "{out:?}");
     assert!(out.ends_with("\x1b[1;3H\x1b[?25h"), "{out:?}");
 }
+
+/// #905: redraw equals repaint. A terminal that shows a full paint of `prev` and then takes the bytes
+/// `flush_diff(next, prev)` writes shows exactly `next`, cell by cell (text and style), and so does a
+/// full repaint of `next` onto a fresh terminal. The terminal is ruse's own VT emulator
+/// ([`crate::term_grid::Grid`]), which is property-tested on its own. Frames are built with the
+/// painters' API (`put_styled`, `set_bg`), so overlapping wide glyphs (#2054, which this property
+/// found), combining marks, transcribed control bytes and every style field are covered. ZWJ emoji
+/// sequences are left out: the emulator
+/// prints each joined emoji as its own wide glyph (as many terminals do), so it cannot stand for the
+/// host there.
+#[cfg(unix)]
+mod redraw_equals_repaint {
+    use super::*;
+    use crate::term_grid::{ChunkParser, Grid};
+    use proptest::prelude::*;
+
+    /// One painter call on a frame.
+    #[derive(Clone, Debug)]
+    enum Op {
+        Put(u16, u16, &'static str, screen::CellStyle),
+        Bg(u16, u16, Color),
+    }
+
+    const GLYPHS: &[&str] = &[
+        "a",
+        "Z",
+        " ",
+        "宽",
+        "广",
+        "e\u{301}",
+        "é",
+        "\u{1f600}",
+        "\x1b",
+        "\t",
+        "~",
+    ];
+
+    fn colour() -> impl Strategy<Value = Color> {
+        prop_oneof![
+            Just(Color::Reset),
+            Just(Color::Red),
+            Just(Color::DarkGrey),
+            Just(Color::Blue),
+            (0u8..=255).prop_map(Color::AnsiValue),
+            (any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(r, g, b)| Color::Rgb { r, g, b }),
+        ]
+    }
+
+    fn style() -> impl Strategy<Value = screen::CellStyle> {
+        (colour(), colour(), any::<[bool; 7]>()).prop_map(|(fg, bg, a)| screen::CellStyle {
+            fg,
+            bg,
+            bold: a[0],
+            underline: a[1],
+            italic: a[2],
+            reverse: a[3],
+            dim: a[4],
+            blink: a[5],
+            conceal: a[6],
+        })
+    }
+
+    fn op(cols: u16, rows: u16) -> impl Strategy<Value = Op> {
+        prop_oneof![
+            4 => (0..rows, 0..cols, proptest::sample::select(GLYPHS), style())
+                .prop_map(|(r, c, g, s)| Op::Put(r, c, g, s)),
+            1 => (0..rows, 0..cols, colour()).prop_map(|(r, c, bg)| Op::Bg(r, c, bg)),
+        ]
+    }
+
+    fn frame(cols: u16, rows: u16, ops: &[Op]) -> screen::Screen {
+        let mut s = screen::Screen::new(cols, rows);
+        for op in ops {
+            match op {
+                Op::Put(r, c, g, st) => {
+                    s.put_styled(*r, *c, g, st);
+                }
+                Op::Bg(r, c, bg) => s.set_bg(*r, *c, *bg),
+            }
+        }
+        s
+    }
+
+    /// `(cols, rows, prev ops, next ops)`, both frames the same size (a resize is a full repaint,
+    /// which the repaint half of the property covers).
+    fn frames() -> impl Strategy<Value = (u16, u16, Vec<Op>, Vec<Op>)> {
+        (1u16..=10, 1u16..=4).prop_flat_map(|(cols, rows)| {
+            (
+                Just(cols),
+                Just(rows),
+                proptest::collection::vec(op(cols, rows), 0..24),
+                proptest::collection::vec(op(cols, rows), 0..24),
+            )
+        })
+    }
+
+    /// The terminal's colour for a crossterm colour: the named colours are written as 256-colour
+    /// indices (`Red` is `38;5;9`), which is what the terminal keeps.
+    fn as_written(c: Color) -> Color {
+        let i = match c {
+            Color::Black => 0,
+            Color::DarkRed => 1,
+            Color::DarkGreen => 2,
+            Color::DarkYellow => 3,
+            Color::DarkBlue => 4,
+            Color::DarkMagenta => 5,
+            Color::DarkCyan => 6,
+            Color::Grey => 7,
+            Color::DarkGrey => 8,
+            Color::Red => 9,
+            Color::Green => 10,
+            Color::Yellow => 11,
+            Color::Blue => 12,
+            Color::Magenta => 13,
+            Color::Cyan => 14,
+            Color::White => 15,
+            other => return other,
+        };
+        Color::AnsiValue(i)
+    }
+
+    /// What one cell shows: `None` for the right half of a wide glyph, else its text (a blank is a
+    /// space) and style.
+    type Shown = Option<(String, screen::CellStyle)>;
+
+    fn shown_by_frame(s: &screen::Screen, row: u16, col: u16) -> Shown {
+        let cell = s.cell(row, col);
+        let text = match cell.content {
+            screen::Content::Continuation => return None,
+            screen::Content::Blank => " ".to_string(),
+            screen::Content::Cluster(g) => g.to_string(),
+        };
+        let style = screen::CellStyle {
+            fg: as_written(cell.style.fg),
+            bg: as_written(cell.style.bg),
+            ..cell.style
+        };
+        Some((text, style))
+    }
+
+    fn shown_by_terminal(g: &Grid, row: u16, col: u16) -> Shown {
+        g.cell(row, col).map(|(text, style)| {
+            let text = if text.is_empty() { " " } else { text };
+            (text.to_string(), *style)
+        })
+    }
+
+    /// Every cell of `g` against `s`; the first difference, if any.
+    fn first_difference(g: &Grid, s: &screen::Screen, cols: u16, rows: u16) -> Option<String> {
+        (0..rows)
+            .flat_map(|r| (0..cols).map(move |c| (r, c)))
+            .find_map(|(r, c)| {
+                let (want, got) = (shown_by_frame(s, r, c), shown_by_terminal(g, r, c));
+                (want != got).then(|| format!("({r},{c}): frame {want:?}, terminal {got:?}"))
+            })
+    }
+
+    /// The bytes that bring a terminal from `prev` to `next`.
+    fn diff_bytes(next: &screen::Screen, prev: &screen::Screen) -> Vec<u8> {
+        let mut buf = Vec::new();
+        flush_diff_with(&mut buf, next, prev, false, true).unwrap();
+        buf
+    }
+
+    /// A fresh terminal with `bytes` applied.
+    fn replay(cols: u16, rows: u16, bytes: &[u8]) -> Grid {
+        let mut g = Grid::new(rows, cols);
+        ChunkParser::new().advance(&mut g, bytes);
+        g
+    }
+
+    /// The bytes of a full repaint of `s` (what the first frame, a resize or a resume writes).
+    fn full(s: &screen::Screen) -> Vec<u8> {
+        diff_bytes(s, &screen::Screen::new(0, 0))
+    }
+
+    proptest! {
+        #![proptest_config(crate::test_cases(256))]
+
+        #[test]
+        fn redraw_equals_repaint((cols, rows, a, b) in frames()) {
+            let (prev, next) = (frame(cols, rows, &a), frame(cols, rows, &b));
+
+            let repainted = replay(cols, rows, &full(&next));
+            if let Some(d) = first_difference(&repainted, &next, cols, rows) {
+                prop_assert!(false, "a full repaint differs from the frame at {}", d);
+            }
+
+            let mut redrawn = replay(cols, rows, &full(&prev));
+            let bytes = diff_bytes(&next, &prev);
+            ChunkParser::new().advance(&mut redrawn, &bytes);
+            if let Some(d) = first_difference(&redrawn, &next, cols, rows) {
+                prop_assert!(false, "the redraw differs from the frame at {}", d);
+            }
+
+            // The diff touches the cursor only when it writes: it hides it then (the caret is placed
+            // after the flush), and an unchanged frame writes nothing at all.
+            if bytes.is_empty() {
+                prop_assert!(next.diff(&prev).is_empty());
+            } else {
+                prop_assert!(!redrawn.cursor_visible(), "a redraw leaves the cursor hidden");
+            }
+        }
+    }
+}

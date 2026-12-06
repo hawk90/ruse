@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7f4cd00e1cf316e64308159f4ad4074c035f3f6d9d7f1d4ddf7e49ec1fd83d28 # shrinks to (cols, rows, a, b) = (2, 1, [], [Put(0, 0, "宽", CellStyle { fg: Reset, bg: Reset, bold: false, underline: false, italic: false, reverse: false, dim: false, blink: false, conceal: false }), Put(0, 0, "e\u{301}", CellStyle { fg: Reset, bg: Reset, bold: false, underline: false, italic: false, reverse: false, dim: false, blink: false, conceal: false })])
