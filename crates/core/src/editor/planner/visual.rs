@@ -83,7 +83,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd:
                     Command::ChangeSelection => OpKind::Change,
                     _ => OpKind::Delete,
                 };
-                let ts = st.view.indent.tabs();
+                let ts = st.view.cell_rules();
                 let block = block_geom(b, anchor, cur, ts, st.view.curswant == MAXCOL);
                 return block_op(b, &block, op, hint);
             }
@@ -166,7 +166,7 @@ fn plan_block_insert(
 ) -> Plan {
     let append = matches!(kind, BlockInsertKind::Append);
     let change = matches!(kind, BlockInsertKind::Change);
-    let ts = st.view.indent.tabs();
+    let ts = st.view.cell_rules();
     let block = if let Some(anchor) = st.view.anchor {
         // Live block insert from a Visual-block selection: the two corners are `anchor` and `cur`. `$`
         // (curswant at MAXCOL) makes the block ragged: `$A` appends at EACH row's own line end.
@@ -341,7 +341,7 @@ fn plan_selection_span(
             } else if e < b.len() {
                 (
                     s,
-                    want_col(b, e, st.view.curswant.get(), st.view.indent.tabs()) - (e - s),
+                    want_col(b, e, st.view.curswant.get(), st.view.cell_rules()) - (e - s),
                 )
             } else if s > 0 {
                 (
@@ -350,7 +350,7 @@ fn plan_selection_span(
                         b,
                         line_start(b, s - 1),
                         st.view.curswant.get(),
-                        st.view.indent.tabs(),
+                        st.view.cell_rules(),
                     ),
                 )
             } else {
@@ -391,7 +391,7 @@ fn plan_visual_op(st: &EditorState, b: &[u8], cur: usize, op: VisualOp, hint: Gr
     );
     let lines = (last - first + 1) as u32;
     // The shared line planners keep the mode they were called in; a Visual operator ends the selection.
-    let ts = st.view.indent.tabs();
+    let ts = st.view.cell_rules();
     let normal = |p: Plan| Plan {
         mode: Mode::Normal,
         ..p
@@ -524,7 +524,7 @@ fn selection_block(st: &EditorState, b: &[u8], cur: usize) -> Option<Block> {
     }
     let anchor = st.view.anchor?;
     let to_eol = st.view.curswant == MAXCOL;
-    Some(block_geom(b, anchor, cur, st.view.indent.tabs(), to_eol))
+    Some(block_geom(b, anchor, cur, st.view.cell_rules(), to_eol))
 }
 
 /// Block `r{char}` (Vim `op_replace`): every cell of the block on each row becomes `c` — a `<Tab>` or a
@@ -602,7 +602,8 @@ fn plan_block_shift(
     hint: GroupHint,
 ) -> Plan {
     let ind = st.view.indent;
-    let ts = ind.tabs();
+    let rules = st.view.cell_rules();
+    let ts = rules.tabs;
     let total = ind.shift_width().saturating_mul(count.max(1) as usize);
     let lo = block.lo;
     let is_white = |c: u8| c == b' ' || c == b'\t';
@@ -618,7 +619,7 @@ fn plan_block_shift(
         let (mut ws, mut ws_v) = (ls, 0usize);
         let (mut prev, mut prev_v) = (ls, 0usize);
         while i < le && v < lo {
-            let (j, w) = range::cluster_cells(b, i, le, v, ts);
+            let (j, w) = range::cluster_cells(b, i, le, v, rules);
             if !is_white(b[i]) {
                 (ws, ws_v) = (j, v + w);
             }
@@ -630,7 +631,7 @@ fn plan_block_shift(
         // first non-blank from there.
         let (mut nw, mut nw_v) = (i, v);
         while nw < le && is_white(b[nw]) {
-            let (j, w) = range::cluster_cells(b, nw, le, nw_v, ts);
+            let (j, w) = range::cluster_cells(b, nw, le, nw_v, rules);
             nw = j;
             nw_v += w;
         }
@@ -653,7 +654,7 @@ fn plan_block_shift(
             // Keep what stands from the edge (from a straddler the edge cuts) while it fits before `dest`.
             let (mut k, mut kv) = if v > lo { (prev, prev_v) } else { (i, v) };
             while k < nw && kv < dest {
-                let (j, w) = range::cluster_cells(b, k, le, kv, ts);
+                let (j, w) = range::cluster_cells(b, k, le, kv, rules);
                 if kv + w > dest {
                     break;
                 }
@@ -674,7 +675,7 @@ fn plan_block_shift(
     }
     // The top row's byte column at the edge, kept on the shifted line (clamped onto it).
     let top = block.rows[0];
-    let col = range::at_vcol(b, top.ls, lo, ts) - top.ls;
+    let col = range::at_vcol(b, top.ls, lo, rules) - top.ls;
     let delta: isize = edits
         .iter()
         .take_while(|e| e.pos.0 < top.le)

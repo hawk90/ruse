@@ -82,7 +82,7 @@ fn plan_span_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
                 // Forced blockwise (`gU<C-v>j`): the cursor and the motion target are the block's corners.
                 Some(ForcedWise::Blockwise) => {
                     let target = motion::target(b, cur, *motion, *count);
-                    let block = block_geom(b, cur, target, st.view.indent.tabs(), false);
+                    let block = block_geom(b, cur, target, st.view.cell_rules(), false);
                     return block_recase(b, &block, *case, hint);
                 }
                 // Forced charwise / linewise (`gUvj`, `gUVe`): reshaped like `dvj` / `dVe`.
@@ -93,7 +93,7 @@ fn plan_span_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
                     *count,
                     *w,
                     &st.view.curswant,
-                    st.view.indent.tabs(),
+                    st.view.cell_rules(),
                 ),
             };
             let landing = view_landing(st, b, cur, *motion, *count, false);
@@ -110,7 +110,7 @@ fn plan_span_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
             // Forced blockwise (`d<C-v>j`): the cursor and the motion target are the block's two corners.
             if *wise == ForcedWise::Blockwise {
                 let target = motion::target(b, cur, *motion, *count);
-                let block = block_geom(b, cur, target, st.view.indent.tabs(), false);
+                let block = block_geom(b, cur, target, st.view.cell_rules(), false);
                 return block_op(b, &block, *op, hint);
             }
             let sp = forced_span(
@@ -120,7 +120,7 @@ fn plan_span_op(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &C
                 *count,
                 *wise,
                 &st.view.curswant,
-                st.view.indent.tabs(),
+                st.view.cell_rules(),
             );
             if sp.s >= sp.e && *op == OpKind::Change && !sp.linewise {
                 // An empty charwise change still drops into Insert (Vim).
@@ -240,7 +240,7 @@ fn view_landing(
         m,
         count,
         &st.view.curswant,
-        st.view.indent.tabs(),
+        st.view.cell_rules(),
         yank,
     )
 }
@@ -275,7 +275,7 @@ fn plan_move(
     }
     // Vertical motions honour the sticky desired column (curswant) so `j`/`k` keep the wanted
     // column through shorter interior lines; every other motion computes its own landing.
-    let ts = st.view.indent.tabs();
+    let ts = st.view.cell_rules();
     let target = match m {
         Motion::Up => motion::vmove(b, cur, *count, false, st.view.curswant.get(), ts),
         Motion::Down => motion::vmove(b, cur, *count, true, st.view.curswant.get(), ts),

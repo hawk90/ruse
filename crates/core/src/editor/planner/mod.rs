@@ -166,7 +166,7 @@ fn apply_op(
             let at = if adjusted {
                 motion::first_non_blank(b, line)
             } else {
-                want_col(b, line, st.view.curswant.get(), st.view.indent.tabs())
+                want_col(b, line, st.view.curswant.get(), st.view.cell_rules())
             };
             let p = edit_yank(
                 one(Edit::delete(BytePos(del_start), e - del_start)),
@@ -816,7 +816,7 @@ fn plan_cursor_move(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Pl
                 1,
                 matches!(cmd, Command::MoveDown),
                 st.view.curswant.get(),
-                st.view.indent.tabs(),
+                st.view.cell_rules(),
             ),
             st.view.mode,
         ),

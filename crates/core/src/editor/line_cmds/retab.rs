@@ -2,6 +2,7 @@
 //! nvim's `ex_retab` does them.
 
 use super::line_start_of;
+use crate::cells::CellRules;
 use crate::edit::{Edit, EditList};
 use crate::editor::{line_spans, range, resolve_line_range, EditorState, IndentStyle, SubRange};
 use crate::editor::{Tabs, VarStops};
@@ -52,7 +53,13 @@ impl EditorState {
         let mut first_changed = None;
         for li in first..=last {
             let (ls, le) = spans[li];
-            let new_line = retab_line(&bytes[ls..le], bang, expand, old, new);
+            let new_line = retab_line(
+                &bytes[ls..le],
+                bang,
+                expand,
+                CellRules::new(old, self.view.uhex),
+                new,
+            );
             if new_line != bytes[ls..le] {
                 first_changed.get_or_insert(li);
             }
@@ -86,7 +93,7 @@ impl EditorState {
 /// and a rewritten run is laid out with the `new` ones (`tabstop_fromto`). The line is walked by cluster with the cells
 /// the renderer paints ([`range::cluster_cells`]: `<ff>` for a byte that is not UTF-8 is 4, `^A` 2), so a
 /// line that is not UTF-8 is retabbed too (#1252).
-fn retab_line(line: &[u8], bang: bool, expand: bool, old_ts: Tabs, new_ts: Tabs) -> Vec<u8> {
+fn retab_line(line: &[u8], bang: bool, expand: bool, old_ts: CellRules, new_ts: Tabs) -> Vec<u8> {
     let mut out = Vec::with_capacity(line.len());
     let (mut vcol, mut start_vcol, mut start) = (0usize, 0usize, 0usize);
     let (mut got_tab, mut num_spaces) = (false, 0usize);

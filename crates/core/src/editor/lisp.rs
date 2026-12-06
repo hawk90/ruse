@@ -270,7 +270,14 @@ fn lisp_match(p: &[u8], words: &str) -> bool {
 
 /// The width of the character at `i` when it starts at virtual column `v`.
 fn width(line: &[u8], i: usize, v: usize, ts: Tabs) -> (usize, usize) {
-    cluster_cells(line, i, line.len(), v, ts)
+    // The Lisp indenter is handed the tab stops only: no `'display'` `uhex` (#1640).
+    cluster_cells(
+        line,
+        i,
+        line.len(),
+        v,
+        crate::cells::CellRules::new(ts, false),
+    )
 }
 
 /// `get_lisp_indent` for line `l` of `lines` (only the lines above it are read).

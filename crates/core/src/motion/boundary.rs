@@ -1,7 +1,7 @@
 //! UTF-8 and grapheme-cluster boundary stepping, Vim's line-model slot tests and column math: the
 //! shared helpers the whole crate reaches as `crate::motion::*`.
 
-use crate::cells::Tabs;
+use crate::cells::CellRules;
 use crate::pos::raw::{line_end, line_start};
 use std::cell::Cell;
 
@@ -348,7 +348,7 @@ pub(crate) fn at_col(b: &[u8], start: usize, col: usize) -> usize {
 /// multiple of `tabstop` and every other cluster taking what the renderer paints it in (a wide char 2, an
 /// invalid byte's `<ff>` 4, #1251). `start` is the line start. Used by Virtual Replace (`gR`) to size a
 /// tab's on-screen width and by `g CTRL-G`; distinct from [`col_of`], which counts characters.
-pub(crate) fn vcol_of(b: &[u8], start: usize, pos: usize, tabstop: Tabs) -> usize {
+pub(crate) fn vcol_of(b: &[u8], start: usize, pos: usize, tabstop: CellRules) -> usize {
     let end = pos.min(b.len());
     let le = line_end(b, start);
     let mut v = 0;

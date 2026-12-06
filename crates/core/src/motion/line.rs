@@ -1,7 +1,7 @@
 //! Vertical moves and line positions: `j` / `k`, first and last non-blank, line jumps, the phantom
 //! slot after a final newline.
 
-use crate::cells::Tabs;
+use crate::cells::CellRules;
 use crate::pos::raw::{line_end, line_start};
 
 use super::boundary::{at_bol, at_col, col_of, next_boundary, prev_boundary, prev_grapheme, snap};
@@ -75,7 +75,7 @@ pub(crate) fn vmove(
     count: u32,
     down: bool,
     want: usize,
-    ts: Tabs,
+    ts: CellRules,
 ) -> usize {
     let mut c = cursor.min(b.len());
     for _ in 0..count.max(1) {

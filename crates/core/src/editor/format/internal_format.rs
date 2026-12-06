@@ -19,7 +19,9 @@ fn fits(line: &[u8], startcol: usize, c: Option<char>, tw: usize, ts: Tabs) -> b
     let ch_cells = |ch: char| {
         let mut tmp = [0u8; 4];
         let s = ch.encode_utf8(&mut tmp);
-        cluster_cells(s.as_bytes(), 0, s.len(), vcol(line, startcol, ts), ts).1
+        // As `format::step`: no View reaches the formatter, so no `'display'` `uhex` (#1640).
+        let rules = crate::cells::CellRules::new(ts, false);
+        cluster_cells(s.as_bytes(), 0, s.len(), vcol(line, startcol, ts), rules).1
     };
     let under = c.or_else(|| char_at(line, startcol));
     let cells = under.map_or(1, ch_cells);

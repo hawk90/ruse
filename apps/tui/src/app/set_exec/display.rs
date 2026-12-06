@@ -93,7 +93,11 @@ impl OptionHost<'_> {
                 }
             }
             (Opt::BreakAt, _) => self.ui.display.breakat = text,
-            (Opt::Display, _) => self.ui.display.display = text,
+            (Opt::Display, _) => {
+                self.ui.display.display = text;
+                // The core counts a control char as the `<xx>` the screen shows under `uhex` (#1640).
+                self.ws.set_uhex(self.ui.display.uhex());
+            }
             (Opt::SideScroll, OptVal::Num(n)) => self.ui.display.sidescroll = n,
             (Opt::ScrollJump, OptVal::Num(n)) => self.ui.display.scrolljump = n,
             // 'scroll' 0 is half the window again (nvim's `win_comp_scroll`).

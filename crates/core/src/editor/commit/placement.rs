@@ -124,7 +124,7 @@ pub(super) fn undo_target(
     let le = line_end(b, ls);
     let at = match placed.col {
         Some(col) => snap(b, (ls + col).min(le)),
-        None => range::want_col(b, ls, st.view.curswant.get(), st.view.indent.tabs()),
+        None => range::want_col(b, ls, st.view.curswant.get(), st.view.cell_rules()),
     };
     if at == le && ls < le && mode == Mode::Normal && st.view.caret == CaretGravity::OnChar {
         prev_grapheme(b, le)

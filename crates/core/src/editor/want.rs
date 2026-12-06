@@ -2,7 +2,7 @@
 //! (#1231). Moved out of `editor/mod.rs` (#1495).
 
 use super::range;
-use crate::cells::Tabs;
+use crate::cells::CellRules;
 
 /// The wanted column (Vim `curswant`), measured only when something reads it (#1231). Most commands
 /// reset the column to the cursor's, but only vertical moves, block selections and a few edits ever read
@@ -23,7 +23,7 @@ pub(super) enum WantKind {
     At {
         text: std::sync::Arc<Vec<u8>>,
         pos: usize,
-        ts: Tabs,
+        ts: CellRules,
         tab_end: bool,
         col: std::sync::OnceLock<usize>,
     },

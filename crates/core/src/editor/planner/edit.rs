@@ -34,7 +34,11 @@ fn plan_delete(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &Co
         Command::DeleteBack => {
             let ls = line_start(b, cur);
             let stepped = (st.view.caret == CaretGravity::OnChar && st.view.mode == Mode::Insert)
-                .then(|| st.view.indent.backspace(b, ls, cur, st.view.typed_space))
+                .then(|| {
+                    st.view
+                        .indent
+                        .backspace(b, ls, cur, st.view.typed_space, st.view.uhex)
+                })
                 .flatten();
             if let Some((from, pad)) = stepped {
                 // `'smarttab'` in the indent / `'softtabstop'`: back to the previous stop (nvim's `ins_bs`).
@@ -228,7 +232,7 @@ fn plan_increment_selection(
     let lines: Vec<(usize, usize, usize)> = match st.view.mode.selection() {
         Some(SelectKind::Blockwise) => {
             let to_eol = st.view.curswant == MAXCOL;
-            block_geom(b, anchor, cur, st.view.indent.tabs(), to_eol)
+            block_geom(b, anchor, cur, st.view.cell_rules(), to_eol)
                 .rows
                 .iter()
                 .map(|r| (r.ls, r.ds.min(r.le), r.de.min(r.le)))

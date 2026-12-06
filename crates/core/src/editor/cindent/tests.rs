@@ -3,7 +3,7 @@ use super::*;
 fn env(cino: &str) -> CEnv<'static> {
     let cino: &'static str = Box::leak(cino.to_string().into_boxed_str());
     CEnv {
-        ts: crate::cells::Tabs::uniform(8),
+        ts: crate::cells::CellRules::plain(8),
         cino: CinOptions::parse(cino, 4),
         cinwords: "if,else,while,do,for,switch",
         cinscopedecls: DEFAULT_CINSCOPEDECLS,
