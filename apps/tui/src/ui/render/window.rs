@@ -475,32 +475,33 @@ fn paint_virt_below(
     at: &mut RowCursor,
     out_images: &mut Vec<(String, graphics::Placement)>,
 ) {
-    let Some(vb) = p.virt.iter().find(|v| v.after_line == at.line) else {
-        return;
-    };
-    let row = at.row;
-    if row < rect.h {
-        match (p.graphics_on, &vb.path) {
-            // A graphics terminal shows the real image ONLY when its pixel dimensions were read; a missing
-            // or unreadable path paints a text "not found" band instead of a blank placeholder grid.
-            (true, Some(path)) => match p.image_dims.get(path).copied() {
-                Some(dims) => paint_image_cells(cur, rect, row, vb.height, path, Some(dims)),
-                None => paint_missing_image(cur, rect, row, vb.height, path),
-            },
-            _ => paint_virt_block(cur, rect, row, vb),
+    // Every block after the line, in order: the caret and the viewport count them all (#820).
+    for vb in p.virt.iter().filter(|v| v.after_line == at.line) {
+        let row = at.row;
+        if row < rect.h {
+            match (p.graphics_on, &vb.path) {
+                // A graphics terminal shows the real image ONLY when its pixel dimensions were read; a
+                // missing or unreadable path paints a text "not found" band instead of a blank placeholder
+                // grid.
+                (true, Some(path)) => match p.image_dims.get(path).copied() {
+                    Some(dims) => paint_image_cells(cur, rect, row, vb.height, path, Some(dims)),
+                    None => paint_missing_image(cur, rect, row, vb.height, path),
+                },
+                _ => paint_virt_block(cur, rect, row, vb),
+            }
+            collect_image(
+                out_images,
+                rect,
+                row,
+                vb,
+                vb.path
+                    .as_deref()
+                    .and_then(|q| p.image_dims.get(q))
+                    .copied(),
+            );
         }
-        collect_image(
-            out_images,
-            rect,
-            row,
-            vb,
-            vb.path
-                .as_deref()
-                .and_then(|q| p.image_dims.get(q))
-                .copied(),
-        );
+        at.row = row.saturating_add(vb.height);
     }
-    at.row = row.saturating_add(vb.height);
 }
 
 /// The style of a painted cell: the byte's face plus the frame overlays (selection and match reverse
