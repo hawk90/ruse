@@ -352,7 +352,7 @@ change one entry, restate the list. A workspace's `.ruse/config.toml` cannot set
 machine config (`/etc/ruse/config.toml`) pins that key over the user's. Each key is pinned on its own, and
 `pass` wins over `drop`, so an administrator who enforces a drop list sets both keys in the machine config
 (`pass = []` included); otherwise a user `pass = ["*"]` undoes it. Both keys are `security_locked`, so an
-edit takes effect at the next editor start, not on `:config reload`. A passed token reaches the server
+edit takes effect at the next editor start, not on reload (`:config-reload` or a file change). A passed token reaches the server
 and everything it runs (`build.rs`, proc-macros), and, until per-server keys exist, every server.
 
 ## Reference-level explanation
