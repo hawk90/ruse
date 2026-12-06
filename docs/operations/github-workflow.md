@@ -104,6 +104,21 @@ The repository Wiki is disabled (D-035).
   `tools/rusekit/change/**` or `tools/rusekit/{repo,contract,model,render}.py` is merged by the maintainer, never
   by an agent or other automation (#1922). Renovate's automerge excludes these paths (`renovate.json`, group
   "ci definitions").
+- `rust-macos` (`cargo test --workspace` on `macos-latest`) is **not** a required check (maintainer decision
+  2026-12-01, #2037). A merge waits for it only when the diff touches a platform-sensitive path:
+  `apps/tui/src/pty.rs`, `apps/tui/src/pty/**`, `apps/tui/src/signals.rs`, `apps/tui/src/reap.rs`,
+  `apps/tui/src/child_signals.rs`, `apps/tui/src/child_env.rs`, `apps/tui/src/child_env/**`,
+  `apps/tui/src/terminal/**`, `apps/tui/src/term_buffer*`, `apps/tui/src/persist/**`, `apps/tui/src/clipboard.rs`,
+  `apps/tui/src/shell.rs`, `apps/tui/src/shell/**`, `apps/tui/src/lsp/process.rs`, `apps/tui/src/remote/transport.rs`,
+  the PTY, suspend and agent-client integration tests under `apps/tui/tests/`, or `.github/**`. Every other PR
+  relies on the local pre-push `verify --full` (the full suite on the maintainer's macOS machine) and on `main`'s
+  own `rust-macos` runs as the backstop.
+- A `cancelled` `rust-macos` job is not a failure. Measured in v0.2.10-v0.2.11: the cancelled jobs ended 0-12
+  minutes after they started, inside `cargo test` or before any step, so they were stopped by the workflow's
+  `concurrency: cancel-in-progress` when the branch moved (a push or an "update branch"), not by
+  `timeout-minutes: 15` (which counts from the job's start, not its queue time; the longest passing run took
+  12 min 52 s). The timeout stays; if a platform-sensitive PR's job is cancelled, wait for the run on the
+  branch's new head.
 
 ## 7. Automation
 

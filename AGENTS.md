@@ -44,6 +44,11 @@ python3 tools/ruse.py verify --full                     # what pre-push (lefthoo
   `.github/CODEOWNERS`, `renovate.json`, `spec/change-kinds.yaml`, `tools/ruse.py`, `tools/rusekit/__init__.py`,
   `tools/rusekit/change/**` or `tools/rusekit/{repo,contract,model,render}.py`; a PR's own workflows produce its
   required checks, so these go to the maintainer (#1922). Renovate does not automerge them either.
+- `rust-macos` is not required. Wait for it before merging only when the diff touches a platform-sensitive path
+  (pty, signals, reaping, child signal/env setup, terminal, persistence, clipboard, shell, `lsp/process.rs`,
+  `remote/transport.rs`, the PTY/suspend/agent-client integration tests, `.github/`); the exact list is in
+  [docs/operations/github-workflow.md](docs/operations/github-workflow.md) §6. A `cancelled` job means the branch
+  moved (`cancel-in-progress`), not a failure.
 - Docs are written in English and structured for agents to parse, whatever language the chat is in.
 
 ## Architecture boundaries to preserve
