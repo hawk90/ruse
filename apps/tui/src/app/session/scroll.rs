@@ -97,6 +97,7 @@ pub(super) fn run_scroll(
             text,
             win,
             folds,
+            fold_index: &crate::folds::FoldIndex::new(folds),
             virt: &[],
             height,
         };
@@ -218,6 +219,7 @@ pub(super) fn viewport_line(
                 },
                 win,
                 folds,
+                fold_index: &crate::folds::FoldIndex::new(folds),
                 virt: &[],
                 height: focused_h,
             };

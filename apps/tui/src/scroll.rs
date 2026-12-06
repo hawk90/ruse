@@ -914,6 +914,7 @@ mod tests {
             },
             win: &win,
             folds: &[],
+            fold_index: crate::folds::FoldIndex::empty(),
             virt: &[],
             height,
         };

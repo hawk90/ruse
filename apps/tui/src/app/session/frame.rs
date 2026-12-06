@@ -303,6 +303,7 @@ fn place_window(
         text,
         win: &win,
         folds: w.folds,
+        fold_index: &crate::folds::FoldIndex::new(w.folds),
         virt: &[],
         height,
     };
