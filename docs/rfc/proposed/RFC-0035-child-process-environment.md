@@ -6,10 +6,10 @@ summary: >
   Every child ruse starts inherits the editor's whole environment; only `:terminal` children have their
   outer-terminal variables replaced. This RFC measures what nvim, VS Code, Helix, Zed, eglot and lsp-mode
   hand a language server, and what rust-analyzer and clangd need under `env -i`. It proposes one environment
-  builder for all six spawn sites, keyed by a child class. Programs the user runs (`:terminal`, `:!`,
-  filters, clipboard tools, the ssh transport) keep inheriting. Programs that act for the workspace
-  (language servers, later workspace tools) inherit minus a default drop list of credential-shaped names.
-  The user config's `lsp.env.drop` and `lsp.env.pass` patterns adjust it, and pass wins over drop.
+  builder for all six spawn sites, keyed by a child class (slice 1, merged as #2026). Decided: A+. Every
+  child keeps inheriting by default. For language servers ruse reports the credential-shaped names each one
+  received (`:checkhealth`, a log event, a once-per-session notice), and the user config's `lsp.env.drop`
+  and `lsp.env.pass` patterns hold names back (pass wins over drop). OS sandboxing is a separate spike.
 audience: [maintainers, contributors, llm-agents]
 status: proposed
 related:
@@ -27,9 +27,12 @@ related:
 
 # RFC-0035: An environment policy for child processes, by who chose the program
 
-- **Status:** proposed. Slice 1 (the shared builder, no behavior change) is approved for v0.2.10. The
-  language-server default is an **open decision** between A, A+ and D2 ([§ Open decision](#open-decision)).
-  Revised after an independent review; see [§ Changes since review](#changes-since-review)
+<!-- code-blocks: illustrative — the Rust, YAML and TOML shown are NOT normative; the canonical home is code (internal types) and spec/config-schema.yaml (keys), per D-038. -->
+
+- **Status:** proposed. Slice 1 (the shared builder, no behavior change) merged in v0.2.10 (#2026). The
+  maintainer chose **A+** for the language-server default ([§ Decision](#decision)); this revision
+  rewrites the RFC for it. Revised after independent reviews; see
+  [§ Changes since review](#changes-since-review)
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-01
 - **Decision link:** D-077 (draft in [§ D-record draft](#d-record-draft); not yet in `spec/DECISIONS.md`)
@@ -41,9 +44,10 @@ related:
 
 ## Summary
 
-ruse starts children at six sites. All of them inherit the editor's environment. Only the `:terminal` child
-has a few outer-terminal variables replaced or dropped (`apps/tui/src/pty/child_env.rs`). TRUST-003 asks for
-an environment-forwarding policy and is `partial` because none exists.
+ruse starts children at six sites. Slice 1 (#2026) routed all of them through one builder,
+`crate::child_env::build(class, outer)`, keyed by a `ChildClass`; every class still inherits as before, and
+only the `:terminal` child has a few outer-terminal variables replaced or dropped. TRUST-003 asks for an
+environment-forwarding policy and is `partial` because none is configurable yet.
 
 This RFC measures three things.
 
@@ -58,26 +62,27 @@ This RFC measures three things.
   conventional secret-valued names and 4 of 87 documented toolchain names. All 4 are registry tokens. It
   also matches 2 of 12 named non-secrets.
 
-The author's recommendation is **D2, a policy keyed by who chose the program**. The maintainer has not
-decided the language-server default yet: A, A+ and D2 are open ([§ Open decision](#open-decision)). What
-is decided is slice 1. One builder, `child_env::build(class, outer, policy)`, serves every site, and every
-class still inherits exactly as today. Under D2 the classes would differ as follows:
+**Decided (maintainer, 2026-12-01): A+, "inherit, and report".** Language servers keep inheriting the whole
+environment, as in nvim and every surveyed editor, so nothing breaks. ruse makes the hand-over visible
+instead of silent:
 
-- **User-run children** inherit, as today. These are `:terminal`, `:!`, the filters, `formatprg`/`equalprg`,
-  the clipboard tools and their `PATH` probe, and the ssh transport. `:terminal` keeps its replaced `TERM`,
-  `COLORTERM` and `RUSE_PID`.
-- **Workspace-acting children** are language servers today, and workspace-configured tools later. They
-  inherit minus the names that match `lsp.env.drop`, whose default is the 12 patterns. A name that matches
-  `lsp.env.pass` is kept even when it also matches a drop pattern. `pass` is empty by default, and `PATH`
-  is always kept.
+- `:checkhealth` lists, per running server, the *names* of the credential-shaped variables it received
+  (matched against the 12 patterns; never values).
+- The first time in a session that a server starts with any such name, a one-time notice points at
+  `:checkhealth`. Setting `lsp.env.drop` or `lsp.env.pass` in any layer, even to `[]`, acknowledges it and
+  silences the notice.
+- The user opts in to holding names back with `lsp.env.drop` (default empty). A name that matches
+  `lsp.env.pass` is kept even when it matches a drop pattern. `PATH` is always kept.
 
-`pass = ["*"]` restores today's behavior in one line. `drop = ["*"]` plus a `pass` list gives a strict allow
-list. Both keys are `scope: user`, `merge: replace` and `security_locked`. So a workspace can never set them,
-and a machine config can pin them through the existing replace-key pin.
+Both keys are `scope: user`, `merge: replace` and `security_locked`, so a workspace can never set them, and
+a machine config can pin them through the existing replace-key pin. The author's recommendation was D2
+(drop the 12 patterns by default); it is kept below as the record of the alternative. Environment
+filtering is the weakest layer, because a server running as the user can still read credentials on disk.
+The stronger fix, an OS sandbox for servers, is a separate spike (#2042).
 
 ## Motivation / Problem
 
-### 1. Premise check on `origin/main` (`8e3b3108`)
+### 1. Premise check on `origin/main` (`8e3b3108`, before slice 1)
 
 | Claim (issue #1934) | Status on main | Evidence |
 | --- | --- | --- |
@@ -246,74 +251,95 @@ who wants it, and D2 expresses it with the same two keys (§Guide).
 runs a server, and the policy for servers would be A. Trust says *whether* workspace code runs. It is a poor
 proxy for *what* that code receives once it runs.
 
+**A+** is A plus visibility. It meets C1 and C3–C8 but not C2: servers still receive credential-shaped
+names by default. What it adds is C7 for the default case: the user sees which names each server received
+and holds them back with one key. It is A in what a server gets and D2 in mechanism.
+
 **D2** keys the policy on who chose the program, the principal of INV-TRUST-1. The user types `:!`, opens
 `:terminal` and sets `formatprg`. ruse picks the clipboard tool and the ssh transport for the user's own
 action. A language server is started because the *workspace* has files of a language, and it runs the
 workspace's code. The policy follows that line. It does not follow the trust bit, which is the same for
 every running server.
 
-## Open decision
+## Decision
 
-The maintainer approved slice 1 (the shared builder with no behavior change) for v0.2.10 and left the
-language-server default open. The three candidates are:
+The maintainer approved slice 1 (the shared builder with no behavior change; merged as #2026) and, on
+2026-12-01, chose **A+** for the language-server default. The three candidates were:
 
 | Candidate | Servers receive by default | Breaks | The user sees |
 | --- | --- | --- | --- |
 | **A** inherit (nvim, and every surveyed editor) | everything | nothing | nothing |
-| **A+** inherit, and report | everything | nothing | a one-time notice the first time a server starts with credential-shaped names (names only), and the list in `:checkhealth`. Opt-in `lsp.env.drop` |
-| **D2** drop patterns (this RFC's recommendation below) | everything except the 12 patterns' matches | env-only fetch tokens until passed (§3) | `:checkhealth` lists what was held back. `pass = ["*"]` restores A |
+| **A+** inherit, and report (**chosen**) | everything | nothing | a one-time notice the first time in a session a server starts with credential-shaped names (names only), and the list in `:checkhealth`. Opt-in `lsp.env.drop` |
+| **D2** drop patterns (the author's recommendation) | everything except the 12 patterns' matches | env-only fetch tokens until passed (§3) | `:checkhealth` lists what was held back. `pass = ["*"]` restores A |
 
-A+ meets every criterion except C2, and it makes C2 something the user can see and act on. It shares
-slice 2a, the keys and the diagnostics with D2. Only the default list differs: A+ has an empty `drop` and
-reports matches against the 12 patterns. So A+ can later become D2 by changing one default, and the
-reverse is also possible.
+**Why A+.**
 
-## Recommendation (author's; not decided)
+- It meets C1 and C3–C8 with no migration: no measured probe changes, and no user has to find a missing
+  token after an upgrade.
+- It does not meet C2 by default. It turns C2 into something the user can see and act on in one line
+  (`lsp.env.drop`), which is the maintainer's chosen trade: credentials stay visible, not silently removed.
+- Environment filtering protects little on its own. A server and the code it runs (`build.rs`,
+  proc-macros) execute as the user and can read `~/.aws`, `~/.cargo/credentials.toml` and the rest of
+  `$HOME` (§5). A default that breaks fetches buys a small reduction in hand-over. The boundary that would
+  matter is an OS sandbox, researched separately (#2042).
+- A+ and D2 share every mechanism: the builder, both keys, the matcher, the diagnostics. Only the default
+  of `lsp.env.drop` differs. Moving to D2 later changes one default. That is a narrowing, so it would break
+  users who rely on a passed token; the notice and `:checkhealth` mean those users have already seen the
+  names, and the change would ship with a release note and the one-line `pass` fix.
 
-**D2, with B as the default for the workspace-acting class and an empty default `pass`.**
+## Author's recommendation (superseded by the decision)
 
-- It is the only option that meets C1 through C8 together. A breaks C2, C breaks C1, and D1 is A in practice.
+The author recommended **D2, with B as the default for the workspace-acting class and an empty default
+`pass`**. It is recorded because it is the documented path if the decision is revisited
+([§ Re-evaluation conditions](#re-evaluation-conditions)).
+
+- It was the only option that met C1 through C8 together. A breaks C2, C breaks C1, and D1 is A in practice.
 - It diverges from nvim only for language servers, where nvim has no default either way: `cmd_env` adds
-  variables but never removes them. The maintainer has accepted a divergence where the result is better.
-- **No default `pass`.** The first draft passed cargo's registry tokens by default. That hands the token to
-  rust-analyzer, to cargo, and to every dependency's `build.rs` and proc-macro that cargo runs. With no
-  per-server keys, it would also reach clangd, pyright, gopls and every other server. These are exactly the
-  variables §5 is about. A user who keeps a private-registry token only in the environment opts in with
-  one line (§Guide). A user whose token is in `~/.cargo/credentials.toml` or a credential provider needs
-  nothing.
-- The default can be widened later without breaking anyone: removing a drop pattern only hands over more.
-  Narrowing it later would break users. So the default starts narrow on credentials and wide on everything
-  else.
+  variables but never removes them.
+- **No default `pass`.** Passing cargo's registry tokens by default hands them to rust-analyzer, cargo and
+  every dependency's `build.rs` and proc-macro, and, with no per-server keys, to every other server.
+- Widening a default later is non-breaking; narrowing it breaks users. D2 starts narrow on credentials.
+
+The maintainer weighed the last point the other way: under A+ nothing is narrowed now, and the notice makes
+any later narrowing visible before it happens.
 
 ## Guide-level explanation
 
 Nothing changes for `:terminal`, `:!`, the filters, `formatprg`/`equalprg` or the clipboard.
 
-A language server starts with the editor's environment, minus variables whose names look like credentials.
-`:checkhealth` lists which names were held back (names only):
+A language server starts with the editor's whole environment, as in nvim. `:checkhealth` lists which
+credential-shaped names each running server received (names only, never values):
 
 ```
 lsp: environment
-  OK   rust-analyzer: 2 variables held back by lsp.env.drop: AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN
+  WARN rust-analyzer: received 2 credential-shaped variables: AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN
+       hold them back with lsp.env.drop
 ```
 
-To hand one back, add it to `lsp.env.pass` in the user config (`~/.config/ruse/config.toml`):
+The first time in a session that a server starts with such names, ruse shows one notice:
 
-```toml
-[lsp.env]
-pass = ["CARGO_REGISTRIES_MYCORP_TOKEN"]   # pass wins over drop
+```
+rust-analyzer received 2 credential-shaped environment variables; :checkhealth lists them
 ```
 
-Both keys *replace* their default. To add a drop pattern, restate the list. `:inspect config lsp.env.drop`
-shows the current list:
+To hold names back, set `lsp.env.drop` in the user config (`~/.config/ruse/config.toml`). The 12 patterns
+ruse reports against are a reasonable starting list:
 
 ```toml
 [lsp.env]
 drop = ["*TOKEN", "*SECRET*", "*PASSWORD", "*PASSWD", "*PASSPHRASE", "*_CREDENTIALS", "*_KEY", "*_KEY_ID",
-        "*APIKEY*", "*API_KEY*", "*_AUTH", "*_PAT", "DATABASE_URL"]
+        "*APIKEY*", "*API_KEY*", "*_AUTH", "*_PAT"]
+pass = ["CARGO_REGISTRIES_MYCORP_TOKEN"]   # pass wins over drop
 ```
 
-Today's behavior (inherit everything) is `pass = ["*"]`. A strict allow list is:
+To keep inheriting and silence the notice, acknowledge it:
+
+```toml
+[lsp.env]
+drop = []
+```
+
+A strict allow list is:
 
 ```toml
 [lsp.env]
@@ -321,8 +347,10 @@ drop = ["*"]
 pass = ["HOME", "USER", "LANG", "LC_*", "TMPDIR", "CARGO_*", "RUSTUP_*", "RUSTFLAGS", "SSH_AUTH_SOCK"]
 ```
 
-`PATH` is always kept: it is how the server's program is found. A workspace's `.ruse/config.toml` cannot set
-either key. A value in the machine config (`/etc/ruse/config.toml`) pins the key over the user's.
+`PATH` is always kept: it is how the server's program is found. Both keys *replace* the layer below; to
+change one entry, restate the list. A workspace's `.ruse/config.toml` cannot set either key. A value in the
+machine config (`/etc/ruse/config.toml`) pins the key over the user's. A passed token reaches the server
+and everything it runs (`build.rs`, proc-macros), and, until per-server keys exist, every server.
 
 ## Reference-level explanation
 
@@ -330,11 +358,11 @@ either key. A value in the machine config (`/etc/ruse/config.toml`) pins the key
 
 | Class | Sites | Environment |
 | --- | --- | --- |
-| `Terminal` | `pty.rs:272` (`:terminal`) | inherit; drop `COLUMNS LINES TERMCAP COLORFGBG RUSE`; set `TERM=xterm-256color`, `COLORTERM=truecolor`, `RUSE_PID=<pid>` (unchanged, #1804, #1907) |
-| `Shell` | `shell.rs:593` (`:!`, `:r !`, `:w !`, `:{range}!`, `formatprg`, `equalprg`) | inherit (unchanged) |
-| `Helper` | `clipboard.rs:241` (pbcopy, wl-copy, xclip, xsel, …) and `clipboard.rs:472-488` (`has`: `sh -c "command -v …"` or `where`) | inherit (unchanged; needs `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, and the same `PATH` as the tool it probes) |
-| `Transport` | `remote/transport.rs:21,40` (`ruse agent`, `ssh … ruse agent`) | inherit (unchanged; ssh needs `SSH_AUTH_SOCK` and forwards only its own `SendEnv`). The remote side's policy belongs to RFC-0006 and the `remote.*` keys |
-| `Workspace` | `lsp/mod.rs:49` → `lsp/client.rs:39` (language servers); later, any program a workspace config or a workspace task starts | inherit minus `lsp.env.drop` matches, unless `lsp.env.pass` matches; `PATH` always kept |
+| `Terminal` | `pty.rs` (`:terminal`) | inherit; drop `COLUMNS LINES TERMCAP COLORFGBG RUSE`; set `TERM=xterm-256color`, `COLORTERM=truecolor`, `RUSE_PID=<pid>` (unchanged, #1804, #1907) |
+| `Shell` | `shell.rs` (`:!`, `:r !`, `:w !`, `:{range}!`, `formatprg`, `equalprg`) | inherit (unchanged) |
+| `Helper` | `clipboard.rs` (pbcopy, wl-copy, xclip, xsel, …, and the `has` probe: `sh -c "command -v …"` or `where`) | inherit (unchanged; needs `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, and the same `PATH` as the tool it probes) |
+| `Transport` | `remote/transport.rs` (`ruse agent`, `ssh … ruse agent`) | inherit (unchanged; ssh needs `SSH_AUTH_SOCK` and forwards only its own `SendEnv`). The remote side's policy belongs to RFC-0006 and the `remote.*` keys |
+| `Workspace` | `lsp/client.rs` (language servers); later, any program a workspace config or a workspace task starts | inherit minus `lsp.env.drop` matches (default: none), unless `lsp.env.pass` matches; `PATH` always kept. Received names that match the report set are reported (§Reporting) |
 
 ### Matching
 
@@ -347,122 +375,139 @@ either key. A value in the machine config (`/etc/ruse/config.toml`) pins the key
   skips it today.
 - A valid pattern is non-empty and holds no `=` and no NUL.
 
+### Reporting
+
+- The report set is built in, not a key: the 12 patterns of §4 (`*TOKEN`, `*SECRET*`, `*PASSWORD`,
+  `*PASSWD`, `*PASSPHRASE`, `*_CREDENTIALS`, `*_KEY`, `*_KEY_ID`, `*APIKEY*`, `*API_KEY*`, `*_AUTH`,
+  `*_PAT`), matched as in §Matching.
+- At each `Workspace` spawn, ruse computes two name lists: *received* (kept names that match the report set)
+  and *held back* (names `drop` removed). Values are never read into the report.
+- Both lists go to the `lsp.env` log event and to the server's `:checkhealth` row.
+- The notice: the first spawn in an editor session whose *received* list is non-empty shows one message
+  (§Guide), when neither `lsp.env.drop` nor `lsp.env.pass` is set by any layer. Setting either key, even to
+  `[]`, is the acknowledgment. Nothing is persisted; a new session can show it again until the user
+  acknowledges.
+
 ### Config keys (added to `spec/config-schema.yaml` in slice 2b)
 
 ```yaml
   # ---- lsp environment (security-sensitive: forwarding; RFC-0035, D-077) ----
-  lsp.env.drop: { type: list, default: ["*TOKEN", "*SECRET*", "*PASSWORD", "*PASSWD", "*PASSPHRASE", "*_CREDENTIALS", "*_KEY", "*_KEY_ID", "*APIKEY*", "*API_KEY*", "*_AUTH", "*_PAT"], scope: user, merge: replace, security_locked: true, derives_from: [F-014], desc: "Name patterns (* wildcard, ASCII case-insensitive) of variables a language server does not inherit, unless lsp.env.pass matches. PATH is always kept. :terminal, :! and the clipboard tools are not affected. A layer's list replaces the default; a machine value pins it. A workspace can never set it (INV-TRUST-1)." }
-  lsp.env.pass: { type: list, default: [], scope: user, merge: replace, security_locked: true, derives_from: [F-014], desc: "Name patterns a language server inherits even when lsp.env.drop matches them; [\"*\"] inherits everything (nvim's behavior). A machine value pins it. A workspace can never set it (INV-TRUST-1)." }
+  lsp.env.drop: { type: list, default: [], scope: user, merge: replace, security_locked: true, derives_from: [F-014], desc: "Name patterns (* wildcard, ASCII case-insensitive) of variables a language server does not inherit, unless lsp.env.pass matches. Empty by default: servers inherit everything, and :checkhealth lists the credential-shaped names each one received. PATH is always kept. :terminal, :! and the clipboard tools are not affected. Setting it in any layer, even to [], silences the once-per-session notice. A machine value pins it. A workspace can never set it (INV-TRUST-1)." }
+  lsp.env.pass: { type: list, default: [], scope: user, merge: replace, security_locked: true, derives_from: [F-014], desc: "Name patterns a language server inherits even when lsp.env.drop matches them. A machine value pins it. A workspace can never set it (INV-TRUST-1)." }
 ```
 
 **Why `replace` and not `set-union`.** `config/merge.rs` pins a machine value only for `Merge::Replace`
 keys. A `set-union` list folds every layer, so a user layer could add `"*"` to `pass` over an
 administrator's value. `replace` also makes the whole effective list come from one layer, which is what
 `:inspect config` can show: `Effective` holds a single `source`. The cost is that a user who wants one more
-drop pattern restates the list. Like `emacs.revert_without_query`, a `replace` list key gets its default
-from the consumer, not from `list_default`, so the default list lives once, in `child_env`, and a test keeps
-it equal to the schema.
+drop pattern restates the list. Both defaults are empty, so no default list has to be kept in step between
+the schema and the consumer.
 
 **A finding outside this RFC.** `docs/design/config-model.md:127` says a machine value pins *every*
 `security_locked` key. The code pins only `replace` keys, so a locked `set-union` key such as
-`workspace.trusted_roots` is not pinned. This RFC does not depend on the gap, because it uses `replace`. It
-should be filed in the next milestone, where either the doc is corrected or the loader pins locked lists.
+`workspace.trusted_roots` is not pinned. This RFC does not depend on the gap, because it uses `replace`.
+Filed as #2002.
 
 The values are read when a server spawns. A reload changes the next spawn; a running server keeps the
 environment it started with, as in every surveyed editor.
 
 ### The builder
 
-`apps/tui/src/pty/child_env.rs` moves up to a top-level module, `crate::child_env`, because it is no longer
-PTY-only:
+Slice 1 (#2026) landed `crate::child_env` with `build(class, outer) -> Vec<(OsString, OsString)>` and
+`apply(cmd, class)`. `apply` leaves the `Command` untouched when the built environment equals the outer
+one, so an inheriting child gets the OS's environment exactly; otherwise it calls `env_clear()` and
+`envs(..)`. Slice 2b extends it for `Workspace` only. A sketch:
 
 ```rust
-pub enum ChildClass { Terminal { pid: u32 }, Shell, Helper, Transport, Workspace }
-pub struct EnvPolicy { drop: Vec<Pattern>, pass: Vec<Pattern> }   // from lsp.env.*
-pub struct ChildEnv { pub vars: Vec<(OsString, OsString)>, pub dropped: Vec<OsString> } // names only
-pub fn build(
-    class: ChildClass,
+pub struct EnvPolicy { drop: Vec<Pattern>, pass: Vec<Pattern> }       // from lsp.env.*; both empty by default
+pub struct EnvReport { pub received: Vec<OsString>, pub held_back: Vec<OsString> } // names only
+// Workspace: inherit minus drop (unless pass), PATH always kept; report against the built-in set.
+pub fn build_workspace(
     outer: impl IntoIterator<Item = (OsString, OsString)>,
     policy: &EnvPolicy,
-) -> ChildEnv;
-pub fn apply(cmd: &mut std::process::Command, env: &ChildEnv); // env_clear() + envs(vars)
+) -> (Vec<(OsString, OsString)>, EnvReport);
 ```
 
-Every `Command` site calls `apply`, so every site sets its environment explicitly. Because `PATH` is always
-in `vars`, `std::process::Command` looks the program up on the same `PATH` as today: std searches the
-child's `PATH` once the environment has been replaced.
+With the default policy the built environment equals the outer one, so `apply`'s no-touch path keeps a
+server's environment byte-for-byte as today. With a `drop` list, `PATH` is always in the result, so
+`std::process::Command` looks the program up on the same `PATH` as today: std searches the child's `PATH`
+once the environment has been replaced.
 
 ### Platforms
 
-- `build`, `apply`, `ChildClass`, `EnvPolicy` and the matcher use only `OsString` and `str` comparison. They
+- `build`, `apply`, `ChildClass`, `EnvPolicy`, the report and the matcher use only `OsString` and `str` comparison. They
   compile on every target, as `shell.rs`, `lsp` and `clipboard.rs` do today.
 - A name that is not valid Unicode is compared through `to_string_lossy`, so it can match `*` but never a
   named pattern.
 - `envp` and `exec_candidates` use `OsStrExt`/`OsStringExt` and serve only the fork path in `pty.rs`. They
   stay `#[cfg(unix)]`, as `pty` is.
 - On Windows, variable names are case-insensitive, and the matcher already is. `PATH` matches `Path`.
-  `SystemRoot` and the other variables a Windows process needs match no default pattern, so they pass.
+  `SystemRoot` and the other variables a Windows process needs match no report pattern, so they are not
+  reported, and a user `drop` list that does not name them keeps them.
   Tests that build non-UTF-8 names are `#[cfg(unix)]`. The rest run on every target.
 
 ## Slices
 
-Slice 1 is approved for v0.2.10 (#1934). Slices 2a and 2b wait on the open decision. Under A+ they keep
-the same scope, with an empty default `drop` and a notice.
+Slice 1 merged in v0.2.10 (#2026). Slices 2a and 2b implement A+.
 
 | Slice | Content | Size (est.) | Behavior change |
 | --- | --- | --- | --- |
-| 1 | Move `child_env` to a top-level module with `ChildClass`, `build` and `apply` (platform gating as above). Route all six sites through it. `Workspace` uses an empty policy (inherit). Unit tests per class | ~350 lines | none (refactor). Tests assert that `Shell`, `Helper`, `Transport` and `Workspace` with an empty policy equal the outer environment |
+| 1 (done, #2026) | `crate::child_env` with `ChildClass`, `build` and `apply`; all six sites routed through it. Every class inherits | — | none |
 | 2a | Loader: a per-key item validator for `Ty::List` (`schema.rs` and `parse.rs`). A list with an invalid item is rejected whole with `config.invalid_value` and falls back to the layer below. The first user is the pattern rule in §Matching. Tests in `config/tests.rs` | ~150 lines | none until 2b declares the keys |
-| 2b | `EnvPolicy` and the matcher. The two keys in `spec/config-schema.yaml` and the `SCHEMA` mirror, with a schema-equality test for the default list. Hand the policy from the session's `Config` to `LspCoordinator`, which holds no config today, at construction and on reload. Read it at spawn (`sync_poll.rs`). Add the `lsp.env_dropped` event to `log.rs` and to the event catalog in `docs/design/stability-and-observability.md`. Add a new LSP section to `health.rs` (it has none) with per-server dropped names. Make `:inspect config` (`config/inspect.rs`) print the effective built-in default for both keys when no layer sets them, instead of `(schema default)` with no value. A `replace` list's default lives in the consumer (`child_env`), so the loader does not hold it. End-to-end test with a fake server. Docs: `docs/design/lsp.md` (an environment section), `docs/design/config-model.md` (the `forwarding` category names these keys), and the F-014 divergence note in `spec/PRD.yaml`. TRUST-003 set to `done` | ~650 lines | servers lose the default-dropped names |
+| 2b | `EnvPolicy`, the matcher and the built-in `CREDENTIAL_SHAPED` report set. The two keys in `spec/config-schema.yaml` and the `SCHEMA` mirror (both default `[]`). Hand the policy and an "acknowledged" bit (either key set by any layer) from the session's `Config` to `LspCoordinator`, which holds no config today, at construction and on reload. Read them at spawn (`sync_poll.rs`). Add the `lsp.env` event to `log.rs` and to the event catalog in `docs/design/stability-and-observability.md`. Add an LSP section to `health.rs` (it has none) with per-server received and held-back names. The once-per-session notice. End-to-end test with a fake server. Docs: `docs/design/lsp.md` (an environment section), `docs/design/config-model.md` (the `forwarding` category names these keys), and the F-014 note in `spec/PRD.yaml`. TRUST-003 set to `done` | ~600 lines | none to what servers receive by default; a notice and a `:checkhealth` section appear |
 
 ### Tests
 
 - Unit (`child_env` tests):
-  - a name on the drop list is absent from a `Workspace` child, and present again when `pass` matches it;
+  - with the default (empty) policy a `Workspace` child equals the outer environment;
+  - a name matching `drop` is absent from a `Workspace` child, and present again when `pass` matches it;
   - `PATH` survives `drop = ["*"]`, and so does `Path`;
   - matching ignores ASCII case;
-  - `TOKENIZERS_PARALLELISM` and `PASSWORD_STORE_DIR` pass under the default;
-  - the default drop list equals the schema's;
-  - `Terminal` still receives `PATH`, `HOME` and the replaced `TERM` (the issue's criterion);
-  - every non-`Workspace` class equals the outer environment.
+  - the report set matches the 20 secret-valued names of §4 and not `TOKENIZERS_PARALLELISM`,
+    `PASSWORD_STORE_DIR` or `SSH_AUTH_SOCK`;
+  - the report lists only names the child *received*: a dropped name is reported as held back, not as
+    received;
+  - every non-`Workspace` class equals the outer environment, and `Terminal` keeps its replaced `TERM`.
+- Notice: shown once per session for the first spawn that receives a reported name; not shown again for a
+  second server or a restart; not shown when either key is set by any layer, including `drop = []`.
 - Loader (2a): a list item `""` or `"A=B"` rejects the whole value (`config.invalid_value`), and the layer
-  below wins. A machine value for `lsp.env.pass` pins it over a user value.
+  below wins. A machine value for `lsp.env.drop` pins it over a user value.
 - End-to-end: a fake language server, `sh -c 'env > "$OUT"; cat >/dev/null'`, spawned through
-  `LspClient::spawn` with the default policy over an outer environment that holds `RUSE_TEST_TOKEN`,
-  `CARGO_REGISTRIES_X_TOKEN`, `SSH_AUTH_SOCK` and `RUSTUP_HOME`. The first two are absent; the other two are
-  present. With `pass = ["CARGO_REGISTRIES_*_TOKEN"]` the second is present too. This follows the existing
-  fake-server pattern (`lsp_coordinator.rs:914`) and is `#[cfg(unix)]`, as that test's `sh` is.
-- Config: `.ruse/config.toml` setting `lsp.env.pass` is dropped with `config.locked_key_ignored`.
+  `LspClient::spawn` over an outer environment that holds `RUSE_TEST_TOKEN`, `CARGO_REGISTRIES_X_TOKEN`,
+  `SSH_AUTH_SOCK` and `RUSTUP_HOME`. With the default policy all four are present and the first two are
+  reported. With `drop = ["*TOKEN"]` the first two are absent; adding `pass = ["CARGO_REGISTRIES_*_TOKEN"]`
+  brings the second back. This follows the existing fake-server pattern in `lsp_coordinator` tests and is
+  `#[cfg(unix)]`, as that test's `sh` is.
+- Config: `.ruse/config.toml` setting `lsp.env.drop` is dropped with `config.locked_key_ignored`.
 
 ### TRUST-003
 
-With slice 2b, acceptance item "An env-forwarding policy exists" is met. Status goes from `partial` to
-`done`. Evidence adds the `crate::child_env` tests and the end-to-end test. The note is replaced with
-"Children get their environment from one builder by class; language servers inherit minus `lsp.env.drop`
-(RFC-0035)".
+With slice 2b, acceptance item "An env-forwarding policy exists" is met: one builder decides every child's
+environment by class, and the user (or the machine) sets what language servers receive. Status goes from
+`partial` to `done`. Evidence adds the `crate::child_env` tests and the end-to-end test. The note becomes
+"Children get their environment from one builder by class; language servers inherit, report
+credential-shaped names, and drop `lsp.env.drop` matches (RFC-0035, D-077)". The default hands over
+credentials; the note says so.
 
 ## Side effects and mitigations
 
 | Side effect | Mitigation |
 | --- | --- |
-| A server that needs a dropped name fails quietly: ruse does not show `window/showMessage`, and server stderr goes to `/dev/null` | the `lsp.env_dropped` log event and `:checkhealth` name the held-back variables. The release note shows the one-line `pass` fix |
-| A private-registry token kept only in the environment (`CARGO_REGISTRIES_<name>_TOKEN`, `NPM_TOKEN`) is dropped, so rust-analyzer cannot load a workspace that depends on that registry | `pass` the name. Tokens in `~/.cargo/credentials.toml` or a credential provider are unaffected |
-| A git-over-HTTPS dependency whose only credential is `GH_TOKEN`/`GITHUB_TOKEN`, read by an env-reading credential helper (measured with `gh`, §3), fails to fetch. This covers cargo git dependencies and, unmeasured, gopls/`go` fetches of `GOPRIVATE` modules | the same diagnostics; `pass` the name. A stored helper login is unaffected |
-| A user's direnv `.envrc` exports a token that a server needs | the same diagnostics. `pass` the name |
-| False positives on non-secrets (measured, §4: `GPG_KEY`, `STARSHIP_SESSION_KEY`; and any other `*_KEY` that names a key id or a setting) | no measured server needs them; `pass` one if needed |
-| `GOOGLE_APPLICATION_CREDENTIALS` is matched although its value is a path | intended: the file it names holds a key, and a server's build has no use for it. `pass` it if a build needs it |
-| Secrets that are not in a credential-shaped name still pass: `DATABASE_URL`, `KUBECONFIG`, proxy URLs with embedded credentials | stated in the docs. `drop` them by name; the default does not guess from values |
-| Secrets with the credential word mid-name still pass after the suffix narrowing (§4): Terraform's `TF_TOKEN_<host>` | stated in the docs. Add `"TF_TOKEN_*"` to a restated `lsp.env.drop` |
-| A server reads credentials from disk (`~/.aws`, `~/.cargo/credentials.toml`) | out of scope (§5). The policy covers the environment, not files |
+| Servers still receive credentials the user exported for other tools, by default | `:checkhealth` and the one-time notice name them; `lsp.env.drop` holds them back. The sandbox spike (#2042) is the stronger fix |
+| The notice appears once per session for every user who exports any credential-shaped name, including false positives (§4: `GPG_KEY`, `STARSHIP_SESSION_KEY`) | one line in the config (`drop = []`, or a real drop list) acknowledges it for good. The notice names `:checkhealth`, which lists the matched names |
+| A user who sets `drop` and holds back a name a server needs (a private-registry token, `GH_TOKEN` for git over HTTPS, §3) sees the workspace fail to load. ruse does not show `window/showMessage`, and server stderr goes to `/dev/null` | `:checkhealth` and the `lsp.env` event list held-back names. `pass` the name |
+| Secrets in names the report set does not match (`DATABASE_URL`, `KUBECONFIG`, proxy URLs with credentials, `TF_TOKEN_<host>`) are neither reported nor dropped by the example list | stated in the docs. `drop` them by name; the report set does not guess from values |
+| A server reads credentials from disk (`~/.aws`, `~/.cargo/credentials.toml`) | out of scope (§5). #2042 |
 | A future workspace task runner forgets the class | the task runner's design must use `ChildClass::Workspace`; listed under Re-evaluation |
 
 ## Rollback
 
-- User: `lsp.env.pass = ["*"]` restores full inheritance for servers.
-- Code: slice 2b reverts alone (servers inherit again). Slice 2a is a loader capability with no other user
-  yet, and it reverts alone. Slice 1 is a refactor that reverts alone.
-- No persisted format. The two keys stay in the schema as inert, or are removed under a `manual` migration
-  entry.
+- User: `lsp.env.drop = []` (the default) inherits everything.
+- Code: slice 2b reverts alone (the keys, report and notice go away; servers inherit as they do under A+
+  anyway). Slice 2a is a loader capability with no other user yet, and it reverts alone. Slice 1 is a
+  refactor that reverts alone.
+- No persisted format. The notice keeps no state across sessions. The two keys stay in the schema as inert,
+  or are removed under a `manual` migration entry.
 
 ## Reference Invariants
 
@@ -482,12 +527,13 @@ With slice 2b, acceptance item "An env-forwarding policy exists" is met. Status 
 
 ## Security impact
 
-Language servers stop receiving secret-valued variables with credential-shaped names by default: all 20
-conventional names measured. No credential is passed by default, including the ones a server's own toolchain
-could use. A token the user passes on purpose reaches that server and everything it runs (`build.rs`,
-proc-macros), and, until per-server keys exist, every other server too. The docs say this next to `pass`.
-Secrets are still readable through files a server can open as the user, so the gain is a smaller
-hand-over, not isolation. A workspace cannot change the policy. No change for user-run children.
+No change to what any child receives by default: language servers still get every variable, including
+credentials exported for other tools. What changes is visibility: the user can see which credential-shaped
+names each server received, and can hold them back with one key that a workspace cannot set and a machine
+config can pin. A token the user leaves in (or passes) reaches that server and everything it runs
+(`build.rs`, proc-macros), and, until per-server keys exist, every other server. Secrets stay readable
+through files a server can open as the user; the sandbox spike (#2042) covers that boundary. No change for
+user-run children.
 
 ## Performance impact
 
@@ -496,33 +542,40 @@ Negligible.
 
 ## Compatibility & Migration
 
-User-visible: servers no longer see credential-shaped variables. nvim divergence, recorded under F-014: nvim
-passes every variable to a server, plus `NVIM`. `:terminal` and `:!` keep parity. No config migration; the
-keys are new.
+No default behavior change: servers inherit as in nvim (F-014 parity is kept for what a server receives).
+The notice and the `:checkhealth` section are additions with no nvim counterpart; the F-014 note records
+them. `:terminal` and `:!` keep parity. No config migration; the keys are new.
 
 ## Observability
 
-- `lsp.env_dropped` (info): the server and the dropped *names*, never values. One event per spawn. Added to
-  the event catalog in `docs/design/stability-and-observability.md`.
-- `:checkhealth`, a new `lsp` section: the same names per running server.
-- `:inspect config lsp.env.drop` shows the effective list: the built-in default when unset (slice 2b), else
-  the list from the one layer that set it (both keys are
-  `replace`).
+- `lsp.env` (info): the server, the names it received that match the report set, and the names held back
+  by `drop`. Names only, never values. One event per spawn. Added to the event catalog in
+  `docs/design/stability-and-observability.md`.
+- `:checkhealth`, a new `lsp` section: the same names per running server. `WARN` while reported names
+  exist and neither key is set; `OK` once acknowledged.
+- The once-per-session notice (§Guide).
+- `:inspect config lsp.env.drop` shows the layer that set the key, or the schema default `[]`.
 
 ## Alternatives
 
-A, B, C and D1 above. Also considered: resolving `PATH` lookup on the editor's environment and then passing
-the child no `PATH`. It was not adopted, because servers start their own toolchains (cargo, go, node) by
-name. Another option was `set-union` keys with a loader change so that a machine layer pins locked lists.
-It was not adopted here, because `replace` gives the pin with no loader change.
+A, B, C, D1 and D2 above. Also considered: resolving `PATH` lookup on the editor's environment and then
+passing the child no `PATH`. It was not adopted, because servers start their own toolchains (cargo, go,
+node) by name. Another option was `set-union` keys with a loader change so that a machine layer pins
+locked lists. It was not adopted here, because `replace` gives the pin with no loader change. For the
+notice, a persisted "seen" record was considered; acknowledging through the config keys needs no new state
+file and is explicit.
 
 ## Rejected approaches
 
+- **D2 as the default (the author's recommendation):** not chosen by the maintainer; see §Decision. It
+  stays one default away.
 - **C as the default:** it fails C1. Each set toolchain variable that is not listed silently changes the
   server's result (§3), and the list is open-ended. It stays available as a configuration.
 - **D1 (trust-tiered):** it has no consumer while untrusted workspaces spawn nothing (D-058).
-- **A default `pass` of cargo registry tokens (first draft):** it hands the policy's target to every
-  `build.rs` and proc-macro, and to every server.
+- **A default `pass` of cargo registry tokens:** it hands the target of `drop` to every `build.rs` and
+  proc-macro, and to every server.
+- **A configurable report set (`lsp.env.report`):** not needed yet; the report changes nothing a child
+  receives, and a user who disagrees with it sets `drop` instead. Revisit if false positives are reported.
 - **Value-based detection** (entropy or a known token prefix): it guesses from values, it is not
   explainable in `:checkhealth`, and it costs more than names. Not needed for the 20/20 result.
 - **Per-server keys now:** there is no server registry yet (`server_for_ext` is hard-coded). Per-server
@@ -531,15 +584,19 @@ It was not adopted here, because `replace` gives the pin with no loader change.
 
 ## Trade-offs
 
-Servers diverge from every surveyed editor by default. In return, credentials exported for other tools stay
-with those tools. Users whose fetch credential lives only in the environment make one `pass` entry. This
-covers a private-registry token or a git token read by a credential helper. Once passed, that token reaches
-every server and the code each one runs. Restating a 12-item list to add one drop pattern is the cost of a
-pinnable `replace` key. The pattern set is a naming convention, not a guarantee: it misses secrets in URLs,
-paths and unusual names, and it holds back a few non-secrets named `*_KEY`.
+Servers keep nvim's behavior, so nothing breaks and no one migrates. In return, credentials exported for
+other tools still reach servers and the code they run until the user sets `lsp.env.drop`; ruse says so
+once per session and in `:checkhealth`. Users who export a false-positive name see the notice until they
+acknowledge it. Restating a list to change one pattern is the cost of a pinnable `replace` key. The report
+set is a naming convention, not a guarantee: it misses secrets in URLs, paths and unusual names, and it
+flags a few non-secrets named `*_KEY`.
 
 ## Re-evaluation conditions
 
+- The sandbox spike (#2042) yields a viable design: the environment policy becomes a second layer under
+  it, and the default may be revisited together with it.
+- Reports of credential exposure through a server, or a maintainer decision to narrow: switch the default
+  of `lsp.env.drop` to the 12 patterns (D2), with a release note and the one-line `pass` fix.
 - A server registry lands: add per-server `env` (set, drop, pass), as nvim, Helix and Zed have. A
   registry token can then be passed to rust-analyzer alone.
 - Workspace tasks, workspace formatters or plugins start programs: they use `ChildClass::Workspace`, and
@@ -548,19 +605,14 @@ paths and unusual names, and it holds back a few non-secrets named `*_KEY`.
   `set-union`, so a user can add a pattern without restating the list.
 - ruse shows `window/showMessage`: the diagnostics may point at `:checkhealth` directly.
 - RFC-0006 decides the remote agent's environment: `Transport` may gain its own policy there.
-- Reports of a broken server traced to a default pattern: remove that pattern. Widening is non-breaking.
+- False positives in the report set are reported: remove the pattern, or add a report key.
 
 ## Open questions
 
-0. **The language-server default: A, A+ or D2** ([§ Open decision](#open-decision)). Slices 2a and 2b
-   wait on it. Slice 1 does not.
-1. Resolved in this revision: the default `pass` is empty. Is the cost acceptable? An env-only
-   private-registry or git token breaks rust-analyzer's workspace load until the user adds one `pass`
-   entry. The alternative is to pass cargo's registry tokens by default, which sends them to every
-   server and the code each one runs, until per-server keys exist.
-2. Should the namespace be `lsp.env.*` now (the issue's proposal, one consumer) or `child.env.*` (ready for
+0. Resolved: the language-server default is A+ (maintainer, 2026-12-01).
+1. Should the namespace be `lsp.env.*` now (the issue's proposal, one consumer) or `child.env.*` (ready for
    workspace tools)? Proposed: `lsp.env.*` now, renamed by migration when a second consumer exists.
-3. `:!` and `:terminal` get no `RUSE` server address, while nvim children get `NVIM`. That is unchanged
+2. `:!` and `:terminal` get no `RUSE` server address, while nvim children get `NVIM`. That is unchanged
    here and stays with #1907.
 
 ## Changes since review
@@ -598,31 +650,47 @@ A re-review asked for three more text fixes:
 - **R3.** §4 and the side effects now name `TF_TOKEN_<host>` as no longer dropped after the suffix
   narrowing, and say how a user adds it.
 
+Revision for the maintainer's decision (2026-12-07):
+
+- **A+ chosen.** §Summary, §Decision, §Guide, §Reference (a new §Reporting; both key defaults empty),
+  §Slices, §Tests, §Side effects, §Security impact, §Compatibility, §Observability, §Trade-offs,
+  §Re-evaluation and the D-077 draft now describe A+. D2 is kept as the author's superseded recommendation.
+- **Slice 1 done.** It merged as #2026 with a smaller API than drafted (`build(class, outer)`,
+  `apply(cmd, class)`); §The builder now starts from that API and sketches the 2b extension.
+- **Report set built in.** The 12 patterns are a constant for reporting, not a key. `:inspect config` needs
+  no default-printing change because both defaults are empty, so that item left slice 2b.
+- **Notice without persisted state.** Acknowledged by setting either key in any layer.
+- **Follow-ups filed.** The config-model pin gap is #2002. The OS sandbox spike is #2042.
+
 ## D-record draft
 
 To be recorded in `spec/DECISIONS.md` as D-077 on acceptance.
 
 ```markdown
-## D-077 — Child processes get their environment by class; language servers drop credential-shaped names · decided (design)
+## D-077 — Child processes get their environment by class; language servers inherit and report credential-shaped names · decided (design)
 
 - Context: #1934, TRUST-003. RFC-0035 measures nvim 0.12.6, VS Code, Helix, Zed, eglot and lsp-mode (all
   inherit everything) and rust-analyzer/clangd under `env -i` (they need only `PATH` to be found;
   relocated homes, `SSH_AUTH_SOCK`, env-only fetch tokens and `RUSTFLAGS` matter when set).
 - Decision:
   - One builder, `crate::child_env` in `apps/tui`, builds the environment at all six spawn sites from a
-    `ChildClass`.
+    `ChildClass` (slice 1, #2026).
   - `Terminal`, `Shell`, `Helper` and `Transport` children inherit; `:terminal` keeps its replaced `TERM`,
     `COLORTERM` and `RUSE_PID` and its dropped outer-terminal variables.
   - `Workspace` children (language servers; later workspace-started tools) inherit minus names matching
-    `lsp.env.drop` (default: 12 credential-shaped suffix/infix patterns), unless `lsp.env.pass` matches
-    (default: empty). `PATH` is always kept. `*` wildcard, ASCII case-insensitive.
+    `lsp.env.drop` (default: empty), unless `lsp.env.pass` matches (default: empty). `PATH` is always kept.
+    `*` wildcard, ASCII case-insensitive.
+  - ruse reports, per server, the received names that match 12 built-in credential-shaped patterns: in
+    `:checkhealth`, in the `lsp.env` log event, and in a once-per-session notice until either key is set by
+    any layer. Names only, never values.
   - Both keys are `scope: user`, `merge: replace`, `security_locked`; a machine value pins them. A list
-    with an invalid pattern falls back to the layer below. Dropped names (never values) go to the log and
-    to `:checkhealth`.
-- Consequences: TRUST-003 is met. Servers diverge from nvim (F-014). `pass = ["*"]` restores inheritance.
-  Env-only fetch tokens need an explicit `pass`.
-- Re-evaluate: a server registry (per-server env), a second workspace-acting spawner (namespace), locked
-  `set-union` pinning in the loader, RFC-0006 (remote agent environment).
+    with an invalid pattern falls back to the layer below.
+- Consequences: TRUST-003 is met. Servers keep nvim's environment by default (F-014); the report is an
+  addition. Credentials exported for other tools reach servers until the user sets `lsp.env.drop`.
+  Environment filtering is not isolation; the sandbox spike is #2042.
+- Re-evaluate: #2042 (sandbox), a decision to default `lsp.env.drop` to the 12 patterns (the RFC's D2), a
+  server registry (per-server env), a second workspace-acting spawner (namespace), locked `set-union`
+  pinning in the loader, RFC-0006 (remote agent environment).
 ```
 
 ## Appendix: probes
