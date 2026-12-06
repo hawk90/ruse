@@ -128,6 +128,16 @@ fn row_text(scr: &screen::Screen, r: u16, w: u16) -> String {
 
 // ---- #1181: unprintable characters ----
 
+/// #821: one CRLF line in an LF file is one line: its `\r` shows as `^M` (nvim's 'ff=unix') and the lines
+/// after it keep their rows. The painter once split the text into graphemes and ended a line at `"\n"`;
+/// `"\r\n"` is ONE grapheme, so `four` ran into `five` on one row and every row below moved up one.
+#[test]
+fn a_crlf_line_in_an_lf_file_keeps_its_row_and_shows_its_cr() {
+    let text = "one\ntwo\nthree\nfour\r\nfive\nsix\n";
+    let rows = Win::new(text, 12, 7).rows(|_| {});
+    assert_eq!(rows, ["one", "two", "three", "four^M", "five", "six", "~"]);
+}
+
 /// nvim's probe: C0 controls, DEL, C1 controls, format characters and a control between tabs.
 const CTRL: &str = "a\u{1}b\u{1b}c\u{7f}d\ne\u{85}f\u{9b}g\nh\u{a0}i\u{200b}j\u{feff}k\u{ad}l\n\u{1}\u{2}\u{3}\u{4}\u{5}\u{6}\u{7}\u{8}\u{b}\u{c}\u{d}\u{e}\u{f}\u{10}x\nm\u{2028}n\u{202e}o\u{2060}p\u{e000}q\u{10fffe}\n\t\u{1}\t|\n";
 
