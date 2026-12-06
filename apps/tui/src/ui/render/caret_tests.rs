@@ -108,3 +108,45 @@ fn cursor_cell_row_accounts_for_virtual_blocks_above() {
         0
     );
 }
+
+/// The right pane of a vsplit: columns 40..43 of an 80x24 terminal, rows 0..22.
+const NARROW: Rect = Rect {
+    x: 40,
+    y: 0,
+    w: 3,
+    h: 22,
+};
+
+/// #825: a caret inside its window lands on its cell.
+#[test]
+fn a_caret_inside_its_pane_is_placed_as_is() {
+    assert_eq!(
+        caret_in_pane(NARROW, (5, 2), true, (80, 24)),
+        Caret::At(5, 42)
+    );
+}
+
+/// #825: `:set nu` in a 3-column window leaves no room for text (the number column is 4 wide). The caret
+/// goes to the window's last column, and with 'wrap' to its last row (nvim's `curs_columns`), not into
+/// the next window or onto the status line.
+#[test]
+fn a_window_with_no_room_for_text_puts_the_caret_in_its_last_cell() {
+    assert_eq!(
+        caret_in_pane(NARROW, (0, 4), true, (80, 24)),
+        Caret::At(21, 42)
+    );
+    assert_eq!(
+        caret_in_pane(NARROW, (3, 4), false, (80, 24)),
+        Caret::At(3, 42)
+    );
+}
+
+/// #825: a row past the window (a virtual block or fold the caret counts and the painter does not, #820)
+/// stays on the window's last row, not the status line below it.
+#[test]
+fn a_caret_below_its_pane_stays_on_the_panes_last_row() {
+    assert_eq!(
+        caret_in_pane(NARROW, (30, 1), true, (80, 24)),
+        Caret::At(21, 41)
+    );
+}
