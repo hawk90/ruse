@@ -69,7 +69,7 @@ instead of silent:
 - `:checkhealth` lists, per running server, the *names* of the credential-shaped variables it received
   (matched against the 12 patterns; never values).
 - The first time in a session that a server starts with any such name, a one-time notice points at
-  `:checkhealth`. Setting `lsp.env.drop` or `lsp.env.pass` in any layer, even to `[]`, acknowledges it and
+  `:checkhealth`. Setting `lsp.env.drop` or `lsp.env.pass` in the user or machine config, even to `[]`, acknowledges it and
   silences the notice.
 - The user opts in to holding names back with `lsp.env.drop` (default empty). A name that matches
   `lsp.env.pass` is kept even when it matches a drop pattern. `PATH` is always kept.
@@ -154,7 +154,7 @@ finds the interpreter as `python` on `PATH`, which is how an activated virtualen
 
 ### 4. How well name patterns separate credentials (measured)
 
-The pattern probe ([§ Appendix](#appendix-probes)) matches the drop set case-insensitively against four
+The pattern probe ([§ Appendix](#appendix-probes)) matches the report set case-insensitively against four
 lists:
 
 - 87 documented toolchain, locale, proxy, ssh and XDG names;
@@ -166,7 +166,7 @@ lists:
   `GIT_ASKPASS`, `SSH_ASKPASS`, `PASSWORD_STORE_DIR` and `CARGO_REGISTRIES_<name>_CREDENTIAL_PROVIDER`;
 - the measuring machine's live environment (76 names; only the count is reported).
 
-The drop set is `*TOKEN`, `*SECRET*`, `*PASSWORD`, `*PASSWD`, `*PASSPHRASE`, `*_CREDENTIALS`, `*_KEY`,
+The report set (the drop default in the author's D2) is `*TOKEN`, `*SECRET*`, `*PASSWORD`, `*PASSWD`, `*PASSPHRASE`, `*_CREDENTIALS`, `*_KEY`,
 `*_KEY_ID`, `*APIKEY*`, `*API_KEY*`, `*_AUTH` and `*_PAT`.
 
 | List | Matched | Names |
@@ -184,11 +184,11 @@ words, so the set now uses suffixes; the secret count is unchanged at 20 of 20. 
 to `*_CREDENTIALS` earlier, because it matched cargo's `…_CREDENTIAL_PROVIDER` configuration.
 `SSH_AUTH_SOCK` matches none of the patterns, on purpose: it names a socket, and dependency fetches need it.
 
-The suffix narrowing has a cost: a secret whose name has the word in the *middle* is no longer dropped.
+The suffix narrowing has a cost: a secret whose name has the word in the *middle* is no longer matched, so it is not reported.
 Terraform's per-host tokens, `TF_TOKEN_<host>` (for example `TF_TOKEN_app_terraform_io`), were matched by
 `*TOKEN*` and are not matched by `*TOKEN`. They are not in the 20-name list, so the 20/20 count does not
-show the loss. A user who has them adds `"TF_TOKEN_*"` to a restated `lsp.env.drop` (§Guide). Adding
-`*_TOKEN_*` to the default would also catch them without `TOKENIZERS_PARALLELISM`. That is left for
+show the loss. A user who has them adds `"TF_TOKEN_*"` to `lsp.env.drop` (§Guide). Adding
+`*_TOKEN_*` to the report set would also catch them without `TOKENIZERS_PARALLELISM`. That is left for
 review, because no other measured name needs it.
 
 ### 5. The problem
@@ -339,7 +339,7 @@ To keep inheriting and silence the notice, acknowledge it:
 drop = []
 ```
 
-A strict allow list is:
+A strict allow list (POSIX; on Windows also pass `SystemRoot`, `windir`, `SystemDrive`, `ComSpec`, `PATHEXT`, `TEMP`, `TMP` and the profile variables) is:
 
 ```toml
 [lsp.env]
@@ -349,7 +349,10 @@ pass = ["HOME", "USER", "LANG", "LC_*", "TMPDIR", "CARGO_*", "RUSTUP_*", "RUSTFL
 
 `PATH` is always kept: it is how the server's program is found. Both keys *replace* the layer below; to
 change one entry, restate the list. A workspace's `.ruse/config.toml` cannot set either key. A value in the
-machine config (`/etc/ruse/config.toml`) pins the key over the user's. A passed token reaches the server
+machine config (`/etc/ruse/config.toml`) pins that key over the user's. Each key is pinned on its own, and
+`pass` wins over `drop`, so an administrator who enforces a drop list sets both keys in the machine config
+(`pass = []` included); otherwise a user `pass = ["*"]` undoes it. Both keys are `security_locked`, so an
+edit takes effect at the next editor start, not on `:config reload`. A passed token reaches the server
 and everything it runs (`build.rs`, proc-macros), and, until per-server keys exist, every server.
 
 ## Reference-level explanation
@@ -382,9 +385,12 @@ and everything it runs (`build.rs`, proc-macros), and, until per-server keys exi
   `*_PAT`), matched as in §Matching.
 - At each `Workspace` spawn, ruse computes two name lists: *received* (kept names that match the report set)
   and *held back* (names `drop` removed). Values are never read into the report.
-- Both lists go to the `lsp.env` log event and to the server's `:checkhealth` row.
+- The names go to the server's `:checkhealth` row, which is on screen and never persisted. The `lsp.env`
+  log event carries only the two *counts*: `docs/design/stability-and-observability.md` forbids environment
+  variables in log fields, and a name can identify a host or an organization (`CARGO_REGISTRIES_MYCORP_TOKEN`,
+  `TF_TOKEN_<host>`).
 - The notice: the first spawn in an editor session whose *received* list is non-empty shows one message
-  (§Guide), when neither `lsp.env.drop` nor `lsp.env.pass` is set by any layer. Setting either key, even to
+  (§Guide), when neither `lsp.env.drop` nor `lsp.env.pass` is set by the user or machine layer (a workspace value for a locked key is dropped at parse). Setting either key, even to
   `[]`, is the acknowledgment. Nothing is persisted; a new session can show it again until the user
   acknowledges.
 
@@ -392,7 +398,7 @@ and everything it runs (`build.rs`, proc-macros), and, until per-server keys exi
 
 ```yaml
   # ---- lsp environment (security-sensitive: forwarding; RFC-0035, D-077) ----
-  lsp.env.drop: { type: list, default: [], scope: user, merge: replace, security_locked: true, derives_from: [F-014], desc: "Name patterns (* wildcard, ASCII case-insensitive) of variables a language server does not inherit, unless lsp.env.pass matches. Empty by default: servers inherit everything, and :checkhealth lists the credential-shaped names each one received. PATH is always kept. :terminal, :! and the clipboard tools are not affected. Setting it in any layer, even to [], silences the once-per-session notice. A machine value pins it. A workspace can never set it (INV-TRUST-1)." }
+  lsp.env.drop: { type: list, default: [], scope: user, merge: replace, security_locked: true, derives_from: [F-014], desc: "Name patterns (* wildcard, ASCII case-insensitive) of variables a language server does not inherit, unless lsp.env.pass matches. Empty by default: servers inherit everything, and :checkhealth lists the credential-shaped names each one received. PATH is always kept. :terminal, :! and the clipboard tools are not affected. Setting it in the user or machine config, even to [], silences the once-per-session notice. A machine value pins it. A workspace can never set it (INV-TRUST-1)." }
   lsp.env.pass: { type: list, default: [], scope: user, merge: replace, security_locked: true, derives_from: [F-014], desc: "Name patterns a language server inherits even when lsp.env.drop matches them. A machine value pins it. A workspace can never set it (INV-TRUST-1)." }
 ```
 
@@ -408,7 +414,10 @@ the schema and the consumer.
 `workspace.trusted_roots` is not pinned. This RFC does not depend on the gap, because it uses `replace`.
 Filed as #2002.
 
-The values are read when a server spawns. A reload changes the next spawn; a running server keeps the
+Both keys are `security_locked`, so a reload does not apply them (`config/reload.rs`, `reloads_live`); a
+mid-session edit is reported as taking effect at the next start, as for `workspace.trusted_roots`. The
+policy and the acknowledged bit are therefore fixed for a session and are handed to `LspCoordinator` once,
+at startup, the way `event_loop.rs` already calls `set_trusted_roots`. A running server keeps the
 environment it started with, as in every surveyed editor.
 
 ### The builder
@@ -454,7 +463,7 @@ Slice 1 merged in v0.2.10 (#2026). Slices 2a and 2b implement A+.
 | --- | --- | --- | --- |
 | 1 (done, #2026) | `crate::child_env` with `ChildClass`, `build` and `apply`; all six sites routed through it. Every class inherits | — | none |
 | 2a | Loader: a per-key item validator for `Ty::List` (`schema.rs` and `parse.rs`). A list with an invalid item is rejected whole with `config.invalid_value` and falls back to the layer below. The first user is the pattern rule in §Matching. Tests in `config/tests.rs` | ~150 lines | none until 2b declares the keys |
-| 2b | `EnvPolicy`, the matcher and the built-in `CREDENTIAL_SHAPED` report set. The two keys in `spec/config-schema.yaml` and the `SCHEMA` mirror (both default `[]`). Hand the policy and an "acknowledged" bit (either key set by any layer) from the session's `Config` to `LspCoordinator`, which holds no config today, at construction and on reload. Read them at spawn (`sync_poll.rs`). Add the `lsp.env` event to `log.rs` and to the event catalog in `docs/design/stability-and-observability.md`. Add an LSP section to `health.rs` (it has none) with per-server received and held-back names. The once-per-session notice. End-to-end test with a fake server. Docs: `docs/design/lsp.md` (an environment section), `docs/design/config-model.md` (the `forwarding` category names these keys), and the F-014 note in `spec/PRD.yaml`. TRUST-003 set to `done` | ~600 lines | none to what servers receive by default; a notice and a `:checkhealth` section appear |
+| 2b | `EnvPolicy`, the matcher and the built-in `CREDENTIAL_SHAPED` report set. The two keys in `spec/config-schema.yaml` and the `SCHEMA` mirror (both default `[]`). Hand the policy and an "acknowledged" bit (either key set by the user or machine layer) from the session's `Config` to `LspCoordinator` once at startup, beside the existing `set_trusted_roots` (it holds no `Config`, only config-derived values). Give `LspClient::spawn` the policy and an injectable outer environment (as `apply_from` already takes one), returning the `EnvReport`. Read them at spawn (`sync_poll.rs`); the notice follows the `trust_notice_shown` + `status.warn` precedent there. Add the `lsp.env` event (counts only) to `log.rs` and to the event catalog in `docs/design/stability-and-observability.md`. Add an LSP section to `health.rs` (it has none) with per-server received and held-back names. The once-per-session notice. End-to-end test with a fake server. Docs: `docs/design/lsp.md` (an environment section), `docs/design/config-model.md` (the `forwarding` category names these keys), an F-014 progress comment and acceptance line in `spec/PRD.yaml`. Update the "open decision" wording in the `child_env.rs` module doc and at `lsp/client.rs`. TRUST-003 set to `done` | ~600 lines | none to what servers receive by default; a notice and a `:checkhealth` section appear |
 
 ### Tests
 
@@ -469,15 +478,19 @@ Slice 1 merged in v0.2.10 (#2026). Slices 2a and 2b implement A+.
     received;
   - every non-`Workspace` class equals the outer environment, and `Terminal` keeps its replaced `TERM`.
 - Notice: shown once per session for the first spawn that receives a reported name; not shown again for a
-  second server or a restart; not shown when either key is set by any layer, including `drop = []`.
+  later spawn in the same session; not shown when either key is set by the user or machine layer, including
+  `drop = []`.
 - Loader (2a): a list item `""` or `"A=B"` rejects the whole value (`config.invalid_value`), and the layer
-  below wins. A machine value for `lsp.env.drop` pins it over a user value.
+  below wins. A machine value for `lsp.env.drop` pins it over a user value. A machine `drop` plus a machine
+  `pass = []` beats a user `pass = ["*"]`.
 - End-to-end: a fake language server, `sh -c 'env > "$OUT"; cat >/dev/null'`, spawned through
-  `LspClient::spawn` over an outer environment that holds `RUSE_TEST_TOKEN`, `CARGO_REGISTRIES_X_TOKEN`,
+  `LspClient::spawn` with an injected outer environment (not `set_var`, which is process-global) that holds `RUSE_TEST_TOKEN`, `CARGO_REGISTRIES_X_TOKEN`,
   `SSH_AUTH_SOCK` and `RUSTUP_HOME`. With the default policy all four are present and the first two are
   reported. With `drop = ["*TOKEN"]` the first two are absent; adding `pass = ["CARGO_REGISTRIES_*_TOKEN"]`
   brings the second back. This follows the existing fake-server pattern in `lsp_coordinator` tests and is
-  `#[cfg(unix)]`, as that test's `sh` is.
+  `#[cfg(unix)]`, as that test's `sh` is. Note: when the built environment differs from the outer one,
+  `apply_from` calls `env_clear()`, which also discards any `Command`-level variable; future per-server
+  `env` must be merged into the built environment, not set on the `Command`.
 - Config: `.ruse/config.toml` setting `lsp.env.drop` is dropped with `config.locked_key_ignored`.
 
 ### TRUST-003
@@ -495,7 +508,7 @@ credentials; the note says so.
 | --- | --- |
 | Servers still receive credentials the user exported for other tools, by default | `:checkhealth` and the one-time notice name them; `lsp.env.drop` holds them back. The sandbox spike (#2042) is the stronger fix |
 | The notice appears once per session for every user who exports any credential-shaped name, including false positives (§4: `GPG_KEY`, `STARSHIP_SESSION_KEY`) | one line in the config (`drop = []`, or a real drop list) acknowledges it for good. The notice names `:checkhealth`, which lists the matched names |
-| A user who sets `drop` and holds back a name a server needs (a private-registry token, `GH_TOKEN` for git over HTTPS, §3) sees the workspace fail to load. ruse does not show `window/showMessage`, and server stderr goes to `/dev/null` | `:checkhealth` and the `lsp.env` event list held-back names. `pass` the name |
+| A user who sets `drop` and holds back a name a server needs (a private-registry token, `GH_TOKEN` for git over HTTPS, §3) sees the workspace fail to load. ruse does not show `window/showMessage`, and server stderr goes to `/dev/null` | `:checkhealth` lists held-back names (the `lsp.env` event counts them). `pass` the name |
 | Secrets in names the report set does not match (`DATABASE_URL`, `KUBECONFIG`, proxy URLs with credentials, `TF_TOKEN_<host>`) are neither reported nor dropped by the example list | stated in the docs. `drop` them by name; the report set does not guess from values |
 | A server reads credentials from disk (`~/.aws`, `~/.cargo/credentials.toml`) | out of scope (§5). #2042 |
 | A future workspace task runner forgets the class | the task runner's design must use `ChildClass::Workspace`; listed under Re-evaluation |
@@ -521,8 +534,9 @@ credentials; the note says so.
 ## Failure modes & Recovery
 
 - An invalid pattern (empty, or holding `=` or NUL) makes the whole list a `config.invalid_value` (slice
-  2a). The key falls back to the layer below (CFG-SAFE-001), and in the end to the default, so a typo never
-  turns the policy off.
+  2a). The key falls back to the layer below (CFG-SAFE-001) and, with none, to the empty default: the
+  server then inherits everything. The startup `config.invalid_value` notice says so, and the
+  once-per-session notice returns, because an invalid value does not count as set.
 - An environment too large for the OS fails the spawn as today (`lsp.spawn_failed`).
 
 ## Security impact
@@ -543,18 +557,18 @@ Negligible.
 ## Compatibility & Migration
 
 No default behavior change: servers inherit as in nvim (F-014 parity is kept for what a server receives).
-The notice and the `:checkhealth` section are additions with no nvim counterpart; the F-014 note records
+The notice and the `:checkhealth` section are additions with no nvim counterpart; an F-014 progress comment records
 them. `:terminal` and `:!` keep parity. No config migration; the keys are new.
 
 ## Observability
 
-- `lsp.env` (info): the server, the names it received that match the report set, and the names held back
-  by `drop`. Names only, never values. One event per spawn. Added to the event catalog in
+- `lsp.env` (info): the server and two counts, received report-set names and names held back by `drop`.
+  No names and no values (the log privacy rule). One event per spawn. Added to the event catalog in
   `docs/design/stability-and-observability.md`.
 - `:checkhealth`, a new `lsp` section: the same names per running server. `WARN` while reported names
   exist and neither key is set; `OK` once acknowledged.
 - The once-per-session notice (§Guide).
-- `:inspect config lsp.env.drop` shows the layer that set the key, or the schema default `[]`.
+- `:inspect config lsp.env.drop` shows the layer that set the key, or `(schema default)`, which is `[]`.
 
 ## Alternatives
 
@@ -627,8 +641,8 @@ An independent review of `1324e105` returned NOT READY with nine defects. All ni
    now depends on it.
 4. **`:inspect config`.** With `replace` keys, the effective list comes from one layer. The per-pattern
    source claim is removed.
-5. **Default `pass`.** It is now empty. The trade-off is stated in §Recommendation, §Security impact,
-   §Trade-offs and Open question 1.
+5. **Default `pass`.** It is now empty. The trade-off was stated in §Recommendation, §Security impact,
+   §Trade-offs and Open question 1 (superseded by the A+ revision below).
 6. **Git credential helpers.** Measured with `gh` (§3) and added to the side effects. Go is marked
    unmeasured.
 7. **Slice 2 work items.** Slice 2b now lists the `LspCoordinator` plumbing, the new `health.rs` LSP
@@ -647,7 +661,7 @@ A re-review asked for three more text fixes:
   the original C2 ("credentials it does not need") let a toolchain's own token through. The new wording
   names both. Re-scored against the new wording, the result does not change: A still fails C2; B and D2
   meet C1 (the break is named, diagnosable and fixed in one line) and C2; C still fails C1; D1 is still A.
-- **R3.** §4 and the side effects now name `TF_TOKEN_<host>` as no longer dropped after the suffix
+- **R3.** §4 and the side effects now name `TF_TOKEN_<host>` as no longer matched after the suffix
   narrowing, and say how a user adds it.
 
 Revision for the maintainer's decision (2026-12-07):
@@ -659,8 +673,16 @@ Revision for the maintainer's decision (2026-12-07):
   `apply(cmd, class)`); §The builder now starts from that API and sketches the 2b extension.
 - **Report set built in.** The 12 patterns are a constant for reporting, not a key. `:inspect config` needs
   no default-printing change because both defaults are empty, so that item left slice 2b.
-- **Notice without persisted state.** Acknowledged by setting either key in any layer.
+- **Notice without persisted state.** Acknowledged by setting either key in the user or machine layer.
 - **Follow-ups filed.** The config-model pin gap is #2002. The OS sandbox spike is #2042.
+
+An independent review of the A+ revision (`19b5e4b7`) returned NOT READY with six text defects, all
+addressed: the keys apply at the next start, not on reload (D1); an invalid list falls back to inheriting
+everything (D2); the log event carries counts, not names (D3); §4 and the Appendix say "report set" (D4);
+enforcing a drop list needs both keys pinned (D5); `LspClient::spawn` takes an injectable outer environment
+for the end-to-end test (D6). Minor fixes: `(schema default)`, the F-014 progress comment, no restart path,
+user-or-machine acknowledgment, the `set_trusted_roots` and `trust_notice_shown` precedents, the Windows
+allow-list caveat, and the stale `child_env.rs`/`lsp/client.rs` wording as a 2b work item.
 
 ## D-record draft
 
@@ -681,10 +703,11 @@ To be recorded in `spec/DECISIONS.md` as D-077 on acceptance.
     `lsp.env.drop` (default: empty), unless `lsp.env.pass` matches (default: empty). `PATH` is always kept.
     `*` wildcard, ASCII case-insensitive.
   - ruse reports, per server, the received names that match 12 built-in credential-shaped patterns: in
-    `:checkhealth`, in the `lsp.env` log event, and in a once-per-session notice until either key is set by
-    any layer. Names only, never values.
-  - Both keys are `scope: user`, `merge: replace`, `security_locked`; a machine value pins them. A list
-    with an invalid pattern falls back to the layer below.
+    `:checkhealth` (names) and the `lsp.env` log event (counts only), and in a once-per-session notice until
+    either key is set by the user or machine layer. Never values.
+  - Both keys are `scope: user`, `merge: replace`, `security_locked`: a machine value pins each key on its
+    own (enforcing a drop list needs both pinned), and an edit takes effect at the next editor start. A
+    list with an invalid pattern falls back to the layer below, and finally to inheriting everything.
 - Consequences: TRUST-003 is met. Servers keep nvim's environment by default (F-014); the report is an
   addition. Credentials exported for other tools reach servers until the user sets `lsp.env.drop`.
   Environment filtering is not isolation; the sandbox spike is #2042.
@@ -720,5 +743,5 @@ for f in --cfg=userflag "" ; do RUSTFLAGS="$f" cargo check; done    # "Checking 
 CARGO_NET_OFFLINE=true cargo metadata --format-version 1            # resolves deps against the index
 ```
 
-The pattern probe is `fnmatch.fnmatchcase(name.upper(), pattern)` over the §4 drop set, applied to the four
+The pattern probe is `fnmatch.fnmatchcase(name.upper(), pattern)` over the §4 report set, applied to the four
 lists in §4 (only the count for the live environment).
