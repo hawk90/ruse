@@ -199,6 +199,7 @@ impl Session {
                         },
                         win,
                         folds: fv,
+                        fold_index: &crate::folds::FoldIndex::new(fv),
                         virt: &[],
                         height: focused_h,
                     };

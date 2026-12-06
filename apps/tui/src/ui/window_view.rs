@@ -445,6 +445,8 @@ pub(crate) struct PaneLines<'a> {
     pub text: PaneText<'a>,
     pub win: &'a WinView,
     pub folds: &'a [Fold],
+    /// The same folds indexed (#841): the viewport asks per line which closed fold holds it.
+    pub fold_index: &'a crate::folds::FoldIndex,
     /// `(after_line, rows)` of the virtual blocks (images) below lines.
     pub virt: &'a [(usize, usize)],
     /// The window's height: a line's rows are counted up to it.
@@ -481,11 +483,11 @@ impl Lines for PaneLines<'_> {
     }
 
     fn fold(&self, l: usize) -> Option<(usize, usize)> {
-        crate::folds::closed_range(self.folds, l)
+        self.fold_index.closed_range(l)
     }
 
     fn any_fold(&self) -> bool {
-        self.folds.iter().any(|f| f.closed)
+        self.fold_index.any_closed()
     }
 }
 

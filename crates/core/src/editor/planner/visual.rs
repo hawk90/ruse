@@ -535,8 +535,8 @@ fn selection_block(st: &EditorState, b: &[u8], cur: usize) -> Option<Block> {
 /// The change marks are nvim's (#1302): `'[` `']` the block's corners, `'.` its top-left
 /// (`changed_lines(start.lnum, start.col, ..)`).
 fn block_replace(b: &[u8], block: &Block, c: char, hint: GroupHint) -> Plan {
-    use unicode_width::UnicodeWidthChar;
-    let cw = c.width().unwrap_or(1).max(1);
+    // nvim's `char2cells`: a regional indicator or `🏳` is two cells (#830).
+    let cw = crate::cells::char_cells(c).max(1);
     let mut buf = [0u8; 4];
     let cb = c.encode_utf8(&mut buf).as_bytes();
     let edits: Vec<Edit> = block

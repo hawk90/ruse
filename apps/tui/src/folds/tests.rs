@@ -46,14 +46,20 @@ fn hidden_and_closed_starting() {
 }
 
 #[test]
-fn visible_row_collapses_rows_above() {
+fn hidden_rows_above_collapse_the_display_row() {
     // Fold lines 2..=5 closed (4 lines → 1 summary row, hiding 3). Lines 0,1,2 unaffected.
     let folds = [f(2, 5, true)];
-    assert_eq!(visible_row(&folds, 0), 0);
-    assert_eq!(visible_row(&folds, 2), 2, "the fold's start keeps its row");
+    let index = FoldIndex::new(&folds);
+    // The display row of a line: the line minus the lines folds hide above it.
+    let row = |l: usize| l - hidden_between(&folds, 0, l);
+    assert_eq!(row(0), 0);
+    assert_eq!(row(2), 2, "the fold's start keeps its row");
     // Line 6 is below the fold: 3 hidden rows above it (3,4,5) → display row 6-3=3.
-    assert_eq!(visible_row(&folds, 6), 3);
-    assert_eq!(visible_row(&folds, 7), 4);
+    assert_eq!(row(6), 3);
+    assert_eq!(row(7), 4);
+    for l in 0..9 {
+        assert_eq!(index.hidden_between(0, l), hidden_between(&folds, 0, l));
+    }
 }
 
 /// The nvim answers for a fold over lines 2-4 (1-based) of six lines, 0-based here (`jzf2j`, then the
@@ -403,15 +409,16 @@ fn summary_renders_count_and_text() {
 }
 
 #[test]
-fn hidden_before_counts_nested_closed_folds_once() {
-    // Nested closed folds overlap; the inner's rows are a subset of the outer's. hidden_before must count
-    // DISTINCT hidden lines, not sum per-fold (which would double-count and mis-place the display row).
+fn hidden_lines_of_nested_closed_folds_count_once() {
+    // Nested closed folds overlap; the inner's rows are a subset of the outer's. The count must be of
+    // DISTINCT hidden lines, not summed per fold (which would double-count and mis-place the display row).
     let folds = vec![fl(1, 5, true, 1), fl(3, 4, true, 2)];
-    // Hidden lines (inside a closed fold, not a start row): 2,3,4,5. So below line 6 → 4 hidden rows.
-    assert_eq!(hidden_before(&folds, 6), 4);
-    assert_eq!(visible_row(&folds, 6), 2);
+    let index = FoldIndex::new(&folds);
+    // Hidden lines (inside a closed fold, not a start row): 2,3,4,5. So above line 6 → 4 hidden rows.
+    assert_eq!(hidden_between(&folds, 0, 6), 4);
+    assert_eq!(index.hidden_between(0, 6), 4);
     // Line 1 (outer start) keeps its row.
-    assert_eq!(visible_row(&folds, 1), 1);
+    assert_eq!(index.hidden_between(0, 1), 0);
 }
 
 #[test]
@@ -419,4 +426,72 @@ fn closed_starting_at_prefers_the_outermost_fold() {
     // If an outer and inner fold shared a start row, the outer (widest) wins the summary.
     let folds = vec![fl(2, 8, true, 1), fl(2, 4, true, 2)];
     assert_eq!(closed_starting_at(&folds, 2).map(|f| f.end), Some(8));
+}
+
+/// A well-formed fold set (two folds are disjoint or one holds the other), from random ranges: each range
+/// that would cross one already kept is dropped. Levels are the nesting depth.
+fn laminar(ranges: &[(usize, usize, bool)]) -> Vec<Fold> {
+    let mut kept: Vec<Fold> = Vec::new();
+    for &(a, len, closed) in ranges {
+        let (start, end) = (a, a + len);
+        let crosses = kept.iter().any(|k| {
+            let disjoint = end < k.start || k.end < start;
+            let nested = (k.start <= start && end <= k.end) || (start <= k.start && k.end <= end);
+            !disjoint && !nested
+        });
+        if !crosses {
+            kept.push(Fold {
+                start,
+                end,
+                closed,
+                level: 1,
+            });
+        }
+    }
+    let depth: Vec<usize> = kept
+        .iter()
+        .map(|f| {
+            kept.iter()
+                .filter(|k| k.start <= f.start && f.end <= k.end)
+                .count()
+        })
+        .collect();
+    for (f, d) in kept.iter_mut().zip(depth) {
+        f.level = d;
+    }
+    kept
+}
+
+proptest::proptest! {
+    #![proptest_config(crate::test_cases(256))]
+
+    /// #841: the per-frame [`FoldIndex`] answers every per-line question as the walks over the fold slice
+    /// do, on nested, flat, open, closed and one-line folds.
+    #[test]
+    fn the_fold_index_answers_as_the_slice_walks(
+        ranges in proptest::collection::vec((0usize..40, 0usize..12, proptest::prelude::any::<bool>()), 0..16)
+    ) {
+        let folds = laminar(&ranges);
+        let index = FoldIndex::new(&folds);
+        proptest::prop_assert_eq!(index.any_closed(), folds.iter().any(|f| f.closed));
+        for l in 0..56 {
+            proptest::prop_assert_eq!(index.closed_range(l), closed_range(&folds, l), "closed_range {}", l);
+            proptest::prop_assert_eq!(index.hidden(l), hidden(&folds, l), "hidden {}", l);
+            proptest::prop_assert_eq!(index.snap_out(l), snap_out(&folds, l), "snap_out {}", l);
+            if !hidden(&folds, l) {
+                proptest::prop_assert_eq!(
+                    index.closed_starting_at(l).copied(),
+                    closed_starting_at(&folds, l).copied(),
+                    "closed_starting_at {}", l
+                );
+            }
+            for b in l..56 {
+                proptest::prop_assert_eq!(
+                    index.hidden_between(l, b),
+                    hidden_between(&folds, l, b),
+                    "hidden_between {} {}", l, b
+                );
+            }
+        }
+    }
 }
