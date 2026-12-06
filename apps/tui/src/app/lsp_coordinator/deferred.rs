@@ -1,0 +1,147 @@
+//! The deferred replies applied after render (`apply_pending`): the goto jump, format edits, the
+//! multi-file rename, and server `workspace/applyEdit` requests with their replies. Opening a buffer
+//! mutates `highlighters`, which the frame's `spans` borrow forbids during the poll.
+
+use ruse_core::{BytePos, ExCmd, Workspace};
+
+use super::navigation::not_local_file;
+use super::workspace_edit::{
+    apply_workspace_edit, report_workspace_edit, server_edit_reply, to_byte_edits, EditOutcome,
+    UNSOLICITED_EDIT,
+};
+#[cfg(test)]
+use super::Origin;
+use super::{apply_lsp_edits, LspCoordinator, Record};
+use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters};
+use crate::app::messages::Status;
+use crate::lsp;
+
+/// Status shown when a reply is dropped because its buffer changed since the request (#1927).
+const STALE_FORMAT: &str = "formatting discarded: the buffer changed since the request";
+const STALE_RENAME: &str = "rename discarded: the buffer changed since the request";
+
+impl LspCoordinator {
+    /// Apply the deferred goto jump, format edits, and multi-file rename now render is done (opening a
+    /// buffer mutates `highlighters`, which the frame's `spans` borrow forbids during the poll). A goto
+    /// into the SAME file moves the cursor, and the edits to the focused buffer apply, through `rec`, which
+    /// the session records in the trace (#1134, RFC-0020 R6).
+    pub(crate) fn apply_pending(
+        &mut self,
+        ws: &mut Workspace,
+        files: &mut Files,
+        highlighters: &mut Highlighters,
+        snapshot: &[u8],
+        status: &mut Status,
+        rec: Record<'_>,
+    ) {
+        // Goto: same file → move the cursor; another file → open it, then move.
+        // A location that is not a local file (#1936) is reported and not opened.
+        let goto = self.goto_jump.take().and_then(|(uri, l, c)| {
+            let path = lsp::uri_to_path(&uri);
+            if path.is_none() {
+                status.error(not_local_file(&uri));
+            }
+            Some((path?, l, c))
+        });
+        if let Some((path, l, c)) = goto {
+            let target = std::fs::canonicalize(&path).unwrap_or(path);
+            let cur_path = files
+                .get(&ws.focused_buffer())
+                .and_then(|bf| std::fs::canonicalize(&bf.path).ok());
+            if cur_path.as_deref() == Some(target.as_path()) {
+                rec(
+                    ws,
+                    ExCmd::Place(BytePos(lsp::model::lsp_pos_to_byte(snapshot, l, c))),
+                );
+            } else {
+                let opened =
+                    open_file_into_buffer(&target.display().to_string(), ws, files, highlighters);
+                if opened.id.is_some() {
+                    let bytes = ws.focused().doc.bytes().to_vec();
+                    ws.place_focused_cursor(BytePos(lsp::model::lsp_pos_to_byte(&bytes, l, c)));
+                } else {
+                    status.give(opened.status);
+                }
+            }
+        }
+        // Format edits: one Lsp-origin undo group — only into the buffer they were computed for, and only
+        // while it is unchanged since the request (a reply for a buffer since edited or left is dropped).
+        if let Some((origin, ledits)) = self.pending_format.take() {
+            if origin.doc != ws.focused_buffer() || !origin.is_current(ws) {
+                status.warn(STALE_FORMAT);
+            } else if !ledits.is_empty() {
+                let bytes = ws.focused().doc.bytes().to_vec();
+                apply_lsp_edits(ws, rec, to_byte_edits(&bytes, ledits));
+                status.info("formatted");
+            }
+        }
+        // Rename across every affected file (the multi-file WorkspaceEdit apply, shared with code actions),
+        // dropped whole when the buffer it was requested from changed since.
+        if let Some((origin, edit)) = self.pending_rename.take() {
+            if !origin.is_current(ws) {
+                status.warn(STALE_RENAME);
+            } else if !edit.is_empty() {
+                let done =
+                    apply_workspace_edit(edit, &self.edit_scope(), ws, files, highlighters, rec);
+                report_workspace_edit("renamed", &done, status);
+            }
+        }
+        // Server-initiated `workspace/applyEdit`: applied only when it answers a user action (an
+        // executeCommand the user triggered was pending, #1937); an unsolicited one is declined. The TEXT
+        // edits apply as one Lsp-origin transaction per file (resource ops are already dropped by
+        // parse_workspace_edit), then the reply `{applied}` goes to the (blocked) server request. An entry
+        // naming a file that is not local, for a document that changed since, or for a file outside the
+        // trusted roots, is skipped, and the reply says it was not fully applied.
+        for se in std::mem::take(&mut self.pending_server_edits) {
+            let done = if !se.solicited {
+                status.warn(UNSOLICITED_EDIT);
+                None
+            } else if se.edit.is_empty() {
+                Some(EditOutcome::default())
+            } else {
+                let done =
+                    apply_workspace_edit(se.edit, &self.edit_scope(), ws, files, highlighters, rec);
+                if done.failure_reason().is_some() {
+                    report_workspace_edit("applied server edit", &done, status);
+                } else {
+                    status.info("applied server edit");
+                }
+                Some(done)
+            };
+            if let Some(client) = self.lsp.get_mut(&se.key) {
+                client.respond(se.reply_id, server_edit_reply(done.as_ref()));
+            }
+        }
+    }
+
+    /// Whether [`LspCoordinator::apply_pending`] has an edit batch to apply (format edits, a rename, a
+    /// server's `workspace/applyEdit`): the session syncs the journal before it (RFC-0023 §4).
+    pub(crate) fn has_edit_batch(&self) -> bool {
+        self.pending_format
+            .as_ref()
+            .is_some_and(|(_, e)| !e.is_empty())
+            || self
+                .pending_rename
+                .as_ref()
+                .is_some_and(|(_, e)| !e.is_empty())
+            || self
+                .pending_server_edits
+                .iter()
+                .any(|se| se.solicited && !se.edit.is_empty())
+    }
+
+    /// Queue format edits for the focused buffer at its current revision, as a server's formatting
+    /// response does, for a test without a server.
+    #[cfg(test)]
+    pub(crate) fn queue_format_edits(
+        &mut self,
+        ws: &Workspace,
+        edits: Vec<lsp::protocol::LspTextEdit>,
+    ) {
+        let origin = Origin {
+            doc: ws.focused_buffer(),
+            rev: ws.focused().doc.revision(),
+        };
+        self.pending_format = Some((origin, edits));
+    }
+}

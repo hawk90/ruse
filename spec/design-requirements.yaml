@@ -455,7 +455,7 @@ items:
       - Async results carry an ordering sequence and are recorded
     evidence:
       - crates/core/src/trace.rs::Trace
-      - apps/tui/src/app/lsp_coordinator.rs::ingest_completion
+      - apps/tui/src/app/lsp_coordinator/completion.rs::ingest_completion
     legacy_ids:
       - DR-DET-2
     source:
@@ -559,7 +559,7 @@ items:
       - Duplicate requests per document are coalesced
       - Superseded requests are cancelled
     evidence:
-      - apps/tui/src/app/lsp_coordinator.rs::ingest_completion
+      - apps/tui/src/app/lsp_coordinator/completion.rs::ingest_completion
       - apps/tui/src/highlight/cache.rs::CachedHighlight
     legacy_ids:
       - DR-SCHED-3
