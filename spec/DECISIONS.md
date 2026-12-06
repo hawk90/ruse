@@ -1301,3 +1301,33 @@ related:
   them, or a review finds size hiding defects that a review item does not catch.
 - Refs: [RFC-0036](../docs/rfc/accepted/RFC-0036-size-as-guidance.md), #2027, #1512, #1476, RA-STRUCT-005,
   `spec/parity/ratchet.yaml`, `tools/rusekit/gov/size_report.py`.
+
+## D-077 — Child processes get their environment by class; language servers inherit and report credential-shaped names · decided (design)
+
+- **Context:** #1934, TRUST-003. RFC-0035 measures nvim 0.12.6, VS Code, Helix, Zed, eglot and lsp-mode (all
+  inherit everything) and rust-analyzer/clangd under `env -i` (they need only `PATH` to be found;
+  relocated homes, `SSH_AUTH_SOCK`, env-only fetch tokens and `RUSTFLAGS` matter when set).
+- **Decision:**
+  - One builder, `crate::child_env` in `apps/tui`, builds the environment at all six spawn sites from a
+    `ChildClass` (slice 1, #2026).
+  - `Terminal`, `Shell`, `Helper` and `Transport` children inherit; `:terminal` keeps its replaced `TERM`,
+    `COLORTERM` and `RUSE_PID` and its dropped outer-terminal variables.
+  - `Workspace` children (language servers; later workspace-started tools) inherit minus names matching
+    `lsp.env.drop` (default: empty), unless `lsp.env.pass` matches (default: empty). `PATH` is always kept.
+    `*` wildcard, ASCII case-insensitive.
+  - ruse reports, per server, the received names that match 12 built-in credential-shaped patterns: in
+    `:checkhealth` (names) and the `lsp.env` log event (counts only), and in a once-per-session notice until
+    either key is set by the user or machine layer. Never values.
+  - Both keys are `scope: user`, `merge: replace`, `security_locked`: a machine value pins each key on its
+    own (enforcing a drop list needs both pinned), and an edit takes effect at the next editor start. A
+    list with an invalid pattern falls back to the layer below, and finally to inheriting everything.
+- **Accepted by the maintainer 2026-12-07** (A+ chosen 2026-12-01). Rollout: slice 1 (#2026, done), 2a (loader
+  list-item validation), 2b (keys, report, notice, `:checkhealth`, log event, docs).
+- **Consequences:** TRUST-003 is met once slice 2b lands. Servers keep nvim's environment by default (F-014); the report is an
+  addition. Credentials exported for other tools reach servers until the user sets `lsp.env.drop`.
+  Environment filtering is not isolation; the sandbox spike is #2042.
+- **Re-evaluate if:** #2042 (sandbox), a decision to default `lsp.env.drop` to the 12 patterns (the RFC's D2), a
+  server registry (per-server env), a second workspace-acting spawner (namespace), locked `set-union`
+  pinning in the loader, RFC-0006 (remote agent environment).
+- Refs: [RFC-0035](../docs/rfc/accepted/RFC-0035-child-process-environment.md), #1934, #2026, #2042, #2002,
+  TRUST-003, F-014, D-058, INV-TRUST-1.

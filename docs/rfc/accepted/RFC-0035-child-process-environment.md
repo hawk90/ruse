@@ -11,7 +11,7 @@ summary: >
   received (`:checkhealth`, a log event, a once-per-session notice), and the user config's `lsp.env.drop`
   and `lsp.env.pass` patterns hold names back (pass wins over drop). OS sandboxing is a separate spike.
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../accepted/RFC-0021-workspace-config-boundary.md
   - ../proposed/RFC-0006-remote-runtime.md
@@ -29,13 +29,13 @@ related:
 
 <!-- code-blocks: illustrative — the Rust, YAML and TOML shown are NOT normative; the canonical home is code (internal types) and spec/config-schema.yaml (keys), per D-038. -->
 
-- **Status:** proposed. Slice 1 (the shared builder, no behavior change) merged in v0.2.10 (#2026). The
-  maintainer chose **A+** for the language-server default ([§ Decision](#decision)); this revision
-  rewrites the RFC for it. Revised after independent reviews; see
+- **Status:** accepted: D-077 decided (design), accepted by the maintainer 2026-12-07. The maintainer chose
+  **A+** for the language-server default on 2026-12-01 ([§ Decision](#decision)). Slice 1 merged in v0.2.10
+  (#2026); slices 2a and 2b follow. Revised after independent reviews; see
   [§ Changes since review](#changes-since-review)
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-01
-- **Decision link:** D-077 (draft in [§ D-record draft](#d-record-draft); not yet in `spec/DECISIONS.md`)
+- **Decision link:** [D-077](../../../spec/DECISIONS.md) (decided; recorded from [§ D-record draft](#d-record-draft))
 - **Issues:** #1934; TRUST-003 (`spec/design-requirements.yaml`)
 
 <!-- Hard-to-reverse: this decides what every language server sees in its environment, and the config keys and
@@ -686,7 +686,7 @@ allow-list caveat, and the stale `child_env.rs`/`lsp/client.rs` wording as a 2b 
 
 ## D-record draft
 
-To be recorded in `spec/DECISIONS.md` as D-077 on acceptance.
+Recorded in `spec/DECISIONS.md` as D-077 on acceptance (2026-12-07).
 
 ```markdown
 ## D-077 — Child processes get their environment by class; language servers inherit and report credential-shaped names · decided (design)
