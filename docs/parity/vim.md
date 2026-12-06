@@ -192,6 +192,23 @@ Source: `fold.txt`.
 - `foldmethod`: manual / indent / expr / marker / syntax / diff.
 - Keys: `zf zd zo zc za zv zm zM zr zR zj zk [z ]z zn zN zi`; `:fold :foldopen`.
 - **⚠️ VIM-FOLD-1**: operators/motions over a **closed fold** act on the whole fold (`dd` deletes all its lines); manual folds are volatile without `:mkview`.
+- **VIM-FOLD-2 (window-local folds, D-078 / [RFC-0037](../rfc/accepted/RFC-0037-view-local-folds.md))**: folds and
+  `'foldmethod'`/`'foldlevel'`/`'foldenable'` are per window in Vim. `:split` copies them, and `:e`/`:b` restore
+  the window's own `wininfo` entry, else a copy of the most recent one. In ruse, fold state is kept per View (#881,
+  v0.2.11), and the options become window options in #2078.
+- **⚠️ VIM-FOLD-3 (intentional divergence, RFC-0017 style)**: in a window that is not showing the buffer, folds
+  **follow** edits made through other windows, by their line anchors. Vim leaves them on their old line numbers,
+  so on return the wrong text is folded. Trade-off **H2u**: if the fold's lines are deleted while the window is
+  away and the deletion is undone before it returns, Vim's stale copy is on the right lines again, but in ruse the
+  fold is gone. That matches what Vim does for a window that showed the deletion.
+- **⚠️ VIM-FOLD-4 (recorded divergences until #2079)**: which View a window gets on `:e`/`:b`. Today ruse reuses
+  the lowest-index hidden View of the buffer and drops a closed window's folds. Vim restores the window's own
+  entry, else copies the most recent one, closed windows included. The RFC's H1, H2, S3, Z1, Z2, W1 and W3 cases
+  differ until then. After #2079 one case remains: F2. When the most recent window still shows the buffer, ruse
+  copies its current cursor, while Vim copies the cursor from when that window last left.
+- **⚠️ VIM-FOLD-5 (until #2080)**: Vim keeps a global copy of each window option per window. ruse keeps one for
+  the workspace, so `:set` (or `:setglobal`) in one window reaches the next buffer opened in another. `:setlocal`
+  does not leak.
 
 ## VIM-QF — Quickfix & Location Lists
 Source: `quickfix.txt`. Quickfix = global stack; location list = per-window (every `:c…` has `:l…` twin).
