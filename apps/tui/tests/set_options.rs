@@ -265,3 +265,28 @@ fn readonly_warns_once_on_the_first_change() {
     // A command-line change warns too.
     assert_eq!(status_after(":set ro<CR>:s/x/y/<CR>"), W10);
 }
+
+/// The search highlight after `keys` on `foo Foo FOO bar`.
+fn highlighted(keys: &str) -> Vec<(usize, usize)> {
+    let mut h = Headless::vim("foo Foo FOO bar");
+    h.keys(keys);
+    h.search_highlights()
+}
+
+#[test]
+fn hlsearch_and_incsearch_follow_ignorecase_and_smartcase() {
+    // nvim v0.12.6 (`screenattr` after `:set hls`): hlsearch paints what the search matches, under the
+    // same 'ignorecase' / 'smartcase' and `\c` / `\C` (#824). ruse ships `ic` + `scs`.
+    let (foo, cap, all) = (vec![(0, 3)], vec![(4, 7)], vec![(0, 3), (4, 7), (8, 11)]);
+    assert_eq!(highlighted("/foo<CR>"), all);
+    assert_eq!(highlighted("/Foo<CR>"), cap);
+    assert_eq!(highlighted("/\\Cfoo<CR>"), foo);
+    assert_eq!(highlighted(":set noic<CR>/foo<CR>"), foo);
+    assert_eq!(highlighted(":set noic<CR>/\\cfoo<CR>"), all);
+    assert_eq!(highlighted(":set noscs<CR>/Foo<CR>"), all);
+    // Incsearch: the pattern being typed.
+    assert_eq!(highlighted("/foo"), all);
+    assert_eq!(highlighted("/Fo"), [(4, 6)]);
+    // Changing the option repaints a held hlsearch pattern.
+    assert_eq!(highlighted("/foo<CR>:set noic<CR>"), foo);
+}
