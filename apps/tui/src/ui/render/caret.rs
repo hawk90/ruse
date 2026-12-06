@@ -2,7 +2,9 @@
 
 use crossterm::cursor;
 
-use super::{focus_rect, highlight, io, queue, PaneText, Rect, TermViews, WinView, Workspace};
+use super::{
+    focus_rect, highlight, io, queue, PaneText, Rect, TermViews, WinView, Workspace, Write,
+};
 
 /// The cursor's place in its window, relative to the window's top-left (gutter included): the rows of
 /// the lines from `top` down to the cursor line (closed folds one row, virtual blocks theirs), then the
@@ -95,11 +97,10 @@ pub(crate) fn cursor_cell(
     )
 }
 
-/// Put the terminal cursor where it belongs after the flush: after a hit-enter prompt, on the command
-/// line's caret, on a focused terminal's grid cursor (or hidden), or on the focused view's cursor cell.
+/// Where the terminal cursor belongs after the flush: after a hit-enter prompt, on the command line's
+/// caret, on a focused terminal's grid cursor (or hidden), or on the focused view's cursor cell.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn place_terminal_cursor(
-    out: &mut io::Stdout,
+pub(super) fn terminal_caret(
     ws: &Workspace,
     rects: &[Rect],
     terminals: &TermViews<'_>,
@@ -107,45 +108,58 @@ pub(super) fn place_terminal_cursor(
     cmd_caret: Option<usize>,
     focus_cursor: impl Fn() -> (u16, u16),
     (cols, rows, text_rows, cmd_row): (u16, u16, u16, u16),
-) -> io::Result<()> {
+) -> Caret {
     if let Some(bar) = at_prompt {
         // nvim leaves the cursor after the prompt.
         let col = u16::try_from(crate::ui::message::width(bar))
             .unwrap_or(u16::MAX)
             .min(cols.saturating_sub(1));
-        queue!(
-            out,
-            cursor::MoveTo(col, rows.saturating_sub(1)),
-            cursor::Show
-        )?;
-    } else if let Some(caret_col) = cmd_caret {
+        return Caret::At(rows.saturating_sub(1), col);
+    }
+    if let Some(caret_col) = cmd_caret {
         let ccol = (u16::try_from(caret_col + 1).unwrap_or(u16::MAX)).min(cols.saturating_sub(1));
         // The command line's row: over the bar at `'cmdheight'` 0, else the first message row.
-        queue!(out, cursor::MoveTo(ccol, cmd_row), cursor::Show)?;
-    } else {
-        // The focused view owns the cursor; its DISPLAY column is grapheme-cluster / width based
-        // (F-006 #4), offset into the focused window's rectangle (F-007).
-        let frect = focus_rect(ws, rects, cols, text_rows);
-        // F-011: a focused terminal owns the cursor at its GRID position (and may hide it, e.g. in vim)
-        // while it paints its grid: in Terminal mode, or with no lines taken yet (#1007).
-        #[cfg(unix)]
-        if let Some(&grid) = terminals.get(&ws.focused_buffer()).filter(|_| {
-            ws.focused().view.mode() == ruse_core::Mode::Terminal || ws.focused().doc.is_empty()
-        }) {
-            if grid.cursor_visible() {
-                let (gr, gc) = grid.cursor();
-                let sr = (frect.y + gr).min(rows.saturating_sub(1));
-                let sc = (frect.x + gc).min(cols.saturating_sub(1));
-                queue!(out, cursor::MoveTo(sc, sr), cursor::Show)?;
-            } else {
-                queue!(out, cursor::Hide)?;
-            }
-            return Ok(());
-        }
-        let (row, col) = focus_cursor();
-        let screen_row = (frect.y + row).min(rows.saturating_sub(1));
-        let screen_col = frect.x.saturating_add(col).min(cols.saturating_sub(1)); // #899
-        queue!(out, cursor::MoveTo(screen_col, screen_row), cursor::Show)?;
+        return Caret::At(cmd_row, ccol);
     }
-    Ok(())
+    // The focused view owns the cursor; its DISPLAY column is grapheme-cluster / width based
+    // (F-006 #4), offset into the focused window's rectangle (F-007).
+    let frect = focus_rect(ws, rects, cols, text_rows);
+    // F-011: a focused terminal owns the cursor at its GRID position (and may hide it, e.g. in vim)
+    // while it paints its grid: in Terminal mode, or with no lines taken yet (#1007).
+    #[cfg(unix)]
+    if let Some(&grid) = terminals.get(&ws.focused_buffer()).filter(|_| {
+        ws.focused().view.mode() == ruse_core::Mode::Terminal || ws.focused().doc.is_empty()
+    }) {
+        if !grid.cursor_visible() {
+            return Caret::Hidden;
+        }
+        let (gr, gc) = grid.cursor();
+        let sr = (frect.y + gr).min(rows.saturating_sub(1));
+        let sc = (frect.x + gc).min(cols.saturating_sub(1));
+        return Caret::At(sr, sc);
+    }
+    #[cfg(not(unix))]
+    let _ = terminals;
+    let (row, col) = focus_cursor();
+    let screen_row = (frect.y + row).min(rows.saturating_sub(1));
+    let screen_col = frect.x.saturating_add(col).min(cols.saturating_sub(1)); // #899
+    Caret::At(screen_row, screen_col)
+}
+
+/// The terminal cursor as a frame leaves it: shown at `(row, col)`, or hidden. The flush writes it only
+/// when it differs from what the terminal already shows (#1997).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Caret {
+    At(u16, u16),
+    Hidden,
+}
+
+impl Caret {
+    /// Write the escape sequences that put the terminal cursor in this state.
+    pub(super) fn emit(self, out: &mut impl Write) -> io::Result<()> {
+        match self {
+            Caret::At(row, col) => queue!(out, cursor::MoveTo(col, row), cursor::Show),
+            Caret::Hidden => queue!(out, cursor::Hide),
+        }
+    }
 }

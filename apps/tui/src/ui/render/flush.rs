@@ -3,7 +3,7 @@
 use crossterm::cursor;
 use crossterm::style::Print;
 
-use super::{io, queue, screen, Write};
+use super::{io, queue, screen, Caret, Write};
 
 /// Whether the frame carries colour: not when `NO_COLOR` is set and non-empty (<https://no-color.org/>,
 /// the test crossterm makes). Read once. ruse drops the colour itself (#1808): crossterm under NO_COLOR
@@ -19,17 +19,56 @@ pub(crate) fn colour_output() -> bool {
     })
 }
 
+/// What the terminal shows after the last frame: its cells and its cursor. [`Shown::new`] is a terminal
+/// that shows nothing known, so the next frame repaints every cell and places the cursor (the first
+/// frame, and after a resume or a prompt that painted over the editor).
+pub(crate) struct Shown {
+    pub(crate) screen: screen::Screen,
+    caret: Option<Caret>,
+}
+
+impl Shown {
+    pub(crate) fn new() -> Shown {
+        Shown {
+            screen: screen::Screen::new(0, 0),
+            caret: None,
+        }
+    }
+}
+
+/// Bring the terminal from what `shown` holds to the frame `cur` with its cursor at `caret`: the changed
+/// cells ([`flush_diff`]), then the cursor, then a flush. A frame the terminal already shows writes
+/// nothing at all, so an idle wake (a language server or `:terminal` tick) leaves the terminal alone
+/// (#1997). The cursor is written again whenever cells were, as the cell flush hides it.
+pub(crate) fn flush_frame(
+    out: &mut impl Write,
+    cur: screen::Screen,
+    caret: Caret,
+    shown: &mut Shown,
+    sync: bool,
+) -> io::Result<()> {
+    let wrote = flush_diff(out, &cur, &shown.screen, sync)?;
+    shown.screen = cur;
+    if !wrote && shown.caret == Some(caret) {
+        return Ok(());
+    }
+    caret.emit(out)?;
+    shown.caret = Some(caret);
+    out.flush()
+}
+
 /// Emit only the cells that changed between `cur` and `prev` (F-006 #1). Each changed run is one
 /// `MoveTo` then its cells, printed with lazy SGR (colour/reverse) changes; a continuation cell is
 /// skipped (the wide glyph to its left already advanced over it). When `sync` is set the whole batch
 /// is fenced in DEC synchronized-output (`?2026h`/`l`) so the terminal shows the frame atomically (#3).
-/// Under `NO_COLOR` the colours are dropped and the attributes kept (#1808, [`colour_output`]).
+/// Under `NO_COLOR` the colours are dropped and the attributes kept (#1808, [`colour_output`]). Returns
+/// whether it wrote anything (it hides the cursor when it does).
 pub(crate) fn flush_diff(
     out: &mut impl Write,
     cur: &screen::Screen,
     prev: &screen::Screen,
     sync: bool,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     flush_diff_with(out, cur, prev, sync, colour_output())
 }
 
@@ -41,7 +80,7 @@ pub(crate) fn flush_diff_with(
     prev: &screen::Screen,
     sync: bool,
     colour: bool,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     use crossterm::style::{
         Attribute, Color, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor,
     };
@@ -49,7 +88,7 @@ pub(crate) fn flush_diff_with(
 
     let runs = cur.diff(prev);
     if runs.is_empty() {
-        return Ok(()); // nothing changed — no full-screen redraw
+        return Ok(false); // nothing changed — no full-screen redraw
     }
     queue!(out, cursor::Hide)?;
     if sync {
@@ -128,5 +167,5 @@ pub(crate) fn flush_diff_with(
     if sync {
         out.write_all(b"\x1b[?2026l")?;
     }
-    Ok(())
+    Ok(true)
 }
