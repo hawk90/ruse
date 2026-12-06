@@ -13,7 +13,7 @@
 //! (first) char, which is how terminals actually advance for these sequences.
 //!
 //! Pure and terminal-free: painting and diffing are just data, unit-tested without a tty. The thin
-//! flush that turns a diff into `MoveTo`+`Print` bytes lives in `main.rs` (which owns all IO).
+//! flush that turns a diff into `MoveTo`+`Print` bytes lives in `ui/render/flush.rs`.
 
 use crossterm::style::Color;
 use unicode_segmentation::UnicodeSegmentation;
@@ -157,6 +157,11 @@ impl Screen {
         let Some(i) = self.idx(row, col) else {
             return col.saturating_add(w);
         };
+        // A wide glyph that loses one half to this cluster loses the other half too (#2054).
+        self.unpair(row, col);
+        if w == 2 {
+            self.unpair(row, col + 1);
+        }
         if w == 2 && col + 1 >= self.cols {
             self.cells[i] = Cell {
                 content: Content::Blank,
@@ -177,6 +182,29 @@ impl Screen {
             }
         }
         col + w
+    }
+
+    /// Before the cell at `(row, col)` is overwritten: if it is one half of a wide glyph, blank the other
+    /// half, keeping its style (#2054). Left alone, the other half would be a wide glyph without its
+    /// continuation (the flush would print it two cells wide over the new cell) or a continuation without
+    /// its glyph (the flush would skip it and print the rest of its run one cell early). nvim's compositor
+    /// does the same for a float cut across a double-width char (`ui_compositor.c` `compose_line`, "replace
+    /// the visible half with a space"), which is the case of ruse's popups and pickers painted over text.
+    /// (Within one grid, `grid_put_linebuf` also blanks an orphaned right half, but shows an orphaned left
+    /// half as `>`.)
+    fn unpair(&mut self, row: u16, col: u16) {
+        let Some(i) = self.idx(row, col) else {
+            return;
+        };
+        let partner = match &self.cells[i].content {
+            Content::Continuation if col > 0 => i - 1,
+            Content::Cluster(g) if cluster_width(g) == 2 => match self.idx(row, col + 1) {
+                Some(j) if self.cells[j].content == Content::Continuation => j,
+                _ => return,
+            },
+            _ => return,
+        };
+        self.cells[partner].content = Content::Blank;
     }
 
     /// Give the cell at `(row, col)` the background `bg`, keeping what it shows (`'cursorline'`,
@@ -364,6 +392,54 @@ mod tests {
             s.diff(&prev).len(),
             1,
             "a bg-only difference is a changed run"
+        );
+    }
+
+    /// #2054: a narrow cluster over a wide glyph's left half blanks its right half, so no continuation
+    /// is left without its glyph (the flush skipped it and printed the rest of the run one cell early).
+    #[test]
+    fn overwriting_a_wide_glyphs_left_half_blanks_its_right_half() {
+        let mut s = Screen::new(4, 1);
+        let bg = Color::AnsiValue(4);
+        s.put(0, 0, "宽", Color::Reset, false);
+        s.set_bg(0, 0, bg);
+        s.put(0, 0, "x", Color::Reset, false);
+        assert_eq!(cluster(&s.cell(0, 0)), Some("x"));
+        assert_eq!(s.cell(0, 1).content, Content::Blank);
+        assert_eq!(
+            s.cell(0, 1).style.bg,
+            bg,
+            "the blanked half keeps its style"
+        );
+    }
+
+    /// #2054: a narrow cluster over a wide glyph's right half blanks its left half, so no wide glyph is
+    /// left without its continuation (the flush printed it two cells wide over the new cell).
+    #[test]
+    fn overwriting_a_wide_glyphs_right_half_blanks_its_left_half() {
+        let mut s = Screen::new(4, 1);
+        s.put(0, 0, "宽", Color::Reset, false);
+        s.put(0, 1, "x", Color::Reset, false);
+        assert_eq!(s.cell(0, 0).content, Content::Blank);
+        assert_eq!(cluster(&s.cell(0, 1)), Some("x"));
+    }
+
+    /// #2054: a wide glyph that straddles two others blanks the outer half of each.
+    #[test]
+    fn a_wide_glyph_across_two_wide_glyphs_blanks_both_outer_halves() {
+        let mut s = Screen::new(6, 1);
+        s.put(0, 0, "宽", Color::Reset, false);
+        s.put(0, 2, "广", Color::Reset, false);
+        s.put(0, 1, "中", Color::Reset, false);
+        let row: Vec<Content> = (0..4).map(|c| s.cell(0, c).content).collect();
+        assert_eq!(
+            row,
+            [
+                Content::Blank,
+                Content::Cluster("中".into()),
+                Content::Continuation,
+                Content::Blank
+            ]
         );
     }
 
