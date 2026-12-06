@@ -18,9 +18,55 @@ pub(super) struct StatusInput<'a> {
     pub(super) cut_file: bool,
 }
 
-/// The bar's prefix: the mode, the focused buffer's name and flags, the window position and the diagnostic
-/// counts, then the two blanks a message at `'cmdheight'` 0 follows.
-pub(super) fn bar_prefix(ws: &Workspace, s: &StatusInput<'_>) -> String {
+/// The bar's prefix: the mode, then the focused buffer's name and flags, the window position and the
+/// diagnostic counts. [`BarPrefix::fit`] cuts it to the screen as nvim's default `'statusline'` cuts at its
+/// `%<` (#831).
+pub(super) struct BarPrefix {
+    /// The mode and the two blanks after it, or nothing under `'noshowmode'`: never cut.
+    head: String,
+    /// The name, the flags, the window position and the diagnostic counts: cut from the left.
+    tail: String,
+}
+
+impl BarPrefix {
+    /// The bar in `cols` cells. When it is wider, the part after the mode loses cells from its start and
+    /// begins with `<`, as nvim's default `%<%f %h%w%m%r` does (v0.12.7, `nvim_eval_statusline` with a
+    /// `maxwidth`: `</file_name.txt [+]`): the name goes first, so the flags, `[win n/m]` and the
+    /// diagnostic counts stay in view. A wide char the cut would halve is dropped and a blank after the
+    /// `<` fills its cell, as nvim fills it. A screen no wider than the mode shows the bar's start.
+    pub(super) fn fit(&self, cols: usize) -> String {
+        use crate::ui::message::width;
+        use unicode_segmentation::UnicodeSegmentation;
+        let head = width(&self.head);
+        if head + width(&self.tail) <= cols || head >= cols {
+            return format!("{}{}", self.head, self.tail);
+        }
+        // The cells after the `<`.
+        let room = cols - head - 1;
+        let mut kept = 0;
+        let start = self
+            .tail
+            .grapheme_indices(true)
+            .rev()
+            .take_while(|(_, g)| {
+                kept += width(g);
+                kept <= room
+            })
+            .last()
+            .map_or(self.tail.len(), |(i, _)| i);
+        let shown = &self.tail[start..];
+        let pad = " ".repeat(room - width(shown));
+        format!("{}<{pad}{shown}", self.head)
+    }
+
+    /// The bar at `'cmdheight'` 0: [`Self::fit`], then the two blanks the message follows.
+    fn with_message_gap(&self, cols: usize) -> String {
+        format!("{}  ", self.fit(cols))
+    }
+}
+
+/// The bar's prefix for `ws` (see [`BarPrefix`]).
+pub(super) fn bar_prefix(ws: &Workspace, s: &StatusInput<'_>) -> BarPrefix {
     let focus = ws.focused();
     let StatusInput {
         flags,
@@ -52,29 +98,28 @@ pub(super) fn bar_prefix(ws: &Workspace, s: &StatusInput<'_>) -> String {
         (0, 0) => String::new(),
         (e, w) => format!("  [E:{e} W:{w}]"),
     };
-    // `'noshowmode'` leaves the mode out (#1151).
-    if showmode {
-        format!("{mode}  {name}{dirty}{win}{diag}  ")
-    } else {
-        format!("{name}{dirty}{win}{diag}  ")
+    BarPrefix {
+        // `'noshowmode'` leaves the mode out (#1151).
+        head: if showmode {
+            format!("{mode}  ")
+        } else {
+            String::new()
+        },
+        tail: format!("{name}{dirty}{win}{diag}"),
     }
-}
-
-/// The bar at `'cmdheight'` N ≥ 1: its prefix alone, the message has rows of its own.
-fn bar_alone(prefix: &str) -> &str {
-    prefix.strip_suffix("  ").unwrap_or(prefix)
 }
 
 /// The status line's text at `'cmdheight'` 0, when no command line is open: the bar's `prefix`, then the
 /// message. A message taller than the screen is paged into `cur` above it with `-- More --` (#1235).
 fn status_text(
     cur: &mut screen::Screen,
-    prefix: &str,
+    prefix: &BarPrefix,
     s: &StatusInput<'_>,
     pager: &mut crate::ui::message::Pager,
     cols: u16,
     text_rows: u16,
 ) -> String {
+    let prefix = prefix.with_message_gap(usize::from(cols));
     let StatusInput {
         status,
         question,
@@ -89,7 +134,7 @@ fn status_text(
         fit_question(status, usize::from(cols))
     } else {
         fit(
-            crate::ui::message::width(prefix),
+            crate::ui::message::width(&prefix),
             status,
             usize::from(cols),
             s.cut_file,
@@ -144,15 +189,15 @@ fn paint_paged(
 /// At `'cmdheight'` N ≥ 1, paint the bar alone on its own row (the menus then go over it).
 pub(super) fn paint_bar(
     cur: &mut screen::Screen,
-    prefix: &str,
+    prefix: &BarPrefix,
     bottom: crate::ui::layout::BottomLayout,
 ) {
     if bottom.msg_rows > 0 {
-        let bar = bar_alone(prefix);
+        let bar = prefix.fit(usize::from(cur.cols()));
         cur.put_str(
             bottom.bar_row,
             0,
-            bar,
+            &bar,
             crossterm::style::Color::Reset,
             false,
         );
@@ -165,7 +210,7 @@ pub(super) fn paint_bar(
 pub(super) fn paint_bottom(
     cur: &mut screen::Screen,
     cmd: Option<&str>,
-    prefix: &str,
+    prefix: &BarPrefix,
     s: &StatusInput<'_>,
     pager: &mut crate::ui::message::Pager,
     bottom: crate::ui::layout::BottomLayout,
@@ -275,5 +320,81 @@ fn mode_name(mode: Mode) -> &'static str {
         } => "S-BLOCK",
         Mode::Terminal => "TERMINAL",
         Mode::TerminalNormal => "T-NORMAL",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(head: &str, tail: &str) -> BarPrefix {
+        BarPrefix {
+            head: head.to_string(),
+            tail: tail.to_string(),
+        }
+    }
+
+    const LONG: &str = "/very/long/directory/path/that/goes/on/and/on/file_name.txt [+]";
+    const KO: &str = "/디렉터리/아주긴이름의파일/한국어파일이름입니다.txt [+]";
+
+    /// #831: nvim v0.12.7's default statusline (`%<%f %h%w%m%r `, ruler off), read with
+    /// `nvim_eval_statusline(..., {maxwidth = w})`, gives `</file_name.txt [+] ` at 20 cells; ruse's bar has
+    /// no trailing blank, so the same cut shows at one cell less.
+    #[test]
+    fn a_long_name_is_cut_from_the_left_like_nvims_statusline() {
+        let b = bar("", LONG);
+        assert_eq!(b.fit(80), LONG);
+        assert_eq!(b.fit(19), "</file_name.txt [+]");
+        assert_eq!(b.fit(20), "<n/file_name.txt [+]");
+        // Past the name the cut goes on into the flags, as nvim's does (`<[+] ` at 5, `<+] ` at 4).
+        assert_eq!(b.fit(4), "<[+]");
+        assert_eq!(b.fit(3), "<+]");
+        assert_eq!(b.fit(1), "<");
+    }
+
+    /// The cut counts cells: a wide char the cut would halve leaves a blank after the `<` (nvim:
+    /// `<일이름입니다.txt [+] ` at 22, `<이름입니다.txt [+] ` at 20).
+    #[test]
+    fn the_cut_counts_cells_of_wide_chars() {
+        let b = bar("", KO);
+        assert_eq!(b.fit(21), "<일이름입니다.txt [+]");
+        assert_eq!(b.fit(19), "<이름입니다.txt [+]");
+        assert_eq!(b.fit(20), "< 이름입니다.txt [+]");
+        for cols in 1..40 {
+            assert_eq!(crate::ui::message::width(&b.fit(cols)), cols);
+        }
+        let emoji = bar("", "/a/😀😀😀😀😀😀/b.txt");
+        assert_eq!(emoji.fit(10), "< 😀/b.txt");
+    }
+
+    /// The mode stays and the right-hand fields stay in view; only the name gives way.
+    #[test]
+    fn the_mode_and_the_right_hand_fields_stay() {
+        let tail = "/very/long/path/name.rs [+]  [win 1/2]  [E:1 W:0]";
+        let b = bar("NORMAL  ", tail);
+        assert_eq!(b.fit(80), format!("NORMAL  {tail}"));
+        assert_eq!(b.fit(42), "NORMAL  <name.rs [+]  [win 1/2]  [E:1 W:0]");
+        // A screen no wider than the mode shows the bar's start (put_str cuts it at the edge).
+        assert!(b.fit(8).starts_with("NORMAL  /very"));
+        assert_eq!(
+            b.with_message_gap(42),
+            "NORMAL  <name.rs [+]  [win 1/2]  [E:1 W:0]  "
+        );
+    }
+
+    /// The bar painted at `'cmdheight'` 1 keeps `[+]` on screen.
+    #[test]
+    fn the_painted_bar_keeps_the_flags() {
+        let (cols, rows) = (30, 6);
+        let mut scr = screen::Screen::new(cols, rows);
+        let bottom = crate::ui::layout::BottomLayout::new(rows, 1);
+        paint_bar(&mut scr, &bar("NORMAL  ", LONG), bottom);
+        let row: String = (0..cols)
+            .map(|c| match scr.cell(bottom.bar_row, c).content {
+                screen::Content::Cluster(g) => g.to_string(),
+                _ => " ".to_string(),
+            })
+            .collect();
+        assert_eq!(row, "NORMAL  </on/file_name.txt [+]");
     }
 }
