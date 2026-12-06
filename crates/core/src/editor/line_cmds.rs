@@ -289,7 +289,7 @@ impl EditorState {
         let cursor = if self.view.curswant == range::MAXCOL {
             motion::prev_grapheme(bytes, le).max(ls)
         } else {
-            range::want_col(bytes, ls, self.view.curswant.get(), self.view.indent.tabs())
+            range::want_col(bytes, ls, self.view.curswant.get(), self.view.cell_rules())
         };
         if cursor >= le && le > ls {
             motion::prev_grapheme(bytes, le)

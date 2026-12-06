@@ -1225,6 +1225,8 @@ set culopt=number,line
 set culopt?
 set dir=/x
 set dir?
+set display+=uhex
+set display-=uhex
 set eof?
 set eol
 set eol?

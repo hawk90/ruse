@@ -35,8 +35,8 @@ pub const DEFAULT_CINSCOPEDECLS: &str = "public,protected,private";
 /// What the cindent engine reads besides the buffer: the buffer's indent options.
 #[derive(Clone, Copy, Debug)]
 pub struct CEnv<'a> {
-    /// `'tabstop'` and `'vartabstop'`.
-    pub ts: crate::cells::Tabs,
+    /// `'tabstop'`, `'vartabstop'` and `'display'` `uhex` (#1640).
+    pub ts: crate::cells::CellRules,
     /// `'cinoptions'`, parsed.
     pub cino: CinOptions,
     /// `'cinwords'`.
@@ -127,7 +127,7 @@ impl<'a, L: AsRef<[u8]>> Ci<'a, L> {
     /// `get_indent_lnum`: the indent of line `lnum` in columns.
     fn indent_of(&self, lnum: usize) -> i32 {
         let l = self.line(lnum);
-        let ts = self.e.ts;
+        let ts = self.e.ts.tabs;
         let mut v = 0usize;
         for &c in l {
             match c {

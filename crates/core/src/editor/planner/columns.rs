@@ -30,7 +30,7 @@ pub(super) fn display_columns(st: &EditorState, cmd: &Command) -> Option<(Comman
         return None;
     }
     let b = st.bytes();
-    let ts = st.view.indent.tabs();
+    let ts = st.view.cell_rules();
     let ls = line_start(b, st.view.cursor);
     let n = count.max(1) as usize;
     let vcol = match m {
@@ -132,7 +132,7 @@ mod tests {
     /// landing one by one.
     fn two_walks(st: &EditorState, vcol: usize) -> u32 {
         let b = st.bytes();
-        let ts = st.view.indent.tabs();
+        let ts = st.view.cell_rules();
         let ls = line_start(b, st.view.cursor);
         let (mut i, mut v, mut last) = (ls, 0, ls);
         let mut hit = None;
@@ -213,7 +213,7 @@ mod tests {
             };
             let vcol = if mid {
                 // `gM`'s column, as `display_columns` takes it.
-                let cells = crate::editor::range::line_cells(st.bytes(), 0, st.view.indent.tabs());
+                let cells = crate::editor::range::line_cells(st.bytes(), 0, st.view.cell_rules());
                 if count > 100 { cells / 2 } else { cells * count as usize / 100 }
             } else {
                 count as usize - 1

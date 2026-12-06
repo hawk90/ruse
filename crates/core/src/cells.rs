@@ -471,6 +471,37 @@ impl VarStops {
     }
 }
 
+/// How a line's cells are counted (#1640): its tab stops and whether `'display'` holds `uhex`, which shows a
+/// control char as `<xx>` (4 cells) rather than `^X` (2). Every core virtual-column computation takes one, so
+/// the core counts the cells the renderer paints; a View's comes from [`crate::View::cell_rules`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct CellRules {
+    /// The tab stops (`'tabstop'`, `'vartabstop'`).
+    pub tabs: Tabs,
+    /// `'display'` `uhex`.
+    pub uhex: bool,
+}
+
+impl CellRules {
+    /// `tabs` with `uhex`.
+    #[must_use]
+    pub const fn new(tabs: Tabs, uhex: bool) -> CellRules {
+        CellRules { tabs, uhex }
+    }
+
+    /// A stop every `ts` columns and no `uhex`: the tests' rules.
+    #[cfg(test)]
+    pub(crate) const fn plain(ts: usize) -> CellRules {
+        CellRules::new(Tabs::uniform(ts), false)
+    }
+
+    /// The cells grapheme cluster `g` (not a tab) takes under these rules ([`text_cells`]).
+    #[must_use]
+    pub fn text_cells(self, g: &str, after_invalid: bool) -> usize {
+        text_cells(g, after_invalid, self.uhex)
+    }
+}
+
 /// The tab stops a line is laid out with (#1163): `'tabstop'` and, when set, `'vartabstop'`, which then
 /// wins. Every width and column computation that meets a `<Tab>` goes through this, as nvim's goes
 /// through `tabstop_padding` and friends (`indent.c`).

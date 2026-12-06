@@ -205,6 +205,9 @@ pub struct View {
     /// Caret gravity (D-050): `OnChar` for Vim/Neovim (default), `BetweenChar` for the Emacs profile. Gates
     /// the Normal-mode on-character edit clamp in [`commit`] so Emacs point rests after the last char.
     caret: CaretGravity,
+    /// `'display'` `uhex` (#1640): a control char is `<xx>`, 4 cells, in this View's cell counts. Vim-global;
+    /// the frontend mirrors it into every View ([`crate::Workspace::set_uhex`]).
+    uhex: bool,
     /// The change list (Vim `:changes`): recent EDIT positions, oldest → newest, bounded to
     /// [`MAX_CHANGES`]. Its last entry is the `` `. `` mark. Kept in [`commit`] after any committing edit by
     /// Vim's rule (`changed_common`): an entry per undo step, not per keystroke — see [`View::push_change`] —

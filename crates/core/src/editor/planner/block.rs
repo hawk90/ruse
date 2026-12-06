@@ -8,7 +8,9 @@ use crate::editor::{
 };
 use crate::motion::{line_end, prev_grapheme};
 use crate::undo_cursor::UndoEntry;
-use crate::{BytePos, Edit, EditList, GroupHint, Mode, OpKind, Plan, Register, Tabs, WordCase};
+use crate::{
+    BytePos, CellRules, Edit, EditList, GroupHint, Mode, OpKind, Plan, Register, WordCase,
+};
 
 /// Blockwise recase (Vim `op_tilde` over `block_prep`): each row's characters wholly inside the block take
 /// `case`, the cursor goes to the block's top-left, back to Normal. Shared by a Visual-block `u`/`U`/`~`/
@@ -207,7 +209,7 @@ pub(super) fn block_insert_point(
     b: &[u8],
     ls: usize,
     t: usize,
-    ts: Tabs,
+    ts: CellRules,
     pad: bool,
 ) -> (usize, usize, usize, usize) {
     let le = line_end(b, ls);

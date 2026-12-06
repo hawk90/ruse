@@ -601,7 +601,7 @@ pub(super) fn info_status(
             Some(Msg::info(ruse_core::cursor_pos_info(
                 pane.doc.bytes(),
                 pane.view.cursor(),
-                pane.view.tabs(),
+                pane.view.cell_rules(),
                 final_newline,
             )))
         }

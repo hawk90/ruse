@@ -19,7 +19,7 @@
 use super::indent::indent_cols;
 use super::range::cluster_cells;
 use super::IndentConfig;
-use crate::cells::Tabs;
+use crate::cells::{CellRules, Tabs};
 
 mod format_lines;
 mod internal_format;
@@ -347,7 +347,8 @@ pub(crate) struct FmtBuf {
 
 /// One step of a cluster walk over `line`: the byte after the cluster at `i` and its cells at `v`.
 fn step(line: &[u8], i: usize, v: usize, ts: Tabs) -> (usize, usize) {
-    cluster_cells(line, i, line.len(), v, ts)
+    // No View reaches the formatter (its options are copied into `FmtOpts`): no `'display'` `uhex` (#1640).
+    cluster_cells(line, i, line.len(), v, CellRules::new(ts, false))
 }
 
 /// The cells `line[..col]` spans.

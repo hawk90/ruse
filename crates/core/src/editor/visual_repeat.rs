@@ -52,7 +52,7 @@ pub(super) fn prepare_selection_op(st: &mut EditorState, cmd: &Command) {
         (Some(kind), Some(anchor)) => {
             let (lo, hi) = (anchor.min(cur), anchor.max(cur));
             let lines = crate::pos::raw::line_of(b, hi) - crate::pos::raw::line_of(b, lo) + 1;
-            let ts = st.view.indent.tabs();
+            let ts = st.view.cell_rules();
             let cols = match kind {
                 SelectKind::Charwise if lines == 1 => {
                     vcols_at(b, hi, ts).1 + 1 - vcols_at(b, lo, ts).0
@@ -72,7 +72,7 @@ pub(super) fn prepare_selection_op(st: &mut EditorState, cmd: &Command) {
             let Some(g) = st.view.last_visual_op else {
                 return;
             };
-            let ts = st.view.indent.tabs();
+            let ts = st.view.cell_rules();
             let ls = line_start(b, cur);
             let start_col = vcols_at(b, cur, ts).0;
             let end_ls =

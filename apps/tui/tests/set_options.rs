@@ -290,3 +290,18 @@ fn hlsearch_and_incsearch_follow_ignorecase_and_smartcase() {
     // Changing the option repaints a held hlsearch pattern.
     assert_eq!(highlighted("/foo<CR>:set noic<CR>"), foo);
 }
+
+/// #1640: `:set display+=uhex` reaches the core's columns. nvim v0.12.7 on `a^Abcd`: with `uhex` the `^A`
+/// is `<01>`, 4 cells, so `6|` lands on `b` (col 3) and `5|` still on the `^A`; without it `4|` is `b`.
+#[test]
+fn display_uhex_counts_a_control_char_as_four_cells() {
+    let col = |keys: &str| {
+        let mut h = Headless::vim("a\u{1}bcd\n");
+        h.keys(keys);
+        h.cursor()
+    };
+    assert_eq!(col("4|"), 2);
+    assert_eq!(col(":set display+=uhex<CR>5|"), 1);
+    assert_eq!(col(":set display+=uhex<CR>6|"), 2);
+    assert_eq!(col(":set display+=uhex<CR>:set display-=uhex<CR>4|"), 2);
+}

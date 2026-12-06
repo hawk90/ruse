@@ -14,6 +14,16 @@ impl Workspace {
         }
     }
 
+    /// Set `'display'` `uhex` (#1640) as the global value and on EVERY live View: `'display'` is a
+    /// frontend option, Vim-global, so the frontend mirrors its `uhex` flag here whenever it changes, and
+    /// the core then counts a control char as the `<xx>` the screen shows.
+    pub fn set_uhex(&mut self, uhex: bool) {
+        self.defaults.set_uhex(uhex);
+        for v in self.views.iter_mut().flatten() {
+            v.update_options(|o| o.set_uhex(uhex));
+        }
+    }
+
     /// Set the indent config (`>>`/`<<`) of the focused View and of every View created afterward (the
     /// global value, as `:set` writes) — the seam a config loader/test uses; mirrors
     /// [`EditorState::set_indent`]. No new schema key (editor.tab_width / editor.indent_style).

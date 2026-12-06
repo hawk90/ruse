@@ -6,7 +6,7 @@ use crate::editor::planner::block_insert_point;
 use crate::editor::{line_cells, range, BlockInsert, MarkAt, MarkCol, OpMarks};
 use crate::motion::{line_end, line_start};
 use crate::undo_cursor::UndoEntry;
-use crate::{EditList, Tabs};
+use crate::{CellRules, EditList};
 
 /// The change marks of a block insert or change whose `<Esc>` copies the typed text down the block, as
 /// nvim's `op_insert` / `op_change` leave them (#1302): `'[` `']` the Insert's own (where it began and where
@@ -79,7 +79,7 @@ pub(super) fn block_replicate(
     session: BlockInsert,
     entry_start: Option<usize>,
     hint: GroupHint,
-    ts: Tabs,
+    ts: CellRules,
     exit: Exit,
 ) -> Plan {
     let nop = |cursor: usize| nop(exit.rest(cursor, cur), exit.mode());
@@ -194,7 +194,7 @@ fn block_change_split(
     session: &BlockInsert,
     entry_start: Option<usize>,
     hint: GroupHint,
-    ts: Tabs,
+    ts: CellRules,
     exit: Exit,
 ) -> Plan {
     let cur_ls = line_start(b, cur);

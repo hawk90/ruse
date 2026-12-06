@@ -148,3 +148,41 @@ fn options_and_caret_gravity_propagate_to_new_buffers() {
     assert_eq!(v.caret_gravity(), CaretGravity::BetweenChar, "the scratch");
     assert_eq!((v.tab_width(), v.shift_width()), (5, 3));
 }
+
+/// #1640: `'display'` `uhex` makes a control char `<xx>`, 4 cells, in the core's columns too. nvim v0.12.7 on
+/// `a^Abcd` / `0123456789`: with `uhex` `4|` and `5|` land on the `^A` (col 2), `6|` on `b`, `7|` on `c`, and `j`
+/// from `6|` lands on col 6; without it `4|` lands on `b` and `j` from there on col 4.
+#[test]
+fn uhex_widens_a_control_char_in_core_columns() {
+    use crate::command::Command;
+    use crate::motion::Motion;
+    let col = |w: &mut Workspace, keys: &[Command]| {
+        w.set_focused_cursor(crate::BytePos(0));
+        for k in keys {
+            w.apply(k);
+        }
+        w.focused().view.cursor().0
+    };
+    let bar = |n| Command::Move(n, Motion::Column);
+    let mut w = Workspace::new(b"a\x01bcd\n0123456789\n".to_vec());
+    assert_eq!(col(&mut w, &[bar(4)]), 2, "without uhex `^A` is 2 cells");
+    assert_eq!(
+        col(&mut w, &[bar(4), Command::Move(1, Motion::Down)]),
+        6 + 3
+    );
+    w.set_uhex(true);
+    assert_eq!(col(&mut w, &[bar(4)]), 1);
+    assert_eq!(col(&mut w, &[bar(5)]), 1);
+    assert_eq!(col(&mut w, &[bar(6)]), 2);
+    assert_eq!(col(&mut w, &[bar(7)]), 3);
+    assert_eq!(
+        col(&mut w, &[bar(6), Command::Move(1, Motion::Down)]),
+        6 + 5
+    );
+    // A View opened afterwards takes the global value.
+    let id = w.add_buffer(b"\x01x\n".to_vec(), None);
+    w.focus_buffer(id);
+    assert_eq!(col(&mut w, &[bar(5)]), 1);
+    w.set_uhex(false);
+    assert_eq!(col(&mut w, &[bar(3)]), 1);
+}

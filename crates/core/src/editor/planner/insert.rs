@@ -302,7 +302,7 @@ fn plan_indent(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &Co
         // at the new width. With `ts == sw` both rules agree. Unlike `i_CTRL-T` this is caret-relative.
         Command::InsertTab => {
             let ls = line_start(b, cur);
-            let (from, run) = st.view.indent.tab(b, ls, cur);
+            let (from, run) = st.view.indent.tab(b, ls, cur, st.view.uhex);
             let cursor = from + run.len();
             edit(
                 one(Edit::replace(BytePos(from), cur - from, run)),
@@ -460,7 +460,7 @@ fn insert_one_shot(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint) -> P
     match st.view.block_insert {
         Some(session) if st.view.mode == Mode::Insert => {
             let entry_start = st.view.insert_start;
-            let ts = st.view.indent.tabs();
+            let ts = st.view.cell_rules();
             block_replicate(b, cur, session, entry_start, hint, ts, Exit::OneShot)
         }
         _ => nop(cur, st.view.mode),
@@ -476,7 +476,7 @@ fn enter_normal(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint) -> Plan
     if st.view.mode == Mode::Insert {
         if let Some(session) = st.view.block_insert {
             let entry_start = st.view.insert_start;
-            let ts = st.view.indent.tabs();
+            let ts = st.view.cell_rules();
             return block_replicate(b, cur, session, entry_start, hint, ts, Exit::Esc);
         }
         // Autoindent cleanup (Vim): if this Insert session opened a line with auto-indent and

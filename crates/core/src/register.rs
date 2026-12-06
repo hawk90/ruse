@@ -84,7 +84,13 @@ impl Register {
     pub fn blockwise(text: Vec<u8>) -> Register {
         let width = text
             .split(|&c| c == b'\n')
-            .map(|row| crate::editor::text_cells(row, crate::cells::Tabs::uniform(8)))
+            .map(|row| {
+                crate::editor::text_cells(
+                    row,
+                    // A register has no View: tabstop 8 and no `'display'` `uhex` (#1640).
+                    crate::cells::CellRules::new(crate::cells::Tabs::uniform(8), false),
+                )
+            })
             .max()
             .unwrap_or(0);
         Register::blockwise_width(text, width)
