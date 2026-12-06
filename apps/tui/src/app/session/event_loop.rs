@@ -663,7 +663,7 @@ impl Session {
     /// The focused pane's extra reverse-video highlights: a `:s///c` confirm match, else the
     /// incsearch pattern being typed in `/`…`?`, else the last search (hlsearch) — F-009 #1. The
     /// search matches are viewport-cached (CachedSearch), not a per-frame full-buffer regex.
-    fn focus_highlights(
+    pub(crate) fn focus_highlights(
         &self,
         cache: &mut highlight::CachedSearch,
         revision: ruse_core::Revision,
@@ -687,6 +687,8 @@ impl Session {
                 _ if self.hlsearch_on => self.search_hl.clone(),
                 _ => None,
             };
+            // The view's `'ignorecase'` / `'smartcase'`, as the search compiles with (#824).
+            let opts = self.ed.ws.focused().view.search_options();
             active
                 .map(|p| {
                     cache
@@ -696,6 +698,7 @@ impl Session {
                             snapshot,
                             visible.clone(),
                             &p,
+                            opts,
                         )
                         .to_vec()
                 })

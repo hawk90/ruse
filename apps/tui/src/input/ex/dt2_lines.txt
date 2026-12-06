@@ -1362,6 +1362,7 @@ set nomore
 set nonu<C-d><Home>s/^/<End>/
 set nonu<Tab><Home>s/^/<End>/
 set noro
+set noscs
 set nosmd
 set nospell
 set nospell ts=6
