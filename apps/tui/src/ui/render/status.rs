@@ -11,11 +11,22 @@ pub(super) struct StatusInput<'a> {
     pub(super) flags: &'a str,
     pub(super) diagnostics: &'a [crate::lsp::Diag],
     pub(super) showmode: bool,
+    /// The one-shot command in flight, if any: the mode word then names the mode it returns to (#1782).
+    pub(super) one_shot: Option<OneShot>,
     /// The message is a question (it keeps its whole row).
     pub(super) question: bool,
     pub(super) status_serial: u64,
     /// `'shortmess'` `t`: a file message too long is cut at its start.
     pub(super) cut_file: bool,
+}
+
+/// A one-shot Normal command borrowed from another mode, which that mode resumes once it completes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum OneShot {
+    /// `i_CTRL-O`.
+    Insert,
+    /// `t_CTRL-\_CTRL-O`.
+    Terminal,
 }
 
 /// The bar's prefix: the mode, then the focused buffer's name and flags, the window position and the
@@ -72,9 +83,10 @@ pub(super) fn bar_prefix(ws: &Workspace, s: &StatusInput<'_>) -> BarPrefix {
         flags,
         diagnostics,
         showmode,
+        one_shot,
         ..
     } = *s;
-    let mode = mode_name(focus.view.mode());
+    let mode = mode_label(focus.view.mode(), one_shot);
     // Show the FOCUSED buffer's name (multi-buffer, F-007), not the session path — so switching to
     // a scratch buffer reads `[No Name]`, not the file that `path` still points at.
     let name = ws
@@ -293,6 +305,25 @@ fn message_rows(
     }
 }
 
+/// The mode word the bar shows: [`mode_name`], or during a one-shot the mode it returns to in parentheses,
+/// as nvim's `'showmode'` reads (v0.12.7): `-- (insert) --` for `i_CTRL-O` (`mode()` `niI`),
+/// `-- (terminal) --` for `t_CTRL-\_CTRL-O` (`ntT`), and `-- (insert) VISUAL --` / `-- (terminal) VISUAL --`
+/// once the borrowed command starts a Visual selection (#1782).
+fn mode_label(mode: Mode, one_shot: Option<OneShot>) -> String {
+    let resume = match one_shot {
+        Some(OneShot::Insert) => "(insert)",
+        Some(OneShot::Terminal) => "(terminal)",
+        None => return mode_name(mode).to_string(),
+    };
+    match (one_shot, mode) {
+        (Some(OneShot::Insert), Mode::Insert) | (Some(OneShot::Terminal), Mode::TerminalNormal) => {
+            resume.to_string()
+        }
+        (_, Mode::Visual { .. } | Mode::Select { .. }) => format!("{resume} {}", mode_name(mode)),
+        _ => mode_name(mode).to_string(),
+    }
+}
+
 /// The mode name the status line shows.
 fn mode_name(mode: Mode) -> &'static str {
     match mode {
@@ -396,5 +427,34 @@ mod tests {
             })
             .collect();
         assert_eq!(row, "NORMAL  </on/file_name.txt [+]");
+    }
+
+    /// #1782: during a one-shot the mode word names the mode it returns to, as nvim v0.12.7's
+    /// `'showmode'` does: `(insert)` (`niI`), `(terminal)` (`ntT`), `(terminal) VISUAL`.
+    #[test]
+    fn a_one_shot_names_the_mode_it_returns_to() {
+        let visual = Mode::Visual {
+            kind: SelectKind::Charwise,
+        };
+        let line = Mode::Visual {
+            kind: SelectKind::Linewise,
+        };
+        assert_eq!(mode_label(Mode::Insert, None), "INSERT");
+        assert_eq!(mode_label(Mode::Insert, Some(OneShot::Insert)), "(insert)");
+        assert_eq!(mode_label(visual, Some(OneShot::Insert)), "(insert) VISUAL");
+        assert_eq!(mode_label(Mode::TerminalNormal, None), "T-NORMAL");
+        assert_eq!(
+            mode_label(Mode::TerminalNormal, Some(OneShot::Terminal)),
+            "(terminal)"
+        );
+        assert_eq!(
+            mode_label(line, Some(OneShot::Terminal)),
+            "(terminal) V-LINE"
+        );
+        // Once Terminal resumed, the one-shot no longer shows.
+        assert_eq!(
+            mode_label(Mode::Terminal, Some(OneShot::Terminal)),
+            "TERMINAL"
+        );
     }
 }

@@ -406,6 +406,49 @@ fn ctrl_backslash_ctrl_o_insert_resumes_terminal() {
     assert_eq!(terminal_after_one_shot("i"), b"ok\n");
 }
 
+/// The bar row: the one that starts with the mode word.
+fn bar_row(rows: &[String], word: &str) -> String {
+    rows.iter()
+        .find(|r| r.starts_with(word))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// #1782: nvim v0.12.7 shows `-- (terminal) --` during `t_CTRL-\_CTRL-O` (`ntT`), `-- (terminal) VISUAL --`
+/// once its command starts a selection, and `-- TERMINAL --` again after it.
+#[test]
+fn ctrl_backslash_ctrl_o_shows_the_terminal_one_shot_mode() {
+    let dir = Scratch::new();
+    let mut ed = Editor::start(&dir, &[]);
+    ed.keys(":terminal\r");
+    ed.wait_for_row("TERMINAL  ");
+    ed.keys("\u{1c}\u{f}");
+    let rows = ed.wait_for_row("(terminal)  ");
+    assert!(!bar_row(&rows, "(terminal)  ").is_empty(), "{rows:#?}");
+    ed.keys("v");
+    ed.wait_for_row("(terminal) VISUAL  ");
+    ed.keys(ESC);
+    ed.wait_for_row("TERMINAL  ");
+}
+
+/// #1782: nvim v0.12.7 shows `-- (insert) --` during `i_CTRL-O` (`niI`), and `-- INSERT --` once the
+/// command ran.
+#[test]
+fn insert_ctrl_o_shows_the_insert_one_shot_mode() {
+    let dir = Scratch::new();
+    let mut ed = Editor::start(&dir, &[]);
+    ed.keys("ihi\u{f}");
+    let rows = ed.wait_for_row("(insert)  ");
+    assert!(
+        bar_row(&rows, "(insert)  ").contains("[No Name] [+]"),
+        "{rows:#?}"
+    );
+    ed.keys("0");
+    ed.wait_for_row("INSERT  ");
+    ed.keys(&format!("{ESC}:q!\r"));
+    assert_eq!(ed.exit_status(), 0);
+}
+
 /// nvim: `CTRL-\ CTRL-N` inside the one-shot (`ntT`) leaves plain Terminal-Normal (`nt`), so `:q!` quits.
 #[test]
 fn ctrl_backslash_ctrl_n_inside_the_one_shot_stays_in_terminal_normal() {

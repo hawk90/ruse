@@ -559,6 +559,7 @@ impl Painter {
             &s.line_idx,
             &s.pane_idx,
             s.ui_opts.showmode,
+            one_shot(&s.engine),
             s.ui_opts.conceal,
             &flags,
             s.ed.status.serial(),
@@ -718,6 +719,17 @@ impl Session {
             // F-014: an LSP hover result shares the overlay slot (no picker can be open here).
             self.lsp.hover_overlay().unwrap_or_default()
         }
+    }
+}
+
+/// The one-shot command in flight, for the bar's `(insert)` / `(terminal)` mode word (#1782).
+fn one_shot(engine: &crate::input::InputEngine) -> Option<crate::ui::render::OneShot> {
+    if engine.in_terminal_one_shot() {
+        Some(crate::ui::render::OneShot::Terminal)
+    } else if engine.in_one_shot() {
+        Some(crate::ui::render::OneShot::Insert)
+    } else {
+        None
     }
 }
 
