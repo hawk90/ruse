@@ -498,7 +498,7 @@ mod disk_watch;
 mod editing;
 mod emacs_files;
 mod event_loop;
-pub(crate) use event_loop::run;
+pub(crate) use event_loop::{run, PaintState};
 #[cfg(test)]
 mod config_defaults_tests;
 mod ex_exec;

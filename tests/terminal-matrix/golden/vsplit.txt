@@ -1,0 +1,11 @@
+00|left and right │left and right
+01|second line    │second line
+02|~              │~
+03|~              │~
+04|NORMAL  [No Name]  [win 2/2]
+05|window vsplit
+caret 1,16
+styles
+  a: fg=DarkGrey
+02|a...............a
+03|a...............a

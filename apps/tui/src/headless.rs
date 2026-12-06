@@ -5,7 +5,8 @@
 //! engine and the Ex dispatch. Before every key it runs the frame work the event loop runs
 //! (`pre_frame`, then `post_render`), so the one-frame values a handler reads (snapshot, line index, pane
 //! geometry, folds) are as fresh as in the binary, and each macro-replayed key gets its own frame.
-//! Nothing is rendered: the render reads state but does not change it.
+//! Nothing is rendered between keys; [`Headless::screen`] paints the current frame into a cell grid on
+//! demand, as the binary's render would (#905).
 //!
 //! Differences from the binary, all deliberate:
 //! - The buffer has no file. `:w` declines (`E32`); read the result with [`Headless::text`].
@@ -345,6 +346,31 @@ impl Headless {
             .collect()
     }
 
+    /// The frame the binary would paint now, as a cell-grid golden (#905): the same gathering and
+    /// painting as the event loop's ([`Session::with_frame_input`], [`crate::ui::render::paint_frame`]) at
+    /// this session's size, on a terminal without graphics, with nothing written anywhere. See
+    /// [`golden`] for the format. Painting lays out the message rows as the binary does, so it may page a
+    /// long message as a frame would.
+    pub fn screen(&mut self) -> String {
+        if self.stale {
+            self.frame = Headless::settle(&mut self.s, self.cols, self.rows);
+            self.stale = false;
+        }
+        let size = (self.cols, self.rows);
+        let mut search = crate::highlight::CachedSearch::default();
+        let state = crate::app::session::PaintState {
+            cached_search: &mut search,
+            image_rows: 2,
+            graphics: None,
+        };
+        let painted = self
+            .s
+            .with_frame_input(&self.frame, state, size, |input, pager| {
+                crate::ui::render::paint_frame(input, pager, size)
+            });
+        golden(&painted.screen, painted.caret, size)
+    }
+
     /// The focused window's first line (0-based).
     #[must_use]
     pub fn topline(&self) -> usize {
@@ -653,6 +679,86 @@ fn control(base: KeyEvent, name: &str) -> KeyEvent {
         | KeyCode::PageDown => KeyEvent::new(base.code, base.modifiers | KeyModifiers::CONTROL),
         _ => panic!("<{name}> has no legacy terminal encoding"),
     }
+}
+
+/// A painted frame as reviewable text (#905): one line per screen row (`NN|` then its cells, a wide
+/// glyph's right half left out, trailing blanks trimmed), the cursor (`caret row,col` or `caret hidden`),
+/// then the styles: a legend of the non-default styles, each named by a letter in order of first use, and
+/// for every row that has one, the row's cells as letters (`.` for the default style), one per character
+/// of its text line.
+fn golden(
+    scr: &crate::screen::Screen,
+    caret: crate::ui::render::Caret,
+    (cols, rows): (u16, u16),
+) -> String {
+    use crate::screen::{CellStyle, Content};
+    use std::fmt::Write;
+    let mut out = String::new();
+    let mut legend: Vec<CellStyle> = Vec::new();
+    let mut style_rows: Vec<(u16, String)> = Vec::new();
+    for r in 0..rows {
+        let (mut text, mut marks) = (String::new(), String::new());
+        for c in 0..cols {
+            let cell = scr.cell(r, c);
+            match &cell.content {
+                Content::Continuation => continue,
+                Content::Blank => text.push(' '),
+                Content::Cluster(g) => text.push_str(g),
+            }
+            marks.push(if cell.style == CellStyle::default() {
+                '.'
+            } else {
+                let i = legend
+                    .iter()
+                    .position(|s| *s == cell.style)
+                    .unwrap_or_else(|| {
+                        legend.push(cell.style);
+                        legend.len() - 1
+                    });
+                char::from(b'a' + u8::try_from(i % 26).unwrap_or(0))
+            });
+        }
+        let _ = writeln!(out, "{r:02}|{}", text.trim_end());
+        let marks = marks.trim_end_matches('.').to_string();
+        if !marks.is_empty() {
+            style_rows.push((r, marks));
+        }
+    }
+    match caret {
+        crate::ui::render::Caret::At(r, c) => {
+            let _ = writeln!(out, "caret {r},{c}");
+        }
+        crate::ui::render::Caret::Hidden => out.push_str("caret hidden\n"),
+    }
+    out.push_str("styles\n");
+    for (i, s) in legend.iter().enumerate() {
+        let mut parts = Vec::new();
+        if s.fg != crossterm::style::Color::Reset {
+            parts.push(format!("fg={:?}", s.fg));
+        }
+        if s.bg != crossterm::style::Color::Reset {
+            parts.push(format!("bg={:?}", s.bg));
+        }
+        for (on, name) in [
+            (s.bold, "bold"),
+            (s.underline, "underline"),
+            (s.italic, "italic"),
+            (s.reverse, "reverse"),
+            (s.dim, "dim"),
+            (s.blink, "blink"),
+            (s.conceal, "conceal"),
+        ] {
+            if on {
+                parts.push(name.to_string());
+            }
+        }
+        let letter = char::from(b'a' + u8::try_from(i % 26).unwrap_or(0));
+        let _ = writeln!(out, "  {letter}: {}", parts.join(" "));
+    }
+    for (r, marks) in style_rows {
+        let _ = writeln!(out, "{r:02}|{marks}");
+    }
+    out
 }
 
 #[cfg(test)]
