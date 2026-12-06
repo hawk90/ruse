@@ -120,7 +120,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - Acceptance criteria get permanent ids `F-NNN.ACk`; tests link them with `// covers:`; done criteria are linked or `legacy-unlinked` waived, ratcheted. (D-070)
   Slices not yet shipped: no criterion ids, scanner, gate or `acceptance_unlinked` bucket exist yet (RFC-0029 slice 1 is next).
 - Command-line completion extends the Ex completer; a shared engine is extracted when Emacs `find-file` needs file names; an incsearch step is `Command::Search.from` (trace verb `search_from`). (D-073)
-  Slices not yet shipped: none of RFC-0032's nine slices is built (#1108's default `:` completion predates it).
+  Shipped: slice 1 (`'wildmode'` with `lastused`, `'wildmenu'`, `'wildchar'`, `'wildcharm'`; #1977). Not yet shipped: slices 2-3 (#613) and 4-9 (#1981-#1986), all v0.2.18.
 - Ex lines are parsed one command at a time by a pure front end over a table generated from the pinned nvim `ex_cmds.lua` (lookup, flags, `|`/`"` boundaries, modifiers). (D-074)
   Shipped: slices 1a (the generated table `input/ex_table.rs`, the resolver) and 1b (lazy `|` per frame, `"` comments, address-only lines). Not yet shipped: 2 and later.
 - The command-line window is a bottom-docked member of the window list over a wiped Scratch buffer; a dock pins focus (E11), `<CR>` closes it then runs the line through the prompt accept path; LSP `apply_pending` and disk reload wait while docked. (D-075)
