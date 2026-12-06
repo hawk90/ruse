@@ -8,8 +8,9 @@
 //!   [`INVALID_BYTE_CELLS`] wide;
 //! - a C0 control and DEL are `^X` (two cells, `<xx>` under `'display'` `uhex`), a C1 control `<xx>`, and the
 //!   format characters nvim does not print `<xxxx>` ([`unprintable`]);
-//! - any other grapheme cluster takes its base char's terminal width, at least one cell
-//!   ([`cluster_width`]); a zero-width cluster right after an invalid byte composes onto it and adds nothing.
+//! - any other grapheme cluster takes its base char's width, at least one cell, with nvim's `'emoji'` rules:
+//!   an emoji-like char from U+1F000 on and an emoji presentation sequence (`❤️`) are two cells
+//!   ([`cluster_width`], [`char_cells`]); a zero-width cluster right after an invalid byte composes onto it and adds nothing.
 //!
 //! A `<Tab>` is the caller's: its width depends on the column it starts at and on `'list'`.
 
@@ -98,14 +99,213 @@ pub fn invalid_byte_text(b: u8) -> String {
     format!("<{b:02x}>")
 }
 
-/// The display width, in terminal columns, of the grapheme cluster `g` as the terminal prints it: its base
-/// char's width (1 for normal, 2 for wide/CJK/emoji), floored at 1 for any non-empty cluster so a cluster
-/// always occupies at least one cell. 0 for an empty one.
+/// The `Extended_Pictographic` characters of Unicode 17.0 `emoji-data.txt`, assigned ones only: nvim
+/// v0.12.7 reads the property through utf8proc, which gives a reserved code point none
+/// (`strdisplaywidth()` of U+1F02C and U+1FC00 is 1).
+const EXT_PICT: &[(u32, u32)] = &[
+    (0x00a9, 0x00a9),
+    (0x00ae, 0x00ae),
+    (0x203c, 0x203c),
+    (0x2049, 0x2049),
+    (0x2122, 0x2122),
+    (0x2139, 0x2139),
+    (0x2194, 0x2199),
+    (0x21a9, 0x21aa),
+    (0x231a, 0x231b),
+    (0x2328, 0x2328),
+    (0x23cf, 0x23cf),
+    (0x23e9, 0x23f3),
+    (0x23f8, 0x23fa),
+    (0x24c2, 0x24c2),
+    (0x25aa, 0x25ab),
+    (0x25b6, 0x25b6),
+    (0x25c0, 0x25c0),
+    (0x25fb, 0x25fe),
+    (0x2600, 0x2604),
+    (0x260e, 0x260e),
+    (0x2611, 0x2611),
+    (0x2614, 0x2615),
+    (0x2618, 0x2618),
+    (0x261d, 0x261d),
+    (0x2620, 0x2620),
+    (0x2622, 0x2623),
+    (0x2626, 0x2626),
+    (0x262a, 0x262a),
+    (0x262e, 0x262f),
+    (0x2638, 0x263a),
+    (0x2640, 0x2640),
+    (0x2642, 0x2642),
+    (0x2648, 0x2653),
+    (0x265f, 0x2660),
+    (0x2663, 0x2663),
+    (0x2665, 0x2666),
+    (0x2668, 0x2668),
+    (0x267b, 0x267b),
+    (0x267e, 0x267f),
+    (0x2692, 0x2697),
+    (0x2699, 0x2699),
+    (0x269b, 0x269c),
+    (0x26a0, 0x26a1),
+    (0x26a7, 0x26a7),
+    (0x26aa, 0x26ab),
+    (0x26b0, 0x26b1),
+    (0x26bd, 0x26be),
+    (0x26c4, 0x26c5),
+    (0x26c8, 0x26c8),
+    (0x26ce, 0x26cf),
+    (0x26d1, 0x26d1),
+    (0x26d3, 0x26d4),
+    (0x26e9, 0x26ea),
+    (0x26f0, 0x26f5),
+    (0x26f7, 0x26fa),
+    (0x26fd, 0x26fd),
+    (0x2702, 0x2702),
+    (0x2705, 0x2705),
+    (0x2708, 0x270d),
+    (0x270f, 0x270f),
+    (0x2712, 0x2712),
+    (0x2714, 0x2714),
+    (0x2716, 0x2716),
+    (0x271d, 0x271d),
+    (0x2721, 0x2721),
+    (0x2728, 0x2728),
+    (0x2733, 0x2734),
+    (0x2744, 0x2744),
+    (0x2747, 0x2747),
+    (0x274c, 0x274c),
+    (0x274e, 0x274e),
+    (0x2753, 0x2755),
+    (0x2757, 0x2757),
+    (0x2763, 0x2764),
+    (0x2795, 0x2797),
+    (0x27a1, 0x27a1),
+    (0x27b0, 0x27b0),
+    (0x27bf, 0x27bf),
+    (0x2934, 0x2935),
+    (0x2b05, 0x2b07),
+    (0x2b1b, 0x2b1c),
+    (0x2b50, 0x2b50),
+    (0x2b55, 0x2b55),
+    (0x3030, 0x3030),
+    (0x303d, 0x303d),
+    (0x3297, 0x3297),
+    (0x3299, 0x3299),
+    (0x1f004, 0x1f004),
+    (0x1f0cf, 0x1f0cf),
+    (0x1f170, 0x1f171),
+    (0x1f17e, 0x1f17f),
+    (0x1f18e, 0x1f18e),
+    (0x1f191, 0x1f19a),
+    (0x1f201, 0x1f202),
+    (0x1f21a, 0x1f21a),
+    (0x1f232, 0x1f23a),
+    (0x1f250, 0x1f251),
+    (0x1f300, 0x1f321),
+    (0x1f324, 0x1f393),
+    (0x1f396, 0x1f397),
+    (0x1f399, 0x1f39b),
+    (0x1f39e, 0x1f3f0),
+    (0x1f3f3, 0x1f3f5),
+    (0x1f3f7, 0x1f3fa),
+    (0x1f400, 0x1f4fd),
+    (0x1f4ff, 0x1f53d),
+    (0x1f549, 0x1f54e),
+    (0x1f550, 0x1f567),
+    (0x1f56f, 0x1f570),
+    (0x1f573, 0x1f57a),
+    (0x1f587, 0x1f587),
+    (0x1f58a, 0x1f58d),
+    (0x1f590, 0x1f590),
+    (0x1f595, 0x1f596),
+    (0x1f5a4, 0x1f5a5),
+    (0x1f5a8, 0x1f5a8),
+    (0x1f5b1, 0x1f5b2),
+    (0x1f5bc, 0x1f5bc),
+    (0x1f5c2, 0x1f5c4),
+    (0x1f5d1, 0x1f5d3),
+    (0x1f5dc, 0x1f5de),
+    (0x1f5e1, 0x1f5e1),
+    (0x1f5e3, 0x1f5e3),
+    (0x1f5e8, 0x1f5e8),
+    (0x1f5ef, 0x1f5ef),
+    (0x1f5f3, 0x1f5f3),
+    (0x1f5fa, 0x1f64f),
+    (0x1f680, 0x1f6c5),
+    (0x1f6cb, 0x1f6d2),
+    (0x1f6d5, 0x1f6d8),
+    (0x1f6dc, 0x1f6e5),
+    (0x1f6e9, 0x1f6e9),
+    (0x1f6eb, 0x1f6ec),
+    (0x1f6f0, 0x1f6f0),
+    (0x1f6f3, 0x1f6fc),
+    (0x1f7e0, 0x1f7eb),
+    (0x1f7f0, 0x1f7f0),
+    (0x1f90c, 0x1f93a),
+    (0x1f93c, 0x1f945),
+    (0x1f947, 0x1f9ff),
+    (0x1fa70, 0x1fa7c),
+    (0x1fa80, 0x1fa8a),
+    (0x1fa8e, 0x1fac6),
+    (0x1fac8, 0x1fac8),
+    (0x1facd, 0x1fadc),
+    (0x1fadf, 0x1faea),
+    (0x1faef, 0x1faf8),
+];
+
+/// Whether `c` is emoji-like as nvim's `prop_is_emojilike` reads it: `Extended_Pictographic` or a regional
+/// indicator (the halves of a flag).
+fn emojilike(c: char) -> bool {
+    let n = u32::from(c);
+    (0x1f1e6..=0x1f1ff).contains(&n)
+        || EXT_PICT
+            .binary_search_by(|&(a, b)| {
+                if n < a {
+                    std::cmp::Ordering::Greater
+                } else if n > b {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .is_ok()
+}
+
+/// The cells printable char `c` takes on its own, as nvim v0.12.7's `utf_char2cells` counts them with
+/// `'emoji'` on and `'ambiwidth'` single (#830): its terminal width (0 for a combining mark), and 2 for an
+/// emoji-like char from U+1F000 on that is not East Asian ambiguous, which the terminal width may call 1
+/// (U+1F3F3 `🏳`, a lone regional indicator `🇰`).
+#[must_use]
+pub fn char_cells(c: char) -> usize {
+    let w = UnicodeWidthChar::width(c).unwrap_or(0);
+    if w == 1
+        && u32::from(c) >= 0x1f000
+        && UnicodeWidthChar::width_cjk(c) == Some(1)
+        && emojilike(c)
+    {
+        return 2;
+    }
+    w
+}
+
+/// Whether a U+FE0F (VS16) right after `base` makes it an emoji presentation two cells wide, as nvim's
+/// `utf_ptr2cells` does: a one-cell emoji-like char that is not ASCII (`❤️`, `©️`; a keycap's `1️⃣` stays one
+/// cell).
+#[must_use]
+pub fn vs16_widens(base: char) -> bool {
+    !base.is_ascii() && char_cells(base) == 1 && emojilike(base)
+}
+
+/// The display width, in terminal columns, of the grapheme cluster `g`: its base char's [`char_cells`],
+/// floored at 1 for any non-empty cluster so a cluster always occupies at least one cell, and 2 for an emoji
+/// presentation sequence ([`vs16_widens`]). 0 for an empty one. nvim v0.12.7 (`strdisplaywidth()`): `❤️` 2,
+/// `❤︎` 1, `🇰🇷` 2, `1️⃣` 1, `👨‍👩‍👧` 2, `👍🏽` 2.
 #[must_use]
 pub fn cluster_width(g: &str) -> usize {
-    match g.chars().next() {
+    let mut chars = g.chars();
+    match chars.next() {
         None => 0,
-        Some(base) => UnicodeWidthChar::width(base).unwrap_or(0).max(1),
+        Some(base) if chars.next() == Some('\u{fe0f}') && vs16_widens(base) => 2,
+        Some(base) => char_cells(base).max(1),
     }
 }
 
@@ -515,6 +715,66 @@ mod tests {
             "a mark after <ff> composes onto it"
         );
         assert_eq!(text_cells("e\u{301}", true, false), 1);
+    }
+
+    /// #830: emoji clusters, probed in nvim v0.12.7 with `strdisplaywidth()` (and `virtcol()` of the char
+    /// after each, which agrees).
+    #[test]
+    fn emoji_widths_match_nvim() {
+        let cases: &[(&str, &str, usize)] = &[
+            ("heart", "\u{2764}", 1),
+            ("heart VS16", "\u{2764}\u{fe0f}", 2),
+            ("heart VS15", "\u{2764}\u{fe0e}", 1),
+            ("grin", "\u{1f600}", 2),
+            ("grin VS15", "\u{1f600}\u{fe0e}", 2),
+            ("grin VS16", "\u{1f600}\u{fe0f}", 2),
+            ("flag KR", "\u{1f1f0}\u{1f1f7}", 2),
+            ("lone regional indicator", "\u{1f1f0}", 2),
+            ("keycap 1", "1\u{fe0f}\u{20e3}", 1),
+            ("keycap # without VS16", "#\u{20e3}", 1),
+            ("digit VS16", "1\u{fe0f}", 1),
+            ("ascii VS16", "a\u{fe0f}", 1),
+            (
+                "ZWJ family",
+                "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+                2,
+            ),
+            ("thumbs up, skin tone", "\u{1f44d}\u{1f3fd}", 2),
+            ("lone skin tone", "\u{1f3fd}", 2),
+            ("rainbow flag", "\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}", 2),
+            ("white flag", "\u{1f3f3}", 2),
+            ("copyright", "\u{a9}", 1),
+            ("copyright VS16", "\u{a9}\u{fe0f}", 2),
+            ("trade mark VS16", "\u{2122}\u{fe0f}", 2),
+            ("umbrella VS15", "\u{2614}\u{fe0e}", 2),
+            ("arrow VS16", "\u{2194}\u{fe0f}", 2),
+            ("sun VS16", "\u{2600}\u{fe0f}", 2),
+            ("CJK VS16", "\u{4e00}\u{fe0f}", 2),
+            (
+                "eye in speech bubble",
+                "\u{1f441}\u{fe0f}\u{200d}\u{1f5e8}\u{fe0f}",
+                2,
+            ),
+            ("thermometer", "\u{1f321}", 2),
+            ("not emoji-like", "\u{1f322}", 1),
+            ("ambiguous A button", "\u{1f170}", 1),
+            ("ambiguous A button VS16", "\u{1f170}\u{fe0f}", 2),
+            ("reserved", "\u{1fc00}", 1),
+        ];
+        for &(name, g, cells) in cases {
+            assert_eq!(g.graphemes(true).count(), 1, "{name} is one cluster");
+            assert_eq!(cluster_width(g), cells, "{name}");
+            assert_eq!(text_cells(g, false, false), cells, "{name}");
+        }
+        // Three regional indicators are a flag and a lone half: 4 cells.
+        let three = "\u{1f1f0}\u{1f1f7}\u{1f1fa}";
+        assert_eq!(three.graphemes(true).map(cluster_width).sum::<usize>(), 4);
+    }
+
+    #[test]
+    fn ext_pict_is_sorted_and_disjoint() {
+        assert!(EXT_PICT.windows(2).all(|w| w[0].1 < w[1].0));
+        assert!(EXT_PICT.iter().all(|&(a, b)| a <= b));
     }
 
     #[test]
