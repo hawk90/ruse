@@ -65,7 +65,7 @@ pub struct VirtLine {
 }
 
 /// The height (display rows) of an image placeholder block — a small fixed box for slice 3a.
-const IMAGE_PLACEHOLDER_ROWS: u16 = 2;
+pub(crate) const IMAGE_PLACEHOLDER_ROWS: u16 = 2;
 
 /// A configured highlighter for one language: an owned parser plus the compiled highlights query, and
 /// the compiled injections query when the grammar ships one (`None` otherwise).

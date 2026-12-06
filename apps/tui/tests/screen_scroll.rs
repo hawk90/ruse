@@ -541,3 +541,46 @@ fn a_line_taller_than_the_window_shows_the_cursors_rows_like_nvim() {
         }
     }
 }
+
+/// #820: an image block below a line takes rows the scroll must count, as the painter and the caret do.
+/// Every line of this Markdown buffer is an image with a 2-row block below it, so the line `n` lines under
+/// the top is `3n` rows down. On an 80x24 terminal (22 text rows, `'scrolloff'` 5) the cursor must stay
+/// within the window's rows less the scroll-off.
+fn images() -> String {
+    "![i](x.png)\n".repeat(40)
+}
+
+/// The rows from the top line to the cursor's line: three a line (the line and its block).
+fn image_rows_to_cursor(h: &Headless) -> usize {
+    3 * (h.cursor_row_col().0 - 1 - h.topline())
+}
+
+/// #820: blocks in view that leave the cursor inside the window change nothing (the second scroll pass
+/// keeps the top).
+#[test]
+fn image_rows_in_view_keep_the_top_when_the_cursor_fits() {
+    let mut h = Headless::vim_named(&images(), "img.md");
+    h.keys("3j");
+    assert_eq!(h.topline(), 0);
+    assert_eq!(image_rows_to_cursor(&h), 9);
+}
+
+/// #820: blocks that push the cursor below the window scroll it back in. Counting lines alone, line 11 is
+/// row 10 and needs no scroll; counting the blocks it is row 30, past the 22 rows. (Without the second
+/// scroll pass the top stays 0.)
+#[test]
+fn image_rows_that_push_the_cursor_off_scroll_it_back() {
+    let mut h = Headless::vim_named(&images(), "img.md");
+    h.keys("10j");
+    assert!(h.topline() > 0, "the top moved");
+    // Then a far jump down and back, and one into the middle: the cursor's line and its block show whole.
+    for keys in ["", "G", "gg", "20j"] {
+        h.keys(keys);
+        assert!(
+            image_rows_to_cursor(&h) + 3 <= 22,
+            "after {keys:?}: the cursor {} rows from the top, top {}",
+            image_rows_to_cursor(&h),
+            h.topline()
+        );
+    }
+}

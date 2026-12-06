@@ -112,6 +112,13 @@ impl CachedHighlight {
         &self.spans
     }
 
+    /// Whether this language can put image blocks below lines (Markdown and Org): the frame's second
+    /// scroll pass is only for those (#820).
+    #[must_use]
+    pub fn has_blocks(&self) -> bool {
+        self.markdown || self.org
+    }
+
     /// Set the reserved display height for image blocks (F-031 slice 3b-2b). A graphics-capable terminal
     /// wants room for real pixels; a plain one only needs the short alt placeholder. Invalidates the cache
     /// so the next `spans` call re-emits blocks at the new height.
