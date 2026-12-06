@@ -79,6 +79,9 @@ pub fn compute_indent_folds(
     }
     let max_eff = eff.iter().copied().max().unwrap_or(0);
     let mut folds: Vec<Fold> = Vec::new();
+    // The ranges already emitted: a run that keeps its lines at a deeper depth is the same fold (#841: a
+    // set, not a scan of `folds` per run, which was quadratic in the folds).
+    let mut seen: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
     for d in 1..=max_eff {
         let mut i = 0;
         while i < n {
@@ -93,7 +96,7 @@ pub fn compute_indent_folds(
             let e = i - 1;
             if e > s {
                 let level = eff[s..=e].iter().copied().min().unwrap_or(d);
-                if !folds.iter().any(|f| f.start == s && f.end == e) {
+                if seen.insert((s, e)) {
                     folds.push(Fold {
                         start: s,
                         end: e,

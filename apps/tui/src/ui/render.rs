@@ -160,6 +160,8 @@ pub(crate) fn render(
 
     let focus = ws.focused();
     let fbytes = focus.doc.bytes();
+    // The focused pane's closed folds, indexed once for the painter's and the caret's per-line questions.
+    let fold_index = crate::folds::FoldIndex::new(folds);
     let f = Focused {
         ws,
         doc: focus.view.doc(),
@@ -172,6 +174,7 @@ pub(crate) fn render(
         focus_hl,
         virt_lines,
         folds,
+        fold_index: &fold_index,
         diagnostics,
         line_idx,
         pane_idx,
@@ -190,7 +193,7 @@ pub(crate) fn render(
             },
             win,
             focus.view.top(),
-            folds,
+            &fold_index,
             virt_lines,
             focus.view.cursor().0,
             focus.view.mode(),

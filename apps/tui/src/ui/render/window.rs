@@ -28,6 +28,8 @@ pub(crate) struct PaneInput<'a> {
     /// Virtual blocks (image placeholders) below lines (F-031 slice 3a).
     pub virt: &'a [highlight::VirtLine],
     pub folds: &'a [crate::folds::Fold],
+    /// The same folds indexed for the per-line questions (#841).
+    pub fold_index: &'a crate::folds::FoldIndex,
     /// `(line, sign text, colour)` for the sign column (#616): the diagnostics' `E`/`W`/`I`/`H`.
     pub signs: &'a [(usize, char, crossterm::style::Color)],
     /// The window is in Visual mode: `'cursorline'` leaves the text alone then (nvim).
@@ -67,7 +69,7 @@ fn paint_line_overlays(cur: &mut screen::Screen, rect: Rect, p: &PaneInput<'_>, 
     let tw = usize::from(rect.w - gutter);
     let leftcol = if win.wrap { 0 } else { win.leftcol };
     let cursor_vcol = win.cursor.map_or(0, |(_, v)| v);
-    let is_cursor_line = crate::folds::snap_out(p.folds, p.cursor_line) == lr.line;
+    let is_cursor_line = p.fold_index.snap_out(p.cursor_line) == lr.line;
     // The screen cell of virtual column `v` on this line, if it shows.
     let cell = |v: usize| -> Option<(u16, u16)> {
         let (r, c) = if win.wrap {
@@ -200,7 +202,7 @@ pub(crate) fn paint_window(
         cut: false,
     };
     while at.row < rect.h && at.line < count {
-        if crate::folds::hidden(p.folds, at.line) {
+        if p.fold_index.hidden(at.line) {
             at.line += 1;
             continue;
         }
@@ -219,7 +221,7 @@ pub(crate) fn paint_window(
             max_vcol,
             text: p.text.line_upto(at.line, PaneText::bytes_for(max_vcol)),
         };
-        if let Some(fold) = crate::folds::closed_starting_at(p.folds, at.line) {
+        if let Some(fold) = p.fold_index.closed_starting_at(at.line) {
             paint_fold_row(cur, rect, p, &g, fold, &ln);
             at.row += 1;
         } else if let Step::Stop = paint_text_line(cur, rect, p, &g, &mut at, &ln) {
@@ -583,9 +585,9 @@ fn paint_gutter(
         return;
     }
     let rel = if line >= p.cursor_line {
-        line - p.cursor_line - crate::folds::hidden_between(p.folds, p.cursor_line, line)
+        line - p.cursor_line - p.fold_index.hidden_between(p.cursor_line, line)
     } else {
-        p.cursor_line - line - crate::folds::hidden_between(p.folds, line, p.cursor_line)
+        p.cursor_line - line - p.fold_index.hidden_between(line, p.cursor_line)
     };
     let label = match (win.number, win.relativenumber) {
         (true, true) if rel == 0 => format!("{:<w$} ", line + 1),
@@ -628,6 +630,7 @@ pub(crate) fn paint_pane(
     let mut idx = crate::line_index::LineIndex::default();
     idx.refresh(ruse_core::Revision(0), bytes);
     let win = WinView::plain(usize::from(rect.w), usize::from(tab));
+    let fold_index = crate::folds::FoldIndex::new(folds);
     let p = PaneInput {
         text: PaneText { bytes, idx: &idx },
         win: &win,
@@ -642,6 +645,7 @@ pub(crate) fn paint_pane(
         cursor_line: caret_line,
         virt,
         folds,
+        fold_index: &fold_index,
         signs: &[],
         visual: false,
         graphics_on,
@@ -664,6 +668,7 @@ pub(super) struct Focused<'a> {
     pub(super) focus_hl: &'a [(usize, usize)],
     pub(super) virt_lines: &'a [highlight::VirtLine],
     pub(super) folds: &'a [crate::folds::Fold],
+    pub(super) fold_index: &'a crate::folds::FoldIndex,
     pub(super) diagnostics: &'a [crate::lsp::Diag],
     pub(super) line_idx: &'a crate::line_index::LineIndex,
     pub(super) pane_idx: &'a crate::line_index::PaneIndexes,
@@ -796,7 +801,11 @@ pub(super) fn paint_windows(
             &[]
         };
         // Folds are per-view; slice 1 collapses only the FOCUSED pane's folds (no dedicated F-*; F-007 carve-out).
-        let pane_folds: &[crate::folds::Fold] = if i == f.ws.focus() { f.folds } else { &[] };
+        let (pane_folds, pane_fold_index): (&[crate::folds::Fold], _) = if i == f.ws.focus() {
+            (f.folds, f.fold_index)
+        } else {
+            (&[], crate::folds::FoldIndex::empty())
+        };
         // F-014: underline the focused buffer's diagnostic ranges.
         let underline: Vec<(usize, usize)> = if i == f.ws.focus() {
             f.diagnostics.iter().map(|d| (d.start, d.end)).collect()
@@ -843,6 +852,7 @@ pub(super) fn paint_windows(
             cursor_line: idx.line_of(p.view.cursor().0.min(pbytes.len())),
             virt: pane_virt,
             folds: pane_folds,
+            fold_index: pane_fold_index,
             signs: if i == f.ws.focus() { &f.signs } else { &[] },
             visual: matches!(p.view.mode(), Mode::Visual { .. } | Mode::Select { .. }),
             graphics_on: f.graphics_on,
