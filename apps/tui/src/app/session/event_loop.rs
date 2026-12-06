@@ -3,10 +3,11 @@
 
 use super::normal_keys::focused_folds;
 use super::{
-    ct_terminal, event, graphics, highlight, io, line_index, persist, render, screen, term_buffer,
+    ct_terminal, event, graphics, highlight, io, line_index, persist, render, term_buffer,
     DocumentId, Event, FrameCtx, HashMap, HashSet, KeyEvent, KeyEventKind, PathBuf, Rect, Session,
     SessionInit, TermGuard, TermInfo, Workspace,
 };
+use crate::ui::render::Shown;
 
 /// `read_only_mode` is `ruse -R` (#1211).
 pub(crate) fn run(
@@ -394,8 +395,9 @@ struct Painter {
     /// hlsearch/incsearch match spans, cached on (revision, viewport, pattern) like the syntax highlighter
     /// — no full-buffer regex per frame (F-009 #1).
     cached_search: highlight::CachedSearch,
-    /// The previous frame's cell grid — the render diff emits only what changes against it (F-006).
-    prev_frame: screen::Screen,
+    /// What the terminal shows: the previous frame's cell grid and cursor. The render diff emits only
+    /// what changes against it (F-006), and nothing when nothing does (#1997).
+    prev_frame: Shown,
     /// Pinned once from the F-010 ledger (INV-RENDER-PROFILE).
     sync_output: bool,
     /// F-031: the terminal speaks the Kitty graphics protocol; only Kitty is lowered, so a Sixel/iTerm2
@@ -417,7 +419,7 @@ impl Painter {
         Painter {
             cached_search: highlight::CachedSearch::default(),
             // Starts empty so the first frame paints in full.
-            prev_frame: screen::Screen::new(0, 0),
+            prev_frame: Shown::new(),
             sync_output: guard.sync_output(),
             has_graphics,
             image_rows: if has_graphics { 12 } else { 2 },
@@ -517,7 +519,7 @@ impl Painter {
         let image_dims = read_image_dims(self.has_graphics, virt_lines, &mut self.image_files);
         // A mid-session recovery prompt (#859) cleared the terminal: repaint every cell this frame.
         if crate::ui::prompts::take_screen_clobbered() {
-            self.prev_frame = screen::Screen::new(0, 0);
+            self.prev_frame = Shown::new();
         }
         // The wildmenu and `c_CTRL-D` listing belong to the engine's own `:` line (#613).
         let cmd_menu = if cmd_caret.is_some() {
@@ -591,7 +593,7 @@ impl Painter {
         self.clear_images(out);
         self.resident.clear();
         guard.suspend()?;
-        self.prev_frame = screen::Screen::new(0, 0);
+        self.prev_frame = Shown::new();
         Ok(())
     }
 

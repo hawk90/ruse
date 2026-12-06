@@ -157,3 +157,96 @@ fn crossterm_colour_output_is_forced_on() {
     crossterm::Command::write_ansi(&SetBackgroundColor(Color::Red), &mut out).unwrap();
     assert_eq!(out, "\x1b[39m\x1b[48;5;9m");
 }
+
+/// A 20×3 frame showing `text` on its first row.
+fn frame_of(text: &str) -> screen::Screen {
+    let mut s = screen::Screen::new(20, 3);
+    s.put_str(0, 0, text, Color::Reset, false);
+    s
+}
+
+/// What [`flush_frame`] writes for `cur` with the cursor at `caret`, given what the terminal `shown`.
+fn frame_bytes(cur: screen::Screen, caret: Caret, shown: &mut Shown) -> String {
+    let mut buf: Vec<u8> = Vec::new();
+    flush_frame(&mut buf, cur, caret, shown, false).unwrap();
+    String::from_utf8(buf).unwrap()
+}
+
+/// #1997: a frame the terminal already shows, cursor included, writes zero bytes. Every idle wake (a
+/// language server tick, a `:terminal` tick) repaints, and used to write `MoveTo` + `Show` each time.
+#[test]
+fn an_idle_frame_writes_nothing_not_even_the_cursor() {
+    let mut shown = Shown::new();
+    let first = frame_bytes(frame_of("hello"), Caret::At(0, 2), &mut shown);
+    assert!(
+        first.contains("hello") && first.ends_with("\x1b[1;3H\x1b[?25h"),
+        "{first:?}"
+    );
+    assert_eq!(
+        frame_bytes(frame_of("hello"), Caret::At(0, 2), &mut shown),
+        ""
+    );
+    assert_eq!(
+        frame_bytes(frame_of("hello"), Caret::At(0, 2), &mut shown),
+        ""
+    );
+}
+
+/// #1997: a cursor that moved over an unchanged frame writes the move alone; a hidden cursor is hidden
+/// once, then left alone.
+#[test]
+fn a_moved_or_hidden_cursor_writes_only_the_cursor() {
+    let mut shown = Shown::new();
+    frame_bytes(frame_of("hello"), Caret::At(0, 2), &mut shown);
+    assert_eq!(
+        frame_bytes(frame_of("hello"), Caret::At(1, 0), &mut shown),
+        "\x1b[2;1H\x1b[?25h"
+    );
+    assert_eq!(
+        frame_bytes(frame_of("hello"), Caret::Hidden, &mut shown),
+        "\x1b[?25l"
+    );
+    assert_eq!(
+        frame_bytes(frame_of("hello"), Caret::Hidden, &mut shown),
+        ""
+    );
+    assert_eq!(
+        frame_bytes(frame_of("hello"), Caret::At(1, 0), &mut shown),
+        "\x1b[2;1H\x1b[?25h"
+    );
+}
+
+/// #1997: changed cells put the cursor back even where it already was, as the cell flush hides it and
+/// leaves it after the last cell written.
+#[test]
+fn changed_cells_put_the_cursor_back() {
+    let mut shown = Shown::new();
+    frame_bytes(frame_of("hello"), Caret::At(0, 2), &mut shown);
+    let out = frame_bytes(frame_of("hellO"), Caret::At(0, 2), &mut shown);
+    assert!(out.contains('O') && !out.contains("hell"), "{out:?}");
+    assert!(out.ends_with("\x1b[1;3H\x1b[?25h"), "{out:?}");
+}
+
+/// #1997: a terminal that shows nothing known (after a resume, or a prompt that painted over the editor)
+/// gets every cell and the cursor again.
+#[test]
+fn a_reset_terminal_gets_the_whole_frame_and_the_cursor() {
+    let mut shown = Shown::new();
+    frame_bytes(frame_of("hello"), Caret::At(0, 2), &mut shown);
+    shown = Shown::new();
+    let out = frame_bytes(frame_of("hello"), Caret::At(0, 2), &mut shown);
+    assert!(out.contains("hello"), "{out:?}");
+    assert!(out.ends_with("\x1b[1;3H\x1b[?25h"), "{out:?}");
+}
+
+/// #1997: a resize repaints every cell, and so the cursor too, though its cell is the same.
+#[test]
+fn a_resized_frame_puts_the_cursor_back() {
+    let mut shown = Shown::new();
+    frame_bytes(frame_of("hello"), Caret::At(0, 2), &mut shown);
+    let mut wider = screen::Screen::new(30, 3);
+    wider.put_str(0, 0, "hello", Color::Reset, false);
+    let out = frame_bytes(wider, Caret::At(0, 2), &mut shown);
+    assert!(out.contains("hello"), "{out:?}");
+    assert!(out.ends_with("\x1b[1;3H\x1b[?25h"), "{out:?}");
+}

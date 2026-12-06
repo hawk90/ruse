@@ -126,7 +126,7 @@ pub(crate) fn render(
     virt_lines: &[highlight::VirtLine],
     rects: &[Rect],
     wins: &[WinView],
-    prev: &mut screen::Screen,
+    shown: &mut Shown,
     sync: bool,
     focus_hl: &[(usize, usize)],
     palette_rows: &[(String, bool)],
@@ -246,14 +246,8 @@ pub(crate) fn render(
         (cols, rows),
     );
 
-    // Diff the finished grid against the previous frame and emit ONLY the changed runs (F-006 #1),
-    // wrapped in synchronized output when supported so a big repaint lands atomically (#3).
-    flush_diff(out, &cur, prev, sync)?;
-    *prev = cur;
-
     let at_prompt = (pager.prompt != crate::ui::message::Prompt::None).then_some(last.as_str());
-    place_terminal_cursor(
-        out,
+    let caret = terminal_caret(
         ws,
         rects,
         terminals,
@@ -261,8 +255,11 @@ pub(crate) fn render(
         cmd_shown.map(|(_, col)| col),
         focus_cursor,
         (cols, rows, text_rows, cmd_row),
-    )?;
-    out.flush()?;
+    );
+    // Diff the finished grid against the previous frame and emit ONLY the changed runs (F-006 #1),
+    // wrapped in synchronized output when supported so a big repaint lands atomically (#3), then the
+    // cursor; nothing at all when the terminal already shows this frame (#1997).
+    flush_frame(out, cur, caret, shown, sync)?;
     Ok(images)
 }
 
