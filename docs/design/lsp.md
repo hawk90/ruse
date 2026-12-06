@@ -112,6 +112,25 @@ trust record also holds a hash of the workspace's `.ruse/` contents, and if they
 workspace config is stale and not loaded until the user re-confirms
 ([config-model](config-model.md#workspace-trust--user-owned-and-content-bound-d-058-d-062)).
 
+## Server environment (D-077)
+
+A server inherits the editor's whole environment by default, as in nvim and every surveyed editor
+([RFC-0035](../rfc/accepted/RFC-0035-child-process-environment.md)). `LspClient::spawn_with` builds it
+through `child_env::apply_workspace` under the user's policy:
+
+- `lsp.env.drop` (default `[]`): name patterns the server does not inherit. `lsp.env.pass` (default `[]`):
+  names kept even when a drop pattern matches. `PATH` is always kept. `*` matches any run; matching ignores
+  ASCII case. Both keys are user/machine only (security-locked), `replace`, and read at startup.
+- At spawn ruse reports, by name only, the received variables that look like credentials
+  (`child_env::REPORT_SET`, 12 suffix/infix patterns) and the names `drop` held back. `:checkhealth` lists
+  them per server (`WARN` while the user has not set either key); the `lsp.env` log event carries the two
+  counts only.
+- The first server in a session that receives such names shows one status notice (counts, no names).
+  Setting either key in the user or machine config, even to `[]`, acknowledges it.
+
+This narrows what a server is handed; it is not isolation. A server and the code it runs can still read
+the user's files. OS sandboxing is researched in #2042.
+
 ## Session integration + render
 
 `LspCoordinator` (`apps/tui/src/app/lsp_coordinator.rs`) keeps the clients by server key, the per-document

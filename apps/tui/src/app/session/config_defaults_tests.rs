@@ -50,6 +50,8 @@ const NO_READER: &[&str] = &[
 const OWN_READER: &[&str] = &[
     "input.profile",
     "workspace.trusted_roots",
+    "lsp.env.drop",
+    "lsp.env.pass",
     "keymap.lang",
     "render.conceal",
     "editor.undo_max_bytes",
@@ -322,6 +324,15 @@ fn every_spec_default_is_the_runtime_default() {
         super::event_loop::configured_roots(&cfg) == super::event_loop::configured_roots(&none),
         format!("{:?}", super::event_loop::configured_roots(&cfg)),
     );
+    // Writing a default down still acknowledges the notice (D-077); the policy itself is the default.
+    let (policy, _) = super::event_loop::lsp_env_policy(&cfg);
+    for key in ["lsp.env.drop", "lsp.env.pass"] {
+        own(
+            key,
+            policy == crate::child_env::EnvPolicy::default(),
+            format!("{policy:?}"),
+        );
+    }
     let mut installed = Vec::new();
     let notes = crate::app::set_exec::install_lang_keymap(&cfg, &mut fresh.engine, &mut installed);
     own(

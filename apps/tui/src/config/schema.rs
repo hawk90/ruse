@@ -907,6 +907,16 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::SetUnion,
         true,
     ),
+    // RFC-0035, D-077: what a language server does not inherit / keeps anyway. `replace`, so a machine
+    // value pins each key; locked, so a workspace never sets them.
+    KeyDef {
+        list_item: Some(crate::child_env::pattern_rule),
+        ..key("lsp.env.drop", Ty::List, Scope::User, Merge::Replace, true)
+    },
+    KeyDef {
+        list_item: Some(crate::child_env::pattern_rule),
+        ..key("lsp.env.pass", Ty::List, Scope::User, Merge::Replace, true)
+    },
     key(
         "plugins.allow_unsigned",
         Ty::Bool,

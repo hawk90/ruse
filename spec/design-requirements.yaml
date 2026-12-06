@@ -1195,19 +1195,22 @@ items:
     title: Terminal escapes sanitized into a semantic model; env forwarding policy
     area: trust
     priority: P1
-    status: partial
+    status: done
     acceptance:
       - PTY output is parsed into a semantic grid, not passed through
       - An env-forwarding policy exists
     evidence:
       - apps/tui/src/term_grid.rs::Grid
       - apps/tui/src/pty.rs
+      - apps/tui/src/child_env.rs::build_workspace
+      - apps/tui/src/lsp/client.rs::a_server_gets_its_environment_from_the_policy
     legacy_ids:
       - DR-TRUST-3
     source:
       - design-requirements.md §12 Security & Trust Boundary
-    notes: 'PTY bytes go through a vte parser into a cell grid (OSC/DCS are not forwarded). Children inherit the full environment:
-      no forwarding policy.'
+    notes: 'PTY bytes go through a vte parser into a cell grid (OSC/DCS are not forwarded). Children get their environment
+      from one builder by class; language servers inherit, report credential-shaped names, and drop lsp.env.drop matches
+      (RFC-0035, D-077). The default hands credentials over; it is visible, not filtered.'
   - id: TRUST-004
     title: Secret provider API for plugins
     area: trust

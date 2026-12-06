@@ -72,6 +72,8 @@ pub(crate) fn run(
         persist::disk::saw(&p, &raw);
     }
     s.lsp.set_trusted_roots(user_trusted_roots(&config));
+    let (policy, acknowledged) = lsp_env_policy(&config);
+    s.lsp.set_env_policy(policy, acknowledged);
     s.config = config;
     s.config_stamp = crate::config::Stamp::of(&config_paths);
     s.config_paths = Some(config_paths);
@@ -352,6 +354,27 @@ fn user_trusted_roots(config: &crate::config::Config) -> Vec<PathBuf> {
     let mut roots = crate::trust::env_trusted_roots();
     roots.extend(configured_roots(config));
     roots
+}
+
+/// The language-server environment policy (`lsp.env.drop` / `lsp.env.pass`, D-077) and whether the user or
+/// machine config set either key (a workspace value for these locked keys never loads).
+pub(super) fn lsp_env_policy(
+    config: &crate::config::Config,
+) -> (crate::child_env::EnvPolicy, bool) {
+    let list = |key: &str| match config.get(key) {
+        Some(crate::config::Effective {
+            value: crate::config::Value::List(items),
+            ..
+        }) => Some(items.clone()),
+        _ => None,
+    };
+    let (drop, pass) = (list("lsp.env.drop"), list("lsp.env.pass"));
+    let acknowledged = drop.is_some() || pass.is_some();
+    let policy = crate::child_env::EnvPolicy {
+        drop: drop.unwrap_or_default(),
+        pass: pass.unwrap_or_default(),
+    };
+    (policy, acknowledged)
 }
 
 /// The config's `workspace.trusted_roots` (none when unset).
