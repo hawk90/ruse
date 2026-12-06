@@ -15,8 +15,8 @@ SPEC.loader.exec_module(install_pin)
 class InstallPinTest(unittest.TestCase):
     def test_both_oracles_are_pinned_to_their_version(self):
         nvim = install_pin.pin("neovim")
-        self.assertEqual(nvim["ORACLE_VERSION"], "v0.12.6")
-        self.assertIn("/v0.12.6/", nvim["ORACLE_URL"])
+        self.assertEqual(nvim["ORACLE_VERSION"], "v0.12.7")
+        self.assertIn("/v0.12.7/", nvim["ORACLE_URL"])
         emacs = install_pin.pin("emacs")
         self.assertEqual(emacs["ORACLE_VERSION"], "31.1")
         self.assertTrue(emacs["ORACLE_URL"].endswith("emacs-31.1.tar.xz"))

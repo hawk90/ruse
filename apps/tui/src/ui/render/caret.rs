@@ -15,7 +15,7 @@ pub(crate) fn cursor_screen(
     text: PaneText<'_>,
     win: &WinView,
     top: usize,
-    folds: &[crate::folds::Fold],
+    folds: &crate::folds::FoldIndex,
     virt: &[highlight::VirtLine],
     pos: usize,
     mode: ruse_core::Mode,
@@ -23,12 +23,12 @@ pub(crate) fn cursor_screen(
     let sat = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
     let pos = pos.min(text.bytes.len());
     let cline = text.idx.line_of(pos);
-    let shown = crate::folds::snap_out(folds, cline);
+    let shown = folds.snap_out(cline);
     let mut row = 0usize;
     let mut l = top;
     while l < shown {
-        if !crate::folds::hidden(folds, l) {
-            let rows = if crate::folds::closed_starting_at(folds, l).is_some() || !win.wrap {
+        if !folds.hidden(l) {
+            let rows = if folds.closed_starting_at(l).is_some() || !win.wrap {
                 1
             } else {
                 let limit = (win.skip + 1 + (1 << 12)).saturating_mul(win.width);
@@ -45,7 +45,7 @@ pub(crate) fn cursor_screen(
         l += 1;
     }
     let gutter = win.gutter();
-    if shown != cline || crate::folds::closed_starting_at(folds, cline).is_some() {
+    if shown != cline || folds.closed_starting_at(cline).is_some() {
         return (sat(row), sat(gutter));
     }
     let v = match win.cursor {
@@ -90,7 +90,7 @@ pub(crate) fn cursor_cell(
         },
         &win,
         top,
-        folds,
+        &crate::folds::FoldIndex::new(folds),
         virt,
         pos,
         ruse_core::Mode::Insert,
@@ -107,6 +107,7 @@ pub(super) fn terminal_caret(
     at_prompt: Option<&str>,
     cmd_caret: Option<usize>,
     focus_cursor: impl Fn() -> (u16, u16),
+    focus_wrap: bool,
     (cols, rows, text_rows, cmd_row): (u16, u16, u16, u16),
 ) -> Caret {
     if let Some(bar) = at_prompt {
@@ -133,16 +134,41 @@ pub(super) fn terminal_caret(
         if !grid.cursor_visible() {
             return Caret::Hidden;
         }
-        let (gr, gc) = grid.cursor();
-        let sr = (frect.y + gr).min(rows.saturating_sub(1));
-        let sc = (frect.x + gc).min(cols.saturating_sub(1));
-        return Caret::At(sr, sc);
+        return caret_in_pane(frect, grid.cursor(), false, (cols, rows));
     }
     #[cfg(not(unix))]
     let _ = terminals;
-    let (row, col) = focus_cursor();
-    let screen_row = (frect.y + row).min(rows.saturating_sub(1));
-    let screen_col = frect.x.saturating_add(col).min(cols.saturating_sub(1)); // #899
+    caret_in_pane(frect, focus_cursor(), focus_wrap, (cols, rows))
+}
+
+/// The terminal cell of the cursor at `(row, col)` in the window `rect` (gutter included), kept inside the
+/// window and the terminal (#825). A window too narrow for any text, its gutter as wide as itself, has the
+/// cursor on its last column, and with 'wrap' on its last row: nvim's `curs_columns` ("No room for text,
+/// put cursor in last char of window").
+pub(crate) fn caret_in_pane(
+    rect: Rect,
+    (row, col): (u16, u16),
+    wrap: bool,
+    (cols, rows): (u16, u16),
+) -> Caret {
+    let last_row = rect
+        .y
+        .saturating_add(rect.h.saturating_sub(1))
+        .min(rows.saturating_sub(1));
+    let last_col = rect
+        .x
+        .saturating_add(rect.w.saturating_sub(1))
+        .min(cols.saturating_sub(1));
+    if col >= rect.w {
+        let row = if wrap {
+            last_row
+        } else {
+            rect.y.saturating_add(row)
+        };
+        return Caret::At(row.min(last_row), last_col);
+    }
+    let screen_row = rect.y.saturating_add(row).min(last_row);
+    let screen_col = rect.x.saturating_add(col).min(last_col); // #899
     Caret::At(screen_row, screen_col)
 }
 

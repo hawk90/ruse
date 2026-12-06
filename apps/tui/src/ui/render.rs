@@ -25,6 +25,7 @@ pub(crate) use chrome::*;
 use columns::*;
 pub(crate) use flush::*;
 use image::*;
+pub(crate) use status::OneShot;
 use status::*;
 pub(crate) use window::*;
 
@@ -139,6 +140,7 @@ pub(crate) fn render(
     line_idx: &crate::line_index::LineIndex,
     pane_idx: &crate::line_index::PaneIndexes,
     showmode: bool,
+    one_shot: Option<OneShot>,
     conceal_on: bool,
     flags: &str,
     status_serial: u64,
@@ -160,6 +162,8 @@ pub(crate) fn render(
 
     let focus = ws.focused();
     let fbytes = focus.doc.bytes();
+    // The focused pane's closed folds, indexed once for the painter's and the caret's per-line questions.
+    let fold_index = crate::folds::FoldIndex::new(folds);
     let f = Focused {
         ws,
         doc: focus.view.doc(),
@@ -172,6 +176,7 @@ pub(crate) fn render(
         focus_hl,
         virt_lines,
         folds,
+        fold_index: &fold_index,
         diagnostics,
         line_idx,
         pane_idx,
@@ -190,7 +195,7 @@ pub(crate) fn render(
             },
             win,
             focus.view.top(),
-            folds,
+            &fold_index,
             virt_lines,
             focus.view.cursor().0,
             focus.view.mode(),
@@ -206,6 +211,7 @@ pub(crate) fn render(
         flags,
         diagnostics,
         showmode,
+        one_shot,
         question,
         status_serial,
         cut_file,
@@ -254,6 +260,7 @@ pub(crate) fn render(
         at_prompt,
         cmd_shown.map(|(_, col)| col),
         focus_cursor,
+        wins.get(ws.focus()).is_none_or(|w| w.wrap),
         (cols, rows, text_rows, cmd_row),
     );
     // Diff the finished grid against the previous frame and emit ONLY the changed runs (F-006 #1),
