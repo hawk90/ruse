@@ -499,30 +499,37 @@ impl CmdLine {
 
 /// Render `text` for the command-line row and the DISPLAY column of char index `caret`: a control char is
 /// shown as `^X` (two cells, nvim's `^M` for a literal `<CR>`), a char nvim does not print at the width of
-/// its `<xx>` (the screen draws it so), other chars at their cell width.
+/// its `<xx>` (the screen draws it so), and any other grapheme cluster at the cells the buffer gives it
+/// ([`ruse_core::cells::text_cells`]: `❤️` and `🇰🇷` are two cells, #830). A caret inside a cluster sits on
+/// the cluster.
 #[must_use]
 pub fn display_with_caret(text: &str, caret: usize) -> (String, usize) {
-    use unicode_width::UnicodeWidthChar;
+    use unicode_segmentation::UnicodeSegmentation;
     let mut out = String::with_capacity(text.len());
     let mut col = 0;
     let mut caret_col = None;
-    for (i, c) in text.chars().enumerate() {
-        if i == caret {
+    let mut i = 0;
+    for g in text.graphemes(true) {
+        let n = g.chars().count();
+        if caret_col.is_none() && caret < i + n {
             caret_col = Some(col);
         }
-        if (c as u32) < 0x20 || c == '\u{7f}' {
-            out.push('^');
-            out.push(if c == '\u{7f}' {
-                '?'
-            } else {
-                char::from(c as u8 + b'@')
-            });
-            col += 2;
+        i += n;
+        if g.starts_with(|c: char| (c as u32) < 0x20 || c == '\u{7f}') {
+            // A control is a cluster of its own (`\r\n` one of two): each shows as `^X`.
+            for c in g.chars() {
+                out.push('^');
+                out.push(if c == '\u{7f}' {
+                    '?'
+                } else {
+                    char::from(c as u8 + b'@')
+                });
+                col += 2;
+            }
         } else {
             // A char nvim does not print (a C1 control, U+200B) is drawn as its `<85>`/`<200b>` (#1269).
-            col += ruse_core::cells::unprintable(c, false)
-                .map_or_else(|| c.width().unwrap_or(0), |t| t.len());
-            out.push(c);
+            col += ruse_core::cells::text_cells(g, false, false);
+            out.push_str(g);
         }
     }
     (out, caret_col.unwrap_or(col))
@@ -657,5 +664,19 @@ mod tests {
         assert_eq!(display_with_caret("a\u{200b}", 2).1, 7);
         assert_eq!(display_with_caret("ae\u{301}", 3).1, 2);
         assert_eq!(display_with_caret("a中", 2).1, 3);
+        // #830: the buffer's emoji widths (nvim v0.12.7 `strdisplaywidth()`).
+        assert_eq!(display_with_caret("a\u{2764}\u{fe0f}", 3).1, 3, "❤️ is 2");
+        assert_eq!(display_with_caret("a\u{2764}", 2).1, 2, "❤ is 1");
+        assert_eq!(display_with_caret("a\u{1f1f0}", 2).1, 3, "a lone 🇰 is 2");
+        assert_eq!(display_with_caret("a\u{1f1f0}\u{1f1f7}", 3).1, 3, "🇰🇷 is 2");
+        assert_eq!(display_with_caret("a1\u{fe0f}\u{20e3}", 4).1, 2, "1️⃣ is 1");
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        assert_eq!(
+            display_with_caret(&format!("{family}b"), 5).1,
+            2,
+            "a ZWJ family is 2"
+        );
+        // A caret inside a cluster sits on it.
+        assert_eq!(display_with_caret("a\u{2764}\u{fe0f}b", 2).1, 1);
     }
 }
