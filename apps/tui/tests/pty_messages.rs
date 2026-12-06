@@ -210,9 +210,11 @@ fn a_long_file_message_is_cut_to_its_row() {
     assert_eq!(msg.chars().count(), 79, "{msg:?}");
     assert!(msg.starts_with("<ddd"), "cut at its start: {msg:?}");
     assert!(msg.ends_with("/f.txt\" 1L, 4B written"), "{msg:?}");
+    // The bar keeps its row, its too-long name cut at its start as nvim's `%<%f` is (#831).
     assert!(
-        rows[22].starts_with("NORMAL  dddd"),
-        "the bar keeps its row"
+        rows[22].starts_with("NORMAL  <ddd") && rows[22].trim_end().ends_with("/f.txt"),
+        "the bar keeps its row: {:?}",
+        rows[22]
     );
     assert!(!rows.iter().any(|r| r.contains(HIT_ENTER)), "no prompt");
     // Two message rows hold it whole (nvim at `ch=2`).

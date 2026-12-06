@@ -109,6 +109,12 @@ impl Screen {
         }
     }
 
+    /// The grid's width in cells.
+    #[must_use]
+    pub fn cols(&self) -> u16 {
+        self.cols
+    }
+
     fn idx(&self, row: u16, col: u16) -> Option<usize> {
         (row < self.rows && col < self.cols)
             .then(|| row as usize * self.cols as usize + col as usize)
