@@ -1,23 +1,37 @@
-//! Search-match spans cached per buffer, revision, viewport and pattern.
+//! Search-match spans cached per buffer, revision, viewport, pattern and case options.
 
-use ruse_core::{DocumentId, Regex, RegexOptions, Revision};
+use ruse_core::{DocumentId, Magic, Regex, RegexOptions, Revision};
+
+/// The compile options as a comparable key (`RegexOptions` has no `PartialEq`).
+type OptsKey = (Magic, bool, bool);
+
+fn opts_key(o: RegexOptions) -> OptsKey {
+    (o.magic, o.ignore_case, o.smart_case)
+}
 
 /// Cached hlsearch / incsearch match spans for the focused pane (F-009 #1). Same shape as
-/// [`CachedHighlight`](super::CachedHighlight): keyed on `(revision, viewport, pattern)`, so an
+/// [`CachedHighlight`](super::CachedHighlight): keyed on `(revision, viewport, pattern, options)`, so an
 /// unchanged frame — cursor motion, a mode switch — does no work, and a scroll or a new revision
 /// recomputes only the VISIBLE byte range rather than re-running a full-buffer regex every frame. The
 /// Vim regex is compiled only when the pattern changes (incsearch re-types the pattern each keystroke;
 /// hlsearch holds it fixed). The key includes the buffer: revisions count per document, so two buffers
-/// share revision numbers (#687).
+/// share revision numbers (#687). The options are the view's `'ignorecase'` / `'smartcase'`, the ones the
+/// search itself compiles with, so the highlight paints what `n` lands on (#824).
 #[derive(Default)]
 pub struct CachedSearch {
-    key: Option<(DocumentId, Revision, std::ops::Range<usize>, String)>,
-    compiled: Option<(String, Regex)>,
+    key: Option<(
+        DocumentId,
+        Revision,
+        std::ops::Range<usize>,
+        String,
+        OptsKey,
+    )>,
+    compiled: Option<(String, OptsKey, Regex)>,
     spans: Vec<(usize, usize)>,
 }
 
 impl CachedSearch {
-    /// [`CachedSearch::spans_in`] for a single-buffer caller (benches, tests).
+    /// [`CachedSearch::spans_in`] for a single-buffer caller (benches, tests), case-sensitive.
     pub fn spans(
         &mut self,
         rev: Revision,
@@ -25,11 +39,19 @@ impl CachedSearch {
         visible: std::ops::Range<usize>,
         pattern: &str,
     ) -> &[(usize, usize)] {
-        self.spans_in(DocumentId(0), rev, bytes, visible, pattern)
+        self.spans_in(
+            DocumentId(0),
+            rev,
+            bytes,
+            visible,
+            pattern,
+            RegexOptions::default(),
+        )
     }
 
-    /// Match spans of `pattern` within the `visible` byte range of buffer `doc`'s `bytes` at `rev`. Empty
-    /// on an unmatchable pattern (highlighting is best-effort). Spans are in absolute buffer byte offsets.
+    /// Match spans of `pattern`, compiled with `opts`, within the `visible` byte range of buffer `doc`'s
+    /// `bytes` at `rev`. Empty on an unmatchable pattern (highlighting is best-effort). Spans are in absolute
+    /// buffer byte offsets.
     pub fn spans_in(
         &mut self,
         doc: DocumentId,
@@ -37,23 +59,27 @@ impl CachedSearch {
         bytes: &[u8],
         visible: std::ops::Range<usize>,
         pattern: &str,
+        opts: RegexOptions,
     ) -> &[(usize, usize)] {
-        if self
-            .key
-            .as_ref()
-            .is_some_and(|(d, r, v, p)| *d == doc && *r == rev && *v == visible && p == pattern)
-        {
+        let ok = opts_key(opts);
+        if self.key.as_ref().is_some_and(|(d, r, v, p, o)| {
+            *d == doc && *r == rev && *v == visible && p == pattern && *o == ok
+        }) {
             return &self.spans;
         }
-        // Recompile only when the pattern itself changed (a scroll or an edit keeps the same regex).
-        if self.compiled.as_ref().is_none_or(|(p, _)| p != pattern) {
-            self.compiled = Regex::compile(pattern, RegexOptions::default())
+        // Recompile only when the pattern or its options changed (a scroll or an edit keeps the same regex).
+        if self
+            .compiled
+            .as_ref()
+            .is_none_or(|(p, o, _)| p != pattern || *o != ok)
+        {
+            self.compiled = Regex::compile(pattern, opts)
                 .ok()
-                .map(|re| (pattern.to_string(), re));
+                .map(|re| (pattern.to_string(), ok, re));
         }
         self.spans.clear();
         let vis = visible.start.min(bytes.len())..visible.end.min(bytes.len());
-        if let Some((_, re)) = &self.compiled {
+        if let Some((_, _, re)) = &self.compiled {
             // The viewport range is line-aligned (see `nth_line_start`), so a match on any visible line
             // is fully inside it — searching the slice and offsetting is complete for what render paints.
             // A byte that is not UTF-8 is one char to the pattern (#1243).
@@ -64,7 +90,7 @@ impl CachedSearch {
                     .push((vis.start + m.start.0, vis.start + m.end.0));
             }
         }
-        self.key = Some((doc, rev, visible, pattern.to_string()));
+        self.key = Some((doc, rev, visible, pattern.to_string(), ok));
         &self.spans
     }
 }
@@ -122,5 +148,34 @@ mod tests {
         let n = s.spans(Revision(0), b"a a", 0..3, "a").len();
         let stale = s.spans(Revision(0), b"zzzzz", 0..3, "a").len();
         assert_eq!(stale, n, "an unchanged key does not re-search");
+    }
+
+    #[test]
+    fn cached_search_compiles_with_the_case_options_and_keys_on_them() {
+        // The options are part of the key (#824): the same revision, viewport and pattern under other
+        // options recompiles and re-searches.
+        let mut s = CachedSearch::default();
+        let bytes = b"foo Foo";
+        let ic = |smart_case| RegexOptions {
+            ignore_case: true,
+            smart_case,
+            ..RegexOptions::default()
+        };
+        let mut at = |o| {
+            s.spans_in(DocumentId(0), Revision(0), bytes, 0..7, "foo", o)
+                .to_vec()
+        };
+        assert_eq!(at(RegexOptions::default()), [(0, 3)]);
+        assert_eq!(at(ic(true)), [(0, 3), (4, 7)]);
+        assert_eq!(at(RegexOptions::default()), [(0, 3)]);
+        // Smartcase: an uppercase letter makes it case-sensitive again.
+        assert_eq!(
+            s.spans_in(DocumentId(0), Revision(0), bytes, 0..7, "Foo", ic(true)),
+            &[(4, 7)]
+        );
+        assert_eq!(
+            s.spans_in(DocumentId(0), Revision(0), bytes, 0..7, "Foo", ic(false)),
+            &[(0, 3), (4, 7)]
+        );
     }
 }
