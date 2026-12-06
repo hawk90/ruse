@@ -293,6 +293,20 @@ impl Headless {
         self.s.ed.ws.focused().doc.bytes().to_vec()
     }
 
+    /// The byte spans the focused pane paints as search matches (hlsearch / incsearch, or the `:s///c`
+    /// match), over the whole buffer.
+    #[must_use]
+    pub fn search_highlights(&self) -> Vec<(usize, usize)> {
+        let doc = &self.s.ed.ws.focused().doc;
+        let bytes = doc.bytes();
+        self.s.focus_highlights(
+            &mut crate::highlight::CachedSearch::default(),
+            doc.revision(),
+            bytes,
+            0..bytes.len(),
+        )
+    }
+
     /// The focused view's cursor, a byte offset.
     #[must_use]
     pub fn cursor(&self) -> usize {
