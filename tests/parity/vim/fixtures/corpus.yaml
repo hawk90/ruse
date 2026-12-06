@@ -5,9 +5,9 @@
   "oracle": {
     "editor": "neovim",
     "invoke": "nvim --headless -u NONE -i NONE -l <script>",
-    "nvim_version": "NVIM v0.12.6",
-    "pin_version_label": "v0.12.6",
-    "pin_revision": "779c36969e31080503be2dfccbcc3f999e289606",
+    "nvim_version": "NVIM v0.12.7",
+    "pin_version_label": "v0.12.7",
+    "pin_revision": "96097f57c767ade032da024a1be55686e8c4badd",
     "captured_observables": [
       "text",
       "cursor",

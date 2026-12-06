@@ -79,8 +79,8 @@ source_of_record:
 upstreams:
   neovim:
     repo: https://github.com/neovim/neovim.git
-    revision: 779c36969e31080503be2dfccbcc3f999e289606   # v0.12.6
-    version_label: v0.12.6
+    revision: 96097f57c767ade032da024a1be55686e8c4badd   # v0.12.7
+    version_label: v0.12.7
     role: primary            # ruse's editing-language reference; Vim is derived as a computed delta
     census_scope:
       include:
@@ -253,8 +253,8 @@ oracles:
     invoke: "nvim --headless -u NONE -i NONE -S <script>"
     # The binary the scheduled recapture installs (.github/workflows/oracle.yml, #904): the official release
     # tarball of version_label, checked against this sha256 (the release's own published digest) before use.
-    install_url: https://github.com/neovim/neovim/releases/download/v0.12.6/nvim-linux-x86_64.tar.gz
-    install_sha256: 474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87
+    install_url: https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-linux-x86_64.tar.gz
+    install_sha256: bb488a65a18b75c4bf35f128ac91b962eab845ba0e89685f33609b70f6090a12
     status: usable
     observable: [text, cursor, mode, selection, registers, register_type, marks, undo_tree, errmsg, jumplist]
   vim:

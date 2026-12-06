@@ -173,8 +173,8 @@ upstreams:
       meaning: every surface in census_scope.include was enumerated, or declared non-enumerable with its upstream
         prose recorded. This is NOT a claim about 100% of the editor — it is 100% of the declared scope.
   neovim:
-    revision: 779c36969e31080503be2dfccbcc3f999e289606
-    version_label: v0.12.6
+    revision: 96097f57c767ade032da024a1be55686e8c4badd
+    version_label: v0.12.7
     role: primary
     denominator_method: static tables (options.lua/ex_cmds.lua/auevents.lua) + index.txt sections, cross-checked
       against a headless `nvim -u NONE` introspection run
@@ -226,9 +226,9 @@ upstreams:
         discovered: 708
         by_status:
           unclassified: 469
-          targeted: 84
-          deferred: 123
-          unsupported: 32
+          targeted: 100
+          deferred: 110
+          unsupported: 29
         classified: 239
         unclassified: 469
         verified: 0
@@ -293,7 +293,7 @@ oracles:
     status: usable-with-hazard
     hazards: 2
 behavioral:
-  fixtures: 455
+  fixtures: 5625
   verified_items: 0
   note: 'Differential fixtures live at tests/parity/vim/fixtures/ against the nvim oracle (tools/parity/oracle.py;
     `--selftest` gates the corpus — three prior harnesses corrupted their own first observation). verified/divergent
