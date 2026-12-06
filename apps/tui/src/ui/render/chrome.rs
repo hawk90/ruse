@@ -54,6 +54,13 @@ pub(crate) struct CmdMenu<'a> {
 /// nvim's `'pumwidth'` default: the popup menu's narrowest text column.
 const PUM_MIN_WIDTH: usize = 15;
 
+/// The first item a `height`-row menu shows so that `selected` is in view (#827): the top until the
+/// selection passes the bottom row, then the window ends at the selection. The command-line pum, the
+/// pickers and the completion popup all scroll by it.
+fn scroll_top(selected: Option<usize>, height: usize) -> usize {
+    selected.map_or(0, |s| (s + 1).saturating_sub(height))
+}
+
 /// Paint the command line's wildmenu as nvim v0.12.6 does with `wildoptions=pum` (#613): a menu just
 /// above the command line, as tall as the screen allows, its text column aligned with the completed
 /// word's text (one blank cell before it), at least [`PUM_MIN_WIDTH`] wide, the selected entry in
@@ -82,7 +89,7 @@ pub(super) fn paint_cmd_pum(
     let box_w = (w + 1 + usize::from(scroll)).min(usize::from(cols));
     let left = usize::from(text_col.saturating_sub(1)).min(usize::from(cols) - box_w);
     // Keep the selected entry in view: the window ends at it once it passes the bottom.
-    let top_item = selected.map_or(0, |s| (s + 1).saturating_sub(height));
+    let top_item = scroll_top(selected, height);
     let first_row = text_rows - height as u16;
     let menu = screen::CellStyle {
         bg: Color::DarkGrey,
@@ -121,9 +128,9 @@ pub(super) fn paint_cmd_pum(
     }
 }
 
-/// The command palette (F-004): paint its match rows just above the status line, newest selection
-/// in reverse video. Rows beyond the available height are dropped (the list scrolls with selection
-/// in a fuller build; MVP shows the top window).
+/// The command palette (F-004): paint its match rows just above the status line, the selection in
+/// reverse video. When the matches outnumber the rows the list scrolls to keep the selection in view
+/// (#827), so Enter never accepts a row that is not shown.
 pub(super) fn paint_palette(
     cur: &mut screen::Screen,
     palette_rows: &[(String, bool)],
@@ -132,7 +139,8 @@ pub(super) fn paint_palette(
 ) {
     let shown = palette_rows.len().min(text_rows.saturating_sub(1) as usize);
     let top = text_rows.saturating_sub(shown as u16); // first palette row
-    for (i, (label, selected)) in palette_rows.iter().take(shown).enumerate() {
+    let first = scroll_top(palette_rows.iter().position(|(_, sel)| *sel), shown);
+    for (i, (label, selected)) in palette_rows.iter().skip(first).take(shown).enumerate() {
         let row = top + i as u16;
         // Clear the row then paint the label (reverse for the selected match).
         paint_row(cur, row, cols, 1, label, *selected);
@@ -167,6 +175,8 @@ pub(super) fn paint_completion(
         .unwrap_or(10)
         .clamp(10, 40);
     let height = rows.len().min(10) as u16;
+    // Scroll the items so the selection stays in the box (#827).
+    let first_item = scroll_top(Some(selected), usize::from(height));
     let arow = frect.y + crow;
     let acol = frect.x.saturating_add(ccol); // ccol saturates on a >u16 line (#899)
     let box_w = iw as u16 + 2; // + side borders
@@ -181,8 +191,13 @@ pub(super) fn paint_completion(
     };
     let border = |n: usize| "─".repeat(n);
     cur.put_str(top, left, &format!("┌{}┐", border(iw)), Color::Reset, false);
-    for (i, text) in rows.iter().take(height as usize).enumerate() {
-        let r = first + i as u16;
+    for (i, text) in rows
+        .iter()
+        .enumerate()
+        .skip(first_item)
+        .take(height as usize)
+    {
+        let r = first + (i - first_item) as u16;
         let mut content: String = text.chars().take(iw).collect();
         let pad = iw.saturating_sub(content.chars().count());
         content.push_str(&" ".repeat(pad));
@@ -251,4 +266,122 @@ pub(super) fn paint_row(
         cur.put(row, c, " ", Color::Reset, reverse);
     }
     cur.put_str(row, x, text, Color::Reset, reverse);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Row `r` of `scr` as text, trailing blanks trimmed.
+    fn row(scr: &screen::Screen, r: u16, cols: u16) -> String {
+        (0..cols)
+            .filter_map(|c| match scr.cell(r, c).content {
+                screen::Content::Continuation => None,
+                screen::Content::Blank => Some(" ".to_string()),
+                screen::Content::Cluster(g) => Some(g.to_string()),
+            })
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    /// The rows of `scr` whose cell at `col` is in reverse video.
+    fn reversed(scr: &screen::Screen, rows: u16, col: u16) -> Vec<u16> {
+        (0..rows)
+            .filter(|&r| scr.cell(r, col).style.reverse)
+            .collect()
+    }
+
+    fn picker_rows(n: usize, selected: usize) -> Vec<(String, bool)> {
+        (0..n)
+            .map(|i| (format!("item{i}"), i == selected))
+            .collect()
+    }
+
+    #[test]
+    fn scroll_top_keeps_the_selection_in_view() {
+        assert_eq!(scroll_top(None, 4), 0);
+        assert_eq!(scroll_top(Some(3), 4), 0);
+        assert_eq!(scroll_top(Some(4), 4), 1);
+        assert_eq!(scroll_top(Some(19), 4), 16);
+    }
+
+    /// #827: a picker selection past the visible rows scrolls the list so it stays on screen.
+    #[test]
+    fn palette_scrolls_to_a_selection_below_the_window() {
+        let (cols, text_rows) = (20, 6);
+        let mut scr = screen::Screen::new(cols, text_rows + 1);
+        // 20 matches, 5 rows to show (text_rows - 1), the 13th selected.
+        paint_palette(&mut scr, &picker_rows(20, 12), cols, text_rows);
+        let shown: Vec<String> = (1..text_rows).map(|r| row(&scr, r, cols)).collect();
+        assert_eq!(shown, [" item8", " item9", " item10", " item11", " item12"]);
+        assert_eq!(reversed(&scr, text_rows, 1), [5]);
+    }
+
+    #[test]
+    fn palette_shows_the_top_while_the_selection_fits() {
+        let (cols, text_rows) = (20, 6);
+        let mut scr = screen::Screen::new(cols, text_rows + 1);
+        paint_palette(&mut scr, &picker_rows(20, 2), cols, text_rows);
+        assert_eq!(row(&scr, 1, cols), " item0");
+        assert_eq!(row(&scr, 5, cols), " item4");
+        assert_eq!(reversed(&scr, text_rows, 1), [3]);
+    }
+
+    fn completion(n: usize) -> Vec<crate::lsp::protocol::CompletionItem> {
+        (0..n)
+            .map(|i| crate::lsp::protocol::CompletionItem {
+                label: format!("cand{i:02}"),
+                insert: String::new(),
+                detail: None,
+                snippet: false,
+                documentation: None,
+                additional: Vec::new(),
+                raw: serde_json::Value::Null,
+                resolved: false,
+            })
+            .collect()
+    }
+
+    /// #827: the completion popup shows ten items and scrolls so the selected one stays in the box.
+    #[test]
+    fn completion_popup_scrolls_to_the_selection() {
+        let (cols, text_rows) = (40, 20);
+        let frect = Rect {
+            x: 0,
+            y: 0,
+            w: cols,
+            h: text_rows,
+        };
+        let mut scr = screen::Screen::new(cols, text_rows);
+        paint_completion(
+            &mut scr,
+            &completion(15),
+            13,
+            (0, 0),
+            frect,
+            cols,
+            text_rows,
+        );
+        // The box's top border is row 1, its ten items rows 2..=11.
+        let items: Vec<String> = (2..12).map(|r| row(&scr, r, cols)).collect();
+        assert_eq!(items[0], "│cand04    │");
+        assert_eq!(items[9], "│cand13    │");
+        assert_eq!(reversed(&scr, text_rows, 1), [11]);
+    }
+
+    #[test]
+    fn completion_popup_shows_the_top_while_the_selection_fits() {
+        let (cols, text_rows) = (40, 20);
+        let frect = Rect {
+            x: 0,
+            y: 0,
+            w: cols,
+            h: text_rows,
+        };
+        let mut scr = screen::Screen::new(cols, text_rows);
+        paint_completion(&mut scr, &completion(15), 3, (0, 0), frect, cols, text_rows);
+        assert_eq!(row(&scr, 2, cols), "│cand00    │");
+        assert_eq!(reversed(&scr, text_rows, 1), [5]);
+    }
 }
