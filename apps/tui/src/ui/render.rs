@@ -133,7 +133,8 @@ pub(crate) struct FrameInput<'a> {
     pub(crate) completion: Option<(&'a [crate::lsp::protocol::CompletionItem], usize)>,
     pub(crate) graphics_on: bool,
     pub(crate) image_dims: &'a std::collections::HashMap<String, (u32, u32)>,
-    pub(crate) folds: &'a [crate::folds::Fold],
+    /// What each window paints of its own View (index `i` is window `i`).
+    pub(crate) panes: &'a [PaneDecor<'a>],
     pub(crate) line_idx: &'a crate::line_index::LineIndex,
     pub(crate) pane_idx: &'a crate::line_index::PaneIndexes,
     pub(crate) showmode: bool,
@@ -144,6 +145,15 @@ pub(crate) struct FrameInput<'a> {
     pub(crate) question: bool,
     pub(crate) cmdheight: i64,
     pub(crate) cut_file: bool,
+}
+
+/// What one window paints of its own View, beside its buffer's text (RFC-0037 slice 2: every window
+/// paints and scrolls with its own folds): the View's folds and the index of their closed ranges, the
+/// same one its scroll used.
+#[derive(Clone, Copy)]
+pub(crate) struct PaneDecor<'a> {
+    pub(crate) folds: &'a [crate::folds::Fold],
+    pub(crate) fold_index: &'a crate::folds::FoldIndex,
 }
 
 /// One painted frame: its cells, where the terminal cursor goes, and the image blocks it shows (path and
@@ -191,7 +201,7 @@ pub(crate) fn paint_frame(
         completion,
         graphics_on,
         image_dims,
-        folds,
+        panes,
         line_idx,
         pane_idx,
         showmode,
@@ -215,8 +225,10 @@ pub(crate) fn paint_frame(
 
     let focus = ws.focused();
     let fbytes = focus.doc.bytes();
-    // The focused pane's closed folds, indexed once for the painter's and the caret's per-line questions.
-    let fold_index = crate::folds::FoldIndex::new(folds);
+    // The focused pane's closed folds, indexed once in `pre_frame` for its scroll, painter and caret.
+    let fold_index = panes
+        .get(ws.focus())
+        .map_or(crate::folds::FoldIndex::empty(), |p| p.fold_index);
     let f = Focused {
         ws,
         doc: focus.view.doc(),
@@ -228,8 +240,7 @@ pub(crate) fn paint_frame(
         signs: diagnostic_signs(diagnostics, line_idx, fbytes.len()),
         focus_hl,
         virt_lines,
-        folds,
-        fold_index: &fold_index,
+        panes,
         diagnostics,
         line_idx,
         pane_idx,
@@ -248,7 +259,7 @@ pub(crate) fn paint_frame(
             },
             win,
             focus.view.top(),
-            &fold_index,
+            fold_index,
             virt_lines,
             focus.view.cursor().0,
             focus.view.mode(),

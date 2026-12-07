@@ -383,6 +383,13 @@ impl Headless {
         crate::folds::for_view(&self.s.folds, self.s.ed.ws.focused_view())
     }
 
+    /// The folds of window `i` (tile order), focused or not (RFC-0037: each window has its own, and every
+    /// shown window's are brought up to date each frame).
+    #[must_use]
+    pub fn window_folds(&self, i: usize) -> &[crate::folds::Fold] {
+        crate::folds::for_view(&self.s.folds, self.s.ed.ws.window_view(i))
+    }
+
     /// The whole-state invariant walker (#906): the workspace's, and the session's folds — every fold set
     /// well formed over its buffer, and every fold anchor live in its document.
     pub fn assert_invariants(&self) {

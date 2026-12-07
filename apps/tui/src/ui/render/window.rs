@@ -655,8 +655,8 @@ pub(crate) fn paint_pane(
     paint_window(cur, rect, &p, out_images);
 }
 
-/// What the frame paints into every window from the focused buffer: its faces, conceal, signs, folds and
-/// virtual blocks, which only the focused pane shows, and the per-window layout.
+/// What the frame paints into every window: the focused buffer's faces, conceal, signs and virtual blocks,
+/// which only the focused pane shows (#1003), each window's own folds, and the per-window layout.
 pub(super) struct Focused<'a> {
     pub(super) ws: &'a Workspace,
     /// The focused buffer.
@@ -668,8 +668,8 @@ pub(super) struct Focused<'a> {
     pub(super) signs: Vec<(usize, char, crossterm::style::Color)>,
     pub(super) focus_hl: &'a [(usize, usize)],
     pub(super) virt_lines: &'a [highlight::VirtLine],
-    pub(super) folds: &'a [crate::folds::Fold],
-    pub(super) fold_index: &'a crate::folds::FoldIndex,
+    /// What each window paints of its own View: its folds (RFC-0037 slice 2).
+    pub(super) panes: &'a [super::PaneDecor<'a>],
     pub(super) diagnostics: &'a [crate::lsp::Diag],
     pub(super) line_idx: &'a crate::line_index::LineIndex,
     pub(super) pane_idx: &'a crate::line_index::PaneIndexes,
@@ -801,11 +801,10 @@ pub(super) fn paint_windows(
         } else {
             &[]
         };
-        // Folds are per-view; slice 1 collapses only the FOCUSED pane's folds (no dedicated F-*; F-007 carve-out).
-        let (pane_folds, pane_fold_index): (&[crate::folds::Fold], _) = if i == f.ws.focus() {
-            (f.folds, f.fold_index)
-        } else {
-            (&[], crate::folds::FoldIndex::empty())
+        // Folds are per View: every pane collapses its own (RFC-0037 slice 2; F-007 carve-out).
+        let (pane_folds, pane_fold_index): (&[crate::folds::Fold], _) = match f.panes.get(i) {
+            Some(d) => (d.folds, d.fold_index),
+            None => (&[], crate::folds::FoldIndex::empty()),
         };
         // F-014: underline the focused buffer's diagnostic ranges.
         let underline: Vec<(usize, usize)> = if i == f.ws.focus() {

@@ -93,3 +93,23 @@ fn a_menu_over_wide_glyphs() {
     let text = "a漢字かな交じり文漢字かな交じり文\n".repeat(8);
     check("menu_over_wide", &frame(&text, 30, 10, ":se<Tab>"));
 }
+
+/// RFC-0037 slice 2: the unfocused window paints its own closed fold (the top one: `zo` opened the
+/// split's copy only), as nvim does.
+#[test]
+fn an_unfocused_window_paints_its_own_fold() {
+    let text: String = (1..=8).map(|i| format!("row {i}\n")).collect();
+    check("fold_unfocused", &frame(&text, 24, 14, "zfj:split<CR>zo"));
+}
+
+/// RFC-0037 slice 2: the unfocused window scrolls over its own folds. The top window folds lines 2-20
+/// and goes to line 22, then the focus goes back to the split, which has no folds, for `G`. The top
+/// window still starts at line 1, its fold one row (nvim v0.12.7: `line('w0')` 1 in that window).
+#[test]
+fn an_unfocused_window_scrolls_over_its_own_folds() {
+    let text: String = (1..=40).map(|i| format!("line {i}\n")).collect();
+    check(
+        "fold_unfocused_scroll",
+        &frame(&text, 24, 14, ":split<CR><C-w>w:2,20fold<CR>22G<C-w>wG"),
+    );
+}

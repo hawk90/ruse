@@ -688,9 +688,10 @@ features:
     # keeps a hidden buffer's changes (nvim discards them) — the conservative side of #736.
     # #1068: `{count}C-w w` / `C-w {count}w` / `{count}C-w W` go to window `count` (the last one when there
     # are fewer); `C-w C-w` = `C-w w`, `C-w W` steps back.
-    # #1141 folds (frontend; apps/tui/src/folds.rs, nvim v0.12.6 `fold_*` fixtures). Today they are kept per
-    # buffer and only the focused pane shows them, which does not yet meet acceptance 2. D-078 (RFC-0037) makes
-    # them per view: #881 (slices 1-2), then #2078 for the fold options and #2079 for View reuse. Manual
+    # #1141 folds (frontend; apps/tui/src/folds.rs, nvim v0.12.6 `fold_*` fixtures). They are kept per View
+    # (D-078, RFC-0037; #881): a split copies them with their open/closed state, each window folds alone, an
+    # edit through any window moves every View's manual folds, and every pane paints and scrolls with its
+    # own. The fold options stay per buffer until #2078, and View reuse on `:b` is #2079. Manual
     # folds nest (`zf` inside a fold, or around one, as nvim's foldCreate), with one-line folds; `zo`/`zc`/
     # `za`/`zO`/`zC`/`zA`/`zv`/`zx`/`zX`/`zr`/`zm` walk the nesting, `zd`/`zD`/`zE` delete over it,
     # `[z`/`]z`/`zj`/`zk` move over it. An Ex range grows to the closed folds it starts or ends in (two
