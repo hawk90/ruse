@@ -448,7 +448,13 @@ impl Painter {
         // Highlight only the VISIBLE byte range of the focused buffer (F-015 #3): the union of the
         // viewports of every pane showing it. The tree is reparsed incrementally on edit (keyed on
         // revision); the viewport-bounded query keeps the per-keystroke cost O(viewport), not O(buffer).
-        let visible = visible_byte_range(&s.ed.ws, rects, &s.line_idx, snapshot.len());
+        let visible = visible_byte_range(
+            &s.ed.ws,
+            rects,
+            &s.line_idx,
+            snapshot.len(),
+            focused_folds(&s.folds, &s.ed.ws),
+        );
         // Syntax highlighting is the FOCUSED buffer's own grammar (F-007): each file buffer has its own
         // highlighter in the registry; a scratch/no-file buffer has none, so it paints unhighlighted.
         let focused_id = s.ed.ws.focused_buffer();
@@ -812,21 +818,33 @@ const REPLAY_PAINT: std::time::Duration = std::time::Duration::from_millis(100);
 /// The union of the byte ranges visible in every pane showing the FOCUSED doc — the window syntax
 /// highlighting is bounded to, so a per-keystroke reparse stays O(viewport). Falls back to the whole buffer
 /// when no pane matches. Pure over the layout + revision-cached line index (lifted out of the `run` loop).
+/// The focused pane's closed folds (`folds`) are one row each, so its range reaches past the lines they
+/// hide (#820); the other panes show no folds.
 fn visible_byte_range(
     ws: &Workspace,
     rects: &[Rect],
     line_idx: &line_index::LineIndex,
     buf_len: usize,
+    folds: &[crate::folds::Fold],
 ) -> std::ops::Range<usize> {
     let focus_doc = ws.focused().view.doc();
+    let index = crate::folds::FoldIndex::new(folds);
     let (mut vis_start, mut vis_end) = (usize::MAX, 0usize);
     for (i, rect) in rects.iter().enumerate() {
         let p = ws.pane(i);
         if p.view.doc() != focus_doc {
             continue;
         }
-        vis_start = vis_start.min(line_idx.nth_line_start(p.view.top()));
-        vis_end = vis_end.max(line_idx.nth_line_start(p.view.top() + rect.h as usize + 1));
+        let top = p.view.top();
+        // One row per shown line (a wrapped line only shortens what shows), a closed fold one row.
+        let rows = rect.h as usize + 1;
+        let end = if i == ws.focus() && index.any_closed() {
+            (0..rows).fold(top, |l, _| index.closed_range(l).map_or(l, |r| r.1) + 1)
+        } else {
+            top + rows
+        };
+        vis_start = vis_start.min(line_idx.nth_line_start(top));
+        vis_end = vis_end.max(line_idx.nth_line_start(end));
     }
     if vis_start <= vis_end {
         vis_start..vis_end
@@ -853,4 +871,37 @@ fn read_image_dims(
             files.dims(p).map(|d| (p.clone(), d))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod visible_range_tests {
+    use super::*;
+
+    /// #820: a closed fold is one row, so the highlighted range reaches past the lines it hides; without
+    /// folds it is the window's rows from the top.
+    #[test]
+    fn the_visible_range_reaches_past_a_closed_fold() {
+        let text: String = (0..40).map(|i| format!("l{i:02}\n")).collect();
+        let ws = Workspace::new(text.as_str());
+        let mut idx = line_index::LineIndex::default();
+        idx.refresh(ruse_core::Revision(0), text.as_bytes());
+        let rects = [Rect {
+            x: 0,
+            y: 0,
+            w: 20,
+            h: 5,
+        }];
+        let line = |l: usize| idx.nth_line_start(l);
+        let open = visible_byte_range(&ws, &rects, &idx, text.len(), &[]);
+        assert_eq!(open, 0..line(6), "five rows and one more line");
+        // Lines 1-20 closed: rows show 0, the fold, 21, 22, 23, then one more line (24).
+        let fold = crate::folds::Fold {
+            start: 1,
+            end: 20,
+            closed: true,
+            level: 1,
+        };
+        let folded = visible_byte_range(&ws, &rects, &idx, text.len(), &[fold]);
+        assert_eq!(folded, 0..line(25));
+    }
 }

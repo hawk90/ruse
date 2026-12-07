@@ -367,6 +367,57 @@ fn paint_pane_places_lines_below_a_virtual_block() {
     );
 }
 
+/// #820: two blocks after one line both paint, one below the other, and the next line comes after both
+/// (the caret and the viewport count every block, so the painter must draw every block).
+#[test]
+fn paint_pane_draws_every_block_after_a_line() {
+    let bytes = b"a\nb";
+    let no_style: &[screen::CellStyle] = &[];
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        w: 8,
+        h: 6,
+    };
+    let block = |label: &str| highlight::VirtLine {
+        after_line: 0,
+        height: 2,
+        label: label.into(),
+        path: None,
+    };
+    let virt = [block("x"), block("y")];
+    let mut s = screen::Screen::new(8, 6);
+    paint_pane(
+        &mut s,
+        rect,
+        bytes,
+        no_style,
+        0,
+        None,
+        None,
+        &[],
+        &[],
+        &[],
+        9,
+        &virt,
+        &mut Vec::new(),
+        false,
+        &std::collections::HashMap::new(),
+        &[],
+        TAB_WIDTH,
+    );
+    let label = screen::Content::Cluster("\u{1f5bc}".into());
+    assert_eq!(s.cell(1, 0).content, label, "the first block's label");
+    assert_eq!(s.cell(3, 0).content, label, "the second block's label");
+    assert_eq!(
+        s.cell(5, 0).content,
+        screen::Content::Cluster("b".into()),
+        "line 1 below both blocks",
+    );
+    let (row, _) = cursor_cell(bytes, 2, 0, &virt, &[], &li(bytes), TAB_WIDTH);
+    assert_eq!(row, 5, "the caret on line 1 agrees with the painter");
+}
+
 /// F-031: on a graphics terminal, an image whose path could not be loaded (no dims) paints the
 /// `[image: … (not found)]` text band, NOT blank placeholder cells, and records no graphics placement.
 #[test]
