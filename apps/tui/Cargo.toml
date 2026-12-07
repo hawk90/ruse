@@ -103,3 +103,7 @@ harness = false
 [[bench]]
 name = "fold_index"
 harness = false
+
+[[bench]]
+name = "frame_panes"
+harness = false
