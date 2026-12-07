@@ -880,28 +880,36 @@ mod tests {
         false
     }
 
-    /// #770: a child that floods output while nobody drains fills the bounded channel and then blocks;
-    /// the channel never holds more than `CHANNEL_CHUNKS`, and `Drop` still returns while the reader is
-    /// parked on the full channel.
+    /// #770: a child that floods output while nobody drains fills the bounded channel and then blocks,
+    /// and `Drop` still returns while the reader is parked on the full channel.
+    ///
+    /// The flood is finite: twice what the channel holds in full chunks, more than the channel and a
+    /// kernel PTY buffer (tens of KiB) can take in, and the child marks a file once all of it is written.
+    /// With nobody draining, the reader stops reading at the bound, so the child never gets to the mark. That holds at every moment, so the check cannot fail on a slow
+    /// machine; the wait before it only gives a reader that ignored the bound the time to show it (#2094).
+    /// Counting the chunks by draining them could not measure the bound: every chunk taken frees a slot
+    /// the reader refills on its next retry, as often as the draining thread is preempted.
     #[test]
     fn a_flood_fills_the_bounded_channel_and_then_blocks() {
-        let Ok((pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", "yes"], 24, 80) else {
+        let flood = 2 * CHANNEL_CHUNKS * READ_CHUNK;
+        let marker = std::env::temp_dir().join(format!("ruse-2094-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let script = format!("yes | head -c {flood}; touch '{}'", marker.display());
+        let Ok((pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", &script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
-        // Let the flood run with no consumer: the reader must park once the channel is full.
-        std::thread::sleep(Duration::from_millis(500));
-        let mut queued = 0;
-        while rx.try_recv().is_ok() {
-            queued += 1;
-        }
-        assert!(queued > 0, "the flood produced nothing");
-        // The reader may slip in one more chunk while we drained, so allow CHANNEL_CHUNKS + 1.
         assert!(
-            queued <= CHANNEL_CHUNKS + 1,
-            "{queued} chunks queued past the bound {CHANNEL_CHUNKS}"
+            rx.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "the flood produced nothing"
         );
-        // Park the reader on a full channel again, then drop with the receiver still alive.
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(500));
+        let finished = marker.exists();
+        let _ = std::fs::remove_file(&marker);
+        assert!(
+            !finished,
+            "the child wrote all {flood} bytes with nobody draining: the reader read past the bound"
+        );
+        // Drop with the receiver still alive and the reader parked on (or about to park on) the full channel.
         let start = Instant::now();
         drop(pty);
         assert!(
