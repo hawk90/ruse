@@ -131,7 +131,7 @@ pub(crate) struct FrameInput<'a> {
     pub(crate) terminals: &'a TermViews<'a>,
     /// The focused buffer's diagnostics, which the status line counts.
     pub(crate) diagnostics: &'a [crate::lsp::Diag],
-    pub(crate) completion: Option<(&'a [crate::lsp::protocol::CompletionItem], usize)>,
+    pub(crate) completion: Option<crate::app::lsp_coordinator::CompletionView<'a>>,
     pub(crate) graphics_on: bool,
     pub(crate) image_dims: &'a std::collections::HashMap<String, (u32, u32)>,
     /// What each window paints of its own View (index `i` is window `i`).
@@ -328,12 +328,11 @@ pub(crate) fn paint_frame(
     // The palette and the command line's menus sit just above the row their prompt is on, as nvim's
     // wildmenu popup and `c_CTRL-D` listing do (over the status line at `ch=1`).
     paint_palette(&mut cur, palette_rows, cols, cmd_row);
-    if let Some((items, selected)) = completion.filter(|(items, _)| !items.is_empty()) {
+    if let Some(menu) = completion.filter(|(items, ..)| !items.is_empty()) {
         // Anchor at the focused cursor's screen cell (same math the terminal cursor uses below).
         paint_completion(
             &mut cur,
-            items,
-            selected,
+            menu,
             focus_cursor(),
             focus_rect(ws, rects, cols, text_rows),
             cols,

@@ -46,6 +46,14 @@ pub(crate) fn apply_lsp_edits(
     rec(ws, ex) == ExOutcome::Applied(true)
 }
 
+/// The completion popup as the renderer paints it: the items, the selected one, and the first item it
+/// showed (#2059).
+pub(crate) type CompletionView<'a> = (
+    &'a [lsp::protocol::CompletionItem],
+    usize,
+    &'a std::cell::Cell<usize>,
+);
+
 /// Status shown when a language server is held back because the workspace is not trusted (D-058).
 const UNTRUSTED_NOTICE: &str =
     "language server not started: workspace untrusted (:trust to allow, or RUSE_TRUSTED_WORKSPACES)";
@@ -464,6 +472,7 @@ mod tests {
         CompletionMenu {
             items: items.iter().map(|l| item(l)).collect(),
             selected,
+            top: std::cell::Cell::new(0),
         }
     }
 

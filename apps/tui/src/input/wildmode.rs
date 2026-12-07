@@ -13,6 +13,15 @@ use super::{
     complete, key_option, CmdLine, Feed, InputEngine, KeyCode, KeyEvent, KeyModifiers, WildKey,
 };
 
+/// The open wildmenu as the frontend paints it ([`InputEngine::cmdline_wild`]): its entries, the selected
+/// one, the char column its text aligns with, and the first entry it showed (#2059).
+pub type WildMenu<'a> = (
+    Vec<&'a str>,
+    Option<usize>,
+    usize,
+    &'a std::cell::Cell<usize>,
+);
+
 /// One `'wildmode'` part (nvim's `kOptWimFlag*`), the flags between two commas.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct WimPart {
@@ -351,15 +360,17 @@ impl InputEngine {
         }
     }
 
-    /// The open popup menu: its entries, the selected one, and the char column of the line where the
-    /// entries' text aligns. `None` when no menu is shown (no matches kept, or kept with no menu).
+    /// The open popup menu: its entries, the selected one, the char column of the line where the
+    /// entries' text aligns, and the first entry the menu showed (the frontend keeps its window there,
+    /// #2059). `None` when no menu is shown (no matches kept, or kept with no menu).
     #[must_use]
-    pub fn cmdline_wild(&self) -> Option<(Vec<&str>, Option<usize>, usize)> {
+    pub fn cmdline_wild(&self) -> Option<WildMenu<'_>> {
         let w = self.cmdline.as_ref()?.wild.as_ref().filter(|w| w.menu)?;
         Some((
             w.items.iter().map(|i| i.pum.as_str()).collect(),
             w.selected,
             w.pum_char_col(),
+            &w.pum_top,
         ))
     }
 
