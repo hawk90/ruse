@@ -368,7 +368,10 @@ Scrolling moves the placeholder cells with the same `top` the cell renderer uses
 lockstep, and a scrolled-off block paints no cells.
 
 Multi-pane (#1003): every window paints its buffer's image blocks, and its scroll counts their rows (the
-second scroll pass of #820 runs for every window, each buffer queried once). Each window places its own
+second scroll pass of #820 runs for every window, each buffer queried once). The scroll keys count them too
+(#2071): `CTRL-D` / `CTRL-U` / `CTRL-F` / `CTRL-B` query the blocks over the lines they can pass and count a
+block's rows with its line, as nvim's count a line's `virt_lines`; a block moves whole, never partly (nvim's
+`topfill`), and `CTRL-E` / `CTRL-Y` move by lines, a line with its block. Each window places its own
 images. The Kitty image id hashes the path together with the placement's `cols x rows` cell box, so two windows
 of different widths, or a resize, get one placement per size, each named by its own placeholder colour: one
 transmit per distinct size, and the tmux-safe fg-colour id encoding is unchanged.

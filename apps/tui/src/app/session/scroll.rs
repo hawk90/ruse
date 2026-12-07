@@ -66,10 +66,76 @@ pub(super) enum ScrollKey {
     Half { forward: bool, amount: usize },
 }
 
+impl ScrollKey {
+    /// The most rows the key can move the window: what [`Session::scroll_block_rows`] looks past the
+    /// window for. A page is the window's `height` rows; `CTRL-D` / `CTRL-U` move at most that.
+    fn reach(self, height: usize) -> usize {
+        match self {
+            ScrollKey::Lines { count, .. } => count.max(1),
+            ScrollKey::Page { count, .. } => count.max(1).saturating_mul(height),
+            ScrollKey::Half { amount, .. } => amount.clamp(1, height.max(1)),
+        }
+    }
+}
+
+impl super::Session {
+    /// The `(after_line, rows)` of the image blocks a scroll `key` on the focused window can pass (#2071):
+    /// its buffer's highlighter queried over the lines from `reach` rows (and a window) above the top line
+    /// to `reach` rows and two windows below it, a closed fold one row, at the painter's block height. So
+    /// `CTRL-F` / `CTRL-D` / `CTRL-E` count the rows the frame counts and the paint shows (#820), also for
+    /// the blocks the move brings into view. Empty for a language without blocks. `height` is the window's.
+    pub(super) fn scroll_block_rows(
+        &mut self,
+        key: ScrollKey,
+        height: usize,
+    ) -> Vec<(usize, usize)> {
+        let ws = &self.ed.ws;
+        let f = ws.focused();
+        let Some(h) = self
+            .highlighters
+            .get_mut(&f.view.doc())
+            .filter(|h| h.has_blocks())
+        else {
+            return Vec::new();
+        };
+        let index =
+            crate::folds::FoldIndex::new(crate::folds::for_view(&self.folds, ws.focused_view()));
+        let reach = key.reach(height).saturating_add(height).saturating_add(1);
+        let top = f.view.top();
+        let last = self.line_idx.line_of(f.doc.bytes().len());
+        // A row is at least one line, a closed fold all of its lines.
+        let mut start = top;
+        for _ in 0..reach {
+            if start == 0 {
+                break;
+            }
+            start = index.closed_range(start - 1).map_or(start - 1, |r| r.0);
+        }
+        let mut end = top;
+        for _ in 0..reach.saturating_add(height) {
+            if end > last {
+                break;
+            }
+            end = index.closed_range(end).map_or(end, |r| r.1) + 1;
+        }
+        let range = self.line_idx.nth_line_start(start)..self.line_idx.nth_line_start(end);
+        h.set_image_rows(self.image_rows);
+        h.refresh(f.doc.revision(), f.doc.bytes(), &[range]);
+        h.current()
+            .1
+            .iter()
+            .map(|v| (v.after_line, usize::from(v.height)))
+            .collect()
+    }
+}
+
 /// Run a scroll key on the focused window as nvim v0.12.6 does over its screen rows (`scroll.rs`), then
 /// apply the result: the view's top line and skipped columns, and the cursor (placed with the wanted
 /// column kept, or moved there when the command set a new one). Returns false when nothing moved (nvim
-/// beeps).
+/// beeps). `virt` is the `(after_line, rows)` of the image blocks it can pass
+/// ([`Session::scroll_block_rows`]).
+///
+/// [`Session::scroll_block_rows`]: super::Session::scroll_block_rows
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_scroll(
     key: ScrollKey,
@@ -77,6 +143,7 @@ pub(super) fn run_scroll(
     frame: &FrameCtx,
     line_idx: &line_index::LineIndex,
     folds: &[crate::folds::Fold],
+    virt: &[(usize, usize)],
     so: usize,
     height: usize,
     screen_want: &mut Option<(usize, usize)>,
@@ -98,7 +165,7 @@ pub(super) fn run_scroll(
             win,
             folds,
             fold_index: &crate::folds::FoldIndex::new(folds),
-            virt: &[],
+            virt,
             height,
         };
         let sc = Scroll {
@@ -220,7 +287,11 @@ pub(super) fn viewport_line(
                 win,
                 folds,
                 fold_index: &crate::folds::FoldIndex::new(folds),
-                virt: &[],
+                // The blocks in view, as the frame counted them (#2071): `H` / `M` / `L` stay in it.
+                virt: frame
+                    .panes
+                    .get(ws.focus())
+                    .map_or(&[][..], |p| &p.virt_rows),
                 height: focused_h,
             };
             if folds.iter().any(|f| f.closed) {
