@@ -114,7 +114,11 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   fed in 256-byte slices so the time cap can stop a tick inside a chunk; a partly fed chunk is kept for the
   next tick), then writes the grid's queued replies to the child (#770, #1759, #1780).
   The `[Process exited N]` notice (nvim's text, #1818: `N` is the exit code, or 128 plus the signal that
-  killed the child) is drawn once the output backlog has drained and the child has exited, but `is_running()` (asked by
+  killed the child) is drawn once the output backlog has drained and the child has exited. It is not grid
+  text (#1834): as nvim 0.12.7 sets it, an overlay extmark, the grid keeps it (`Grid::exit_notice`) with the
+  line below the cursor's (the last line when the cursor is on the bottom row), and the renderer paints it
+  over that line in Terminal mode and in Terminal-Normal, so it never enters the scrollback, the
+  Terminal-Normal text or a yank, and the cursor stays put. `is_running()` (asked by
   `confirm-kill-processes`) reports the child itself: `UnixPty::has_exited` checks it with `waitid(WNOWAIT)`
   and leaves the zombie for the reaper, so an exited child with output still queued no longer counts as
   running (#1738).

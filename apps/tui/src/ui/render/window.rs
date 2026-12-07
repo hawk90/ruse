@@ -2,7 +2,7 @@
 
 use super::{
     collect_image, graphics, highlight, paint_grid, paint_image_cells, paint_image_fault,
-    paint_virt_block, screen, Mode, PaneText, Rect, TermViews, WinView, Workspace,
+    paint_overlay, paint_virt_block, screen, Mode, PaneText, Rect, TermViews, WinView, Workspace,
 };
 
 /// What one window paints (F-006; wrap, gutter and `'list'` #615, #616).
@@ -37,6 +37,9 @@ pub(crate) struct PaneInput<'a> {
     pub visual: bool,
     pub graphics_on: bool,
     pub image_info: &'a std::collections::HashMap<String, crate::image_files::ImageProbe>,
+    /// An overlay virtual text over the start of a line: a terminal's exit notice in Terminal-Normal
+    /// (#1834).
+    pub overlay: Option<(usize, &'a str)>,
 }
 
 /// The colour nvim's `NonText` / `Whitespace` / `LineNr` groups get here.
@@ -225,8 +228,17 @@ pub(crate) fn paint_window(
         if let Some(fold) = p.fold_index.closed_starting_at(at.line) {
             paint_fold_row(cur, rect, p, &g, fold, &ln);
             at.row += 1;
-        } else if let Step::Stop = paint_text_line(cur, rect, p, &g, &mut at, &ln) {
-            break;
+        } else {
+            let step = paint_text_line(cur, rect, p, &g, &mut at, &ln);
+            // An overlay sits on the line's first screen cell, when the window shows it (#1834).
+            if let Some((_, text)) = p.overlay.filter(|&(l, _)| l == ln.line) {
+                if ln.skip == 0 && g.leftcol == 0 {
+                    paint_overlay(cur, ln.srow, g.tx, g.x1, text);
+                }
+            }
+            if let Step::Stop = step {
+                break;
+            }
         }
         at.first = false;
         paint_virt_below(cur, rect, p, &mut at, out_images);
@@ -655,6 +667,7 @@ pub(crate) fn paint_pane(
         visual: false,
         graphics_on,
         image_info,
+        overlay: None,
     };
     paint_window(cur, rect, &p, out_images);
 }
@@ -856,6 +869,20 @@ pub(super) fn diagnostic_signs(
         .collect()
 }
 
+/// A terminal buffer's exit notice and its line (#1834), which Terminal-Normal paints over its text.
+#[cfg(unix)]
+fn term_notice<'a>(
+    terminals: &TermViews<'a>,
+    doc: ruse_core::DocumentId,
+) -> Option<(usize, &'a str)> {
+    terminals.get(&doc).and_then(|g| g.exit_notice())
+}
+
+#[cfg(not(unix))]
+fn term_notice<'a>(_: &TermViews<'a>, _: ruse_core::DocumentId) -> Option<(usize, &'a str)> {
+    None
+}
+
 /// Paint every window into its sub-rectangle; the focused view owns the terminal cursor below.
 pub(super) fn paint_windows(
     cur: &mut screen::Screen,
@@ -946,6 +973,7 @@ pub(super) fn paint_windows(
             visual: matches!(p.view.mode(), Mode::Visual { .. } | Mode::Select { .. }),
             graphics_on: f.graphics_on,
             image_info: f.image_info,
+            overlay: term_notice(f.terminals, p.view.doc()),
         };
         paint_window(cur, rect, &input, images);
     }

@@ -95,6 +95,7 @@ impl<'a> Win<'a> {
             visual: false,
             graphics_on: false,
             image_info: &dims,
+            overlay: None,
         };
         let mut scr = screen::Screen::new(self.w, self.h);
         let rect = Rect {
@@ -363,6 +364,7 @@ fn cursorline_leaves_a_visual_selection_alone() {
         visual: true,
         graphics_on: false,
         image_info: &dims,
+        overlay: None,
     };
     let mut scr = screen::Screen::new(10, 3);
     let rect = Rect {

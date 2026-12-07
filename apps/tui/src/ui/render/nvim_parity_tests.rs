@@ -53,6 +53,7 @@ fn window_rows(
         visual: false,
         graphics_on: false,
         image_info: &dims,
+        overlay: None,
     };
     let mut scr = screen::Screen::new(w, h);
     let rect = Rect { x: 0, y: 0, w, h };

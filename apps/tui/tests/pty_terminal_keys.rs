@@ -336,3 +336,30 @@ fn a_paste_after_exit_in_terminal_normal_is_dropped() {
     assert_eq!(ed.exit_status(), 0);
     assert_eq!(std::fs::read(&file).unwrap(), b"one\n");
 }
+
+// ---- The exit notice is an overlay (#1834) -------------------------------------------------------------
+
+/// nvim 0.12.7 shows `[Process exited N]` as an overlay extmark one line below the cursor: the buffer's
+/// lines are the child's output only. So in Terminal-Normal the notice is painted but `yG` from the top
+/// copies the shell's lines without it.
+#[test]
+fn the_exit_notice_is_not_yanked() {
+    let dir = Scratch::new();
+    let (mut ed, file) = exited_terminal(&dir, "one\n");
+    ed.keys(TO_NORMAL);
+    assert!(
+        ed.rows().concat().contains("[Process exited 1]"),
+        "Terminal-Normal paints the notice: {:#?}",
+        ed.rows()
+    );
+    ed.keys("ggyG:e f.txt\rGp:w\r");
+    let mut text = String::new();
+    let written = support::wait_until(Duration::from_secs(10), || {
+        text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+        text.contains("exit 1")
+    });
+    assert!(written, "the yank was not put: {text:?}");
+    assert!(!text.contains("Process"), "the notice was yanked: {text:?}");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}

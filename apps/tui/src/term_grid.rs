@@ -168,6 +168,9 @@ pub struct Grid {
     /// G0/G1 and SO/SI (#1802). Each screen keeps its own: the alternate screen starts with the main
     /// screen's and leaving it restores the main screen's (xterm's `?1049` does, by DECSC/DECRC).
     charsets: charset::Charsets,
+    /// The `[Process exited N]` notice and the line it overlays, counted from the first row ever kept (the
+    /// dropped rows included, so it stays on its line as rows drop off the top) (#1834).
+    exit_notice: Option<(u64, String)>,
 }
 
 /// What DECSC / SCOSC save and DECRC / SCORC restore (#1803): the position, the pen, DECOM and the
@@ -224,6 +227,7 @@ impl Grid {
             osc_cut: false,
             replies: reply::Replies::default(),
             charsets: charset::Charsets::default(),
+            exit_notice: None,
         }
     }
 
@@ -367,6 +371,26 @@ impl Grid {
     /// painter skips those. Blank cells return an empty string (paint a space with the cell's background).
     pub fn cell(&self, row: u16, col: u16) -> Option<(&str, &CellStyle)> {
         self.at(row, col).and_then(visible)
+    }
+
+    /// Show `text` as the child's exit notice (#1834). It is not grid text: as nvim's `TermClose` handler
+    /// puts `[Process exited N]` in an overlay extmark, it is painted over the line below the cursor's (the
+    /// last line when the cursor is on the bottom row), and never enters the scrollback, the
+    /// Terminal-Normal text or a yank, nor moves the cursor.
+    pub fn set_exit_notice(&mut self, text: String) {
+        let row = usize::from((self.cy + 1).min(self.rows - 1));
+        let line = (self.scrollback.len() + row) as u64;
+        self.exit_notice = Some((self.dropped_rows() + line, text));
+    }
+
+    /// The exit notice and the line it overlays, a line of the scrollback-then-screen text
+    /// (Terminal-Normal's document): `None` without one, or once its line dropped off the top. Clamped to
+    /// the last line, which a resize can move up.
+    pub fn exit_notice(&self) -> Option<(usize, &str)> {
+        let (abs, text) = self.exit_notice.as_ref()?;
+        let line = usize::try_from(abs.checked_sub(self.dropped_rows())?).ok()?;
+        let last = self.scrollback.len() + usize::from(self.rows) - 1;
+        Some((line.min(last), text.as_str()))
     }
 
     /// How many rows the scrollback holds (at most `'scrollback'`). The alternate screen keeps none.
@@ -994,6 +1018,36 @@ impl Perform for Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1834: the exit notice goes on the line below the cursor, counted over the scrollback and the
+    /// screen, and on the last line when the cursor is on the bottom row (nvim 0.12.7 extmark rows:
+    /// `echo hi` 2, `printf a` 1, `seq 1 20` in 6 rows 20, `seq 1 5; printf x` in 6 rows 5); it moves up as
+    /// rows drop off the top.
+    #[test]
+    fn the_exit_notice_sits_below_the_cursor() {
+        let at = |out: &[u8]| {
+            let mut grid = Grid::new(6, 30);
+            ChunkParser::new().advance(&mut grid, out);
+            grid.set_exit_notice("[Process exited 3]".into());
+            grid.exit_notice().map(|(line, _)| line)
+        };
+        assert_eq!(at(b"hi\r\n"), Some(2));
+        assert_eq!(at(b"a"), Some(1));
+        let seq: String = (1..=20).map(|i| format!("{i}\r\n")).collect();
+        assert_eq!(at(seq.as_bytes()), Some(20));
+        assert_eq!(at(b"1\r\n2\r\n3\r\n4\r\n5\r\nx"), Some(5));
+        let mut grid = Grid::new(2, 10);
+        ChunkParser::new().advance(&mut grid, b"a\r\nb\r\nc\r\nd");
+        grid.set_exit_notice("n".into());
+        assert_eq!(
+            grid.exit_notice(),
+            Some((3, "n")),
+            "scrollback a b, screen c d"
+        );
+        grid.set_scrollback_max(1);
+        assert_eq!(grid.exit_notice(), Some((2, "n")), "a dropped: one line up");
+        assert_eq!(Grid::new(2, 10).exit_notice(), None);
+    }
     use crossterm::style::Color;
     use vte::Parser;
 
