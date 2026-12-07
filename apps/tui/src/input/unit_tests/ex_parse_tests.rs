@@ -293,6 +293,46 @@ fn parse_edit_reload() {
     assert_eq!(parse_ex("edit!"), reload);
 }
 
+/// #2098: `:sp[lit]` / `:vs[plit]` take `[++opt] [+cmd] [{file}]` as `:edit` does; bare (a bang changes
+/// nothing) they stay the plain window split, and a count before them is not read as a range.
+#[test]
+fn parse_split_with_a_file() {
+    use crate::input::{EditSpec, FileOpts};
+    let spec = |file: Option<&str>, cmd: Option<&str>| EditSpec {
+        bang: false,
+        file: file.map(String::from),
+        cmd: cmd.map(String::from),
+        opts: FileOpts::default(),
+    };
+    let split = |vertical, spec| Ex::SplitEdit { vertical, spec };
+    assert_eq!(
+        parse_ex("split b.txt"),
+        split(false, spec(Some("b.txt"), None))
+    );
+    assert_eq!(
+        parse_ex("sp b.txt"),
+        split(false, spec(Some("b.txt"), None))
+    );
+    assert_eq!(
+        parse_ex("spl b.txt"),
+        split(false, spec(Some("b.txt"), None))
+    );
+    assert_eq!(parse_ex("vs b.txt"), split(true, spec(Some("b.txt"), None)));
+    assert_eq!(
+        parse_ex("vsplit b.txt"),
+        split(true, spec(Some("b.txt"), None))
+    );
+    assert_eq!(
+        parse_ex("vsplit +2 c.txt"),
+        split(true, spec(Some("c.txt"), Some("2")))
+    );
+    assert_eq!(parse_ex("split +3"), split(false, spec(None, Some("3"))));
+    assert_eq!(parse_ex("spl"), Ex::Split);
+    assert_eq!(parse_ex("split!"), Ex::Split);
+    assert_eq!(parse_ex("vsp"), Ex::VSplit);
+    assert!(matches!(parse_ex("3split"), Ex::Unknown(_)));
+}
+
 #[test]
 fn parse_time_travel() {
     assert_eq!(parse_ex("earlier"), Ex::Earlier(1));

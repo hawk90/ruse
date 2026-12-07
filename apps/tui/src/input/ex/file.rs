@@ -22,10 +22,14 @@ enum FileVerb {
         split: bool,
     },
     Drop,
+    /// `:sp[lit]` / `:vs[plit]` (`vertical`) with a file or a `+cmd` (#2098).
+    Split {
+        vertical: bool,
+    },
 }
 
 /// The file command `verb` names, with every abbreviation Vim accepts (`:w`…`:write`, `:x`/`:exi`, `:up`,
-/// `:sav`, `:wa`, `:wqa`/`:xa`, `:e`…`:edit`, `:ex` and `:vi`, `:fin`, `:sf`, `:dr`).
+/// `:sav`, `:wa`, `:wqa`/`:xa`, `:e`…`:edit`, `:ex` and `:vi`, `:fin`, `:sf`, `:dr`, `:sp`, `:vs`).
 fn file_verb(verb: &str) -> Option<FileVerb> {
     let abbrev = |full: &str, min: usize| verb.len() >= min && full.starts_with(verb);
     Some(if abbrev("write", 1) {
@@ -51,6 +55,10 @@ fn file_verb(verb: &str) -> Option<FileVerb> {
         FileVerb::Find { split: true }
     } else if abbrev("drop", 2) {
         FileVerb::Drop
+    } else if abbrev("split", 2) {
+        FileVerb::Split { vertical: false }
+    } else if abbrev("vsplit", 2) {
+        FileVerb::Split { vertical: true }
     } else {
         return None;
     })
@@ -139,8 +147,9 @@ fn file_arg(rest: &str) -> Result<Option<String>, Ex> {
 
 /// Parse the file commands (#610): `:[range]w[rite][!] [++opt] [{file} | >> [{file}] | !{cmd}]`,
 /// `:[range]up[date][!]` (the same, written only when modified), `:[range]wq[!]` and `:[range]x[it][!]`
-/// (then close the window), `:sav[eas][!] [++opt] {file}`, `:wa[ll][!]`, `:wqa[ll][!]`/`:xa[ll][!]`, and
-/// `:e[dit][!] [++opt] [+cmd] [{file}]`. `None` when the line is none of them.
+/// (then close the window), `:sav[eas][!] [++opt] {file}`, `:wa[ll][!]`, `:wqa[ll][!]`/`:xa[ll][!]`,
+/// `:e[dit][!] [++opt] [+cmd] [{file}]`, and `:sp[lit]`/`:vs[plit]` with the same arguments. `None` when
+/// the line is none of them.
 pub(super) fn parse_file_command(line: &str) -> Option<Ex> {
     let split = line
         .find(|c: char| !matches!(c, '0'..='9' | ',' | '%' | '.' | '$'))
@@ -169,6 +178,9 @@ pub(super) fn parse_file_command(line: &str) -> Option<Ex> {
         verb,
         FileVerb::Write | FileVerb::WriteQuit | FileVerb::Exit | FileVerb::Update
     );
+    if range.is_some() && matches!(verb, FileVerb::Split { .. }) {
+        return None; // `:N split` sets the new window's height in nvim; ruse has no such count
+    }
     if range.is_some() && !ranged {
         return Some(Ex::Fail("E481: No range allowed".into()));
     }
@@ -214,7 +226,7 @@ pub(super) fn parse_file_command(line: &str) -> Option<Ex> {
             }
             Ex::WriteAll { quit }
         }
-        FileVerb::Edit | FileVerb::Find { .. } | FileVerb::Drop => {
+        FileVerb::Edit | FileVerb::Find { .. } | FileVerb::Drop | FileVerb::Split { .. } => {
             // `+cmd` runs to the next unescaped blank; `\ ` is a space inside it.
             let (cmd, rest) = match rest.strip_prefix('+') {
                 Some(after) => {
@@ -262,6 +274,16 @@ pub(super) fn parse_file_command(line: &str) -> Option<Ex> {
                 }
                 FileVerb::Find { split } => Ex::Find { split, spec },
                 FileVerb::Drop => Ex::Drop(spec),
+                // A bare `:split` (a bang changes nothing) splits onto the same buffer.
+                FileVerb::Split { vertical: false }
+                    if spec.file.is_none() && spec.cmd.is_none() =>
+                {
+                    Ex::Split
+                }
+                FileVerb::Split { vertical: true } if spec.file.is_none() && spec.cmd.is_none() => {
+                    Ex::VSplit
+                }
+                FileVerb::Split { vertical } => Ex::SplitEdit { vertical, spec },
                 _ => Ex::Edit(spec),
             }
         }

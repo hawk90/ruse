@@ -1,0 +1,8 @@
+# #2098: `:split` / `:vsplit` with a `+cmd` and no file run it in the new window on the same buffer, and the
+# abbreviations and a bang reach the same command. The oracle reads the focused window, so the new window's
+# cursor is what is pinned; opening `{file}` is measured on real files by the headless session tests.
+{"name": "split_2098_plus_line", "lines": ["one", "two", "three"], "keys": ":split +2<CR>"}
+{"name": "vsplit_2098_plus_line", "lines": ["one", "two", "three"], "keys": ":vsplit +3<CR>"}
+{"name": "spl_2098_plus_last", "lines": ["one", "two", "three"], "keys": ":spl +<CR>"}
+{"name": "split_bang_2098_plus_pattern", "lines": ["one", "two", "three"], "keys": ":split! +/thr<CR>"}
+{"name": "vs_2098_plus_then_edit", "lines": ["one", "two", "three"], "keys": ":vs +2<CR>dd"}

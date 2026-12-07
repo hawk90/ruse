@@ -413,6 +413,7 @@ $r ins.txt
 3s/c/X/
 3s/zz/y/
 3sort!
+3split
 3t$
 3t0
 3y
@@ -1816,8 +1817,19 @@ sort! x
 sortn
 sort|1d
 sort|d
+sp b.txt
+spl
+spl +
+spl b.txt
 split
+split ++enc=nosuch {}
+split +2
+split +3
+split b.txt
+split {}
 split | 1d
+split!
+split! +/thr
 st
 st!
 star
@@ -1867,7 +1879,14 @@ v/b/j
 v/x\nx/s/^/#/
 verb noa d
 vs
+vs +2
+vs b.txt
+vsp
 vsplit
+vsplit +2 c.txt
+vsplit +2 {}
+vsplit +3
+vsplit b.txt
 w
 w !a | b
 w !c
