@@ -81,8 +81,8 @@ fn fit_cells(s: &str, w: usize) -> String {
 const PUM_MIN_WIDTH: usize = 15;
 
 /// The first item a `height`-row menu shows so that `selected` is in view (#827): the top until the
-/// selection passes the bottom row, then the window ends at the selection. The pickers scroll by it: they
-/// have no nvim counterpart and keep no window between frames.
+/// selection passes the bottom row, then the window ends at the selection. The lists that keep no window
+/// between frames scroll by it: the command-line window and a hover (the pickers keep theirs, #2059).
 fn scroll_top(selected: Option<usize>, height: usize) -> usize {
     selected.map_or(0, |s| (s + 1).saturating_sub(height))
 }
@@ -92,7 +92,8 @@ fn scroll_top(selected: Option<usize>, height: usize) -> usize {
 /// while the selection keeps `min(height / 2, 3)` rows of context on either side, and scrolls by the
 /// least that restores it; a jump of more than one item (several keys between frames) scrolls about a
 /// page first, as nvim does for PageUp/PageDown. No selection (the original text) keeps the window.
-/// The command-line pum and the completion popup scroll by it, keeping `prev` with the menu's owner.
+/// The command-line pum, the completion popup and the pickers scroll by it, keeping `prev` with the
+/// menu's owner.
 pub(crate) fn pum_first(prev: usize, selected: Option<usize>, height: usize, len: usize) -> usize {
     let range = len.saturating_sub(height);
     let Some(sel) = selected.filter(|&s| s < len && height > 0) else {
@@ -209,16 +210,28 @@ pub(super) fn paint_cmd_pum(
 
 /// The command palette (F-004): paint its match rows just above the status line, the selection in
 /// reverse video. When the matches outnumber the rows the list scrolls to keep the selection in view
-/// (#827), so Enter never accepts a row that is not shown.
+/// (#827), so Enter never accepts a row that is not shown. A picker passes its `kept_top`, the first row
+/// it showed last frame, and its window stays put while the selection moves inside it, as the nvim pum's
+/// does ([`pum_first`], #2059); a list without one (the command-line window, a hover) scrolls by
+/// [`scroll_top`].
 pub(super) fn paint_palette(
     cur: &mut screen::Screen,
     palette_rows: &[(String, bool)],
+    kept_top: Option<&Cell<usize>>,
     cols: u16,
     text_rows: u16,
 ) {
     let shown = palette_rows.len().min(text_rows.saturating_sub(1) as usize);
     let top = text_rows.saturating_sub(shown as u16); // first palette row
-    let first = scroll_top(palette_rows.iter().position(|(_, sel)| *sel), shown);
+    let selected = palette_rows.iter().position(|(_, sel)| *sel);
+    let first = match kept_top {
+        Some(kept) => {
+            let first = pum_first(kept.get(), selected, shown, palette_rows.len());
+            kept.set(first);
+            first
+        }
+        None => scroll_top(selected, shown),
+    };
     for (i, (label, selected)) in palette_rows.iter().skip(first).take(shown).enumerate() {
         let row = top + i as u16;
         // Clear the row then paint the label (reverse for the selected match).
@@ -389,13 +402,14 @@ mod tests {
         assert_eq!(scroll_top(Some(19), 4), 16);
     }
 
-    /// #827: a picker selection past the visible rows scrolls the list so it stays on screen.
+    /// #827: a selection past the visible rows scrolls a list that keeps no window (the command-line
+    /// window, a hover) so it stays on screen.
     #[test]
     fn palette_scrolls_to_a_selection_below_the_window() {
         let (cols, text_rows) = (20, 6);
         let mut scr = screen::Screen::new(cols, text_rows + 1);
         // 20 matches, 5 rows to show (text_rows - 1), the 13th selected.
-        paint_palette(&mut scr, &picker_rows(20, 12), cols, text_rows);
+        paint_palette(&mut scr, &picker_rows(20, 12), None, cols, text_rows);
         let shown: Vec<String> = (1..text_rows).map(|r| row(&scr, r, cols)).collect();
         assert_eq!(shown, [" item8", " item9", " item10", " item11", " item12"]);
         assert_eq!(reversed(&scr, text_rows, 1), [5]);
@@ -405,7 +419,7 @@ mod tests {
     fn palette_shows_the_top_while_the_selection_fits() {
         let (cols, text_rows) = (20, 6);
         let mut scr = screen::Screen::new(cols, text_rows + 1);
-        paint_palette(&mut scr, &picker_rows(20, 2), cols, text_rows);
+        paint_palette(&mut scr, &picker_rows(20, 2), None, cols, text_rows);
         assert_eq!(row(&scr, 1, cols), " item0");
         assert_eq!(row(&scr, 5, cols), " item4");
         assert_eq!(reversed(&scr, text_rows, 1), [3]);

@@ -65,6 +65,9 @@ pub(crate) struct Picker<T> {
     matches: Vec<usize>,
     /// Selected row into `matches`.
     selected: usize,
+    /// The first row the list showed last frame: the painter keeps it while the selection stays in view,
+    /// as nvim's pum keeps `pum_first` (#2059).
+    top: std::cell::Cell<usize>,
 }
 
 impl<T> Picker<T> {
@@ -75,6 +78,7 @@ impl<T> Picker<T> {
             items,
             matches: Vec::new(),
             selected: 0,
+            top: std::cell::Cell::new(0),
         };
         p.refilter();
         p
@@ -112,6 +116,11 @@ impl<T> Picker<T> {
         self.matches
             .get(self.selected)
             .map(|&i| &self.items[i].payload)
+    }
+
+    /// The first row the list showed last frame, which the painter reads and updates (#2059).
+    pub(crate) fn kept_top(&self) -> &std::cell::Cell<usize> {
+        &self.top
     }
 
     /// The overlay's match rows (`display`, selected flag) for the above-the-status-line paint slot.
