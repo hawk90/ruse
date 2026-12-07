@@ -197,6 +197,7 @@ $r ins.txt
 1,5s/a/x/c
 1,5s/a/x/gc
 10 sbr=+
+12,13fold
 1<
 1d
 1d | split

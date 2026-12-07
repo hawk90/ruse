@@ -994,6 +994,39 @@ fn closing_a_window_drops_its_folds_and_keeps_the_others() {
     assert_eq!(folds_shown(&h), Vec::<String>::new());
 }
 
+/// #2077: `:e!` (and `:e` of an unmodified buffer) re-reads the file and drops the manual folds of every
+/// window on it, whatever the new text: nvim 0.12.7, probed with the file rewritten to 20, 4 and 30
+/// lines. Before, the folds stayed past the end of a shorter file and the invariant walker panicked.
+#[test]
+fn a_reread_drops_the_folds_of_every_window_on_the_buffer() {
+    let dir = std::env::temp_dir().join(format!("ruse-i2077-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, lines, cmd) in [
+        ("same.txt", 20, ":e!<CR>"),
+        ("short.txt", 4, ":e!<CR>"),
+        ("long.txt", 30, ":e!<CR>"),
+        ("plain.txt", 4, ":e<CR>"),
+    ] {
+        let f = std::path::absolute(dir.join(name)).unwrap();
+        std::fs::write(&f, numbered(20)).unwrap();
+        let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
+        h.keys(":6,8fold<CR>:12,13fold<CR>12Gzo:split<CR>:2,3fold<CR>");
+        assert_eq!(folds_shown(&h).len(), 3, "{name}: folds before the re-read");
+        std::fs::write(&f, numbered(lines)).unwrap();
+        h.keys(cmd);
+        h.assert_invariants();
+        assert_eq!(folds_shown(&h), Vec::<String>::new(), "{name}: this window");
+        h.keys("<C-w>w");
+        h.assert_invariants();
+        assert_eq!(
+            folds_shown(&h),
+            Vec::<String>::new(),
+            "{name}: the other window"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// RFC-0037 slice 2: an edit in one window moves the other window's fold at once, without focusing it,
 /// and that window paints the fold on its new lines.
 #[test]
