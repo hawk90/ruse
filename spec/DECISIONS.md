@@ -1356,7 +1356,7 @@ related:
 - **Accepted by the maintainer 2026-12-07** with every recommendation. Rollout:
   - v0.2.11: this acceptance, slice 1 (ViewId keying and the copy rule, after #841), and slice 2 (per-pane folds,
     with #1003);
-  - v0.2.12: slice 3 (#2078, fold options window-local; done) and indent-fold open state across edits (#2081);
+  - v0.2.12: slice 3 (#2078, fold options window-local; done) and indent-fold open state across edits (#2081, done);
   - v0.3.1: slice 4 (#2079, View reuse), the per-window global option copy for all window options (#2080), and
     `:new`/`:vnew`/`C-w n` (#2082).
 - **Consequences:**

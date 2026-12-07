@@ -112,3 +112,33 @@ fn max_level_reports_deepest_fold() {
     assert_eq!(max_level(&folds), 2);
     assert_eq!(max_level(&[]), 0);
 }
+
+/// #2081: a recomputed fold takes the state of the fold it continues (same level, overlapping lines);
+/// a new fold keeps the `foldlevel` state; carrying from an unchanged set changes nothing.
+#[test]
+fn carry_closed_keeps_the_state_of_the_fold_continued() {
+    // a/·b/·c/d/·e/·f/g at sw=2: [1,2] and [4,5], both closed at fdl=0; the second one opened.
+    let text = b"a\n  b\n  c\nd\n  e\n  f\ng\n";
+    let mut old = compute_indent_folds(text, 2, 2);
+    apply_foldlevel(&mut old, 0);
+    old[1].closed = false;
+    let mut same = compute_indent_folds(text, 2, 2);
+    apply_foldlevel(&mut same, 0);
+    carry_closed(&old, &mut same);
+    assert_eq!(same, old, "no edit: carrying is the identity");
+    // The open fold [4,5] split in two ([4,4] and [5,6]): both halves stay open; a fold that overlaps
+    // nothing old stays as the level left it.
+    let mut new = vec![
+        fl(1, 2, true, 1),
+        fl(4, 4, true, 1),
+        fl(5, 6, true, 1),
+        fl(9, 10, true, 1),
+    ];
+    carry_closed(&old, &mut new);
+    let closed: Vec<bool> = new.iter().map(|f| f.closed).collect();
+    assert_eq!(closed, [true, false, false, true]);
+    // A fold at another level does not carry.
+    let mut inner = vec![fl(4, 5, true, 2)];
+    carry_closed(&old, &mut inner);
+    assert!(inner[0].closed);
+}

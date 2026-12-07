@@ -843,6 +843,37 @@ fn folded(keys: &str) -> Headless {
     h
 }
 
+/// `sw=2 fdm=indent` over `a/·b/·c/d/·e/·f/g` (folds 2-3 and 5-6), then `5Gzo` and `keys`: the focused
+/// window's folds, invariants checked. Expectations are nvim 0.12.7's (`i2081.jsonl`).
+fn indent_folded(keys: &str) -> Vec<String> {
+    let mut h = Headless::vim("a\n  b\n  c\nd\n  e\n  f\ng\n");
+    h.keys(":set sw=2 fdm=indent<CR>5Gzo");
+    h.keys(keys);
+    h.assert_invariants();
+    folds_shown(&h)
+}
+
+/// #2081: an indent fold keeps its open/closed state across edits above, inside and below it, and
+/// across undo, as nvim's do; before, every edit re-applied 'foldlevel' and closed the opened fold.
+#[test]
+fn an_opened_indent_fold_stays_open_across_edits() {
+    assert_eq!(indent_folded("ggOnew<Esc>"), ["3-4c", "6-7o"]);
+    assert_eq!(indent_folded("ggOnew<Esc>u"), ["2-3c", "5-6o"]);
+    assert_eq!(indent_folded("ggdd"), ["1-2c", "4-5o"]);
+    assert_eq!(indent_folded("Gox<Esc>"), ["2-3c", "5-6o"]);
+    assert_eq!(indent_folded("o  x<Esc>"), ["2-3c", "5-7o"]);
+}
+
+/// #2081: an opened indent fold split in two by an edit leaves both halves open (nvim's `foldSplit`
+/// copies the fold's state into the new one).
+#[test]
+fn both_halves_of_a_split_indent_fold_keep_its_state() {
+    let mut h = Headless::vim("a\n  b\n  c\n  d\n  e\n  f\ng\n");
+    h.keys(":set sw=2 fdm=indent<CR>2Gzo4G0d^");
+    h.assert_invariants();
+    assert_eq!(folds_shown(&h), ["2-3o", "5-6o"]);
+}
+
 /// The issue's repro (RFC-0037 P3): a fold made in the split is not the first window's, so `j` there
 /// lands on line 2.
 #[test]

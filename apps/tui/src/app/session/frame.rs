@@ -84,22 +84,35 @@ impl Session {
             };
             if method == crate::input::FoldMethod::Indent {
                 // Indent folds are DERIVED: recompute from indentation whenever the buffer content changed
-                // (revision bump), then apply the View's own foldlevel/foldenable rule. This resets any per-fold
-                // za/zo/zc toggle on edit — an honest first slice; foldlevel drives closed state between
-                // edits (zr/zm/zR/zM and :set foldlevel re-apply immediately, below).
+                // (revision bump), and apply the View's own foldlevel/foldenable rule to the folds the edit
+                // made. A fold that continues one from before keeps its open/closed state (#2081, nvim's
+                // fold structures follow the edit): the old set follows the edit by its line anchors
+                // first. Right after `:set fdm=indent` (no derived set yet) every fold takes the level.
                 if fold_rev.get(&vid) != Some(&(buf, revision)) {
                     let Some(doc) = ws.document(buf) else {
                         continue;
                     };
                     let mut computed = crate::folds::compute_indent_folds(doc.bytes(), tabs, sw);
                     crate::folds::apply_foldlevel(&mut computed, fdl);
+                    let derived = fold_rev.get(&vid).is_some_and(|(b, _)| *b == buf);
+                    if let (true, Some(old), Some((_, a))) =
+                        (derived, folds.get_mut(&vid), fold_anchors.get(&vid))
+                    {
+                        a.follow(doc, old, |o| idx.line_of(o));
+                        crate::folds::carry_closed(old, &mut computed);
+                    }
                     folds.insert(vid, computed);
                     fold_rev.insert(vid, (buf, revision));
                 }
-                // Derived folds need no anchors; manual ones made before `:set fdm=indent` lose theirs.
-                if let Some((_, mut a)) = fold_anchors.remove(&vid) {
-                    if let Some(doc) = ws.document_mut(buf) {
-                        a.release(doc);
+                // Anchor the derived set at this revision, so the next edit can carry its state.
+                if let Some(fv) = folds.get(&vid) {
+                    let (_, a) = fold_anchors
+                        .entry(vid)
+                        .or_insert_with(|| (buf, Default::default()));
+                    if !a.current(revision, fv) {
+                        if let Some(doc) = ws.document_mut(buf) {
+                            a.anchor(doc, fv, |l| idx.nth_line_start(l));
+                        }
                     }
                 }
             } else if let Some(fv) = folds.get_mut(&vid) {

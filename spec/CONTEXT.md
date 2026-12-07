@@ -129,7 +129,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - Every child process gets its environment from one builder by class; language servers inherit everything, ruse reports the credential-shaped names each received (`:checkhealth`, a once-per-session notice), and opt-in `lsp.env.drop`/`lsp.env.pass` (user/machine only, locked) hold names back. (D-077)
   Shipped: slices 1 (`crate::child_env`, #2026), 2a (loader list-item validation, #2045) and 2b (`lsp.env` report and filter, #2048). Rollout complete.
 - Folds are per View: the TUI keys fold state by `ViewId` (copies follow the source and anchor at once; hidden Views' folds follow edits, an intentional divergence); `'foldmethod'`/`'foldlevel'`/`'foldenable'` become core `WindowOptions`; View reuse on `:e`/`:b` follows nvim's `wininfo`. (D-078)
-  Shipped: slices 1-2 (#2100, #2102, #2104, #2105) and 3 (options, #2078). Not yet shipped: #2081 (indent-fold open state, v0.2.12), #2079 (View reuse, v0.3.1).
+  Shipped: slices 1-2 (#2100, #2102, #2104, #2105), 3 (options, #2078) and indent-fold open state (#2081). Not yet shipped: #2079 (View reuse, v0.3.1).
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)

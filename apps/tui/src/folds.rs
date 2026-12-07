@@ -21,7 +21,7 @@ mod index;
 mod motion_keys;
 
 pub use anchored::Anchored;
-pub use indent::{apply_foldlevel, compute_indent_folds, max_level};
+pub use indent::{apply_foldlevel, carry_closed, compute_indent_folds, max_level};
 pub use index::FoldIndex;
 pub use motion_keys::{parse_fold_motion, FoldMotionParse};
 

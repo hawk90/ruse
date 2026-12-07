@@ -119,6 +119,22 @@ pub fn apply_foldlevel(folds: &mut [Fold], foldlevel: usize) {
     }
 }
 
+/// Give each fold of a recomputed indent set the open/closed state of the fold it continues (#2081):
+/// the first fold of `old` (the previous set, moved through the edit) at the same level whose lines
+/// overlap it. nvim keeps its fold structures across an edit and recomputes into them, so an opened fold
+/// stays open when lines are inserted above, inside or below it, and both halves of a split fold keep
+/// its state. A fold that continues none keeps the `foldlevel` state it was given.
+pub fn carry_closed(old: &[Fold], new: &mut [Fold]) {
+    for f in new.iter_mut() {
+        if let Some(o) = old
+            .iter()
+            .find(|o| o.level == f.level && o.start <= f.end && f.start <= o.end)
+        {
+            f.closed = o.closed;
+        }
+    }
+}
+
 /// The deepest fold `level` present (0 if there are no folds) — the `foldlevel` value `zR` sets to open all.
 #[must_use]
 pub fn max_level(folds: &[Fold]) -> usize {
