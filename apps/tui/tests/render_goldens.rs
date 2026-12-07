@@ -166,6 +166,17 @@ fn an_unfocused_window_paints_its_image_blocks() {
     );
 }
 
+/// #1005, #839: with no graphics each image block is a 2-row box, the alt text on its top border and on its
+/// bottom one the image's size and format read from its header (a PNG, and a JPEG ruse cannot send), or
+/// why there is none. The paths resolve beside the document (#829): `tests/fixtures/images/`.
+#[test]
+fn image_placeholders_show_the_size_or_the_reason() {
+    let text = "![wide](wide.png)\n![photo](photo.jpg)\n![gone](gone.png)\nend\n";
+    let mut h = Headless::vim_named_sized(text, "tests/fixtures/images/doc.md", 30, 12);
+    h.keys("G");
+    check("image_placeholders", &h.screen());
+}
+
 /// RFC-0037 slice 2: the unfocused window scrolls over its own folds. The top window folds lines 2-20
 /// and goes to line 22, then the focus goes back to the split, which has no folds, for `G`. The top
 /// window still starts at line 1, its fold one row (nvim v0.12.7: `line('w0')` 1 in that window).
