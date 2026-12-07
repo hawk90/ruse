@@ -142,3 +142,39 @@ fn carry_closed_keeps_the_state_of_the_fold_continued() {
     carry_closed(&old, &mut inner);
     assert!(inner[0].closed);
 }
+
+/// The indexed `carry_closed` takes the same fold as the scan it replaced (the first of `old`, in its
+/// order, at the same level overlapping the new one), overlapping old folds and all: random sets.
+#[test]
+fn carry_closed_matches_the_first_overlapping_fold_of_a_scan() {
+    let mut seed: u64 = 0x2081;
+    let mut next = |n: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(seed >> 33).unwrap_or(0) % n
+    };
+    for _ in 0..300 {
+        let mut random = |count: usize| -> Vec<Fold> {
+            (0..count)
+                .map(|_| {
+                    let start = next(60);
+                    fl(start, start + next(8), next(2) == 0, 1 + next(3))
+                })
+                .collect()
+        };
+        let old = random(20);
+        let mut new = random(20);
+        let want: Vec<bool> = new
+            .iter()
+            .map(|f| {
+                old.iter()
+                    .find(|o| o.level == f.level && o.start <= f.end && f.start <= o.end)
+                    .map_or(f.closed, |o| o.closed)
+            })
+            .collect();
+        carry_closed(&old, &mut new);
+        let got: Vec<bool> = new.iter().map(|f| f.closed).collect();
+        assert_eq!(got, want, "old {old:?}");
+    }
+}

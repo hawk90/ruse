@@ -405,9 +405,9 @@ pub struct EditSpec {
     pub opts: FileOpts,
 }
 
-/// How folds are formed for a buffer (`:set foldmethod`). Slice 3 implements `manual` (existing `zf` folds)
-/// and `indent` (nested folds derived from indentation); the other Vim methods (`expr`/`syntax`/`marker`/
-/// `diff`) are deferred.
+/// How folds are formed in a window (`:set foldmethod`, window-local since #2078). Slice 3 implements
+/// `manual` (existing `zf` folds) and `indent` (nested folds derived from indentation); the other Vim
+/// methods (`expr`/`syntax`/`marker`/`diff`) are deferred.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FoldMethod {
     /// `manual` — folds are created by hand (`zf`) and never recomputed. The default.
