@@ -274,3 +274,70 @@ fn markdown_block_quote_is_faced_dim_and_inner_markup_wins() {
         "inner strong markup survives inside the quote; got {spans:?}",
     );
 }
+
+/// #2097: the walk enters only the nodes that meet the range, and still emits exactly the spans a walk of
+/// the whole tree emits that meet it, in the same order (the last-wins faces of equal lengths depend on
+/// it). Over a mixed document (headings, task and plain lists, tables, fences, quotes with markup, links,
+/// images) and ranges that start and end inside a list, a table, a fence and a quote. An image block is
+/// reported when its paragraph meets the range, and only from the whole walk's set.
+#[test]
+fn markdown_decorations_of_a_range_match_the_whole_walk_clipped() {
+    use super::markdown::markdown_decorations;
+    let block = "# Head *one*\n\n- [ ] task `code`\n- plain **item**\n  - nested [link](u)\n\n\
+                 | a | **b** |\n|---|---|\n| 1 | `2` |\n\n```rust\nfn f() {}\n```\n\n\
+                 > quoted **bold**\n> more _it_\n\n![alt text](pic.png)\n\npara with [l](x) end\n\n";
+    let doc = block.repeat(40);
+    let src = doc.as_bytes();
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_md::LANGUAGE.into())
+        .expect("block grammar");
+    let tree = parser.parse(src, None).expect("parse");
+    let mut inline = tree_sitter::Parser::new();
+    inline
+        .set_language(&tree_sitter_md::INLINE_LANGUAGE.into())
+        .expect("inline grammar");
+    let mut whole_virt = Vec::new();
+    let whole = markdown_decorations(&tree, src, Some(&mut inline), &all(src), &mut whole_virt, 3);
+    let line_starts: Vec<usize> = std::iter::once(0)
+        .chain(
+            src.iter()
+                .enumerate()
+                .filter(|(_, &b)| b == b'\n')
+                .map(|(i, _)| i + 1),
+        )
+        .collect();
+    let lines_per_block = block.matches('\n').count();
+    // (first line, line count): inside a list, a table, a fence, a quote; a whole block; deep; one line.
+    let cases = [
+        (3, 10),
+        (8, 3),
+        (12, 9),
+        (16, 7),
+        (0, lines_per_block),
+        (500, 40),
+        (17, 1),
+    ];
+    for (first, n) in cases {
+        let range = line_starts[first]..line_starts[(first + n).min(line_starts.len() - 1)];
+        let mut virt = Vec::new();
+        let got = markdown_decorations(&tree, src, Some(&mut inline), &range, &mut virt, 3);
+        let want: Vec<Span> = whole
+            .iter()
+            .filter(|s| s.start < range.end && s.end > range.start)
+            .copied()
+            .collect();
+        assert_eq!(got, want, "lines {first}..{}", first + n);
+        assert!(virt.iter().all(|v| whole_virt.contains(v)), "{virt:?}");
+        for v in whole_virt
+            .iter()
+            .filter(|v| (first..first + n).contains(&v.after_line))
+        {
+            assert!(
+                virt.contains(v),
+                "lines {first}..{}: missing {v:?}",
+                first + n
+            );
+        }
+    }
+}

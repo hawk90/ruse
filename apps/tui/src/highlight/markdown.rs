@@ -10,7 +10,8 @@ use crate::screen::CellStyle;
 /// INLINE grammar (slice 1b) handles the paragraph text the block grammar leaves as opaque `inline`
 /// nodes: each such node's bytes are re-parsed ([`inline_decorations`]) to conceal emphasis / strong /
 /// code-span markers and link punctuation while facing their content. Only decorations intersecting
-/// `visible` are emitted. Produced by a tree walk rather than a highlights query because conceal is not a
+/// `visible` are emitted, and the walk enters only the nodes that intersect it (#2097); an image block
+/// is reported when its paragraph meets the range, as the Org scan reports the images of the lines in it. Produced by a tree walk rather than a highlights query because conceal is not a
 /// colour. `inline` is the INLINE parser (see [`super::CachedHighlight::inline`]); `None` disables
 /// inline faces.
 pub(super) fn markdown_decorations(
@@ -150,8 +151,15 @@ pub(super) fn markdown_decorations(
         if node.kind() == "block_quote" {
             face_node(&mut spans, node, visible, "markup.quote");
         }
+        // Descend only into the children that reach `visible` (#2097): every decoration lies within the
+        // node it comes from and is emitted only when it meets the range, so a child outside it adds
+        // nothing, and the walk costs the view, not the document. The children keep their order, so the
+        // spans (and the last-wins faces of equal lengths) are the same.
         let mut cursor = node.walk();
-        stack.extend(node.children(&mut cursor));
+        stack.extend(
+            node.children(&mut cursor)
+                .filter(|c| c.start_byte() < visible.end && c.end_byte() > visible.start),
+        );
     }
     spans.sort_by_key(|s| std::cmp::Reverse(s.end - s.start));
     spans

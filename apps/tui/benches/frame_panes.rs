@@ -10,7 +10,9 @@
 //!   scrolls (two disjoint ranges, D1);
 //! - `4_panes_4_docs`: four windows on four buffers (two Rust, two Markdown); the focused one scrolls;
 //! - `4_panes_idle`: the same layout, the paint alone with nothing changed (every query cached);
-//! - `4_panes_edit`: the same layout, `x` then `P` in the focused Rust window (two edits, two reparses).
+//! - `4_panes_edit`: the same layout, `x` then `P` in the focused Rust window (two edits, two reparses);
+//! - `1_pane_md_deep_scroll`: one window at the end of the Markdown file scrolls a line down or up, so
+//!   every frame queries a new range (the decorations walk only the nodes in it, #2097).
 
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
@@ -79,6 +81,9 @@ fn bench_frame_panes(c: &mut Criterion) {
             black_box(h.screen().len())
         })
     });
+    let mut h = Headless::visiting_sized(Profile::Vim, &dir.join("c.md"), COLS, ROWS);
+    h.keys("G");
+    scroll(&mut g, "1_pane_md_deep_scroll", h);
     g.finish();
     let _ = std::fs::remove_dir_all(&dir);
 }
