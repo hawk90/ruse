@@ -487,6 +487,50 @@ fn line_picker_jumps_to_the_chosen_line() {
     assert_eq!(edit(&numbered(10), "<C-l>line7<CR>dd"), without(10, &[7]));
 }
 
+/// The line numbers of the picker rows (`07|     7: line7`) on `h`'s screen, top to bottom.
+fn picker_lines(h: &mut Headless) -> Vec<usize> {
+    h.screen()
+        .lines()
+        .filter_map(|l| {
+            l.split_once('|')?
+                .1
+                .trim()
+                .split_once(": line")?
+                .0
+                .parse()
+                .ok()
+        })
+        .collect()
+}
+
+/// #2059: a picker keeps its window while the selection moves inside it, as the cmdline pum and nvim's
+/// pum do (`pum_set_selected`): stepping down keeps three rows below the selection, and stepping back up
+/// leaves the window until three rows above the selection are needed. The window used to be recomputed
+/// every frame, so the first step up jumped it to end at the selection.
+#[test]
+fn a_picker_keeps_its_window_like_the_nvim_pum() {
+    // 11 rows: nine picker rows above the status line and the prompt.
+    let mut h = Headless::with_size(ruse_tui::headless::Profile::Vim, &numbered(30), 40, 11);
+    h.keys("<C-l>");
+    let shown = picker_lines(&mut h);
+    assert_eq!(shown, (1..=9).collect::<Vec<_>>());
+    // One key per frame, as typed.
+    for _ in 0..15 {
+        h.keys("<Down>");
+        h.screen();
+    }
+    // The selection is line 16, three rows of context below it.
+    assert_eq!(picker_lines(&mut h), (11..=19).collect::<Vec<_>>());
+    for _ in 0..2 {
+        h.keys("<Up>");
+        h.screen();
+    }
+    // Line 14 has three rows above it in the window: the window stays.
+    assert_eq!(picker_lines(&mut h), (11..=19).collect::<Vec<_>>());
+    h.keys("<Up>");
+    assert_eq!(picker_lines(&mut h), (10..=18).collect::<Vec<_>>());
+}
+
 // ---- Insert chords resolved in the session -----------------------------------------------------------
 
 #[test]

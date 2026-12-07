@@ -134,6 +134,10 @@ impl Session {
             wins: &frame.wins,
             focus_hl: &focus_hl,
             palette_rows: &overlay_rows,
+            palette_top: self
+                .overlay
+                .as_ref()
+                .map(crate::ui::overlay::Overlay::kept_top),
             terminals: &term_views,
             diagnostics: focus_diags,
             completion: self.lsp.completion_view(),

@@ -77,6 +77,11 @@ impl Overlay {
         each_picker!(self, p => p.rows())
     }
 
+    /// The open picker's kept scroll window: the first row it showed last frame (#2059).
+    pub(crate) fn kept_top(&self) -> &std::cell::Cell<usize> {
+        each_picker!(self, p => p.kept_top())
+    }
+
     /// The command-line prompt: a glyph naming the overlay, and the typed query.
     pub(crate) fn prompt(&self) -> (char, &str) {
         let glyph = match self {

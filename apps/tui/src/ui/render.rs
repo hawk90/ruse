@@ -183,6 +183,9 @@ pub(crate) struct FrameInput<'a> {
     pub(crate) wins: &'a [WinView],
     pub(crate) focus_hl: &'a [(usize, usize)],
     pub(crate) palette_rows: &'a [(String, bool)],
+    /// The open picker's kept first row (#2059); `None` for the lists that keep no window (the
+    /// command-line window, an LSP hover).
+    pub(crate) palette_top: Option<&'a std::cell::Cell<usize>>,
     pub(crate) terminals: &'a TermViews<'a>,
     /// The focused buffer's diagnostics, which the status line counts.
     pub(crate) diagnostics: &'a [crate::lsp::Diag],
@@ -266,6 +269,7 @@ pub(crate) fn paint_frame(
         wins,
         focus_hl,
         palette_rows,
+        palette_top,
         terminals,
         diagnostics,
         completion,
@@ -382,7 +386,7 @@ pub(crate) fn paint_frame(
 
     // The palette and the command line's menus sit just above the row their prompt is on, as nvim's
     // wildmenu popup and `c_CTRL-D` listing do (over the status line at `ch=1`).
-    paint_palette(&mut cur, palette_rows, cols, cmd_row);
+    paint_palette(&mut cur, palette_rows, palette_top, cols, cmd_row);
     if let Some(menu) = completion.filter(|(items, ..)| !items.is_empty()) {
         // Anchor at the focused cursor's screen cell (same math the terminal cursor uses below).
         paint_completion(
