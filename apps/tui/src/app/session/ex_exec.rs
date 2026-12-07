@@ -282,7 +282,7 @@ impl Session {
             ),
         );
         // A shift opens the fold the cursor ends in (nvim's `op_shift`), as `>>` does.
-        if let Some(fv) = folds.get_mut(&ws.focused_buffer()) {
+        if let Some(fv) = folds.get_mut(&ws.focused_view()) {
             let pane = ws.focused();
             crate::folds::open_at(
                 fv,

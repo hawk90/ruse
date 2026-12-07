@@ -28,7 +28,7 @@ impl Session {
         // Fold verbs (manual folds; F-007 carve-out). `zf` folds the Visual selection; the rest act on the fold at the cursor.
         let buf = ed.ws.focused_buffer();
         let cur_line = line_idx.line_of(ed.ws.focused().view.cursor().0);
-        let fv = folds.entry(buf).or_default();
+        let fv = folds.entry(ed.ws.focused_view()).or_default();
         match key.code {
             // `zf` — create a CLOSED fold. From a Visual selection: fold the selection's lines. From
             // Normal mode: arm the `zf{motion}` sub-state (handled at the top of the loop), which folds

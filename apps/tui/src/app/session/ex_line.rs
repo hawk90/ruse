@@ -334,7 +334,7 @@ impl Session {
         };
         // Inside a `:g` a range does not grow to closed folds (nvim checks `global_busy`).
         let range_folds = (!*global_busy)
-            .then(|| folds.get(&ed.ws.focused_buffer()).map(Vec::as_slice))
+            .then(|| folds.get(&ed.ws.focused_view()).map(Vec::as_slice))
             .flatten();
         let resolved = crate::app::ex_range::resolve_ex_range(text, &mut ed.ws, pats, range_folds);
         // A `/pat/` or `?pat?` address becomes the last search, as in Vim (`:/foo/d` then `n`).
@@ -670,8 +670,17 @@ impl Session {
             alt_file,
             #[cfg(unix)]
             terminals,
+            folds,
+            fold_anchors,
+            fold_rev,
             ..
         } = self;
+        // A split copies the focused window's folds (RFC-0037).
+        let mut view_folds = super::view_folds::ViewFolds {
+            folds,
+            anchors: fold_anchors,
+            rev: fold_rev,
+        };
         match ex {
             Ex::BufferDelete { force } => self.ex_bdelete(force),
             // `:wa` / `:wqa` / `:xa`: write every modified buffer with a file (a terminal has none to write).
@@ -700,11 +709,11 @@ impl Session {
             }
             // F-007 window commands: split the focused window onto the same buffer, or close it.
             Ex::Split => {
-                ws.split(SplitDir::Horizontal);
+                view_folds.split(ws, SplitDir::Horizontal);
                 status.echo("window split");
             }
             Ex::VSplit => {
-                ws.split(SplitDir::Vertical);
+                view_folds.split(ws, SplitDir::Vertical);
                 status.echo("window vsplit");
             }
             Ex::Only => self.ex_only(),

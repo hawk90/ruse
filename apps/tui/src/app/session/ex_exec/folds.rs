@@ -20,7 +20,7 @@ impl Session {
             ..
         } = self;
         let (a, b) = ws.resolve_range(range);
-        let fv = folds.entry(ws.focused_buffer()).or_default();
+        let fv = folds.entry(ws.focused_view()).or_default();
         if !crate::folds::op_range(fv, a.max(1) - 1, b.max(1) - 1, open, recursive) {
             status.error("E490: No fold found");
         }
@@ -42,7 +42,7 @@ impl Session {
             ..
         } = self;
         let (a, b) = ws.resolve_range(range);
-        let fv = crate::folds::for_buffer(folds, ws.focused_buffer());
+        let fv = crate::folds::for_view(folds, ws.focused_view());
         let marked: Vec<usize> = (a.max(1)..=b)
             .filter(|&l| crate::folds::closed_range(fv, l - 1).is_some() == closed)
             .collect();
@@ -65,7 +65,7 @@ impl Session {
             return;
         }
         let (a, b) = ws.resolve_range(range);
-        let fv = folds.entry(buf).or_default();
+        let fv = folds.entry(ws.focused_view()).or_default();
         crate::folds::insert_closed_fold(fv, a.max(1) - 1, b.max(1) - 1);
     }
 }

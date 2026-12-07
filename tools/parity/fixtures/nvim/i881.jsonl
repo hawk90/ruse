@@ -1,0 +1,13 @@
+# #881 (RFC-0037 slice 1): folds belong to the window. A split copies the folds with their open/closed state,
+# then each window folds alone, and an edit through one window moves or deletes the other window's manual
+# folds. The oracle records the CURRENT window's folds, so each fixture ends in the window it observes.
+{"name": "fold_win_issue_repro", "lines": ["1", "2", "3", "4"], "keys": ":split<CR>zfj<C-w>wjx", "folds": true}
+{"name": "fold_win_split_copies_state", "lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "keys": ":2,3fold<CR>:6,8fold<CR>6Gzo:split<CR>", "folds": true}
+{"name": "fold_win_zo_other_window", "lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "keys": ":2,3fold<CR>:split<CR>2Gzo<C-w>w", "folds": true}
+{"name": "fold_win_zE_other_window", "lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "keys": ":2,3fold<CR>:split<CR>zE<C-w>w", "folds": true}
+{"name": "fold_win_edit_moves_other", "lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "keys": ":5,7fold<CR>:split<CR>zEggdd<C-w>w", "folds": true}
+{"name": "fold_win_delete_drops_other", "lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "keys": ":5,7fold<CR>:split<CR>5Gzo3dd<C-w>w", "folds": true}
+{"name": "fold_win_split_bar_edit", "lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "keys": ":5,7fold<CR>:split | 1d<CR>", "folds": true}
+{"name": "fold_win_split_bar_edit_other", "lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "keys": ":5,7fold<CR>:split | 1d<CR><C-w>w", "folds": true}
+{"name": "fold_win_buffer_roundtrip", "lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "keys": ":2,3fold<CR>:6,8fold<CR>6Gzo:enew<CR>:b#<CR>", "folds": true}
+{"name": "fold_win_split_buffer_roundtrip", "lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "keys": ":2,3fold<CR>:split<CR>zE:6,8fold<CR>:enew<CR>:b#<CR>", "folds": true}

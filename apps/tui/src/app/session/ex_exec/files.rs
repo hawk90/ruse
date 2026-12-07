@@ -233,6 +233,9 @@ impl Session {
                 ws, files, status, ..
             },
             highlighters,
+            folds,
+            fold_anchors,
+            fold_rev,
             ..
         } = self;
         let mut then_run = None;
@@ -241,7 +244,13 @@ impl Session {
         match crate::app::ex_more::find_in_path(&name, current.as_deref()) {
             Some(found) => {
                 if split {
-                    ws.split(SplitDir::Horizontal);
+                    // The new window starts with the current one's folds (RFC-0037).
+                    crate::app::session::view_folds::ViewFolds {
+                        folds,
+                        anchors: fold_anchors,
+                        rev: fold_rev,
+                    }
+                    .split(ws, SplitDir::Horizontal);
                 }
                 let spec = EditSpec {
                     file: Some(found),

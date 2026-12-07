@@ -515,10 +515,11 @@ pub fn summary(fold: &Fold, first_line: &str) -> String {
     }
 }
 
-/// The folds of buffer `id`: the session keeps them per buffer, and a buffer with none has an empty list.
-pub(crate) fn for_buffer(
-    folds: &std::collections::HashMap<ruse_core::DocumentId, Vec<Fold>>,
-    id: ruse_core::DocumentId,
+/// The folds of View `id`: the session keeps them per View (RFC-0037), and a View with none has an empty
+/// list.
+pub(crate) fn for_view(
+    folds: &std::collections::HashMap<ruse_core::ViewId, Vec<Fold>>,
+    id: ruse_core::ViewId,
 ) -> &[Fold] {
     folds.get(&id).map_or(&[][..], Vec::as_slice)
 }

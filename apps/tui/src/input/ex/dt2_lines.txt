@@ -199,6 +199,7 @@ $r ins.txt
 10 sbr=+
 1<
 1d
+1d | split
 1d|1d
 1d|undo
 1k>
@@ -444,6 +445,8 @@ $r ins.txt
 5&
 5,/b/d
 5,6fold
+5,7d
+5,7fold
 5d
 5d 2
 5dp
@@ -451,7 +454,9 @@ $r ins.txt
 5k>
 5s/\n//
 5t1
+6,8fold
 7
+7,9fold
 9
 9,2d
 99!tr a-z A-Z
@@ -519,6 +524,7 @@ bu 2
 buffer 0
 buffer 5
 buffers
+bwipeout!
 bx
 ca
 cd
@@ -1808,6 +1814,7 @@ sortn
 sort|1d
 sort|d
 split
+split | 1d
 st
 st!
 star

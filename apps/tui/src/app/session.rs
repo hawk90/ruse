@@ -13,7 +13,7 @@ use crossterm::terminal as ct_terminal;
 
 use ruse_core::{
     BytePos, CaretGravity, Command, DocumentId, EditorOption, ExCmd, ExOutcome, GroupKind, Mode,
-    OpenKind, SplitDir, Trace, TransactionOrigin, Workspace,
+    OpenKind, SplitDir, Trace, TransactionOrigin, ViewId, Workspace,
 };
 
 use crate::app::dispatch::{
@@ -185,19 +185,23 @@ pub(crate) struct Session {
     term: TermInfo,
     /// The armed session key prefix, if any (`C-w`, `z`, `zf`, `[`/`]`, `CTRL-\`).
     prefix: Prefix,
-    /// Folds, keyed by buffer (per-buffer, not per-window). Closed folds collapse in render; the cursor/scroll
-    /// skip them. Under `foldmethod=manual` (default) edits shift/drop them; under `foldmethod=indent` (slice 3)
-    /// they are RECOMPUTED from indentation on edit.
-    pub(crate) folds: HashMap<DocumentId, Vec<crate::folds::Fold>>,
-    /// The line anchors that carry each buffer's manual folds through its edits (#819).
-    fold_anchors: HashMap<DocumentId, crate::folds::Anchored>,
-    /// Per-buffer `foldmethod` (default manual), `foldlevel` (default 0), `foldenable` (default true), and the
-    /// buffer revision the indent folds were last computed at (recompute when it changes). All frontend state
-    /// (folds never leak into core; INV-DOC-VIEW).
+    /// Folds, keyed by the View that shows them (RFC-0037, D-078: two windows on one buffer fold
+    /// independently, as in nvim). Closed folds collapse in render; the cursor/scroll skip them. Under
+    /// `foldmethod=manual` (default) edits shift/drop them; under `foldmethod=indent` they are RECOMPUTED
+    /// from indentation on edit. A split copies its source's ([`view_folds::ViewFolds::split`]); a
+    /// retired View's are dropped ([`view_folds::ViewFolds::retire`]).
+    pub(crate) folds: HashMap<ViewId, Vec<crate::folds::Fold>>,
+    /// The line anchors that carry each View's manual folds through the edits of its buffer (#819), made
+    /// through any window, also while the View is hidden (RFC-0037 Q2), with that buffer.
+    fold_anchors: HashMap<ViewId, (DocumentId, crate::folds::Anchored)>,
+    /// Per-buffer `foldmethod` (default manual), `foldlevel` (default 0) and `foldenable` (default true):
+    /// until RFC-0037 slice 3 (#2078) moves them into the window options, one value per buffer, which every
+    /// View of it reads. All frontend state (folds never leak into core; INV-DOC-VIEW).
     fold_method: HashMap<DocumentId, crate::input::FoldMethod>,
     foldlevel: HashMap<DocumentId, usize>,
     foldenable: HashMap<DocumentId, bool>,
-    fold_rev: HashMap<DocumentId, ruse_core::Revision>,
+    /// The buffer and revision each View's indent folds were last computed at (recompute when it changes).
+    fold_rev: HashMap<ViewId, (DocumentId, ruse_core::Revision)>,
     /// The key half of a Vim-profile Alt chord, delivered on the next turn after its `<Esc>` (#896).
     meta_tail: Option<KeyEvent>,
     /// Vim macros (D-055): `q{a-z}` records the raw keystroke stream into a register, `@{a-z}` replays it.
@@ -513,6 +517,7 @@ mod route;
 mod scroll;
 #[cfg(unix)]
 mod term_normal;
+mod view_folds;
 use cmdline_ctx::{sync_special_registers, ExCompletion};
 use commands::*;
 use disk_watch::*;

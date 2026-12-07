@@ -210,7 +210,7 @@ impl Session {
         // Tree-aware `=` (F-015): if the focused buffer has a live syntax tree, resolve the reindent
         // Over closed folds (#819): `j`/`k` count a fold as one line, an operator takes it whole, `o`/`p`
         // open and put past it. Before the tree-aware rewrite, which reads the cursor line `o` opens from.
-        let fv = crate::folds::for_buffer(folds, ed.ws.focused_buffer());
+        let fv = crate::folds::for_view(folds, ed.ws.focused_view());
         let Some(cmd) = crate::app::fold_cmds::prepare(
             cmd,
             &mut ed.ws,
@@ -262,7 +262,7 @@ impl Session {
         }
         // 'foldopen': a search, a horizontal move, a mark, undo… open the fold the cursor lands in.
         if opens_fold {
-            if let Some(fv) = folds.get_mut(&ed.ws.focused_buffer()) {
+            if let Some(fv) = folds.get_mut(&ed.ws.focused_view()) {
                 let pane = ed.ws.focused();
                 crate::folds::open_at(
                     fv,
