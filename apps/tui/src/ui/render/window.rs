@@ -657,9 +657,9 @@ pub(crate) fn paint_pane(
     paint_window(cur, rect, &p, out_images);
 }
 
-/// What the frame paints into every window: each shown buffer's faces, conceal, signs and diagnostic
-/// underline, painted in every pane on it (#1003); the focused pane's search matches, reveal line and
-/// virtual blocks; each window's own folds; and the per-window layout.
+/// What the frame paints into every window: each shown buffer's faces, conceal, signs, diagnostic
+/// underline and virtual blocks, painted in every pane on it (#1003); the focused pane's search matches
+/// and reveal line; each window's own folds; and the per-window layout.
 pub(super) struct Focused<'a> {
     pub(super) ws: &'a Workspace,
     /// One per distinct buffer on screen; a pane finds its own through `panes[i].doc`.
@@ -886,12 +886,9 @@ pub(super) fn paint_windows(
         // The focused pane also paints the `:s///c` confirm match / incsearch+hlsearch matches (F-009
         // #1) in reverse video, on top of any live Visual selection.
         let hl: &[(usize, usize)] = if focused { f.focus_hl } else { &[] };
-        // Virtual blocks (image placeholders) paint into the focused pane only (F-031 slice 3a): only its
-        // scroll counts their rows (#820).
-        let pane_virt: &[highlight::VirtLine] = match doc {
-            Some(d) if focused => d.virt_lines,
-            _ => &[],
-        };
+        // Virtual blocks (image placeholders) paint into every pane on the buffer (F-031 slice 3a), whose
+        // scroll counted their rows (#820, #1003).
+        let pane_virt: &[highlight::VirtLine] = doc.map_or(&[], |d| d.virt_lines);
         // Folds are per View: every pane collapses its own (RFC-0037 slice 2; F-007 carve-out).
         let (pane_folds, pane_fold_index): (&[crate::folds::Fold], _) = match decor {
             Some(d) => (d.folds, d.fold_index),

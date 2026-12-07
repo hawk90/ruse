@@ -367,9 +367,11 @@ animated images; a Unicode half-block preview rung.
 Scrolling moves the placeholder cells with the same `top` the cell renderer uses (§8.8), so image and text move in
 lockstep, and a scrolled-off block paints no cells.
 
-Multi-pane: a placement belongs to the focused pane's view (like conceal/virt today); an image in a
-non-focused pane is not placed in slice 3b-2 (its block shows the placeholder). Per-pane placement is a
-follow-up when a real second pane shows the same image. Today an unfocused pane paints no block at all (#1003).
+Multi-pane (#1003): every window paints its buffer's image blocks, and its scroll counts their rows (the
+second scroll pass of #820 runs for every window, each buffer queried once). Each window places its own
+images. The Kitty image id hashes the path together with the placement's `cols x rows` cell box, so two windows
+of different widths, or a resize, get one placement per size, each named by its own placeholder colour: one
+transmit per distinct size, and the tmux-safe fg-colour id encoding is unchanged.
 
 ### 8.8 Positioning via Unicode placeholders (the tmux-correct method — slice 3b-2c)
 

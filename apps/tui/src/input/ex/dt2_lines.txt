@@ -618,6 +618,7 @@ e ++bin
 e ++enc=latin1 {}
 e ++ff=mac
 e golden_absent.md
+e golden_absent.txt
 e src/main.rs
 e x | wri<Tab><Home>s/^/<End>/
 e zq613a

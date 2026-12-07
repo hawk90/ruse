@@ -546,15 +546,12 @@ impl Session {
                 }
             })
             .collect();
-        let virt_lines = self
-            .highlighters
-            .get(&focused_id)
-            .map_or(&[][..], |h| h.current().1);
         // F-031 3b-2c: each visible image's pixel dimensions so render can size it to its natural aspect
-        // and centre it. Only when graphics are on, and only regular files, read once while unchanged.
+        // and centre it, in every window (#1003). Only when graphics are on, and only regular files, read
+        // once while unchanged.
         let graphics_on = state.graphics.is_some();
         let image_dims = match state.graphics {
-            Some(files) => read_image_dims(true, virt_lines, files),
+            Some(files) => read_image_dims(true, docs.iter().flat_map(|d| d.virt_lines), files),
             None => HashMap::new(),
         };
         // The wildmenu and `c_CTRL-D` listing belong to the engine's own `:` line (#613).
@@ -1002,16 +999,16 @@ pub(super) fn visible_byte_range(
 /// Each on-screen virtual image's pixel dimensions from its PNG IHDR, so the renderer can size it to its
 /// natural aspect. Only when the terminal is graphics-capable; a missing, non-regular or invalid file is
 /// skipped and keeps its placeholder. `files` reads each path once while it is unchanged (#1920).
-fn read_image_dims(
+fn read_image_dims<'a>(
     has_graphics: bool,
-    virt_lines: &[highlight::VirtLine],
+    virt_lines: impl IntoIterator<Item = &'a highlight::VirtLine>,
     files: &mut crate::image_files::ImageFiles,
 ) -> HashMap<String, (u32, u32)> {
     if !has_graphics {
         return HashMap::new();
     }
     virt_lines
-        .iter()
+        .into_iter()
         .filter_map(|v| {
             let p = v.path.as_ref()?;
             files.dims(p).map(|d| (p.clone(), d))
@@ -1041,6 +1038,7 @@ mod visible_range_tests {
         let pane = |folds: &[crate::folds::Fold]| super::super::PaneFrame {
             view: ws.focused_view(),
             fold_index: crate::folds::FoldIndex::new(folds),
+            virt_rows: Vec::new(),
         };
         let open = visible_byte_range(&ws, &rects, &idx, text.len(), &[pane(&[])]);
         assert_eq!(open, 0..line(6), "five rows and one more line");

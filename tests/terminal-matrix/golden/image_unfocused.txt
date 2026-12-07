@@ -1,0 +1,22 @@
+00|Pics
+01|
+02|🖼 a cat
+03|──────────────────────────────
+04|after
+05|──────────────────────────────
+06|
+07|~
+08|~
+09|~
+10|NORMAL  <absent.txt  [win 2/2]
+11|:e golden_absent.txt
+caret 6,0
+styles
+  a: fg=Yellow bold
+  b: fg=DarkGrey
+00|aaaa
+02|bbbbbbb
+03|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+07|b
+08|b
+09|b

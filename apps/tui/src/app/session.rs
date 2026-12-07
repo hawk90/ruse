@@ -107,6 +107,9 @@ pub(crate) struct FrameCtx {
 pub(crate) struct PaneFrame {
     pub(crate) view: ViewId,
     pub(crate) fold_index: crate::folds::FoldIndex,
+    /// `(after_line, rows)` of the image blocks its buffer's highlighter finds in view, which its scroll
+    /// counts (#820, every window since #1003); filled between the two scroll passes.
+    pub(crate) virt_rows: Vec<(usize, usize)>,
 }
 
 /// What the caller's loop does after a key: keep going, or end the session.

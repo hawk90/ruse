@@ -132,13 +132,16 @@ pub fn wrap_tmux(escape: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A stable image id from its source path — a hash, so re-opening the same file reuses the Kitty id.
-/// Masked to 24 bits (forced non-zero) so the id fits exactly in a placeholder cell's fg RGB colour
-/// (F-031 slice 3b-2c Unicode placeholders).
-pub fn image_id(path: &str) -> ImageId {
+/// A stable image id from its source path and the `cols x rows` cell box it is placed in — a hash, so
+/// re-opening the same file at the same size reuses the Kitty id. The size is part of it because a virtual
+/// placement has one box: two windows of different widths, or a resize, show one image at two sizes, and
+/// each needs its own placement for its placeholder cells to name (#1003). Masked to 24 bits (forced
+/// non-zero) so the id fits exactly in a placeholder cell's fg RGB colour (F-031 slice 3b-2c Unicode
+/// placeholders), which passes through tmux.
+pub fn image_id(path: &str, cols: u16, rows: u16) -> ImageId {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    path.hash(&mut h);
+    (path, cols, rows).hash(&mut h);
     ((h.finish() as u32) & 0x00FF_FFFF) | 1
 }
 
@@ -233,7 +236,7 @@ pub fn graphics_pass<W: std::io::Write>(
     // (tmux would otherwise swallow them) but are sent once per image, not per frame.
     let apc = |bytes: Vec<u8>| if tmux { wrap_tmux(&bytes) } else { bytes };
     for (path, at) in images {
-        let id = image_id(path);
+        let id = image_id(path, at.cols, at.rows);
         if resident.contains(&id) {
             continue; // already transmitted + virtually placed; the painted cells drive display
         }
@@ -386,5 +389,37 @@ mod tests {
             buf.windows(3).any(|w| w == b"U=1"),
             "virtual placement carried"
         );
+    }
+
+    /// #1003: one image shown at two sizes (two windows of different widths, or a resize) gets one id per
+    /// size, so each size is transmitted and placed once and its placeholder cells name its own placement.
+    #[test]
+    fn two_sizes_of_one_image_get_two_placements() {
+        let (a, b) = (image_id("x.png", 20, 8), image_id("x.png", 10, 8));
+        assert_ne!(a, b, "one id per size");
+        assert_eq!(a, image_id("x.png", 20, 8), "the same size keeps its id");
+        assert_ne!(image_id("x.png", 20, 8), image_id("x.png", 20, 4));
+        assert!(a & !0x00FF_FFFF == 0 && a != 0, "fits a placeholder colour");
+        let place = |cols| Placement {
+            row: 0,
+            col: 0,
+            cols,
+            rows: 8,
+        };
+        let mut resident = HashSet::new();
+        let mut buf = Vec::new();
+        graphics_pass(
+            &mut buf,
+            &[("x.png".into(), place(20)), ("x.png".into(), place(10))],
+            &mut resident,
+            false,
+            |_| Some(vec![1, 2, 3]),
+        )
+        .unwrap();
+        let s = String::from_utf8_lossy(&buf);
+        assert_eq!(s.matches("a=t").count(), 2, "each size transmitted");
+        assert!(s.contains(&format!("a=p,U=1,i={a},c=20,r=8")));
+        assert!(s.contains(&format!("a=p,U=1,i={b},c=10,r=8")));
+        assert_eq!(resident.len(), 2);
     }
 }
