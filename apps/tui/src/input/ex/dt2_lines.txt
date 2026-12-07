@@ -228,6 +228,7 @@ $r ins.txt
 2,1d|2d
 2,1d|3d
 2,1d|3d<C-v>
+2,20fold
 2,3!echo x
 2,3!printf 'q\nr\ns\n'
 2,3!sleep 30

@@ -3,24 +3,48 @@
 //! The frame entry points themselves live here too (#1496): [`Session::pre_frame`],
 //! [`Session::post_render`], the poll timeout, the status-line flags and the fold invariant check.
 
-use super::normal_keys::focused_folds;
 use super::{
     action_picker, confirm_prompt, journal_outcome, line_index, persist, recover, ref_picker,
     run_ex, scrolloff_for, viewport, window_rects, DocumentId, Editing, FrameCtx, Mode, Overlay,
-    PaneLines, PaneText, Rect, ScrollValid, Session, WinView,
+    PaneFrame, PaneLines, PaneText, Rect, ScrollValid, Session, WinView,
 };
 
 impl Session {
-    /// Fold reconcile (per frame), for the focused View (RFC-0037: folds are per View): (0) drop the folds
-    /// of retired Views, and give a View that shows its buffer for the first time a copy of another
-    /// window's on it; (a) carry manual folds through the edits since the View was last reconciled by their
-    /// line anchors (#819), edits made through any window included; (b) in Insert and Replace mode open the
-    /// folds holding the cursor line, as nvim does when Insert starts ("the cursor line is never folded").
-    /// The cursor may rest inside a closed fold otherwise; it paints on the fold's summary row.
-    pub(super) fn reconcile_folds(&mut self, revision: ruse_core::Revision, snapshot: &[u8]) {
+    /// The line index of each buffer a window shows besides the focused one (#1182), rebuilt only on its
+    /// own edits, and dropped once no window shows it. Before the fold reconcile, which reads every shown
+    /// View's buffer through it (RFC-0037 slice 2).
+    pub(super) fn refresh_pane_indexes(&mut self) {
+        let Session {
+            ed: Editing { ws, .. },
+            pane_idx,
+            ..
+        } = self;
+        let focus_buf = ws.focused_buffer();
+        for i in 0..ws.window_count() {
+            let p = ws.pane(i);
+            if p.view.doc() != focus_buf {
+                pane_idx.refresh(p.view.doc(), p.doc.revision(), p.doc.bytes());
+            }
+        }
+        pane_idx.retain(|d| {
+            d != focus_buf && (0..ws.window_count()).any(|i| ws.pane(i).view.doc() == d)
+        });
+    }
+
+    /// Fold reconcile (per frame), for every View a window shows (RFC-0037: folds are per View, and every
+    /// pane paints and scrolls with its own): (0) drop the folds of retired Views, and give the focused
+    /// View, when it shows its buffer for the first time, a copy of another window's on it; (a) carry each
+    /// shown View's manual folds through the edits since it was last reconciled by their line anchors
+    /// (#819), edits made through any window included, or recompute its indent folds when its buffer
+    /// changed; (b) in Insert and Replace mode open the folds holding the focused cursor line, as nvim does
+    /// when Insert starts ("the cursor line is never folded"). The cursor may rest inside a closed fold
+    /// otherwise; it paints on the fold's summary row. A hidden View is brought up to date when it is
+    /// shown again, or copied.
+    pub(super) fn reconcile_folds(&mut self) {
         let Session {
             ed: Editing { ws, .. },
             line_idx,
+            pane_idx,
             folds,
             fold_anchors,
             fold_method,
@@ -35,51 +59,97 @@ impl Session {
             rev: fold_rev,
         };
         vf.retire(ws);
-        let vid = ws.focused_view();
-        vf.adopt(ws, vid);
-        let buf = ws.focused_buffer();
-        let indent = fold_method.get(&buf).copied() == Some(crate::input::FoldMethod::Indent);
-        if indent {
-            // Indent folds are DERIVED: recompute from indentation whenever the buffer content changed
-            // (revision bump), then apply the foldlevel/foldenable rule. This resets any per-fold
-            // za/zo/zc toggle on edit — an honest first slice; foldlevel drives closed state between
-            // edits (zr/zm/zR/zM and :set foldlevel re-apply immediately, below).
-            if fold_rev.get(&vid) != Some(&(buf, revision)) {
-                let view = &ws.focused().view;
-                let mut computed =
-                    crate::folds::compute_indent_folds(snapshot, view.tabs(), view.shift_width());
-                let en = foldenable.get(&buf).copied().unwrap_or(true);
-                let fdl = if en {
-                    foldlevel.get(&buf).copied().unwrap_or(0)
-                } else {
-                    usize::MAX // foldenable off ⇒ nothing closed
+        let focused = ws.focused_view();
+        vf.adopt(ws, focused);
+        let focus_buf = ws.focused_buffer();
+        for i in 0..ws.window_count() {
+            let vid = ws.window_view(i);
+            let (buf, revision, tabs, sw) = {
+                let p = ws.pane(i);
+                (
+                    p.view.doc(),
+                    p.doc.revision(),
+                    p.view.tabs(),
+                    p.view.shift_width(),
+                )
+            };
+            // The buffer's line index at its current revision: refreshed for the focused buffer and, by
+            // `refresh_pane_indexes`, for the others.
+            let idx = if buf == focus_buf {
+                &*line_idx
+            } else if let Some(ix) = pane_idx.get(buf, revision) {
+                ix
+            } else {
+                continue;
+            };
+            let indent = fold_method.get(&buf).copied() == Some(crate::input::FoldMethod::Indent);
+            if indent {
+                // Indent folds are DERIVED: recompute from indentation whenever the buffer content changed
+                // (revision bump), then apply the foldlevel/foldenable rule. This resets any per-fold
+                // za/zo/zc toggle on edit — an honest first slice; foldlevel drives closed state between
+                // edits (zr/zm/zR/zM and :set foldlevel re-apply immediately, below).
+                if fold_rev.get(&vid) != Some(&(buf, revision)) {
+                    let Some(doc) = ws.document(buf) else {
+                        continue;
+                    };
+                    let mut computed = crate::folds::compute_indent_folds(doc.bytes(), tabs, sw);
+                    let en = foldenable.get(&buf).copied().unwrap_or(true);
+                    let fdl = if en {
+                        foldlevel.get(&buf).copied().unwrap_or(0)
+                    } else {
+                        usize::MAX // foldenable off ⇒ nothing closed
+                    };
+                    crate::folds::apply_foldlevel(&mut computed, fdl);
+                    folds.insert(vid, computed);
+                    fold_rev.insert(vid, (buf, revision));
+                }
+                // Derived folds need no anchors; manual ones made before `:set fdm=indent` lose theirs.
+                if let Some((_, mut a)) = fold_anchors.remove(&vid) {
+                    if let Some(doc) = ws.document_mut(buf) {
+                        a.release(doc);
+                    }
+                }
+            } else if let Some(fv) = folds.get_mut(&vid) {
+                // Manual folds are NOT recomputed: their anchors carry them through the edits.
+                let (_, a) = fold_anchors
+                    .entry(vid)
+                    .or_insert_with(|| (buf, Default::default()));
+                let Some(doc) = ws.document(buf) else {
+                    continue;
                 };
-                crate::folds::apply_foldlevel(&mut computed, fdl);
-                folds.insert(vid, computed);
-                fold_rev.insert(vid, (buf, revision));
-            }
-            // Derived folds need no anchors; manual ones made before `:set fdm=indent` lose theirs.
-            if let Some((_, mut a)) = fold_anchors.remove(&vid) {
-                a.release(ws.focused_doc_mut());
-            }
-        } else if let Some(fv) = folds.get_mut(&vid) {
-            // Manual folds are NOT recomputed: their anchors carry them through the edits.
-            let (_, a) = fold_anchors
-                .entry(vid)
-                .or_insert_with(|| (buf, Default::default()));
-            a.follow(ws.focused().doc, fv, |o| line_idx.line_of(o));
-            if !a.current(revision, fv) {
-                a.anchor(ws.focused_doc_mut(), fv, |l| line_idx.nth_line_start(l));
+                a.follow(doc, fv, |o| idx.line_of(o));
+                if !a.current(revision, fv) {
+                    if let Some(doc) = ws.document_mut(buf) {
+                        a.anchor(doc, fv, |l| idx.nth_line_start(l));
+                    }
+                }
             }
         }
         if matches!(
             ws.focused().view.mode(),
             Mode::Insert | Mode::Replace | Mode::VirtualReplace
         ) {
-            if let Some(fv) = folds.get_mut(&vid) {
+            if let Some(fv) = folds.get_mut(&focused) {
                 crate::folds::open_at(fv, line_idx.line_of(ws.focused().view.cursor().0));
             }
         }
+    }
+
+    /// Each window's [`PaneFrame`] for this frame: its View and the index of its closed folds, built once
+    /// after the reconcile, which the scroll passes, the highlight range and the paint all read.
+    pub(super) fn pane_frames(&self) -> Vec<PaneFrame> {
+        (0..self.ed.ws.window_count())
+            .map(|i| {
+                let view = self.ed.ws.window_view(i);
+                PaneFrame {
+                    view,
+                    fold_index: crate::folds::FoldIndex::new(crate::folds::for_view(
+                        &self.folds,
+                        view,
+                    )),
+                }
+            })
+            .collect()
     }
 
     /// Crash-rescue store + recovery journal cover EVERY recoverable buffer, not just the focused one
@@ -205,6 +275,7 @@ impl Session {
         cols: u16,
         term_rows: u16,
         focus_virt: &[(usize, usize)],
+        panes: &[PaneFrame],
     ) -> (u16, Vec<Rect>, Vec<WinView>) {
         let global_so = self.scrolloff;
         let Session {
@@ -222,23 +293,11 @@ impl Session {
         let rects = window_rects(cols, text_rows, ws.window_count(), ws.split_dir());
         let has_signs = !lsp.diagnostics_for(ws.focused_buffer()).is_empty();
         let focus_buf = ws.focused_buffer();
-        // The other buffers the windows show keep their own line index, rebuilt on their own edits only.
-        for i in 0..ws.window_count() {
-            let p = ws.pane(i);
-            if p.view.doc() != focus_buf {
-                pane_idx.refresh(p.view.doc(), p.doc.revision(), p.doc.bytes());
-            }
-        }
-        pane_idx.retain(|d| {
-            d != focus_buf && (0..ws.window_count()).any(|i| ws.pane(i).view.doc() == d)
-        });
         let mut wins = Vec::with_capacity(rects.len());
         for (i, rect) in rects.iter().enumerate() {
-            let pane_folds: &[crate::folds::Fold] = if i == ws.focus() {
-                focused_folds(folds, ws)
-            } else {
-                &[]
-            };
+            // Each window scrolls over its own View's folds (RFC-0037 slice 2).
+            let pane = &panes[i];
+            let pane_folds = crate::folds::for_view(folds, pane.view);
             let (win, top, leftcol, skipcol) = place_window(
                 ws.pane(i),
                 Window {
@@ -247,6 +306,7 @@ impl Session {
                     rect,
                     signs: has_signs,
                     folds: pane_folds,
+                    fold_index: &pane.fold_index,
                     virt: if i == ws.focus() { focus_virt } else { &[] },
                     global_so,
                     scroll_valid: *scroll_valid,
@@ -274,6 +334,8 @@ struct Window<'a> {
     rect: &'a Rect,
     signs: bool,
     folds: &'a [crate::folds::Fold],
+    /// The index of `folds`' closed folds, built once for the frame.
+    fold_index: &'a crate::folds::FoldIndex,
     /// `(after_line, rows)` of the image blocks the window shows (only the focused one has them).
     virt: &'a [(usize, usize)],
     /// The global `'scrolloff'` (a window-local value overrides it).
@@ -319,7 +381,7 @@ fn place_window(
         text,
         win: &win,
         folds: w.folds,
-        fold_index: &crate::folds::FoldIndex::new(w.folds),
+        fold_index: w.fold_index,
         virt: w.virt,
         height,
     };
@@ -416,13 +478,14 @@ impl Session {
         revision: ruse_core::Revision,
         snapshot: &[u8],
         rects: &[Rect],
+        panes: &[PaneFrame],
     ) -> Vec<(usize, usize)> {
         let visible = super::event_loop::visible_byte_range(
             &self.ed.ws,
             rects,
             &self.line_idx,
             snapshot.len(),
-            focused_folds(&self.folds, &self.ed.ws),
+            panes,
         );
         let Some(h) = self
             .highlighters
@@ -438,16 +501,20 @@ impl Session {
             .collect()
     }
 
-    /// Panic unless the focused View's folds are well formed over its buffer (in range; a manual set flat,
+    /// Panic unless every shown View's folds are well formed over its buffer (in range; a manual set flat,
     /// an indent set nested), every fold-state key names a live View (RFC-0037: the retire pass), and every
-    /// manual fold anchor is live in its document — the fold part of the invariant walker (#906). Only the
-    /// focused View's folds are reconciled each frame, so only they are checked against their text.
+    /// manual fold anchor is live in its document — the fold part of the invariant walker (#906). The shown
+    /// Views are reconciled each frame; a hidden View's folds are checked against their text once shown.
     pub(crate) fn assert_fold_invariants(&self) {
-        let buf = self.ed.ws.focused_buffer();
-        if let Some(fv) = self.folds.get(&self.ed.ws.focused_view()) {
-            let lines = crate::app::dispatch::line_count(self.ed.ws.focused().doc.bytes());
-            let manual = self.fold_method.get(&buf) != Some(&crate::input::FoldMethod::Indent);
-            crate::folds::assert_invariants(fv, lines, manual);
+        let ws = &self.ed.ws;
+        for i in 0..ws.window_count() {
+            let p = ws.pane(i);
+            if let Some(fv) = self.folds.get(&ws.window_view(i)) {
+                let lines = crate::app::dispatch::line_count(p.doc.bytes());
+                let manual =
+                    self.fold_method.get(&p.view.doc()) != Some(&crate::input::FoldMethod::Indent);
+                crate::folds::assert_invariants(fv, lines, manual);
+            }
         }
         for vid in self.folds.keys().chain(self.fold_anchors.keys()) {
             assert!(
@@ -495,27 +562,30 @@ impl Session {
         // lookups below are O(log n), not an O(buffer) newline scan. MVP splits share this one buffer.
         self.line_idx
             .refresh_for(self.ed.ws.focused_buffer(), revision, &snapshot);
-        self.reconcile_folds(revision, &snapshot);
+        self.refresh_pane_indexes();
+        self.reconcile_folds();
+        let panes = self.pane_frames();
         self.publish_rescue();
         self.follow_confirm();
-        let (text_rows, rects, mut wins) = self.scroll_windows(cols, term_rows, &[]);
+        let (text_rows, rects, mut wins) = self.scroll_windows(cols, term_rows, &[], &panes);
         // Image blocks push the lines below them down, but the highlighter finds them only within a
         // viewport, which the scroll above just chose (#820). Scroll again counting the blocks found there,
         // once. A language without blocks asks nothing; a Markdown or Org buffer with none in view asks the
         // query the paint makes anyway, for the same range, so the paint's is a cache hit.
         let virt = if paints {
-            self.focused_virt_rows(revision, &snapshot, &rects)
+            self.focused_virt_rows(revision, &snapshot, &rects, &panes)
         } else {
             Vec::new()
         };
         if !virt.is_empty() {
-            wins = self.scroll_windows(cols, term_rows, &virt).2;
+            wins = self.scroll_windows(cols, term_rows, &virt, &panes).2;
         }
         FrameCtx {
             revision,
             snapshot,
             rects,
             wins,
+            panes,
             cols,
             text_rows,
             rows: term_rows,

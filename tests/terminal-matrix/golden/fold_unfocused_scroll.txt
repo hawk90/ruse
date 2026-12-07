@@ -1,0 +1,18 @@
+00|line 1
+01|▸ 19 lines: line 2······
+02|line 21
+03|line 22
+04|line 23
+05|line 24
+06|────────────────────────
+07|line 36
+08|line 37
+09|line 38
+10|line 39
+11|line 40
+12|NORMAL  <ame]  [win 2/2]
+13|:2,20fold
+caret 11,0
+styles
+  a: fg=DarkGrey
+01|aaaaaaaaaaaaaaaaaaaaaaaa

@@ -97,6 +97,16 @@ pub(crate) struct FrameCtx {
     pub(crate) text_rows: u16,
     /// The screen's rows.
     pub(crate) rows: u16,
+    /// Each window's View and closed-fold index (index `i` is window `i`), built once in `pre_frame` after
+    /// the fold reconcile: the scroll passes, the highlight range and the paint read the same one.
+    pub(crate) panes: Vec<PaneFrame>,
+}
+
+/// What one window shows of its View this frame (RFC-0037 slice 2): the View, whose folds it paints and
+/// scrolls over, and the index of those folds' closed ranges.
+pub(crate) struct PaneFrame {
+    pub(crate) view: ViewId,
+    pub(crate) fold_index: crate::folds::FoldIndex,
 }
 
 /// What the caller's loop does after a key: keep going, or end the session.

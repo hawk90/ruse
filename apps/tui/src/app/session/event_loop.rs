@@ -1,7 +1,6 @@
 //! The event loop `run` drives (#1355): the start-up (journal offer, recovery prompt, config, the
 //! session), one frame per pass (pre-frame, paint, post-render) and the key read.
 
-use super::normal_keys::focused_folds;
 use super::{
     ct_terminal, event, graphics, highlight, io, line_index, persist, render, term_buffer,
     DocumentId, Event, FrameCtx, HashMap, HashSet, KeyEvent, KeyEventKind, PathBuf, Rect, Session,
@@ -413,7 +412,7 @@ impl Session {
             rects,
             &self.line_idx,
             snapshot.len(),
-            focused_folds(&self.folds, &self.ed.ws),
+            &frame.panes,
         );
         // Syntax highlighting is the FOCUSED buffer's own grammar (F-007): each file buffer has its own
         // highlighter in the registry; a scratch/no-file buffer has none, so it paints unhighlighted.
@@ -506,6 +505,15 @@ impl Session {
         self.pager.from_end = self.ed.status.shown_from_end();
         self.pager.nomore = !self.ui_opts.more;
         self.pager.wait = self.ui_opts.message_wait().is_some();
+        // Every window paints its own View's folds (RFC-0037 slice 2), indexed once in `pre_frame`.
+        let panes: Vec<crate::ui::render::PaneDecor<'_>> = frame
+            .panes
+            .iter()
+            .map(|pf| crate::ui::render::PaneDecor {
+                folds: crate::folds::for_view(&self.folds, pf.view),
+                fold_index: &pf.fold_index,
+            })
+            .collect();
         let input = crate::ui::render::FrameInput {
             ws: &self.ed.ws,
             cmd_line: cmd_line.map(|(pfx, t)| (pfx, t, cmd_caret)),
@@ -525,7 +533,7 @@ impl Session {
             completion: self.lsp.completion_view(),
             graphics_on,
             image_dims: &image_dims,
-            folds: focused_folds(&self.folds, &self.ed.ws),
+            panes: &panes,
             line_idx: &self.line_idx,
             pane_idx: &self.pane_idx,
             showmode: self.ui_opts.showmode,
@@ -876,10 +884,9 @@ pub(super) fn visible_byte_range(
     rects: &[Rect],
     line_idx: &line_index::LineIndex,
     buf_len: usize,
-    folds: &[crate::folds::Fold],
+    panes: &[super::PaneFrame],
 ) -> std::ops::Range<usize> {
     let focus_doc = ws.focused().view.doc();
-    let index = crate::folds::FoldIndex::new(folds);
     let (mut vis_start, mut vis_end) = (usize::MAX, 0usize);
     for (i, rect) in rects.iter().enumerate() {
         let p = ws.pane(i);
@@ -889,7 +896,11 @@ pub(super) fn visible_byte_range(
         let top = p.view.top();
         // One row per shown line (a wrapped line only shortens what shows), a closed fold one row.
         let rows = rect.h as usize + 1;
-        let end = if i == ws.focus() && index.any_closed() {
+        // Each pane over its own View's folds (RFC-0037 slice 2).
+        let index = panes
+            .get(i)
+            .map_or(crate::folds::FoldIndex::empty(), |p| &p.fold_index);
+        let end = if index.any_closed() {
             (0..rows).fold(top, |l, _| index.closed_range(l).map_or(l, |r| r.1) + 1)
         } else {
             top + rows
@@ -943,7 +954,11 @@ mod visible_range_tests {
             h: 5,
         }];
         let line = |l: usize| idx.nth_line_start(l);
-        let open = visible_byte_range(&ws, &rects, &idx, text.len(), &[]);
+        let pane = |folds: &[crate::folds::Fold]| super::super::PaneFrame {
+            view: ws.focused_view(),
+            fold_index: crate::folds::FoldIndex::new(folds),
+        };
+        let open = visible_byte_range(&ws, &rects, &idx, text.len(), &[pane(&[])]);
         assert_eq!(open, 0..line(6), "five rows and one more line");
         // Lines 1-20 closed: rows show 0, the fold, 21, 22, 23, then one more line (24).
         let fold = crate::folds::Fold {
@@ -952,7 +967,7 @@ mod visible_range_tests {
             closed: true,
             level: 1,
         };
-        let folded = visible_byte_range(&ws, &rects, &idx, text.len(), &[fold]);
+        let folded = visible_byte_range(&ws, &rects, &idx, text.len(), &[pane(&[fold])]);
         assert_eq!(folded, 0..line(25));
     }
 }

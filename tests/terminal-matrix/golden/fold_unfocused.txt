@@ -1,0 +1,18 @@
+00|▸ 2 lines: row 1········
+01|row 3
+02|row 4
+03|row 5
+04|row 6
+05|row 7
+06|────────────────────────
+07|row 1
+08|row 2
+09|row 3
+10|row 4
+11|row 5
+12|NORMAL  <ame]  [win 2/2]
+13|window split
+caret 7,0
+styles
+  a: fg=DarkGrey
+00|aaaaaaaaaaaaaaaaaaaaaaaa

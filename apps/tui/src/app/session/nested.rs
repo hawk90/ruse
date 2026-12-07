@@ -36,11 +36,7 @@ impl Session {
                     bytes: p.doc.bytes(),
                     idx,
                 };
-                let folds = if i == self.ed.ws.focus() {
-                    crate::folds::for_view(&self.folds, self.ed.ws.focused_view())
-                } else {
-                    &[]
-                };
+                let folds = crate::folds::for_view(&self.folds, self.ed.ws.window_view(i));
                 WinView::resolve(
                     p.view,
                     &self.ui_opts.display,
@@ -91,6 +87,7 @@ impl Session {
             snapshot,
             rects,
             wins,
+            panes: self.pane_frames(),
             cols: frame.cols,
             text_rows: frame.text_rows,
             rows: frame.rows,

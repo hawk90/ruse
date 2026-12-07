@@ -905,3 +905,31 @@ fn closing_a_window_drops_its_folds_and_keeps_the_others() {
     let h = folded(":split<CR>:enew<CR>:2,3fold<CR>:bwipeout!<CR>");
     assert_eq!(folds_shown(&h), Vec::<String>::new());
 }
+
+/// RFC-0037 slice 2: an edit in one window moves the other window's fold at once, without focusing it,
+/// and that window paints the fold on its new lines.
+#[test]
+fn an_edit_in_one_window_moves_the_unfocused_windows_fold_in_place() {
+    let mut h = Headless::with_size(ruse_tui::headless::Profile::Vim, &numbered(10), 30, 14);
+    h.keys(":5,7fold<CR>:split<CR>zEggdd");
+    h.assert_invariants();
+    let fold = h.window_folds(0);
+    assert_eq!(
+        fold.iter()
+            .map(|f| (f.start + 1, f.end + 1))
+            .collect::<Vec<_>>(),
+        [(4, 6)]
+    );
+    let screen = h.screen();
+    assert!(
+        screen
+            .lines()
+            .nth(3)
+            .is_some_and(|l| l.starts_with("03|▸ 3 lines: line5")),
+        "the top window paints its fold on line 4:\n{screen}"
+    );
+    assert!(
+        screen.lines().nth(7) == Some("07|line2"),
+        "the focused window has no fold:\n{screen}"
+    );
+}
