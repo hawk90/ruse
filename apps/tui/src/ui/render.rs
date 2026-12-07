@@ -133,7 +133,7 @@ pub(crate) struct FrameInput<'a> {
     pub(crate) diagnostics: &'a [crate::lsp::Diag],
     pub(crate) completion: Option<crate::app::lsp_coordinator::CompletionView<'a>>,
     pub(crate) graphics_on: bool,
-    pub(crate) image_dims: &'a std::collections::HashMap<String, (u32, u32)>,
+    pub(crate) image_info: &'a std::collections::HashMap<String, crate::image_files::ImageInfo>,
     /// What each window paints of its own View (index `i` is window `i`).
     pub(crate) panes: &'a [PaneDecor<'a>],
     pub(crate) line_idx: &'a crate::line_index::LineIndex,
@@ -177,7 +177,7 @@ pub(crate) struct DocDecor<'a> {
 pub(crate) struct PaintedFrame {
     pub(crate) screen: screen::Screen,
     pub(crate) caret: Caret,
-    pub(crate) images: Vec<(String, graphics::Placement)>,
+    pub(crate) images: Vec<graphics::ImageBlock>,
 }
 
 /// Paint and show one frame on the terminal: [`paint_frame`] at the terminal's size, then the flush of
@@ -188,7 +188,7 @@ pub(crate) fn render(
     pager: &mut crate::ui::message::Pager,
     shown: &mut Shown,
     sync: bool,
-) -> io::Result<Vec<(String, graphics::Placement)>> {
+) -> io::Result<Vec<graphics::ImageBlock>> {
     let frame = paint_frame(input, pager, terminal::size().unwrap_or((80, 24)));
     flush_frame(out, frame.screen, frame.caret, shown, sync)?;
     Ok(frame.images)
@@ -215,7 +215,7 @@ pub(crate) fn paint_frame(
         diagnostics,
         completion,
         graphics_on,
-        image_dims,
+        image_info,
         panes,
         line_idx,
         pane_idx,
@@ -236,7 +236,7 @@ pub(crate) fn paint_frame(
     let mut cur = screen::Screen::new(cols, rows);
     // The focused pane's visible image blocks (path + screen placement), returned for the graphics pass
     // that draws real pixels after the cell flush (F-031 slice 3b-2b).
-    let mut images: Vec<(String, graphics::Placement)> = Vec::new();
+    let mut images: Vec<graphics::ImageBlock> = Vec::new();
 
     let focus = ws.focused();
     let fbytes = focus.doc.bytes();
@@ -282,7 +282,7 @@ pub(crate) fn paint_frame(
         wins,
         terminals,
         graphics_on,
-        image_dims,
+        image_info,
     };
 
     // The focused buffer's concealed ranges, which the rows above its caret count as painted (#2087).

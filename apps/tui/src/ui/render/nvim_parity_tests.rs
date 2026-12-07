@@ -52,7 +52,7 @@ fn window_rows(
         signs: &[],
         visual: false,
         graphics_on: false,
-        image_dims: &dims,
+        image_info: &dims,
     };
     let mut scr = screen::Screen::new(w, h);
     let rect = Rect { x: 0, y: 0, w, h };

@@ -3,7 +3,7 @@
 //! (slice 3b-2b) does the file IO and writes the bytes. No `image` crate — Kitty decodes PNG itself
 //! (`f=100`), so we hand it the file's raw bytes. See docs/design/rich-rendering.md §8.3-8.7.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// Base64 (standard alphabet, padded) — the encoding Kitty payloads use. Hand-rolled to avoid a dep.
 pub fn base64(data: &[u8]) -> String {
@@ -32,7 +32,7 @@ pub fn base64(data: &[u8]) -> String {
     out
 }
 
-/// A resident image's id (stable per source — e.g. a hash of its path + mtime; assigned by the caller).
+/// A resident image's id: a hash of its file, the file's version and its cell box ([`image_id`]).
 pub type ImageId = u32;
 
 /// The base64 chunk size Kitty accepts per `APC` (payload is split into `m=1` continuations).
@@ -45,6 +45,17 @@ pub struct Placement {
     pub col: u16,
     pub cols: u16,
     pub rows: u16,
+}
+
+/// One image block a frame shows: the file, the version of it that was measured, the id its placeholder
+/// cells name ([`image_id`] of the three plus the box size) and where it sits.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ImageBlock {
+    pub path: String,
+    /// The file's version (its length and modification time) when the frame read its dimensions.
+    pub generation: u64,
+    pub id: ImageId,
+    pub at: Placement,
 }
 
 /// The `APC _G a=t` TRANSMIT command for a PNG image: `f=100` (PNG), `i=<id>`, base64 payload chunked at
@@ -74,6 +85,12 @@ pub fn transmit_png(id: ImageId, png: &[u8]) -> Vec<u8> {
         out.extend_from_slice(b"\x1b\\");
     }
     out
+}
+
+/// `a=d,d=I,i=<id>` — delete image `id`'s placements and free its data (uppercase `I`), for an image the
+/// resident registry evicts (#2101).
+pub fn delete_image(id: ImageId) -> Vec<u8> {
+    format!("\x1b_Ga=d,d=I,i={id},q=2\x1b\\").into_bytes()
 }
 
 /// `a=d,d=A` — delete ALL placements and free ALL images. Emitted on exit so no inline image is left
@@ -132,16 +149,19 @@ pub fn wrap_tmux(escape: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A stable image id from its source path and the `cols x rows` cell box it is placed in — a hash, so
-/// re-opening the same file at the same size reuses the Kitty id. The size is part of it because a virtual
-/// placement has one box: two windows of different widths, or a resize, show one image at two sizes, and
-/// each needs its own placement for its placeholder cells to name (#1003). Masked to 24 bits (forced
-/// non-zero) so the id fits exactly in a placeholder cell's fg RGB colour (F-031 slice 3b-2c Unicode
-/// placeholders), which passes through tmux.
-pub fn image_id(path: &str, cols: u16, rows: u16) -> ImageId {
+/// A stable image id from its source path, the file's version and the `cols x rows` cell box it is placed
+/// in — a hash, so re-opening the same file at the same size reuses the Kitty id. The version (`generation`,
+/// from the file's length and modification time) is part of it so a rewritten file gets a new id and is sent
+/// again rather than showing the old pixels (#838). The size is part of it because a virtual placement has
+/// one box: two windows of different widths, or a resize, show one image at two sizes, and each needs its
+/// own placement for its placeholder cells to name (#1003). Masked to 24 bits (forced non-zero) so the id
+/// fits exactly in a placeholder cell's fg RGB colour (F-031 slice 3b-2c Unicode placeholders), which passes
+/// through tmux. Two blocks on screen whose hashes collide in 24 bits would show one image for both; with a
+/// few dozen ids live the odds are around one in a hundred thousand, accepted rather than allocating ids.
+pub fn image_id(path: &str, generation: u64, cols: u16, rows: u16) -> ImageId {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (path, cols, rows).hash(&mut h);
+    (path, generation, cols, rows).hash(&mut h);
     ((h.finish() as u32) & 0x00FF_FFFF) | 1
 }
 
@@ -220,31 +240,132 @@ pub fn virtual_place(id: ImageId, cols: u16, rows: u16) -> Vec<u8> {
     format!("\x1b_Ga=p,U=1,i={id},c={cols},r={rows},q=2\x1b\\").into_bytes()
 }
 
+/// How many transmitted images the terminal keeps while none of them is on screen.
+pub const MAX_RESIDENT: usize = 32;
+/// How many bytes of transmitted image files the terminal keeps while they are off screen (64 MiB).
+pub const MAX_RESIDENT_BYTES: usize = 64 << 20;
+
+/// One transmitted image: the frame that last placed it and the size of the file sent.
+#[derive(Clone, Copy, Debug)]
+struct Sent {
+    last: u64,
+    bytes: usize,
+}
+
+/// The images transmitted to the terminal (#838, #2101), least recently placed first out. An image off
+/// screen stays sent, so scrolling it out and back does not send it again, until the registry holds more
+/// than its count or byte cap; then the least recently placed are freed with [`delete_image`]. An image
+/// placed in the current frame is never freed.
+#[derive(Debug)]
+pub struct Resident {
+    sent: HashMap<ImageId, Sent>,
+    frame: u64,
+    bytes: usize,
+    max_count: usize,
+    max_bytes: usize,
+}
+
+impl Default for Resident {
+    fn default() -> Self {
+        Resident::with_caps(MAX_RESIDENT, MAX_RESIDENT_BYTES)
+    }
+}
+
+impl Resident {
+    /// A registry that keeps at most `max_count` images and `max_bytes` bytes beyond those on screen.
+    pub fn with_caps(max_count: usize, max_bytes: usize) -> Resident {
+        Resident {
+            sent: HashMap::new(),
+            frame: 0,
+            bytes: 0,
+            max_count,
+            max_bytes,
+        }
+    }
+
+    /// Forget every image: the terminal's were deleted (suspend, exit).
+    pub fn clear(&mut self) {
+        self.sent.clear();
+        self.bytes = 0;
+    }
+
+    /// Whether image `id` is transmitted.
+    pub fn contains(&self, id: ImageId) -> bool {
+        self.sent.contains_key(&id)
+    }
+
+    /// How many images are transmitted.
+    pub fn len(&self) -> usize {
+        self.sent.len()
+    }
+
+    /// Whether no image is transmitted.
+    pub fn is_empty(&self) -> bool {
+        self.sent.is_empty()
+    }
+
+    /// The ids to free, least recently placed first, until the registry is within its caps. Only images
+    /// not placed in the current frame are candidates.
+    fn evict(&mut self) -> Vec<ImageId> {
+        let mut old: Vec<(u64, ImageId)> = self
+            .sent
+            .iter()
+            .filter(|(_, s)| s.last < self.frame)
+            .map(|(&id, s)| (s.last, id))
+            .collect();
+        old.sort_unstable();
+        let mut freed = Vec::new();
+        for (_, id) in old {
+            if self.sent.len() <= self.max_count && self.bytes <= self.max_bytes {
+                break;
+            }
+            if let Some(s) = self.sent.remove(&id) {
+                self.bytes -= s.bytes;
+                freed.push(id);
+            }
+        }
+        freed
+    }
+}
+
 /// The post-flush GRAPHICS PASS (§8.8, Unicode placeholders): TRANSMIT each visible image once and create
 /// its `U=1` VIRTUAL placement — nothing is drawn at the cursor. The image is shown by the placeholder CELLS
 /// `paint_pane` painted (which ride tmux's normal cell rendering, so pane offset + clipping are automatic).
-/// `read_png(path)` returns the file's bytes when it is a usable image (the caller bounds + verifies PNG); a
-/// path that fails to load is skipped (its placeholder cells then reference no image → a blank band).
+/// `read_png(block)` returns the file's bytes when it is a usable image of the block's version (the caller
+/// bounds + verifies PNG); a block that fails to load is skipped (its placeholder cells then reference no
+/// image → a blank band) and tried again next frame. Then the images over the registry's caps are freed.
 pub fn graphics_pass<W: std::io::Write>(
     out: &mut W,
-    images: &[(String, Placement)],
-    resident: &mut HashSet<ImageId>,
+    images: &[ImageBlock],
+    resident: &mut Resident,
     tmux: bool,
-    mut read_png: impl FnMut(&str) -> Option<Vec<u8>>,
+    mut read_png: impl FnMut(&ImageBlock) -> Option<Vec<u8>>,
 ) -> std::io::Result<()> {
     // The transmit + virtual-placement APCs carry NO position, so they need the tmux passthrough envelope
     // (tmux would otherwise swallow them) but are sent once per image, not per frame.
     let apc = |bytes: Vec<u8>| if tmux { wrap_tmux(&bytes) } else { bytes };
-    for (path, at) in images {
-        let id = image_id(path, at.cols, at.rows);
-        if resident.contains(&id) {
-            continue; // already transmitted + virtually placed; the painted cells drive display
+    resident.frame += 1;
+    let frame = resident.frame;
+    for block in images {
+        if let Some(sent) = resident.sent.get_mut(&block.id) {
+            sent.last = frame; // already transmitted + virtually placed; the painted cells drive display
+            continue;
         }
-        if let Some(png) = read_png(path) {
-            out.write_all(&apc(transmit_png(id, &png)))?;
-            out.write_all(&apc(virtual_place(id, at.cols, at.rows)))?;
-            resident.insert(id);
+        if let Some(png) = read_png(block) {
+            out.write_all(&apc(transmit_png(block.id, &png)))?;
+            out.write_all(&apc(virtual_place(block.id, block.at.cols, block.at.rows)))?;
+            resident.bytes += png.len();
+            resident.sent.insert(
+                block.id,
+                Sent {
+                    last: frame,
+                    bytes: png.len(),
+                },
+            );
         }
+    }
+    for id in resident.evict() {
+        out.write_all(&apc(delete_image(id)))?;
     }
     out.flush()
 }
@@ -252,6 +373,21 @@ pub fn graphics_pass<W: std::io::Write>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A block for `path` at version `generation`, placed in a `cols x rows` box at the origin.
+    fn block(path: &str, generation: u64, cols: u16, rows: u16) -> ImageBlock {
+        ImageBlock {
+            path: path.into(),
+            generation,
+            id: image_id(path, generation, cols, rows),
+            at: Placement {
+                row: 0,
+                col: 0,
+                cols,
+                rows,
+            },
+        }
+    }
 
     #[test]
     fn base64_matches_known_vectors() {
@@ -301,18 +437,12 @@ mod tests {
 
     #[test]
     fn graphics_pass_transmits_places_and_degrades_on_load_failure() {
-        let at = Placement {
-            row: 2,
-            col: 0,
-            cols: 20,
-            rows: 8,
-        };
         // A loadable image → transmit + a U=1 VIRTUAL placement (no cursor move / direct place).
-        let mut resident = HashSet::new();
+        let mut resident = Resident::default();
         let mut buf = Vec::new();
         graphics_pass(
             &mut buf,
-            &[("ok.png".into(), at)],
+            &[block("ok.png", 0, 20, 8)],
             &mut resident,
             false,
             |_| Some(vec![1, 2, 3]),
@@ -323,11 +453,11 @@ mod tests {
         assert!(s.contains("a=p,U=1"), "virtual placement emitted");
         assert!(resident.len() == 1, "image is now resident");
         // A failed load → no escapes, and the id is left retryable (not resident).
-        let mut resident2 = HashSet::new();
+        let mut resident2 = Resident::default();
         let mut buf2 = Vec::new();
         graphics_pass(
             &mut buf2,
-            &[("bad.png".into(), at)],
+            &[block("bad.png", 0, 20, 8)],
             &mut resident2,
             false,
             |_| None,
@@ -381,17 +511,11 @@ mod tests {
 
     #[test]
     fn graphics_pass_wraps_for_tmux() {
-        let at = Placement {
-            row: 0,
-            col: 0,
-            cols: 10,
-            rows: 4,
-        };
-        let mut resident = HashSet::new();
+        let mut resident = Resident::default();
         let mut buf = Vec::new();
         graphics_pass(
             &mut buf,
-            &[("x.png".into(), at)],
+            &[block("x.png", 0, 10, 4)],
             &mut resident,
             true,
             |_| Some(vec![1, 2, 3]),
@@ -413,22 +537,16 @@ mod tests {
     /// size, so each size is transmitted and placed once and its placeholder cells name its own placement.
     #[test]
     fn two_sizes_of_one_image_get_two_placements() {
-        let (a, b) = (image_id("x.png", 20, 8), image_id("x.png", 10, 8));
+        let (a, b) = (image_id("x.png", 0, 20, 8), image_id("x.png", 0, 10, 8));
         assert_ne!(a, b, "one id per size");
-        assert_eq!(a, image_id("x.png", 20, 8), "the same size keeps its id");
-        assert_ne!(image_id("x.png", 20, 8), image_id("x.png", 20, 4));
+        assert_eq!(a, image_id("x.png", 0, 20, 8), "the same size keeps its id");
+        assert_ne!(image_id("x.png", 0, 20, 8), image_id("x.png", 0, 20, 4));
         assert!(a & !0x00FF_FFFF == 0 && a != 0, "fits a placeholder colour");
-        let place = |cols| Placement {
-            row: 0,
-            col: 0,
-            cols,
-            rows: 8,
-        };
-        let mut resident = HashSet::new();
+        let mut resident = Resident::default();
         let mut buf = Vec::new();
         graphics_pass(
             &mut buf,
-            &[("x.png".into(), place(20)), ("x.png".into(), place(10))],
+            &[block("x.png", 0, 20, 8), block("x.png", 0, 10, 8)],
             &mut resident,
             false,
             |_| Some(vec![1, 2, 3]),
@@ -439,5 +557,81 @@ mod tests {
         assert!(s.contains(&format!("a=p,U=1,i={a},c=20,r=8")));
         assert!(s.contains(&format!("a=p,U=1,i={b},c=10,r=8")));
         assert_eq!(resident.len(), 2);
+    }
+
+    /// One frame's graphics pass over `blocks`, every file loadable as `n` bytes; the escapes it wrote.
+    fn pass(resident: &mut Resident, blocks: &[ImageBlock], n: usize) -> String {
+        let mut buf = Vec::new();
+        graphics_pass(&mut buf, blocks, resident, false, |_| Some(vec![0; n])).unwrap();
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    /// #838: a rewritten file (a new length or modification time) is a new id, so it is sent again rather
+    /// than leaving the old pixels on screen.
+    #[test]
+    fn a_rewritten_file_is_sent_again() {
+        assert_ne!(image_id("x.png", 1, 20, 8), image_id("x.png", 2, 20, 8));
+        let mut resident = Resident::default();
+        assert!(pass(&mut resident, &[block("x.png", 1, 20, 8)], 3).contains("a=t"));
+        assert_eq!(
+            pass(&mut resident, &[block("x.png", 1, 20, 8)], 3),
+            "",
+            "unchanged: sent once"
+        );
+        let again = pass(&mut resident, &[block("x.png", 2, 20, 8)], 3);
+        let new_id = image_id("x.png", 2, 20, 8);
+        assert!(
+            again.contains(&format!("a=t,f=100,i={new_id},")),
+            "{again:?}"
+        );
+    }
+
+    /// #2101: an image no frame places stays sent while the registry is within its cap, then the least
+    /// recently placed is freed with `a=d,d=I,i=<id>`; one placed this frame is never freed, and a freed
+    /// image placed again is sent again.
+    #[test]
+    fn images_off_screen_are_freed_past_the_cap() {
+        let mut resident = Resident::with_caps(2, usize::MAX);
+        let (a, b, c) = (
+            block("a.png", 0, 10, 4),
+            block("b.png", 0, 10, 4),
+            block("c.png", 0, 10, 4),
+        );
+        pass(&mut resident, std::slice::from_ref(&a), 3);
+        pass(&mut resident, std::slice::from_ref(&b), 3);
+        assert_eq!(resident.len(), 2, "within the cap: both kept");
+        // A third image: `a` was placed least recently and goes.
+        let out = pass(&mut resident, std::slice::from_ref(&c), 3);
+        assert!(
+            out.ends_with(&format!("\x1b_Ga=d,d=I,i={},q=2\x1b\\", a.id)),
+            "{out:?}"
+        );
+        assert!(!resident.contains(a.id) && resident.contains(b.id) && resident.contains(c.id));
+        // Placing `a` again sends it again, and frees `b`, now the oldest.
+        let out = pass(&mut resident, std::slice::from_ref(&a), 3);
+        assert!(out.contains(&format!("a=t,f=100,i={},", a.id)));
+        assert!(out.contains(&format!("a=d,d=I,i={},", b.id)));
+        // Everything on screen stays, over the cap or not.
+        let out = pass(&mut resident, &[a.clone(), b.clone(), c.clone()], 3);
+        assert!(!out.contains("a=d"), "{out:?}");
+        assert_eq!(resident.len(), 3);
+    }
+
+    /// The byte cap frees too: two 10-byte images under a 15-byte cap keep only the one on screen.
+    #[test]
+    fn images_off_screen_are_freed_past_the_byte_cap() {
+        let mut resident = Resident::with_caps(usize::MAX, 15);
+        let (a, b) = (block("a.png", 0, 10, 4), block("b.png", 0, 10, 4));
+        pass(&mut resident, std::slice::from_ref(&a), 10);
+        let out = pass(&mut resident, std::slice::from_ref(&b), 10);
+        assert!(out.contains(&format!("a=d,d=I,i={},", a.id)), "{out:?}");
+        assert_eq!(resident.len(), 1);
+        resident.clear();
+        assert!(resident.is_empty());
+    }
+
+    #[test]
+    fn delete_image_frees_the_data() {
+        assert_eq!(delete_image(5), b"\x1b_Ga=d,d=I,i=5,q=2\x1b\\");
     }
 }
