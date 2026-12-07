@@ -52,6 +52,27 @@ impl Fold {
     }
 }
 
+/// The `'foldmethod'` a View's window options give (RFC-0037 slice 3): `indent`, else manual.
+#[must_use]
+pub fn method(o: &ruse_core::WindowOptions) -> crate::input::FoldMethod {
+    if o.foldmethod == "indent" {
+        crate::input::FoldMethod::Indent
+    } else {
+        crate::input::FoldMethod::Manual
+    }
+}
+
+/// The level a View's folds close deeper than ([`apply_foldlevel`]): its `'foldlevel'`, or none closed
+/// under `'nofoldenable'`.
+#[must_use]
+pub fn close_level(o: &ruse_core::WindowOptions) -> usize {
+    if o.foldenable {
+        usize::try_from(o.foldlevel).unwrap_or(0)
+    } else {
+        usize::MAX
+    }
+}
+
 /// Index of the innermost fold whose range contains `line`, or `None`: the deepest one on [`path`].
 #[must_use]
 pub fn fold_at(folds: &[Fold], line: usize) -> Option<usize> {

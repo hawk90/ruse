@@ -1,78 +1,56 @@
-//! The fold family: `'foldmethod'`, `'foldlevel'` and `'foldenable'`, frontend state per buffer until
-//! RFC-0037 slice 3 (#2078). The folds they act on are the focused View's.
+//! The fold family: `'foldmethod'`, `'foldlevel'` and `'foldenable'`, window-local options on each View
+//! (RFC-0037 slice 3, D-078, #2078). Their values live in the core's `WindowOptions` with the display
+//! options; this module adds what a write does to the focused View's folds.
 
-use ruse_core::DocumentId;
+use ruse_core::OptionLevel;
 
+use super::values::set_window_value;
 use super::OptionHost;
 use crate::input::set_cmd::{Opt, OptVal};
 use crate::input::FoldMethod;
 
 impl OptionHost<'_> {
-    /// The value of a fold option for `buf`.
-    pub(super) fn get_fold(&self, opt: Opt, buf: DocumentId) -> OptVal {
-        match opt {
-            Opt::FoldEnable => OptVal::Bool(self.foldenable.get(&buf).copied().unwrap_or(true)),
-            Opt::FoldLevel => OptVal::Num(
-                i64::try_from(self.foldlevel.get(&buf).copied().unwrap_or(0)).unwrap_or(i64::MAX),
-            ),
-            Opt::FoldMethod => OptVal::Str(match self.fold_method.get(&buf) {
-                Some(FoldMethod::Indent) => "indent",
-                _ => "manual",
-            }),
-            _ => unreachable!(),
-        }
-    }
-
-    /// The fold options (frontend state, per buffer). Switching the method keeps the folds and
+    /// Write a fold option at `level`, then act on the focused View's folds when its own value changed
+    /// (`:setglobal` only sets what new windows start with). Switching the method keeps the folds and
     /// recomputes them next frame (Vim keeps them); a level or enable change re-applies at once.
-    pub(super) fn put_fold(&mut self, opt: Opt, val: OptVal, on: bool, buf: DocumentId) {
-        match (opt, val) {
-            (Opt::FoldMethod, OptVal::Str(m)) => {
-                let m = if m == "indent" {
-                    FoldMethod::Indent
-                } else {
-                    FoldMethod::Manual
-                };
+    pub(super) fn put_fold(&mut self, opt: Opt, level: OptionLevel, val: &OptVal) {
+        self.ws
+            .update_window_options(level, |o| set_window_value(o, opt, val));
+        if level == OptionLevel::Global {
+            return;
+        }
+        let vid = self.ws.focused_view();
+        match opt {
+            Opt::FoldMethod => {
                 // Folds an indent method made stay as manual ones, at their depths.
-                if m == FoldMethod::Manual {
-                    if let Some(fv) = self.folds.get_mut(&self.ws.focused_view()) {
+                if self.fold_method() == FoldMethod::Manual {
+                    if let Some(fv) = self.folds.get_mut(&vid) {
                         crate::folds::renest(fv);
                     }
                 }
-                self.fold_method.insert(buf, m);
-                // Every View of the buffer recomputes under the new method when it is next reconciled.
-                self.fold_rev.retain(|_, (doc, _)| *doc != buf);
+                // This View recomputes under the new method when it is next reconciled.
+                self.fold_rev.remove(&vid);
             }
-            (Opt::FoldLevel, OptVal::Num(n)) => {
-                self.foldlevel.insert(buf, usize::try_from(n).unwrap_or(0));
-                self.reapply_folds_for(buf, true);
-            }
-            (Opt::FoldEnable, _) => {
-                self.foldenable.insert(buf, on);
-                self.reapply_folds(buf);
-            }
+            Opt::FoldLevel => self.reapply_folds(true),
+            Opt::FoldEnable => self.reapply_folds(false),
             _ => {}
         }
     }
 
-    /// Close the folds deeper than 'foldlevel' (all of them open with 'nofoldenable'). Manual folds take a
-    /// new 'foldlevel' too (nvim's `newFoldLevel`), but not a 'foldenable' change, which would lose the
-    /// state each one was left in.
-    fn reapply_folds(&mut self, buf: DocumentId) {
-        self.reapply_folds_for(buf, false);
+    fn fold_method(&self) -> FoldMethod {
+        crate::folds::method(self.ws.focused().view.window_options())
     }
 
-    fn reapply_folds_for(&mut self, buf: DocumentId, level_changed: bool) {
-        if self.fold_method.get(&buf).copied() != Some(FoldMethod::Indent) && !level_changed {
+    /// Close the focused View's folds deeper than its 'foldlevel' (all of them open with
+    /// 'nofoldenable'). Manual folds take a new 'foldlevel' too (nvim's `newFoldLevel`), but not a
+    /// 'foldenable' change, which would lose the state each one was left in.
+    fn reapply_folds(&mut self, level_changed: bool) {
+        if self.fold_method() != FoldMethod::Indent && !level_changed {
             return;
         }
+        let close = crate::folds::close_level(self.ws.focused().view.window_options());
         if let Some(fv) = self.folds.get_mut(&self.ws.focused_view()) {
-            let level = if self.foldenable.get(&buf).copied().unwrap_or(true) {
-                self.foldlevel.get(&buf).copied().unwrap_or(0)
-            } else {
-                usize::MAX
-            };
-            crate::folds::apply_foldlevel(fv, level);
+            crate::folds::apply_foldlevel(fv, close);
         }
     }
 }

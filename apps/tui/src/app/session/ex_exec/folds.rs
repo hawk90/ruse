@@ -56,11 +56,11 @@ impl Session {
         let Session {
             ed: Editing { ws, status, .. },
             folds,
-            fold_method,
             ..
         } = self;
-        let buf = ws.focused_buffer();
-        if fold_method.get(&buf).copied() == Some(crate::input::FoldMethod::Indent) {
+        if crate::folds::method(ws.focused().view.window_options())
+            == crate::input::FoldMethod::Indent
+        {
             status.error(E350);
             return;
         }

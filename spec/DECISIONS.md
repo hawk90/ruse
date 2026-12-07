@@ -1356,12 +1356,12 @@ related:
 - **Accepted by the maintainer 2026-12-07** with every recommendation. Rollout:
   - v0.2.11: this acceptance, slice 1 (ViewId keying and the copy rule, after #841), and slice 2 (per-pane folds,
     with #1003);
-  - v0.2.12: slice 3 (#2078, fold options window-local) and indent-fold open state across edits (#2081);
+  - v0.2.12: slice 3 (#2078, fold options window-local; done) and indent-fold open state across edits (#2081);
   - v0.3.1: slice 4 (#2079, View reuse), the per-window global option copy for all window options (#2080), and
     `:new`/`:vnew`/`C-w n` (#2082).
 - **Consequences:**
   - Splits stop sharing folds, and unfocused panes show their own.
-  - Until #2078, the fold options stay per buffer under per-view folds (interim semantics in the RFC).
+  - Until #2078 (done), the fold options stayed per buffer under per-view folds (interim semantics in the RFC).
   - Until #2079, View reuse takes the lowest-index hidden View (H1, H2, S3, Z1, Z2, W1, W3 recorded).
   - Until #2080, `:set` in one window reaches the next buffer opened in another. `:setlocal` does not leak (verified).
   - `view-window-workspace.md` §1 keeps the View as the logical owner, but the storage is a TUI table.

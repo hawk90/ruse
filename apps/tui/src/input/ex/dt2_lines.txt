@@ -1250,6 +1250,9 @@ set et?
 set fcs?
 set fdc=10
 set fdc?
+set fdl=1
+set fdl=3
+set fdl?
 set fdm+=x
 set fdm=<Tab><Tab><Home>s/^/<End>/
 set fdm=bogus
@@ -1496,6 +1499,7 @@ set sw=12
 set sw=2
 set sw=2 bogus sw=6
 set sw=2 et?x
+set sw=2 fdm=indent
 set sw=2147483648
 set sw=2x
 set sw=4
@@ -1733,6 +1737,9 @@ set {opt}
 set {q}?
 setglobal
 setglobal fcs?
+setglobal fdl?
+setglobal fdm=indent
+setglobal fdm?
 setglobal fenc=latin1
 setglobal fenc?
 setglobal noic
@@ -1747,7 +1754,10 @@ setglobal ts?
 setl fenc=latin1
 setl noma
 setl sw=3
+setlocal fdl=2
+setlocal fdm=indent
 setlocal ic?
+setlocal nofen
 setlocal noic
 setlocal scbk=7
 setlocal so<

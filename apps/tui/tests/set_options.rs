@@ -222,6 +222,43 @@ fn hlsearch_tildeop_and_folds_keep_working() {
     assert_eq!(status_after(":set nofen<CR>:set fen?<CR>"), "nofoldenable");
 }
 
+/// RFC-0037 slice 3 (#2078): `'foldmethod'`, `'foldlevel'` and `'foldenable'` are window-local, as in
+/// nvim v0.12.7 (probed headless with `vim.wo`/`vim.go`). `:setlocal` and `:set` in one window leave the
+/// other window's value, `:setglobal` leaves the current window, a split copies the current window's
+/// value, and `zR` writes the local copy only (RFC-0037 T1).
+#[test]
+fn fold_options_are_window_local() {
+    assert_eq!(
+        status_after(":split<CR>:setlocal fdm=indent<CR><C-w>w:set fdm?<CR>"),
+        "  foldmethod=manual"
+    );
+    assert_eq!(
+        status_after(":split<CR>:set fdl=3<CR><C-w>w:set fdl?<CR>"),
+        "  foldlevel=0"
+    );
+    assert_eq!(
+        status_after(":split<CR>:setlocal nofen<CR><C-w>w:set fen?<CR>"),
+        "  foldenable"
+    );
+    assert_eq!(
+        status_after(":setglobal fdm=indent<CR>:set fdm?<CR>"),
+        "  foldmethod=manual"
+    );
+    assert_eq!(
+        status_after(":setglobal fdm=indent<CR>:setglobal fdm?<CR>"),
+        "  foldmethod=indent"
+    );
+    assert_eq!(
+        status_after(":setlocal fdl=2<CR>:split<CR>:set fdl?<CR>"),
+        "  foldlevel=2"
+    );
+    let mut h = Headless::vim("a\n  b\n    c\n    d\ne\n");
+    h.keys(":set sw=2 fdm=indent<CR>zR:set fdl?<CR>");
+    assert_eq!(h.status(), "  foldlevel=2");
+    h.keys(":setglobal fdl?<CR>");
+    assert_eq!(h.status(), "  foldlevel=0");
+}
+
 /// #1211: `'readonly'` (nvim v0.12.6, probed headless). The first change to an unmodified read-only
 /// buffer gives W10, and so does starting Insert mode before a character is typed. It warns once until
 /// `'readonly'` is set again, not after an undo back to the unmodified text; a buffer already modified

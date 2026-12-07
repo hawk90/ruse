@@ -17,8 +17,6 @@ pub(super) struct ExCompletion<'a> {
     pub(super) ws: &'a Workspace,
     pub(super) files: &'a Files,
     pub(super) alt_file: &'a Option<crate::app::ex_more::AltFile>,
-    pub(super) fold_method: Option<crate::input::FoldMethod>,
-    pub(super) foldlevel: Option<usize>,
     pub(super) buffer_used: &'a HashMap<DocumentId, u64>,
     pub(super) wild: &'a WildOptions,
 }
@@ -76,9 +74,16 @@ impl crate::input::complete::CompletionContext for ExCompletion<'_> {
             "wildmode" => Some(self.wild.mode().to_string()),
             "wildchar" => Some(crate::input::key_option::show_key(self.wild.chr)),
             "wildcharm" => Some(crate::input::key_option::show_key(self.wild.chrm)),
-            "foldlevel" => Some(self.foldlevel.unwrap_or(0).to_string()),
+            "foldlevel" => Some(
+                self.ws
+                    .focused()
+                    .view
+                    .window_options()
+                    .foldlevel
+                    .to_string(),
+            ),
             "foldmethod" => Some(
-                match self.fold_method.unwrap_or(crate::input::FoldMethod::Manual) {
+                match crate::folds::method(self.ws.focused().view.window_options()) {
                     crate::input::FoldMethod::Indent => "indent",
                     crate::input::FoldMethod::Manual => "manual",
                 }

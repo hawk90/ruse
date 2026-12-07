@@ -47,9 +47,6 @@ impl Session {
             pane_idx,
             folds,
             fold_anchors,
-            fold_method,
-            foldlevel,
-            foldenable,
             fold_rev,
             ..
         } = self;
@@ -64,13 +61,16 @@ impl Session {
         let focus_buf = ws.focused_buffer();
         for i in 0..ws.window_count() {
             let vid = ws.window_view(i);
-            let (buf, revision, tabs, sw) = {
+            let (buf, revision, tabs, sw, method, fdl) = {
                 let p = ws.pane(i);
+                let o = p.view.window_options();
                 (
                     p.view.doc(),
                     p.doc.revision(),
                     p.view.tabs(),
                     p.view.shift_width(),
+                    crate::folds::method(o),
+                    crate::folds::close_level(o),
                 )
             };
             // The buffer's line index at its current revision: refreshed for the focused buffer and, by
@@ -82,10 +82,9 @@ impl Session {
             } else {
                 continue;
             };
-            let indent = fold_method.get(&buf).copied() == Some(crate::input::FoldMethod::Indent);
-            if indent {
+            if method == crate::input::FoldMethod::Indent {
                 // Indent folds are DERIVED: recompute from indentation whenever the buffer content changed
-                // (revision bump), then apply the foldlevel/foldenable rule. This resets any per-fold
+                // (revision bump), then apply the View's own foldlevel/foldenable rule. This resets any per-fold
                 // za/zo/zc toggle on edit — an honest first slice; foldlevel drives closed state between
                 // edits (zr/zm/zR/zM and :set foldlevel re-apply immediately, below).
                 if fold_rev.get(&vid) != Some(&(buf, revision)) {
@@ -93,12 +92,6 @@ impl Session {
                         continue;
                     };
                     let mut computed = crate::folds::compute_indent_folds(doc.bytes(), tabs, sw);
-                    let en = foldenable.get(&buf).copied().unwrap_or(true);
-                    let fdl = if en {
-                        foldlevel.get(&buf).copied().unwrap_or(0)
-                    } else {
-                        usize::MAX // foldenable off ⇒ nothing closed
-                    };
                     crate::folds::apply_foldlevel(&mut computed, fdl);
                     folds.insert(vid, computed);
                     fold_rev.insert(vid, (buf, revision));
@@ -487,8 +480,8 @@ impl Session {
             let p = ws.pane(i);
             if let Some(fv) = self.folds.get(&ws.window_view(i)) {
                 let lines = crate::app::dispatch::line_count(p.doc.bytes());
-                let manual =
-                    self.fold_method.get(&p.view.doc()) != Some(&crate::input::FoldMethod::Indent);
+                let manual = crate::folds::method(p.view.window_options())
+                    != crate::input::FoldMethod::Indent;
                 crate::folds::assert_invariants(fv, lines, manual);
             }
         }

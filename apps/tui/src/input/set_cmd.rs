@@ -23,7 +23,8 @@
 //!
 //! `:set` writes the local and the global value, `:setlocal` the local one and `:setglobal` the global
 //! one. ruse models a local value per View for the buffer-local options the core reads (`ts`, `sw`, `et`,
-//! `tw`) and per buffer for the fold options; `'scrolloff'` is global-local, with a value per window
+//! `tw`) and for the window-local display and fold options (`fdm`, `fdl`, `fen`; RFC-0037 slice 3), each
+//! with the global copy new Views take; `'scrolloff'` is global-local, with a value per window
 //! that `:setlocal` sets and `:set` unsets (#1151); the other options have one value, so every form
 //! writes it.
 //!

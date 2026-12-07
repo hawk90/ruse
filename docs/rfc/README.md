@@ -80,7 +80,7 @@ digest still lists as not yet shipped.
 | [RFC-0034](accepted/RFC-0034-editable-cmdwin.md) | An editable command-line window as a bottom-docked member of the window list | D-075 | approved 2026-11-30; lands in slices 0–4 | [buffer-arena-and-global-state](../design/buffer-arena-and-global-state.md), [view-window-workspace](../design/view-window-workspace.md) |
 | [RFC-0035](accepted/RFC-0035-child-process-environment.md) | An environment policy for child processes, by who chose the program | D-077 | approved 2026-12-07 (A+); slices 1 (#2026), 2a (#2045) and 2b (#2048) shipped | [lsp](../design/lsp.md), [config-model](../design/config-model.md) |
 | [RFC-0036](accepted/RFC-0036-size-as-guidance.md) | Function and file size as guidance, not a merge gate | D-076 | approved 2026-12-01 | [size-guidance](../contributing/size-guidance.md) |
-| [RFC-0037](accepted/RFC-0037-view-local-folds.md) | Folds and the fold options belong to the view, not the buffer | D-078 | approved 2026-12-07; slices 1-2 in v0.2.11 (#881, #1003), 3 #2078, 4 #2079 | [view-window-workspace](../design/view-window-workspace.md) |
+| [RFC-0037](accepted/RFC-0037-view-local-folds.md) | Folds and the fold options belong to the view, not the buffer | D-078 | approved 2026-12-07; slices 1-2 in v0.2.11 (#881, #1003), 3 (#2078) in v0.2.12, 4 #2079 | [view-window-workspace](../design/view-window-workspace.md) |
 
 ## Rejected (do-not-relitigate)
 
