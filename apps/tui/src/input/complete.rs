@@ -692,11 +692,12 @@ pub fn longest_common(items: &[Item], files: bool) -> String {
 }
 
 /// `c_CTRL-D`'s listing of `items` in columns for a `width`-cell screen, filled down each column first
-/// as nvim does; each column is the widest entry plus two cells.
+/// as nvim does; each column is the widest entry plus two cells, measured as the buffer measures text.
 #[must_use]
 pub fn list_columns(items: &[Item], width: usize) -> Vec<String> {
-    use unicode_width::UnicodeWidthStr;
-    let col_w = items.iter().map(|i| i.list.width()).max().unwrap_or(0) + 2;
+    // The buffer's width model, as the screen paints the entries (#2067).
+    let width_of = |s: &str| ruse_core::cells::str_cells(s, false);
+    let col_w = items.iter().map(|i| width_of(&i.list)).max().unwrap_or(0) + 2;
     let cols = ((width + 1) / col_w).max(1);
     let rows = items.len().div_ceil(cols);
     (0..rows)
@@ -708,7 +709,7 @@ pub fn list_columns(items: &[Item], width: usize) -> Vec<String> {
                 };
                 line.push_str(&it.list);
                 if items.get(r + (c + 1) * rows).is_some() {
-                    line.push_str(&" ".repeat(col_w - it.list.width()));
+                    line.push_str(&" ".repeat(col_w - width_of(&it.list)));
                 }
             }
             line
@@ -920,6 +921,23 @@ mod tests {
             list_columns(&items, 15),
             ["a1     a2", "a1.c   a3/", "a1.d/"]
         );
+    }
+
+    /// #2067: the columns are as wide as the buffer paints the entries: a keycap `1️⃣` is one cell (nvim
+    /// `strdisplaywidth()`), so three of them make a 3-cell entry and a 5-cell column, not 8.
+    #[test]
+    fn list_columns_measure_as_the_buffer_does() {
+        let k = "1\u{fe0f}\u{20e3}";
+        let items: Vec<Item> = [k.repeat(3).as_str(), "a", "b"]
+            .into_iter()
+            .map(Item::plain)
+            .collect();
+        assert_eq!(
+            list_columns(&items, 40),
+            [format!("{}  a    b", k.repeat(3))]
+        );
+        let items: Vec<Item> = ["가나", "a", "b"].into_iter().map(Item::plain).collect();
+        assert_eq!(list_columns(&items, 40), ["가나  a     b"]);
     }
 
     /// E14: buffers `alpha.txt`, `x.c`, `alpha.c`, `x.txt` (1-4) used in turn about a second apart, then

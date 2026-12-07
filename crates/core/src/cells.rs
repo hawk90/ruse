@@ -333,6 +333,14 @@ pub fn text_cells(g: &str, after_invalid: bool, uhex: bool) -> usize {
     cluster_width(g)
 }
 
+/// The cells the text `s` (no tab) takes on the screen: the sum of its grapheme clusters' [`text_cells`].
+/// The width a frontend menu, listing or popup measures a label with, so its columns match what the
+/// screen paints and what nvim's `strdisplaywidth()` counts (#2067): a keycap `1️⃣` is one cell, `❤️` two.
+#[must_use]
+pub fn str_cells(s: &str, uhex: bool) -> usize {
+    s.graphemes(true).map(|g| text_cells(g, false, uhex)).sum()
+}
+
 /// One display unit of a line: a grapheme cluster of a valid UTF-8 run, or one byte that belongs to no valid
 /// char.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -683,6 +691,18 @@ mod tests {
 
     fn tabs(s: &str) -> Tabs {
         Tabs::new(8, VarStops::parse(s).expect("valid"))
+    }
+
+    /// #2067: nvim v0.12.7 `strdisplaywidth()`: `1️⃣` 1, `❤️` 2, `가나` 4, `a^A` 3, `🇰🇷` 2.
+    #[test]
+    fn str_cells_follows_strdisplaywidth() {
+        assert_eq!(str_cells("1\u{fe0f}\u{20e3}", false), 1);
+        assert_eq!(str_cells("\u{2764}\u{fe0f}", false), 2);
+        assert_eq!(str_cells("가나", false), 4);
+        assert_eq!(str_cells("a\u{1}", false), 3);
+        assert_eq!(str_cells("a\u{1}", true), 5, "uhex: <01>");
+        assert_eq!(str_cells("\u{1f1f0}\u{1f1f7}", false), 2);
+        assert_eq!(str_cells("", false), 0);
     }
 
     /// #1163: nvim's `tabstop_padding`, `tabstop_at`, `tabstop_start`, `tabstop_fromto`.

@@ -51,6 +51,30 @@ pub(crate) struct CmdMenu<'a> {
     pub listing: Option<&'a [crate::input::complete::Item]>,
 }
 
+/// The cells `s` paints across: the buffer's width model ([`ruse_core::cells::str_cells`]), as the
+/// [`screen::Screen`] paints it (control chars as `^X`), so a menu's columns line up with what is drawn
+/// and with nvim's `strdisplaywidth()` (#2067).
+fn cells(s: &str) -> usize {
+    ruse_core::cells::str_cells(s, false)
+}
+
+/// `s` cut to at most `w` cells, never through a wide glyph (one that would cross the edge is left out),
+/// then padded with blanks to exactly `w` cells (#835).
+fn fit_cells(s: &str, w: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0;
+    for g in unicode_segmentation::UnicodeSegmentation::graphemes(s, true) {
+        let c = cells(g);
+        if used + c > w {
+            break;
+        }
+        out.push_str(g);
+        used += c;
+    }
+    out.push_str(&" ".repeat(w - used));
+    out
+}
+
 /// nvim's `'pumwidth'` default: the popup menu's narrowest text column.
 const PUM_MIN_WIDTH: usize = 15;
 
@@ -74,7 +98,6 @@ pub(super) fn paint_cmd_pum(
     text_rows: u16,
 ) {
     use crossterm::style::Color;
-    use unicode_width::UnicodeWidthStr;
     let height = entries.len().min(usize::from(text_rows));
     if height == 0 || cols < 2 {
         return;
@@ -82,7 +105,7 @@ pub(super) fn paint_cmd_pum(
     let scroll = entries.len() > height;
     let w = entries
         .iter()
-        .map(|e| e.width() + 1)
+        .map(|e| cells(e) + 1)
         .max()
         .unwrap_or(0)
         .max(PUM_MIN_WIDTH);
@@ -108,7 +131,7 @@ pub(super) fn paint_cmd_pum(
         let row = first_row + r as u16;
         let mut text = String::from(" ");
         text.push_str(entries[i]);
-        let pad = (w + 1).saturating_sub(text.width());
+        let pad = (w + 1).saturating_sub(cells(&text));
         text.push_str(&" ".repeat(pad));
         let mut col = left as u16;
         for g in unicode_segmentation::UnicodeSegmentation::graphemes(text.as_str(), true) {
@@ -170,7 +193,7 @@ pub(super) fn paint_completion(
         .collect();
     let iw = rows
         .iter()
-        .map(|r| r.chars().count())
+        .map(|r| cells(r))
         .max()
         .unwrap_or(10)
         .clamp(10, 40);
@@ -198,9 +221,7 @@ pub(super) fn paint_completion(
         .take(height as usize)
     {
         let r = first + (i - first_item) as u16;
-        let mut content: String = text.chars().take(iw).collect();
-        let pad = iw.saturating_sub(content.chars().count());
-        content.push_str(&" ".repeat(pad));
+        let content = fit_cells(text, iw);
         cur.put(r, left, "│", Color::Reset, false);
         cur.put_str(r, left + 1, &content, Color::Reset, i == selected);
         cur.put(r, left + 1 + iw as u16, "│", Color::Reset, false);
@@ -368,6 +389,61 @@ mod tests {
         assert_eq!(items[0], "│cand04    │");
         assert_eq!(items[9], "│cand13    │");
         assert_eq!(reversed(&scr, text_rows, 1), [11]);
+    }
+
+    /// The column of each `│` on screen row `r`.
+    fn bars(scr: &screen::Screen, r: u16, cols: u16) -> Vec<u16> {
+        (0..cols)
+            .filter(|&c| scr.cell(r, c).content == screen::Content::Cluster("│".into()))
+            .collect()
+    }
+
+    /// #835: the popup sizes, cuts and pads its rows in cells: a CJK label and a wide detail keep both
+    /// borders in the same columns on every row, and a wide glyph that would cross the border is left out.
+    #[test]
+    fn completion_popup_measures_its_rows_in_cells() {
+        let (cols, text_rows) = (60, 20);
+        let frect = Rect {
+            x: 0,
+            y: 0,
+            w: cols,
+            h: text_rows,
+        };
+        let mut items = completion(3);
+        items[0].label = "가나다".into();
+        items[1].label = "abc".into();
+        items[2].label = "x".into();
+        items[2].detail = Some("界".repeat(30));
+        let mut scr = screen::Screen::new(cols, text_rows);
+        paint_completion(&mut scr, &items, 1, (0, 0), frect, cols, text_rows);
+        // 40 cells inside (the clamp), so the right border sits at column 41 on every item row.
+        for r in 2..5 {
+            assert_eq!(
+                bars(&scr, r, cols),
+                [0, 41],
+                "row {r}: {:?}",
+                row(&scr, r, cols)
+            );
+        }
+        assert_eq!(row(&scr, 2, cols), format!("│가나다{}│", " ".repeat(34)));
+        // `x  ` is 3 cells, then 18 wide glyphs (36 cells) fit, the 19th would cross: one blank pads.
+        assert_eq!(row(&scr, 4, cols), format!("│x  {} │", "界".repeat(18)));
+    }
+
+    /// #2067: the command-line pum measures its entries as the buffer does: a keycap is one cell, so a
+    /// 16-keycap entry needs a 17-cell text column, not 33.
+    #[test]
+    fn cmd_pum_measures_entries_as_the_buffer_does() {
+        let (cols, text_rows) = (60, 10);
+        let mut scr = screen::Screen::new(cols, text_rows);
+        let key = "1\u{fe0f}\u{20e3}".repeat(16);
+        paint_cmd_pum(&mut scr, &[key.as_str(), "ab"], Some(1), 1, cols, text_rows);
+        // The box is ` ` + 16 cells + ` `: 18 cells from column 0, so column 18 is untouched.
+        let bg = |r: u16, c: u16| scr.cell(r, c).style.bg;
+        assert_eq!(bg(8, 17), crossterm::style::Color::DarkGrey);
+        assert_ne!(bg(8, 18), crossterm::style::Color::DarkGrey);
+        assert_eq!(bg(9, 17), crossterm::style::Color::DarkGrey);
+        assert_ne!(bg(9, 18), crossterm::style::Color::DarkGrey);
     }
 
     #[test]
