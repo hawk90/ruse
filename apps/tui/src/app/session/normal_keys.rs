@@ -555,6 +555,7 @@ impl Session {
     /// Run a scroll key on the focused window ([`run_scroll`]) with the session's own state.
     fn scroll_key(&mut self, key: ScrollKey, frame: &FrameCtx, height: usize) {
         let so = self.scrolloff_rows();
+        let virt = self.scroll_block_rows(key, height);
         let Session {
             ed,
             line_idx,
@@ -570,6 +571,7 @@ impl Session {
             frame,
             line_idx,
             fv,
+            &virt,
             so,
             height,
             screen_want,

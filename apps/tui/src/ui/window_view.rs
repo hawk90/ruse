@@ -465,6 +465,15 @@ impl PaneLines<'_> {
             1
         }
     }
+
+    /// The rows of the virtual blocks (images) below line `l`.
+    pub(crate) fn virt_rows(&self, l: usize) -> usize {
+        self.virt
+            .iter()
+            .filter(|&&(a, _)| a == l)
+            .map(|&(_, h)| h)
+            .sum()
+    }
 }
 
 impl Lines for PaneLines<'_> {
@@ -473,13 +482,7 @@ impl Lines for PaneLines<'_> {
     }
 
     fn height(&self, l: usize) -> usize {
-        let virt: usize = self
-            .virt
-            .iter()
-            .filter(|&&(a, _)| a == l)
-            .map(|&(_, h)| h)
-            .sum();
-        self.text_rows(l) + virt
+        self.text_rows(l) + self.virt_rows(l)
     }
 
     fn fold(&self, l: usize) -> Option<(usize, usize)> {

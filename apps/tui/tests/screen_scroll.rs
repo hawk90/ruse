@@ -609,3 +609,40 @@ fn an_unfocused_window_counts_its_image_rows() {
     h.keys("<C-w>w");
     assert_eq!(h.topline(), top, "focusing it keeps the top");
 }
+
+/// #2071: the page and half-page keys count image rows as the frame does. nvim has no images; its nearest
+/// kin is a line's `virt_lines`, which `CTRL-D` / `CTRL-U` / `CTRL-F` / `CTRL-B` count as rows. Ground
+/// truth: nvim v0.12.7 `-u NONE` (`'scrolloff'` 0), 80x24 with `'laststatus'` 2 (22 text rows), 40
+/// one-row lines each with two `virt_lines` below it; ruse's [`images`] buffer has the same rows.
+/// `(keys, nvim's top line (0-based), its topfill, nvim's cursor line (1-based))`. A block shows whole
+/// in ruse, so where nvim shows part of a line's block at the top (topfill > 0), ruse's top may be that
+/// line, one above nvim's.
+const IMAGE_PAGES: &[(&str, usize, usize, usize)] = &[
+    ("<C-d>", 4, 0, 12),
+    ("<C-d><C-d>", 19, 2, 23),
+    ("<C-f>", 7, 1, 8),
+    ("2<C-f>", 14, 2, 15),
+    ("<C-f><C-b>", 0, 0, 8),
+    ("G<C-u>", 28, 0, 29),
+    ("G<C-b>", 26, 2, 33),
+    ("<C-d>M", 4, 1, 8),
+];
+
+#[test]
+fn page_keys_count_image_rows_like_nvim_virt_lines() {
+    for &(keys, top, topfill, line) in IMAGE_PAGES {
+        let mut h = Headless::vim_named(&images(), "img.md");
+        h.keys(":set so=0<CR>");
+        h.keys(keys);
+        let got = h.topline();
+        assert!(
+            got == top || (topfill > 0 && got + 1 == top),
+            "after {keys:?}: top {got}, nvim {top} (topfill {topfill})"
+        );
+        assert_eq!(
+            h.cursor_row_col().0,
+            line,
+            "after {keys:?}: the cursor line"
+        );
+    }
+}

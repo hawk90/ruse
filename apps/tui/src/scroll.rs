@@ -77,12 +77,14 @@ impl Scroll<'_> {
         self.fold(l).map_or(l, |(_, e)| e)
     }
 
-    /// nvim's `plines_win(.., true)`: the line's rows up to the window height, 1 for a closed fold.
+    /// nvim's `plines_win(.., true)`: the line's rows up to the window height, 1 for a closed fold, and
+    /// the rows of the image blocks below it, which the frame counts too (#820, #2071), as nvim's counts
+    /// a line's `virt_lines` filler.
     fn plines(&self, l: usize) -> usize {
         if self.fold(l).is_some() {
             1
         } else {
-            self.lines.text_rows(l).clamp(1, self.height.max(1))
+            self.lines.text_rows(l).clamp(1, self.height.max(1)) + self.lines.virt_rows(l)
         }
     }
 
@@ -278,6 +280,7 @@ impl Scroll<'_> {
             let mut size = if do_sms { self.size(p.top) } else { 0 };
             let mut todo = count;
             while todo > 0 {
+                let mut step = 1;
                 let mut lnum = self.fold_end(p.top);
                 if lnum == p.top && do_sms {
                     p.skipcol += w;
@@ -295,13 +298,17 @@ impl Scroll<'_> {
                     lnum += 1;
                 }
                 if lnum > p.top {
+                    // The image block below the line leaves with it, whole (#2071).
+                    if do_sms {
+                        step += self.lines.virt_rows(p.top);
+                    }
                     p.top = lnum;
                     p.skipcol = 0;
                     if todo > 1 && do_sms {
                         size = self.size(p.top);
                     }
                 }
-                todo -= 1;
+                todo = todo.saturating_sub(step);
             }
         } else {
             p.top += count;
@@ -346,12 +353,15 @@ impl Scroll<'_> {
                         p.skipcol += w;
                         size -= w;
                     }
-                    done += 1;
+                    // The line's last row comes into view with the image block below it, whole (#2071).
+                    let block = self.lines.virt_rows(p.top);
+                    done += 1 + block;
+                    todo = todo.saturating_sub(block);
                 } else {
                     done += self.plines(p.top);
                 }
             }
-            todo -= 1;
+            todo = todo.saturating_sub(1);
         }
         wrow += done;
         // The last row of the cursor line, kept inside the window (nvim divides by the window's whole
@@ -653,8 +663,7 @@ impl Scroll<'_> {
             let h = self.height as isize;
             if forward && q.top + self.height + count as usize > self.last() {
                 let max = (self.height + count as usize) * 2;
-                let mut n = self
-                    .rows_upto(q.top, max)
+                let mut n = (self.rows_upto(q.top, max) + self.lines.virt_rows(q.top))
                     .saturating_sub(self.skip_rows(q.skipcol)) as isize;
                 if n - count < h && q.top < self.last() {
                     let mut l = self.fold_end(q.top) + 1;
