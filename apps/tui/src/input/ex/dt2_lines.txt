@@ -1837,6 +1837,7 @@ split ++enc=nosuch {}
 split +2
 split +3
 split b.txt
+split no-room-for-this.txt
 split {}
 split | 1d
 split!

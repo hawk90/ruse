@@ -1054,3 +1054,42 @@ fn an_edit_in_one_window_moves_the_unfocused_windows_fold_in_place() {
         "the focused window has no fold:\n{screen}"
     );
 }
+
+// ---- Splits need room (#837) ------------------------------------------------------------------------
+
+/// #837: a split that would leave a window no row or column is refused with E36 and makes no window,
+/// as nvim 0.12.7 in a PTY (2 windows at 6 lines, 6 vertical ones at 12 columns). Before, eight `C-w s`
+/// at 40x6 made eight windows whose rows were all dividers.
+#[test]
+fn a_split_with_no_room_is_e36() {
+    let bar = |h: &mut Headless| {
+        let screen = h.screen();
+        let at = screen.find("[win ").expect("the bar names the window");
+        screen[at..]
+            .split(']')
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let mut h = Headless::with_size(ruse_tui::headless::Profile::Vim, "1\n2\n", 40, 6);
+    h.keys("<C-w>s");
+    assert_eq!(h.status(), "");
+    h.keys("<C-w>s");
+    assert_eq!(h.status(), "E36: Not enough room");
+    h.keys(":split<CR>");
+    assert_eq!(h.status(), "E36: Not enough room");
+    // `:split {file}` (#2098) takes the same path: E36, no new window and no edit.
+    h.keys(":split no-room-for-this.txt<CR>");
+    assert_eq!(h.status(), "E36: Not enough room");
+    assert_eq!(h.workspace().window_count(), 2);
+    assert_eq!(h.text(), "1\n2\n", "the file is not edited");
+    h.assert_invariants();
+    assert!(bar(&mut h).ends_with("/2"), "two windows");
+    // Vertical: 12 columns hold six windows and their five dividers.
+    let mut h = Headless::with_size(ruse_tui::headless::Profile::Vim, "1\n", 12, 24);
+    h.keys(":vsplit<CR>:vsplit<CR>:vsplit<CR>:vsplit<CR>:vsplit<CR>");
+    assert_eq!(h.status(), "window vsplit");
+    h.keys("<C-w>v");
+    assert_eq!(h.status(), "E36: Not enough room");
+    h.assert_invariants();
+}

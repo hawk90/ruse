@@ -307,7 +307,7 @@ impl Session {
         let focused_h = self.focused_height(frame);
         if self.zf_owns(key)
             || self.z_prefix_owns(key, frame, focused_h)
-            || self.window_prefix_owns(key)
+            || self.window_prefix_owns(key, frame)
         {
             return;
         }

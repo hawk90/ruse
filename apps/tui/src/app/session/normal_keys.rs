@@ -318,9 +318,9 @@ impl Session {
     }
 
     /// A `C-w` window prefix: whether it took `key` (a count digit, or the window command).
-    pub(super) fn window_prefix_owns(&mut self, key: KeyEvent) -> bool {
+    pub(super) fn window_prefix_owns(&mut self, key: KeyEvent, frame: &FrameCtx) -> bool {
         let Session {
-            ed: Editing { ws, .. },
+            ed: Editing { ws, status, .. },
             prefix,
             window_ex,
             folds,
@@ -347,7 +347,8 @@ impl Session {
                 anchors: fold_anchors,
                 rev: fold_rev,
             };
-            dispatch_window(key, count, ws, &mut view_folds, window_ex);
+            let area = (frame.cols, frame.text_rows);
+            dispatch_window(key, count, ws, &mut view_folds, area, status, window_ex);
             return true;
         }
         false
@@ -590,6 +591,8 @@ fn dispatch_window(
     count: u32,
     ws: &mut Workspace,
     view_folds: &mut super::view_folds::ViewFolds<'_>,
+    area: (u16, u16),
+    status: &mut crate::app::messages::Status,
     window_ex: &mut Option<&'static str>,
 ) {
     // `{count}C-w w` / `{count}C-w W` go to window `count`, the last one when there are fewer (nvim 0.12.6:
@@ -604,11 +607,15 @@ fn dispatch_window(
         _ if is_ctrl(key, 'w') => ws.focus_next(),
         KeyCode::Char('w') if key.modifiers.is_empty() => ws.focus_next(),
         KeyCode::Char('W') => ws.focus_prev(),
-        KeyCode::Char('s') => {
-            view_folds.split(ws, SplitDir::Horizontal);
-        }
-        KeyCode::Char('v') => {
-            view_folds.split(ws, SplitDir::Vertical);
+        KeyCode::Char(c @ ('s' | 'v')) => {
+            let dir = if c == 's' {
+                SplitDir::Horizontal
+            } else {
+                SplitDir::Vertical
+            };
+            if view_folds.split(ws, dir, area).is_none() {
+                status.error(super::view_folds::E36);
+            }
         }
         // `C-w c` is `:close` and `C-w q` (`C-w C-q`) is `:quit` (`:help CTRL-W_c`): they run as those Ex
         // commands once routing is done, so 'hidden', 'autowrite' and 'confirm' apply as they do (#619).

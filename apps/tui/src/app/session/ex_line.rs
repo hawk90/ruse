@@ -509,7 +509,7 @@ impl Session {
             | Ex::BufferNext
             | Ex::BufferPrev
             | Ex::Buffer(..)
-            | Ex::BufferDelete { .. }) => self.ex_windows(ex),
+            | Ex::BufferDelete { .. }) => self.ex_windows(ex, frame),
             ex @ (Ex::Edit(..)
             | Ex::Read { .. }
             | Ex::Write(..)
@@ -662,7 +662,7 @@ impl Session {
     }
 
     /// The window, buffer and quit commands.
-    pub(super) fn ex_windows(&mut self, ex: Ex) -> ExAfter {
+    pub(super) fn ex_windows(&mut self, ex: Ex, frame: &FrameCtx) -> ExAfter {
         let after = ExAfter::default();
         let Session {
             ed:
@@ -715,13 +715,16 @@ impl Session {
                 }
             }
             // F-007 window commands: split the focused window onto the same buffer, or close it.
-            Ex::Split => {
-                view_folds.split(ws, SplitDir::Horizontal);
-                status.echo("window split");
-            }
-            Ex::VSplit => {
-                view_folds.split(ws, SplitDir::Vertical);
-                status.echo("window vsplit");
+            Ex::Split | Ex::VSplit => {
+                let (dir, done) = if matches!(ex, Ex::Split) {
+                    (SplitDir::Horizontal, "window split")
+                } else {
+                    (SplitDir::Vertical, "window vsplit")
+                };
+                match view_folds.split(ws, dir, (frame.cols, frame.text_rows)) {
+                    Some(_) => status.echo(done),
+                    None => status.error(super::view_folds::E36),
+                }
             }
             Ex::Only => self.ex_only(),
             // F-007 multi-buffer navigation. `:enew` opens a scratch buffer and focuses it; `:ls` lists the
@@ -784,9 +787,13 @@ impl Session {
             Ex::SaveTrace(p) => self.ex_save_trace(p),
             Ex::Cd(dir) => self.ex_cd(dir),
             Ex::File(cmd) => self.ex_file(cmd),
-            Ex::Find { split, spec } => after.then_run = self.ex_find(split, spec),
+            Ex::Find { split, spec } => {
+                after.then_run = self.ex_find(split, spec, (frame.cols, frame.text_rows))
+            }
             Ex::Drop(spec) => after.then_run = self.ex_drop(spec),
-            Ex::SplitEdit { vertical, spec } => after.then_run = self.ex_split_edit(vertical, spec),
+            Ex::SplitEdit { vertical, spec } => {
+                after.then_run = self.ex_split_edit(vertical, spec, (frame.cols, frame.text_rows))
+            }
             _ => unreachable!("routed by execute_ex_parsed"),
         }
         after

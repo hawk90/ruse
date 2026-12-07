@@ -689,6 +689,8 @@ features:
     # keeps a hidden buffer's changes (nvim discards them) — the conservative side of #736.
     # #1068: `{count}C-w w` / `C-w {count}w` / `{count}C-w W` go to window `count` (the last one when there
     # are fewer); `C-w C-w` = `C-w w`, `C-w W` steps back.
+    # #837: a split (`:split`, `:vsplit`, `C-w s`/`v`, `:sfind`) that would leave a window no row or column
+    # is `E36: Not enough room` and makes no window, as nvim (2 windows at 6 lines, 6 at 12 columns).
     # #1141 folds (frontend; apps/tui/src/folds.rs, nvim v0.12.6 `fold_*` fixtures). They are kept per View
     # (D-078, RFC-0037; #881): a split copies them with their open/closed state, each window folds alone, an
     # edit through any window moves every View's manual folds, and every pane paints and scrolls with its

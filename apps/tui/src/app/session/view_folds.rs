@@ -10,6 +10,9 @@ use ruse_core::{DocumentId, Revision, SplitDir, ViewId, Workspace};
 use crate::app::dispatch::Files;
 use crate::folds::{Anchored, Fold};
 
+/// A split that leaves a window no row or column (nvim's message; #837).
+pub(super) const E36: &str = "E36: Not enough room";
+
 /// The per-View fold maps of the session, borrowed for one operation.
 pub(super) struct ViewFolds<'a> {
     pub(super) folds: &'a mut HashMap<ViewId, Vec<Fold>>,
@@ -19,12 +22,23 @@ pub(super) struct ViewFolds<'a> {
 
 impl ViewFolds<'_> {
     /// Split the focused window (`:split`, `:vsplit`, `C-w s`, `C-w v`, `:sfind`): the new View starts
-    /// with a copy of the source's folds, each open or closed as it was (nvim). Returns the new View.
-    pub(super) fn split(&mut self, ws: &mut Workspace, dir: SplitDir) -> ViewId {
+    /// with a copy of the source's folds, each open or closed as it was (nvim). Returns the new View, or
+    /// `None` when the flat layout, re-tiled in `dir`, could not give every window a row and a column of
+    /// the text area `area` (`(cols, text_rows)` of the last frame): the caller reports [`E36`] and no
+    /// window is made (#837).
+    pub(super) fn split(
+        &mut self,
+        ws: &mut Workspace,
+        dir: SplitDir,
+        area: (u16, u16),
+    ) -> Option<ViewId> {
+        if !crate::ui::layout::fits(area.0, area.1, ws.window_count() + 1, dir) {
+            return None;
+        }
         let from = ws.focused_view();
         let to = ws.split(dir);
         self.copy(ws, from, to);
-        to
+        Some(to)
     }
 
     /// The copy rule (RFC-0037): bring `from`'s folds up to its buffer's current revision first (an

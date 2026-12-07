@@ -56,6 +56,20 @@ pub(crate) fn window_rects(cols: u16, text_rows: u16, count: usize, split: Split
     rects
 }
 
+/// Whether [`window_rects`] can tile `count` windows in direction `split` over the text area (`cols` ×
+/// `text_rows`) with every window at least one row tall and one column wide (nvim's 'winminheight' and
+/// 'winminwidth' at 1), the `count - 1` dividers included. A split that would not fit is nvim's `E36: Not
+/// enough room` (#837); nvim 0.12.7 in a PTY allows 2 windows at 6 lines and 3 at 8, and 6 vertical
+/// ones at 12 columns and 10 at 20, as this rule does (its status lines take the divider's place). An
+/// unknown area (0, before the first frame) fits.
+pub(crate) fn fits(cols: u16, text_rows: u16, count: usize, split: SplitDir) -> bool {
+    let room = match split {
+        SplitDir::Horizontal => text_rows,
+        SplitDir::Vertical => cols,
+    };
+    room == 0 || count.saturating_mul(2).saturating_sub(1) <= usize::from(room)
+}
+
 /// The bottom of the screen (RFC-0027 §1.1): the windows' rows, the bar (ruse's one status line) and the
 /// `'cmdheight'` message rows below it. At `'cmdheight'` 0 the bar is the last row and also shows the
 /// message, and the command line opens over it. At N ≥ 1 the bar has its own row and the last N rows hold
@@ -103,6 +117,24 @@ impl BottomLayout {
 #[cfg(test)]
 mod tests {
     use super::BottomLayout;
+
+    /// #837: nvim 0.12.7 in a PTY makes 2 windows at 6 lines (4 text rows here) and 3 at 8 (6), and 6
+    /// vertical ones at 12 columns and 10 at 20; every window keeps a row and a column.
+    #[test]
+    fn a_split_fits_while_every_window_keeps_a_row_and_a_column() {
+        use super::fits;
+        use ruse_core::SplitDir::{Horizontal, Vertical};
+        assert!(fits(40, 4, 2, Horizontal));
+        assert!(!fits(40, 4, 3, Horizontal));
+        assert!(fits(40, 6, 3, Horizontal));
+        assert!(!fits(40, 6, 4, Horizontal));
+        assert!(fits(12, 4, 6, Vertical));
+        assert!(!fits(12, 4, 7, Vertical));
+        assert!(fits(20, 1, 10, Vertical));
+        assert!(!fits(20, 40, 11, Vertical));
+        // Before the first frame the area is unknown: no refusal.
+        assert!(fits(0, 0, 50, Horizontal));
+    }
 
     fn layout(rows: u16, ch: i64) -> (u16, u16, u16, u16) {
         let l = BottomLayout::new(rows, ch);
