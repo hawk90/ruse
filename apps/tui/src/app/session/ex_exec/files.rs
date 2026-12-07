@@ -225,11 +225,13 @@ impl Session {
     /// `:sp[lit] {file}` / `:vs[plit] {file}` (#2098): split the focused window (the new one starts with
     /// its folds, RFC-0037), then edit `{file}` in the new window, as nvim's `do_exedit` does. The current
     /// buffer's own file (or no file, only a `+cmd`) is not re-read: the new window shows the buffer as it
-    /// is. When the edit fails the new window closes again. Returns the `+cmd` to run in the new window.
+    /// is. When the edit fails the new window closes again. `area` is the last frame's text area, which
+    /// the split must fit (#837). Returns the `+cmd` to run in the new window.
     pub(in crate::app::session) fn ex_split_edit(
         &mut self,
         vertical: bool,
         spec: EditSpec,
+        area: (u16, u16),
     ) -> Option<String> {
         let Session {
             ed: Editing {
@@ -246,12 +248,16 @@ impl Session {
         } else {
             SplitDir::Horizontal
         };
-        crate::app::session::view_folds::ViewFolds {
+        // With no room for the new window, nvim stops with E36 and edits nothing (#837).
+        let mut vf = crate::app::session::view_folds::ViewFolds {
             folds,
             anchors: fold_anchors,
             rev: fold_rev,
+        };
+        if vf.split(ws, dir, area).is_none() {
+            status.error(crate::app::session::view_folds::E36);
+            return None;
         }
-        .split(ws, dir);
         let focused = ws.focused_buffer();
         let own = spec.file.as_deref().is_none_or(|f| {
             crate::app::dispatch::buffer_for_path(files, std::path::Path::new(f)) == Some(focused)
@@ -272,10 +278,12 @@ impl Session {
     }
 
     /// `:find` / `:sfind` (#610): edit the file found in `'path'` (`.,,`), in a new window for `:sf`.
+    /// `area` is the last frame's text area (`(cols, text_rows)`), which a split must fit (#837).
     pub(in crate::app::session) fn ex_find(
         &mut self,
         split: bool,
         spec: EditSpec,
+        area: (u16, u16),
     ) -> Option<String> {
         let Session {
             ed: Editing {
@@ -298,8 +306,12 @@ impl Session {
                     rev: fold_rev,
                 };
                 if split {
-                    // The new window starts with the current one's folds (RFC-0037).
-                    vf.split(ws, SplitDir::Horizontal);
+                    // The new window starts with the current one's folds (RFC-0037); with no room
+                    // for it, `:sfind` stops with E36 and edits nothing (nvim).
+                    if vf.split(ws, SplitDir::Horizontal, area).is_none() {
+                        status.error(crate::app::session::view_folds::E36);
+                        return None;
+                    }
                 }
                 let spec = EditSpec {
                     file: Some(found),
