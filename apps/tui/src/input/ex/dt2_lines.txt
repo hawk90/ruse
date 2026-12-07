@@ -232,9 +232,9 @@ $r ins.txt
 2,20fold
 2,3!echo x
 2,3!printf 'q\nr\ns\n'
-2,3!sleep 30
 2,3!sort
 2,3!sort|uniq
+2,3!touch {}; sleep 30
 2,3!tr a-z A-Z
 2,3!true
 2,3&&
