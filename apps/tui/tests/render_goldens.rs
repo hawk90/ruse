@@ -102,6 +102,43 @@ fn an_unfocused_window_paints_its_own_fold() {
     check("fold_unfocused", &frame(&text, 24, 14, "zfj:split<CR>zo"));
 }
 
+/// The frame of a `cols`x`rows` Vim session over `text` in a buffer named `file` after `keys`.
+fn named_frame(text: &str, file: &str, cols: u16, rows: u16, keys: &str) -> String {
+    let mut h = Headless::vim_named_sized(text, file, cols, rows);
+    h.keys(keys);
+    h.screen()
+}
+
+/// #1003: a window on another buffer than the focused one keeps its own syntax faces. The window `:split`
+/// opens edits a new Markdown file; the other one, unfocused, still shows the Rust buffer, faced.
+#[test]
+fn an_unfocused_window_on_another_buffer_keeps_its_syntax() {
+    let text = "fn main() {\n    let x = 1; // one\n}\n";
+    check(
+        "syntax_unfocused_other_buffer",
+        &named_frame(
+            text,
+            "golden_a.rs",
+            30,
+            12,
+            ":split<CR>:e golden_absent.md<CR>",
+        ),
+    );
+}
+
+/// #1003: every window on a Markdown buffer conceals its markup, and only the focused one reveals its
+/// cursor line. `j` moves the cursor of the window `:split` opens to line 2, then `<C-w>w` focuses the
+/// other one, whose cursor is on the heading: the focused window reveals the heading, the unfocused one
+/// conceals it and every other line (nvim v0.12.7 with `conceallevel=2`).
+#[test]
+fn an_unfocused_window_conceals_its_cursor_line() {
+    let text = "# Head\n**bold** text\nplain\n";
+    check(
+        "conceal_unfocused_cursor_line",
+        &named_frame(text, "golden_c.md", 30, 12, ":split<CR>j<C-w>w"),
+    );
+}
+
 /// RFC-0037 slice 2: the unfocused window scrolls over its own folds. The top window folds lines 2-20
 /// and goes to line 22, then the focus goes back to the split, which has no folds, for `G`. The top
 /// window still starts at line 1, its fold one row (nvim v0.12.7: `line('w0')` 1 in that window).

@@ -33,10 +33,11 @@ pub struct CachedHighlight {
     /// pinned graphics capability (F-031 slice 3b-2b); defaults to the placeholder height.
     image_rows: u16,
     rev: Option<Revision>,
-    /// The `(revision, visible-range)` the cached spans were computed for. Spans are recomputed when
-    /// EITHER changes — a new edit (revision) or a scroll (visible range) — since the query is bounded
-    /// to the viewport.
-    key: Option<(Revision, std::ops::Range<usize>)>,
+    /// The `(revision, visible ranges)` the cached spans were computed for. Spans are recomputed when
+    /// EITHER changes — a new edit (revision) or a scroll (visible ranges) — since the query is bounded
+    /// to the viewports. The ranges are disjoint and sorted: the panes on one buffer, merged where they
+    /// overlap or touch (#1003).
+    key: Option<(Revision, Vec<std::ops::Range<usize>>)>,
     tree: Option<Tree>,
     /// The bytes of the last parse, kept so the next edit's `InputEdit` can be derived by diffing.
     src: Vec<u8>,
@@ -108,8 +109,24 @@ impl CachedHighlight {
     }
 
     pub fn spans(&mut self, rev: Revision, src: &[u8], visible: std::ops::Range<usize>) -> &[Span] {
-        self.recompute(rev, src, visible);
+        self.refresh(rev, src, std::slice::from_ref(&visible));
         &self.spans
+    }
+
+    /// Bring the cached spans and blocks up to date for the document at `rev` over the disjoint, sorted
+    /// byte `ranges` its panes show (#1003): the tree is reparsed only on a revision change, and the query
+    /// re-runs only when the ranges or the revision moved. Each range is queried alone and its spans
+    /// clipped to it, so a long span of one range (a block comment) never covers another range's faces.
+    /// Read the result with [`Self::current`], which borrows immutably, so several buffers' highlighters
+    /// can be read together for one frame.
+    pub fn refresh(&mut self, rev: Revision, src: &[u8], ranges: &[std::ops::Range<usize>]) {
+        self.recompute(rev, src, ranges);
+    }
+
+    /// The spans and blocks of the last [`Self::refresh`].
+    #[must_use]
+    pub fn current(&self) -> (&[Span], &[VirtLine]) {
+        (&self.spans, &self.virt_lines)
     }
 
     /// Whether this language can put image blocks below lines (Markdown and Org): the frame's second
@@ -137,21 +154,29 @@ impl CachedHighlight {
         src: &[u8],
         visible: std::ops::Range<usize>,
     ) -> (&[Span], &[VirtLine]) {
-        self.recompute(rev, src, visible);
-        (&self.spans, &self.virt_lines)
+        self.refresh(rev, src, std::slice::from_ref(&visible));
+        self.current()
     }
 
-    /// Reparse (incrementally) if needed and refresh the cached spans + virt_lines for `(rev, visible)`.
-    fn recompute(&mut self, rev: Revision, src: &[u8], visible: std::ops::Range<usize>) {
-        if self.key.as_ref() == Some(&(rev, visible.clone())) {
+    /// Reparse (incrementally) if needed and refresh the cached spans + virt_lines for `(rev, ranges)`.
+    fn recompute(&mut self, rev: Revision, src: &[u8], ranges: &[std::ops::Range<usize>]) {
+        if self
+            .key
+            .as_ref()
+            .is_some_and(|(r, k)| *r == rev && k.as_slice() == ranges)
+        {
             return;
         }
+        self.spans.clear();
+        self.virt_lines.clear();
         // Org is a pure line scanner — no tree-sitter parse (F-031 slice 4). Short-circuit before the tree.
         if self.org {
-            let (spans, virt) = crate::org::decorations(src, &visible, self.image_rows);
-            self.spans = spans;
-            self.virt_lines = virt;
-            self.key = Some((rev, visible));
+            for visible in ranges {
+                let (spans, virt) = crate::org::decorations(src, visible, self.image_rows);
+                push_clipped(&mut self.spans, spans, visible);
+                self.virt_lines.extend(virt);
+            }
+            self.key = Some((rev, ranges.to_vec()));
             return;
         }
         if self.rev != Some(rev) {
@@ -172,29 +197,48 @@ impl CachedHighlight {
             self.src.extend_from_slice(src);
             self.rev = Some(rev);
         }
-        let (spans, virt) = match &self.tree {
-            Some(tree) if self.markdown => {
-                let mut virt = Vec::new();
-                let spans = markdown_decorations(
-                    tree,
-                    src,
-                    self.inline.as_mut(),
-                    &visible,
-                    &mut virt,
-                    self.image_rows,
-                );
-                (spans, virt)
-            }
-            Some(tree) => (
-                self.hl.spans_with_injections(tree, src, visible.clone()),
-                Vec::new(),
-            ),
-            None => (Vec::new(), Vec::new()),
-        };
-        self.spans = spans;
-        self.virt_lines = virt;
-        self.key = Some((rev, visible));
+        for visible in ranges {
+            let (spans, virt) = match &self.tree {
+                Some(tree) if self.markdown => {
+                    let mut virt = Vec::new();
+                    let spans = markdown_decorations(
+                        tree,
+                        src,
+                        self.inline.as_mut(),
+                        visible,
+                        &mut virt,
+                        self.image_rows,
+                    );
+                    (spans, virt)
+                }
+                Some(tree) => (
+                    self.hl.spans_with_injections(tree, src, visible.clone()),
+                    Vec::new(),
+                ),
+                None => (Vec::new(), Vec::new()),
+            };
+            push_clipped(&mut self.spans, spans, visible);
+            self.virt_lines.extend(virt);
+        }
+        self.key = Some((rev, ranges.to_vec()));
     }
+}
+
+/// Append `spans`, the query result of `range`, to `out`, each clipped to the range and dropped when it
+/// falls outside it (#1003). With several ranges this keeps their spans disjoint, so a long span of one
+/// (a block comment) never covers another's specific faces in the last-wins flatten, and the order
+/// within a range (longest first) still decides. With one it changes no face in view, and bounds the
+/// face map to the view even under a span that starts far above it (#2089). The ranges start and end
+/// at line starts, so no conceal marker (all within a line) is cut.
+pub(super) fn push_clipped(out: &mut Vec<Span>, spans: Vec<Span>, range: &std::ops::Range<usize>) {
+    out.extend(spans.into_iter().filter_map(|mut s| {
+        if s.start == s.end {
+            return (range.start <= s.start && s.start <= range.end).then_some(s);
+        }
+        s.start = s.start.max(range.start);
+        s.end = s.end.min(range.end);
+        (s.start < s.end).then_some(s)
+    }));
 }
 
 /// The `InputEdit` transforming `old` into `new`, found by trimming the common prefix and suffix so the

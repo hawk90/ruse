@@ -13,10 +13,6 @@ impl Session {
     /// Each window's display as its options and its scroll position are now (#615), for a frame that does
     /// not scroll (a key a `:normal` feeds).
     pub(super) fn win_views(&self, rects: &[Rect]) -> Vec<WinView> {
-        let has_signs = !self
-            .lsp
-            .diagnostics_for(self.ed.ws.focused_buffer())
-            .is_empty();
         rects
             .iter()
             .enumerate()
@@ -43,7 +39,7 @@ impl Session {
                     rect.w as usize,
                     rect.h as usize,
                     text.line_count(),
-                    i == self.ed.ws.focus() && has_signs,
+                    !self.lsp.diagnostics_for(p.view.doc()).is_empty(),
                 )
                 .with_folds(folds)
             })

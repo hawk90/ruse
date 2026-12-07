@@ -291,7 +291,6 @@ impl Session {
         let text_rows =
             crate::ui::layout::BottomLayout::new(term_rows, ui_opts.cmdheight).text_rows;
         let rects = window_rects(cols, text_rows, ws.window_count(), ws.split_dir());
-        let has_signs = !lsp.diagnostics_for(ws.focused_buffer()).is_empty();
         let focus_buf = ws.focused_buffer();
         let mut wins = Vec::with_capacity(rects.len());
         for (i, rect) in rects.iter().enumerate() {
@@ -302,9 +301,9 @@ impl Session {
                 ws.pane(i),
                 Window {
                     index: i,
-                    focused: i == ws.focus(),
                     rect,
-                    signs: has_signs,
+                    // Each window's sign column from its own buffer's diagnostics (#1003).
+                    signs: !lsp.diagnostics_for(ws.pane(i).view.doc()).is_empty(),
                     folds: pane_folds,
                     fold_index: &pane.fold_index,
                     virt: if i == ws.focus() { focus_virt } else { &[] },
@@ -330,7 +329,6 @@ impl Session {
 /// One window of the frame: where it is and what its gutter and folds show.
 struct Window<'a> {
     index: usize,
-    focused: bool,
     rect: &'a Rect,
     signs: bool,
     folds: &'a [crate::folds::Fold],
@@ -372,7 +370,7 @@ fn place_window(
         w.rect.w as usize,
         height,
         text.line_count(),
-        w.focused && w.signs,
+        w.signs,
     )
     .with_folds(w.folds);
     let cursor = p.view.cursor().0.min(text.bytes.len());
@@ -480,13 +478,10 @@ impl Session {
         rects: &[Rect],
         panes: &[PaneFrame],
     ) -> Vec<(usize, usize)> {
-        let visible = super::event_loop::visible_byte_range(
-            &self.ed.ws,
-            rects,
-            &self.line_idx,
-            snapshot.len(),
-            panes,
-        );
+        // The same ranges the paint queries, so it finds them cached (#1003).
+        let focused = self.ed.ws.focused_buffer();
+        let ranges =
+            super::event_loop::visible_ranges(&self.ed.ws, rects, &self.line_idx, panes, focused);
         let Some(h) = self
             .highlighters
             .get_mut(&self.ed.ws.focused_buffer())
@@ -495,10 +490,28 @@ impl Session {
             return Vec::new();
         };
         h.set_image_rows(self.image_rows);
-        let (_, virt) = h.spans_and_virt(revision, snapshot, visible);
+        h.refresh(revision, snapshot, &ranges);
+        let (_, virt) = h.current();
         virt.iter()
             .map(|v| (v.after_line, usize::from(v.height)))
             .collect()
+    }
+
+    /// Bring the focused buffer's highlighter up to date over the ranges its windows show, as the paint
+    /// does: its tree is reparsed on a new revision (the tree-aware indent reads it, #1142). For a session
+    /// that skips the paint (headless).
+    pub(crate) fn refresh_focused_syntax(&mut self, frame: &FrameCtx) {
+        let focused = self.ed.ws.focused_buffer();
+        let ranges = super::event_loop::visible_ranges(
+            &self.ed.ws,
+            &frame.rects,
+            &self.line_idx,
+            &frame.panes,
+            focused,
+        );
+        if let Some(h) = self.highlighters.get_mut(&focused) {
+            h.refresh(frame.revision, &frame.snapshot, &ranges);
+        }
     }
 
     /// Panic unless every shown View's folds are well formed over its buffer (in range; a manual set flat,

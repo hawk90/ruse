@@ -2,6 +2,52 @@
 
 use super::*;
 
+/// #2089: the face map stores only the bytes its spans cover, so a view deep in a file costs what its
+/// styled bytes do, not its offset; every byte reads the same face a whole-buffer last-wins flatten gives.
+#[test]
+fn the_face_map_stores_only_the_styled_runs() {
+    let face = |fg| screen::CellStyle {
+        fg,
+        ..screen::CellStyle::default()
+    };
+    let (red, green, blue) = (
+        face(crossterm::style::Color::Red),
+        face(crossterm::style::Color::Green),
+        face(crossterm::style::Color::Blue),
+    );
+    let span = |start, end, style| highlight::Span {
+        start,
+        end,
+        style,
+        conceal: false,
+        virt: None,
+    };
+    let base = 5_000_000;
+    // Longest first, as the highlighter orders them: a long span, a specific one inside it, one that
+    // touches its end, and a far one (another pane's range).
+    let spans = [
+        span(base, base + 10, red),
+        span(base + 10, base + 12, blue),
+        span(base + 2, base + 4, green),
+        span(2 * base, 2 * base + 3, green),
+    ];
+    let map = FaceMap::new(&spans);
+    assert_eq!(map.stored(), 15, "two runs: 12 bytes and 3");
+    let naive = |i: usize| {
+        spans
+            .iter()
+            .rev()
+            .find(|s| s.start <= i && i < s.end)
+            .map_or_else(screen::CellStyle::default, |s| s.style)
+    };
+    for i in (base - 2..base + 14)
+        .chain(2 * base - 1..2 * base + 5)
+        .chain([0, 7])
+    {
+        assert_eq!(map.get(i), naive(i), "byte {i}");
+    }
+}
+
 /// The faces channel reaches the cell grid: a byte carrying a bold / italic face paints a bold /
 /// italic cell, and a selection's reverse-video merges ON TOP of the face rather than replacing it
 /// (F-031 slice 0 — the decoration model's first attribute).

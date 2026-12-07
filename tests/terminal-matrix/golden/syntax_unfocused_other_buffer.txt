@@ -1,0 +1,26 @@
+00|fn main() {
+01|    let x = 1; // one
+02|}
+03|~
+04|~
+05|──────────────────────────────
+06|
+07|~
+08|~
+09|~
+10|NORMAL  <_absent.md  [win 2/2]
+11|:e golden_absent.md
+caret 6,0
+styles
+  a: fg=Magenta bold
+  b: fg=Blue
+  c: fg=Cyan
+  d: fg=DarkGrey italic
+  e: fg=DarkGrey
+00|aa.bbbb
+01|....aaa.....c..dddddd
+03|e
+04|e
+07|e
+08|e
+09|e

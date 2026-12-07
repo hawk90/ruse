@@ -1,0 +1,24 @@
+00|# Head
+01|bold text
+02|plain
+03|~
+04|~
+05|──────────────────────────────
+06|Head
+07|bold text
+08|plain
+09|~
+10|NORMAL  golden_c.md  [win 1/2]
+11|window split
+caret 0,0
+styles
+  a: fg=Yellow bold
+  b: bold
+  c: fg=DarkGrey
+00|..aaaa
+01|bbbb
+03|c
+04|c
+06|aaaa
+07|bbbb
+09|c

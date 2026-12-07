@@ -9,8 +9,8 @@ use super::{
 pub(crate) struct PaneInput<'a> {
     pub text: PaneText<'a>,
     pub win: &'a WinView,
-    /// The syntax FACE per byte (fg + bold/italic; empty ⇒ default) — F-031 slice 0.
-    pub byte_style: &'a [screen::CellStyle],
+    /// The syntax FACE per byte (fg + bold/italic; an unstyled byte ⇒ default) — F-031 slice 0.
+    pub byte_style: &'a FaceMap,
     pub top: usize,
     /// The Visual selection (reverse video), charwise/linewise or blockwise rows.
     pub sel: Option<(usize, usize)>,
@@ -22,7 +22,8 @@ pub(crate) struct PaneInput<'a> {
     /// Byte ranges HIDDEN from layout except on `caret_line` (F-031 reveal-at-point), with the text painted
     /// in their place.
     pub conceal: &'a [(usize, usize, Option<&'a str>)],
-    pub caret_line: usize,
+    /// The line conceal reveals: the caret's, in the focused window only (`None` elsewhere, #1003).
+    pub caret_line: Option<usize>,
     /// This window's cursor line, which `'relativenumber'` counts from.
     pub cursor_line: usize,
     /// Virtual blocks (image placeholders) below lines (F-031 slice 3a).
@@ -303,7 +304,7 @@ fn paint_text_line(
     let (srow, ls, skip, text, tw) = (ln.srow, ln.ls, ln.skip, ln.text, g.tw);
     // F-031 conceal: hidden on every line but the caret's, which is revealed so its markup stays
     // editable.
-    let conceal: Vec<(usize, usize, Option<&str>)> = if ln.line == p.caret_line {
+    let conceal: Vec<(usize, usize, Option<&str>)> = if Some(ln.line) == p.caret_line {
         Vec::new()
     } else {
         p.conceal
@@ -522,7 +523,7 @@ fn cell_style(
     let selected = p.sel.as_ref().is_some_and(inside)
         || p.block.is_some_and(|rows| rows.iter().any(inside))
         || p.hl.iter().any(inside);
-    let base = p.byte_style.get(i).copied().unwrap_or_default();
+    let base = p.byte_style.get(i);
     let mut style = screen::CellStyle {
         reverse: selected,
         underline: base.underline || p.underline.iter().any(inside),
@@ -632,17 +633,18 @@ pub(crate) fn paint_pane(
     idx.refresh(ruse_core::Revision(0), bytes);
     let win = WinView::plain(usize::from(rect.w), usize::from(tab));
     let fold_index = crate::folds::FoldIndex::new(folds);
+    let byte_style = FaceMap::from_bytes(byte_style);
     let p = PaneInput {
         text: PaneText { bytes, idx: &idx },
         win: &win,
-        byte_style,
+        byte_style: &byte_style,
         top,
         sel,
         block,
         hl,
         underline,
         conceal,
-        caret_line,
+        caret_line: Some(caret_line),
         cursor_line: caret_line,
         virt,
         folds,
@@ -655,56 +657,152 @@ pub(crate) fn paint_pane(
     paint_window(cur, rect, &p, out_images);
 }
 
-/// What the frame paints into every window: the focused buffer's faces, conceal, signs and virtual blocks,
-/// which only the focused pane shows (#1003), each window's own folds, and the per-window layout.
+/// What the frame paints into every window: each shown buffer's faces, conceal, signs and diagnostic
+/// underline, painted in every pane on it (#1003); the focused pane's search matches, reveal line and
+/// virtual blocks; each window's own folds; and the per-window layout.
 pub(super) struct Focused<'a> {
     pub(super) ws: &'a Workspace,
-    /// The focused buffer.
-    pub(super) doc: ruse_core::DocumentId,
-    pub(super) byte_style: Vec<screen::CellStyle>,
-    pub(super) conceal: Vec<(usize, usize, Option<&'static str>)>,
-    /// The focused caret's buffer line (reveal-at-point).
+    /// One per distinct buffer on screen; a pane finds its own through `panes[i].doc`.
+    pub(super) docs: Vec<DocPaint<'a>>,
+    /// The focused caret's buffer line (reveal-at-point), revealed in the focused pane only.
     pub(super) caret_line: usize,
-    pub(super) signs: Vec<(usize, char, crossterm::style::Color)>,
     pub(super) focus_hl: &'a [(usize, usize)],
-    pub(super) virt_lines: &'a [highlight::VirtLine],
-    /// What each window paints of its own View: its folds (RFC-0037 slice 2).
+    /// What each window paints of its own View: its folds (RFC-0037 slice 2) and its buffer's slot.
     pub(super) panes: &'a [super::PaneDecor<'a>],
-    pub(super) diagnostics: &'a [crate::lsp::Diag],
-    pub(super) line_idx: &'a crate::line_index::LineIndex,
-    pub(super) pane_idx: &'a crate::line_index::PaneIndexes,
     pub(super) wins: &'a [WinView],
     pub(super) terminals: &'a TermViews<'a>,
     pub(super) graphics_on: bool,
     pub(super) image_dims: &'a std::collections::HashMap<String, (u32, u32)>,
 }
 
-/// Flatten the focused buffer's highlight spans into a per-byte FACE (spans index into it). Panes
-/// showing the SAME buffer reuse it; a pane on a different buffer (post-MVP) renders unstyled. Longest
-/// spans come first (highlight orders them), so this last-wins flatten lets the shortest/most-specific
-/// capture win — the slice-0 stand-in for the decoration model's priority resolution (F-031).
-pub(super) fn face_map(spans: &[highlight::Span], len: usize) -> Vec<screen::CellStyle> {
-    // Size the per-byte face array to the LAST styled byte, not the whole buffer: the highlighter clips
-    // `spans` to the viewport, so this is ~O(viewport) instead of an O(buffer) alloc+zero every frame.
-    // paint_pane reads any unstyled index (`byte_style.get(i)`) as the default face, so an array that stops
-    // at the last span is byte-for-byte identical to a whole-buffer one — just without the below-viewport tail.
-    let style_len = spans.iter().map(|s| s.end).max().unwrap_or(0).min(len);
-    let mut byte_style = vec![screen::CellStyle::default(); style_len];
-    for s in spans {
-        for slot in byte_style
-            .iter_mut()
-            .take(s.end.min(style_len))
-            .skip(s.start)
-        {
-            *slot = s.style;
+/// What one buffer on screen paints, built once for all the panes showing it (#1003): its line index, its
+/// faces over the ranges its panes show, its conceal ranges, image blocks, signs and diagnostic underline.
+pub(super) struct DocPaint<'a> {
+    idx: Option<&'a crate::line_index::LineIndex>,
+    own_idx: crate::line_index::LineIndex,
+    pub(super) faces: FaceMap,
+    pub(super) conceal: Vec<(usize, usize, Option<&'static str>)>,
+    pub(super) virt_lines: &'a [highlight::VirtLine],
+    pub(super) signs: Vec<(usize, char, crossterm::style::Color)>,
+    pub(super) underline: Vec<(usize, usize)>,
+}
+
+impl<'a> DocPaint<'a> {
+    /// `d`'s paint over `bytes` at `rev`: its line index is `idx` when the frame has one for it (the
+    /// focused buffer's, or the pane index the viewport pass refreshed, #1182), else built here.
+    pub(super) fn new(
+        d: &super::DocDecor<'a>,
+        bytes: &[u8],
+        rev: ruse_core::Revision,
+        idx: Option<&'a crate::line_index::LineIndex>,
+        conceal_on: bool,
+    ) -> Self {
+        let mut own_idx = crate::line_index::LineIndex::default();
+        if idx.is_none() {
+            own_idx.refresh_for(d.doc, rev, bytes);
+        }
+        let signs = diagnostic_signs(d.diagnostics, idx.unwrap_or(&own_idx), bytes.len());
+        DocPaint {
+            idx,
+            own_idx,
+            faces: FaceMap::new(d.spans),
+            conceal: concealed(d.spans, conceal_on),
+            virt_lines: d.virt_lines,
+            signs,
+            underline: d.diagnostics.iter().map(|g| (g.start, g.end)).collect(),
         }
     }
-    byte_style
+
+    pub(super) fn idx(&self) -> &crate::line_index::LineIndex {
+        self.idx.unwrap_or(&self.own_idx)
+    }
+}
+
+/// The syntax faces of a buffer's shown ranges, per byte (F-031 slice 0), stored only over the bytes some
+/// span covers: one run per stretch of overlapping or touching spans, so its size is the styled bytes in
+/// view, whatever the offset of the view in the file (#2089). Any other byte reads as the default face.
+#[derive(Default, Debug)]
+pub(crate) struct FaceMap {
+    /// `(start, end, offset)` of each run, sorted and disjoint; `styles[offset..]` holds its faces.
+    runs: Vec<(usize, usize, usize)>,
+    styles: Vec<screen::CellStyle>,
+}
+
+impl FaceMap {
+    /// Flatten highlight spans into faces. Longest spans come first (highlight orders them), so this
+    /// last-wins flatten lets the shortest, most specific capture win — the slice-0 stand-in for the
+    /// decoration model's priority resolution (F-031).
+    pub(crate) fn new(spans: &[highlight::Span]) -> FaceMap {
+        let mut extents: Vec<(usize, usize)> = spans
+            .iter()
+            .filter(|s| s.start < s.end)
+            .map(|s| (s.start, s.end))
+            .collect();
+        extents.sort_unstable();
+        let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+        let mut len = 0;
+        for (s, e) in extents {
+            match runs.last_mut() {
+                Some(last) if s <= last.1 => {
+                    if e > last.1 {
+                        len += e - last.1;
+                        last.1 = e;
+                    }
+                }
+                _ => {
+                    runs.push((s, e, len));
+                    len += e - s;
+                }
+            }
+        }
+        let mut map = FaceMap {
+            runs,
+            styles: vec![screen::CellStyle::default(); len],
+        };
+        for s in spans.iter().filter(|s| s.start < s.end) {
+            let (rs, _, off) = map.runs[map.run_of(s.start).unwrap_or_default()];
+            let from = off + (s.start - rs);
+            for slot in &mut map.styles[from..from + (s.end - s.start)] {
+                *slot = s.style;
+            }
+        }
+        map
+    }
+
+    /// The faces of a whole buffer given byte by byte (the painter tests).
+    #[cfg(test)]
+    pub(crate) fn from_bytes(styles: &[screen::CellStyle]) -> FaceMap {
+        FaceMap {
+            runs: vec![(0, styles.len(), 0)],
+            styles: styles.to_vec(),
+        }
+    }
+
+    /// The run holding byte `i`.
+    fn run_of(&self, i: usize) -> Option<usize> {
+        let k = self.runs.partition_point(|r| r.0 <= i).checked_sub(1)?;
+        (i < self.runs[k].1).then_some(k)
+    }
+
+    /// The face of byte `i`.
+    pub(crate) fn get(&self, i: usize) -> screen::CellStyle {
+        self.run_of(i).map_or_else(screen::CellStyle::default, |k| {
+            let (s, _, off) = self.runs[k];
+            self.styles[off + i - s]
+        })
+    }
+
+    /// How many bytes it stores faces for.
+    #[cfg(test)]
+    pub(crate) fn stored(&self) -> usize {
+        self.styles.len()
+    }
 }
 
 /// F-031 conceal: the byte ranges the providers marked hidden (Markdown heading `# ` prefixes today).
 /// Off with `render.conceal = false` in the config (`conceal_on`), or `RUSE_CONCEAL=off` for one run.
-/// The revealed line is the focused caret's buffer line (reveal-at-point).
+/// The revealed line is the focused caret's buffer line (reveal-at-point), in the focused window only:
+/// another window on the buffer conceals its own cursor line too, as nvim's does (#1003).
 pub(super) fn concealed(
     spans: &[highlight::Span],
     conceal_on: bool,
@@ -721,7 +819,7 @@ pub(super) fn concealed(
     }
 }
 
-/// #616: the focused buffer's diagnostics as signs, the most severe one on each line.
+/// #616: a buffer's diagnostics as signs, the most severe one on each line.
 pub(super) fn diagnostic_signs(
     diagnostics: &[crate::lsp::Diag],
     line_idx: &crate::line_index::LineIndex,
@@ -775,11 +873,11 @@ pub(super) fn paint_windows(
             continue;
         }
         let pbytes = p.doc.bytes();
-        let style: &[screen::CellStyle] = if p.view.doc() == f.doc {
-            &f.byte_style
-        } else {
-            &[]
-        };
+        let focused = i == f.ws.focus();
+        let decor = f.panes.get(i);
+        // The pane's buffer paints its own faces, conceal, signs and underline in every window on it
+        // (#1003); a pane the frame gathered nothing for paints plain.
+        let doc = decor.and_then(|d| d.doc).and_then(|k| f.docs.get(k));
         let sel = p.view.selection_span(pbytes).map(|(s, e)| (s.0, e.0));
         let block: Option<Vec<(usize, usize)>> = p
             .view
@@ -787,41 +885,26 @@ pub(super) fn paint_windows(
             .map(|rows| rows.into_iter().map(|(s, e)| (s.0, e.0)).collect());
         // The focused pane also paints the `:s///c` confirm match / incsearch+hlsearch matches (F-009
         // #1) in reverse video, on top of any live Visual selection.
-        let hl: &[(usize, usize)] = if i == f.ws.focus() { f.focus_hl } else { &[] };
-        // Conceal applies to the focused pane's view of the focused doc (F-031); other panes render markup.
-        let pane_conceal: &[(usize, usize, Option<&'static str>)] =
-            if i == f.ws.focus() && p.view.doc() == f.doc {
-                &f.conceal
-            } else {
-                &[]
-            };
-        // Virtual blocks (image placeholders) likewise paint into the focused pane's view (F-031 slice 3a).
-        let pane_virt: &[highlight::VirtLine] = if i == f.ws.focus() && p.view.doc() == f.doc {
-            f.virt_lines
-        } else {
-            &[]
+        let hl: &[(usize, usize)] = if focused { f.focus_hl } else { &[] };
+        // Virtual blocks (image placeholders) paint into the focused pane only (F-031 slice 3a): only its
+        // scroll counts their rows (#820).
+        let pane_virt: &[highlight::VirtLine] = match doc {
+            Some(d) if focused => d.virt_lines,
+            _ => &[],
         };
         // Folds are per View: every pane collapses its own (RFC-0037 slice 2; F-007 carve-out).
-        let (pane_folds, pane_fold_index): (&[crate::folds::Fold], _) = match f.panes.get(i) {
+        let (pane_folds, pane_fold_index): (&[crate::folds::Fold], _) = match decor {
             Some(d) => (d.folds, d.fold_index),
             None => (&[], crate::folds::FoldIndex::empty()),
         };
-        // F-014: underline the focused buffer's diagnostic ranges.
-        let underline: Vec<(usize, usize)> = if i == f.ws.focus() {
-            f.diagnostics.iter().map(|d| (d.start, d.end)).collect()
-        } else {
-            Vec::new()
-        };
-        // A pane on another buffer than the focused one reads that buffer's cached line index (#1182),
-        // which the frame's viewport pass refreshed.
+        let empty = FaceMap::default();
         let mut own_idx = crate::line_index::LineIndex::default();
-        let idx = if p.view.doc() == f.doc {
-            f.line_idx
-        } else if let Some(ix) = f.pane_idx.get(p.view.doc(), p.doc.revision()) {
-            ix
-        } else {
-            own_idx.refresh_for(p.view.doc(), p.doc.revision(), pbytes);
-            &own_idx
+        let idx = match doc {
+            Some(d) => d.idx(),
+            None => {
+                own_idx.refresh_for(p.view.doc(), p.doc.revision(), pbytes);
+                &own_idx
+            }
         };
         let fallback;
         let win = match f.wins.get(i) {
@@ -841,19 +924,19 @@ pub(super) fn paint_windows(
         let input = PaneInput {
             text: PaneText { bytes: pbytes, idx },
             win,
-            byte_style: style,
+            byte_style: doc.map_or(&empty, |d| &d.faces),
             top: p.view.top(),
             sel,
             block: block.as_deref(),
             hl,
-            underline: &underline,
-            conceal: pane_conceal,
-            caret_line: f.caret_line,
+            underline: doc.map_or(&[], |d| &d.underline),
+            conceal: doc.map_or(&[], |d| &d.conceal),
+            caret_line: focused.then_some(f.caret_line),
             cursor_line: idx.line_of(p.view.cursor().0.min(pbytes.len())),
             virt: pane_virt,
             folds: pane_folds,
             fold_index: pane_fold_index,
-            signs: if i == f.ws.focus() { &f.signs } else { &[] },
+            signs: doc.map_or(&[], |d| &d.signs),
             visual: matches!(p.view.mode(), Mode::Visual { .. } | Mode::Select { .. }),
             graphics_on: f.graphics_on,
             image_dims: f.image_dims,

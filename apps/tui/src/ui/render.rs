@@ -114,21 +114,22 @@ pub(crate) fn search_pattern(cmd: &Command) -> Option<String> {
 }
 
 /// Everything one frame paints, gathered from the session by the event loop (or by the headless session for
-/// the cell-grid goldens, #905): the workspace and its windows, the command line and its menus, the
-/// focused buffer's highlights, folds and diagnostics, the overlays and what the bottom rows show.
+/// the cell-grid goldens, #905): the workspace and its windows, the command line and its menus, each shown
+/// buffer's highlights and diagnostics, each window's folds, the overlays and what the bottom rows show.
 #[derive(Clone, Copy)]
 pub(crate) struct FrameInput<'a> {
     pub(crate) ws: &'a Workspace,
     pub(crate) cmd_line: Option<(char, &'a str, Option<usize>)>,
     pub(crate) cmd_menu: &'a CmdMenu<'a>,
     pub(crate) status: &'a str,
-    pub(crate) spans: &'a [highlight::Span],
-    pub(crate) virt_lines: &'a [highlight::VirtLine],
+    /// One per distinct buffer on screen (#1003); a window finds its own through `panes[i].doc`.
+    pub(crate) docs: &'a [DocDecor<'a>],
     pub(crate) rects: &'a [Rect],
     pub(crate) wins: &'a [WinView],
     pub(crate) focus_hl: &'a [(usize, usize)],
     pub(crate) palette_rows: &'a [(String, bool)],
     pub(crate) terminals: &'a TermViews<'a>,
+    /// The focused buffer's diagnostics, which the status line counts.
     pub(crate) diagnostics: &'a [crate::lsp::Diag],
     pub(crate) completion: Option<(&'a [crate::lsp::protocol::CompletionItem], usize)>,
     pub(crate) graphics_on: bool,
@@ -149,11 +150,23 @@ pub(crate) struct FrameInput<'a> {
 
 /// What one window paints of its own View, beside its buffer's text (RFC-0037 slice 2: every window
 /// paints and scrolls with its own folds): the View's folds and the index of their closed ranges, the
-/// same one its scroll used.
+/// same one its scroll used, and which of the frame's buffers it shows.
 #[derive(Clone, Copy)]
 pub(crate) struct PaneDecor<'a> {
     pub(crate) folds: &'a [crate::folds::Fold],
     pub(crate) fold_index: &'a crate::folds::FoldIndex,
+    /// Its buffer's slot in [`FrameInput::docs`]; `None` paints it plain (a terminal grid).
+    pub(crate) doc: Option<usize>,
+}
+
+/// What one buffer on screen paints in every window on it (#1003): its highlight spans over the ranges
+/// those windows show, gathered once however many show it, its image blocks and its diagnostics.
+#[derive(Clone, Copy)]
+pub(crate) struct DocDecor<'a> {
+    pub(crate) doc: ruse_core::DocumentId,
+    pub(crate) spans: &'a [highlight::Span],
+    pub(crate) virt_lines: &'a [highlight::VirtLine],
+    pub(crate) diagnostics: &'a [crate::lsp::Diag],
 }
 
 /// One painted frame: its cells, where the terminal cursor goes, and the image blocks it shows (path and
@@ -190,8 +203,7 @@ pub(crate) fn paint_frame(
         cmd_line,
         cmd_menu,
         status,
-        spans,
-        virt_lines,
+        docs,
         rects,
         wins,
         focus_hl,
@@ -229,21 +241,41 @@ pub(crate) fn paint_frame(
     let fold_index = panes
         .get(ws.focus())
         .map_or(crate::folds::FoldIndex::empty(), |p| p.fold_index);
+    // Each shown buffer's faces, conceal, signs and underline, once for all the windows on it (#1003), over
+    // the bytes of the first window showing it and its line index (the focused buffer's, else the one the
+    // viewport pass refreshed).
+    let doc_paints: Vec<DocPaint<'_>> = docs
+        .iter()
+        .enumerate()
+        .map(|(k, d)| {
+            let shown = (0..ws.window_count())
+                .find(|&i| panes.get(i).and_then(|p| p.doc) == Some(k))
+                .map(|i| ws.pane(i).doc);
+            let (bytes, rev) = shown.map_or((&[][..], ruse_core::Revision(0)), |doc| {
+                (doc.bytes(), doc.revision())
+            });
+            let idx = if d.doc == focus.view.doc() {
+                Some(line_idx)
+            } else {
+                pane_idx.get(d.doc, rev)
+            };
+            DocPaint::new(d, bytes, rev, idx, conceal_on)
+        })
+        .collect();
+    // The focused buffer's image blocks, which its caret's row counts.
+    let virt_lines = panes
+        .get(ws.focus())
+        .and_then(|p| p.doc)
+        .and_then(|k| docs.get(k))
+        .map_or(&[][..], |d| d.virt_lines);
     let f = Focused {
         ws,
-        doc: focus.view.doc(),
-        byte_style: face_map(spans, fbytes.len()),
-        conceal: concealed(spans, conceal_on),
+        docs: doc_paints,
         // The focused caret's buffer row — from the revision-cached line index (O(log n)) rather than an
         // O(cursor-offset) newline scan every frame. `line_idx` is refreshed on this same focused buffer.
         caret_line: line_idx.line_of(focus.view.cursor().0.min(fbytes.len())),
-        signs: diagnostic_signs(diagnostics, line_idx, fbytes.len()),
         focus_hl,
-        virt_lines,
         panes,
-        diagnostics,
-        line_idx,
-        pane_idx,
         wins,
         terminals,
         graphics_on,

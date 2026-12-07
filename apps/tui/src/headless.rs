@@ -64,11 +64,17 @@ impl Headless {
     /// writes it only on an explicit `:w`.
     #[must_use]
     pub fn vim_named(text: &str, file: &str) -> Headless {
+        Headless::vim_named_sized(text, file, 80, 24)
+    }
+
+    /// [`Headless::vim_named`] on a `cols`x`rows` terminal.
+    #[must_use]
+    pub fn vim_named_sized(text: &str, file: &str, cols: u16, rows: u16) -> Headless {
         Headless::build(
             Profile::Vim,
             text.as_bytes(),
-            80,
-            24,
+            cols,
+            rows,
             Some(file.into()),
             crate::persist::encoding::FileFormat::default(),
         )
@@ -225,11 +231,9 @@ impl Headless {
     /// Run the frame work the event loop runs between keys (the render itself is skipped).
     fn settle(s: &mut Session, cols: u16, rows: u16) -> FrameCtx {
         let frame = s.pre_frame(cols, rows);
-        // The paint reparses the focused buffer's syntax tree, which the tree-aware indent reads (#1142);
-        // nothing is drawn, so the whole buffer stands for the viewport.
-        if let Some(h) = s.highlighters.get_mut(&s.ed.ws.focused_buffer()) {
-            h.spans(frame.revision, &frame.snapshot, 0..frame.snapshot.len());
-        }
+        // The paint reparses the focused buffer's syntax tree, which the tree-aware indent reads (#1142):
+        // over the ranges the paint queries, so a frame painted after it finds them cached.
+        s.refresh_focused_syntax(&frame);
         s.post_render(&frame);
         frame
     }
@@ -774,6 +778,36 @@ mod tests {
 
     fn k(code: KeyCode, mods: KeyModifiers) -> KeyEvent {
         KeyEvent::new(code, mods)
+    }
+
+    /// #1003: a window on a buffer with diagnostics shows its sign column, sign and underline when
+    /// another buffer has the focus, as nvim's does (`'signcolumn'` auto).
+    #[test]
+    fn an_unfocused_window_shows_its_buffers_signs_and_underline() {
+        let mut h = Headless::with_size(Profile::Vim, "one\ntwo\n", 20, 10);
+        let doc = h.workspace().focused_buffer();
+        h.keys(":split<CR>:enew<CR>");
+        assert_ne!(h.workspace().focused_buffer(), doc);
+        h.s.lsp.set_diagnostics(
+            doc,
+            vec![crate::lsp::Diag {
+                start: 4,
+                end: 7,
+                severity: crate::lsp::model::Severity::Error,
+                message: "bad".into(),
+            }],
+        );
+        h.stale = true;
+        let screen = h.screen();
+        assert!(
+            screen.contains("|  one\n") && screen.contains("|E two\n"),
+            "the sign column and the sign:\n{screen}"
+        );
+        // Only that window shows the buffer, so an underlined cell is its diagnostic's.
+        assert!(
+            screen.lines().any(|l| l.contains("underline")),
+            "an underlined style:\n{screen}"
+        );
     }
 
     /// A macro replay's edits are recorded as `Macro`, typed ones, `.` and `:normal` as `UserInput`
