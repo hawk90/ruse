@@ -500,10 +500,10 @@ fn paint(out: &mut io::Stdout, lines: &[String]) -> io::Result<()> {
     out.flush()
 }
 
-/// `s` broken into rows of at most `cols` display columns, at a space where there is one (the key line
-/// is wider than 80 columns).
+/// `s` broken into rows of at most `cols` display columns (the buffer's width model, #2067), at a space
+/// where there is one (the key line is wider than 80 columns).
 pub(crate) fn wrap(s: &str, cols: usize) -> Vec<String> {
-    use unicode_width::UnicodeWidthChar;
+    use unicode_segmentation::UnicodeSegmentation;
     let cols = cols.max(1);
     let mut rows = Vec::new();
     let mut rest = s;
@@ -511,13 +511,13 @@ pub(crate) fn wrap(s: &str, cols: usize) -> Vec<String> {
         let mut w = 0;
         let mut end = rest.len();
         let mut last_space = None;
-        for (i, c) in rest.char_indices() {
-            w += c.width().unwrap_or(0);
+        for (i, g) in rest.grapheme_indices(true) {
+            w += ruse_core::cells::str_cells(g, false);
             if w > cols {
                 end = i;
                 break;
             }
-            if c == ' ' {
+            if g == " " {
                 last_space = Some(i);
             }
         }
@@ -526,7 +526,7 @@ pub(crate) fn wrap(s: &str, cols: usize) -> Vec<String> {
             return rows;
         }
         let cut = last_space.filter(|&i| i > 0).unwrap_or(end).max(
-            rest.chars().next().map_or(1, char::len_utf8), // always make progress
+            rest.graphemes(true).next().map_or(1, str::len), // always make progress
         );
         rows.push(rest[..cut].trim_end().to_string());
         rest = rest[cut..].trim_start();
@@ -536,13 +536,13 @@ pub(crate) fn wrap(s: &str, cols: usize) -> Vec<String> {
     }
 }
 
-/// `s` cut to `cols` display columns.
+/// `s` cut to `cols` display columns, never through a cluster.
 fn clip(s: &str, cols: usize) -> String {
-    use unicode_width::UnicodeWidthChar;
+    use unicode_segmentation::UnicodeSegmentation;
     let mut w = 0;
-    s.chars()
-        .take_while(|c| {
-            w += c.width().unwrap_or(0);
+    s.graphemes(true)
+        .take_while(|g| {
+            w += ruse_core::cells::str_cells(g, false);
             w <= cols
         })
         .collect()
@@ -770,6 +770,15 @@ mod tests {
             ["界", "界", "界"],
             "a wide character still advances"
         );
+        // #2067: the buffer's widths: `❤️` (an emoji presentation sequence) is two cells, a keycap one.
+        let heart = "\u{2764}\u{fe0f}";
+        assert_eq!(
+            wrap(&heart.repeat(3), 4),
+            [heart.repeat(2), heart.to_string()]
+        );
+        let key = "1\u{fe0f}\u{20e3}";
+        assert_eq!(wrap(&key.repeat(3), 3), [key.repeat(3)]);
+        assert_eq!(clip(&heart.repeat(3), 5), heart.repeat(2));
     }
 
     #[test]
