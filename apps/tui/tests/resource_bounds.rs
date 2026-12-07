@@ -291,16 +291,32 @@ fn an_interrupt_stops_a_ranged_normal() {
 /// #1747: a filter interrupted before it wrote anything replaces its lines with that nothing, as nvim
 /// v0.12.6's `do_filter` does (`:2,3!sh -c 'sleep 5'` and CTRL-C leave `one four`), says neither
 /// `Interrupted` nor `shell returned`, and one `u` brings the lines back.
+///
+/// The CTRL-C comes once the command runs, as a person's does: it touches a marker first, and the hook
+/// reports the interrupt only when the marker exists (#2116). The always-CTRL-C hook stopped the shell at
+/// the first poll, which on a loaded machine came before the shell had set up the `'shelltemp'` output
+/// redirect, so no output file existed and the lines stayed.
 #[cfg(unix)]
 #[test]
 fn an_interrupted_filter_keeps_its_empty_output_and_undoes_in_one_step() {
+    let dir = std::env::temp_dir().join(format!("ruse-2116-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("marker dir");
     for opt in ["noshelltemp", "shelltemp"] {
-        let mut h = interrupted(
-            "one\ntwo\nthree\nfour\n",
-            &format!(":set {opt}<CR>"),
-            ":2,3!sleep 30<CR>",
+        let marker = dir.join(opt);
+        let _ = std::fs::remove_file(&marker);
+        STARTED.with(|s| *s.borrow_mut() = Some(marker.clone()));
+        let mut h = Headless::vim("one\ntwo\nthree\nfour\n");
+        h.keys(&format!(":set {opt}<CR>"));
+        ruse_core::interrupt::set_hook(Some(once_started));
+        h.keys(&format!(":2,3!touch {}; sleep 30<CR>", marker.display()));
+        ruse_core::interrupt::set_hook(None);
+        STARTED.with(|s| *s.borrow_mut() = None);
+        assert!(
+            !ruse_core::interrupt::interrupted(),
+            "the session clears the interrupt once the command unwound"
         );
-        assert_eq!(h.text(), "one\nfour\n", "{opt}");
+        assert!(marker.exists(), "{opt}: the command never ran");
+        assert_eq!(h.text(), "one\nfour\n", "{opt}: {}", h.status());
         assert!(!h.status().contains("Interrupted"), "{opt}: {}", h.status());
         assert!(
             !h.status().contains("shell returned"),
@@ -310,6 +326,20 @@ fn an_interrupted_filter_keeps_its_empty_output_and_undoes_in_one_step() {
         h.keys("u");
         assert_eq!(h.text(), "one\ntwo\nthree\nfour\n", "{opt}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+thread_local! {
+    /// The marker [`once_started`] waits for: the hook runs on the test's own thread, which runs the
+    /// editor, so each test thread has its own.
+    static STARTED: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A hook that reports CTRL-C once the running command has touched the [`STARTED`] marker.
+#[cfg(unix)]
+fn once_started() -> bool {
+    STARTED.with(|s| s.borrow().as_ref().is_some_and(|p| p.exists()))
 }
 
 // --- #898: extreme counts never panic and always return ------------------------------------------------
