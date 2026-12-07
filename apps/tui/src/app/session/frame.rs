@@ -11,10 +11,12 @@ use super::{
 };
 
 impl Session {
-    /// Fold reconcile (per frame): (a) carry manual folds through the edits since the last frame by their
-    /// line anchors (#819); (b) in Insert and Replace mode open the folds holding the cursor line, as nvim
-    /// does when Insert starts ("the cursor line is never folded"). The cursor may rest inside a closed
-    /// fold otherwise; it paints on the fold's summary row.
+    /// Fold reconcile (per frame), for the focused View (RFC-0037: folds are per View): (0) drop the folds
+    /// of retired Views, and give a View that shows its buffer for the first time a copy of another
+    /// window's on it; (a) carry manual folds through the edits since the View was last reconciled by their
+    /// line anchors (#819), edits made through any window included; (b) in Insert and Replace mode open the
+    /// folds holding the cursor line, as nvim does when Insert starts ("the cursor line is never folded").
+    /// The cursor may rest inside a closed fold otherwise; it paints on the fold's summary row.
     pub(super) fn reconcile_folds(&mut self, revision: ruse_core::Revision, snapshot: &[u8]) {
         let Session {
             ed: Editing { ws, .. },
@@ -27,6 +29,14 @@ impl Session {
             fold_rev,
             ..
         } = self;
+        let mut vf = super::view_folds::ViewFolds {
+            folds,
+            anchors: fold_anchors,
+            rev: fold_rev,
+        };
+        vf.retire(ws);
+        let vid = ws.focused_view();
+        vf.adopt(ws, vid);
         let buf = ws.focused_buffer();
         let indent = fold_method.get(&buf).copied() == Some(crate::input::FoldMethod::Indent);
         if indent {
@@ -34,7 +44,7 @@ impl Session {
             // (revision bump), then apply the foldlevel/foldenable rule. This resets any per-fold
             // za/zo/zc toggle on edit — an honest first slice; foldlevel drives closed state between
             // edits (zr/zm/zR/zM and :set foldlevel re-apply immediately, below).
-            if fold_rev.get(&buf) != Some(&revision) {
+            if fold_rev.get(&vid) != Some(&(buf, revision)) {
                 let view = &ws.focused().view;
                 let mut computed =
                     crate::folds::compute_indent_folds(snapshot, view.tabs(), view.shift_width());
@@ -45,16 +55,18 @@ impl Session {
                     usize::MAX // foldenable off ⇒ nothing closed
                 };
                 crate::folds::apply_foldlevel(&mut computed, fdl);
-                folds.insert(buf, computed);
-                fold_rev.insert(buf, revision);
+                folds.insert(vid, computed);
+                fold_rev.insert(vid, (buf, revision));
             }
             // Derived folds need no anchors; manual ones made before `:set fdm=indent` lose theirs.
-            if let Some(mut a) = fold_anchors.remove(&buf) {
+            if let Some((_, mut a)) = fold_anchors.remove(&vid) {
                 a.release(ws.focused_doc_mut());
             }
-        } else if let Some(fv) = folds.get_mut(&buf) {
+        } else if let Some(fv) = folds.get_mut(&vid) {
             // Manual folds are NOT recomputed: their anchors carry them through the edits.
-            let a = fold_anchors.entry(buf).or_default();
+            let (_, a) = fold_anchors
+                .entry(vid)
+                .or_insert_with(|| (buf, Default::default()));
             a.follow(ws.focused().doc, fv, |o| line_idx.line_of(o));
             if !a.current(revision, fv) {
                 a.anchor(ws.focused_doc_mut(), fv, |l| line_idx.nth_line_start(l));
@@ -64,7 +76,7 @@ impl Session {
             ws.focused().view.mode(),
             Mode::Insert | Mode::Replace | Mode::VirtualReplace
         ) {
-            if let Some(fv) = folds.get_mut(&buf) {
+            if let Some(fv) = folds.get_mut(&vid) {
                 crate::folds::open_at(fv, line_idx.line_of(ws.focused().view.cursor().0));
             }
         }
@@ -426,23 +438,29 @@ impl Session {
             .collect()
     }
 
-    /// Panic unless the focused buffer's folds are well formed over it (in range; a manual set flat, an
-    /// indent set nested) and every manual fold anchor is live in its document — the fold part of the
-    /// invariant walker (#906). Only the focused buffer's folds are reconciled each frame, so only they are
-    /// checked against their text.
+    /// Panic unless the focused View's folds are well formed over its buffer (in range; a manual set flat,
+    /// an indent set nested), every fold-state key names a live View (RFC-0037: the retire pass), and every
+    /// manual fold anchor is live in its document — the fold part of the invariant walker (#906). Only the
+    /// focused View's folds are reconciled each frame, so only they are checked against their text.
     pub(crate) fn assert_fold_invariants(&self) {
         let buf = self.ed.ws.focused_buffer();
-        if let Some(fv) = self.folds.get(&buf) {
+        if let Some(fv) = self.folds.get(&self.ed.ws.focused_view()) {
             let lines = crate::app::dispatch::line_count(self.ed.ws.focused().doc.bytes());
             let manual = self.fold_method.get(&buf) != Some(&crate::input::FoldMethod::Indent);
             crate::folds::assert_invariants(fv, lines, manual);
         }
-        for (id, a) in &self.fold_anchors {
+        for vid in self.folds.keys().chain(self.fold_anchors.keys()) {
+            assert!(
+                self.ed.ws.view_is_live(*vid),
+                "the folds of retired View {vid:?} were kept"
+            );
+        }
+        for (vid, (id, a)) in &self.fold_anchors {
             if let Some(doc) = self.ed.ws.document(*id) {
                 for anchor in a.anchor_ids() {
                     assert!(
                         doc.resolve_anchor(anchor).is_some(),
-                        "a fold anchor of buffer {id:?} is not live"
+                        "a fold anchor of View {vid:?} on buffer {id:?} is not live"
                     );
                 }
             }

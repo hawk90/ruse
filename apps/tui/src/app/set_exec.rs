@@ -62,11 +62,11 @@ pub(crate) struct OptionHost<'a> {
     pub search_hl: &'a mut Option<String>,
     pub incsearch_on: &'a mut bool,
     pub scrolloff: &'a mut i64,
-    pub folds: &'a mut HashMap<DocumentId, Vec<crate::folds::Fold>>,
+    pub folds: &'a mut HashMap<ruse_core::ViewId, Vec<crate::folds::Fold>>,
     pub fold_method: &'a mut HashMap<DocumentId, FoldMethod>,
     pub foldlevel: &'a mut HashMap<DocumentId, usize>,
     pub foldenable: &'a mut HashMap<DocumentId, bool>,
-    pub fold_rev: &'a mut HashMap<DocumentId, Revision>,
+    pub fold_rev: &'a mut HashMap<ruse_core::ViewId, (DocumentId, Revision)>,
     pub sources: &'a mut HashMap<Opt, OptSource>,
     pub ui: &'a mut UiOptions,
     /// The buffers' files and `'readonly'` (#1211).

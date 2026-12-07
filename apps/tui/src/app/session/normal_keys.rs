@@ -3,9 +3,9 @@
 //! resolve without the buffer, and `H`/`M`/`L`. Each borrows the `Session` fields it uses.
 
 use super::{
-    insert_page_key, is_ctrl, place_cursor, run_scroll, viewport, viewport_line, Command,
-    DocumentId, Editing, Feed, FrameCtx, HScroll, HashMap, KeyCode, KeyEvent, KeyModifiers, Mode,
-    PaneLines, PaneText, Pending, Prefix, ScrollKey, Session, SplitDir, Workspace,
+    insert_page_key, is_ctrl, place_cursor, run_scroll, viewport, viewport_line, Command, Editing,
+    Feed, FrameCtx, HScroll, HashMap, KeyCode, KeyEvent, KeyModifiers, Mode, PaneLines, PaneText,
+    Pending, Prefix, ScrollKey, Session, SplitDir, Workspace,
 };
 use crate::input::ScreenMotion;
 
@@ -27,12 +27,12 @@ pub(super) struct KeyCtx {
     pub(super) cancels_op: bool,
 }
 
-/// The focused buffer's folds.
+/// The focused View's folds.
 pub(super) fn focused_folds<'a>(
-    folds: &'a HashMap<DocumentId, Vec<crate::folds::Fold>>,
+    folds: &'a HashMap<ruse_core::ViewId, Vec<crate::folds::Fold>>,
     ws: &Workspace,
 ) -> &'a [crate::folds::Fold] {
-    crate::folds::for_buffer(folds, ws.focused_buffer())
+    crate::folds::for_view(folds, ws.focused_view())
 }
 
 impl Session {
@@ -80,7 +80,7 @@ impl Session {
                 crate::folds::FoldMotionParse::Ready { motion, count } => {
                     // A one-line fold is a fold too (nvim): it never shows closed ('foldminlines').
                     if let Some((start, end)) = ws.reindent_range(motion, count) {
-                        let fv = folds.entry(ws.focused_buffer()).or_default();
+                        let fv = folds.entry(ws.focused_view()).or_default();
                         crate::folds::insert_closed_fold(fv, start, end);
                         place_cursor(ws, recorded, line_idx.nth_line_start(start));
                         status.echo(format!("folded {} lines", end - start + 1));
@@ -250,7 +250,7 @@ impl Session {
             let start = text.start(line);
             let lay = win.lay(text.line(line));
             let folded = folds
-                .get(&ws.focused_buffer())
+                .get(&ws.focused_view())
                 .is_some_and(|fv| crate::folds::closed_range(fv, line).is_some());
             let scrolled = crate::ui::window_view::hscroll(
                 win,
@@ -321,6 +321,9 @@ impl Session {
             ed: Editing { ws, .. },
             prefix,
             window_ex,
+            folds,
+            fold_anchors,
+            fold_rev,
             ..
         } = self;
         // F-007 window layer: a `C-w` prefix (Normal mode, no command-line, not Insert where `C-w`
@@ -336,7 +339,13 @@ impl Session {
                 }
             }
             *prefix = Prefix::None;
-            dispatch_window(key, count, ws, window_ex);
+            // A split copies the focused window's folds (RFC-0037).
+            let mut view_folds = super::view_folds::ViewFolds {
+                folds,
+                anchors: fold_anchors,
+                rev: fold_rev,
+            };
+            dispatch_window(key, count, ws, &mut view_folds, window_ex);
             return true;
         }
         false
@@ -576,6 +585,7 @@ fn dispatch_window(
     key: crossterm::event::KeyEvent,
     count: u32,
     ws: &mut Workspace,
+    view_folds: &mut super::view_folds::ViewFolds<'_>,
     window_ex: &mut Option<&'static str>,
 ) {
     // `{count}C-w w` / `{count}C-w W` go to window `count`, the last one when there are fewer (nvim 0.12.6:
@@ -591,10 +601,10 @@ fn dispatch_window(
         KeyCode::Char('w') if key.modifiers.is_empty() => ws.focus_next(),
         KeyCode::Char('W') => ws.focus_prev(),
         KeyCode::Char('s') => {
-            ws.split(SplitDir::Horizontal);
+            view_folds.split(ws, SplitDir::Horizontal);
         }
         KeyCode::Char('v') => {
-            ws.split(SplitDir::Vertical);
+            view_folds.split(ws, SplitDir::Vertical);
         }
         // `C-w c` is `:close` and `C-w q` (`C-w C-q`) is `:quit` (`:help CTRL-W_c`): they run as those Ex
         // commands once routing is done, so 'hidden', 'autowrite' and 'confirm' apply as they do (#619).

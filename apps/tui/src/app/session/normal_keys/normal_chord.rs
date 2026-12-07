@@ -84,9 +84,8 @@ impl Session {
             ..
         } = self;
         engine.take_count();
-        let buf = ws.focused_buffer();
         let cur_line = line_idx.line_of(ws.focused().view.cursor().0);
-        if let Some(fv) = folds.get(&buf) {
+        if let Some(fv) = folds.get(&ws.focused_view()) {
             if let Some(target) = crate::folds::open_fold_edge(fv, cur_line, open) {
                 place_cursor(ws, recorded, line_idx.nth_line_start(target));
             }

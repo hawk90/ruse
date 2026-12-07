@@ -38,6 +38,21 @@ impl Workspace {
         self.windows[self.focus].view
     }
 
+    /// The View the `i`th Window shows (tile order). Panics on a bad index. A frontend keys its own
+    /// view-local state (folds, RFC-0037) by it, per pane.
+    #[must_use]
+    pub fn window_view(&self, i: usize) -> ViewId {
+        self.windows[i].view
+    }
+
+    /// Whether `id` names a View that is still in the arena: shown in a window, or hidden (a buffer this
+    /// window left, kept for `:b`). `false` once the View is retired (`:close`, `:only`, `:bwipeout`). A
+    /// frontend drops the state it keyed by a retired View (RFC-0037).
+    #[must_use]
+    pub fn view_is_live(&self, id: ViewId) -> bool {
+        self.views.get(id.0).is_some_and(Option::is_some)
+    }
+
     /// Borrow the `i`th Window as a [`Pane`] for rendering / viewport math. Panics on a bad index or a
     /// retired slot (an INV-HANDLE assert: the layout never names a dead View/Document).
     #[must_use]

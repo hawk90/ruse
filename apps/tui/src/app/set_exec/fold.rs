@@ -1,4 +1,5 @@
-//! The fold family: `'foldmethod'`, `'foldlevel'` and `'foldenable'`, frontend state per buffer.
+//! The fold family: `'foldmethod'`, `'foldlevel'` and `'foldenable'`, frontend state per buffer until
+//! RFC-0037 slice 3 (#2078). The folds they act on are the focused View's.
 
 use ruse_core::DocumentId;
 
@@ -34,12 +35,13 @@ impl OptionHost<'_> {
                 };
                 // Folds an indent method made stay as manual ones, at their depths.
                 if m == FoldMethod::Manual {
-                    if let Some(fv) = self.folds.get_mut(&buf) {
+                    if let Some(fv) = self.folds.get_mut(&self.ws.focused_view()) {
                         crate::folds::renest(fv);
                     }
                 }
                 self.fold_method.insert(buf, m);
-                self.fold_rev.remove(&buf);
+                // Every View of the buffer recomputes under the new method when it is next reconciled.
+                self.fold_rev.retain(|_, (doc, _)| *doc != buf);
             }
             (Opt::FoldLevel, OptVal::Num(n)) => {
                 self.foldlevel.insert(buf, usize::try_from(n).unwrap_or(0));
@@ -64,7 +66,7 @@ impl OptionHost<'_> {
         if self.fold_method.get(&buf).copied() != Some(FoldMethod::Indent) && !level_changed {
             return;
         }
-        if let Some(fv) = self.folds.get_mut(&buf) {
+        if let Some(fv) = self.folds.get_mut(&self.ws.focused_view()) {
             let level = if self.foldenable.get(&buf).copied().unwrap_or(true) {
                 self.foldlevel.get(&buf).copied().unwrap_or(0)
             } else {

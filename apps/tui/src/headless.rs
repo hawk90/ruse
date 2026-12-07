@@ -327,7 +327,7 @@ impl Headless {
         (row, off - line_start)
     }
 
-    /// The focused buffer's folds per line, as nvim's `foldclosed()`, `foldclosedend()` and `foldlevel()`
+    /// The focused View's folds per line, as nvim's `foldclosed()`, `foldclosedend()` and `foldlevel()`
     /// report them: `[first, last, level]` with 1-based lines, `-1` for a line in no closed fold. The
     /// parity oracle records the same for a fixture that observes folds (#903).
     #[must_use]
@@ -377,10 +377,10 @@ impl Headless {
         self.s.ed.ws.focused().view.top()
     }
 
-    /// The focused buffer's folds.
+    /// The focused View's folds (RFC-0037: each window has its own).
     #[must_use]
     pub fn folds(&self) -> &[crate::folds::Fold] {
-        crate::folds::for_buffer(&self.s.folds, self.s.ed.ws.focused_buffer())
+        crate::folds::for_view(&self.s.folds, self.s.ed.ws.focused_view())
     }
 
     /// The whole-state invariant walker (#906): the workspace's, and the session's folds — every fold set

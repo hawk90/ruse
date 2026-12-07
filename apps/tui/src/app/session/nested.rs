@@ -37,7 +37,7 @@ impl Session {
                     idx,
                 };
                 let folds = if i == self.ed.ws.focus() {
-                    crate::folds::for_buffer(&self.folds, self.ed.ws.focused_buffer())
+                    crate::folds::for_view(&self.folds, self.ed.ws.focused_view())
                 } else {
                     &[]
                 };
@@ -67,7 +67,7 @@ impl Session {
             return;
         }
         let line = ruse_core::pos::line_of(pane.doc.bytes(), pane.view.cursor());
-        if let Some(fv) = self.folds.get_mut(&self.ed.ws.focused_buffer()) {
+        if let Some(fv) = self.folds.get_mut(&self.ed.ws.focused_view()) {
             crate::folds::open_at(fv, line);
         }
     }

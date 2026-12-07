@@ -764,3 +764,144 @@ fn registers_are_shared_by_buffers_and_splits() {
     assert_eq!(run("one\ntwo\n", "yy:enew<CR>p").text(), "\none\n");
     assert_eq!(run("one\n", "qaA!<Esc>q:enew<CR>@a").text(), "!\n");
 }
+
+// ---- Folds per window (RFC-0037 slice 1, #881) --------------------------------------------------------
+
+/// The focused window's folds as `start-end` (1-based) with `c` for closed and `o` for open, in order.
+fn folds_shown(h: &Headless) -> Vec<String> {
+    h.folds()
+        .iter()
+        .map(|f| {
+            let state = if f.closed { 'c' } else { 'o' };
+            format!("{}-{}{state}", f.start + 1, f.end + 1)
+        })
+        .collect()
+}
+
+/// A session over `numbered(10)` after `keys`, its invariants checked (every fold key a live View).
+fn folded(keys: &str) -> Headless {
+    let mut h = Headless::vim(&numbered(10));
+    h.keys(keys);
+    h.assert_invariants();
+    h
+}
+
+/// The issue's repro (RFC-0037 P3): a fold made in the split is not the first window's, so `j` there
+/// lands on line 2.
+#[test]
+fn a_fold_made_in_a_split_is_not_the_other_windows() {
+    let mut h = Headless::vim("1\n2\n3\n4\n");
+    h.keys(":split<CR>zfj<C-w>wjx");
+    assert_eq!(h.text(), "1\n\n3\n4\n");
+}
+
+/// P5a, Q1a: a split copies every fold with its open or closed state; then each window folds alone (Q1b-e,
+/// P13).
+#[test]
+fn a_split_copies_the_folds_then_each_window_has_its_own() {
+    let h = folded(":2,3fold<CR>:6,8fold<CR>6Gzo:split<CR>");
+    assert_eq!(folds_shown(&h), ["2-3c", "6-8o"]);
+    assert_eq!(
+        folds_shown(&folded(":2,3fold<CR>:split<CR>2Gzo<C-w>w")),
+        ["2-3c"],
+        "zo in one window leaves the other's fold closed"
+    );
+    assert!(folds_shown(&folded(":2,3fold<CR>:split<CR>zE<C-w>w")) == ["2-3c"]);
+    assert_eq!(
+        folds_shown(&folded(":split<CR><C-w>w:7,9fold<CR><C-w>w")),
+        Vec::<String>::new(),
+        "a fold made after the split stays in its window"
+    );
+}
+
+/// P4a, Q6a: an edit through one window moves the other window's folds, and deleting a fold's lines
+/// deletes it there too.
+#[test]
+fn an_edit_in_one_window_moves_the_other_windows_folds() {
+    assert_eq!(
+        folds_shown(&folded(":5,7fold<CR>:split<CR>zEggdd<C-w>w")),
+        ["4-6c"]
+    );
+    assert_eq!(
+        folds_shown(&folded(":5,7fold<CR>:split<CR>5Gzo3dd<C-w>w")),
+        Vec::<String>::new()
+    );
+}
+
+/// W4: a split and an edit in one command line move both windows' folds. And the copy rule: a split
+/// whose source was edited earlier in the same line copies the folds where the edit moved them.
+#[test]
+fn a_split_and_an_edit_in_one_line_move_both_copies() {
+    let h = folded(":5,7fold<CR>:split | 1d<CR>");
+    assert_eq!(folds_shown(&h), ["4-6c"]);
+    let mut h = h;
+    h.keys("<C-w>w");
+    assert_eq!(folds_shown(&h), ["4-6c"]);
+
+    let mut h = folded(":5,7fold<CR>:1d | split<CR>");
+    assert_eq!(folds_shown(&h), ["4-6c"]);
+    h.keys("<C-w>w");
+    assert_eq!(folds_shown(&h), ["4-6c"]);
+}
+
+/// RFC-0037 Q2 (an intentional divergence from nvim, whose hidden window keeps its folds at their old
+/// line numbers): the folds of a View its window left follow the edits made through another window. The
+/// split (w2) leaves the buffer for `:enew`, w1 edits, and w2 comes back with `:b#`.
+#[test]
+fn a_hidden_views_folds_follow_edits_made_while_it_was_away() {
+    let away = ":5,7fold<CR>:split<CR>:enew<CR><C-w>w";
+    let back = "<C-w>w:b#<CR>";
+    // A line inserted above: the fold keeps its text.
+    let h = folded(&format!("{away}ggOnew<Esc>{back}"));
+    assert_eq!(folds_shown(&h), ["6-8c"]);
+    assert_eq!(h.text().lines().nth(5), Some("line5"));
+    // Its lines deleted: the fold is gone.
+    assert_eq!(
+        folds_shown(&folded(&format!("{away}:5,7d<CR>{back}"))),
+        Vec::<String>::new()
+    );
+    // `o` inside the fold (open in w1) grows it.
+    assert_eq!(
+        folds_shown(&folded(&format!("{away}6Gzoonew<Esc>{back}"))),
+        ["5-8c"]
+    );
+    // Inserted, back, then undone: the fold is on its text again.
+    let h = folded(&format!("{away}ggOnew<Esc>{back}u"));
+    assert_eq!(folds_shown(&h), ["5-7c"]);
+    assert_eq!(h.text(), numbered(10));
+}
+
+/// P6a: a window that left the buffer gets its own folds back, not the other window's.
+#[test]
+fn a_window_that_comes_back_to_a_buffer_gets_its_own_folds() {
+    let h = folded(":2,3fold<CR>:split<CR>zE:6,8fold<CR>:enew<CR>:b#<CR>");
+    assert_eq!(folds_shown(&h), ["6-8c"]);
+    let h = folded(":2,3fold<CR>:6,8fold<CR>6Gzo:enew<CR>:b#<CR>");
+    assert_eq!(folds_shown(&h), ["2-3c", "6-8o"]);
+}
+
+/// A View new to a buffer that every other View of it shows copies the folds of the first window on it
+/// (RFC-0037 slice 1; nvim copies its most recent `wininfo` entry, the same window here).
+#[test]
+fn a_fresh_view_copies_the_folds_of_a_window_on_its_buffer() {
+    // w1 leaves A for B, w2 (a split on B) takes A's hidden View, then w1 comes back to A, which has no
+    // View off screen: it gets a fresh one with w2's folds.
+    let h = folded(":2,3fold<CR>:enew<CR>:split<CR>:b1<CR><C-w>w:b1<CR>");
+    assert_eq!(folds_shown(&h), ["2-3c"]);
+}
+
+/// The retire pass: `:close`, `:only` and `:bwipeout` drop the folds of the Views they retire (the walker
+/// in `folded` checks every key), and the windows left keep theirs.
+#[test]
+fn closing_a_window_drops_its_folds_and_keeps_the_others() {
+    assert_eq!(
+        folds_shown(&folded(":2,3fold<CR>:split<CR>zE:close<CR>")),
+        ["2-3c"]
+    );
+    assert_eq!(
+        folds_shown(&folded(":2,3fold<CR>:split<CR>zE<C-w>w:only<CR>")),
+        ["2-3c"]
+    );
+    let h = folded(":split<CR>:enew<CR>:2,3fold<CR>:bwipeout!<CR>");
+    assert_eq!(folds_shown(&h), Vec::<String>::new());
+}

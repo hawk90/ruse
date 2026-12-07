@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// RFC-0037: a frontend keys view-local state by the View each window shows, and drops it once the View
+/// retires; a hidden View (a buffer the window left) is still live.
+#[test]
+fn window_view_and_view_is_live() {
+    let mut w = ws();
+    let first = w.window_view(0);
+    assert_eq!(first, w.focused_view());
+    let second = w.split(SplitDir::Horizontal);
+    assert_eq!(w.window_view(1), second);
+    assert_eq!(w.window_view(0), first);
+    // The split's View hides when its window shows another buffer, and stays live.
+    let b = w.add_buffer(b"b\n".to_vec(), None);
+    w.focus_buffer(b);
+    assert_ne!(w.window_view(1), second);
+    assert!(w.view_is_live(second), "a hidden View is live");
+    // Closing the window retires the View it shows; an id past the arena is not live.
+    let shown = w.focused_view();
+    assert!(w.close_focused());
+    assert!(!w.view_is_live(shown));
+    assert!(w.view_is_live(first));
+    assert!(!w.view_is_live(ViewId(999)));
+}
+
 /// #1818: closing the windows of a buffer keeps the others, the focus on its window, and one window.
 #[test]
 fn close_windows_showing_keeps_others_and_the_last_window() {
