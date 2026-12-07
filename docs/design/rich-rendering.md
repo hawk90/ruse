@@ -349,7 +349,10 @@ only in the **TUI backend lowering**, and no provider or core code emits termina
   on the UI thread. Today's id hashes the path, the file's length + mtime and the placement's `cols x rows`
   (a rewritten file is a new id and is sent again, #838), and the resident registry (`graphics::Resident`)
   keeps off-screen images up to 32 images / 64 MiB of file bytes, freeing the least recently placed with
-  `a=d,d=I,i=<id>` (#2101). A 24-bit id collision between two blocks on screen is accepted (odds about
+  `a=d,d=I,i=<id>` (#2101). A relative image path is joined to the document's file directory in the frame
+  gather (#829), so render, the size read and the transmit all see the resolved path, and a "not found" band
+  names it (`sub/x.png` for an image link to `x.png` in `sub/doc.md`); a buffer with no file keeps the
+  working directory. A 24-bit id collision between two blocks on screen is accepted (odds about
   n^2/2^25). A non-PNG format or a downsampled preview rung would need a bounded decode step (reject dimensions
   above a megapixel cap before allocation).
 

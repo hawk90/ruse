@@ -60,16 +60,28 @@ impl Session {
             &mut self.ed.status,
         );
         let focus_diags = self.lsp.diagnostics_for(self.ed.ws.focused_buffer());
+        // A relative image path names a file beside the document, not under the process cwd (#829): each
+        // shown buffer's blocks with their paths resolved against its file's directory, when any needs it.
+        let resolved: Vec<Option<Vec<highlight::VirtLine>>> = shown
+            .iter()
+            .map(|id| {
+                let blocks = self.highlighters.get(id)?.current().1;
+                let file = self.ed.files.get(id).map(|bf| bf.path.as_path());
+                resolve_image_paths(blocks, file)
+            })
+            .collect();
         // Each shown buffer's spans and blocks (read now: the refresh above needed the highlighters
         // mutably) and diagnostics.
         let docs: Vec<crate::ui::render::DocDecor<'_>> = shown
             .iter()
             .zip(plain_spans.iter().zip(&search_spans))
-            .map(|(&id, (plain, search_hl))| {
+            .zip(&resolved)
+            .map(|((&id, (plain, search_hl)), resolved)| {
                 let (spans, virt_lines) = match self.highlighters.get(&id) {
                     Some(h) => h.current(),
                     None => (plain.as_slice(), &[][..]),
                 };
+                let virt_lines = resolved.as_deref().unwrap_or(virt_lines);
                 crate::ui::render::DocDecor {
                     doc: id,
                     spans,
@@ -621,6 +633,36 @@ pub(super) fn visible_byte_range(
     }
 }
 
+/// `blocks` with each relative image path joined to the directory of `file`, the document's file (#829), or
+/// `None` when nothing changes: no block has a relative path, or the buffer has no file or its file sits in
+/// the working directory. The file's own path is relative to the working directory or absolute (`:cd`
+/// rewrites it, #610), so the joined path is too. An absolute path stays as written.
+fn resolve_image_paths(
+    blocks: &[highlight::VirtLine],
+    file: Option<&std::path::Path>,
+) -> Option<Vec<highlight::VirtLine>> {
+    let dir = file?.parent().filter(|d| !d.as_os_str().is_empty())?;
+    let relative = |p: &str| !std::path::Path::new(p).is_absolute();
+    if !blocks
+        .iter()
+        .any(|b| b.path.as_deref().is_some_and(relative))
+    {
+        return None;
+    }
+    Some(
+        blocks
+            .iter()
+            .map(|b| match b.path.as_deref() {
+                Some(p) if relative(p) => highlight::VirtLine {
+                    path: Some(dir.join(p).to_string_lossy().into_owned()),
+                    ..b.clone()
+                },
+                _ => b.clone(),
+            })
+            .collect(),
+    )
+}
+
 /// Each on-screen virtual image's pixel dimensions from its PNG IHDR, so the renderer can size it to its
 /// natural aspect, and the file's version, which names it to the terminal (#838). Only when the terminal is
 /// graphics-capable; a missing, non-regular or invalid file is skipped and keeps its placeholder. `files`
@@ -640,6 +682,67 @@ fn read_image_info<'a>(
             files.info(p).map(|i| (p.clone(), i))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod image_path_tests {
+    use super::*;
+    use std::path::Path;
+
+    fn block(path: Option<&str>) -> highlight::VirtLine {
+        highlight::VirtLine {
+            after_line: 0,
+            height: 2,
+            label: "alt".into(),
+            path: path.map(str::to_string),
+        }
+    }
+
+    fn resolved(file: Option<&str>, path: &str) -> Option<String> {
+        resolve_image_paths(&[block(Some(path))], file.map(Path::new))
+            .map(|v| v[0].path.clone().unwrap())
+    }
+
+    /// #829: a relative image path is joined to the document's directory; an absolute one, a document in
+    /// the working directory and a buffer with no file keep the path as written.
+    #[test]
+    fn image_paths_resolve_against_the_documents_directory() {
+        assert_eq!(
+            resolved(Some("sub/i.md"), "x.png").as_deref(),
+            Some("sub/x.png")
+        );
+        assert_eq!(
+            resolved(Some("sub/i.md"), "./img/x.png").as_deref(),
+            Some("sub/./img/x.png")
+        );
+        assert_eq!(
+            resolved(Some("sub/i.md"), "../x.png").as_deref(),
+            Some("sub/../x.png")
+        );
+        assert_eq!(
+            resolved(Some("/doc/i.md"), "x.png").as_deref(),
+            Some("/doc/x.png")
+        );
+        assert_eq!(
+            resolved(Some("sub/i.md"), "/abs/x.png"),
+            None,
+            "absolute stays"
+        );
+        assert_eq!(
+            resolved(Some("i.md"), "x.png"),
+            None,
+            "the document is in the cwd"
+        );
+        assert_eq!(resolved(None, "x.png"), None, "no file: the cwd");
+        // A block without a path is kept as it is next to one that resolves.
+        let out = resolve_image_paths(
+            &[block(None), block(Some("x.png"))],
+            Some(Path::new("d/i.md")),
+        )
+        .unwrap();
+        assert_eq!(out[0], block(None));
+        assert_eq!(out[1].path.as_deref(), Some("d/x.png"));
+    }
 }
 
 #[cfg(test)]
