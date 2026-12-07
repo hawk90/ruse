@@ -805,7 +805,7 @@ impl FaceMap {
 /// Off with `render.conceal = false` in the config (`conceal_on`), or `RUSE_CONCEAL=off` for one run.
 /// The revealed line is the focused caret's buffer line (reveal-at-point), in the focused window only:
 /// another window on the buffer conceals its own cursor line too, as nvim's does (#1003).
-pub(super) fn concealed(
+pub(crate) fn concealed(
     spans: &[highlight::Span],
     conceal_on: bool,
 ) -> Vec<(usize, usize, Option<&'static str>)> {

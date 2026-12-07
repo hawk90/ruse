@@ -79,16 +79,13 @@ impl ScrollKey {
 }
 
 impl super::Session {
-    /// The `(after_line, rows)` of the image blocks a scroll `key` on the focused window can pass (#2071):
-    /// its buffer's highlighter queried over the lines from `reach` rows (and a window) above the top line
-    /// to `reach` rows and two windows below it, a closed fold one row, at the painter's block height. So
-    /// `CTRL-F` / `CTRL-D` / `CTRL-E` count the rows the frame counts and the paint shows (#820), also for
-    /// the blocks the move brings into view. Empty for a language without blocks. `height` is the window's.
-    pub(super) fn scroll_block_rows(
-        &mut self,
-        key: ScrollKey,
-        height: usize,
-    ) -> Vec<(usize, usize)> {
+    /// The `(after_line, rows)` of the image blocks a scroll `key` on the focused window can pass (#2071),
+    /// and the ranges conceal hides there (#2087): its buffer's highlighter queried over the lines from
+    /// `reach` rows (and a window) above the top line to `reach` rows and two windows below it, a closed
+    /// fold one row, at the painter's block height. So `CTRL-F` / `CTRL-D` / `CTRL-E` count the rows the
+    /// frame counts and the paint shows (#820), also for what the move brings into view. Empty for a
+    /// language without blocks. `height` is the window's.
+    pub(super) fn scroll_row_decor(&mut self, key: ScrollKey, height: usize) -> ScrollDecor {
         let ws = &self.ed.ws;
         let f = ws.focused();
         let Some(h) = self
@@ -96,7 +93,7 @@ impl super::Session {
             .get_mut(&f.view.doc())
             .filter(|h| h.has_blocks())
         else {
-            return Vec::new();
+            return ScrollDecor::default();
         };
         let index =
             crate::folds::FoldIndex::new(crate::folds::for_view(&self.folds, ws.focused_view()));
@@ -121,21 +118,28 @@ impl super::Session {
         let range = self.line_idx.nth_line_start(start)..self.line_idx.nth_line_start(end);
         h.set_image_rows(self.image_rows);
         h.refresh(f.doc.revision(), f.doc.bytes(), &[range]);
-        h.current()
-            .1
-            .iter()
-            .map(|v| (v.after_line, usize::from(v.height)))
-            .collect()
+        let (virt, conceal) = super::frame_gather::row_decor(h, self.ui_opts.conceal);
+        ScrollDecor { virt, conceal }
     }
+}
+
+/// What changes the rows lines take for a scroll key ([`Session::scroll_row_decor`]): the
+/// `(after_line, rows)` of the image blocks and the concealed ranges, sorted by start.
+///
+/// [`Session::scroll_row_decor`]: super::Session::scroll_row_decor
+#[derive(Default)]
+pub(super) struct ScrollDecor {
+    virt: Vec<(usize, usize)>,
+    conceal: Vec<(usize, usize, Option<&'static str>)>,
 }
 
 /// Run a scroll key on the focused window as nvim v0.12.6 does over its screen rows (`scroll.rs`), then
 /// apply the result: the view's top line and skipped columns, and the cursor (placed with the wanted
 /// column kept, or moved there when the command set a new one). Returns false when nothing moved (nvim
-/// beeps). `virt` is the `(after_line, rows)` of the image blocks it can pass
-/// ([`Session::scroll_block_rows`]).
+/// beeps). `decor` is the image blocks and the concealed ranges it can pass
+/// ([`Session::scroll_row_decor`]); the cursor's line shows unconcealed.
 ///
-/// [`Session::scroll_block_rows`]: super::Session::scroll_block_rows
+/// [`Session::scroll_row_decor`]: super::Session::scroll_row_decor
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_scroll(
     key: ScrollKey,
@@ -143,7 +147,7 @@ pub(super) fn run_scroll(
     frame: &FrameCtx,
     line_idx: &line_index::LineIndex,
     folds: &[crate::folds::Fold],
-    virt: &[(usize, usize)],
+    decor: &ScrollDecor,
     so: usize,
     height: usize,
     screen_want: &mut Option<(usize, usize)>,
@@ -165,7 +169,9 @@ pub(super) fn run_scroll(
             win,
             folds,
             fold_index: &crate::folds::FoldIndex::new(folds),
-            virt,
+            virt: &decor.virt,
+            conceal: &decor.conceal,
+            reveal: Some(pos.line),
             height,
         };
         let sc = Scroll {
@@ -277,6 +283,7 @@ pub(super) fn viewport_line(
         .line_of(ruse_core::motion::off_phantom(snapshot, ruse_core::BytePos(snapshot.len())).0);
     // The lines that show whole: fewer than the rows when lines wrap (#615).
     let top = ws.focused().view.top();
+    let pane = frame.panes.get(ws.focus());
     let shown = match frame.wins.get(ws.focus()) {
         Some(win) => {
             let lines = PaneLines {
@@ -287,11 +294,12 @@ pub(super) fn viewport_line(
                 win,
                 folds,
                 fold_index: &crate::folds::FoldIndex::new(folds),
-                // The blocks in view, as the frame counted them (#2071): `H` / `M` / `L` stay in it.
-                virt: frame
-                    .panes
-                    .get(ws.focus())
-                    .map_or(&[][..], |p| &p.virt_rows),
+                // The blocks and conceal in view, as the frame counted them (#2071, #2087): `H` / `M` /
+                // `L` stay in it.
+                virt: pane.map_or(&[][..], |p| &p.virt_rows),
+                conceal: pane.map_or(&[][..], |p| &p.conceal),
+                reveal: Some(ws.focused().view.cursor().0.min(snapshot.len()))
+                    .map(|c| line_idx.line_of(c)),
                 height: focused_h,
             };
             if folds.iter().any(|f| f.closed) {

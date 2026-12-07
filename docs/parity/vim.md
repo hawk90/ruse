@@ -227,7 +227,9 @@ Source: `windows.txt`, `tabpage.txt`.
   v0.12.7. As there, only the current window reveals its cursor line's concealed markup (`'concealcursor'`
   empty); another window conceals its own cursor line too.
 - **⚠️ VIM-WIN-3 (recorded divergences)**: `'conceallevel'` is window-local in Vim; ruse has one global
-  `render.conceal` and no `:set conceallevel`, so every window conceals alike.
+  `render.conceal` and no `:set conceallevel`, so every window conceals alike. A wrapped line that conceal
+  shortens takes fewer rows in ruse (its concealed layout's, in the paint, scroll and caret alike, #2087);
+  Vim keeps its unconcealed rows and leaves the rest blank.
 
 ## VIM-JOB — Terminal, Jobs/Channels, Timers
 Source: `terminal.txt`, `channel.txt` (Vim 8+).

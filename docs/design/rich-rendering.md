@@ -226,6 +226,10 @@ genuine product decision (D-052):
   Only the **focused** window reveals: another window on the buffer (or on another Markdown/Org buffer)
   conceals every line, its own cursor line included, as nvim does for a non-current window with
   `'concealcursor'` empty (#1003).
+- **Rows:** a wrapped line takes the rows its concealed layout needs, alike in the paint, the frame's scroll,
+  the scroll keys and the caret (#2087): a Markdown link whose URL wraps shows its label on one row. The
+  revealed line takes its unconcealed rows. (nvim keeps a concealed line's unconcealed rows and leaves the
+  rest blank; ruse reflows, as conceal here hides the range from layout.)
 - **`conceallevel`-style config** (Vim analogue): `render.conceal = off | markers | full`. `off` = show all
   markup (plain text, today's behavior); `markers` = hide emphasis markers but keep structure; `full` = hide
   everything concealable. **Default (chosen): `off` globally**, auto-`markers` for `.md`/`.org` buffers — a

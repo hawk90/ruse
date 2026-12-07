@@ -442,17 +442,21 @@ fn term_views<'a>(
 pub(crate) const DROPPED_INPUT: &str = "terminal input dropped: the program is not reading it";
 
 impl Session {
-    /// Fill each window's `virt_rows`: the `(after_line, rows)` of the image blocks its buffer's
-    /// highlighter finds in the ranges its windows show as they now stand, at the painter's block height
-    /// (#820, every window since #1003). Each buffer is queried once, over the ranges the paint queries,
-    /// so the paint finds them cached. Returns whether any window has a block. A buffer whose language
-    /// has no blocks asks nothing.
+    /// Fill each window's `virt_rows` and `conceal`: the `(after_line, rows)` of the image blocks its
+    /// buffer's highlighter finds in the ranges its windows show as they now stand, at the painter's block
+    /// height (#820, every window since #1003), and the ranges it conceals there while conceal is on
+    /// (#2087). Each buffer is queried once, over the ranges the paint queries, so the paint finds them
+    /// cached. Returns whether any window has a block or a concealed range. A buffer whose language has no
+    /// blocks (and so no conceal) asks nothing. The ranges also cover what each window showed from
+    /// `before`, its top line before this frame's first scroll pass, which the second pass starts from
+    /// again: conceal can make the first pass scroll further than the window needs (#2087).
     pub(super) fn pane_virt_rows(
         &mut self,
         revision: ruse_core::Revision,
         snapshot: &[u8],
         rects: &[Rect],
         panes: &mut [PaneFrame],
+        before: &[usize],
     ) -> bool {
         let ws = &self.ed.ws;
         let focused = ws.focused_buffer();
@@ -482,22 +486,21 @@ impl Session {
                 own_idx.refresh_for(id, rev, bytes);
                 &own_idx
             };
-            let ranges = visible_ranges(ws, rects, idx, panes, id);
+            let mut ranges = Vec::new();
+            push_visible_ranges(&mut ranges, ws, rects, idx, panes, id, None);
+            push_visible_ranges(&mut ranges, ws, rects, idx, panes, id, Some(before));
+            let ranges = merge_ranges(ranges);
             h.set_image_rows(self.image_rows);
             h.refresh(rev, bytes, &ranges);
-            let rows: Vec<(usize, usize)> = h
-                .current()
-                .1
-                .iter()
-                .map(|v| (v.after_line, usize::from(v.height)))
-                .collect();
-            if rows.is_empty() {
+            let (rows, conceal) = row_decor(h, self.ui_opts.conceal);
+            if rows.is_empty() && conceal.is_empty() {
                 continue;
             }
             any = true;
             for (j, pf) in panes.iter_mut().enumerate().take(ws.window_count()) {
                 if ws.pane(j).view.doc() == id {
                     pf.virt_rows.clone_from(&rows);
+                    pf.conceal.clone_from(&conceal);
                 }
             }
         }
@@ -522,6 +525,26 @@ impl Session {
     }
 }
 
+/// What a highlighter's last refresh found that changes the rows lines take: the `(after_line, rows)` of
+/// its image blocks, and its concealed ranges sorted by start while conceal is on (`conceal_on`, the
+/// paint's own rule, [`crate::ui::render::concealed`]).
+pub(super) fn row_decor(
+    h: &highlight::CachedHighlight,
+    conceal_on: bool,
+) -> (
+    Vec<(usize, usize)>,
+    Vec<crate::ui::window_view::ConcealRange>,
+) {
+    let (spans, virt) = h.current();
+    let rows = virt
+        .iter()
+        .map(|v| (v.after_line, usize::from(v.height)))
+        .collect();
+    let mut conceal = crate::ui::render::concealed(spans, conceal_on);
+    conceal.sort_by_key(|c| c.0);
+    (rows, conceal)
+}
+
 /// The byte ranges of `doc` its panes show, merged where they overlap or touch and sorted (#1003): what
 /// that buffer's syntax highlighting is bounded to, so a per-keystroke query stays O(viewport) and two
 /// panes far apart in one file query two viewports, not everything between them. Empty when no pane shows
@@ -534,13 +557,27 @@ pub(super) fn visible_ranges(
     panes: &[super::PaneFrame],
     doc: ruse_core::DocumentId,
 ) -> Vec<std::ops::Range<usize>> {
-    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut ranges = Vec::new();
+    push_visible_ranges(&mut ranges, ws, rects, idx, panes, doc, None);
+    merge_ranges(ranges)
+}
+
+/// Push the byte range each pane on `doc` shows from its top line, or from `tops[i]` when given.
+fn push_visible_ranges(
+    ranges: &mut Vec<std::ops::Range<usize>>,
+    ws: &Workspace,
+    rects: &[Rect],
+    idx: &line_index::LineIndex,
+    panes: &[super::PaneFrame],
+    doc: ruse_core::DocumentId,
+    tops: Option<&[usize]>,
+) {
     for (i, rect) in rects.iter().enumerate().take(ws.window_count()) {
         let p = ws.pane(i);
         if p.view.doc() != doc {
             continue;
         }
-        let top = p.view.top();
+        let top = tops.and_then(|t| t.get(i).copied()).unwrap_or(p.view.top());
         // One row per shown line (a wrapped line only shortens what shows), a closed fold one row.
         let rows = rect.h as usize + 1;
         let index = panes
@@ -553,6 +590,10 @@ pub(super) fn visible_ranges(
         };
         ranges.push(idx.nth_line_start(top)..idx.nth_line_start(end));
     }
+}
+
+/// `ranges` sorted and merged where they overlap or touch.
+fn merge_ranges(mut ranges: Vec<std::ops::Range<usize>>) -> Vec<std::ops::Range<usize>> {
     ranges.sort_by_key(|r| r.start);
     let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(ranges.len());
     for r in ranges {
@@ -623,6 +664,7 @@ mod visible_range_tests {
             view: ws.focused_view(),
             fold_index: crate::folds::FoldIndex::new(folds),
             virt_rows: Vec::new(),
+            conceal: Vec::new(),
         };
         let open = visible_byte_range(&ws, &rects, &idx, text.len(), &[pane(&[])]);
         assert_eq!(open, 0..line(6), "five rows and one more line");

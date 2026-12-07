@@ -439,6 +439,43 @@ impl<'a> PaneText<'a> {
     }
 }
 
+/// The rows line `l` takes laid out up to `limit` virtual columns (a huge line costs what the window
+/// shows), with the `conceal` ranges (absolute bytes, any order) that start on it hidden, as the paint
+/// lays a concealed line out (#2087): a wrapped Markdown link whose URL is concealed takes fewer rows.
+pub(crate) fn line_rows(
+    text: PaneText<'_>,
+    win: &WinView,
+    l: usize,
+    limit: usize,
+    conceal: &[(usize, usize, Option<&str>)],
+) -> usize {
+    let line = text.line_upto(l, PaneText::bytes_for(limit));
+    let rel = line_conceal(text, l, conceal);
+    if rel.is_empty() {
+        line_layout::rows_upto(line, &win.layout(), limit)
+    } else {
+        line_layout::layout_upto(line, &win.layout(), &rel, limit, usize::MAX).rows
+    }
+}
+
+/// A concealed byte range and the text painted in its place (F-031 conceal).
+pub(crate) type ConcealRange = (usize, usize, Option<&'static str>);
+
+/// The `conceal` ranges (absolute bytes, any order) that start on line `l`, made line-relative and cut at
+/// its end, as the paint passes them to the layout.
+fn line_conceal<'c>(
+    text: PaneText<'_>,
+    l: usize,
+    conceal: &[(usize, usize, Option<&'c str>)],
+) -> Vec<(usize, usize, Option<&'c str>)> {
+    let (ls, full) = (text.start(l), text.line(l).len());
+    conceal
+        .iter()
+        .filter(|&&(s, e, _)| s >= ls && s < ls + full.max(1) && e > s)
+        .map(|&(s, e, v)| (s - ls, (e - ls).min(full), v))
+        .collect()
+}
+
 /// The lines one window scrolls over: their wrapped rows, the virtual rows below them and the closed
 /// folds (the viewport's [`Lines`]).
 pub(crate) struct PaneLines<'a> {
@@ -449,21 +486,64 @@ pub(crate) struct PaneLines<'a> {
     pub fold_index: &'a crate::folds::FoldIndex,
     /// `(after_line, rows)` of the virtual blocks (images) below lines.
     pub virt: &'a [(usize, usize)],
+    /// The concealed byte ranges in reach, sorted by start, with their replacement text: a line's rows are
+    /// counted laid out without them, as the paint lays it out (#2087).
+    pub conceal: &'a [(usize, usize, Option<&'a str>)],
+    /// The line conceal reveals (the focused window's cursor line), counted unconcealed.
+    pub reveal: Option<usize>,
     /// The window's height: a line's rows are counted up to it.
     pub height: usize,
 }
 
-impl PaneLines<'_> {
+impl<'a> PaneLines<'a> {
     /// The rows of line `l`'s text alone (no virtual rows), counted up to the window's height (nvim's
     /// `plines_win` limit), which is all the viewport reads.
     pub(crate) fn text_rows(&self, l: usize) -> usize {
         if self.win.wrap {
             let limit = self.height.saturating_add(1).saturating_mul(self.win.width);
-            let line = self.text.line_upto(l, PaneText::bytes_for(limit));
-            line_layout::rows_upto(line, &self.win.layout(), limit)
+            self.rows_within(l, limit)
         } else {
             1
         }
+    }
+
+    /// The rows of line `l` laid out up to `limit` virtual columns, its concealed ranges hidden unless it
+    /// is the revealed line (#2087).
+    pub(crate) fn rows_within(&self, l: usize, limit: usize) -> usize {
+        let conceal = if Some(l) == self.reveal {
+            &[][..]
+        } else {
+            self.conceal_on(l)
+        };
+        line_rows(self.text, self.win, l, limit, conceal)
+    }
+
+    /// The concealed ranges that start on line `l` (none on the revealed line's caller's behalf: see
+    /// [`Self::rows_within`]).
+    pub(crate) fn conceal_on(&self, l: usize) -> &'a [(usize, usize, Option<&'a str>)] {
+        if self.conceal.is_empty() {
+            return &[];
+        }
+        let (ls, le) = (self.text.start(l), self.text.start(l + 1));
+        let from = self.conceal.partition_point(|&(s, _, _)| s < ls);
+        let to = from + self.conceal[from..].partition_point(|&(s, _, _)| s < le.max(ls + 1));
+        &self.conceal[from..to]
+    }
+
+    /// Line `l`'s virtual columns, laid out concealed unless it is the revealed line (#2087): what a
+    /// `'smoothscroll'` row step over it counts.
+    pub(crate) fn line_cols(&self, l: usize) -> usize {
+        let line = self.text.line(l);
+        if !self.conceals(l) {
+            return self.win.lay(line).total;
+        }
+        let rel = line_conceal(self.text, l, self.conceal_on(l));
+        line_layout::layout(line, &self.win.layout(), &rel).total
+    }
+
+    /// Whether line `l` lays out other than its plain text: it has concealed ranges and is not revealed.
+    pub(crate) fn conceals(&self, l: usize) -> bool {
+        Some(l) != self.reveal && !self.conceal_on(l).is_empty()
     }
 
     /// The rows of the virtual blocks (images) below line `l`.

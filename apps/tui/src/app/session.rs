@@ -110,6 +110,9 @@ pub(crate) struct PaneFrame {
     /// `(after_line, rows)` of the image blocks its buffer's highlighter finds in view, which its scroll
     /// counts (#820, every window since #1003); filled between the two scroll passes.
     pub(crate) virt_rows: Vec<(usize, usize)>,
+    /// The concealed byte ranges its buffer's highlighter finds in view, sorted by start, which its row
+    /// counts lay out as the paint does (#2087); filled with `virt_rows`.
+    pub(crate) conceal: Vec<(usize, usize, Option<&'static str>)>,
 }
 
 /// What the caller's loop does after a key: keep going, or end the session.
