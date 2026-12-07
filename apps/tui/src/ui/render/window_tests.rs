@@ -402,9 +402,9 @@ fn paint_pane_places_lines_below_a_virtual_block() {
         "line 0 at row 0",
     );
     assert_eq!(
-        s.cell(1, 0).content,
+        s.cell(1, 3).content,
         screen::Content::Cluster("\u{1f5bc}".into()),
-        "placeholder label (🖼) on the first block row",
+        "placeholder label (🖼) on the box's top border (#1005)",
     );
     assert_eq!(
         s.cell(3, 0).content,
@@ -453,8 +453,8 @@ fn paint_pane_draws_every_block_after_a_line() {
         TAB_WIDTH,
     );
     let label = screen::Content::Cluster("\u{1f5bc}".into());
-    assert_eq!(s.cell(1, 0).content, label, "the first block's label");
-    assert_eq!(s.cell(3, 0).content, label, "the second block's label");
+    assert_eq!(s.cell(1, 3).content, label, "the first block's label");
+    assert_eq!(s.cell(3, 3).content, label, "the second block's label");
     assert_eq!(
         s.cell(5, 0).content,
         screen::Content::Cluster("b".into()),
@@ -520,6 +520,128 @@ fn paint_pane_shows_text_fallback_for_a_missing_image() {
         images.is_empty(),
         "an unloadable image records no graphics placement"
     );
+}
+
+/// Paint `a\nb` with one 2-row image block for `path` after line 0 into a `w`-wide pane, the file read as
+/// `probe` (`None`: not in the frame's map), on a terminal with or without graphics; the block's two rows
+/// as text and the placements recorded.
+fn paint_image_block(
+    w: u16,
+    graphics_on: bool,
+    path: &str,
+    probe: Option<crate::image_files::ImageProbe>,
+) -> ([String; 2], Vec<graphics::ImageBlock>) {
+    let virt = [highlight::VirtLine {
+        after_line: 0,
+        height: 2,
+        label: "alt".into(),
+        path: Some(path.into()),
+    }];
+    let map: std::collections::HashMap<_, _> =
+        probe.map(|p| (path.to_string(), p)).into_iter().collect();
+    let mut s = screen::Screen::new(w, 4);
+    let mut images = Vec::new();
+    paint_pane(
+        &mut s,
+        Rect {
+            x: 0,
+            y: 0,
+            w,
+            h: 4,
+        },
+        b"a\nb",
+        &[],
+        0,
+        None,
+        None,
+        &[],
+        &[],
+        &[],
+        9,
+        &virt,
+        &mut images,
+        graphics_on,
+        &map,
+        &[],
+        TAB_WIDTH,
+    );
+    let row = |r: u16| -> String {
+        (0..w)
+            .filter_map(|c| match &s.cell(r, c).content {
+                screen::Content::Cluster(g) => Some(g.clone()),
+                screen::Content::Continuation => None,
+                _ => Some(" ".into()),
+            })
+            .collect()
+    };
+    ([row(1), row(2)], images)
+}
+
+fn image_info(
+    format: crate::image_files::ImageFormat,
+    dims: Option<(u32, u32)>,
+) -> crate::image_files::ImageProbe {
+    Ok(crate::image_files::ImageInfo {
+        format,
+        dims,
+        generation: 7,
+    })
+}
+
+/// #1005: without graphics the placeholder is a 2-row box, `🖼 alt` on its top border and the image's
+/// size and format on its bottom one, or why there is no image (#839); read on every terminal.
+#[test]
+fn the_plain_placeholder_is_a_box_with_the_label_and_the_size() {
+    use crate::image_files::{ImageFault, ImageFormat};
+    let (rows, images) = paint_image_block(
+        22,
+        false,
+        "x.png",
+        Some(image_info(ImageFormat::Png, Some((640, 480)))),
+    );
+    assert_eq!(rows[0], "╭─ 🖼 alt ───────────╮");
+    assert_eq!(rows[1], "╰─ 640×480 PNG ──────╯");
+    assert!(images.is_empty(), "no graphics, no placement");
+    let (rows, _) = paint_image_block(
+        22,
+        false,
+        "x.jpg",
+        Some(image_info(ImageFormat::Jpeg, Some((8, 6)))),
+    );
+    assert_eq!(rows[1], "╰─ 8×6 JPEG ─────────╯");
+    let (rows, _) = paint_image_block(22, false, "x.svg", Some(image_info(ImageFormat::Svg, None)));
+    assert_eq!(rows[1], "╰─ SVG ──────────────╯");
+    let (rows, _) = paint_image_block(22, false, "x.png", Some(Err(ImageFault::Missing)));
+    assert_eq!(rows[1], "╰─ not found ────────╯");
+    // A narrow pane clips the text before the corner, never over it.
+    let (rows, _) = paint_image_block(9, false, "x.png", Some(Err(ImageFault::TooLarge)));
+    assert_eq!(rows, ["╭─ 🖼 al╮".to_string(), "╰─ over ╯".to_string()]);
+}
+
+/// #839: a graphics terminal names why it shows no image: the fault, or a format it cannot send.
+#[test]
+fn a_graphics_terminal_says_why_an_image_is_not_shown() {
+    use crate::image_files::{ImageFault, ImageFormat};
+    let band = |probe| paint_image_block(60, true, "x.jpg", probe);
+    let (rows, images) = band(Some(image_info(ImageFormat::Jpeg, Some((8, 6)))));
+    assert_eq!(
+        rows[0].trim_end(),
+        "[image: x.jpg (JPEG not supported, PNG only)]"
+    );
+    assert!(images.is_empty());
+    let (rows, _) = band(Some(Err(ImageFault::NotRegular)));
+    assert_eq!(rows[0].trim_end(), "[image: x.jpg (not a regular file)]");
+    let (rows, _) = band(Some(image_info(ImageFormat::Png, None)));
+    assert_eq!(rows[0].trim_end(), "[image: x.jpg (not a valid PNG)]");
+    // A PNG with its size shows pixels and is collected under the id its cells name.
+    let (_, images) = paint_image_block(
+        60,
+        true,
+        "x.png",
+        Some(image_info(ImageFormat::Png, Some((64, 48)))),
+    );
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].generation, 7);
 }
 
 /// #909: every case of Unicode's GraphemeBreakTest (17.0.0, `tests/unicode/`) paints one cell group per

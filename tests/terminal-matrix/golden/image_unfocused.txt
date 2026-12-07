@@ -1,7 +1,7 @@
 00|Pics
 01|
-02|🖼 a cat
-03|──────────────────────────────
+02|╭─ 🖼 a cat ─────────────────╮
+03|╰─ not found ────────────────╯
 04|after
 05|──────────────────────────────
 06|
@@ -14,9 +14,10 @@ caret 6,0
 styles
   a: fg=Yellow bold
   b: fg=DarkGrey
+  c: fg=Red
 00|aaaa
-02|bbbbbbb
-03|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+02|bbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+03|bbbcccccccccbbbbbbbbbbbbbbbbbb
 07|b
 08|b
 09|b

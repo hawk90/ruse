@@ -91,14 +91,11 @@ impl Session {
                 }
             })
             .collect();
-        // F-031 3b-2c: each visible image's pixel dimensions so render can size it to its natural aspect
-        // and centre it, in every window (#1003). Only when graphics are on, and only regular files, read
-        // once while unchanged.
-        let graphics_on = state.graphics.is_some();
-        let image_info = match state.graphics {
-            Some(files) => read_image_info(true, docs.iter().flat_map(|d| d.virt_lines), files),
-            None => HashMap::new(),
-        };
+        // F-031 3b-2c: each image's format and pixel size, so render can size it to its natural aspect and
+        // centre it in every window (#1003), or say on its placeholder what it is or why it shows nothing
+        // (#839, #1005). On every terminal; only regular files, read once while unchanged.
+        let graphics_on = state.graphics_on;
+        let image_info = read_image_info(docs.iter().flat_map(|d| d.virt_lines), state.image_files);
         // The wildmenu and `c_CTRL-D` listing belong to the engine's own `:` line (#613).
         let cmd_menu = if cmd_caret.is_some() {
             crate::ui::render::CmdMenu {
@@ -338,14 +335,15 @@ fn cmd_line<'a>(
     (cmd_line, cmd_caret)
 }
 
-/// What the frame gathering needs from the painter: its search-match cache, the image block height and,
-/// on a graphics terminal, the image files it reads sizes from.
+/// What the frame gathering needs from the painter: its search-match cache, the image block height, the
+/// image files it reads formats and sizes from, and whether the terminal shows images.
 pub(crate) struct PaintState<'a> {
     pub(crate) cached_search: &'a mut highlight::CachedSearch,
     /// Each shown buffer's hlsearch match cache (#2086).
     pub(crate) doc_search: &'a mut HashMap<DocumentId, highlight::CachedSearch>,
     pub(crate) image_rows: u16,
-    pub(crate) graphics: Option<&'a mut crate::image_files::ImageFiles>,
+    pub(crate) image_files: &'a mut crate::image_files::ImageFiles,
+    pub(crate) graphics_on: bool,
 }
 
 impl Session {
@@ -663,23 +661,18 @@ fn resolve_image_paths(
     )
 }
 
-/// Each on-screen virtual image's pixel dimensions from its PNG IHDR, so the renderer can size it to its
-/// natural aspect, and the file's version, which names it to the terminal (#838). Only when the terminal is
-/// graphics-capable; a missing, non-regular or invalid file is skipped and keeps its placeholder. `files`
-/// reads each path once while it is unchanged (#1920).
+/// Each image block's file read: its format and header pixel size, so the renderer can size it to its
+/// natural aspect, and the file's version, which names it to the terminal (#838); or why it is no image
+/// (#839). `files` reads each path once while it is unchanged (#1920).
 fn read_image_info<'a>(
-    has_graphics: bool,
     virt_lines: impl IntoIterator<Item = &'a highlight::VirtLine>,
     files: &mut crate::image_files::ImageFiles,
-) -> HashMap<String, crate::image_files::ImageInfo> {
-    if !has_graphics {
-        return HashMap::new();
-    }
+) -> HashMap<String, crate::image_files::ImageProbe> {
     virt_lines
         .into_iter()
         .filter_map(|v| {
             let p = v.path.as_ref()?;
-            files.info(p).map(|i| (p.clone(), i))
+            Some((p.clone(), files.probe(p)))
         })
         .collect()
 }

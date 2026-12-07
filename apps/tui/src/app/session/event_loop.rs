@@ -467,7 +467,8 @@ impl Painter {
             cached_search,
             doc_search,
             image_rows: *image_rows,
-            graphics: has_graphics.then_some(image_files),
+            image_files,
+            graphics_on: *has_graphics,
         };
         let size = ct_terminal::size().unwrap_or((80, 24));
         let images = s.with_frame_input(frame, state, size, |input, pager| {

@@ -51,6 +51,7 @@ pub(crate) mod config;
 pub(crate) mod health;
 // The image files a document names, read only when regular and once per change (F-031, #1920).
 pub(crate) mod image_files;
+pub(crate) mod image_format;
 pub(crate) mod indent;
 pub(crate) mod log;
 // F-014 built-in LSP client + normalized diagnostics model (slice 1) — cross-platform (stdio pipes).

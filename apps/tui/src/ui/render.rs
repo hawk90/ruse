@@ -133,7 +133,7 @@ pub(crate) struct FrameInput<'a> {
     pub(crate) diagnostics: &'a [crate::lsp::Diag],
     pub(crate) completion: Option<crate::app::lsp_coordinator::CompletionView<'a>>,
     pub(crate) graphics_on: bool,
-    pub(crate) image_info: &'a std::collections::HashMap<String, crate::image_files::ImageInfo>,
+    pub(crate) image_info: &'a std::collections::HashMap<String, crate::image_files::ImageProbe>,
     /// What each window paints of its own View (index `i` is window `i`).
     pub(crate) panes: &'a [PaneDecor<'a>],
     pub(crate) line_idx: &'a crate::line_index::LineIndex,

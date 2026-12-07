@@ -359,8 +359,16 @@ only in the **TUI backend lowering**, and no provider or core code emits termina
 ### 8.5 Failure modes & testing
 
 - **Missing file / decode error / oversized** → fall back to the **placeholder** block (3a) showing the alt
-  text + the reason; never crash, never tear (INV-CAP-DEGRADE / INV-RENDER-PROFILE).
-- **Capability absent** (`graphics() == None`) → placeholder, exactly as today.
+  text + the reason; never crash, never tear (INV-CAP-DEGRADE / INV-RENDER-PROFILE). Today (#839, #1005):
+  `ImageFiles::probe` reads every image block's file on every terminal and returns its format (sniffed by
+  magic number: PNG, JPEG, GIF, WebP, BMP; SVG by `<svg`/`<?xml` or the extension) with the header's pixel
+  size, or an `ImageFault` (`not found`, `not a regular file`, `over 16 MiB`, `unreadable`, `not an
+  image`). A graphics terminal shows pixels only for a PNG with a readable header; anything else paints
+  `[image: <path> (<reason>)]`, e.g. `(JPEG not supported, PNG only)`. Showing the other formats needs a
+  decoder (a new crate: D-034 + RFC), a later slice.
+- **Capability absent** (`graphics() == None`) → the 2-row placeholder box: `╭─ 🖼 alt ───╮` on the top
+  border, `╰─ 640×480 PNG ─╯` (or the format alone, or the fault in red) on the bottom one. The block keeps
+  its 2 rows, so scroll and caret row counts are unchanged.
 - **Testing.** Unit-test the pure pieces off any terminal: the Kitty `APC _G` payload/`base64` chunk encoder,
   the cell→pixel sizing math, and the per-image transmit reconciliation via a mock `Write`. A real Kitty draw is an env-gated `#[ignore]`
   smoke (CI has no graphics-capable terminal), mirroring `live_lsp_pipeline`.
@@ -432,8 +440,8 @@ no position), and they are sent once per image, not per frame.
   scales the image into that cell box; aspect-exact sizing (the `CSI 14/16 t` pixel probe) stays a follow-up.
 
 **Degrade / failure:** graphics off → the placeholder box (unchanged). A load failure → no virtual placement
-is created, so the placeholder cells reference a nonexistent image and the terminal draws nothing: a blank
-band (a text fallback for the failed-load case is a follow-up; the common case shows the image).
+is created and the block paints the `[image: <path> (<reason>)]` text band instead of placeholder cells
+(§8.5).
 
 **The diacritics table** is the one precision-critical constant — the Kitty `rowcolumn-diacritics` list of 297
 combining codepoints, embedded verbatim; index `i` yields the diacritic that encodes value `i`. Rows/cols are
