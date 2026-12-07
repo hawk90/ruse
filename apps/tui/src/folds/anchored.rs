@@ -50,8 +50,15 @@ impl Anchored {
         // line without a newline, so the fold goes with its line, and one that ran onto it ends a line up.
         let last =
             (ruse_core::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'))).max(1) - 1;
+        // Each fold's anchors by its range: the first anchored fold with that range, as a scan finds it,
+        // without one scan per fold (an indent-folded buffer re-anchors thousands on every edit, #2081).
+        let mut by_range: std::collections::HashMap<(usize, usize), &[AnchorId; 3]> =
+            std::collections::HashMap::with_capacity(self.folds.len());
+        for (a, ids) in &self.folds {
+            by_range.entry((a.start, a.end)).or_insert(ids);
+        }
         folds.retain_mut(|f| {
-            let Some((_, ids)) = self.folds.iter().find(|(a, _)| same_range(a, f)) else {
+            let Some(ids) = by_range.get(&(f.start, f.end)) else {
                 return true;
             };
             let [Some(s), Some(e), Some(e_up)] = ids.map(|id| doc.resolve_anchor(id)) else {

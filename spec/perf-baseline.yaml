@@ -166,3 +166,10 @@ benches:
                                     # scrolling a line: the decorations walk only the nodes in the range.
                                     # Bench profile, 2026-12-07. Before (a walk of the whole tree and an
                                     # inline reparse of every paragraph per frame): 32.1 ms.
+    frame_panes/1_pane_edit: "77.7 ms"   # #2081 `xP` in one window on the .rs, no folds
+    frame_panes/1_pane_edit_indent_folds: "80.2 ms"   # #2081 the same with fdm=indent (4,000 closed
+                                    # folds): each edit recomputes them and carries their state by three
+                                    # anchors each. Bench profile, 2026-12-07, over the no-fold case:
+                                    # +1.3 ms before #2135 (79.1 vs 77.8 ms at 12c9524d), +17.8 ms with
+                                    # #2135 (98.8 vs 81.0 ms: carry_closed and Anchored::follow each scanned
+                                    # the old folds per fold), +2.5 ms once both look folds up.

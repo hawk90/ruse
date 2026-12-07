@@ -124,13 +124,43 @@ pub fn apply_foldlevel(folds: &mut [Fold], foldlevel: usize) {
 /// overlap it. nvim keeps its fold structures across an edit and recomputes into them, so an opened fold
 /// stays open when lines are inserted above, inside or below it, and both halves of a split fold keep
 /// its state. A fold that continues none keeps the `foldlevel` state it was given.
+///
+/// Runs on every edit of an indent-folded buffer, so it does not scan `old` per fold (thousands of folds
+/// made that the edit's largest cost): the old folds of each level are sorted by start with the running
+/// largest end, and a new fold looks back from the last one starting at or before its end only while an
+/// earlier one can still reach its start. The fold it takes is still the first in `old`'s order.
 pub fn carry_closed(old: &[Fold], new: &mut [Fold]) {
+    // Per level: (start, running max end, end, index in `old`), sorted by start.
+    let mut by_level: std::collections::HashMap<usize, Vec<(usize, usize, usize, usize)>> =
+        std::collections::HashMap::new();
+    for (i, o) in old.iter().enumerate() {
+        by_level
+            .entry(o.level)
+            .or_default()
+            .push((o.start, 0, o.end, i));
+    }
+    for group in by_level.values_mut() {
+        group.sort_unstable_by_key(|&(start, _, _, i)| (start, i));
+        let mut reach = 0;
+        for g in group.iter_mut() {
+            reach = reach.max(g.2);
+            g.1 = reach;
+        }
+    }
     for f in new.iter_mut() {
-        if let Some(o) = old
+        let Some(group) = by_level.get(&f.level) else {
+            continue;
+        };
+        let upto = group.partition_point(|&(start, ..)| start <= f.end);
+        let first = group[..upto]
             .iter()
-            .find(|o| o.level == f.level && o.start <= f.end && f.start <= o.end)
-        {
-            f.closed = o.closed;
+            .rev()
+            .take_while(|&&(_, reach, ..)| reach >= f.start)
+            .filter(|&&(_, _, end, _)| end >= f.start)
+            .map(|&(.., i)| i)
+            .min();
+        if let Some(i) = first {
+            f.closed = old[i].closed;
         }
     }
 }

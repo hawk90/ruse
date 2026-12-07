@@ -12,7 +12,10 @@
 //! - `4_panes_idle`: the same layout, the paint alone with nothing changed (every query cached);
 //! - `4_panes_edit`: the same layout, `x` then `P` in the focused Rust window (two edits, two reparses);
 //! - `1_pane_md_deep_scroll`: one window at the end of the Markdown file scrolls a line down or up, so
-//!   every frame queries a new range (the decorations walk only the nodes in it, #2097).
+//!   every frame queries a new range (the decorations walk only the nodes in it, #2097);
+//! - `1_pane_edit` / `1_pane_edit_indent_folds`: `xP` in one window on the Rust file, without folds and
+//!   with `foldmethod=indent` (its 4,000 folds closed), which recomputes the folds on every edit and
+//!   carries their open/closed state through it by three anchors each (#2081).
 
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
@@ -84,6 +87,21 @@ fn bench_frame_panes(c: &mut Criterion) {
     let mut h = Headless::visiting_sized(Profile::Vim, &dir.join("c.md"), COLS, ROWS);
     h.keys("G");
     scroll(&mut g, "1_pane_md_deep_scroll", h);
+    // The same `xP` in one window, without folds and with the file's 4,000 indent folds: every edit
+    // recomputes them and carries each one's open/closed state through it by its anchors (#2081).
+    for (name, setup) in [
+        ("1_pane_edit", "15000G"),
+        ("1_pane_edit_indent_folds", ":set fdm=indent<CR>15000G"),
+    ] {
+        let mut h = open(&dir);
+        h.keys(setup);
+        g.bench_function(name, |b| {
+            b.iter(|| {
+                h.keys("xP");
+                black_box(h.screen().len())
+            })
+        });
+    }
     g.finish();
     let _ = std::fs::remove_dir_all(&dir);
 }
