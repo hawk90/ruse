@@ -218,7 +218,15 @@ impl CachedHighlight {
                 None => (Vec::new(), Vec::new()),
             };
             push_clipped(&mut self.spans, spans, visible);
-            self.virt_lines.extend(virt);
+            // A Markdown image is reported by every range its paragraph meets, so a paragraph that spans
+            // two windows' ranges reports its images twice (#2097): keep a block an earlier range
+            // reported once. Within one range every block stays (two equal images on one line).
+            let earlier = self.virt_lines.len();
+            for v in virt {
+                if !self.virt_lines[..earlier].contains(&v) {
+                    self.virt_lines.push(v);
+                }
+            }
         }
         self.key = Some((rev, ranges.to_vec()));
     }
