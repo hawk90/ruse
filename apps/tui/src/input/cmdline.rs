@@ -80,6 +80,10 @@ pub(crate) struct Wild {
     pub(crate) menu: bool,
     /// `'wildmode'` `list` has listed the matches (nvim's `did_wild_list`).
     pub(crate) did_list: bool,
+    /// The first entry the popup menu showed (nvim's `pum_first`): the frontend reads it to keep the
+    /// window while the selection moves inside it, and writes back the one it shows (#2059). New matches
+    /// start at the top.
+    pub(crate) pum_top: std::cell::Cell<usize>,
 }
 
 impl Wild {
@@ -184,6 +188,7 @@ impl CmdLine {
             files,
             menu: false,
             did_list: false,
+            pum_top: std::cell::Cell::new(0),
         });
         self.wild_select(first);
     }

@@ -1,5 +1,7 @@
 //! The window separators and the command-line popup menu. Split from `render.rs` (#1386).
 
+use std::cell::Cell;
+
 use super::{screen, Rect, SplitDir, WinView};
 
 /// Draw the one-cell dividers between adjacent panes (F-007): a `─` band for a horizontal split, a
@@ -44,9 +46,9 @@ pub(crate) fn draw_separators(
 /// `c_CTRL-D` listed.
 #[derive(Default)]
 pub(crate) struct CmdMenu<'a> {
-    /// The popup menu: its entries, the selected one, and the char column of the line (after the prompt
-    /// glyph) its text aligns with.
-    pub pum: Option<(Vec<&'a str>, Option<usize>, usize)>,
+    /// The popup menu: its entries, the selected one, the char column of the line (after the prompt
+    /// glyph) its text aligns with, and the first entry it showed last frame (kept by the wild state).
+    pub pum: Option<crate::input::wildmode::WildMenu<'a>>,
     /// The `c_CTRL-D` listing.
     pub listing: Option<&'a [crate::input::complete::Item]>,
 }
@@ -79,10 +81,57 @@ fn fit_cells(s: &str, w: usize) -> String {
 const PUM_MIN_WIDTH: usize = 15;
 
 /// The first item a `height`-row menu shows so that `selected` is in view (#827): the top until the
-/// selection passes the bottom row, then the window ends at the selection. The command-line pum, the
-/// pickers and the completion popup all scroll by it.
+/// selection passes the bottom row, then the window ends at the selection. The pickers scroll by it: they
+/// have no nvim counterpart and keep no window between frames.
 fn scroll_top(selected: Option<usize>, height: usize) -> usize {
     selected.map_or(0, |s| (s + 1).saturating_sub(height))
+}
+
+/// The first of `len` items a `height`-row popup menu shows when `selected` becomes the selection and
+/// `prev` was the first shown (#2059): nvim v0.12.7's `pum_set_selected`, verbatim. The window stays put
+/// while the selection keeps `min(height / 2, 3)` rows of context on either side, and scrolls by the
+/// least that restores it; a jump of more than one item (several keys between frames) scrolls about a
+/// page first, as nvim does for PageUp/PageDown. No selection (the original text) keeps the window.
+/// The command-line pum and the completion popup scroll by it, keeping `prev` with the menu's owner.
+pub(crate) fn pum_first(prev: usize, selected: Option<usize>, height: usize, len: usize) -> usize {
+    let range = len.saturating_sub(height);
+    let Some(sel) = selected.filter(|&s| s < len && height > 0) else {
+        return prev.min(range);
+    };
+    let to_i = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+    let (h, s) = (to_i(height), to_i(sel));
+    let mut first = to_i(prev);
+    let scroll_offset = s - h;
+    if first > s - 4 {
+        // Scroll down; a jump is probably a PageUp: scroll a whole page.
+        if first > s - 2 {
+            first -= h - 2;
+            if first < 0 {
+                first = 0;
+            } else if first > s {
+                first = s;
+            }
+        } else {
+            first = s;
+        }
+    } else if first < scroll_offset + 5 {
+        // Scroll up; a jump is probably a PageDown: scroll a whole page.
+        if first < scroll_offset + 3 {
+            first = (first + h - 2).max(scroll_offset + 1);
+        } else {
+            first = scroll_offset + 1;
+        }
+    }
+    // Give a few lines of context when possible.
+    let context = (h / 2).min(3);
+    if h > 2 {
+        if first > s - context {
+            first = (s - context).max(0);
+        } else if first < s + context - h + 1 {
+            first = s + context - h + 1;
+        }
+    }
+    usize::try_from(first.max(0)).map_or(0, |f| f.min(range))
 }
 
 /// Paint the command line's wildmenu as nvim v0.12.6 does with `wildoptions=pum` (#613): a menu just
@@ -93,6 +142,7 @@ pub(super) fn paint_cmd_pum(
     cur: &mut screen::Screen,
     entries: &[&str],
     selected: Option<usize>,
+    kept_top: &Cell<usize>,
     text_col: u16,
     cols: u16,
     text_rows: u16,
@@ -111,17 +161,23 @@ pub(super) fn paint_cmd_pum(
         .max(PUM_MIN_WIDTH);
     let box_w = (w + 1 + usize::from(scroll)).min(usize::from(cols));
     let left = usize::from(text_col.saturating_sub(1)).min(usize::from(cols) - box_w);
-    // Keep the selected entry in view: the window ends at it once it passes the bottom.
-    let top_item = scroll_top(selected, height);
+    // Keep the window while the selection has context in it, as nvim's pum does (#2059).
+    let top_item = pum_first(kept_top.get(), selected, height, entries.len());
+    kept_top.set(top_item);
     let first_row = text_rows - height as u16;
     let menu = screen::CellStyle {
         bg: Color::DarkGrey,
         ..screen::CellStyle::default()
     };
-    let thumb = (
-        top_item * height / entries.len(),
-        (height * height).div_ceil(entries.len()),
-    );
+    // nvim's thumb (`pum_redraw`): `height² / len` rows (at least one), placed by the share scrolled.
+    let thumb = {
+        let size = (height * height / entries.len()).max(1);
+        let range = entries.len() - height;
+        let pos = (top_item * (height - size) + range / 2)
+            .checked_div(range)
+            .unwrap_or(0);
+        (pos, size)
+    };
     for r in 0..height {
         let i = top_item + r;
         let style = screen::CellStyle {
@@ -175,8 +231,7 @@ pub(super) fn paint_palette(
 /// `(crow, ccol)` is the focused cursor's cell in its window `frect`, where the menu anchors.
 pub(super) fn paint_completion(
     cur: &mut screen::Screen,
-    items: &[crate::lsp::protocol::CompletionItem],
-    selected: usize,
+    (items, selected, kept_top): crate::app::lsp_coordinator::CompletionView<'_>,
     (crow, ccol): (u16, u16),
     frect: Rect,
     cols: u16,
@@ -198,8 +253,14 @@ pub(super) fn paint_completion(
         .unwrap_or(10)
         .clamp(10, 40);
     let height = rows.len().min(10) as u16;
-    // Scroll the items so the selection stays in the box (#827).
-    let first_item = scroll_top(Some(selected), usize::from(height));
+    // Keep the window while the selection has context in it, as nvim's pum does (#2059).
+    let first_item = pum_first(
+        kept_top.get(),
+        Some(selected),
+        usize::from(height),
+        rows.len(),
+    );
+    kept_top.set(first_item);
     let arow = frect.y + crow;
     let acol = frect.x.saturating_add(ccol); // ccol saturates on a >u16 line (#899)
     let box_w = iw as u16 + 2; // + side borders
@@ -255,7 +316,7 @@ pub(super) fn paint_cmd_menus(
             paint_row(cur, row, cols, 0, line, false);
         }
     }
-    if let Some((entries, selected, col)) = &cmd_menu.pum {
+    if let Some((entries, selected, col, kept_top)) = &cmd_menu.pum {
         // The entries align with the completed word's text, one cell right of the prompt glyph.
         let text_col = cmd_line.map_or(0, |(_, text, _)| {
             let head: String = text.chars().take(*col).collect();
@@ -265,6 +326,7 @@ pub(super) fn paint_cmd_menus(
             cur,
             entries,
             *selected,
+            kept_top,
             u16::try_from(text_col).unwrap_or(u16::MAX),
             cols,
             text_rows,
@@ -364,7 +426,8 @@ mod tests {
             .collect()
     }
 
-    /// #827: the completion popup shows ten items and scrolls so the selected one stays in the box.
+    /// #827/#2059: the completion popup shows ten items and scrolls so the selected one stays in the box;
+    /// a jump from the top to the 14th of 15 scrolls as far as the list goes.
     #[test]
     fn completion_popup_scrolls_to_the_selection() {
         let (cols, text_rows) = (40, 20);
@@ -375,20 +438,86 @@ mod tests {
             h: text_rows,
         };
         let mut scr = screen::Screen::new(cols, text_rows);
-        paint_completion(
-            &mut scr,
-            &completion(15),
-            13,
-            (0, 0),
-            frect,
-            cols,
-            text_rows,
-        );
+        let items = completion(15);
+        let top = Cell::new(0);
+        paint_completion(&mut scr, (&items, 13, &top), (0, 0), frect, cols, text_rows);
         // The box's top border is row 1, its ten items rows 2..=11.
-        let items: Vec<String> = (2..12).map(|r| row(&scr, r, cols)).collect();
-        assert_eq!(items[0], "│cand04    │");
-        assert_eq!(items[9], "│cand13    │");
-        assert_eq!(reversed(&scr, text_rows, 1), [11]);
+        let shown: Vec<String> = (2..12).map(|r| row(&scr, r, cols)).collect();
+        assert_eq!(shown[0], "│cand05    │");
+        assert_eq!(shown[9], "│cand14    │");
+        assert_eq!(reversed(&scr, text_rows, 1), [10]);
+        assert_eq!(top.get(), 5, "the popup keeps the window it showed");
+    }
+
+    /// nvim v0.12.7 `complete()` of 30 items under `'pumheight'` 10, and its `:` wildmenu over 30
+    /// commands (probed in a nested nvim terminal): a step at a time, the window keeps its top while
+    /// the selection has 3 rows of context, then scrolls by one.
+    #[test]
+    fn pum_first_follows_nvim_step_by_step() {
+        let mut top = 0;
+        let mut walk = |sel: Option<usize>| {
+            top = pum_first(top, sel, 10, 30);
+            top
+        };
+        assert_eq!(walk(Some(0)), 0);
+        for s in 1..=6 {
+            assert_eq!(walk(Some(s)), 0, "sel {s}: 3 rows below it still shown");
+        }
+        let mut last = 0;
+        for s in 7..=15 {
+            last = walk(Some(s));
+        }
+        assert_eq!(last, 9, "sel 15: rows 9..=18, three below it");
+        for s in (12..=14).rev() {
+            assert_eq!(walk(Some(s)), 9, "sel {s}: the window stays");
+        }
+        for s in (7..=11).rev() {
+            last = walk(Some(s));
+        }
+        assert_eq!(last, 4, "sel 7: rows 4..=13, three above it");
+        for s in (1..=6).rev() {
+            last = walk(Some(s));
+        }
+        assert_eq!(last, 0);
+        assert_eq!(walk(Some(0)), 0);
+        assert_eq!(walk(None), 0, "the original text keeps the window");
+        assert_eq!(
+            walk(Some(29)),
+            20,
+            "wrapping to the last item shows the end"
+        );
+        // A short list never scrolls; nothing is past its end.
+        assert_eq!(pum_first(0, Some(3), 4, 4), 0);
+        assert_eq!(pum_first(25, Some(3), 10, 12), 0);
+    }
+
+    /// #2059: the command-line pum keeps its window when the selection moves back inside it, where the
+    /// stateless window used to end at the selection.
+    #[test]
+    fn cmd_pum_keeps_its_window_while_the_selection_moves_inside() {
+        let (cols, text_rows) = (30, 10);
+        let names: Vec<String> = (0..30).map(|i| format!("W{i:02}")).collect();
+        let entries: Vec<&str> = names.iter().map(String::as_str).collect();
+        let top = Cell::new(0);
+        let paint = |sel: usize| {
+            let mut scr = screen::Screen::new(cols, text_rows);
+            paint_cmd_pum(&mut scr, &entries, Some(sel), &top, 1, cols, text_rows);
+            (0..text_rows)
+                .map(|r| row(&scr, r, cols))
+                .collect::<Vec<_>>()
+        };
+        for s in 0..=15 {
+            paint(s);
+        }
+        // Ten rows, 15 selected: W09..W18 (nvim), three rows below the selection.
+        let rows = paint(15);
+        assert!(rows[0].starts_with(" W09"), "{rows:?}");
+        assert!(rows[9].starts_with(" W18"), "{rows:?}");
+        for s in (12..15).rev() {
+            paint(s);
+        }
+        let rows = paint(12);
+        assert!(rows[0].starts_with(" W09"), "kept: {rows:?}");
     }
 
     /// The column of each `│` on screen row `r`.
@@ -415,7 +544,8 @@ mod tests {
         items[2].label = "x".into();
         items[2].detail = Some("界".repeat(30));
         let mut scr = screen::Screen::new(cols, text_rows);
-        paint_completion(&mut scr, &items, 1, (0, 0), frect, cols, text_rows);
+        let top = Cell::new(0);
+        paint_completion(&mut scr, (&items, 1, &top), (0, 0), frect, cols, text_rows);
         // 40 cells inside (the clamp), so the right border sits at column 41 on every item row.
         for r in 2..5 {
             assert_eq!(
@@ -437,7 +567,16 @@ mod tests {
         let (cols, text_rows) = (60, 10);
         let mut scr = screen::Screen::new(cols, text_rows);
         let key = "1\u{fe0f}\u{20e3}".repeat(16);
-        paint_cmd_pum(&mut scr, &[key.as_str(), "ab"], Some(1), 1, cols, text_rows);
+        let top = Cell::new(0);
+        paint_cmd_pum(
+            &mut scr,
+            &[key.as_str(), "ab"],
+            Some(1),
+            &top,
+            1,
+            cols,
+            text_rows,
+        );
         // The box is ` ` + 16 cells + ` `: 18 cells from column 0, so column 18 is untouched.
         let bg = |r: u16, c: u16| scr.cell(r, c).style.bg;
         assert_eq!(bg(8, 17), crossterm::style::Color::DarkGrey);
@@ -456,7 +595,9 @@ mod tests {
             h: text_rows,
         };
         let mut scr = screen::Screen::new(cols, text_rows);
-        paint_completion(&mut scr, &completion(15), 3, (0, 0), frect, cols, text_rows);
+        let items = completion(15);
+        let top = Cell::new(0);
+        paint_completion(&mut scr, (&items, 3, &top), (0, 0), frect, cols, text_rows);
         assert_eq!(row(&scr, 2, cols), "│cand00    │");
         assert_eq!(reversed(&scr, text_rows, 1), [5]);
     }

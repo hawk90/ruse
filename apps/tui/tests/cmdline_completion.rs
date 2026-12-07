@@ -57,7 +57,7 @@ fn file_names_cycle_through_the_wildmenu() {
     h.keys(&format!(":e {r}dir/fo<Tab>"));
     // nvim: `dir/fo\ o.md`, `dir/foo.txt`, `dir/foobar.rs`, `dir/food/`, then back to `dir/fo`.
     assert_eq!(line(&h).unwrap(), format!("e {r}dir/fo\\ o.md"));
-    let (entries, sel, _) = h.engine().cmdline_wild().unwrap();
+    let (entries, sel, ..) = h.engine().cmdline_wild().unwrap();
     assert_eq!(entries, ["fo\\ o.md", "foo.txt", "foobar.rs", "food/"]);
     assert_eq!(sel, Some(0));
     for want in ["foo.txt", "foobar.rs", "food/", "fo"] {
@@ -147,4 +147,53 @@ fn search_and_expression_lines_do_not_complete() {
     h.keys("/ab<Tab>");
     assert_eq!(line(&h).unwrap(), "ab");
     assert!(!wild_open(&h));
+}
+
+/// The file names the wildmenu shows on `h`'s screen, top to bottom.
+fn pum_names(h: &mut Headless) -> Vec<String> {
+    h.screen()
+        .lines()
+        .filter_map(|l| {
+            let w = l.split_whitespace().last()?;
+            (w.len() == 3 && w.starts_with('f')).then(|| w.to_string())
+        })
+        .collect()
+}
+
+/// #2059: the wildmenu keeps its window while the selection moves inside it, as nvim's pum does
+/// (`pum_set_selected`, probed in a nested nvim v0.12.7 at `'pumheight'` 10): stepping down keeps three
+/// rows below the selection, and stepping back up does not move the window until three rows above it
+/// are needed.
+#[test]
+fn the_wildmenu_keeps_its_window_like_the_nvim_pum() {
+    let t = Tree::new("pumtop");
+    std::fs::create_dir_all(t.0.join("many")).unwrap();
+    for i in 0..30 {
+        std::fs::write(t.0.join(format!("many/f{i:02}")), b"x\n").unwrap();
+    }
+    let r = t.at();
+    // 11 rows: the command line, and ten above it for the menu (over the status line, as nvim's).
+    let mut h = Headless::with_size(ruse_tui::headless::Profile::Vim, "abc", 40, 11);
+    h.keys(&format!(":e {r}many/f<Tab>"));
+    let shown = pum_names(&mut h);
+    assert_eq!(shown.len(), 10, "{shown:?}");
+    assert_eq!(shown[0], "f00");
+    for _ in 1..=15 {
+        h.keys("<Tab>");
+        pum_names(&mut h);
+    }
+    assert_eq!(line(&h).unwrap(), format!("e {r}many/f15"));
+    assert_eq!(pum_names(&mut h)[0], "f09", "three rows below f15");
+    for _ in 0..3 {
+        h.keys("<S-Tab>");
+        pum_names(&mut h);
+    }
+    assert_eq!(line(&h).unwrap(), format!("e {r}many/f12"));
+    assert_eq!(pum_names(&mut h)[0], "f09", "the window stays");
+    for _ in 0..5 {
+        h.keys("<S-Tab>");
+        pum_names(&mut h);
+    }
+    assert_eq!(line(&h).unwrap(), format!("e {r}many/f07"));
+    assert_eq!(pum_names(&mut h)[0], "f04", "three rows above f07");
 }

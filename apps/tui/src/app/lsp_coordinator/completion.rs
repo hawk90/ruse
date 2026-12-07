@@ -16,6 +16,9 @@ use crate::lsp;
 pub(super) struct CompletionMenu {
     pub(super) items: Vec<lsp::protocol::CompletionItem>,
     pub(super) selected: usize,
+    /// The first item the popup showed (nvim's `pum_first`): the renderer keeps the window there while
+    /// the selection moves inside it, and writes back the one it shows (#2059).
+    pub(super) top: std::cell::Cell<usize>,
 }
 
 impl LspCoordinator {
@@ -106,7 +109,13 @@ impl LspCoordinator {
         let selected = keep
             .and_then(|lbl| items.iter().position(|it| it.label == lbl))
             .unwrap_or(0);
-        self.completion = Some(CompletionMenu { items, selected });
+        // A refilter keeps the window where it was; the renderer clamps it to the new list.
+        let top = self.completion.as_ref().map_or(0, |m| m.top.get());
+        self.completion = Some(CompletionMenu {
+            items,
+            selected,
+            top: std::cell::Cell::new(top),
+        });
         self.pending_resolve = Some(selected); // lazily resolve the shown selection
     }
 
@@ -252,11 +261,11 @@ impl LspCoordinator {
         true
     }
 
-    /// The completion pum view for the renderer: `(items, selected)`.
-    pub(crate) fn completion_view(&self) -> Option<(&[lsp::protocol::CompletionItem], usize)> {
+    /// The completion pum view for the renderer: `(items, selected, the first item shown)`.
+    pub(crate) fn completion_view(&self) -> Option<super::CompletionView<'_>> {
         self.completion
             .as_ref()
-            .map(|m| (m.items.as_slice(), m.selected))
+            .map(|m| (m.items.as_slice(), m.selected, &m.top))
     }
 }
 
