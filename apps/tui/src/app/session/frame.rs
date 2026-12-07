@@ -148,6 +148,7 @@ impl Session {
                         view,
                     )),
                     virt_rows: Vec::new(),
+                    conceal: Vec::new(),
                 }
             })
             .collect()
@@ -307,6 +308,8 @@ impl Session {
                     folds: pane_folds,
                     fold_index: &pane.fold_index,
                     virt: &pane.virt_rows,
+                    conceal: &pane.conceal,
+                    focused: i == ws.focus(),
                     global_so,
                     scroll_valid: *scroll_valid,
                 },
@@ -336,6 +339,10 @@ struct Window<'a> {
     fold_index: &'a crate::folds::FoldIndex,
     /// `(after_line, rows)` of the image blocks the window shows.
     virt: &'a [(usize, usize)],
+    /// The concealed ranges it shows, sorted by start (#2087).
+    conceal: &'a [(usize, usize, Option<&'static str>)],
+    /// The focused window reveals its cursor line's concealed markup.
+    focused: bool,
     /// The global `'scrolloff'` (a window-local value overrides it).
     global_so: i64,
     /// What the last scroll command left valid, if it still holds.
@@ -381,6 +388,8 @@ fn place_window(
         folds: w.folds,
         fold_index: w.fold_index,
         virt: w.virt,
+        conceal: w.conceal,
+        reveal: w.focused.then_some(cline),
         height,
     };
     let so = scrolloff_for(p.view, w.global_so);
@@ -534,13 +543,28 @@ impl Session {
         let mut panes = self.pane_frames();
         self.publish_rescue();
         self.follow_confirm();
+        // Where each window stood before this frame scrolled it, for the second pass below.
+        let before: Vec<(usize, usize, usize)> = (0..self.ed.ws.window_count())
+            .map(|i| {
+                let v = self.ed.ws.pane(i).view;
+                (v.top(), v.leftcol(), v.skipcol())
+            })
+            .collect();
         let (text_rows, rects, mut wins) = self.scroll_windows(cols, term_rows, &panes);
-        // Image blocks push the lines below them down, but the highlighter finds them only within a
-        // viewport, which the scroll above just chose (#820). Scroll again counting the blocks found there,
-        // once. A language without blocks asks nothing; a Markdown or Org buffer with none in view asks the
-        // query the paint makes anyway, for the same range, so the paint's is a cache hit.
+        // Image blocks push the lines below them down, and conceal pulls a wrapped line's rows up (#2087),
+        // but the highlighter finds them only within a viewport, which the scroll above just chose (#820).
+        // Scroll again counting the blocks and the conceal found there, once. A language without blocks
+        // asks nothing; a Markdown or Org buffer with none in view asks the query the paint makes anyway,
+        // for the same range, so the paint's is a cache hit.
         // Every window counts its own buffer's blocks (#1003).
-        if paints && self.pane_virt_rows(revision, &snapshot, &rects, &mut panes) {
+        let tops: Vec<usize> = before.iter().map(|b| b.0).collect();
+        if paints && self.pane_virt_rows(revision, &snapshot, &rects, &mut panes, &tops) {
+            // From where the windows stood: the first pass may have scrolled one too far (#2087).
+            for (i, &(top, leftcol, skipcol)) in before.iter().enumerate() {
+                self.ed.ws.set_top(i, top);
+                self.ed.ws.set_leftcol(i, leftcol);
+                self.ed.ws.set_skipcol(i, skipcol);
+            }
             wins = self.scroll_windows(cols, term_rows, &panes).2;
         }
         FrameCtx {

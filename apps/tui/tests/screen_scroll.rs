@@ -646,3 +646,67 @@ fn page_keys_count_image_rows_like_nvim_virt_lines() {
         );
     }
 }
+
+/// `end` and thirty Markdown links that wrap to two rows at 30 columns but show `a`, one row, concealed.
+fn concealed_links() -> String {
+    std::iter::once("end\n".to_string())
+        .chain((1..=30).map(|i| format!("[a](http://example.com/a/very/long/path/{i})\n")))
+        .collect()
+}
+
+/// #2087: the scroll keys count a concealed line's rows as the paint lays it out. `CTRL-F` over the
+/// links moves the window as over one-row lines (nvim: a page is the window less two rows), not half as
+/// far as their unconcealed rows would. After every key the caret is on the cursor's line as painted:
+/// its row shows that line, revealed (`[a](`), or `end`.
+#[test]
+fn scroll_keys_count_concealed_rows_as_painted() {
+    let plain: String = std::iter::once("end\n".to_string())
+        .chain((1..=30).map(|_| "a\n".to_string()))
+        .collect();
+    let mut a = Headless::vim_named_sized(&concealed_links(), "links.md", 30, 8);
+    let mut b = Headless::vim_named_sized(&plain, "plain.txt", 30, 8);
+    for h in [&mut a, &mut b] {
+        h.keys(":set so=0<CR><C-f>");
+    }
+    assert_eq!(
+        (a.topline(), a.cursor_row_col().0),
+        (b.topline(), b.cursor_row_col().0),
+        "CTRL-F: (top, cursor line) over concealed links vs one-row lines"
+    );
+    for keys in [
+        "<C-f>",
+        "<C-f><C-f>",
+        "<C-f><C-b>",
+        "<C-d>",
+        "<C-d><C-u>",
+        "5<C-e>",
+        "3<C-y>",
+        "L",
+        "M",
+        "G",
+    ] {
+        let mut h = Headless::vim_named_sized(&concealed_links(), "links.md", 30, 8);
+        h.keys(":set so=0<CR>");
+        h.keys(keys);
+        let screen = h.screen();
+        let caret_row: usize = screen
+            .lines()
+            .find_map(|l| l.strip_prefix("caret "))
+            .and_then(|c| c.split(',').next())
+            .and_then(|r| r.parse().ok())
+            .expect("a caret line");
+        let row = screen
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{caret_row:02}|")))
+            .unwrap_or_default();
+        let want = if h.cursor_row_col().0 == 1 {
+            "end"
+        } else {
+            "[a]("
+        };
+        assert!(
+            row.starts_with(want),
+            "after {keys:?}: the caret's row {caret_row} shows {row:?}, not its line\n{screen}"
+        );
+    }
+}

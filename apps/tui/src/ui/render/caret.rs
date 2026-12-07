@@ -17,6 +17,7 @@ pub(crate) fn cursor_screen(
     top: usize,
     folds: &crate::folds::FoldIndex,
     virt: &[highlight::VirtLine],
+    conceal: &[(usize, usize, Option<&str>)],
     pos: usize,
     mode: ruse_core::Mode,
 ) -> (u16, u16) {
@@ -31,9 +32,9 @@ pub(crate) fn cursor_screen(
             let rows = if folds.closed_starting_at(l).is_some() || !win.wrap {
                 1
             } else {
+                // A line above the caret's is concealed as the paint lays it out (#2087).
                 let limit = (win.skip + 1 + (1 << 12)).saturating_mul(win.width);
-                let line = text.line_upto(l, PaneText::bytes_for(limit));
-                crate::ui::line_layout::rows_upto(line, &win.layout(), limit)
+                crate::ui::window_view::line_rows(text, win, l, limit, conceal)
             };
             row += rows - if l == top { win.skip.min(rows - 1) } else { 0 };
             row += virt
@@ -92,6 +93,7 @@ pub(crate) fn cursor_cell(
         top,
         &crate::folds::FoldIndex::new(folds),
         virt,
+        &[],
         pos,
         ruse_core::Mode::Insert,
     )

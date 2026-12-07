@@ -99,7 +99,8 @@ impl Scroll<'_> {
             && win.showbreak.is_empty()
             && win.breakindent.is_none()
             && win.list.is_none()
-            && self.fold(p.line).is_none();
+            && self.fold(p.line).is_none()
+            && !self.lines.conceals(p.line);
         if !simple {
             return None;
         }
@@ -139,7 +140,8 @@ impl Scroll<'_> {
             && win.showbreak.is_empty()
             && win.breakindent.is_none()
             && win.list.is_none()
-            && self.fold(l).is_none();
+            && self.fold(l).is_none()
+            && !self.lines.conceals(l);
         if simple {
             let text = self.lines.text;
             let s = text.start(l);
@@ -167,19 +169,14 @@ impl Scroll<'_> {
         if !self.wrap() {
             return 1;
         }
-        let win = self.lines.win;
-        let limit = max.saturating_add(1).saturating_mul(win.width);
-        let text = self
-            .lines
-            .text
-            .line_upto(l, window_view::PaneText::bytes_for(limit));
-        crate::ui::line_layout::rows_upto(text, &win.layout(), limit).clamp(1, max.max(1))
+        let limit = max.saturating_add(1).saturating_mul(self.lines.win.width);
+        self.lines.rows_within(l, limit).clamp(1, max.max(1))
     }
 
     /// nvim's `linetabsize_eol`: the line's virtual columns, and one for a `'listchars'` `eol`.
     fn size(&self, l: usize) -> usize {
         let win = self.lines.win;
-        let total = win.lay(self.lines.text.line(l)).total;
+        let total = self.lines.line_cols(l);
         total + usize::from(win.list.as_ref().is_some_and(|lc| lc.eol.is_some()))
     }
 
@@ -925,6 +922,8 @@ mod tests {
             folds: &[],
             fold_index: crate::folds::FoldIndex::empty(),
             virt: &[],
+            conceal: &[],
+            reveal: None,
             height,
         };
         let sc = Scroll {

@@ -285,6 +285,12 @@ pub(crate) fn paint_frame(
         image_dims,
     };
 
+    // The focused buffer's concealed ranges, which the rows above its caret count as painted (#2087).
+    let focus_conceal: &[(usize, usize, Option<&str>)] = panes
+        .get(ws.focus())
+        .and_then(|p| p.doc)
+        .and_then(|k| f.docs.get(k))
+        .map_or(&[], |d| &d.conceal);
     // The focused cursor's cell in its window (the completion menu's anchor and the terminal cursor).
     let focus_cursor = || match wins.get(ws.focus()) {
         Some(win) => cursor_screen(
@@ -296,6 +302,7 @@ pub(crate) fn paint_frame(
             focus.view.top(),
             fold_index,
             virt_lines,
+            focus_conceal,
             focus.view.cursor().0,
             focus.view.mode(),
         ),

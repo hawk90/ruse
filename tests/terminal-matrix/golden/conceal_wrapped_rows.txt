@@ -1,0 +1,16 @@
+00|a
+01|a
+02|a
+03|a
+04|a
+05|end
+06|NORMAL  golden_l.md
+07|:set so=0
+caret 5,0
+styles
+  a: fg=Blue underline
+00|a
+01|a
+02|a
+03|a
+04|a

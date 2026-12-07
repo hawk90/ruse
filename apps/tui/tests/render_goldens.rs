@@ -196,3 +196,20 @@ fn an_unfocused_window_on_another_buffer_paints_hlsearch() {
         ),
     );
 }
+
+/// #2087: a wrapped line that conceal shortens takes the rows it paints in, in the frame's scroll and in
+/// the caret as in the paint. Five Markdown links each wrap to two rows but show `a`, one row; `G` goes
+/// to the line under them. Counting their unconcealed rows the window scrolled three lines to fit ten
+/// rows, painted three `~` rows below `end`, and put the caret two rows under it; now the window keeps
+/// its top and the caret is on `end`.
+#[test]
+fn a_concealed_wrapped_line_takes_the_rows_it_paints() {
+    let text: String = (1..=5)
+        .map(|i| format!("[a](http://example.com/a/very/long/path/{i})\n"))
+        .chain(std::iter::once("end\n".to_string()))
+        .collect();
+    let mut h = Headless::vim_named_sized(&text, "golden_l.md", 30, 8);
+    h.keys(":set so=0<CR>G");
+    assert_eq!(h.topline(), 0, "five one-row links and `end` fit six rows");
+    check("conceal_wrapped_rows", &h.screen());
+}
