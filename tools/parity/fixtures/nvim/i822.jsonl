@@ -1,0 +1,13 @@
+# #822: manual folds follow multi-line edits as nvim's foldMarkAdjust does. The review found (a) a fold
+# left behind after `ggdG`, (b) `ggj5dd` over a fold absorbing the line above it, (c) an Insert inside a
+# fold not growing it, (d) `:g/x/d` dropping a fold with deletes on both sides, and `:2d` moving the wrong
+# fold. Fixed by #1140 (line-anchored folds); these pin the four scenarios with the folds observable.
+{"name": "i822_a_delete_all_then_type", "lines": ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10"], "keys": "5GzfjggdGihey<Esc>", "folds": true}
+{"name": "i822_b_delete_over_a_fold_start", "lines": ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11", "L12"], "keys": "4Gzf5jggj5dd", "folds": true}
+{"name": "i822_b_delete_over_an_open_fold_start", "lines": ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11", "L12"], "keys": "4Gzf5jzoggj5dd", "folds": true}
+{"name": "i822_c_open_line_inside_a_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "2Gzf2jzo3GoX<Esc>zc", "folds": true}
+{"name": "i822_c_split_line_inside_a_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "2Gzf2jzo3GAx<CR>y<Esc>zc", "folds": true}
+{"name": "i822_c_open_line_on_a_fold_end", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "2Gzf2jzo4GoX<Esc>zc", "folds": true}
+{"name": "i822_d_global_delete_both_sides", "lines": ["x1", "L2", "L3", "L4", "x5", "L6"], "keys": "2Gzf2j:g/x/d<CR>", "folds": true}
+{"name": "i822_d_line_delete_above_a_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "4Gzfjgg:2d<CR>", "folds": true}
+{"name": "i822_d_line_delete_below_a_fold", "lines": ["L1", "L2", "L3", "L4", "L5", "L6"], "keys": "2Gzfjgg:5d<CR>", "folds": true}
