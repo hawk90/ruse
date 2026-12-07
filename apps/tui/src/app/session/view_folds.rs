@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use ruse_core::{DocumentId, Revision, SplitDir, ViewId, Workspace};
 
+use crate::app::dispatch::Files;
 use crate::folds::{Anchored, Fold};
 
 /// The per-View fold maps of the session, borrowed for one operation.
@@ -76,6 +77,54 @@ impl ViewFolds<'_> {
             None => {
                 self.folds.insert(vid, Vec::new());
             }
+        }
+    }
+
+    /// Run `edit`, a command that may re-read the focused buffer's file (`:e`, `:e!`, `:e %`, `:find`,
+    /// `:drop`), and when it did, drop the folds of every View on that buffer, shown or hidden: nvim
+    /// 0.12.7 clears every window's folds on a re-read, whatever the new text (#2077). The re-read put a
+    /// new Document with a new anchor store under the same id, so the old anchors are forgotten, not
+    /// released; an indent View recomputes at the next reconcile.
+    pub(super) fn edit_reloading<T>(
+        &mut self,
+        ws: &mut Workspace,
+        files: &mut Files,
+        edit: impl FnOnce(&mut Workspace, &mut Files) -> T,
+    ) -> T {
+        let doc = ws.focused_buffer();
+        let reloads = |files: &Files| files.get(&doc).map(|bf| bf.reloads);
+        let before = reloads(files);
+        let out = edit(ws, files);
+        if before.is_some() && reloads(files) != before {
+            self.forget_doc(ws, doc);
+        }
+        out
+    }
+
+    /// Forget the fold state of every View on `doc` (see [`ViewFolds::edit_reloading`]): the shown ones,
+    /// and the hidden ones its anchors or computed folds name (every View with folds is reconciled, so
+    /// keyed by its buffer, while shown).
+    fn forget_doc(&mut self, ws: &Workspace, doc: DocumentId) {
+        let views: Vec<ViewId> = (0..ws.window_count())
+            .filter(|&i| ws.pane(i).view.doc() == doc)
+            .map(|i| ws.window_view(i))
+            .chain(
+                self.anchors
+                    .iter()
+                    .filter(|(_, (d, _))| *d == doc)
+                    .map(|(v, _)| *v),
+            )
+            .chain(
+                self.rev
+                    .iter()
+                    .filter(|(_, (d, _))| *d == doc)
+                    .map(|(v, _)| *v),
+            )
+            .collect();
+        for v in views {
+            self.anchors.remove(&v);
+            self.rev.remove(&v);
+            self.folds.remove(&v);
         }
     }
 

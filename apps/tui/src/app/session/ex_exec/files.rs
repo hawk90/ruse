@@ -292,20 +292,23 @@ impl Session {
         let current = files.get(&ws.focused_buffer()).map(|bf| bf.path.clone());
         match crate::app::ex_more::find_in_path(&name, current.as_deref()) {
             Some(found) => {
+                let mut vf = crate::app::session::view_folds::ViewFolds {
+                    folds,
+                    anchors: fold_anchors,
+                    rev: fold_rev,
+                };
                 if split {
                     // The new window starts with the current one's folds (RFC-0037).
-                    crate::app::session::view_folds::ViewFolds {
-                        folds,
-                        anchors: fold_anchors,
-                        rev: fold_rev,
-                    }
-                    .split(ws, SplitDir::Horizontal);
+                    vf.split(ws, SplitDir::Horizontal);
                 }
                 let spec = EditSpec {
                     file: Some(found),
                     ..spec
                 };
-                if crate::app::file_cmds::ex_edit(&spec, ws, files, highlighters, status) {
+                // `:find` of the focused buffer's own file re-reads it (#2077).
+                if vf.edit_reloading(ws, files, |ws, files| {
+                    crate::app::file_cmds::ex_edit(&spec, ws, files, highlighters, status)
+                }) {
                     then_run = spec
                         .cmd
                         .as_deref()
@@ -349,16 +352,27 @@ impl Session {
     /// `:e[!] [++ff] [+cmd] [{file}]` (F-007, #610): open a file into a buffer (shared with the file
     /// picker), or re-read the focused buffer's own file, which unsaved changes block (`E37`) without `!`.
     /// A `+cmd` runs once the file is open (after this dispatch, which holds the session's fields).
+    /// A re-read drops every window's folds on the buffer, as nvim (#2077).
     pub(in crate::app::session) fn ex_edit(&mut self, spec: EditSpec) -> Option<String> {
         let Session {
             ed: Editing {
                 ws, files, status, ..
             },
             highlighters,
+            folds,
+            fold_anchors,
+            fold_rev,
             ..
         } = self;
         let mut then_run = None;
-        if crate::app::file_cmds::ex_edit(&spec, ws, files, highlighters, status) {
+        let mut vf = crate::app::session::view_folds::ViewFolds {
+            folds,
+            anchors: fold_anchors,
+            rev: fold_rev,
+        };
+        if vf.edit_reloading(ws, files, |ws, files| {
+            crate::app::file_cmds::ex_edit(&spec, ws, files, highlighters, status)
+        }) {
             then_run = spec
                 .cmd
                 .as_deref()
