@@ -692,7 +692,8 @@ features:
     # #1141 folds (frontend; apps/tui/src/folds.rs, nvim v0.12.6 `fold_*` fixtures). They are kept per View
     # (D-078, RFC-0037; #881): a split copies them with their open/closed state, each window folds alone, an
     # edit through any window moves every View's manual folds, and every pane paints and scrolls with its
-    # own. The fold options are window options (#2078), each pane folding by its own; View reuse on `:b` is #2079. Manual
+    # own. The fold options are window options (#2078), each pane folding by its own; View reuse on `:b` is #2079.
+    # Under 'foldmethod' indent each fold keeps its open or closed state across edits, as nvim (#2081). Manual
     # folds nest (`zf` inside a fold, or around one, as nvim's foldCreate), with one-line folds; `zo`/`zc`/
     # `za`/`zO`/`zC`/`zA`/`zv`/`zx`/`zX`/`zr`/`zm` walk the nesting, `zd`/`zD`/`zE` delete over it,
     # `[z`/`]z`/`zj`/`zk` move over it. An Ex range grows to the closed folds it starts or ends in (two

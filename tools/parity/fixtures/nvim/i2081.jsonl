@@ -1,0 +1,15 @@
+# #2081: under 'foldmethod' indent, each computed fold keeps its open/closed state across edits (nvim's
+# fold structures follow the edit, foldMarkAdjust, and the recompute keeps the folds it finds again). A
+# fold the edit makes new takes the 'foldlevel' rule. `sw=2` is set in the keys for both editors.
+{"name": "fdi_open_insert_above", "lines": ["a", "  b", "  c", "d", "  e", "  f", "g"], "keys": ":set sw=2 fdm=indent<CR>5GzoggOnew<Esc>", "folds": true}
+{"name": "fdi_open_insert_above_undo", "lines": ["a", "  b", "  c", "d", "  e", "  f", "g"], "keys": ":set sw=2 fdm=indent<CR>5GzoggOnew<Esc>u", "folds": true}
+{"name": "fdi_open_insert_inside", "lines": ["a", "  b", "  c", "d", "  e", "  f", "g"], "keys": ":set sw=2 fdm=indent<CR>5Gzoyyp", "folds": true}
+{"name": "fdi_open_insert_below", "lines": ["a", "  b", "  c", "d", "  e", "  f", "g"], "keys": ":set sw=2 fdm=indent<CR>5GzoGox<Esc>", "folds": true}
+{"name": "fdi_open_delete_inside", "lines": ["a", "  b", "  c", "d", "  e", "  f", "  h", "g"], "keys": ":set sw=2 fdm=indent<CR>5Gzojdd", "folds": true}
+{"name": "fdi_open_delete_above", "lines": ["a", "  b", "  c", "d", "  e", "  f", "g"], "keys": ":set sw=2 fdm=indent<CR>5Gzoggdd", "folds": true}
+{"name": "fdi_new_fold_closed", "lines": ["a", "  b", "  c", "d", "  e", "  f", "g"], "keys": ":set sw=2 fdm=indent<CR>5GzoGo  x<CR>y<Esc>", "folds": true}
+{"name": "fdi_nested_open_insert_above", "lines": ["a", "  b", "    c", "    d", "  e", "f"], "keys": ":set sw=2 fdm=indent<CR>2GzOggOnew<Esc>", "folds": true}
+{"name": "fdi_inner_open_outer_closed_edit", "lines": ["a", "  b", "    c", "    d", "  e", "f"], "keys": ":set sw=2 fdm=indent<CR>2GzO2GzcGox<Esc>", "folds": true}
+{"name": "fdi_merge_two_folds", "lines": ["a", "  b", "  c", "d", "  e", "  f", "g"], "keys": ":set sw=2 fdm=indent<CR>2Gzo4GI  <Esc>", "folds": true}
+{"name": "fdi_split_open_fold", "lines": ["a", "  b", "  c", "  d", "  e", "  f", "g"], "keys": ":set sw=2 fdm=indent<CR>2Gzo4G0d^", "folds": true}
+{"name": "fdi_open_join_above", "lines": ["a", "  b", "  c", "  x", "d", "  e", "  f", "g"], "keys": ":set sw=2 fdm=indent<CR>6GzoggJ", "folds": true}
