@@ -117,6 +117,17 @@ impl Headless {
     /// reverts and the changed-on-disk checks reach the real file.
     #[must_use]
     pub fn visiting(profile: Profile, path: &std::path::Path) -> Headless {
+        Headless::visiting_sized(profile, path, 80, 24)
+    }
+
+    /// [`Headless::visiting`] on a `cols`x`rows` terminal.
+    #[must_use]
+    pub fn visiting_sized(
+        profile: Profile,
+        path: &std::path::Path,
+        cols: u16,
+        rows: u16,
+    ) -> Headless {
         let raw = std::fs::read(path).unwrap_or_default();
         // The default `'fileencodings'` decodes it, as `ruse {path}` does without a config (RFC-0025 §3).
         let fmt = crate::app::write_opts::WriteOptions::default().read_format(&raw);
@@ -124,8 +135,8 @@ impl Headless {
         Headless::build(
             profile,
             &fmt.to_buffer(&raw),
-            80,
-            24,
+            cols,
+            rows,
             Some(path.to_path_buf()),
             fmt,
         )

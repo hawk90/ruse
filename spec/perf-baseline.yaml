@@ -151,3 +151,14 @@ benches:
                                     # built per frame. Bench profile, 2026-12-07. Before (a walk over the
                                     # fold slice per line): ~62 ms; the per-frame FoldIndex bisects.
     fold_index/frame_walk_20k_lines_closed_folds: "338 us"
+  frame_panes:                      # #1003 a whole frame (between-keys frame work + paint) with 1-4 windows,
+                                    # each painting its own buffer's syntax/conceal/signs; 20,000-line .rs
+                                    # and 5,000-line .md fixtures, 160x50, deep in the file (line 15,000,
+                                    # #2089). Bench profile, 2026-12-07. One key + its frame per iteration;
+                                    # edit = `xP` (two edits, two incremental reparses); one window, the
+                                    # same edit: 72.2 ms, so the extra windows add nothing measurable.
+    frame_panes/1_pane_scroll: "333 us"
+    frame_panes/2_panes_same_doc_far: "328 us"
+    frame_panes/4_panes_4_docs: "232 us"
+    frame_panes/4_panes_idle: "165 us"
+    frame_panes/4_panes_edit: "72.4 ms"
