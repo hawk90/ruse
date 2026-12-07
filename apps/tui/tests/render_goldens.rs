@@ -79,6 +79,16 @@ fn wide_glyphs_at_a_pane_edge() {
     check("wide_edge", &frame(text, 21, 6, ":vsplit<CR>"));
 }
 
+/// #834: a closed fold's summary line shows `>` where a wide glyph has one cell left, at a window's
+/// edge before the separator and at the screen's edge, as nvim v0.12.7 does (`+--  2 lines: ` then `가`
+/// in a 15-column window: `[:][ ][>]`). Each window here has 14 text columns: `▸ 2 lines: ` takes 11,
+/// `가` two more, and `나` finds one.
+#[test]
+fn a_fold_summary_shows_gt_where_a_wide_glyph_does_not_fit() {
+    let text = "가나다라마바사\nx\ny\n";
+    check("fold_wide_edge", &frame(text, 29, 6, "zfj:vsplit<CR>"));
+}
+
 /// The buffer-line picker (`CTRL-L`) over the text, its query typed.
 #[test]
 fn the_line_picker() {
