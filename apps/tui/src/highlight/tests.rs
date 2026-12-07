@@ -243,3 +243,65 @@ fn nvim_has_an_indenter_for_every_bundled_filetype_but_markdown() {
     let tree = parser.parse("{}", None).expect("parse");
     assert!(nvim_has_indenter(&tree.language()));
 }
+
+/// D1 (#1003): two panes' ranges are queried apart and each range's spans clipped to it, so a long span
+/// the second range's query returns (a block comment opening above it) cannot repaint the first range's
+/// specific faces in the last-wins flatten.
+#[test]
+fn a_long_span_of_one_range_keeps_out_of_another() {
+    let red = CellStyle {
+        fg: Color::Red,
+        ..CellStyle::default()
+    };
+    let green = CellStyle {
+        fg: Color::Green,
+        ..CellStyle::default()
+    };
+    let span = |start, end, style| Span {
+        start,
+        end,
+        style,
+        conceal: false,
+        virt: None,
+    };
+    let mut out = Vec::new();
+    cache::push_clipped(&mut out, vec![span(0, 2, red)], &(0..10));
+    cache::push_clipped(&mut out, vec![span(0, 20, green)], &(10..20));
+    assert_eq!(
+        out.iter().map(|s| (s.start, s.end)).collect::<Vec<_>>(),
+        [(0, 2), (10, 20)]
+    );
+    // An empty span (a virtual-text anchor) stays when it sits in the range, and goes when it does not.
+    let mut out = Vec::new();
+    cache::push_clipped(
+        &mut out,
+        vec![span(5, 5, red), span(25, 25, red), span(30, 40, red)],
+        &(0..10),
+    );
+    assert_eq!(out.len(), 1);
+}
+
+/// Several ranges of one buffer (two panes on it, #1003): each is queried, its spans stay inside it, and
+/// the cache holds for the same revision and ranges.
+#[test]
+fn several_ranges_query_each_and_cache_on_the_set() {
+    let mut h = CachedHighlight::for_ext("rs").expect("rust grammar loads");
+    let src = b"fn a() {}\n/* one\ntwo */\nfn b() {}\n";
+    let ranges = [0..17, 17..src.len()];
+    h.refresh(Revision(0), src, &ranges);
+    let spans = h.current().0.to_vec();
+    assert!(
+        spans
+            .iter()
+            .all(|s| ranges.iter().any(|r| r.start <= s.start && s.end <= r.end)),
+        "every span inside one range: {spans:?}"
+    );
+    assert!(spans.iter().any(|s| s.start == 0), "`fn a` is faced");
+    assert!(spans.iter().any(|s| s.start == 24), "`fn b` is faced");
+    // The comment, from both ranges, clipped to each.
+    assert!(spans.iter().any(|s| (s.start, s.end) == (10, 17)));
+    assert!(spans.iter().any(|s| (s.start, s.end) == (17, 23)));
+    // Same revision and ranges: a cache hit, even over other bytes.
+    h.refresh(Revision(0), b"", &ranges);
+    assert_eq!(h.current().0, spans.as_slice());
+}

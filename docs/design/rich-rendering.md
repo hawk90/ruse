@@ -223,6 +223,9 @@ genuine product decision (D-052):
   (the whole `**bold**`, markers included), not just the marker. Practically: reveal every concealable range
   whose element's source line is the caret's line (Vim `concealcursor` unset on the current line; Emacs org's
   markers appear when point is on them). This is what makes editing rendered prose bearable.
+  Only the **focused** window reveals: another window on the buffer (or on another Markdown/Org buffer)
+  conceals every line, its own cursor line included, as nvim does for a non-current window with
+  `'concealcursor'` empty (#1003).
 - **`conceallevel`-style config** (Vim analogue): `render.conceal = off | markers | full`. `off` = show all
   markup (plain text, today's behavior); `markers` = hide emphasis markers but keep structure; `full` = hide
   everything concealable. **Default (chosen): `off` globally**, auto-`markers` for `.md`/`.org` buffers — a

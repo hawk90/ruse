@@ -65,6 +65,12 @@ impl LspCoordinator {
     pub(crate) fn diagnostics_for(&self, id: DocumentId) -> &[Diag] {
         self.diagnostics.get(&id).map_or(&[][..], Vec::as_slice)
     }
+
+    /// Set `id`'s diagnostics as a server would publish them (the render tests).
+    #[cfg(test)]
+    pub(crate) fn set_diagnostics(&mut self, id: DocumentId, diags: Vec<Diag>) {
+        self.diagnostics.insert(id, diags);
+    }
 }
 
 /// The status message for a server location whose URI does not name a local file.

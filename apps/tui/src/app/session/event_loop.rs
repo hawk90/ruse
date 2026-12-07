@@ -392,8 +392,8 @@ pub(super) fn configured_roots(config: &crate::config::Config) -> Vec<PathBuf> {
 
 impl Session {
     /// Gather what the frame paints ([`crate::ui::render::FrameInput`]) for a `size` terminal and hand it,
-    /// with the message pager, to `paint`: the highlights and search matches of the focused buffer's
-    /// visible range, the overlay and command line, the terminal grids (pulled and resized to their
+    /// with the message pager, to `paint`: the highlights and diagnostics of each buffer on screen over
+    /// the ranges its windows show, the focused buffer's search matches, the overlay and command line, the terminal grids (pulled and resized to their
     /// windows), the language servers' state and the image sizes. The event loop renders it; the headless
     /// session paints it into a cell grid (#905).
     pub(crate) fn with_frame_input<R>(
@@ -404,9 +404,7 @@ impl Session {
         paint: impl FnOnce(&crate::ui::render::FrameInput<'_>, &mut crate::ui::message::Pager) -> R,
     ) -> R {
         let (revision, snapshot, rects) = (frame.revision, &frame.snapshot, &frame.rects);
-        // Highlight only the VISIBLE byte range of the focused buffer (F-015 #3): the union of the
-        // viewports of every pane showing it. The tree is reparsed incrementally on edit (keyed on
-        // revision); the viewport-bounded query keeps the per-keystroke cost O(viewport), not O(buffer).
+        // The search matches are found over the focused buffer's visible bytes.
         let visible = visible_byte_range(
             &self.ed.ws,
             rects,
@@ -414,40 +412,86 @@ impl Session {
             snapshot.len(),
             &frame.panes,
         );
-        // Syntax highlighting is the FOCUSED buffer's own grammar (F-007): each file buffer has its own
-        // highlighter in the registry; a scratch/no-file buffer has none, so it paints unhighlighted.
         let focused_id = self.ed.ws.focused_buffer();
-        // F-031 3b-2b: reserve taller image blocks on a graphics-capable terminal (no-op after the first).
-        if let Some(h) = self.highlighters.get_mut(&focused_id) {
-            h.set_image_rows(state.image_rows);
-        }
         let flags = self.status_flags();
         let focus_hl =
             self.focus_highlights(state.cached_search, revision, snapshot, visible.clone());
         let overlay_rows = self.overlay_rows();
-        // A terminal's lines in Terminal-Normal keep the child's colours (#1007): its visible styled runs,
-        // copied out, as the grid lends itself mutably to the render below.
-        #[cfg(unix)]
-        let term_spans: Vec<highlight::Span> = self
-            .terminals
-            .get(&focused_id)
-            .filter(|_| self.ed.ws.focused().view.mode() != ruse_core::Mode::Terminal)
-            .map(|t| {
-                t.snapshot_spans()
-                    .iter()
-                    .filter(|sp| sp.end > visible.start && sp.start < visible.end)
-                    .copied()
-                    .collect()
-            })
-            .unwrap_or_default();
-        #[cfg(not(unix))]
-        let term_spans: Vec<highlight::Span> = Vec::new();
-        // The syntax spans borrow the highlighter until the render, so they come after the two reads above.
-        let (spans, virt_lines): (&[highlight::Span], &[highlight::VirtLine]) =
-            match self.highlighters.get_mut(&focused_id) {
-                Some(h) => h.spans_and_virt(revision, snapshot, visible.clone()),
-                None => (&term_spans, &[]),
+        // Every buffer on screen paints its own syntax in every window on it (#1003): each distinct buffer
+        // once, in the order its first window comes. A terminal grid paints itself and gets no slot.
+        let ws = &self.ed.ws;
+        let mut shown: Vec<ruse_core::DocumentId> = Vec::new();
+        let mut slots: Vec<Option<usize>> = Vec::with_capacity(ws.window_count());
+        for i in 0..ws.window_count().min(rects.len()) {
+            let p = ws.pane(i);
+            let id = p.view.doc();
+            #[cfg(unix)]
+            if self.terminals.contains_key(&id)
+                && (p.view.mode() == ruse_core::Mode::Terminal || p.doc.is_empty())
+            {
+                slots.push(None);
+                continue;
+            }
+            let k = shown.iter().position(|&d| d == id).unwrap_or_else(|| {
+                shown.push(id);
+                shown.len() - 1
+            });
+            slots.push(Some(k));
+        }
+        // Highlight only the VISIBLE byte ranges of each buffer (F-015 #3): the viewports of the windows
+        // showing it, merged where they meet. Its tree is reparsed incrementally on edit (keyed on
+        // revision); the viewport-bounded query keeps the per-keystroke cost O(viewport), not O(buffer).
+        // A buffer with no highlighter (a scratch buffer) paints plain, but a terminal's lines in
+        // Terminal-Normal keep the child's colours (#1007): its visible styled runs, copied out, as the
+        // grid lends itself mutably to the render below.
+        let mut plain_spans: Vec<Vec<highlight::Span>> = Vec::with_capacity(shown.len());
+        for &id in &shown {
+            let Some(pdoc) = (0..ws.window_count())
+                .map(|i| ws.pane(i))
+                .find(|p| p.view.doc() == id)
+                .map(|p| p.doc)
+            else {
+                plain_spans.push(Vec::new());
+                continue;
             };
+            let (rev, bytes): (_, &[u8]) = if id == focused_id {
+                (revision, snapshot)
+            } else {
+                (pdoc.revision(), pdoc.bytes())
+            };
+            let mut own_idx = line_index::LineIndex::default();
+            let idx = if id == focused_id {
+                &self.line_idx
+            } else if let Some(ix) = self.pane_idx.get(id, rev) {
+                ix
+            } else {
+                own_idx.refresh_for(id, rev, bytes);
+                &own_idx
+            };
+            let ranges = visible_ranges(ws, rects, idx, &frame.panes, id);
+            if let Some(h) = self.highlighters.get_mut(&id) {
+                // F-031 3b-2b: reserve taller image blocks on a graphics-capable terminal.
+                h.set_image_rows(state.image_rows);
+                h.refresh(rev, bytes, &ranges);
+                plain_spans.push(Vec::new());
+                continue;
+            }
+            #[cfg(unix)]
+            let term: Vec<highlight::Span> = self
+                .terminals
+                .get(&id)
+                .map(|t| {
+                    t.snapshot_spans()
+                        .iter()
+                        .filter(|sp| ranges.iter().any(|r| sp.end > r.start && sp.start < r.end))
+                        .copied()
+                        .collect()
+                })
+                .unwrap_or_default();
+            #[cfg(not(unix))]
+            let term: Vec<highlight::Span> = Vec::new();
+            plain_spans.push(term);
+        }
         // The Native leader (which-key) hint owns the command line while armed (F-013 NAT-2), shown with a
         // Space prefix — below the overlay, above the ordinary `:`/`/` line (none can co-occur).
         let leader_hint = self.engine.leader_hint();
@@ -484,6 +528,28 @@ impl Session {
             &mut self.ed.status,
         );
         let focus_diags = self.lsp.diagnostics_for(self.ed.ws.focused_buffer());
+        // Each shown buffer's spans and blocks (read now: the refresh above needed the highlighters
+        // mutably) and diagnostics.
+        let docs: Vec<crate::ui::render::DocDecor<'_>> = shown
+            .iter()
+            .zip(&plain_spans)
+            .map(|(&id, plain)| {
+                let (spans, virt_lines) = match self.highlighters.get(&id) {
+                    Some(h) => h.current(),
+                    None => (plain.as_slice(), &[][..]),
+                };
+                crate::ui::render::DocDecor {
+                    doc: id,
+                    spans,
+                    virt_lines,
+                    diagnostics: self.lsp.diagnostics_for(id),
+                }
+            })
+            .collect();
+        let virt_lines = self
+            .highlighters
+            .get(&focused_id)
+            .map_or(&[][..], |h| h.current().1);
         // F-031 3b-2c: each visible image's pixel dimensions so render can size it to its natural aspect
         // and centre it. Only when graphics are on, and only regular files, read once while unchanged.
         let graphics_on = state.graphics.is_some();
@@ -509,9 +575,11 @@ impl Session {
         let panes: Vec<crate::ui::render::PaneDecor<'_>> = frame
             .panes
             .iter()
-            .map(|pf| crate::ui::render::PaneDecor {
+            .enumerate()
+            .map(|(i, pf)| crate::ui::render::PaneDecor {
                 folds: crate::folds::for_view(&self.folds, pf.view),
                 fold_index: &pf.fold_index,
+                doc: slots.get(i).copied().flatten(),
             })
             .collect();
         let input = crate::ui::render::FrameInput {
@@ -522,8 +590,7 @@ impl Session {
                 .ed
                 .status
                 .row_text(message_room(self.ui_opts.cmdheight, size)),
-            spans,
-            virt_lines,
+            docs: &docs,
             rects,
             wins: &frame.wins,
             focus_hl: &focus_hl,
@@ -874,29 +941,27 @@ fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, b
 /// How often the event loop repaints while a macro replay runs (see `run`).
 const REPLAY_PAINT: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// The union of the byte ranges visible in every pane showing the FOCUSED doc — the window syntax
-/// highlighting is bounded to, so a per-keystroke reparse stays O(viewport). Falls back to the whole buffer
-/// when no pane matches. Pure over the layout + revision-cached line index (lifted out of the `run` loop).
-/// The focused pane's closed folds (`folds`) are one row each, so its range reaches past the lines they
-/// hide (#820); the other panes show no folds.
-pub(super) fn visible_byte_range(
+/// The byte ranges of `doc` its panes show, merged where they overlap or touch and sorted (#1003): what
+/// that buffer's syntax highlighting is bounded to, so a per-keystroke query stays O(viewport) and two
+/// panes far apart in one file query two viewports, not everything between them. Empty when no pane shows
+/// `doc`. `idx` is `doc`'s line index. Each pane's closed folds are one row each (its own View's,
+/// RFC-0037 slice 2), so its range reaches past the lines they hide (#820).
+pub(super) fn visible_ranges(
     ws: &Workspace,
     rects: &[Rect],
-    line_idx: &line_index::LineIndex,
-    buf_len: usize,
+    idx: &line_index::LineIndex,
     panes: &[super::PaneFrame],
-) -> std::ops::Range<usize> {
-    let focus_doc = ws.focused().view.doc();
-    let (mut vis_start, mut vis_end) = (usize::MAX, 0usize);
-    for (i, rect) in rects.iter().enumerate() {
+    doc: ruse_core::DocumentId,
+) -> Vec<std::ops::Range<usize>> {
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for (i, rect) in rects.iter().enumerate().take(ws.window_count()) {
         let p = ws.pane(i);
-        if p.view.doc() != focus_doc {
+        if p.view.doc() != doc {
             continue;
         }
         let top = p.view.top();
         // One row per shown line (a wrapped line only shortens what shows), a closed fold one row.
         let rows = rect.h as usize + 1;
-        // Each pane over its own View's folds (RFC-0037 slice 2).
         let index = panes
             .get(i)
             .map_or(crate::folds::FoldIndex::empty(), |p| &p.fold_index);
@@ -905,13 +970,32 @@ pub(super) fn visible_byte_range(
         } else {
             top + rows
         };
-        vis_start = vis_start.min(line_idx.nth_line_start(top));
-        vis_end = vis_end.max(line_idx.nth_line_start(end));
+        ranges.push(idx.nth_line_start(top)..idx.nth_line_start(end));
     }
-    if vis_start <= vis_end {
-        vis_start..vis_end
-    } else {
-        0..buf_len
+    ranges.sort_by_key(|r| r.start);
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(ranges.len());
+    for r in ranges {
+        match merged.last_mut() {
+            Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+            _ => merged.push(r),
+        }
+    }
+    merged
+}
+
+/// The bytes from the first to the last range the panes on the FOCUSED doc show ([`visible_ranges`]),
+/// the window the search matches are found in; the whole buffer when no pane shows it.
+pub(super) fn visible_byte_range(
+    ws: &Workspace,
+    rects: &[Rect],
+    line_idx: &line_index::LineIndex,
+    buf_len: usize,
+    panes: &[super::PaneFrame],
+) -> std::ops::Range<usize> {
+    let ranges = visible_ranges(ws, rects, line_idx, panes, ws.focused_buffer());
+    match (ranges.first(), ranges.last()) {
+        (Some(first), Some(last)) => first.start..last.end,
+        _ => 0..buf_len,
     }
 }
 
