@@ -2,8 +2,9 @@
 //! session), one frame per pass (pre-frame, paint, post-render) and the key read.
 
 use super::{
-    ct_terminal, event, graphics, highlight, io, persist, render, Event, FrameCtx, HashSet,
-    KeyEvent, KeyEventKind, PaintState, PathBuf, Session, SessionInit, TermGuard, TermInfo,
+    ct_terminal, event, graphics, highlight, io, persist, render, DocumentId, Event, FrameCtx,
+    HashMap, HashSet, KeyEvent, KeyEventKind, PaintState, PathBuf, Session, SessionInit, TermGuard,
+    TermInfo,
 };
 use crate::ui::render::Shown;
 
@@ -395,6 +396,8 @@ struct Painter {
     /// hlsearch/incsearch match spans, cached on (revision, viewport, pattern) like the syntax highlighter
     /// — no full-buffer regex per frame (F-009 #1).
     cached_search: highlight::CachedSearch,
+    /// Each shown buffer's hlsearch matches, cached the same way, for every window on it (#2086).
+    doc_search: HashMap<DocumentId, highlight::CachedSearch>,
     /// What the terminal shows: the previous frame's cell grid and cursor. The render diff emits only
     /// what changes against it (F-006), and nothing when nothing does (#1997).
     prev_frame: Shown,
@@ -418,6 +421,7 @@ impl Painter {
         let has_graphics = guard.graphics() == crate::caps::ledger::GraphicsProtocol::Kitty;
         Painter {
             cached_search: highlight::CachedSearch::default(),
+            doc_search: HashMap::new(),
             // Starts empty so the first frame paints in full.
             prev_frame: Shown::new(),
             sync_output: guard.sync_output(),
@@ -450,6 +454,7 @@ impl Painter {
         }
         let Painter {
             cached_search,
+            doc_search,
             prev_frame,
             sync_output,
             has_graphics,
@@ -459,6 +464,7 @@ impl Painter {
         } = self;
         let state = PaintState {
             cached_search,
+            doc_search,
             image_rows: *image_rows,
             graphics: has_graphics.then_some(image_files),
         };

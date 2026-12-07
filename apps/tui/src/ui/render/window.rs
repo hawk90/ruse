@@ -685,6 +685,7 @@ pub(super) struct DocPaint<'a> {
     pub(super) virt_lines: &'a [highlight::VirtLine],
     pub(super) signs: Vec<(usize, char, crossterm::style::Color)>,
     pub(super) underline: Vec<(usize, usize)>,
+    pub(super) search_hl: &'a [(usize, usize)],
 }
 
 impl<'a> DocPaint<'a> {
@@ -710,6 +711,7 @@ impl<'a> DocPaint<'a> {
             virt_lines: d.virt_lines,
             signs,
             underline: d.diagnostics.iter().map(|g| (g.start, g.end)).collect(),
+            search_hl: d.search_hl,
         }
     }
 
@@ -883,9 +885,14 @@ pub(super) fn paint_windows(
             .view
             .block_spans(pbytes)
             .map(|rows| rows.into_iter().map(|(s, e)| (s.0, e.0)).collect());
-        // The focused pane also paints the `:s///c` confirm match / incsearch+hlsearch matches (F-009
-        // #1) in reverse video, on top of any live Visual selection.
-        let hl: &[(usize, usize)] = if focused { f.focus_hl } else { &[] };
+        // The search matches in reverse video, on top of any live Visual selection (F-009 #1): the focused
+        // pane paints the `:s///c` confirm match, else the incsearch pattern being typed, else hlsearch;
+        // every other pane its buffer's hlsearch matches (#2086, as nvim paints them in every window).
+        let hl: &[(usize, usize)] = if focused {
+            f.focus_hl
+        } else {
+            doc.map_or(&[], |d| d.search_hl)
+        };
         // Virtual blocks (image placeholders) paint into every pane on the buffer (F-031 slice 3a), whose
         // scroll counted their rows (#820, #1003).
         let pane_virt: &[highlight::VirtLine] = doc.map_or(&[], |d| d.virt_lines);

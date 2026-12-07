@@ -1,0 +1,23 @@
+00|foo one
+01|two foo
+02|three
+03|~
+04|~
+05|────────────────────────
+06|foo one
+07|two foo
+08|three
+09|~
+10|NORMAL  <ame]  [win 2/2]
+11|window split
+caret 7,4
+styles
+  a: reverse
+  b: fg=DarkGrey
+00|aaa
+01|....aaa
+03|b
+04|b
+06|aaa
+07|....aaa
+09|b

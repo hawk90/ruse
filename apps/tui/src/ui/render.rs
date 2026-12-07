@@ -167,6 +167,9 @@ pub(crate) struct DocDecor<'a> {
     pub(crate) spans: &'a [highlight::Span],
     pub(crate) virt_lines: &'a [highlight::VirtLine],
     pub(crate) diagnostics: &'a [crate::lsp::Diag],
+    /// Its hlsearch matches over the bytes its windows show, painted in every window on it but the
+    /// focused one, which paints [`FrameInput::focus_hl`] (#2086).
+    pub(crate) search_hl: &'a [(usize, usize)],
 }
 
 /// One painted frame: its cells, where the terminal cursor goes, and the image blocks it shows (path and

@@ -167,3 +167,32 @@ fn an_unfocused_window_scrolls_over_its_own_folds() {
         &frame(&text, 24, 14, ":split<CR><C-w>w:2,20fold<CR>22G<C-w>wG"),
     );
 }
+
+/// #2086: hlsearch matches show in every window, as nvim v0.12.7 paints them (`screenattr` on `foo` in
+/// the unfocused window after `:split`). Two windows on one buffer: the focused one at the top, the
+/// unfocused one below, both paint every visible `foo`.
+#[test]
+fn an_unfocused_window_paints_hlsearch() {
+    let text = "foo one\ntwo foo\nthree\n";
+    check(
+        "hlsearch_unfocused",
+        &frame(text, 24, 12, "/foo<CR>:split<CR>"),
+    );
+}
+
+/// #2086: a window on another buffer than the focused one paints that buffer's hlsearch matches. The
+/// search runs first; the window `:split` opens then edits a new file with no match.
+#[test]
+fn an_unfocused_window_on_another_buffer_paints_hlsearch() {
+    let text = "foo one\ntwo foo\nthree\n";
+    check(
+        "hlsearch_unfocused_other_buffer",
+        &named_frame(
+            text,
+            "golden_h.txt",
+            24,
+            12,
+            "/foo<CR>:split<CR>:e golden_absent.txt<CR>",
+        ),
+    );
+}

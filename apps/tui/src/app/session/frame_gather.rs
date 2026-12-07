@@ -38,6 +38,7 @@ impl Session {
         let overlay_rows = self.overlay_rows();
         let (shown, slots) = self.shown_slots(rects.len());
         let plain_spans = self.refresh_doc_highlights(frame, &shown, state.image_rows);
+        let search_spans = self.hlsearch_spans(frame, &shown, state.doc_search);
         // The Native leader (which-key) hint owns the command line while armed (F-013 NAT-2).
         let leader_hint = self.engine.leader_hint();
         let (cmd_line, cmd_caret) =
@@ -63,8 +64,8 @@ impl Session {
         // mutably) and diagnostics.
         let docs: Vec<crate::ui::render::DocDecor<'_>> = shown
             .iter()
-            .zip(&plain_spans)
-            .map(|(&id, plain)| {
+            .zip(plain_spans.iter().zip(&search_spans))
+            .map(|(&id, (plain, search_hl))| {
                 let (spans, virt_lines) = match self.highlighters.get(&id) {
                     Some(h) => h.current(),
                     None => (plain.as_slice(), &[][..]),
@@ -74,6 +75,7 @@ impl Session {
                     spans,
                     virt_lines,
                     diagnostics: self.lsp.diagnostics_for(id),
+                    search_hl,
                 }
             })
             .collect();
@@ -168,6 +170,64 @@ impl Session {
             slots.push(Some(k));
         }
         (shown, slots)
+    }
+
+    /// Each `shown` buffer's hlsearch matches over the bytes its windows show, which every window on it
+    /// paints (#2086; nvim v0.12.7 paints `'hlsearch'` in every window): the last search's pattern while
+    /// `'hlsearch'` is on, with the focused view's `'ignorecase'` / `'smartcase'` (global options in nvim).
+    /// Cached per buffer (`caches`) on its revision, range and pattern; the cache of a buffer no longer
+    /// shown is dropped. The focused window paints [`Session::focus_highlights`] instead, which adds the
+    /// `:s///c` match and the incsearch pattern being typed.
+    fn hlsearch_spans(
+        &self,
+        frame: &FrameCtx,
+        shown: &[DocumentId],
+        caches: &mut HashMap<DocumentId, highlight::CachedSearch>,
+    ) -> Vec<Vec<(usize, usize)>> {
+        caches.retain(|id, _| shown.contains(id));
+        let pattern = match (&self.search_hl, self.hlsearch_on) {
+            (Some(p), true) => p,
+            _ => return vec![Vec::new(); shown.len()],
+        };
+        let ws = &self.ed.ws;
+        let focused_id = ws.focused_buffer();
+        let opts = ws.focused().view.search_options();
+        shown
+            .iter()
+            .map(|&id| {
+                let Some(pdoc) = (0..ws.window_count())
+                    .map(|i| ws.pane(i))
+                    .find(|p| p.view.doc() == id)
+                    .map(|p| p.doc)
+                else {
+                    return Vec::new();
+                };
+                let (rev, bytes): (_, &[u8]) = if id == focused_id {
+                    (frame.revision, &frame.snapshot)
+                } else {
+                    (pdoc.revision(), pdoc.bytes())
+                };
+                let mut own_idx = line_index::LineIndex::default();
+                let idx = if id == focused_id {
+                    &self.line_idx
+                } else if let Some(ix) = self.pane_idx.get(id, rev) {
+                    ix
+                } else {
+                    own_idx.refresh_for(id, rev, bytes);
+                    &own_idx
+                };
+                let ranges = visible_ranges(ws, &frame.rects, idx, &frame.panes, id);
+                let visible = match (ranges.first(), ranges.last()) {
+                    (Some(first), Some(last)) => first.start..last.end,
+                    _ => return Vec::new(),
+                };
+                caches
+                    .entry(id)
+                    .or_default()
+                    .spans_in(id, rev, bytes, visible, pattern, opts)
+                    .to_vec()
+            })
+            .collect()
     }
 
     /// Refresh each `shown` buffer's highlighter over the ranges its windows show, at the painter's
@@ -270,6 +330,8 @@ fn cmd_line<'a>(
 /// on a graphics terminal, the image files it reads sizes from.
 pub(crate) struct PaintState<'a> {
     pub(crate) cached_search: &'a mut highlight::CachedSearch,
+    /// Each shown buffer's hlsearch match cache (#2086).
+    pub(crate) doc_search: &'a mut HashMap<DocumentId, highlight::CachedSearch>,
     pub(crate) image_rows: u16,
     pub(crate) graphics: Option<&'a mut crate::image_files::ImageFiles>,
 }

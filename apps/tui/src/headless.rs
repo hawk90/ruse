@@ -373,8 +373,10 @@ impl Headless {
         }
         let size = (self.cols, self.rows);
         let mut search = crate::highlight::CachedSearch::default();
+        let mut doc_search = std::collections::HashMap::new();
         let state = crate::app::session::PaintState {
             cached_search: &mut search,
+            doc_search: &mut doc_search,
             image_rows: 2,
             graphics: None,
         };
