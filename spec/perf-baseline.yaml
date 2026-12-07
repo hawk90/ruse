@@ -162,3 +162,7 @@ benches:
     frame_panes/4_panes_4_docs: "232 us"
     frame_panes/4_panes_idle: "165 us"
     frame_panes/4_panes_edit: "72.4 ms"
+    frame_panes/1_pane_md_deep_scroll: "547 us"   # #2097 one window at the end of the 5,000-line .md
+                                    # scrolling a line: the decorations walk only the nodes in the range.
+                                    # Bench profile, 2026-12-07. Before (a walk of the whole tree and an
+                                    # inline reparse of every paragraph per frame): 32.1 ms.
