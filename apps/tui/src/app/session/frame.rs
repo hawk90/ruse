@@ -147,6 +147,7 @@ impl Session {
                         &self.folds,
                         view,
                     )),
+                    virt_rows: Vec::new(),
                 }
             })
             .collect()
@@ -274,7 +275,6 @@ impl Session {
         &mut self,
         cols: u16,
         term_rows: u16,
-        focus_virt: &[(usize, usize)],
         panes: &[PaneFrame],
     ) -> (u16, Vec<Rect>, Vec<WinView>) {
         let global_so = self.scrolloff;
@@ -306,7 +306,7 @@ impl Session {
                     signs: !lsp.diagnostics_for(ws.pane(i).view.doc()).is_empty(),
                     folds: pane_folds,
                     fold_index: &pane.fold_index,
-                    virt: if i == ws.focus() { focus_virt } else { &[] },
+                    virt: &pane.virt_rows,
                     global_so,
                     scroll_valid: *scroll_valid,
                 },
@@ -334,7 +334,7 @@ struct Window<'a> {
     folds: &'a [crate::folds::Fold],
     /// The index of `folds`' closed folds, built once for the frame.
     fold_index: &'a crate::folds::FoldIndex,
-    /// `(after_line, rows)` of the image blocks the window shows (only the focused one has them).
+    /// `(after_line, rows)` of the image blocks the window shows.
     virt: &'a [(usize, usize)],
     /// The global `'scrolloff'` (a window-local value overrides it).
     global_so: i64,
@@ -468,33 +468,66 @@ fn place_window(
 }
 
 impl Session {
-    /// `(after_line, rows)` of the image blocks the focused buffer's highlighter finds in the focused
-    /// window's viewport as the windows now stand: the range the paint queries, at the painter's block
-    /// height. Empty for a buffer whose language has no blocks.
-    fn focused_virt_rows(
+    /// Fill each window's `virt_rows`: the `(after_line, rows)` of the image blocks its buffer's
+    /// highlighter finds in the ranges its windows show as they now stand, at the painter's block height
+    /// (#820, every window since #1003). Each buffer is queried once, over the ranges the paint queries,
+    /// so the paint finds them cached. Returns whether any window has a block. A buffer whose language
+    /// has no blocks asks nothing.
+    fn pane_virt_rows(
         &mut self,
         revision: ruse_core::Revision,
         snapshot: &[u8],
         rects: &[Rect],
-        panes: &[PaneFrame],
-    ) -> Vec<(usize, usize)> {
-        // The same ranges the paint queries, so it finds them cached (#1003).
-        let focused = self.ed.ws.focused_buffer();
-        let ranges =
-            super::event_loop::visible_ranges(&self.ed.ws, rects, &self.line_idx, panes, focused);
-        let Some(h) = self
-            .highlighters
-            .get_mut(&self.ed.ws.focused_buffer())
-            .filter(|h| h.has_blocks())
-        else {
-            return Vec::new();
-        };
-        h.set_image_rows(self.image_rows);
-        h.refresh(revision, snapshot, &ranges);
-        let (_, virt) = h.current();
-        virt.iter()
-            .map(|v| (v.after_line, usize::from(v.height)))
-            .collect()
+        panes: &mut [PaneFrame],
+    ) -> bool {
+        let ws = &self.ed.ws;
+        let focused = ws.focused_buffer();
+        let mut any = false;
+        let mut done: Vec<DocumentId> = Vec::new();
+        for i in 0..ws.window_count().min(panes.len()) {
+            let p = ws.pane(i);
+            let id = p.view.doc();
+            if done.contains(&id) {
+                continue;
+            }
+            done.push(id);
+            let Some(h) = self.highlighters.get_mut(&id).filter(|h| h.has_blocks()) else {
+                continue;
+            };
+            let (rev, bytes): (_, &[u8]) = if id == focused {
+                (revision, snapshot)
+            } else {
+                (p.doc.revision(), p.doc.bytes())
+            };
+            let mut own_idx = line_index::LineIndex::default();
+            let idx = if id == focused {
+                &self.line_idx
+            } else if let Some(ix) = self.pane_idx.get(id, rev) {
+                ix
+            } else {
+                own_idx.refresh_for(id, rev, bytes);
+                &own_idx
+            };
+            let ranges = super::event_loop::visible_ranges(ws, rects, idx, panes, id);
+            h.set_image_rows(self.image_rows);
+            h.refresh(rev, bytes, &ranges);
+            let rows: Vec<(usize, usize)> = h
+                .current()
+                .1
+                .iter()
+                .map(|v| (v.after_line, usize::from(v.height)))
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            any = true;
+            for (j, pf) in panes.iter_mut().enumerate().take(ws.window_count()) {
+                if ws.pane(j).view.doc() == id {
+                    pf.virt_rows.clone_from(&rows);
+                }
+            }
+        }
+        any
     }
 
     /// Bring the focused buffer's highlighter up to date over the ranges its windows show, as the paint
@@ -577,21 +610,17 @@ impl Session {
             .refresh_for(self.ed.ws.focused_buffer(), revision, &snapshot);
         self.refresh_pane_indexes();
         self.reconcile_folds();
-        let panes = self.pane_frames();
+        let mut panes = self.pane_frames();
         self.publish_rescue();
         self.follow_confirm();
-        let (text_rows, rects, mut wins) = self.scroll_windows(cols, term_rows, &[], &panes);
+        let (text_rows, rects, mut wins) = self.scroll_windows(cols, term_rows, &panes);
         // Image blocks push the lines below them down, but the highlighter finds them only within a
         // viewport, which the scroll above just chose (#820). Scroll again counting the blocks found there,
         // once. A language without blocks asks nothing; a Markdown or Org buffer with none in view asks the
         // query the paint makes anyway, for the same range, so the paint's is a cache hit.
-        let virt = if paints {
-            self.focused_virt_rows(revision, &snapshot, &rects, &panes)
-        } else {
-            Vec::new()
-        };
-        if !virt.is_empty() {
-            wins = self.scroll_windows(cols, term_rows, &virt, &panes).2;
+        // Every window counts its own buffer's blocks (#1003).
+        if paints && self.pane_virt_rows(revision, &snapshot, &rects, &mut panes) {
+            wins = self.scroll_windows(cols, term_rows, &panes).2;
         }
         FrameCtx {
             revision,

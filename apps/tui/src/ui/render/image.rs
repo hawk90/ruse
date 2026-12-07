@@ -53,13 +53,14 @@ pub(super) fn paint_image_cells(
     path: &str,
     dims: Option<(u32, u32)>,
 ) {
-    let id = graphics::image_id(path);
+    let (left, cols) = image_layout(rect, rows, dims);
+    // The id of this size's placement, the one `collect_image` records for the graphics pass (#1003).
+    let id = graphics::image_id(path, cols, rows);
     let (r, g, b) = graphics::id_rgb(id);
     let style = screen::CellStyle {
         fg: crossterm::style::Color::Rgb { r, g, b },
         ..screen::CellStyle::default()
     };
-    let (left, cols) = image_layout(rect, rows, dims);
     for ir in 0..rows {
         if disp_row + ir >= rect.h {
             break;

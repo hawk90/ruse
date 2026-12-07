@@ -139,6 +139,23 @@ fn an_unfocused_window_conceals_its_cursor_line() {
     );
 }
 
+/// #1003: a window on a Markdown buffer paints its image blocks when another window has the focus. With
+/// no graphics (as here) a block is the alt-text placeholder band; the lines below it move down.
+#[test]
+fn an_unfocused_window_paints_its_image_blocks() {
+    let text = "# Pics\n![a cat](cat.png)\nafter\n";
+    check(
+        "image_unfocused",
+        &named_frame(
+            text,
+            "golden_i.md",
+            30,
+            12,
+            ":split<CR>:e golden_absent.txt<CR>",
+        ),
+    );
+}
+
 /// RFC-0037 slice 2: the unfocused window scrolls over its own folds. The top window folds lines 2-20
 /// and goes to line 22, then the focus goes back to the split, which has no folds, for `G`. The top
 /// window still starts at line 1, its fold one row (nvim v0.12.7: `line('w0')` 1 in that window).

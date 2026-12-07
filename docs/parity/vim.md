@@ -222,8 +222,8 @@ Source: `windows.txt`, `tabpage.txt`.
 - Tabs `:tabnew :tabclose gt gT :tabmove :tabdo`.
 - **⚠️ VIM-WIN-1**: Vim tabs are **window layouts**, not buffers-as-tabs — matches ruse's buffer≠view≠window model (UI-6, CORE-4).
 - **VIM-WIN-2 (every window paints its own buffer, #1003)**: an unfocused window shows its buffer's syntax
-  faces, conceal, signs and diagnostic underline, whether or not it shows the focused buffer, as in nvim
-  v0.12.7. As there, only the current window reveals its cursor line's concealed markup (`'concealcursor'`
+  faces, conceal, signs, diagnostic underline and image blocks (which its scroll counts, as nvim counts
+  `virt_lines`), whether or not it shows the focused buffer, as in nvim v0.12.7. As there, only the current window reveals its cursor line's concealed markup (`'concealcursor'`
   empty); another window conceals its own cursor line too.
 - **⚠️ VIM-WIN-3 (recorded divergences)**: `'conceallevel'` is window-local in Vim; ruse has one global
   `render.conceal` and no `:set conceallevel`, so every window conceals alike. `'hlsearch'` matches show in
