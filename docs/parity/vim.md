@@ -195,7 +195,7 @@ Source: `fold.txt`.
 - **VIM-FOLD-2 (window-local folds, D-078 / [RFC-0037](../rfc/accepted/RFC-0037-view-local-folds.md))**: folds and
   `'foldmethod'`/`'foldlevel'`/`'foldenable'` are per window in Vim. `:split` copies them, and `:e`/`:b` restore
   the window's own `wininfo` entry, else a copy of the most recent one. In ruse, fold state is kept per View (#881,
-  v0.2.11), and the options become window options in #2078.
+  v0.2.11), and the options are window options, copied on a split (#2078, v0.2.12).
 - **⚠️ VIM-FOLD-3 (intentional divergence, RFC-0017 style)**: in a window that is not showing the buffer, folds
   **follow** edits made through other windows, by their line anchors. Vim leaves them on their old line numbers,
   so on return the wrong text is folded. Trade-off **H2u**: if the fold's lines are deleted while the window is

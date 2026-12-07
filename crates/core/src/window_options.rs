@@ -1,11 +1,11 @@
-//! nvim's window-local display options (#615, #616), kept on each [`crate::View`] so a split copies them,
+//! nvim's window-local display and fold options (#615, #616, #2078), kept on each [`crate::View`] so a split copies them,
 //! as nvim copies a window's options into the window `:split` makes.
 //!
 //! The core never reads these values. They are plain data the frontend lays out, paints and scrolls with
 //! (like the View's `top` and its own `'scrolloff'`); the core only stores them, gives new Views the
 //! global copy ([`crate::Workspace::window_defaults`]) and copies them on a split.
 
-/// The window-local display options. Field defaults are nvim v0.12.6's.
+/// The window-local display and fold options. Field defaults are nvim v0.12.6's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowOptions {
     /// `'wrap'`: long lines continue on the next screen row.
@@ -42,6 +42,13 @@ pub struct WindowOptions {
     pub colorcolumn: String,
     /// `'foldcolumn'`, as typed (`0`-`9`, `auto`, `auto:N`).
     pub foldcolumn: String,
+    /// `'foldmethod'`, as typed (`manual`, `indent`; RFC-0037 slice 3, D-078). The folds themselves are
+    /// frontend state.
+    pub foldmethod: String,
+    /// `'foldlevel'`: folds nested deeper than this are closed.
+    pub foldlevel: i64,
+    /// `'foldenable'`: off, every fold shows open.
+    pub foldenable: bool,
     /// `'smoothscroll'`: scroll a wrapped line by screen rows.
     pub smoothscroll: bool,
     /// The window's own `'fillchars'` (global-local; `None` follows the global value).
@@ -68,6 +75,9 @@ impl Default for WindowOptions {
             cursorcolumn: false,
             colorcolumn: String::new(),
             foldcolumn: "0".into(),
+            foldmethod: "manual".into(),
+            foldlevel: 0,
+            foldenable: true,
             smoothscroll: false,
             fillchars: None,
         }

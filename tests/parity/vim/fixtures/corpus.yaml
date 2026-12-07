@@ -224803,6 +224803,416 @@
       }
     },
     {
+      "name": "fold_opts_setlocal_fdm_other_window",
+      "lines": [
+        "a",
+        "  b",
+        "  c",
+        "d"
+      ],
+      "keys": ":set sw=2<CR>:split<CR>:setlocal fdm=indent<CR><C-w>w",
+      "expect": {
+        "text": [
+          "a",
+          "  b",
+          "  c",
+          "d"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fold_opts_setlocal_fdm_this_window",
+      "lines": [
+        "a",
+        "  b",
+        "  c",
+        "d"
+      ],
+      "keys": ":set sw=2<CR>:split<CR>:setlocal fdm=indent<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "  b",
+          "  c",
+          "d"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fold_opts_split_copies_fdm",
+      "lines": [
+        "a",
+        "  b",
+        "  c",
+        "d"
+      ],
+      "keys": ":set sw=2<CR>:setlocal fdm=indent<CR>:split<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "  b",
+          "  c",
+          "d"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fold_opts_setglobal_leaves_window",
+      "lines": [
+        "a",
+        "  b",
+        "  c",
+        "d"
+      ],
+      "keys": ":set sw=2<CR>:setglobal fdm=indent<CR>:split<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "  b",
+          "  c",
+          "d"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fold_opts_zR_other_window_edit",
+      "lines": [
+        "a",
+        "  b",
+        "  c",
+        "d"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>:split<CR>zR<C-w>wGox<Esc>",
+      "expect": {
+        "text": [
+          "a",
+          "  b",
+          "  c",
+          "d",
+          "x"
+        ],
+        "cursor": [
+          5,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fold_opts_set_fdl_other_window_edit",
+      "lines": [
+        "a",
+        "  b",
+        "    c",
+        "    d",
+        "e"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>:split<CR>:set fdl=1<CR><C-w>wGox<Esc>",
+      "expect": {
+        "text": [
+          "a",
+          "  b",
+          "    c",
+          "    d",
+          "e",
+          "x"
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            4,
+            1
+          ],
+          [
+            2,
+            4,
+            2
+          ],
+          [
+            2,
+            4,
+            2
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fold_opts_nofen_other_window_edit",
+      "lines": [
+        "a",
+        "  b",
+        "  c",
+        "d"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>:split<CR>:setlocal nofen<CR><C-w>wGox<Esc>",
+      "expect": {
+        "text": [
+          "a",
+          "  b",
+          "  c",
+          "d",
+          "x"
+        ],
+        "cursor": [
+          5,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            2,
+            3,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
       "name": "split_2098_plus_line",
       "lines": [
         "one",

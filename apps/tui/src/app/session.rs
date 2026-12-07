@@ -210,12 +210,6 @@ pub(crate) struct Session {
     /// The line anchors that carry each View's manual folds through the edits of its buffer (#819), made
     /// through any window, also while the View is hidden (RFC-0037 Q2), with that buffer.
     fold_anchors: HashMap<ViewId, (DocumentId, crate::folds::Anchored)>,
-    /// Per-buffer `foldmethod` (default manual), `foldlevel` (default 0) and `foldenable` (default true):
-    /// until RFC-0037 slice 3 (#2078) moves them into the window options, one value per buffer, which every
-    /// View of it reads. All frontend state (folds never leak into core; INV-DOC-VIEW).
-    fold_method: HashMap<DocumentId, crate::input::FoldMethod>,
-    foldlevel: HashMap<DocumentId, usize>,
-    foldenable: HashMap<DocumentId, bool>,
     /// The buffer and revision each View's indent folds were last computed at (recompute when it changes).
     fold_rev: HashMap<ViewId, (DocumentId, ruse_core::Revision)>,
     /// The key half of a Vim-profile Alt chord, delivered on the next turn after its `<Esc>` (#896).
@@ -448,9 +442,6 @@ impl Session {
             prefix: Prefix::None,
             folds: HashMap::new(),
             fold_anchors: HashMap::new(),
-            fold_method: HashMap::new(),
-            foldlevel: HashMap::new(),
-            foldenable: HashMap::new(),
             fold_rev: HashMap::new(),
             meta_tail: None,
             macros: crate::keys::MacroState::new(),

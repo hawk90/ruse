@@ -2,10 +2,8 @@
 //! original arm order with its guards, and hands each fold family to a helper: open/close, the fold
 //! jumps, 'foldlevel', and delete. `zf`, `zv` and the beep fallback stay inline.
 
-use std::collections::HashMap;
-
 use crossterm::event::{KeyCode, KeyEvent};
-use ruse_core::{BytePos, Command, DocumentId};
+use ruse_core::{BytePos, Command, OptionLevel, Workspace};
 
 use crate::app::dispatch::place_cursor;
 use crate::app::session::{FrameCtx, Prefix, Session, E350};
@@ -19,14 +17,12 @@ impl Session {
             line_idx,
             prefix,
             folds,
-            fold_method,
-            foldlevel,
-            foldenable,
             ..
         } = self;
         let snapshot = &frame.snapshot;
         // Fold verbs (manual folds; F-007 carve-out). `zf` folds the Visual selection; the rest act on the fold at the cursor.
-        let buf = ed.ws.focused_buffer();
+        let indent = crate::folds::method(ed.ws.focused().view.window_options())
+            == crate::input::FoldMethod::Indent;
         let cur_line = line_idx.line_of(ed.ws.focused().view.cursor().0);
         let fv = folds.entry(ed.ws.focused_view()).or_default();
         match key.code {
@@ -35,9 +31,7 @@ impl Session {
             // the range the following motion covers (slice 2).
             // Under an indent 'foldmethod' `zf` is `E350` at once and no operator: the keys after it
             // run as typed (nvim's `foldManualAllowed`), and Visual mode stays.
-            KeyCode::Char('f')
-                if fold_method.get(&buf).copied() == Some(crate::input::FoldMethod::Indent) =>
-            {
+            KeyCode::Char('f') if indent => {
                 ed.status.error(E350);
             }
             KeyCode::Char('f') => {
@@ -75,12 +69,10 @@ impl Session {
             }
             // `zR`/`zM`/`zr`/`zm`, `zx`/`zX` ([`set_foldlevel`]).
             KeyCode::Char(c @ ('R' | 'M' | 'r' | 'm' | 'x' | 'X')) => {
-                set_foldlevel(fv, foldlevel, foldenable, buf, c, count, cur_line);
+                set_foldlevel(fv, &mut ed.ws, c, count, cur_line);
             }
             // `zd`/`zD`/`zE` ([`delete_folds`]).
             KeyCode::Char(c @ ('d' | 'D' | 'E')) => {
-                let indent =
-                    fold_method.get(&buf).copied() == Some(crate::input::FoldMethod::Indent);
                 if let Some(err) = delete_folds(fv, c, cur_line, indent) {
                     ed.status.error(err);
                 }
@@ -156,18 +148,11 @@ fn fold_jump(fv: &[Fold], cur_line: usize, down: bool, count: u32) -> Option<usi
 /// `zR`/`zM`/`zr`/`zm` set 'foldlevel' (the deepest nesting, 0, one more, one less; `{count}` levels
 /// for `zr`/`zm`) and `zx`/`zX` re-apply it: a fold deeper than the level is closed, the rest open
 /// (nvim's `newFoldLevel`, manual and indent folds alike). `zx` then opens the folds holding the cursor
-/// line, as `zv`.
-fn set_foldlevel(
-    fv: &mut [Fold],
-    foldlevel: &mut HashMap<DocumentId, usize>,
-    foldenable: &HashMap<DocumentId, bool>,
-    buf: DocumentId,
-    c: char,
-    count: u32,
-    cur_line: usize,
-) {
+/// line, as `zv`. The level written is the current window's own (nvim writes the local copy only:
+/// the next buffer the window opens takes the global one; RFC-0037 T1).
+fn set_foldlevel(fv: &mut [Fold], ws: &mut Workspace, c: char, count: u32, cur_line: usize) {
     let maxl = crate::folds::max_level(fv);
-    let cur = foldlevel.get(&buf).copied().unwrap_or(0);
+    let cur = usize::try_from(ws.focused().view.window_options().foldlevel).unwrap_or(0);
     let n = count.max(1) as usize;
     let new = match c {
         'R' => maxl,
@@ -176,9 +161,13 @@ fn set_foldlevel(
         'm' => cur.saturating_sub(n),
         _ => cur,
     };
-    foldlevel.insert(buf, new);
-    let en = foldenable.get(&buf).copied().unwrap_or(true);
-    crate::folds::apply_foldlevel(fv, if en { new } else { usize::MAX });
+    ws.update_window_options(OptionLevel::Local, |o| {
+        o.foldlevel = i64::try_from(new).unwrap_or(i64::MAX);
+    });
+    crate::folds::apply_foldlevel(
+        fv,
+        crate::folds::close_level(ws.focused().view.window_options()),
+    );
     if c == 'x' {
         crate::folds::open_cursor_fold(fv, cur_line);
     }

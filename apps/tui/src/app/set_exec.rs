@@ -4,11 +4,12 @@
 //! The grammar and the option table are `input/set_cmd.rs`; this module owns where each value lives:
 //! the core's View options (`ic`, `scs`, `ts`, `sw`, `et`, `tw`, `sts`, `ai`, `si`, `ci`, `pi`, `sta`, `sr`,
 //! local per View plus the Workspace's global copy), the session's render and write preferences (`hls`, `is`, `fixeol`, `so`), the input engine's
-//! `'tildeop'`, and the per-buffer fold state (`fen`, `fdm`, `fdl`).
+//! `'tildeop'`, and the window-local fold options (`fen`, `fdm`, `fdl`; RFC-0037 slice 3), which also act on
+//! the focused View's folds.
 //!
 //! This file keeps the dispatch (`OptionHost::get` / `read` / `put`) and the `:set` line runner; each
 //! option family's reader and installer lives in a child: [`values`] (core and window-local display
-//! options), [`display`], [`session_ui`], [`fold`], [`buffer_state`], [`write`], [`file_shape`],
+//! and fold options), [`display`], [`session_ui`], [`fold`], [`buffer_state`], [`write`], [`file_shape`],
 //! [`scrollback`], and [`config`] (installing a config file's values).
 
 mod buffer_state;
@@ -30,7 +31,7 @@ use crate::input::set_cmd::{
     assign_value, listing, opt_def, show_one, AssignOp, Locality, Opt, OptDef, OptKind, OptVal,
     RawVal, SetArg, SetLine, SetScope, OPTIONS,
 };
-use crate::input::{FoldMethod, InputEngine};
+use crate::input::InputEngine;
 use crate::ui::window_view::DisplayGlobals;
 
 #[cfg(test)]
@@ -63,9 +64,6 @@ pub(crate) struct OptionHost<'a> {
     pub incsearch_on: &'a mut bool,
     pub scrolloff: &'a mut i64,
     pub folds: &'a mut HashMap<ruse_core::ViewId, Vec<crate::folds::Fold>>,
-    pub fold_method: &'a mut HashMap<DocumentId, FoldMethod>,
-    pub foldlevel: &'a mut HashMap<DocumentId, usize>,
-    pub foldenable: &'a mut HashMap<DocumentId, bool>,
     pub fold_rev: &'a mut HashMap<ruse_core::ViewId, (DocumentId, Revision)>,
     pub sources: &'a mut HashMap<Opt, OptSource>,
     pub ui: &'a mut UiOptions,
@@ -97,7 +95,8 @@ pub(crate) struct UiOptions {
     /// `'foldopen'` as set (#1141).
     pub foldopen: String,
     /// `render.conceal` (F-031): marked-up byte ranges are hidden off the caret line. A config key with
-    /// no `:set` option (nvim's `'conceallevel'` is per-syntax-group, which ruse does not model).
+    /// no `:set` option: nvim's `'conceallevel'` is a window-local level (0-3) and ruse's switch is one
+    /// on/off value for every window (window-local conceal options: #2088).
     pub conceal: bool,
     /// `'report'`: the line count a command's report needs to pass (#1276).
     pub report: i64,
@@ -214,7 +213,6 @@ impl OptionHost<'_> {
             | Opt::History
             | Opt::CpOptions
             | Opt::VerboseFile => self.get_session_ui(opt),
-            Opt::FoldEnable | Opt::FoldLevel | Opt::FoldMethod => self.get_fold(opt, buf),
             Opt::AutoRead
             | Opt::AutoWrite
             | Opt::AutoWriteAll
@@ -288,6 +286,10 @@ impl OptionHost<'_> {
             }
             return;
         }
+        if matches!(opt, Opt::FoldMethod | Opt::FoldLevel | Opt::FoldEnable) {
+            self.put_fold(opt, level, &val);
+            return;
+        }
         if window_value(self.ws.window_defaults(), opt).is_some() {
             self.ws
                 .update_window_options(level, |o| set_window_value(o, opt, &val));
@@ -327,9 +329,6 @@ impl OptionHost<'_> {
             | Opt::More
             | Opt::UndoLevels
             | Opt::History => self.put_session_ui(opt, val, on, text),
-            Opt::FoldMethod | Opt::FoldLevel | Opt::FoldEnable => {
-                self.put_fold(opt, val, on, buf);
-            }
             Opt::AutoRead
             | Opt::AutoWrite
             | Opt::AutoWriteAll

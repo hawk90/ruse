@@ -473,7 +473,8 @@ features:
     # 'scrolloff' is global-local: :setlocal gives a window its own value, :set drops it, a split copies it.
     # The user config's keymap.lang installs into the Lang-Arg map; the other keymap.* namespaces are read
     # and checked but not installed (no user mappings yet). The fold options ('foldmethod', 'foldlevel',
-    # 'foldenable') are still per buffer; D-078 makes them window options (#2078).
+    # 'foldenable') are window options (D-078, #2078): :setlocal sets the window's own, :setglobal what new
+    # windows start with, :set both, a split copies them, and zR/zM/zr/zm write the window's own.
     status: done
     depends_on: [C-INPUT, C-COMMAND]
     summary: A real namespace with its own line editor, not an ad-hoc text buffer on the UI.
@@ -691,7 +692,7 @@ features:
     # #1141 folds (frontend; apps/tui/src/folds.rs, nvim v0.12.6 `fold_*` fixtures). They are kept per View
     # (D-078, RFC-0037; #881): a split copies them with their open/closed state, each window folds alone, an
     # edit through any window moves every View's manual folds, and every pane paints and scrolls with its
-    # own. The fold options stay per buffer until #2078, and View reuse on `:b` is #2079. Manual
+    # own. The fold options are window options (#2078), each pane folding by its own; View reuse on `:b` is #2079. Manual
     # folds nest (`zf` inside a fold, or around one, as nvim's foldCreate), with one-line folds; `zo`/`zc`/
     # `za`/`zO`/`zC`/`zA`/`zv`/`zx`/`zX`/`zr`/`zm` walk the nesting, `zd`/`zD`/`zE` delete over it,
     # `[z`/`]z`/`zj`/`zk` move over it. An Ex range grows to the closed folds it starts or ends in (two

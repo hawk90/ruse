@@ -248,7 +248,7 @@ pub enum Locality {
     /// A local value on each View plus a global one new Views take (`ts`, `sw`, `et`, `tw`), or on each
     /// buffer plus a global one new terminals take (`'scrollback'`).
     Local,
-    /// A value per buffer and no separate global one (the fold options).
+    /// A value per buffer and no separate global one (`'modified'`, `'fileformat'`, …).
     PerBuffer,
     /// nvim's global-local window option (`'scrolloff'`): a global value, and a local one per window
     /// that is unset (`-1`) until `:setlocal` gives it one; `:set` sets the global value and unsets the
@@ -881,7 +881,7 @@ pub const OPTIONS: &[OptDef] = &[
         OptKind::Bool,
         OptVal::Bool(true),
         OptVal::Bool(true),
-        Locality::PerBuffer,
+        Locality::Local,
     ),
     def(
         Opt::FoldLevel,
@@ -890,7 +890,7 @@ pub const OPTIONS: &[OptDef] = &[
         NUM0,
         OptVal::Num(0),
         OptVal::Num(0),
-        Locality::PerBuffer,
+        Locality::Local,
     ),
     def(
         Opt::FoldMethod,
@@ -902,7 +902,7 @@ pub const OPTIONS: &[OptDef] = &[
         },
         OptVal::Str("manual"),
         OptVal::Str("manual"),
-        Locality::PerBuffer,
+        Locality::Local,
     ),
     def(
         Opt::FormatListPat,

@@ -538,8 +538,6 @@ impl Session {
                     ..
                 },
             engine,
-            fold_method,
-            foldlevel,
             alt_file,
             buffer_used,
             ..
@@ -575,14 +573,11 @@ impl Session {
             // `<Tab>`, `<S-Tab>`, `c_CTRL-D`/`CTRL-L`/`CTRL-A` (#613): complete with what the workspace knows
             // (buffer names, `%`/`#`, option values); the engine owns the line and the wildmenu.
             Feed::CmdlineComplete(key) => {
-                let buf = ws.focused_buffer();
                 let wild = engine.wild_options().clone();
                 let ctx = ExCompletion {
                     ws,
                     files,
                     alt_file,
-                    fold_method: fold_method.get(&buf).copied(),
-                    foldlevel: foldlevel.get(&buf).copied(),
                     buffer_used,
                     wild: &wild,
                 };

@@ -1,13 +1,13 @@
 //! The value maps between `:set` options and their two direct owners: the core's editing options
-//! ([`EditorOption`], local per View plus the Workspace's global copy) and the window-local display
-//! options ([`WindowOptions`], #615, #616).
+//! ([`EditorOption`], local per View plus the Workspace's global copy) and the window-local display and
+//! fold options ([`WindowOptions`], #615, #616, #2078).
 
 use ruse_core::editor::EditorOption;
 use ruse_core::WindowOptions;
 
 use crate::input::set_cmd::{Opt, OptVal};
 
-/// A window-local display option's value in `o` (#615, #616), `None` for any other option.
+/// A window-local display or fold option's value in `o` (#615, #616, #2078), `None` for any other option.
 pub(super) fn window_value(o: &WindowOptions, opt: Opt) -> Option<OptVal> {
     Some(match opt {
         Opt::Wrap => OptVal::Bool(o.wrap),
@@ -25,11 +25,17 @@ pub(super) fn window_value(o: &WindowOptions, opt: Opt) -> Option<OptVal> {
         Opt::ColorColumn => OptVal::Text(o.colorcolumn.clone().into()),
         Opt::FoldColumn => OptVal::Text(o.foldcolumn.clone().into()),
         Opt::SmoothScroll => OptVal::Bool(o.smoothscroll),
+        Opt::FoldMethod => OptVal::Str(match crate::folds::method(o) {
+            crate::input::FoldMethod::Indent => "indent",
+            crate::input::FoldMethod::Manual => "manual",
+        }),
+        Opt::FoldLevel => OptVal::Num(o.foldlevel),
+        Opt::FoldEnable => OptVal::Bool(o.foldenable),
         _ => return None,
     })
 }
 
-/// Write a window-local display option's value into `o`.
+/// Write a window-local display or fold option's value into `o`.
 pub(super) fn set_window_value(o: &mut WindowOptions, opt: Opt, val: &OptVal) {
     let on = matches!(val, OptVal::Bool(true));
     let text = || match val {
@@ -52,6 +58,9 @@ pub(super) fn set_window_value(o: &mut WindowOptions, opt: Opt, val: &OptVal) {
         (Opt::ColorColumn, _) => o.colorcolumn = text(),
         (Opt::FoldColumn, _) => o.foldcolumn = text(),
         (Opt::SmoothScroll, _) => o.smoothscroll = on,
+        (Opt::FoldMethod, OptVal::Str(m)) => o.foldmethod = (*m).to_string(),
+        (Opt::FoldLevel, OptVal::Num(n)) => o.foldlevel = (*n).max(0),
+        (Opt::FoldEnable, _) => o.foldenable = on,
         _ => {}
     }
 }
