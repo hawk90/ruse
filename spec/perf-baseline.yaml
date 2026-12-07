@@ -146,3 +146,8 @@ benches:
                                     # ~15 s for 20,000 diagnostics; the one-shot scan-to-line call still
                                     # takes ~5.7 s here, so reply handlers index the line starts first.
     lsp_pos/indexed_20k_on_1_6mb: "1.63 ms"
+  fold_index:                       # #841 a frame's fold questions: 20,000 lines, ~5,000 nested indent
+                                    # folds all closed (zM), every line asked hidden/closed-start, index
+                                    # built per frame. Bench profile, 2026-12-07. Before (a walk over the
+                                    # fold slice per line): ~62 ms; the per-frame FoldIndex bisects.
+    fold_index/frame_walk_20k_lines_closed_folds: "338 us"
