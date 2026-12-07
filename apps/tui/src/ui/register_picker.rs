@@ -14,21 +14,22 @@ fn type_char(kind: RegKind) -> char {
     }
 }
 
-/// Render register bytes as a one-line preview: printable chars as-is, control bytes in caret notation
-/// (`Esc`→`^[`, `CR`→`^M`, `Tab`→`^I`), so a macro like `iZ<Esc>` reads `iZ^[`. The navigation-key prefix
-/// (`0x80`, from the macro codec) shows as `<>`. Long values are truncated with an ellipsis.
+/// Render register bytes as a one-line preview, as nvim v0.12.7's `:registers` shows them: text as is, what
+/// nvim does not print transcribed (`Esc`→`^[`, `CR`→`^M`, `Tab`→`^I`, DEL→`^?`, a C1 control `<85>`, a
+/// format char `<200b>`), and a byte that is not UTF-8 as `<xx>` (#836), so a macro like `iZ<Esc>` reads
+/// `iZ^[` and a recorded `<Down>` (the macro codec's `0x80 'B'`) reads `<80>B`. Long values are truncated
+/// with an ellipsis.
 fn preview(bytes: &[u8]) -> String {
+    use ruse_core::cells::{glyphs, invalid_byte_text, transcribe, Glyph};
     const MAX: usize = 60;
     let mut s = String::new();
-    for ch in String::from_utf8_lossy(bytes).chars() {
-        match ch {
-            '\u{7f}' => s.push_str("^?"),
-            '\u{80}' => s.push_str("<>"), // the macro codec's navigation-key prefix (lossy-decoded)
-            c if (c as u32) < 0x20 => {
-                s.push('^');
-                s.push((c as u8 ^ 0x40) as char); // caret notation: ^[ ^M ^I …
-            }
-            c => s.push(c),
+    for (_, g) in glyphs(bytes) {
+        match g {
+            Glyph::Text(t) => match transcribe(t, false) {
+                Some(shown) => s.push_str(&shown),
+                None => s.push_str(t),
+            },
+            Glyph::Byte(b) => s.push_str(&invalid_byte_text(b)),
         }
         if s.len() >= MAX {
             s.push('…');
@@ -65,6 +66,16 @@ mod tests {
         assert_eq!(preview(b"iZ\x1b"), "iZ^[", "Esc as ^[");
         assert_eq!(preview(b"dd"), "dd");
         assert_eq!(preview(b"a\rb\t"), "a^Mb^I", "CR as ^M, Tab as ^I");
+    }
+
+    /// #836: nvim v0.12.7 `:registers` of `"B\x80Bx\x1b\u00e9\u0085\u200b\x7f\xffz"` shows
+    /// `B<80>Bx^[é<85><200b>^?<ff>z`: a byte that is not UTF-8 as `<xx>`, the text around it kept.
+    #[test]
+    fn preview_shows_bytes_that_are_not_utf8_as_hex() {
+        let bytes = b"B\x80Bx\x1b\xc3\xa9\xc2\x85\xe2\x80\x8b\x7f\xffz";
+        assert_eq!(preview(bytes), "B<80>Bx^[é<85><200b>^?<ff>z");
+        // A recorded `<Down>` (the macro codec's `0x80 'B'`) between two typed chars.
+        assert_eq!(preview(&[b'a', 0x80, b'B', b'b']), "a<80>Bb");
     }
 
     #[test]
