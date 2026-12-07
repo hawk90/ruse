@@ -51,6 +51,13 @@ pub enum Ex {
     Split,
     /// `:vsplit`/`:vs` — split the focused window vertically onto the same buffer (F-007).
     VSplit,
+    /// `:sp[lit] [++opt] [+cmd] {file}` / `:vs[plit] …` (`vertical`) — split the focused window, then edit
+    /// `{file}` in the new one and run `+cmd` there (#2098). Without a file, `+cmd` runs in the new window
+    /// on the same buffer.
+    SplitEdit {
+        vertical: bool,
+        spec: EditSpec,
+    },
     /// `:close`/`:clo` — close the focused window (keeps the shared buffer while another holds it).
     Close,
     /// `:only`/`:on` — close every window except the focused one (the buffers stay loaded).

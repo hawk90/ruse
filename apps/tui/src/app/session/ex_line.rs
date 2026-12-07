@@ -418,6 +418,12 @@ impl Session {
             Ex::Drop(spec) => {
                 expand_opt(spec.file.clone()).map(|file| Ex::Drop(EditSpec { file, ..spec }))
             }
+            Ex::SplitEdit { vertical, spec } => {
+                expand_opt(spec.file.clone()).map(|file| Ex::SplitEdit {
+                    vertical,
+                    spec: EditSpec { file, ..spec },
+                })
+            }
             Ex::SaveAs { bang, file, opts } => {
                 expand(&file).map(|file| Ex::SaveAs { bang, file, opts })
             }
@@ -511,6 +517,7 @@ impl Session {
             | Ex::Cd(..)
             | Ex::File(..)
             | Ex::Find { .. }
+            | Ex::SplitEdit { .. }
             | Ex::Drop(..)
             | Ex::SaveTrace(..)
             | Ex::Terminal(_)) => self.ex_files(ex, frame),
@@ -779,6 +786,7 @@ impl Session {
             Ex::File(cmd) => self.ex_file(cmd),
             Ex::Find { split, spec } => after.then_run = self.ex_find(split, spec),
             Ex::Drop(spec) => after.then_run = self.ex_drop(spec),
+            Ex::SplitEdit { vertical, spec } => after.then_run = self.ex_split_edit(vertical, spec),
             _ => unreachable!("routed by execute_ex_parsed"),
         }
         after

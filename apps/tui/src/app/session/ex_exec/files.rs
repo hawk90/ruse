@@ -222,6 +222,55 @@ impl Session {
         }
     }
 
+    /// `:sp[lit] {file}` / `:vs[plit] {file}` (#2098): split the focused window (the new one starts with
+    /// its folds, RFC-0037), then edit `{file}` in the new window, as nvim's `do_exedit` does. The current
+    /// buffer's own file (or no file, only a `+cmd`) is not re-read: the new window shows the buffer as it
+    /// is. When the edit fails the new window closes again. Returns the `+cmd` to run in the new window.
+    pub(in crate::app::session) fn ex_split_edit(
+        &mut self,
+        vertical: bool,
+        spec: EditSpec,
+    ) -> Option<String> {
+        let Session {
+            ed: Editing {
+                ws, files, status, ..
+            },
+            highlighters,
+            folds,
+            fold_anchors,
+            fold_rev,
+            ..
+        } = self;
+        let dir = if vertical {
+            SplitDir::Vertical
+        } else {
+            SplitDir::Horizontal
+        };
+        crate::app::session::view_folds::ViewFolds {
+            folds,
+            anchors: fold_anchors,
+            rev: fold_rev,
+        }
+        .split(ws, dir);
+        let focused = ws.focused_buffer();
+        let own = spec.file.as_deref().is_none_or(|f| {
+            crate::app::dispatch::buffer_for_path(files, std::path::Path::new(f)) == Some(focused)
+        });
+        if own {
+            status.echo(if vertical {
+                "window vsplit"
+            } else {
+                "window split"
+            });
+        } else if !crate::app::file_cmds::ex_edit(&spec, ws, files, highlighters, status) {
+            ws.close_focused(); // nvim: "Editing the file failed. If the window was split, close it."
+            return None;
+        }
+        spec.cmd
+            .as_deref()
+            .map(crate::app::file_cmds::plus_cmd_line)
+    }
+
     /// `:find` / `:sfind` (#610): edit the file found in `'path'` (`.,,`), in a new window for `:sf`.
     pub(in crate::app::session) fn ex_find(
         &mut self,

@@ -50,6 +50,63 @@ fn ctrl_w_c_closes_the_focused_window() {
     assert_eq!(h.text(), without(5, &[1, 2]));
 }
 
+/// The focused window's buffer name, its file name only.
+fn focused_name(h: &Headless) -> String {
+    let ws = h.workspace();
+    let name = ws.buffer_name(ws.focused_buffer()).unwrap_or_default();
+    std::path::Path::new(name)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// #2098: `:split {file}` / `:vsplit +N {file}` open the file in the new window. nvim v0.12.7: two
+/// windows, the new one focused on `b.txt` (at line N), the other still on `a.txt`; `:split` of the current
+/// buffer's own file neither re-reads it nor refuses its unsaved changes; a file that cannot be edited
+/// closes the new window again (`do_exedit`).
+#[test]
+fn split_with_a_file_opens_it_in_the_new_window() {
+    let dir = std::env::temp_dir().join(format!("ruse-split-file-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+    std::fs::write(&a, "a1\na2\na3\n").unwrap();
+    std::fs::write(&b, "b1\nb2\nb3\n").unwrap();
+    let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &a);
+    h.keys(&format!(":split {}<CR>", b.display()));
+    assert_eq!(h.workspace().window_count(), 2, "{}", h.status());
+    assert_eq!(focused_name(&h), "b.txt");
+    assert_eq!(h.text(), "b1\nb2\nb3\n");
+    h.keys("<C-w>w");
+    assert_eq!(
+        focused_name(&h),
+        "a.txt",
+        "the other window keeps its buffer"
+    );
+
+    h.keys(&format!(":only<CR>:vsplit +2 {}<CR>", b.display()));
+    assert_eq!(h.workspace().window_count(), 2);
+    assert_eq!(h.workspace().split_dir(), ruse_core::SplitDir::Vertical);
+    assert_eq!(focused_name(&h), "b.txt");
+    assert_eq!(h.cursor_row_col().0, 2, "+2 runs in the new window");
+
+    h.keys("<C-w>w:only<CR>x");
+    h.keys(&format!(":split {}<CR>", a.display()));
+    assert_eq!(h.workspace().window_count(), 2, "{}", h.status());
+    assert_eq!(h.text(), "1\na2\na3\n", "its own file is not re-read");
+    assert!(!h.status().starts_with("E37"), "{}", h.status());
+
+    h.keys(&format!(":only<CR>:split ++enc=nosuch {}<CR>", b.display()));
+    assert!(h.status().starts_with("E"), "{}", h.status());
+    assert_eq!(
+        h.workspace().window_count(),
+        1,
+        "the failed edit closes the new window"
+    );
+    assert_eq!(focused_name(&h), "a.txt");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn ctrl_w_prefix_swallows_an_unknown_second_key() {
     assert_eq!(edit("abc\n", "<C-w>x"), "abc\n");

@@ -224801,6 +224801,160 @@
           ]
         ]
       }
+    },
+    {
+      "name": "split_2098_plus_line",
+      "lines": [
+        "one",
+        "two",
+        "three"
+      ],
+      "keys": ":split +2<CR>",
+      "expect": {
+        "text": [
+          "one",
+          "two",
+          "three"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "vsplit_2098_plus_line",
+      "lines": [
+        "one",
+        "two",
+        "three"
+      ],
+      "keys": ":vsplit +3<CR>",
+      "expect": {
+        "text": [
+          "one",
+          "two",
+          "three"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "spl_2098_plus_last",
+      "lines": [
+        "one",
+        "two",
+        "three"
+      ],
+      "keys": ":spl +<CR>",
+      "expect": {
+        "text": [
+          "one",
+          "two",
+          "three"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "split_bang_2098_plus_pattern",
+      "lines": [
+        "one",
+        "two",
+        "three"
+      ],
+      "keys": ":split! +/thr<CR>",
+      "expect": {
+        "text": [
+          "one",
+          "two",
+          "three"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "vs_2098_plus_then_edit",
+      "lines": [
+        "one",
+        "two",
+        "three"
+      ],
+      "keys": ":vs +2<CR>dd",
+      "expect": {
+        "text": [
+          "one",
+          "three"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "two\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
     }
   ]
 }
