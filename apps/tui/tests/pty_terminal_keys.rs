@@ -14,6 +14,14 @@ use support::{Editor, Scratch};
 /// `CTRL-\ CTRL-N` in the legacy key encoding (0x1c 0x0e).
 const TO_NORMAL: &str = "\u{1c}\u{e}";
 
+/// `:w`, then the file's bytes once the editor reports the write. The editor's `written` reply is the
+/// condition, not a fixed poll of the file (#2136): `:w` fsyncs the file and its directory, which disk
+/// traffic on a loaded machine slows, and a poll that ran out read the old text.
+fn written(ed: &mut Editor, file: &Path) -> Vec<u8> {
+    ed.keys_then_wait_for(":w\r", "written");
+    std::fs::read(file).unwrap_or_default()
+}
+
 /// Start ruse on `f.txt` holding `text`, open a `:terminal`, and end its shell with `exit 1`: a non-zero
 /// exit keeps the buffer and its notice (a plain shell that exits 0 closes at once, #1818).
 fn exited_terminal(dir: &Scratch, text: &str) -> (Editor, std::path::PathBuf) {
@@ -44,8 +52,8 @@ fn a_key_after_exit_closes_the_terminal_and_is_used_up() {
     let dir = Scratch::new();
     let (mut ed, file) = exited_terminal(&dir, "one\n");
     ed.keys("i");
-    ed.keys("ay\u{1b}:w\r");
-    assert_eq!(support::wait_for_file(&file, b"oyne\n"), b"oyne\n");
+    ed.keys("ay\u{1b}");
+    assert_eq!(written(&mut ed, &file), b"oyne\n");
     ed.keys_then_wait_for(":ls\r", "f.txt");
     assert!(
         !ed.rows().concat().contains("[terminal]"),
@@ -63,8 +71,8 @@ fn ctrl_backslash_then_another_key_after_exit_closes_the_terminal() {
     let dir = Scratch::new();
     let (mut ed, file) = exited_terminal(&dir, "one\n");
     ed.keys("\u{1c}i");
-    ed.keys("ay\u{1b}:w\r");
-    assert_eq!(support::wait_for_file(&file, b"oyne\n"), b"oyne\n");
+    ed.keys("ay\u{1b}");
+    assert_eq!(written(&mut ed, &file), b"oyne\n");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -93,11 +101,18 @@ fn terminal_after(dir: &Scratch, line: &str, last: &str) -> (Editor, std::path::
 }
 
 /// Yank with `keys` in Terminal-Normal into register `a`, then put it below the file's first line and
-/// write it: the file's bytes once they are `want`.
-fn yank_in_terminal_normal(ed: &mut Editor, file: &Path, keys: &str, want: &[u8]) -> Vec<u8> {
+/// write it ([`written`]), and check the file holds `want`. A mismatch shows the screen, so a wrong
+/// yank tells itself apart from a slow write.
+fn yank_in_terminal_normal(ed: &mut Editor, file: &Path, keys: &str, want: &[u8]) {
     ed.keys_then_wait_for(&format!("{TO_NORMAL}{keys}:b1\r"), "f.txt");
-    ed.keys("\"ap:w\r");
-    support::wait_for_file(file, want)
+    ed.keys("\"ap");
+    let got = written(ed, file);
+    assert_eq!(
+        String::from_utf8_lossy(&got),
+        String::from_utf8_lossy(want),
+        "after {keys:?}: {:#?}",
+        ed.rows()
+    );
 }
 
 /// nvim: Terminal-Normal is ordinary Normal mode, so `"ayy` yanks the cursor line into register `a`. On
@@ -107,8 +122,7 @@ fn yank_in_terminal_normal(ed: &mut Editor, file: &Path, keys: &str, want: &[u8]
 fn a_registered_yank_in_terminal_normal_fills_the_register() {
     let dir = Scratch::new();
     let (mut ed, file) = terminal_after(&dir, "echo hi", "hi");
-    let got = yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\nP> \n");
-    assert_eq!(got, b"one\nP> \n");
+    yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\nP> \n");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -125,8 +139,7 @@ fn a_registered_yank_in_terminal_normal_fills_the_register() {
 fn a_search_in_terminal_normal_reaches_the_scrollback() {
     let dir = Scratch::new();
     let (mut ed, file) = terminal_after(&dir, "seq 1 50", "50");
-    let got = yank_in_terminal_normal(&mut ed, &file, "/^25\r\"ayy", b"one\n25\n");
-    assert_eq!(got, b"one\n25\n");
+    yank_in_terminal_normal(&mut ed, &file, "/^25\r\"ayy", b"one\n25\n");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -152,8 +165,7 @@ fn entering_terminal_normal_keeps_the_screen_in_view() {
 fn counts_and_motions_in_terminal_normal_walk_the_lines() {
     let dir = Scratch::new();
     let (mut ed, file) = terminal_after(&dir, "seq 1 50", "50");
-    let got = yank_in_terminal_normal(&mut ed, &file, "gg4j\"a2yy", b"one\n4\n5\n");
-    assert_eq!(got, b"one\n4\n5\n");
+    yank_in_terminal_normal(&mut ed, &file, "gg4j\"a2yy", b"one\n4\n5\n");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -171,8 +183,7 @@ fn lowering_scrollback_drops_the_oldest_lines() {
     let (mut ed, file) = terminal_after(&dir, "seq 1 50", "50");
     ed.keys_then_wait_for(&format!("{TO_NORMAL}:set scbk?\r"), "scrollback=10000");
     ed.keys_then_wait_for(":setlocal scbk=3\r:set scbk?\r", "scrollback=3");
-    let got = yank_in_terminal_normal(&mut ed, &file, "gg\"ayy", b"one\n27\n");
-    assert_eq!(got, b"one\n27\n");
+    yank_in_terminal_normal(&mut ed, &file, "gg\"ayy", b"one\n27\n");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -225,8 +236,7 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
         found - 3,
         ed.rows()
     );
-    let got = yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\n30\n");
-    assert_eq!(got, b"one\n30\n");
+    yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\n30\n");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -256,11 +266,8 @@ fn output_keeps_arriving_in_terminal_normal() {
     ed.keys("?^LATE\r\"ayyiecho ok > out.txt\r");
     assert_eq!(support::wait_for_file(&out, b"ok\n"), b"ok\n");
     ed.keys_then_wait_for(&format!("{TO_NORMAL}:b1\r"), "f.txt");
-    ed.keys("\"ap:w\r");
-    assert_eq!(
-        support::wait_for_file(&file, b"one\nLATE\n"),
-        b"one\nLATE\n"
-    );
+    ed.keys("\"ap");
+    assert_eq!(written(&mut ed, &file), b"one\nLATE\n");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -313,8 +320,8 @@ fn a_paste_after_exit_is_dropped_and_keeps_the_terminal() {
     );
     // `i` closes the terminal; were it closed already, `i` would insert `ay` before `one`.
     ed.keys("i");
-    ed.keys("ay\u{1b}:w\r");
-    assert_eq!(support::wait_for_file(&file, b"oyne\n"), b"oyne\n");
+    ed.keys("ay\u{1b}");
+    assert_eq!(written(&mut ed, &file), b"oyne\n");
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);
 }
