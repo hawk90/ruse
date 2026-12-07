@@ -1322,8 +1322,8 @@ related:
     own (enforcing a drop list needs both pinned), and an edit takes effect at the next editor start. A
     list with an invalid pattern falls back to the layer below, and finally to inheriting everything.
 - **Accepted by the maintainer 2026-12-07** (A+ chosen 2026-12-01). Rollout: slice 1 (#2026, done), 2a (loader
-  list-item validation), 2b (keys, report, notice, `:checkhealth`, log event, docs).
-- **Consequences:** TRUST-003 is met once slice 2b lands. Servers keep nvim's environment by default (F-014); the report is an
+  list-item validation, #2045, done), 2b (keys, report, notice, `:checkhealth`, log event, docs; #2048, done).
+- **Consequences:** TRUST-003 is met (slice 2b, #2048). Servers keep nvim's environment by default (F-014); the report is an
   addition. Credentials exported for other tools reach servers until the user sets `lsp.env.drop`.
   Environment filtering is not isolation; the sandbox spike is #2042.
 - **Re-evaluate if:** #2042 (sandbox), a decision to default `lsp.env.drop` to the 12 patterns (the RFC's D2), a
