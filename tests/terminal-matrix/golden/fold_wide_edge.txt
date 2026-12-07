@@ -1,0 +1,12 @@
+00|▸ 2 lines: 가>│▸ 2 lines: 가>
+01|y             │y
+02|~             │~
+03|~             │~
+04|NORMAL  [No Name]  [win 2/2]
+05|window vsplit
+caret 0,15
+styles
+  a: fg=DarkGrey
+00|aaaaaaaaaaaaa.aaaaaaaaaaaaa
+02|a..............a
+03|a..............a

@@ -265,6 +265,11 @@ fn paint_fold_row(
         if c >= x1 {
             break;
         }
+        // A wide glyph with too few cells left shows `>` in them, as nvim's fold line does (#834).
+        if c + crate::screen::cluster_width(gph) > x1 {
+            c = cur.put(srow, c, ">", DIM, false);
+            break;
+        }
         c = cur.put(srow, c, gph, DIM, false);
     }
     // 'fillchars' `fold` fills the rest of the row.
