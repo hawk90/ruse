@@ -1,0 +1,21 @@
+00|a漢字かな交じり文漢字かな交じ>
+01|り文
+02|a漢字かな交じり文漢字かな交じ>
+03|り文
+04|a漢字かな交じり文漢字かな交じ>
+05|り文
+06| set             漢字かな交じ>
+07| setglobal
+08| setlocal       ]
+09|:set
+caret 9,4
+styles
+  a: fg=DarkGrey
+  b: bg=DarkGrey reverse
+  c: bg=DarkGrey
+00|...............a
+02|...............a
+04|...............a
+06|bbbbbbbbbbbbbbbb.......a
+07|cccccccccccccccc
+08|cccccccccccccccc

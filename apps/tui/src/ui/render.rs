@@ -113,43 +113,96 @@ pub(crate) fn search_pattern(cmd: &Command) -> Option<String> {
     }
 }
 
-/// All matches of `pattern` in `bytes` as byte spans, for the incsearch/hlsearch reverse-video
-/// highlight (F-009 #1). Uses the default search options (case-sensitive magic — the search default);
-/// an unrepresentable/malformed pattern highlights nothing (never an error path).
-#[allow(clippy::too_many_arguments)] // the frame render legitimately needs the full view context
+/// Everything one frame paints, gathered from the session by the event loop (or by the headless session for
+/// the cell-grid goldens, #905): the workspace and its windows, the command line and its menus, the
+/// focused buffer's highlights, folds and diagnostics, the overlays and what the bottom rows show.
+#[derive(Clone, Copy)]
+pub(crate) struct FrameInput<'a> {
+    pub(crate) ws: &'a Workspace,
+    pub(crate) cmd_line: Option<(char, &'a str, Option<usize>)>,
+    pub(crate) cmd_menu: &'a CmdMenu<'a>,
+    pub(crate) status: &'a str,
+    pub(crate) spans: &'a [highlight::Span],
+    pub(crate) virt_lines: &'a [highlight::VirtLine],
+    pub(crate) rects: &'a [Rect],
+    pub(crate) wins: &'a [WinView],
+    pub(crate) focus_hl: &'a [(usize, usize)],
+    pub(crate) palette_rows: &'a [(String, bool)],
+    pub(crate) terminals: &'a TermViews<'a>,
+    pub(crate) diagnostics: &'a [crate::lsp::Diag],
+    pub(crate) completion: Option<(&'a [crate::lsp::protocol::CompletionItem], usize)>,
+    pub(crate) graphics_on: bool,
+    pub(crate) image_dims: &'a std::collections::HashMap<String, (u32, u32)>,
+    pub(crate) folds: &'a [crate::folds::Fold],
+    pub(crate) line_idx: &'a crate::line_index::LineIndex,
+    pub(crate) pane_idx: &'a crate::line_index::PaneIndexes,
+    pub(crate) showmode: bool,
+    pub(crate) one_shot: Option<OneShot>,
+    pub(crate) conceal_on: bool,
+    pub(crate) flags: &'a str,
+    pub(crate) status_serial: u64,
+    pub(crate) question: bool,
+    pub(crate) cmdheight: i64,
+    pub(crate) cut_file: bool,
+}
+
+/// One painted frame: its cells, where the terminal cursor goes, and the image blocks it shows (path and
+/// screen placement) for the graphics pass after the flush (F-031 slice 3b-2b).
+pub(crate) struct PaintedFrame {
+    pub(crate) screen: screen::Screen,
+    pub(crate) caret: Caret,
+    pub(crate) images: Vec<(String, graphics::Placement)>,
+}
+
+/// Paint and show one frame on the terminal: [`paint_frame`] at the terminal's size, then the flush of
+/// what changed and the cursor ([`flush_frame`]). Returns the image blocks for the graphics pass.
 pub(crate) fn render(
     out: &mut io::Stdout,
-    ws: &Workspace,
-    cmd_line: Option<(char, &str, Option<usize>)>,
-    cmd_menu: &CmdMenu<'_>,
-    status: &str,
-    spans: &[highlight::Span],
-    virt_lines: &[highlight::VirtLine],
-    rects: &[Rect],
-    wins: &[WinView],
+    input: &FrameInput<'_>,
+    pager: &mut crate::ui::message::Pager,
     shown: &mut Shown,
     sync: bool,
-    focus_hl: &[(usize, usize)],
-    palette_rows: &[(String, bool)],
-    terminals: &TermViews,
-    diagnostics: &[crate::lsp::Diag],
-    completion: Option<(&[crate::lsp::protocol::CompletionItem], usize)>,
-    graphics_on: bool,
-    image_dims: &std::collections::HashMap<String, (u32, u32)>,
-    folds: &[crate::folds::Fold],
-    line_idx: &crate::line_index::LineIndex,
-    pane_idx: &crate::line_index::PaneIndexes,
-    showmode: bool,
-    one_shot: Option<OneShot>,
-    conceal_on: bool,
-    flags: &str,
-    status_serial: u64,
-    question: bool,
-    pager: &mut crate::ui::message::Pager,
-    cmdheight: i64,
-    cut_file: bool,
 ) -> io::Result<Vec<(String, graphics::Placement)>> {
-    let (cols, rows) = terminal::size().unwrap_or((80, 24));
+    let frame = paint_frame(input, pager, terminal::size().unwrap_or((80, 24)));
+    flush_frame(out, frame.screen, frame.caret, shown, sync)?;
+    Ok(frame.images)
+}
+
+/// Paint the whole frame for a `cols`x`rows` terminal into a fresh cell grid, with no IO: what the flush
+/// diffs against the previous frame, and what the cell-grid goldens snapshot (#905).
+pub(crate) fn paint_frame(
+    input: &FrameInput<'_>,
+    pager: &mut crate::ui::message::Pager,
+    (cols, rows): (u16, u16),
+) -> PaintedFrame {
+    let FrameInput {
+        ws,
+        cmd_line,
+        cmd_menu,
+        status,
+        spans,
+        virt_lines,
+        rects,
+        wins,
+        focus_hl,
+        palette_rows,
+        terminals,
+        diagnostics,
+        completion,
+        graphics_on,
+        image_dims,
+        folds,
+        line_idx,
+        pane_idx,
+        showmode,
+        one_shot,
+        conceal_on,
+        flags,
+        status_serial,
+        question,
+        cmdheight,
+        cut_file,
+    } = *input;
     // The windows, the bar and the `'cmdheight'` message rows (RFC-0027 §1.1).
     let bottom = crate::ui::layout::BottomLayout::new(rows, cmdheight);
     let text_rows = bottom.text_rows;
@@ -266,11 +319,14 @@ pub(crate) fn render(
         wins.get(ws.focus()).is_none_or(|w| w.wrap),
         (cols, rows, text_rows, cmd_row),
     );
-    // Diff the finished grid against the previous frame and emit ONLY the changed runs (F-006 #1),
-    // wrapped in synchronized output when supported so a big repaint lands atomically (#3), then the
+    // The flush diffs the finished grid against the previous frame and emits ONLY the changed runs (F-006
+    // #1), wrapped in synchronized output when supported so a big repaint lands atomically (#3), then the
     // cursor; nothing at all when the terminal already shows this frame (#1997).
-    flush_frame(out, cur, caret, shown, sync)?;
-    Ok(images)
+    PaintedFrame {
+        screen: cur,
+        caret,
+        images,
+    }
 }
 
 /// The focused window's rectangle (the text area when there is none).

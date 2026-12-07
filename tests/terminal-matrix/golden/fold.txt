@@ -1,0 +1,13 @@
+00|row 1
+01|▸ 4 lines: row 2········
+02|row 6
+03|row 7
+04|row 8
+05|~
+06|NORMAL  [No Name]
+07|folded 4 lines
+caret 0,0
+styles
+  a: fg=DarkGrey
+01|aaaaaaaaaaaaaaaaaaaaaaaa
+05|a

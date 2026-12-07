@@ -1,0 +1,11 @@
+00|one two three four f
+01|ive six seven eight
+02|nine ten
+03|short
+04|~
+05|NORMAL  [No Name]
+06|
+caret 0,0
+styles
+  a: fg=DarkGrey
+04|a

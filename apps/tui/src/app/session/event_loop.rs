@@ -391,6 +391,164 @@ pub(super) fn configured_roots(config: &crate::config::Config) -> Vec<PathBuf> {
     }
 }
 
+impl Session {
+    /// Gather what the frame paints ([`crate::ui::render::FrameInput`]) for a `size` terminal and hand it,
+    /// with the message pager, to `paint`: the highlights and search matches of the focused buffer's
+    /// visible range, the overlay and command line, the terminal grids (pulled and resized to their
+    /// windows), the language servers' state and the image sizes. The event loop renders it; the headless
+    /// session paints it into a cell grid (#905).
+    pub(crate) fn with_frame_input<R>(
+        &mut self,
+        frame: &FrameCtx,
+        state: PaintState<'_>,
+        size: (u16, u16),
+        paint: impl FnOnce(&crate::ui::render::FrameInput<'_>, &mut crate::ui::message::Pager) -> R,
+    ) -> R {
+        let (revision, snapshot, rects) = (frame.revision, &frame.snapshot, &frame.rects);
+        // Highlight only the VISIBLE byte range of the focused buffer (F-015 #3): the union of the
+        // viewports of every pane showing it. The tree is reparsed incrementally on edit (keyed on
+        // revision); the viewport-bounded query keeps the per-keystroke cost O(viewport), not O(buffer).
+        let visible = visible_byte_range(
+            &self.ed.ws,
+            rects,
+            &self.line_idx,
+            snapshot.len(),
+            focused_folds(&self.folds, &self.ed.ws),
+        );
+        // Syntax highlighting is the FOCUSED buffer's own grammar (F-007): each file buffer has its own
+        // highlighter in the registry; a scratch/no-file buffer has none, so it paints unhighlighted.
+        let focused_id = self.ed.ws.focused_buffer();
+        // F-031 3b-2b: reserve taller image blocks on a graphics-capable terminal (no-op after the first).
+        if let Some(h) = self.highlighters.get_mut(&focused_id) {
+            h.set_image_rows(state.image_rows);
+        }
+        let flags = self.status_flags();
+        let focus_hl =
+            self.focus_highlights(state.cached_search, revision, snapshot, visible.clone());
+        let overlay_rows = self.overlay_rows();
+        // A terminal's lines in Terminal-Normal keep the child's colours (#1007): its visible styled runs,
+        // copied out, as the grid lends itself mutably to the render below.
+        #[cfg(unix)]
+        let term_spans: Vec<highlight::Span> = self
+            .terminals
+            .get(&focused_id)
+            .filter(|_| self.ed.ws.focused().view.mode() != ruse_core::Mode::Terminal)
+            .map(|t| {
+                t.snapshot_spans()
+                    .iter()
+                    .filter(|sp| sp.end > visible.start && sp.start < visible.end)
+                    .copied()
+                    .collect()
+            })
+            .unwrap_or_default();
+        #[cfg(not(unix))]
+        let term_spans: Vec<highlight::Span> = Vec::new();
+        // The syntax spans borrow the highlighter until the render, so they come after the two reads above.
+        let (spans, virt_lines): (&[highlight::Span], &[highlight::VirtLine]) =
+            match self.highlighters.get_mut(&focused_id) {
+                Some(h) => h.spans_and_virt(revision, snapshot, visible.clone()),
+                None => (&term_spans, &[]),
+            };
+        // The Native leader (which-key) hint owns the command line while armed (F-013 NAT-2), shown with a
+        // Space prefix — below the overlay, above the ordinary `:`/`/` line (none can co-occur).
+        let leader_hint = self.engine.leader_hint();
+        // The engine's command line also places the terminal caret (F-026 line editor); a picker's caret
+        // stays at the end of its query.
+        let mut cmd_caret = None;
+        let cmd_line: Option<(char, &str)> = if let Some(o) = self.overlay.as_ref() {
+            Some(o.prompt())
+        } else if let Some(h) = leader_hint.as_ref() {
+            Some((' ', h.as_str()))
+        } else if let Some(kind) = self.engine.cmdwin() {
+            // The command-line window's prompt glyph (`:`/`/`/`?`) with a short hint that `<CR>` runs the line.
+            Some((kind, "[cmdwin] <CR> run  <Esc> close"))
+        } else {
+            self.engine.cmdline().map(|(pfx, t, caret)| {
+                cmd_caret = Some(caret);
+                (pfx, t)
+            })
+        };
+        // F-011: reap terminals whose buffer was closed (Drop hangs up the child), resize each to its window
+        // rect (so the child reflows), then pull pending PTY output into its VT grid so it paints this frame.
+        // `term_views` lends each grid to the renderer. On non-unix this is always empty.
+        #[cfg(unix)]
+        let term_views = term_views(&mut self.terminals, &self.ed.ws, &mut self.ed.status, rects);
+        #[cfg(not(unix))]
+        let term_views = crate::ui::render::TermViews::new();
+        // F-014: sync the focused buffer with its server + poll all clients (diagnostics + response
+        // dispatch) — the coordinator owns all of it; deferred edits/refs are applied after render.
+        self.lsp.sync_and_poll(
+            &self.ed.ws,
+            &self.ed.files,
+            revision,
+            snapshot,
+            &mut self.ed.status,
+        );
+        let focus_diags = self.lsp.diagnostics_for(self.ed.ws.focused_buffer());
+        // F-031 3b-2c: each visible image's pixel dimensions so render can size it to its natural aspect
+        // and centre it. Only when graphics are on, and only regular files, read once while unchanged.
+        let graphics_on = state.graphics.is_some();
+        let image_dims = match state.graphics {
+            Some(files) => read_image_dims(true, virt_lines, files),
+            None => HashMap::new(),
+        };
+        // The wildmenu and `c_CTRL-D` listing belong to the engine's own `:` line (#613).
+        let cmd_menu = if cmd_caret.is_some() {
+            crate::ui::render::CmdMenu {
+                pum: self.engine.cmdline_wild(),
+                listing: self.engine.cmdline_listing(),
+            }
+        } else {
+            crate::ui::render::CmdMenu::default()
+        };
+        // How the pager lays the message out (RFC-0027 §4.1): from its end for shell output and `g<`, and
+        // whether `'more'` pages it.
+        self.pager.from_end = self.ed.status.shown_from_end();
+        self.pager.nomore = !self.ui_opts.more;
+        self.pager.wait = self.ui_opts.message_wait().is_some();
+        let input = crate::ui::render::FrameInput {
+            ws: &self.ed.ws,
+            cmd_line: cmd_line.map(|(pfx, t)| (pfx, t, cmd_caret)),
+            cmd_menu: &cmd_menu,
+            status: self
+                .ed
+                .status
+                .row_text(message_room(self.ui_opts.cmdheight, size)),
+            spans,
+            virt_lines,
+            rects,
+            wins: &frame.wins,
+            focus_hl: &focus_hl,
+            palette_rows: &overlay_rows,
+            terminals: &term_views,
+            diagnostics: focus_diags,
+            completion: self.lsp.completion_view(),
+            graphics_on,
+            image_dims: &image_dims,
+            folds: focused_folds(&self.folds, &self.ed.ws),
+            line_idx: &self.line_idx,
+            pane_idx: &self.pane_idx,
+            showmode: self.ui_opts.showmode,
+            one_shot: one_shot(&self.engine),
+            conceal_on: self.ui_opts.conceal,
+            flags: &flags,
+            status_serial: self.ed.status.serial(),
+            question: self.emacs_prompt.is_some() || self.changed_prompt.is_some(),
+            cmdheight: self.ui_opts.cmdheight,
+            cut_file: self.ed.files.shortmess.has('t'),
+        };
+        paint(&input, &mut self.pager)
+    }
+}
+
+/// What the frame gathering needs from the painter: its search-match cache, the image block height and,
+/// on a graphics terminal, the image files it reads sizes from.
+pub(crate) struct PaintState<'a> {
+    pub(crate) cached_search: &'a mut highlight::CachedSearch,
+    pub(crate) image_rows: u16,
+    pub(crate) graphics: Option<&'a mut crate::image_files::ImageFiles>,
+}
+
 /// The paint side of the loop: the last frame's cells, the search-match cache, the terminal's graphics
 /// support and the images it holds.
 struct Painter {
@@ -443,141 +601,33 @@ impl Painter {
         paint
     }
 
-    /// Paint the frame: highlights, the overlay and command line, terminal grids, LSP state, then the
-    /// render and, on a graphics terminal, the image pass.
+    /// Paint the frame: gather what it shows ([`Session::with_frame_input`]), then the render and, on a
+    /// graphics terminal, the image pass.
     fn paint(&mut self, out: &mut io::Stdout, s: &mut Session, frame: &FrameCtx) -> io::Result<()> {
-        let (revision, snapshot, rects) = (frame.revision, &frame.snapshot, &frame.rects);
-        // Highlight only the VISIBLE byte range of the focused buffer (F-015 #3): the union of the
-        // viewports of every pane showing it. The tree is reparsed incrementally on edit (keyed on
-        // revision); the viewport-bounded query keeps the per-keystroke cost O(viewport), not O(buffer).
-        let visible = visible_byte_range(
-            &s.ed.ws,
-            rects,
-            &s.line_idx,
-            snapshot.len(),
-            focused_folds(&s.folds, &s.ed.ws),
-        );
-        // Syntax highlighting is the FOCUSED buffer's own grammar (F-007): each file buffer has its own
-        // highlighter in the registry; a scratch/no-file buffer has none, so it paints unhighlighted.
-        let focused_id = s.ed.ws.focused_buffer();
-        // F-031 3b-2b: reserve taller image blocks on a graphics-capable terminal (no-op after the first).
-        if let Some(h) = s.highlighters.get_mut(&focused_id) {
-            h.set_image_rows(self.image_rows);
-        }
-        let flags = s.status_flags();
-        let focus_hl =
-            s.focus_highlights(&mut self.cached_search, revision, snapshot, visible.clone());
-        let overlay_rows = s.overlay_rows();
-        // A terminal's lines in Terminal-Normal keep the child's colours (#1007): its visible styled runs,
-        // copied out, as the grid lends itself mutably to the render below.
-        #[cfg(unix)]
-        let term_spans: Vec<highlight::Span> = s
-            .terminals
-            .get(&focused_id)
-            .filter(|_| s.ed.ws.focused().view.mode() != ruse_core::Mode::Terminal)
-            .map(|t| {
-                t.snapshot_spans()
-                    .iter()
-                    .filter(|sp| sp.end > visible.start && sp.start < visible.end)
-                    .copied()
-                    .collect()
-            })
-            .unwrap_or_default();
-        #[cfg(not(unix))]
-        let term_spans: Vec<highlight::Span> = Vec::new();
-        // The syntax spans borrow the highlighter until the render, so they come after the two reads above.
-        let (spans, virt_lines): (&[highlight::Span], &[highlight::VirtLine]) =
-            match s.highlighters.get_mut(&focused_id) {
-                Some(h) => h.spans_and_virt(revision, snapshot, visible.clone()),
-                None => (&term_spans, &[]),
-            };
-        // The Native leader (which-key) hint owns the command line while armed (F-013 NAT-2), shown with a
-        // Space prefix — below the overlay, above the ordinary `:`/`/` line (none can co-occur).
-        let leader_hint = s.engine.leader_hint();
-        // The engine's command line also places the terminal caret (F-026 line editor); a picker's caret
-        // stays at the end of its query.
-        let mut cmd_caret = None;
-        let cmd_line: Option<(char, &str)> = if let Some(o) = s.overlay.as_ref() {
-            Some(o.prompt())
-        } else if let Some(h) = leader_hint.as_ref() {
-            Some((' ', h.as_str()))
-        } else if let Some(kind) = s.engine.cmdwin() {
-            // The command-line window's prompt glyph (`:`/`/`/`?`) with a short hint that `<CR>` runs the line.
-            Some((kind, "[cmdwin] <CR> run  <Esc> close"))
-        } else {
-            s.engine.cmdline().map(|(pfx, t, caret)| {
-                cmd_caret = Some(caret);
-                (pfx, t)
-            })
-        };
-        // F-011: reap terminals whose buffer was closed (Drop hangs up the child), resize each to its window
-        // rect (so the child reflows), then pull pending PTY output into its VT grid so it paints this frame.
-        // `term_views` lends each grid to the renderer. On non-unix this is always empty.
-        #[cfg(unix)]
-        let term_views = term_views(&mut s.terminals, &s.ed.ws, &mut s.ed.status, rects);
-        #[cfg(not(unix))]
-        let term_views = crate::ui::render::TermViews::new();
-        // F-014: sync the focused buffer with its server + poll all clients (diagnostics + response
-        // dispatch) — the coordinator owns all of it; deferred edits/refs are applied after render.
-        s.lsp
-            .sync_and_poll(&s.ed.ws, &s.ed.files, revision, snapshot, &mut s.ed.status);
-        let focus_diags = s.lsp.diagnostics_for(s.ed.ws.focused_buffer());
-        // F-031 3b-2c: each visible image's pixel dimensions so render can size it to its natural aspect
-        // and centre it. Only when graphics are on, and only regular files, read once while unchanged.
-        let image_dims = read_image_dims(self.has_graphics, virt_lines, &mut self.image_files);
         // A mid-session recovery prompt (#859) cleared the terminal: repaint every cell this frame.
         if crate::ui::prompts::take_screen_clobbered() {
             self.prev_frame = Shown::new();
         }
-        // The wildmenu and `c_CTRL-D` listing belong to the engine's own `:` line (#613).
-        let cmd_menu = if cmd_caret.is_some() {
-            crate::ui::render::CmdMenu {
-                pum: s.engine.cmdline_wild(),
-                listing: s.engine.cmdline_listing(),
-            }
-        } else {
-            crate::ui::render::CmdMenu::default()
+        let Painter {
+            cached_search,
+            prev_frame,
+            sync_output,
+            has_graphics,
+            image_rows,
+            image_files,
+            ..
+        } = self;
+        let state = PaintState {
+            cached_search,
+            image_rows: *image_rows,
+            graphics: has_graphics.then_some(image_files),
         };
-        // How the pager lays the message out (RFC-0027 §4.1): from its end for shell output and `g<`, and
-        // whether `'more'` pages it.
-        s.pager.from_end = s.ed.status.shown_from_end();
-        s.pager.nomore = !s.ui_opts.more;
-        let wait = s.ui_opts.message_wait();
-        s.pager.wait = wait.is_some();
-        let images = render(
-            out,
-            &s.ed.ws,
-            cmd_line.map(|(pfx, t)| (pfx, t, cmd_caret)),
-            &cmd_menu,
-            s.ed.status.row_text(message_room(s.ui_opts.cmdheight)),
-            spans,
-            virt_lines,
-            rects,
-            &frame.wins,
-            &mut self.prev_frame,
-            self.sync_output,
-            &focus_hl,
-            &overlay_rows,
-            &term_views,
-            focus_diags,
-            s.lsp.completion_view(),
-            self.has_graphics,
-            &image_dims,
-            focused_folds(&s.folds, &s.ed.ws),
-            &s.line_idx,
-            &s.pane_idx,
-            s.ui_opts.showmode,
-            one_shot(&s.engine),
-            s.ui_opts.conceal,
-            &flags,
-            s.ed.status.serial(),
-            s.emacs_prompt.is_some() || s.changed_prompt.is_some(),
-            &mut s.pager,
-            s.ui_opts.cmdheight,
-            s.ed.files.shortmess.has('t'),
-        )?;
+        let size = ct_terminal::size().unwrap_or((80, 24));
+        let images = s.with_frame_input(frame, state, size, |input, pager| {
+            render(out, input, pager, prev_frame, *sync_output)
+        })?;
         // A message shown with no prompt under `wait:` is cleared once its time is up (RFC-0027 §5).
-        if let (Some(serial), Some(wait)) = (s.pager.waiting, wait) {
+        if let (Some(serial), Some(wait)) = (s.pager.waiting, s.ui_opts.message_wait()) {
             if s.message_until.is_none_or(|(shown, _)| shown != serial) {
                 s.message_until = Some((serial, std::time::Instant::now() + wait));
             }
@@ -625,9 +675,8 @@ impl Painter {
 /// ruse's startup line, its stand-in for nvim's intro screen (`'shortmess'` `I` drops it).
 const STARTUP_LINE: &str = "ruse — :q to quit";
 
-/// The cells the `'cmdheight'` message rows hold on this screen (0 at `'cmdheight'` 0).
-fn message_room(cmdheight: i64) -> usize {
-    let (cols, rows) = ct_terminal::size().unwrap_or((80, 24));
+/// The cells the `'cmdheight'` message rows hold on a `cols`x`rows` screen (0 at `'cmdheight'` 0).
+fn message_room(cmdheight: i64, (cols, rows): (u16, u16)) -> usize {
     let msg_rows = crate::ui::layout::BottomLayout::new(rows, cmdheight).msg_rows;
     usize::from(cols) * usize::from(msg_rows)
 }

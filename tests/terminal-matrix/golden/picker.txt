@@ -1,0 +1,16 @@
+00|alpha
+01|beta
+02|gamma
+03|delta
+04|~
+05|     1: alpha
+06|     3: gamma
+07|     2: beta
+08|     4: delta
+09|#a
+caret 9,2
+styles
+  a: fg=DarkGrey
+  b: reverse
+04|a
+05|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

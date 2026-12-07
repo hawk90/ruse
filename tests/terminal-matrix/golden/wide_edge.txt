@@ -1,0 +1,11 @@
+00|a漢字かな>│a漢字かな>
+01|交じり文  │交じり文
+02|é é 😀 x  │é é 😀 x
+03|~         │~
+04|NORMAL  <]  [win 2/2]
+05|window vsplit
+caret 0,11
+styles
+  a: fg=DarkGrey
+00|.....a......a
+03|a..........a

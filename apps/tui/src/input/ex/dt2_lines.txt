@@ -1377,6 +1377,7 @@ set nowmnu
 set nowrap
 set nowrapscan
 set nows
+set nu
 set nu ts<Tab><Home>s/^/<End>/
 set nu<C-a><Home>s/^/<End>/
 set nu<S-Tab><Home>s/^/<End>/

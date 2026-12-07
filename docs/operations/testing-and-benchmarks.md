@@ -540,6 +540,14 @@ input state → Semantic Render Tree (paint IR) → virtual terminal → cell gr
   image under `enhanced` and to a Unicode/placeholder under `compatibility` — both are golden-asserted, which
   is how the "degrade, never disappear" invariant (INV-CAP-DEGRADE) is tested.
 
+**Status (#905).** `apps/tui/tests/render_goldens.rs` snapshots whole frames through `Headless::screen`,
+which gathers and paints a frame exactly as the event loop does (`paint_frame`, no IO), into
+`tests/terminal-matrix/golden/<name>.txt`: each row's text, the cursor, and a letter map of the styled cells.
+There is no separate Render Tree: the paint IR is the `screen::Screen` cell grid. Regenerate after a
+deliberate change with `RUSE_UPDATE_GOLDENS=1 cargo test -p ruse-tui --test render_goldens` and review the
+diff. The redraw-equals-repaint property (`ui/render/flush_tests.rs`) checks the flush against the VT
+emulator. Not yet: per-profile snapshots and a pinned-nvim screen oracle (`screenstring()`/`screenattr()`).
+
 ### 1.8 Fault-injection — `tests/fault-injection/`
 
 Inject a failure and assert **graceful, bounded** behavior ([ci-cd-and-release.md §12](ci-cd-and-release.md);

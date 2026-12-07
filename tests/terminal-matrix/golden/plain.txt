@@ -1,0 +1,11 @@
+00|hello
+01|world
+02|~
+03|~
+04|NORMAL  [No Name]
+05|
+caret 1,4
+styles
+  a: fg=DarkGrey
+02|a
+03|a
