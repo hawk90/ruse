@@ -177,9 +177,14 @@ fn lowering_scrollback_drops_the_oldest_lines() {
     assert_eq!(ed.exit_status(), 0);
 }
 
-/// `:set scbk=5` before `:terminal` gives it 5 rows: after `seq 1 50` and `MARK`, `26`..`30`. `gg4j` is
-/// on `30`; the 3 rows `100`..`102` scroll off drop `26`..`28`, and the cursor stays on `30`, now line
-/// 2 (it would be on `33` were it kept on line 5).
+/// `:set scbk=5` before `:terminal` gives it 5 rows: after `seq 1 50` and `MARK`, about `26`..`30`. The
+/// cursor goes to `30` by searching for it, then the 3 rows `100`..`102` scroll off drop 3 lines and the
+/// cursor stays on `30`, 3 lines higher (it would be on `33` were it kept on its line number).
+///
+/// Where `30` sits depends on how many rows had scrolled by the time Terminal-Normal took its snapshot
+/// (the shell's first prompt, the terminal's resize to its window, how the PTY output was chunked), so
+/// the test reads the line it found and waits for that line minus 3, rather than assuming line 5
+/// (#2110: a run read `31` after `gg4j`, the scrollback one row further along).
 #[test]
 fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     let dir = Scratch::new();
@@ -191,16 +196,35 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     // quiet, so `keys` would settle past the sleep: send without settling.
     ed.send(b"seq 1 50; echo MA''RK; sleep 2; seq 100 102\r");
     ed.wait_for("MARK");
-    ed.send(format!("{TO_NORMAL}gg4j").as_bytes());
-    // The window follows the cursor, so `102` is never drawn: ask `:.=` for the cursor's line until the
-    // drop has moved it from 5 to 2 (bounded, #1913), rather than sleeping past the shell's `sleep 2`.
+    ed.send(format!("{TO_NORMAL}gg/^30\r").as_bytes());
+    // The line `30` is on, as `:.=` reports it on the message row (bounded, #1913).
+    ed.send(b":.=\r");
+    let mut found = None;
+    support::wait_until(Duration::from_secs(5), || {
+        found = ed.rows()[23].trim_end().parse::<usize>().ok();
+        found.is_some()
+    });
+    let found = found.unwrap_or_else(|| panic!("no `:.=` line: {:#?}", ed.rows()));
+    assert!(
+        found > 3,
+        "`30` is on line {found}: the 3 drops would take it: {:#?}",
+        ed.rows()
+    );
+    // The window follows the cursor, so `102` is never drawn: ask `:.=` until the drop has moved the
+    // cursor up 3 lines, rather than sleeping past the shell's `sleep 2`.
+    let want = (found - 3).to_string();
     let moved = support::wait_until(Duration::from_secs(10), || {
         ed.send(b":.=\r");
         support::wait_until(Duration::from_millis(500), || {
-            ed.rows()[23].trim_end() == "2"
+            ed.rows()[23].trim_end() == want
         })
     });
-    assert!(moved, "the cursor never reached line 2: {:#?}", ed.rows());
+    assert!(
+        moved,
+        "the cursor never reached line {}: {:#?}",
+        found - 3,
+        ed.rows()
+    );
     let got = yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\n30\n");
     assert_eq!(got, b"one\n30\n");
     ed.keys(":qa!\r");
