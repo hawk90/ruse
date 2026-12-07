@@ -98,6 +98,7 @@ pub(crate) fn run(
     crate::breakcheck::install(profile == "emacs");
 
     let mut painter = Painter::new(&guard);
+    s.image_rows = painter.image_rows;
     // A start that crashes after loading the config and before its first frame, on demand: the crash
     // loop safe mode detects, for the end-to-end test (`tests/pty_config_safe.rs`).
     if std::env::var_os("RUSE_TEST_CRASH_BEFORE_FIRST_FRAME").is_some() {
@@ -128,8 +129,9 @@ pub(crate) fn run(
         s.idle_disk_check();
         s.idle_auto_save_visited();
         s.expire_message();
-        let frame = s.pre_frame(cols, term_rows);
-        if painter.due(s.replaying()) {
+        let paints = painter.due(s.replaying());
+        let frame = s.pre_frame_for(cols, term_rows, paints);
+        if paints {
             painter.paint(&mut out, &mut s, &frame)?;
         }
         s.post_render(&frame);
@@ -820,7 +822,7 @@ const REPLAY_PAINT: std::time::Duration = std::time::Duration::from_millis(100);
 /// when no pane matches. Pure over the layout + revision-cached line index (lifted out of the `run` loop).
 /// The focused pane's closed folds (`folds`) are one row each, so its range reaches past the lines they
 /// hide (#820); the other panes show no folds.
-fn visible_byte_range(
+pub(super) fn visible_byte_range(
     ws: &Workspace,
     rects: &[Rect],
     line_idx: &line_index::LineIndex,

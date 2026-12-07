@@ -245,6 +245,9 @@ pub(crate) struct Session {
     screen_want: Option<(usize, usize)>,
     /// The window whose top line the last scroll command set, kept by the next frames (#615).
     scroll_valid: Option<ScrollValid>,
+    /// The rows an image block takes (taller on a graphics terminal; the painter sets it): the frame's
+    /// scroll counts them (#820).
+    pub(crate) image_rows: u16,
     /// The `keymap.lang` pairs the config installed, so a reload can take them back (#1151).
     config_lmaps: Vec<(char, char)>,
     /// Where each option's value came from, for `:verbose set opt?` (#614).
@@ -450,6 +453,7 @@ impl Session {
             ui_opts: start_ui_opts(emacs_profile),
             screen_want: None,
             scroll_valid: None,
+            image_rows: crate::highlight::IMAGE_PLACEHOLDER_ROWS,
             config_lmaps: Vec::new(),
             opt_sources: HashMap::new(),
             ex_verbose: false,

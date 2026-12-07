@@ -192,6 +192,7 @@ impl Session {
         &mut self,
         cols: u16,
         term_rows: u16,
+        focus_virt: &[(usize, usize)],
     ) -> (u16, Vec<Rect>, Vec<WinView>) {
         let global_so = self.scrolloff;
         let Session {
@@ -234,6 +235,7 @@ impl Session {
                     rect,
                     signs: has_signs,
                     folds: pane_folds,
+                    virt: if i == ws.focus() { focus_virt } else { &[] },
                     global_so,
                     scroll_valid: *scroll_valid,
                 },
@@ -260,6 +262,8 @@ struct Window<'a> {
     rect: &'a Rect,
     signs: bool,
     folds: &'a [crate::folds::Fold],
+    /// `(after_line, rows)` of the image blocks the window shows (only the focused one has them).
+    virt: &'a [(usize, usize)],
     /// The global `'scrolloff'` (a window-local value overrides it).
     global_so: i64,
     /// What the last scroll command left valid, if it still holds.
@@ -304,7 +308,7 @@ fn place_window(
         win: &win,
         folds: w.folds,
         fold_index: &crate::folds::FoldIndex::new(w.folds),
-        virt: &[],
+        virt: w.virt,
         height,
     };
     let so = scrolloff_for(p.view, w.global_so);
@@ -392,6 +396,36 @@ fn place_window(
 }
 
 impl Session {
+    /// `(after_line, rows)` of the image blocks the focused buffer's highlighter finds in the focused
+    /// window's viewport as the windows now stand: the range the paint queries, at the painter's block
+    /// height. Empty for a buffer whose language has no blocks.
+    fn focused_virt_rows(
+        &mut self,
+        revision: ruse_core::Revision,
+        snapshot: &[u8],
+        rects: &[Rect],
+    ) -> Vec<(usize, usize)> {
+        let visible = super::event_loop::visible_byte_range(
+            &self.ed.ws,
+            rects,
+            &self.line_idx,
+            snapshot.len(),
+            focused_folds(&self.folds, &self.ed.ws),
+        );
+        let Some(h) = self
+            .highlighters
+            .get_mut(&self.ed.ws.focused_buffer())
+            .filter(|h| h.has_blocks())
+        else {
+            return Vec::new();
+        };
+        h.set_image_rows(self.image_rows);
+        let (_, virt) = h.spans_and_virt(revision, snapshot, visible);
+        virt.iter()
+            .map(|v| (v.after_line, usize::from(v.height)))
+            .collect()
+    }
+
     /// Panic unless the focused buffer's folds are well formed over it (in range; a manual set flat, an
     /// indent set nested) and every manual fold anchor is live in its document — the fold part of the
     /// invariant walker (#906). Only the focused buffer's folds are reconciled each frame, so only they are
@@ -419,6 +453,13 @@ impl Session {
     /// the line index, reconcile folds, publish the crash-rescue state, follow a `:s///c` match, and scroll
     /// each pane to its cursor. `cols`×`term_rows` is the terminal size.
     pub(crate) fn pre_frame(&mut self, cols: u16, term_rows: u16) -> FrameCtx {
+        self.pre_frame_for(cols, term_rows, true)
+    }
+
+    /// [`Self::pre_frame`] for a frame that is painted or not (`paints`): a frame that is not (a macro
+    /// replay paints every `REPLAY_PAINT`) does not ask the highlighter for image blocks, so its scroll
+    /// counts none (#820); the next painted frame does.
+    pub(crate) fn pre_frame_for(&mut self, cols: u16, term_rows: u16, paints: bool) -> FrameCtx {
         // A plain `:terminal` whose shell exited 0 closes before the frame is laid out (#1818).
         #[cfg(unix)]
         self.close_exited_terminals();
@@ -439,7 +480,19 @@ impl Session {
         self.reconcile_folds(revision, &snapshot);
         self.publish_rescue();
         self.follow_confirm();
-        let (text_rows, rects, wins) = self.scroll_windows(cols, term_rows);
+        let (text_rows, rects, mut wins) = self.scroll_windows(cols, term_rows, &[]);
+        // Image blocks push the lines below them down, but the highlighter finds them only within a
+        // viewport, which the scroll above just chose (#820). Scroll again counting the blocks found there,
+        // once. A language without blocks asks nothing; a Markdown or Org buffer with none in view asks the
+        // query the paint makes anyway, for the same range, so the paint's is a cache hit.
+        let virt = if paints {
+            self.focused_virt_rows(revision, &snapshot, &rects)
+        } else {
+            Vec::new()
+        };
+        if !virt.is_empty() {
+            wins = self.scroll_windows(cols, term_rows, &virt).2;
+        }
         FrameCtx {
             revision,
             snapshot,
