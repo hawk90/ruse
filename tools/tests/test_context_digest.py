@@ -41,9 +41,50 @@ class TestMissing(unittest.TestCase):
                          (["D-001"], ["INV-TXN", "INV-PLUGIN-NO-CORE"]))
 
 
+UNSHIPPED_DIGEST = """\
+- A decision. (D-001)
+  Shipped: slice 1 (#10). Not yet shipped: #20 (options), slices 3-4 (#30-#31).
+- Another. (D-005)
+  Slices not yet shipped: all (#40). See also #50.
+- Issue #60 is mentioned, but not on an unshipped list.
+"""
+
+
+class TestUnshipped(unittest.TestCase):
+    def test_issues_after_the_phrase_only(self):
+        self.assertEqual(cd.unshipped_issues(UNSHIPPED_DIGEST),
+                         [(2, "#20"), (2, "#30"), (2, "#31"), (4, "#40"), (4, "#50")])
+
+    def test_closing_keywords(self):
+        log = "fix(x): y (#99)\n\nCloses #20\nfixes #31, Resolved: #40\nRefs #50\nclosesX #60\n"
+        self.assertEqual(cd.closed_in(log), {"#20", "#31", "#40"})
+
+    def test_a_closed_issue_listed_as_unshipped_is_reported(self):
+        log = "feat: slice 1\n\nCloses #10\n\nfeat: options\n\nCloses #20\n"
+        self.assertEqual(cd.shipped_but_unshipped(UNSHIPPED_DIGEST, log), [(2, "#20")])
+
+    def test_a_squash_title_number_alone_does_not_close(self):
+        # The PR number in a squash title is not the issue; only a closing keyword is.
+        self.assertEqual(cd.shipped_but_unshipped(UNSHIPPED_DIGEST, "feat: options (#20)\n"), [])
+
+    def test_issue_numbers_do_not_match_by_prefix(self):
+        self.assertEqual(cd.shipped_but_unshipped(UNSHIPPED_DIGEST, "Closes #200\nCloses #2\n"), [])
+
+
 class TestRepo(unittest.TestCase):
     def test_real_digest_is_complete(self):
         self.assertEqual(cd.main([]), 0)
+
+    def test_no_history_skips_r3(self):
+        self.assertEqual(cd.main([], log_source=lambda: None), 0)
+
+    def test_a_closed_unshipped_issue_fails_the_gate(self):
+        digest = cd._read(cd.DIGEST)
+        unshipped = cd.unshipped_issues(digest)
+        if not unshipped:
+            self.skipTest("the digest lists no unshipped issue")
+        _, issue = unshipped[0]
+        self.assertEqual(cd.main([], log_source=lambda: f"feat: done\n\nCloses {issue}\n"), 1)
 
 
 if __name__ == "__main__":
