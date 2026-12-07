@@ -36,7 +36,7 @@ pub(crate) struct PaneInput<'a> {
     /// The window is in Visual mode: `'cursorline'` leaves the text alone then (nvim).
     pub visual: bool,
     pub graphics_on: bool,
-    pub image_dims: &'a std::collections::HashMap<String, (u32, u32)>,
+    pub image_info: &'a std::collections::HashMap<String, crate::image_files::ImageInfo>,
 }
 
 /// The colour nvim's `NonText` / `Whitespace` / `LineNr` groups get here.
@@ -178,7 +178,7 @@ pub(crate) fn paint_window(
     cur: &mut screen::Screen,
     rect: Rect,
     p: &PaneInput<'_>,
-    out_images: &mut Vec<(String, graphics::Placement)>,
+    out_images: &mut Vec<graphics::ImageBlock>,
 ) {
     if rect.w == 0 || rect.h == 0 {
         return;
@@ -479,7 +479,7 @@ fn paint_virt_below(
     rect: Rect,
     p: &PaneInput<'_>,
     at: &mut RowCursor,
-    out_images: &mut Vec<(String, graphics::Placement)>,
+    out_images: &mut Vec<graphics::ImageBlock>,
 ) {
     // Every block after the line, in order: the caret and the viewport count them all (#820).
     for vb in p.virt.iter().filter(|v| v.after_line == at.line) {
@@ -489,8 +489,8 @@ fn paint_virt_below(
                 // A graphics terminal shows the real image ONLY when its pixel dimensions were read; a
                 // missing or unreadable path paints a text "not found" band instead of a blank placeholder
                 // grid.
-                (true, Some(path)) => match p.image_dims.get(path).copied() {
-                    Some(dims) => paint_image_cells(cur, rect, row, vb.height, path, Some(dims)),
+                (true, Some(path)) => match p.image_info.get(path).copied() {
+                    Some(info) => paint_image_cells(cur, rect, row, vb.height, path, info),
                     None => paint_missing_image(cur, rect, row, vb.height, path),
                 },
                 _ => paint_virt_block(cur, rect, row, vb),
@@ -502,7 +502,7 @@ fn paint_virt_below(
                 vb,
                 vb.path
                     .as_deref()
-                    .and_then(|q| p.image_dims.get(q))
+                    .and_then(|q| p.image_info.get(q))
                     .copied(),
             );
         }
@@ -628,9 +628,9 @@ pub(crate) fn paint_pane(
     conceal: &[(usize, usize, Option<&str>)],
     caret_line: usize,
     virt: &[highlight::VirtLine],
-    out_images: &mut Vec<(String, graphics::Placement)>,
+    out_images: &mut Vec<graphics::ImageBlock>,
     graphics_on: bool,
-    image_dims: &std::collections::HashMap<String, (u32, u32)>,
+    image_info: &std::collections::HashMap<String, crate::image_files::ImageInfo>,
     folds: &[crate::folds::Fold],
     tab: u16,
 ) {
@@ -657,7 +657,7 @@ pub(crate) fn paint_pane(
         signs: &[],
         visual: false,
         graphics_on,
-        image_dims,
+        image_info,
     };
     paint_window(cur, rect, &p, out_images);
 }
@@ -677,7 +677,7 @@ pub(super) struct Focused<'a> {
     pub(super) wins: &'a [WinView],
     pub(super) terminals: &'a TermViews<'a>,
     pub(super) graphics_on: bool,
-    pub(super) image_dims: &'a std::collections::HashMap<String, (u32, u32)>,
+    pub(super) image_info: &'a std::collections::HashMap<String, crate::image_files::ImageInfo>,
 }
 
 /// What one buffer on screen paints, built once for all the panes showing it (#1003): its line index, its
@@ -864,7 +864,7 @@ pub(super) fn paint_windows(
     cur: &mut screen::Screen,
     rects: &[Rect],
     f: &Focused<'_>,
-    images: &mut Vec<(String, graphics::Placement)>,
+    images: &mut Vec<graphics::ImageBlock>,
 ) {
     for (i, &rect) in rects.iter().enumerate().take(f.ws.window_count()) {
         let p = f.ws.pane(i);
@@ -948,7 +948,7 @@ pub(super) fn paint_windows(
             signs: doc.map_or(&[], |d| &d.signs),
             visual: matches!(p.view.mode(), Mode::Visual { .. } | Mode::Select { .. }),
             graphics_on: f.graphics_on,
-            image_dims: f.image_dims,
+            image_info: f.image_info,
         };
         paint_window(cur, rect, &input, images);
     }

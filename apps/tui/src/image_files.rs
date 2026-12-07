@@ -1,5 +1,5 @@
 //! The image files a document names (F-031): read only when they are regular files, and at most once per
-//! change. A frame asks [`ImageFiles::dims`] for each on-screen image block and, on a graphics-capable
+//! change. A frame asks [`ImageFiles::info`] for each on-screen image block and, on a graphics-capable
 //! terminal, [`ImageFiles::take_png`] for the ones it transmits.
 //!
 //! - Only a regular file is opened for reading (#1920). The path is checked with `stat` first, so a FIFO
@@ -29,6 +29,15 @@ struct Stamp {
 }
 
 impl Stamp {
+    /// The file's version as one number, for the image id (#838): a rewritten file has another length or
+    /// modification time, so another generation.
+    fn generation(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.len, self.modified).hash(&mut h);
+        h.finish()
+    }
+
     fn of(path: &Path) -> Option<Stamp> {
         let meta = fs::metadata(path).ok()?;
         Some(Stamp {
@@ -48,6 +57,14 @@ struct Entry {
     bytes: Option<Vec<u8>>,
 }
 
+/// What a frame knows of a readable PNG: its pixel size and the version of the file it was read from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ImageInfo {
+    pub dims: (u32, u32),
+    /// The file's version: part of the image id, so a rewritten file is sent again (#838).
+    pub generation: u64,
+}
+
 /// The per-path cache of image reads.
 #[derive(Default)]
 pub struct ImageFiles {
@@ -57,17 +74,25 @@ pub struct ImageFiles {
 }
 
 impl ImageFiles {
-    /// The PNG dimensions of the image at `path`, or `None` when it is missing, not a regular file, too
-    /// large or not a PNG. Reads the file only when it is new or changed.
-    pub fn dims(&mut self, path: &str) -> Option<(u32, u32)> {
-        self.refresh(path)?.dims
+    /// The PNG dimensions and file version of the image at `path`, or `None` when it is missing, not a
+    /// regular file, too large or not a PNG. Reads the file only when it is new or changed.
+    pub fn info(&mut self, path: &str) -> Option<ImageInfo> {
+        let entry = self.refresh(path)?;
+        Some(ImageInfo {
+            dims: entry.dims?,
+            generation: entry.stamp.generation(),
+        })
     }
 
-    /// The bytes of the PNG at `path`, for transmitting it. They are handed out once; a later call reads
-    /// the file again.
-    pub fn take_png(&mut self, path: &str) -> Option<Vec<u8>> {
+    /// The bytes of the PNG at `path`, for transmitting it, when the file is still at version
+    /// `generation` (the one the frame measured; a file changed since is sent next frame under its new
+    /// id). They are handed out once; a later call reads the file again.
+    pub fn take_png(&mut self, path: &str, generation: u64) -> Option<Vec<u8>> {
         let entry = self.refresh(path)?;
         entry.dims?;
+        if entry.stamp.generation() != generation {
+            return None;
+        }
         if let Some(bytes) = entry.bytes.take() {
             return Some(bytes);
         }
@@ -149,6 +174,16 @@ pub fn read_regular(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    impl ImageFiles {
+        fn dims(&mut self, path: &str) -> Option<(u32, u32)> {
+            self.info(path).map(|i| i.dims)
+        }
+        fn take(&mut self, path: &str) -> Option<Vec<u8>> {
+            let generation = self.info(path).map_or(0, |i| i.generation);
+            self.take_png(path, generation)
+        }
+    }
+
     struct Dir(std::path::PathBuf);
     impl Dir {
         fn new(tag: &str) -> Dir {
@@ -186,7 +221,7 @@ mod tests {
         let mut files = ImageFiles::default();
         // Two frames: dimensions, transmit, release; then dimensions again.
         assert_eq!(files.dims(&p), Some((64, 48)));
-        assert_eq!(files.take_png(&p), Some(png(64, 48)));
+        assert_eq!(files.take(&p), Some(png(64, 48)));
         files.release();
         assert_eq!(files.dims(&p), Some((64, 48)));
         assert_eq!(files.opens(), 1, "an unchanged file is opened once");
@@ -206,6 +241,29 @@ mod tests {
         assert_eq!(files.opens(), 2);
     }
 
+    /// #838: a rewritten file has a new generation, and the bytes of a version the frame did not measure
+    /// are not handed out.
+    #[test]
+    fn a_rewritten_png_has_a_new_generation() {
+        let dir = Dir::new("generation");
+        let p = dir.path("a.png");
+        fs::write(&p, png(64, 48)).unwrap();
+        let mut files = ImageFiles::default();
+        let old = files.info(&p).unwrap().generation;
+        assert_eq!(
+            files.info(&p).unwrap().generation,
+            old,
+            "stable while unchanged"
+        );
+        let mut longer = png(64, 48);
+        longer.push(0);
+        fs::write(&p, longer).unwrap();
+        assert_eq!(files.take_png(&p, old), None, "the old version is gone");
+        let new = files.info(&p).unwrap().generation;
+        assert_ne!(new, old);
+        assert!(files.take_png(&p, new).is_some());
+    }
+
     #[test]
     fn a_missing_or_non_png_file_has_no_dimensions_and_is_not_retried() {
         let dir = Dir::new("bad");
@@ -214,7 +272,7 @@ mod tests {
         let p = dir.path("text.png");
         fs::write(&p, b"not a png").unwrap();
         assert_eq!(files.dims(&p), None);
-        assert_eq!(files.take_png(&p), None);
+        assert_eq!(files.take(&p), None);
         assert_eq!(files.dims(&p), None);
         assert_eq!(files.opens(), 1, "a failed read is cached under its stamp");
     }
@@ -230,7 +288,7 @@ mod tests {
         let mut files = ImageFiles::default();
         for p in [fifo.as_str(), "/dev/null", "/dev/zero"] {
             assert_eq!(files.dims(p), None, "{p}");
-            assert_eq!(files.take_png(p), None, "{p}");
+            assert_eq!(files.take(p), None, "{p}");
         }
         assert_eq!(files.opens(), 0, "nothing but a regular file is opened");
         // The descriptor check alone refuses them too, without blocking.

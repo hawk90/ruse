@@ -346,7 +346,11 @@ only in the **TUI backend lowering**, and no provider or core code emits termina
   again), so a FIFO or a device named by an image link keeps the placeholder and never stalls the frame
   (#1920). Today's cache (`image_files.rs`) keys each path by length + mtime: an unchanged file costs one
   `stat` per frame and no open; the bytes are held only until the transmit takes them. The read still runs
-  on the UI thread. A non-PNG format or a downsampled preview rung would need a bounded decode step (reject dimensions
+  on the UI thread. Today's id hashes the path, the file's length + mtime and the placement's `cols x rows`
+  (a rewritten file is a new id and is sent again, #838), and the resident registry (`graphics::Resident`)
+  keeps off-screen images up to 32 images / 64 MiB of file bytes, freeing the least recently placed with
+  `a=d,d=I,i=<id>` (#2101). A 24-bit id collision between two blocks on screen is accepted (odds about
+  n^2/2^25). A non-PNG format or a downsampled preview rung would need a bounded decode step (reject dimensions
   above a megapixel cap before allocation).
 
 ### 8.5 Failure modes & testing

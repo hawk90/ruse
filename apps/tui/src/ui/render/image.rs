@@ -1,6 +1,7 @@
 //! Image blocks and virtual lines (F-031). Split from `render.rs` (#1386).
 
 use super::{graphics, highlight, screen, Rect};
+use crate::image_files::ImageInfo;
 
 /// The image's `(left_col, cols)` within the pane: sized to the image's natural aspect (from its pixel
 /// dimensions) and CENTRED horizontally, rather than stretched to full width. Unknown dimensions fall back
@@ -16,28 +17,31 @@ fn image_layout(rect: Rect, rows: u16, dims: Option<(u32, u32)>) -> (u16, u16) {
 }
 
 /// Record an image block's on-screen placement (F-031 slice 3b-2c) for the render loop's graphics pass —
-/// only for a block that carries a `path`. Sized to the image's aspect and centred (see [`image_layout`]).
+/// only for a block that carries a `path`. Sized to the image's aspect and centred (see [`image_layout`]);
+/// its id is the one [`paint_image_cells`] gives its cells.
 pub(super) fn collect_image(
-    out: &mut Vec<(String, graphics::Placement)>,
+    out: &mut Vec<graphics::ImageBlock>,
     rect: Rect,
     disp_row: u16,
     vb: &highlight::VirtLine,
-    dims: Option<(u32, u32)>,
+    info: Option<ImageInfo>,
 ) {
-    // No dims ⇒ the image could not be loaded; it renders as a text "not found" band, so record NO
+    // No info ⇒ the image could not be loaded; it renders as a text "not found" band, so record NO
     // graphics placement (a transmit would fail anyway) — keeps the graphics pass in sync with the cells.
-    let Some(dims) = dims else { return };
+    let Some(info) = info else { return };
     if let Some(path) = &vb.path {
-        let (left, cols) = image_layout(rect, vb.height, Some(dims));
-        out.push((
-            path.clone(),
-            graphics::Placement {
+        let (left, cols) = image_layout(rect, vb.height, Some(info.dims));
+        out.push(graphics::ImageBlock {
+            path: path.clone(),
+            generation: info.generation,
+            id: graphics::image_id(path, info.generation, cols, vb.height),
+            at: graphics::Placement {
                 row: rect.y + disp_row,
                 col: left,
                 cols,
                 rows: vb.height,
             },
-        ));
+        });
     }
 }
 
@@ -51,11 +55,12 @@ pub(super) fn paint_image_cells(
     disp_row: u16,
     rows: u16,
     path: &str,
-    dims: Option<(u32, u32)>,
+    info: ImageInfo,
 ) {
-    let (left, cols) = image_layout(rect, rows, dims);
-    // The id of this size's placement, the one `collect_image` records for the graphics pass (#1003).
-    let id = graphics::image_id(path, cols, rows);
+    let (left, cols) = image_layout(rect, rows, Some(info.dims));
+    // The id of this version and size's placement, the one `collect_image` records for the graphics pass
+    // (#838, #1003).
+    let id = graphics::image_id(path, info.generation, cols, rows);
     let (r, g, b) = graphics::id_rgb(id);
     let style = screen::CellStyle {
         fg: crossterm::style::Color::Rgb { r, g, b },

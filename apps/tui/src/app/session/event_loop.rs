@@ -3,7 +3,7 @@
 
 use super::{
     ct_terminal, event, graphics, highlight, io, persist, render, DocumentId, Event, FrameCtx,
-    HashMap, HashSet, KeyEvent, KeyEventKind, PaintState, PathBuf, Session, SessionInit, TermGuard,
+    HashMap, KeyEvent, KeyEventKind, PaintState, PathBuf, Session, SessionInit, TermGuard,
     TermInfo,
 };
 use crate::ui::render::Shown;
@@ -410,7 +410,8 @@ struct Painter {
     image_rows: u16,
     /// Inside tmux the graphics escapes are wrapped so tmux forwards them (needs `allow-passthrough on`).
     in_tmux: bool,
-    resident: HashSet<graphics::ImageId>,
+    /// The images transmitted to the terminal, freed past a cap once off screen (#838, #2101).
+    resident: graphics::Resident,
     /// The image files read so far, cached per path while unchanged (#1920).
     image_files: crate::image_files::ImageFiles,
     last_paint: std::time::Instant,
@@ -428,7 +429,7 @@ impl Painter {
             has_graphics,
             image_rows: if has_graphics { 12 } else { 2 },
             in_tmux: std::env::var_os("TMUX").is_some(),
-            resident: HashSet::new(),
+            resident: graphics::Resident::default(),
             image_files: crate::image_files::ImageFiles::default(),
             last_paint: std::time::Instant::now(),
         }
@@ -482,7 +483,7 @@ impl Painter {
         // pane's image blocks on a graphics-capable terminal (else the placeholder painted above stands).
         if self.has_graphics {
             let files = &mut self.image_files;
-            let read_png = |path: &str| files.take_png(path);
+            let read_png = |b: &graphics::ImageBlock| files.take_png(&b.path, b.generation);
             let sent =
                 graphics::graphics_pass(out, &images, &mut self.resident, self.in_tmux, read_png);
             // Bytes no transmit took (a resident image's) are not kept past the frame.

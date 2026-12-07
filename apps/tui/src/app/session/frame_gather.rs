@@ -83,8 +83,8 @@ impl Session {
         // and centre it, in every window (#1003). Only when graphics are on, and only regular files, read
         // once while unchanged.
         let graphics_on = state.graphics.is_some();
-        let image_dims = match state.graphics {
-            Some(files) => read_image_dims(true, docs.iter().flat_map(|d| d.virt_lines), files),
+        let image_info = match state.graphics {
+            Some(files) => read_image_info(true, docs.iter().flat_map(|d| d.virt_lines), files),
             None => HashMap::new(),
         };
         // The wildmenu and `c_CTRL-D` listing belong to the engine's own `:` line (#613).
@@ -129,7 +129,7 @@ impl Session {
             diagnostics: focus_diags,
             completion: self.lsp.completion_view(),
             graphics_on,
-            image_dims: &image_dims,
+            image_info: &image_info,
             panes: &panes,
             line_idx: &self.line_idx,
             pane_idx: &self.pane_idx,
@@ -622,13 +622,14 @@ pub(super) fn visible_byte_range(
 }
 
 /// Each on-screen virtual image's pixel dimensions from its PNG IHDR, so the renderer can size it to its
-/// natural aspect. Only when the terminal is graphics-capable; a missing, non-regular or invalid file is
-/// skipped and keeps its placeholder. `files` reads each path once while it is unchanged (#1920).
-fn read_image_dims<'a>(
+/// natural aspect, and the file's version, which names it to the terminal (#838). Only when the terminal is
+/// graphics-capable; a missing, non-regular or invalid file is skipped and keeps its placeholder. `files`
+/// reads each path once while it is unchanged (#1920).
+fn read_image_info<'a>(
     has_graphics: bool,
     virt_lines: impl IntoIterator<Item = &'a highlight::VirtLine>,
     files: &mut crate::image_files::ImageFiles,
-) -> HashMap<String, (u32, u32)> {
+) -> HashMap<String, crate::image_files::ImageInfo> {
     if !has_graphics {
         return HashMap::new();
     }
@@ -636,7 +637,7 @@ fn read_image_dims<'a>(
         .into_iter()
         .filter_map(|v| {
             let p = v.path.as_ref()?;
-            files.dims(p).map(|d| (p.clone(), d))
+            files.info(p).map(|i| (p.clone(), i))
         })
         .collect()
 }
