@@ -61,6 +61,30 @@ fn paint_grid(cur: &mut screen::Screen, rect: Rect, grid: &crate::term_grid::Gri
             }
         }
     }
+    // The child's exit notice (#1834) overlays its line when the line is on the screen.
+    if let Some((line, text)) = grid.exit_notice() {
+        let row = line
+            .checked_sub(grid.scrollback_len())
+            .and_then(|r| u16::try_from(r).ok())
+            .filter(|&r| r < grows.min(rect.h));
+        if let Some(r) = row {
+            paint_overlay(cur, rect.y + r, rect.x, rect.x + gcols.min(rect.w), text);
+        }
+    }
+}
+
+/// Paint `text` over row `srow` from column `x0`, in the default colours, stopping before a cluster that
+/// would reach `x1`: an overlay virtual text, as nvim's `virt_text_pos = 'overlay'` extmark draws the
+/// terminal's `[Process exited N]` (#1834). It covers the cells under it and nothing else.
+pub(super) fn paint_overlay(cur: &mut screen::Screen, srow: u16, x0: u16, x1: u16, text: &str) {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut col = x0;
+    for g in text.graphemes(true) {
+        if col + screen::cluster_width(g) > x1 {
+            break;
+        }
+        col = cur.put_styled(srow, col, g, &screen::CellStyle::default());
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -81,6 +105,37 @@ fn decscnm_paints_every_grid_cell_reversed() {
     );
     let reversed: Vec<bool> = (0..3).map(|c| cur.cell(0, c).style.reverse).collect();
     assert_eq!(reversed, [true, false, true], "a, the reversed b, a blank");
+}
+
+/// #1834: Terminal mode paints the exit notice over the line below the cursor, clipped to the pane, while
+/// the grid holds only the child's text (nvim 0.12.7: `echo hi` then exit 3 shows `hi`, a blank row, then
+/// `[Process exited 3]` on row 2 of its terminal window).
+#[cfg(all(test, unix))]
+#[test]
+fn the_exit_notice_paints_over_the_terminal_grid() {
+    let mut grid = crate::term_grid::Grid::new(4, 12);
+    crate::term_grid::ChunkParser::new().advance(&mut grid, b"hi\r\n");
+    grid.set_exit_notice("[Process exited 3]".into());
+    let mut cur = screen::Screen::new(12, 4);
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        w: 12,
+        h: 4,
+    };
+    paint_grid(&mut cur, rect, &grid);
+    let row = |r: u16| -> String {
+        (0..12)
+            .map(|c| match &cur.cell(r, c).content {
+                screen::Content::Cluster(g) => g.clone(),
+                _ => " ".into(),
+            })
+            .collect()
+    };
+    assert_eq!(row(0), "hi          ");
+    assert_eq!(row(1), "            ", "the cursor's row stays blank");
+    assert_eq!(row(2), "[Process exi", "clipped to the pane");
+    assert_eq!(grid.cell(2, 0).map(|(t, _)| t), Some(""), "not grid text");
 }
 
 /// What a grid cell paints: a space for a blank, a lone combining mark on a space, else the cell's text.

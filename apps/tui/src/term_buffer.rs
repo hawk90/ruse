@@ -72,8 +72,9 @@ impl Output {
 
     /// One drain tick (#770): feed queued output to the parser in slices until it runs out or `budget` is
     /// spent; a tick always feeds at least one slice when output is pending, so a flood still progresses.
-    /// A disconnect appends `[Process exited N]` once, as nvim's default `TermClose` handler shows it
-    /// (#1818), with `N` from `exit_code`, and sets `exited`; it is only seen after the backlog, so the last
+    /// A disconnect shows `[Process exited N]` once, as nvim's default `TermClose` handler does (#1818), an
+    /// overlay on the line below the cursor, not grid text (#1834), with `N` from `exit_code`, and sets
+    /// `exited`; it is only seen after the backlog, so the last
     /// output lands first. A child that closed its output but has not exited yet gets the notice on a
     /// later tick. `true` if anything changed.
     fn drain_into(
@@ -103,8 +104,7 @@ impl Output {
                         self.backlog = false;
                         if let (false, Some(code)) = (self.exited, exit_code()) {
                             self.exited = true;
-                            let notice = format!("\r\n[Process exited {code}]\r\n");
-                            parser.advance(grid, notice.as_bytes());
+                            grid.set_exit_notice(format!("[Process exited {code}]"));
                             changed = true;
                         }
                         break;
@@ -501,12 +501,15 @@ mod tests {
     }
 
     /// #1818: the exit notice carries the status as nvim's `[Process exited N]` does: the exit code, or
-    /// 128 plus the signal that killed the child (`kill -TERM $$` is 143 in nvim 0.12.6 too).
+    /// 128 plus the signal that killed the child (`kill -TERM $$` is 143 in nvim 0.12.6 too). #1834: it
+    /// is an overlay on the line below the cursor (nvim 0.12.7: `printf 'a\nb\n'` puts the cursor on line
+    /// 2, the extmark on line 3), not grid text, so the grid, the Terminal-Normal text and a yank hold
+    /// only the child's output, and the cursor stays put.
     #[test]
     fn the_exit_notice_carries_the_status() {
-        for (script, want) in [
-            ("printf 'a\\nb\\n'; exit 3", "[Process exited 3]"),
-            ("kill -TERM $$", "[Process exited 143]"),
+        for (script, want, line) in [
+            ("printf 'a\\nb\\n'; exit 3", "[Process exited 3]", 3),
+            ("kill -TERM $$", "[Process exited 143]", 1),
         ] {
             let Ok(mut term) = Terminal::spawn(&["/bin/sh", "-c", script], 24, 80) else {
                 return; // no PTY available (sandbox)
@@ -516,7 +519,19 @@ mod tests {
                 term.drain();
                 std::thread::sleep(Duration::from_millis(10));
             }
-            assert!(grid_contains(term.grid(), want), "{script}: no {want}");
+            assert_eq!(term.grid().exit_notice(), Some((line, want)), "{script}");
+            assert!(
+                !grid_contains(term.grid(), "Process"),
+                "{script}: in the grid"
+            );
+            let cursor = term.grid().cursor();
+            assert_eq!(
+                usize::from(cursor.0) + 1,
+                line,
+                "{script}: the cursor moved"
+            );
+            let snap = term.take_snapshot();
+            assert!(!String::from_utf8_lossy(&snap.text).contains("Process"));
         }
     }
 
@@ -602,8 +617,9 @@ mod tests {
             grid_contains(term.grid(), "LAST"),
             "the last output is drawn"
         );
-        assert!(
-            grid_contains(term.grid(), "[Process exited 0]"),
+        assert_eq!(
+            term.grid().exit_notice().map(|(_, t)| t),
+            Some("[Process exited 0]"),
             "the notice follows the output"
         );
     }
