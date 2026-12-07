@@ -160,10 +160,11 @@ pub fn id_rgb(id: ImageId) -> (u8, u8, u8) {
 const PLACEHOLDER: char = '\u{10EEEE}';
 
 /// The Kitty `rowcolumn-diacritics` table: index `i` (0-based) maps to the combining codepoint that encodes
-/// the value `i`. From the Kitty graphics protocol. A placeholder cell for image row `r`, column `c` is
-/// `PLACEHOLDER + DIACRITICS[r] + DIACRITICS[c]`. Only the first ~250 are load-bearing for our block sizes;
-/// the tail is best-effort (a solid-colour image is unaffected by a mis-encoded row/col — every slice is the
-/// same, so the demo validates the mechanism regardless).
+/// the value `i`. A placeholder cell for image row `r`, column `c` is
+/// `PLACEHOLDER + DIACRITICS[r] + DIACRITICS[c]`. This is upstream's table verbatim, all 297 entries in order:
+/// <https://github.com/kovidgoyal/kitty/blob/057ce6618068f0ca1b43ed62c0ca1ab7d57a1347/gen/rowcolumn-diacritics.txt>
+/// (file last changed in kitty commit a79dd399). A wrong entry places the wrong image slice in that cell, so
+/// every index is load-bearing; the unit test pins the length, both ends and the sort order.
 #[rustfmt::skip]
 const DIACRITICS: &[char] = &[
     '\u{0305}','\u{030D}','\u{030E}','\u{0310}','\u{0312}','\u{033D}','\u{033E}','\u{033F}','\u{0346}','\u{034A}',
@@ -194,9 +195,8 @@ const DIACRITICS: &[char] = &[
     '\u{A8E0}','\u{A8E1}','\u{A8E2}','\u{A8E3}','\u{A8E4}','\u{A8E5}','\u{A8E6}','\u{A8E7}','\u{A8E8}','\u{A8E9}',
     '\u{A8EA}','\u{A8EB}','\u{A8EC}','\u{A8ED}','\u{A8EE}','\u{A8EF}','\u{A8F0}','\u{A8F1}','\u{AAB0}','\u{AAB2}',
     '\u{AAB3}','\u{AAB7}','\u{AAB8}','\u{AABE}','\u{AABF}','\u{AAC1}','\u{FE20}','\u{FE21}','\u{FE22}','\u{FE23}',
-    '\u{FE24}','\u{FE25}','\u{FE26}','\u{10A0F}','\u{10A38}','\u{1D165}','\u{1D167}','\u{1D168}','\u{1D16D}',
-    '\u{1D16E}','\u{1D16F}','\u{1D170}','\u{1D171}','\u{1D172}','\u{1D17B}','\u{1D17C}','\u{1D17D}','\u{1D17E}',
-    '\u{1D17F}','\u{1D180}','\u{1D181}','\u{1D182}','\u{1D185}','\u{1D186}','\u{1D187}',
+    '\u{FE24}','\u{FE25}','\u{FE26}','\u{10A0F}','\u{10A38}','\u{1D185}','\u{1D186}','\u{1D187}','\u{1D188}','\u{1D189}',
+    '\u{1D1AA}','\u{1D1AB}','\u{1D1AC}','\u{1D1AD}','\u{1D242}','\u{1D243}','\u{1D244}',
 ];
 
 /// The maximum image row/column a placeholder can encode (the diacritics table length).
@@ -352,6 +352,24 @@ mod tests {
             virtual_place(9, 20, 8),
             b"\x1b_Ga=p,U=1,i=9,c=20,r=8,q=2\x1b\\"
         );
+    }
+
+    #[test]
+    fn diacritics_table_matches_kitty_upstream() {
+        // kitty gen/rowcolumn-diacritics.txt: 297 entries, sorted by codepoint, U+0305 .. U+1D244.
+        assert_eq!(DIACRITICS.len(), 297);
+        assert_eq!(MAX_PLACEHOLDER, 297);
+        assert_eq!(DIACRITICS[0], '\u{0305}');
+        assert_eq!(DIACRITICS[284], '\u{10A38}');
+        assert_eq!(DIACRITICS[285], '\u{1D185}');
+        assert_eq!(DIACRITICS[290], '\u{1D1AA}');
+        assert_eq!(DIACRITICS[296], '\u{1D244}');
+        assert!(
+            DIACRITICS.windows(2).all(|w| w[0] < w[1]),
+            "upstream is sorted"
+        );
+        // The last column a placement can use encodes as the table's last entry.
+        assert!(placeholder_cell(0, 296).ends_with('\u{1D244}'));
     }
 
     #[test]
