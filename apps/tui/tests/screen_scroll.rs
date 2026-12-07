@@ -710,3 +710,32 @@ fn scroll_keys_count_concealed_rows_as_painted() {
         );
     }
 }
+
+/// #2097 note: two windows on one Markdown buffer show disjoint ranges, and one paragraph spans both. The
+/// paragraph's image is reported by each range the paragraph meets; it used to be reported twice, so the
+/// lower window drew its block twice (`w49`, two blocks, then `w50`).
+#[test]
+fn an_image_in_a_paragraph_two_windows_share_has_one_block() {
+    let mut text: String = (1..=60)
+        .map(|i| {
+            if i == 49 {
+                "w49 ![pic](pic.png)\n".to_string()
+            } else {
+                format!("w{i}\n")
+            }
+        })
+        .collect();
+    text.push_str("\nend\n");
+    let mut h = Headless::vim_named(&text, "img.md");
+    // The upper window stays on `w1`..`w11`; the lower one shows `w49`, its block, then `w50`.
+    h.keys(":split<CR>50Gzt");
+    let screen = h.screen();
+    let blocks = screen.lines().filter(|l| l.contains("🖼 pic")).count();
+    assert_eq!(blocks, 1, "{screen}");
+    let after = screen
+        .lines()
+        .skip_while(|l| !l.contains("🖼 pic"))
+        .nth(2)
+        .unwrap_or_default();
+    assert!(after.ends_with("|w50"), "{screen}");
+}
