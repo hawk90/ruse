@@ -37,15 +37,17 @@ fn insert_char(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, c: &char
     let mut buf = [0u8; 4];
     let bytes = c.encode_utf8(&mut buf).as_bytes().to_vec();
     let n = bytes.len();
-    // `'smartindent'`: a `{`, `}` or `#` typed first on a line just opened realigns it.
-    let ls = line_start(b, cur);
+    // `'smartindent'`: a `{`, `}` or `#` typed first on a line just opened realigns it. The line is
+    // looked up only then: a key typed on a long line scans nothing (#2058).
     let si = st.view.si_state;
+    let ls = || line_start(b, cur);
     if auto_indents(st)
         && st.view.indent.smartindent
         && si.armed()
         && st.view.mode == Mode::Insert
-        && b[ls..cur].iter().all(|&x| x == b' ' || x == b'\t')
+        && b[ls()..cur].iter().all(|&x| x == b' ' || x == b'\t')
     {
+        let ls = ls();
         if let Some(pad) = st.view.indent.typed_indent(b, ls, cur, si, *c) {
             let cursor = ls + pad.len() + n;
             let mut repl = pad;

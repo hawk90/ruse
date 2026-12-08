@@ -99,9 +99,19 @@ benches:
                                     # release build). Before (one edit per repeated char), same profile:
                                     # 10000 1.9 s, 20000 7.4 s, 40000 30 s (quadratic).
                                     # Repeats spliced in doubling chunks capped at 64 KiB.
-    count_insert/10000: "1.48 ms"
-    count_insert/100000: "11.8 ms"
-    count_insert/1000000: "367 ms"
+                                    # #2058, bench profile 2026-12-09: before 162 us / 764 us / 18.6 ms;
+                                    # after the per-key line scans went, the rows below.
+                                    # count_insert_nonliteral: `{N}ia<C-r>9b<Esc>` replays key by key on one
+                                    # growing line. Before #2058, same run: 1000 8.67 ms, 10000 485 ms
+                                    # (quadratic: per-key scans of the line in left_line, the typed-char
+                                    # planner and the line marks' LineMap). The rest is the per-edit copy.
+                                    # Debug, `{N}i99<C-r>9?$9<Esc>` N=81/900/2700/9801: 9.1 ms / 368 ms /
+                                    # 2.95 s / 37.6 s before, 6.3 ms / 57 ms / 176 ms / 683 ms after.
+    count_insert/10000: "108 us"
+    count_insert/100000: "318 us"
+    count_insert/1000000: "1.91 ms"
+    count_insert_nonliteral/1000: "4.29 ms"
+    count_insert_nonliteral/10000: "51.9 ms"
   ex_lines:                         # #1257 Ex line commands through the key path: a per-line :g runs one
                                     # command per marked line. Bench profile, 2026-11-06. Before (line scans,
                                     # a Vec per line in :m, every visited :g mark carried): g_m0_10k 5.94 s,

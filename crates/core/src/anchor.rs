@@ -775,6 +775,23 @@ impl<'a> LineMap<'a> {
     /// [`LineMap::map_raw`] over a bare offset.
     fn map_col(&self, o: usize, past: usize, gravity: LineGravity) -> Option<(usize, usize)> {
         let o = o.min(self.old.len());
+        // Every edit begins after `o`: the text up to it is unchanged, so its line starts where it did,
+        // its column is the same, and its line still reaches it. It stays, with no scan of its line, which
+        // a key typed after a mark on a long line would otherwise pay per key (#2058).
+        if past == 0 && self.edits.first().is_none_or(|e| e.pos.0 > o) {
+            let at = crate::motion::snap(self.new, o);
+            return Some((at, o - at));
+        }
+        self.map_col_scanned(o, past, gravity)
+    }
+
+    /// [`LineMap::map_col`] read off the position's line, for a position some edit begins at or before.
+    fn map_col_scanned(
+        &self,
+        o: usize,
+        past: usize,
+        gravity: LineGravity,
+    ) -> Option<(usize, usize)> {
         let (ls, le) = self.old_lines.of(self.old, o);
         let col = o - ls + past;
         let mut i = self.edits.partition_point(|e| e.end().0 < ls);
@@ -1467,6 +1484,42 @@ mod tests {
                     line,
                     (crate::pos::raw::line_start(&text, o), crate::pos::raw::line_end(&text, o))
                 );
+            }
+        }
+
+        /// #2058: a position every edit begins after is mapped without a look at its line, to exactly
+        /// where reading it off its line (the only path before #2058) puts it, for any raw column past
+        /// it, gravity or multi-byte text.
+        #[test]
+        fn a_position_before_every_edit_maps_as_its_line_says(
+            text in proptest::collection::vec(proptest::sample::select(vec!["a", " ", "\n", "é"]), 0..30),
+            raw in proptest::collection::vec((0usize..48, 0usize..6, proptest::collection::vec(
+                proptest::sample::select(b"xy\n".to_vec()), 0..4)), 0..4),
+            o in 0usize..48,
+            past in 0usize..3,
+        ) {
+            let text = text.concat().into_bytes();
+            let mut edits = Vec::new();
+            let mut at = 0;
+            let mut cuts: Vec<(usize, usize, Vec<u8>)> = raw
+                .into_iter()
+                .map(|(p, d, ins)| (crate::motion::snap(&text, p.min(text.len())), d, ins))
+                .collect();
+            cuts.sort_by_key(|c| c.0);
+            for (p, d, ins) in cuts {
+                if p < at {
+                    continue;
+                }
+                let d = crate::motion::snap(&text, p + d.min(text.len() - p)) - p;
+                edits.push(Edit::replace(BytePos(p), d, ins));
+                at = p + d + 1;
+            }
+            let list = EditList::new(edits).expect("disjoint and sorted");
+            let new = list.apply_to(&text);
+            let map = LineMap::new(&text, &new, &list);
+            let o = o.min(text.len());
+            for g in [LineGravity::Keep, LineGravity::Drop, LineGravity::Cursor] {
+                proptest::prop_assert_eq!(map.map_col(o, past, g), map.map_col_scanned(o, past, g));
             }
         }
     }

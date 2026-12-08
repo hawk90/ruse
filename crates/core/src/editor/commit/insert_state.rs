@@ -72,6 +72,7 @@ pub(super) fn set_insert_state(
     linewise_change: bool,
     entry_text: &[u8],
     entry_cursor: usize,
+    same: usize,
 ) {
     // Maintain the auto-indent-pending flag (read by `EnterNormal` for `<Esc>` autoindent cleanup): a
     // tree-suggested open sets it; typing a non-blank clears it; any Insert entry/exit resets it so it
@@ -84,7 +85,14 @@ pub(super) fn set_insert_state(
         }
         _ if linewise_change => st.view.auto_indent_pending = only_indent_before_caret(st),
         // A caret key off the line ends it (nvim's `start_arrow`).
-        _ if left_line(entry_text, entry_cursor, st.doc.bytes(), st.view.cursor) => {
+        _ if left_line(
+            entry_text,
+            entry_cursor,
+            st.doc.bytes(),
+            st.view.cursor,
+            same,
+        ) =>
+        {
             st.view.auto_indent_pending = false;
         }
         // Typing anything keeps the indent (nvim clears `did_ai` on a typed blank too).
@@ -124,19 +132,32 @@ pub(super) fn set_insert_state(
     };
 }
 
-/// Whether the cursor left its line: `line_start(after, cur) != line_start(before, entry)`. On an unchanged
-/// buffer that is a `\n` between the two positions, which costs the distance moved, not the line (#1231).
-fn left_line(before: &[u8], entry: usize, after: &[u8], cur: usize) -> bool {
+/// Whether the cursor left its line: `line_start(after, cur) != line_start(before, entry)`. The first
+/// `same` bytes of the two buffers are known to be equal (an unchanged buffer is equal throughout); when
+/// both positions lie past them, a `\n` between the nearer one and each position decides, which costs the
+/// distance moved, not the line (#1231). A key typed on a long line so scans one char, not the line twice
+/// (#2058).
+fn left_line(before: &[u8], entry: usize, after: &[u8], cur: usize, same: usize) -> bool {
     // `before` is held for the whole command, so an equal data pointer is the same, unchanged buffer.
-    if std::ptr::eq(before.as_ptr(), after.as_ptr()) && before.len() == after.len() {
-        let (lo, hi) = (
-            entry.min(cur).min(after.len()),
-            entry.max(cur).min(after.len()),
-        );
-        after[lo..hi].contains(&b'\n')
+    let same = if std::ptr::eq(before.as_ptr(), after.as_ptr()) && before.len() == after.len() {
+        after.len()
     } else {
-        line_start(after, cur) != line_start(before, entry)
+        same.min(before.len()).min(after.len())
+    };
+    let (entry, cur) = (entry.min(before.len()), cur.min(after.len()));
+    let lo = entry.min(cur);
+    if lo <= same {
+        // Both line starts are the shared one at or before `lo`, unless a `\n` comes after it.
+        let moved_before = before[lo..entry].contains(&b'\n');
+        let moved_after = after[lo..cur].contains(&b'\n');
+        if moved_before != moved_after {
+            return true;
+        }
+        if !moved_before {
+            return false;
+        }
     }
+    line_start(after, cur) != line_start(before, entry)
 }
 
 /// Whether the caret sits after nothing but a non-empty indent on its line (an autoindent's leftover).
@@ -249,6 +270,39 @@ pub(super) fn select_replace_start(
     if !st.view.keep_jumps {
         if let Some(dot) = st.view.changes.last_mut() {
             *dot = at;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::left_line;
+    use crate::motion::line_start;
+
+    proptest::proptest! {
+        /// #2058: what the shared prefix tells (`same`, the first edit's start) decides as the two line
+        /// scans do, for any edit and any positions before and after it; an unchanged buffer too.
+        #[test]
+        fn left_line_with_a_shared_prefix_reads_as_the_line_scans(
+            before in proptest::collection::vec(proptest::sample::select(b"ab\n".to_vec()), 0..24),
+            pos in 0usize..24,
+            del in 0usize..6,
+            ins in proptest::collection::vec(proptest::sample::select(b"xy\n".to_vec()), 0..6),
+            entry in 0usize..30,
+            cur in 0usize..30,
+        ) {
+            let pos = pos.min(before.len());
+            let del = del.min(before.len() - pos);
+            let mut after = before[..pos].to_vec();
+            after.extend_from_slice(&ins);
+            after.extend_from_slice(&before[pos + del..]);
+            let (entry, cur) = (entry.min(before.len()), cur.min(after.len()));
+            let want = line_start(&after, cur) != line_start(&before, entry);
+            proptest::prop_assert_eq!(left_line(&before, entry, &after, cur, pos), want);
+            proptest::prop_assert_eq!(left_line(&before, entry, &after, cur, 0), want);
+            let cur = cur.min(before.len());
+            let unchanged = line_start(&before, cur) != line_start(&before, entry);
+            proptest::prop_assert_eq!(left_line(&before, entry, &before, cur, 0), unchanged);
         }
     }
 }

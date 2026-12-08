@@ -429,3 +429,19 @@ fn a_counted_insert_with_an_empty_register_splice_is_one_undo_step() {
     h.keys("u");
     assert_eq!(h.text(), "abc");
 }
+
+/// #2058: a counted insert whose body is not plain text replays key by key on one growing line; the line
+/// bookkeeping no longer rescans that line per key, and the text, caret, `'[` and undo come out as nvim
+/// v0.12.7 leaves them (`l300ia<C-r>9b<Esc>` on `cd`: caret col 601, `` `[ `` col 2, one undo step).
+#[test]
+fn a_counted_non_literal_insert_on_one_line_types_every_repeat() {
+    let mut h = Headless::vim("cd\n");
+    h.keys("l300ia<C-r>9b<Esc>");
+    let body = "ab".repeat(300);
+    assert_eq!(h.text(), format!("c{body}d\n"));
+    assert_eq!(h.cursor(), 600);
+    h.keys("`[");
+    assert_eq!(h.cursor(), 1);
+    h.keys("u");
+    assert_eq!(h.text(), "cd\n");
+}
