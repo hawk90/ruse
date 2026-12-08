@@ -25,16 +25,89 @@ pub(crate) fn run(
     let _ = event::poll(std::time::Duration::ZERO);
     crate::signals::install();
 
-    let Some(Opening {
-        recovered,
-        read_only,
-        status,
-        fmt,
-    }) = ask_recovery(&mut out, offer, path.as_deref(), &disk, fmt)?
-    else {
+    let Some(opening) = ask_recovery(&mut out, offer, path.as_deref(), &disk, fmt)? else {
         // The journal stays for the next start.
         return Ok(());
     };
+    let Started {
+        mut s,
+        osc52,
+        mut painter,
+        boot_armed,
+    } = start_session(
+        &guard,
+        StartArgs {
+            path,
+            raw,
+            disk,
+            opening,
+            read_only_mode,
+            safe_mode,
+            binary,
+        },
+    );
+    run_frames(
+        &mut s,
+        &mut out,
+        &guard,
+        &mut painter,
+        osc52.as_ref(),
+        boot_armed,
+    )?;
+    // A normal quit lets every buffer's unsaved changes go (#862): `:q` only gets here with none, and
+    // `:q!` / `:qa!` / `:cq` discard them on purpose. nvim deletes its swap files on each of these exits, so
+    // the next start offers nothing. A signal ends the loop without `quit`, and its journals are kept.
+    if s.ed.quit && crate::signals::pending().is_none() {
+        s.discard_journals();
+    }
+    // A copy made by the key that quit (`"+yy:q` in one mapping) still reaches the terminal.
+    if let Some(q) = &osc52 {
+        q.flush_to(&mut out);
+    }
+    painter.clear_images(&mut out);
+    Ok(())
+}
+
+/// What [`start_session`] starts from: `run`'s arguments, the start file's bytes on disk and how the
+/// recovery prompt was answered.
+struct StartArgs {
+    path: Option<PathBuf>,
+    raw: Vec<u8>,
+    disk: Vec<u8>,
+    opening: Opening,
+    read_only_mode: bool,
+    safe_mode: bool,
+    binary: bool,
+}
+
+/// The session [`start_session`] made, ready for its first frame.
+struct Started {
+    s: Session,
+    /// The OSC 52 sequence a clipboard write leaves for the terminal (#625), when the clipboard has one.
+    osc52: Option<crate::clipboard::Osc52Out>,
+    painter: Painter,
+    /// The config boot record, cleared once the first frame is drawn (`config::boot`).
+    boot_armed: Option<crate::config::boot::BootRecord>,
+}
+
+/// The start-up after the recovery prompt: the config, the session over the start buffer, the clipboard,
+/// the interrupt check and the painter.
+fn start_session(guard: &TermGuard, args: StartArgs) -> Started {
+    let StartArgs {
+        path,
+        raw,
+        disk,
+        opening:
+            Opening {
+                recovered,
+                read_only,
+                status,
+                fmt,
+            },
+        read_only_mode,
+        safe_mode,
+        binary,
+    } = args;
     let initial = disk;
 
     let Startup {
@@ -42,7 +115,7 @@ pub(crate) fn run(
         config,
         config_paths,
         boot_record,
-        mut boot_armed,
+        boot_armed,
         status,
         profile,
         trusted,
@@ -96,14 +169,31 @@ pub(crate) fn run(
     // CTRL-C (`C-g` in Emacs) interrupts a long command: the core's checkpoints poll the terminal (#898).
     crate::breakcheck::install(profile == "emacs");
 
-    let mut painter = Painter::new(&guard);
+    let painter = Painter::new(guard);
     s.image_rows = painter.image_rows;
     // A start that crashes after loading the config and before its first frame, on demand: the crash
     // loop safe mode detects, for the end-to-end test (`tests/pty_config_safe.rs`).
     if std::env::var_os("RUSE_TEST_CRASH_BEFORE_FIRST_FRAME").is_some() {
         std::process::abort();
     }
+    Started {
+        s,
+        osc52,
+        painter,
+        boot_armed,
+    }
+}
 
+/// The frames until the session quits or a signal ends it: one pass per key, each a pre-frame, a paint
+/// when one is due, the post-render and the key read.
+fn run_frames(
+    s: &mut Session,
+    out: &mut io::Stdout,
+    guard: &TermGuard,
+    painter: &mut Painter,
+    osc52: Option<&crate::clipboard::Osc52Out>,
+    mut boot_armed: Option<crate::config::boot::BootRecord>,
+) -> io::Result<()> {
     while !s.ed.quit {
         // SIGTERM / SIGHUP (#857): end the session; the caller journals every modified buffer and the
         // guard restores the terminal. The handler's wake-up lands here via a resize event.
@@ -114,15 +204,15 @@ pub(crate) fn run(
         // `'autowrite'`, not even under `'autowriteall'`, #1908; its handler wakes the loop with a resize event; `|` takes both): stopped until the
         // shell's `fg`, then a full repaint at the current size. As in nvim, files are not checked on resume.
         if std::mem::take(&mut s.suspend) | crate::signals::take_stop_request() {
-            painter.suspend(&mut out, &guard)?;
+            painter.suspend(out, guard)?;
             // nvim's resume redraws an empty message line; an error stays.
             if !s.ed.status.is_error() {
                 s.ed.status.clear();
             }
         }
         // A clipboard write since the last pass goes out before the frame, never inside it (#625).
-        if let Some(q) = &osc52 {
-            q.flush_to(&mut out);
+        if let Some(q) = osc52 {
+            q.flush_to(out);
         }
         let (cols, term_rows) = ct_terminal::size().unwrap_or((80, 24));
         s.idle_disk_check();
@@ -131,7 +221,7 @@ pub(crate) fn run(
         let paints = painter.due(s.replaying());
         let frame = s.pre_frame_for(cols, term_rows, paints);
         if paints {
-            painter.paint(&mut out, &mut s, &frame)?;
+            painter.paint(out, s, &frame)?;
         }
         s.post_render(&frame);
         // The first frame is drawn: the config booted, so this start is no crash (`config::boot`).
@@ -140,7 +230,7 @@ pub(crate) fn run(
         }
         #[cfg(debug_assertions)]
         crate::log::debug_panic_if_requested();
-        let Some((raw_key, from_replay)) = next_key(&mut s, &frame)? else {
+        let Some((raw_key, from_replay)) = next_key(s, &frame)? else {
             continue;
         };
         if raw_key.kind != KeyEventKind::Release && s.answer_prompt(raw_key) {
@@ -148,17 +238,6 @@ pub(crate) fn run(
         }
         s.on_key(raw_key, from_replay, &frame);
     }
-    // A normal quit lets every buffer's unsaved changes go (#862): `:q` only gets here with none, and
-    // `:q!` / `:qa!` / `:cq` discard them on purpose. nvim deletes its swap files on each of these exits, so
-    // the next start offers nothing. A signal ends the loop without `quit`, and its journals are kept.
-    if s.ed.quit && crate::signals::pending().is_none() {
-        s.discard_journals();
-    }
-    // A copy made by the key that quit (`"+yy:q` in one mapping) still reaches the terminal.
-    if let Some(q) = &osc52 {
-        q.flush_to(&mut out);
-    }
-    painter.clear_images(&mut out);
     Ok(())
 }
 
