@@ -301,6 +301,9 @@ impl IndentConfig {
         if no_si {
             si.did_si = false;
         }
+        // nvim accepts a 'shiftwidth' up to `i32::MAX`; the width is clamped to the put ceiling as every
+        // other indent path's is (#1917).
+        let newindent = newindent.min(MAX_PUT_BYTES);
         let ws = if self.copyindent {
             let old = &saved[..indent_cols(saved, ts).1];
             self.keeping(old, newindent)
@@ -493,6 +496,35 @@ mod tests {
         assert_eq!(c.shifted(6, 1, true), 4);
         let plain = cfg(|_| {});
         assert_eq!(plain.shifted(3, 1, false), 7);
+    }
+
+    /// #1917: under `'smartindent'` a line opened after a `{` or a `'cinwords'` keyword takes one more
+    /// shiftwidth; at the largest `'shiftwidth'` nvim accepts (`i32::MAX`) that width is clamped to the
+    /// put ceiling, as every other indent path's is, instead of a 2 GiB line. `o` and `<CR>` (a split
+    /// before the line end), `'copyindent'` and a tab style all stay bounded.
+    #[test]
+    fn smartindent_open_under_the_largest_shiftwidth_is_clamped_to_the_ceiling() {
+        let sw = usize::try_from(i32::MAX).unwrap();
+        for (copyindent, style) in [(false, IndentStyle::Space), (true, IndentStyle::Tab)] {
+            let c = cfg(|c| {
+                c.smartindent = true;
+                c.copyindent = copyindent;
+                c.style = style;
+                c.shift_width = sw;
+            });
+            for (b, end) in [(&b"  {\n"[..], 3), (b"if x\n", 4), (b"  {}\n", 3)] {
+                let (ws, si) = c.open_indent(b, 0, end, true, DEFAULT_CINWORDS);
+                if style == IndentStyle::Space {
+                    assert_eq!(ws.len(), MAX_PUT_BYTES, "{b:?}");
+                } else {
+                    // Tabs to the stops: the same columns in fewer bytes.
+                    let tabs = ws.iter().filter(|&&x| x == b'\t').count();
+                    let cols = tabs * c.tab_width + (ws.len() - tabs);
+                    assert!(cols.abs_diff(MAX_PUT_BYTES) < c.tab_width, "{b:?}");
+                }
+                assert!(si.can_si);
+            }
+        }
     }
 
     #[test]
