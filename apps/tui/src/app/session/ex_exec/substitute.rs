@@ -117,6 +117,25 @@ impl Session {
         self.end_substitute(&run);
     }
 
+    /// `g&`: nvim's `:%s//~/&` (#1942). The pattern is the last SEARCH pattern, not the last `:s` one:
+    /// after `:s/a/X/` and `/c`, `g&` replaces `c`. It keeps the previous replacement and every stored
+    /// flag, and becomes the substitute pattern a later `&` repeats. With no `:s` before, the
+    /// replacement is empty (`~` of nothing) and the flags are the defaults; with no search, `E35`.
+    pub(in crate::app::session) fn repeat_substitute_last_search(&mut self) {
+        let Some(pattern) = self.engine.last_search().map(str::to_owned) else {
+            self.ed.status.error(super::super::E35);
+            return;
+        };
+        let last = self.last_substitute.get_or_insert_with(|| LastSubstitute {
+            pattern: String::new(),
+            replacement: String::new(),
+            flags: SubFlags::default(),
+            ending: SubEnding::default(),
+        });
+        last.pattern = pattern;
+        self.ex_repeat_substitute(SubRange::WholeFile, None);
+    }
+
     /// `{count}&`: repeat the last `:s` on the cursor's line and the `count - 1` after it, KEEPING its
     /// flags. nvim's default mapping is `nnoremap & :&&<CR>` (`:help &-default`), so `{count}&` is
     /// `:.,.+{count-1}&&` and `j&` after `:s/a/b/g` replaces every match. A range past the last line is
