@@ -226301,6 +226301,817 @@
         "failed": false,
         "mode": "n"
       }
+    },
+    {
+      "name": "fdi_jump_two_levels",
+      "lines": [
+        "a",
+        "    b",
+        "    c",
+        "d"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>",
+      "expect": {
+        "text": [
+          "a",
+          "    b",
+          "    c",
+          "d"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            3,
+            2
+          ],
+          [
+            2,
+            3,
+            2
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fdi_jump_zo_opens_outer_only",
+      "lines": [
+        "a",
+        "    b",
+        "    c",
+        "d"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>2Gzo",
+      "expect": {
+        "text": [
+          "a",
+          "    b",
+          "    c",
+          "d"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            3,
+            2
+          ],
+          [
+            2,
+            3,
+            2
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fdi_jump_zozo_opens_both",
+      "lines": [
+        "a",
+        "    b",
+        "    c",
+        "d"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>2Gzozo",
+      "expect": {
+        "text": [
+          "a",
+          "    b",
+          "    c",
+          "d"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fdi_jump_zR_zm",
+      "lines": [
+        "a",
+        "    b",
+        "    c",
+        "d"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>zRzm",
+      "expect": {
+        "text": [
+          "a",
+          "    b",
+          "    c",
+          "d"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            2,
+            3,
+            2
+          ],
+          [
+            2,
+            3,
+            2
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fdi_jump_mixed_zo_zo",
+      "lines": [
+        "a",
+        "  b",
+        "      c",
+        "      d",
+        "  e",
+        "f"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>2Gzo3Gzo",
+      "expect": {
+        "text": [
+          "a",
+          "  b",
+          "      c",
+          "      d",
+          "  e",
+          "f"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            3,
+            4,
+            3
+          ],
+          [
+            3,
+            4,
+            3
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fdi_jump_mixed_zR_zm",
+      "lines": [
+        "a",
+        "  b",
+        "      c",
+        "      d",
+        "  e",
+        "f"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>zRzm",
+      "expect": {
+        "text": [
+          "a",
+          "  b",
+          "      c",
+          "      d",
+          "  e",
+          "f"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            3,
+            4,
+            3
+          ],
+          [
+            3,
+            4,
+            3
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fdi_jump_zj_once",
+      "lines": [
+        "a",
+        "b",
+        "    c",
+        "    d",
+        "e",
+        "  f",
+        "  g"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>zRggzj",
+      "expect": {
+        "text": [
+          "a",
+          "b",
+          "    c",
+          "    d",
+          "e",
+          "  f",
+          "  g"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fdi_jump_zj_twice",
+      "lines": [
+        "a",
+        "b",
+        "    c",
+        "    d",
+        "e",
+        "  f",
+        "  g"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>zRggzjzj",
+      "expect": {
+        "text": [
+          "a",
+          "b",
+          "    c",
+          "    d",
+          "e",
+          "  f",
+          "  g"
+        ],
+        "cursor": [
+          6,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fdi_jump_zk_back",
+      "lines": [
+        "a",
+        "b",
+        "    c",
+        "    d",
+        "e",
+        "  f",
+        "  g"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>zRGzk",
+      "expect": {
+        "text": [
+          "a",
+          "b",
+          "    c",
+          "    d",
+          "e",
+          "  f",
+          "  g"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            1
+          ],
+          [
+            -1,
+            -1,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fdi_jump_open_insert_above",
+      "lines": [
+        "x",
+        "a",
+        "    b",
+        "    c",
+        "    d",
+        "e"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>3GzozoggOnew<Esc>",
+      "expect": {
+        "text": [
+          "new",
+          "x",
+          "a",
+          "    b",
+          "    c",
+          "    d",
+          "e"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fdi_jump_open_once_insert_above",
+      "lines": [
+        "x",
+        "a",
+        "    b",
+        "    c",
+        "    d",
+        "e"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>3GzoggOnew<Esc>",
+      "expect": {
+        "text": [
+          "new",
+          "x",
+          "a",
+          "    b",
+          "    c",
+          "    d",
+          "e"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            4,
+            6,
+            2
+          ],
+          [
+            4,
+            6,
+            2
+          ],
+          [
+            4,
+            6,
+            2
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "name": "fdi_jump_open_insert_inside",
+      "lines": [
+        "x",
+        "a",
+        "    b",
+        "    c",
+        "    d",
+        "e"
+      ],
+      "keys": ":set sw=2 fdm=indent<CR>3Gzozoyyp",
+      "expect": {
+        "text": [
+          "x",
+          "a",
+          "    b",
+          "    b",
+          "    c",
+          "    d",
+          "e"
+        ],
+        "cursor": [
+          4,
+          4
+        ],
+        "reg_unnamed": {
+          "text": "    b\n",
+          "type": "linewise"
+        },
+        "reg0": {
+          "text": "    b\n",
+          "type": "linewise"
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "folds": [
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            0
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            2
+          ],
+          [
+            -1,
+            -1,
+            0
+          ]
+        ]
+      }
     }
   ]
 }

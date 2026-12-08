@@ -918,6 +918,37 @@ fn both_halves_of_a_split_indent_fold_keep_its_state() {
     assert_eq!(folds_shown(&h), ["2-3o", "5-6o"]);
 }
 
+/// #2144 (with #2154): an indent that skips a level is a level-1 fold around a level-2 one on the same
+/// lines; opened with `zozo`, both stay open across an edit above or inside them. Before, the one fold
+/// had level 2, the edit renested it to level 1, and the recompute's level-2 fold found no state to keep.
+/// Expectations are nvim 0.12.7's (`i2154.jsonl`).
+#[test]
+fn an_opened_fold_over_a_skipped_level_stays_open_across_edits() {
+    let jump = |keys: &str| {
+        let mut h = Headless::vim("x\na\n    b\n    c\n    d\ne\n");
+        h.keys(":set sw=2 fdm=indent<CR>");
+        h.keys(keys);
+        h.assert_invariants();
+        h.fold_lines()
+    };
+    // `foldclosed()`, `foldclosedend()`, `foldlevel()` per line, as nvim reports them.
+    let o = |l: i64| [-1, -1, l];
+    assert_eq!(
+        jump("3GzozoggOnew<Esc>"),
+        [o(0), o(0), o(0), o(2), o(2), o(2), o(0)]
+    );
+    assert_eq!(
+        jump("3Gzozoyyp"),
+        [o(0), o(0), o(2), o(2), o(2), o(2), o(0)]
+    );
+    // One `zo` opens only the outer fold: the lines stay closed under the inner one.
+    let shut = [4, 6, 2];
+    assert_eq!(
+        jump("3GzoggOnew<Esc>"),
+        [o(0), o(0), o(0), shut, shut, shut, o(0)]
+    );
+}
+
 /// The issue's repro (RFC-0037 P3): a fold made in the split is not the first window's, so `j` there
 /// lands on line 2.
 #[test]

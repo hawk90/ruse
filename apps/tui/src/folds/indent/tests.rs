@@ -66,13 +66,21 @@ fn compute_indent_folds_foldignore_hash_is_like_blank() {
 }
 
 #[test]
-fn compute_indent_folds_level_jump_is_single_deep_fold() {
-    // A 0→2 indent jump makes ONE level-2 fold (nvim: foldclosed stays set at fdl=1, clears at fdl=2),
-    // NOT a redundant level-1 wrapper. a0/··b/··c/d0 → fold [1,2] L2.
+fn compute_indent_folds_level_jump_nests_one_fold_per_level() {
+    // #2154: a 0→2 indent jump makes a level-1 fold AROUND a level-2 one on the same lines, as nvim nests
+    // them (nvim: one `zo` leaves the lines closed, `foldlevel()` is 2). a0/··b/··c/d0 → [1,2] L1 + [1,2] L2.
     assert_eq!(
         compute_indent_folds(b"a0\n        b\n        c\nd0\n", 4, 4),
-        vec![fl(1, 2, false, 2)]
+        vec![fl(1, 2, false, 1), fl(1, 2, false, 2)]
     );
+    // A 1→3 jump inside a fold: a/·b/···c/···d/·e/f at sw=2 → [1,4] L1, [2,3] L2, [2,3] L3 (nvim levels
+    // 1,2,3; `zR` sets 'foldlevel' 3).
+    let folds = compute_indent_folds(b"a\n  b\n      c\n      d\n  e\nf\n", 2, 2);
+    assert_eq!(
+        folds,
+        vec![fl(1, 4, false, 1), fl(2, 3, false, 2), fl(2, 3, false, 3)]
+    );
+    assert_eq!(max_level(&folds), 3);
 }
 
 #[test]
@@ -107,8 +115,7 @@ fn apply_foldlevel_closes_folds_deeper_than_level() {
 #[test]
 fn max_level_reports_deepest_fold() {
     let folds = compute_indent_folds(b"a\n    b\n        c\n            d\n", 4, 4);
-    // a/·b/··c/···d → runs at depths 1,2,3 but each deeper run is a single line, so only... check:
-    // levels 1,2,3 each span [1,3],[2,3],[3,3]? d3 is lone. Ranges: [1,3]L1,[2,3]L2. max_level=2.
+    // a/·b/··c/···d → runs [1,3] L1, [2,3] L2 and the lone line [3,3], which forms no fold: max_level 2.
     assert_eq!(max_level(&folds), 2);
     assert_eq!(max_level(&[]), 0);
 }

@@ -1,0 +1,15 @@
+# #2154: under 'foldmethod' indent, an indent that jumps more than one level gets one fold per level (nvim nests a
+# level-1 fold around the level-2 one on the same lines), so one `zo` opens only the outer fold. #2144: such a
+# fold, once opened, keeps its state across an edit. `sw=2` is set in the keys for both editors.
+{"name": "fdi_jump_two_levels", "lines": ["a", "    b", "    c", "d"], "keys": ":set sw=2 fdm=indent<CR>", "folds": true}
+{"name": "fdi_jump_zo_opens_outer_only", "lines": ["a", "    b", "    c", "d"], "keys": ":set sw=2 fdm=indent<CR>2Gzo", "folds": true}
+{"name": "fdi_jump_zozo_opens_both", "lines": ["a", "    b", "    c", "d"], "keys": ":set sw=2 fdm=indent<CR>2Gzozo", "folds": true}
+{"name": "fdi_jump_zR_zm", "lines": ["a", "    b", "    c", "d"], "keys": ":set sw=2 fdm=indent<CR>zRzm", "folds": true}
+{"name": "fdi_jump_mixed_zo_zo", "lines": ["a", "  b", "      c", "      d", "  e", "f"], "keys": ":set sw=2 fdm=indent<CR>2Gzo3Gzo", "folds": true}
+{"name": "fdi_jump_mixed_zR_zm", "lines": ["a", "  b", "      c", "      d", "  e", "f"], "keys": ":set sw=2 fdm=indent<CR>zRzm", "folds": true}
+{"name": "fdi_jump_zj_once", "lines": ["a", "b", "    c", "    d", "e", "  f", "  g"], "keys": ":set sw=2 fdm=indent<CR>zRggzj", "folds": true}
+{"name": "fdi_jump_zj_twice", "lines": ["a", "b", "    c", "    d", "e", "  f", "  g"], "keys": ":set sw=2 fdm=indent<CR>zRggzjzj", "folds": true}
+{"name": "fdi_jump_zk_back", "lines": ["a", "b", "    c", "    d", "e", "  f", "  g"], "keys": ":set sw=2 fdm=indent<CR>zRGzk", "folds": true}
+{"name": "fdi_jump_open_insert_above", "lines": ["x", "a", "    b", "    c", "    d", "e"], "keys": ":set sw=2 fdm=indent<CR>3GzozoggOnew<Esc>", "folds": true}
+{"name": "fdi_jump_open_once_insert_above", "lines": ["x", "a", "    b", "    c", "    d", "e"], "keys": ":set sw=2 fdm=indent<CR>3GzoggOnew<Esc>", "folds": true}
+{"name": "fdi_jump_open_insert_inside", "lines": ["x", "a", "    b", "    c", "    d", "e"], "keys": ":set sw=2 fdm=indent<CR>3Gzozoyyp", "folds": true}
