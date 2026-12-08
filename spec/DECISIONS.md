@@ -1279,6 +1279,8 @@ related:
   restores the overlay.
 - **Re-evaluate if:** a layout tree lands; a second docked window is proposed; a language server times out a
   deferred `workspace/applyEdit` (then apply edits by `DocumentId`).
+- **Amended 2026-12-09 (RFC-0040 accepted, D-081).** The buffer kind is `BufferKind::NoFile` (nvim's
+  `'buftype'` name), not `Scratch`, and the retirement is a drained list of lifecycle events, not an `Effect`.
 - Refs: [RFC-0034](../docs/rfc/accepted/RFC-0034-editable-cmdwin.md), #947, D-057 (RFC-0018), D-073
   (RFC-0032), D-074 (RFC-0033), D-061 (RFC-0020), F-026, F-032.
 
@@ -1490,3 +1492,73 @@ related:
   D-019, D-034, D-039, D-042, D-063, D-078, D-079, RFC-0038, INV-QUERY-SNAPSHOT, INV-ASYNC-ORDER,
   INV-DOC-VIEW, INV-ANCHOR, CACHE-001, CACHE-002, CACHE-004, CACHE-006, C-QUERY, #970, #971, #972, #975, #778,
   #948, #1020, #1021, #942, #945, #973, #1672.
+
+## D-081 — Ids, anchors and buffer lifetimes: never-reused handles, anchor generations across a reload, drained lifecycle events, the kind on the Document · decided (design)
+- **Context:** #973, #942, #945, #949, #2074. On `80a00aee`: `DocumentId` and `ViewId` are public-field indexes
+  that are never reused (the arenas only grow), and `DocumentId` is the buffer number users type; nvim v0.12.7
+  never reuses buffer numbers, window ids or extmark ids either. A retired View keeps a 4,984-byte slot (10,000
+  split/close cycles: 2.7 → 54 MB), and every `:bd` leaks a hidden View that each later command pins (1,000
+  `:bd`: a motion 0.8 µs → 278-427 µs). `Document::replacing` (`:e!`, terminal snapshots) restarts anchor
+  generations, so an old anchor id aliases a new anchor (#2074, reproduced in the core); #2137 already forgets
+  every View's fold anchors on `:e`/`:e!`/`:find`, but terminal snapshots and `:g` stay exposed, and an aliased
+  id passed to `remove_anchors` deletes another owner's anchor. Retirement is seen by five polls; seven frontend
+  maps are never pruned and no LSP `didClose` is sent. There is no buffer kind. #942's "sorts on
+  every apply" and #949's "the doc claims v0 records the metadata" are stale. Full design and measurements:
+  [RFC-0040](../docs/rfc/accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md).
+- **Decision:**
+  - `DocumentId` and `ViewId` stay monotonic and never reused, with private fields; each id type declares its
+    scope (session, document, never persisted); INV-HANDLE reads "never reused in its scope, or
+    generation-checked". A source scan keeps process-local ids out of the journal, trace, LSP and remote code
+    (ID-003). The arenas hold live entries only. `remove_buffer` reuses a hidden View (RFC-0037's C2, moved
+    earlier). `WindowId` (counting from 1000, as `win_getid()`) comes with its first consumer.
+  - `AnchorStore` generations survive `Document::replacing`: every old id resolves to `None`. On any replace
+    every View on the buffer first follows and re-anchors its folds against the old Document, so the step is
+    idempotent when no re-read happens (at the call sites: in
+    `edit_reloading` before the edit, before each `replace_snapshot`), then forgets its dead fold anchors. On a
+    re-read, windows showing the buffer drop their
+    folds (as #2137 does); hidden Views keep the fold ranges that fit the new text and drop those past its end
+    (nvim F1, F2), and the kept ranges are re-anchored at the replace so they keep following edits (RFC-0037
+    Q2). This narrows #2137, which drops hidden Views' folds too. On a terminal snapshot every View keeps the
+    ranges that fit, shifted up by the dropped lines like the cursor. The drained `Replaced` event can carry
+    only the after-replace steps; the follow stays before the replace.
+  - The workspace records `Lifecycle` events (`BufferWiped`, `ViewRetired`, `Replaced { reason }`); the frontend
+    drains them once per pass, prunes every id-keyed map in one place, asserts in debug builds that none holds a
+    retired id, and (v0.2.14) sends LSP `didClose`, and close-and-reopen on `:e!`. This is RFC-0034's
+    "retirement Effect".
+  - `BufferKind` is a `Document` field with nvim `'buftype'` names (`Normal`, `NoFile`, `Terminal`; more with
+    consumers); the snapshot copies it (RFC-0039 slice 6). The listed bit stays on the buffer list; "hidden" is
+    derived, not stored.
+  - Anchors get frontend-allocated namespaces (`AnchorNs(u16)` in the slot, no memory cost), with per-namespace
+    counts and clear, as nvim's extmark namespaces. The resolve trace is deferred.
+  - The transaction id is `(DocumentId, result Revision)`. A session-local `Cause` from the frontend is stamped
+    on each change entry and logged at `debug` with the frame that shows it; nothing is persisted, the core reads
+    no clock, and persistence §6's idle undo break is removed (nvim has none).
+- **Accepted by the maintainer 2026-12-09**; its open questions were decided by the lead under the maintainer's
+  delegation, each as recommended:
+  Q1 `WindowId` comes with its first consumer (#2079); Q2 live-only arenas in v0.2.13 if time allows, else
+  v0.2.14; Q3 C2 moves into slice 2; Q4 anchors are retired on a reload, not kept clamped; Q5 the `:e!` fold rule
+  as proposed (shown windows drop, hidden Views keep the ranges that fit); Q6 `'buftype'` names (`NoFile`); Q7 a
+  drained list, not an `Effect`; Q8 `Cause` is not persisted in RJ01; Q9 the resolve trace is deferred; Q10
+  `:bd`/`:bunload`/`'bufhidden'` parity is a next-milestone follow-up issue. Order: RFC-0039's slice 4 (D-080)
+  lands after slices 1 and 6 here; slice 3 lands with RFC-0039's slice 6; slice 2 before RFC-0038's slice 1
+  (D-079) where possible.
+- **Rollout:** v0.2.13: slice 1 anchor generations across a reload and the `:e!` fold rule (#2074,
+  ships alone); slice 2 lifecycle events, one prune pass, the `:bd` View leak (#945); slice 3 `BufferKind` (#945);
+  slice 4 id scopes and privacy (closes #973; its `WindowId` part moves to #2079); slice 5 live-only arenas (#973, or v0.2.14). v0.2.14: slice 6 anchor
+  namespaces (#942); slice 7 `Cause` and the log chain (#949). Follow-ups: `:e!` undoable under `'undoreload'`;
+  `:bdelete`/`:bunload` keep the number and unload.
+- **Amends:** D-075's wording (`Scratch` → `NoFile`; the retirement `Effect` → a drained list); INV-HANDLE; and
+  the texts that call `DocumentId`/`ViewId`/`WindowId` generation-checked, listed in RFC-0040 § Texts amended:
+  accepted RFC-0002, RFC-0008, RFC-0010, RFC-0018 and RFC-0037; `view-window-workspace.md` (INV-HANDLE, the
+  `Generational` sketch and its uses); `stability-and-observability.md` `:49`, `:160`, `:342`;
+  `anchor-store.md:82`; `query-and-snapshot.md:124` and its `DocumentSnapshot` sketch; `buffer-arena-and-global-state.md:69`, `:310`; `spec/ARCHITECTURE.md:62`.
+- **Depends on:** nothing. RFC-0039 (D-080) slice 6 and its `Gone` rule, and RFC-0038 (D-079) lane and
+  view-task cancellation, read this
+  decision's kind, events and never-reused ids.
+- **Re-evaluate if:** an id must cross a process boundary (then a persistent `ResourceId`, RFC-0008); live Views
+  or buffers reach thousands; an anchor owner needs positions kept across a reload; persistent undo or an audit
+  trail is designed; an LSP edit spans several transactions in one document.
+- Refs: [RFC-0040](../docs/rfc/accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md), D-001, D-002, D-003,
+  D-023, D-039, D-040, D-057, D-063, D-064, D-075, D-078, RFC-0008, RFC-0018, RFC-0034, RFC-0037, INV-HANDLE,
+  INV-ANCHOR, INV-BUFFER-KIND, INV-DOC-VIEW, INV-ASYNC-ORDER, INV-ORIGIN, ID-001, ID-002, ID-003, CORE-14, #973,
+  #942, #945, #949, #2074, #2079, #2137, #2077, #947, #951.

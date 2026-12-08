@@ -6,8 +6,8 @@ summary: >
   The Document is the sole owner of text bytes + revision; it never knows about a View, Window, or
   File. This RFC locks that ownership split (INV-DOC-VIEW, D-003), typed coordinates that are never a
   bare usize and the layer responsible for converting between them (INV-POS-TYPED), anchors with
-  affinity/gravity as the only long-lived positions (INV-ANCHOR, D-023), generation-checked typed
-  handles instead of long-lived references (INV-HANDLE), the ResourceId/DocumentId/WorkspacePath
+  affinity/gravity as the only long-lived positions (INV-ANCHOR, D-023), never-reused or generation-checked
+  typed handles (D-081) instead of long-lived references (INV-HANDLE), the ResourceId/DocumentId/WorkspacePath
   identity split (rename/symlink/unsaved/remote/read-only/virtual), buffer KIND as the selector of the
   mutation contract (INV-BUFFER-KIND), encoding/line-endings kept off the document data model, and
   large-file/degraded mode as a distinct profile rather than a slow normal mode. It defers no new
@@ -45,7 +45,8 @@ grapheme, UTF-16 column, or screen cell — never a bare `usize` (**INV-POS-TYPE
 units is an explicit, owned responsibility, not an implicit cast. Positions that must **survive edits**
 (cursors, marks, diagnostics, decorations) are **anchors** with affinity/gravity, never stored raw
 offsets (**INV-ANCHOR**, **D-023**). Everything held across time — a Document, a View, a Snapshot — is
-referred to by a **generation-checked typed handle**, never a long-lived reference (**INV-HANDLE**).
+referred to by a **typed handle that is never reused or is generation-checked** (D-081), never a long-lived
+reference (**INV-HANDLE**).
 Document identity is split three ways — `DocumentId` (in-memory buffer), `ResourceId` (the thing it is
 of, if any), `WorkspacePath` (typed location) — so rename, symlink, unsaved, remote, read-only, and
 virtual documents all have coherent identity. A Document's **kind** selects its mutation contract
@@ -80,9 +81,9 @@ breaks all five. This RFC fixes the shape so they cannot.
 
 From a command or plugin author's view:
 
-- You never hold a `Document`. You hold a **`DocumentId`** (a typed, generation-checked handle) and ask
-  the workspace for a **`Snapshot`** at a revision to read (INV-QUERY-SNAPSHOT). Using a handle whose
-  generation was freed is an *invariant violation*, not an error (INV-HANDLE) — it means you kept a
+- You never hold a `Document`. You hold a **`DocumentId`** (a typed handle, never reused, D-081) and ask
+  the workspace for a **`Snapshot`** at a revision to read (INV-QUERY-SNAPSHOT). Using a handle that was
+  retired is an *invariant violation*, not an error (INV-HANDLE) — it means you kept a
   handle past its lifetime.
 - Your cursor, selection, and viewport are **View** state, addressed by a **`ViewId`**. Two views of
   one `DocumentId` scroll and select independently; editing through either advances the *one* shared
@@ -251,9 +252,9 @@ This RFC depends on and enforces these registry invariants (defined in
   coordinates are never an untyped `usize`; conversion is explicit. (§2)
 - **INV-ANCHOR** — Long-lived positions are anchors with affinity/gravity that survive edits, never
   raw offsets; anchor update cost is not `O(anchors × edits)`. (§3)
-- **INV-HANDLE** — Long-lived references are generation-checked typed handles (`DocumentId`, `ViewId`,
-  anchor ids, snapshot ids), never raw pointers/offsets; a freed-generation handle is an assert, not
-  an error. (§1, §3, §4, Guide)
+- **INV-HANDLE** — Long-lived references are typed handles never reused in their scope or generation-checked
+  (`DocumentId`, `ViewId`, anchor ids, snapshot ids; D-081), never raw pointers/offsets; a retired handle is an
+  assert, not an error. (§1, §3, §4, Guide)
 - **INV-BUFFER-KIND** — A buffer's kind (editable / read-only / generated / streaming / interactive)
   selects the mutation contract; non-editable kinds are an explicit exception to INV-TXN/INV-UNDO. (§5, §7)
 
@@ -267,7 +268,7 @@ snapshots, §2/§3, Guide), **INV-REMOTE-FIRST** (typed `WorkspacePath`, §4), *
 - **Stale coordinate used across an edit:** a typed coordinate resolved against an old snapshot is
   simply that snapshot's fact; code that must track across edits uses an anchor (§3). Misuse surfaces
   as a typed range error at preflight (RFC-0007 §5), never silent corruption.
-- **Freed-generation handle** (`DocumentId`/`ViewId`/anchor id from a closed buffer): an **invariant
+- **Retired handle** (`DocumentId`/`ViewId`/anchor id from a closed buffer; D-081): an **invariant
   violation** (INV-HANDLE), not an error — fail-fast to recovery snapshot + safe shutdown
   (INV-FAIL-BOUNDED), because it means a lifetime bug.
 - **Identity ambiguity** (two paths to one resource, rename race): resolved to one canonical

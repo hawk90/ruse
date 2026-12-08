@@ -79,7 +79,7 @@ local terms:
 ## Invariants
 
 Depends on (does not restate): **INV-ANCHOR** (long-lived positions are anchors with affinity/gravity; cost
-not O(anchors × edits)), **INV-POS-TYPED** (typed coordinates), **INV-HANDLE** (generation-checked handles),
+not O(anchors × edits)), **INV-POS-TYPED** (typed coordinates), **INV-HANDLE** (handles never reused in their scope or generation-checked, D-081; `AnchorId` is generation-checked),
 **INV-TXN** (mutation via Transaction), **INV-QUERY-SNAPSHOT** (reads are snapshots). Guards it enables:
 TEXT-4/5/6, PERF-6.
 

@@ -103,7 +103,7 @@ CommandRequest," which is why kind is a first-class property and not cosmetic.
 
 **Ownership** ([ARCH-OWN-001](../../../spec/ARCHITECTURE.md)). Document owns text/encoding/revision and
 never references a View (INV-DOC-VIEW). View owns view-local state. References across the boundary are
-typed, generation-checked handles (INV-HANDLE), never raw pointers or offsets.
+typed handles, never reused or generation-checked (INV-HANDLE, D-081), never raw pointers or offsets.
 
 **Write-back is CQRS-shaped.** An interactive view's read side is `Query → immutable snapshot/DTO`
 (INV-QUERY-SNAPSHOT) — the view renders from a snapshot of domain state (the Git index, the filesystem
@@ -147,7 +147,7 @@ Also relied upon: INV-HANDLE, INV-QUERY-SNAPSHOT, INV-ORIGIN, INV-ASYNC-ORDER, I
 ## Failure modes & Recovery
 
 - **Stale write-back** — a CommandRequest computed against an outdated snapshot: rejected at preflight
-  on revision/generation mismatch (INV-ASYNC-ORDER, INV-HANDLE); the view re-queries and re-renders.
+  on a revision mismatch or a retired handle (INV-ASYNC-ORDER, INV-HANDLE, D-081); the view re-queries and re-renders.
 - **Dangling view** — a closed pane leaking its Document/tasks: layout lifecycle is decoupled from view
   lifecycle; closing a View releases its handles and cancels its scheduler tasks.
 - **Service failure mid-write-back** — e.g. `git stage` fails: typed error (INV-ERR-CLASS), no partial

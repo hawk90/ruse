@@ -86,7 +86,7 @@ right one is the whole discipline:
 
 - **Something that can never happen if the code is correct** — an undo node with a missing parent, a
   duplicate `DocumentId`, a revision that failed to increase, a delete range outside the document, a
-  freed-generation handle. That is an **invariant violation**: `debug_assert!` / panic, not an error.
+  retired or freed-generation handle (D-081). That is an **invariant violation**: `debug_assert!` / panic, not an error.
   Swallowing it is forbidden.
 - **Something that plausibly happens because of the user or environment** — file not found,
   permission denied, bad encoding, config parse failure, an SSH drop, an LSP crash. That is a **typed
@@ -188,7 +188,7 @@ errors**.
 ### 7. Fail-fast vs graceful degradation (INV-FAIL-BOUNDED, INV-CAP-DEGRADE)
 
 These are not opposites — they apply to different classes. **Fail-fast** for internal bad state
-(undo-history corruption, invalid transaction ordering, impossible handle generation): detect and
+(undo-history corruption, invalid transaction ordering, a retired or impossible handle, D-081): detect and
 stop immediately → save a recovery file → produce a diagnostic snapshot → safe shutdown or restart.
 A dedicated minimal **crash path** on fatal invariant failure depends less on allocation/locks
 (design-req §11). **Graceful degradation** for external feature failure: lower the feature level
@@ -251,7 +251,7 @@ loss-safety, §9 — owned by RFC-0007).
 ## Failure modes & Recovery
 
 - **Invariant violation** (orphaned undo parent, revision did not increase, delete range outside
-  document, freed-generation handle): **fail-fast** — stop editing → recovery file/journal →
+  document, retired or freed-generation handle, D-081): **fail-fast** — stop editing → recovery file/journal →
   diagnostic snapshot → safe shutdown, via the minimal crash path (§7, INV-FAIL-BOUNDED). Never
   swallowed as an error.
 - **Expected typed error** (file not found `DOC-001`, permission denied, concurrent modification

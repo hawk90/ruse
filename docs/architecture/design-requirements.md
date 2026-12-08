@@ -98,7 +98,8 @@ the semantic result. Remote caches sit behind a different trust boundary from lo
 
 ## 7. IDs, Generations, Time (`ID`)
 An ID's scope (process, session, workspace, global) decides where it may travel. Reusable slots carry
-generations so stale handles fail loudly. Ordering uses monotonic sequences, never the wall clock, and
+generations so stale handles fail loudly; ids that are never reused in their scope (`DocumentId`, `ViewId`,
+D-081) need none. Ordering uses monotonic sequences, never the wall clock, and
 display time is separate from timeout time.
 
 ## 8. Multi-Client & Concurrency (`MULTI`)

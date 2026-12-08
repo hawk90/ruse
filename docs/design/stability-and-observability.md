@@ -46,8 +46,8 @@ all now would be exactly the "pattern names first" over-design warned against ab
 
 **Live now (v0 code is built against this):**
 - **§0/§1 three failure classes; assert vs error.** `ruse-core` uses `debug_assert!` for internal
-  invariants (revision strictly increases, a delete range within bounds, a freed-generation handle — §1's
-  exact examples) and typed `Result` errors for expected failures (`TxnError`, `EditError`, `TraceError`,
+  invariants (revision strictly increases, a delete range within bounds, a retired or freed-generation handle — §1's
+  exact examples; D-081) and typed `Result` errors for expected failures (`TxnError`, `EditError`, `TraceError`,
   file IO). The two are never swapped (anti-pattern **STAB-2 [P0]** — swallowing an assert as an error and
   continuing on corrupted state).
 - **§2 typed, structured errors**, never `Err(String)` (anti-pattern **STAB-1**). The `ErrorReport` /
@@ -157,7 +157,8 @@ Representative invariant violations (assert, not error):
 - Revision did not increase after applying a transaction.
 - A cycle appeared in the layout tree.
 - A delete range points outside the document.
-- Internal code used a handle from an already-freed generation.
+- Internal code used a retired handle (a wiped `DocumentId`, a retired `ViewId`) or one from an already-freed
+  generation (an `AnchorId`; D-081).
 
 **Error** = a situation that can plausibly happen (user/environment): file not found, permission denied,
 encoding error, SSH drop, plugin timeout, LSP crash, external file change, config parse failure,
@@ -338,8 +339,8 @@ file → produce a diagnostic snapshot → safe shutdown or workspace restart.
 
 ## 7. Fail-Fast vs Graceful Degradation (not opposites)
 
-- **Fail-fast** for internal bad state: undo-history corruption, invalid transaction ordering, impossible
-  handle generation → detect and stop immediately.
+- **Fail-fast** for internal bad state: undo-history corruption, invalid transaction ordering, a retired or
+  impossible handle (D-081) → detect and stop immediately.
 - **Graceful degradation** for external feature failure: lower the feature level only.
 
 ```
