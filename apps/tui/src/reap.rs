@@ -63,7 +63,10 @@ const POLL: Duration = Duration::from_millis(2);
 /// A pid that is no longer ours (already reaped, here or by the kernel) is left alone. The child must lead
 /// its own group.
 pub(crate) fn signal(pid: libc::pid_t, sig: libc::c_int) {
-    if !held(pid) {
+    let held = held(pid);
+    #[cfg(test)]
+    trace::record(pid, trace::Event::Signal { sig, sent: held });
+    if !held {
         return;
     }
     // SAFETY: `pid` is our own unreaped child and leads its own process group; kill touches no memory.
@@ -76,7 +79,17 @@ pub(crate) fn signal(pid: libc::pid_t, sig: libc::c_int) {
 /// Whether `pid` is still our child and unreaped, so its pid and group id are still its own: [`peek`]
 /// answers (running or a zombie) instead of failing with `ECHILD`. Nothing is reaped.
 fn held(pid: libc::pid_t) -> bool {
-    pid > 0 && peek(pid).is_ok()
+    if pid <= 0 {
+        return false;
+    }
+    match peek(pid) {
+        Ok(_) => true,
+        Err(_e) => {
+            #[cfg(test)]
+            trace::record(pid, trace::Event::PeekFailed(_e.raw_os_error()));
+            false
+        }
+    }
 }
 
 /// Reap `pid` if it has exited, without blocking. `Ok(None)` while it runs; `Err` when it is not (or no
@@ -257,6 +270,78 @@ pub(crate) fn finish_background(limit: Duration) {
     reaper::wait_idle(limit);
 }
 
+/// Test-only record of what was done to each child (#2143): every [`signal`] (sent, or skipped because
+/// [`peek`] no longer held the pid, with its error), and the reaper thread's reap or give-up. A test waits
+/// on the end event itself instead of polling the pid against wall time, and prints the trace when the
+/// event does not come.
+#[cfg(test)]
+pub(crate) mod trace {
+    use std::process::ExitStatus;
+    use std::sync::{Condvar, Mutex, PoisonError};
+    use std::time::{Duration, Instant};
+
+    /// One thing done to a child. The fields are read only through `Debug`, in a failure message.
+    #[derive(Clone, Copy, Debug)]
+    #[allow(dead_code)]
+    pub(crate) enum Event {
+        /// [`super::signal`] ran: `sent` is false when it skipped the child as no longer held.
+        Signal { sig: libc::c_int, sent: bool },
+        /// [`super::peek`] failed (the raw OS error), so [`super::signal`] skipped the child.
+        PeekFailed(Option<i32>),
+        /// The reaper thread reaped it (`None`: it was already gone, ECHILD).
+        Reaped(Option<ExitStatus>),
+        /// The reaper thread outlived the last step and gave up on it.
+        GaveUp,
+    }
+
+    /// The events for one child, each with how long after the wait's `since` it happened.
+    pub(crate) type Trace = Vec<(Duration, Event)>;
+
+    /// Every event so far, with its pid and when it happened. Grows for the life of the test binary.
+    static LOG: Mutex<Vec<(libc::pid_t, Instant, Event)>> = Mutex::new(Vec::new());
+    /// Signalled on every new event.
+    static CHANGED: Condvar = Condvar::new();
+
+    pub(super) fn record(pid: libc::pid_t, event: Event) {
+        LOG.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((pid, Instant::now(), event));
+        CHANGED.notify_all();
+    }
+
+    /// Wait (at most `limit`) for the reaper thread to reap or give up on `pid`, counting only events at or
+    /// after `since`. Returns when the end event came (`None` when `limit` ran out first) and every event
+    /// for `pid` since `since`, for a failure message.
+    pub(crate) fn wait_end(
+        pid: libc::pid_t,
+        since: Instant,
+        limit: Duration,
+    ) -> (Option<(Instant, Event)>, Trace) {
+        let deadline = Instant::now() + limit;
+        let mut log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let mine: Vec<(Instant, Event)> = log
+                .iter()
+                .filter(|(p, at, _)| *p == pid && *at >= since)
+                .map(|&(_, at, e)| (at, e))
+                .collect();
+            let end = mine
+                .iter()
+                .copied()
+                .find(|(_, e)| matches!(e, Event::Reaped(_) | Event::GaveUp));
+            let left = deadline.saturating_duration_since(Instant::now());
+            if end.is_some() || left.is_zero() {
+                let trace = mine.into_iter().map(|(at, e)| (at - since, e)).collect();
+                return (end, trace);
+            }
+            log = CHANGED
+                .wait_timeout(log, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
 /// The one reaper thread (#1775): [`end_in_background`] hands it each signalled child, and it runs the rest
 /// of each escalation for all of them at once. Started on the first hand-off and kept for the life of the
 /// process, so ending any number of children costs one thread.
@@ -402,7 +487,10 @@ mod reaper {
                     c.deadline = now + c.escalation.first().map_or(Duration::ZERO, |s| s.grace);
                 }
                 // `Err` is ECHILD: nothing left to reap.
-                if !matches!(try_reap(c.pid), Ok(None)) {
+                let reaped = try_reap(c.pid);
+                if !matches!(reaped, Ok(None)) {
+                    #[cfg(test)]
+                    super::trace::record(c.pid, super::trace::Event::Reaped(reaped.ok().flatten()));
                     done();
                     return false;
                 }
@@ -417,6 +505,8 @@ mod reaper {
                 }
                 c.step += 1;
                 let Some(step) = c.escalation.get(c.step) else {
+                    #[cfg(test)]
+                    super::trace::record(c.pid, super::trace::Event::GaveUp);
                     done(); // give up: the zombie leaks
                     return false;
                 };

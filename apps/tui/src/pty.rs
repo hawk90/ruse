@@ -919,15 +919,30 @@ mod tests {
         drop(rx);
     }
 
-    /// How the drop of one PTY went: how long `Drop` itself took, and how long after `Drop` began the child
-    /// was gone (reaped, not even a zombie), if it went within the patience limit.
+    /// How the drop of one PTY went: how long `Drop` itself took, when (after `Drop` began) the reaper
+    /// thread reaped the child, if it did, and what was done to the child, for a failure message (#2143).
     struct Teardown {
         took: Duration,
         gone_after: Option<Duration>,
+        trace: String,
     }
 
-    /// Spawn `script` under `sh -c`, wait for it to print `READY`, drop the PTY, and wait for the child to be
-    /// reaped. `None` when the environment denies a PTY.
+    impl Teardown {
+        /// When the child was reaped; panics with the trace (and `context`) when it was not.
+        fn gone(&self, context: &str) -> Duration {
+            self.gone_after.unwrap_or_else(|| {
+                panic!("the reaper never reaped the child{context}\n{}", self.trace)
+            })
+        }
+    }
+
+    /// The longest a test waits for the reaper to reap a dropped child: [`HANGUP`] gives up 6 s after
+    /// `Drop`, so this only bounds a hang, never a slow but healthy reap (#2143).
+    const REAP_CEILING: Duration = Duration::from_secs(60);
+
+    /// Spawn `script` under `sh -c`, wait for it to print `READY`, drop the PTY, and wait for the reaper
+    /// thread's own reap event for the child (#2143), not a wall-clock poll of its pid. `None` when the
+    /// environment denies a PTY.
     fn drop_after_ready(script: &str) -> Option<Teardown> {
         let (pty, rx) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80).ok()?;
         assert!(
@@ -938,19 +953,27 @@ mod tests {
         let start = Instant::now();
         drop(pty);
         let took = start.elapsed();
-        let deadline = start + Duration::from_secs(10);
-        let gone_after = loop {
-            // SAFETY: signal 0 only probes whether `pid` exists; a zombie still does.
-            let r = unsafe { libc::kill(pid, 0) };
-            if r == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
-                break Some(start.elapsed());
-            }
-            if Instant::now() >= deadline {
-                break None;
-            }
-            std::thread::sleep(Duration::from_millis(5));
+        let (end, events) = crate::reap::trace::wait_end(pid, start, REAP_CEILING);
+        let gone_after = match end {
+            Some((at, crate::reap::trace::Event::Reaped(_))) => Some(at - start),
+            _ => None,
         };
-        Some(Teardown { took, gone_after })
+        let mut trace = format!(
+            "pid {pid}, Drop took {took:?}, waited {:?}; events since Drop:",
+            start.elapsed()
+        );
+        for (after, event) in &events {
+            trace.push_str(&format!("\n  +{after:?} {event:?}"));
+        }
+        if gone_after.is_none() {
+            // Whether the child still runs, is an unreaped zombie, or is no longer ours.
+            trace.push_str(&format!("\n  now: peek = {:?}", crate::reap::peek(pid)));
+        }
+        Some(Teardown {
+            took,
+            gone_after,
+            trace,
+        })
     }
 
     /// #771: a child that ignores SIGHUP no longer hangs `Drop` in a blocking `waitpid`: it is ended after
@@ -961,7 +984,7 @@ mod tests {
             return; // no PTY available (sandbox)
         };
         assert!(t.took < Duration::from_secs(5), "Drop took {:?}", t.took);
-        assert!(t.gone_after.is_some(), "the child survived Drop");
+        t.gone("");
     }
 
     /// #1775: closing a terminal whose child ignores SIGHUP returns at once; the hangup grace and the
@@ -976,7 +999,7 @@ mod tests {
             "Drop blocked for {:?}",
             t.took
         );
-        let gone = t.gone_after.expect("the reaper never reaped the child");
+        let gone = t.gone("");
         // It ignored SIGHUP, so only the SIGTERM after the hangup grace ended it.
         assert!(
             gone >= HANGUP[0].grace - Duration::from_millis(50),
@@ -1003,9 +1026,9 @@ mod tests {
         let Some(t) = drop_after_ready(&script) else {
             return; // no PTY available (sandbox)
         };
-        let gone = t.gone_after.expect("the reaper never reaped the child");
         let cleaned = std::fs::read_to_string(&marker).unwrap_or_default();
         let _ = std::fs::remove_file(&marker);
+        let gone = t.gone(&format!(" (TERM handler marker: {:?})", cleaned.trim()));
         assert_eq!(cleaned.trim(), "cleaned", "the TERM handler never ran");
         assert!(
             gone >= HANGUP[0].grace - Duration::from_millis(50),
@@ -1027,7 +1050,7 @@ mod tests {
             return; // no PTY available (sandbox)
         };
         assert!(t.took < Duration::from_secs(5), "Drop took {:?}", t.took);
-        assert!(t.gone_after.is_some(), "the shell survived Drop");
+        t.gone("");
     }
 
     /// Everything `rx` delivers until the child closes the PTY, or `limit` passes.
