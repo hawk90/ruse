@@ -31,6 +31,13 @@ pub(crate) struct Entry {
     same: usize,
 }
 
+impl Entry {
+    /// Whether re-applying the entry changes a line (Vim's `changed_lines`, which sets `'.`).
+    fn changes(&self) -> bool {
+        self.oldsize > 0 || self.newsize > 0
+    }
+}
+
 /// How a change's edits map onto Vim undo entries (#1612). Vim's operators `u_save` their lines before
 /// they change them, so the entries follow the saves, not the edits.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -89,6 +96,8 @@ pub(crate) struct Entries {
     forward: bool,
     /// On an undo, the lines the covered lists re-applied since the last entry added (negative: removed).
     pending: isize,
+    /// On an undo, the entry Vim's walk changes a line in last, for `'.` (#1940): see [`Entries::marks`].
+    undo_last_change: Option<usize>,
     pub(crate) list: Vec<Entry>,
 }
 
@@ -97,6 +106,7 @@ impl Entries {
         Entries {
             forward,
             pending: 0,
+            undo_last_change: None,
             list: Vec::new(),
         }
     }
@@ -112,6 +122,13 @@ impl Entries {
                     .oldsize
                     .saturating_add_signed(-std::mem::take(&mut self.pending));
             }
+            if !self.forward {
+                // The list's entries were saved top to bottom; an undo walks them newest first, so the
+                // first one that changes a line is the last the walk changes.
+                if let Some(k) = self.list[first..].iter().position(Entry::changes) {
+                    self.undo_last_change = Some(first + k);
+                }
+            }
             return;
         }
         let grown = count_newlines(new) as isize - count_newlines(old) as isize;
@@ -120,6 +137,21 @@ impl Entries {
         } else if let Some(e) = self.list.last_mut() {
             e.newsize = e.newsize.saturating_add_signed(grown);
         }
+    }
+}
+
+impl Entries {
+    /// The `[`/`]`/`.` marks the step leaves ([`change_marks`]). Vim's `u_undoredo` walks an undo step's
+    /// entries newest first and reverses their list, so a redo walks them oldest first (#1940). Ours run in
+    /// save order within each list, as a redo walks them; on an undo `.` is on the line of the list's
+    /// FIRST changing entry instead (the topmost line of a multi-line `:s`), as there.
+    pub(crate) fn marks(&self, lines_before: usize, lines_after: usize) -> ChangeMarks {
+        let mut marks = change_marks(&self.list, lines_before, lines_after);
+        if let Some(i) = self.undo_last_change.filter(|_| !self.forward) {
+            let lines = lines_after.max(1);
+            marks.last_change_line = Some(self.list[i].top.min(lines - 1));
+        }
+        marks
     }
 }
 
@@ -300,7 +332,7 @@ pub(crate) fn change_marks(
                 end += new - old;
             }
         }
-        if old > 0 || new > 0 {
+        if e.changes() {
             dot = Some(top + 1);
         }
         start = start.min(top + 1);
@@ -648,6 +680,24 @@ mod tests {
             change_marks(&[e(4, 1, 1), e(0, 0, 2)], 6, 8),
             m(0, 6, Some(0))
         );
+    }
+
+    /// Undoing a `:1,3s/a/x/` (one list, an edit per line) leaves `.` on line 1, a redo on line 3: Vim walks
+    /// an undo's entries newest first (#1940, nvim v0.12.7 `i1940_*`).
+    #[test]
+    fn an_undo_leaves_the_last_change_on_the_first_entry_of_a_list() {
+        let undo_list = |forward: bool| {
+            let (old, new) = ("x a\nx a\nx a\n", "a a\na a\na a\n");
+            let edits = (0..3).map(|l| Edit::replace(BytePos(4 * l), 1, b"a".to_vec()));
+            let list = EditList::new(edits.collect()).expect("three edits");
+            let mut entries = Entries::new(forward);
+            entries.push(old.as_bytes(), new.as_bytes(), &list, UndoEntry::PerEdit);
+            entries.marks(3, 3)
+        };
+        let undo = undo_list(false);
+        assert_eq!((undo.start_line, undo.end_line), (0, 2));
+        assert_eq!(undo.last_change_line, Some(0));
+        assert_eq!(undo_list(true).last_change_line, Some(2));
     }
 
     #[test]

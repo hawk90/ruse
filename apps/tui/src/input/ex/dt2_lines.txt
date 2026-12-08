@@ -172,6 +172,9 @@ $r ins.txt
 1,2put ='z'
 1,2s/\n/,/
 1,2s/\n//
+1,2s/a/x/
+1,2s/a/x/c
+1,2s/a/x/gc
 1,2t0
 1,3>
 1,3>>
@@ -185,6 +188,7 @@ $r ins.txt
 1,3s/[0-9]/Z/
 1,3s/\n//
 1,3s/a/b/
+1,3s/a/x/
 1,3s/a/x/c
 1,3s/a/x/gc
 1,3s/a/x\r/c
@@ -724,6 +728,7 @@ g/a/normal vl
 g/a/nu
 g/a/p
 g/a/s//X/
+g/a/s//x/
 g/a/s/1/X/ 2
 g/a/s/1/X/|>|d
 g/a/s/1/X/|d
