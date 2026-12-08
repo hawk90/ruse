@@ -137,16 +137,17 @@ pub(crate) struct FoldInfo {
 }
 
 /// nvim's `fold_info` over ruse's fold list: walk the folds holding `l` from the outermost; the first
-/// closed one ends the walk.
+/// closed one ends the walk. A closed one-line fold does not (#2117): it never shows closed, so nvim's
+/// `check_closed` reads it as open. Folds on the same lines (an indent that skips a level) walk outer first.
 pub(crate) fn fold_info(folds: &[Fold], l: usize) -> FoldInfo {
     let mut holding: Vec<&Fold> = folds.iter().filter(|f| f.contains(l)).collect();
-    holding.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
+    holding.sort_by(|a, b| (a.start, b.end, a.level).cmp(&(b.start, a.end, b.level)));
     let (mut level, mut low, mut first) = (0, 0, l);
     for f in holding {
         if f.start == l && low == 0 {
             low = level + 1;
         }
-        if f.closed {
+        if crate::folds::shows_closed(f) {
             return FoldInfo {
                 level: level + 1,
                 first: f.start,

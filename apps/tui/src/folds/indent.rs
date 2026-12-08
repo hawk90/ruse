@@ -41,11 +41,12 @@ fn is_ignored_line(line: &[u8]) -> bool {
 ///
 /// The algorithm assigns each line an EFFECTIVE level (a non-ignored line's own indent level; an ignored
 /// blank/`#` line takes the level of the next non-ignored line below, or 0 at trailing blanks / EOF). Then,
-/// for each depth `d ≥ 1`, every MAXIMAL run of consecutive lines with effective level `≥ d` spanning `≥ 2`
-/// lines becomes a fold of `level` `d`. So a 0→2 indent jump yields TWO folds on the same lines, a level-1
-/// fold around a level-2 one, as nvim nests them (#2154: one `zo` opens only the outer one), and a lone
-/// indented line forms no fold (nvim: `foldclosed` is -1 for it). Line indices are 0-based and match the
-/// frontend's line numbering (split on `\n`; a trailing `\n` does not add a phantom final line).
+/// for each depth `d ≥ 1`, every MAXIMAL run of consecutive lines with effective level `≥ d` becomes a fold
+/// of `level` `d`. So a 0→2 indent jump yields TWO folds on the same lines, a level-1 fold around a level-2
+/// one, as nvim nests them (#2154: one `zo` opens only the outer one), and a lone indented line is a
+/// one-line fold (#2117): it counts for `zR`, `zc` and `zj`, but never shows closed ('foldminlines' 1, so
+/// nvim's `foldclosed` is -1 for it). Line indices are 0-based and match the frontend's line numbering
+/// (split on `\n`; a trailing `\n` does not add a phantom final line).
 #[must_use]
 pub fn compute_indent_folds(
     text: &[u8],
@@ -89,15 +90,12 @@ pub fn compute_indent_folds(
             while i < n && eff[i] >= d {
                 i += 1;
             }
-            let e = i - 1;
-            if e > s {
-                folds.push(Fold {
-                    start: s,
-                    end: e,
-                    closed: false,
-                    level: d,
-                });
-            }
+            folds.push(Fold {
+                start: s,
+                end: i - 1,
+                closed: false,
+                level: d,
+            });
         }
     }
     folds

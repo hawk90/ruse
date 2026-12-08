@@ -1,0 +1,16 @@
+# #2117: under 'foldmethod' indent, a single line deeper than its neighbours is a one-line fold of its own (it
+# never shows closed, 'foldminlines'), so `zR` counts its level, `zc` on it closes it, not its parent, and
+# `zj`/`zk`/`[z`/`]z` stop at it. `sw=2` is set in the keys for both editors.
+{"name": "fdi_one_line_deeper", "lines": ["a", "  b", "    c", "d"], "keys": ":set sw=2 fdm=indent<CR>", "folds": true}
+{"name": "fdi_one_line_zR_zm", "lines": ["a", "  b", "    c", "d"], "keys": ":set sw=2 fdm=indent<CR>zRzm", "folds": true}
+{"name": "fdi_one_line_zc", "lines": ["a", "  b", "    c", "d"], "keys": ":set sw=2 fdm=indent<CR>zR3Gzc", "folds": true}
+{"name": "fdi_one_line_zc_twice", "lines": ["a", "  b", "    c", "d"], "keys": ":set sw=2 fdm=indent<CR>zR3Gzczc", "folds": true}
+{"name": "fdi_lone_line_zR_zm", "lines": ["a", "  b", "c"], "keys": ":set sw=2 fdm=indent<CR>zRzm", "folds": true}
+{"name": "fdi_one_line_open_insert_above", "lines": ["a", "  b", "    c", "d"], "keys": ":set sw=2 fdm=indent<CR>zR3GzcggOnew<Esc>", "folds": true}
+{"name": "fdi_one_line_zj_zj", "lines": ["a", "  b", "  c", "d", "  e", "f", "  g", "  h"], "keys": ":set sw=2 fdm=indent<CR>zRggzjzj", "folds": true}
+{"name": "fdi_one_line_zk", "lines": ["a", "  b", "  c", "d", "  e", "f", "  g", "  h"], "keys": ":set sw=2 fdm=indent<CR>zRGzk", "folds": true}
+{"name": "fdi_one_line_inner_zj", "lines": ["a", "  b", "    c", "  d", "e"], "keys": ":set sw=2 fdm=indent<CR>zR2Gzj", "folds": true}
+{"name": "fdi_one_line_inner_bracket_z", "lines": ["a", "  b", "    c", "  d", "e"], "keys": ":set sw=2 fdm=indent<CR>zR3G[z", "folds": true}
+{"name": "fdi_one_line_inner_bracket_z_end", "lines": ["a", "  b", "    c", "  d", "e"], "keys": ":set sw=2 fdm=indent<CR>zR3G]z", "folds": true}
+{"name": "fdi_one_line_new_in_open_fold_zc", "lines": ["a", "  b", "  c", "d", "  e", "  f", "g"], "keys": ":set sw=2 fdm=indent<CR>5Gzoo  x<Esc>zc", "folds": true}
+{"name": "fdi_one_line_new_in_open_fold_zczc", "lines": ["a", "  b", "  c", "d", "  e", "  f", "g"], "keys": ":set sw=2 fdm=indent<CR>5Gzoo  x<Esc>zczc", "folds": true}

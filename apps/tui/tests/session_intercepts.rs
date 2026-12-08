@@ -905,7 +905,8 @@ fn an_opened_indent_fold_stays_open_across_edits() {
     assert_eq!(indent_folded("ggOnew<Esc>u"), ["2-3c", "5-6o"]);
     assert_eq!(indent_folded("ggdd"), ["1-2c", "4-5o"]);
     assert_eq!(indent_folded("Gox<Esc>"), ["2-3c", "5-6o"]);
-    assert_eq!(indent_folded("o  x<Esc>"), ["2-3c", "5-7o"]);
+    // The new deeper line is a one-line fold (#2117), open as in nvim: its first `zc` closes only it.
+    assert_eq!(indent_folded("o  x<Esc>"), ["2-3c", "5-7o", "6-6o"]);
 }
 
 /// #2081: an opened indent fold split in two by an edit leaves both halves open (nvim's `foldSplit`
@@ -946,6 +947,27 @@ fn an_opened_fold_over_a_skipped_level_stays_open_across_edits() {
     assert_eq!(
         jump("3GzoggOnew<Esc>"),
         [o(0), o(0), o(0), shut, shut, shut, o(0)]
+    );
+}
+
+/// #2117: a single line deeper than its neighbours is a one-line indent fold: it counts for `zR` and
+/// `zm`, and the first `zc` on it closes it (nothing shows), the second its parent. Before, it was no fold,
+/// so `zRzm` and one `zc` closed the parent. Expectations are nvim 0.12.7's (`i2117.jsonl`).
+#[test]
+fn a_one_line_indent_fold_counts_but_never_shows_closed() {
+    let run = |keys: &str| {
+        let mut h = Headless::vim("a\n  b\n    c\nd\n");
+        h.keys(":set sw=2 fdm=indent<CR>");
+        h.keys(keys);
+        h.assert_invariants();
+        h.fold_lines()
+    };
+    let open = [[-1, -1, 0], [-1, -1, 1], [-1, -1, 2], [-1, -1, 0]];
+    assert_eq!(run("zRzm"), open);
+    assert_eq!(run("zR3Gzc"), open);
+    assert_eq!(
+        run("zR3Gzczc"),
+        [[-1, -1, 0], [2, 3, 1], [2, 3, 2], [-1, -1, 0]]
     );
 }
 
