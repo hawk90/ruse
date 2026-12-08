@@ -42,11 +42,10 @@ fn is_ignored_line(line: &[u8]) -> bool {
 /// The algorithm assigns each line an EFFECTIVE level (a non-ignored line's own indent level; an ignored
 /// blank/`#` line takes the level of the next non-ignored line below, or 0 at trailing blanks / EOF). Then,
 /// for each depth `d ≥ 1`, every MAXIMAL run of consecutive lines with effective level `≥ d` spanning `≥ 2`
-/// lines becomes a fold whose `level` is the MINIMUM effective level within the run. So a 0→2 indent jump
-/// yields a single level-2 fold (matching nvim), not a redundant level-1 wrapper, and a lone indented line
-/// forms no fold (nvim: `foldclosed` is -1 for it). Identical `[start, end]` ranges are de-duplicated (the
-/// jump case emits the same run at several depths). Line indices are 0-based and match the frontend's line
-/// numbering (split on `\n`; a trailing `\n` does not add a phantom final line).
+/// lines becomes a fold of `level` `d`. So a 0→2 indent jump yields TWO folds on the same lines, a level-1
+/// fold around a level-2 one, as nvim nests them (#2154: one `zo` opens only the outer one), and a lone
+/// indented line forms no fold (nvim: `foldclosed` is -1 for it). Line indices are 0-based and match the
+/// frontend's line numbering (split on `\n`; a trailing `\n` does not add a phantom final line).
 #[must_use]
 pub fn compute_indent_folds(
     text: &[u8],
@@ -79,9 +78,6 @@ pub fn compute_indent_folds(
     }
     let max_eff = eff.iter().copied().max().unwrap_or(0);
     let mut folds: Vec<Fold> = Vec::new();
-    // The ranges already emitted: a run that keeps its lines at a deeper depth is the same fold (#841: a
-    // set, not a scan of `folds` per run, which was quadratic in the folds).
-    let mut seen: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
     for d in 1..=max_eff {
         let mut i = 0;
         while i < n {
@@ -95,15 +91,12 @@ pub fn compute_indent_folds(
             }
             let e = i - 1;
             if e > s {
-                let level = eff[s..=e].iter().copied().min().unwrap_or(d);
-                if seen.insert((s, e)) {
-                    folds.push(Fold {
-                        start: s,
-                        end: e,
-                        closed: false,
-                        level,
-                    });
-                }
+                folds.push(Fold {
+                    start: s,
+                    end: e,
+                    closed: false,
+                    level: d,
+                });
             }
         }
     }
