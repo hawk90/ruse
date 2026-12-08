@@ -1426,3 +1426,67 @@ related:
 - Refs: [RFC-0038](../docs/rfc/accepted/RFC-0038-central-scheduler.md), D-002, D-018, D-019, D-034, D-039,
   INV-SCHED-1, INV-ASYNC-ORDER, INV-QUERY-SNAPSHOT, SCHED-001, SCHED-002, SCHED-003, MULTI-005, F-011, F-014,
   #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972.
+
+## D-080 — The query layer for v0: the core snapshot carries the line index, one freshness rule stamps every async result, caches are inventoried; the Query engine waits for a boundary · decided (design)
+- **Context:** #970, #971, #972, #975. query-and-snapshot.md promises a `Query` trait with a six-entry
+  catalog, a `DocumentSnapshot` with lines, diagnostics, syntax and kind, `Stamped<T>` with one freshness
+  rule, and caches with complete keys. On `8ff7fbbf`: `DocumentSnapshot` (revision, text, anchors) has no
+  production caller; line starts are computed four ways (the core's index carried through edits, 18 µs at
+  100,000 lines; the TUI `LineIndex`, its per-pane copies and fallbacks, and the LSP `LineStarts`, each a
+  1.38 ms rescan); each LSP reply kind checks freshness its own way, and goto, references and diagnostics
+  not at all (#948, #778); six TUI caches have no inventory, size or cached-versus-fresh test. RFC-0039 compares ad-hoc caches
+  under one rule, an own memoising query engine, and salsa (measured +225 KiB, 13 new crates).
+- **Decision:**
+  - The core `DocumentSnapshot` gains the buffer id and the core's carried line index (`Arc<Vec<usize>>`,
+    still built lazily), and `BufferKind` once #945 lands. The TUI `LineIndex`, its fallbacks and the LSP
+    `LineStarts` read it. Syntax trees and diagnostics are not core snapshot fields: they are frontend-owned,
+    stamped values (tree-sitter is frontend-only, D-042 keeps the core dependency-free).
+  - One rule for every async result: `Stamped { doc, base, payload }`; `freshness(doc, base)` is `Current`,
+    `Behind` or `Gone`; each payload kind declares `Exact` (edits, jumps, locations: only when current),
+    `Rebase` (only for a value that re-derives the changed span, a syntax tree: the single prefix/suffix span
+    between the `base` snapshot and now clamps positions between distant edits) or `Show` (position-free,
+    hover; this narrows INV-ASYNC-ORDER's "stale results are dropped" to payloads with positions); per
+    consumer the highest base wins. Goto and references become `Exact`; goto is also dropped unless the
+    requesting View is still live, focused and at the requested cursor byte (part of the `Goto` kind's
+    declaration) (positions-history.md; nvim 0.12.7 and Helix 25.07.1 jump anyway); diagnostics are
+    `Exact` at ingest and then stored as anchors that follow edits (v0.2.14, #778). This replaces
+    query-and-snapshot.md §3's "Rebasable through anchors".
+  - Every cache is listed with its inputs, invalidation and bound, keys every input it reads, reports
+    entries, bytes, hits, misses and rebuilds (`:checkhealth`, `cache.*` events), and is covered by one
+    cached-equals-fresh property test.
+  - The `Query` trait, `QueryEngine`, `ViewSnapshot`, `WorkspaceSnapshot`, the six-entry catalog and the
+    decoration provider are deferred (D-039 deferred their plugin, remote and render-IR readers); #970 is
+    retargeted. No salsa, no own memo engine: the tree-sitter tree and the line index are incremental from
+    their previous value, which revision-keyed memoisation does not model.
+  - Core additions are plain data (no threads, no IO, D-039); the snapshot holds no View state (D-003); folds
+    stay frontend state (D-078).
+- **Accepted by the maintainer 2026-12-09**; its open questions were decided by the lead under the maintainer's
+  delegation:
+  Q1 #970 is deferred; Q2 diagnostics behind the buffer are dropped (`Exact`) and the accepted set anchored at
+  `Current`, on the condition that slice 4 advertises `textDocument.publishDiagnostics.versionSupport: true`
+  (today `initialize` sends only `relatedInformation`), a stated departure from nvim, which ignores `version`;
+  Q3 goto and references are `Exact` with goto's focus-and-cursor guard (alternative noted, not chosen: target
+  the requesting View, nvim's `win`, instead of dropping on a focus change); Q4 syntax and diagnostics stay out
+  of the core snapshot and query-and-snapshot.md §2 is amended; Q5 CACHE-002 reads "every input the value
+  reads, named"; Q6 #1020 gets its own design (v0.2.14) and does not reuse the journal's change log (single
+  consumer, may drop its contents); Q7 `Stamped` and `freshness` live in the core.
+- **Interim `lines`:** the snapshot's `lines: Arc<Vec<usize>>` and `line_starts()` are interim; RFC-0042's
+  block store replaces them when its slices 2-6 are triggered. Slice 1's new callers use `line_of`,
+  `nth_line_start` and the line count, not the raw slice.
+- **Rollout:** slice 1 snapshot line index (#971, v0.2.13, before RFC-0042's slice 1); slice 2
+  `Stamped` and the rule, LSP guards and goto (#972, v0.2.13); slice 3 cache inventory, keys, counters,
+  differential test (#975, v0.2.13); slice 4 anchored diagnostics and `versionSupport` (#778, v0.2.14, after
+  RFC-0040's slices 1 and 6); slice 5 `Rebase` for an off-loop parse (with RFC-0038 slice 5); slice 6
+  `BufferKind` in the snapshot (with #945, RFC-0040's slice 3).
+- **Depends on:** nothing in RFC-0038 for slices 1-4; slice 5 needs RFC-0038's worker pool and completion
+  queue, whose drain applies this rule (D-079). The other way round, RFC-0038's slice 5 (off-loop parse) needs this RFC's
+  slices 1 and 2 (a `DocumentSnapshot` with lines, a `Stamped<Tree>` held in the TUI) in place of "#971
+  (`syntax` in the snapshot)"; RFC-0038 was changed to match.
+- **Re-evaluate if:** a reader crosses a thread, plugin or remote boundary with view state (then build the
+  catalog, #970); the derived-data graph deepens (a value derived from several often-changing derived values);
+  rebasing by diff shows above ~1 ms a frame, or #1020's own design adds an edit history (then rebase through
+  edits); the flat text store is replaced (#1672, RFC-0042).
+- Refs: [RFC-0039](../docs/rfc/accepted/RFC-0039-query-layer-and-snapshots.md), D-001, D-002, D-003, D-018,
+  D-019, D-034, D-039, D-042, D-063, D-078, D-079, RFC-0038, INV-QUERY-SNAPSHOT, INV-ASYNC-ORDER,
+  INV-DOC-VIEW, INV-ANCHOR, CACHE-001, CACHE-002, CACHE-004, CACHE-006, C-QUERY, #970, #971, #972, #975, #778,
+  #948, #1020, #1021, #942, #945, #973, #1672.

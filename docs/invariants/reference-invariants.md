@@ -146,7 +146,10 @@ remove it in the change that closes the gap (#891).
   *Guards:* UI, stability §11.
 - **INV-ASYNC-ORDER** — Observable ordering is preserved by a single-threaded deterministic executor;
   arbitrary async events are never funneled directly into the state machine; every async response carries a
-  request ID + revision and stale results are dropped. *Guards:* ASYNC-1/6/9/17.
+  request ID + revision and stale results are dropped. Two exceptions (D-080): a `Show` payload with no
+  positions into the text (hover) is applied when behind, and a `Rebase` payload (a value that re-derives the
+  changed span, a syntax tree) is carried to the current text first; every other payload with positions is
+  `Exact` and is dropped when behind. *Guards:* ASYNC-1/6/9/17.
 
 ---
 
