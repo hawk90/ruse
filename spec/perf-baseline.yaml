@@ -150,6 +150,16 @@ benches:
     term_scroll/full_screen_10k_lines: "8.31 ms"
     term_scroll/region_10k_lines: "5.27 ms"
     term_scroll/reverse_index_10k: "6.27 ms"
+  term_snapshot:                    # #1898 Terminal-Normal under output: every frame in which the grid
+                                    # changed takes a full snapshot of scrollback + screen and replaces the
+                                    # read-only document with it. 24x80 grid behind 1,000 and 10,000 (the
+                                    # default 'scrollback') styled lines. Bench profile, 2026-12-09.
+                                    # refresh = snapshot + Workspace::replace_snapshot (document, line
+                                    # index, views); the replace adds ~8%, the snapshot is the cost.
+    term_snapshot/snapshot/1000: "251 us"
+    term_snapshot/refresh/1000: "273 us"
+    term_snapshot/snapshot/10000: "2.61 ms"
+    term_snapshot/refresh/10000: "2.81 ms"
   lsp_pos:                          # #1935 LSP position mapping: 20,000 positions on a ~1.6 MB buffer
                                     # (two per diagnostic in a large publishDiagnostics). Bench profile,
                                     # 2026-12-01. Before (decode to the end of the file per position):
