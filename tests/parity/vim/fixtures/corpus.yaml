@@ -224097,6 +224097,374 @@
       }
     },
     {
+      "name": "i1940_undo_confirmed_two_lines",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":1,2s/a/x/c<CR>yyu",
+      "expect": {
+        "text": [
+          "a a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1940_undo_plain_two_lines",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":1,2s/a/x/<CR>u",
+      "expect": {
+        "text": [
+          "a a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1940_undo_yny",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":1,3s/a/x/c<CR>ynyu",
+      "expect": {
+        "text": [
+          "a a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1940_undo_gc",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":1,2s/a/x/gc<CR>yyyyu",
+      "expect": {
+        "text": [
+          "a a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1940_undo_g",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":g/a/s//x/<CR>u",
+      "expect": {
+        "text": [
+          "a a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1940_undo_redo_undo",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":1,3s/a/x/<CR>u<C-r>u",
+      "expect": {
+        "text": [
+          "a a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1940_redo",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":1,3s/a/x/<CR>u<C-r>",
+      "expect": {
+        "text": [
+          "x a",
+          "x a",
+          "x a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            3,
+            0
+          ],
+          ".": [
+            3,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1940_confirmed_no_undo",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":1,2s/a/x/c<CR>yy",
+      "expect": {
+        "text": [
+          "x a",
+          "x a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
       "name": "i1941_amp_amp_g",
       "lines": [
         "a a",

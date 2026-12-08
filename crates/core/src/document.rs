@@ -630,7 +630,7 @@ impl Document {
         }
         let lines = undo_cursor::line_count(&self.text);
         let mut placed = undo_cursor::place(&entries.list, uh, cur_line, lines);
-        placed.marks = undo_cursor::change_marks(&entries.list, lines_before, lines);
+        placed.marks = entries.marks(lines_before, lines);
         placed
     }
 

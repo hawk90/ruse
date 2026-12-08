@@ -1,0 +1,10 @@
+# #1940: undo re-applies a step's line entries newest first, so after undoing a multi-line `:s` (or a
+# `:g//s`) `'.` is on the topmost changed line; a redo walks them oldest first and ends on the bottom one.
+{"name": "i1940_undo_confirmed_two_lines", "lines": ["a a","a a","a a"], "keys": ":1,2s/a/x/c<CR>yyu", "observe": ["marks"]}
+{"name": "i1940_undo_plain_two_lines", "lines": ["a a","a a","a a"], "keys": ":1,2s/a/x/<CR>u", "observe": ["marks"]}
+{"name": "i1940_undo_yny", "lines": ["a a","a a","a a"], "keys": ":1,3s/a/x/c<CR>ynyu", "observe": ["marks"]}
+{"name": "i1940_undo_gc", "lines": ["a a","a a","a a"], "keys": ":1,2s/a/x/gc<CR>yyyyu", "observe": ["marks"]}
+{"name": "i1940_undo_g", "lines": ["a a","a a","a a"], "keys": ":g/a/s//x/<CR>u", "observe": ["marks"]}
+{"name": "i1940_undo_redo_undo", "lines": ["a a","a a","a a"], "keys": ":1,3s/a/x/<CR>u<C-r>u", "observe": ["marks"]}
+{"name": "i1940_redo", "lines": ["a a","a a","a a"], "keys": ":1,3s/a/x/<CR>u<C-r>", "observe": ["marks"]}
+{"name": "i1940_confirmed_no_undo", "lines": ["a a","a a","a a"], "keys": ":1,2s/a/x/c<CR>yy", "observe": ["marks"]}
