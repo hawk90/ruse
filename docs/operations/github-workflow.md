@@ -110,15 +110,28 @@ The repository Wiki is disabled (D-035).
   `apps/tui/src/child_signals.rs`, `apps/tui/src/child_env.rs`, `apps/tui/src/child_env/**`,
   `apps/tui/src/terminal/**`, `apps/tui/src/term_buffer*`, `apps/tui/src/persist/**`, `apps/tui/src/clipboard.rs`,
   `apps/tui/src/shell.rs`, `apps/tui/src/shell/**`, `apps/tui/src/lsp/process.rs`, `apps/tui/src/remote/transport.rs`,
-  the PTY, suspend and agent-client integration tests under `apps/tui/tests/`, or `.github/**`. Every other PR
+  the PTY, suspend and agent-client integration tests under `apps/tui/tests/`, the shell-spawning integration tests
+  `apps/tui/tests/resource_bounds.rs` (it interrupts a running `:{range}!` filter) and
+  `apps/tui/tests/shell_options.rs` (`:!`, `:r !`, `:w !`, `:terminal`), or `.github/**`. Every other PR
   relies on the local pre-push `verify --full` (the full suite on the maintainer's macOS machine) and on `main`'s
   own `rust-macos` runs as the backstop.
-- A `cancelled` `rust-macos` job is not a failure. Measured in v0.2.10-v0.2.11: the cancelled jobs ended 0-12
-  minutes after they started, inside `cargo test` or before any step, so they were stopped by the workflow's
-  `concurrency: cancel-in-progress` when the branch moved (a push or an "update branch"), not by
-  `timeout-minutes: 15` (which counts from the job's start, not its queue time; the longest passing run took
-  12 min 52 s). The timeout stays; if a platform-sensitive PR's job is cancelled, wait for the run on the
-  branch's new head.
+- A `cancelled` `rust-macos` job is not a pass, and has one of two causes. Tell them apart on the job page or with
+  `gh api repos/{owner}/{repo}/actions/jobs/<job-id>` (`runner_name`, `steps`, `created_at`, `started_at`) and the
+  job's annotations:
+  - **The branch moved:** the workflow's `concurrency: cancel-in-progress` stopped it after a push or an "update
+    branch". It has a runner and steps, and a newer run exists for the same branch. Wait for the run on the new head.
+    (v0.2.10-v0.2.11: these ended 0-12 min after they started, inside `cargo test` or before any step.)
+  - **No runner was acquired:** `runner_name` is empty, there are no steps, `started_at` equals `created_at` (the
+    queue time), and the annotation reads "The job was not acquired by Runner of type hosted even after multiple
+    attempts". It ends about 15 min after it was queued (v0.2.12: #2137, #2146, #2148, each 15 min 1 s). Whether
+    `timeout-minutes` or GitHub's own acquisition limit ended it is not known, so do not assume the timeout counts
+    only from a runner's start. Re-run the job (`gh run rerun <run-id> --job <job-id>`); for a platform-sensitive
+    PR, wait for the re-run to pass before merging.
+
+  `timeout-minutes` stays at 15 (the longest passing run took 12 min 52 s).
+- A red `security` workflow (`security.yml`, the rustsec `advisory` job) on `main` does not block merges: it is
+  diff-independent, since a new advisory in the database turns it red with no change in the repository (2026-12-07
+  09:31-11:45 UTC, 11 merges, until #2130). Instead the advisory fix merges next, ahead of the queue.
 
 ## 7. Automation
 
