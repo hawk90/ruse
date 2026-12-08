@@ -176,13 +176,17 @@ remove it in the change that closes the gap (#891).
 
 ## Scheduler
 
-- **INV-SCHED-1** — *(NOT YET ENFORCED — no central scheduler exists (D-018: its first users are
-  post-MVP). Background work runs on ad-hoc threads: the LSP reader (`apps/tui/src/lsp/codec.rs`), the PTY
-  reader (`apps/tui/src/pty.rs`), shell filters (`apps/tui/src/shell.rs`), the journal writer
-  (`apps/tui/src/persist/journal/writer.rs`). Stale LSP replies are dropped by revision (INV-ASYNC-ORDER).)*
+- **INV-SCHED-1** — *(NOT YET ENFORCED — no central scheduler exists yet; D-079 builds it as a `sched` module
+  in `apps/tui` with bounded lanes, one wake-up and one per-pass ingest budget (RFC-0038). Background work runs
+  on ad-hoc threads: the LSP reader (`apps/tui/src/lsp/codec.rs`), the PTY reader (`apps/tui/src/pty.rs`), the
+  journal writer (`apps/tui/src/persist/journal/writer.rs`). Stale LSP replies are dropped by revision
+  (INV-ASYNC-ORDER). v0 scope (D-079): "background work" is work the session starts that outlives the command
+  that started it. Out of scope: process infrastructure (the signal watchdog, the child reaper), command-scoped
+  helpers joined or abandoned before their command returns (the shell filter's feeder and reader in
+  `apps/tui/src/shell.rs`, the non-Unix clipboard reader), and `ruse ssh`'s probe.)*
   All background work is owned by a central scheduler; user input and screen refresh
   always outrank background tasks; duplicate per-document index/parse requests are coalesced and superseded
-  requests cancelled. *Guards:* SCHED-1/3/4/8. (Priority/deadline/budget *specifics* are open — D-018.)
+  requests cancelled. *Guards:* SCHED-1/3/4/8. (D-079 settles the v0 pass order, ingest budget and lane bounds; per-owner budgets, fairness weights and deadlines stay open — D-018.)
 
 ## Trust
 
