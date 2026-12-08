@@ -355,6 +355,20 @@ only in the **TUI backend lowering**, and no provider or core code emits termina
   working directory. A 24-bit id collision between two blocks on screen is accepted (odds about
   n^2/2^25). A non-PNG format or a downsampled preview rung would need a bounded decode step (reject dimensions
   above a megapixel cap before allocation).
+- **Threat model (document image paths, #2155).** An image link in a document is a path ruse reads with the
+  user's permissions. Since #2140 it resolves against the document's directory and keeps `..` and absolute
+  paths, so an untrusted document can make ruse read any regular file the user can read: whole, up to 16 MiB
+  (`MAX_IMAGE_BYTES`, a larger file is a fault and is not read). Only a regular file is opened (`stat` first;
+  FIFOs and devices are skipped, #1920). The bytes are sniffed, and only a PNG whose dimensions are readable is
+  sent, and only to the terminal ruse draws on: the user's own terminal, which over SSH or tmux is the terminal
+  at the other end of that session, so the bytes cross the session but reach no third party. Nothing else
+  leaves the process: no network request, no file written, no command run. Residual risk: the cache `stat`s
+  every image block of the shown text on every frame (the file is read again only when its length or mtime
+  changes), so a path on a slow or hung mount (automount, FUSE, a network file system) stalls every frame
+  while its block is on screen, not only the first read. Confinement (e.g. an option limiting image paths to
+  below the document's directory) is not done, by decision: it would break `../assets/x.png` and absolute
+  paths in personal notes, and the read reveals a file only to the user who can already read it. The option
+  is deferred until someone asks for it (maintainer decision 2026-12-09).
 
 ### 8.5 Failure modes & testing
 
@@ -497,6 +511,7 @@ it's testable and useful everywhere.
   and virtual text take part in that layout.
 - **Decoration-provider budget** — the per-frame time budget for providers (ties to the open scheduler budgets,
   D-018); start unbounded-but-snapshot-bounded, measure, then cap.
+- **Image path confinement** — deferred until someone asks for it (§8.4 threat model, #2155).
 
 ## 12. Alternatives / rejected / trade-offs
 
