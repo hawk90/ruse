@@ -657,6 +657,7 @@ fn resolve_image_paths(
             .map(|b| match b.path.as_deref() {
                 Some(p) if relative(p) => highlight::VirtLine {
                     path: Some(dir.join(p).to_string_lossy().into_owned()),
+                    written: Some(p.to_string()),
                     ..b.clone()
                 },
                 _ => b.clone(),
@@ -692,6 +693,7 @@ mod image_path_tests {
             height: 2,
             label: "alt".into(),
             path: path.map(str::to_string),
+            written: None,
         }
     }
 
@@ -739,6 +741,9 @@ mod image_path_tests {
         .unwrap();
         assert_eq!(out[0], block(None));
         assert_eq!(out[1].path.as_deref(), Some("d/x.png"));
+        // The path as written is kept for the placeholder's label (#2121).
+        assert_eq!(out[1].written.as_deref(), Some("x.png"));
+        assert_eq!(out[0].written, None);
     }
 }
 

@@ -96,6 +96,7 @@ fn cursor_cell_row_accounts_for_virtual_blocks_above() {
         height: 2,
         label: "img".into(),
         path: None,
+        written: None,
     }];
     // Caret on line 2 ('c' at byte 4): row 2 + 2 virtual rows above = screen row 4.
     assert_eq!(

@@ -1,7 +1,7 @@
 00|Pics
 01|
 02|╭─ 🖼 a cat ─────────────────╮
-03|╰─ not found ────────────────╯
+03|╰─ not found: cat.png ───────╯
 04|after
 05|──────────────────────────────
 06|
@@ -17,7 +17,7 @@ styles
   c: fg=Red
 00|aaaa
 02|bbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-03|bbbcccccccccbbbbbbbbbbbbbbbbbb
+03|bbbccccccccccccccccccbbbbbbbbb
 07|b
 08|b
 09|b

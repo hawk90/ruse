@@ -375,6 +375,7 @@ fn paint_pane_places_lines_below_a_virtual_block() {
         height: 2,
         label: "x".into(),
         path: None,
+        written: None,
     }];
     let mut s = screen::Screen::new(8, 5);
     paint_pane(
@@ -430,6 +431,7 @@ fn paint_pane_draws_every_block_after_a_line() {
         height: 2,
         label: label.into(),
         path: None,
+        written: None,
     };
     let virt = [block("x"), block("y")];
     let mut s = screen::Screen::new(8, 6);
@@ -481,6 +483,7 @@ fn paint_pane_shows_text_fallback_for_a_missing_image() {
         height: 2,
         label: "alt".into(),
         path: Some("/no/such.png".into()),
+        written: None,
     }];
     let mut s = screen::Screen::new(40, 5);
     let mut images = Vec::new();
@@ -531,11 +534,22 @@ fn paint_image_block(
     path: &str,
     probe: Option<crate::image_files::ImageProbe>,
 ) -> ([String; 2], Vec<graphics::ImageBlock>) {
+    paint_resolved_image_block(w, graphics_on, (None, path), probe)
+}
+
+/// [`paint_image_block`] for a block whose `path` the frame resolved from `written` (#829, #2121).
+fn paint_resolved_image_block(
+    w: u16,
+    graphics_on: bool,
+    (written, path): (Option<&str>, &str),
+    probe: Option<crate::image_files::ImageProbe>,
+) -> ([String; 2], Vec<graphics::ImageBlock>) {
     let virt = [highlight::VirtLine {
         after_line: 0,
         height: 2,
         label: "alt".into(),
         path: Some(path.into()),
+        written: written.map(str::to_string),
     }];
     let map: std::collections::HashMap<_, _> =
         probe.map(|p| (path.to_string(), p)).into_iter().collect();
@@ -612,7 +626,7 @@ fn the_plain_placeholder_is_a_box_with_the_label_and_the_size() {
     let (rows, _) = paint_image_block(22, false, "x.svg", Some(image_info(ImageFormat::Svg, None)));
     assert_eq!(rows[1], "╰─ SVG ──────────────╯");
     let (rows, _) = paint_image_block(22, false, "x.png", Some(Err(ImageFault::Missing)));
-    assert_eq!(rows[1], "╰─ not found ────────╯");
+    assert_eq!(rows[1], "╰─ not found: x.png ─╯");
     // A narrow pane clips the text before the corner, never over it.
     let (rows, _) = paint_image_block(9, false, "x.png", Some(Err(ImageFault::TooLarge)));
     assert_eq!(rows, ["╭─ 🖼 al╮".to_string(), "╰─ over ╯".to_string()]);
@@ -642,6 +656,53 @@ fn a_graphics_terminal_says_why_an_image_is_not_shown() {
     );
     assert_eq!(images.len(), 1);
     assert_eq!(images[0].generation, 7);
+}
+
+/// #2121: a placeholder names the image's path as written in the document, not the one resolved against
+/// the document's directory (#829); a file that was not found adds where ruse looked. Both on a graphics
+/// terminal's band and on the plain terminal's box, which named no path before.
+#[test]
+fn a_placeholder_names_the_path_as_written() {
+    use crate::image_files::{ImageFault, ImageFormat};
+    let written = (Some("x.png"), "sub/x.png");
+    let (rows, _) = paint_resolved_image_block(60, true, written, Some(Err(ImageFault::Missing)));
+    assert_eq!(
+        rows[0].trim_end(),
+        "[image: x.png -> sub/x.png (not found)]"
+    );
+    // Not in the frame's map: also "not found".
+    let (rows, _) = paint_resolved_image_block(60, true, written, None);
+    assert_eq!(
+        rows[0].trim_end(),
+        "[image: x.png -> sub/x.png (not found)]"
+    );
+    // A file that was found is named as written alone.
+    let (rows, _) =
+        paint_resolved_image_block(60, true, written, Some(Err(ImageFault::NotRegular)));
+    assert_eq!(rows[0].trim_end(), "[image: x.png (not a regular file)]");
+    let (rows, _) = paint_resolved_image_block(
+        60,
+        true,
+        (Some("x.jpg"), "sub/x.jpg"),
+        Some(image_info(ImageFormat::Jpeg, Some((8, 6)))),
+    );
+    assert_eq!(
+        rows[0].trim_end(),
+        "[image: x.jpg (JPEG not supported, PNG only)]"
+    );
+    // The plain terminal's box: the fault and the path on the bottom border.
+    let (rows, _) = paint_resolved_image_block(40, false, written, Some(Err(ImageFault::Missing)));
+    assert_eq!(rows[1], "╰─ not found: x.png -> sub/x.png ──────╯");
+    let (rows, _) = paint_resolved_image_block(40, false, written, Some(Err(ImageFault::TooLarge)));
+    assert_eq!(rows[1], "╰─ over 16 MiB: x.png ─────────────────╯");
+    // A found image keeps its size and format there.
+    let (rows, _) = paint_resolved_image_block(
+        40,
+        false,
+        written,
+        Some(image_info(ImageFormat::Png, Some((640, 480)))),
+    );
+    assert_eq!(rows[1], "╰─ 640×480 PNG ────────────────────────╯");
 }
 
 /// #909: every case of Unicode's GraphemeBreakTest (17.0.0, `tests/unicode/`) paints one cell group per

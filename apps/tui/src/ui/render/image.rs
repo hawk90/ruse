@@ -79,10 +79,20 @@ pub(super) fn paint_image_cells(
     }
 }
 
+/// Whether a block's file was not found: its read says so, or it was not read (the graphics band's
+/// reason for a block missing from the frame's map is "not found" too).
+fn not_found(probe: Option<&ImageProbe>) -> bool {
+    matches!(probe, None | Some(Err(ImageFault::Missing)))
+}
+
 /// What the bottom border of an image's placeholder says (#1005): its pixel size and format
-/// (`640×480 PNG`), the format alone when the header gives no size, or why there is no image (#839).
-/// `None` for a block with no file.
-fn placeholder_note(probe: Option<&ImageProbe>) -> Option<(String, crossterm::style::Color)> {
+/// (`640×480 PNG`), the format alone when the header gives no size, or why there is no image (#839)
+/// followed by the path as written (#2121): `not found: x.png -> sub/x.png`. `None` for a block with no
+/// file.
+fn placeholder_note(
+    vb: &highlight::VirtLine,
+    probe: Option<&ImageProbe>,
+) -> Option<(String, crossterm::style::Color)> {
     use crossterm::style::Color;
     match probe? {
         Ok(info) => Some((
@@ -92,15 +102,22 @@ fn placeholder_note(probe: Option<&ImageProbe>) -> Option<(String, crossterm::st
             },
             Color::DarkGrey,
         )),
-        Err(fault) => Some((fault.reason().to_string(), Color::Red)),
+        Err(fault) => Some((
+            match vb.path_label(not_found(probe)) {
+                Some(label) => format!("{}: {label}", fault.reason()),
+                None => fault.reason().to_string(),
+            },
+            Color::Red,
+        )),
     }
 }
 
 /// Paint an image PLACEHOLDER block (F-031 slice 3a, #1005): `vb.height` rows from display row `disp_row`
 /// within `rect`, clipped to the pane — a box whose top border carries `🖼 alt` and whose bottom border
-/// carries the image's size and format, or why there is none (`probe`, the block file's read). The plain
-/// terminal's block is 2 rows, both borders; a taller block has side borders between. This is the degrade
-/// placeholder rung; a graphics-capable terminal shows the pixels instead (INV-CAP-DEGRADE).
+/// carries the image's size and format, or why there is none and the path (`probe`, the block file's
+/// read). The plain terminal's block is 2 rows, both borders; a taller block has side borders between.
+/// This is the degrade placeholder rung; a graphics-capable terminal shows the pixels instead
+/// (INV-CAP-DEGRADE).
 pub(super) fn paint_virt_block(
     cur: &mut screen::Screen,
     rect: Rect,
@@ -111,7 +128,7 @@ pub(super) fn paint_virt_block(
     use crossterm::style::Color;
     let (x0, x1) = (rect.x, rect.x + rect.w);
     let last = vb.height.saturating_sub(1);
-    let note = placeholder_note(probe);
+    let note = placeholder_note(vb, probe);
     for r in 0..vb.height {
         let disp = disp_row + r;
         if disp >= rect.h {
@@ -210,20 +227,22 @@ fn graphics_reason(probe: Option<&ImageProbe>) -> String {
 }
 
 /// Paint the "no image" band (F-031) on a graphics terminal: `[image: <path> (<reason>)]` in red on the
-/// first row (the reason from [`graphics_reason`], #839), blank rows below, filling `height` rows from
-/// `disp_row`, so a broken link or an unsupported format is legible rather than a silent empty band.
+/// first row (the reason from [`graphics_reason`], #839), blank rows below, filling `vb.height` rows from
+/// `disp_row`, so a broken link or an unsupported format is legible rather than a silent empty band. The
+/// path is the one written in the document, plus where ruse looked for a missing file
+/// ([`highlight::VirtLine::path_label`], #2121).
 pub(super) fn paint_image_fault(
     cur: &mut screen::Screen,
     rect: Rect,
     disp_row: u16,
-    height: u16,
-    path: &str,
+    vb: &highlight::VirtLine,
     probe: Option<&ImageProbe>,
 ) {
     use crossterm::style::Color;
-    if height == 0 || disp_row >= rect.h {
+    if vb.height == 0 || disp_row >= rect.h {
         return;
     }
+    let path = vb.path_label(not_found(probe)).unwrap_or_default();
     let label = format!("[image: {path} ({})]", graphics_reason(probe));
     // Rows below the label stay blank (already cleared by the frame).
     put_clipped(
