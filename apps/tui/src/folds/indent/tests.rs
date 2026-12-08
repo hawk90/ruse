@@ -48,10 +48,10 @@ fn compute_indent_folds_blank_lines_follow_next_nonblank() {
         vec![fl(1, 3, false, 1)]
     );
     // Blank between a deeper line and a same-outer-level line stays in the OUTER fold: a0/·b/··c/<blank>/·e/ff
-    // → outer [1,4] L1 (blank line 4 included); inner ··c is a lone line, no inner fold.
+    // → outer [1,4] L1 (blank line 4 included); inner ··c is a lone line, a one-line fold [2,2] L2 (#2117).
     assert_eq!(
         compute_indent_folds(b"a0\n    b\n        c\n\n    e\nff\n", 4, 4),
-        vec![fl(1, 4, false, 1)]
+        vec![fl(1, 4, false, 1), fl(2, 2, false, 2)]
     );
 }
 
@@ -84,9 +84,13 @@ fn compute_indent_folds_level_jump_nests_one_fold_per_level() {
 }
 
 #[test]
-fn compute_indent_folds_single_indented_line_makes_no_fold() {
-    // nvim: a lone indented line is not a closeable fold (foldclosed = -1 even at fdl=0).
-    assert!(compute_indent_folds(b"a0\n    b\ncc\n", 4, 4).is_empty());
+fn compute_indent_folds_single_indented_line_is_a_one_line_fold() {
+    // #2117: a lone indented line is a one-line fold (nvim: `foldlevel()` 1; `foldclosed` stays -1 even at
+    // fdl=0, since a one-line fold never shows closed).
+    assert_eq!(
+        compute_indent_folds(b"a0\n    b\ncc\n", 4, 4),
+        vec![fl(1, 1, false, 1)]
+    );
     // An empty buffer / all-flat buffer has no folds.
     assert!(compute_indent_folds(b"", 4, 4).is_empty());
     assert!(compute_indent_folds(b"a\nb\nc\n", 4, 4).is_empty());
@@ -115,8 +119,9 @@ fn apply_foldlevel_closes_folds_deeper_than_level() {
 #[test]
 fn max_level_reports_deepest_fold() {
     let folds = compute_indent_folds(b"a\n    b\n        c\n            d\n", 4, 4);
-    // a/·b/··c/···d → runs [1,3] L1, [2,3] L2 and the lone line [3,3], which forms no fold: max_level 2.
-    assert_eq!(max_level(&folds), 2);
+    // a/·b/··c/···d → runs [1,3] L1, [2,3] L2 and the lone line [3,3] L3, a one-line fold (#2117; nvim's
+    // `zR` sets 'foldlevel' 3).
+    assert_eq!(max_level(&folds), 3);
     assert_eq!(max_level(&[]), 0);
 }
 

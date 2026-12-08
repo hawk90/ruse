@@ -529,6 +529,17 @@ fn foldcolumn_repeats_on_a_wrapped_lines_rows() {
     );
 }
 
+/// #2117: a closed one-line fold never shows closed, in the fold column too: nvim (`a/··b/····c/d`,
+/// `sw=2 fdm=indent fdc=3`, `zRzm`) draws `-  ` and `│- ` on lines 2 and 3, not a `+`.
+#[test]
+fn foldcolumn_draws_a_closed_one_line_fold_open() {
+    let mut w = Win::new("a\n  b\n    c\nd\n", 20, 4);
+    w.folds = crate::folds::compute_indent_folds(b"a\n  b\n    c\nd\n", 2, 2);
+    crate::folds::apply_foldlevel(&mut w.folds, 1);
+    let rows = w.rows(|o| o.foldcolumn = "3".into());
+    assert_eq!(heads(&rows, 3), ["   ", "-  ", "\u{2502}- ", "   "]);
+}
+
 #[test]
 fn fillchars_draws_eob_fold_and_fold_column_marks() {
     let text = fold_text();

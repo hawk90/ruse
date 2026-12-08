@@ -110,7 +110,7 @@ fn inside_closed(folds: &[Fold], j: usize) -> bool {
 
 /// Whether a fold's lines show as one summary line when it is closed: one of at least two lines (nvim's
 /// 'foldminlines' of 1). A one-line fold is kept, with its level, but never hides its line.
-fn shows_closed(f: &Fold) -> bool {
+pub(crate) fn shows_closed(f: &Fold) -> bool {
     f.closed && f.end > f.start
 }
 
