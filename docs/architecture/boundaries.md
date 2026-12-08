@@ -87,6 +87,7 @@ for one command, built by `Workspace::lend` and taken apart again (`crates/core/
 | Remote agent | answer fs requests | unknown: no remote trust posture is implemented | D-030, `spec/config-schema.yaml` (`remote.trust_prompt`) |
 | Plugin, AI agent | — (no host exists) | — | D-039, INV-PLUGIN-NO-CORE, INV-TRUST-1 |
 | Terminal output | draw into the terminal grid | mutate a `Document` | `apps/tui/src/term_buffer.rs`, INV-TRUST-1 |
+| Document content (an opened file) | make ruse read any regular file the user can read, up to 16 MiB, through an image link, and show it on the user's own terminal if it is a PNG | send it anywhere else, run anything, write files | `docs/design/rich-rendering.md` §8.4, `apps/tui/src/image_files.rs` |
 
 ## 5. What survives a restart
 
