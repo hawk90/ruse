@@ -17,7 +17,7 @@
 version: 1
 
 dependencies:
-  DEP-ROPE:      { purpose: text storage (rope/piece-table), usage: wrapped, tier: 3, criticality: critical, public_api_exposure: none, allowed_layers: [core], alternatives: [own piece-table, other rope crate], exit_strategy: TextStorage trait swap, review: {security: required, performance: benchmark, compatibility: conformance-test} }
+  DEP-ROPE:      { purpose: "text storage: the flat buffer today; own line-aligned blocks when RFC-0026's trigger fires (D-083, RFC-0042); no crate", usage: own, tier: 3, criticality: critical, public_api_exposure: none, allowed_layers: [core], alternatives: [crop (byte-indexed; needs UTF-8-only buffers), ropey (char-indexed; UTF-8 only), piece tree], exit_strategy: "Text's representation is private to one type: switch back to one buffer, or to a crate if buffers become UTF-8 only", review: {security: required, performance: benchmark, compatibility: conformance-test} }
   DEP-TREESITTER: { purpose: incremental parsing (TUI syntax highlighting; frontend-only in v0), usage: wrapped, tier: 3, criticality: high, public_api_exposure: none, allowed_layers: [], alternatives: [none practical], exit_strategy: parser-service adapter }
   DEP-REGEX:     { purpose: regex engine (non-Vim-dialect paths), usage: wrapped, tier: 3, criticality: high, public_api_exposure: none, allowed_layers: [core], alternatives: [own Vim-dialect engine (D-028)], exit_strategy: Regex trait; Vim dialect is own }
   DEP-WATCH:     { purpose: filesystem watcher, usage: wrapped, tier: 2, criticality: high, public_api_exposure: none, allowed_layers: [], alternatives: [polling fallback (own), remote agent], exit_strategy: FileWatcher trait swap }

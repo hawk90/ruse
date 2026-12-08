@@ -470,6 +470,10 @@ related:
 - **Re-evaluate if:** the baseline contradicts the hypothesis (buffer #1 dominates at daily-driver sizes), or
   files routinely reach MB scale — then storage moves up and `TextStorage` + a measured rope-vs-gap-buffer
   choice lands.
+- **Amended 2026-12-09 (RFC-0042 accepted, D-083).** The `TextStorage` trait injected from the frontend is
+  replaced by a concrete core value type `Text` (no crate, so nothing to inject); the sealing of coordinates to
+  byte offsets stays. Measure-first stands: only D-083's slice 1 (whole-buffer scans off the keystroke path) is
+  scheduled; its block store waits for RFC-0026's trigger.
 - Refs: [../docs/operations/testing-and-benchmarks.md](../docs/operations/testing-and-benchmarks.md), [../docs/design/render-and-frontends.md](../docs/design/render-and-frontends.md), RFC-0012, D-039, DEP-ROPE.
 
 ## D-043 — Parity is a machine-derived census of pinned upstreams; humans classify, never enumerate · decided
@@ -1615,3 +1619,78 @@ related:
 - Refs: [RFC-0041](../docs/rfc/accepted/RFC-0041-error-codes-and-reports.md), D-016, D-017, D-034, D-039, D-040,
   D-041, D-006, RFC-0027, INV-ERR-CLASS, INV-STATUS, INV-ADDITIVE, STAB-002, ENG-ERR-001, F-014, #964, #773, #963,
   #2010, #949, #911, #2162, #2163.
+
+## D-083 — Buffer storage for large files: whole-buffer scans leave the keystroke path first; the text becomes own line-aligned 16 KiB blocks, API first and representation last · decided (design)
+- **Context:** #1672. A key on a 100 MB file costs 76.9 ms (`x`), 78.1 ms (typing) and 182 ms (`u`) through the
+  real key path; the flat `Arc<Vec<u8>>` copy is 2.1 ms of an `x`. The rest is whole-buffer newline scans that
+  run whatever the storage (the TUI line index rebuild, `count_newlines` in the fold follower and the line
+  report, `line_of` from byte 0 in the change list, `U`, insert start and undo replay). A prototype that reads
+  the core's carried line index at nine of them takes `x` to 2.66 ms and `u` to 108 ms, storage unchanged;
+  with #2172's fix (`EditList::apply_to` reserves `buf.len()`, so a growing edit reallocates the text to 2×,
+  and macOS libmalloc keeps the freed large blocks resident: RSS 398 MB → 3.2 GB after 21 typed characters on
+  100 MB) typing is 2.69 ms too. The copy is then most of an edit (2.0 of 2.7 ms), inside a frame at 100 MB
+  but linear (about 20 ms at 1 GB, inferred). Every holder of the text is a whole copy: at rest the Document
+  and `Session.initial` (2× the text, measured), and during an edit or frame commit's `entry_text`, the
+  frame's `text_arc`, the wanted column and, in the binary, the journal base. 210 production call sites
+  read the whole buffer (`Document::bytes`/`text_arc`/`as_str`, compiler-counted). RFC-0042 measures a flat
+  buffer, copy-on-write in place, ropey 1.6.1, crop 0.4.3, a piece table and line-aligned blocks on 1, 10 and
+  100 MB.
+- **Decision:**
+  - Slice 1: no whole-buffer scan on the keystroke, insert and undo paths (including `undo_target`'s
+    `nth_line_start` from byte 0); they read `Document::line_of`, `nth_line_start` or `line_starts()`, and
+    carries compose across several transactions before a read. Takes in #2172 (moved to v0.2.13) and shares
+    `Session.initial` with the opening buffer (an `Arc`, not a clone), so the text is held once at rest. No
+    storage change.
+  - Scheduling (decided by the lead, 2026-12-09, differently from RFC-0042's recommendation): the block store
+    below is THE storage design, but only slice 1 is scheduled now. Slices 2-6 start when RFC-0026's
+    re-evaluation trigger fires: a large-file workload becomes a stated goal, or the per-edit cost on a file the
+    user edits passes a frame budget.
+  - The text becomes a core value type `Text`: bytes (any bytes, not only UTF-8), immutable once shared, O(1)
+    clone; byte offsets stay the coordinate. Its representation is line-aligned blocks of at most 16 KiB under
+    `Arc` with a per-block length and newline-count index; a block ends after a `\n`; a line longer than a
+    block is a block of its own (nvim's memline rule), so a line is always one contiguous slice.
+  - API first, representation last: `Text` lands over today's single buffer; the keystroke-path readers move
+    to it, and so do the whole-list line consumers (the TUI `LineIndex`, RFC-0039's snapshot `lines`, the
+    report, the fold follower), onto `Text` line lookups (gate: no whole-buffer materialisation and no
+    whole line-list build on those paths); then `Text` switches to blocks, each with a required line-start
+    cache, and the carried line-start list goes.
+    `Document::bytes()` stays as a materialising escape hatch for save, `:%s`, filters and full-text LSP.
+  - Unchanged: `Edit`/`EditList`/`BytePos`, the anchor store and its Fenwick ranks, undo payloads and
+    RFC-0026's bound, RJ01 (schema 1.2), the trace. `LineMap`, inverse edits, search and tree-sitter input read
+    through `Text`.
+  - No crate: DEP-ROPE is re-pointed to `usage: own`; D-042's `TextStorage` trait injected from the frontend
+    is replaced by the concrete core type (D-042's byte-offset seal stays). The core stays IO-free and
+    thread-free (D-039); the Document still knows no View (D-003).
+- **Rejected:** ropey and crop (store `str`; ruse keeps invalid UTF-8 bytes, RFC-0025; a dependency on the
+  kernel's critical path), a piece table (O(pieces) without a balanced tree; lines straddle pieces; its
+  load-without-copy benefit needs an mmap the IO-free core cannot do), copy-on-write in place (at best 2×,
+  defeated by the held `Arc`s), switching storage before readers move (every key would materialise the text).
+- **Accepted by the maintainer 2026-12-09**; its open questions were decided by the lead under the maintainer's
+  delegation:
+  Q1 slice 1 goes first, independent of the rest, in v0.2.13; Q2, differently from the recommendation: blocks
+  are recorded as the storage design, but only slice 1, #2172 and the `Session.initial` share are scheduled now,
+  and slices 2-6 wait for RFC-0026's trigger (after slice 1 a 100 MB edit is about 2.7 ms; no PRD goal names
+  large-file editing beyond the degraded profile; half the at-rest memory is `Session.initial`, removed by the
+  share; slices 2-3 are 3-5 parity-risky PRs that pay off only at slice 4); Q3 16 KiB blocks, confirmed by slice
+  4's 1 GB bench; Q4 DEP-ROPE re-pointed to `usage: own`; Q5 D-042's trait dropped, its byte-offset seal kept; Q6
+  a long line stays one block; Q7 `bytes()` kept; Q8 RFC-0039's slice 1 (D-080) lands first and takes the
+  `LineIndex` change, and slice 1 here rebases on it; Q9 #2172 moves to v0.2.13 as part of slice 1. RFC-0039's
+  snapshot `lines` (D-080) stays until slice 3 runs, then is replaced by the snapshot's `Text` (keeping a carried
+  list in slice 4 is the fallback); RFC-0039 marks it interim, and its callers use line lookups, not the raw
+  slice.
+- **Rollout:** slice 1 scans off the key path, #2172 and the `Session.initial` share (v0.2.13,
+  after RFC-0039's slice 1); on RFC-0026's trigger: slice 2 `Text` over one buffer with property
+  tests; slice 3 keystroke-path readers and whole-list line consumers onto `Text` with a
+  zero-materialisation, zero-line-list-build test (3-5 PRs); slice 4 blocks; slice 5 search over blocks; slice 6 tree-sitter callback input and
+  `InputEdit` from edits.
+- **Amends:** D-042's `TextStorage` trait injected from the frontend (replaced by a concrete core type; the
+  byte-offset seal stays; an amendment line is recorded on D-042), and DEP-ROPE (`usage: own`, re-pointed at
+  acceptance).
+- **Re-evaluate if:** RFC-0026's trigger fires (start slices 2-6); files of 1 GB become a goal (a Fenwick or
+  B-tree block index); editing inside lines over
+  ~10 MB becomes a goal (lines span blocks); buffers become UTF-8 only (crop is a candidate again); a key path
+  is found materialising the whole text again.
+- Refs: [RFC-0042](../docs/rfc/accepted/RFC-0042-buffer-storage.md), D-001, D-003, D-005, D-023, D-034, D-039,
+  D-042, D-063, D-064, D-065, D-066, D-067, DEP-ROPE, D-079, D-080, RFC-0039, RFC-0038, INV-TXN,
+  INV-UNDO, INV-ANCHOR, INV-QUERY-SNAPSHOT, INV-TEXT-TERMINATED, INV-POS-TYPED, INV-DOC-VIEW, #1672, #1290,
+  #971, #2172.

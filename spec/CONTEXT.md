@@ -138,6 +138,8 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Slices not yet shipped: all. v0.2.13: 1 (#2074), 2-3 (#945), 4-5 (#973); v0.2.14: 6 (#942), 7 (#949).
 - Every `Error`/`Warning` on the message line carries a stable code: the Vim number where nvim gives one, else a dotted ruse name (`lsp.spawn_failed`; `config.*` kept; plugin codes reverse-DNS when exported); a TUI `ErrorReport` shows its links as the rows of one message, cause first, and logs once; ruse names are not printed; a code is never reused. (D-082)
   Slices not yet shipped: all. v0.2.13: 1 (#964); v0.2.14: 2 (#773, #963); later: 3 (after #2163), 4, 5 (plugin API).
+- Buffer storage: whole-buffer scans leave the keystroke, insert and undo paths first (storage unchanged), with exact edit capacity and `Session.initial` sharing the opening buffer; the storage design is a core `Text` of line-aligned 16 KiB blocks under `Arc` (bytes, no crate, DEP-ROPE `usage: own`), reached API first, built only when RFC-0026's trigger fires. (D-083)
+  Slices not yet shipped: all. v0.2.13: 1 (#1672, #2172; after D-080's slice 1); on RFC-0026's trigger: 2-6.
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)
