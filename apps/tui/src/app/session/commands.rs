@@ -30,10 +30,11 @@ impl Session {
     /// The commands the session answers on the status line or in an overlay, never planned: `g&`, `&`
     /// picked from the palette, the INFO commands and `[i`/`[I`. Whether `cmd` was one.
     pub(super) fn display_cmd(&mut self, cmd: &Command) -> bool {
-        // `g&` — repeat the last `:s` over the WHOLE FILE with all its flags, `c` included (#1648):
-        // nvim's `:%s//~/&`. Resolved here (the engine has no substitute history), like `&`.
+        // `g&` — nvim's `:%s//~/&`: the last SEARCH pattern (#1942) over the WHOLE FILE with the last
+        // replacement and all its flags, `c` included (#1648). Resolved here (the engine has no
+        // substitute history), like `&`.
         if matches!(*cmd, Command::RepeatSubstituteGlobal) {
-            self.ex_repeat_substitute(ruse_core::SubRange::WholeFile, None);
+            self.repeat_substitute_last_search();
             return true;
         }
         // `&` picked by its command id (the palette): the typed `&` with no count.

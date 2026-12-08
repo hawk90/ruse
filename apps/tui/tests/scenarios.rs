@@ -737,6 +737,29 @@ fn g_ampersand_keeps_flags_over_the_whole_file() {
     );
 }
 
+/// `g&` is `:%s//~/&`: it substitutes the last SEARCH pattern, not the last `:s` one, and that pattern is
+/// what a later `&` repeats (#1942, nvim v0.12.7 `i1942_*`).
+#[test]
+fn g_ampersand_takes_the_last_search_pattern() {
+    let mut h = session("a b c\na b c\n");
+    feed_str(&mut h, ":s/a/X/<CR>/c<CR>g&");
+    assert_eq!(buf(&h), "X b X\na b X\n", "`g&` replaces the searched `c`");
+
+    let mut h = session("a c\na c\nc c\n");
+    // `g&` leaves the cursor on line 3, so the `j` fails and `&` acts there.
+    feed_str(&mut h, ":s/a/X/<CR>/c<CR>g&j&");
+    assert_eq!(buf(&h), "X X\na X\nX X\n", "`&` after `g&` repeats `c`");
+
+    // With no `:s` before, the replacement is empty (`~` of nothing).
+    let mut h = session("a b c\na b c\n");
+    feed_str(&mut h, "/c<CR>g&");
+    assert_eq!(
+        buf(&h),
+        "a b \na b \n",
+        "`g&` with no `:s` deletes the match"
+    );
+}
+
 // --- Ex repeat-substitute forms: bare `:s`, `:s {flags}`, `:&`, `:&&` (verified vs nvim v0.12.4) ---
 
 /// Bare `:s` (no delimiter) repeats the last `:s` on the current line and DROPS the previous flags — like

@@ -224097,6 +224097,168 @@
       }
     },
     {
+      "name": "i1942_g_amp_after_search",
+      "lines": [
+        "a b c",
+        "a b c"
+      ],
+      "keys": ":s/a/X/<CR>/c<CR>g&",
+      "expect": {
+        "text": [
+          "X b X",
+          "a b X"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1942_g_amp_after_star",
+      "lines": [
+        "a b c",
+        "c b a"
+      ],
+      "keys": ":s/a/X/<CR>$*g&",
+      "expect": {
+        "text": [
+          "X b X",
+          "X b a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1942_g_amp_no_search",
+      "lines": [
+        "a b c",
+        "a b c"
+      ],
+      "keys": ":s/a/X/<CR>g&",
+      "expect": {
+        "text": [
+          "X b c",
+          "X b c"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1942_g_amp_search_only",
+      "lines": [
+        "a b c",
+        "a b c"
+      ],
+      "keys": "/c<CR>g&",
+      "expect": {
+        "text": [
+          "a b ",
+          "a b "
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1942_amp_after_g_amp",
+      "lines": [
+        "a c",
+        "a c",
+        "c c"
+      ],
+      "keys": ":s/a/X/<CR>/c<CR>g&j&",
+      "expect": {
+        "text": [
+          "X X",
+          "a X",
+          "X X"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
       "name": "i2009_block_change_ctrl_o_I_cr",
       "lines": [
         "0a",

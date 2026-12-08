@@ -1,0 +1,7 @@
+# #1942: `g&` is `:%s//~/&`: it takes the last SEARCH pattern (not the last substitute pattern), the previous
+# replacement and the stored flags, and that pattern becomes the new substitute pattern for a later `&`.
+{"name": "i1942_g_amp_after_search", "lines": ["a b c", "a b c"], "keys": ":s/a/X/<CR>/c<CR>g&", "observe": ["marks"]}
+{"name": "i1942_g_amp_after_star", "lines": ["a b c", "c b a"], "keys": ":s/a/X/<CR>$*g&"}
+{"name": "i1942_g_amp_no_search", "lines": ["a b c", "a b c"], "keys": ":s/a/X/<CR>g&"}
+{"name": "i1942_g_amp_search_only", "lines": ["a b c", "a b c"], "keys": "/c<CR>g&"}
+{"name": "i1942_amp_after_g_amp", "lines": ["a c", "a c", "c c"], "keys": ":s/a/X/<CR>/c<CR>g&j&"}
