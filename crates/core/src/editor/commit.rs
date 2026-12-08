@@ -644,7 +644,11 @@ fn apply_command_here(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
     let visual_put = matches!(cmd, Command::PasteSelection { .. })
         && entry_mode.selection().is_some()
         && !st.view.redo_visual;
+    // The text before the plan's first edit is the same after it, unless something past the commit edits
+    // too: what tells a key that stayed on its line without walking the line (#2058).
+    let same = first_edit_pos(&p.action);
     let mut effects = commit(st, p);
+    let committed = st.doc.revision();
     typeahead::settle(st, cmd, entry_mode, entry_rev);
     if visual_put && st.view.mode.selection().is_none() {
         if let (Some((_, _, kind)), Some(s), Some(e)) = (
@@ -702,7 +706,20 @@ fn apply_command_here(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
         };
         st.view.push_jump(from);
     }
-    set_insert_state(st, cmd, &opened, linewise_change, &entry_text, entry_cursor);
+    let same = if st.doc.revision() == committed {
+        same
+    } else {
+        0
+    };
+    set_insert_state(
+        st,
+        cmd,
+        &opened,
+        linewise_change,
+        &entry_text,
+        entry_cursor,
+        same,
+    );
     update_curswant(st, cmd, entry_mode, kept_col);
     // Where nvim's Visual cursor rests for the area's `'>` (#1304): a move with `curswant` at MAXCOL puts it
     // on the NUL; entering the selection does not move it.
@@ -714,6 +731,17 @@ fn apply_command_here(st: &mut EditorState, cmd: &Command) -> Vec<Effect> {
         }
     }
     effects
+}
+
+/// Where a plan's first edit begins: the text before it is the same once the action applied (the final
+/// newline [`crate::Document`] may add goes at the end). `0` for an action with no edits of its own.
+fn first_edit_pos(action: &Action) -> usize {
+    match action {
+        Action::Txn { edits, .. }
+        | Action::ReplaceTxn { edits, .. }
+        | Action::BlockInsertArm { edits, .. } => edits.edits().first().map_or(0, |e| e.pos.0),
+        _ => 0,
+    }
 }
 
 /// Whether `cmd`, issued in `mode`, is a Visual operator nvim makes linewise before it runs (`v_visop`):
