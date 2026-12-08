@@ -48,7 +48,6 @@ $r ins.txt
 %p
 %p #
 %retab
-%s
 %s/ \|\n/_/g
 %s/,/\r/g
 %s/./&&/|%s/^/-/
@@ -86,7 +85,15 @@ $r ins.txt
 %yank
 &
 &&
+&& 2
+&&&
+&&0
+&&c
+&&g
+&&gx
+&&n
 &&|d
+&g
 ''d
 '.d
 '1d
@@ -445,7 +452,6 @@ $r ins.txt
 4t1
 4z=1
 5
-5&
 5,/b/d
 5,6fold
 5,7d
@@ -1083,9 +1089,11 @@ retab! 4,8
 rn
 rn widget
 s
-s 3
+s e
 s g
-s i
+s g 2
+s gn
+s n
 s/$/!/
 s/,/\\r/
 s/,/\n/
@@ -1195,6 +1203,8 @@ s/ß/\u&/
 s/나/X/
 sav! n.txt
 saveas
+sc
+sce
 sefoo
 set
 set ai
@@ -1774,6 +1784,8 @@ setlocal ts=2
 setlocal ts=3
 setlocal ts?
 sexy
+sgc
+sgn
 si
 sig
 sig list
@@ -1842,6 +1854,7 @@ split {}
 split | 1d
 split!
 split! +/thr
+sr
 st
 st!
 star

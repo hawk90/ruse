@@ -11,6 +11,7 @@ fn sub(pattern: &str) -> Ex {
         count_only: false,
         quiet: false,
         keep_flags: false,
+        last_search: false,
         count: None,
         print: None,
     })

@@ -813,10 +813,10 @@ pub use ex_extra::{FileCmd, PrintFlags, StartKind, ZSpec};
 pub use ex::{
     expand_bang, expand_filename, next_command, parse_ex, split_bar, BadOpt, BufTarget, EditSpec,
     EncName, Ex, ExpandError, FileFormatOpt, FileNames, FileOpts, FoldMethod, GlobalPayload,
-    ReadSource, WriteSpec, WriteTarget,
+    ReadSource, SubSpec, WriteSpec, WriteTarget,
 };
 #[cfg(test)]
-pub(crate) use ex::{parse_substitute, GlobalSpec, SubSpec};
+pub(crate) use ex::{parse_substitute, GlobalSpec};
 
 #[cfg(test)]
 mod unit_tests;

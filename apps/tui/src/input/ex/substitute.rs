@@ -29,7 +29,7 @@ impl std::fmt::Display for SubError {
 /// substitute. `gdefault` inverts the meaning of the `g` flag (Vim `'gdefault'`); pass it through so the
 /// caller's config toggles it. The flags are read the way nvim's `do_sub` reads them: `&` first keeps the
 /// previous flags, `g`, `c` and `e` toggle, `n` counts only, `i`/`I` set the case (the last one wins), `r`
-/// is accepted, and `p`/`#`/`l` print the last line; then a count, then only a `"` comment may follow.
+/// is accepted (a given pattern makes it moot), and `p`/`#`/`l` print the last line; then a count, then only a `"` comment may follow.
 ///
 /// # Errors
 /// [`SubError::Trailing`] (`E488`) for any other character after the flags and count,
@@ -63,20 +63,33 @@ pub(crate) fn parse_substitute(line: &str, gdefault: bool) -> Option<Result<SubS
     };
     let replacement = replacement.to_string();
     let range = parse_sub_range(range_str)?;
+    Some(sub_flags(range, flags, gdefault).map(|spec| SubSpec {
+        pattern,
+        replacement,
+        ..spec
+    }))
+}
+
+/// Read the flags, count and comment after a `:s///` (or after a repeat form's verb) the way nvim's `do_sub`
+/// reads them: `&` first keeps the previous flags, `g`, `c` and `e` toggle, `n` counts only, `i`/`I` set the
+/// case (the last one wins), `r` is noted (it matters to a repeat), and `p`/`#`/`l` print the last line;
+/// then a count, then only a `"` comment may follow. The pattern and replacement are left empty.
+fn sub_flags(range: SubRange, flags: &str, gdefault: bool) -> Result<SubSpec, SubError> {
     let (keep_flags, mut f) = match flags.strip_prefix('&') {
         Some(r) => (true, r),
         None => (false, flags),
     };
     let mut spec = SubSpec {
         range,
-        pattern,
-        replacement,
+        pattern: String::new(),
+        replacement: String::new(),
         global: gdefault && !keep_flags,
         ignore_case: None,
         confirm: false,
         count_only: false,
         quiet: false,
         keep_flags,
+        last_search: false,
         count: None,
         print: None,
     };
@@ -86,7 +99,7 @@ pub(crate) fn parse_substitute(line: &str, gdefault: bool) -> Option<Result<SubS
             'c' => spec.confirm = !spec.confirm,
             'n' => spec.count_only = true,
             'e' => spec.quiet = !spec.quiet,
-            'r' => {}
+            'r' => spec.last_search = true,
             'p' => {
                 spec.print.get_or_insert_default();
             }
@@ -107,7 +120,7 @@ pub(crate) fn parse_substitute(line: &str, gdefault: bool) -> Option<Result<SubS
     let f = if digits > 0 {
         let n: usize = f[..digits].parse().unwrap_or(usize::MAX);
         if n == 0 {
-            return Some(Err(SubError::ZeroCount));
+            return Err(SubError::ZeroCount);
         }
         spec.count = Some(n);
         f[digits..].trim_start()
@@ -115,40 +128,21 @@ pub(crate) fn parse_substitute(line: &str, gdefault: bool) -> Option<Result<SubS
         f
     };
     if !f.is_empty() && !f.starts_with('"') {
-        return Some(Err(SubError::Trailing(f.to_string())));
+        return Err(SubError::Trailing(f.to_string()));
     }
-    Some(Ok(spec))
+    Ok(spec)
 }
 
-/// The `:s`/`:&` repeat-substitute flag chars this MVP honors, mirroring [`parse_substitute`]: `g` (all
-/// matches), `i`/`I` (case override). `c`, `e`, `n` and `p`/`#`/`l` are not parsed here yet; the ones a
-/// `:s///` stored are kept by `:&&`, `&` and `g&` (#1648) and dropped by these forms.
-const REPEAT_SUB_FLAG_CHARS: &[char] = &['g', 'i', 'I'];
-
-/// Build [`ruse_core::SubFlags`] from a flag run (used for `:s {flags}`). `I` wins over `i` if both appear
-/// (last one set); `g` sets global. `gdefault` inverts `g` exactly like [`parse_substitute`].
-fn repeat_sub_flags(flags: &str, gdefault: bool) -> ruse_core::SubFlags {
-    let mut global = flags.contains('g');
-    if gdefault {
-        global = !global;
-    }
-    let ignore_case = if flags.contains('i') {
-        Some(true)
-    } else if flags.contains('I') {
-        Some(false)
-    } else {
-        None
-    };
-    ruse_core::SubFlags {
-        global,
-        ignore_case,
-    }
-}
-
-/// Parse the ex repeat-substitute forms — bare `:[range]s`, `:[range]s {flags}`, `:[range]&`, `:[range]&&` —
-/// into an [`Ex::RepeatSubstitute`], or `None` if the line is not one of them. Runs AFTER [`parse_substitute`]
-/// in the dispatch chain, so a real `:s/pat/rep/` (with a delimiter) is already consumed here. `gdefault`
-/// inverts the `g` flag for the `:s {flags}` form, matching [`parse_substitute`].
+/// Parse the ex repeat-substitute forms — `:[range]&{flags} [count]`, `:[range]&&{flags} [count]` and
+/// `:[range]s{flags} [count]` — into an [`Ex::RepeatSubstitute`], or `None` if the line is not one of them.
+/// Runs AFTER [`parse_substitute`] in the dispatch chain, so a real `:s/pat/rep/` (with a delimiter) is
+/// already consumed here. The flags and count are read as after a `:s///` ([`sub_flags`]); `gdefault`
+/// inverts `g` the same way. Bad flags or count give an [`Ex::Fail`] with nvim's message.
+///
+/// Which `:s…` lines are `:s` follows nvim's `find_ex_command` (#1941): `:s` directly followed by `c`, `g`,
+/// `i`, `I` or `r`, except `:scs`/`:scr`/`:sc?ip`, `:sim`/`:sil`/`:sig` and `:sre` (other commands), or by a
+/// digit, a `"`, a blank or nothing. Other letters make other commands (`:se`, `:sn`, `:sp`), and after a
+/// blank only `do_sub`'s repeat starters `0-9 c e g r i I p "` repeat: another letter is `E146` there.
 pub(super) fn parse_repeat_substitute(line: &str, gdefault: bool) -> Option<Ex> {
     // Split the leading range prefix (chars `[0-9,%.$]`) from the verb, exactly like the other range verbs.
     let split = line
@@ -156,39 +150,43 @@ pub(super) fn parse_repeat_substitute(line: &str, gdefault: bool) -> Option<Ex> 
         .unwrap_or(line.len());
     let (range_str, rest) = line.split_at(split);
 
-    // `:&` / `:&&` — the verb is a run of ONLY `&` (like `parse_shift`'s `>`/`<` run). One `&` drops the flags
-    // (like `:s`/`&`); two or more keep them (`:&&`). No collision with `:>`/`:<` (different verb char).
-    let verb = rest.trim();
-    if !verb.is_empty() && verb.chars().all(|c| c == '&') {
-        let range = parse_sub_range(range_str)?;
-        let flags = if verb.len() == 1 {
-            Some(ruse_core::SubFlags::default()) // `:&` — drop flags
-        } else {
-            None // `:&&` — keep the stored flags
-        };
-        return Some(Ex::RepeatSubstitute { range, flags });
-    }
-
-    // Bare `:s` / `:s {flags}` — the verb is `s`/`substitute` (matching `parse_substitute`) followed by ONLY
-    // flag chars (optionally space-separated: `:s g` and `:sg` both work in nvim). A real `:s/pat/…/` was
-    // already taken by `parse_substitute`; anything with a non-flag char (`:sort`, `:s 3`) falls through.
-    let after_verb = rest
-        .strip_prefix("substitute")
-        .or_else(|| rest.strip_prefix('s'))?;
-    // Vim reads `:si` followed by `g`/`l`/`m` as another command's abbreviation (`:sig[n]`, `:sil[ent]`,
-    // `:sim[alt]`), never as `:s` with flags (`find_ex_command`), so `:sig` is not a repeat-substitute (#601).
-    // Only the unspaced form: `:s ig` is still `:s` with the flags `ig`.
-    if rest.starts_with("si") && !rest.starts_with("substitute") && after_verb.starts_with("ig") {
-        return None;
-    }
-    let flag_run = after_verb.trim();
-    if !flag_run.chars().all(|c| REPEAT_SUB_FLAG_CHARS.contains(&c)) {
-        return None;
-    }
+    let args = if let Some(args) = rest.strip_prefix('&') {
+        // `:&` / `:&&`: the command is `&`; a second `&` is the keep-the-flags flag.
+        args.trim_start()
+    } else {
+        let spelled_out = rest.starts_with("substitute");
+        let after = rest
+            .strip_prefix("substitute")
+            .or_else(|| rest.strip_prefix('s'))?;
+        let b = after.as_bytes();
+        let at = |i: usize| b.get(i).copied().unwrap_or(0);
+        match at(0) {
+            0 | b'0'..=b'9' | b'"' => after,
+            c if c.is_ascii_whitespace() => {
+                let arg = after.trim_start();
+                match arg.bytes().next() {
+                    None => arg,
+                    Some(c) if b"0123456789cegriIp\"".contains(&c) => arg,
+                    Some(c) if c.is_ascii_alphabetic() => {
+                        return Some(Ex::Fail(
+                            "E146: Regular expressions can't be delimited by letters".into(),
+                        ));
+                    }
+                    Some(_) => return None,
+                }
+            }
+            _ if spelled_out => return None,
+            b'c' if at(1) != b's' && at(1) != b'r' && !(at(2) == b'i' && at(3) == b'p') => after,
+            b'i' if !matches!(at(1), b'm' | b'l' | b'g') => after,
+            b'r' if at(1) != b'e' => after,
+            b'g' | b'I' => after,
+            _ => return None,
+        }
+    };
     let range = parse_sub_range(range_str)?;
-    Some(Ex::RepeatSubstitute {
-        range,
-        flags: Some(repeat_sub_flags(flag_run, gdefault)),
+    Some(match sub_flags(range, args, gdefault) {
+        Ok(spec) => Ex::RepeatSubstitute(spec),
+        Err(e) => Ex::Fail(e.to_string()),
     })
 }
 

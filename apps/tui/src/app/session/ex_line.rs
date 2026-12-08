@@ -532,7 +532,7 @@ impl Session {
             | Ex::Sort(..)
             | Ex::Retab { .. }
             | Ex::Substitute(..)
-            | Ex::RepeatSubstitute { .. }
+            | Ex::RepeatSubstitute(..)
             | Ex::Global(..)
             | Ex::Normal { .. }
             | Ex::Filter { .. }
@@ -825,7 +825,7 @@ impl Session {
             Ex::Later(n) => time_travel(false, n, ed),
             Ex::Filter { range, cmd } => self.ex_filter(range, cmd),
             Ex::Shell(cmd) => self.ex_shell(cmd),
-            Ex::RepeatSubstitute { range, flags } => self.ex_repeat_substitute(range, flags),
+            Ex::RepeatSubstitute(spec) => self.ex_repeat_substitute(spec),
             ex @ Ex::Substitute(_) => self.ex_substitute(ex),
             Ex::Delete(range, reg, flags) => self.ex_delete(range, reg, flags),
             Ex::Yank(range, reg) => self.ex_yank(range, reg),

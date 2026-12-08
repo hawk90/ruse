@@ -802,6 +802,27 @@ fn ex_double_ampersand_repeats_last_substitute_keeping_flags() {
     );
 }
 
+/// The repeat forms take the `:s///` flags and a count (#1941, nvim v0.12.7 `i1941_*`): `:&&g` toggles the
+/// kept `g`, `:&g` gives it, `:sgn` only counts, `:sr` takes the last search pattern, `:&& 2` acts on two
+/// lines from the current one.
+#[test]
+fn substitute_repeat_forms_take_flags_and_a_count() {
+    let run = |text: &str, keys: &str| {
+        let mut h = session(text);
+        feed_str(&mut h, keys);
+        buf(&h)
+    };
+    let three = "a a\na a\na a\n";
+    assert_eq!(run(three, ":s/a/X/<CR>j:&&g<CR>"), "X a\nX X\na a\n");
+    assert_eq!(run(three, ":s/a/X/g<CR>j:&&g<CR>"), "X X\nX a\na a\n");
+    assert_eq!(run(three, ":s/a/X/<CR>j:&g<CR>"), "X a\nX X\na a\n");
+    assert_eq!(run(three, ":s/a/X/<CR>j:sgn<CR>"), "X a\na a\na a\n");
+    assert_eq!(run(three, ":s/a/X/<CR>j:sgc<CR>yn"), "X a\nX a\na a\n");
+    assert_eq!(run("a b\na b\n", ":s/a/X/<CR>/b<CR>:sr<CR>"), "X X\na b\n");
+    assert_eq!(run(three, ":s/a/X/<CR>:&& 2<CR>"), "X X\nX a\na a\n");
+    assert_eq!(run(three, ":s/a/X/<CR>:s g 2<CR>"), "X X\nX X\na a\n");
+}
+
 /// `:&&`, `&` and `g&` keep the `c` of the last `:s` and ask again; `:&` drops it and resets the record, so
 /// a later `&` neither asks nor keeps the `g` (#1648, nvim v0.12.6 `i1648_*`).
 #[test]
