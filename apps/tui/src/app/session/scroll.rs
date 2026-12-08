@@ -86,6 +86,18 @@ impl super::Session {
     /// frame counts and the paint shows (#820), also for what the move brings into view. Empty for a
     /// language without blocks. `height` is the window's.
     pub(super) fn scroll_row_decor(&mut self, key: ScrollKey, height: usize) -> ScrollDecor {
+        let reach = key.reach(height).saturating_add(height).saturating_add(1);
+        let top = self.ed.ws.focused().view.top();
+        self.row_decor_near(top, reach, reach.saturating_add(height))
+    }
+
+    /// The image blocks and concealed ranges ([`ScrollDecor`]) of the focused window's buffer over the
+    /// lines from `back` rows above line `at` to `fwd` rows below it, a closed fold one row: what
+    /// [`Session::scroll_row_decor`] gathers around the top line, and `zz` / `zt` / `zb` around the line
+    /// they place (#2113). Empty for a language without blocks.
+    ///
+    /// [`Session::scroll_row_decor`]: super::Session::scroll_row_decor
+    pub(super) fn row_decor_near(&mut self, at: usize, back: usize, fwd: usize) -> ScrollDecor {
         let ws = &self.ed.ws;
         let f = ws.focused();
         let Some(h) = self
@@ -97,19 +109,17 @@ impl super::Session {
         };
         let index =
             crate::folds::FoldIndex::new(crate::folds::for_view(&self.folds, ws.focused_view()));
-        let reach = key.reach(height).saturating_add(height).saturating_add(1);
-        let top = f.view.top();
         let last = self.line_idx.line_of(f.doc.bytes().len());
         // A row is at least one line, a closed fold all of its lines.
-        let mut start = top;
-        for _ in 0..reach {
+        let mut start = at;
+        for _ in 0..back {
             if start == 0 {
                 break;
             }
             start = index.closed_range(start - 1).map_or(start - 1, |r| r.0);
         }
-        let mut end = top;
-        for _ in 0..reach.saturating_add(height) {
+        let mut end = at;
+        for _ in 0..fwd {
             if end > last {
                 break;
             }
@@ -129,8 +139,8 @@ impl super::Session {
 /// [`Session::scroll_row_decor`]: super::Session::scroll_row_decor
 #[derive(Default)]
 pub(super) struct ScrollDecor {
-    virt: Vec<(usize, usize)>,
-    conceal: Vec<(usize, usize, Option<&'static str>)>,
+    pub(super) virt: Vec<(usize, usize)>,
+    pub(super) conceal: Vec<(usize, usize, Option<&'static str>)>,
 }
 
 /// Run a scroll key on the focused window as nvim v0.12.6 does over its screen rows (`scroll.rs`), then

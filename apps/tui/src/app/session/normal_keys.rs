@@ -127,92 +127,106 @@ impl Session {
         frame: &FrameCtx,
         focused_h: usize,
     ) -> bool {
-        let so = self.scrolloff_rows();
+        // Scroll-align verbs (zz/zt/zb/z./z-/z<CR>/z+/z^). `{count}` first moves the cursor to line
+        // `count` (clamped to the last line): `zz`/`zt`/`zb` keep its column, the others put it on the
+        // first non-blank, with or without a count (`:help z<CR>`). Neither is a jump.
+        let to = match key.code {
+            KeyCode::Char('z' | '.') => viewport::RecenterTo::Center,
+            KeyCode::Char('t' | '+') | KeyCode::Enter => viewport::RecenterTo::Top,
+            KeyCode::Char('b' | '-' | '^') => viewport::RecenterTo::Bottom,
+            _ => return false,
+        };
+        let row = self.z_recenter_cursor(key, count, frame, focused_h);
+        // The rows are counted as nvim counts them: a closed fold is one row, a wrapped line its rows and
+        // an image block its rows (#2113), over the window's blocks and conceal around the line placed.
+        let reach = focused_h.saturating_add(1);
+        let decor = self.row_decor_near(row, reach, reach);
         let Session {
             ed,
             line_idx,
             folds,
             ..
         } = self;
-        let snapshot = &frame.snapshot;
-        // Scroll-align verbs (zz/zt/zb/z./z-/z<CR>/z+/z^). `{count}` first moves the cursor to line
-        // `count` (clamped to the last line): `zz`/`zt`/`zb` keep its column, the others put it on the
-        // first non-blank, with or without a count (`:help z<CR>`). Neither is a jump.
-        let to = match key.code {
-            KeyCode::Char('z' | '.') => Some(viewport::RecenterTo::Center),
-            KeyCode::Char('t' | '+') | KeyCode::Enter => Some(viewport::RecenterTo::Top),
-            KeyCode::Char('b' | '-' | '^') => Some(viewport::RecenterTo::Bottom),
-            _ => None,
-        };
-        if let Some(to) = to {
-            let cur = line_idx.line_of(ed.ws.focused().view.cursor().0);
-            let last = line_idx.line_of(snapshot.len().saturating_sub(1));
-            let top = ed.ws.focused().view.top();
-            let row = match (key.code, count) {
-                // `z+`: the line just below the window goes to the top (nvim's `nv_zet`).
-                (KeyCode::Char('+'), 0) => (top + focused_h).min(last),
-                // `z^`: the line just above the window goes to the bottom.
-                (KeyCode::Char('^'), 0) => top.saturating_sub(1),
-                // `{count}z^`: put line `count` at the bottom (keeping 'scrolloff'), then the line now at
-                // the top goes to the bottom.
-                (KeyCode::Char('^'), n) => {
-                    let so = so.min(focused_h.saturating_sub(1) / 2);
-                    (n as usize - 1)
-                        .min(last)
-                        .saturating_sub(focused_h.saturating_sub(1 + so))
-                }
-                (_, 0) => cur,
-                (_, n) => (n as usize - 1).min(last),
-            };
-            if matches!(key.code, KeyCode::Char('z' | 't' | 'b')) {
-                if row != cur {
-                    let (n, m) = if row > cur {
-                        (row - cur, ruse_core::Motion::Down)
-                    } else {
-                        (cur - row, ruse_core::Motion::Up)
-                    };
-                    ed.run(Command::Move(n as u32, m));
-                }
-            } else {
-                let start = line_idx.nth_line_start(row);
-                let blank = snapshot[start.min(snapshot.len())..]
-                    .iter()
-                    .take_while(|b| matches!(b, b' ' | b'\t'))
-                    .count();
-                // An all-blank line keeps the cursor on its last blank, not on the newline.
-                let at_eol = matches!(snapshot.get(start + blank), Some(b'\n') | None);
-                let off = if at_eol {
-                    blank.saturating_sub(1)
-                } else {
-                    blank
+        let fv = focused_folds(folds, &ed.ws);
+        let new_top = match frame.wins.get(ed.ws.focus()) {
+            Some(win) => {
+                let lines = PaneLines {
+                    text: PaneText {
+                        bytes: &frame.snapshot,
+                        idx: line_idx,
+                    },
+                    win,
+                    folds: fv,
+                    fold_index: &crate::folds::FoldIndex::new(fv),
+                    virt: &decor.virt,
+                    conceal: &decor.conceal,
+                    reveal: Some(row),
+                    height: focused_h,
                 };
-                place_cursor(&mut ed.ws, &mut ed.recorded, start + off);
+                viewport::recenter_lines(&lines, row, focused_h, to)
             }
-            // Over closed folds the rows are counted as nvim counts them (a fold is one row).
-            let fv = focused_folds(folds, &ed.ws);
-            let new_top = match frame.wins.get(ed.ws.focus()) {
-                Some(win) if fv.iter().any(|f| f.closed) => {
-                    let lines = PaneLines {
-                        text: PaneText {
-                            bytes: snapshot,
-                            idx: line_idx,
-                        },
-                        win,
-                        folds: fv,
-                        fold_index: &crate::folds::FoldIndex::new(fv),
-                        virt: &[],
-                        conceal: &[],
-                        reveal: None,
-                        height: focused_h,
-                    };
-                    viewport::recenter_lines(&lines, row, focused_h, to)
-                }
-                _ => viewport::recenter(row, focused_h, to),
+            None => viewport::recenter(row, focused_h, to),
+        };
+        ed.ws.set_top(ed.ws.focus(), new_top);
+        true
+    }
+
+    /// Move the cursor for the scroll-align verb `key` ([`Session::z_recenter`]) and return the line the
+    /// verb places: the cursor's, line `count`, or the one past the window's edge for `z+` / `z^`.
+    fn z_recenter_cursor(
+        &mut self,
+        key: KeyEvent,
+        count: u32,
+        frame: &FrameCtx,
+        focused_h: usize,
+    ) -> usize {
+        let so = self.scrolloff_rows();
+        let Session { ed, line_idx, .. } = self;
+        let snapshot = &frame.snapshot;
+        let cur = line_idx.line_of(ed.ws.focused().view.cursor().0);
+        let last = line_idx.line_of(snapshot.len().saturating_sub(1));
+        let top = ed.ws.focused().view.top();
+        let row = match (key.code, count) {
+            // `z+`: the line just below the window goes to the top (nvim's `nv_zet`).
+            (KeyCode::Char('+'), 0) => (top + focused_h).min(last),
+            // `z^`: the line just above the window goes to the bottom.
+            (KeyCode::Char('^'), 0) => top.saturating_sub(1),
+            // `{count}z^`: put line `count` at the bottom (keeping 'scrolloff'), then the line now at
+            // the top goes to the bottom.
+            (KeyCode::Char('^'), n) => {
+                let so = so.min(focused_h.saturating_sub(1) / 2);
+                (n as usize - 1)
+                    .min(last)
+                    .saturating_sub(focused_h.saturating_sub(1 + so))
+            }
+            (_, 0) => cur,
+            (_, n) => (n as usize - 1).min(last),
+        };
+        if matches!(key.code, KeyCode::Char('z' | 't' | 'b')) {
+            if row != cur {
+                let (n, m) = if row > cur {
+                    (row - cur, ruse_core::Motion::Down)
+                } else {
+                    (cur - row, ruse_core::Motion::Up)
+                };
+                ed.run(Command::Move(n as u32, m));
+            }
+        } else {
+            let start = line_idx.nth_line_start(row);
+            let blank = snapshot[start.min(snapshot.len())..]
+                .iter()
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .count();
+            // An all-blank line keeps the cursor on its last blank, not on the newline.
+            let at_eol = matches!(snapshot.get(start + blank), Some(b'\n') | None);
+            let off = if at_eol {
+                blank.saturating_sub(1)
+            } else {
+                blank
             };
-            ed.ws.set_top(ed.ws.focus(), new_top);
-            return true;
+            place_cursor(&mut ed.ws, &mut ed.recorded, start + off);
         }
-        false
+        row
     }
 
     /// `z` + a horizontal scroll verb (`zh`/`zl`/`zH`/`zL`/`zs`/`ze`): whether `key` was one.
