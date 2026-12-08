@@ -368,7 +368,12 @@ pub(crate) fn paint_frame(
         None => (0, 0),
     };
 
-    paint_windows(&mut cur, rects, &f, &mut images);
+    // A layout past the text area (a terminal that shrank under the splits, #2118) paints what fits.
+    let shown: Vec<Rect> = rects
+        .iter()
+        .map(|&r| crate::ui::layout::clip_to(r, cols, text_rows))
+        .collect();
+    paint_windows(&mut cur, &shown, &f, &mut images);
     draw_separators(&mut cur, rects, ws.split_dir(), cols, text_rows, wins);
 
     let input = StatusInput {

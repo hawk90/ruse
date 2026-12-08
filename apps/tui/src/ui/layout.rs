@@ -17,13 +17,18 @@ pub(crate) struct Rect {
 /// bottom, `Vertical` places them side by side. The `count-1` dividers are subtracted first, then the
 /// remaining cells split evenly with any remainder handed to the earliest panes (so the area is fully
 /// used). Always returns `count.max(1)` rects.
+///
+/// A window is never less than one row tall and one column wide (nvim's 'winminheight' and
+/// 'winminwidth' at 1, #2118): when the area is too small for that (a terminal that shrank under the
+/// splits), every window gets one row (column) and the layout runs past the area. The paint clips it to
+/// the text area ([`clip_to`]), as the terminal clips nvim's screen.
 pub(crate) fn window_rects(cols: u16, text_rows: u16, count: usize, split: SplitDir) -> Vec<Rect> {
     let n = count.max(1) as u16;
     let seps = n.saturating_sub(1);
     let mut rects = Vec::with_capacity(n as usize);
     match split {
         SplitDir::Horizontal => {
-            let avail = text_rows.saturating_sub(seps);
+            let avail = text_rows.saturating_sub(seps).max(n);
             let (base, extra) = (avail / n, avail % n);
             let mut y = 0u16;
             for i in 0..n {
@@ -38,7 +43,7 @@ pub(crate) fn window_rects(cols: u16, text_rows: u16, count: usize, split: Split
             }
         }
         SplitDir::Vertical => {
-            let avail = cols.saturating_sub(seps);
+            let avail = cols.saturating_sub(seps).max(n);
             let (base, extra) = (avail / n, avail % n);
             let mut x = 0u16;
             for i in 0..n {
@@ -54,6 +59,18 @@ pub(crate) fn window_rects(cols: u16, text_rows: u16, count: usize, split: Split
         }
     }
     rects
+}
+
+/// `rect` cut to the text area (`cols` × `text_rows`): what of a window the screen shows when the layout
+/// runs past the area ([`window_rects`], #2118). A window wholly outside it is empty (0 × 0) and paints
+/// nothing.
+pub(crate) fn clip_to(rect: Rect, cols: u16, text_rows: u16) -> Rect {
+    let w = rect.w.min(cols.saturating_sub(rect.x));
+    let h = rect.h.min(text_rows.saturating_sub(rect.y));
+    if w == 0 || h == 0 {
+        return Rect { w: 0, h: 0, ..rect };
+    }
+    Rect { w, h, ..rect }
 }
 
 /// Whether [`window_rects`] can tile `count` windows in direction `split` over the text area (`cols` ×
