@@ -710,7 +710,8 @@ fn a_search_that_matches_nowhere_is_e486_and_nothing_runs() {
 }
 
 /// #1670: CTRL-C during a search stops it (the scan polls the interrupt between lines). As nvim 0.12.7
-/// (probed: an interrupted `/\(.*\)\{5}z` on 3 M lines): the cursor stays, the message is `Interrupted`,
+/// (probed: an interrupted `/\(.*\)\{5}z` on 3 M lines): the cursor stays, the message is the error
+/// `Interrupted` (`v:errmsg`, no E-number),
 /// and the pattern is the last search pattern and in the history anyway, since nvim stores it before it
 /// scans. The interrupt is raised before `<CR>`, as the hook would raise it once the scan starts.
 #[test]
@@ -729,6 +730,7 @@ fn an_interrupted_search_keeps_the_cursor_and_says_interrupted() {
         assert!(!ruse_core::interrupt::take(), "{keys}: the key settled it");
         assert_eq!(h.cursor_row_col(), (2, 1), "{keys}{ws}");
         assert_eq!(h.status(), "Interrupted", "{keys}{ws}");
+        assert!(h.status_is_error(), "{keys}{ws}: nvim gives it as an error");
         assert_eq!(h.engine().last_search(), Some(&keys[1..]), "{keys}{ws}");
         // The interrupt is spent: `n` searches again.
         h.keys("n");
@@ -739,6 +741,17 @@ fn an_interrupted_search_keeps_the_cursor_and_says_interrupted() {
         };
         assert_eq!(h.cursor_row_col(), want, "{keys}{ws}");
     }
+    // `gn` has no check before it runs: the core's scan stops, and the run reports it the same way.
+    let mut h = Headless::vim("one\ntwo alpha\nthree\n");
+    h.keys("/alpha<CR>ggg");
+    let at = h.cursor_row_col();
+    ruse_core::interrupt::raise();
+    h.keys("n");
+    assert!(!ruse_core::interrupt::take());
+    assert_eq!(h.cursor_row_col(), at);
+    assert_eq!(h.mode(), ruse_core::Mode::Normal);
+    assert_eq!(h.status(), "Interrupted");
+    assert!(h.status_is_error());
 }
 
 /// #1558: under 'nowrapscan' a search that finds nothing before the edge says nvim's E385 / E384 (also

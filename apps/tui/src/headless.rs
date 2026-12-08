@@ -448,6 +448,12 @@ impl Headless {
         self.s.ed.status.text()
     }
 
+    /// Whether the status line's message is an error (drawn as one; nvim's `v:errmsg` messages).
+    #[must_use]
+    pub fn status_is_error(&self) -> bool {
+        self.s.ed.status.is_error()
+    }
+
     /// The status line's flags after `[+]` (`[RO]`, `[latin1]`, `[large]`, …).
     #[must_use]
     pub fn status_flags(&self) -> String {
