@@ -56,7 +56,7 @@ pub(crate) mod indent;
 pub(crate) mod log;
 // F-014 built-in LSP client + normalized diagnostics model (slice 1) — cross-platform (stdio pipes).
 pub(crate) mod lsp;
-// F-011 PTY-backed terminal buffer (slice 1) — unix-only (forkpty via `libc`); other targets stub `:terminal`.
+// F-011 PTY-backed terminal buffer (slice 1) — unix-only (a PTY via `libc`); other targets stub `:terminal`.
 #[cfg(unix)]
 pub(crate) mod pty;
 // Ending a child process: wait, signal, kill and reap, on the caller's thread or the reaper's (#1774).

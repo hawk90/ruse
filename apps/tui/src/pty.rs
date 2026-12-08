@@ -5,10 +5,12 @@
 //! the `libc` we already depend on, like the F-010 capability probe); Windows ConPTY is a later slice behind
 //! the same [`Pty`] boundary (`DEP-PTY`).
 //!
-//! `unsafe` is confined to this module. `forkpty` sets the child's controlling terminal up itself, so the
-//! child only needs an `execve`; the argv, environment and program-path `CString`s ([`execve`], #1804) are
-//! built in the PARENT before the fork so that nothing between fork and exec allocates (async-signal-safety:
-//! the editor may already be multi-threaded).
+//! `unsafe` is confined to this module. The parent opens the master and the slave close-on-exec before the
+//! fork ([`open_pty`], #2007), so no other child ever inherits either; the child only makes the slave its
+//! controlling terminal on fds 0/1/2 (`login_tty`, as `forkpty` does) and calls `execve`; the argv,
+//! environment and program-path `CString`s ([`execve`], #1804) are built in the PARENT before the fork so
+//! that nothing between fork and exec allocates (async-signal-safety: the editor may already be
+//! multi-threaded).
 
 #![cfg(unix)]
 
@@ -290,44 +292,34 @@ impl UnixPty {
         let (wake_rx, wake_tx) = wake_pipe()?;
         let empty_mask = crate::child_signals::empty_sigset();
 
-        let mut winsize = libc::winsize {
-            ws_row: rows,
-            ws_col: cols,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        let mut master: RawFd = -1;
-        // Pass raw pointers (not `&mut`) so the call fits BOTH signatures: apple's `*mut winsize` and linux's
-        // `*const winsize` (a `*mut` coerces to `*const`), without clippy's `unnecessary_mut_passed` firing.
-        let winp: *mut libc::winsize = &mut winsize;
-        // SAFETY: `master` is a valid out-pointer; name/termios are NULL (defaults); winsize is initialised.
-        let pid = unsafe { libc::forkpty(&mut master, ptr::null_mut(), ptr::null_mut(), winp) };
+        let (master, slave) = open_pty(rows, cols)?;
+        let slave_fd = slave.as_raw_fd();
+        // SAFETY: fork has no preconditions; the child below makes only async-signal-safe calls.
+        let pid = unsafe { libc::fork() };
         if pid < 0 {
             return Err(io::Error::last_os_error());
         }
         if pid == 0 {
-            // CHILD: `forkpty` already made the slave our controlling terminal on fds 0/1/2. Only
-            // async-signal-safe calls here. `c_args`/`c_argv` live at the same COW addresses as the parent;
-            // the wake pipe is close-on-exec, so the exec'd program never holds it.
+            // CHILD: only async-signal-safe calls here. `login_tty` starts a session, makes the slave its
+            // controlling terminal and moves it to fds 0/1/2 (dup2 clears close-on-exec there), as
+            // `forkpty` does in its child; the master and the wake pipe are close-on-exec, so the exec'd
+            // program holds neither. `c_args`/`c_argv` live at the same COW addresses as the parent.
             // SAFETY: c_argv and c_envp are NULL-terminated and point at valid CStrings, as do the c_progs;
             // on success execve never returns. `child_signals::reset` makes only async-signal-safe calls on a
             // mask built before the fork.
             unsafe {
                 crate::child_signals::reset(&empty_mask);
+                if libc::login_tty(slave_fd) != 0 {
+                    libc::_exit(1); // as forkpty's child does
+                }
                 for c_prog in &c_progs {
                     libc::execve(c_prog.as_ptr(), c_argv.as_ptr(), c_envp.as_ptr());
                 }
                 libc::_exit(127); // exec failed (e.g. no such shell)
             }
         }
-
-        // PARENT: keep the master. `forkpty` returns it inheritable (#1926), so it is marked close-on-exec
-        // below, once `pty` owns the child: every process started after this one (another terminal's
-        // shell, a `:!` command, a language server) would otherwise hold it, and a closed terminal's shell
-        // would see no hangup while such a process lived. A thread that forks and execs between `forkpty`
-        // and that `fcntl` can still inherit it; `posix_openpt` with `O_CLOEXEC` would close that window.
-        // SAFETY: `master` is a fresh, owned fd returned by forkpty.
-        let master = unsafe { File::from_raw_fd(master) };
+        // PARENT: only the child holds the slave now.
+        drop(slave);
         // Own the child BEFORE anything else can fail (#1754): from here every early return drops `pty`,
         // whose `Drop` hangs the child up, kills it if it must, and reaps it. `reader` stays `None` until
         // the reader thread exists, which `Drop` handles.
@@ -339,9 +331,6 @@ impl UnixPty {
             out: Arc::default(),
             wake: Some(wake_tx),
         };
-        if let Some(m) = pty.master.as_ref() {
-            fault(FaultPoint::CloexecMaster).and_then(|()| set_cloexec(m))?;
-        }
         let (tx, rx) = mpsc::sync_channel(CHANNEL_CHUNKS);
         let (reader_fd, writer_fd) = match pty.master.as_ref() {
             Some(m) => (
@@ -421,8 +410,8 @@ impl Drop for UnixPty {
         // 2. Close the master (the reader's dup is already closed): the slave side sees a hangup, as when a
         //    terminal emulator window closes.
         drop(self.master.take());
-        // 3. Hang up the child's process group (forkpty made the child a session leader, so its pgid is its
-        //    pid) and hand it to the reaper, which sends the group SIGTERM and then SIGKILL as each grace
+        // 3. Hang up the child's process group (`login_tty` made the child a session leader, so its pgid is
+        //    its pid) and hand it to the reaper, which sends the group SIGTERM and then SIGKILL as each grace
         //    runs out, and reaps it (#1774, #1788). `trap '' HUP` does not survive this.
         crate::reap::end_in_background(self.child_pid, HANGUP);
     }
@@ -447,6 +436,96 @@ pub fn finish_reaping() {
 fn exit_wait_limit() -> Duration {
     let rest: Duration = HANGUP[1..].iter().map(|s| s.grace).sum();
     EXIT_HANGUP_GRACE + rest + Duration::from_millis(100)
+}
+
+/// Open a PTY sized `rows × cols` as `(master, slave)`, both close-on-exec from the start (#2007): the
+/// master by `posix_openpt(O_CLOEXEC)`, the slave by `open(O_CLOEXEC)` on its name. `forkpty` returns an
+/// inheritable master, which a thread forking and exec'ing before the parent's `fcntl` could still leak
+/// into another child (#1926). Neither is the caller's controlling terminal (`O_NOCTTY`).
+fn open_pty(rows: u16, cols: u16) -> io::Result<(File, File)> {
+    // SAFETY: posix_openpt only opens a fresh fd.
+    let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a fresh fd owned from here on.
+    let master = unsafe { File::from_raw_fd(fd) };
+    // SAFETY: grantpt/unlockpt act on the live master fd only.
+    if unsafe { libc::grantpt(fd) } != 0 || unsafe { libc::unlockpt(fd) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let name = slave_name(&master)?;
+    // SAFETY: `name` is a NUL-terminated path; open only creates a fresh fd.
+    let sfd = unsafe {
+        libc::open(
+            name.as_ptr(),
+            libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+        )
+    };
+    if sfd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `sfd` is a fresh fd owned from here on.
+    let slave = unsafe { File::from_raw_fd(sfd) };
+    let mut winsize = libc::winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let winp: *mut libc::winsize = &mut winsize;
+    // SAFETY: `sfd` is a live tty fd; `winp` points at an initialised winsize.
+    if unsafe { libc::ioctl(sfd, libc::TIOCSWINSZ, winp) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((master, slave))
+}
+
+/// The path of `master`'s slave. `ptsname_r`, since `ptsname`'s static buffer is not thread-safe.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn slave_name(master: &File) -> io::Result<CString> {
+    let mut buf = [0 as libc::c_char; 128];
+    // SAFETY: `buf` is a writable buffer of `buf.len()` bytes; ptsname_r NUL-terminates what it writes.
+    let r = unsafe { libc::ptsname_r(master.as_raw_fd(), buf.as_mut_ptr(), buf.len()) };
+    if r != 0 {
+        return Err(io::Error::from_raw_os_error(r));
+    }
+    // SAFETY: on success `buf` holds a NUL-terminated string.
+    Ok(unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_owned())
+}
+
+/// The path of `master`'s slave: `TIOCPTYGNAME`, which macOS's own `ptsname` wraps around a static buffer
+/// (not thread-safe), into a buffer of its documented 128 bytes.
+#[cfg(target_vendor = "apple")]
+fn slave_name(master: &File) -> io::Result<CString> {
+    let mut buf = [0 as libc::c_char; 128];
+    // SAFETY: TIOCPTYGNAME writes a NUL-terminated name of at most 128 bytes into `buf`.
+    let r = unsafe {
+        libc::ioctl(
+            master.as_raw_fd(),
+            libc::c_ulong::from(libc::TIOCPTYGNAME),
+            buf.as_mut_ptr(),
+        )
+    };
+    if r != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: on success `buf` holds a NUL-terminated string.
+    Ok(unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_owned())
+}
+
+/// The path of `master`'s slave: `ptsname`, whose static buffer is only read under a lock here.
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn slave_name(master: &File) -> io::Result<CString> {
+    static PTSNAME: Mutex<()> = Mutex::new(());
+    let _guard = PTSNAME.lock().unwrap_or_else(PoisonError::into_inner);
+    // SAFETY: the lock serialises ruse's callers; the result is copied before it is released.
+    let p = unsafe { libc::ptsname(master.as_raw_fd()) };
+    if p.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a non-null ptsname result is a NUL-terminated string.
+    Ok(unsafe { std::ffi::CStr::from_ptr(p) }.to_owned())
 }
 
 /// A close-on-exec pipe `(read end, write end)` that wakes the reader thread when the write end closes.
@@ -573,18 +652,6 @@ fn spawn_reader(mut fd: File, wake: File, tx: SyncSender<Vec<u8>>) -> io::Result
 }
 
 /// Set `O_NONBLOCK` on `f`'s open file description.
-/// Mark `f` close-on-exec, so no child started later inherits it (#1926).
-fn set_cloexec(f: &File) -> io::Result<()> {
-    let fd = f.as_raw_fd();
-    // SAFETY: a live fd we own; F_GETFD/F_SETFD only read and set its descriptor flags.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-    // SAFETY: as above.
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
 fn set_nonblocking(f: &File) -> io::Result<()> {
     let fd = f.as_raw_fd();
     // SAFETY: a live fd we own; F_GETFL/F_SETFL only read and set its status flags.
@@ -643,12 +710,10 @@ fn spawn_writer(mut fd: File, wake: File, out: Arc<Outgoing>) -> io::Result<Join
         })
 }
 
-/// The steps after `forkpty` that can fail, so a test can make each fail on demand (#1754): the fd limit
-/// cannot reach them, because `forkpty` itself needs at least as many fds as the clone.
+/// The steps after the fork that can fail, so a test can make each fail on demand (#1754): the fd limit
+/// cannot reach them, because [`open_pty`] itself needs at least as many fds as the clone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FaultPoint {
-    /// Marking the master close-on-exec.
-    CloexecMaster,
     /// `try_clone` of the master for the reader.
     CloneMaster,
     /// Spawning the reader thread.
