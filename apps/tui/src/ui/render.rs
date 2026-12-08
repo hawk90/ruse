@@ -262,30 +262,25 @@ pub(crate) fn paint_frame(
     let FrameInput {
         ws,
         cmd_line,
-        cmd_menu,
         status,
         docs,
         rects,
         wins,
         focus_hl,
-        palette_rows,
-        palette_top,
         terminals,
         diagnostics,
-        completion,
         graphics_on,
         image_info,
         panes,
         line_idx,
-        pane_idx,
         showmode,
         one_shot,
-        conceal_on,
         flags,
         status_serial,
         question,
         cmdheight,
         cut_file,
+        ..
     } = *input;
     // The windows, the bar and the `'cmdheight'` message rows (RFC-0027 §1.1).
     let bottom = crate::ui::layout::BottomLayout::new(rows, cmdheight);
@@ -303,27 +298,7 @@ pub(crate) fn paint_frame(
     let fold_index = panes
         .get(ws.focus())
         .map_or(crate::folds::FoldIndex::empty(), |p| p.fold_index);
-    // Each shown buffer's faces, conceal, signs and underline, once for all the windows on it (#1003), over
-    // the bytes of the first window showing it and its line index (the focused buffer's, else the one the
-    // viewport pass refreshed).
-    let doc_paints: Vec<DocPaint<'_>> = docs
-        .iter()
-        .enumerate()
-        .map(|(k, d)| {
-            let shown = (0..ws.window_count())
-                .find(|&i| panes.get(i).and_then(|p| p.doc) == Some(k))
-                .map(|i| ws.pane(i).doc);
-            let (bytes, rev) = shown.map_or((&[][..], ruse_core::Revision(0)), |doc| {
-                (doc.bytes(), doc.revision())
-            });
-            let idx = if d.doc == focus.view.doc() {
-                Some(line_idx)
-            } else {
-                pane_idx.get(d.doc, rev)
-            };
-            DocPaint::new(d, bytes, rev, idx, conceal_on)
-        })
-        .collect();
+    let doc_paints = doc_paints(input);
     // The focused buffer's image blocks, which its caret's row counts.
     let virt_lines = panes
         .get(ws.focus())
@@ -376,7 +351,7 @@ pub(crate) fn paint_frame(
     paint_windows(&mut cur, &shown, &f, &mut images);
     draw_separators(&mut cur, rects, ws.split_dir(), cols, text_rows, wins);
 
-    let input = StatusInput {
+    let status_input = StatusInput {
         status,
         flags,
         diagnostics,
@@ -386,42 +361,27 @@ pub(crate) fn paint_frame(
         status_serial,
         cut_file,
     };
-    let prefix = bar_prefix(ws, &input);
+    let prefix = bar_prefix(ws, &status_input);
     paint_bar(&mut cur, &prefix, bottom);
 
-    // The palette and the command line's menus sit just above the row their prompt is on, as nvim's
-    // wildmenu popup and `c_CTRL-D` listing do (over the status line at `ch=1`).
-    paint_palette(&mut cur, palette_rows, palette_top, cols, cmd_row);
-    if let Some(menu) = completion.filter(|(items, ..)| !items.is_empty()) {
-        // Anchor at the focused cursor's screen cell (same math the terminal cursor uses below).
-        paint_completion(
-            &mut cur,
-            menu,
-            focus_cursor(),
-            focus_rect(ws, rects, cols, text_rows),
-            cols,
-            text_rows,
-        );
-    }
     // `'display'` is global: every window holds the same `uhex`.
     let uhex = wins.first().is_some_and(|w| w.uhex);
-    paint_cmd_menus(&mut cur, cmd_menu, cmd_line, (cols, cmd_row), uhex);
-
-    // The command line shows control chars as `^X` (`<xx>` under `uhex`; a literal `<CR>` typed with
-    // `c_CTRL-V` is `^M`) and puts the terminal caret on its own caret, not at the end (F-026 line editor).
-    let cmd_shown = cmd_line.map(|(prefix, text, caret)| {
-        let (shown, col) =
-            crate::input::display_with_caret(text, caret.unwrap_or(usize::MAX), uhex);
-        (format!("{prefix}{shown}"), col)
-    });
-    let last = paint_bottom(
+    paint_menus(
         &mut cur,
-        cmd_shown.as_ref().map(|(shown, _)| shown.as_str()),
+        input,
+        &focus_cursor,
+        (cols, text_rows, cmd_row),
+        uhex,
+    );
+    let (cmd_col, last) = paint_command_line(
+        &mut cur,
+        cmd_line,
         &prefix,
-        &input,
+        &status_input,
         pager,
         bottom,
         (cols, rows),
+        uhex,
     );
 
     let at_prompt = (pager.prompt != crate::ui::message::Prompt::None).then_some(last.as_str());
@@ -430,7 +390,7 @@ pub(crate) fn paint_frame(
         rects,
         terminals,
         at_prompt,
-        cmd_shown.map(|(_, col)| col),
+        cmd_col,
         focus_cursor,
         wins.get(ws.focus()).is_none_or(|w| w.wrap),
         (cols, rows, text_rows, cmd_row),
@@ -443,6 +403,106 @@ pub(crate) fn paint_frame(
         caret,
         images,
     }
+}
+
+/// Each shown buffer's faces, conceal, signs and underline, once for all the windows on it (#1003), over
+/// the bytes of the first window showing it and its line index (the focused buffer's, else the one the
+/// viewport pass refreshed).
+fn doc_paints<'a>(input: &FrameInput<'a>) -> Vec<DocPaint<'a>> {
+    let FrameInput {
+        ws,
+        docs,
+        panes,
+        line_idx,
+        pane_idx,
+        conceal_on,
+        ..
+    } = *input;
+    let focus = ws.focused();
+    docs.iter()
+        .enumerate()
+        .map(|(k, d)| {
+            let shown = (0..ws.window_count())
+                .find(|&i| panes.get(i).and_then(|p| p.doc) == Some(k))
+                .map(|i| ws.pane(i).doc);
+            let (bytes, rev) = shown.map_or((&[][..], ruse_core::Revision(0)), |doc| {
+                (doc.bytes(), doc.revision())
+            });
+            let idx = if d.doc == focus.view.doc() {
+                Some(line_idx)
+            } else {
+                pane_idx.get(d.doc, rev)
+            };
+            DocPaint::new(d, bytes, rev, idx, conceal_on)
+        })
+        .collect()
+}
+
+/// The palette, the completion menu and the command line's menus. The palette and the command line's
+/// menus sit just above the row their prompt is on (`cmd_row`), as nvim's wildmenu popup and `c_CTRL-D`
+/// listing do (over the status line at `ch=1`); the completion menu is anchored at the focused cursor's
+/// screen cell, `focus_cursor` (the same math the terminal cursor uses).
+fn paint_menus(
+    cur: &mut screen::Screen,
+    input: &FrameInput<'_>,
+    focus_cursor: &impl Fn() -> (u16, u16),
+    (cols, text_rows, cmd_row): (u16, u16, u16),
+    uhex: bool,
+) {
+    let FrameInput {
+        ws,
+        cmd_line,
+        cmd_menu,
+        rects,
+        palette_rows,
+        palette_top,
+        completion,
+        ..
+    } = *input;
+    paint_palette(cur, palette_rows, palette_top, cols, cmd_row);
+    if let Some(menu) = completion.filter(|(items, ..)| !items.is_empty()) {
+        paint_completion(
+            cur,
+            menu,
+            focus_cursor(),
+            focus_rect(ws, rects, cols, text_rows),
+            cols,
+            text_rows,
+        );
+    }
+    paint_cmd_menus(cur, cmd_menu, cmd_line, (cols, cmd_row), uhex);
+}
+
+/// The command line and the message rows ([`paint_bottom`]). The command line shows control chars as
+/// `^X` (`<xx>` under `uhex`; a literal `<CR>` typed with `c_CTRL-V` is `^M`) and puts the terminal caret
+/// on its own caret, not at the end (F-026 line editor). Returns that caret's column, when a command line
+/// is open, and the last row's text.
+#[allow(clippy::too_many_arguments)]
+fn paint_command_line(
+    cur: &mut screen::Screen,
+    cmd_line: Option<(char, &str, Option<usize>)>,
+    prefix: &BarPrefix,
+    status: &StatusInput<'_>,
+    pager: &mut crate::ui::message::Pager,
+    bottom: crate::ui::layout::BottomLayout,
+    size: (u16, u16),
+    uhex: bool,
+) -> (Option<usize>, String) {
+    let cmd_shown = cmd_line.map(|(prefix, text, caret)| {
+        let (shown, col) =
+            crate::input::display_with_caret(text, caret.unwrap_or(usize::MAX), uhex);
+        (format!("{prefix}{shown}"), col)
+    });
+    let last = paint_bottom(
+        cur,
+        cmd_shown.as_ref().map(|(shown, _)| shown.as_str()),
+        prefix,
+        status,
+        pager,
+        bottom,
+        size,
+    );
+    (cmd_shown.map(|(_, col)| col), last)
 }
 
 /// The focused window's rectangle (the text area when there is none).
