@@ -709,6 +709,38 @@ fn a_search_that_matches_nowhere_is_e486_and_nothing_runs() {
     assert_eq!(run("abc\n", "l/zzz<CR>x").text(), "ac\n");
 }
 
+/// #1670: CTRL-C during a search stops it (the scan polls the interrupt between lines). As nvim 0.12.7
+/// (probed: an interrupted `/\(.*\)\{5}z` on 3 M lines): the cursor stays, the message is `Interrupted`,
+/// and the pattern is the last search pattern and in the history anyway, since nvim stores it before it
+/// scans. The interrupt is raised before `<CR>`, as the hook would raise it once the scan starts.
+#[test]
+fn an_interrupted_search_keeps_the_cursor_and_says_interrupted() {
+    for (keys, ws) in [
+        ("/alpha", ""),
+        ("?alpha", ""),
+        ("/alpha", ":set nows<CR>"),
+        ("/zzz", ""),
+    ] {
+        let mut h = Headless::vim("one\ntwo alpha\nthree\n");
+        h.keys(ws).keys("jl");
+        h.keys(keys);
+        ruse_core::interrupt::raise();
+        h.keys("<CR>");
+        assert!(!ruse_core::interrupt::take(), "{keys}: the key settled it");
+        assert_eq!(h.cursor_row_col(), (2, 1), "{keys}{ws}");
+        assert_eq!(h.status(), "Interrupted", "{keys}{ws}");
+        assert_eq!(h.engine().last_search(), Some(&keys[1..]), "{keys}{ws}");
+        // The interrupt is spent: `n` searches again.
+        h.keys("n");
+        let want = if keys.ends_with("zzz") {
+            (2, 1)
+        } else {
+            (2, 4)
+        };
+        assert_eq!(h.cursor_row_col(), want, "{keys}{ws}");
+    }
+}
+
 /// #1558: under 'nowrapscan' a search that finds nothing before the edge says nvim's E385 / E384 (also
 /// for a pattern that matches nowhere), the cursor stays, and an operator over it does nothing.
 #[test]

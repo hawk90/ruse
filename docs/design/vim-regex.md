@@ -382,7 +382,8 @@ back. This is **not** an engine capability — the engine only offers:
 - `find_all(hay, range)` — an iterator of non-overlapping matches (for all-per-line), scanned per line the way
   nvim's `do_sub` scans: resume at the reported (`\ze`) end, skip an empty match where the previous match
   ended, stop a line once the scan reaches its end (#1047, #1048). A `/` search walks `search_all` instead,
-  which keeps every empty match (`/^$`, `/\<`, `/foo\zs`, #705).
+  which keeps every empty match (`/^$`, `/\<`, `/foo\zs`, #705), one match at a time (`search_each`): it
+  scans from the cursor's line in chunks of whole lines and stops at the first landing (#1670, D-067).
 
 The **substitute command** ([editing-language.md](editing-language.md) / F-009) computes the effective "replace
 all vs first" as **`g_flag XOR gdefault`** and then calls `find_at` once per line or iterates `find_all`. A

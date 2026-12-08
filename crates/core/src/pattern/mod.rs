@@ -276,23 +276,65 @@ impl Regex {
         self.scan_lines(hay, false)
     }
 
+    /// [`Regex::search_all`] one match at a time, for a search that stops at its first landing (#1670):
+    /// `found` gets each match in order and returns `true` to stop the scan; `stop` is asked before each
+    /// line's scan (a line with no match is skipped without one) and returns `true` to abandon it, which
+    /// is where a caller polls the interrupt. Returns whether either one stopped the scan.
+    ///
+    /// The scan restarts at every line start and carries nothing across lines but where the next line
+    /// begins, so the matches of a haystack that starts at a line start of a larger text are that text's
+    /// matches from there on, for a pattern that cannot match a line break ([`Regex::multiline`]) when the
+    /// haystack also ends at a line end.
+    pub(crate) fn search_each(
+        &self,
+        hay: &str,
+        stop: impl FnMut() -> bool,
+        found: impl FnMut(Match) -> bool,
+    ) -> bool {
+        self.scan_lines_with(hay, false, stop, found)
+    }
+
     /// The per-line scan behind [`Regex::find_all`] (`substitute`) and [`Regex::search_all`].
     fn scan_lines(&self, hay: &str, substitute: bool) -> Vec<Match> {
         let mut out: Vec<Match> = Vec::new();
+        self.scan_lines_with(
+            hay,
+            substitute,
+            || false,
+            |m| {
+                out.push(m);
+                false
+            },
+        );
+        out
+    }
+
+    /// [`Regex::scan_lines`] handing each match to `found` (see [`Regex::search_each`] for `stop` and
+    /// `found`); `true` when one of them stopped it.
+    fn scan_lines_with(
+        &self,
+        hay: &str,
+        substitute: bool,
+        mut stop: impl FnMut() -> bool,
+        mut found: impl FnMut(Match) -> bool,
+    ) -> bool {
         let n = hay.len();
         let mut ls = 0;
         // The slot after a final "\n" is not a line (see `phantom_line`).
         while ls < n || (ls == n && !(n > 0 && hay.ends_with('\n'))) {
+            if stop() {
+                return true;
+            }
             let le = hay[ls..].find('\n').map_or(n, |i| ls + i);
             let mut next = le + 1;
             let mut col = ls;
             let mut prev_end: Option<usize> = None;
             loop {
                 let Some(hit) = self.next(hay, col) else {
-                    return out; // no match anywhere further down
+                    return false; // no match anywhere further down
                 };
                 if phantom_line(hay, hit) {
-                    return out;
+                    return false;
                 }
                 let whole = hit.whole.0;
                 if whole > le {
@@ -313,7 +355,9 @@ impl Regex {
                     }
                     continue;
                 }
-                out.push(m);
+                if found(m) {
+                    return true;
+                }
                 if m.end.0 > le {
                     break; // it ran onto a later line
                 }
@@ -337,7 +381,7 @@ impl Regex {
             }
             ls = next;
         }
-        out
+        false
     }
 
     /// The first candidate at a byte offset `>= from` whose edges pass Vim's `\<` / `\>` checks (#745).

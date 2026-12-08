@@ -6,10 +6,12 @@
 use crate::pattern;
 
 /// The byte offset of the first search match whose landing is at/after `from`, wrapping to the first
-/// match of the document under `'wrapscan'` (`wrap`, F-009; without it, none past the end is `None`). Matches are the ones a `/` search sees ([`search_spans`]), compared by
-/// [`landing_key`], so `n` agrees with `/`: a `\zs` match is found by its reported start, and an empty
-/// match (`^`, `$`, `\<`) counts. Invalid UTF-8, an unrepresentable/malformed pattern, or no match yields
-/// `None` — the caller keeps the cursor (Vim rings the bell).
+/// match of the document under `'wrapscan'` (`wrap`, F-009; without it, none past the end is `None`).
+/// Matches are the ones a `/` search sees ([`search_spans`]), compared by [`landing_key`], so `n` agrees
+/// with `/`: a `\zs` match is found by its reported start, and an empty match (`^`, `$`, `\<`) counts.
+/// The scan starts at the line holding `from` and stops at the first landing ([`next_landing`], #1670).
+/// Invalid UTF-8, an unrepresentable/malformed pattern, no match or an interrupt yields `None` — the
+/// caller keeps the cursor (Vim rings the bell).
 pub(crate) fn search_fwd(
     b: &[u8],
     pattern: &str,
@@ -17,12 +19,277 @@ pub(crate) fn search_fwd(
     opts: pattern::Options,
     wrap: bool,
 ) -> Option<usize> {
-    let spans = search_spans(b, pattern, opts);
-    spans
+    let re = pattern::Regex::compile(pattern, opts).ok()?;
+    next_landing(b, &re, from, wrap)
+}
+
+/// How many bytes of whole lines a search hands the engine at a time (#1670): the haystack
+/// ([`pattern::Hay`]) is made per chunk, and a search stops at the chunk holding its first landing. The
+/// unit tests use a few lines, so their small buffers cross chunk edges.
+const CHUNK: usize = if cfg!(test) { 24 } else { 1 << 20 };
+
+/// The first match in document order that `keep` admits and `hit` accepts, as a `(start, end)` span, or
+/// under `wrap` the first match `keep` admits; `None` when there is none or the user interrupted the scan
+/// ([`crate::interrupt::breakcheck`], polled between lines). The scan starts at the line holding `from`
+/// and runs to the end of the buffer, so it is right only when no admitted match on an earlier line
+/// passes `hit`; a pattern that can match a line break is scanned from the top, since its reported start
+/// (`\_.*\zsx`) can lie lines after its line. The wrap part scans the lines before that one.
+pub(crate) fn first_match(
+    b: &[u8],
+    re: &pattern::Regex,
+    from: usize,
+    wrap: bool,
+    keep: impl Fn(usize, usize) -> bool,
+    hit: impl Fn(usize, usize) -> bool,
+) -> Option<(usize, usize)> {
+    let top = if re.multiline() {
+        0
+    } else {
+        crate::pos::raw::line_start(b, from)
+    };
+    let mut seen = None;
+    let mut found = None;
+    scan_fwd(b, re, top, b.len(), |s, e| {
+        if !keep(s, e) {
+            return false;
+        }
+        seen = seen.or(Some((s, e)));
+        found = hit(s, e).then_some((s, e));
+        found.is_some()
+    })?;
+    if found.is_some() || !wrap {
+        return found;
+    }
+    let mut first = None;
+    scan_fwd(b, re, 0, top, |s, e| {
+        first = keep(s, e).then_some((s, e));
+        first.is_some()
+    })?;
+    first.or(seen)
+}
+
+/// The last match in document order that `keep` admits and `hit` accepts, or under `wrap` the last match
+/// `keep` admits; `None` when there is none or the scan was interrupted. The mirror of [`first_match`]:
+/// it scans backwards from the end of the line holding `before`, in chunks of whole lines each scanned
+/// forwards, so it is right only when no admitted match on a later line passes `hit`. A pattern that
+/// can match a line break is scanned as one chunk.
+pub(crate) fn last_match(
+    b: &[u8],
+    re: &pattern::Regex,
+    before: usize,
+    wrap: bool,
+    keep: impl Fn(usize, usize) -> bool,
+    hit: impl Fn(usize, usize) -> bool,
+) -> Option<(usize, usize)> {
+    let bottom = if re.multiline() {
+        b.len()
+    } else {
+        line_after(b, before)
+    };
+    // The last admitted match of the lines scanned: the last one of the first chunk that has one.
+    let mut seen: Option<((usize, usize), usize)> = None;
+    let mut found = None;
+    scan_bwd(b, re, bottom, 0, |s, e, chunk| {
+        if keep(s, e) {
+            if seen.is_none_or(|(_, c)| c == chunk) {
+                seen = Some(((s, e), chunk));
+            }
+            if hit(s, e) {
+                found = Some((s, e));
+            }
+        }
+        found.is_some()
+    })?;
+    if found.is_some() || !wrap {
+        return found;
+    }
+    let mut last = None;
+    scan_bwd(b, re, b.len(), bottom, |s, e, _| {
+        if keep(s, e) {
+            last = Some((s, e));
+        }
+        last.is_some()
+    })?;
+    last.or(seen.map(|(m, _)| m))
+}
+
+/// Where the line holding `pos` ends, past its `\n` (the buffer's end on the last line).
+fn line_after(b: &[u8], pos: usize) -> usize {
+    let le = crate::pos::raw::line_end(b, pos);
+    (le + 1).min(b.len())
+}
+
+/// Run `found` on each match from the line start `top` on, chunk by chunk, until it returns `true` or the
+/// lines before `until` (a line start, or the buffer's end) are scanned. `None` when interrupted.
+fn scan_fwd(
+    b: &[u8],
+    re: &pattern::Regex,
+    top: usize,
+    until: usize,
+    mut found: impl FnMut(usize, usize) -> bool,
+) -> Option<()> {
+    let mut cs = top;
+    // An empty buffer is one empty line; past a final `\n` there is no line to scan.
+    while cs < until || (b.is_empty() && cs == 0 && until == 0 && top == 0) {
+        let ce = if re.multiline() {
+            b.len()
+        } else {
+            chunk_end(b, cs).min(until)
+        };
+        if scan_chunk(b, re, cs, ce, &mut found)? || ce >= b.len() {
+            break;
+        }
+        cs = ce;
+    }
+    Some(())
+}
+
+/// Run `found` on each match of the lines in `[down_to, bottom)` (line starts, or the buffer's end),
+/// a chunk at a time from the bottom up, each chunk in document order, until a chunk in which `found`
+/// returned `true` (the answer is in it) is done. `found` also gets the chunk's number, counted from 0
+/// at the bottom. `None` when interrupted.
+fn scan_bwd(
+    b: &[u8],
+    re: &pattern::Regex,
+    bottom: usize,
+    down_to: usize,
+    mut found: impl FnMut(usize, usize, usize) -> bool,
+) -> Option<()> {
+    let mut ce = bottom;
+    let mut chunk = 0;
+    loop {
+        if ce <= down_to && !(b.is_empty() && down_to == 0 && bottom == 0 && ce == 0) {
+            return Some(());
+        }
+        let cs = if re.multiline() {
+            down_to
+        } else {
+            chunk_start(b, ce).max(down_to)
+        };
+        let mut settled = false;
+        scan_chunk(b, re, cs, ce, |s, e| {
+            settled |= found(s, e, chunk);
+            false
+        })?;
+        if settled || cs <= down_to {
+            return Some(());
+        }
+        ce = cs;
+        chunk += 1;
+    }
+}
+
+/// The end of the chunk of whole lines that starts at the line start `cs`: past the `\n` of the line
+/// holding `cs + CHUNK`, or the buffer's end.
+fn chunk_end(b: &[u8], cs: usize) -> usize {
+    let probe = cs.saturating_add(CHUNK);
+    if probe >= b.len() {
+        return b.len();
+    }
+    b[probe..]
         .iter()
-        .map(|&(s, _)| s)
-        .find(|&s| landing_key(b, s) >= from)
-        .or_else(|| spans.first().filter(|_| wrap).map(|&(s, _)| s))
+        .position(|&c| c == b'\n')
+        .map_or(b.len(), |i| probe + i + 1)
+}
+
+/// The start of the chunk of whole lines that ends at `ce` (a line start, or the buffer's end): the start
+/// of the line holding `ce - CHUNK`, or 0.
+fn chunk_start(b: &[u8], ce: usize) -> usize {
+    crate::pos::raw::line_start(b, ce.saturating_sub(CHUNK))
+}
+
+/// Run `found` on each match of the lines in `[cs, ce)` as buffer offsets, in document order, until it
+/// returns `true` (then `Some(true)`). The haystack is this chunk alone; since the chunk is whole lines,
+/// its matches are the whole buffer's there (see [`pattern::Regex::search_each`]). `None` when the
+/// interrupt was raised, polled before each line.
+fn scan_chunk(
+    b: &[u8],
+    re: &pattern::Regex,
+    cs: usize,
+    ce: usize,
+    mut found: impl FnMut(usize, usize) -> bool,
+) -> Option<bool> {
+    if crate::interrupt::breakcheck() {
+        return None;
+    }
+    let hay = pattern::Hay::new(&b[cs..ce]);
+    let mut broke = false;
+    let stopped = re.search_each(
+        hay.as_str(),
+        || {
+            broke = crate::interrupt::breakcheck();
+            broke
+        },
+        |m| found(cs + hay.to_buf(m.start.0), cs + hay.to_buf(m.end.0)),
+    );
+    if broke {
+        return None;
+    }
+    Some(stopped)
+}
+
+/// Whether a search for `pattern` from `from` (`backward`: before it) finds a landing anywhere in the
+/// buffer, wrapping around it: the scan runs in the search's direction and stops at the first landing, so
+/// it costs what the search itself does (#1670). `Ok(false)` also when the user interrupted the scan
+/// ([`crate::interrupt::interrupted`] tells the two apart).
+///
+/// # Errors
+/// The pattern's [`pattern::RegexError`].
+pub(crate) fn search_finds(
+    b: &[u8],
+    pattern: &str,
+    opts: pattern::Options,
+    from: usize,
+    backward: bool,
+) -> Result<bool, pattern::RegexError> {
+    let re = pattern::Regex::compile(pattern, opts)?;
+    Ok(if backward {
+        prev_landing(b, &re, from, true)
+    } else {
+        next_landing(b, &re, from, true)
+    }
+    .is_some())
+}
+
+/// The first landing of `re` at/after `from` (compared by [`landing_key`]), else under `wrap` the first
+/// match of the buffer: [`search_fwd`] with a compiled pattern, scanning from the line holding `from` and
+/// stopping at the landing (#1670). `None` when there is no landing or the scan was interrupted.
+pub(crate) fn next_landing(
+    b: &[u8],
+    re: &pattern::Regex,
+    from: usize,
+    wrap: bool,
+) -> Option<usize> {
+    first_match(
+        b,
+        re,
+        from,
+        wrap,
+        |_, _| true,
+        |s, _| landing_key(b, s) >= from,
+    )
+    .map(|(s, _)| s)
+}
+
+/// The last landing of `re` strictly before `before` (compared by [`landing_key`]), else under `wrap`
+/// the last match of the buffer: [`search_bwd`] with a compiled pattern, scanning backwards from the line
+/// holding `before` in chunks of whole lines (#1670). `None` when there is none or the scan was
+/// interrupted.
+pub(crate) fn prev_landing(
+    b: &[u8],
+    re: &pattern::Regex,
+    before: usize,
+    wrap: bool,
+) -> Option<usize> {
+    last_match(
+        b,
+        re,
+        before,
+        wrap,
+        |_, _| true,
+        |s, _| landing_key(b, s) < before,
+    )
+    .map(|(s, _)| s)
 }
 
 /// Take `count` (at least one) steps of `step` from `start`, or `None` when a step finds nothing. A search
@@ -68,7 +335,8 @@ pub(crate) fn search_spans(b: &[u8], pattern: &str, opts: pattern::Options) -> V
         .collect()
 }
 
-/// [`search_spans`] without the empty matches: the matches `gn` can select. A text object over an
+/// [`search_spans`] without the empty matches: the matches `gn` can select, listed for a pattern that can
+/// match a line break. A text object over an
 /// empty span is meaningless and would make selection/advance loop (nvim: `/\s` then `gnd` on "a\nb"
 /// selects nothing).
 pub(crate) fn match_spans(b: &[u8], pattern: &str, opts: pattern::Options) -> Vec<(usize, usize)> {
@@ -141,7 +409,8 @@ pub(crate) fn step_char(b: &[u8], pos: usize, n: i32) -> usize {
 }
 
 /// The byte offset of the previous search match landing strictly before `before`, wrapping to the last
-/// match under `'wrapscan'` (`wrap`; see [`search_fwd`] for which matches count).
+/// match under `'wrapscan'` (`wrap`; see [`search_fwd`] for which matches count). The scan runs backwards
+/// from the line holding `before` and stops at the landing ([`prev_landing`], #1670).
 pub(crate) fn search_bwd(
     b: &[u8],
     pattern: &str,
@@ -149,13 +418,8 @@ pub(crate) fn search_bwd(
     opts: pattern::Options,
     wrap: bool,
 ) -> Option<usize> {
-    let spans = search_spans(b, pattern, opts);
-    spans
-        .iter()
-        .rev()
-        .map(|&(s, _)| s)
-        .find(|&s| landing_key(b, s) < before)
-        .or_else(|| spans.last().filter(|_| wrap).map(|&(s, _)| s))
+    let re = pattern::Regex::compile(pattern, opts).ok()?;
+    prev_landing(b, &re, before, wrap)
 }
 
 #[cfg(test)]
