@@ -127,6 +127,9 @@ pub(super) fn terminal_caret(
     // The focused view owns the cursor; its DISPLAY column is grapheme-cluster / width based
     // (F-006 #4), offset into the focused window's rectangle (F-007).
     let frect = focus_rect(ws, rects, cols, text_rows);
+    // The caret stays in the text area: a window the layout puts past it (a terminal that shrank under
+    // the splits, #2118) has its caret on the area's last row, never on the bar.
+    let area_rows = text_rows.max(1).min(rows);
     // F-011: a focused terminal owns the cursor at its GRID position (and may hide it, e.g. in vim)
     // while it paints its grid: in Terminal mode, or with no lines taken yet (#1007).
     #[cfg(unix)]
@@ -136,11 +139,11 @@ pub(super) fn terminal_caret(
         if !grid.cursor_visible() {
             return Caret::Hidden;
         }
-        return caret_in_pane(frect, grid.cursor(), false, (cols, rows));
+        return caret_in_pane(frect, grid.cursor(), false, (cols, area_rows));
     }
     #[cfg(not(unix))]
     let _ = terminals;
-    caret_in_pane(frect, focus_cursor(), focus_wrap, (cols, rows))
+    caret_in_pane(frect, focus_cursor(), focus_wrap, (cols, area_rows))
 }
 
 /// The terminal cell of the cursor at `(row, col)` in the window `rect` (gutter included), kept inside the

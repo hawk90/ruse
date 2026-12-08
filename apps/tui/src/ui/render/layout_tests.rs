@@ -72,3 +72,26 @@ fn vertical_split_tiles_columns_with_a_divider() {
     ); // x = 40 (col) + 1 (divider)
     assert_eq!(r[0].w + 1 + r[1].w, 80, "columns + divider fill the width");
 }
+
+/// #2118: an area too small for the windows gives each one row (column) and runs past it; the paint
+/// clips each window to the area, and one wholly past it is empty.
+#[test]
+fn windows_keep_one_row_and_column_past_a_small_area() {
+    use crate::ui::layout::clip_to;
+    let r = window_rects(30, 3, 3, SplitDir::Horizontal);
+    let ys: Vec<(u16, u16)> = r.iter().map(|r| (r.y, r.h)).collect();
+    assert_eq!(ys, vec![(0, 1), (2, 1), (4, 1)]);
+    let shown: Vec<(u16, u16)> = r
+        .iter()
+        .map(|&r| clip_to(r, 30, 3))
+        .map(|r| (r.h, r.w))
+        .collect();
+    assert_eq!(shown, vec![(1, 30), (1, 30), (0, 0)]);
+    let r = window_rects(6, 4, 6, SplitDir::Vertical);
+    let xs: Vec<(u16, u16)> = r.iter().map(|r| (r.x, r.w)).collect();
+    assert_eq!(xs, vec![(0, 1), (2, 1), (4, 1), (6, 1), (8, 1), (10, 1)]);
+    assert_eq!(clip_to(r[2], 6, 4), r[2]);
+    assert_eq!(clip_to(r[3], 6, 4).w, 0);
+    // An area with room keeps its tiling.
+    assert_eq!(window_rects(30, 5, 3, SplitDir::Horizontal)[2].y, 4);
+}

@@ -239,6 +239,14 @@ impl Headless {
         )
     }
 
+    /// Resize the terminal to `cols`x`rows`, as the binary sees a SIGWINCH: the next frame (a key or
+    /// [`Headless::screen`]) lays the windows out at the new size (#2118).
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        self.cols = cols;
+        self.rows = rows;
+        self.stale = true;
+    }
+
     /// Run the frame work the event loop runs between keys (the render itself is skipped).
     fn settle(s: &mut Session, cols: u16, rows: u16) -> FrameCtx {
         let frame = s.pre_frame(cols, rows);

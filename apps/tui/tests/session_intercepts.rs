@@ -1190,3 +1190,62 @@ fn a_split_with_no_room_is_e36() {
     assert_eq!(h.status(), "E36: Not enough room");
     h.assert_invariants();
 }
+
+/// The screen's row `r` (`NN|text`) and the caret's row, from [`Headless::screen`].
+fn row_and_caret(screen: &str, r: usize) -> (String, usize) {
+    let row = screen
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{r:02}|")))
+        .unwrap_or_default()
+        .to_string();
+    let caret = screen
+        .lines()
+        .find_map(|l| l.strip_prefix("caret "))
+        .and_then(|c| c.split(',').next())
+        .and_then(|c| c.parse().ok())
+        .expect("a caret line");
+    (row, caret)
+}
+
+/// #2118: a terminal that shrinks under the splits leaves every window one row at least, as nvim keeps
+/// 'winminheight' (a PTY resize of four stacked windows to 3 rows: each window stays 1 row and the
+/// terminal shows the top of the grid). What does not fit is clipped, the bar stays on its row, and the
+/// caret stays in the text area. Before, windows 2 and 3 got no row, and with window 3 focused the caret
+/// sat on the bar.
+#[test]
+fn a_terminal_that_shrinks_under_splits_keeps_a_row_per_window() {
+    let mut h = Headless::with_size(ruse_tui::headless::Profile::Vim, "one\ntwo\n", 30, 8);
+    h.keys("<C-w>s<C-w>s");
+    assert_eq!(h.workspace().window_count(), 3);
+    // 5 rows: 3 text rows, the bar and the command line.
+    h.resize(30, 5);
+    h.keys("9<C-w>w");
+    let screen = h.screen();
+    let (second, caret) = row_and_caret(&screen, 2);
+    assert_eq!(second, "one", "window 2 keeps its row\n{screen}");
+    let (bar, _) = row_and_caret(&screen, 3);
+    assert!(bar.contains("[win 3/3]"), "the bar keeps its row\n{screen}");
+    assert!(
+        caret < 3,
+        "window 3 is past the text area; the caret stays in it\n{screen}"
+    );
+    h.keys("1<C-w>w");
+    assert_eq!(row_and_caret(&h.screen(), 0).1, 0, "window 1's caret");
+    h.keys("2<C-w>wj");
+    let screen = h.screen();
+    assert_eq!(
+        row_and_caret(&screen, 2),
+        ("two".to_string(), 2),
+        "window 2 scrolls in its one row\n{screen}"
+    );
+    h.assert_invariants();
+    // Side by side: six windows at 12 columns, shrunk to 6. Each stays one column wide.
+    let mut h = Headless::with_size(ruse_tui::headless::Profile::Vim, "abc\n", 12, 6);
+    h.keys(":vsplit<CR>:vsplit<CR>:vsplit<CR>:vsplit<CR>:vsplit<CR>");
+    assert_eq!(h.workspace().window_count(), 6);
+    h.resize(6, 6);
+    let screen = h.screen();
+    assert_eq!(row_and_caret(&screen, 0).0, "a│a│a│", "{screen}");
+    h.keys("9<C-w>w");
+    h.assert_invariants();
+}
