@@ -5,7 +5,7 @@
 //! An escalation is a list of steps: send a signal, then give the child a grace period to exit. When the
 //! last grace runs out the child is given up on (a process stuck in an uninterruptible sleep cannot be
 //! reaped; leaking that zombie beats freezing the editor). Every signal goes to the child's process group
-//! and to the child itself, so the child must lead its own group (`forkpty`, `process_group(0)`), and only
+//! and to the child itself, so the child must lead its own group (`login_tty`, `process_group(0)`), and only
 //! while the child is still unreaped ([`signal`]): a child already reaped is never signalled by its old pid.
 //! The kernel holds a zombie for us to reap only while SIGCHLD is not ignored, so ruse puts SIGCHLD back to
 //! its default action at startup (`crate::signals::reset_child_reaping`).

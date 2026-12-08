@@ -371,7 +371,7 @@ fn a_failure_after_fork_reaps_the_child() {
     run_isolated("a_failure_after_fork_reaps_the_child_probe");
 }
 
-/// #1754: when a step after `forkpty` fails (the master clone, or the reader thread spawn), `spawn`
+/// #1754: when a step after the fork fails (the master clone, or the reader thread spawn), `spawn`
 /// returns the error and the forked child is gone, not left running or as a zombie, and no fd leaks. The
 /// child ignores SIGHUP and SIGTERM, so this also covers the SIGKILL escalation on the error path (#1788).
 #[test]
@@ -388,11 +388,7 @@ fn a_failure_after_fork_reaps_the_child_probe() {
         "warm-up child not reaped"
     );
     let fds = open_fds().len();
-    for point in [
-        FaultPoint::CloexecMaster,
-        FaultPoint::CloneMaster,
-        FaultPoint::SpawnReader,
-    ] {
+    for point in [FaultPoint::CloneMaster, FaultPoint::SpawnReader] {
         inject_fault(point);
         let spawned = UnixPty::spawn(&["/bin/sh", "-c", "trap '' HUP TERM; sleep 30"], 24, 80);
         let err = spawned.err().expect("the injected fault fails the spawn");
@@ -428,6 +424,26 @@ fn the_master_is_close_on_exec() {
     let flags = unsafe { libc::fcntl(master_fd(&pty), libc::F_GETFD) };
     assert!(flags >= 0, "F_GETFD failed");
     assert_ne!(flags & libc::FD_CLOEXEC, 0, "the master is inheritable");
+}
+
+/// Whether `f` is marked close-on-exec.
+fn is_cloexec(f: &std::fs::File) -> bool {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: F_GETFD only reads the descriptor flags of a live fd.
+    let flags = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETFD) };
+    assert!(flags >= 0, "F_GETFD failed");
+    flags & libc::FD_CLOEXEC != 0
+}
+
+/// #2007: the master and the slave are close-on-exec as soon as they are opened, before any fork, so no
+/// thread that forks and execs meanwhile can leak them into another child.
+#[test]
+fn the_pty_is_close_on_exec_from_the_open() {
+    let Ok((master, slave)) = super::open_pty(24, 80) else {
+        return; // no PTY available (sandbox)
+    };
+    assert!(is_cloexec(&master), "the master is inheritable after open");
+    assert!(is_cloexec(&slave), "the slave is inheritable after open");
 }
 
 /// The identity `dev:ino:rdev` of what `fd` refers to in this process, or `None` when it is closed.
