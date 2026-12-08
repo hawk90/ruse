@@ -165,20 +165,15 @@ pub enum Ex {
     /// `:[range]s/pat/rep/flags` — substitute (F-009 #2). Parsed into its pieces for the core engine.
     Substitute(SubSpec),
     /// The ex repeat-substitute forms that reuse the LAST `:s` (pattern + replacement), like normal-mode
-    /// `&`/`g&` (verified vs nvim v0.12.4):
-    /// - bare `:[range]s` and `:[range]&` → repeat DROPPING the previous flags (`flags = Some(default)`),
-    ///   so only the first match per line is replaced — Vim's normal-mode `&`.
-    /// - `:[range]&&` → repeat KEEPING the previous flags (`flags = None`), like `g&` but scoped to the range;
-    ///   nvim's normal-mode `&` is `:&&` (`:help &-default`).
-    /// - `:[range]s {flags}` (bare `s` followed by ONLY flag chars, e.g. `:s g`, `:sg`) → repeat with the
-    ///   GIVEN flags REPLACING the old ones (`flags = Some(parsed)`; empty flag run = default = the bare `:s`).
+    /// `&`/`g&`: `:[range]&{flags} [count]`, `:[range]&&{flags} [count]` and `:[range]s{flags} [count]`
+    /// (`:help :substitute-repeat`, #1941). The [`SubSpec`] holds no pattern or replacement, only the range,
+    /// the flags and the count, read as after a `:s///`: without the `&` flag (`:&`, bare `:s`) they replace
+    /// the stored flags, with it (`:&&`) `g`, `c` and `e` toggle the stored ones; `r`
+    /// takes the last search pattern. A count acts on that many lines from the range's last one.
     ///
     /// No range = the current line. The core keeps no `:s` history, so — like `Command::RepeatSubstituteLine`
     /// — the FRONTEND resolves this against its last-substitute state.
-    RepeatSubstitute {
-        range: SubRange,
-        flags: Option<ruse_core::SubFlags>,
-    },
+    RepeatSubstitute(SubSpec),
     /// `:[range]g/pat/cmd` (or `:g!`/`:v` for the inverse) — global two-pass command (F-009 #4).
     Global(GlobalSpec),
     /// `:noh` / `:nohlsearch` — clear the search highlight (F-009 #1).
@@ -489,6 +484,9 @@ pub struct SubSpec {
     /// `&` (first flag): start from the previous substitute's flags. `global` then holds whether the `g`
     /// flags given here toggle it (an odd number of them), and `ignore_case` is `None` unless `i`/`I` came.
     pub keep_flags: bool,
+    /// `r`: a repeat form (`:&r`, `:sr`) takes the last SEARCH pattern, not the last `:s` one
+    /// (`:help :s_r`). A `:s/pat/rep/r` gives its own pattern, so there it changes nothing.
+    pub last_search: bool,
     /// `[count]` after the flags: act on `count` lines from the range's last line (`:help :s_c`).
     pub count: Option<usize>,
     /// `p`, `#` or `l`: show the last substituted line afterwards (`:help :s_flags`).

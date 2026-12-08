@@ -224097,6 +224097,647 @@
       }
     },
     {
+      "name": "i1941_amp_amp_g",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/<CR>j:&&g<CR>",
+      "expect": {
+        "text": [
+          "X a",
+          "X X",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1941_amp_amp_g_toggles_off",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/g<CR>j:&&g<CR>",
+      "expect": {
+        "text": [
+          "X X",
+          "X a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1941_amp_amp_c",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/<CR>j:&&c<CR>y",
+      "expect": {
+        "text": [
+          "X a",
+          "X a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1941_amp_g",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/<CR>j:&g<CR>",
+      "expect": {
+        "text": [
+          "X a",
+          "X X",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1941_sgn",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/<CR>j:sgn<CR>",
+      "expect": {
+        "text": [
+          "X a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1941_s_space_gn",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/<CR>j:s gn<CR>",
+      "expect": {
+        "text": [
+          "X a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1941_sc",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/<CR>j:sc<CR>y",
+      "expect": {
+        "text": [
+          "X a",
+          "X a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1941_sce",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/<CR>j:sce<CR>y",
+      "expect": {
+        "text": [
+          "X a",
+          "X a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1941_sgc",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/<CR>j:sgc<CR>yn",
+      "expect": {
+        "text": [
+          "X a",
+          "X a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            2,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            2,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1941_s_space_e",
+      "lines": [
+        "a a",
+        "b b"
+      ],
+      "keys": ":s/a/X/<CR>j:s e<CR>",
+      "expect": {
+        "text": [
+          "X a",
+          "b b"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1941_s_space_n_e146",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/<CR>j:s n<CR>",
+      "expect": {
+        "text": [
+          "X a",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E146",
+        "failed": true,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1941_sr",
+      "lines": [
+        "a b",
+        "a b"
+      ],
+      "keys": ":s/a/X/<CR>/b<CR>:sr<CR>",
+      "expect": {
+        "text": [
+          "X X",
+          "a b"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            1,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1941_amp_amp_n",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/g<CR>j:&&n<CR>",
+      "expect": {
+        "text": [
+          "X X",
+          "a a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1941_amp_amp_count",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/<CR>:&& 2<CR>",
+      "expect": {
+        "text": [
+          "X X",
+          "X a",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
+      "name": "i1941_s_g_count",
+      "lines": [
+        "a a",
+        "a a",
+        "a a"
+      ],
+      "keys": ":s/a/X/<CR>:s g 2<CR>",
+      "expect": {
+        "text": [
+          "X X",
+          "X X",
+          "a a"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n",
+        "marks": {
+          "[": [
+            1,
+            0
+          ],
+          "]": [
+            2,
+            0
+          ],
+          ".": [
+            1,
+            0
+          ]
+        },
+        "vmode": ""
+      }
+    },
+    {
       "name": "i1942_g_amp_after_search",
       "lines": [
         "a b c",

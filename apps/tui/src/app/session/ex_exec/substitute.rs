@@ -9,7 +9,7 @@ use crate::app::dispatch::{run_ex, sub_outcome, substitute_cmd};
 use crate::app::messages::Msg;
 // `match_count_message` comes through the session's own imports; this module is its only user.
 use crate::app::session::{match_count_message, Editing, Session};
-use crate::input::{Ex, PrintFlags};
+use crate::input::{Ex, PrintFlags, SubSpec};
 use crate::ui::prompts::Confirm;
 
 /// The flags of a `:s` that are not matching flags ([`SubFlags`]): how the `:s` ends and what it says.
@@ -87,32 +87,90 @@ fn resolve_flags(
     (flags, ending)
 }
 
+/// The matching flags a `:s` line gives.
+fn given_flags(spec: &SubSpec) -> SubFlags {
+    SubFlags {
+        global: spec.global,
+        ignore_case: spec.ignore_case,
+    }
+}
+
+/// The ending flags a `:s` line gives.
+fn given_ending(spec: &SubSpec) -> SubEnding {
+    SubEnding {
+        confirm: spec.confirm,
+        count_only: spec.count_only,
+        quiet: spec.quiet,
+        print: spec.print,
+    }
+}
+
+/// `range`, or with a count after the flags that many lines from its last one (#1104), clipped to the text.
+fn counted_range(ws: &ruse_core::Workspace, range: SubRange, count: Option<usize>) -> SubRange {
+    match count {
+        Some(n) => {
+            let line2 = crate::app::dispatch::resolve_normal_range(ws, range).1;
+            let total = crate::app::dispatch::line_count(ws.focused().doc.bytes());
+            SubRange::Lines(line2, line2.saturating_add(n - 1).min(total))
+        }
+        None => range,
+    }
+}
+
+/// A repeat over `range` that keeps every stored flag and gives none: `:&&`, the `&` key and `g&`.
+fn kept_flags(range: SubRange) -> SubSpec {
+    SubSpec {
+        range,
+        pattern: String::new(),
+        replacement: String::new(),
+        global: false,
+        ignore_case: None,
+        confirm: false,
+        count_only: false,
+        quiet: false,
+        keep_flags: true,
+        last_search: false,
+        count: None,
+        print: None,
+    }
+}
+
 impl Session {
-    /// Bare `:s` / `:s {flags}` / `:&` / `:&&`, and `&` and `g&` — repeat the last `:s` against the
-    /// frontend's substitute history (the core keeps none). `flags = None` (`:&&`, `&`, `g&`) KEEPS
-    /// every stored flag, `c` and `n` included (#1648); `flags = Some(f)` REPLACES them, in the record
-    /// too (bare `:s`/`:&` = default flags, `:s g` = the given flags). Verified vs nvim v0.12.6.
-    pub(in crate::app::session) fn ex_repeat_substitute(
-        &mut self,
-        range: SubRange,
-        flags: Option<SubFlags>,
-    ) {
-        let Some(last) = self.last_substitute.as_mut() else {
-            self.ed
-                .status
-                .error("E33: No previous substitute regular expression");
+    /// `:&{flags}`, `:&&{flags}`, `:s{flags}` (a [count] after any), and `&` and `g&` — repeat the last `:s`
+    /// against the frontend's substitute history (the core keeps none). The flags `spec` gives are resolved
+    /// as a `:s///`'s are ([`resolve_flags`]): with the `&` flag (`:&&`, `&`, `g&`) they change the stored
+    /// ones, `c` and `n` included (#1648), so `:&&g` toggles `g`; without it they replace them (`:&` and a
+    /// bare `:s` drop them). Either way the result is stored, as nvim's static `subflags`. `r` takes the last
+    /// search pattern, which becomes the substitute pattern (#1941). Verified vs nvim v0.12.7.
+    pub(in crate::app::session) fn ex_repeat_substitute(&mut self, spec: SubSpec) {
+        let Session {
+            ed: Editing { ws, status, .. },
+            engine,
+            last_substitute,
+            ..
+        } = self;
+        let Some(last) = last_substitute.as_mut() else {
+            status.error("E33: No previous substitute regular expression");
             return;
         };
-        if let Some(f) = flags {
-            last.flags = f;
-            last.ending = SubEnding::default();
+        if spec.last_search {
+            if let Some(p) = engine.last_search() {
+                last.pattern = p.to_owned();
+            }
         }
+        let (flags, ending) = resolve_flags(
+            spec.keep_flags,
+            given_flags(&spec),
+            given_ending(&spec),
+            Some(last),
+        );
+        (last.flags, last.ending) = (flags, ending);
         let run = SubRun {
-            range,
+            range: counted_range(ws, spec.range, spec.count),
             pattern: last.pattern.clone(),
             replacement: last.replacement.clone(),
-            flags: last.flags,
-            ending: last.ending,
+            flags,
+            ending,
         };
         self.end_substitute(&run);
     }
@@ -133,7 +191,7 @@ impl Session {
             ending: SubEnding::default(),
         });
         last.pattern = pattern;
-        self.ex_repeat_substitute(SubRange::WholeFile, None);
+        self.ex_repeat_substitute(kept_flags(SubRange::WholeFile));
     }
 
     /// `{count}&`: repeat the last `:s` on the cursor's line and the `count - 1` after it, KEEPING its
@@ -150,7 +208,7 @@ impl Session {
             self.ed.status.error("E16: Invalid range");
             return;
         }
-        self.ex_repeat_substitute(SubRange::Lines(first, last), None);
+        self.ex_repeat_substitute(kept_flags(SubRange::Lines(first, last)));
     }
 
     /// `:[range]s/pat/rep/flags` (F-009 #2). An empty pattern reuses the last search (`/`/`*`), as
@@ -171,27 +229,12 @@ impl Session {
         let Ex::Substitute(mut spec) = ex else {
             unreachable!("bound by the arm's pattern")
         };
-        // A count after the flags acts on that many lines from the range's last one (#1104).
-        if let Some(n) = spec.count {
-            let line2 = crate::app::dispatch::resolve_normal_range(ws, spec.range).1;
-            let total = crate::app::dispatch::line_count(ws.focused().doc.bytes());
-            spec.range = ruse_core::SubRange::Lines(line2, line2.saturating_add(n - 1).min(total));
-        }
+        spec.range = counted_range(ws, spec.range, spec.count);
         // `&` starts from the previous substitute's flags; those given here change them.
-        let given_flags = SubFlags {
-            global: spec.global,
-            ignore_case: spec.ignore_case,
-        };
-        let given = SubEnding {
-            confirm: spec.confirm,
-            count_only: spec.count_only,
-            quiet: spec.quiet,
-            print: spec.print,
-        };
         let (flags, ending) = resolve_flags(
             spec.keep_flags,
-            given_flags,
-            given,
+            given_flags(&spec),
+            given_ending(&spec),
             last_substitute.as_ref(),
         );
         if !spec.pattern.is_empty() {
