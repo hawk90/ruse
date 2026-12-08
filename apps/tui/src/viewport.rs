@@ -114,8 +114,15 @@ fn check_top_offset(
 
 /// nvim's `scroll_cursor_halfway` (without 'smoothscroll'): the top that puts the cursor line about in
 /// the middle of the window, adding a line below and one above it in turn (the one above first when
-/// `prefer_above`) until the window is full.
-fn halfway(lines: &impl Lines, cursor: usize, height: usize, prefer_above: bool) -> usize {
+/// `prefer_above`) until the window is full. With `atend` (`zz`) a `~` row below the last line takes a
+/// row too, so the cursor line centres at the end of the buffer (#2113).
+fn halfway(
+    lines: &impl Lines,
+    cursor: usize,
+    height: usize,
+    atend: bool,
+    prefer_above: bool,
+) -> usize {
     let (lo, hi) = lines.fold(cursor).unwrap_or((cursor, cursor));
     let mut loff = LineOff {
         lnum: lo as isize,
@@ -145,6 +152,9 @@ fn halfway(lines: &impl Lines, cursor: usize, height: usize, prefer_above: bool)
                     below += boff.height;
                 } else {
                     below += 1; // a `~` row
+                    if atend {
+                        used += 1;
+                    }
                 }
             }
             let add_above = if prefer_above {
@@ -220,7 +230,7 @@ fn scroll_cursor_top(
         b += 1;
     }
     if used > height {
-        return halfway(lines, cursor, height, false);
+        return halfway(lines, cursor, height, false, false);
     }
     let mut top = top;
     if (new_top as usize) < top {
@@ -317,7 +327,7 @@ fn scroll_cursor_bot(
         }
     };
     if line_count >= height && line_count > min_scroll {
-        halfway(lines, cursor, height, true)
+        halfway(lines, cursor, height, false, true)
     } else if line_count > 0 {
         scroll_down_lines(lines, top, line_count)
     } else {
@@ -432,7 +442,7 @@ pub fn update_topline_sms(
             let (t, s) = halfway_sms(lines, cursor, height, w);
             (t, Some(s))
         }
-        None => (halfway(lines, cursor, height, prefer_above), None),
+        None => (halfway(lines, cursor, height, false, prefer_above), None),
     };
     let count = lines.count().max(1);
     let cursor = cursor.min(count - 1);
@@ -543,7 +553,7 @@ pub fn recenter(cursor_row: usize, height: usize, to: RecenterTo) -> usize {
 pub fn recenter_lines(lines: &impl Lines, cursor: usize, height: usize, to: RecenterTo) -> usize {
     match to {
         RecenterTo::Top => fold_start(lines, cursor),
-        RecenterTo::Center => halfway(lines, cursor, height, true),
+        RecenterTo::Center => halfway(lines, cursor, height, true, false),
         RecenterTo::Bottom => {
             let lo = fold_start(lines, cursor);
             let mut used = rows_of(lines, lo, height);

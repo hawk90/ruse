@@ -647,6 +647,41 @@ fn page_keys_count_image_rows_like_nvim_virt_lines() {
     }
 }
 
+/// #2113: `zz` / `zb` / `zt` count image rows as the frame does, over the same model as
+/// [`IMAGE_PAGES`]: nvim v0.12.7 `-u NONE` (`'scrolloff'` 0), 80x24 with `'laststatus'` 2 (22 text rows),
+/// 40 one-row lines each with two `virt_lines` below it. `(keys, nvim's top line (1-based), its topfill)`;
+/// the cursor stays on the line the keys name. Where nvim shows part of a block at the top (topfill > 0),
+/// ruse's top may be the line above nvim's.
+const IMAGE_RECENTER: &[(&str, usize, usize, usize)] = &[
+    ("20Gzz", 17, 1, 20),
+    ("20Gzb", 14, 1, 20),
+    ("20Gzt", 20, 0, 20),
+    ("30Gzz", 27, 1, 30),
+    ("30Gzb", 24, 1, 30),
+    ("5Gzb", 1, 0, 5),
+    ("Gzb", 34, 1, 40),
+    ("Gzz", 37, 1, 40),
+];
+
+#[test]
+fn recenter_keys_count_image_rows_like_nvim_virt_lines() {
+    for &(keys, top, topfill, line) in IMAGE_RECENTER {
+        let mut h = Headless::vim_named(&images(), "img.md");
+        h.keys(":set so=0<CR>");
+        h.keys(keys);
+        let (got, want) = (h.topline(), top - 1);
+        assert!(
+            got == want || (topfill > 0 && got + 1 == want),
+            "after {keys:?}: top {got}, nvim {want} (0-based, topfill {topfill})"
+        );
+        assert_eq!(
+            h.cursor_row_col().0,
+            line,
+            "after {keys:?}: the cursor line"
+        );
+    }
+}
+
 /// `end` and thirty Markdown links that wrap to two rows at 30 columns but show `a`, one row, concealed.
 fn concealed_links() -> String {
     std::iter::once("end\n".to_string())
