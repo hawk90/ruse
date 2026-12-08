@@ -424,6 +424,10 @@ related:
   the real contract — heeding anti-patterns STAB-1/2/5/6 and TRACE-1.
 - **Re-evaluate if:** the LSP/async or plugin slice lands — then the supervisor, health registry, and
   `ErrorCode` API are re-scoped live with their boundary.
+- **Amended 2026-12-09 (RFC-0041 accepted, D-082).** The LSP slice landed (#963), so the `ErrorCode` part is
+  re-scoped by D-082: every message-line error and warning carries a stable code (the Vim number where nvim gives
+  one, else a dotted ruse name), and a TUI `ErrorReport` carries context chains. The supervisor, health registry,
+  diagnostic bundle and trace propagation stay deferred here.
 - Refs: [../docs/design/stability-and-observability.md](../docs/design/stability-and-observability.md), RFC-0012, D-039, INV-ERR-CLASS, INV-FAIL-BOUNDED, INV-STATUS.
 
 ## D-041 — The assert/error/log discipline is a merge gate, not a review convention · decided
@@ -1562,3 +1566,52 @@ related:
   D-023, D-039, D-040, D-057, D-063, D-064, D-075, D-078, RFC-0008, RFC-0018, RFC-0034, RFC-0037, INV-HANDLE,
   INV-ANCHOR, INV-BUFFER-KIND, INV-DOC-VIEW, INV-ASYNC-ORDER, INV-ORIGIN, ID-001, ID-002, ID-003, CORE-14, #973,
   #942, #945, #949, #2074, #2079, #2137, #2077, #947, #951.
+
+## D-082 — Every error and warning on the message line carries a stable code: the Vim number where nvim gives one, a ruse name where it does not · decided (design)
+- **Context:** #964. D-016 and RFC-0010 promise typed errors with stable codes and context chains; D-040 deferred
+  the `ErrorCode` API to the LSP or plugin slice, and that trigger fired when `apps/tui/src/lsp/` shipped (#963).
+  Measured on `8edccf1d`: 125 distinct Vim E-numbers in non-test literals (all nvim v0.12.7 help tags), recovered
+  from the text by three parsers (`log.rs:124`, `headless.rs:570`, `labels.rs:101`); about 16 error call sites pass
+  a literal with no code and 4 print a fake `E:`; no error type has `source()`; LSP spawn failure and server exit are
+  only logged. nvim numbers no LSP or Lua failure. RFC-0041 compares Vim numbers only, a ruse namespace mapped to
+  Vim numbers, one code per condition, a parsed code on the message line, an `ErrorReport` with links, and
+  `thiserror`/`anyhow`/`snafu`/`miette`.
+- **Decision:**
+  - `ErrorCode` (pure data in `ruse-core`): `E<n>`/`W<n>` when nvim v0.12.7 gives that number for the condition,
+    else a dotted ruse name `<area>.<name>`; the six `config.*` codes are adopted unchanged. The type, the core's
+    constants and table live in the core module `code` (`ruse_core::code::E486`); the TUI's in a module `codes`;
+    `lsp.*`-style names stay out of the core.
+  - Every `Kind::Error` and `Kind::Warning` message on the message line (`Status`) carries a code; `Info`/`Echo` do
+    not; an invariant violation never does (D-016, STAB-2), and Vim's internal-error numbers (`E315` family) are never
+    used. The CLI's stderr lines and exit statuses are out of scope. `ExprError::code()` is the model core accessor.
+  - `ErrorReport` (TUI): links (code, kind, text), cause first, plus log-only context fields (static strings,
+    numbers, hashes). `Status` shows the links as the rows of one message (RFC-0027's hit-enter prompt when they
+    exceed `'cmdheight'`, as nvim shows `E54`, `E476` and the prompt) and keeps one `:messages` entry per link; the
+    last link's code is the `emsg`. A failure is logged once: by its owner's existing event (`lsp.*`,
+    `save.failed`, `journal.failed`) with a `code` field, else by one `message` event per report. Error codes and
+    log event names are separate lists. The core returns codes and texts, never reports (D-039).
+  - Ruse codes are not printed in message text. No new crate.
+  - Stability: a code is never reused; until a plugin API exists it may be removed, and a Vim number corrected by a
+    parity fix; with a plugin API the table becomes additive-only.
+  - Namespaces: plugin error codes take their D-006 reverse-DNS namespace when slice 5 exports the table; core
+    codes stay `area.name` with no prefix, because the code space also holds Vim numbers and the `config.*` codes
+    are already documented stable.
+- **Accepted by the maintainer 2026-12-09**; its open questions were decided by the lead under the maintainer's
+  delegation, each as RFC-0041 recommends: Q1 code space C (B with aliases on a plugin API); Q2 slice 1 in v0.2.13; Q3
+  one table per crate, checked as one set; Q4 dotted ruse codes, `config.*` kept, plugin codes reverse-DNS (above);
+  Q5 nvim's shapes for LSP text, settled in slice-2 review; Q6 no Emacs condition symbol per code now; Q7 warnings
+  share the space; Q8 combined messages split in slice 3 with the hit-enter prompt, oracle fixtures first; Q9
+  `Status` is not renamed, a doc comment instead; Q10 a code is never reused, and is removable or correctable until
+  a plugin API, then additive-only. Order: slice 2 lands with or after RFC-0038's slice 4 (#2010, D-079).
+- **Rollout:** slice 1 code beside the text in `Status`/`History`, two parsers deleted, no visible change
+  (#964, v0.2.13); slice 2 `ErrorReport` and `lsp.*` codes, server failures shown (with #773, #963, v0.2.14); slice 3
+  Vim chains as rows, `E212` and `E870` texts (fixed first by #2163, v0.2.14) as coded links, fake `E:` and `Debug` messages coded; slice 4 core error
+  codes on `ExprError::code()`'s model, `Status::error` requires a code; slice 5 (plugin API) export to `spec/contracts/`, additive-only gate.
+- **Amends:** D-040's deferral of the `ErrorCode` API (re-scoped: its LSP trigger fired); an amendment line is
+  recorded on D-040.
+- **Re-evaluate if:** a plugin API or the remote protocol exposes codes (aliases, additive-only); Vim reuses a
+  number; more than about 10 error types need `source()` or `thiserror` enters the tree; the Emacs profile needs
+  codes users see.
+- Refs: [RFC-0041](../docs/rfc/accepted/RFC-0041-error-codes-and-reports.md), D-016, D-017, D-034, D-039, D-040,
+  D-041, D-006, RFC-0027, INV-ERR-CLASS, INV-STATUS, INV-ADDITIVE, STAB-002, ENG-ERR-001, F-014, #964, #773, #963,
+  #2010, #949, #911, #2162, #2163.
