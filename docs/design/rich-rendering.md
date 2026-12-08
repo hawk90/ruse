@@ -350,10 +350,11 @@ only in the **TUI backend lowering**, and no provider or core code emits termina
   (a rewritten file is a new id and is sent again, #838), and the resident registry (`graphics::Resident`)
   keeps off-screen images up to 32 images / 64 MiB of file bytes, freeing the least recently placed with
   `a=d,d=I,i=<id>` (#2101). A relative image path is joined to the document's file directory in the frame
-  gather (#829), so render, the size read and the transmit all see the resolved path, and a "not found" band
-  names it (`sub/x.png` for an image link to `x.png` in `sub/doc.md`); a buffer with no file keeps the
-  working directory. A 24-bit id collision between two blocks on screen is accepted (odds about
-  n^2/2^25). A non-PNG format or a downsampled preview rung would need a bounded decode step (reject dimensions
+  gather (#829), so render, the size read and the transmit all see the resolved path; a buffer with no file
+  keeps the working directory. A placeholder still names the path as written in the document, and for a
+  file that was not found adds the resolved one where ruse looked, when they differ (#2121):
+  `x.png -> sub/x.png` for an image link to `x.png` in `sub/doc.md`. A 24-bit id collision between two
+  blocks on screen is accepted (odds about n^2/2^25). A non-PNG format or a downsampled preview rung would need a bounded decode step (reject dimensions
   above a megapixel cap before allocation).
 - **Threat model (document image paths, #2155).** An image link in a document is a path ruse reads with the
   user's permissions. Since #2140 it resolves against the document's directory and keeps `..` and absolute
@@ -378,11 +379,12 @@ only in the **TUI backend lowering**, and no provider or core code emits termina
   magic number: PNG, JPEG, GIF, WebP, BMP; SVG by `<svg`/`<?xml` or the extension) with the header's pixel
   size, or an `ImageFault` (`not found`, `not a regular file`, `over 16 MiB`, `unreadable`, `not an
   image`). A graphics terminal shows pixels only for a PNG with a readable header; anything else paints
-  `[image: <path> (<reason>)]`, e.g. `(JPEG not supported, PNG only)`. Showing the other formats needs a
-  decoder (a new crate: D-034 + RFC), a later slice.
+  `[image: <path> (<reason>)]`, e.g. `(JPEG not supported, PNG only)`, `<path>` as §8.4 names it (#2121).
+  Showing the other formats needs a decoder (a new crate: D-034 + RFC), a later slice.
 - **Capability absent** (`graphics() == None`) → the 2-row placeholder box: `╭─ 🖼 alt ───╮` on the top
-  border, `╰─ 640×480 PNG ─╯` (or the format alone, or the fault in red) on the bottom one. The block keeps
-  its 2 rows, so scroll and caret row counts are unchanged.
+  border, `╰─ 640×480 PNG ─╯` on the bottom one, or the format alone, or the fault and the path in red
+  (`╰─ not found: x.png -> sub/x.png ─╯`, #2121). The block keeps its 2 rows, so scroll and caret row
+  counts are unchanged.
 - **Testing.** Unit-test the pure pieces off any terminal: the Kitty `APC _G` payload/`base64` chunk encoder,
   the cell→pixel sizing math, and the per-image transmit reconciliation via a mock `Write`. A real Kitty draw is an env-gated `#[ignore]`
   smoke (CI has no graphics-capable terminal), mirroring `live_lsp_pipeline`.

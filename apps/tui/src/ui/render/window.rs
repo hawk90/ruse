@@ -509,7 +509,7 @@ fn paint_virt_below(
                             paint_image_cells(cur, rect, row, vb.height, path, shown);
                             collect_image(out_images, rect, row, vb, probe);
                         }
-                        None => paint_image_fault(cur, rect, row, vb.height, path, probe),
+                        None => paint_image_fault(cur, rect, row, vb, probe),
                     }
                 }
                 _ => paint_virt_block(cur, rect, row, vb, probe),

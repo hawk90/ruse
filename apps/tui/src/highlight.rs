@@ -62,6 +62,24 @@ pub struct VirtLine {
     /// The image's source path (an `![](path)` destination) — the render loop reads it to draw real pixels
     /// on a graphics-capable terminal (F-031 slice 3b-2b). `None` for a non-image block.
     pub path: Option<String>,
+    /// The path as written in the document, kept when the frame gather resolved `path` against the
+    /// document's directory (#829); `None` while `path` is still as written. A placeholder names the
+    /// written path (#2121).
+    pub written: Option<String>,
+}
+
+impl VirtLine {
+    /// What an image placeholder calls its file (#2121): the path as written in the document. For a file
+    /// that was not found, the resolved path where ruse looked follows when it differs: `x.png -> sub/x.png`.
+    #[must_use]
+    pub fn path_label(&self, not_found: bool) -> Option<String> {
+        let path = self.path.as_deref()?;
+        Some(match self.written.as_deref() {
+            Some(w) if w != path && not_found => format!("{w} -> {path}"),
+            Some(w) => w.to_string(),
+            None => path.to_string(),
+        })
+    }
 }
 
 /// The height (display rows) of an image placeholder block — a small fixed box for slice 3a.

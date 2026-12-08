@@ -6,7 +6,7 @@
 05|╰─ 800×600 JPEG ─────────────╯
 06|
 07|╭─ 🖼 gone ──────────────────╮
-08|╰─ not found ────────────────╯
+08|╰─ not found: gone.png -> tes╯
 09|end
 10|NORMAL  <ixtures/images/doc.md
 11|
@@ -19,4 +19,4 @@ styles
 04|aaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 05|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 07|aaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-08|aaabbbbbbbbbaaaaaaaaaaaaaaaaaa
+08|aaabbbbbbbbbbbbbbbbbbbbbbbbbba

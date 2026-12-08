@@ -330,6 +330,7 @@ fn inline_decorations(
                     height: image_rows,
                     label: alt,
                     path,
+                    written: None,
                 });
                 continue; // don't descend into the image's alt/url children
             }

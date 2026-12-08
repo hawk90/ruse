@@ -181,6 +181,7 @@ fn scan_inline(
                         height: image_rows,
                         label,
                         path: Some(path),
+                        written: None,
                     });
                     i = close + 2;
                     continue;
