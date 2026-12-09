@@ -1370,3 +1370,59 @@ related:
   retention rule gets wrong.
 - Refs: [RFC-0037](../docs/rfc/accepted/RFC-0037-view-local-folds.md), F-007, F-026, INV-DOC-VIEW, INV-ANCHOR,
   INV-HANDLE, ARCH-OWN-001, D-034, RFC-0017, #881, #1003, #820, #841, #2056, #2078, #2079, #2080, #2081, #2082.
+
+## D-079 — A central scheduler on the main loop owns background work through bounded lanes, one wake-up and one per-pass budget · decided (design)
+- **Context:** #968, #1870. D-018's trigger fired: F-011 and F-014 shipped with per-subsystem threads (PTY
+  reader/writer, LSP reader/writer), an unbounded LSP inbound channel, no cancellation, and an event loop that
+  polls every 33 ms (terminal) or 100 ms (language server) because no thread can wake it. Measured on
+  `8ff7fbbf`: 2 threads idle, 4 with one terminal or one server; an idle `:terminal` costs ~1 % CPU and ~36
+  context switches/s against ~0 idle. RFC-0038 compares per-subsystem threads, a scheduler on threads, tokio,
+  a mio/poll reactor and an input-reader thread.
+- **Decision:**
+  - A scheduler owned by the main loop (a new `sched` module in `apps/tui`, no lock; the core stays pure and
+    IO-free, D-039) owns every background producer as a **lane** (owner, bound, overflow policy with
+    scheduler.md's names, cancel token). Blocking fd pumps stay std threads, spawned only through the
+    scheduler. No async runtime; no new crate.
+  - **Wake-up, Unix only:** a pump sends into its lane, then swaps an atomic flag to true and signals only if
+    it was false; the loop clears the flag before it drains, so no wake is lost. The signal is a self-sent
+    SIGWINCH (audited in RFC-0038) until ruse owns the tty reader (RFC-0030, unmerged branch
+    `rfc/1118-own-tty-input-reader`, #1118 in v0.2.17), then that reader's wake pipe. On Unix `TERM_TICK_MS`
+    and `LSP_TICK_MS` go; with nothing arriving and no timer due the loop blocks. Non-Unix targets keep the
+    ticks (crossterm's Windows waker is private).
+  - Budgets settled (D-018): pass order timers → ingest → paint → one key (a recorded divergence from
+    scheduler.md §6, which drains all input first); **8 ms ingest per pass shared by all lanes** (was 8 ms per
+    terminal), round-robin from a rotating start, FIFO within a lane; a PTY slice stays 256 bytes (about
+    0.1 ms of scrolling since #1807, bench `term_scroll`), so a key under a flood waits ≈ 8.5-9 ms on a
+    50×200 grid plus one LSP message; an LSP slice is one message, measured in slice 2. Lane bounds: PTY out 64 × 4 KiB
+    `NeverDrop`, PTY in 64 KiB `RejectNewest`, LSP out 32 MiB with `didChange` coalescing, **LSP in 128 MiB of
+    frame bytes `NeverDrop`** (was unbounded). A 1-worker pool, started lazily, for CPU jobs; in-process jobs
+    check their cancel token at least every 3 ms of work.
+  - Still open: per-owner CPU/memory/IO/bandwidth budgets, fairness weights, aging, priority inversion and
+    degrade tiers (one owner class exists; re-evaluate with a plugin host, a remote session or a second
+    CPU-job owner); LSP deadlines and debounce (v0.2.14).
+  - INV-SCHED-1's v0 scope: work that outlives the command that started it. The signal watchdog, the reaper,
+    and command-scoped helpers (shell feeder/reader, non-Unix clipboard reader) are out of scope.
+  - A terminal's lane ends with its buffer, not its window (nvim 0.12.7 keeps the job of a hidden terminal);
+    view-scoped tasks end when their View is retired.
+  - F-011 acceptance 3 is amended in slice 1 to a bounded on-loop feed: PTY output is read off the main loop
+    and fed to the grid within the per-pass budget.
+- **Accepted by the maintainer 2026-12-09**; its open questions were decided by the lead under the maintainer's
+  delegation, each as recommended:
+  Q1 the ingest budget is 8 ms total, not per kind; Q2 the LSP-in bound is 128 MiB of frame bytes, `NeverDrop`;
+  Q3 the kill-switch is the `RUSE_SCHED=tick` env var for one release, no config key; Q4 the SIGWINCH waker
+  ships now, until ruse owns the tty reader; Q5 the scheduler is a `sched` module in `apps/tui`, noted on
+  C-SCHEDULER in `spec/PRD.yaml` at acceptance; Q6 a terminal's job ends with its buffer, not its window; Q7
+  INV-SCHED-1's annotation is rewritten to the v0 scope at acceptance; Q8 one key per pass stays, and draining ready
+  input first is a v0.2.14 follow-up issue. Order: slice 1 after RFC-0040's slice 2 where possible; slice 4
+  with or before RFC-0041's slice 2; slice 5 with RFC-0039's slice 5.
+- **Rollout:** slice 1 PTY lanes, Unix waker, shared budget, kill-switch, F-011 acceptance 3 (#1870,
+  v0.2.13); slice 2 LSP-in lane, task records, `:checkhealth` section (#968); slice 3 worker pool and
+  completion queue, journal hash first (#968); slice 4 `$/cancelRequest`, debounce, deadlines (#1021, #2010,
+  v0.2.14); slice 5 tree-sitter parse off the loop (after #971, #972); slice 6 file watcher lane (#1012).
+- **Re-evaluate if:** ruse owns the Unix tty reader (RFC-0030; waker, then a Unix `poll` reactor for the
+  pumps); thread count matters (more than ~8 servers or terminals, or a thread-count regression); a plugin
+  host, remote session or second CPU-job owner exists; the latency gate shows key-to-paint p99 above 16 ms
+  under a flood; an LSP message dispatch costs more than ~2 ms.
+- Refs: [RFC-0038](../docs/rfc/accepted/RFC-0038-central-scheduler.md), D-002, D-018, D-019, D-034, D-039,
+  INV-SCHED-1, INV-ASYNC-ORDER, INV-QUERY-SNAPSHOT, SCHED-001, SCHED-002, SCHED-003, MULTI-005, F-011, F-014,
+  #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972.

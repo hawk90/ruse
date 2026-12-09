@@ -130,6 +130,8 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Shipped: slices 1 (`crate::child_env`, #2026), 2a (loader list-item validation, #2045) and 2b (`lsp.env` report and filter, #2048). Rollout complete.
 - Folds are per View: the TUI keys fold state by `ViewId` (copies follow the source and anchor at once; hidden Views' folds follow edits, an intentional divergence); `'foldmethod'`/`'foldlevel'`/`'foldenable'` become core `WindowOptions`; View reuse on `:e`/`:b` follows nvim's `wininfo`. (D-078)
   Shipped: slices 1-2 (#2100, #2102, #2104, #2105), 3 (options, #2078) and indent-fold open state (#2081). Not yet shipped: #2079 (View reuse, v0.3.1).
+- One central scheduler, a `sched` module on the TUI main loop, owns background work: bounded lanes (PTY, LSP) with cancel tokens, one wake-up instead of polling ticks on Unix, an 8 ms per-pass ingest budget shared by all lanes, one key per pass; blocking pumps stay std threads, no async runtime; `RUSE_SCHED=tick` is a one-release kill-switch. (D-079)
+  Slices not yet shipped: all. v0.2.13: 1 (#1870), 2-3 (#968), 6 (#1012); v0.2.14: 4 (#1021, #2010); later: 5 (off-loop parse).
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)

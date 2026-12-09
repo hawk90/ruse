@@ -52,7 +52,7 @@ components:
   C-EDITLANG:   { title: Editing-language composition (operator/motion/range IR), build_stage: kernel, depends_on: [C-COMMAND, C-ANCHOR, C-REGISTER], status: planned, ref: ../docs/design/editing-language.md }  # D-025
   C-CONFIG:     { title: Config/keymap loading + merge, build_stage: kernel, depends_on: [], status: planned, ref: ../docs/design/config-model.md }
   C-HEALTH:     { title: Health/observability, build_stage: kernel, depends_on: [], status: planned, ref: ../docs/design/stability-and-observability.md }
-  C-SCHEDULER:  { title: Background scheduler, build_stage: kernel, depends_on: [], status: planned, ref: ../docs/design/scheduler.md }
+  C-SCHEDULER:  { title: Background scheduler, build_stage: kernel, depends_on: [], status: planned, ref: ../docs/design/scheduler.md }  # D-079: built as a `sched` module in apps/tui (the core stays IO-free, D-039); build_stage is bring-up order, not the crate
   # input (stage 2)
   C-INPUT:      { title: Input engine + profiles, build_stage: input, depends_on: [C-COMMAND, C-EDITLANG, C-CONFIG], status: planned, ref: ../docs/design/input-engine.md }
   # tui (stage 3)
