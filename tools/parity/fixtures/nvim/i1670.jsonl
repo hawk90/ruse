@@ -1,0 +1,39 @@
+# #1670: a search scans from the cursor's line and stops at its first landing (RFC-0026 slice 2), and lands
+# where the whole-buffer scan it replaced landed. `/ ? n N * # gn gN` with counts, around the end of the
+# buffer, with 'wrapscan' and without it (set in the KEYS so ruse sees it too), with empty matches, patterns
+# that span lines, offsets and multibyte text.
+{"name": "i1670_slash_next_line", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "/foo<CR>"}
+{"name": "i1670_slash_wraps_from_end", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "G$/foo<CR>"}
+{"name": "i1670_slash_nows_end", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": ":set nows<CR>G$/foo<CR>"}
+{"name": "i1670_slash_count", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "3/foo<CR>"}
+{"name": "i1670_slash_count_wraps", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "Gk6/foo<CR>"}
+{"name": "i1670_slash_count_nows", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": ":set nows<CR>Gk3/foo<CR>"}
+{"name": "i1670_slash_huge_count", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "99999/foo<CR>"}
+{"name": "i1670_question_prev", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "G?foo<CR>"}
+{"name": "i1670_question_wraps_from_top", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "gg?foo<CR>"}
+{"name": "i1670_question_nows_top", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": ":set nows<CR>gg?foo<CR>"}
+{"name": "i1670_question_count_wraps", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "j4?foo<CR>"}
+{"name": "i1670_n_walks_and_wraps", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "/foo<CR>nnnn"}
+{"name": "i1670_N_walks_and_wraps", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "/foo<CR>NNN"}
+{"name": "i1670_count_n_wraps", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "/foo<CR>7n"}
+{"name": "i1670_count_n_nows", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": ":set nows<CR>/foo<CR>7n"}
+{"name": "i1670_count_N_nows_top", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": ":set nows<CR>G/foo<CR>9N"}
+{"name": "i1670_star_wraps", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "G$*"}
+{"name": "i1670_star_count", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "3*"}
+{"name": "i1670_star_nows_end", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": ":set nows<CR>G$*"}
+{"name": "i1670_hash_wraps", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "#"}
+{"name": "i1670_hash_count_nows", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": ":set nows<CR>G$3#"}
+{"name": "i1670_gn_wraps_delete", "lines": ["foo bar", "baz foo", "", "foo end", "last foo x"], "keys": "/foo<CR>G$gnd"}
+{"name": "i1670_gn_count_delete", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "/foo<CR>gg3gnd"}
+{"name": "i1670_gn_nows_end", "lines": ["foo bar", "baz foo", "", "foo end", "last foo x"], "keys": ":set nows<CR>/foo<CR>G$gnd"}
+{"name": "i1670_gN_wraps", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "/foo<CR>ggdgN"}
+{"name": "i1670_gn_visual_extends", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "/foo<CR>gggnnd"}
+{"name": "i1670_slash_dollar_near_end", "lines": ["ab", "", "cd", "e"], "keys": "G/$<CR>nnn"}
+{"name": "i1670_slash_caret_wraps", "lines": ["ab", "", "cd", "e"], "keys": "G/^<CR>n"}
+{"name": "i1670_question_empty_line", "lines": ["ab", "", "cd", "e"], "keys": "gg?^$<CR>"}
+{"name": "i1670_multiline_pattern", "lines": ["foo", "baz", "foo", "bar", "foo"], "keys": "G/foo\\nba<CR>n"}
+{"name": "i1670_multiline_backward", "lines": ["foo", "baz", "foo", "bar", "foo"], "keys": "?o\\nb<CR>n"}
+{"name": "i1670_offset_end_wraps", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "G$/foo/e<CR>n"}
+{"name": "i1670_line_offset_count", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "2/foo/+1<CR>"}
+{"name": "i1670_multibyte", "lines": ["가 나 foo", "é foo", "漢字 foo"], "keys": "G$/foo<CR>n?foo<CR>"}
+{"name": "i1670_delete_to_wrapped_match", "lines": ["foo bar", "baz foo", "", "foo end", "last foo"], "keys": "Gd/bar<CR>"}

@@ -546,8 +546,10 @@ mod range;
 pub(crate) use range::*;
 
 mod search;
+pub(crate) use search::search_finds;
 use search::{
-    landing_key, match_spans, search_bwd, search_fwd, search_spans, step_char, walk_count,
+    first_match, landing_key, last_match, match_spans, next_landing, prev_landing, search_bwd,
+    search_fwd, search_spans, step_char, walk_count,
 };
 
 mod line_cmds;

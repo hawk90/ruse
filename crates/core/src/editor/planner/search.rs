@@ -4,8 +4,8 @@
 
 use super::{apply_op, beep, captured, delete_quirk, edit_yank, nop, one, plan_op_over_span};
 use crate::editor::{
-    exclusive_linewise, landing_key, match_spans, search_bwd, search_fwd, search_spans, step_char,
-    walk_count, OpSpan, RegWrite,
+    exclusive_linewise, first_match, landing_key, last_match, match_spans, next_landing,
+    prev_landing, search_bwd, search_fwd, search_spans, step_char, walk_count, OpSpan, RegWrite,
 };
 use crate::motion::{self, prev_boundary};
 use crate::{
@@ -355,7 +355,24 @@ fn search_char_landing(
     backward: bool,
     offset: SearchOffset,
 ) -> Option<usize> {
-    // Every match a search can land on, empty ones included (`/^$`, `/\<`, `/foo\zs`, #705).
+    let wrap = st.view.wrapscan();
+    // A landing at the end of a line is compared one character back, where the cursor is put (#737).
+    let key = |lp: usize| landing_key(b, lp);
+    if matches!(offset, SearchOffset::None | SearchOffset::Start(0)) {
+        // The landing is the match: each step scans from the cursor's line and stops at the next landing
+        // (#1670), the same one the list below would give.
+        let re = crate::pattern::Regex::compile(pattern, st.view.search_options()).ok()?;
+        let step = |pos: usize| -> Option<usize> {
+            if backward {
+                prev_landing(b, &re, key(pos), wrap)
+            } else {
+                next_landing(b, &re, key(pos) + 1, wrap)
+            }
+        };
+        return walk_count(origin, count, step);
+    }
+    // An offset can carry a landing across lines, away from its match: list every landing. Every match a
+    // search can land on, empty ones included (`/^$`, `/\<`, `/foo\zs`, #705).
     let spans = search_spans(b, pattern, st.view.search_options());
     if spans.is_empty() {
         return None;
@@ -370,15 +387,12 @@ fn search_char_landing(
             SearchOffset::Line(_) => unreachable!("line offsets take plan_search_line"),
         }
     };
-    // A landing at the end of a line is compared one character back, where the cursor is put (#737).
-    let key = |lp: usize| landing_key(b, lp);
     // The distinct landings in order. `key` never decreases along them, so the next landing after a
     // position is a binary search away.
     let mut lps: Vec<usize> = spans.iter().map(|&sp| landing(sp)).collect();
     lps.sort_unstable();
     lps.dedup();
     let (first, last) = (lps[0], lps[lps.len() - 1]);
-    let wrap = st.view.wrapscan();
     // One `n` (or `N`): the nearest landing strictly past the cursor's key, wrapping around the buffer
     // under 'wrapscan'; without it a step past the edge fails, and so does the whole count (#1558).
     let step = |pos: usize| -> Option<usize> {
@@ -505,27 +519,15 @@ fn search_line_target(
     backward: bool,
     n: i32,
 ) -> Option<usize> {
-    // The match starts `search_fwd`/`search_bwd` step through, found once for every step (#682).
-    let mut starts: Vec<usize> = search_spans(b, pattern, st.view.search_options())
-        .into_iter()
-        .map(|(s, _)| s)
-        .collect();
-    starts.sort_unstable();
-    starts.dedup();
-    let (&first, &last) = (starts.first()?, starts.last()?);
-    let key = |s: usize| landing_key(b, s);
+    // Each step scans from the line of the last landing and stops at the next match start (#1670); a
+    // hostile count costs at most one pass over the distinct starts (#682).
+    let re = crate::pattern::Regex::compile(pattern, st.view.search_options()).ok()?;
     let wrap = st.view.wrapscan();
     let step = |pos: usize| -> Option<usize> {
         if backward {
-            match starts.partition_point(|&s| key(s) < pos) {
-                0 => wrap.then_some(last),
-                i => Some(starts[i - 1]),
-            }
+            prev_landing(b, &re, pos, wrap)
         } else {
-            starts
-                .get(starts.partition_point(|&s| key(s) <= pos))
-                .copied()
-                .or(wrap.then_some(first))
+            next_landing(b, &re, pos + 1, wrap)
         }
     };
     let pos = walk_count(cur, count, step)?;
@@ -734,11 +736,15 @@ fn search_object_match(
     backward: bool,
     visual: Option<usize>,
 ) -> Option<(usize, usize)> {
-    let spans = match_spans(b, pattern, st.view.search_options());
-    if spans.is_empty() {
-        return None;
+    let re = crate::pattern::Regex::compile(pattern, st.view.search_options()).ok()?;
+    if re.multiline() {
+        // A match that runs onto a later line ends its line's scan, so the next line's scan can find a
+        // match again (`a\_.\{-}\zsc`): matches are not named by their start. Count in the list.
+        return gn_in_list(st, b, cur, count, backward, visual, pattern);
     }
-    let len = spans.len();
+    // The matches `gn` can select are the non-empty ones: a text object over an empty span is meaningless
+    // and would make selection/advance loop (nvim: `/\s` then `gnd` on "a\nb" selects nothing).
+    let nonempty = |s: usize, e: usize| e > s;
     // The match to start from, after nvim's `current_search` (a backward-then-forward search pair, so a
     // match at the cursor is found). Outside Visual: forward, the first whose last char is at or past the
     // cursor (the one containing it, or the next); backward, the last that starts at or before it. In
@@ -746,7 +752,67 @@ fn search_object_match(
     // so a selection that already ends on a match's last char extends to the NEXT match; and with the
     // cursor before the anchor, forward skips the backward half and takes the first match starting after
     // that next char. Either direction wraps around the document under 'wrapscan'; without it a search
-    // that runs off the edge fails, silently as in nvim (#1558).
+    // that runs off the edge fails, silently as in nvim (#1558). Each scan starts at the cursor's line
+    // and stops at its match (#1670).
+    let wrap = st.view.wrapscan();
+    let start = if backward {
+        let from = if visual.is_some() {
+            visual_decl(b, cur)
+        } else {
+            cur
+        };
+        last_match(b, &re, from, wrap, nonempty, |s, _| s <= from)
+    } else {
+        match visual {
+            Some(anchor) if cur < anchor => {
+                let from = visual_incl(b, cur);
+                first_match(b, &re, from, wrap, nonempty, |s, _| s > from)
+            }
+            Some(_) => {
+                let from = visual_incl(b, cur);
+                first_match(b, &re, from, wrap, nonempty, |_, e| {
+                    motion::prev_grapheme(b, e) >= from
+                })
+            }
+            None => first_match(b, &re, cur, wrap, nonempty, |_, e| e > cur),
+        }
+    }?;
+    // Advance `count-1` further matches in the direction of travel, wrapping around the document. The
+    // non-empty matches start at distinct, increasing offsets, so a match is named by its start.
+    let steps = count.max(1) - 1;
+    if steps == 0 {
+        return Some(start);
+    }
+    let mut ends = std::collections::HashMap::from([start]);
+    let step = |p: usize| -> Option<usize> {
+        let (s, e) = if backward {
+            last_match(b, &re, p, wrap, nonempty, |s, _| s < p)
+        } else {
+            first_match(b, &re, p, wrap, nonempty, |s, _| s > p)
+        }?;
+        ends.insert(s, e);
+        Some(s)
+    };
+    let s = walk_count(start.0, steps, step)?;
+    Some((s, ends[&s]))
+}
+
+/// [`search_object_match`] over the list of every non-empty match of the buffer: the walk for a pattern
+/// that can match a line break, whose matches can repeat (and the `gn` before #1670).
+fn gn_in_list(
+    st: &EditorState,
+    b: &[u8],
+    cur: usize,
+    count: u32,
+    backward: bool,
+    visual: Option<usize>,
+    pattern: &str,
+) -> Option<(usize, usize)> {
+    let spans = match_spans(b, pattern, st.view.search_options());
+    if spans.is_empty() {
+        return None;
+    }
+    let len = spans.len();
     let wrap = st.view.wrapscan();
     let start_idx: i64 = if backward {
         let from = if visual.is_some() {
@@ -815,5 +881,304 @@ fn visual_decl(b: &[u8], pos: usize) -> usize {
         motion::prev_grapheme(b, eol)
     } else {
         eol
+    }
+}
+
+#[cfg(test)]
+mod landing_tests {
+    //! #1670: the searches that stop at their first landing land where the whole-buffer scan they replaced
+    //! did. Each `old_*` below is the code before #1670, over [`search_spans`] (every match of the buffer);
+    //! the buffers are small, and the scan's chunks are a few lines under test, so they cross chunk edges.
+
+    use super::{gn_in_list, search_char_landing, search_line_target, search_object_match};
+    use crate::editor::{
+        landing_key, search_bwd, search_fwd, search_spans, walk_count, EditorOption, EditorState,
+    };
+    use crate::{SearchOffset, SubRange};
+    use proptest::prelude::*;
+
+    fn old_fwd(b: &[u8], pat: &str, from: usize, wrap: bool) -> Option<usize> {
+        let spans = search_spans(b, pat, crate::pattern::Options::default());
+        spans
+            .iter()
+            .map(|&(s, _)| s)
+            .find(|&s| landing_key(b, s) >= from)
+            .or_else(|| spans.first().filter(|_| wrap).map(|&(s, _)| s))
+    }
+
+    fn old_bwd(b: &[u8], pat: &str, before: usize, wrap: bool) -> Option<usize> {
+        let spans = search_spans(b, pat, crate::pattern::Options::default());
+        spans
+            .iter()
+            .rev()
+            .map(|&(s, _)| s)
+            .find(|&s| landing_key(b, s) < before)
+            .or_else(|| spans.last().filter(|_| wrap).map(|&(s, _)| s))
+    }
+
+    /// Whether `key` never decreases along `starts`, which the binary searches below assume. It can
+    /// decrease where a match starts inside the last character of a line (a combining mark) and an empty
+    /// one ends the line (`$`, `a*`): the end-of-line one is compared from that character's start. There
+    /// the binary search's answer is arbitrary, and the walk is checked against the order of the matches
+    /// instead: the first landing past the cursor, or the last one before it.
+    fn monotone(starts: &[usize], key: impl Fn(usize) -> usize) -> bool {
+        starts.windows(2).all(|w| key(w[0]) <= key(w[1]))
+    }
+
+    /// The step of a search walk in document order (`starts`): the first landing whose key is past `k`
+    /// (`back`: the last one before it), wrapping to the first (last) under `wrap`.
+    fn linear_step(
+        starts: &[usize],
+        k: usize,
+        key: impl Fn(usize) -> usize,
+        back: bool,
+        wrap: bool,
+    ) -> Option<usize> {
+        if back {
+            starts
+                .iter()
+                .rev()
+                .copied()
+                .find(|&s| key(s) < k)
+                .or(wrap.then(|| *starts.last().unwrap()))
+        } else {
+            starts
+                .iter()
+                .copied()
+                .find(|&s| key(s) > k)
+                .or(wrap.then_some(starts[0]))
+        }
+    }
+
+    /// `search_char_landing` without an offset, before #1670.
+    fn old_char(
+        b: &[u8],
+        pat: &str,
+        origin: usize,
+        count: u32,
+        back: bool,
+        wrap: bool,
+    ) -> Option<usize> {
+        let spans = search_spans(b, pat, crate::pattern::Options::default());
+        if spans.is_empty() {
+            return None;
+        }
+        let key = |lp: usize| landing_key(b, lp);
+        let mut lps: Vec<usize> = spans.iter().map(|&(s, _)| s).collect();
+        lps.sort_unstable();
+        lps.dedup();
+        if !monotone(&lps, key) {
+            let order: Vec<usize> = spans.iter().map(|&(s, _)| s).collect();
+            return walk_count(origin, count, |pos| {
+                linear_step(&order, key(pos), key, back, wrap)
+            });
+        }
+        let (first, last) = (lps[0], lps[lps.len() - 1]);
+        let step = |pos: usize| -> Option<usize> {
+            let k = key(pos);
+            if back {
+                match lps.partition_point(|&lp| key(lp) < k) {
+                    0 => wrap.then_some(last),
+                    i => Some(lps[i - 1]),
+                }
+            } else {
+                lps.get(lps.partition_point(|&lp| key(lp) <= k))
+                    .copied()
+                    .or(wrap.then_some(first))
+            }
+        };
+        walk_count(origin, count, step)
+    }
+
+    /// The match start `search_line_target` walks to, before #1670.
+    fn old_line(
+        b: &[u8],
+        pat: &str,
+        cur: usize,
+        count: u32,
+        back: bool,
+        wrap: bool,
+    ) -> Option<usize> {
+        let mut starts: Vec<usize> = search_spans(b, pat, crate::pattern::Options::default())
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect();
+        let order = starts.clone();
+        starts.sort_unstable();
+        starts.dedup();
+        let (&first, &last) = (starts.first()?, starts.last()?);
+        let key = |s: usize| landing_key(b, s);
+        if !monotone(&starts, key) {
+            return walk_count(cur, count, |pos| linear_step(&order, pos, key, back, wrap));
+        }
+        let step = |pos: usize| -> Option<usize> {
+            if back {
+                match starts.partition_point(|&s| key(s) < pos) {
+                    0 => wrap.then_some(last),
+                    i => Some(starts[i - 1]),
+                }
+            } else {
+                starts
+                    .get(starts.partition_point(|&s| key(s) <= pos))
+                    .copied()
+                    .or(wrap.then_some(first))
+            }
+        };
+        walk_count(cur, count, step)
+    }
+
+    /// Text pieces: words, blanks, empty lines, CRLF, multibyte and combining chars, bytes that are not
+    /// UTF-8.
+    const PIECES: &[&[u8]] = &[
+        b"a",
+        b"ab",
+        b"b",
+        b"abc",
+        b"c",
+        b" ",
+        b"\t",
+        b"\n",
+        b"\n",
+        b"\n\n",
+        b"\r\n",
+        "é".as_bytes(),
+        "e\u{301}".as_bytes(),
+        "\u{301}".as_bytes(),
+        "가나".as_bytes(),
+        "漢".as_bytes(),
+        b"\xff",
+        b"\xea\xb0",
+    ];
+
+    /// Patterns: literals, empty matches (`^`, `$`, `\<`, `x*`), `\zs`/`\ze`, classes, multibyte, and
+    /// patterns that can match a line break.
+    const PATTERNS: &[&str] = &[
+        "a",
+        "ab",
+        "b",
+        "c",
+        "^",
+        "$",
+        "^$",
+        "\\<",
+        "\\>",
+        "a*",
+        "x*",
+        "\\<a",
+        "b\\>",
+        "\\<ab\\>",
+        "a\\zsb",
+        "a\\zeb",
+        "a\\|$",
+        ".",
+        "\\s",
+        "[^a]",
+        "é",
+        "\\u0301",
+        "가",
+        "[가-힣]\\+",
+        "\\n",
+        "a\\n",
+        "b\\nc",
+        "\\_s\\+",
+        "\\_.",
+        "\\n\\zsa",
+        "a\\_.\\{-}\\zsc",
+        "\\_^",
+        "\\_$",
+        "\\%xff",
+    ];
+
+    fn buffer() -> impl Strategy<Value = Vec<u8>> {
+        prop::collection::vec(0..PIECES.len(), 0..80)
+            .prop_map(|ix| ix.iter().flat_map(|&k| PIECES[k].iter().copied()).collect())
+    }
+
+    /// The editor over `b` with 'wrapscan' set to `wrap`.
+    fn editor(b: &[u8], wrap: bool) -> EditorState {
+        let mut st = EditorState::new(b.to_vec());
+        st.set_option(EditorOption::WrapScan(wrap));
+        st
+    }
+
+    proptest! {
+        #![proptest_config(crate::test_cases(300))]
+
+        /// `n` / `N` / `gd` ([`search_fwd`] / [`search_bwd`]) land where the whole-buffer scan did, from every
+        /// position, wrapping or not.
+        #[test]
+        fn next_and_prev_landing_agree_with_the_whole_buffer_scan(
+            b in buffer(),
+            p in 0..PATTERNS.len(),
+            wrap in any::<bool>(),
+        ) {
+            let pat = PATTERNS[p];
+            let opts = crate::pattern::Options::default();
+            for pos in 0..=b.len() + 1 {
+                prop_assert_eq!(search_fwd(&b, pat, pos, opts, wrap), old_fwd(&b, pat, pos, wrap), "fwd {}", pos);
+                prop_assert_eq!(search_bwd(&b, pat, pos, opts, wrap), old_bwd(&b, pat, pos, wrap), "bwd {}", pos);
+            }
+        }
+
+        /// `[count]/pat`, `[count]?pat`, `*`, `#` (no offset), a line offset's walk, and `gn` / `gN` (in
+        /// Visual too) with a count agree with the whole-buffer scan.
+        #[test]
+        fn counted_searches_and_gn_agree_with_the_whole_buffer_scan(
+            b in buffer(),
+            p in 0..PATTERNS.len(),
+            wrap in any::<bool>(),
+            back in any::<bool>(),
+            count in prop_oneof![1u32..4, Just(999_999u32)],
+            cur in any::<prop::sample::Index>(),
+            anchor in any::<prop::sample::Index>(),
+            visual in 0..3u8,
+        ) {
+            let pat = PATTERNS[p];
+            let st = editor(&b, wrap);
+            let cur = cur.index(b.len() + 1).min(b.len().saturating_sub(1));
+            prop_assert_eq!(
+                search_char_landing(&st, &b, cur, count, pat, back, SearchOffset::None),
+                old_char(&b, pat, cur, count, back, wrap)
+            );
+            prop_assert_eq!(
+                search_char_landing(&st, &b, cur, count, pat, back, SearchOffset::Start(0)),
+                old_char(&b, pat, cur, count, back, wrap)
+            );
+            let line = old_line(&b, pat, cur, count, back, wrap)
+                .map(|pos| crate::pos::raw::line_of(&b, pos));
+            prop_assert_eq!(search_line_target(&st, &b, cur, count, pat, back, 0), line);
+            let visual = match visual {
+                0 => None,
+                _ => Some(anchor.index(b.len() + 1)),
+            };
+            // `gn_in_list` is the `gn` before #1670, kept for a pattern that can match a line break.
+            prop_assert_eq!(
+                search_object_match(&st, &b, cur, count, pat, back, visual),
+                gn_in_list(&st, &b, cur, count, back, visual, pat)
+            );
+        }
+
+        /// The frontend's E486 test ("matches nowhere") can ask the search instead of marking every line
+        /// like `:g`: for a pattern that cannot match a line break the two agree.
+        #[test]
+        fn a_landing_exists_exactly_when_g_marks_a_line(
+            b in buffer(),
+            p in 0..PATTERNS.len(),
+            cur in any::<prop::sample::Index>(),
+            back in any::<bool>(),
+        ) {
+            let pat = PATTERNS[p];
+            prop_assume!(!pat.contains("\\n") && !pat.contains("\\_"));
+            let st = editor(&b, true);
+            let marked = !st.global_marks(SubRange::WholeFile, pat, false).expect("compiles").is_empty();
+            let cur = cur.index(b.len() + 1);
+            let opts = crate::pattern::Options::default();
+            let found = if back {
+                search_bwd(&b, pat, cur, opts, true)
+            } else {
+                search_fwd(&b, pat, cur, opts, true)
+            };
+            prop_assert_eq!(found.is_some(), marked);
+        }
     }
 }

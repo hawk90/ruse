@@ -79,7 +79,12 @@ impl Session {
             self.end_macro_undo();
             // The dropped keys were the typeahead: a run they left open ends here (#1650).
             self.ed.ws.set_typeahead(false);
-            self.ed.status.info("Interrupted");
+            // A search already said so, as an error (#1670).
+            let said =
+                self.ed.status.is_error() && self.ed.status.text() == super::commands::INTERRUPTED;
+            if !said {
+                self.ed.status.info("Interrupted");
+            }
         }
     }
 }

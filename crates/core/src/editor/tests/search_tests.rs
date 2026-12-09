@@ -1212,3 +1212,48 @@ fn selection_search_reads_the_selected_text() {
     // Outside Visual there is nothing to search for.
     assert_eq!(found("ab", &[]), None);
 }
+
+/// #1670: a search scans from the cursor's line, stops at its first landing, and polls the interrupt
+/// between lines. Interrupted (CTRL-C), `/`, `?`, `n`, `N`, `*`, `gd` and `gn` fail: the cursor stays and
+/// nothing is selected, as nvim 0.12.7 leaves the cursor of an interrupted search.
+#[test]
+fn an_interrupted_search_fails_and_keeps_the_cursor() {
+    let text = "a b\nb a b\nx\n";
+    let gn = Command::SearchObject {
+        op: SearchOp::Move,
+        count: 1,
+        pattern: "b".into(),
+        backward: false,
+    };
+    let star = Command::SearchWordUnder {
+        forward: true,
+        whole_word: true,
+        op: SearchOp::Move,
+        count: 1,
+    };
+    for cmd in [
+        search("b"),
+        search_back(1, "b"),
+        Command::SearchNext("b".into()),
+        Command::SearchPrev("b".into()),
+        Command::GotoFirstMatch("b".into()),
+        star,
+        gn,
+    ] {
+        // On a word, so `*` searches from where it is (it moves to its word's start first).
+        let down = [
+            Command::Move(1, Motion::Down),
+            Command::Move(2, Motion::Right),
+        ];
+        let mut st = run(text, &down);
+        let at = st.cursor().0;
+        crate::interrupt::raise();
+        apply_command(&mut st, &cmd);
+        assert!(crate::interrupt::take(), "{cmd:?}");
+        assert_eq!(st.cursor().0, at, "{cmd:?}");
+        assert_eq!(st.view.mode, Mode::Normal, "{cmd:?}");
+        // Not interrupted, it moves (or selects).
+        apply_command(&mut st, &cmd);
+        assert_ne!((st.cursor().0, st.view.mode), (at, Mode::Normal), "{cmd:?}");
+    }
+}

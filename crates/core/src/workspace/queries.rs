@@ -28,6 +28,25 @@ impl Workspace {
         self.with_focused(|st| st.span_lines(cmd))
     }
 
+    /// Whether a search for `pattern` from the focused cursor (`backward` for `?` and `N`) finds a landing
+    /// anywhere in the buffer, wrapping around it. It scans in the search's direction and stops at the
+    /// first landing, so a `/` that the frontend checks before running it (E486) costs what the search does,
+    /// not a pass over the whole buffer (#1670). `Ok(false)` also when the user interrupted the scan
+    /// ([`crate::interrupt::interrupted`]).
+    ///
+    /// # Errors
+    /// The pattern's [`crate::RegexError`] (unrepresentable or malformed).
+    pub fn search_finds(&self, pattern: &str, backward: bool) -> Result<bool, crate::RegexError> {
+        let pane = self.focused();
+        crate::editor::search_finds(
+            pane.doc.bytes(),
+            pattern,
+            pane.view.search_options(),
+            pane.view.cursor().0,
+            backward,
+        )
+    }
+
     /// The search pattern `*`/`#` (`whole_word`, `\<word\>`) or `g*`/`g#` (the bare word) builds from the
     /// keyword under the focused cursor — the same pattern the planner searches for
     /// [`Command::SearchWordUnder`](crate::Command::SearchWordUnder). `None` when the line has no keyword
