@@ -259,7 +259,8 @@ Side effects:
 
 - A ViewId-keyed map relies on `ViewId` slots never being reused. Today they are not: `push_view` appends, and a retired slot
   stays a `None` hole (`workspace/mod.rs:9-11`). When generational handles land (INV-HANDLE, post-MVP), the
-  retire pass above is what keeps a reused slot from inheriting old folds.
+  retire pass above is what keeps a reused slot from inheriting old folds. (D-081 decided that `ViewId`s are never
+  reused, so no slot is reused; the retire pass still drops the retired View's state.)
 - Hidden Views keep their anchors, so they also keep following edits (see open question Q2).
 - ruse's View reuse picks the lowest-index hidden View for the buffer, not the one *this* window left. In S3
   (both windows left A, w2 returns first) ruse would give w2 w1's View, with w1's folds **and cursor**. That is a
@@ -564,7 +565,7 @@ the window-option divergence. In exchange it adds no core identity type and reus
 - A stable `WindowId` lands with the layout tree (view-window-workspace §2): revisit B for the reuse rule.
 - A second computed fold method (tree-sitter, expr, marker): revisit C.
 - A measurement showing the per-view indent recompute is significant: revisit C.
-- Generational `ViewId`s: re-check the retire pass.
+- Generational `ViewId`s: re-check the retire pass. (D-081: `ViewId`s stay never reused, not generational.)
 - A fixture shows a `wininfo` ordering the retention rule gets wrong, or F2 matters in practice: keep more, or a
   leave-time cursor anchor.
 

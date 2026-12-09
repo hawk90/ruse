@@ -424,6 +424,10 @@ related:
   the real contract — heeding anti-patterns STAB-1/2/5/6 and TRACE-1.
 - **Re-evaluate if:** the LSP/async or plugin slice lands — then the supervisor, health registry, and
   `ErrorCode` API are re-scoped live with their boundary.
+- **Amended 2026-12-09 (RFC-0041 accepted, D-082).** The LSP slice landed (#963), so the `ErrorCode` part is
+  re-scoped by D-082: every message-line error and warning carries a stable code (the Vim number where nvim gives
+  one, else a dotted ruse name), and a TUI `ErrorReport` carries context chains. The supervisor, health registry,
+  diagnostic bundle and trace propagation stay deferred here.
 - Refs: [../docs/design/stability-and-observability.md](../docs/design/stability-and-observability.md), RFC-0012, D-039, INV-ERR-CLASS, INV-FAIL-BOUNDED, INV-STATUS.
 
 ## D-041 — The assert/error/log discipline is a merge gate, not a review convention · decided
@@ -466,6 +470,10 @@ related:
 - **Re-evaluate if:** the baseline contradicts the hypothesis (buffer #1 dominates at daily-driver sizes), or
   files routinely reach MB scale — then storage moves up and `TextStorage` + a measured rope-vs-gap-buffer
   choice lands.
+- **Amended 2026-12-09 (RFC-0042 accepted, D-083).** The `TextStorage` trait injected from the frontend is
+  replaced by a concrete core value type `Text` (no crate, so nothing to inject); the sealing of coordinates to
+  byte offsets stays. Measure-first stands: only D-083's slice 1 (whole-buffer scans off the keystroke path) is
+  scheduled; its block store waits for RFC-0026's trigger.
 - Refs: [../docs/operations/testing-and-benchmarks.md](../docs/operations/testing-and-benchmarks.md), [../docs/design/render-and-frontends.md](../docs/design/render-and-frontends.md), RFC-0012, D-039, DEP-ROPE.
 
 ## D-043 — Parity is a machine-derived census of pinned upstreams; humans classify, never enumerate · decided
@@ -1279,6 +1287,8 @@ related:
   restores the overlay.
 - **Re-evaluate if:** a layout tree lands; a second docked window is proposed; a language server times out a
   deferred `workspace/applyEdit` (then apply edits by `DocumentId`).
+- **Amended 2026-12-09 (RFC-0040 accepted, D-081).** The buffer kind is `BufferKind::NoFile` (nvim's
+  `'buftype'` name), not `Scratch`, and the retirement is a drained list of lifecycle events, not an `Effect`.
 - Refs: [RFC-0034](../docs/rfc/accepted/RFC-0034-editable-cmdwin.md), #947, D-057 (RFC-0018), D-073
   (RFC-0032), D-074 (RFC-0033), D-061 (RFC-0020), F-026, F-032.
 
@@ -1370,3 +1380,317 @@ related:
   retention rule gets wrong.
 - Refs: [RFC-0037](../docs/rfc/accepted/RFC-0037-view-local-folds.md), F-007, F-026, INV-DOC-VIEW, INV-ANCHOR,
   INV-HANDLE, ARCH-OWN-001, D-034, RFC-0017, #881, #1003, #820, #841, #2056, #2078, #2079, #2080, #2081, #2082.
+
+## D-079 — A central scheduler on the main loop owns background work through bounded lanes, one wake-up and one per-pass budget · decided (design)
+- **Context:** #968, #1870. D-018's trigger fired: F-011 and F-014 shipped with per-subsystem threads (PTY
+  reader/writer, LSP reader/writer), an unbounded LSP inbound channel, no cancellation, and an event loop that
+  polls every 33 ms (terminal) or 100 ms (language server) because no thread can wake it. Measured on
+  `8ff7fbbf`: 2 threads idle, 4 with one terminal or one server; an idle `:terminal` costs ~1 % CPU and ~36
+  context switches/s against ~0 idle. RFC-0038 compares per-subsystem threads, a scheduler on threads, tokio,
+  a mio/poll reactor and an input-reader thread.
+- **Decision:**
+  - A scheduler owned by the main loop (a new `sched` module in `apps/tui`, no lock; the core stays pure and
+    IO-free, D-039) owns every background producer as a **lane** (owner, bound, overflow policy with
+    scheduler.md's names, cancel token). Blocking fd pumps stay std threads, spawned only through the
+    scheduler. No async runtime; no new crate.
+  - **Wake-up, Unix only:** a pump sends into its lane, then swaps an atomic flag to true and signals only if
+    it was false; the loop clears the flag before it drains, so no wake is lost. The signal is a self-sent
+    SIGWINCH (audited in RFC-0038) until ruse owns the tty reader (RFC-0030, unmerged branch
+    `rfc/1118-own-tty-input-reader`, #1118 in v0.2.17), then that reader's wake pipe. On Unix `TERM_TICK_MS`
+    and `LSP_TICK_MS` go; with nothing arriving and no timer due the loop blocks. Non-Unix targets keep the
+    ticks (crossterm's Windows waker is private).
+  - Budgets settled (D-018): pass order timers → ingest → paint → one key (a recorded divergence from
+    scheduler.md §6, which drains all input first); **8 ms ingest per pass shared by all lanes** (was 8 ms per
+    terminal), round-robin from a rotating start, FIFO within a lane; a PTY slice stays 256 bytes (about
+    0.1 ms of scrolling since #1807, bench `term_scroll`), so a key under a flood waits ≈ 8.5-9 ms on a
+    50×200 grid plus one LSP message; an LSP slice is one message, measured in slice 2. Lane bounds: PTY out 64 × 4 KiB
+    `NeverDrop`, PTY in 64 KiB `RejectNewest`, LSP out 32 MiB with `didChange` coalescing, **LSP in 128 MiB of
+    frame bytes `NeverDrop`** (was unbounded). A 1-worker pool, started lazily, for CPU jobs; in-process jobs
+    check their cancel token at least every 3 ms of work.
+  - Still open: per-owner CPU/memory/IO/bandwidth budgets, fairness weights, aging, priority inversion and
+    degrade tiers (one owner class exists; re-evaluate with a plugin host, a remote session or a second
+    CPU-job owner); LSP deadlines and debounce (v0.2.14).
+  - INV-SCHED-1's v0 scope: work that outlives the command that started it. The signal watchdog, the reaper,
+    and command-scoped helpers (shell feeder/reader, non-Unix clipboard reader) are out of scope.
+  - A terminal's lane ends with its buffer, not its window (nvim 0.12.7 keeps the job of a hidden terminal);
+    view-scoped tasks end when their View is retired.
+  - F-011 acceptance 3 is amended in slice 1 to a bounded on-loop feed: PTY output is read off the main loop
+    and fed to the grid within the per-pass budget.
+- **Accepted by the maintainer 2026-12-09**; its open questions were decided by the lead under the maintainer's
+  delegation, each as recommended:
+  Q1 the ingest budget is 8 ms total, not per kind; Q2 the LSP-in bound is 128 MiB of frame bytes, `NeverDrop`;
+  Q3 the kill-switch is the `RUSE_SCHED=tick` env var for one release, no config key; Q4 the SIGWINCH waker
+  ships now, until ruse owns the tty reader; Q5 the scheduler is a `sched` module in `apps/tui`, noted on
+  C-SCHEDULER in `spec/PRD.yaml` at acceptance; Q6 a terminal's job ends with its buffer, not its window; Q7
+  INV-SCHED-1's annotation is rewritten to the v0 scope at acceptance; Q8 one key per pass stays, and draining ready
+  input first is a v0.2.14 follow-up issue. Order: slice 1 after RFC-0040's slice 2 where possible; slice 4
+  with or before RFC-0041's slice 2; slice 5 with RFC-0039's slice 5.
+- **Rollout:** slice 1 PTY lanes, Unix waker, shared budget, kill-switch, F-011 acceptance 3 (#1870,
+  v0.2.13); slice 2 LSP-in lane, task records, `:checkhealth` section (#968); slice 3 worker pool and
+  completion queue, journal hash first (#968); slice 4 `$/cancelRequest`, debounce, deadlines (#1021, #2010,
+  v0.2.14); slice 5 tree-sitter parse off the loop (after #971, #972); slice 6 file watcher lane (#1012).
+- **Re-evaluate if:** ruse owns the Unix tty reader (RFC-0030; waker, then a Unix `poll` reactor for the
+  pumps); thread count matters (more than ~8 servers or terminals, or a thread-count regression); a plugin
+  host, remote session or second CPU-job owner exists; the latency gate shows key-to-paint p99 above 16 ms
+  under a flood; an LSP message dispatch costs more than ~2 ms.
+- Refs: [RFC-0038](../docs/rfc/accepted/RFC-0038-central-scheduler.md), D-002, D-018, D-019, D-034, D-039,
+  INV-SCHED-1, INV-ASYNC-ORDER, INV-QUERY-SNAPSHOT, SCHED-001, SCHED-002, SCHED-003, MULTI-005, F-011, F-014,
+  #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972.
+
+## D-080 — The query layer for v0: the core snapshot carries the line index, one freshness rule stamps every async result, caches are inventoried; the Query engine waits for a boundary · decided (design)
+- **Context:** #970, #971, #972, #975. query-and-snapshot.md promises a `Query` trait with a six-entry
+  catalog, a `DocumentSnapshot` with lines, diagnostics, syntax and kind, `Stamped<T>` with one freshness
+  rule, and caches with complete keys. On `8ff7fbbf`: `DocumentSnapshot` (revision, text, anchors) has no
+  production caller; line starts are computed four ways (the core's index carried through edits, 18 µs at
+  100,000 lines; the TUI `LineIndex`, its per-pane copies and fallbacks, and the LSP `LineStarts`, each a
+  1.38 ms rescan); each LSP reply kind checks freshness its own way, and goto, references and diagnostics
+  not at all (#948, #778); six TUI caches have no inventory, size or cached-versus-fresh test. RFC-0039 compares ad-hoc caches
+  under one rule, an own memoising query engine, and salsa (measured +225 KiB, 13 new crates).
+- **Decision:**
+  - The core `DocumentSnapshot` gains the buffer id and the core's carried line index (`Arc<Vec<usize>>`,
+    still built lazily), and `BufferKind` once #945 lands. The TUI `LineIndex`, its fallbacks and the LSP
+    `LineStarts` read it. Syntax trees and diagnostics are not core snapshot fields: they are frontend-owned,
+    stamped values (tree-sitter is frontend-only, D-042 keeps the core dependency-free).
+  - One rule for every async result: `Stamped { doc, base, payload }`; `freshness(doc, base)` is `Current`,
+    `Behind` or `Gone`; each payload kind declares `Exact` (edits, jumps, locations: only when current),
+    `Rebase` (only for a value that re-derives the changed span, a syntax tree: the single prefix/suffix span
+    between the `base` snapshot and now clamps positions between distant edits) or `Show` (position-free,
+    hover; this narrows INV-ASYNC-ORDER's "stale results are dropped" to payloads with positions); per
+    consumer the highest base wins. Goto and references become `Exact`; goto is also dropped unless the
+    requesting View is still live, focused and at the requested cursor byte (part of the `Goto` kind's
+    declaration) (positions-history.md; nvim 0.12.7 and Helix 25.07.1 jump anyway); diagnostics are
+    `Exact` at ingest and then stored as anchors that follow edits (v0.2.14, #778). This replaces
+    query-and-snapshot.md §3's "Rebasable through anchors".
+  - Every cache is listed with its inputs, invalidation and bound, keys every input it reads, reports
+    entries, bytes, hits, misses and rebuilds (`:checkhealth`, `cache.*` events), and is covered by one
+    cached-equals-fresh property test.
+  - The `Query` trait, `QueryEngine`, `ViewSnapshot`, `WorkspaceSnapshot`, the six-entry catalog and the
+    decoration provider are deferred (D-039 deferred their plugin, remote and render-IR readers); #970 is
+    retargeted. No salsa, no own memo engine: the tree-sitter tree and the line index are incremental from
+    their previous value, which revision-keyed memoisation does not model.
+  - Core additions are plain data (no threads, no IO, D-039); the snapshot holds no View state (D-003); folds
+    stay frontend state (D-078).
+- **Accepted by the maintainer 2026-12-09**; its open questions were decided by the lead under the maintainer's
+  delegation:
+  Q1 #970 is deferred; Q2 diagnostics behind the buffer are dropped (`Exact`) and the accepted set anchored at
+  `Current`, on the condition that slice 4 advertises `textDocument.publishDiagnostics.versionSupport: true`
+  (today `initialize` sends only `relatedInformation`), a stated departure from nvim, which ignores `version`;
+  Q3 goto and references are `Exact` with goto's focus-and-cursor guard (alternative noted, not chosen: target
+  the requesting View, nvim's `win`, instead of dropping on a focus change); Q4 syntax and diagnostics stay out
+  of the core snapshot and query-and-snapshot.md §2 is amended; Q5 CACHE-002 reads "every input the value
+  reads, named"; Q6 #1020 gets its own design (v0.2.14) and does not reuse the journal's change log (single
+  consumer, may drop its contents); Q7 `Stamped` and `freshness` live in the core.
+- **Interim `lines`:** the snapshot's `lines: Arc<Vec<usize>>` and `line_starts()` are interim; RFC-0042's
+  block store replaces them when its slices 2-6 are triggered. Slice 1's new callers use `line_of`,
+  `nth_line_start` and the line count, not the raw slice.
+- **Rollout:** slice 1 snapshot line index (#971, v0.2.13, before RFC-0042's slice 1); slice 2
+  `Stamped` and the rule, LSP guards and goto (#972, v0.2.13); slice 3 cache inventory, keys, counters,
+  differential test (#975, v0.2.13); slice 4 anchored diagnostics and `versionSupport` (#778, v0.2.14, after
+  RFC-0040's slices 1 and 6); slice 5 `Rebase` for an off-loop parse (with RFC-0038 slice 5); slice 6
+  `BufferKind` in the snapshot (with #945, RFC-0040's slice 3).
+- **Depends on:** nothing in RFC-0038 for slices 1-4; slice 5 needs RFC-0038's worker pool and completion
+  queue, whose drain applies this rule (D-079). The other way round, RFC-0038's slice 5 (off-loop parse) needs this RFC's
+  slices 1 and 2 (a `DocumentSnapshot` with lines, a `Stamped<Tree>` held in the TUI) in place of "#971
+  (`syntax` in the snapshot)"; RFC-0038 was changed to match.
+- **Re-evaluate if:** a reader crosses a thread, plugin or remote boundary with view state (then build the
+  catalog, #970); the derived-data graph deepens (a value derived from several often-changing derived values);
+  rebasing by diff shows above ~1 ms a frame, or #1020's own design adds an edit history (then rebase through
+  edits); the flat text store is replaced (#1672, RFC-0042).
+- Refs: [RFC-0039](../docs/rfc/accepted/RFC-0039-query-layer-and-snapshots.md), D-001, D-002, D-003, D-018,
+  D-019, D-034, D-039, D-042, D-063, D-078, D-079, RFC-0038, INV-QUERY-SNAPSHOT, INV-ASYNC-ORDER,
+  INV-DOC-VIEW, INV-ANCHOR, CACHE-001, CACHE-002, CACHE-004, CACHE-006, C-QUERY, #970, #971, #972, #975, #778,
+  #948, #1020, #1021, #942, #945, #973, #1672.
+
+## D-081 — Ids, anchors and buffer lifetimes: never-reused handles, anchor generations across a reload, drained lifecycle events, the kind on the Document · decided (design)
+- **Context:** #973, #942, #945, #949, #2074. On `80a00aee`: `DocumentId` and `ViewId` are public-field indexes
+  that are never reused (the arenas only grow), and `DocumentId` is the buffer number users type; nvim v0.12.7
+  never reuses buffer numbers, window ids or extmark ids either. A retired View keeps a 4,984-byte slot (10,000
+  split/close cycles: 2.7 → 54 MB), and every `:bd` leaks a hidden View that each later command pins (1,000
+  `:bd`: a motion 0.8 µs → 278-427 µs). `Document::replacing` (`:e!`, terminal snapshots) restarts anchor
+  generations, so an old anchor id aliases a new anchor (#2074, reproduced in the core); #2137 already forgets
+  every View's fold anchors on `:e`/`:e!`/`:find`, but terminal snapshots and `:g` stay exposed, and an aliased
+  id passed to `remove_anchors` deletes another owner's anchor. Retirement is seen by five polls; seven frontend
+  maps are never pruned and no LSP `didClose` is sent. There is no buffer kind. #942's "sorts on
+  every apply" and #949's "the doc claims v0 records the metadata" are stale. Full design and measurements:
+  [RFC-0040](../docs/rfc/accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md).
+- **Decision:**
+  - `DocumentId` and `ViewId` stay monotonic and never reused, with private fields; each id type declares its
+    scope (session, document, never persisted); INV-HANDLE reads "never reused in its scope, or
+    generation-checked". A source scan keeps process-local ids out of the journal, trace, LSP and remote code
+    (ID-003). The arenas hold live entries only. `remove_buffer` reuses a hidden View (RFC-0037's C2, moved
+    earlier). `WindowId` (counting from 1000, as `win_getid()`) comes with its first consumer.
+  - `AnchorStore` generations survive `Document::replacing`: every old id resolves to `None`. On any replace
+    every View on the buffer first follows and re-anchors its folds against the old Document, so the step is
+    idempotent when no re-read happens (at the call sites: in
+    `edit_reloading` before the edit, before each `replace_snapshot`), then forgets its dead fold anchors. On a
+    re-read, windows showing the buffer drop their
+    folds (as #2137 does); hidden Views keep the fold ranges that fit the new text and drop those past its end
+    (nvim F1, F2), and the kept ranges are re-anchored at the replace so they keep following edits (RFC-0037
+    Q2). This narrows #2137, which drops hidden Views' folds too. On a terminal snapshot every View keeps the
+    ranges that fit, shifted up by the dropped lines like the cursor. The drained `Replaced` event can carry
+    only the after-replace steps; the follow stays before the replace.
+  - The workspace records `Lifecycle` events (`BufferWiped`, `ViewRetired`, `Replaced { reason }`); the frontend
+    drains them once per pass, prunes every id-keyed map in one place, asserts in debug builds that none holds a
+    retired id, and (v0.2.14) sends LSP `didClose`, and close-and-reopen on `:e!`. This is RFC-0034's
+    "retirement Effect".
+  - `BufferKind` is a `Document` field with nvim `'buftype'` names (`Normal`, `NoFile`, `Terminal`; more with
+    consumers); the snapshot copies it (RFC-0039 slice 6). The listed bit stays on the buffer list; "hidden" is
+    derived, not stored.
+  - Anchors get frontend-allocated namespaces (`AnchorNs(u16)` in the slot, no memory cost), with per-namespace
+    counts and clear, as nvim's extmark namespaces. The resolve trace is deferred.
+  - The transaction id is `(DocumentId, result Revision)`. A session-local `Cause` from the frontend is stamped
+    on each change entry and logged at `debug` with the frame that shows it; nothing is persisted, the core reads
+    no clock, and persistence §6's idle undo break is removed (nvim has none).
+- **Accepted by the maintainer 2026-12-09**; its open questions were decided by the lead under the maintainer's
+  delegation, each as recommended:
+  Q1 `WindowId` comes with its first consumer (#2079); Q2 live-only arenas in v0.2.13 if time allows, else
+  v0.2.14; Q3 C2 moves into slice 2; Q4 anchors are retired on a reload, not kept clamped; Q5 the `:e!` fold rule
+  as proposed (shown windows drop, hidden Views keep the ranges that fit); Q6 `'buftype'` names (`NoFile`); Q7 a
+  drained list, not an `Effect`; Q8 `Cause` is not persisted in RJ01; Q9 the resolve trace is deferred; Q10
+  `:bd`/`:bunload`/`'bufhidden'` parity is a next-milestone follow-up issue. Order: RFC-0039's slice 4 (D-080)
+  lands after slices 1 and 6 here; slice 3 lands with RFC-0039's slice 6; slice 2 before RFC-0038's slice 1
+  (D-079) where possible.
+- **Rollout:** v0.2.13: slice 1 anchor generations across a reload and the `:e!` fold rule (#2074,
+  ships alone); slice 2 lifecycle events, one prune pass, the `:bd` View leak (#945); slice 3 `BufferKind` (#945);
+  slice 4 id scopes and privacy (closes #973; its `WindowId` part moves to #2079); slice 5 live-only arenas (#973, or v0.2.14). v0.2.14: slice 6 anchor
+  namespaces (#942); slice 7 `Cause` and the log chain (#949). Follow-ups: `:e!` undoable under `'undoreload'`;
+  `:bdelete`/`:bunload` keep the number and unload.
+- **Amends:** D-075's wording (`Scratch` → `NoFile`; the retirement `Effect` → a drained list); INV-HANDLE; and
+  the texts that call `DocumentId`/`ViewId`/`WindowId` generation-checked, listed in RFC-0040 § Texts amended:
+  accepted RFC-0002, RFC-0008, RFC-0010, RFC-0018 and RFC-0037; `view-window-workspace.md` (INV-HANDLE, the
+  `Generational` sketch and its uses); `stability-and-observability.md` `:49`, `:160`, `:342`;
+  `anchor-store.md:82`; `query-and-snapshot.md:124` and its `DocumentSnapshot` sketch; `buffer-arena-and-global-state.md:69`, `:310`; `spec/ARCHITECTURE.md:62`.
+- **Depends on:** nothing. RFC-0039 (D-080) slice 6 and its `Gone` rule, and RFC-0038 (D-079) lane and
+  view-task cancellation, read this
+  decision's kind, events and never-reused ids.
+- **Re-evaluate if:** an id must cross a process boundary (then a persistent `ResourceId`, RFC-0008); live Views
+  or buffers reach thousands; an anchor owner needs positions kept across a reload; persistent undo or an audit
+  trail is designed; an LSP edit spans several transactions in one document.
+- Refs: [RFC-0040](../docs/rfc/accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md), D-001, D-002, D-003,
+  D-023, D-039, D-040, D-057, D-063, D-064, D-075, D-078, RFC-0008, RFC-0018, RFC-0034, RFC-0037, INV-HANDLE,
+  INV-ANCHOR, INV-BUFFER-KIND, INV-DOC-VIEW, INV-ASYNC-ORDER, INV-ORIGIN, ID-001, ID-002, ID-003, CORE-14, #973,
+  #942, #945, #949, #2074, #2079, #2137, #2077, #947, #951.
+
+## D-082 — Every error and warning on the message line carries a stable code: the Vim number where nvim gives one, a ruse name where it does not · decided (design)
+- **Context:** #964. D-016 and RFC-0010 promise typed errors with stable codes and context chains; D-040 deferred
+  the `ErrorCode` API to the LSP or plugin slice, and that trigger fired when `apps/tui/src/lsp/` shipped (#963).
+  Measured on `8edccf1d`: 125 distinct Vim E-numbers in non-test literals (all nvim v0.12.7 help tags), recovered
+  from the text by three parsers (`log.rs:124`, `headless.rs:570`, `labels.rs:101`); about 16 error call sites pass
+  a literal with no code and 4 print a fake `E:`; no error type has `source()`; LSP spawn failure and server exit are
+  only logged. nvim numbers no LSP or Lua failure. RFC-0041 compares Vim numbers only, a ruse namespace mapped to
+  Vim numbers, one code per condition, a parsed code on the message line, an `ErrorReport` with links, and
+  `thiserror`/`anyhow`/`snafu`/`miette`.
+- **Decision:**
+  - `ErrorCode` (pure data in `ruse-core`): `E<n>`/`W<n>` when nvim v0.12.7 gives that number for the condition,
+    else a dotted ruse name `<area>.<name>`; the six `config.*` codes are adopted unchanged. The type, the core's
+    constants and table live in the core module `code` (`ruse_core::code::E486`); the TUI's in a module `codes`;
+    `lsp.*`-style names stay out of the core.
+  - Every `Kind::Error` and `Kind::Warning` message on the message line (`Status`) carries a code; `Info`/`Echo` do
+    not; an invariant violation never does (D-016, STAB-2), and Vim's internal-error numbers (`E315` family) are never
+    used. The CLI's stderr lines and exit statuses are out of scope. `ExprError::code()` is the model core accessor.
+  - `ErrorReport` (TUI): links (code, kind, text), cause first, plus log-only context fields (static strings,
+    numbers, hashes). `Status` shows the links as the rows of one message (RFC-0027's hit-enter prompt when they
+    exceed `'cmdheight'`, as nvim shows `E54`, `E476` and the prompt) and keeps one `:messages` entry per link; the
+    last link's code is the `emsg`. A failure is logged once: by its owner's existing event (`lsp.*`,
+    `save.failed`, `journal.failed`) with a `code` field, else by one `message` event per report. Error codes and
+    log event names are separate lists. The core returns codes and texts, never reports (D-039).
+  - Ruse codes are not printed in message text. No new crate.
+  - Stability: a code is never reused; until a plugin API exists it may be removed, and a Vim number corrected by a
+    parity fix; with a plugin API the table becomes additive-only.
+  - Namespaces: plugin error codes take their D-006 reverse-DNS namespace when slice 5 exports the table; core
+    codes stay `area.name` with no prefix, because the code space also holds Vim numbers and the `config.*` codes
+    are already documented stable.
+- **Accepted by the maintainer 2026-12-09**; its open questions were decided by the lead under the maintainer's
+  delegation, each as RFC-0041 recommends: Q1 code space C (B with aliases on a plugin API); Q2 slice 1 in v0.2.13; Q3
+  one table per crate, checked as one set; Q4 dotted ruse codes, `config.*` kept, plugin codes reverse-DNS (above);
+  Q5 nvim's shapes for LSP text, settled in slice-2 review; Q6 no Emacs condition symbol per code now; Q7 warnings
+  share the space; Q8 combined messages split in slice 3 with the hit-enter prompt, oracle fixtures first; Q9
+  `Status` is not renamed, a doc comment instead; Q10 a code is never reused, and is removable or correctable until
+  a plugin API, then additive-only. Order: slice 2 lands with or after RFC-0038's slice 4 (#2010, D-079).
+- **Rollout:** slice 1 code beside the text in `Status`/`History`, two parsers deleted, no visible change
+  (#964, v0.2.13); slice 2 `ErrorReport` and `lsp.*` codes, server failures shown (with #773, #963, v0.2.14); slice 3
+  Vim chains as rows, `E212` and `E870` texts (fixed first by #2163, v0.2.14) as coded links, fake `E:` and `Debug` messages coded; slice 4 core error
+  codes on `ExprError::code()`'s model, `Status::error` requires a code; slice 5 (plugin API) export to `spec/contracts/`, additive-only gate.
+- **Amends:** D-040's deferral of the `ErrorCode` API (re-scoped: its LSP trigger fired); an amendment line is
+  recorded on D-040.
+- **Re-evaluate if:** a plugin API or the remote protocol exposes codes (aliases, additive-only); Vim reuses a
+  number; more than about 10 error types need `source()` or `thiserror` enters the tree; the Emacs profile needs
+  codes users see.
+- Refs: [RFC-0041](../docs/rfc/accepted/RFC-0041-error-codes-and-reports.md), D-016, D-017, D-034, D-039, D-040,
+  D-041, D-006, RFC-0027, INV-ERR-CLASS, INV-STATUS, INV-ADDITIVE, STAB-002, ENG-ERR-001, F-014, #964, #773, #963,
+  #2010, #949, #911, #2162, #2163.
+
+## D-083 — Buffer storage for large files: whole-buffer scans leave the keystroke path first; the text becomes own line-aligned 16 KiB blocks, API first and representation last · decided (design)
+- **Context:** #1672. A key on a 100 MB file costs 76.9 ms (`x`), 78.1 ms (typing) and 182 ms (`u`) through the
+  real key path; the flat `Arc<Vec<u8>>` copy is 2.1 ms of an `x`. The rest is whole-buffer newline scans that
+  run whatever the storage (the TUI line index rebuild, `count_newlines` in the fold follower and the line
+  report, `line_of` from byte 0 in the change list, `U`, insert start and undo replay). A prototype that reads
+  the core's carried line index at nine of them takes `x` to 2.66 ms and `u` to 108 ms, storage unchanged;
+  with #2172's fix (`EditList::apply_to` reserves `buf.len()`, so a growing edit reallocates the text to 2×,
+  and macOS libmalloc keeps the freed large blocks resident: RSS 398 MB → 3.2 GB after 21 typed characters on
+  100 MB) typing is 2.69 ms too. The copy is then most of an edit (2.0 of 2.7 ms), inside a frame at 100 MB
+  but linear (about 20 ms at 1 GB, inferred). Every holder of the text is a whole copy: at rest the Document
+  and `Session.initial` (2× the text, measured), and during an edit or frame commit's `entry_text`, the
+  frame's `text_arc`, the wanted column and, in the binary, the journal base. 210 production call sites
+  read the whole buffer (`Document::bytes`/`text_arc`/`as_str`, compiler-counted). RFC-0042 measures a flat
+  buffer, copy-on-write in place, ropey 1.6.1, crop 0.4.3, a piece table and line-aligned blocks on 1, 10 and
+  100 MB.
+- **Decision:**
+  - Slice 1: no whole-buffer scan on the keystroke, insert and undo paths (including `undo_target`'s
+    `nth_line_start` from byte 0); they read `Document::line_of`, `nth_line_start` or `line_starts()`, and
+    carries compose across several transactions before a read. Takes in #2172 (moved to v0.2.13) and shares
+    `Session.initial` with the opening buffer (an `Arc`, not a clone), so the text is held once at rest. No
+    storage change.
+  - Scheduling (decided by the lead, 2026-12-09, differently from RFC-0042's recommendation): the block store
+    below is THE storage design, but only slice 1 is scheduled now. Slices 2-6 start when RFC-0026's
+    re-evaluation trigger fires: a large-file workload becomes a stated goal, or the per-edit cost on a file the
+    user edits passes a frame budget.
+  - The text becomes a core value type `Text`: bytes (any bytes, not only UTF-8), immutable once shared, O(1)
+    clone; byte offsets stay the coordinate. Its representation is line-aligned blocks of at most 16 KiB under
+    `Arc` with a per-block length and newline-count index; a block ends after a `\n`; a line longer than a
+    block is a block of its own (nvim's memline rule), so a line is always one contiguous slice.
+  - API first, representation last: `Text` lands over today's single buffer; the keystroke-path readers move
+    to it, and so do the whole-list line consumers (the TUI `LineIndex`, RFC-0039's snapshot `lines`, the
+    report, the fold follower), onto `Text` line lookups (gate: no whole-buffer materialisation and no
+    whole line-list build on those paths); then `Text` switches to blocks, each with a required line-start
+    cache, and the carried line-start list goes.
+    `Document::bytes()` stays as a materialising escape hatch for save, `:%s`, filters and full-text LSP.
+  - Unchanged: `Edit`/`EditList`/`BytePos`, the anchor store and its Fenwick ranks, undo payloads and
+    RFC-0026's bound, RJ01 (schema 1.2), the trace. `LineMap`, inverse edits, search and tree-sitter input read
+    through `Text`.
+  - No crate: DEP-ROPE is re-pointed to `usage: own`; D-042's `TextStorage` trait injected from the frontend
+    is replaced by the concrete core type (D-042's byte-offset seal stays). The core stays IO-free and
+    thread-free (D-039); the Document still knows no View (D-003).
+- **Rejected:** ropey and crop (store `str`; ruse keeps invalid UTF-8 bytes, RFC-0025; a dependency on the
+  kernel's critical path), a piece table (O(pieces) without a balanced tree; lines straddle pieces; its
+  load-without-copy benefit needs an mmap the IO-free core cannot do), copy-on-write in place (at best 2×,
+  defeated by the held `Arc`s), switching storage before readers move (every key would materialise the text).
+- **Accepted by the maintainer 2026-12-09**; its open questions were decided by the lead under the maintainer's
+  delegation:
+  Q1 slice 1 goes first, independent of the rest, in v0.2.13; Q2, differently from the recommendation: blocks
+  are recorded as the storage design, but only slice 1, #2172 and the `Session.initial` share are scheduled now,
+  and slices 2-6 wait for RFC-0026's trigger (after slice 1 a 100 MB edit is about 2.7 ms; no PRD goal names
+  large-file editing beyond the degraded profile; half the at-rest memory is `Session.initial`, removed by the
+  share; slices 2-3 are 3-5 parity-risky PRs that pay off only at slice 4); Q3 16 KiB blocks, confirmed by slice
+  4's 1 GB bench; Q4 DEP-ROPE re-pointed to `usage: own`; Q5 D-042's trait dropped, its byte-offset seal kept; Q6
+  a long line stays one block; Q7 `bytes()` kept; Q8 RFC-0039's slice 1 (D-080) lands first and takes the
+  `LineIndex` change, and slice 1 here rebases on it; Q9 #2172 moves to v0.2.13 as part of slice 1. RFC-0039's
+  snapshot `lines` (D-080) stays until slice 3 runs, then is replaced by the snapshot's `Text` (keeping a carried
+  list in slice 4 is the fallback); RFC-0039 marks it interim, and its callers use line lookups, not the raw
+  slice.
+- **Rollout:** slice 1 scans off the key path, #2172 and the `Session.initial` share (v0.2.13,
+  after RFC-0039's slice 1); on RFC-0026's trigger: slice 2 `Text` over one buffer with property
+  tests; slice 3 keystroke-path readers and whole-list line consumers onto `Text` with a
+  zero-materialisation, zero-line-list-build test (3-5 PRs); slice 4 blocks; slice 5 search over blocks; slice 6 tree-sitter callback input and
+  `InputEdit` from edits.
+- **Amends:** D-042's `TextStorage` trait injected from the frontend (replaced by a concrete core type; the
+  byte-offset seal stays; an amendment line is recorded on D-042), and DEP-ROPE (`usage: own`, re-pointed at
+  acceptance).
+- **Re-evaluate if:** RFC-0026's trigger fires (start slices 2-6); files of 1 GB become a goal (a Fenwick or
+  B-tree block index); editing inside lines over
+  ~10 MB becomes a goal (lines span blocks); buffers become UTF-8 only (crop is a candidate again); a key path
+  is found materialising the whole text again.
+- Refs: [RFC-0042](../docs/rfc/accepted/RFC-0042-buffer-storage.md), D-001, D-003, D-005, D-023, D-034, D-039,
+  D-042, D-063, D-064, D-065, D-066, D-067, DEP-ROPE, D-079, D-080, RFC-0039, RFC-0038, INV-TXN,
+  INV-UNDO, INV-ANCHOR, INV-QUERY-SNAPSHOT, INV-TEXT-TERMINATED, INV-POS-TYPED, INV-DOC-VIEW, #1672, #1290,
+  #971, #2172.

@@ -43,10 +43,12 @@ remove it in the change that closes the gap (#891).
   communicate by messages/handles, never by shared `Arc<Mutex<_>>` over everything.
   *Guards:* CORE-2/3.
 - **INV-HANDLE** — *(PARTLY ENFORCED — `AnchorId` is generation-checked
-  (`crates/core/src/anchor.rs`); `DocumentId` is generation-free (`crates/core/src/document.rs`) and `ViewId`
-  is a plain arena index whose stale use resolves to a `None` hole (`crates/core/src/workspace/mod.rs`);
-  generational validation of those is post-MVP.)* Long-lived references are stable IDs / typed handles (with generation), never raw
-  pointers or offsets; using a freed-generation handle is an invariant violation (assert), not an error.
+  (`crates/core/src/anchor.rs`); `DocumentId` (`crates/core/src/document.rs`) and `ViewId` are never reused
+  (the arenas only grow; a retired `ViewId` resolves to a `None` hole, `crates/core/src/workspace/mod.rs`), but
+  their fields are public and their scopes undeclared until D-081's slice 4 (#973); anchor generations restart
+  across `Document::replacing` until its slice 1 (#2074).)* Long-lived references are stable IDs / typed
+  handles, either never reused in their scope or generation-checked (D-081), never raw pointers or offsets;
+  using a retired handle is an invariant violation (assert), never a different object.
   *Guards:* CORE-14, and see [stability §1](../design/stability-and-observability.md).
 
 ## Text & Position
@@ -133,7 +135,7 @@ remove it in the change that closes the gap (#891).
 ## Failure & Observability
 
 - **INV-ERR-CLASS** — *(PARTLY ENFORCED — typed `Result` errors vs `debug_assert!` is live and a merge
-  gate (D-040, D-041); the stable `ErrorCode` is deferred by D-040 and no such type exists yet.)* Expected failures are typed errors (with stable `ErrorCode`); impossible states are
+  gate (D-040, D-041); the stable `ErrorCode` is decided by D-082 (slice 1, #964) and no such type exists yet.)* Expected failures are typed errors (with stable `ErrorCode`); impossible states are
   assertions; the two are never interchanged. Errors gain context while propagating and are logged once,
   at ownership boundaries. *Guards:* stability §1–§4; SEC.
 - **INV-FAIL-BOUNDED** — System stability means bounding each error's blast radius, not hiding errors.
@@ -146,7 +148,10 @@ remove it in the change that closes the gap (#891).
   *Guards:* UI, stability §11.
 - **INV-ASYNC-ORDER** — Observable ordering is preserved by a single-threaded deterministic executor;
   arbitrary async events are never funneled directly into the state machine; every async response carries a
-  request ID + revision and stale results are dropped. *Guards:* ASYNC-1/6/9/17.
+  request ID + revision and stale results are dropped. Two exceptions (D-080): a `Show` payload with no
+  positions into the text (hover) is applied when behind, and a `Rebase` payload (a value that re-derives the
+  changed span, a syntax tree) is carried to the current text first; every other payload with positions is
+  `Exact` and is dropped when behind. *Guards:* ASYNC-1/6/9/17.
 
 ---
 
@@ -176,13 +181,17 @@ remove it in the change that closes the gap (#891).
 
 ## Scheduler
 
-- **INV-SCHED-1** — *(NOT YET ENFORCED — no central scheduler exists (D-018: its first users are
-  post-MVP). Background work runs on ad-hoc threads: the LSP reader (`apps/tui/src/lsp/codec.rs`), the PTY
-  reader (`apps/tui/src/pty.rs`), shell filters (`apps/tui/src/shell.rs`), the journal writer
-  (`apps/tui/src/persist/journal/writer.rs`). Stale LSP replies are dropped by revision (INV-ASYNC-ORDER).)*
+- **INV-SCHED-1** — *(NOT YET ENFORCED — no central scheduler exists yet; D-079 builds it as a `sched` module
+  in `apps/tui` with bounded lanes, one wake-up and one per-pass ingest budget (RFC-0038). Background work runs
+  on ad-hoc threads: the LSP reader (`apps/tui/src/lsp/codec.rs`), the PTY reader (`apps/tui/src/pty.rs`), the
+  journal writer (`apps/tui/src/persist/journal/writer.rs`). Stale LSP replies are dropped by revision
+  (INV-ASYNC-ORDER). v0 scope (D-079): "background work" is work the session starts that outlives the command
+  that started it. Out of scope: process infrastructure (the signal watchdog, the child reaper), command-scoped
+  helpers joined or abandoned before their command returns (the shell filter's feeder and reader in
+  `apps/tui/src/shell.rs`, the non-Unix clipboard reader), and `ruse ssh`'s probe.)*
   All background work is owned by a central scheduler; user input and screen refresh
   always outrank background tasks; duplicate per-document index/parse requests are coalesced and superseded
-  requests cancelled. *Guards:* SCHED-1/3/4/8. (Priority/deadline/budget *specifics* are open — D-018.)
+  requests cancelled. *Guards:* SCHED-1/3/4/8. (D-079 settles the v0 pass order, ingest budget and lane bounds; per-owner budgets, fairness weights and deadlines stay open — D-018.)
 
 ## Trust
 

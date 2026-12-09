@@ -46,12 +46,13 @@ all now would be exactly the "pattern names first" over-design warned against ab
 
 **Live now (v0 code is built against this):**
 - **§0/§1 three failure classes; assert vs error.** `ruse-core` uses `debug_assert!` for internal
-  invariants (revision strictly increases, a delete range within bounds, a freed-generation handle — §1's
-  exact examples) and typed `Result` errors for expected failures (`TxnError`, `EditError`, `TraceError`,
+  invariants (revision strictly increases, a delete range within bounds, a retired or freed-generation handle — §1's
+  exact examples; D-081) and typed `Result` errors for expected failures (`TxnError`, `EditError`, `TraceError`,
   file IO). The two are never swapped (anti-pattern **STAB-2 [P0]** — swallowing an assert as an error and
   continuing on corrupted state).
 - **§2 typed, structured errors**, never `Err(String)` (anti-pattern **STAB-1**). The `ErrorReport` /
-  `ErrorCode` *ecosystem-API* scheme (§2.1) is **deferred** — v0 keeps the typed enums.
+  `ErrorCode` scheme (§2.1) is **decided by D-082** ([RFC-0041](../rfc/accepted/RFC-0041-error-codes-and-reports.md)),
+  no longer deferred; v0 keeps the typed enums and adds the codes slice by slice.
 - **§6/§8 recovery on a core-invariant break + panic policy.** A core panic *is* an invariant violation
   (§8). The TUI installs a panic hook that first writes every modified buffer's exact text to its recovery
   journal in `$XDG_STATE_HOME/ruse/journal/` (§6, `apps/tui/src/recover.rs`, #856, RFC-0023), logs `event="panic"` with the panic's
@@ -85,7 +86,8 @@ all now would be exactly the "pattern names first" over-design warned against ab
   [reference-invariants.md](../invariants/reference-invariants.md)).
 
 **Deferred (returns with its boundary — RFC-0012 re-boundary triggers):**
-- §2.1 the `ErrorCode` ecosystem API — with the plugin protocol (asserting-on-a-code needs an ecosystem).
+- §2.1's ecosystem half only: exporting the code table as a contract (`spec/contracts/`, additive-only) waits
+  for a plugin API (D-082 slice 5). The codes themselves are decided by D-082, on D-040's LSP trigger.
 - §5 full transaction/correlation-ID *trace propagation* (a `Transaction` carries base revision, edits, origin
   and group hint; no id, correlation, command or timestamp).
 - §6 isolation boundaries, §9 the **supervisor**, §11 the full **Health Registry** (per-component state
@@ -157,7 +159,8 @@ Representative invariant violations (assert, not error):
 - Revision did not increase after applying a transaction.
 - A cycle appeared in the layout tree.
 - A delete range points outside the document.
-- Internal code used a handle from an already-freed generation.
+- Internal code used a retired handle (a wiped `DocumentId`, a retired `ViewId`) or one from an already-freed
+  generation (an `AnchorId`; D-081).
 
 **Error** = a situation that can plausibly happen (user/environment): file not found, permission denied,
 encoding error, SSH drop, plugin timeout, LSP crash, external file change, config parse failure,
@@ -193,13 +196,20 @@ pub struct ErrorReport {
 
 ### 2.1 Error codes are part of the ecosystem API
 
+The scheme is D-082 ([RFC-0041](../rfc/accepted/RFC-0041-error-codes-and-reports.md)): every `Error` or
+`Warning` on the message line carries an `ErrorCode`. It is the Vim number where nvim v0.12.7 gives one for the
+condition, else a dotted ruse name `<area>.<name>`; plugin codes take their D-006 reverse-DNS namespace when
+the table is exported. Ruse names are not printed in the message text.
+
 ```
-DOC-001   File not found
-DOC-004   Concurrent modification
-REM-003   Remote protocol mismatch
-PLG-007   Plugin execution timeout
-TRM-012   Terminal capability probe failed
+E486              Pattern not found (the Vim number nvim shows)
+W10               Warning: Changing a readonly file
+config.unknown_key  a config diagnostic (the six config.* codes are kept)
+lsp.spawn_failed  a language server did not start (illustrative; settled in D-082 slice 2)
 ```
+
+A code is never reused. Until a plugin API exists a code may be removed, and a Vim number corrected by a
+parity fix; with a plugin API the table becomes additive-only.
 
 Users can search a code; tests assert on the **code**, not a whole string. Treat code stability like
 command-ID stability (see [architecture.md](../architecture/architecture.md) §2.2).
@@ -338,8 +348,8 @@ file → produce a diagnostic snapshot → safe shutdown or workspace restart.
 
 ## 7. Fail-Fast vs Graceful Degradation (not opposites)
 
-- **Fail-fast** for internal bad state: undo-history corruption, invalid transaction ordering, impossible
-  handle generation → detect and stop immediately.
+- **Fail-fast** for internal bad state: undo-history corruption, invalid transaction ordering, a retired or
+  impossible handle (D-081) → detect and stop immediately.
 - **Graceful degradation** for external feature failure: lower the feature level only.
 
 ```

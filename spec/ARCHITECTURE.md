@@ -59,7 +59,8 @@ Read side is separate (CQRS at boundaries): `Query → Snapshot/DTO` (never a li
 - **Scheduler** (deferred) owns background task execution, priority, cancellation, budgets.
 - **Health Registry** (deferred) derives system-wide status from per-component state machines.
 - **Capability ledger** owns detected terminal/host capabilities + user overrides.
-- Long-lived references are **typed, generation-checked handles**, never raw pointers/offsets.
+- Long-lived references are **typed handles, never reused in their scope or generation-checked** (D-081), never
+  raw pointers/offsets.
 
 ## ARCH-FORBID-001 — Forbidden dependencies
 

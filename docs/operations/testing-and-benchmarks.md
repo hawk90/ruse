@@ -78,7 +78,10 @@ end-to-end input→render budget (§3.2, target < 16 ms) is the sum a human feel
 3. **(C) incremental tree-sitter** (keep the `Tree`, `tree.edit()` + re-parse) and **(D) incremental line
    index** — real tradeoffs; **gated on the baseline** showing #2/#4 dominate.
 
-**Storage is deferred behind a seam, not chosen now.** `Arc<Vec<u8>>` (flat bytes) stays until a benchmark
+**Storage is deferred behind a seam, not chosen now.** *(Amended by D-083,
+[RFC-0042](../rfc/accepted/RFC-0042-buffer-storage.md): the seam is a concrete core type `Text`, not a trait
+injected from the frontend; its line-aligned block store waits for RFC-0026's trigger, and the byte-offset seal
+stays.)* `Arc<Vec<u8>>` (flat bytes) stays until a benchmark
 shows buffer mutation actually dominates (MB files). When it does, the swap goes behind a `TextStorage`
 trait that seals the coordinate model to **byte offsets** (Edit/EditList/anchor/undo/snapshot already speak
 bytes; a rope's char/line coordinates must never leak past the trait). The concrete rope/gap-buffer impl is

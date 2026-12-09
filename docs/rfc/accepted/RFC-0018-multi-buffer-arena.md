@@ -75,7 +75,8 @@ what remains, the answers to the open questions, and one rule the proposal left 
 4. **Jumplist: per View, entries `(DocumentId, Anchor)`.** Each window keeps its own jumplist and an entry may name
    another buffer. Vim and Helix both use this model. A single workspace jumplist is rejected.
 5. **Generational handles are a separate issue:** #973 (generation-checked `DocumentId`/`ViewId`/`WindowId`). This
-   RFC keeps the `None`-hole model and does not depend on it.
+   RFC keeps the `None`-hole model and does not depend on it. (D-081 later decided never-reused ids instead of
+   generations, with live-only arenas.)
 6. **Buffer picker in scope, file picker out.** The buffer picker is this RFC's consumer (today an overlay,
    `apps/tui/src/ui/buffer_picker.rs`; later a `Scratch`/`Unlisted` view). The file picker (CAP-FILE-PICKER, today
    the overlay `apps/tui/src/ui/file_picker.rs`) is a later consumer of CAP-FS/CAP-SEARCH and is not part of this RFC.
@@ -256,7 +257,7 @@ undo model are untouched. This is a re-home of ownership plus two enums, not a r
   goes to the `Workspace`, a third owner, never to `Document`.
 - **INV-HANDLE** (depends) — buffers/views are referenced by `DocumentId`/`ViewId`; global marks/jumps
   reference `(DocumentId, AnchorId)`, never raw cross-buffer offsets. (Generational handles remain a
-  post-MVP hardening, unchanged by this RFC.)
+  post-MVP hardening, unchanged by this RFC; D-081 later decided never-reused ids instead.)
 - **INV-ANCHOR** (depends) — any position that crosses the buffer boundary (global marks, cross-buffer
   jumplist) is an anchor in the target `Document`'s store, so it survives edits made while that buffer is
   unfocused.
@@ -381,7 +382,7 @@ proposed:
    entries can be in other files). Confirm against the nvim oracle.
 5. **Generational handles (INV-HANDLE):** should this RFC pull generational `DocumentId`/`ViewId` forward
    (retired-slot reuse becomes safe), or keep the `None`-hole + assert model? Proposal: out of scope; track
-   separately. Confirm.
+   separately. Confirm. (Settled by D-081: ids are never reused, so no generation is needed.)
 6. **Scope of the file picker's cross-buffer/workspace read** — loaded buffers only, or a workspace file
    scan (CAP-FS/CAP-SEARCH)? Proposal: buffer picker in this RFC's scope; file picker reuses CAP-FS/SEARCH
    and is a thin consumer. Confirm the boundary.
