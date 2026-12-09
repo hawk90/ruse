@@ -43,10 +43,12 @@ remove it in the change that closes the gap (#891).
   communicate by messages/handles, never by shared `Arc<Mutex<_>>` over everything.
   *Guards:* CORE-2/3.
 - **INV-HANDLE** — *(PARTLY ENFORCED — `AnchorId` is generation-checked
-  (`crates/core/src/anchor.rs`); `DocumentId` is generation-free (`crates/core/src/document.rs`) and `ViewId`
-  is a plain arena index whose stale use resolves to a `None` hole (`crates/core/src/workspace/mod.rs`);
-  generational validation of those is post-MVP.)* Long-lived references are stable IDs / typed handles (with generation), never raw
-  pointers or offsets; using a freed-generation handle is an invariant violation (assert), not an error.
+  (`crates/core/src/anchor.rs`); `DocumentId` (`crates/core/src/document.rs`) and `ViewId` are never reused
+  (the arenas only grow; a retired `ViewId` resolves to a `None` hole, `crates/core/src/workspace/mod.rs`), but
+  their fields are public and their scopes undeclared until D-081's slice 4 (#973); anchor generations restart
+  across `Document::replacing` until its slice 1 (#2074).)* Long-lived references are stable IDs / typed
+  handles, either never reused in their scope or generation-checked (D-081), never raw pointers or offsets;
+  using a retired handle is an invariant violation (assert), never a different object.
   *Guards:* CORE-14, and see [stability §1](../design/stability-and-observability.md).
 
 ## Text & Position

@@ -66,7 +66,8 @@ keyword completion. (`:ls`/`:bnext`/`:bprev`/`:bd` work, and the buffer and file
 - **Session save/restore** (mksession/shada) — the serialized form of the global store; deferred
   (view-window-workspace.md §8.3). Keeps this change internal (no persistent-format contract).
 - **Multi-client scope** (D-012) — whether some registers become per-client; single workspace/client here.
-- **Generational handles** (INV-HANDLE) — the `None`-hole + assert model is kept; hardening is separate.
+- **Generational handles** (INV-HANDLE) — the `None`-hole + assert model is kept; hardening is separate. (D-081
+  later decided never-reused ids instead of generations, with live-only arenas and private id fields.)
 - **Recursive layout tree / tab pages** — layout stays the flat MVP list (`workspace/mod.rs` module docs).
 - **The full multi-selection Selection set** (NAT-5, D-027) — orthogonal; not required here.
 
@@ -307,5 +308,5 @@ Resolved at acceptance (2026-11-03); the full text is RFC-0018 §Open questions,
 3. `q:` reuses the `:normal`/`:g` driven executor (the session key path, #1096), with nvim's E1292 refusal of a
    nested command-line window and the existing E192 `:normal` depth limit.
 4. Jumplist per View, entries `(DocumentId, Anchor)` (Vim, Helix).
-5. Generational handles: separate issue #973.
+5. Generational handles: separate issue #973 (D-081: never-reused ids, no generations).
 6. Buffer picker in scope; the file picker is a later consumer of CAP-FS/CAP-SEARCH.

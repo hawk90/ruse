@@ -143,9 +143,10 @@ not redefined here):
 - **INV-DOC-VIEW** — the spine: Document ≠ View ≠ Window ≠ File; a Document never references a View;
   view-local state is never on the Document; one Document, many Views. Governs VW-VIEWSTATE, VW-MULTI,
   and the narrowing reconciliation (VW-NARROW).
-- **INV-HANDLE** — `DocumentId` / `ViewId` / `WindowId` / anchor / snapshot ids are generation-checked
-  typed handles; a freed-generation handle is an **assert**, not an error (governs the dead-document /
-  dead-window failure modes).
+- **INV-HANDLE** — `DocumentId` / `ViewId` / `WindowId` / anchor / snapshot ids are typed handles that are
+  never reused in their scope or are generation-checked (D-081: `DocumentId`, `ViewId` and `WindowId` are never
+  reused; `AnchorId` is generation-checked); a retired handle is an **assert**, never a different object
+  (governs the dead-document / dead-window failure modes).
 - **INV-BUFFER-KIND** — a buffer's kind selects the mutation contract; drives the interactive write-back
   path and what "close a view of it" means.
 - **INV-STATUS** — status is a per-component state machine aggregated into a Health Registry; the layout
@@ -182,9 +183,11 @@ Ownership is partitioned one-fact-one-owner, extending
 
 ```rust
 /// A layout slot. Hosts one View; is a leaf in exactly one tab's LayoutTree (or is detached).
-pub struct WindowId(Generational);
+/// Never reused in the session (D-081); counts from 1000 like `win_getid()`, added with its first consumer (#2079).
+pub struct WindowId(NonZeroU32);
 /// A presentation of one Document. Belongs to at most one Window at a time (may be detached/hidden).
-pub struct ViewId(Generational);
+/// Never reused in the session (D-081).
+pub struct ViewId(u32);
 // DocumentId is defined by RFC-0008; we only hold it.
 
 pub struct View {
@@ -349,7 +352,7 @@ fn retire_view(ws, view: ViewId) {
         ws.scheduler.cancel_view_tasks(view);     // 3. CANCEL parse/index/decoration/LSP-didClose owned
                                                   //    by this view (INV-SCHED-1) — no orphaned tasks
         let doc = ws.view(view).document;
-        ws.free_view(view);                       // 4. release ViewId generation + its anchors; the TUI's
+        ws.free_view(view);                       // 4. retire the ViewId (never reused, D-081) + its anchors; the TUI's
                                                   //    retire pass drops its FoldState and fold anchors (D-078)
         ws.gc_document_if_unreferenced(doc);      // 5. Document lifetime is SEPARATE (below)
     }
@@ -381,9 +384,9 @@ Guarantees this closes:
   [reference-invariants.md](../invariants/reference-invariants.md)). A buffer kept *hidden* keeps only the
   work a hidden buffer legitimately needs (e.g. it stops per-frame decoration but keeps its journal open).
 - **No dead-document leak.** A View cannot outlive its Document silently: a `DocumentId` in a `View`
-  whose generation was freed is an **assert** (INV-HANDLE), meaning a lifetime bug, not a runtime error —
-  so "view holding a dead document" is caught, not tolerated (see Failure modes). Not yet in code:
-  `DocumentId` carries no generation (INV-HANDLE is only partly enforced; see [reference-invariants.md](../invariants/reference-invariants.md)).
+  whose buffer was wiped is an **assert** (INV-HANDLE), meaning a lifetime bug, not a runtime error —
+  so "view holding a dead document" is caught, not tolerated (see Failure modes). `DocumentId` is never reused
+  rather than generation-checked (D-081), so a wiped id resolves to nothing, never to another buffer.
 - **No lost work on close.** Closing a *modified* buffer's last window does **not** unload it; it becomes
   a hidden buffer (Vim `hidden`) so its journal ([persistence](persistence-and-recovery.md)) stays live;
   an explicit `:bdelete`/`kill-buffer` on a modified buffer goes through save-preflight (stability §13),
@@ -451,7 +454,7 @@ Per-kind view behavior:
 
 The View **never** keeps a shadow text buffer "in sync" under an interactive surface — the rendered lines
 *are* a projection of domain state (CQRS, RFC-0002). A stale write-back (edit computed against an old
-DTO) is rejected at preflight on revision/generation mismatch (INV-ASYNC-ORDER, INV-HANDLE) and the view
+DTO) is rejected at preflight on a revision mismatch or a retired handle (INV-ASYNC-ORDER, INV-HANDLE) and the view
 re-renders. This is why closing an interactive View (§3) cancels its *domain* subscriptions, not a text
 journal (there is none — [persistence §8](persistence-and-recovery.md) buffer-kind table).
 
@@ -677,7 +680,7 @@ projection keyed by the focused/hosted `DocumentId`, not a separate store.
 
 ## Failure modes
 
-- **View holding a dead Document** — a `View.document` whose `DocumentId` generation was freed. This is a
+- **View holding a dead Document** — a `View.document` whose `DocumentId` was wiped (never reused, D-081). This is a
   **lifetime bug**, so it is an **assert** (INV-HANDLE / INV-FAIL-BOUNDED), triggering a recovery snapshot
   and safe shutdown, *not* a swallowed error. §3's ordering (unload a Document only when view-less and
   unlisted) makes it unreachable in correct code; the assert catches regressions. It is never "handled" by
@@ -700,8 +703,8 @@ projection keyed by the focused/hosted `DocumentId`, not a separate store.
 - **Closing a modified buffer's last window** — does **not** unload it; becomes a hidden/listed background
   buffer with a live journal (§3). Explicit `:bdelete!`/`kill-buffer` on modified content goes through
   save-preflight.
-- **Interactive write-back against stale domain state** — rejected at preflight on revision/generation
-  mismatch (INV-ASYNC-ORDER, INV-HANDLE); the view re-queries and re-renders (RFC-0002 failure modes).
+- **Interactive write-back against stale domain state** — rejected at preflight on a revision mismatch or a
+  retired handle (INV-ASYNC-ORDER, INV-HANDLE); the view re-queries and re-renders (RFC-0002 failure modes).
 - **Edit outside a narrowing restriction** — refused at preflight (§6), not clipped; status surfaces the
   refusal.
 - **Overlay outlives its anchor** — a float anchored to a cursor site whose Document/View closed: the
@@ -839,7 +842,8 @@ projection keyed by the focused/hosted `DocumentId`, not a separate store.
 ## Migration strategy
 
 `DocumentId` and `ViewId` (plain indexes), view-local state, the flat layout, multi-view of one buffer and the
-buffer list are in place. `WindowId` and generation checks are not (#973). Order for the rest, respecting `depends_on` (C-VIEW → C-RENDER, C-ANCHOR; C-WORKSPACE → C-DOCUMENT,
+buffer list are in place. `WindowId` is not (#2079); ids are never reused, not generation-checked, and their privacy and scopes are
+D-081's slice 4 (#973). Order for the rest, respecting `depends_on` (C-VIEW → C-RENDER, C-ANCHOR; C-WORKSPACE → C-DOCUMENT,
 C-VIEW): the split tree + solve + full `C-w` surface + tabs; the lifecycle/leak model (§3) with scheduler task
 cancellation; kinds + interactive write-back (§5); narrowing (§6); overlays (§7); multi-root, session
 save/restore, settings scope (§8). Session and settings formats are versioned from v1 (INV-ADDITIVE) so
@@ -974,8 +978,9 @@ not redefined here):
 - **INV-DOC-VIEW** — Document ≠ View ≠ Window ≠ File; view-local state (cursor/selection/viewport/folds)
   lives only on the View; the Document never knows a View; one Document, many Views. Narrowing is a
   Document *content* fact, not view-local state, and still references no View (§1, §4, §6).
-- **INV-HANDLE** — `DocumentId`/`ViewId`/`WindowId`/anchor/snapshot are generation-checked handles; a freed
-  handle (dead document/window) is an assert, not an error (§1, §3, Failure modes).
+- **INV-HANDLE** — `DocumentId`/`ViewId`/`WindowId`/anchor/snapshot are handles never reused in their scope or
+  generation-checked (D-081); a retired handle (dead document/window) is an assert, not an error (§1, §3,
+  Failure modes).
 - **INV-BUFFER-KIND** — kind selects the mutation contract; the View turns a gesture into a text
   Transaction, an append, or a domain CommandRequest accordingly (§5).
 - **INV-STATUS** — status is a rendered Health Registry subscription; the layout never owns health (§9).

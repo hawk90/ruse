@@ -123,7 +123,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Shipped: slice 1 (`'wildmode'` with `lastused`, `'wildmenu'`, `'wildchar'`, `'wildcharm'`; #1977). Not yet shipped: slices 2-3 (#613) and 4-9 (#1981-#1986), all v0.2.18.
 - Ex lines are parsed one command at a time by a pure front end over a table generated from the pinned nvim `ex_cmds.lua` (lookup, flags, `|`/`"` boundaries, modifiers). (D-074)
   Shipped: slices 1a (the generated table `input/ex_table.rs`, the resolver) and 1b (lazy `|` per frame, `"` comments, address-only lines). Not yet shipped: 2 and later.
-- The command-line window is a bottom-docked member of the window list over a wiped Scratch buffer; a dock pins focus (E11), `<CR>` closes it then runs the line through the prompt accept path; LSP `apply_pending` and disk reload wait while docked. (D-075)
+- The command-line window is a bottom-docked member of the window list over a wiped `NoFile` buffer (D-081); a dock pins focus (E11), `<CR>` closes it then runs the line through the prompt accept path; LSP `apply_pending` and disk reload wait while docked. (D-075)
   Slices not yet shipped: none of RFC-0034's five slices is built (the read-only `q:` overlay remains).
 - Function and file size is guidance, not a merge gate: `gov size_report` lists refactor candidates and never fails; splits go through refactor issues. (D-076)
 - Every child process gets its environment from one builder by class; language servers inherit everything, ruse reports the credential-shaped names each received (`:checkhealth`, a once-per-session notice), and opt-in `lsp.env.drop`/`lsp.env.pass` (user/machine only, locked) hold names back. (D-077)
@@ -134,6 +134,8 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Slices not yet shipped: all. v0.2.13: 1 (#1870), 2-3 (#968), 6 (#1012); v0.2.14: 4 (#1021, #2010); later: 5 (off-loop parse).
 - The query layer for v0: the core `DocumentSnapshot` carries the buffer id and the carried line index (interim: callers use line lookups, not the raw slice); every async result is `Stamped` and classified `Exact`/`Rebase`/`Show` by one `freshness` rule (goto also needs its View focused at the requested cursor); every cache is inventoried, fully keyed, counted and differential-tested; the `Query` engine and catalog are deferred, no salsa. (D-080)
   Slices not yet shipped: all. v0.2.13: 1 (#971), 2 (#972), 3 (#975); v0.2.14: 4 (#778, with `versionSupport`); later: 5 (with RFC-0038's slice 5), 6 (`BufferKind`, with #945).
+- Ids and lifetimes: `DocumentId`/`ViewId` are never reused (private fields, declared scopes; `WindowId` comes with #2079), not generation-checked; anchor generations survive `Document::replacing`, so an old id never resolves to a new anchor; retirement is a drained list of lifecycle events pruned in one pass; `BufferKind` (`'buftype'` names) lives on the Document; anchors get namespaces; a session-local `Cause` is logged, never persisted. (D-081)
+  Slices not yet shipped: all. v0.2.13: 1 (#2074), 2-3 (#945), 4-5 (#973); v0.2.14: 6 (#942), 7 (#949).
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)

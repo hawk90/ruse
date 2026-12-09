@@ -121,7 +121,7 @@ This doc **enforces**:
   revision; stale results dropped.
 
 This doc **depends on**: INV-ANCHOR (snapshot positions are anchors), INV-POS-TYPED (typed byte/char/
-grapheme/UTF-16 coordinates), INV-HANDLE (snapshot targets are typed handles with generation),
+grapheme/UTF-16 coordinates), INV-HANDLE (snapshot targets are typed handles, never reused or generation-checked, D-081),
 INV-SCHED-1 (background work is scheduler-owned, coalesced, cancellable), INV-PLUGIN-NO-CORE (plugins see
 snapshots/handles only), INV-DOC-VIEW (view-local state is not in the Document), INV-RENDER-IR (the render
 snapshot feeds lowering; it is not backend bytes).
@@ -198,7 +198,7 @@ every auxiliary index is behind an `Arc` that is rebuilt *on transaction commit*
 ```rust
 #[derive(Clone)]           // Clone is O(1): a handful of Arc bumps
 pub struct DocumentSnapshot {
-    doc: DocumentId,               // typed handle w/ generation (INV-HANDLE)
+    doc: DocumentId,               // typed handle, never reused (INV-HANDLE, D-081)
     revision: Revision,            // the stamp (Q-REVSTAMP)
     text: Arc<Vec<u8>>,            // flat bytes (D-042): clone = O(1) refcount bump
     lines: Arc<LineIndex>,         // byte↔line + UTF-16/char prefix sums (Q-U16)

@@ -154,7 +154,7 @@ realistic midpoint.
   **3–5 people, 2–3 years** can produce something quite usable.
 
 The difference is large. A new editor can drop awkward compatibility and use Rust-friendly
-structures from the start — replaceable text storage, generational arena, typed handles, explicit command
+structures from the start — replaceable text storage, an arena of typed handles that are never reused or generation-checked (D-081), explicit command
 transactions. A full port prioritizes **preserving every quirky behavior** over good Rust
 architecture.
 
