@@ -82,6 +82,7 @@ digest still lists as not yet shipped.
 | [RFC-0036](accepted/RFC-0036-size-as-guidance.md) | Function and file size as guidance, not a merge gate | D-076 | approved 2026-12-01 | [size-guidance](../contributing/size-guidance.md) |
 | [RFC-0037](accepted/RFC-0037-view-local-folds.md) | Folds and the fold options belong to the view, not the buffer | D-078 | approved 2026-12-07; slices 1-2 in v0.2.11 (#881, #1003), 3 (#2078) in v0.2.12, 4 #2079 | [view-window-workspace](../design/view-window-workspace.md) |
 | [RFC-0038](accepted/RFC-0038-central-scheduler.md) | The central scheduler: one owner, one wake-up, bounded lanes | D-079 | approved 2026-12-09, open questions decided by the lead under delegation; slices 1 (#1870), 2-3 (#968) and 6 (#1012) in v0.2.13, 4 (#1021, #2010) in v0.2.14, 5 later | [scheduler](../design/scheduler.md), [query-and-snapshot](../design/query-and-snapshot.md), [terminal](../design/terminal.md) |
+| [RFC-0039](accepted/RFC-0039-query-layer-and-snapshots.md) | The query layer and snapshots: one line index, one freshness rule, inventoried caches | D-080 | approved 2026-12-09, open questions decided by the lead under delegation (Q2 with `versionSupport` in slice 4; Q6: #1020 gets its own design); slices 1 (#971), 2 (#972) and 3 (#975) in v0.2.13, 4 (#778) in v0.2.14, 5 with RFC-0038's slice 5, 6 with #945; the Query engine (#970) deferred | [query-and-snapshot](../design/query-and-snapshot.md), [scheduler](../design/scheduler.md) |
 
 ## Rejected (do-not-relitigate)
 

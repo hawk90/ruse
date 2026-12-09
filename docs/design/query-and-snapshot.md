@@ -134,6 +134,11 @@ snapshot feeds lowering; it is not backend bytes).
 
 ### 1. The Query contract (Q-QUERY)
 
+> **Deferred by D-080 ([RFC-0039](../rfc/accepted/RFC-0039-query-layer-and-snapshots.md) R4):** the `Query`
+> trait, `QueryEngine`, `ViewSnapshot`, `WorkspaceSnapshot`, the §4 catalog and the §6 decoration provider are
+> not built in v0; they wait for a reader that crosses a thread, plugin or remote boundary with view state
+> (#970). Render, palette and LSP keep reading the workspace on the main thread.
+
 A query is a **pure read** over a snapshot. It is a function of *(snapshot, params) → DTO*; it takes no
 `&mut`, performs no I/O, and cannot observe a mutation in progress.
 
@@ -178,6 +183,13 @@ Two properties make INV-QUERY-SNAPSHOT structural rather than a convention:
   change is expressible only as a `CommandRequest` on the write side.
 
 ### 2. The Snapshot type — cheap, revision-stamped, structurally shared (Q-SNAP)
+
+> **Amended by D-080 ([RFC-0039](../rfc/accepted/RFC-0039-query-layer-and-snapshots.md) R1):** the core
+> `DocumentSnapshot` carries the buffer id, the revision, the text, the anchors and the core's carried line
+> index (interim: callers use `line_of`, `nth_line_start` and the line count, not the raw slice; D-083's block
+> store replaces it when its slices 2-6 are triggered), and `BufferKind` once it exists (D-081). Syntax trees and diagnostics are **not** core
+> snapshot fields: they are frontend-owned values stamped with the revision they describe (§3); tree-sitter is
+> frontend-only (`DEP-TREESITTER`), and the core stays dependency-free. The sketch below is the original design.
 
 A `DocumentSnapshot` is an immutable view of one document at one revision. It is **not** a deep copy: the
 text is a flat `Arc<Vec<u8>>` whose clone is O(1) (D-042 keeps it flat until a benchmark says otherwise), and
@@ -258,6 +270,15 @@ pub struct ViewSnapshot {
 
 ### 3. Revision stamping and stale-result dropping (Q-REVSTAMP / Q-STALE)
 
+> **Amended by D-080 ([RFC-0039](../rfc/accepted/RFC-0039-query-layer-and-snapshots.md) R2):** `Stamped`
+> carries `doc` and `base`, with the request id in the consumer's key; `freshness(doc, base)` is `Current`,
+> `Behind` or `Gone`, and each payload kind declares a `Lag` policy in place of `Current`/`Stale`/`Rebasable`:
+> `Exact` (edits, jumps, locations, diagnostics at ingest: applied only when current), `Rebase` (only a value
+> that re-derives the changed span, a syntax tree: carried by the prefix/suffix diff between `base` and now) or
+> `Show` (position-free, hover). Per consumer the highest base wins. Rebasing **through anchors**, as sketched
+> below, is replaced: no per-document edit history is added to the core. `Stamped` and `freshness` live in the
+> core.
+
 Every snapshot carries `revision`; every async result is wrapped as `Stamped<T>` carrying the
 `RequestId` and the `base_revision` it was computed against. This is the single mechanism behind
 INV-ASYNC-ORDER on the read side.
@@ -308,6 +329,8 @@ so a slow answer can never overwrite a newer one. Per-consumer, only the highest
 is retained (last-writer-by-revision, not last-writer-by-arrival).
 
 ### 4. The query catalog (Q-CATALOG)
+
+> **Deferred by D-080** (see §1): the catalog below is not built in v0.
 
 The catalog is the fixed read surface — the read counterpart of the semantic Command list. Each entry is a
 `Query` impl returning a value type. These are the six the render layer, palette, and plugins depend on;
@@ -372,6 +395,8 @@ Debounce (watcher/edit storms) is applied at the scheduler edge, not per consume
 keystrokes yields one coalesced parse, not one per key.
 
 ### 6. The bounded snapshot-scoped decoration provider (Q-DECO) — resolves V-26 / NVIM-EXT-7
+
+> **Deferred by D-080** (see §1): the provider below is not built in v0.
 
 Neovim's `set_decoration_provider` runs a plugin callback synchronously **per visible line during
 redraw** (NVIM-EXT-7). ruse cannot: plugin code inside the paint pass violates INV-QUERY-SNAPSHOT and
@@ -633,10 +658,12 @@ render, palette, and diagnostics.
 - **OQ-1** — Exact scheduler budgets/deadlines for the decoration phase and background reads: open under
   [D-018](../../spec/DECISIONS.md) until real F-011/F-014/F-015 workloads exist. This doc fixes the shape
   (coalesce/cancel/deadline), not the numbers.
-- **OQ-2** — Whether `ViewSnapshot.view_seq` needs to participate in stale-drop for *view-only* async
+- **OQ-2** — *Answered by D-080: the one view-sensitive consumer (goto) carries its View and cursor in its
+  payload, so `ViewSnapshot.view_seq` is not built.* Whether `ViewSnapshot.view_seq` needs to participate in stale-drop for *view-only* async
   consumers (e.g. a background lens that depends on cursor), or whether `doc_revision` alone suffices.
   Ties into multi-client sequencing ([D-012](../../spec/DECISIONS.md)).
-- **OQ-3** — Rebase policy for *partially* anchorable async payloads (some ranges anchor, some don't, e.g.
+- **OQ-3** — *Answered by D-080: an `Exact` payload is applied whole or dropped whole, never a subset; a
+  `Rebase` payload maps each position on its own.* Rebase policy for *partially* anchorable async payloads (some ranges anchor, some don't, e.g.
   a code-action edit spanning a deleted region): drop whole vs apply anchorable subset.
 - **OQ-4** — Snapshot memory ceiling: the max number of distinct live document versions (in-flight jobs)
   before back-pressure kicks in on a very large file; needs a workload-driven cap.

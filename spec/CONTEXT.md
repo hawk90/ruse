@@ -132,6 +132,8 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Shipped: slices 1-2 (#2100, #2102, #2104, #2105), 3 (options, #2078) and indent-fold open state (#2081). Not yet shipped: #2079 (View reuse, v0.3.1).
 - One central scheduler, a `sched` module on the TUI main loop, owns background work: bounded lanes (PTY, LSP) with cancel tokens, one wake-up instead of polling ticks on Unix, an 8 ms per-pass ingest budget shared by all lanes, one key per pass; blocking pumps stay std threads, no async runtime; `RUSE_SCHED=tick` is a one-release kill-switch. (D-079)
   Slices not yet shipped: all. v0.2.13: 1 (#1870), 2-3 (#968), 6 (#1012); v0.2.14: 4 (#1021, #2010); later: 5 (off-loop parse).
+- The query layer for v0: the core `DocumentSnapshot` carries the buffer id and the carried line index (interim: callers use line lookups, not the raw slice); every async result is `Stamped` and classified `Exact`/`Rebase`/`Show` by one `freshness` rule (goto also needs its View focused at the requested cursor); every cache is inventoried, fully keyed, counted and differential-tested; the `Query` engine and catalog are deferred, no salsa. (D-080)
+  Slices not yet shipped: all. v0.2.13: 1 (#971), 2 (#972), 3 (#975); v0.2.14: 4 (#778, with `versionSupport`); later: 5 (with RFC-0038's slice 5), 6 (`BufferKind`, with #945).
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)
