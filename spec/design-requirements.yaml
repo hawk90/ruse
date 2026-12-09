@@ -1095,7 +1095,7 @@ items:
       - DR-STAB-2
     source:
       - design-requirements.md §11 Extended Error / Log / Status
-    notes: Typed errors render Vim-style status messages and log once via tracing; no error-code scheme.
+    notes: Typed errors render Vim-style status messages and log once via tracing; no error-code scheme in code yet. D-082 (RFC-0041) decides it - Vim numbers where nvim gives one, dotted ruse names otherwise, an ErrorReport with links - built from slice 1 (#964).
   - id: STAB-003
     title: Fields that must never be logged, by default
     area: stab

@@ -135,7 +135,7 @@ remove it in the change that closes the gap (#891).
 ## Failure & Observability
 
 - **INV-ERR-CLASS** — *(PARTLY ENFORCED — typed `Result` errors vs `debug_assert!` is live and a merge
-  gate (D-040, D-041); the stable `ErrorCode` is deferred by D-040 and no such type exists yet.)* Expected failures are typed errors (with stable `ErrorCode`); impossible states are
+  gate (D-040, D-041); the stable `ErrorCode` is decided by D-082 (slice 1, #964) and no such type exists yet.)* Expected failures are typed errors (with stable `ErrorCode`); impossible states are
   assertions; the two are never interchanged. Errors gain context while propagating and are logged once,
   at ownership boundaries. *Guards:* stability §1–§4; SEC.
 - **INV-FAIL-BOUNDED** — System stability means bounding each error's blast radius, not hiding errors.

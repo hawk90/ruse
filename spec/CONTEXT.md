@@ -136,6 +136,8 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Slices not yet shipped: all. v0.2.13: 1 (#971), 2 (#972), 3 (#975); v0.2.14: 4 (#778, with `versionSupport`); later: 5 (with RFC-0038's slice 5), 6 (`BufferKind`, with #945).
 - Ids and lifetimes: `DocumentId`/`ViewId` are never reused (private fields, declared scopes; `WindowId` comes with #2079), not generation-checked; anchor generations survive `Document::replacing`, so an old id never resolves to a new anchor; retirement is a drained list of lifecycle events pruned in one pass; `BufferKind` (`'buftype'` names) lives on the Document; anchors get namespaces; a session-local `Cause` is logged, never persisted. (D-081)
   Slices not yet shipped: all. v0.2.13: 1 (#2074), 2-3 (#945), 4-5 (#973); v0.2.14: 6 (#942), 7 (#949).
+- Every `Error`/`Warning` on the message line carries a stable code: the Vim number where nvim gives one, else a dotted ruse name (`lsp.spawn_failed`; `config.*` kept; plugin codes reverse-DNS when exported); a TUI `ErrorReport` shows its links as the rows of one message, cause first, and logs once; ruse names are not printed; a code is never reused. (D-082)
+  Slices not yet shipped: all. v0.2.13: 1 (#964); v0.2.14: 2 (#773, #963); later: 3 (after #2163), 4, 5 (plugin API).
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)
