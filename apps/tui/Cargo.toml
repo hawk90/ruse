@@ -97,6 +97,10 @@ name = "term_scroll"
 harness = false
 
 [[bench]]
+name = "term_snapshot"
+harness = false
+
+[[bench]]
 name = "lsp_pos"
 harness = false
 

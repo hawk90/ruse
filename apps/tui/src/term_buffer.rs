@@ -17,6 +17,16 @@ use crate::term_grid::{ChunkParser, Grid};
 mod snapshot;
 pub use snapshot::Snapshot;
 
+/// The text of `grid`'s Terminal-Normal snapshot, built as [`Terminal::take_snapshot`] builds it (the
+/// copy of its spans the terminal keeps included). Only for the `term_snapshot` bench (#1898), which has
+/// no PTY to drive a [`Terminal`]; re-exported at the crate root as `term_snapshot_text`.
+#[doc(hidden)]
+pub fn snapshot_text(grid: &Grid) -> Vec<u8> {
+    let snap = snapshot::snapshot(grid);
+    std::hint::black_box(snap.spans.clone());
+    snap.text
+}
+
 /// How much output one [`Terminal::drain`] may feed the VT parser (#770). A child that floods output (`yes`)
 /// no longer keeps the event loop in `drain`: the rest waits for the next tick, so keys (CTRL-C, `:q!`) still
 /// get read. The backlog stays bounded: the PTY channel holds `pty::CHANNEL_CHUNKS` chunks and [`Output`]

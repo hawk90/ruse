@@ -70,6 +70,10 @@ pub mod remote;
 pub(crate) mod signals;
 #[cfg(unix)]
 pub(crate) mod term_buffer;
+// The Terminal-Normal snapshot's text, for the `term_snapshot` bench only (#1898).
+#[cfg(unix)]
+#[doc(hidden)]
+pub use term_buffer::snapshot_text as term_snapshot_text;
 // Public for the PTY harness, which reads the editor's own screen through it (#1222).
 #[cfg(unix)]
 pub mod term_grid;
