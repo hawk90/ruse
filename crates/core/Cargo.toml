@@ -54,3 +54,7 @@ harness = false
 [[bench]]
 name = "word_search"
 harness = false
+
+[[bench]]
+name = "search_large"
+harness = false

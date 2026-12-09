@@ -256,7 +256,12 @@ impl Session {
             &ed.files,
             alt_file,
         );
+        let searches = is_search(&cmd);
         ed.run_reported(cmd, report);
+        if searches && ruse_core::interrupt::interrupted() {
+            // CTRL-C stopped the scan (#1670): nvim gives `Interrupted` as an error (`v:errmsg`).
+            ed.status.error(INTERRUPTED);
+        }
         // Python re-indents the line its 'indentkeys' and opens leave (#1205, #1206).
         if let Some(fix) = crate::app::indent_keys::after(indent_after, &ed.ws, highlighters) {
             ed.run(fix);
@@ -480,6 +485,22 @@ fn selection_search(
     })
 }
 
+/// The message of a search CTRL-C stopped (#1670), an error as nvim's `e_interr`.
+pub(super) const INTERRUPTED: &str = "Interrupted";
+
+/// Whether `cmd` scans the buffer for a pattern (`/ ? n N * # gd gn`), so CTRL-C can stop it (#1670).
+fn is_search(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::Search { .. }
+            | Command::SearchNext(_)
+            | Command::SearchPrev(_)
+            | Command::SearchWordUnder { .. }
+            | Command::SearchObject { .. }
+            | Command::GotoFirstMatch(_)
+    )
+}
+
 /// Whether `cmd` is a search the engine issued with no previous pattern to repeat (an empty one, #1173),
 /// or a `gn`/`gN` with none to match (#1184).
 pub(super) fn no_previous_pattern(cmd: &Command) -> bool {
@@ -490,25 +511,33 @@ pub(super) fn no_previous_pattern(cmd: &Command) -> bool {
 }
 
 /// Whether `cmd` is a search whose pattern matches nowhere in the focused buffer; if so the status gets
-/// Vim's `E486` (`:help E486`). The buffer-wide test is the `:g` marking rule, so it agrees with `:g` on
-/// what matches; a pattern that can span a line break (`\n`, `\_x`) is left to the search itself.
-/// Under 'nowrapscan' a search fails whenever it finds no target before the edge of the buffer, `*`/`#`
-/// too, with `E385` (forward) or `E384` (backward) in place of `E486`, as nvim (#1558).
+/// Vim's `E486` (`:help E486`). The test is a search from the cursor in the command's direction that
+/// stops at the first landing (#1670), so it costs what the search does; a pattern that can span a line
+/// break (`\n`, `\_x`) is left to the search itself. Under 'nowrapscan' a search fails whenever it finds no
+/// target before the edge of the buffer, `*`/`#` too, with `E385` (forward) or `E384` (backward) in place
+/// of `E486`, as nvim (#1558). A search the user interrupted (CTRL-C) fails too, with nvim's `Interrupted`
+/// error, and the cursor stays.
 pub(super) fn search_misses(cmd: &Command, ws: &mut Workspace, status: &mut Status) -> bool {
     if !ws.focused().view.wrapscan() {
         return search_hits_edge(cmd, ws, status);
     }
-    let pattern = match cmd {
-        Command::Search { pattern, .. }
-        | Command::SearchNext(pattern)
-        | Command::SearchPrev(pattern) => pattern,
+    let (pattern, backward) = match cmd {
+        Command::Search {
+            pattern, backward, ..
+        } => (pattern, *backward),
+        Command::SearchNext(pattern) => (pattern, false),
+        Command::SearchPrev(pattern) => (pattern, true),
         _ => return false,
     };
     if pattern.is_empty() || pattern.contains("\\n") || pattern.contains("\\_") {
         return false;
     }
-    match ws.global_marks(ruse_core::SubRange::WholeFile, pattern, false) {
-        Ok(lines) if lines.is_empty() => {
+    match ws.search_finds(pattern, backward) {
+        Ok(false) if ruse_core::interrupt::interrupted() => {
+            status.error(INTERRUPTED);
+            true
+        }
+        Ok(false) => {
             status.error(format!("E486: Pattern not found: {pattern}"));
             true
         }
@@ -546,13 +575,17 @@ fn search_hits_edge(cmd: &Command, ws: &mut Workspace, status: &mut Status) -> b
     }
     // A malformed pattern fails with the pattern reader's error first (#1087).
     if let Err(e @ ruse_core::RegexError::Syntax(_)) =
-        ws.global_marks(ruse_core::SubRange::WholeFile, &pattern, false)
+        ruse_core::Regex::compile(&pattern, ws.focused().view.search_options())
     {
         status.error(regex_error_msg(&e));
         return true;
     }
     if ws.span_lines(cmd).is_some() {
         return false;
+    }
+    if ruse_core::interrupt::interrupted() {
+        status.error(INTERRUPTED); // CTRL-C stopped the search
+        return true;
     }
     status.error(crate::app::ex_range::search_hit_edge(&pattern, backward));
     true

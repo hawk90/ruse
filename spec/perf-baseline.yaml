@@ -84,6 +84,23 @@ benches:
     word_search/hangul/1000: "4.5 ms"
     word_search/latin/10000: "32 ms"
     word_search/hangul/10000: "31 ms"
+  search_large:                     # #1670 (RFC-0026 slice 2) `/`, `?`, `3/` through apply_command on a 100 MB
+                                    # buffer of 100-column lines: near = a match a few lines from the cursor,
+                                    # far = one at the other end; dense = `\<second\>` on every line. Bench
+                                    # profile, 2026-12-09, median of 3 runs, load 8-30. Before (whole-buffer
+                                    # search_spans), same machine and runs: near/far/count3 6.0 ms, bwd_near
+                                    # 6.3 ms, bwd_far 7.0 ms, dense 81 ms. Headless key path (frontend E486
+                                    # check included), before -> after: /near 96 ms -> 0.28 ms, /far 110 ->
+                                    # 40 ms, ?near 111 -> 15 ms, ?far 96 -> 26 ms, n 96 -> 0.20 ms, /dense
+                                    # 332 -> 0.38 ms. far is a full scan by nature (two in the key path: the
+                                    # E486 check and the search).
+    search_large/fwd_near: "62 us"
+    search_large/fwd_far: "8.9 ms"  # 6.0-10.8 ms across the runs (load)
+    search_large/count3_near: "120 us"
+    search_large/bwd_near: "66 us"
+    search_large/bwd_far: "6.1 ms"
+    search_large/dense_fwd: "36 us"
+    search_large/dense_bwd: "940 us"
 
   # apps/tui
   highlight_parse:                  # #2 syntax cost — full reparse vs incremental+viewport (F-015 #3)

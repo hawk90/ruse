@@ -816,7 +816,7 @@ features:
     # unix/dos/mac per buffer (modifies; [dos]/[mac] in the write report), 'fileformats' read detection as nvim,
     # ++ff=mac, 'binary' (:set bin, ++bin, ruse -b: no conversion, tw/wm/et zeroed and restored); Emacs
     # large-file-warning-threshold (y/n/l) and out-of-memory-warning-percentage; the degraded large-file
-    # profile past 32 MiB (no highlighting, [large]); streaming search still to come (bounded undo is every buffer's, F-005, D-067).
+    # profile past 32 MiB (no highlighting, [large]); bounded undo is every buffer's (F-005) and a search stops at its first landing (F-009), D-067.
     # v0.1.9 #619 journal as swap/auto-save (tests/pty_autosave.rs): 'swapfile' / Emacs auto-save-default (no
     # journal when off), 'updatecount' (sync count; 0 = none), 'directory' shown read-only; Emacs
     # auto-save-visited-mode / -interval save the visited file after the idle interval. Divergences:
@@ -884,6 +884,12 @@ features:
     # highlight 5, + parser tests). MVP-minimal per ruse-mvp-minimal-slice: the owned NFA engine
     # (lookbehind/backrefs), \1-\9 replacement backrefs, search offsets (/e /s+2), and a runtime
     # ignorecase/smartcase/gdefault config seam are the explicit post-MVP C-REGEX elaboration.
+    # RFC-0026 slice 2 (#1670, D-067): / ? n N * # gd gn scan from the cursor's line in chunks of whole
+    # lines (~1 MiB, a haystack each) and stop at the first landing, polling the interrupt between lines;
+    # CTRL-C fails the search with "Interrupted" and the cursor stays (nvim 0.12.7: the pattern is still
+    # the last search pattern and in the history). The frontend's E486 check is the same stop-at-first
+    # scan. A character offset (/pat/e, /pat/s+1) and gn over a pattern that can match a line break
+    # still list every match of the buffer. hlsearch/incsearch already cover the visible lines only.
     status: done
     depends_on: [C-DOCUMENT, C-COMMAND, C-REGEX, C-QUERY]
     summary: Incremental search and range substitution.
@@ -909,6 +915,7 @@ features:
       - "Range :s///[flags] substitutes with g/c/i flags and honors gdefault inversion."
       - Vim regex dialect (not PCRE) is handled, including \\zs/\\ze and magic levels.
       - ":g/pat/cmd runs two-pass (mark matching lines first, then execute)."
+      - "A search stops at its first landing and is interruptible: / ? n N * # gn scan from the cursor and CTRL-C stops them with the cursor kept (D-067)."
 
   F-010:
     title: Terminal capability detection

@@ -222893,6 +222893,1216 @@
       }
     },
     {
+      "name": "i1670_slash_next_line",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "/foo<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          2,
+          4
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_slash_wraps_from_end",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "G$/foo<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_slash_nows_end",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": ":set nows<CR>G$/foo<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          5,
+          7
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E385",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_slash_count",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "3/foo<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          5,
+          5
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_slash_count_wraps",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "Gk6/foo<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_slash_count_nows",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": ":set nows<CR>Gk3/foo<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E385",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_slash_huge_count",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "99999/foo<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          5,
+          5
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_question_prev",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "G?foo<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_question_wraps_from_top",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "gg?foo<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          5,
+          5
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_question_nows_top",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": ":set nows<CR>gg?foo<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E384",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_question_count_wraps",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "j4?foo<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          2,
+          4
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_n_walks_and_wraps",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "/foo<CR>nnnn",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          2,
+          4
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_N_walks_and_wraps",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "/foo<CR>NNN",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_count_n_wraps",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "/foo<CR>7n",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_count_n_nows",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": ":set nows<CR>/foo<CR>7n",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          2,
+          4
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E385",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_count_N_nows_top",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": ":set nows<CR>G/foo<CR>9N",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          5,
+          5
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E384",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_star_wraps",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "G$*",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_star_count",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "3*",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          5,
+          5
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_star_nows_end",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": ":set nows<CR>G$*",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          5,
+          5
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E385",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_hash_wraps",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "#",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          5,
+          5
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_hash_count_nows",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": ":set nows<CR>G$3#",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_gn_wraps_delete",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo x"
+      ],
+      "keys": "/foo<CR>G$gnd",
+      "expect": {
+        "text": [
+          " bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo x"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_gn_count_delete",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "/foo<CR>gg3gnd",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last "
+        ],
+        "cursor": [
+          5,
+          4
+        ],
+        "reg_unnamed": {
+          "text": "foo",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_gn_nows_end",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo x"
+      ],
+      "keys": ":set nows<CR>/foo<CR>G$gnd",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo x"
+        ],
+        "cursor": [
+          5,
+          9
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_gN_wraps",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "/foo<CR>ggdgN",
+      "expect": {
+        "text": [
+          " bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "foo",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_gn_visual_extends",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "/foo<CR>gggnnd",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz oo end",
+          "last foo"
+        ],
+        "cursor": [
+          2,
+          4
+        ],
+        "reg_unnamed": {
+          "text": "foo\n\nf",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_slash_dollar_near_end",
+      "lines": [
+        "ab",
+        "",
+        "cd",
+        "e"
+      ],
+      "keys": "G/$<CR>nnn",
+      "expect": {
+        "text": [
+          "ab",
+          "",
+          "cd",
+          "e"
+        ],
+        "cursor": [
+          4,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_slash_caret_wraps",
+      "lines": [
+        "ab",
+        "",
+        "cd",
+        "e"
+      ],
+      "keys": "G/^<CR>n",
+      "expect": {
+        "text": [
+          "ab",
+          "",
+          "cd",
+          "e"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_question_empty_line",
+      "lines": [
+        "ab",
+        "",
+        "cd",
+        "e"
+      ],
+      "keys": "gg?^$<CR>",
+      "expect": {
+        "text": [
+          "ab",
+          "",
+          "cd",
+          "e"
+        ],
+        "cursor": [
+          2,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_multiline_pattern",
+      "lines": [
+        "foo",
+        "baz",
+        "foo",
+        "bar",
+        "foo"
+      ],
+      "keys": "G/foo\\nba<CR>n",
+      "expect": {
+        "text": [
+          "foo",
+          "baz",
+          "foo",
+          "bar",
+          "foo"
+        ],
+        "cursor": [
+          3,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_multiline_backward",
+      "lines": [
+        "foo",
+        "baz",
+        "foo",
+        "bar",
+        "foo"
+      ],
+      "keys": "?o\\nb<CR>n",
+      "expect": {
+        "text": [
+          "foo",
+          "baz",
+          "foo",
+          "bar",
+          "foo"
+        ],
+        "cursor": [
+          1,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_offset_end_wraps",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "G$/foo/e<CR>n",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          2,
+          6
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_line_offset_count",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "2/foo/+1<CR>",
+      "expect": {
+        "text": [
+          "foo bar",
+          "baz foo",
+          "",
+          "foo end",
+          "last foo"
+        ],
+        "cursor": [
+          5,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_multibyte",
+      "lines": [
+        "가 나 foo",
+        "é foo",
+        "漢字 foo"
+      ],
+      "keys": "G$/foo<CR>n?foo<CR>",
+      "expect": {
+        "text": [
+          "가 나 foo",
+          "é foo",
+          "漢字 foo"
+        ],
+        "cursor": [
+          1,
+          8
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1670_delete_to_wrapped_match",
+      "lines": [
+        "foo bar",
+        "baz foo",
+        "",
+        "foo end",
+        "last foo"
+      ],
+      "keys": "Gd/bar<CR>",
+      "expect": {
+        "text": [
+          "foo ",
+          "last foo"
+        ],
+        "cursor": [
+          1,
+          3
+        ],
+        "reg_unnamed": {
+          "text": "bar\nbaz foo\n\nfoo end",
+          "type": "charwise"
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
       "name": "fenc_1673_set_latin1",
       "lines": [
         "café"

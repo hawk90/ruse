@@ -329,8 +329,10 @@ buffer"; common.md COM-12 says the same.
 - A single change bigger than RAM is still an out-of-memory risk while it is built; the bound limits what is
   *kept*, not the transient peak. The 3.5 GB peak for 10 M edits is mostly the transient (the edit lists, their
   clone for the change log, the anchor and line-map passes).
-- An interrupted search leaves the cursor and the last-search register as before the search; the pattern
-  still goes into the search history.
+- An interrupted search leaves the cursor as before the search; the pattern becomes the last search pattern
+  and goes into the search history, and the error `Interrupted` is given. Erratum (#1670): this line first said
+  the last-search register stays as before; nvim 0.12.7, probed with CTRL-C during `/\(.*\)\{5}z` on 3 M
+  lines, stores the pattern before it scans (`@/` and `histget('/')` hold it, `v:errmsg` is `Interrupted`).
 - A highlighter switched off by the budget stays off for that buffer until `CTRL-L`; no other buffer is
   affected.
 
