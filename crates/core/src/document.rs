@@ -30,7 +30,7 @@ use crate::undo_cursor::{self, UndoCursor};
 /// with [`DocumentId::number`], look a typed one up with [`Workspace::buffer`](crate::Workspace::buffer).
 /// The field is private: only the workspace issues ids. **Never persisted or sent** (ID-003): the
 /// journal, trace, LSP and remote protocols name a buffer by its path (the `no_process_ids` scan).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct DocumentId(NonZeroU64);
 
 impl DocumentId {
@@ -51,15 +51,18 @@ impl DocumentId {
         DocumentId(NonZeroU64::new(n).expect("buffer numbers start at 1"))
     }
 
-    /// The id held by arena slot `slot` (0-based): the workspace issues `slot + 1`.
-    pub(crate) fn from_slot(slot: usize) -> DocumentId {
-        let n = u64::try_from(slot).map_or(u64::MAX, |s| s.saturating_add(1));
-        DocumentId(NonZeroU64::new(n).expect("slot + 1 is non-zero"))
+    /// The live buffer number `n` might name: `None` for 0, which no buffer has.
+    pub(crate) fn from_number(n: u64) -> Option<DocumentId> {
+        NonZeroU64::new(n).map(DocumentId)
     }
 
-    /// The 0-based arena slot of this id.
-    pub(crate) fn slot(self) -> usize {
-        usize::try_from(self.0.get() - 1).unwrap_or(usize::MAX)
+    /// The id the workspace issues after this one (ids only grow, so the arena stays sorted by a push).
+    pub(crate) fn next(self) -> DocumentId {
+        DocumentId(
+            self.0
+                .checked_add(1)
+                .expect("2^64 buffers are never issued"),
+        )
     }
 }
 

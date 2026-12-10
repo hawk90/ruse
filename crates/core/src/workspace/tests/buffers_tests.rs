@@ -352,7 +352,7 @@ fn a_buffer_number_names_only_a_live_buffer_and_is_never_reused() {
     assert_eq!(w.buffer(0), None, "no buffer 0");
     assert_eq!(w.buffer(2), None, "not issued yet");
     assert_eq!(w.buffer(u64::MAX), None);
-    assert_eq!(w.focused_view(), ViewId::from_slot(0));
+    assert_eq!(w.focused_view(), ViewId::numbered(1));
     assert_eq!(w.focused_view().0.get(), 1, "View ids count from 1");
 
     let b2 = w.add_buffer(b"two\n".to_vec(), None);

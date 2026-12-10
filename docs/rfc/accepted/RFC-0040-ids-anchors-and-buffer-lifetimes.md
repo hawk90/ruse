@@ -609,7 +609,7 @@ reason for K-A.
 | a namespace `u16` beside the generation is free | measured L1 on a field-for-field copy of the structs, not on the real type |
 | one code action is one transaction, so LSP grouping by correlation is not needed today | **inferred**, not checked against every LSP edit path |
 | the per-namespace count is O(1) | design; to be measured in slice 6 |
-| the live-only arena makes `lend` cost proportional to live Views | **inferred** from M1s; re-measured in slice 5 |
+| the live-only arena makes `lend` cost proportional to live Views | **measured** in slice 5 (#2186): a motion after 10,000 split/close cycles 0.79-0.84 µs (7.6-8.1 before), 0.80-0.82 at N = 0 either way; peak RSS 3.0 MB at N = 10,000 (54.0 before) |
 | `'bufhidden'` hide/unload/delete/wipe give listed+loaded / listed+unloaded / unlisted+unloaded / gone | probed B5 with file buffers (p4). A first probe with `:enew` buffers (p1) showed `unload` as unlisted; it is discarded, since `:enew` buffers are not the case `:help 'bufhidden'` describes |
 
 ## Side effects and mitigations

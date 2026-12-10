@@ -10,12 +10,9 @@ impl Workspace {
     pub fn set_mark_on_line(&mut self, range: SubRange, name: char) {
         let vid = self.windows[self.focus].view;
         let did = self.focused_buffer();
-        let b = self.docs[Self::doc_slot(did)]
-            .as_ref()
-            .expect("focused doc live")
-            .bytes();
+        let b = self.docs.get(did).expect("focused doc live").bytes();
         let lines = crate::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
-        let view = self.views[vid.slot()].as_mut().expect("focused view live");
+        let view = self.views.get_mut(vid).expect("focused view live");
         let line = match range {
             SubRange::CurrentLine => crate::pos::raw::line_of(b, view.cursor().0),
             SubRange::WholeFile => lines.saturating_sub(1),
@@ -28,11 +25,7 @@ impl Workspace {
     /// `:s///c` match into view during the confirm loop). Clamped to the buffer.
     pub fn place_focused_cursor(&mut self, pos: BytePos) {
         let did = self.focused_buffer();
-        let len = self.docs[Self::doc_slot(did)]
-            .as_ref()
-            .expect("focused doc live")
-            .bytes()
-            .len();
+        let len = self.docs.get(did).expect("focused doc live").bytes().len();
         if let Some(v) = self.window_view_mut(self.focus) {
             v.set_cursor(pos.min(BytePos(len)));
         }
@@ -51,7 +44,7 @@ impl Workspace {
     /// than being Vim-clamped. Splits clone the focused View, so a later `:split` inherits the gravity.
     pub fn set_caret_gravity(&mut self, gravity: CaretGravity) {
         self.defaults.set_caret(gravity);
-        for v in self.views.iter_mut().flatten() {
+        for v in self.views.values_mut() {
             v.set_caret_gravity(gravity);
         }
     }
@@ -152,7 +145,7 @@ impl Workspace {
     /// `:keepjumps` (#609): while `on`, no view records a jumplist or change-list entry (so `''`, `` `. ``,
     /// `CTRL-O` and `g;` are as they were before the command).
     pub fn set_keep_jumps(&mut self, on: bool) {
-        for view in self.views.iter_mut().flatten() {
+        for view in self.views.values_mut() {
             view.keep_jumps = on;
         }
     }
@@ -160,14 +153,14 @@ impl Workspace {
     /// Whether `:keepjumps` is in force (see [`Workspace::set_keep_jumps`]).
     #[must_use]
     pub fn keep_jumps(&self) -> bool {
-        self.views.iter().flatten().any(|v| v.keep_jumps)
+        self.views.values().any(|v| v.keep_jumps)
     }
 
     /// Mark the keys applied from now on as typeahead (#1650): more keys are pending after each, as for
     /// the keys of a `:normal`, a macro replay or a `.`. A run of plain chars Insert mode takes from them
     /// leaves `'.` on its first char, as nvim inserts it with one `ins_str`.
     pub fn set_typeahead(&mut self, on: bool) {
-        for view in self.views.iter_mut().flatten() {
+        for view in self.views.values_mut() {
             view.set_typeahead(on);
         }
     }
@@ -177,7 +170,7 @@ impl Workspace {
     /// `'cindent'`. Insert mode then takes no typeahead run, as nvim's `cindent_on()`.
     pub fn set_indenter(&mut self, on: bool) {
         let vid = self.windows[self.focus].view;
-        if let Some(view) = self.views[vid.slot()].as_mut() {
+        if let Some(view) = self.views.get_mut(vid) {
             view.set_indenter(on);
         }
     }
@@ -185,6 +178,6 @@ impl Workspace {
     /// Whether keys are being applied as typeahead (see [`Workspace::set_typeahead`]).
     #[must_use]
     pub fn typeahead(&self) -> bool {
-        self.views.iter().flatten().any(|v| v.typeahead)
+        self.views.values().any(|v| v.typeahead)
     }
 }

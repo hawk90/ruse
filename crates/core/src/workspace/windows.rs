@@ -15,7 +15,7 @@ impl Workspace {
     pub fn window_buffers(&self) -> Vec<DocumentId> {
         self.windows
             .iter()
-            .filter_map(|w| self.views[w.view.slot()].as_ref().map(View::doc))
+            .filter_map(|w| self.views.get(w.view).map(View::doc))
             .collect()
     }
 
@@ -50,19 +50,18 @@ impl Workspace {
     /// frontend drops the state it keyed by a retired View (RFC-0037).
     #[must_use]
     pub fn view_is_live(&self, id: ViewId) -> bool {
-        self.views.get(id.slot()).is_some_and(Option::is_some)
+        self.views.get(id).is_some()
     }
 
     /// Borrow the `i`th Window as a [`Pane`] for rendering / viewport math. Panics on a bad index or a
-    /// retired slot (an INV-HANDLE assert: the layout never names a dead View/Document).
+    /// retired View (an INV-HANDLE assert: the layout never names a dead View/Document).
     #[must_use]
     pub fn pane(&self, i: usize) -> Pane<'_> {
         let win = self.windows[i];
-        let view = self.views[win.view.slot()]
-            .as_ref()
-            .expect("window names a live view");
-        let doc = self.docs[Self::doc_slot(view.doc())]
-            .as_ref()
+        let view = self.views.get(win.view).expect("window names a live view");
+        let doc = self
+            .docs
+            .get(view.doc())
             .expect("view names a live document");
         Pane {
             focused: i == self.focus,
@@ -107,12 +106,8 @@ impl Workspace {
     pub fn split(&mut self, dir: SplitDir) -> ViewId {
         self.split = dir;
         let src = self.windows[self.focus].view;
-        let clone = self.views[src.slot()]
-            .as_ref()
-            .expect("focused view live")
-            .clone();
-        let new_vid = ViewId::from_slot(self.views.len());
-        self.views.push(Some(clone));
+        let clone = self.views.get(src).expect("focused view live").clone();
+        let new_vid = self.insert_view(clone);
         // Insert the new Window right after the focused one and focus it.
         let at = self.focus + 1;
         self.windows.insert(at, Window { view: new_vid });
@@ -148,7 +143,7 @@ impl Workspace {
         let mut i = 0;
         while i < self.windows.len() && self.windows.len() > 1 {
             let vid = self.windows[i].view;
-            if self.views[vid.slot()].as_ref().map(View::doc) == Some(doc) {
+            if self.views.get(vid).map(View::doc) == Some(doc) {
                 self.windows.remove(i);
                 self.retire_view(vid);
                 if self.focus > i {

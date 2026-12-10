@@ -932,7 +932,7 @@ later multi-client/remote work extends them without a break.
 | `tab_width` (tabstop), `shift_width`, `indent_style` | **`View`** today (`IndentConfig`); Workspace/config is the target | editor config, not view or buffer |
 
 `apply_command` keeps its `EditorState` signature. To run a command, the focused `(Document, View)` pair is
-swapped out of its arena slots into an `EditorState`, the pipeline runs, and the pair is swapped back
+swapped out of its arena entries into an `EditorState`, the pipeline runs, and the pair is swapped back
 (the swap trick, `crates/core/src/workspace/mod.rs`). One command runs at a time and other Views hold only the
 id, so the move is sound.
 
@@ -941,7 +941,9 @@ id, so the move is sound.
 The Workspace owns `Documents` and `Views` in arenas keyed by `DocumentId` / `ViewId` (matching G1's
 typed-handle model). A View stores a `DocumentId`, never a borrow, so "same buffer in N Views" is N
 Views naming one id — no interior mutability, no reference cycles. Retirement is refcount-by-scan
-(retire a Document when no View names it), deferred GC acceptable for MVP.
+(retire a Document when no View names it), deferred GC acceptable for MVP. The arenas hold live entries
+only, sorted by id (D-081 slice 5, #2186): ids only grow, so a new entry is a push, a lookup is a binary
+search, and retiring removes the entry, so no walk pays for the Views and buffers retired before.
 
 ### Minimal layout (defer the tree)
 

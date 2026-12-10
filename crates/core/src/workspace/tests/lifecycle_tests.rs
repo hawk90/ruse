@@ -5,18 +5,12 @@ use crate::workspace::{Lifecycle, Replace};
 
 /// The Views still in the arena, shown or hidden.
 fn live_views(w: &Workspace) -> Vec<ViewId> {
-    (0..w.views.len())
-        .map(ViewId::from_slot)
-        .filter(|&v| w.view_is_live(v))
-        .collect()
+    w.views.iter().map(|(v, _)| v).collect()
 }
 
 /// The buffers still in the arena.
 fn live_docs(w: &Workspace) -> Vec<DocumentId> {
-    (0..w.docs.len())
-        .map(DocumentId::from_slot)
-        .filter(|&d| w.doc_is_live(d))
-        .collect()
+    w.docs.iter().map(|(d, _)| d).collect()
 }
 
 /// RFC-0040 P16 (LEAK, M1): `remove_buffer` gave each window a new View of the replacement, so every
@@ -106,9 +100,11 @@ fn each_retire_path_records_its_events() {
     );
 
     let b = w.add_buffer(b"b\n".to_vec(), None);
-    let b_view = (0..w.views.len())
-        .map(ViewId::from_slot)
-        .find(|&v| w.views[v.slot()].as_ref().is_some_and(|x| x.doc() == b))
+    let b_view = w
+        .views
+        .iter()
+        .find(|(_, x)| x.doc() == b)
+        .map(|(v, _)| v)
         .expect("add_buffer made a View");
     w.split(SplitDir::Horizontal);
     assert!(w.focus_buffer(b));
@@ -122,6 +118,49 @@ fn each_retire_path_records_its_events() {
     assert!(w.take_lifecycle().is_empty());
     assert!(!w.close_focused(), "the last window stays");
     assert!(w.take_lifecycle().is_empty());
+}
+
+/// RFC-0040 slice 5 (#2186, MEM, M1s): the arenas hold live entries only. 1,000 `split` + `close_focused`
+/// cycles leave one View entry, not 1,001 slots, and 1,000 named `add_buffer` + `remove_buffer` cycles
+/// leave one buffer and no name; the ids issued meanwhile are never handed out again.
+#[test]
+fn retired_ids_leave_no_arena_entry_and_are_never_reused() {
+    let mut w = Workspace::new(b"one\ntwo\n".to_vec());
+    let first = w.focused_view();
+    for _ in 0..1_000 {
+        w.split(SplitDir::Horizontal);
+        assert!(w.close_focused());
+    }
+    assert_eq!(w.views.len(), 1, "a closed window's View leaves the arena");
+    assert_eq!(live_views(&w), [first]);
+    let split = w.split(SplitDir::Vertical);
+    assert_eq!(
+        split,
+        ViewId::numbered(1_002),
+        "View ids 2-1001 are never reused"
+    );
+
+    for i in 0..1_000 {
+        let b = w.add_buffer(b"b\n".to_vec(), Some(format!("b{i}")));
+        assert!(w.remove_buffer(b));
+    }
+    assert_eq!(w.docs.len(), 1, "a wiped buffer leaves the arena");
+    assert_eq!(w.names.len(), 0, "and so does its name");
+    assert_eq!(w.buffer(1_001), None, "a wiped buffer's number stays dead");
+    let b = w.add_buffer(b"c\n".to_vec(), None);
+    assert_eq!(b.number(), 1_002, "buffer numbers 2-1001 are never reused");
+
+    // Naming an older buffer after a newer one keeps the name arena in id order.
+    w.set_buffer_name(b, "newer");
+    w.set_buffer_name(DocumentId::FIRST, "older");
+    assert_eq!(w.buffer_name(DocumentId::FIRST), Some("older"));
+    w.set_buffer_name(DocumentId::numbered(5), "wiped");
+    assert_eq!(
+        w.buffer_name(DocumentId::numbered(5)),
+        None,
+        "a wiped buffer takes no name"
+    );
+    w.assert_invariants();
 }
 
 /// The op of [`every_retirement_is_recorded_once`].

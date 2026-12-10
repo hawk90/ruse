@@ -9,7 +9,7 @@ impl Workspace {
     /// — without touching `EditorState::new`, which the parity oracle drives at the Vim factory default.
     pub fn set_default_search_case(&mut self, ignore_case: bool, smart_case: bool) {
         self.defaults.set_search_case(ignore_case, smart_case);
-        for v in self.views.iter_mut().flatten() {
+        for v in self.views.values_mut() {
             v.update_options(|o| o.set_search_case(ignore_case, smart_case));
         }
     }
@@ -19,7 +19,7 @@ impl Workspace {
     /// the core then counts a control char as the `<xx>` the screen shows.
     pub fn set_uhex(&mut self, uhex: bool) {
         self.defaults.set_uhex(uhex);
-        for v in self.views.iter_mut().flatten() {
+        for v in self.views.values_mut() {
             v.update_options(|o| o.set_uhex(uhex));
         }
     }
@@ -47,7 +47,7 @@ impl Workspace {
     pub fn set_option_in(&mut self, opt: crate::editor::EditorOption, level: OptionLevel) {
         if opt.is_global() {
             self.defaults.set(opt.clone());
-            for v in self.views.iter_mut().flatten() {
+            for v in self.views.values_mut() {
                 v.update_options(|o| o.set(opt.clone()));
             }
             return;

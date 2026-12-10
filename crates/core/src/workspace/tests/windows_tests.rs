@@ -22,7 +22,7 @@ fn window_view_and_view_is_live() {
     assert!(w.close_focused());
     assert!(!w.view_is_live(shown));
     assert!(w.view_is_live(first));
-    assert!(!w.view_is_live(ViewId::from_slot(998)));
+    assert!(!w.view_is_live(ViewId::numbered(999)));
 }
 
 /// #1818: closing the windows of a buffer keeps the others, the focus on its window, and one window.
