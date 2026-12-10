@@ -291,3 +291,10 @@ benches:
     large_edit/x_u/10mb: "1.32 ms"
     large_edit/type_bs/1mb: "277 us"
     large_edit/type_bs/10mb: "887 us"
+  disk_check:                       # #2219 the external-change sweep: persist::disk::check over N unchanged
+                                    # files ruse read, as Session::check_disk runs after every Ex command,
+                                    # :checktime, FocusGained and the idle timer. Bench profile, 2026-12-11.
+                                    # Before (canonicalize + stat a file): 100 1.13 ms, 1000 11.66 ms. The
+                                    # registry now caches each path's key, trusted while the stat matches.
+    disk_check/100: "158 us"
+    disk_check/1000: "1.62 ms"

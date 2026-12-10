@@ -123,3 +123,7 @@ harness = false
 [[bench]]
 name = "large_edit"
 harness = false
+
+[[bench]]
+name = "disk_check"
+harness = false
