@@ -870,6 +870,7 @@ impl Document {
         DocumentSnapshot::new(
             self.id,
             self.revision,
+            self.kind,
             Arc::clone(&self.text),
             Arc::clone(self.line_starts_arc()),
             Arc::clone(
