@@ -109,10 +109,11 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   (`apps/tui/src/pty/execve.rs`) and the `PATH` candidates for `argv[0]` are built before the fork; the child tries `execve` on each candidate in turn, as `execvp`
   would.
 - **Terminal state** (`apps/tui/src/term_buffer.rs`): a session-side `Terminal` owns the PTY, the receiver,
-  a `ChunkParser` and a VT `Grid` with a **bounded** scrollback. `drain()` feeds pending output through the
-  `ChunkParser` (which drives `vte`, which drives the grid) within `DRAIN_BUDGET` (64 KiB or 8 ms a tick,
-  fed in 256-byte slices so the time cap can stop a tick inside a chunk; a partly fed chunk is kept for the
-  next tick), then writes the grid's queued replies to the child (#770, #1759, #1780).
+  a `ChunkParser` and a VT `Grid` with a **bounded** scrollback. `feed_slice()` feeds one 256-byte slice of
+  pending output through the `ChunkParser` (which drives `vte`, which drives the grid; a partly fed chunk is
+  kept for the next slice), then writes the grid's queued replies to the child (#770, #1759, #1780). The
+  scheduler calls it within its shared per-pass budget (below); under the `RUSE_SCHED=tick` kill-switch,
+  `drain()` feeds slices within the old per-terminal `DRAIN_BUDGET` (64 KiB or 8 ms a tick) instead.
   The `[Process exited N]` notice (nvim's text, #1818: `N` is the exit code, or 128 plus the signal that
   killed the child) is drawn once the output backlog has drained and the child has exited. It is not grid
   text (#1834): as nvim 0.12.7 sets it, an overlay extmark, the grid keeps it (`Grid::exit_notice`) with the
@@ -129,13 +130,21 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   else a new empty one, and removes the buffer. A non-zero exit or a terminal started with `{cmd}` keeps
   the buffer and its notice (#1818). nvim draws the notice as overlay virtual text (an extmark); ruse
   writes it into the grid after the last output.
-- **Loop multiplex** (`apps/tui/src/app/session/event_loop.rs`; the poll timeout in `session/frame.rs`): gated so the common case is unchanged. With **no**
-  terminal and no live language server, the loop keeps the pure blocking `event::read()` (no spin). With a terminal live, it `drain`s each
-  frame and uses `event::poll(TERM_TICK_MS ≈ 33ms)` — a key is handled if ready, otherwise the loop re-renders
-  the freshly drained output. A `drain` is bounded by `DRAIN_BUDGET` (#770); when one stops on the budget
-  with output still queued (`Terminal::has_backlog`), the next poll uses a zero timeout, so the loop drains
-  again at once while each pass still reads a ready key first (#1740). An LSP-only session polls too, more
-  slowly (`LSP_TICK_MS`).
+- **Loop multiplex** (`apps/tui/src/sched.rs`, D-079, RFC-0038 slice 1; the event loop in
+  `apps/tui/src/app/session/event_loop.rs`, the poll timeout in `session/frame.rs`): each terminal's PTY
+  reader and writer are scheduler lanes owned by its buffer. On Unix the reader, after it queues a chunk,
+  wakes the loop (a shared flag, then a self-sent `SIGWINCH` that crossterm reports as a resize, at most
+  one per pass), so the loop blocks in `event::read()` while nothing arrives and no timer is due: an idle
+  terminal costs no passes. Each pass, before the paint, the scheduler feeds the terminals' output slice by
+  slice within one 8 ms budget shared by all of them, round-robin from a start that rotates each pass; when
+  the budget stops it with output still queued, the next poll uses a zero timeout, so the loop feeds again
+  at once while each pass still reads a ready key first (#770, #1740). The reader also wakes the loop when
+  the child exits: after EOF it waits for the exit status, so `[Process exited N]` and the close on exit
+  (#1818) need no tick; a child that exits while another process still holds the PTY open is noticed
+  within 250 ms (the reader's exit watch). Wiping the buffer trips the lanes' cancel token; closing a
+  window does not end the job (nvim). `RUSE_SCHED=tick` (one release) restores the 33 ms tick and the
+  per-terminal budget. A live language server still polls every 100 ms (`LSP_TICK_MS`) until its reader
+  becomes a lane (RFC-0038 slice 2).
 
 ## VT grid model (slice 2)
 

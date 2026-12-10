@@ -27,10 +27,12 @@ pub fn snapshot_text(grid: &Grid) -> Vec<u8> {
     snap.text
 }
 
-/// How much output one [`Terminal::drain`] may feed the VT parser (#770). A child that floods output (`yes`)
-/// no longer keeps the event loop in `drain`: the rest waits for the next tick, so keys (CTRL-C, `:q!`) still
-/// get read. The backlog stays bounded: the PTY channel holds `pty::CHANNEL_CHUNKS` chunks and [`Output`]
-/// at most one partly fed chunk, and past that the reader stops and the child blocks on a full PTY.
+/// How much output one [`Terminal::drain`] may feed the VT parser (#770), under the `RUSE_SCHED=tick`
+/// kill-switch only: the scheduler feeds a terminal slice by slice ([`Terminal::feed_slice`]) within one
+/// budget shared by every lane (`sched::BUDGET`, RFC-0038 B2). A child that floods output (`yes`) never
+/// keeps the event loop feeding: the rest waits for the next pass, so keys (CTRL-C, `:q!`) still get read.
+/// The backlog stays bounded: the PTY channel holds `pty::CHANNEL_CHUNKS` chunks and [`Output`] at most
+/// one partly fed chunk, and past that the reader stops and the child blocks on a full PTY.
 #[derive(Clone, Copy, Debug)]
 pub struct DrainBudget {
     /// Bytes fed per tick at most.
@@ -39,18 +41,21 @@ pub struct DrainBudget {
     pub time: Duration,
 }
 
-/// The per-tick budget the session uses. Parsing is the slow side: each scrolled line copies the whole
-/// grid, so a flood of `y\n` on a 50×200 grid parses at ~100 µs a line (64 KiB in ~2 s, measured in a
-/// release build). The time cap is therefore what normally binds; the byte cap bounds a tick when parsing
-/// is cheap.
+/// The per-terminal, per-tick budget of the `RUSE_SCHED=tick` kill-switch (one release, RFC-0038): the
+/// budget from before the scheduler, kept as it was.
 pub const DRAIN_BUDGET: DrainBudget = DrainBudget {
     bytes: 64 * 1024,
     time: Duration::from_millis(8),
 };
 
-/// The parser is fed in slices of at most this many bytes, so the time budget can stop a tick inside a
-/// 4 KiB chunk (a slice of `y\n` on a 50×200 grid is ~9 ms in a release build).
-const DRAIN_SLICE: usize = 256;
+/// The parser is fed in slices of at most this many bytes, so a time budget can stop a pass inside a 4 KiB
+/// chunk and overshoots by at most one slice. Since #1807 a scroll rotates row handles and copies no cell:
+/// a slice of `y\n` (128 scrolls) on a 50×200 grid is ~0.1 ms (bench `term_scroll`, ~0.8 µs a line). The
+/// costly bytes write many cells instead: bench `term_slice` measures the worst 256-byte slices (ED and EL
+/// fills, IL/DL inside a scroll region, SU/SD; `spec/perf-baseline.yaml`), about 6-9 times a scroll slice
+/// on a 50×200 grid and 20-27 times on 100×400 (ED 2 repeated 64 times: ~1 ms and ~4 ms on an idle
+/// machine, estimated from a loaded run).
+pub(crate) const DRAIN_SLICE: usize = 256;
 
 /// The PTY output side of a terminal: the channel, the chunk being fed (kept across ticks when a budget
 /// stops mid-chunk), and whether the child has exited.
@@ -80,13 +85,9 @@ impl Output {
         }
     }
 
-    /// One drain tick (#770): feed queued output to the parser in slices until it runs out or `budget` is
-    /// spent; a tick always feeds at least one slice when output is pending, so a flood still progresses.
-    /// A disconnect shows `[Process exited N]` once, as nvim's default `TermClose` handler does (#1818), an
-    /// overlay on the line below the cursor, not grid text (#1834), with `N` from `exit_code`, and sets
-    /// `exited`; it is only seen after the backlog, so the last
-    /// output lands first. A child that closed its output but has not exited yet gets the notice on a
-    /// later tick. `true` if anything changed.
+    /// One drain tick (#770) under the kill-switch: feed queued output to the parser in slices until it
+    /// runs out or `budget` is spent; a tick always feeds at least one slice when output is pending, so a
+    /// flood still progresses. `true` if anything changed. See [`Output::feed_slice`] for the exit notice.
     fn drain_into(
         &mut self,
         parser: &mut ChunkParser,
@@ -99,40 +100,75 @@ impl Output {
         let mut changed = false;
         self.backlog = true;
         while fed < budget.bytes && (fed == 0 || start.elapsed() < budget.time) {
-            if self.at == self.chunk.len() {
-                match self.rx.try_recv() {
-                    Ok(chunk) => {
-                        self.chunk = chunk;
-                        self.at = 0;
-                        continue;
-                    }
-                    Err(TryRecvError::Empty) => {
-                        self.backlog = false;
-                        break;
-                    }
-                    Err(TryRecvError::Disconnected) => {
-                        self.backlog = false;
-                        if let (false, Some(code)) = (self.exited, exit_code()) {
-                            self.exited = true;
-                            grid.set_exit_notice(format!("[Process exited {code}]"));
-                            changed = true;
-                        }
-                        break;
-                    }
+            match self.feed_slice(parser, grid, budget.bytes - fed, &exit_code) {
+                Fed::Bytes(n) => {
+                    fed += n;
+                    changed = true;
+                }
+                Fed::Dry => {
+                    self.backlog = false;
+                    break;
+                }
+                Fed::Exited => {
+                    self.backlog = false;
+                    changed = true;
+                    break;
                 }
             }
-            let end = self
-                .chunk
-                .len()
-                .min(self.at + DRAIN_SLICE)
-                .min(self.at + (budget.bytes - fed));
-            parser.advance(grid, &self.chunk[self.at..end]);
-            fed += end - self.at;
-            self.at = end;
-            changed = true;
         }
         changed
     }
+
+    /// Feed one slice of queued output to the parser: at most [`DRAIN_SLICE`] bytes and at most `max`, the
+    /// rest of a chunk kept for the next call. A disconnect shows `[Process exited N]` once, as nvim's
+    /// default `TermClose` handler does (#1818), an overlay on the line below the cursor, not grid text
+    /// (#1834), with `N` from `exit_code`, and sets `exited`; it is only seen after the backlog, so the last
+    /// output lands first. A child that closed its output but has not exited yet gets the notice on a later
+    /// call.
+    fn feed_slice(
+        &mut self,
+        parser: &mut ChunkParser,
+        grid: &mut Grid,
+        max: usize,
+        exit_code: impl Fn() -> Option<i32>,
+    ) -> Fed {
+        while self.at == self.chunk.len() {
+            match self.rx.try_recv() {
+                Ok(chunk) => {
+                    self.chunk = chunk;
+                    self.at = 0;
+                }
+                Err(TryRecvError::Empty) => return Fed::Dry,
+                Err(TryRecvError::Disconnected) => {
+                    if let (false, Some(code)) = (self.exited, exit_code()) {
+                        self.exited = true;
+                        grid.set_exit_notice(format!("[Process exited {code}]"));
+                        return Fed::Exited;
+                    }
+                    return Fed::Dry;
+                }
+            }
+        }
+        let end = self
+            .chunk
+            .len()
+            .min(self.at + DRAIN_SLICE)
+            .min(self.at + max);
+        parser.advance(grid, &self.chunk[self.at..end]);
+        let n = end - self.at;
+        self.at = end;
+        Fed::Bytes(n)
+    }
+}
+
+/// What one [`Output::feed_slice`] did.
+enum Fed {
+    /// Fed this many bytes; more may be queued.
+    Bytes(usize),
+    /// Nothing queued (or the channel ended and the notice is already shown, or waits for the status).
+    Dry,
+    /// The channel ended and the exit notice was just drawn.
+    Exited,
 }
 
 /// A live terminal buffer: its PTY, the output side, the VT parser, and the screen grid.
@@ -156,9 +192,15 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// Spawn `argv` on a PTY sized `rows × cols`, with a matching grid.
-    pub fn spawn(argv: &[&str], rows: u16, cols: u16) -> std::io::Result<Terminal> {
-        let (pty, rx) = UnixPty::spawn(argv, rows, cols)?;
+    /// Spawn `argv` on a PTY sized `rows × cols`, with a matching grid. Its reader and writer threads run
+    /// on `pump`, the lanes the caller registers with the scheduler (`Scheduler::register_pty`).
+    pub(crate) fn spawn(
+        argv: &[&str],
+        rows: u16,
+        cols: u16,
+        pump: crate::sched::Pump,
+    ) -> std::io::Result<Terminal> {
+        let (pty, rx) = UnixPty::spawn(argv, rows, cols, pump)?;
         Ok(Terminal {
             pty,
             out: Output::new(rx),
@@ -265,9 +307,48 @@ impl Terminal {
         self.send(&bytes);
     }
 
-    /// Drain pending output into the grid via the VT parser, within [`DRAIN_BUDGET`] per call, then write
-    /// the grid's answers to the child's queries (DA, CPR, OSC 10/11, #1780) back to it. Returns `true` if
-    /// anything changed (new output or the child just exited) so the caller knows to re-render.
+    /// [`Terminal::spawn`] on a pump no scheduler reads (tests).
+    #[cfg(test)]
+    pub(crate) fn spawn_detached(argv: &[&str], rows: u16, cols: u16) -> std::io::Result<Terminal> {
+        Self::spawn(argv, rows, cols, crate::sched::Pump::detached())
+    }
+
+    /// One slice of the terminal's ingest lane (RFC-0038): feed at most [`DRAIN_SLICE`] bytes of pending
+    /// output to the grid, then write the grid's answers to the child's queries (DA, CPR, OSC 10/11, #1780)
+    /// back to it. `Dry` once nothing is queued; the exit notice, when it is drawn, comes with `Dry`.
+    pub(crate) fn feed_slice(&mut self) -> crate::sched::Step {
+        let pty = &self.pty;
+        let fed = self
+            .out
+            .feed_slice(&mut self.parser, &mut self.grid, DRAIN_SLICE, || {
+                pty.exit_code()
+            });
+        match fed {
+            Fed::Bytes(_) => {
+                self.changed = true;
+                self.write_replies();
+                crate::sched::Step::Fed
+            }
+            Fed::Exited => {
+                self.changed = true;
+                crate::sched::Step::Dry
+            }
+            Fed::Dry => crate::sched::Step::Dry,
+        }
+    }
+
+    /// Write the grid's answers to the child's queries back to it.
+    fn write_replies(&mut self) {
+        let replies = self.grid.take_replies();
+        if !replies.is_empty() {
+            self.reply(&replies);
+        }
+    }
+
+    /// Drain pending output into the grid via the VT parser, within [`DRAIN_BUDGET`] per call (the
+    /// `RUSE_SCHED=tick` kill-switch), then write the grid's answers to the child's queries (DA, CPR,
+    /// OSC 10/11, #1780) back to it. Returns `true` if anything changed (new output or the child just
+    /// exited).
     pub fn drain(&mut self) -> bool {
         let pty = &self.pty;
         let changed = self
@@ -275,17 +356,14 @@ impl Terminal {
             .drain_into(&mut self.parser, &mut self.grid, DRAIN_BUDGET, || {
                 pty.exit_code()
             });
-        let replies = self.grid.take_replies();
-        if !replies.is_empty() {
-            self.reply(&replies);
-        }
+        self.write_replies();
         self.changed |= changed;
         changed
     }
 
-    /// Whether the last [`drain`](Self::drain) stopped on its budget with output still queued (#1740). The
-    /// session then polls for input with a zero timeout instead of a full tick, so a busy terminal drains
-    /// at the budget's pace while each pass still reads a key.
+    /// Whether the last [`drain`](Self::drain) stopped on its budget with output still queued (#1740). Under
+    /// the kill-switch the session then polls for input with a zero timeout instead of a full tick, so a
+    /// busy terminal drains at the budget's pace while each pass still reads a key.
     pub fn has_backlog(&self) -> bool {
         self.out.backlog
     }
@@ -304,15 +382,6 @@ impl Terminal {
         self.grid.resize(rows, cols);
         self.changed = true;
         let _ = self.pty.resize(rows, cols);
-    }
-
-    /// [`drain`](Self::drain) under another budget, so a test can stop a drain with output still queued
-    /// whatever the PTY's read sizes are (macOS hands a flood over in small reads, #1740).
-    #[cfg(test)]
-    pub(crate) fn drain_within(&mut self, budget: DrainBudget) -> bool {
-        let pty = &self.pty;
-        self.out
-            .drain_into(&mut self.parser, &mut self.grid, budget, || pty.exit_code())
     }
 }
 
@@ -449,11 +518,101 @@ mod tests {
         assert_eq!(out.rx.try_iter().count(), 1);
     }
 
+    /// The grid a stream leaves: its scrollback and screen text, and its cursor.
+    fn end_state(grid: &Grid) -> (Vec<u8>, (u16, u16)) {
+        (snapshot::snapshot(grid).text, grid.cursor())
+    }
+
+    /// The bytes the slicing property is built from: text, line ends, and the cell-writing sequences a
+    /// slice is costly on (ED, EL, IL, DL, SU, SD, a scroll region), split anywhere.
+    fn piece() -> impl proptest::strategy::Strategy<Value = &'static [u8]> {
+        proptest::sample::select(vec![
+            &b"ab"[..],
+            b"y\r\n",
+            b"\n",
+            "\u{e9}\u{4e00}".as_bytes(),
+            b"\x1b[2J",
+            b"\x1b[K",
+            b"\x1b[1K",
+            b"\x1b[3L",
+            b"\x1b[2M",
+            b"\x1b[2S",
+            b"\x1b[T",
+            b"\x1b[2;5r",
+            b"\x1b[r",
+            b"\x1b[H",
+            b"\x1b[5;3H",
+            b"\x1b[31m",
+        ])
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::test_cases(256))]
+
+        /// RFC-0038 slicing invariance (#1870): however the PTY reads cut a stream into chunks and the
+        /// passes cut it into slices (the scheduler's one slice at a time under the shared budget, or the
+        /// kill-switch's per-terminal byte budget), the grid ends as after one feed of the whole stream.
+        #[test]
+        fn any_split_across_passes_yields_the_same_grid(
+            pieces in proptest::collection::vec(piece(), 0..80),
+            reads in proptest::collection::vec(1usize..700, 1..12),
+            passes in proptest::collection::vec(
+                (proptest::bool::ANY, 1usize..6, 1usize..2000),
+                1..12,
+            ),
+        ) {
+            let bytes: Vec<u8> = pieces.concat();
+            let mut whole = Grid::new(6, 20);
+            whole.set_scrollback_max(50);
+            ChunkParser::new().advance(&mut whole, &bytes);
+
+            // The reader's chunks, sized by `reads` in turn.
+            let mut chunks = Vec::new();
+            let (mut at, mut i) = (0, 0);
+            while at < bytes.len() {
+                let end = bytes.len().min(at + reads[i % reads.len()]);
+                chunks.push(bytes[at..end].to_vec());
+                at = end;
+                i += 1;
+            }
+            let (tx, rx) = std::sync::mpsc::sync_channel(chunks.len().max(1));
+            for c in chunks {
+                tx.send(c).unwrap();
+            }
+            drop(tx);
+            let mut out = Output::new(rx);
+            let (mut parser, mut grid) = (ChunkParser::new(), Grid::new(6, 20));
+            grid.set_scrollback_max(50);
+            let mut pass = 0;
+            while !out.exited {
+                let (sched, slices, byte_budget) = passes[pass % passes.len()];
+                pass += 1;
+                if sched {
+                    for _ in 0..slices {
+                        let fed = out.feed_slice(&mut parser, &mut grid, DRAIN_SLICE, exit_0);
+                        if !matches!(fed, Fed::Bytes(_)) {
+                            break;
+                        }
+                    }
+                } else {
+                    let budget = DrainBudget {
+                        bytes: byte_budget,
+                        time: Duration::from_secs(3600),
+                    };
+                    out.drain_into(&mut parser, &mut grid, budget, exit_0);
+                }
+                proptest::prop_assert!(pass < 100_000, "the stream never drained");
+            }
+            proptest::prop_assert_eq!(end_state(&grid), end_state(&whole));
+        }
+    }
+
     /// #1805: keys for a child that stopped reading never block the session; once the outgoing queue is
     /// full they are dropped and flagged for the notice, while a grid reply is dropped without one.
     #[test]
     fn keys_for_a_child_that_never_reads_are_dropped_and_flagged() {
-        let Ok(mut term) = Terminal::spawn(&["/bin/sh", "-c", "stty raw -echo; sleep 100"], 24, 80)
+        let Ok(mut term) =
+            Terminal::spawn_detached(&["/bin/sh", "-c", "stty raw -echo; sleep 100"], 24, 80)
         else {
             return; // no PTY available (sandbox)
         };
@@ -495,7 +654,7 @@ mod tests {
     fn the_child_gets_the_grids_term() {
         let script =
             "printf '<%s|%s|%s|%s|%s>' \"$TERM\" \"$COLORTERM\" \"$RUSE_PID\" \"${RUSE-unset}\" \"${COLUMNS-unset}\"";
-        let Ok(mut term) = Terminal::spawn(&["sh", "-c", script], 24, 80) else {
+        let Ok(mut term) = Terminal::spawn_detached(&["sh", "-c", script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -521,7 +680,7 @@ mod tests {
             ("printf 'a\\nb\\n'; exit 3", "[Process exited 3]", 3),
             ("kill -TERM $$", "[Process exited 143]", 1),
         ] {
-            let Ok(mut term) = Terminal::spawn(&["/bin/sh", "-c", script], 24, 80) else {
+            let Ok(mut term) = Terminal::spawn_detached(&["/bin/sh", "-c", script], 24, 80) else {
                 return; // no PTY available (sandbox)
             };
             let deadline = Instant::now() + Duration::from_secs(5);
@@ -565,7 +724,7 @@ mod tests {
     // environment denies a PTY.
     #[test]
     fn pty_output_lands_in_the_grid() {
-        let Ok(mut term) = Terminal::spawn(&["/bin/sh"], 24, 80) else {
+        let Ok(mut term) = Terminal::spawn_detached(&["/bin/sh"], 24, 80) else {
             return; // no PTY available (sandbox) — nothing to assert
         };
         term.send(b"echo ruse_pty_ok\n");
@@ -596,7 +755,7 @@ mod tests {
             "-c",
             "head -c 3000 /dev/zero | tr '\\0' y; printf LAST",
         ];
-        let Ok((pty, rx)) = UnixPty::spawn(&argv, 24, 80) else {
+        let Ok((pty, rx)) = UnixPty::spawn_detached(&argv, 24, 80) else {
             return; // no PTY available (sandbox)
         };
         let mut term = Terminal {

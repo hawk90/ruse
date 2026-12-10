@@ -113,7 +113,12 @@ impl Session {
     /// (#628), in a new PTY-backed buffer named as nvim names it, sized to the focused window, and enter
     /// Terminal mode. Unix-only.
     pub(in crate::app::session) fn ex_terminal(&mut self, cmd: Option<String>, frame: &FrameCtx) {
-        let Session { ed, terminals, .. } = self;
+        let Session {
+            ed,
+            terminals,
+            sched,
+            ..
+        } = self;
         let cols = frame.cols;
         let text_rows = frame.text_rows;
         let rects = &frame.rects;
@@ -127,7 +132,10 @@ impl Session {
             let rect = rects.get(ed.ws.focus());
             let cols = rect.map_or(cols, |r| r.w).max(1);
             let rows = rect.map_or(text_rows, |r| r.h).max(1);
-            match term_buffer::Terminal::spawn(&argv, rows, cols) {
+            // The PTY reader and writer run as this terminal's scheduler lanes (RFC-0038), registered once
+            // the buffer that owns them exists; its wipe trips their token.
+            let pump = sched.pump();
+            match term_buffer::Terminal::spawn(&argv, rows, cols, pump.clone()) {
                 Ok(mut term) => {
                     // A new terminal's 'scrollback' is the global value (-1: 10000), as nvim's (#1847).
                     term.set_scrollback(ed.files.scrollback.for_new_terminal());
@@ -151,6 +159,7 @@ impl Session {
                     }
                     ed.ws.focus_buffer(id);
                     terminals.insert(id, term);
+                    sched.register_pty(id, &pump);
                     ed.run(Command::EnterTerminal);
                     ed.status.echo("terminal started (CTRL-\\ CTRL-N to leave)");
                 }

@@ -194,6 +194,9 @@ fn run_frames(
     osc52: Option<&crate::clipboard::Osc52Out>,
     mut boot_armed: Option<crate::config::boot::BootRecord>,
 ) -> io::Result<()> {
+    // crossterm's event source exists (`run` polled it first), so a scheduler wake, a self-sent SIGWINCH,
+    // now reaches a blocked key read as a resize event (RFC-0038).
+    s.sched.arm();
     while !s.ed.quit {
         // SIGTERM / SIGHUP (#857): end the session; the caller journals every modified buffer and the
         // guard restores the terminal. The handler's wake-up lands here via a resize event.
@@ -230,6 +233,8 @@ fn run_frames(
         }
         #[cfg(debug_assertions)]
         crate::log::debug_panic_if_requested();
+        #[cfg(debug_assertions)]
+        crate::log::debug_count_pass();
         let Some((raw_key, from_replay)) = next_key(s, &frame)? else {
             continue;
         };
@@ -661,7 +666,7 @@ fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, b
                 if event::poll(std::time::Duration::from_millis(ms))? {
                     event::read()?
                 } else {
-                    return Ok(None); // timed out: re-render freshly-drained async output
+                    return Ok(None); // timed out: a timer fell due, or queued lane output
                 }
             } else {
                 event::read()?
@@ -680,6 +685,8 @@ fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, b
                     s.check_disk(true);
                     return Ok(None);
                 }
+                // A resize, or a scheduler wake (a self-sent SIGWINCH, RFC-0038): one more pass, which
+                // reads the size afresh and ingests the lanes.
                 _ => return Ok(None),
             }
         }

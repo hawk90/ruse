@@ -1,7 +1,10 @@
 //! Unix pseudo-terminal (F-011 slice 1). `UnixPty::spawn` forks a program attached to a PTY and streams its
 //! output over a bounded `mpsc` channel from a dedicated reader thread — the async seam that lets the editor
 //! render shell output without blocking on a keypress. The bound is the backpressure (#770): when the editor
-//! falls behind, the reader stops reading, the PTY fills, and the child blocks in `write`. Unix-only (via
+//! falls behind, the reader stops reading, the PTY fills, and the child blocks in `write`. The reader and
+//! the writer are the terminal's two scheduler lanes (`crate::sched`, RFC-0038): each gets a [`Pump`], the
+//! reader wakes the event loop after it queues output, and both stop when the lane's token is tripped (the
+//! terminal's buffer was wiped) or `Drop` wakes them. Unix-only (via
 //! the `libc` we already depend on, like the F-010 capability probe); Windows ConPTY is a later slice behind
 //! the same [`Pty`] boundary (`DEP-PTY`).
 //!
@@ -27,6 +30,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::sched::Pump;
 use crate::term_grid::KeyModes;
 
 pub mod execve;
@@ -253,8 +257,14 @@ impl UnixPty {
 
     /// Fork `argv` (`argv[0]` looked up on `PATH`; `:terminal` builds it from `'shell'`, #628) on a fresh
     /// PTY sized `rows × cols`, returning the handle and the receiver its reader thread streams output
-    /// chunks into. The channel disconnects (reader thread ends) on EOF, i.e. when the child exits.
-    pub fn spawn(argv: &[&str], rows: u16, cols: u16) -> io::Result<(UnixPty, Receiver<Vec<u8>>)> {
+    /// chunks into. The channel disconnects (reader thread ends) once the child has closed the tty (EOF)
+    /// and exited. The reader and writer threads run on `pump` (`crate::sched`, RFC-0038).
+    pub fn spawn(
+        argv: &[&str],
+        rows: u16,
+        cols: u16,
+        pump: Pump,
+    ) -> io::Result<(UnixPty, Receiver<Vec<u8>>)> {
         // Build argv in the PARENT: no allocation may happen between fork and exec.
         let c_args = argv
             .iter()
@@ -344,9 +354,24 @@ impl UnixPty {
         // `poll` and treats a spurious EAGAIN as nothing to read.
         set_nonblocking(&writer_fd)?;
         let writer_wake = wake_rx.try_clone()?;
-        pty.reader = Some(spawn_reader(reader_fd, wake_rx, tx)?);
-        pty.writer = Some(spawn_writer(writer_fd, writer_wake, Arc::clone(&pty.out))?);
+        pty.reader = Some(spawn_reader(reader_fd, wake_rx, tx, pid, pump.clone())?);
+        pty.writer = Some(spawn_writer(
+            writer_fd,
+            writer_wake,
+            Arc::clone(&pty.out),
+            pump,
+        )?);
         Ok((pty, rx))
+    }
+
+    /// [`UnixPty::spawn`] on a pump no scheduler reads (tests).
+    #[cfg(test)]
+    pub fn spawn_detached(
+        argv: &[&str],
+        rows: u16,
+        cols: u16,
+    ) -> io::Result<(UnixPty, Receiver<Vec<u8>>)> {
+        Self::spawn(argv, rows, cols, Pump::detached())
     }
 }
 
@@ -560,14 +585,15 @@ fn woken_within(wake: RawFd, limit: Duration) -> bool {
 }
 
 /// Queue `chunk` on the bounded channel, blocking while it is full (the backpressure, #770) but never past
-/// a wake from `Drop`. `false` when the reader should stop: woken, or the receiver is gone.
-fn send_chunk(tx: &SyncSender<Vec<u8>>, mut chunk: Vec<u8>, wake: RawFd) -> bool {
+/// a wake from `Drop` or a tripped lane token. `false` when the reader should stop: woken, cancelled, or the
+/// receiver is gone.
+fn send_chunk(tx: &SyncSender<Vec<u8>>, mut chunk: Vec<u8>, wake: RawFd, pump: &Pump) -> bool {
     loop {
         match tx.try_send(chunk) {
             Ok(()) => return true,
             Err(TrySendError::Disconnected(_)) => return false,
             Err(TrySendError::Full(c)) => {
-                if woken_within(wake, FULL_RETRY) {
+                if woken_within(wake, FULL_RETRY) || pump.cancelled() {
                     return false;
                 }
                 chunk = c;
@@ -576,30 +602,44 @@ fn send_chunk(tx: &SyncSender<Vec<u8>>, mut chunk: Vec<u8>, wake: RawFd) -> bool
     }
 }
 
-/// Block until `fd` is readable (or hung up) or `wake` fires. `Ok(true)` when `fd` is ready, `Ok(false)` when
-/// woken to stop.
-fn wait_readable(fd: RawFd, wake: RawFd) -> io::Result<bool> {
-    wait_ready(fd, libc::POLLIN, wake)
+/// What a [`wait_for`] saw.
+enum Woke {
+    /// The fd is ready (or hung up, or failed).
+    Ready,
+    /// The wake pipe fired: `Drop` asked the thread to stop.
+    Stop,
+    /// The timeout ran out first.
+    Timeout,
 }
 
-/// Block until `fd` has one of `events` (or an error or hangup) or `wake` fires. `Ok(true)` when `fd` is
-/// ready, `Ok(false)` when woken to stop.
-fn wait_ready(fd: RawFd, events: libc::c_short, wake: RawFd) -> io::Result<bool> {
+/// Block until `fd` has one of `events` (or an error or hangup), `wake` fires, or `timeout` runs out
+/// (`None`: no timeout). With no `fd`, only `wake` and the timeout are watched. An `EINTR` (the waker's
+/// `SIGWINCH` lands on any thread) restarts the wait.
+fn wait_for(
+    fd: Option<RawFd>,
+    events: libc::c_short,
+    wake: RawFd,
+    timeout: Option<Duration>,
+) -> io::Result<Woke> {
     let mut fds = [
-        libc::pollfd {
-            fd,
-            events,
-            revents: 0,
-        },
         libc::pollfd {
             fd: wake,
             events: libc::POLLIN,
             revents: 0,
         },
+        libc::pollfd {
+            fd: fd.unwrap_or(-1),
+            events,
+            revents: 0,
+        },
     ];
+    let n: libc::nfds_t = if fd.is_some() { 2 } else { 1 };
+    let ms = timeout.map_or(-1, |t| {
+        libc::c_int::try_from(t.as_millis()).unwrap_or(libc::c_int::MAX)
+    });
     loop {
-        // SAFETY: `fds` is a valid array of two initialised pollfds.
-        let r = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+        // SAFETY: `fds` holds `n` (at most two) initialised pollfds.
+        let r = unsafe { libc::poll(fds.as_mut_ptr(), n, ms) };
         if r < 0 {
             let e = io::Error::last_os_error();
             if e.kind() == io::ErrorKind::Interrupted {
@@ -607,47 +647,113 @@ fn wait_ready(fd: RawFd, events: libc::c_short, wake: RawFd) -> io::Result<bool>
             }
             return Err(e);
         }
-        if fds[1].revents != 0 {
-            return Ok(false);
-        }
         if fds[0].revents != 0 {
-            return Ok(true);
+            return Ok(Woke::Stop);
+        }
+        if fd.is_some() && fds[1].revents != 0 {
+            return Ok(Woke::Ready);
+        }
+        if r == 0 {
+            return Ok(Woke::Timeout);
         }
     }
 }
 
-/// Read the PTY master in a dedicated thread, forwarding output chunks to the bounded `tx`; while the channel
-/// is full it stops reading, so the child blocks on a full PTY (#770). Ends on EOF (child exit), on a wake
-/// from `Drop` (the wake pipe's write end closed), or once the receiver is dropped; dropping `tx` on exit
-/// disconnects the channel, signalling the session.
+/// Block until `fd` has one of `events` (or an error or hangup) or `wake` fires. `Ok(true)` when `fd` is
+/// ready, `Ok(false)` when woken to stop.
+fn wait_ready(fd: RawFd, events: libc::c_short, wake: RawFd) -> io::Result<bool> {
+    match wait_for(Some(fd), events, wake, None)? {
+        Woke::Ready => Ok(true),
+        Woke::Stop | Woke::Timeout => Ok(false),
+    }
+}
+
+/// How long the reader waits on the master before it looks whether the child exited, until it has. A
+/// child can exit while a process it left behind still holds the slave (on Linux a PTY is not hung up
+/// when its session leader exits), so no EOF comes; this bounds how late the loop hears of the exit
+/// (a `:terminal` that closes on exit, #1818) without a tick on the loop (RFC-0038). A reader wake-up, not
+/// a pass: the loop is woken only when the child has exited.
+const EXIT_WATCH: Duration = Duration::from_millis(250);
+
+/// After EOF, the first wait for the child to exit; it doubles up to [`EXIT_WATCH`]. The zombie usually
+/// appears within microseconds of the EOF.
+const EXIT_RETRY: Duration = Duration::from_millis(2);
+
+/// Whether child `pid` has exited (not reaped: `Drop` hands it to the reaper).
+fn child_exited(pid: libc::pid_t) -> bool {
+    !matches!(crate::reap::peek(pid), Ok(None))
+}
+
+/// Read the PTY master in a dedicated thread (the terminal's ingest lane, RFC-0038): forward output chunks
+/// to the bounded `tx`, then wake the loop through `pump`; while the channel is full it stops reading, so
+/// the child blocks on a full PTY (#770). On EOF (or a read error: Linux's EIO once the slave is gone) it
+/// waits for child `pid` to exit, then drops `tx`, which disconnects the channel, and wakes the loop once
+/// more, so the loop sees the end and the exit status together (`[Process exited N]`). A child that exits
+/// with its output still held open by another process wakes the loop too. Ends early, without a wake, on a
+/// wake from `Drop` (the wake pipe's write end closed), a tripped lane token, or once the receiver is
+/// dropped.
 /// A failed thread spawn is an error (never a panic, unlike `thread::spawn`), so the caller can reap the
 /// child (#1754).
-fn spawn_reader(mut fd: File, wake: File, tx: SyncSender<Vec<u8>>) -> io::Result<JoinHandle<()>> {
+fn spawn_reader(
+    mut fd: File,
+    wake: File,
+    tx: SyncSender<Vec<u8>>,
+    pid: libc::pid_t,
+    pump: Pump,
+) -> io::Result<JoinHandle<()>> {
     fault(FaultPoint::SpawnReader)?;
     std::thread::Builder::new()
         .name("pty-reader".into())
         .spawn(move || {
             let mut buf = [0u8; READ_CHUNK];
-            // Stops when woken by Drop (`Ok(false)`) or when poll itself fails.
-            while let Ok(true) = wait_readable(fd.as_raw_fd(), wake.as_raw_fd()) {
-                match fd.read(&mut buf) {
-                    Ok(0) => break, // EOF: the child closed the tty
-                    Ok(n) => {
-                        if !send_chunk(&tx, buf[..n].to_vec(), wake.as_raw_fd()) {
-                            break; // woken by Drop, or the session dropped the receiver
+            let (mut eof, mut exited) = (false, false);
+            let mut retry = EXIT_RETRY;
+            loop {
+                if pump.cancelled() {
+                    return;
+                }
+                let master = (!eof).then(|| fd.as_raw_fd());
+                let timeout = match (exited, eof) {
+                    (true, _) => None,
+                    (false, true) => Some(retry),
+                    (false, false) => Some(EXIT_WATCH),
+                };
+                match wait_for(master, libc::POLLIN, wake.as_raw_fd(), timeout) {
+                    Ok(Woke::Ready) => match fd.read(&mut buf) {
+                        Ok(0) => eof = true, // the child closed the tty
+                        Ok(n) => {
+                            if !send_chunk(&tx, buf[..n].to_vec(), wake.as_raw_fd(), &pump) {
+                                return; // woken by Drop, cancelled, or the receiver is gone
+                            }
+                            pump.wake();
+                        }
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                            ) => {}
+                        Err(_) => eof = true, // master closed / I/O error (Linux: EIO once the slave is gone)
+                    },
+                    Ok(Woke::Timeout) => {
+                        if eof {
+                            retry = (retry * 2).min(EXIT_WATCH);
                         }
                     }
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
-                        ) =>
-                    {
-                        continue
+                    Ok(Woke::Stop) => return,
+                    Err(_) => break, // poll itself failed: end the lane
+                }
+                if !exited && child_exited(pid) {
+                    exited = true;
+                    if !eof {
+                        pump.wake();
                     }
-                    Err(_) => break, // master closed / I/O error (Linux: EIO once the slave is gone)
+                }
+                if eof && exited {
+                    break;
                 }
             }
+            drop(tx);
+            pump.wake();
         })
 }
 
@@ -666,8 +772,14 @@ fn set_nonblocking(f: &File) -> io::Result<()> {
 /// Drain the outgoing queue into the (non-blocking) master in a dedicated thread (#1805): wait for bytes,
 /// then for the master to be writable, and write what fits, so a child that never reads its input fills
 /// the queue instead of blocking the event loop. Ends when `Drop` closes the queue or wakes it, or once a
-/// write fails (the child is gone), after which [`UnixPty::write`] refuses bytes.
-fn spawn_writer(mut fd: File, wake: File, out: Arc<Outgoing>) -> io::Result<JoinHandle<()>> {
+/// write fails (the child is gone), after which [`UnixPty::write`] refuses bytes. It is the terminal's
+/// egress lane (RFC-0038): a tripped lane token stops it too, at its next wake-up.
+fn spawn_writer(
+    mut fd: File,
+    wake: File,
+    out: Arc<Outgoing>,
+    pump: Pump,
+) -> io::Result<JoinHandle<()>> {
     std::thread::Builder::new()
         .name("pty-writer".into())
         .spawn(move || {
@@ -678,7 +790,7 @@ fn spawn_writer(mut fd: File, wake: File, out: Arc<Outgoing>) -> io::Result<Join
                     while q.bytes.is_empty() && !q.closed {
                         q = out.ready.wait(q).unwrap_or_else(PoisonError::into_inner);
                     }
-                    if q.closed {
+                    if q.closed || pump.cancelled() {
                         return;
                     }
                     let n = q.bytes.len().min(WRITE_CHUNK);
@@ -945,6 +1057,32 @@ mod tests {
         false
     }
 
+    /// RFC-0038: the reader wakes the loop when the child exits, also while a process the child left
+    /// behind still holds the PTY open, so no EOF comes (Linux; macOS revokes the tty when the session
+    /// leader exits). There is no tick left to notice the exit (`closes_on_exit`, #1818).
+    #[test]
+    fn a_child_exit_wakes_the_loop_without_eof() {
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let script = "sleep 30 & echo ruse_up; sleep 1; exit 0";
+        let Ok((pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80, sched.pump()) else {
+            return; // no PTY available (sandbox)
+        };
+        assert!(wait_for(&rx, "ruse_up", Duration::from_secs(10)));
+        // Let the output's wake land, then clear it: only the exit may wake the loop from here on.
+        std::thread::sleep(Duration::from_millis(100));
+        sched.ingest(&mut || Duration::ZERO, &mut |_| crate::sched::Step::Dry);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !pty.has_exited() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(pty.has_exited(), "the shell never exited");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !sched.woken() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(sched.woken(), "the exit never woke the loop");
+    }
+
     /// #770: a child that floods output while nobody drains fills the bounded channel and then blocks,
     /// and `Drop` still returns while the reader is parked on the full channel.
     ///
@@ -960,7 +1098,7 @@ mod tests {
         let marker = std::env::temp_dir().join(format!("ruse-2094-{}", std::process::id()));
         let _ = std::fs::remove_file(&marker);
         let script = format!("yes | head -c {flood}; touch '{}'", marker.display());
-        let Ok((pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", &script], 24, 80) else {
+        let Ok((pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", &script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
         assert!(
@@ -1009,7 +1147,7 @@ mod tests {
     /// thread's own reap event for the child (#2143), not a wall-clock poll of its pid. `None` when the
     /// environment denies a PTY.
     fn drop_after_ready(script: &str) -> Option<Teardown> {
-        let (pty, rx) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80).ok()?;
+        let (pty, rx) = UnixPty::spawn_detached(&["/bin/sh", "-c", script], 24, 80).ok()?;
         assert!(
             wait_for(&rx, "READY", Duration::from_secs(5)),
             "child never got ready"
@@ -1138,7 +1276,7 @@ mod tests {
     #[test]
     fn a_pipeline_ends_when_its_reader_exits() {
         let script = "(yes; echo \"yes=$?\" >&2) | head -n1; echo DONE";
-        let Ok((_pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80) else {
+        let Ok((_pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
         let out = read_all(&rx, Duration::from_secs(5));
@@ -1162,7 +1300,7 @@ mod tests {
             return; // no perl to report the child's dispositions
         }
         let spawned = with_usr2_ignored_and_usr1_blocked(|| {
-            UnixPty::spawn(&["perl", "-e", DISPOSITIONS_PL], 24, 80)
+            UnixPty::spawn_detached(&["perl", "-e", DISPOSITIONS_PL], 24, 80)
         });
         let Ok((_pty, rx)) = spawned else {
             return; // no PTY available (sandbox)

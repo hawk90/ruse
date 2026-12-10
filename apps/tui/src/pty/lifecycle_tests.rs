@@ -188,10 +188,16 @@ enum Ending {
 /// Spawn a PTY child that ends as `how`, drop the PTY, and check that the child and the reader are gone.
 fn spawn_and_drop(how: Ending) {
     let spawned = match how {
-        Ending::Running => UnixPty::spawn(&["/bin/sh", "-c", "echo READY; sleep 30"], 24, 80),
-        Ending::Exited => UnixPty::spawn(&["/bin/sh", "-c", "echo BYE"], 24, 80),
-        Ending::ExecFailed => UnixPty::spawn(&["/nonexistent/ruse-no-such-program"], 24, 80),
-        Ending::ShellAtOnce => UnixPty::spawn(&[crate::shell::default_program().as_str()], 24, 80),
+        Ending::Running => {
+            UnixPty::spawn_detached(&["/bin/sh", "-c", "echo READY; sleep 30"], 24, 80)
+        }
+        Ending::Exited => UnixPty::spawn_detached(&["/bin/sh", "-c", "echo BYE"], 24, 80),
+        Ending::ExecFailed => {
+            UnixPty::spawn_detached(&["/nonexistent/ruse-no-such-program"], 24, 80)
+        }
+        Ending::ShellAtOnce => {
+            UnixPty::spawn_detached(&[crate::shell::default_program().as_str()], 24, 80)
+        }
     };
     let (pty, rx) = spawned.expect("spawn a PTY");
     let pid = pty.child_pid;
@@ -234,7 +240,7 @@ fn fds_threads_and_children_return_to_baseline_probe() {
     if !probing("fds_threads_and_children_return_to_baseline_probe") {
         return;
     }
-    if UnixPty::spawn(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
+    if UnixPty::spawn_detached(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
         // No PTY available (sandbox): nothing to probe.
         return;
     }
@@ -301,7 +307,7 @@ fn spawn_under_fd_exhaustion_fails_cleanly_probe() {
     if !probing("spawn_under_fd_exhaustion_fails_cleanly_probe") {
         return;
     }
-    if UnixPty::spawn(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
+    if UnixPty::spawn_detached(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
         // No PTY available (sandbox): nothing to probe.
         return;
     }
@@ -329,7 +335,7 @@ fn spawn_under_fd_exhaustion_fails_cleanly_probe() {
         };
         // SAFETY: lowering only the soft limit, below the unchanged hard limit, is always permitted.
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &tight) }, 0);
-        let spawned = UnixPty::spawn(&["/bin/sh", "-c", "exit 0"], 24, 80);
+        let spawned = UnixPty::spawn_detached(&["/bin/sh", "-c", "exit 0"], 24, 80);
         // Restore before anything else can need an fd (or panic while the limit is tight).
         // SAFETY: restoring the limits read above.
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &saved) }, 0);
@@ -379,7 +385,7 @@ fn a_failure_after_fork_reaps_the_child_probe() {
     if !probing("a_failure_after_fork_reaps_the_child_probe") {
         return;
     }
-    if UnixPty::spawn(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
+    if UnixPty::spawn_detached(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
         // No PTY available (sandbox): nothing to probe.
         return;
     }
@@ -390,7 +396,8 @@ fn a_failure_after_fork_reaps_the_child_probe() {
     let fds = open_fds().len();
     for point in [FaultPoint::CloneMaster, FaultPoint::SpawnReader] {
         inject_fault(point);
-        let spawned = UnixPty::spawn(&["/bin/sh", "-c", "trap '' HUP TERM; sleep 30"], 24, 80);
+        let spawned =
+            UnixPty::spawn_detached(&["/bin/sh", "-c", "trap '' HUP TERM; sleep 30"], 24, 80);
         let err = spawned.err().expect("the injected fault fails the spawn");
         assert!(
             err.to_string().contains("injected fault"),
@@ -417,7 +424,7 @@ fn master_fd(pty: &UnixPty) -> i32 {
 /// #1926: the master is close-on-exec once `spawn` returns.
 #[test]
 fn the_master_is_close_on_exec() {
-    let Ok((pty, _rx)) = UnixPty::spawn(&["/bin/sh", "-c", "sleep 30"], 24, 80) else {
+    let Ok((pty, _rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", "sleep 30"], 24, 80) else {
         return; // no PTY available (sandbox)
     };
     // SAFETY: F_GETFD only reads the descriptor flags of a live fd.
@@ -501,11 +508,11 @@ fn a_later_child_inherits_no_master() {
     if std::env::var_os(PROBE_ENV).is_some() {
         return; // this copy runs only its probe
     }
-    let Ok((first, _rx1)) = UnixPty::spawn(&["/bin/sh", "-c", "sleep 30"], 24, 80) else {
+    let Ok((first, _rx1)) = UnixPty::spawn_detached(&["/bin/sh", "-c", "sleep 30"], 24, 80) else {
         return; // no PTY available (sandbox)
     };
     let (second, _rx2) =
-        UnixPty::spawn(&["/bin/sh", "-c", "sleep 30"], 24, 80).expect("a second terminal");
+        UnixPty::spawn_detached(&["/bin/sh", "-c", "sleep 30"], 24, 80).expect("a second terminal");
     // SAFETY: `dup` of a live fd; the copy is inheritable (dup clears FD_CLOEXEC) and closed below.
     let control = unsafe { libc::dup(master_fd(&first)) };
     assert!(control >= 0, "dup the master");
@@ -542,7 +549,7 @@ fn a_later_child_inherits_no_master_probe() {
 #[test]
 fn resize_reaches_the_child() {
     let script = "stty size; echo READY; read x; stty size; sleep 30";
-    let Ok((mut pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80) else {
+    let Ok((mut pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", script], 24, 80) else {
         return; // no PTY available (sandbox)
     };
     assert!(saw(&rx, "24 80\r\nREADY"), "child did not start at 24x80");
@@ -558,7 +565,7 @@ fn resize_reaches_the_child() {
 #[test]
 fn a_child_that_never_reads_does_not_block_writes() {
     let script = "stty raw -echo; echo READY; sleep 100";
-    let Ok((pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80) else {
+    let Ok((pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", script], 24, 80) else {
         return; // no PTY available (sandbox)
     };
     assert!(saw(&rx, "READY"), "child did not start");
@@ -600,7 +607,7 @@ fn a_child_that_never_reads_does_not_block_writes() {
 #[test]
 fn queued_writes_reach_a_child_that_reads_later() {
     let script = "stty raw -echo; echo READY; sleep 1; head -c 200000 | cksum";
-    let Ok((mut pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80) else {
+    let Ok((mut pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", script], 24, 80) else {
         return; // no PTY available (sandbox)
     };
     assert!(saw(&rx, "READY"), "child did not start");
@@ -635,7 +642,7 @@ fn queued_writes_reach_a_child_that_reads_later() {
 /// Spawn `script` on a PTY and wait until it prints `READY` (its traps are set). `None` with no PTY
 /// available (sandbox).
 fn spawn_ready(script: &str) -> Option<(UnixPty, libc::pid_t)> {
-    let (pty, rx) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80).ok()?;
+    let (pty, rx) = UnixPty::spawn_detached(&["/bin/sh", "-c", script], 24, 80).ok()?;
     assert!(saw(&rx, "READY"), "the child never got ready");
     let pid = pty.child_pid;
     Some((pty, pid))
