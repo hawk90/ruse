@@ -201,3 +201,114 @@ fn buffer_list_flags_alternate_and_cycling() {
         "unknown buffer id is a no-op"
     );
 }
+
+/// #2074 (RFC-0040 M2): a replace retires every anchor of the old text. An id made before `:e!` (or a
+/// terminal snapshot) resolves to nothing, also once new anchors exist (it once aliased the first one),
+/// and removing it removes no other owner's anchor.
+#[test]
+fn an_anchor_id_from_before_a_replace_never_resolves_after_it() {
+    use crate::anchor::{AnchorPolicy, Bias};
+    type Replace = fn(&mut Workspace, DocumentId);
+    let reload: Replace = |w, _| w.reload_focused(b"0123456789abcdefghij\n".to_vec());
+    let snapshot: Replace = |w, id| {
+        assert!(w.replace_snapshot(id, b"0123456789abcdefghij\n".to_vec(), false, 0));
+    };
+    for (how, replace) in [("reload_focused", reload), ("replace_snapshot", snapshot)] {
+        let mut w = Workspace::new(b"abc\ndef\n".to_vec());
+        let id = w.focused_buffer();
+        let doc = w.document_mut(id).expect("live");
+        let old = doc.create_line_anchor(BytePos(4), LineGravity::Keep);
+        let other = doc.create_anchor(BytePos(1), Bias::After, AnchorPolicy::Clamp);
+        assert_eq!(doc.resolve_anchor(old).map(|r| r.offset), Some(BytePos(4)));
+        replace(&mut w, id);
+        let doc = w.document_mut(id).expect("live");
+        assert!(doc.resolve_anchor(old).is_none(), "{how}: retired");
+        assert!(doc.resolve_anchor(other).is_none(), "{how}: retired");
+        assert_eq!(doc.anchor_count(), 0, "{how}: no anchor carried over");
+        let new = doc.create_anchor(BytePos(15), Bias::After, AnchorPolicy::Clamp);
+        assert_ne!(old, new, "{how}: the old id is not handed out again");
+        assert_ne!(other, new, "{how}: the old id is not handed out again");
+        assert!(
+            doc.resolve_anchor(old).is_none(),
+            "{how}: the old id does not alias the new anchor"
+        );
+        assert!(!doc.remove_anchor(old), "{how}: the old id removes nothing");
+        assert_eq!(doc.remove_anchors([old, other]), 0, "{how}: nor in a batch");
+        assert_eq!(
+            doc.resolve_anchor(new).map(|r| r.offset),
+            Some(BytePos(15)),
+            "{how}: the new owner's anchor survives"
+        );
+        w.assert_invariants();
+    }
+}
+
+/// The op of [`no_anchor_id_resolves_across_a_replace`].
+#[derive(Clone, Debug)]
+enum AnchorOp {
+    Create(usize),
+    Remove(usize),
+    Reload(usize),
+    Snapshot(usize),
+}
+
+use proptest::strategy::Strategy as _;
+
+proptest::proptest! {
+    /// #2074 (RFC-0040 slice 1): over random creates, removes, reloads and terminal snapshots, every id
+    /// issued before a replace stays dead after it (never resolving, never removing another anchor), and
+    /// every id made since still resolves.
+    #[test]
+    fn no_anchor_id_resolves_across_a_replace(
+        ops in proptest::collection::vec(
+            proptest::prop_oneof![
+                4 => (0usize..64).prop_map(AnchorOp::Create),
+                2 => (0usize..64).prop_map(AnchorOp::Remove),
+                1 => (0usize..40).prop_map(AnchorOp::Reload),
+                1 => (0usize..40).prop_map(AnchorOp::Snapshot),
+            ],
+            0..60,
+        ),
+    ) {
+        use crate::anchor::{AnchorPolicy, Bias};
+        let mut w = Workspace::new(b"ab\ncd\nef\n".to_vec());
+        let id = w.focused_buffer();
+        let mut live = Vec::new();
+        let mut dead = Vec::new();
+        for op in ops {
+            let doc = w.document_mut(id).expect("live");
+            match op {
+                AnchorOp::Create(at) => {
+                    let at = BytePos(at.min(doc.len()));
+                    live.push(doc.create_anchor(at, Bias::After, AnchorPolicy::Clamp));
+                }
+                AnchorOp::Remove(i) if !live.is_empty() => {
+                    let a = live.swap_remove(i % live.len());
+                    proptest::prop_assert!(doc.remove_anchor(a));
+                    dead.push(a);
+                }
+                AnchorOp::Remove(_) => {}
+                AnchorOp::Reload(n) | AnchorOp::Snapshot(n) => {
+                    let text: Vec<u8> = (0..n).map(|i| if i % 4 == 3 { b'\n' } else { b'x' }).collect();
+                    if matches!(op, AnchorOp::Reload(_)) {
+                        w.reload_focused(text);
+                    } else {
+                        proptest::prop_assert!(w.replace_snapshot(id, text, false, 0));
+                    }
+                    dead.append(&mut live);
+                }
+            }
+            let doc = w.document_mut(id).expect("live");
+            for &a in &live {
+                proptest::prop_assert!(doc.resolve_anchor(a).is_some(), "a live id resolves");
+            }
+            for &a in &dead {
+                proptest::prop_assert!(doc.resolve_anchor(a).is_none(), "a dead id stays dead");
+                proptest::prop_assert!(!live.contains(&a), "a dead id is never issued again");
+            }
+            proptest::prop_assert_eq!(doc.remove_anchors(dead.iter().copied()), 0);
+            proptest::prop_assert_eq!(doc.anchor_count(), live.len());
+            w.assert_invariants();
+        }
+    }
+}

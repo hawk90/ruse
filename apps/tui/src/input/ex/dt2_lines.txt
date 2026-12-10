@@ -162,6 +162,7 @@ $r ins.txt
 1,2!true
 1,2>
 1,2> 2
+1,2d
 1,2fold
 1,2j
 1,2m$
@@ -467,6 +468,7 @@ $r ins.txt
 5k>
 5s/\n//
 5t1
+6,7fold
 6,8fold
 7
 7,9fold
@@ -638,6 +640,7 @@ e zq613b
 e {name}
 e {r}dir/foo.txt
 e {r}sub/a1
+e {}
 e!
 e! ++bad=X
 e! ++bad=keep

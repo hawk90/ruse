@@ -1169,6 +1169,104 @@ fn a_reread_drops_the_folds_of_every_window_on_the_buffer() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A file `name` holding `numbered(lines)` in a fresh directory for test `tag`, and the directory.
+fn numbered_file(tag: &str, name: &str, lines: usize) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("ruse-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = std::path::absolute(dir.join(name)).unwrap();
+    std::fs::write(&f, numbered(lines)).unwrap();
+    (dir, f)
+}
+
+/// RFC-0040 slice 1 (#2074), nvim 0.12.7's F1 and F2: a re-read drops the folds of the windows showing
+/// the buffer (#2077, #2137) but not of a View whose window is away: it keeps the folds that fit the new
+/// text and loses the ones past its end. F1: folds in w1, w2 and an away w3, `:e!` in w2. F2: an away
+/// View with folds 2-3 and 6-7, the file rewritten to 3 lines.
+#[test]
+fn a_reread_keeps_the_folds_of_a_hidden_view_that_fit() {
+    let (dir, f) = numbered_file("i2074-f1", "f1.txt", 20);
+    let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
+    h.keys(":6,8fold<CR>:split<CR>:split<CR>:enew<CR><C-w>w:e!<CR>");
+    h.assert_invariants();
+    assert_eq!(
+        folds_shown(&h),
+        Vec::<String>::new(),
+        "F1: the window re-read"
+    );
+    h.keys("<C-w>w");
+    assert_eq!(
+        folds_shown(&h),
+        Vec::<String>::new(),
+        "F1: another window on it"
+    );
+    h.keys("<C-w>w:b1<CR>");
+    h.assert_invariants();
+    assert_eq!(folds_shown(&h), ["6-8c"], "F1: the window that was away");
+
+    let f = std::path::absolute(dir.join("f2.txt")).unwrap();
+    std::fs::write(&f, numbered(20)).unwrap();
+    let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
+    h.keys(":2,3fold<CR>:6,7fold<CR>:split<CR>:enew<CR><C-w>w");
+    std::fs::write(&f, numbered(3)).unwrap();
+    h.keys(":e!<CR>");
+    h.assert_invariants();
+    assert_eq!(folds_shown(&h), Vec::<String>::new());
+    h.keys("<C-w>w:b1<CR>");
+    h.assert_invariants();
+    assert_eq!(folds_shown(&h), ["2-3c"], "F2: 6-7 is past the new end");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// RFC-0040 R2: a hidden View's kept folds are anchored at the re-read, so they follow later edits. It
+/// keeps 2-3 after `:e!` to a 3-line file, the shown window deletes lines 2-3, and the View comes back
+/// on a one-line buffer with no fold (unanchored, 2-3 would lie past the end: #2077's walker).
+#[test]
+fn a_hidden_views_kept_folds_follow_edits_after_a_reread() {
+    let (dir, f) = numbered_file("i2074-r2", "r2.txt", 20);
+    let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
+    h.keys(":2,3fold<CR>:6,7fold<CR>:split<CR>:enew<CR><C-w>w");
+    std::fs::write(&f, numbered(3)).unwrap();
+    h.keys(":e!<CR>:2,3d<CR>");
+    assert_eq!(h.text(), "line1\n");
+    h.keys("<C-w>w:b1<CR>");
+    h.assert_invariants();
+    assert_eq!(folds_shown(&h), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// RFC-0040 R2 step 1: before a re-read a hidden View's folds follow the edits made through another
+/// window, so the kept fold is on the lines it had moved to. A hidden fold on 5-6, `:1,2d` elsewhere,
+/// then `:e!` of the unchanged file: the fold is kept at 3-4, not at the stale 5-6.
+#[test]
+fn a_hidden_view_follows_its_folds_before_a_reread() {
+    let (dir, f) = numbered_file("i2074-follow", "follow.txt", 20);
+    let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
+    h.keys(":5,6fold<CR>:split<CR>:enew<CR><C-w>w:1,2d<CR>:e!<CR>");
+    assert_eq!(h.text(), numbered(20));
+    h.keys("<C-w>w:b1<CR>");
+    h.assert_invariants();
+    assert_eq!(folds_shown(&h), ["3-4c"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// RFC-0040 R2 step 1 runs before every `:e`, also one that does not re-read: following and
+/// re-anchoring there must lose nothing. Hidden folds 3-4 and 5-6, `:1,2d` elsewhere, `:e other.txt`:
+/// shown again, both folds are there, at 1-2 and 3-4.
+#[test]
+fn an_edit_of_another_file_keeps_a_hidden_views_folds() {
+    let (dir, f) = numbered_file("i2074-other", "self.txt", 20);
+    let other = std::path::absolute(dir.join("other.txt")).unwrap();
+    std::fs::write(&other, "other\n").unwrap();
+    let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
+    h.keys(":3,4fold<CR>:5,6fold<CR>:split<CR>:enew<CR><C-w>w:1,2d<CR>");
+    h.keys(&format!(":e {}<CR>", other.display()));
+    assert_eq!(h.text(), "other\n", "{}", h.status());
+    h.keys("<C-w>w:b1<CR>");
+    h.assert_invariants();
+    assert_eq!(folds_shown(&h), ["1-2c", "3-4c"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// RFC-0037 slice 2: an edit in one window moves the other window's fold at once, without focusing it,
 /// and that window paints the fold on its new lines.
 #[test]

@@ -85,23 +85,31 @@ impl Document {
     /// ([`Document::is_modified`] is true until [`Document::mark_saved`]); a document loaded from disk
     /// marks itself saved at open.
     pub fn new(id: DocumentId, initial: impl Into<Vec<u8>>) -> Document {
-        Document::starting_at(id, initial, Revision::ZERO)
+        Document::starting_at(id, initial, Revision::ZERO, AnchorStore::new())
     }
 
-    /// A document that REPLACES one whose revision was `last` under the same id (a reload from disk,
-    /// `:e!`): its revisions continue past `last`, so one id never shows a revision twice (F-001 monotonic;
-    /// a cache keyed on `(id, revision)` cannot mistake the new text for the old, #687).
-    pub fn replacing(id: DocumentId, initial: impl Into<Vec<u8>>, last: Revision) -> Document {
-        Document::starting_at(id, initial, last.next())
+    /// A document that REPLACES `prev` under its id (a reload from disk, `:e!`; a terminal snapshot):
+    /// its revisions continue past `prev`'s, so one id never shows a revision twice (F-001 monotonic; a
+    /// cache keyed on `(id, revision)` cannot mistake the new text for the old, #687), and its anchor store
+    /// succeeds `prev`'s with every anchor gone and every generation bumped, so no anchor id issued before
+    /// resolves, aliases a new anchor or removes one (RFC-0040 R2, D-081, #2074).
+    pub fn replacing(prev: Document, initial: impl Into<Vec<u8>>) -> Document {
+        let revision = prev.revision.next();
+        Document::starting_at(prev.id, initial, revision, prev.anchors.successor())
     }
 
-    fn starting_at(id: DocumentId, initial: impl Into<Vec<u8>>, revision: Revision) -> Document {
+    fn starting_at(
+        id: DocumentId,
+        initial: impl Into<Vec<u8>>,
+        revision: Revision,
+        anchors: AnchorStore,
+    ) -> Document {
         let text: Arc<Vec<u8>> = Arc::new(initial.into());
         let mut d = Document {
             id,
             text,
             revision,
-            anchors: AnchorStore::new(),
+            anchors,
             undo: UndoHistory::new(revision),
             anchor_index: std::sync::OnceLock::new(),
             line_starts: std::sync::OnceLock::new(),

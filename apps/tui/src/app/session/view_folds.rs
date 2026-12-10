@@ -13,6 +13,15 @@ use crate::folds::{Anchored, Fold};
 /// A split that leaves a window no row or column (nvim's message; #837).
 pub(super) const E36: &str = "E36: Not enough room";
 
+/// How a buffer's Document was replaced ([`ViewFolds::replaced`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Replace {
+    /// A re-read of its file (`:e`, `:e!`, `:find`).
+    Reread,
+    /// A terminal snapshot (Terminal-Normal) after `dropped` lines left the top of the scrollback.
+    Snapshot { dropped: usize },
+}
+
 /// The per-View fold maps of the session, borrowed for one operation.
 pub(super) struct ViewFolds<'a> {
     pub(super) folds: &'a mut HashMap<ViewId, Vec<Fold>>,
@@ -95,10 +104,11 @@ impl ViewFolds<'_> {
     }
 
     /// Run `edit`, a command that may re-read the focused buffer's file (`:e`, `:e!`, `:e %`, `:find`,
-    /// `:drop`), and when it did, drop the folds of every View on that buffer, shown or hidden: nvim
-    /// 0.12.7 clears every window's folds on a re-read, whatever the new text (#2077). The re-read put a
-    /// new Document with a new anchor store under the same id, so the old anchors are forgotten, not
-    /// released; an indent View recomputes at the next reconcile.
+    /// `:drop`), as RFC-0040 R2 orders a replace (#2074): every View on the buffer first follows its
+    /// folds to the current text and re-anchors them there ([`ViewFolds::settle`]), which changes nothing
+    /// a later reconcile would not when the command does not re-read (`:e other.txt`); then, when it did
+    /// re-read, [`ViewFolds::replaced`] drops the folds of the windows showing the buffer, as nvim 0.12.7
+    /// clears a window's folds on a re-read (#2077, #2137), and hidden Views keep the ones that fit.
     pub(super) fn edit_reloading<T>(
         &mut self,
         ws: &mut Workspace,
@@ -108,18 +118,20 @@ impl ViewFolds<'_> {
         let doc = ws.focused_buffer();
         let reloads = |files: &Files| files.get(&doc).map(|bf| bf.reloads);
         let before = reloads(files);
+        if before.is_some() {
+            self.settle(ws, doc);
+        }
         let out = edit(ws, files);
         if before.is_some() && reloads(files) != before {
-            self.forget_doc(ws, doc);
+            self.replaced(ws, doc, Replace::Reread);
         }
         out
     }
 
-    /// Forget the fold state of every View on `doc` (see [`ViewFolds::edit_reloading`]): the shown ones,
-    /// and the hidden ones its anchors or computed folds name (every View with folds is reconciled, so
-    /// keyed by its buffer, while shown).
-    fn forget_doc(&mut self, ws: &Workspace, doc: DocumentId) {
-        let views: Vec<ViewId> = (0..ws.window_count())
+    /// The Views whose fold state is on `doc`: the windows showing it, and the hidden Views its anchors or
+    /// computed folds name (every View with folds is reconciled, so keyed by its buffer, while shown).
+    fn views_on(&self, ws: &Workspace, doc: DocumentId) -> Vec<ViewId> {
+        let mut views: Vec<ViewId> = (0..ws.window_count())
             .filter(|&i| ws.pane(i).view.doc() == doc)
             .map(|i| ws.window_view(i))
             .chain(
@@ -135,10 +147,87 @@ impl ViewFolds<'_> {
                     .map(|(v, _)| *v),
             )
             .collect();
+        let mut seen = std::collections::HashSet::new();
+        views.retain(|v| seen.insert(*v));
+        views
+    }
+
+    /// RFC-0040 R2 step 1, before `doc`'s Document is replaced: every View on it follows its folds through
+    /// the edits made since it was last reconciled (a hidden View's ranges lag its anchors) and re-anchors
+    /// them at the current revision, so the ranges and the anchor keys agree and a second follow is a
+    /// no-op. The replace then works from the followed ranges.
+    pub(super) fn settle(&mut self, ws: &mut Workspace, doc: DocumentId) {
+        let views: Vec<ViewId> = self
+            .anchors
+            .iter()
+            .filter(|(v, (d, _))| *d == doc && self.folds.contains_key(v))
+            .map(|(v, _)| *v)
+            .collect();
+        if views.is_empty() {
+            return;
+        }
+        let Some(document) = ws.document_mut(doc) else {
+            return;
+        };
+        let mut idx = crate::line_index::LineIndex::default();
+        idx.refresh_for(doc, document.revision(), document.bytes());
+        for v in views {
+            if let (Some(fv), Some((_, a))) = (self.folds.get_mut(&v), self.anchors.get_mut(&v)) {
+                a.follow(document, fv, |o| idx.line_of(o));
+                a.anchor(document, fv, |l| idx.nth_line_start(l));
+            }
+        }
+    }
+
+    /// RFC-0040 R2 steps 2-4, after `doc`'s Document was replaced ([`ViewFolds::settle`] ran before): the
+    /// replace retired every anchor (#2074), so each View on `doc` forgets its fold anchors (they are dead,
+    /// not released). On a re-read the windows showing `doc` drop their folds (#2137) and a hidden View
+    /// keeps the ones that still fit the new text, as nvim keeps an away window's (RFC-0040 F1, F2); on a
+    /// terminal snapshot every View keeps its folds shifted up by the `dropped` lines, as its cursor moves,
+    /// less the ones whose text is gone. The kept folds are re-anchored at once, so a hidden View's keep
+    /// following edits made through other windows (RFC-0037 Q2).
+    pub(super) fn replaced(&mut self, ws: &mut Workspace, doc: DocumentId, how: Replace) {
+        let views = self.views_on(ws, doc);
+        let shown: Vec<ViewId> = (0..ws.window_count())
+            .filter(|&i| ws.pane(i).view.doc() == doc)
+            .map(|i| ws.window_view(i))
+            .collect();
+        let Some(document) = ws.document_mut(doc) else {
+            return;
+        };
+        let lines = crate::app::dispatch::line_count(document.bytes());
+        let mut idx = None;
         for v in views {
             self.anchors.remove(&v);
-            self.rev.remove(&v);
-            self.folds.remove(&v);
+            if how == Replace::Reread && shown.contains(&v) {
+                self.rev.remove(&v);
+                self.folds.remove(&v);
+                continue;
+            }
+            let Some(fv) = self.folds.get_mut(&v) else {
+                continue;
+            };
+            let dropped = match how {
+                Replace::Reread => 0,
+                Replace::Snapshot { dropped } => dropped,
+            };
+            fv.retain_mut(|f| {
+                if f.start < dropped || f.end - dropped >= lines {
+                    return false;
+                }
+                f.start -= dropped;
+                f.end -= dropped;
+                true
+            });
+            crate::folds::renest(fv);
+            let idx = idx.get_or_insert_with(|| {
+                let mut idx = crate::line_index::LineIndex::default();
+                idx.refresh_for(doc, document.revision(), document.bytes());
+                idx
+            });
+            let mut a = Anchored::default();
+            a.anchor(document, fv, |l| idx.nth_line_start(l));
+            self.anchors.insert(v, (doc, a));
         }
     }
 
