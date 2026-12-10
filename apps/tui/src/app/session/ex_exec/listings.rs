@@ -7,6 +7,9 @@ use crate::app::session::{diag_picker, marks_picker, register_picker, Editing, F
 use crate::health;
 use crate::ui::overlay::Overlay;
 
+/// How often the `cache.stats` events are logged at most.
+const CACHE_LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl Session {
     /// `:ls` / `:buffers` / `:files`: one row per buffer in nvim's columns, below the typed command line
     /// (RFC-0027 §3).
@@ -23,6 +26,7 @@ impl Session {
     /// `:checkhealth` (F-030): gather the frontend snapshot (guard/profile/highlighter) and render
     /// the report's one-line summary into status.
     pub(in crate::app::session) fn ex_checkhealth(&mut self) {
+        let caches = self.cache_report();
         let Session {
             ed:
                 Editing {
@@ -66,9 +70,64 @@ impl Session {
             config: crate::config::health_issue(config),
             lsp_env,
             lsp_env_acknowledged,
+            caches,
+            freshness: lsp.freshness_report(),
         };
         // Every check's line in the listing, the summary on the status line (RFC-0023 §8).
         status.output(health::lines(&health::report(&inputs)));
+    }
+
+    /// Every cache's stats by its fixed name, in inventory order (RFC-0039 R3, query-and-snapshot.md §8):
+    /// the highlighters (C1), the painter's search spans (C2, as of its last paint), the line indexes
+    /// (L1 through C3), the indent folds (C4), the painter's image files (C5) and the diagnostics (C6).
+    pub(crate) fn cache_report(&self) -> crate::cache::Report {
+        use crate::cache::{vec_bytes, CacheStats};
+        let painter = |name: &str| {
+            self.painter_caches
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map_or_else(CacheStats::default, |(_, s)| *s)
+        };
+        let mut lines = self.line_idx.stats();
+        lines.add(self.pane_idx.stats());
+        let folds = CacheStats {
+            entries: self.fold_rev.len(),
+            bytes: self
+                .fold_rev
+                .keys()
+                .filter_map(|v| self.folds.get(v))
+                .map(vec_bytes)
+                .sum(),
+            counts: self.fold_counts,
+        };
+        vec![
+            (
+                "highlight",
+                CacheStats::sum(self.highlighters.values().map(|h| h.stats())),
+            ),
+            ("search", painter("search")),
+            ("line_index", lines),
+            ("indent_folds", folds),
+            ("image_files", painter("image_files")),
+            ("lsp_diagnostics", self.lsp.diagnostics_stats()),
+        ]
+    }
+
+    /// Log every cache's stats as `cache.stats` events, at most once a minute (RFC-0039 R3): called after
+    /// each paint, with the painter's caches as of that paint.
+    pub(crate) fn log_caches(&mut self, painter: crate::cache::Report) {
+        self.painter_caches = painter;
+        let now = std::time::Instant::now();
+        if self
+            .caches_logged
+            .is_some_and(|t| now.duration_since(t) < CACHE_LOG_EVERY)
+        {
+            return;
+        }
+        self.caches_logged = Some(now);
+        for (name, s) in self.cache_report() {
+            crate::log::cache_stats(name, &s);
+        }
     }
 
     /// `:inspect config [key]` (CFG-PROV-001): the layers, their state, every value a layer set

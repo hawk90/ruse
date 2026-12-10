@@ -25,7 +25,7 @@ mod write;
 
 use std::collections::HashMap;
 
-use ruse_core::{Command, DocumentId, ExCmd, OptionLevel, Revision, Workspace};
+use ruse_core::{Command, DocumentId, ExCmd, OptionLevel, Workspace};
 
 use crate::input::set_cmd::{
     assign_value, listing, opt_def, show_one, AssignOp, Locality, Opt, OptDef, OptKind, OptVal,
@@ -64,7 +64,7 @@ pub(crate) struct OptionHost<'a> {
     pub incsearch_on: &'a mut bool,
     pub scrolloff: &'a mut i64,
     pub folds: &'a mut HashMap<ruse_core::ViewId, Vec<crate::folds::Fold>>,
-    pub fold_rev: &'a mut HashMap<ruse_core::ViewId, (DocumentId, Revision)>,
+    pub fold_rev: &'a mut HashMap<ruse_core::ViewId, crate::folds::IndentKey>,
     pub sources: &'a mut HashMap<Opt, OptSource>,
     pub ui: &'a mut UiOptions,
     /// The buffers' files and `'readonly'` (#1211).

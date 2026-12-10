@@ -210,8 +210,11 @@ pub(crate) struct Session {
     /// The line anchors that carry each View's manual folds through the edits of its buffer (#819), made
     /// through any window, also while the View is hidden (RFC-0037 Q2), with that buffer.
     fold_anchors: HashMap<ViewId, (DocumentId, crate::folds::Anchored)>,
-    /// The buffer and revision each View's indent folds were last computed at (recompute when it changes).
-    fold_rev: HashMap<ViewId, (DocumentId, ruse_core::Revision)>,
+    /// What each View's indent folds were last computed from: the buffer, its revision and the options
+    /// the indent level reads (recompute when any changes; inventory row C4).
+    fold_rev: HashMap<ViewId, crate::folds::IndentKey>,
+    /// How the indent-fold lookups went (hits: the key held; misses and rebuilds: a recompute).
+    fold_counts: crate::cache::Counters,
     /// The key half of a Vim-profile Alt chord, delivered on the next turn after its `<Esc>` (#896).
     meta_tail: Option<KeyEvent>,
     /// Vim macros (D-055): `q{a-z}` records the raw keystroke stream into a register, `@{a-z}` replays it.
@@ -262,6 +265,11 @@ pub(crate) struct Session {
     /// The rows an image block takes (taller on a graphics terminal; the painter sets it): the frame's
     /// scroll counts them (#820).
     pub(crate) image_rows: u16,
+    /// The caches the painter keeps (search spans, image files), as of its last paint: it lives in the
+    /// event loop, so it leaves their stats here for `:checkhealth` (RFC-0039 R3).
+    pub(crate) painter_caches: crate::cache::Report,
+    /// When the `cache.stats` events were last logged (at most once a minute).
+    caches_logged: Option<std::time::Instant>,
     /// The `keymap.lang` pairs the config installed, so a reload can take them back (#1151).
     config_lmaps: Vec<(char, char)>,
     /// Where each option's value came from, for `:verbose set opt?` (#614).
@@ -446,6 +454,7 @@ impl Session {
             folds: HashMap::new(),
             fold_anchors: HashMap::new(),
             fold_rev: HashMap::new(),
+            fold_counts: crate::cache::Counters::default(),
             meta_tail: None,
             macros: crate::keys::MacroState::new(),
             macro_undo: None,
@@ -468,6 +477,8 @@ impl Session {
             screen_want: None,
             scroll_valid: None,
             image_rows: crate::highlight::IMAGE_PLACEHOLDER_ROWS,
+            painter_caches: Vec::new(),
+            caches_logged: None,
             config_lmaps: Vec::new(),
             opt_sources: HashMap::new(),
             ex_verbose: false,
@@ -514,6 +525,8 @@ mod editing;
 mod emacs_files;
 mod event_loop;
 pub(crate) use event_loop::run;
+#[cfg(test)]
+mod cache_tests;
 #[cfg(test)]
 mod config_defaults_tests;
 mod ex_exec;

@@ -398,6 +398,12 @@ impl Headless {
         golden(&painted.screen, painted.caret, size)
     }
 
+    /// The session itself, for a test that reads its caches (RFC-0039 R3's differential test).
+    #[cfg(test)]
+    pub(crate) fn session(&self) -> &Session {
+        &self.s
+    }
+
     /// The focused window's first line (0-based).
     #[must_use]
     pub fn topline(&self) -> usize {

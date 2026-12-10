@@ -43,15 +43,15 @@ related:
 > and keeps them in a distinct namespace (e.g. `DR-SPEC-1` vs the unrelated `SPEC-1` anti-pattern). Schema
 > and update rules: [design-requirements-registry.md](design-requirements-registry.md).
 
-## Status summary (verified against code, 2026-10-05)
+## Status summary (counted from the registry, 2026-12-11)
 
 | | done | partial | todo | total |
 |---|---|---|---|---|
-| P0 | 4 | 10 | 0 | 14 |
-| P1 | 9 | 36 | 2 | 47 |
-| P2 | 8 | 29 | 10 | 47 |
+| P0 | 6 | 8 | 0 | 14 |
+| P1 | 13 | 32 | 2 | 47 |
+| P2 | 10 | 29 | 8 | 47 |
 | P3 | 0 | 2 | 1 | 3 |
-| **all** | **21** | **77** | **13** | **111** |
+| **all** | **29** | **71** | **11** | **111** |
 
 Most requirements are *partial*: designed in `docs/design/`, `spec/` or an RFC, but not yet implemented or
 enforced. The done set is concentrated in spec discipline (§1), determinism/replay (§4), and product scope

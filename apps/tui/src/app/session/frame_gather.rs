@@ -252,7 +252,7 @@ impl Session {
         shown: &[DocumentId],
         image_rows: u16,
     ) -> Vec<Vec<highlight::Span>> {
-        let (revision, snapshot, rects) = (frame.doc.revision(), frame.doc.bytes(), &frame.rects);
+        let (revision, rects) = (frame.doc.revision(), &frame.rects);
         let focused_id = self.ed.ws.focused_buffer();
         let ws = &self.ed.ws;
         // Highlight only the VISIBLE byte ranges of each buffer (F-015 #3): the viewports of the windows
@@ -271,10 +271,10 @@ impl Session {
                 plain_spans.push(Vec::new());
                 continue;
             };
-            let (rev, bytes): (_, &[u8]) = if id == focused_id {
-                (revision, snapshot)
+            let (rev, text) = if id == focused_id {
+                (revision, frame.doc.text_arc())
             } else {
-                (pdoc.revision(), pdoc.bytes())
+                (pdoc.revision(), pdoc.text_arc())
             };
             let own_idx;
             let idx = if id == focused_id {
@@ -289,7 +289,7 @@ impl Session {
             if let Some(h) = self.highlighters.get_mut(&id) {
                 // F-031 3b-2b: reserve taller image blocks on a graphics-capable terminal.
                 h.set_image_rows(image_rows);
-                h.refresh(rev, bytes, &ranges);
+                h.refresh(rev, &text, &ranges);
                 plain_spans.push(Vec::new());
                 continue;
             }
@@ -494,8 +494,7 @@ impl Session {
     /// again: conceal can make the first pass scroll further than the window needs (#2087).
     pub(super) fn pane_virt_rows(
         &mut self,
-        revision: ruse_core::Revision,
-        snapshot: &[u8],
+        doc: &ruse_core::DocumentSnapshot,
         rects: &[Rect],
         panes: &mut [PaneFrame],
         before: &[usize],
@@ -514,10 +513,10 @@ impl Session {
             let Some(h) = self.highlighters.get_mut(&id).filter(|h| h.has_blocks()) else {
                 continue;
             };
-            let (rev, bytes): (_, &[u8]) = if id == focused {
-                (revision, snapshot)
+            let (rev, text) = if id == focused {
+                (doc.revision(), doc.text_arc())
             } else {
-                (p.doc.revision(), p.doc.bytes())
+                (p.doc.revision(), p.doc.text_arc())
             };
             let own_idx;
             let idx = if id == focused {
@@ -533,7 +532,7 @@ impl Session {
             push_visible_ranges(&mut ranges, ws, rects, idx, panes, id, Some(before));
             let ranges = merge_ranges(ranges);
             h.set_image_rows(self.image_rows);
-            h.refresh(rev, bytes, &ranges);
+            h.refresh(rev, &text, &ranges);
             let (rows, conceal) = row_decor(h, self.ui_opts.conceal);
             if rows.is_empty() && conceal.is_empty() {
                 continue;
@@ -562,7 +561,7 @@ impl Session {
             focused,
         );
         if let Some(h) = self.highlighters.get_mut(&focused) {
-            h.refresh(frame.doc.revision(), frame.doc.bytes(), &ranges);
+            h.refresh(frame.doc.revision(), &frame.doc.text_arc(), &ranges);
         }
     }
 }

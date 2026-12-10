@@ -24,6 +24,19 @@ fn line_indent_level(line: &[u8], tabstop: impl Into<ruse_core::Tabs>, shiftwidt
     cols / shiftwidth.max(1)
 }
 
+/// Every input a View's indent folds are computed from besides the text itself: the C4 cache key
+/// (RFC-0039 R3, query-and-snapshot.md §8). The buffer and its revision stand for the text; `tabs`
+/// (`'tabstop'`, `'vartabstop'`) and `sw` (the resolved `'shiftwidth'`) are what
+/// [`compute_indent_folds`] reads, so changing one recomputes the folds without an edit, as nvim's
+/// `foldUpdateAll` does when they are set (#2159).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct IndentKey {
+    pub doc: ruse_core::DocumentId,
+    pub rev: ruse_core::Revision,
+    pub tabs: ruse_core::Tabs,
+    pub sw: usize,
+}
+
 /// Whether a line is IGNORED for indent folding: it is blank (empty or all whitespace) or a `foldignore`
 /// line. Vim's default `foldignore` is `#`, so a line whose first non-blank byte is `#` is ignored too
 /// (nvim-verified: a `#`-leading line takes the surrounding fold level, exactly like a blank). An ignored

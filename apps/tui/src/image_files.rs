@@ -17,6 +17,8 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::time::SystemTime;
 
+use crate::cache::{CacheStats, Counters};
+
 pub use crate::image_format::ImageFormat;
 
 /// The largest image file read (16 MiB), a coarse guard against a runaway file.
@@ -111,12 +113,14 @@ struct Entry {
     bytes: Option<Vec<u8>>,
 }
 
-/// The per-path cache of image reads.
+/// The per-path cache of image reads (inventory row C5, query-and-snapshot.md §8): keyed by the path and
+/// the file's stamp, an entry dropped when its path can no longer be stat'ed.
 #[derive(Default)]
 pub struct ImageFiles {
     entries: HashMap<String, Entry>,
-    /// How many files this cache has opened (for the tests).
-    opens: usize,
+    /// Hits: a lookup whose file is unchanged. Misses: a new or changed file, or one gone. Rebuilds: a
+    /// file opened and read (the tests count them).
+    counts: Counters,
 }
 
 impl ImageFiles {
@@ -145,7 +149,7 @@ impl ImageFiles {
         if let Some(bytes) = entry.bytes.take() {
             return Some(bytes);
         }
-        self.opens += 1;
+        self.counts.rebuild();
         let bytes = read_regular(Path::new(path), MAX_IMAGE_BYTES).ok()?;
         crate::graphics::png_dimensions(&bytes)
             .is_some()
@@ -162,7 +166,27 @@ impl ImageFiles {
     /// How many files this cache has opened.
     #[cfg(test)]
     pub fn opens(&self) -> usize {
-        self.opens
+        usize::try_from(self.counts.rebuilds).unwrap_or(usize::MAX)
+    }
+
+    /// What this cache holds and how its lookups went: an entry per path, and the bytes of its paths and
+    /// of the PNG bytes it still holds (released after each frame).
+    #[must_use]
+    pub fn stats(&self) -> CacheStats {
+        let bytes = self
+            .entries
+            .iter()
+            .map(|(p, e)| {
+                p.capacity()
+                    + std::mem::size_of::<Entry>()
+                    + e.bytes.as_ref().map_or(0, Vec::capacity)
+            })
+            .sum();
+        CacheStats {
+            entries: self.entries.len(),
+            bytes,
+            counts: self.counts,
+        }
     }
 
     /// The entry for `path`, read again when the file changed since the last read. A path that cannot be
@@ -171,18 +195,20 @@ impl ImageFiles {
         let stamp = match Stamp::of(Path::new(path)) {
             Ok(stamp) => stamp,
             Err(fault) => {
+                self.counts.miss();
                 self.entries.remove(path);
                 return Err(fault);
             }
         };
         let stale = self.entries.get(path).is_none_or(|e| e.stamp != stamp);
         if stale {
+            self.counts.miss();
             let (read, bytes) = if !stamp.regular {
                 (Err(ImageFault::NotRegular), None)
             } else if stamp.len > MAX_IMAGE_BYTES {
                 (Err(ImageFault::TooLarge), None)
             } else {
-                self.opens += 1;
+                self.counts.rebuild();
                 match read_regular(Path::new(path), MAX_IMAGE_BYTES) {
                     Ok(bytes) => {
                         let read = crate::image_format::sniff(path, &bytes)
@@ -196,6 +222,8 @@ impl ImageFiles {
             };
             self.entries
                 .insert(path.to_string(), Entry { stamp, read, bytes });
+        } else {
+            self.counts.hit();
         }
         self.entries.get_mut(path).ok_or(ImageFault::Missing)
     }

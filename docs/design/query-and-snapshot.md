@@ -495,6 +495,41 @@ edits, completion imports) and maps each position in O(line) by decoding only th
 ill-formed UTF-8 sequence counts as one UTF-16 unit, matching the U+FFFD in the lossy text sent to the
 server, so bytes on other lines never shift a mapping.
 
+### 8. The cache inventory (RFC-0039 R3, D-080)
+
+Every value the editor derives and keeps between frames is listed here, with what it is computed from,
+what invalidates it and what bounds it. A new cache adds its row in the PR that adds it. Each key names
+every input the value reads (CACHE-002); a value computed from something outside its key is a bug the
+differential test below catches. Every cache is derived, so dropping one is always safe (CACHE-003).
+
+| Row | Cache (owner) | Key: every input it reads | Invalidated by | Bound / pruned | Counted as (`CacheStats`) |
+| --- | --- | --- | --- | --- | --- |
+| L1 | line starts (core, `Document::line_starts`) | the document's text at its revision | any transaction; built lazily on the next read, carried through the last change's edits when the previous starts were built, else scanned | one per document | through C3's row: C3 reads it |
+| — | anchor index (core, `Document::snapshot`) | the anchors at the revision | any change; frozen on the first snapshot after it | one per document | not reported: no production reader yet (#942) |
+| C1 | highlighter per buffer (TUI, `highlight/cache.rs` `CachedHighlight`) | tree: the revision (incremental from the previous tree, the edit found by diffing the kept text, a shared `Arc`, not a copy); spans and image blocks: `(revision, image-block rows, visible ranges)` | a new revision reparses; a new block height or range re-queries | one per highlighted buffer, removed when the buffer is replaced or dropped | hit: same key; miss: the spans re-queried; rebuild: a reparse. Bytes: spans, blocks and ranges (the tree's memory is tree-sitter's) |
+| C2 | search spans (TUI painter, `highlight/search.rs` `CachedSearch`), the focused window's and one per other shown buffer | `(buffer, revision, visible range, pattern, (magic, ignorecase, smartcase))`; the regex by `(pattern, options)` | key mismatch | the per-buffer map pruned to the shown buffers each frame | hit: same key; miss: the range searched again; rebuild: a regex compile |
+| C3 | line index (TUI, `line_index.rs` `LineIndex`, `PaneIndexes`): a view of L1 through the document's snapshot | `(buffer, revision)` | key mismatch takes the new snapshot | the focused buffer's, and one per other shown buffer, pruned each frame | hit: same key; miss and rebuild: a new snapshot (the core carries or scans L1). Bytes: 8 per line |
+| C4 | indent folds per View (TUI session, `fold_rev` → `folds::IndentKey`) | `(buffer, revision, tabs: 'tabstop' + 'vartabstop', resolved 'shiftwidth')` | key mismatch recomputes (an option change too, as nvim's `foldUpdateAll`, #2159); `:set fdm` clears the key | one per View with indent folds; dropped with retired Views | hit: same key; miss and rebuild: a recompute |
+| C5 | image files (TUI painter, `image_files.rs` `ImageFiles`) | the path and the file's stamp (length, modification time, regular) | a stamp change re-reads; a path that cannot be stat'ed drops its entry | an entry per path seen (small); a PNG's bytes released after each frame | hit: unchanged file; miss: new, changed or gone; rebuild: a file read |
+| C6 | diagnostics per buffer (TUI, `lsp_coordinator.rs`) | none: server state, converted against the focused buffer's bytes at arrival (#778, slice 4) | each publish replaces the buffer's set | publishes for an unfocused buffer are dropped (#778) | rebuild: a publish taken in; no lookups |
+
+Not caches: a frame's own fallbacks (a `LineIndex` built inside one frame for a buffer with no held index)
+are dropped with the frame.
+
+**Metrics.** Each cache keeps `cache::Counters` and reports a `cache::CacheStats { entries, bytes, counts }`
+(CACHE-006). `:checkhealth` lists one `cache: <name>` row per cache ([health-check.md](health-check.md)),
+then one `replies: <kind>` row per language-server reply kind with its freshness counts (§3). The
+`cache.stats` debug event logs the same, at most once a minute after a paint
+([stability-and-observability.md](stability-and-observability.md) §4); never the replay trace (D-040, D-041).
+A cache counts from when it was made, so a dropped buffer's highlighter takes its counts with it.
+
+**Differential test** (CACHE-004). `app/session/cache_tests.rs` drives a real session through random edits,
+undos and redos, scrolls, window splits and switches, search patterns, case options and the indent options,
+and after each step checks that every cache answers what a fresh computation from the current document
+answers: the focused and pane line indexes against a scan, the highlighter against a fresh one at its key,
+the search spans against a fresh `CachedSearch`, and each indent View's folds against `compute_indent_folds`.
+C5 reads files, so its stamp rule is tested on its own (`image_files.rs`); C6 is not derived.
+
 ## Failure modes
 
 - **Live-object leakage (the invariant this doc exists to prevent).** Structurally impossible: `Query::Output:
@@ -581,6 +616,8 @@ tracked there.
   dumping revision + ranges is dumping a snapshot.
 - The stale-drop path (§3) emits a counter per consumer (`stale_dropped`, `rebased`, `current`) so
   "diagnostics feel laggy" localizes to *drops* vs *slow producer* vs *coalescing*.
+- Every cache reports its entries, bytes, hits, misses and rebuilds (§8): a `:checkhealth` row each and the
+  rate-limited `cache.stats` event.
 - Per-frame decoration timing per namespace (which provider is near its deadline) is exposed for
   `:debug render-tree`.
 - `INV-STATUS`: C-QUERY reports a per-component health state (e.g. `Degraded` when parse/LSP lag exceeds a
@@ -632,7 +669,10 @@ tracked there.
 3. Done for language-server replies (RFC-0039 slice 2, #972): `Stamped<T>` and the freshness rule in the
    core, every LSP reply kind judged by it. Still to come: the first background consumer (`C-TS`
    tree-sitter) through the scheduler with coalescing/cancellation (RFC-0039 slice 5, with RFC-0038's).
-4. Land `Q-DECO` when the plugin host (`C-PLUGIN`) needs computed decorations — post-MVP, gated with the
+4. Done (RFC-0039 slice 3, #975): the cache inventory (§8), complete keys for the highlighter and the
+   indent folds, `CacheStats` with a `:checkhealth` section and `cache.stats` events, and the
+   cached-equals-fresh property test.
+5. Land `Q-DECO` when the plugin host (`C-PLUGIN`) needs computed decorations — post-MVP, gated with the
    scheduler budgets ([D-018](../../spec/DECISIONS.md)).
 
 No feature flag needed: the read side has no user-visible behavior of its own; it is exercised through
@@ -646,6 +686,8 @@ render, palette, and diagnostics.
 - **Property (INV-ASYNC-ORDER, Q-STALE):** inject out-of-order `Stamped<T>` results under random edit
   interleavings; assert applied state always reflects the highest `base_revision`, raw-offset stales are
   dropped, and anchor-bound results are rebased to correct positions.
+- **Property (CACHE-004):** random edits, undos, scrolls, pattern and option changes through a session;
+  after each step every cache equals a fresh computation (§8, `app/session/cache_tests.rs`).
 - **Property (INV-ANCHOR × snapshot):** diagnostics/decorations placed at rev N and edited to rev N+k land
   at the anchor-correct positions in `get_render_snapshot(N+k)`.
 - **Perf (D-019):** `snapshot()` is O(1) — timing flat across 1 KB … 200 MB documents; `get_render_snapshot`

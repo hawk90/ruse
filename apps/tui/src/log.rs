@@ -357,6 +357,21 @@ pub(crate) fn query_stale_dropped(consumer: &str, reason: &str) {
     tracing::debug!(event = "query.stale_dropped", consumer, reason);
 }
 
+/// `cache.stats`: one cache's size and lookup counts (RFC-0039 R3), by its fixed name (`highlight`,
+/// `search`, `line_index`, `indent_folds`, `image_files`, `lsp_diagnostics`); the counts are since the
+/// cache was made. Logged for every cache at most once a minute, after a paint. Routine, so `debug`.
+pub(crate) fn cache_stats(cache: &str, s: &crate::cache::CacheStats) {
+    tracing::debug!(
+        event = "cache.stats",
+        cache,
+        entries = s.entries,
+        bytes = s.bytes,
+        hits = s.counts.hits,
+        misses = s.counts.misses,
+        rebuilds = s.counts.rebuilds
+    );
+}
+
 /// `degrade`: a feature dropped to a lower level instead of failing (INV-CAP-DEGRADE). `component` is what
 /// degraded (`syntax`, `terminal`, `lsp`, `config` in safe mode), `reason` a fixed word for why, `ext` the file type when it applies.
 pub(crate) fn degrade(component: &str, reason: &str, ext: &str) {
@@ -561,6 +576,10 @@ pub(crate) mod tests {
             lsp_frame_dropped(10, 5);
             degrade("syntax", "parse_failed", "rs");
             config_diagnostic("config.unknown_key");
+            cache_stats(
+                "highlight",
+                &crate::cache::CacheStats::one(64, crate::cache::Counters::default()),
+            );
         });
         for event in [
             "message",
@@ -582,6 +601,7 @@ pub(crate) mod tests {
             "lsp.frame_dropped",
             "degrade",
             "config.diagnostic",
+            "cache.stats",
         ] {
             line(&lines, event);
         }
@@ -601,6 +621,9 @@ pub(crate) mod tests {
         assert!(line(&lines, "save").contains(&format!("doc=\"{}\"", path_id(doc))));
         assert!(line(&lines, "save").contains("ext=\"rs\""));
         assert!(line(&lines, "open.failed").contains("error_kind=\"PermissionDenied\""));
+        assert!(
+            line(&lines, "cache.stats").contains("cache=\"highlight\" entries=1 bytes=64 hits=0")
+        );
     }
 
     #[test]

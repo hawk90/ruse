@@ -85,7 +85,7 @@ impl Session {
             .chain(self.lsp.buffer_ids())
             .chain(self.unnamed_start)
             .chain(self.fold_anchors.values().map(|(d, _)| *d))
-            .chain(self.fold_rev.values().map(|(d, _)| *d))
+            .chain(self.fold_rev.values().map(|k| k.doc))
             .chain(self.sched.lanes().iter().map(|l| l.key.owner()));
         #[cfg(unix)]
         let docs = docs.chain(self.terminals.keys().copied());

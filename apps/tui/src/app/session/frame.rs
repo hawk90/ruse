@@ -49,6 +49,7 @@ impl Session {
             folds,
             fold_anchors,
             fold_rev,
+            fold_counts,
             ..
         } = self;
         let mut vf = super::view_folds::ViewFolds {
@@ -88,13 +89,25 @@ impl Session {
                 // made. A fold that continues one from before keeps its open/closed state (#2081, nvim's
                 // fold structures follow the edit): the old set follows the edit by its line anchors
                 // first. Right after `:set fdm=indent` (no derived set yet) every fold takes the level.
-                if fold_rev.get(&vid) != Some(&(buf, revision)) {
+                // The key names every input of the computation (RFC-0039 R3): an option change
+                // recomputes without an edit, as nvim does (#2159).
+                let key = crate::folds::IndentKey {
+                    doc: buf,
+                    rev: revision,
+                    tabs,
+                    sw,
+                };
+                if fold_rev.get(&vid) == Some(&key) {
+                    fold_counts.hit();
+                } else {
                     let Some(doc) = ws.document(buf) else {
                         continue;
                     };
+                    fold_counts.miss();
+                    fold_counts.rebuild();
                     let mut computed = crate::folds::compute_indent_folds(doc.bytes(), tabs, sw);
                     crate::folds::apply_foldlevel(&mut computed, fdl);
-                    let derived = fold_rev.get(&vid).is_some_and(|(b, _)| *b == buf);
+                    let derived = fold_rev.get(&vid).is_some_and(|k| k.doc == buf);
                     if let (true, Some(old), Some((_, a))) =
                         (derived, folds.get_mut(&vid), fold_anchors.get(&vid))
                     {
@@ -102,7 +115,7 @@ impl Session {
                         crate::folds::carry_closed(old, &mut computed);
                     }
                     folds.insert(vid, computed);
-                    fold_rev.insert(vid, (buf, revision));
+                    fold_rev.insert(vid, key);
                 }
                 // Anchor the derived set at this revision, so the next edit can carry its state.
                 if let Some(fv) = folds.get(&vid) {
@@ -570,7 +583,7 @@ impl Session {
         // for the same range, so the paint's is a cache hit.
         // Every window counts its own buffer's blocks (#1003).
         let tops: Vec<usize> = before.iter().map(|b| b.0).collect();
-        if paints && self.pane_virt_rows(doc.revision(), doc.bytes(), &rects, &mut panes, &tops) {
+        if paints && self.pane_virt_rows(&doc, &rects, &mut panes, &tops) {
             // From where the windows stood: the first pass may have scrolled one too far (#2087).
             for (i, &(top, leftcol, skipcol)) in before.iter().enumerate() {
                 self.ed.ws.set_top(i, top);

@@ -1,18 +1,24 @@
 //! The incremental reparse cache: a [`Highlight`] kept across revisions, with the edit derived by diffing.
 
+use std::sync::Arc;
+
 use ruse_core::Revision;
 use tree_sitter::{InputEdit, Parser, Point, Tree};
+
+use crate::cache::{vec_bytes, CacheStats, Counters};
 
 use super::markdown::markdown_decorations;
 use super::{Highlight, Span, VirtLine, IMAGE_PLACEHOLDER_ROWS};
 
 /// A [`Highlight`] that reparses only when the document revision changes (D-042 win A), and does so
-/// INCREMENTALLY: it keeps the previous parse tree and the bytes it was parsed from, computes the
-/// `InputEdit` between old and new bytes, and lets tree-sitter reuse unchanged subtrees.
+/// INCREMENTALLY: it keeps the previous parse tree and the text it was parsed from (a shared handle on
+/// that revision's bytes, not a copy: RFC-0039 R3), computes the `InputEdit` between old and new bytes,
+/// and lets tree-sitter reuse unchanged subtrees.
 ///
 /// [`Revision`] is a sound cache key: every buffer mutation (apply/undo/redo) strictly advances it, and
 /// nothing else changes the bytes (INV-TXN). So on an unchanged revision — cursor motion, mode changes,
-/// scrolling — no work is done at all.
+/// scrolling — no work is done at all. The spans' key names every input they read (CACHE-002): the
+/// revision, the image-block height and the visible ranges (inventory row C1, query-and-snapshot.md §8).
 pub struct CachedHighlight {
     hl: Highlight,
     /// Markdown uses a tree WALK ([`markdown_decorations`]) instead of the generic highlights query — the
@@ -30,19 +36,27 @@ pub struct CachedHighlight {
     virt_lines: Vec<VirtLine>,
     /// The display height (rows) an image block reserves — tall on a graphics-capable terminal (room for
     /// real pixels), short otherwise (just the alt placeholder). Set by [`Self::set_image_rows`] from the
-    /// pinned graphics capability (F-031 slice 3b-2b); defaults to the placeholder height.
+    /// pinned graphics capability (F-031 slice 3b-2b); defaults to the placeholder height. Part of the
+    /// spans' key.
     image_rows: u16,
     rev: Option<Revision>,
-    /// The `(revision, visible ranges)` the cached spans were computed for. Spans are recomputed when
-    /// EITHER changes — a new edit (revision) or a scroll (visible ranges) — since the query is bounded
-    /// to the viewports. The ranges are disjoint and sorted: the panes on one buffer, merged where they
-    /// overlap or touch (#1003).
-    key: Option<(Revision, Vec<std::ops::Range<usize>>)>,
+    /// The `(revision, image rows, visible ranges)` the cached spans were computed for. Spans are
+    /// recomputed when ANY changes — a new edit (revision), a new block height, or a scroll (visible
+    /// ranges) — since the query is bounded to the viewports. The ranges are disjoint and sorted: the
+    /// panes on one buffer, merged where they overlap or touch (#1003).
+    key: Option<SpansKey>,
     tree: Option<Tree>,
-    /// The bytes of the last parse, kept so the next edit's `InputEdit` can be derived by diffing.
-    src: Vec<u8>,
+    /// The text of the last parse, kept so the next edit's `InputEdit` can be derived by diffing. A
+    /// shared handle on the document's bytes at that revision: it pins one older revision between an edit
+    /// and the next refresh, and costs no copy.
+    src: Arc<Vec<u8>>,
     spans: Vec<Span>,
+    /// Hits: a refresh at the same key. Misses: the spans recomputed. Rebuilds: a reparse.
+    counts: Counters,
 }
+
+/// The inputs the cached spans were computed from: revision, image-block rows and visible ranges.
+type SpansKey = (Revision, u16, Vec<std::ops::Range<usize>>);
 
 impl CachedHighlight {
     /// A cached highlighter for the file extension `ext`, or `None` if unsupported.
@@ -68,8 +82,9 @@ impl CachedHighlight {
             rev: None,
             key: None,
             tree: None,
-            src: Vec::new(),
+            src: Arc::default(),
             spans: Vec::new(),
+            counts: Counters::default(),
         })
     }
 
@@ -82,7 +97,7 @@ impl CachedHighlight {
         self.rev = None;
         self.key = None;
         self.tree = None;
-        self.src.clear();
+        self.src = Arc::default();
         self.spans.clear();
     }
 
@@ -100,7 +115,7 @@ impl CachedHighlight {
     /// changed is not reparsed). For the Python indenter's string and comment lookups (#1205).
     pub fn tree_matching(&self, src: &[u8]) -> Option<Tree> {
         let mut tree = self.tree.clone()?;
-        if self.src != src {
+        if self.src.as_slice() != src {
             if let Some(edit) = input_edit(&self.src, src) {
                 tree.edit(&edit);
             }
@@ -108,19 +123,45 @@ impl CachedHighlight {
         Some(tree)
     }
 
+    /// [`Self::refresh`] over one range of `src`, for tests and benches that hold bytes, not a document:
+    /// the bytes are copied into a shared handle (the frame passes the document's own).
     pub fn spans(&mut self, rev: Revision, src: &[u8], visible: std::ops::Range<usize>) -> &[Span] {
-        self.refresh(rev, src, std::slice::from_ref(&visible));
+        self.refresh(rev, &Arc::new(src.to_vec()), std::slice::from_ref(&visible));
         &self.spans
     }
 
-    /// Bring the cached spans and blocks up to date for the document at `rev` over the disjoint, sorted
-    /// byte `ranges` its panes show (#1003): the tree is reparsed only on a revision change, and the query
-    /// re-runs only when the ranges or the revision moved. Each range is queried alone and its spans
-    /// clipped to it, so a long span of one range (a block comment) never covers another range's faces.
-    /// Read the result with [`Self::current`], which borrows immutably, so several buffers' highlighters
-    /// can be read together for one frame.
-    pub fn refresh(&mut self, rev: Revision, src: &[u8], ranges: &[std::ops::Range<usize>]) {
-        self.recompute(rev, src, ranges);
+    /// Bring the cached spans and blocks up to date for the document at `rev`, whose bytes are `text`,
+    /// over the disjoint, sorted byte `ranges` its panes show (#1003): the tree is reparsed only on a
+    /// revision change, and the query re-runs only when the ranges, the image-block height or the
+    /// revision moved. Each range is queried alone and its spans clipped to it, so a long span of one
+    /// range (a block comment) never covers another range's faces. Read the result with
+    /// [`Self::current`], which borrows immutably, so several buffers' highlighters can be read together
+    /// for one frame.
+    pub fn refresh(
+        &mut self,
+        rev: Revision,
+        text: &Arc<Vec<u8>>,
+        ranges: &[std::ops::Range<usize>],
+    ) {
+        self.recompute(rev, text, ranges);
+    }
+
+    /// What this highlighter holds and how its refreshes went (inventory row C1). The bytes are the spans
+    /// and blocks it keeps; the parse tree's memory is tree-sitter's and not exposed, and the kept text is
+    /// the document's own while it is current.
+    #[must_use]
+    pub fn stats(&self) -> CacheStats {
+        let ranges = self.key.as_ref().map_or(0, |(_, _, r)| vec_bytes(r));
+        CacheStats::one(
+            vec_bytes(&self.spans) + vec_bytes(&self.virt_lines) + ranges,
+            self.counts,
+        )
+    }
+
+    /// The key of the cached spans, `(revision, image rows, ranges)`, for the differential test.
+    #[cfg(test)]
+    pub(crate) fn key(&self) -> Option<&SpansKey> {
+        self.key.as_ref()
     }
 
     /// The spans and blocks of the last [`Self::refresh`].
@@ -137,13 +178,10 @@ impl CachedHighlight {
     }
 
     /// Set the reserved display height for image blocks (F-031 slice 3b-2b). A graphics-capable terminal
-    /// wants room for real pixels; a plain one only needs the short alt placeholder. Invalidates the cache
-    /// so the next `spans` call re-emits blocks at the new height.
+    /// wants room for real pixels; a plain one only needs the short alt placeholder. The height is part of
+    /// the spans' key, so the next refresh re-emits blocks at a new one.
     pub fn set_image_rows(&mut self, rows: u16) {
-        if rows != self.image_rows {
-            self.image_rows = rows.max(1);
-            self.key = None;
-        }
+        self.image_rows = rows.max(1);
     }
 
     /// Spans PLUS the virtual-line blocks (F-031 slice 3a: Markdown image placeholders) for the same
@@ -154,19 +192,23 @@ impl CachedHighlight {
         src: &[u8],
         visible: std::ops::Range<usize>,
     ) -> (&[Span], &[VirtLine]) {
-        self.refresh(rev, src, std::slice::from_ref(&visible));
+        self.refresh(rev, &Arc::new(src.to_vec()), std::slice::from_ref(&visible));
         self.current()
     }
 
     /// Reparse (incrementally) if needed and refresh the cached spans + virt_lines for `(rev, ranges)`.
-    fn recompute(&mut self, rev: Revision, src: &[u8], ranges: &[std::ops::Range<usize>]) {
+    fn recompute(&mut self, rev: Revision, text: &Arc<Vec<u8>>, ranges: &[std::ops::Range<usize>]) {
+        let rows = self.image_rows;
         if self
             .key
             .as_ref()
-            .is_some_and(|(r, k)| *r == rev && k.as_slice() == ranges)
+            .is_some_and(|(r, h, k)| *r == rev && *h == rows && k.as_slice() == ranges)
         {
+            self.counts.hit();
             return;
         }
+        self.counts.miss();
+        let src = text.as_slice();
         self.spans.clear();
         self.virt_lines.clear();
         // Org is a pure line scanner — no tree-sitter parse (F-031 slice 4). Short-circuit before the tree.
@@ -176,7 +218,7 @@ impl CachedHighlight {
                 push_clipped(&mut self.spans, spans, visible);
                 self.virt_lines.extend(virt);
             }
-            self.key = Some((rev, ranges.to_vec()));
+            self.key = Some((rev, rows, ranges.to_vec()));
             return;
         }
         if self.rev != Some(rev) {
@@ -188,13 +230,13 @@ impl CachedHighlight {
                 }
             }
             let had_tree = self.tree.is_some() || self.rev.is_none();
+            self.counts.rebuild();
             self.tree = self.hl.parser.parse(src, self.tree.as_ref());
             // No tree means no highlighting until a parse succeeds again: logged when it starts.
             if self.tree.is_none() && had_tree {
                 crate::log::degrade("syntax", "parse_failed", "");
             }
-            self.src.clear();
-            self.src.extend_from_slice(src);
+            self.src = Arc::clone(text);
             self.rev = Some(rev);
         }
         for visible in ranges {
@@ -228,7 +270,7 @@ impl CachedHighlight {
                 }
             }
         }
-        self.key = Some((rev, ranges.to_vec()));
+        self.key = Some((rev, rows, ranges.to_vec()));
     }
 }
 

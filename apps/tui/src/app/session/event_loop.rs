@@ -575,7 +575,21 @@ impl Painter {
             self.image_files.release();
             sent?;
         }
+        s.log_caches(self.cache_report());
         Ok(())
+    }
+
+    /// The stats of the caches the painter keeps (RFC-0039 R3): the search spans of the focused pane and
+    /// of each other shown buffer (C2), and the image files (C5).
+    fn cache_report(&self) -> crate::cache::Report {
+        let mut search = self.cached_search.stats();
+        search.add(crate::cache::CacheStats::sum(
+            self.doc_search.values().map(highlight::CachedSearch::stats),
+        ));
+        vec![
+            ("search", search),
+            ("image_files", self.image_files.stats()),
+        ]
     }
 
     /// Suspend through the guard (#988). The inline images go first, so none is left over the shell, and

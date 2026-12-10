@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use ruse_core::{DocumentId, Revision, SplitDir, ViewId, Workspace};
+use ruse_core::{DocumentId, SplitDir, ViewId, Workspace};
 
 use crate::app::dispatch::Files;
 use crate::folds::{Anchored, Fold};
@@ -26,7 +26,7 @@ pub(super) enum Replace {
 pub(super) struct ViewFolds<'a> {
     pub(super) folds: &'a mut HashMap<ViewId, Vec<Fold>>,
     pub(super) anchors: &'a mut HashMap<ViewId, (DocumentId, Anchored)>,
-    pub(super) rev: &'a mut HashMap<ViewId, (DocumentId, Revision)>,
+    pub(super) rev: &'a mut HashMap<ViewId, crate::folds::IndentKey>,
 }
 
 impl ViewFolds<'_> {
@@ -138,7 +138,7 @@ impl ViewFolds<'_> {
             .chain(
                 self.rev
                     .iter()
-                    .filter(|(_, (d, _))| *d == doc)
+                    .filter(|(_, k)| k.doc == doc)
                     .map(|(v, _)| *v),
             )
             .collect();
