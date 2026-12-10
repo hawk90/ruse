@@ -136,7 +136,7 @@ pub(super) fn plan_join(
     // nvim's `do_join` marks (#1302): `'[` where the first line ended, `']` past the joined line's end
     // (`sumsize`), and `'.` at column 0 of the line after it: the `del_lines` of the joined lines calls
     // `changed_lines` last, so `'.` is past the buffer's end when the join reached the last line.
-    let top = crate::pos::raw::line_of(b, first_ls);
+    let top = st.doc.line_of(BytePos(first_ls));
     Plan {
         op_marks: Some(OpMarks {
             start: MarkAt::new(top, MarkCol::Byte(first_len)),
@@ -565,10 +565,10 @@ pub(super) fn plan_shift_times(
     // nvim's `op_shift` marks the lines whatever it changed (#1302): `'[` on the first line (at column 0
     // here; the callers move it to where the operator started, `start_col_at`), `']` on the last line's last
     // byte, `'.` at column 0 of the first line (`changed_lines`).
-    let top = crate::pos::raw::line_of(b, first_ls);
+    let top = st.doc.line_of(BytePos(first_ls));
     let op_marks = Some(OpMarks {
         start: MarkAt::new(top, MarkCol::Byte(0)),
-        end: MarkAt::new(crate::pos::raw::line_of(b, last_ls), MarkCol::LastByte),
+        end: MarkAt::new(st.doc.line_of(BytePos(last_ls)), MarkCol::LastByte),
         dot: MarkAt::new(top, MarkCol::Byte(0)),
     });
     if edits.is_empty() {

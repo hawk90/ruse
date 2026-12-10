@@ -497,7 +497,7 @@ fn enter_normal(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint) -> Plan
                 // The session's change marks end where the blanks went: nvim's `'[` and `']` are on the
                 // insert's start and end as `stop_insert` left them (#1302), not on the old caret.
                 let at = |p: usize| {
-                    let (line, col) = super::op_marks::line_col(b, p);
+                    let (line, col) = super::op_marks::line_col(&st.doc, p);
                     MarkAt::new(line, MarkCol::Byte(col))
                 };
                 let start = st.view.insert_start.map_or(cut, |s| s.min(cut));

@@ -17,7 +17,35 @@
 
 use crate::edit::EditList;
 use crate::pos::count_newlines;
-use crate::pos::raw::{line_of, line_start};
+use crate::pos::raw::line_start;
+
+/// A text and where its lines start ([`crate::Document::line_starts`]): an undo step's line math reads
+/// the starts instead of counting newlines from byte 0 (RFC-0042 R1).
+#[derive(Clone, Copy)]
+pub(crate) struct Lined<'a> {
+    pub(crate) text: &'a [u8],
+    pub(crate) starts: &'a [usize],
+}
+
+impl Lined<'_> {
+    /// The 0-based line of `at` (clamped to the text).
+    pub(crate) fn line_of(&self, at: usize) -> usize {
+        let at = at.min(self.text.len());
+        self.starts.partition_point(|&s| s <= at) - 1
+    }
+
+    /// Where 0-based line `n` starts, or the text's length when it has fewer lines.
+    fn nth_line_start(&self, n: usize) -> usize {
+        self.starts.get(n).copied().unwrap_or(self.text.len())
+    }
+
+    /// The 0-based line and byte column of `offset` (clamped to the text).
+    pub(crate) fn line_col(&self, offset: usize) -> (usize, usize) {
+        let offset = offset.min(self.text.len());
+        let line = self.line_of(offset);
+        (line, offset - self.starts[line])
+    }
+}
 
 /// One Vim-style undo entry, in the coordinates of the text AFTER its list was applied.
 pub(crate) struct Entry {
@@ -112,7 +140,7 @@ impl Entries {
     }
 
     /// Append what `list`, which turned `old` into `new`, contributes as `shape` says.
-    pub(crate) fn push(&mut self, old: &[u8], new: &[u8], list: &EditList, shape: UndoEntry) {
+    pub(crate) fn push(&mut self, old: Lined, new: Lined, list: &EditList, shape: UndoEntry) {
         if shape != UndoEntry::Covered {
             let first = self.list.len();
             entries(old, new, list, shape, &mut self.list);
@@ -131,7 +159,15 @@ impl Entries {
             }
             return;
         }
-        let grown = count_newlines(new) as isize - count_newlines(old) as isize;
+        // The lines the list added: what its inserts hold less what its deletes took.
+        let grown: isize = list
+            .edits()
+            .iter()
+            .map(|e| {
+                count_newlines(&e.ins) as isize
+                    - count_newlines(&old.text[e.pos.0..e.end().0]) as isize
+            })
+            .sum();
         if !self.forward {
             self.pending += grown;
         } else if let Some(e) = self.list.last_mut() {
@@ -165,8 +201,8 @@ pub(crate) fn joins_lines(old: &[u8], list: &EditList) -> bool {
 /// Append the entries one applied list contributes: `list` turned `old` into `new`, its edits making
 /// entries as `shape` says.
 pub(crate) fn entries(
-    old: &[u8],
-    new: &[u8],
+    old: Lined,
+    new: Lined,
     list: &EditList,
     shape: UndoEntry,
     out: &mut Vec<Entry>,
@@ -187,10 +223,10 @@ pub(crate) fn entries(
         let newsize = end - top;
         let oldsize = newsize.saturating_add_signed(-grown);
         let same = same_lines(
-            old,
-            nth_line_start(old, top),
-            new,
-            nth_line_start(new, top),
+            old.text,
+            old.nth_line_start(top),
+            new.text,
+            new.nth_line_start(top),
             oldsize.min(newsize),
         );
         out.truncate(first);
@@ -203,22 +239,12 @@ pub(crate) fn entries(
     }
 }
 
-/// The byte offset of 0-based line `n` in `text`, or its length when it has fewer lines.
-fn nth_line_start(text: &[u8], n: usize) -> usize {
-    if n == 0 {
-        return 0;
-    }
-    text.iter()
-        .enumerate()
-        .filter(|&(_, &c)| c == b'\n')
-        .nth(n - 1)
-        .map_or(text.len(), |(i, _)| i + 1)
-}
-
 /// Append one entry per edit of `list`, which turned `old` into `new`.
-fn edit_entries(old: &[u8], new: &[u8], list: &EditList, out: &mut Vec<Entry>) {
-    let mut scan = 0;
-    let mut old_line = 0;
+fn edit_entries(old: Lined, new: Lined, list: &EditList, out: &mut Vec<Entry>) {
+    // The first edit's line from the index; the later ones count on from it.
+    let mut scan = list.edits().first().map_or(0, |e| e.pos.0);
+    let mut old_line = old.line_of(scan);
+    let (old, new) = (old.text, new.text);
     let mut byte_delta: isize = 0;
     let mut line_delta: isize = 0;
     for e in list.edits() {
@@ -390,14 +416,9 @@ pub(crate) fn place(
     }
 }
 
-/// `offset` in `text` as a 0-based (line, byte column).
-pub(crate) fn line_col(text: &[u8], offset: usize) -> (usize, usize) {
-    let offset = offset.min(text.len());
-    (line_of(text, offset), offset - line_start(text, offset))
-}
-
 /// Vim's line count: a final `\n` ends the last line rather than starting another.
-pub(crate) fn line_count(text: &[u8]) -> usize {
+#[cfg(test)]
+fn line_count(text: &[u8]) -> usize {
     let n = count_newlines(text) + 1;
     if text.last() == Some(&b'\n') {
         n - 1
@@ -412,6 +433,56 @@ mod tests {
     use crate::edit::Edit;
     use crate::pos::BytePos;
 
+    fn starts(text: &[u8]) -> Vec<usize> {
+        std::iter::once(0)
+            .chain(
+                text.iter()
+                    .enumerate()
+                    .filter(|&(_, &c)| c == b'\n')
+                    .map(|(i, _)| i + 1),
+            )
+            .collect()
+    }
+
+    /// [`entries`] with the line starts scanned.
+    fn entries_of(old: &[u8], new: &[u8], list: &EditList, shape: UndoEntry, out: &mut Vec<Entry>) {
+        let (so, sn) = (starts(old), starts(new));
+        let old = Lined {
+            text: old,
+            starts: &so,
+        };
+        entries(
+            old,
+            Lined {
+                text: new,
+                starts: &sn,
+            },
+            list,
+            shape,
+            out,
+        );
+    }
+
+    impl Entries {
+        /// [`Entries::push`] with the line starts scanned.
+        fn push_of(&mut self, old: &[u8], new: &[u8], list: &EditList, shape: UndoEntry) {
+            let (so, sn) = (starts(old), starts(new));
+            let old = Lined {
+                text: old,
+                starts: &so,
+            };
+            self.push(
+                old,
+                Lined {
+                    text: new,
+                    starts: &sn,
+                },
+                list,
+                shape,
+            );
+        }
+    }
+
     fn run(old: &str, edits: Vec<Edit>) -> Vec<(usize, usize, usize)> {
         run_as(old, edits, UndoEntry::PerEdit)
     }
@@ -420,7 +491,7 @@ mod tests {
         let list = EditList::new(edits).expect("disjoint");
         let new = list.apply_to(old.as_bytes());
         let mut out = Vec::new();
-        entries(old.as_bytes(), &new, &list, shape, &mut out);
+        entries_of(old.as_bytes(), &new, &list, shape, &mut out);
         out.iter().map(|e| (e.top, e.newsize, e.same)).collect()
     }
 
@@ -469,7 +540,7 @@ mod tests {
         let list = EditList::new(x()).expect("disjoint");
         let new = list.apply_to(b"ab\ncd\nef\ngh");
         let mut out = Vec::new();
-        entries(b"ab\ncd\nef\ngh", &new, &list, UndoEntry::One, &mut out);
+        entries_of(b"ab\ncd\nef\ngh", &new, &list, UndoEntry::One, &mut out);
         assert_eq!(change_marks(&out, 4, 4).last_change_line, Some(1));
     }
 
@@ -548,7 +619,7 @@ mod tests {
         for (old, e, shape) in &lists {
             let list = EditList::new(vec![e.clone()]).expect("one edit");
             let new = list.apply_to(old.as_bytes());
-            redo.push(old.as_bytes(), &new, &list, *shape);
+            redo.push_of(old.as_bytes(), &new, &list, *shape);
         }
         let got: Vec<_> = redo
             .list
@@ -566,7 +637,7 @@ mod tests {
             let list = EditList::new(vec![e.clone()]).expect("one edit");
             let inverse = list.inverse(old.as_bytes());
             let new = inverse.apply_to(&text);
-            undo.push(&text, &new, &inverse, *shape);
+            undo.push_of(&text, &new, &inverse, *shape);
             text = new;
         }
         assert_eq!(text, b"abcd\n");
@@ -691,7 +762,7 @@ mod tests {
             let edits = (0..3).map(|l| Edit::replace(BytePos(4 * l), 1, b"a".to_vec()));
             let list = EditList::new(edits.collect()).expect("three edits");
             let mut entries = Entries::new(forward);
-            entries.push(old.as_bytes(), new.as_bytes(), &list, UndoEntry::PerEdit);
+            entries.push_of(old.as_bytes(), new.as_bytes(), &list, UndoEntry::PerEdit);
             entries.marks(3, 3)
         };
         let undo = undo_list(false);
@@ -744,8 +815,8 @@ mod tests {
             let list = EditList::new(edits).expect("one edit per row: disjoint");
             let new = list.apply_to(&old);
             let (mut one, mut per) = (Vec::new(), Vec::new());
-            entries(&old, &new, &list, UndoEntry::One, &mut one);
-            entries(&old, &new, &list, UndoEntry::PerEdit, &mut per);
+            entries_of(&old, &new, &list, UndoEntry::One, &mut one);
+            entries_of(&old, &new, &list, UndoEntry::PerEdit, &mut per);
             proptest::prop_assert_eq!(one.len(), 1);
             let e = &one[0];
             proptest::prop_assert_eq!((e.top, e.oldsize, e.newsize), (first, last - first + 1, last - first + 1));

@@ -319,7 +319,7 @@ fn plan_selection_span(
             // A Visual area is inclusive: `']` on its last char's last byte (#1613). A `$` area reaches
             // past the line's end, where nvim's `decl` of the end puts `']` on the last char's first byte.
             (!line && st.view.curswant != MAXCOL)
-                .then(|| inclusive_yank_marks(b, (s, e)))
+                .then(|| inclusive_yank_marks(&st.doc, (s, e)))
                 .flatten(),
         ),
         OpKind::Delete if s < e => {
@@ -330,7 +330,7 @@ fn plan_selection_span(
                 SelectKind::Charwise
             };
             let start = visual_op_start(b, anchor, cur, kind, st.view.redo_visual);
-            let marks = delete_marks(b, s, e, line, start);
+            let marks = delete_marks(&st.doc, s, e, line, start);
             // A linewise delete keeps the wanted column on the line that moves up under the cursor (nvim's
             // `nostartofline`: `lVjd` lands on column 1); `at_col` clamps it to that line's end.
             // Lines through the end of the buffer also take the newline before them (no blank line is left

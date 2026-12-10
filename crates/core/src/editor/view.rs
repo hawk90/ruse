@@ -409,7 +409,8 @@ impl View {
     /// `'textwidth'` (79 when unset) columns of it; every change then moves the newest entry to `pos`. So
     /// typing a word, or `xxx`, leaves one entry. The list is bounded to [`MAX_CHANGES`] (oldest dropped).
     /// Resets the `g;`/`g,` cursor past the newest entry.
-    pub(super) fn push_change(&mut self, b: &[u8], pos: usize, new_step: bool) {
+    /// The lines come from the document's line index, not a count from byte 0 (RFC-0042 R1).
+    pub(super) fn push_change(&mut self, doc: &crate::Document, pos: usize, new_step: bool) {
         if self.keep_jumps {
             return;
         }
@@ -417,9 +418,8 @@ impl View {
         self.new_change |= new_step;
         if self.new_change || self.changes.is_empty() {
             let line_col = |p: usize| {
-                let p = p.min(b.len());
-                let ls = line_start(b, p);
-                (crate::pos::raw::line_of(b, p), p - ls)
+                let line = doc.line_of(BytePos(p.min(doc.len())));
+                (line, p.min(doc.len()) - doc.nth_line_start(line).0)
             };
             let add = self.changes.last().is_none_or(|&last| {
                 let ((line, col), (l, c)) = (line_col(pos), line_col(last));

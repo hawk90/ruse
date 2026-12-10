@@ -907,6 +907,7 @@ normal 3Jx
 normal 3Zqjx
 normal 3rzx
 normal 4Gzf8jgg
+normal 5x
 normal <C-v><C-v>j
 normal >>
 normal @a
@@ -987,6 +988,7 @@ normal x
 normal xjx
 normal xwx
 normal xx
+normal xxPdd
 normal x|x
 normal zZjx
 normal!

@@ -105,11 +105,9 @@ impl NormalReport {
         ws: &ruse_core::Workspace,
     ) -> Option<NormalReport> {
         use ruse_core::{MarkOp, OpKind, SearchOp, VisualOp};
-        let delta = || {
-            Some(NormalReport::Delta(crate::app::dispatch::line_count(
-                ws.focused().doc.bytes(),
-            )))
-        };
+        // Line counts and lines come from the core's line index: a newline count of the buffer here ran
+        // before and after every edit (RFC-0042 R1).
+        let delta = || Some(NormalReport::Delta(ws.focused().doc.buffer_lines()));
         let yank = || Some(NormalReport::Yank(ws.focused().view.pending_register()));
         let shift = |left, amount| {
             Some(NormalReport::Shift {
@@ -121,9 +119,8 @@ impl NormalReport {
         // `{count}>>`: the count's lines from the cursor's, as far as the buffer goes.
         let count_lines = |n: u32| {
             let pane = ws.focused();
-            let b = pane.doc.bytes();
-            let cur = ruse_core::pos::line_of(b, pane.view.cursor());
-            let total = crate::app::dispatch::line_count(b);
+            let cur = pane.doc.line_of(pane.view.cursor());
+            let total = pane.doc.buffer_lines();
             (n.max(1) as usize).min(total.saturating_sub(cur))
         };
         match cmd {
@@ -194,10 +191,7 @@ impl NormalReport {
         // The lines the `[`..`]` marks of the yank or shift span.
         let marked = || {
             let (s, e) = (pane.view.change_mark_start()?, pane.view.change_mark_end()?);
-            let (s, e) = (
-                ruse_core::pos::line_of(bytes, s),
-                ruse_core::pos::line_of(bytes, e),
-            );
+            let (s, e) = (pane.doc.line_of(s), pane.doc.line_of(e));
             Some(e.saturating_sub(s) + 1)
         };
         let msg = match self {
@@ -206,9 +200,7 @@ impl NormalReport {
                 status.echo("--No lines in buffer--");
                 return;
             }
-            NormalReport::Delta(before) => {
-                line_delta(before, crate::app::dispatch::line_count(bytes), report)
-            }
+            NormalReport::Delta(before) => line_delta(before, pane.doc.buffer_lines(), report),
             NormalReport::Yank(reg) => {
                 let yanked_reg = ws.registers().get(reg.map(|c| c.to_ascii_lowercase()));
                 let kind = yanked_reg.kind();

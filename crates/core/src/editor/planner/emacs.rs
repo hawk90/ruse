@@ -213,7 +213,7 @@ fn plan_kill(st: &EditorState, b: &[u8], cur: usize, hint: GroupHint, cmd: &Comm
 fn emacs_yank(st: &EditorState, b: &[u8], cur: usize, count: u32) -> Plan {
     let mut p = paste(
         b,
-        cur,
+        (cur, st.doc.line_of(crate::BytePos(cur))),
         st.view.mode,
         st.view.registers.get(st.view.pending_register),
         false,

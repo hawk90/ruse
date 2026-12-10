@@ -119,3 +119,7 @@ harness = false
 [[bench]]
 name = "sched_latency"
 harness = false
+
+[[bench]]
+name = "large_edit"
+harness = false

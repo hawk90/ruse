@@ -299,7 +299,7 @@ fn plan_search_object(
                     set_register: Some(RegWrite::Yank(reg, (s, e))),
                     ..nop(s, st.view.mode)
                 },
-                super::op_marks::inclusive_yank_marks(b, (s, e)),
+                super::op_marks::inclusive_yank_marks(&st.doc, (s, e)),
             )
         }
         // `gUgn`, `>gn`, `gqgn`, ...: the shared span-operator planner over the match.

@@ -144,7 +144,7 @@ pub fn commit(st: &mut EditorState, plan: Plan) -> Vec<Effect> {
     // which is also the `` `. `` mark. Motions/undo/g;/g, don't push. Snapped below with the other offsets.
     // An operator with its own marks (`OpMarks`) records its `'.` instead, and a no-op one still makes a
     // change there: nvim's operator began an undo step (`u_save`) and called `changed_lines` (#1302).
-    let op_marks = plan.op_marks.map(|m| resolve_op_marks(st.doc.bytes(), m));
+    let op_marks = plan.op_marks.map(|m| resolve_op_marks(&st.doc, m));
     // A yank's marks are only `'[` `']`: it changes nothing. A no-op `<Esc>` ending a block insert stays in
     // the insert's undo step, as nvim's `block_insert` saves into it.
     let yank = matches!(plan.set_register, Some(RegWrite::Yank(..)));
@@ -159,7 +159,7 @@ pub fn commit(st: &mut EditorState, plan: Plan) -> Vec<Effect> {
             _ => st.view.cursor,
         };
         let dot = op_marks.map_or(at, |(_, _, dot)| dot);
-        st.view.push_change(st.doc.bytes(), dot, new_step);
+        st.view.push_change(&st.doc, dot, new_step);
         let b = st.doc.bytes();
         st.view.dot_past_end |= op_marks.is_some() && !st.view.keep_jumps && past_last_line(b, dot);
     }
@@ -375,12 +375,12 @@ fn set_change_marks(
     // change-list entry, without starting a new one) at column 0 of the top line of the last entry they
     // re-applied: nvim's `u_undoredo` and `changed_lines` (#1168).
     if let Some(m) = undo_marks {
-        let b = st.doc.bytes();
-        st.view.change_start = Some(Mark::at(crate::pos::raw::nth_line_start(b, m.start_line)));
-        st.view.change_end = Some(Mark::at(crate::pos::raw::nth_line_start(b, m.end_line)));
+        // From the line index: no count from byte 0 on the undo path (RFC-0042 R1).
+        let doc = &st.doc;
+        st.view.change_start = Some(Mark::at(doc.nth_line_start(m.start_line).0));
+        st.view.change_end = Some(Mark::at(doc.nth_line_start(m.end_line).0));
         if let Some(line) = m.last_change_line {
-            let pos = crate::pos::raw::nth_line_start(b, line);
-            st.view.push_change(b, pos, false);
+            st.view.push_change(doc, doc.nth_line_start(line).0, false);
         }
     }
     // Vim `[`/`]` change marks: bound the last changed OR yanked text. A text-entry session (Insert/Replace)
@@ -421,9 +421,11 @@ fn set_change_marks(
 /// An operator's [`OpMarks`] on the text after it: `('[, '], '.)`. `'[` and `']` keep a byte column past
 /// their line's end, or inside a multibyte char, as their raw column beyond the offset (#1615); `'.` is a
 /// change-list offset, clamped onto its line.
-fn resolve_op_marks(b: &[u8], m: OpMarks) -> (Mark, Mark, usize) {
+fn resolve_op_marks(doc: &crate::Document, m: OpMarks) -> (Mark, Mark, usize) {
+    let b = doc.bytes();
     let at = |m: MarkAt| {
-        let ls = crate::pos::raw::nth_line_start(b, m.line);
+        // The line index, not a count from byte 0: every operator resolves its marks (RFC-0042 R1).
+        let ls = doc.nth_line_start(m.line).0;
         let len = line_end(b, ls) - ls;
         let (col, raw) = match m.col {
             MarkCol::Byte(c) => (c, true),
