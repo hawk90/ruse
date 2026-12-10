@@ -175,7 +175,7 @@ fn leaves(ex: &Ex, ws: &Workspace, files: &Files, opts: &BufferOptions) -> Leave
         Ex::Enew => Leaves::Focused {
             aw: opts.autowriteall,
         },
-        Ex::Buffer(BufTarget::Number(n)) if *n == focused.0 => Leaves::Nothing,
+        Ex::Buffer(BufTarget::Number(n)) if *n == focused.number() => Leaves::Nothing,
         Ex::Buffer(_) | Ex::BufferNext | Ex::BufferPrev if ws.buffers().len() > 1 => {
             Leaves::Focused { aw: opts.aw() }
         }
@@ -329,7 +329,7 @@ pub(crate) fn act(
     match a {
         Answer::Yes => {
             if files.get(&p.buf).is_none() {
-                status.error(format!("E141: No file name for buffer {}", p.buf.0));
+                status.error(format!("E141: No file name for buffer {}", p.buf.number()));
                 return false;
             }
             write_buffer(ws, files, p.buf, status)

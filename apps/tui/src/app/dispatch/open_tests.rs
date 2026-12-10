@@ -8,7 +8,7 @@ use crate::persist;
 #[test]
 fn auto_mode_case_fold_lowers_the_extension() {
     let (mut files, mut hl): (Files, Highlighters) = (Files::new(), HashMap::new());
-    let id = DocumentId(1);
+    let id = DocumentId::FIRST;
     let fmt = persist::encoding::FileFormat::detect(b"");
     attach_file(&mut files, &mut hl, id, PathBuf::from("A.RS"), fmt);
     assert!(!hl.contains_key(&id), "Vim: .RS is no Rust file");
@@ -21,7 +21,7 @@ fn auto_mode_case_fold_lowers_the_extension() {
 #[test]
 fn a_large_file_is_degraded() {
     let (mut files, mut hl): (Files, Highlighters) = (Files::new(), HashMap::new());
-    let id = DocumentId(1);
+    let id = DocumentId::FIRST;
     let fmt = persist::encoding::FileFormat::detect(b"");
     attach_file(&mut files, &mut hl, id, PathBuf::from("a.rs"), fmt);
     mark_large(&mut files, &mut hl, id, persist::rj01::LARGE_FILE);
@@ -38,7 +38,7 @@ fn a_large_file_is_degraded() {
 #[test]
 fn attach_file_sets_identity_and_swaps_the_highlighter() {
     let (mut files, mut hl): (Files, Highlighters) = (Files::new(), HashMap::new());
-    let id = DocumentId(1);
+    let id = DocumentId::FIRST;
     let fmt = persist::encoding::FileFormat::detect(b"");
     attach_file(&mut files, &mut hl, id, PathBuf::from("a.rs"), fmt);
     assert_eq!(files[&id].path, PathBuf::from("a.rs"));

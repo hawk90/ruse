@@ -65,7 +65,7 @@ impl crate::input::complete::CompletionContext for ExCompletion<'_> {
     fn buffer_files(&self) -> Vec<(u64, String)> {
         self.files
             .iter()
-            .map(|(id, bf)| (id.0, bf.path.to_string_lossy().into_owned()))
+            .map(|(id, bf)| (id.number(), bf.path.to_string_lossy().into_owned()))
             .collect()
     }
     fn option_value(&self, long: &str) -> Option<String> {

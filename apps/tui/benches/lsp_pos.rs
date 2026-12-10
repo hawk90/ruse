@@ -34,7 +34,7 @@ fn positions() -> Vec<(u32, u32)> {
 }
 
 fn bench_lsp_pos(c: &mut Criterion) {
-    let snap = ruse_core::Document::new(ruse_core::DocumentId(1), source()).snapshot();
+    let snap = ruse_core::Document::new(ruse_core::DocumentId::FIRST, source()).snapshot();
     let pos = positions();
     let mut g = c.benchmark_group("lsp_pos");
     g.bench_function("indexed_20k_on_1_6mb", |b| {

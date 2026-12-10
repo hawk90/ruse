@@ -40,7 +40,7 @@ impl Workspace {
 
     /// Retire View `id`: free its slot and record it.
     pub(super) fn retire_view(&mut self, id: ViewId) {
-        self.views[id.0] = None;
+        self.views[id.slot()] = None;
         self.lifecycle.push(Lifecycle::ViewRetired(id));
     }
 }

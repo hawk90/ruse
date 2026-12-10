@@ -518,7 +518,9 @@ abcnormal ia<Home><Right><Right><Right><C-u>
 as
 ascii
 b 0
+b 2
 b 3
+b 9
 b foo
 b zq613<C-a><Home>s/^/<End>/
 b zq613<Tab><Home>s/^/<End>/

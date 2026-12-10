@@ -85,11 +85,13 @@ impl Default for UndoLimits {
 
 /// Monotonic creation-order key over undo nodes — the chronological index key, and the identity behind
 /// `saved_node` dirty-tracking (persistence §1). Never renumbered, so history is immutable under new
-/// branches and under dropping the oldest states.
+/// branches and under dropping the oldest states. **Scope: one document's history**, never reused; it
+/// appears in RJ01 records (RFC-0040 R1).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct MonotonicSeq(pub u64);
 
-/// A node in the undo tree: a slot index, private to this module and the document. The root is the
+/// A node in the undo tree: a slot index, private to this module and the document (scope: one history,
+/// renumbered when old states are dropped, so never held outside it). The root is the
 /// oldest kept state (the opened document until states are dropped); every other node is the result of
 /// one transaction applied to its parent.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

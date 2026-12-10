@@ -15,7 +15,7 @@ impl Workspace {
     pub fn window_buffers(&self) -> Vec<DocumentId> {
         self.windows
             .iter()
-            .filter_map(|w| self.views[w.view.0].as_ref().map(View::doc))
+            .filter_map(|w| self.views[w.view.slot()].as_ref().map(View::doc))
             .collect()
     }
 
@@ -50,7 +50,7 @@ impl Workspace {
     /// frontend drops the state it keyed by a retired View (RFC-0037).
     #[must_use]
     pub fn view_is_live(&self, id: ViewId) -> bool {
-        self.views.get(id.0).is_some_and(Option::is_some)
+        self.views.get(id.slot()).is_some_and(Option::is_some)
     }
 
     /// Borrow the `i`th Window as a [`Pane`] for rendering / viewport math. Panics on a bad index or a
@@ -58,7 +58,7 @@ impl Workspace {
     #[must_use]
     pub fn pane(&self, i: usize) -> Pane<'_> {
         let win = self.windows[i];
-        let view = self.views[win.view.0]
+        let view = self.views[win.view.slot()]
             .as_ref()
             .expect("window names a live view");
         let doc = self.docs[Self::doc_slot(view.doc())]
@@ -107,11 +107,11 @@ impl Workspace {
     pub fn split(&mut self, dir: SplitDir) -> ViewId {
         self.split = dir;
         let src = self.windows[self.focus].view;
-        let clone = self.views[src.0]
+        let clone = self.views[src.slot()]
             .as_ref()
             .expect("focused view live")
             .clone();
-        let new_vid = ViewId(self.views.len());
+        let new_vid = ViewId::from_slot(self.views.len());
         self.views.push(Some(clone));
         // Insert the new Window right after the focused one and focus it.
         let at = self.focus + 1;
@@ -148,7 +148,7 @@ impl Workspace {
         let mut i = 0;
         while i < self.windows.len() && self.windows.len() > 1 {
             let vid = self.windows[i].view;
-            if self.views[vid.0].as_ref().map(View::doc) == Some(doc) {
+            if self.views[vid.slot()].as_ref().map(View::doc) == Some(doc) {
                 self.windows.remove(i);
                 self.retire_view(vid);
                 if self.focus > i {

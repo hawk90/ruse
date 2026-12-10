@@ -224,7 +224,7 @@ proptest! {
         init in prop::collection::vec(prop_oneof![Just(b'x'), Just(b'\n')], 0..30),
         ops in prop::collection::vec(op(), 0..60),
     ) {
-        let mut doc = Document::new(DocumentId(1), init.clone());
+        let mut doc = Document::new(DocumentId::FIRST, init.clone());
         start(&mut doc);
         let start_rev = doc.revision();
         let mut log = Vec::new();
@@ -267,7 +267,7 @@ fn insert(doc: &mut Document, at: usize, s: &[u8]) {
 
 #[test]
 fn an_overflow_drops_the_entries_and_the_next_drain_checkpoints() {
-    let mut doc = Document::new(DocumentId(1), b"abc".to_vec());
+    let mut doc = Document::new(DocumentId::FIRST, b"abc".to_vec());
     doc.set_change_log_cap(ChangeLogCap {
         entries: 3,
         bytes: 1 << 20,
@@ -307,7 +307,7 @@ fn an_overflow_drops_the_entries_and_the_next_drain_checkpoints() {
 
 #[test]
 fn a_change_larger_than_the_byte_cap_overflows() {
-    let mut doc = Document::new(DocumentId(1), Vec::new());
+    let mut doc = Document::new(DocumentId::FIRST, Vec::new());
     doc.set_change_log_cap(ChangeLogCap {
         entries: 100,
         bytes: 64,
@@ -325,7 +325,7 @@ fn a_change_larger_than_the_byte_cap_overflows() {
 
 #[test]
 fn the_log_is_off_by_default_and_says_so() {
-    let mut doc = Document::new(DocumentId(1), b"abc".to_vec());
+    let mut doc = Document::new(DocumentId::FIRST, b"abc".to_vec());
     assert!(!doc.is_recording_changes());
     insert(&mut doc, 0, b"x");
     assert!(matches!(
@@ -350,7 +350,7 @@ fn the_log_is_off_by_default_and_says_so() {
 #[test]
 fn entries_name_the_undo_nodes() {
     // root(0) -> A(1); u; root -> B(2); g- -> A; C-r has nothing; u -> root.
-    let mut doc = Document::new(DocumentId(1), b"abc".to_vec());
+    let mut doc = Document::new(DocumentId::FIRST, b"abc".to_vec());
     start(&mut doc);
     insert(&mut doc, 0, b"A");
     doc.undo();
@@ -382,7 +382,7 @@ fn entries_name_the_undo_nodes() {
 #[test]
 fn an_autoread_reload_is_logged_as_a_reload_not_as_typing() {
     // #1326: trace, journal and logs read the origin; a re-read from disk is not user input.
-    let mut doc = Document::new(DocumentId(1), b"one\n".to_vec());
+    let mut doc = Document::new(DocumentId::FIRST, b"one\n".to_vec());
     start(&mut doc);
     insert(&mut doc, 0, b"x");
     assert!(doc.reload_tracked(b"two\n".to_vec(), &mut []));

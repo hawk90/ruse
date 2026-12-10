@@ -101,7 +101,7 @@ fuzz_target!(|data: &[u8]| {
         ws.apply(&Command::Undo);
     }
     // A session that left the starting buffer (`CTRL-^`, a split onto another) undoes the one it is on.
-    if ws.focused_buffer() == ruse_core::DocumentId(1) {
+    if ws.focused_buffer() == ruse_core::DocumentId::FIRST {
         assert_eq!(
             ws.focused().doc.bytes(),
             init.as_bytes(),

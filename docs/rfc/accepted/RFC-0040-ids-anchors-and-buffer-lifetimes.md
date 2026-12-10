@@ -523,13 +523,13 @@ and the timestamp stays the journal writer's.
 | 2 | #945 (retirement) | v0.2.13 | R3: `Lifecycle` and `take_lifecycle`; the one prune pass and the debug walker; slice 1's fold drop moves onto `Replaced { Reload }`; `remove_buffer` through `view_for_buffer` (P16) with a test that 1,000 `:bd` leave one hidden View; a bench `workspace/apply_after_bd_1000` | yes | M |
 | 3 | #945 (kind) | v0.2.13 | R4: `BufferKind` on `Document`, terminal buffers marked; journal, quit guard and LSP read it; INV-BUFFER-KIND marker; **unblocks RFC-0039 slice 6** | yes | S |
 | 4 | #973 (closes it) | v0.2.13 | R1: private id fields, `number()`/`buffer(n)`, scope doc comments, INV-HANDLE marker (its wording changed at acceptance), ID-001/002/003 evidence, the `no-process-ids` scan | yes | S-M |
-| 5 | #973 | v0.2.13 or v0.2.14 | R1 arenas: live-only `Vec<(Id, T)>`; MEM and M1s re-measured | yes | M |
+| 5 | #2186 (split from #973) | v0.2.13 or v0.2.14 | R1 arenas: live-only `Vec<(Id, T)>`; MEM and M1s re-measured | yes | M |
 | 6 | #942 | v0.2.14 | R5: namespaces, counts, `clear_anchors`, the leak walker, `:checkhealth`; folds and `:g` migrate; diagnostics (RFC-0039 slice 4, which lands after this slice and slice 1) start in their own namespace | yes | S-M |
 | 7 | #949 | v0.2.14 | R6: `Cause`, `ChangeEntry.cause`, the three log events, doc amendments (stability §5, persistence §2 and §6) | yes | S |
 
 **#973** closes with slice 4. Its acceptance ("generation-checked `DocumentId`, `ViewId`, `WindowId`") is
 restated as "never reused or generation-checked", and its `WindowId` part moves to #2079 (the acceptance PR
-edits both issues). Slice 5 gets its own issue.
+edits both issues). Slice 5 gets its own issue (#2186).
 
 Follow-ups filed by the acceptance PR (next milestone, per the follow-up rule): `:e!` undoable under
 `'undoreload'` (U1); `:bdelete`/`:bunload` keep the number and unload (B2, B3), with `:ls!` and `'bufhidden'`. `WindowId`

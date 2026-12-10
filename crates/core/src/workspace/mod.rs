@@ -30,6 +30,8 @@
 //! `line_cmds` (the Ex line commands), `buffers` (the buffer list), `queries` (read-only text queries at
 //! the cursor), `options` (option levels) and `lifecycle` (the drained list of retirements, RFC-0040 R3).
 
+use std::num::NonZeroU64;
+
 use crate::anchor::{LineGravity, Tracked};
 use crate::clipboard::{Clipboard, NoClipboard};
 use crate::command::Command;
@@ -41,11 +43,26 @@ use crate::register::RegisterStore;
 use crate::transaction::TransactionOrigin;
 use crate::undo::UndoLimits;
 
-/// A handle to a [`View`] in the workspace arena (INV-HANDLE). Distinct from [`DocumentId`] (a buffer)
-/// so the type system keeps Buffer ≠ View (F-007 acceptance #4). The inner index is the arena slot;
-/// generational validation is post-MVP (a retired slot is a `None` hole).
+/// A handle to a [`View`] in the workspace arena (INV-HANDLE, D-081). Distinct from [`DocumentId`] (a
+/// buffer) so the type system keeps Buffer ≠ View (F-007 acceptance #4). **Scope: session.** Ids count
+/// from 1 and are never reused within a process, so a retired id resolves to `None` (a retired slot is a
+/// `None` hole), never to another View; no generation is needed. The field is private: only the
+/// workspace issues ids. **Never shown, persisted or sent** (ID-003, the `no_process_ids` scan).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct ViewId(pub usize);
+pub struct ViewId(NonZeroU64);
+
+impl ViewId {
+    /// The id held by arena slot `slot` (0-based): the workspace issues `slot + 1`.
+    fn from_slot(slot: usize) -> ViewId {
+        let n = u64::try_from(slot).map_or(u64::MAX, |s| s.saturating_add(1));
+        ViewId(NonZeroU64::new(n).expect("slot + 1 is non-zero"))
+    }
+
+    /// The 0-based arena slot of this id.
+    fn slot(self) -> usize {
+        usize::try_from(self.0.get() - 1).unwrap_or(usize::MAX)
+    }
+}
 
 /// How the flat MVP layout tiles its Windows: `Horizontal` stacks them top-to-bottom (`:split`),
 /// `Vertical` places them left-to-right (`:vsplit`). One direction for the whole flat list (no tree).
@@ -96,9 +113,9 @@ pub struct BufferInfo {
 
 /// The container the frontend drives (F-007). See the module docs for ownership / editing / layout.
 pub struct Workspace {
-    /// Buffer arena; slot `i` holds `DocumentId(i as u64 + 1)`. `None` = a retired buffer.
+    /// Buffer arena; slot `i` holds buffer number `i + 1`. `None` = a retired buffer.
     docs: Vec<Option<Document>>,
-    /// View arena; slot `i` holds [`ViewId`]`(i)`. `None` = a retired view.
+    /// View arena; slot `i` holds the [`ViewId`] numbered `i + 1`. `None` = a retired view.
     views: Vec<Option<View>>,
     /// The flat MVP layout — the Windows in tile order.
     windows: Vec<Window>,
@@ -173,7 +190,7 @@ use registers::pull_clipboard;
 
 impl Workspace {
     /// A fresh workspace over `initial` bytes: one buffer, one View, one Window, focused. Reuses
-    /// [`EditorState::new`]'s initialisation (mark-saved + a fresh View over `DocumentId(1)`) so the
+    /// [`EditorState::new`]'s initialisation (mark-saved + a fresh View over [`DocumentId::FIRST`]) so the
     /// single-window buffer is identical to the pre-Workspace path.
     #[must_use]
     pub fn new(initial: impl Into<Vec<u8>>) -> Workspace {
@@ -182,7 +199,9 @@ impl Workspace {
         Workspace {
             docs: vec![Some(doc)],
             views: vec![Some(view)],
-            windows: vec![Window { view: ViewId(0) }],
+            windows: vec![Window {
+                view: ViewId::from_slot(0),
+            }],
             split: SplitDir::Horizontal,
             focus: 0,
             names: vec![None],
@@ -216,7 +235,7 @@ impl Workspace {
             let mut t = v.tracked();
             t.push(Tracked::line(Some(v.cursor()), LineGravity::Cursor));
             let at = doc.pin_tracked(&t);
-            self.pins.push((ViewId(i), at..at + t.len()));
+            self.pins.push((ViewId::from_slot(i), at..at + t.len()));
         }
         let mut st = EditorState::from_parts(doc, view);
         st.swap_registers(&mut self.registers);
@@ -258,7 +277,7 @@ impl Workspace {
         let (mut doc, view) = st.into_parts();
         let pinned = doc.take_pinned();
         for (vid, range) in std::mem::take(&mut self.pins) {
-            let Some(v) = self.views[vid.0].as_mut() else {
+            let Some(v) = self.views[vid.slot()].as_mut() else {
                 continue;
             };
             let (cursor, marks) = pinned[range]
@@ -280,7 +299,7 @@ impl Workspace {
         vid: ViewId,
         f: impl FnOnce(&mut EditorState, &mut dyn Clipboard) -> R,
     ) -> R {
-        let view = self.views[vid.0].take().expect("view live");
+        let view = self.views[vid.slot()].take().expect("view live");
         let slot = Self::doc_slot(view.doc());
         let doc = self.docs[slot].take().expect("doc live");
         let mut st = self.lend(doc, view);
@@ -294,7 +313,7 @@ impl Workspace {
         }
         let (doc, view) = self.reclaim(st);
         self.docs[slot] = Some(doc);
-        self.views[vid.0] = Some(view);
+        self.views[vid.slot()] = Some(view);
         out
     }
 
@@ -333,19 +352,19 @@ impl Workspace {
         view.set_options(self.defaults.clone());
         view.set_window_options(self.window_defaults.clone());
         self.views.push(Some(view));
-        ViewId(self.views.len() - 1)
+        ViewId::from_slot(self.views.len() - 1)
     }
 
     /// The arena slot index for a `DocumentId` (ids are 1-based, assigned monotonically, never reused).
     fn doc_slot(id: DocumentId) -> usize {
-        id.0 as usize - 1
+        id.slot()
     }
 
     /// The View window `i` shows, mutably (`None` for a retired slot). Panics on an `i` past the
     /// window list, as indexing `windows` does.
     fn window_view_mut(&mut self, i: usize) -> Option<&mut View> {
         let vid = self.windows[i].view;
-        self.views[vid.0].as_mut()
+        self.views[vid.slot()].as_mut()
     }
 
     /// Run a command against the FOCUSED Window (the swap-trick — see the module docs). Swaps the
@@ -383,7 +402,7 @@ impl Workspace {
 
     /// The invariant walker over the whole editor state (#906): every buffer and every view by
     /// [`Document::assert_invariants`] and [`View::assert_invariants`], plus the workspace's own rules —
-    /// buffer slot `i` holds `DocumentId(i + 1)` (so no id is used twice), every window shows a live view
+    /// buffer slot `i` holds buffer number `i + 1` (so no id is used twice), every window shows a live view
     /// of a live buffer and no two windows share a view, focus names a window, the buffer list holds each
     /// live buffer once, the alternate buffer is live, and no positions stay pinned between commands.
     /// The flat MVP layout has no tree, so there is no cycle to look for. Panics on the first broken
@@ -398,7 +417,7 @@ impl Workspace {
             if let Some(d) = d {
                 assert_eq!(
                     d.id(),
-                    DocumentId(i as u64 + 1),
+                    DocumentId::from_slot(i),
                     "buffer slot {i} holds another id"
                 );
                 d.assert_invariants();
@@ -417,7 +436,7 @@ impl Workspace {
         let mut shown = std::collections::HashSet::new();
         for w in &self.windows {
             assert!(
-                self.views.get(w.view.0).is_some_and(Option::is_some),
+                self.views.get(w.view.slot()).is_some_and(Option::is_some),
                 "a window shows retired view {:?}",
                 w.view
             );

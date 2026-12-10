@@ -19,7 +19,7 @@ pub(crate) fn open(ws: &Workspace) -> Picker<DocumentId> {
             let alt = if b.alt { "#" } else { "" };
             let modified = if b.modified { "+" } else { "" };
             PickItem {
-                display: format!("{}{cur}{alt} {}{modified}", b.id.0, b.name),
+                display: format!("{}{cur}{alt} {}{modified}", b.id.number(), b.name),
                 search: b.name,
                 payload: b.id,
             }
@@ -56,14 +56,14 @@ mod buffer_picker_tests {
         let p = open(&ws);
         assert_eq!(p.rows().len(), 3, "all three buffers listed");
         // Alternate is buffer 1 (alpha.rs) — preselected, so Enter would switch straight to it.
-        assert_eq!(p.selected(), Some(&DocumentId(1)));
+        assert_eq!(p.selected().copied(), ws.buffer(1));
 
         let mut q = open(&ws);
         for c in "gamma".chars() {
             q.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
         assert_eq!(q.rows().len(), 1, "name filter narrows to gamma.txt");
-        assert_eq!(q.selected(), Some(&DocumentId(3)));
+        assert_eq!(q.selected().copied(), ws.buffer(3));
     }
 
     /// F-013 NAT-3: a no-match query resolves to no switch.

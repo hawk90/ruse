@@ -10,7 +10,7 @@ use ruse_core::{
 
 /// Build a document with `text` already "on disk" (marked saved at open).
 fn opened(text: &str) -> Document {
-    let mut d = Document::new(DocumentId(1), text.as_bytes().to_vec());
+    let mut d = Document::new(DocumentId::FIRST, text.as_bytes().to_vec());
     d.mark_saved();
     d
 }

@@ -6,15 +6,15 @@ use crate::workspace::{Lifecycle, Replace};
 /// The Views still in the arena, shown or hidden.
 fn live_views(w: &Workspace) -> Vec<ViewId> {
     (0..w.views.len())
-        .map(ViewId)
+        .map(ViewId::from_slot)
         .filter(|&v| w.view_is_live(v))
         .collect()
 }
 
 /// The buffers still in the arena.
 fn live_docs(w: &Workspace) -> Vec<DocumentId> {
-    (1..=w.docs.len() as u64)
-        .map(DocumentId)
+    (0..w.docs.len())
+        .map(DocumentId::from_slot)
         .filter(|&d| w.doc_is_live(d))
         .collect()
 }
@@ -57,7 +57,7 @@ fn bd_on_two_windows_reuses_one_hidden_view() {
     let before = live_views(&w).len();
     assert!(w.remove_buffer(b));
     w.assert_invariants();
-    assert_eq!(w.window_buffers(), [DocumentId(1), DocumentId(1)]);
+    assert_eq!(w.window_buffers(), [DocumentId::FIRST, DocumentId::FIRST]);
     assert!(
         (0..2).any(|i| w.window_view(i) == a_view),
         "a window took the hidden View back"
@@ -107,8 +107,8 @@ fn each_retire_path_records_its_events() {
 
     let b = w.add_buffer(b"b\n".to_vec(), None);
     let b_view = (0..w.views.len())
-        .map(ViewId)
-        .find(|&v| w.views[v.0].as_ref().is_some_and(|x| x.doc() == b))
+        .map(ViewId::from_slot)
+        .find(|&v| w.views[v.slot()].as_ref().is_some_and(|x| x.doc() == b))
         .expect("add_buffer made a View");
     w.split(SplitDir::Horizontal);
     assert!(w.focus_buffer(b));

@@ -35,7 +35,7 @@ impl LineIndex {
     /// The index of a one-off document holding `bytes`, for the tests.
     #[cfg(test)]
     pub(crate) fn of_text(bytes: &[u8]) -> LineIndex {
-        LineIndex::of(&Document::new(DocumentId(0), bytes))
+        LineIndex::of(&Document::new(DocumentId::FIRST, bytes))
     }
 
     /// Take `doc`'s snapshot unless the index already holds that buffer at its revision.
@@ -173,7 +173,7 @@ mod tests {
                 0..30),
         ) {
             use ruse_core::{Document, Edit, EditList, Transaction, TransactionOrigin};
-            let mut doc = Document::new(DocumentId(1), init);
+            let mut doc = Document::new(DocumentId::FIRST, init);
             let mut idx = LineIndex::default();
             for (kind, p, d, ins) in ops {
                 match kind {
@@ -207,9 +207,9 @@ mod tests {
     fn reuses_the_snapshot_on_unchanged_revision() {
         let mut idx = LineIndex::default();
         assert_eq!((idx.line_of(5), idx.nth_line_start(3)), (0, 0), "empty");
-        idx.refresh(&Document::new(DocumentId(1), "a\nb\nc"));
+        idx.refresh(&Document::new(DocumentId::FIRST, "a\nb\nc"));
         // Same buffer and revision, different bytes → the held snapshot is kept (proves no rebuild).
-        let other = Document::new(DocumentId(1), "totally different and much longer\n\n\n");
+        let other = Document::new(DocumentId::FIRST, "totally different and much longer\n\n\n");
         idx.refresh(&other);
         assert_eq!(
             (idx.nth_line_start(1), idx.builds()),
@@ -217,7 +217,8 @@ mod tests {
             "unchanged revision keeps the old index"
         );
         // Another buffer at the same revision is another index.
-        idx.refresh(&Document::new(DocumentId(2), "x\n"));
+        let second = ruse_core::Workspace::new("").add_buffer("x\n", None);
+        idx.refresh(&Document::new(second, "x\n"));
         assert_eq!((idx.line_count(), idx.builds()), (2, 2));
     }
 }

@@ -57,7 +57,10 @@ pub enum Track {
 }
 
 /// A generation-checked handle into the store (INV-HANDLE). A freed slot bumps its generation, so a
-/// stale `AnchorId` mismatches and is caught, never dereferenced to the wrong anchor.
+/// stale `AnchorId` mismatches and is caught, never dereferenced to the wrong anchor. **Scope: one
+/// document's store**; slots are reused, generations are not, and the slot table outlives
+/// `Document::replacing` (RFC-0040 R2), so an id from before a reload never resolves after it. Never
+/// persisted or sent (ID-003, the `no_process_ids` scan).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct AnchorId {
     slot: u32,

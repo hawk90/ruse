@@ -124,7 +124,7 @@ fn remove_buffer_repoints_and_retires() {
 
     assert!(w.remove_buffer(b2), "delete the focused buffer");
     assert!(!w.doc_is_live(b2), "b2 is retired");
-    assert_eq!(w.focused_buffer().0, 1, "window shows the alternate");
+    assert_eq!(w.focused_buffer().number(), 1, "window shows the alternate");
     assert_eq!(w.buffers().len(), 1);
 
     // Deleting the last buffer opens a fresh scratch — never zero buffers.
@@ -197,7 +197,7 @@ fn buffer_list_flags_alternate_and_cycling() {
     w.apply(&Command::InsertChar('X'));
     assert!(w.buffers().iter().find(|i| i.id == a).unwrap().modified);
     assert!(
-        !w.focus_buffer(DocumentId(999)),
+        !w.focus_buffer(DocumentId::numbered(999)),
         "unknown buffer id is a no-op"
     );
 }
@@ -338,5 +338,29 @@ fn a_buffer_kind_lives_on_the_document_and_survives_a_replace() {
     assert_eq!(w.focused().doc.kind(), BufferKind::NoFile);
     let n = w.add_buffer(b"n\n".to_vec(), None);
     assert_eq!(w.document(n).map(Document::kind), Some(BufferKind::Normal));
+    w.assert_invariants();
+}
+
+/// RFC-0040 R1 (#973): a typed buffer number reaches a `DocumentId` only through `Workspace::buffer`,
+/// which answers for live buffers only: never 0, a number not issued yet, or a wiped buffer's (E86).
+/// Numbers count from 1 and are never reused (nvim's buffer numbers, B1); View ids count from 1 too.
+#[test]
+fn a_buffer_number_names_only_a_live_buffer_and_is_never_reused() {
+    let mut w = Workspace::new(b"one\n".to_vec());
+    assert_eq!(w.buffer(1), Some(DocumentId::FIRST));
+    assert_eq!(DocumentId::FIRST.number(), 1);
+    assert_eq!(w.buffer(0), None, "no buffer 0");
+    assert_eq!(w.buffer(2), None, "not issued yet");
+    assert_eq!(w.buffer(u64::MAX), None);
+    assert_eq!(w.focused_view(), ViewId::from_slot(0));
+    assert_eq!(w.focused_view().0.get(), 1, "View ids count from 1");
+
+    let b2 = w.add_buffer(b"two\n".to_vec(), None);
+    assert_eq!((b2.number(), w.buffer(2)), (2, Some(b2)));
+    assert!(w.remove_buffer(b2));
+    assert_eq!(w.buffer(2), None, "a wiped buffer's number names nothing");
+    let b3 = w.add_buffer(b"three\n".to_vec(), None);
+    assert_eq!(b3.number(), 3, "the wiped number is not reused");
+    assert_eq!(w.buffer(3), Some(b3));
     w.assert_invariants();
 }

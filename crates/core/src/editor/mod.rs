@@ -357,7 +357,7 @@ mod view;
 impl EditorState {
     /// A fresh editor over `initial` bytes, cursor at the start, Normal mode, marked saved (loaded content).
     pub fn new(initial: impl Into<Vec<u8>>) -> EditorState {
-        let mut doc = Document::new(DocumentId(1), initial);
+        let mut doc = Document::new(DocumentId::FIRST, initial);
         doc.mark_saved();
         let view = View::fresh(doc.id());
         let mut st = EditorState {

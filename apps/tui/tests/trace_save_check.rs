@@ -25,7 +25,7 @@ fn scratch(name: &str) -> PathBuf {
 /// The start buffer's text (the trace follows it, whichever buffer is focused now).
 fn start_text(h: &Headless) -> Vec<u8> {
     h.workspace()
-        .document(DocumentId(1))
+        .document(DocumentId::FIRST)
         .map(|d| d.bytes().to_vec())
         .unwrap_or_default()
 }
@@ -170,7 +170,7 @@ fn a_closed_start_buffer_refuses_the_save() {
     let mut h = Headless::vim("aaa\n");
     h.keys("x:enew<CR>:b1<CR>:bd!<CR>");
     assert!(
-        h.workspace().document(DocumentId(1)).is_none(),
+        h.workspace().document(DocumentId::FIRST).is_none(),
         "{}",
         h.status()
     );

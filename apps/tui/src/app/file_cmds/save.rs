@@ -116,7 +116,7 @@ pub(crate) fn ex_write_all(
             continue;
         }
         let Some(bf) = files.get(&b.id) else {
-            error = Some(format!("E141: No file name for buffer {}", b.id.0));
+            error = Some(format!("E141: No file name for buffer {}", b.id.number()));
             continue;
         };
         if bf.read_only {

@@ -52,7 +52,10 @@ pub(crate) fn buffer_list_rows(
             };
             let changed = if b.modified { '+' } else { ' ' };
             let name = crate::input::home_relative(&b.name).unwrap_or_else(|| b.name.clone());
-            let head = format!("{:3} {which}{active}{state}{changed} \"{name}\"", b.id.0);
+            let head = format!(
+                "{:3} {which}{active}{state}{changed} \"{name}\"",
+                b.id.number()
+            );
             let pad = 40usize
                 .saturating_sub(crate::ui::message::width(&head))
                 .max(1);

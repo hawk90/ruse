@@ -35,7 +35,7 @@ fn bench_g_normal(c: &mut Criterion) {
     let mut g = c.benchmark_group("anchor_apply/g_normal");
     for &lines in &[1_000usize, 10_000, 100_000] {
         let line = b"    let value = compute(x, y) + offset;\n";
-        let mut doc = Document::new(DocumentId(1), line.repeat(lines));
+        let mut doc = Document::new(DocumentId::FIRST, line.repeat(lines));
         for l in 0..lines {
             let s = l * line.len();
             doc.create_anchor(BytePos(s), Bias::After, AnchorPolicy::Clamp);

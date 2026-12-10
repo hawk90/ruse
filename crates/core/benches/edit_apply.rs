@@ -25,7 +25,7 @@ fn bench_apply(c: &mut Criterion) {
         let mid = bytes.len() / 2;
         g.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, _| {
             b.iter_batched(
-                || Document::new(DocumentId(1), bytes.clone()),
+                || Document::new(DocumentId::FIRST, bytes.clone()),
                 |mut doc| {
                     let txn = Transaction::new(
                         doc.revision(),

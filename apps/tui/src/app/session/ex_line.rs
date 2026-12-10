@@ -392,7 +392,7 @@ impl Session {
         );
         let numbered: Vec<(u64, String)> = files
             .iter()
-            .map(|(id, bf)| (id.0, bf.path.to_string_lossy().into_owned()))
+            .map(|(id, bf)| (id.number(), bf.path.to_string_lossy().into_owned()))
             .collect();
         let names = crate::input::FileNames {
             current: cur_name.as_deref(),
@@ -740,7 +740,7 @@ impl Session {
             Ex::Enew => {
                 let id = ws.add_buffer(Vec::new(), None);
                 ws.focus_buffer(id);
-                status.echo(format!("[No Name] (buffer {})", id.0));
+                status.echo(format!("[No Name] (buffer {})", id.number()));
             }
             Ex::BufferNext => {
                 ws.cycle_buffer(true);
@@ -766,17 +766,16 @@ impl Session {
                 };
                 crate::app::file_cmds::ex_edit(&spec, ws, files, highlighters, status);
             }
-            Ex::Buffer(target) => {
-                let id = match target {
-                    BufTarget::Number(n) => Some(DocumentId(n)),
-                    BufTarget::Alternate => ws.alternate(),
-                };
-                match id {
-                    Some(id) if ws.focus_buffer(id) => status.give(enter_message(ws, files)),
-                    Some(id) => status.error(format!("E86: buffer {} does not exist", id.0)),
-                    None => status.error("E23: no alternate buffer"),
-                }
-            }
+            Ex::Buffer(BufTarget::Number(n)) => match ws.buffer(n) {
+                // A typed number names a buffer only through `Workspace::buffer` (RFC-0040 R1).
+                Some(id) if ws.focus_buffer(id) => status.give(enter_message(ws, files)),
+                _ => status.error(format!("E86: buffer {n} does not exist")),
+            },
+            Ex::Buffer(BufTarget::Alternate) => match ws.alternate() {
+                Some(id) if ws.focus_buffer(id) => status.give(enter_message(ws, files)),
+                Some(id) => status.error(format!("E86: buffer {} does not exist", id.number())),
+                None => status.error("E23: no alternate buffer"),
+            },
             _ => unreachable!("routed by execute_ex_parsed"),
         }
         after
