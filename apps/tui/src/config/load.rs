@@ -44,7 +44,7 @@ pub fn load_mode(paths: &ConfigPaths, safe: Option<SafeMode>) -> Config {
             Err(state) => {
                 if state != LayerState::Absent {
                     cfg.diagnostics.push(Diagnostic {
-                        code: "config.workspace_inert",
+                        code: crate::codes::CONFIG_WORKSPACE_INERT.as_str(),
                         message: format!(
                             "workspace config {} is {}: not loaded (:trust to load it)",
                             short_path(&path),
@@ -183,7 +183,7 @@ fn quarantine(cfg: &mut Config, kind: LayerKind, path: &Path, why: String) -> Ve
 
 fn quarantined(path: &Path, why: &str) -> Diagnostic {
     Diagnostic {
-        code: "config.layer_quarantined",
+        code: crate::codes::CONFIG_LAYER_QUARANTINED.as_str(),
         message: format!("{}: {why}; the file is ignored", short_path(path)),
     }
 }

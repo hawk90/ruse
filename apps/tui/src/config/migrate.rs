@@ -108,7 +108,7 @@ impl Migrations {
             Some(n) if (1..=current).contains(&n) => n,
             Some(n) if n > current => {
                 diags.push(Diagnostic {
-                    code: "config.migrated",
+                    code: crate::codes::CONFIG_MIGRATED.as_str(),
                     message: format!(
                         "version {n} ({at}) is newer than this ruse reads ({current}); \
                          keys it does not know are ignored"
@@ -118,7 +118,7 @@ impl Migrations {
             }
             _ => {
                 diags.push(Diagnostic {
-                    code: "config.invalid_value",
+                    code: crate::codes::CONFIG_INVALID_VALUE.as_str(),
                     message: format!(
                         "version ({at}): not a version number 1..={current}; read as {current}"
                     ),

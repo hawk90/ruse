@@ -153,7 +153,7 @@ impl Session {
                 return;
             }
             if mods.silent_errors && self.ed.status.is_error() {
-                self.silenced_error = Some(self.ed.status.take().text);
+                self.silenced_error = Some(self.ed.status.take());
             } else if mods.silent && !self.ed.status.is_error() {
                 self.ed.status.clear();
             }

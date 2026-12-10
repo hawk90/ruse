@@ -15,6 +15,8 @@
 
 use std::collections::VecDeque;
 
+use ruse_core::ErrorCode;
+
 /// What a message is: how it fails a command and whether `:messages` keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -29,41 +31,47 @@ pub(crate) enum Kind {
     Echo,
 }
 
-/// A message and its kind, for a function that hands one back for its caller to give.
+/// A message, its kind and its code, for a function that hands one back for its caller to give.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Msg {
     pub(crate) kind: Kind,
     pub(crate) text: String,
+    /// The stable code of an error or warning (D-082), decided once, when the message is made
+    /// ([`Msg::new`]); `None` for a report or an echo, and for an error that starts with no number.
+    pub(crate) code: Option<ErrorCode>,
 }
 
 impl Msg {
+    /// A message of `kind`. An error or a warning takes the code its text starts with (`E486: …`), looked
+    /// up in the code tables (`crate::codes`); nothing else has one, whatever its text (nvim numbers no
+    /// report).
+    pub(crate) fn new(kind: Kind, text: impl Into<String>) -> Msg {
+        let text = text.into();
+        let code = match kind {
+            Kind::Error | Kind::Warning => crate::codes::of_message(&text),
+            Kind::Info | Kind::Echo => None,
+        };
+        Msg { kind, text, code }
+    }
     pub(crate) fn error(text: impl Into<String>) -> Msg {
-        Msg {
-            kind: Kind::Error,
-            text: text.into(),
-        }
+        Msg::new(Kind::Error, text)
     }
     pub(crate) fn info(text: impl Into<String>) -> Msg {
-        Msg {
-            kind: Kind::Info,
-            text: text.into(),
-        }
+        Msg::new(Kind::Info, text)
     }
     pub(crate) fn echo(text: impl Into<String>) -> Msg {
-        Msg {
-            kind: Kind::Echo,
-            text: text.into(),
-        }
+        Msg::new(Kind::Echo, text)
     }
 }
 
 /// nvim's default `'messagesopt'` `history:500`.
 pub(crate) const HISTORY_DEFAULT: usize = 500;
 
-/// The messages `:messages` shows, oldest first, at most `cap` of them (`'messagesopt'` `history:`).
+/// The messages `:messages` shows, oldest first, at most `cap` of them (`'messagesopt'` `history:`), each
+/// with its code.
 #[derive(Debug)]
 pub(crate) struct History {
-    entries: VecDeque<String>,
+    entries: VecDeque<(String, Option<ErrorCode>)>,
     cap: usize,
 }
 
@@ -77,20 +85,23 @@ impl Default for History {
 }
 
 impl History {
-    fn push(&mut self, text: &str) {
+    fn push(&mut self, text: &str, code: Option<ErrorCode>) {
         if self.cap == 0 {
             return;
         }
         while self.entries.len() >= self.cap {
             self.entries.pop_front();
         }
-        self.entries.push_back(text.to_string());
+        self.entries.push_back((text.to_string(), code));
     }
 
     /// The last `count` messages (all of them for `None`), oldest first.
     pub(crate) fn last(&self, count: Option<usize>) -> impl Iterator<Item = &str> {
         let skip = count.map_or(0, |n| self.entries.len().saturating_sub(n));
-        self.entries.iter().skip(skip).map(String::as_str)
+        self.entries
+            .iter()
+            .skip(skip)
+            .map(|(text, _)| text.as_str())
     }
 
     /// Drop all but the last `keep` messages (`:messages clear` is `keep` 0).
@@ -109,6 +120,12 @@ impl History {
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// The codes of the messages kept, oldest first.
+    #[cfg(test)]
+    pub(crate) fn codes(&self) -> Vec<Option<ErrorCode>> {
+        self.entries.iter().map(|(_, code)| *code).collect()
     }
 }
 
@@ -132,6 +149,8 @@ pub(crate) const OUTPUT_CAP: usize = 10_000;
 pub(crate) struct Status {
     text: String,
     kind: Option<Kind>,
+    /// The code of the message shown ([`Msg::code`]).
+    code: Option<ErrorCode>,
     /// Counts the messages given, so a caller can tell whether one was given since (a repeated message
     /// is a new one).
     serial: u64,
@@ -159,6 +178,7 @@ impl Default for Status {
         Status {
             text: String::new(),
             kind: None,
+            code: None,
             serial: 0,
             silence: Silence::Off,
             history: History::default(),
@@ -178,24 +198,28 @@ impl Status {
         Status {
             text: msg.text,
             kind: Some(msg.kind),
+            code: msg.code,
             ..Status::default()
         }
     }
 
     /// Give `text` as a message of `kind`: show it, and keep it in the history when its kind is kept and
-    /// no `:silent` hides it. An empty text clears the line.
+    /// no `:silent` hides it. An empty text clears the line. An error or a warning carries the code its
+    /// text starts with ([`Msg::new`]).
     pub(crate) fn set(&mut self, kind: Kind, text: impl Into<String>) {
-        self.give_rows(kind, text.into(), false);
+        self.give_rows(Msg::new(kind, text), false);
     }
 
     /// [`Status::set`], `output` saying whether `text` already starts with the typed command line.
-    fn give_rows(&mut self, kind: Kind, text: String, output: bool) {
+    fn give_rows(&mut self, msg: Msg, output: bool) {
+        let Msg { kind, text, code } = msg;
         self.serial += 1;
         self.residue = None;
         self.from_end = false;
         if text.is_empty() {
             self.text.clear();
             self.kind = None;
+            self.code = None;
             return;
         }
         let kept = match self.silence {
@@ -204,11 +228,11 @@ impl Status {
             Silence::All => false,
         };
         if kept {
-            self.history.push(&text);
+            self.history.push(&text, code);
         }
         // An error or warning is logged once, here where it is given (#966); `:silent!` hid it on purpose.
         if self.silence != Silence::All {
-            crate::log::message(kind, &text);
+            crate::log::message(kind, code, text.len());
         }
         // nvim keeps what it shows for `g<`, the command line that gave it first, but not under
         // `'nomore'` (E26) or `:silent`.
@@ -223,6 +247,7 @@ impl Status {
         }
         self.text = text;
         self.kind = Some(kind);
+        self.code = code;
     }
 
     /// Give `rows` as output (RFC-0027 §3): the typed command line, when one is running, as the first row,
@@ -235,7 +260,7 @@ impl Status {
         if more > 0 {
             all.push(format!("({more} more lines)"));
         }
-        self.give_rows(Kind::Echo, all.join("\n"), true);
+        self.give_rows(Msg::echo(all.join("\n")), true);
     }
 
     /// [`Status::output`] of a shell command (`:!`, `:w !`): shown from its end, as nvim v0.12.6 shows it
@@ -301,6 +326,7 @@ impl Status {
         self.residue = None;
         self.text = rows.join("\n");
         self.kind = Some(Kind::Echo);
+        self.code = None;
         self.from_end = true;
         self.last_hidden = 0;
         true
@@ -319,7 +345,7 @@ impl Status {
         self.set(Kind::Echo, text);
     }
     pub(crate) fn give(&mut self, msg: Msg) {
-        self.set(msg.kind, msg.text);
+        self.give_rows(msg, false);
     }
 
     /// Clear the line. The history keeps what it had.
@@ -328,11 +354,12 @@ impl Status {
     }
 
     /// Change the text on the line without giving a new message: a note added to the one shown, kept or
-    /// not as that one was. The history keeps the message as it was given.
+    /// not as that one was, with its code. The history keeps the message as it was given.
     pub(crate) fn amend(&mut self, text: impl Into<String>) {
         self.text = text.into();
         if self.text.is_empty() {
             self.kind = None;
+            self.code = None;
         } else if self.kind.is_none() {
             self.kind = Some(Kind::Echo);
         }
@@ -350,6 +377,7 @@ impl Status {
         Msg {
             kind: self.kind.unwrap_or(Kind::Echo),
             text: self.text.clone(),
+            code: self.code,
         }
     }
 
@@ -359,11 +387,17 @@ impl Status {
         self.residue = None;
         self.from_end = false;
         self.kind = (!msg.text.is_empty()).then_some(msg.kind);
+        self.code = msg.code.filter(|_| !msg.text.is_empty());
         self.text = msg.text;
     }
 
     pub(crate) fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The code of the message shown: an error's or a warning's (D-082), never a report's.
+    pub(crate) fn code(&self) -> Option<ErrorCode> {
+        self.code
     }
 
     /// The line shows an error.
@@ -530,6 +564,43 @@ mod tests {
         assert!(!lines.join("\n").contains("secret-text"));
     }
 
+    /// D-082: an error or a warning carries the code its text starts with, a report or an echo none even
+    /// when its text starts with one; the history keeps the code beside the text and `:messages clear`
+    /// drops both.
+    #[test]
+    fn errors_and_warnings_carry_their_code() {
+        use crate::codes::{E486, E492, W10};
+        let mut s = Status::default();
+        s.error("E486: Pattern not found: x");
+        assert_eq!(s.code(), Some(E486));
+        assert_eq!(s.shown().code, Some(E486));
+        s.warn("W10: Warning: Changing a readonly file");
+        assert_eq!(s.code(), Some(W10));
+        s.info("E486: Pattern not found: x");
+        assert_eq!(s.code(), None);
+        s.echo("E486: Pattern not found: x");
+        assert_eq!(s.code(), None);
+        s.error("Interrupted");
+        assert_eq!(s.code(), None);
+        s.give(Msg::error("E492: Not an editor command: x"));
+        assert_eq!(s.code(), Some(E492));
+        // A note added to the line keeps the message's code; a taken and restored message keeps it.
+        s.amend("E492: Not an editor command: x · note");
+        assert_eq!(s.code(), Some(E492));
+        let taken = s.take();
+        assert_eq!((taken.code, s.code()), (Some(E492), None));
+        s.restore(taken);
+        assert_eq!(s.code(), Some(E492));
+        s.clear();
+        assert_eq!(s.code(), None);
+        assert_eq!(
+            s.history().codes(),
+            [Some(E486), Some(W10), None, None, Some(E492)]
+        );
+        s.history_mut().keep_last(0);
+        assert!(s.history().codes().is_empty());
+    }
+
     #[test]
     fn errors_warnings_and_reports_are_kept_echoes_are_not() {
         let mut s = Status::default();
@@ -553,12 +624,12 @@ mod tests {
     #[test]
     fn an_empty_message_clears_the_line_and_is_not_kept() {
         let mut s = Status::default();
-        s.error("E1: x");
+        s.error("E486: x");
         assert!(s.is_error());
         s.info(String::new());
         assert_eq!(s.text(), "");
         assert!(!s.is_error());
-        assert_eq!(kept(&s), ["E1: x"]);
+        assert_eq!(kept(&s), ["E486: x"]);
     }
 
     #[test]
@@ -673,7 +744,7 @@ mod tests {
     #[test]
     fn the_typed_line_stays_until_the_next_message() {
         let mut s = Status::default();
-        s.error("E1: x");
+        s.error("E486: x");
         s.leave_typed(":set ts=4".into());
         assert_eq!(s.text(), "");
         assert_eq!(s.row_text(80), ":set ts=4");

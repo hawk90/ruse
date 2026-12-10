@@ -120,20 +120,6 @@ fn ext(path: Option<&Path>) -> &str {
         .unwrap_or("")
 }
 
-/// The `E486` / `W10` code a message starts with, `-` when it has none. The rest of the text is not logged.
-fn message_code(text: &str) -> &str {
-    let code = text.split(':').next().unwrap_or("");
-    let digits = code.get(1..).unwrap_or("");
-    if (code.starts_with('E') || code.starts_with('W'))
-        && !digits.is_empty()
-        && digits.bytes().all(|b| b.is_ascii_digit())
-    {
-        code
-    } else {
-        "-"
-    }
-}
-
 /// An `io::Error` as two fields: its kind and its OS error number (0 when it has none).
 fn error_kind(e: &io::Error) -> String {
     format!("{:?}", e.kind())
@@ -143,24 +129,15 @@ fn os_error(e: &io::Error) -> i32 {
 }
 
 /// `message`: an error or a warning was shown to the user (`Status::set`, once per message given). Logs its
-/// kind, its code and its length, never its text.
-pub(crate) fn message(kind: Kind, text: &str) {
+/// kind, its code as the message carries it (`-` when it has none) and its length, never its text.
+pub(crate) fn message(kind: Kind, code: Option<ruse_core::ErrorCode>, len: usize) {
+    let code = code.map_or("-", ruse_core::ErrorCode::as_str);
     match kind {
         Kind::Error => {
-            tracing::warn!(
-                event = "message",
-                kind = "error",
-                code = message_code(text),
-                len = text.len()
-            )
+            tracing::warn!(event = "message", kind = "error", code, len)
         }
         Kind::Warning => {
-            tracing::warn!(
-                event = "message",
-                kind = "warning",
-                code = message_code(text),
-                len = text.len()
-            )
+            tracing::warn!(event = "message", kind = "warning", code, len)
         }
         Kind::Info | Kind::Echo => {}
     }
@@ -526,18 +503,6 @@ pub(crate) mod tests {
         assert_eq!(path_id(Path::new("")), "cbf29ce484222325");
     }
 
-    #[test]
-    fn message_codes_are_taken_and_the_rest_left_out() {
-        assert_eq!(message_code("E486: Pattern not found: hunter2"), "E486");
-        assert_eq!(
-            message_code("W10: Warning: Changing a readonly file"),
-            "W10"
-        );
-        assert_eq!(message_code("Every: thing else"), "-");
-        assert_eq!(message_code("E: no digits"), "-");
-        assert_eq!(message_code("E12x: not a code"), "-");
-    }
-
     /// One call per event class, with buffer text, a message quoting it, and paths naming it as inputs.
     /// Every event comes out, and none of the secret, nor a path, is in any field.
     #[test]
@@ -546,9 +511,9 @@ pub(crate) mod tests {
         let doc = Path::new("/home/someone/hunter2-buffer-text/notes.rs");
         let journal = Path::new("/state/ruse/journal/notes.rs.0123456789abcdef.rj");
         let lines = Capture::run(|| {
-            message(Kind::Error, &format!("E486: Pattern not found: {SECRET}"));
-            message(Kind::Warning, &format!("W10: {SECRET}"));
-            message(Kind::Info, &format!("3 lines yanked {SECRET}"));
+            message(Kind::Error, Some(crate::codes::E486), SECRET.len());
+            message(Kind::Warning, Some(crate::codes::W10), SECRET.len());
+            message(Kind::Info, None, SECRET.len());
             panic("index out of bounds", "core/src/x.rs:1:2", Some(1));
             recover_written("panic", Some(doc), journal);
             recover_failed("adopt", Some(doc), Some(journal), &eacces());

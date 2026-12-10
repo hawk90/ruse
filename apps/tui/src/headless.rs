@@ -479,17 +479,18 @@ impl Headless {
         &self.emsg
     }
 
-    /// Remember the status line's E-number, if it now shows an error message.
+    /// Remember the E-number the status line's message carries (D-082), if it shows a numbered error.
     fn note_emsg(&mut self) {
+        let vim_error = |code: Option<ruse_core::ErrorCode>| code.filter(|c| c.is_vim_error());
         // An error `:silent!` kept off the status line still counts (Vim's `v:errmsg`).
         if let Some(hidden) = self.s.silenced_error.take() {
-            if let Some(code) = emsg_code(&hidden) {
-                self.emsg = code.to_string();
+            if let Some(code) = vim_error(hidden.code) {
+                self.emsg = code.as_str().to_string();
             }
         }
-        if let Some(code) = emsg_code(&self.s.ed.status) {
-            if code != self.emsg {
-                self.emsg = code.to_string();
+        if let Some(code) = vim_error(self.s.ed.status.code()) {
+            if code.as_str() != self.emsg {
+                self.emsg = code.as_str().to_string();
             }
         }
     }
@@ -570,13 +571,6 @@ impl Headless {
     pub fn engine(&self) -> &InputEngine {
         &self.s.engine
     }
-}
-
-/// The `E123` that opens an error message, as Vim numbers its errors.
-fn emsg_code(status: &str) -> Option<&str> {
-    let digits = status.strip_prefix('E')?;
-    let n = digits.bytes().take_while(u8::is_ascii_digit).count();
-    (n > 0 && digits[n..].starts_with(':')).then(|| &status[..=n])
 }
 
 /// Parse Vim key notation into the key events a legacy terminal delivers through crossterm.
@@ -839,6 +833,25 @@ mod tests {
         );
     }
 
+    /// D-082: `emsg` is the E-number the message carries, also of one `:silent!` hid; a warning, an
+    /// uncoded error and a report whose text starts with a number leave it as it was.
+    #[test]
+    fn emsg_reads_the_stored_code() {
+        let mut h = Headless::vim("abc\n");
+        h.keys(":silent! nosuchcmd<CR>");
+        assert_eq!((h.status(), h.emsg()), ("", "E492"));
+        h.keys(":set ro<CR>x");
+        assert!(h.status().starts_with("W10:"), "{}", h.status());
+        assert_eq!(h.emsg(), "E492");
+        h.keys("/nomatch<CR>");
+        assert_eq!(h.emsg(), "E486");
+        h.s.ed.status.error("Interrupted");
+        h.note_emsg();
+        h.s.ed.status.info("E492: Not an editor command: x");
+        h.note_emsg();
+        assert_eq!(h.emsg(), "E486");
+    }
+
     /// A macro replay's edits are recorded as `Macro`, typed ones, `.` and `:normal` as `UserInput`
     /// (INV-ORIGIN, #880), and the origin goes back to `UserInput` after the replay.
     #[test]
@@ -885,15 +898,6 @@ mod tests {
         // An edit there, made from the other window, is one rebuild when it is shown unfocused again.
         h.keys("<C-w>wx<C-w>w").keys("hlhl");
         assert_eq!(builds(&h), Some(1));
-    }
-
-    #[test]
-    fn emsg_code_reads_only_a_numbered_error() {
-        assert_eq!(emsg_code("E486: Pattern not found: x"), Some("E486"));
-        assert_eq!(emsg_code("E: bad pattern"), None);
-        assert_eq!(emsg_code("Error"), None);
-        assert_eq!(emsg_code("E12 no colon"), None);
-        assert_eq!(emsg_code(""), None);
     }
 
     #[test]

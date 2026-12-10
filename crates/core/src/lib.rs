@@ -40,6 +40,7 @@ pub mod change_log;
 mod char_class_table;
 mod charclass;
 pub mod clipboard;
+pub mod code;
 pub mod command;
 pub mod document;
 pub mod edit;
@@ -88,6 +89,7 @@ pub use anchor::{
 };
 pub use change_log::{ChangeDrain, ChangeEntry, ChangeKind, ChangeLogCap, CheckpointReason};
 pub use clipboard::{Clipboard, MemClipboard, NoClipboard};
+pub use code::ErrorCode;
 pub use command::{
     BlockInsertKind, Command, CommandParseError, ForcedWise, MarkOp, OpKind, OpenKind,
     SearchOffset, SearchOp, SelectKind, VisualOp, WordCase,
