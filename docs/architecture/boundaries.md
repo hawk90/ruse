@@ -58,7 +58,7 @@ for one command, built by `Workspace::lend` and taken apart again (`crates/core/
 | LSP coordinator (rename, code action, format) | `ExCmd::Edits` with `TransactionOrigin::Lsp` | yes, through a transaction | `apps/tui/src/app/lsp_coordinator.rs` | INV-ORIGIN, INV-TRUST-1 |
 | File re-read from disk (`'autoread'`) | a transaction with its own origin | yes, through a transaction | `crates/core/src/transaction.rs` (`TransactionOrigin`) | INV-ORIGIN |
 | LSP / PTY raw I/O | status, diagnostics, grid updates | no; not recorded as `Command`s; `--replay` ignores it | `apps/tui/src/lsp/mod.rs`, `apps/tui/src/term_buffer.rs` (module docs) | F-022 |
-| Terminal (PTY) | grid updates only | no; the grid lives outside any `Document`, so the INV-BUFFER-KIND exemption is never exercised (there is no buffer-kind type) | `apps/tui/src/term_buffer.rs` | INV-BUFFER-KIND (not yet enforced) |
+| Terminal (PTY) | grid updates only | no; the grid lives in the frontend, and Terminal-Normal writes its lines into a `Terminal`-kind `Document` by snapshot, with no undo (`Workspace::replace_snapshot`) | `apps/tui/src/term_buffer.rs`, `apps/tui/src/app/session/term_normal.rs` | INV-BUFFER-KIND (partly enforced) |
 | Plugins | — | no plugin host exists | — | D-004 (deferred by D-039), D-009, INV-PLUGIN-NO-CORE |
 | Frontend | view-only state (scroll, folds, rendering) | no; `Document` never depends on `View` | `apps/tui/src/` | INV-DOC-VIEW |
 

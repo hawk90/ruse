@@ -191,7 +191,7 @@ K-A): the parallel `Disposition { Listed, Unlisted, Hidden }` array is not built
 enum BufferKind { Normal, NoFile, Terminal } // more variants as consumers arrive
 ```
 
-- `BufferKind` is a field of the `Document` (RFC-0040 slice 3), so `Document::snapshot` can copy it
+- `BufferKind` is a field of the `Document` (RFC-0040 slice 3, landed with #945), so `Document::snapshot` can copy it
   (RFC-0039 slice 6); a kind change goes through the Document, as nvim's `'buftype'` is a buffer option.
 - The *listed* bit stays on the workspace's buffer list (`buffer_order`): `buffers()` (`:ls`) lists it;
   `:ls!` and unlisted buffers come with the `:bdelete`/`:bunload` follow-up (RFC-0040 B2, B3).
@@ -287,8 +287,8 @@ Do not re-litigate; the `Workspace` is the single owner.
 
 1. **Slice 1 — buffer lifecycle + `"#` + other-buffers completion (no ownership move).** *Partly landed:* `"#`
    (#1114); a buffer whose last window closes stays loaded and hidden (#1044); retirement is observable as a
-   drained `Lifecycle` list (RFC-0040 slice 2, #945). `BufferKind` (RFC-0040 slice 3) and other-buffers
-   completion remain.
+   drained `Lifecycle` list (RFC-0040 slice 2, #945); `BufferKind` is a Document field (RFC-0040 slice 3).
+   Other-buffers completion remains.
    Add `Disposition`/`BufferKind`; make retirement disposition-aware and observable; wire `"#`; iterate
    `buffer_order` in `keyword_completion`. Unblocks `"#`, `'hidden'`, cross-buffer completion. No swap-trick signature change.
 2. **Slice 2 — register store to the Workspace (the ownership move).**

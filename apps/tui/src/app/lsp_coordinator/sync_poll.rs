@@ -36,7 +36,11 @@ impl LspCoordinator {
     ) {
         let (revision, snapshot) = (doc.revision(), doc.bytes());
         let id = ws.focused_buffer();
-        let focused_uri = self.sync_focused(id, files, revision, snapshot, status);
+        // A server is given a `Normal` buffer only, by its kind (RFC-0040 R4): never a terminal's lines or
+        // a `nofile` buffer, whatever the registry says.
+        let focused_uri = (ws.focused().doc.kind() == ruse_core::BufferKind::Normal)
+            .then(|| self.sync_focused(id, files, revision, snapshot, status))
+            .flatten();
         // Diagnostics match by DECODED path, not URI string: servers may re-encode a URI differently (hex
         // case, which reserved chars they escape) than we sent it.
         let focused_path = focused_uri.as_deref().and_then(lsp::uri_to_path);

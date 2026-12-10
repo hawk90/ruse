@@ -194,6 +194,10 @@ impl Session {
                 let Some(doc) = ws.document_mut(*id) else {
                     continue;
                 };
+                // Only a `Normal` buffer is journaled: a terminal's lines are no edit (INV-BUFFER-KIND).
+                if doc.kind() != ruse_core::BufferKind::Normal {
+                    continue;
+                }
                 if !journaling(bf) {
                     if let Some(mut w) = journal_writers.remove(id) {
                         w.discard();

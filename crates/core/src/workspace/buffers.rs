@@ -217,6 +217,16 @@ impl Workspace {
     /// in any window yet). Appends to the buffer list and returns the new buffer's id. `focus_buffer`
     /// brings it into the focused window.
     pub fn add_buffer(&mut self, bytes: impl Into<Vec<u8>>, name: Option<String>) -> DocumentId {
+        self.add_buffer_of(crate::BufferKind::Normal, bytes, name)
+    }
+
+    /// [`Workspace::add_buffer`] for a buffer of kind `kind` (a terminal's, RFC-0040 R4).
+    pub fn add_buffer_of(
+        &mut self,
+        kind: crate::BufferKind,
+        bytes: impl Into<Vec<u8>>,
+        name: Option<String>,
+    ) -> DocumentId {
         let id = DocumentId(self.docs.len() as u64 + 1);
         // Stability §1: a duplicate DocumentId is an invariant violation, not an error.
         debug_assert!(
@@ -224,6 +234,7 @@ impl Workspace {
             "duplicate {id:?}"
         );
         let mut doc = Document::new(id, bytes);
+        doc.set_kind(kind);
         doc.set_undo_limits(self.undo_limits);
         doc.mark_saved();
         self.docs.push(Some(doc));

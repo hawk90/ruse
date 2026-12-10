@@ -27,6 +27,20 @@ use crate::undo_cursor::{self, UndoCursor};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct DocumentId(pub u64);
 
+/// What kind of buffer a Document is (RFC-0040 R4, D-081, INV-BUFFER-KIND), by nvim's `'buftype'` names.
+/// More variants (`NoWrite`, `AcWrite`, `Help`, `Prompt`, `Quickfix`) come with their consumers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum BufferKind {
+    /// A buffer that may have a file (`'buftype'` empty): written, journaled and given to a language server.
+    #[default]
+    Normal,
+    /// A buffer that never has a file (`'buftype'` `nofile`): RFC-0034's command-line window.
+    NoFile,
+    /// A terminal's lines (`'buftype'` `terminal`, F-011): replaced by snapshot with no undo
+    /// ([`crate::Workspace::replace_snapshot`]), never written, journaled or given to a server.
+    Terminal,
+}
+
 /// Why a transaction could not be applied — a typed, expected failure (INV-ERR-CLASS), never a panic.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TxnError {
@@ -77,6 +91,8 @@ pub struct Document {
     /// Vim's `'modifiable'` (#619): when off, the editor refuses every command that would change the text
     /// (`E21`, [`crate::editor`]). A reload from the file is not such a command.
     modifiable: bool,
+    /// The buffer's kind ([`BufferKind`]); a replace keeps it.
+    kind: BufferKind,
 }
 
 /// nvim's message for a change to a buffer with `'nomodifiable'`.
@@ -94,10 +110,14 @@ impl Document {
     /// its revisions continue past `prev`'s, so one id never shows a revision twice (F-001 monotonic; a
     /// cache keyed on `(id, revision)` cannot mistake the new text for the old, #687), and its anchor store
     /// succeeds `prev`'s with every anchor gone and every generation bumped, so no anchor id issued before
-    /// resolves, aliases a new anchor or removes one (RFC-0040 R2, D-081, #2074).
+    /// resolves, aliases a new anchor or removes one (RFC-0040 R2, D-081, #2074). It keeps `prev`'s
+    /// [`BufferKind`]: a terminal's snapshot is still a terminal.
     pub fn replacing(prev: Document, initial: impl Into<Vec<u8>>) -> Document {
         let revision = prev.revision.next();
-        Document::starting_at(prev.id, initial, revision, prev.anchors.successor())
+        let kind = prev.kind;
+        let mut d = Document::starting_at(prev.id, initial, revision, prev.anchors.successor());
+        d.kind = kind;
+        d
     }
 
     fn starting_at(
@@ -125,6 +145,7 @@ impl Document {
             pinned: Vec::new(),
             changes: ChangeLog::default(),
             modifiable: true,
+            kind: BufferKind::Normal,
         };
         d.rebuild_index();
         d
@@ -134,6 +155,17 @@ impl Document {
     #[must_use]
     pub fn id(&self) -> DocumentId {
         self.id
+    }
+
+    /// What kind of buffer this is (`'buftype'`, RFC-0040 R4).
+    #[must_use]
+    pub fn kind(&self) -> BufferKind {
+        self.kind
+    }
+
+    /// Make this a buffer of kind `kind` (`'buftype'`, RFC-0040 R4).
+    pub fn set_kind(&mut self, kind: BufferKind) {
+        self.kind = kind;
     }
 
     /// The current revision.

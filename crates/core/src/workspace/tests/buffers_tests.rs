@@ -312,3 +312,31 @@ proptest::proptest! {
         }
     }
 }
+
+/// RFC-0040 R4 (#945): a buffer's kind is a field of its Document. `add_buffer` makes a `Normal` one,
+/// `add_buffer_of` the kind asked for, and a replace keeps it: a terminal's snapshot is still a terminal.
+#[test]
+fn a_buffer_kind_lives_on_the_document_and_survives_a_replace() {
+    use crate::BufferKind;
+    let mut w = Workspace::new(b"a\n".to_vec());
+    let first = w.focused_buffer();
+    assert_eq!(w.focused().doc.kind(), BufferKind::Normal);
+    let t = w.add_buffer_of(BufferKind::Terminal, Vec::new(), Some("term".into()));
+    assert_eq!(
+        w.document(t).map(Document::kind),
+        Some(BufferKind::Terminal)
+    );
+    assert!(w.replace_snapshot(t, b"$ ls\n".to_vec(), true, 0));
+    assert_eq!(
+        w.document(t).map(Document::kind),
+        Some(BufferKind::Terminal)
+    );
+    w.document_mut(first)
+        .expect("live")
+        .set_kind(BufferKind::NoFile);
+    w.reload_focused(b"b\n".to_vec());
+    assert_eq!(w.focused().doc.kind(), BufferKind::NoFile);
+    let n = w.add_buffer(b"n\n".to_vec(), None);
+    assert_eq!(w.document(n).map(Document::kind), Some(BufferKind::Normal));
+    w.assert_invariants();
+}

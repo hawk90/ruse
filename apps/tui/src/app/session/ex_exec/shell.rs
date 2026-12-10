@@ -140,7 +140,11 @@ impl Session {
                         .clone()
                         .unwrap_or_else(|| exec_argv_line(&argv[..argv.len().min(1)]));
                     let name = term_name(term.pid(), &shown);
-                    let id = ed.ws.add_buffer(Vec::new(), Some(name));
+                    let id = ed.ws.add_buffer_of(
+                        ruse_core::BufferKind::Terminal,
+                        Vec::new(),
+                        Some(name),
+                    );
                     // nvim's terminal buffer is `'nomodifiable'`: Terminal-Normal reads it only (#1007).
                     if let Some(doc) = ed.ws.document_mut(id) {
                         doc.set_modifiable(false);
@@ -311,6 +315,27 @@ mod terminal_close_tests {
         let (shown, kept) = run(&t, "", true);
         assert!(!kept);
         assert_eq!(shown, vec!["a"], "the terminal's window closed");
+    }
+
+    /// RFC-0040 R4 (#945): `:terminal` makes a `Terminal` buffer, and Terminal-Normal's snapshot of its
+    /// lines keeps the kind; the buffer it started from stays `Normal`.
+    #[test]
+    fn a_terminal_buffer_is_of_kind_terminal() {
+        use ruse_core::BufferKind;
+        let Some(sh) = path_of("sh") else { return };
+        let mut h = Headless::vim("a\n");
+        let start = h.workspace().focused_buffer();
+        h.keys(&format!(":set shell={sh}<CR>:terminal<CR>"));
+        assert!(h.status().contains("terminal started"), "{}", h.status());
+        let ws = h.workspace();
+        assert_ne!(ws.focused_buffer(), start);
+        assert_eq!(ws.focused().doc.kind(), BufferKind::Terminal);
+        h.keys("<C-\\><C-n>");
+        assert_eq!(h.workspace().focused().doc.kind(), BufferKind::Terminal);
+        assert_eq!(
+            h.workspace().document(start).map(ruse_core::Document::kind),
+            Some(BufferKind::Normal)
+        );
     }
 
     #[test]
