@@ -445,3 +445,47 @@ fn a_counted_non_literal_insert_on_one_line_types_every_repeat() {
     h.keys("u");
     assert_eq!(h.text(), "cd\n");
 }
+
+/// The keys of the buffer and window lifetime property: every way a buffer is wiped (`:bd!`), a View
+/// retired (`:close`, `:only`, `C-w c`) or a Document replaced (`:e!`) in this harness, mixed with folds,
+/// edits and moves, so a map keyed by a dead id would be seen.
+const LIFETIME_KEYS: &[&str] = &[
+    ":split<CR>",
+    ":vsplit<CR>",
+    ":close<CR>",
+    "<C-w>c",
+    ":only<CR>",
+    ":enew<CR>",
+    ":bd!<CR>",
+    ":bn<CR>",
+    ":b1<CR>",
+    ":e!<CR>",
+    "<C-w>w",
+    "zfj",
+    "zo",
+    "j",
+    "ddu",
+    "ix<Esc>",
+];
+
+proptest! {
+    #![proptest_config(cases(64))]
+
+    /// RFC-0040 slice 2 (#945): after every key, no session map names a wiped buffer or a retired View
+    /// (the lifecycle walker in `assert_invariants`), and the fold state stays well formed, whatever mix
+    /// of wipes, closes, re-reads and folds ran.
+    #[test]
+    fn buffer_and_window_lifetimes_leave_no_stale_ids(
+        keys in prop::collection::vec(proptest::sample::select(LIFETIME_KEYS), 0..40),
+    ) {
+        let dir = std::env::temp_dir().join(format!("ruse-i945-fuzz-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let f = std::path::absolute(dir.join("f.txt")).expect("absolute");
+        std::fs::write(&f, "a\nb\nc\nd\ne\nf\n").expect("write");
+        let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
+        for k in keys {
+            h.keys(k);
+            h.assert_invariants();
+        }
+    }
+}

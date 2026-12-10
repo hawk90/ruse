@@ -553,6 +553,9 @@ impl Session {
             | Ex::Fail(..)
             | Ex::Unknown(..)) => self.ex_misc(ex, frame),
         };
+        // What the command retired or replaced leaves the session's maps before anything else runs: a
+        // `+cmd` or the next `|` command sees the folds a re-read dropped (RFC-0040 R3).
+        self.drain_lifecycle();
         if let Some(grant) = after.trust_change {
             self.change_config_trust(grant);
         }

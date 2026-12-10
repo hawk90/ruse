@@ -28,7 +28,7 @@
 //! `with_focused`, `apply`). Each child adds one `impl Workspace` block: `registers` (registers and the
 //! OS clipboard), `windows` (layout and focus), `view_state` (per-view cursor, scroll and mark state),
 //! `line_cmds` (the Ex line commands), `buffers` (the buffer list), `queries` (read-only text queries at
-//! the cursor) and `options` (option levels).
+//! the cursor), `options` (option levels) and `lifecycle` (the drained list of retirements, RFC-0040 R3).
 
 use crate::anchor::{LineGravity, Tracked};
 use crate::clipboard::{Clipboard, NoClipboard};
@@ -153,9 +153,13 @@ pub struct Workspace {
     /// The undo bound every buffer keeps (`'undolevels'` and the byte budget, RFC-0026 §1), given to each
     /// Document the workspace creates.
     undo_limits: UndoLimits,
+    /// The buffers wiped, Views retired and Documents replaced since the last
+    /// [`Workspace::take_lifecycle`] (RFC-0040 R3), oldest first.
+    lifecycle: Vec<Lifecycle>,
 }
 
 mod buffers;
+mod lifecycle;
 mod line_cmds;
 mod options;
 mod queries;
@@ -163,6 +167,7 @@ mod registers;
 mod view_state;
 mod windows;
 
+pub use lifecycle::{Lifecycle, Replace};
 pub use options::OptionLevel;
 use registers::pull_clipboard;
 
@@ -194,6 +199,7 @@ impl Workspace {
             pins: Vec::new(),
             origin: TransactionOrigin::UserInput,
             undo_limits: UndoLimits::default(),
+            lifecycle: Vec::new(),
         }
     }
 

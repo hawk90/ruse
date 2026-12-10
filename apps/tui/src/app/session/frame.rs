@@ -32,11 +32,11 @@ impl Session {
     }
 
     /// Fold reconcile (per frame), for every View a window shows (RFC-0037: folds are per View, and every
-    /// pane paints and scrolls with its own): (0) drop the folds of retired Views, and give the focused
-    /// View, when it shows its buffer for the first time, a copy of another window's on it; (a) carry each
-    /// shown View's manual folds through the edits since it was last reconciled by their line anchors
-    /// (#819), edits made through any window included, or recompute its indent folds when its buffer
-    /// changed; (b) in Insert and Replace mode open the folds holding the focused cursor line, as nvim does
+    /// pane paints and scrolls with its own): (0) give the focused View, when it shows its buffer for the
+    /// first time, a copy of another window's on it (a retired View's folds left with the lifecycle drain,
+    /// RFC-0040 R3); (a) carry each shown View's manual folds through the edits since it was last
+    /// reconciled by their line anchors (#819), edits made through any window included, or recompute its
+    /// indent folds when its buffer changed; (b) in Insert and Replace mode open the folds holding the focused cursor line, as nvim does
     /// when Insert starts ("the cursor line is never folded"). The cursor may rest inside a closed fold
     /// otherwise; it paints on the fold's summary row. A hidden View is brought up to date when it is
     /// shown again, or copied.
@@ -55,7 +55,6 @@ impl Session {
             anchors: fold_anchors,
             rev: fold_rev,
         };
-        vf.retire(ws);
         let focused = ws.focused_view();
         vf.adopt(ws, focused);
         let focus_buf = ws.focused_buffer();
@@ -247,9 +246,10 @@ impl Session {
                     node: doc.history().current_seq().0,
                 });
             }
-            // A buffer that is gone or lost its file (`:bd!`) lets its changes go with its journal.
+            // A buffer that lost its file (`:0file`) lets its changes go with its journal; a wiped one's
+            // went with the lifecycle drain (RFC-0040 R3).
             journal_writers.retain(|id, w| {
-                let keep = files.contains_key(id) && ws.doc_is_live(*id);
+                let keep = files.contains_key(id);
                 if !keep {
                     w.discard();
                 }
@@ -484,7 +484,7 @@ fn place_window(
 
 impl Session {
     /// Panic unless every shown View's folds are well formed over its buffer (in range; a manual set flat,
-    /// an indent set nested), every fold-state key names a live View (RFC-0037: the retire pass), and every
+    /// an indent set nested), every fold-state key names a live View (the lifecycle drain, RFC-0040 R3), and every
     /// manual fold anchor is live in its document — the fold part of the invariant walker (#906). The shown
     /// Views are reconciled each frame; a hidden View's folds are checked against their text once shown.
     pub(crate) fn assert_fold_invariants(&self) {
@@ -533,6 +533,11 @@ impl Session {
         // Terminal-Normal's lines follow the grid; Terminal mode drops them (#1007).
         #[cfg(unix)]
         self.refresh_terminal_lines();
+        // Every buffer wiped, View retired and Document replaced since the last pass leaves the session's
+        // maps here, once (RFC-0040 R3).
+        self.drain_lifecycle();
+        #[cfg(debug_assertions)]
+        self.assert_no_retired_ids();
         // Snapshot the FOCUSED buffer once for the frame (line index, folds, highlight parse): a few Arc
         // refcount bumps (not an O(buffer) copy); a committed edit builds a fresh text Arc, so the snapshot
         // keeps reading the bytes captured here even after the later `&mut ws` borrows edit the doc (D-080).

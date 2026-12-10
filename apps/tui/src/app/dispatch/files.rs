@@ -68,6 +68,22 @@ impl ReadOnly {
         }
     }
 
+    /// Forget wiped buffer `id` (RFC-0040 R3).
+    pub(crate) fn forget(&mut self, id: DocumentId) {
+        self.seen.remove(&id);
+        self.nofile.remove(&id);
+        self.warned.remove(&id);
+    }
+
+    /// Every buffer this state names (the lifecycle walker, RFC-0040 R3).
+    pub(crate) fn buffer_ids(&self) -> impl Iterator<Item = DocumentId> + '_ {
+        self.seen
+            .iter()
+            .chain(&self.nofile)
+            .chain(&self.warned)
+            .copied()
+    }
+
     /// In readonly mode, make every file buffer not seen yet read-only.
     pub(crate) fn follow(&mut self, files: &mut Files) {
         if !self.mode {
@@ -130,6 +146,23 @@ pub(crate) struct Files {
 impl Files {
     pub(crate) fn new() -> Files {
         Files::default()
+    }
+
+    /// Forget wiped buffer `id` everywhere the registry keys it (RFC-0040 R3): its file entry, which it
+    /// returns, the format of a buffer without a file and its own `'scrollback'`.
+    pub(crate) fn forget(&mut self, id: DocumentId) -> Option<BufferFile> {
+        self.write.nofile_fmt.remove(&id);
+        self.scrollback.local.remove(&id);
+        self.map.remove(&id)
+    }
+
+    /// Every buffer the registry keys anything by (the lifecycle walker, RFC-0040 R3).
+    pub(crate) fn buffer_ids(&self) -> impl Iterator<Item = DocumentId> + '_ {
+        self.map
+            .keys()
+            .chain(self.write.nofile_fmt.keys())
+            .chain(self.scrollback.local.keys())
+            .copied()
     }
 }
 

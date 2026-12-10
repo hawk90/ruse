@@ -181,26 +181,52 @@ fn goto_global_mark(&self, name: char) -> Option<(DocumentId, usize)>; // resolv
   frontend's (`buffer_for_path`), because the core does no IO.
 - `:marks` merges the focused View's lowercase marks with the Workspace uppercase marks.
 
-### Buffer lifecycle: Disposition + BufferKind
+### Buffer lifecycle: the listed bit + BufferKind
+
+Amended by [D-081](../../spec/DECISIONS.md) ([RFC-0040](../rfc/accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md)
+K-A): the parallel `Disposition { Listed, Unlisted, Hidden }` array is not built.
 
 ```rust
-// illustrative — aligned with view-window-workspace.md §8.1 and INV-BUFFER-KIND
-enum Disposition { Listed, Unlisted, Hidden }
-enum BufferKind  { Ordinary, Scratch, NoFile, Interactive }
+// illustrative — RFC-0040 R4; nvim 'buftype' names
+enum BufferKind { Normal, NoFile, Terminal } // more variants as consumers arrive
 ```
 
-- Stored parallel to `docs`/`names` in the arena (or folded into a per-buffer meta struct).
-- `buffers()` (`:ls`) filters to `Listed`; `:ls!` includes `Unlisted`.
-- `Hidden`: `close_focused`/`remove_buffer` retain a `Hidden` (or modified, under the `'hidden'` option)
-  buffer without a window instead of wiping it. The `E89`/unsaved guard stays with the caller.
-- `Scratch`/`NoFile` back the editable `q:` buffer and picker-results buffers; they are `Unlisted` and
-  exempt from `:w` (no `Files` entry). `Interactive` is the existing terminal/PTY kind (F-011).
+- `BufferKind` is a field of the `Document` (RFC-0040 slice 3), so `Document::snapshot` can copy it
+  (RFC-0039 slice 6); a kind change goes through the Document, as nvim's `'buftype'` is a buffer option.
+- The *listed* bit stays on the workspace's buffer list (`buffer_order`): `buffers()` (`:ls`) lists it;
+  `:ls!` and unlisted buffers come with the `:bdelete`/`:bunload` follow-up (RFC-0040 B2, B3).
+- "Hidden" is derived (loaded, no window), as in nvim, not stored: `close_focused` and `:only` keep a buffer
+  without a window loaded; `remove_buffer` wipes. The `E89`/unsaved guard stays with the caller.
+- `NoFile` backs the editable `q:` buffer and picker-results buffers (RFC-0034's Scratch, D-075 as amended);
+  it is exempt from `:w` (no `Files` entry). `Terminal` is the terminal/PTY kind (F-011).
 
 ### Retirement observability
 
-`close_focused`/`remove_buffer` return (or emit an `Effect` carrying) the set of `DocumentId`s actually
-retired, so the frontend prunes its parallel maps (`Files`, highlighters, folds, terminals —
-`app/dispatch/files.rs`, `session.rs`) in lockstep. A debug-build assert flags a `Files` key with no live buffer.
+Landed with RFC-0040 slice 2 (#945, D-081 R3): every retire path appends to a drained list instead of
+returning (or emitting an `Effect` with) what it retired, since the frontend calls `remove_buffer`,
+`close_focused`, `only` and `reload_focused` directly, outside `apply`.
+
+```rust
+// illustrative — crates/core/src/workspace/lifecycle.rs is canonical
+enum Lifecycle { BufferWiped(DocumentId), ViewRetired(ViewId), Replaced { doc: DocumentId, reason: Replace } }
+impl Workspace { fn take_lifecycle(&mut self) -> Vec<Lifecycle>; }
+```
+
+- `remove_buffer` records each View of the buffer as `ViewRetired`, then `BufferWiped`; `close_focused`,
+  `close_windows_showing` and `only` record `ViewRetired`; `reload_focused` and `replace_snapshot` record
+  `Replaced` (`Reload`, `Snapshot`).
+- The session drains the list once per pass, before the frame, and after each Ex command (so a `+cmd` or a
+  `|` command sees the result), and prunes every map it keys by a `DocumentId` or a `ViewId` in one place
+  (`app/session/lifecycle.rs`): `Files` (with the no-file format and `'scrollback'`), highlighters,
+  terminals, folds and fold anchors, journal writers and failures, `disk_changed`/`disk_warned`,
+  `view_mode`, `buffer_used`, the `'readonly'` state, and the LSP coordinator's documents, trust cache and
+  diagnostics. On `Replaced { Reload }` it drops the re-read buffer's folds (RFC-0040 R2 steps 2-4).
+- A debug-build walker (`Session::assert_no_retired_ids`, after each drain and in the headless
+  `assert_invariants`) panics on a map key that names a wiped buffer or a retired View; this includes the
+  `Files` key with no live buffer.
+- `remove_buffer` repoints each window through `view_for_buffer`, so a `:bd` reuses the replacement's hidden
+  View instead of leaving one behind (RFC-0040 P16).
+- LSP `didClose` on `BufferWiped` (and close-and-reopen on `Replaced { Reload }`) lands in v0.2.14.
 
 ### The unblocked features (consumer sketches)
 
@@ -215,7 +241,7 @@ retired, so the frontend prunes its parallel maps (`Files`, highlighters, folds,
 ## Failure modes
 
 - Global mark/jump into a wiped buffer → resolve returns `None` → no-op/bell (Vim), never a panic.
-- Retirement/map desync → surfaced by R2's retired-id set + debug assert.
+- Retirement/map desync → surfaced by the lifecycle drain's debug walker (`assert_no_retired_ids`).
 - `q:` malformed line → normal Ex typed-error path (status line).
 
 ## Recovery behavior
@@ -243,7 +269,7 @@ Internal only. `View` loses `registers`/global-mark/global-jump portions; `Works
 
 ## Observability
 
-Retirement emits retired ids (map-leak hook). `:ls`/`:marks`/`:registers`/`:jumps` snapshots continue via
+Retirement is a drained list of `Lifecycle` events (map-leak hook, RFC-0040 R3). `:ls`/`:marks`/`:registers`/`:jumps` snapshots continue via
 the swap-trick; uppercase `:marks` and `:registers` reflect the global store post-migration.
 
 ## Alternatives
@@ -260,8 +286,9 @@ Do not re-litigate; the `Workspace` is the single owner.
 ## Migration strategy (slices)
 
 1. **Slice 1 — buffer lifecycle + `"#` + other-buffers completion (no ownership move).** *Partly landed:* `"#`
-   (#1114); a buffer whose last window closes stays loaded and hidden (#1044). The enums, the retirement Effect
-   and other-buffers completion remain.
+   (#1114); a buffer whose last window closes stays loaded and hidden (#1044); retirement is observable as a
+   drained `Lifecycle` list (RFC-0040 slice 2, #945). `BufferKind` (RFC-0040 slice 3) and other-buffers
+   completion remain.
    Add `Disposition`/`BufferKind`; make retirement disposition-aware and observable; wire `"#`; iterate
    `buffer_order` in `keyword_completion`. Unblocks `"#`, `'hidden'`, cross-buffer completion. No swap-trick signature change.
 2. **Slice 2 — register store to the Workspace (the ownership move).**

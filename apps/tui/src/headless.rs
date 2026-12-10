@@ -417,11 +417,13 @@ impl Headless {
         crate::folds::for_view(&self.s.folds, self.s.ed.ws.window_view(i))
     }
 
-    /// The whole-state invariant walker (#906): the workspace's, and the session's folds — every fold set
-    /// well formed over its buffer, and every fold anchor live in its document.
+    /// The whole-state invariant walker (#906): the workspace's, the session's folds — every fold set
+    /// well formed over its buffer, and every fold anchor live in its document — and no session map
+    /// naming a wiped buffer or a retired View (RFC-0040 R3).
     pub fn assert_invariants(&self) {
         self.s.ed.ws.assert_invariants();
         self.s.assert_fold_invariants();
+        self.s.assert_no_retired_ids();
     }
 
     /// The editor-global register store.

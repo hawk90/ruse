@@ -101,6 +101,11 @@ benches:
     search_large/bwd_far: "6.1 ms"
     search_large/dense_fwd: "36 us"
     search_large/dense_bwd: "940 us"
+  workspace:                        # RFC-0040 P16/M1 (#945): one `w`/`b` motion through Workspace::apply on a
+                                    # 100-line buffer after 1,000 add/focus/remove_buffer cycles. Before,
+                                    # remove_buffer left one hidden View per `:bd` and `lend` pinned them all:
+                                    # 450 us (395-517). Bench profile, 2026-12-11, load 57-110.
+    workspace/apply_after_bd_1000: "1.6 us"
 
   # apps/tui
   highlight_parse:                  # #2 syntax cost — full reparse vs incremental+viewport (F-015 #3)

@@ -298,6 +298,23 @@ impl LspCoordinator {
         ok
     }
 
+    /// Forget wiped buffer `id` (RFC-0040 R3): its trust check, its open-document record and its
+    /// diagnostics. The server is not told yet: `didClose` comes with v0.2.14 (RFC-0040 R3, D1).
+    pub(crate) fn forget_buffer(&mut self, id: DocumentId) {
+        self.file_trust.remove(&id);
+        self.lsp_docs.remove(&id);
+        self.diagnostics.remove(&id);
+    }
+
+    /// Every buffer the coordinator keys anything by (the lifecycle walker, RFC-0040 R3).
+    pub(crate) fn buffer_ids(&self) -> impl Iterator<Item = DocumentId> + '_ {
+        self.file_trust
+            .keys()
+            .chain(self.lsp_docs.keys())
+            .chain(self.diagnostics.keys())
+            .copied()
+    }
+
     /// Show the outside-root notice for buffer `id` once (its cache entry records that it was shown).
     fn notice_outside_root(&mut self, id: DocumentId, status: &mut Status) {
         if let Some((_, _, shown)) = self.file_trust.get_mut(&id) {

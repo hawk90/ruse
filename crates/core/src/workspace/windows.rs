@@ -131,7 +131,7 @@ impl Workspace {
         // Retire only the View. The Document stays loaded even when no window shows it any more: it becomes
         // hidden, still `:ls`-listed and reopenable with `:b`, as with `:only`. Freeing it would drop unsaved
         // edits (#736).
-        self.views[win.view.0] = None;
+        self.retire_view(win.view);
 
         if self.focus >= self.windows.len() {
             self.focus = self.windows.len() - 1; // closed the last-in-order pane
@@ -150,7 +150,7 @@ impl Workspace {
             let vid = self.windows[i].view;
             if self.views[vid.0].as_ref().map(View::doc) == Some(doc) {
                 self.windows.remove(i);
-                self.views[vid.0] = None;
+                self.retire_view(vid);
                 if self.focus > i {
                     self.focus -= 1;
                 }
@@ -183,7 +183,7 @@ impl Workspace {
             .collect();
         let closed = others.len();
         for v in others {
-            self.views[v.0] = None; // retire the pane's View; its Document stays loaded
+            self.retire_view(v); // retire the pane's View; its Document stays loaded
         }
         self.windows = vec![kept];
         self.focus = 0;

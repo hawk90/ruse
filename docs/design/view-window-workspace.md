@@ -353,7 +353,7 @@ fn retire_view(ws, view: ViewId) {
                                                   //    by this view (INV-SCHED-1) — no orphaned tasks
         let doc = ws.view(view).document;
         ws.free_view(view);                       // 4. retire the ViewId (never reused, D-081) + its anchors; the TUI's
-                                                  //    retire pass drops its FoldState and fold anchors (D-078)
+                                                  //    lifecycle drain drops its FoldState and anchors (D-078, D-081)
         ws.gc_document_if_unreferenced(doc);      // 5. Document lifetime is SEPARATE (below)
     }
 }

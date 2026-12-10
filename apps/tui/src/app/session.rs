@@ -519,6 +519,7 @@ mod frame;
 mod frame_gather;
 pub(crate) use frame_gather::PaintState;
 mod keys;
+mod lifecycle;
 mod nested;
 mod normal_keys;
 mod replay;
