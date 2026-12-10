@@ -444,7 +444,8 @@ org.example.git.stage
 org.example.git.commit
 ```
 
-Shipped ids such as `editor.undo` do not follow this yet (#951).
+Built-in ids follow it: `core.editor.undo`, `core.file.save`. The pre-namespace ids (`editor.undo`, ...) were
+renamed without an alias window in #951, before anything outside the palette's search could bind them.
 
 When renaming a command, provide **an alias and a deprecation window.**
 

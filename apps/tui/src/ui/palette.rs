@@ -63,11 +63,11 @@ mod palette_tests {
             .map(|s| s.id)
             .collect();
         assert!(
-            ids.contains(&"editor.undo"),
+            ids.contains(&"core.editor.undo"),
             "Normal-family command offered"
         );
         assert!(
-            !ids.contains(&"editor.delete_back"),
+            !ids.contains(&"core.editor.delete_back"),
             "Insert-only command hidden in Normal"
         );
     }

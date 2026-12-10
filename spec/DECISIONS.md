@@ -61,6 +61,10 @@ related:
 - **Decision:** Namespaced IDs (`core.*`, `org.example.*`) with alias + deprecation windows on change.
 - **Reason:** Configs, keymaps, macros, and other plugins depend on them.
 - **Re-evaluate if:** never for meaning; only additively.
+- **Note 2026-12-11 (#951); the decision itself is unchanged.** The 16 built-in ids shipped before the namespace
+  rule (`editor.undo`, `file.save`, ...) are renamed to `core.editor.*` / `core.file.*` with no alias window:
+  no config, keymap, `:command`, M-x, trace, journal or plugin contract bound them; only the palette's fuzzy
+  search showed them. The alias + deprecation window applies to every rename from here on.
 - Refs: INV-CMD-SEMANTIC, ENG-CMD-001.
 
 ## D-007 — Parity levels are graded and weighted · decided

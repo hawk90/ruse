@@ -26,32 +26,32 @@ fn binding_labels_follow_the_grammar_and_the_profile() {
     let vim = InputEngine::new();
     let normal = labels(&vim, Mode::Normal);
     for (id, key) in [
-        ("editor.insert", "i"),
-        ("editor.insert_after", "a"),
-        ("editor.undo", "u"),
-        ("editor.redo", "C-r"),
-        ("editor.undo_older", "g-"),
-        ("editor.undo_newer", "g+"),
-        ("editor.join_lines", "J"),
-        ("editor.line_start", "0"),
-        ("editor.line_end", "$"),
-        ("editor.reselect", "gv"),
+        ("core.editor.insert", "i"),
+        ("core.editor.insert_after", "a"),
+        ("core.editor.undo", "u"),
+        ("core.editor.redo", "C-r"),
+        ("core.editor.undo_older", "g-"),
+        ("core.editor.undo_newer", "g+"),
+        ("core.editor.join_lines", "J"),
+        ("core.editor.line_start", "0"),
+        ("core.editor.line_end", "$"),
+        ("core.editor.reselect", "gv"),
     ] {
         assert_eq!(label(&normal, id), Some(key), "{id}");
     }
     // Vim has no key for `:w` or `:q` (`ZZ` is `:x`, `ZQ` is `:q!`).
-    assert_eq!(label(&normal, "file.save"), None);
-    assert_eq!(label(&normal, "file.quit"), None);
+    assert_eq!(label(&normal, "core.file.save"), None);
+    assert_eq!(label(&normal, "core.file.quit"), None);
     let insert = labels(&vim, Mode::Insert);
-    assert_eq!(label(&insert, "editor.normal_mode"), Some("Esc"));
-    assert_eq!(label(&insert, "editor.newline"), Some("CR"));
-    assert_eq!(label(&insert, "editor.delete_back"), Some("BS"));
-    assert_eq!(label(&insert, "editor.break_undo"), Some("C-g u"));
+    assert_eq!(label(&insert, "core.editor.normal_mode"), Some("Esc"));
+    assert_eq!(label(&insert, "core.editor.newline"), Some("CR"));
+    assert_eq!(label(&insert, "core.editor.delete_back"), Some("BS"));
+    assert_eq!(label(&insert, "core.editor.break_undo"), Some("C-g u"));
     // The Emacs profile's own keys, not Vim's.
     let emacs = labels(&InputEngine::emacs(), Mode::Insert);
-    assert_eq!(label(&emacs, "file.save"), Some("C-x C-s"));
-    assert_eq!(label(&emacs, "file.quit"), Some("C-x C-c"));
-    assert_eq!(label(&emacs, "editor.break_undo"), None);
+    assert_eq!(label(&emacs, "core.file.save"), Some("C-x C-s"));
+    assert_eq!(label(&emacs, "core.file.quit"), Some("C-x C-c"));
+    assert_eq!(label(&emacs, "core.editor.break_undo"), None);
 }
 
 /// Arm an operator prefix, then resolve a viewport screen-motion (`H`/`M`/`L`) to the ABSOLUTE `line`
