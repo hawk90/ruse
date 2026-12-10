@@ -108,7 +108,7 @@ items:
       - Optimized paths are separable from, and checked against, a reference path
     evidence:
       - docs/design/vim-regex.md
-      - apps/tui/src/line_index.rs::reuses_the_cache_on_unchanged_revision
+      - apps/tui/src/line_index.rs::reuses_the_snapshot_on_unchanged_revision
     legacy_ids:
       - DR-SPEC-6
     source:
@@ -196,7 +196,8 @@ items:
       - DR-PAR-3
     source:
       - design-requirements.md §2 Parity Meaning
-    notes: Compared against the oracle (#900, #901) are text, cursor, reg_unnamed, reg0, emsg and mode for every fixture.
+    notes: >-
+      Compared against the oracle (#900, #901) are text, cursor, reg_unnamed, reg0, emsg and mode for every fixture.
       Marks with visualmode, the numbered and small-delete registers, the Visual area (selection shape) and the undo walk
       (undo grouping) are compared where a fixture observes them. Still open is error timing beyond the last E-number:
       `failed` is captured and not compared, since ruse has no bell.
@@ -637,7 +638,7 @@ items:
       - Deleting a cache never loses data
       - Corruption triggers regeneration
     evidence:
-      - apps/tui/src/line_index.rs::reuses_the_cache_on_unchanged_revision
+      - apps/tui/src/line_index.rs::reuses_the_snapshot_on_unchanged_revision
     legacy_ids:
       - DR-CACHE-3
     source:
@@ -1110,7 +1111,8 @@ items:
       - DR-STAB-3
     source:
       - design-requirements.md §11 Extended Error / Log / Status
-    notes: D-017 (PII/redaction) open. Logging is off unless RUSE_LOG is set. Since #966 every event goes through one facade (apps/tui/src/log.rs) that never logs buffer text, message text, environment variables or paths (a file is a hash of its path), checked by a unit test; the field list is not yet a D-017 decision.
+    notes: >-
+      D-017 (PII/redaction) open. Logging is off unless RUSE_LOG is set. Since #966 every event goes through one facade (apps/tui/src/log.rs) that never logs buffer text, message text, environment variables or paths (a file is a hash of its path), checked by a unit test; the field list is not yet a D-017 decision.
   - id: STAB-004
     title: Per-component ring buffer of recent logs; trace sampling
     area: stab
@@ -1599,7 +1601,8 @@ items:
       - DR-OPS-1
     source:
       - design-requirements.md §18 CI/CD Additions
-    notes: ci.yml skips the Rust job on non-Rust diffs (fail-safe) and `ruse impact` exists; ci.yml also runs weekly
+    notes: >-
+      ci.yml skips the Rust job on non-Rust diffs (fail-safe) and `ruse impact` exists; ci.yml also runs weekly
       (schedule) — the full debug suite on Linux + macOS plus the release-profile suite (`rust-release`, #899). GitHub
       merge queues are only available to organization-owned repositories and ruse is under a personal account, so
       branch protection on main requires gate, rust and spec-validate and requires the branch to be up to date

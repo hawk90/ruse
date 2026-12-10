@@ -265,6 +265,29 @@ except FileNotFoundError:
 except Exception as e:
     warn(f"roadmap: could not check generated table ({e})")
 
+# ---------- 11. design-requirements registry parses and its evidence resolves (#2212) ----------
+# The registry was hand-validated only (design-requirements-registry.md); a plain scalar with " #" or ": " broke
+# standard YAML readers for a month unnoticed. Check here what that procedure checks: it loads, ids are unique,
+# every evidence path (and `::symbol`) exists, and a done/partial item names evidence.
+_dr = load("spec/design-requirements.yaml")
+if _dr is not None:
+    _items = _dr.get("items") or []
+    _seen = set()
+    for _it in _items:
+        _id = _it.get("id")
+        if _id in _seen:
+            err(f"design-requirements: duplicate id {_id}")
+        _seen.add(_id)
+        for _e in _it.get("evidence") or []:
+            _p, _, _sym = str(_e).partition("::")
+            _p = re.sub(r":\d+(-\d+)?$", "", _p)
+            if not os.path.exists(_p):
+                err(f"design-requirements {_id}: evidence path missing: {_e}")
+            elif _sym and os.path.isfile(_p) and _sym not in read(_p):
+                err(f"design-requirements {_id}: evidence symbol not found: {_e}")
+        if _it.get("status") in ("done", "partial") and not _it.get("evidence"):
+            err(f"design-requirements {_id}: status {_it.get('status')} without evidence")
+
 # ---------- report ----------
 print(f"registries: INV={len(INV)} ENG={len(ENG)} D={len(D)} ARCH={len(ARCH)} "
       f"F={len(FEAT)} C={len(COMP)} CAP={len(CAP)} DEP={len(DEP)} "

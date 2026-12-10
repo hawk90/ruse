@@ -63,7 +63,9 @@ the difference goes in `notes`.
    new `DR-` id) and `source`. Add the matching narrative to design-requirements.md only if it changes the
    domain's rationale.
 4. Refresh the status-summary table in design-requirements.md.
-5. Validate from the repo root:
+5. Validate from the repo root. `tools/spec-validate.py` (CI) runs the same checks — the file loads with a
+   standard YAML parser, ids are unique, evidence paths and `::symbols` exist, done/partial items name evidence —
+   so the snippet below is for a quick local look:
    ```bash
    python3 - <<'EOF'
    import yaml, os, re, collections
