@@ -23,6 +23,7 @@ related:
 
 <!-- code-blocks: illustrative — the concrete types shown are NOT normative; the canonical home is code (internal types) or spec/contracts/ (cross-boundary), per D-038. -->
 <!-- design-code-ack: DocumentSnapshot — design ahead of code: the code's DocumentSnapshot carries id + revision + text + line starts (interim, D-080/D-083) + anchors (RFC-0039 slice 1, #971); kind lands with buffer-kind (RFC-0039 slice 6, #945); diagnostics and syntax are frontend-owned stamped values, not snapshot fields (D-080). -->
+<!-- design-code-ack: Stamped, Freshness — §3's sketch predates D-080; the code (`crates/core/src/stamped.rs`, RFC-0039 slice 2, #972) follows RFC-0039 R2, as the amendment note atop §3 says: `Stamped { doc, base, payload }` with the request id in the consumer's key, and `Freshness` is `Current`/`Behind`/`Gone` with a per-kind `Lag`. -->
 
 # ruse Query / Snapshot Layer (C-QUERY)
 
@@ -628,8 +629,9 @@ tracked there.
    `Q-U16`.
 2. Land the `Query` trait + `QueryEngine` and the six catalog entries; wire `C-RENDER` to
    `get_render_snapshot` (C-RENDER `depends_on: [C-QUERY]` in [PRD.yaml](../../spec/PRD.yaml)).
-3. Land `Stamped<T>` + freshness rule; wire the first background consumer (`C-TS` tree-sitter) through the
-   scheduler with coalescing/cancellation.
+3. Done for language-server replies (RFC-0039 slice 2, #972): `Stamped<T>` and the freshness rule in the
+   core, every LSP reply kind judged by it. Still to come: the first background consumer (`C-TS`
+   tree-sitter) through the scheduler with coalescing/cancellation (RFC-0039 slice 5, with RFC-0038's).
 4. Land `Q-DECO` when the plugin host (`C-PLUGIN`) needs computed decorations — post-MVP, gated with the
    scheduler budgets ([D-018](../../spec/DECISIONS.md)).
 

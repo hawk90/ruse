@@ -25,18 +25,20 @@ impl LspCoordinator {
             return false;
         }
         if let Some((key_s, uri)) = self.focused_server(ws, files) {
-            let (line, ch) = lsp::model::byte_to_lsp_pos(snapshot, ws.focused().view.cursor().0);
-            let hover = k;
-            let method = if hover {
-                "textDocument/hover"
+            let cursor = ws.focused().view.cursor();
+            let (line, ch) = lsp::model::byte_to_lsp_pos(snapshot, cursor.0);
+            let (method, kind) = if k {
+                ("textDocument/hover", LspKind::Hover)
             } else {
-                "textDocument/definition"
+                // The jump applies only while this View is focused with its cursor here (D-080, #948).
+                let view = ws.focused_view();
+                ("textDocument/definition", LspKind::Goto { view, cursor })
             };
             self.send(
                 key_s,
                 method,
                 lsp::protocol::position_params(&uri, line, ch),
-                if hover { LspKind::Hover } else { LspKind::Goto },
+                kind,
                 ws.focused_buffer(),
             );
             return true;

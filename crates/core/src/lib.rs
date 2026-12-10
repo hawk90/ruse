@@ -59,6 +59,7 @@ pub mod pos;
 pub mod register;
 pub mod registry;
 pub mod snapshot;
+pub mod stamped;
 mod textobj;
 pub mod trace;
 pub mod transaction;
@@ -115,6 +116,7 @@ pub use registry::{
     available, command_by_id, ArgSchema, Category, CommandId, CommandSpec, Context, When,
 };
 pub use snapshot::{AnchorIndex, DocumentSnapshot};
+pub use stamped::{freshness, Freshness, FreshnessCounts, Lag, Latest, Stamped, Verdict};
 pub use trace::{doc_hash, Trace, TraceError, MAX_REPLAY_GROWTH, TRACE_FORMAT_VERSION};
 pub use transaction::{GroupHint, Transaction, TransactionOrigin};
 pub use undo::{MonotonicSeq, UndoHistory, UndoLimits, UndoStep};

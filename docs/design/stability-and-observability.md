@@ -74,7 +74,7 @@ all now would be exactly the "pattern names first" over-design warned against ab
   `panic` (`severity="fatal"`), `recover.found` / `recover.chosen` / `recover.failed` / `recover.written` /
   `recover.unreplayable`, `journal.failed`, `open.failed`, `save` / `save.failed` /
   `save.backup_failed` / `save.stale_temp_removed`, `lsp.env` (two counts, D-077) / `lsp.spawned` / `lsp.spawn_failed` / `lsp.exited` / `lsp.stopped` /
-  `lsp.frame_dropped` / `lsp.frame_error`, `degrade` (`component` `syntax`, `terminal`, `lsp` or `config` for safe mode, a fixed `reason`) and
+  `lsp.frame_dropped` / `lsp.frame_error`, `query.stale_dropped` (debug: an async result the freshness rule dropped, by consumer and a fixed reason, D-080), `degrade` (`component` `syntax`, `terminal`, `lsp` or `config` for safe mode, a fixed `reason`) and
   `config.diagnostic`. `tracing` has no `fatal` level: a fatal event is `error` with `severity="fatal"`.
   **Privacy (§10's default):** no field carries buffer text, a message's text (only its `E486`-style code),
   an environment variable or a path; a file is a stable 16-hex-digit hash of its path (`doc`, `journal`) and

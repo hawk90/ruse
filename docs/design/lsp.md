@@ -157,18 +157,27 @@ the bottom **overlay-rows panel** (dismissed on the next key); goto jumps the cu
 file → `open_file_into_buffer` then move), **deferred until after render** because opening a buffer mutates
 `highlighters` which the frame's live `spans` borrow forbids.
 
-**Edit-reply freshness (#1927).** Each pending request records its origin — the buffer it was sent for and
-that buffer's revision as last synced to the server (`Origin`, filled in `send`). An edit-bearing reply is
-applied only while its origin is current, checked in `apply_pending` at the moment of application: a
-formatting reply applies only to the focused buffer it was computed for, unchanged since; a rename reply,
-and a code action picked from the picker, are dropped whole when their buffer changed since the request.
-Each drop shows a "… discarded: the buffer changed since the request" status. Within a `WorkspaceEdit`
+**Reply freshness (#1927, D-080).** Each pending request records the buffer it was sent for and that
+buffer's revision as last synced to the server (completion and resolve: the revision the request read its
+position from), filled in `send`; each reply is `Stamped` with them and judged by the core's one rule,
+`ruse_core::freshness` (`Current`, `Behind`, `Gone`), and its kind's `Lag`, declared once in `LspKind::lag`:
+hover is `Show` (position-free text, applied while behind, dropped once its buffer is closed); every other
+reply is `Exact`, applied only while its buffer is unchanged since the request. Per reply kind, a reply older
+than one already taken (a lower base, or an earlier request) is dropped (`Latest`). Where each kind is
+judged: hover and references on arrival; completion and resolve after the drain (with their latest-request
+gate); formatting, rename and goto in `apply_pending`, at the moment of application; a code action when it is
+picked. A formatting reply applies only to the focused buffer it was computed for. Goto also needs the View
+it was requested from to be live, focused and with its cursor at the requested byte (#948's freshness half):
+a cursor motion or a window or buffer switch with no edit drops it, where nvim and Helix jump anyway
+(positions-history.md); the user repeats it. A dropped formatting, rename, references or code-action reply
+shows a "… discarded: the buffer changed since the request" status; a dropped goto, hover or completion is
+silent. Every outcome is counted per kind (`FreshnessCounts`), and each drop is logged as
+`query.stale_dropped` (debug). Within a `WorkspaceEdit`
 (rename, code action, server `workspace/applyEdit`), a `documentChanges` entry whose
 `textDocument.version` differs from the version last sent for that document (or whose buffer changed after
 that send) is skipped and counted in the status; a server `workspace/applyEdit` with a skipped entry replies
 `{applied: false, failureReason}`. A null or non-positive version (or the `changes` map form) names no
-version and is not checked, as in nvim. Hover is display-only and not gated; goto freshness is #948, and the shared rule for every
-request kind is #972.
+version and is not checked, as in nvim.
 
 ## Slicing
 
