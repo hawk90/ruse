@@ -47,7 +47,13 @@ impl Session {
         // rect (so the child reflows), then pull pending PTY output into its VT grid so it paints this frame.
         // `term_views` lends each grid to the renderer. On non-unix this is always empty.
         #[cfg(unix)]
-        let term_views = term_views(&mut self.terminals, &self.ed.ws, &mut self.ed.status, rects);
+        let term_views = term_views(
+            &mut self.sched,
+            &mut self.terminals,
+            &self.ed.ws,
+            &mut self.ed.status,
+            rects,
+        );
         #[cfg(not(unix))]
         let term_views = crate::ui::render::TermViews::new();
         // F-014: sync the focused buffer with its server + poll all clients (diagnostics + response
@@ -419,11 +425,13 @@ fn one_shot(engine: &crate::input::InputEngine) -> Option<crate::ui::render::One
 }
 
 /// F-011: resize each terminal to its window rect (a terminal whose buffer was wiped was reaped by the
-/// lifecycle drain, RFC-0040 R3; Drop hangs up the child) (so the child reflows), then pull pending PTY output into its VT grid so it paints this frame.
+/// lifecycle drain, RFC-0040 R3; Drop hangs up the child) so the child reflows, then pull pending PTY
+/// output into the VT grids within the pass's ingest budget ([`ingest_terminals`]) so it paints this frame.
 /// `term_views` lends each grid to the renderer. On non-unix this is always empty. A terminal that dropped
 /// keys because its child stopped reading says so on the status line (#1805).
 #[cfg(unix)]
 fn term_views<'a>(
+    sched: &mut crate::sched::Scheduler,
     terminals: &'a mut HashMap<DocumentId, term_buffer::Terminal>,
     ws: &Workspace,
     status: &mut crate::app::messages::Status,
@@ -435,13 +443,40 @@ fn term_views<'a>(
             t.resize(rect.h.max(1), rect.w.max(1));
         }
     }
+    ingest_terminals(sched, terminals);
     for t in terminals.values_mut() {
-        t.drain();
         if t.take_dropped_input() {
             status.warn(DROPPED_INPUT);
         }
     }
     terminals.iter().map(|(id, t)| (*id, t.grid())).collect()
+}
+
+/// One pass's ingest of terminal output (RFC-0038 slice 1): the scheduler visits the terminals' lanes
+/// round-robin, a slice at a time, within one budget shared by all of them (B2, B5). Under the
+/// `RUSE_SCHED=tick` kill-switch each terminal drains within its own budget instead, as before.
+#[cfg(unix)]
+pub(super) fn ingest_terminals(
+    sched: &mut crate::sched::Scheduler,
+    terminals: &mut HashMap<DocumentId, term_buffer::Terminal>,
+) {
+    use crate::sched::{LaneKey, Mode, Step};
+    match sched.mode() {
+        Mode::Wake => {
+            let start = std::time::Instant::now();
+            sched.ingest(&mut || start.elapsed(), &mut |key| match key {
+                LaneKey::Pty(id) => terminals
+                    .get_mut(&id)
+                    .map_or(Step::Dry, term_buffer::Terminal::feed_slice),
+            });
+        }
+        Mode::Tick => {
+            for t in terminals.values_mut() {
+                t.drain();
+            }
+            sched.set_backlog(terminals.values().any(term_buffer::Terminal::has_backlog));
+        }
+    }
 }
 
 /// The notice for keys a terminal dropped (#1805).

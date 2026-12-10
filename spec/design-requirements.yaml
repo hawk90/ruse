@@ -534,7 +534,7 @@ items:
       - DR-SCHED-1
     source:
       - design-requirements.md §5 Background Scheduler & Resource Control
-    notes: Designed (C-SCHEDULER, D-018); no scheduler in code. LSP/PTY readers are ad-hoc threads.
+    notes: Designed (C-SCHEDULER, D-018); D-079 builds it as `apps/tui/src/sched.rs`. Slice 1 (#1870) registers each terminal's PTY reader and writer as lanes (owner, bound, policy, cancel token); LSP readers stay ad-hoc threads until slice 2, and no task records exist yet.
   - id: SCHED-002
     title: User input and screen refresh always outrank background work
     area: sched

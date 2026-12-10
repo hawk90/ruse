@@ -178,6 +178,30 @@ benches:
     term_scroll/full_screen_10k_lines: "8.31 ms"
     term_scroll/region_10k_lines: "5.27 ms"
     term_scroll/reverse_index_10k: "6.27 ms"
+  term_slice:                       # #1870 (RFC-0038 slice 1) the worst 256-byte PTY slices: one slice of
+                                    # one sequence repeated, fed to a full screen of text. The scheduler
+                                    # checks its 8 ms per-pass budget between slices, so a pass overshoots
+                                    # it by at most one slice. Bench profile, 2026-12-11, UNDER LOAD (load
+                                    # average ~45 on 12 cores): `scroll` (128 scrolls) reads 271 us where
+                                    # term_scroll predicts ~100 us unloaded, so divide by ~2.7 for an idle
+                                    # machine. Cells written per slice: ed_all 64 screens, il/dl_region and
+                                    # su/sd 51 screens (99 rows each, clamped), el_line 64 rows. The RFC's
+                                    # ~0.1 ms slice holds for scrolling only: a cell-writing slice is ~6-9x
+                                    # a scroll slice on 50x200 and ~20-27x on 100x400.
+    term_slice/scroll/50x200: "271 us"
+    term_slice/ed_all/50x200: "2.44 ms"
+    term_slice/el_line/50x200: "47.6 us"
+    term_slice/il_region/50x200: "1.75 ms"
+    term_slice/dl_region/50x200: "1.68 ms"
+    term_slice/su/50x200: "2.05 ms"
+    term_slice/sd/50x200: "2.55 ms"
+    term_slice/scroll/100x400: "365 us"
+    term_slice/ed_all/100x400: "9.89 ms"
+    term_slice/el_line/100x400: "75.8 us"
+    term_slice/il_region/100x400: "7.11 ms"
+    term_slice/dl_region/100x400: "8.37 ms"
+    term_slice/su/100x400: "9.83 ms"
+    term_slice/sd/100x400: "7.27 ms"
   term_snapshot:                    # #1898 Terminal-Normal under output: every frame in which the grid
                                     # changed takes a full snapshot of scrollback + screen and replaces the
                                     # read-only document with it. 24x80 grid behind 1,000 and 10,000 (the

@@ -40,8 +40,9 @@ impl Session {
     }
 
     /// Drop everything the session keyed by wiped buffer `id`. Its file entry goes with its recovery
-    /// journal (`:bd!` lets its changes go, as nvim deletes the swap file, #862); a terminal's child is
-    /// hung up as the terminal drops.
+    /// journal (`:bd!` lets its changes go, as nvim deletes the swap file, #862); a terminal's lanes are
+    /// cancelled (RFC-0038: its job ends with its buffer, not its window) and its child is hung up as the
+    /// terminal drops.
     fn forget_buffer(&mut self, id: DocumentId) {
         if let Some(bf) = self.ed.files.forget(id) {
             persist::journal::discard(Some(bf.path.as_path()));
@@ -60,6 +61,7 @@ impl Session {
         if self.unnamed_start == Some(id) {
             self.unnamed_start = None;
         }
+        self.sched.close_owner(id);
         #[cfg(unix)]
         self.terminals.remove(&id);
     }
@@ -83,7 +85,8 @@ impl Session {
             .chain(self.lsp.buffer_ids())
             .chain(self.unnamed_start)
             .chain(self.fold_anchors.values().map(|(d, _)| *d))
-            .chain(self.fold_rev.values().map(|(d, _)| *d));
+            .chain(self.fold_rev.values().map(|(d, _)| *d))
+            .chain(self.sched.lanes().iter().map(|l| l.key.owner()));
         #[cfg(unix)]
         let docs = docs.chain(self.terminals.keys().copied());
         for id in docs {

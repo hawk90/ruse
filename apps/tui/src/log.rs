@@ -372,6 +372,21 @@ pub(crate) fn debug_panic_if_requested() {
     }
 }
 
+/// A debug build's pass counter for an end-to-end test (RFC-0038): when `RUSE_DEBUG_PASS_FILE` is set, the
+/// main loop writes how many passes it has made into that file after each one, so a test can check that an
+/// idle session does not wake. Not compiled into a release build.
+#[cfg(debug_assertions)]
+pub(crate) fn debug_count_pass() {
+    static FILE: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    static PASSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if let Some(file) =
+        FILE.get_or_init(|| std::env::var_os("RUSE_DEBUG_PASS_FILE").map(Into::into))
+    {
+        let n = PASSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let _ = std::fs::write(file, n.to_string());
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

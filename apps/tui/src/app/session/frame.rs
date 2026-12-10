@@ -8,6 +8,7 @@ use super::{
     run_ex, scrolloff_for, viewport, window_rects, DocumentId, Editing, FrameCtx, Mode, Overlay,
     PaneFrame, PaneLines, PaneText, Rect, ScrollValid, Session, WinView,
 };
+use std::time::Duration;
 
 impl Session {
     /// The line index of each buffer a window shows besides the focused one (#1182), rebuilt only on its
@@ -615,39 +616,25 @@ impl Session {
         }
     }
 
-    /// Async output (PTY, F-011; LSP diagnostics, F-014) must render without a keypress, so the loop polls
-    /// with a timeout while either is live. With neither it keeps the pure blocking read (no spin) — a
-    /// terminal ticks fast, an LSP-only session more slowly. A terminal whose last drain stopped on its
-    /// budget with output still queued polls with a zero timeout (#1740): the next pass drains again at
-    /// once instead of a tick later. That stays fair to input, as every pass still reads a ready key
-    /// before the next drain, and a drain is bounded by `term_buffer::DRAIN_BUDGET`.
+    /// How long the loop may wait for a key, in ms (`None`: block). Async output must render without a
+    /// keypress: a terminal's PTY reader wakes the loop when it queues output (RFC-0038, Unix), so its lanes
+    /// add a zero wait only while the last pass's shared budget left output queued, and nothing otherwise
+    /// (the `RUSE_SCHED=tick` kill-switch polls every `sched::TICK` instead). A live language server still
+    /// polls every [`LSP_TICK_MS`] until its reader becomes a lane (RFC-0038 slice 2). The timers: a
+    /// journal sync that falls due while no key arrives (RFC-0023 §4's idle trigger), the idle look at the
+    /// files on disk (§8), `'autowriteall'`'s idle save, and the `'messagesopt'` `wait:` expiry.
     pub(crate) fn poll_ms(&self) -> Option<u64> {
-        let mut poll_ms: Option<u64> = None;
-        #[cfg(unix)]
-        if !self.terminals.is_empty() {
-            let backlog = self
-                .terminals
-                .values()
-                .any(crate::term_buffer::Terminal::has_backlog);
-            poll_ms = Some(if backlog { 0 } else { TERM_TICK_MS });
-        }
-        if poll_ms.is_none() && self.lsp.has_live_client() {
-            poll_ms = Some(LSP_TICK_MS);
-        }
-        // Wake for a journal sync that falls due while no key arrives (RFC-0023 §4's idle trigger), and
-        // for the idle look at the files on disk (§8).
-        for ms in [
+        let lsp = self.lsp.has_live_client().then_some(LSP_TICK_MS);
+        let timers = [
+            lsp,
             self.journal_wake_ms(),
             self.disk_wake_ms(),
             self.auto_save_wake_ms(),
             self.message_wake_ms(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            poll_ms = Some(poll_ms.map_or(ms, |p| p.min(ms)));
-        }
-        poll_ms
+        ];
+        self.sched
+            .wait_hint(timers.into_iter().flatten().map(Duration::from_millis))
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
     }
 
     /// How long until the message shown under `'messagesopt'` `wait:` is cleared, for the poll timeout.
@@ -699,13 +686,8 @@ impl Session {
     }
 }
 
-/// F-011: when a terminal is live the event loop polls for a key with this timeout (≈30fps) instead of
-/// blocking, so asynchronous PTY output renders within one tick. Only the terminal-active path polls.
-#[cfg(unix)]
-const TERM_TICK_MS: u64 = 33;
-
-/// F-014: with only a language server live (no terminal), poll more slowly — diagnostics arrive infrequently,
-/// so a ~10fps tick keeps them prompt without spinning.
+/// F-014: with a language server live, poll every 100 ms: diagnostics arrive infrequently, so a ~10fps tick
+/// keeps them prompt without spinning. Goes on Unix when the LSP reader becomes a lane (RFC-0038 slice 2).
 const LSP_TICK_MS: u64 = 100;
 
 #[cfg(all(test, unix))]
@@ -713,8 +695,8 @@ mod tests {
     use super::super::{SessionInit, TermInfo};
     use super::*;
 
-    /// #1740: while a terminal's drain leaves output queued, the loop polls with a zero timeout; once it
-    /// runs dry, the full tick is back.
+    /// #1740, RFC-0038: while a pass's shared budget leaves a terminal's output queued, the loop polls with
+    /// a zero timeout; once the lane runs dry it blocks (no tick: the PTY reader wakes it).
     #[test]
     fn a_terminal_backlog_polls_without_waiting_a_tick() {
         let dir = crate::TestDir::new("poll-backlog");
@@ -729,34 +711,69 @@ mod tests {
             trusted: false,
             rescue: false,
         });
-        let Ok(mut term) = crate::term_buffer::Terminal::spawn(&["/bin/sh"], 24, 80) else {
+        s.sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let pump = s.sched.pump();
+        let Ok(mut term) = crate::term_buffer::Terminal::spawn(&["/bin/sh"], 24, 80, pump.clone())
+        else {
             return; // no PTY available (sandbox) — nothing to assert
         };
         term.send(b"yes ruse_backlog | head -n 50000; exit\n");
-        let start = std::time::Instant::now();
-        // A spent time budget stops each drain after one slice, so any queued flood leaves a backlog.
-        let tight = crate::term_buffer::DrainBudget {
-            time: std::time::Duration::ZERO,
-            ..crate::term_buffer::DRAIN_BUDGET
-        };
-        while !term.has_backlog() && start.elapsed() < std::time::Duration::from_secs(5) {
-            term.drain_within(tight);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(term.has_backlog(), "a flood never outran one drain");
         let id = s.ed.ws.focused_buffer();
         s.terminals.insert(id, term);
-        assert_eq!(s.poll_ms(), Some(0));
+        s.sched.register_pty(id, &pump);
+        assert_eq!(s.poll_ms(), None, "an idle lane adds no wait");
+
+        // A spent budget stops each pass after one slice, so any queued flood leaves a backlog.
+        s.sched.set_budget(Duration::ZERO);
+        let start = std::time::Instant::now();
+        while s.poll_ms() != Some(0) && start.elapsed() < Duration::from_secs(5) {
+            super::super::frame_gather::ingest_terminals(&mut s.sched, &mut s.terminals);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(s.poll_ms(), Some(0), "a flood never outran one pass");
 
         // Drain the flood out: the child exits and the backlog ends.
-        let term = s.terminals.get_mut(&id).unwrap();
+        s.sched.set_budget(crate::sched::BUDGET);
         let start = std::time::Instant::now();
-        while (term.is_running() || term.has_backlog())
-            && start.elapsed() < std::time::Duration::from_secs(60)
+        while (s.terminals[&id].is_running() || s.poll_ms() == Some(0))
+            && start.elapsed() < Duration::from_secs(60)
         {
-            term.drain();
+            super::super::frame_gather::ingest_terminals(&mut s.sched, &mut s.terminals);
         }
-        assert!(!term.has_backlog());
-        assert!(s.poll_ms().is_some_and(|ms| ms > 0 && ms <= TERM_TICK_MS));
+        assert_ne!(s.poll_ms(), Some(0));
+        assert_eq!(s.sched.wait_hint([]), None, "a dry lane blocks: no tick");
+    }
+
+    /// RFC-0038 (D-079): wiping a terminal's buffer trips its lanes' token in the lifecycle drain, so its
+    /// reader stops waking the loop, and its lanes leave the inventory with the terminal.
+    #[test]
+    fn a_terminal_buffer_wipe_trips_its_lanes() {
+        let dir = crate::TestDir::new("lane-wipe");
+        let mut s = Session::new(SessionInit {
+            path: None,
+            fmt: crate::persist::encoding::FileFormat::default(),
+            initial: Vec::new(),
+            status: String::new(),
+            profile: "vim",
+            term: TermInfo::default(),
+            cwd: dir.to_path_buf(),
+            trusted: false,
+            rescue: false,
+        });
+        let pump = s.sched.pump();
+        let Ok(term) = crate::term_buffer::Terminal::spawn(&["/bin/sh"], 24, 80, pump.clone())
+        else {
+            return; // no PTY available (sandbox) — nothing to assert
+        };
+        let id = s.ed.ws.add_buffer(Vec::new(), Some("term".into()));
+        s.terminals.insert(id, term);
+        s.sched.register_pty(id, &pump);
+        assert_eq!(s.sched.lanes().len(), 2);
+        s.ed.ws.remove_buffer(id);
+        s.drain_lifecycle();
+        s.assert_no_retired_ids();
+        assert!(pump.cancelled(), "the wipe tripped the lane token");
+        assert!(s.sched.lanes().is_empty());
+        assert!(!s.terminals.contains_key(&id));
     }
 }

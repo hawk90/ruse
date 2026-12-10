@@ -17,7 +17,8 @@ related:
   - stability-and-observability.md              # supervisors §9, cancellation, status §11
   - editing-language.md                         # house style; =/! filter tasks (D-025)
   - ../invariants/reference-invariants.md       # INV-SCHED-1, INV-ASYNC-ORDER
-  - ../../spec/DECISIONS.md                      # D-018, D-002, D-001, D-019, D-034
+  - ../../spec/DECISIONS.md                      # D-018, D-002, D-001, D-019, D-034, D-079
+  - ../rfc/accepted/RFC-0038-central-scheduler.md # what v0 builds
 ---
 
 <!-- code-blocks: illustrative — the concrete types shown are NOT normative; the canonical home is code (internal types) or spec/contracts/ (cross-boundary), per D-038. -->
@@ -44,8 +45,34 @@ render always win, collapse only-latest-matters duplicates, bound every queue, s
 workspaces and plugins, degrade feature quality (not availability) under load, and hand results back to the
 single-threaded deterministic executor (D-002) without any worker ever touching editor state.
 
-> **Code status (#891):** `C-SCHEDULER` is not built yet, so INV-SCHED-1 is not yet enforced: background
-> work runs on ad-hoc threads today. See its marker in [reference-invariants.md](../invariants/reference-invariants.md).
+> **Code status (#891):** `C-SCHEDULER` is partly built (D-079, RFC-0038 slice 1), so INV-SCHED-1 is partly
+> enforced: the terminals' PTY pumps are scheduler lanes; the LSP pumps and the journal hash still run on
+> ad-hoc threads. See its marker in [reference-invariants.md](../invariants/reference-invariants.md) and
+> [§ What v0 builds](#what-v0-builds-d-079).
+
+### What v0 builds (D-079)
+
+[RFC-0038](../rfc/accepted/RFC-0038-central-scheduler.md) (D-079) narrows this design for v0. The scheduler is
+a `sched` module in `apps/tui` (`apps/tui/src/sched.rs`), plain state the main loop owns; the core stays
+IO-free (D-039). It owns **lanes**, not threads of its own: a blocking fd pump (PTY reader and writer; the LSP
+reader and writer from slice 2) stays a std thread, spawned with a `Pump` (the session's waker and its lane's
+cancel token) and registered as a lane with an owner, a direction, a bound and an overflow policy.
+
+| Built (slice) | What |
+| --- | --- |
+| Lanes (1) | `Pty(DocumentId)` × {ingest, egress}; owner = the terminal's buffer; LSP lanes in slice 2 |
+| Wake-up (1) | Unix: a pump sends, then swaps a shared flag and self-sends `SIGWINCH` only if it was clear; the loop clears it before it ingests; no tick, the loop blocks when nothing is queued and no timer is due. Off Unix: the ticks stay |
+| Ingest budget (1) | 8 ms per pass shared by every lane, checked between slices (a PTY slice is 256 bytes), round-robin from a cursor that advances one lane per pass, FIFO within a lane |
+| `wait_hint` (1) | zero while a pass left output queued, else the nearest timer, else block |
+| Cancel tokens (1) | tripped when the owner goes: a terminal's buffer wipe (the lifecycle drain); a window close does not end a terminal's job (nvim) |
+| Kill-switch (1) | `RUSE_SCHED=tick`, one release: the 33 ms tick and the per-terminal drain budget of before |
+| Task records, `:checkhealth` section (2); worker pool of 1 and `seq`-ordered completions (3); `$/cancelRequest`, debounce, deadlines (4); parse off the loop (5); watcher lane (6) | later slices |
+
+Designed here but not built for v0: per-owner CPU/memory/IO/bandwidth budgets (§5), fairness weights, aging
+and priority-inversion detection (§7), the degrade controller (§11), the WASM epoch hook (§8). The pass order
+is a recorded divergence from §6 step 1: one key per pass, not all ready input first (RFC-0038 Q8).
+
+<!-- design-code-ack: Scheduler, LaneKey, Overflow — design ahead of code: RFC-0038's illustration is the whole v0 scheduler; slice 1 builds the PTY lanes only, so `LaneKey::LspIn` and `Overflow::CoalesceLatest` come with slice 2, and `tasks`, `live`, `pool` and `completions` with slices 2-3; the code also keeps the kill-switch `mode` and the pass's `backlog`. -->
 
 ## Goals
 
@@ -418,6 +445,8 @@ policy. There is no unbounded queue anywhere (design-requirements §5; architect
 | Lane | Producer | Bound | Overflow policy | Rationale |
 |---|---|---|---|---|
 | **Input** | terminal reader | large ring | **NeverDrop** (back-pressures the tty, drops nothing; a paste is one bulk event) | key input is never lost |
+| **PTY output** (built, D-079) | a `:terminal`'s reader thread | 64 chunks × 4 KiB | **NeverDrop** (the reader stops reading, the child blocks on a full PTY, #770) | a terminal's screen must not lose bytes |
+| **PTY keys** (built, D-079) | the loop, for a `:terminal`'s writer thread | 64 KiB | **RejectNewest** (the keys are dropped with a notice; a grid reply silently, #1805) | a child that stopped reading never blocks the loop |
 | **Screen refresh** | render requests | 1 (a dirty flag) | **CoalesceLatest** | a burst collapses to one paint |
 | **Parse / Index** | edits, watcher | 1 per `(kind,document)` | **CoalesceLatest** (LatestWins, §4) | only newest revision matters |
 | **Git status** | fs events, focus | 1 per workspace | **CoalesceLatest** | latest-only |
@@ -575,6 +604,9 @@ Submitted ─▶ Queued ─▶ Running ─▶ Completed
 
 ## Migration strategy
 
+- **v0 (D-079, RFC-0038):** slice 1 makes the PTY pumps lanes, replaces the terminal tick with the wake-up
+  and the per-terminal drain budget with the shared one, behind the `RUSE_SCHED=tick` kill-switch for one
+  release; slices 2-6 follow ([§ What v0 builds](#what-v0-builds-d-079)).
 - Land the mechanism now with **conservative fixed budgets** and a **single-worker fallback** flag; no MVP
   feature exercises the scheduler heavily (D-018 — first real users are post-MVP F-011 index / F-014 git /
   F-015). Ship a **kill-switch** that disables all `IdleOnly` work and pins every service to `CurrentFile`.

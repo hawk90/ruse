@@ -296,6 +296,9 @@ pub(crate) struct Session {
     /// tracks a `CTRL-\` awaiting `CTRL-N` (the Terminal → Terminal-Normal escape).
     #[cfg(unix)]
     pub(crate) terminals: HashMap<DocumentId, term_buffer::Terminal>,
+    /// C-SCHEDULER (D-079, RFC-0038): the lanes of the background producers (each terminal's PTY reader and
+    /// writer), the loop's wake-up and the per-pass ingest budget they share.
+    pub(crate) sched: crate::sched::Scheduler,
     /// F-014: all app-side LSP orchestration (clients, diagnostics, hover/completion, request dispatch,
     /// deferred edit-applies) lives behind the coordinator; the loop just drives it (CAP-LSP-COORD).
     pub(crate) lsp: LspCoordinator,
@@ -479,6 +482,7 @@ impl Session {
             overlay: None,
             #[cfg(unix)]
             terminals: HashMap::new(),
+            sched: crate::sched::Scheduler::new(crate::sched::Mode::from_env()),
             lsp: LspCoordinator::new(cwd, trusted),
             normal_depth: 0,
             key_typed: false,
