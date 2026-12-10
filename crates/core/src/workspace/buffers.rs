@@ -1,6 +1,6 @@
 //! The buffer list: add, focus, cycle, remove, name and reload buffers, and look them up by id.
 
-use super::BufferInfo;
+use super::{BufferInfo, Lifecycle, Replace};
 use crate::{BytePos, Document, DocumentId, View, ViewId, Workspace};
 
 impl Workspace {
@@ -81,7 +81,8 @@ impl Workspace {
 
     /// Replace the focused buffer's contents with `bytes` (Vim `:e!` reload from disk): a fresh, saved
     /// Document under the SAME id, so unsaved changes and undo history are discarded. The focused cursor
-    /// resets to the top. Splits of this buffer see the new content (shared Document).
+    /// resets to the top. Splits of this buffer see the new content (shared Document). Recorded as
+    /// [`Lifecycle::Replaced`] with [`Replace::Reload`].
     pub fn reload_focused(&mut self, bytes: impl Into<Vec<u8>>) {
         let id = self.focused_buffer();
         let slot = Self::doc_slot(id);
@@ -100,6 +101,10 @@ impl Workspace {
             v.snap_offsets(doc.bytes());
         }
         self.docs[slot] = Some(doc);
+        self.lifecycle.push(Lifecycle::Replaced {
+            doc: id,
+            reason: Replace::Reload,
+        });
         self.place_focused_cursor(BytePos(0));
     }
 
@@ -110,7 +115,7 @@ impl Workspace {
     /// nvim's terminal buffer follows new output. `dropped` lines left the top of the text since the old
     /// one (a full scrollback, #1847): every other view's cursor and top line move up by as many, so the
     /// cursor stays on its text, or on the first line once its text is gone, as in nvim. Returns whether
-    /// `id` is live.
+    /// `id` is live; a replace is recorded as [`Lifecycle::Replaced`] with [`Replace::Snapshot`].
     pub fn replace_snapshot(
         &mut self,
         id: DocumentId,
@@ -168,6 +173,10 @@ impl Workspace {
             v.snap_offsets(new_b);
         }
         self.docs[slot] = Some(doc);
+        self.lifecycle.push(Lifecycle::Replaced {
+            doc: id,
+            reason: Replace::Snapshot,
+        });
         true
     }
 
@@ -224,15 +233,15 @@ impl Workspace {
         id
     }
 
-    /// A [`ViewId`] naming buffer `id` that is safe to install in the focused window: a live view for the
+    /// A [`ViewId`] naming buffer `id` that is safe to install in window `win`: a live view for the
     /// buffer that no OTHER window shows (a resident/hidden view, whose cursor is preserved), or a fresh
     /// one if every existing view for the buffer is already on screen (so two windows never share a View).
-    fn view_for_buffer(&mut self, id: DocumentId) -> ViewId {
+    fn view_for_buffer(&mut self, win: usize, id: DocumentId) -> ViewId {
         let shown_elsewhere = |ws: &Self, vid: ViewId| {
             ws.windows
                 .iter()
                 .enumerate()
-                .any(|(i, w)| i != ws.focus && w.view == vid)
+                .any(|(i, w)| i != win && w.view == vid)
         };
         let reusable = self.views.iter().enumerate().find_map(|(i, v)| {
             let vid = ViewId(i);
@@ -244,7 +253,7 @@ impl Workspace {
         reusable.unwrap_or_else(|| {
             // A buffer new to this window keeps the window's display options (nvim's window-local
             // options stay with the window across `:edit` / `:buffer`).
-            let opts = self.focused().view.window_options().clone();
+            let opts = self.pane(win).view.window_options().clone();
             let vid = self.push_view(id);
             if let Some(v) = self.views[vid.0].as_mut() {
                 v.set_window_options(opts);
@@ -265,7 +274,7 @@ impl Workspace {
             return true;
         }
         self.alt = Some(current);
-        let vid = self.view_for_buffer(id);
+        let vid = self.view_for_buffer(self.focus, id);
         self.windows[self.focus].view = vid;
         true
     }
@@ -334,8 +343,8 @@ impl Workspace {
         self.focus_buffer(live[next]);
     }
 
-    /// Delete buffer `id` from the buffer list (Vim `:bd`): retire its Document + Views and repoint every
-    /// window showing it to a replacement buffer (the alternate if live, else the next buffer in `:ls`
+    /// Delete buffer `id` from the buffer list (Vim `:bd`): retire its Document + Views (recorded as
+    /// [`Lifecycle`] events) and repoint every window showing it to a replacement buffer (the alternate if live, else the next buffer in `:ls`
     /// order, else a fresh scratch when it was the last buffer). Returns `false` if `id` is not live. The
     /// caller enforces the unsaved-changes guard (E89) — this is the unconditional removal.
     pub fn remove_buffer(&mut self, id: DocumentId) -> bool {
@@ -359,20 +368,24 @@ impl Workspace {
             })
             .unwrap_or_else(|| self.add_buffer(Vec::new(), None));
 
-        // Repoint every window showing `id` to a fresh View of the replacement.
+        // Repoint every window showing `id` to the replacement: its hidden View when it has one, as
+        // `focus_buffer` does, so a `:bd` leaves no View behind (RFC-0040 P16, RFC-0037's C2).
         for i in 0..self.windows.len() {
             let vid = self.windows[i].view;
             if self.views[vid.0].as_ref().map(View::doc) == Some(id) {
-                let nv = self.push_view(replacement);
+                let nv = self.view_for_buffer(i, replacement);
                 self.windows[i].view = nv;
             }
         }
         // Retire every View that named `id`, then the buffer itself.
-        for v in self.views.iter_mut() {
-            if v.as_ref().map(View::doc) == Some(id) {
-                *v = None;
-            }
+        let dead: Vec<ViewId> = (0..self.views.len())
+            .map(ViewId)
+            .filter(|v| self.views[v.0].as_ref().map(View::doc) == Some(id))
+            .collect();
+        for v in dead {
+            self.retire_view(v);
         }
+        self.lifecycle.push(Lifecycle::BufferWiped(id));
         let slot = Self::doc_slot(id);
         self.docs[slot] = None;
         self.names[slot] = None;

@@ -1267,6 +1267,23 @@ fn an_edit_of_another_file_keeps_a_hidden_views_folds() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// RFC-0040 slice 2 (#945): the re-read's fold drop runs on the drained `Replaced` event, and the drain
+/// runs after each Ex command, so an `:e! +cmd` that makes a fold keeps it (nvim drops the old folds, then
+/// runs the command), and a `:bd` leaves no session map naming the buffer (the walker in
+/// `assert_invariants`).
+#[test]
+fn a_plus_cmd_after_a_reread_runs_after_the_fold_drop() {
+    let (dir, f) = numbered_file("i945-plus", "plus.txt", 20);
+    let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
+    h.keys(":2,3fold<CR>:e! +5,6fold<CR>");
+    h.assert_invariants();
+    assert_eq!(folds_shown(&h), ["5-6c"], "{}", h.status());
+    h.keys(":enew<CR>:b1<CR>:bd<CR>");
+    h.assert_invariants();
+    assert_eq!(h.workspace().buffers().len(), 1, "{}", h.status());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// RFC-0037 slice 2: an edit in one window moves the other window's fold at once, without focusing it,
 /// and that window paints the fold on its new lines.
 #[test]

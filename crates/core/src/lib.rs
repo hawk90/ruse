@@ -120,4 +120,4 @@ pub use transaction::{GroupHint, Transaction, TransactionOrigin};
 pub use undo::{MonotonicSeq, UndoHistory, UndoLimits, UndoStep};
 pub use undo_cursor::{ChangeMarks, UndoCursor};
 pub use window_options::WindowOptions;
-pub use workspace::{OptionLevel, Pane, SplitDir, ViewId, Window, Workspace};
+pub use workspace::{Lifecycle, OptionLevel, Pane, Replace, SplitDir, ViewId, Window, Workspace};

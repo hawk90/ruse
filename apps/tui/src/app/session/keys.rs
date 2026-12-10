@@ -417,9 +417,8 @@ impl Session {
     /// listed one, or a new empty buffer when it was the last, in Normal mode.
     #[cfg(unix)]
     fn close_exited_terminal(&mut self, id: ruse_core::DocumentId) {
+        // The terminal and its highlighter go with the lifecycle drain (RFC-0040 R3).
         self.ed.ws.remove_buffer(id);
-        self.highlighters.remove(&id);
-        self.terminals.remove(&id);
     }
 
     /// After a key, a terminal buffer left in Normal mode (a selection's `<Esc>` or `CTRL-C`) is in

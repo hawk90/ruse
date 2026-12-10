@@ -175,11 +175,10 @@ impl Session {
             .filter(|(_, t)| t.closes_on_exit(shell))
             .map(|(id, _)| *id)
             .collect();
+        // The terminals and their highlighters go with the lifecycle drain (RFC-0040 R3).
         for id in done {
-            self.terminals.remove(&id);
             self.ed.ws.close_windows_showing(id);
             self.ed.ws.remove_buffer(id);
-            self.highlighters.remove(&id);
         }
     }
 

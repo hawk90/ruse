@@ -9,7 +9,6 @@ use crate::app::session::commands::info_status;
 // `Trace` comes through the session's own imports; this module is its only user.
 use crate::app::session::{Editing, Session, Trace};
 use crate::input::{EditSpec, FileOpts, WriteSpec, WriteTarget};
-use crate::persist;
 
 /// Write a trace to `path`. On unix the file is owner-only, as RFC-0012 asks, since a trace holds register
 /// and clipboard text (#1938): a new file is created `0600`, an existing one is set to `0600`, a symlink
@@ -104,26 +103,19 @@ impl Session {
         }
     }
 
-    /// `:bd` deletes the focused buffer and drops its `files`/highlighter entries. Guards unsaved
-    /// changes with E89 unless `!` forces it.
+    /// `:bd` deletes the focused buffer; the lifecycle drain drops its `files`/highlighter entries. Guards
+    /// unsaved changes with E89 unless `!` forces it.
     pub(in crate::app::session) fn ex_bdelete(&mut self, force: bool) {
         let Session {
-            ed: Editing {
-                ws, files, status, ..
-            },
-            highlighters,
+            ed: Editing { ws, status, .. },
             ..
         } = self;
         let id = ws.focused_buffer();
         if !force && ws.focused().doc.is_modified() {
             status.error("E89: No write since last change (add ! to override)");
         } else {
+            // Its file entry, highlighter and journal go with the lifecycle drain (RFC-0040 R3).
             ws.remove_buffer(id);
-            // Its changes go with it (`:bd!`), as nvim deletes the swap file (#862).
-            if let Some(bf) = files.remove(&id) {
-                persist::journal::discard(Some(bf.path.as_path()));
-            }
-            highlighters.remove(&id);
             status.info(format!("buffer {} deleted", id.0));
         }
     }

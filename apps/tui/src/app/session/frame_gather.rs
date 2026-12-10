@@ -418,8 +418,8 @@ fn one_shot(engine: &crate::input::InputEngine) -> Option<crate::ui::render::One
     }
 }
 
-/// F-011: reap terminals whose buffer was closed (Drop hangs up the child), resize each to its window
-/// rect (so the child reflows), then pull pending PTY output into its VT grid so it paints this frame.
+/// F-011: resize each terminal to its window rect (a terminal whose buffer was wiped was reaped by the
+/// lifecycle drain, RFC-0040 R3; Drop hangs up the child) (so the child reflows), then pull pending PTY output into its VT grid so it paints this frame.
 /// `term_views` lends each grid to the renderer. On non-unix this is always empty. A terminal that dropped
 /// keys because its child stopped reading says so on the status line (#1805).
 #[cfg(unix)]
@@ -429,8 +429,6 @@ fn term_views<'a>(
     status: &mut crate::app::messages::Status,
     rects: &[Rect],
 ) -> crate::ui::render::TermViews<'a> {
-    let live: std::collections::HashSet<DocumentId> = ws.buffers().iter().map(|b| b.id).collect();
-    terminals.retain(|id, _| live.contains(id));
     for (i, rect) in rects.iter().enumerate().take(ws.window_count()) {
         let doc = ws.pane(i).view.doc();
         if let Some(t) = terminals.get_mut(&doc) {

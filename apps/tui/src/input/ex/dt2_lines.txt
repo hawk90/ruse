@@ -654,6 +654,7 @@ e! ++enc=latin1
 e! ++enc=sjis
 e! ++enc=utf-8 ++bad=drop
 e! ++enc={name}
+e! +5,6fold
 ea 3
 earlier
 earlier 3

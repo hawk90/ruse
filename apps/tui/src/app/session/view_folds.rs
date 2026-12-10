@@ -1,5 +1,5 @@
 //! Folds keyed by View (RFC-0037 slice 1, D-078): the split copy, the copy a fresh View takes from a
-//! window on its buffer, and the retire pass. Each View's manual folds are pinned to its buffer by line
+//! window on its buffer, and what a retired View or a replaced Document does to them (RFC-0040 R2, R3). Each View's manual folds are pinned to its buffer by line
 //! anchors, so an edit through any window moves them, also while the View is hidden (RFC-0037 Q2: an
 //! intentional divergence, nvim leaves a hidden window's folds on their old line numbers).
 
@@ -105,9 +105,11 @@ impl ViewFolds<'_> {
     /// Run `edit`, a command that may re-read the focused buffer's file (`:e`, `:e!`, `:e %`, `:find`,
     /// `:drop`), as RFC-0040 R2 orders a replace (#2074): every View on the buffer first follows its
     /// folds to the current text and re-anchors them there ([`ViewFolds::settle`]), which changes nothing
-    /// a later reconcile would not when the command does not re-read (`:e other.txt`); then, when it did
-    /// re-read, [`ViewFolds::replaced`] drops the folds of the windows showing the buffer, as nvim 0.12.7
-    /// clears a window's folds on a re-read (#2077, #2137), and hidden Views keep the ones that fit.
+    /// a later reconcile would not when the command does not re-read (`:e other.txt`). The re-read itself
+    /// is a drained `Lifecycle::Replaced` (RFC-0040 slice 2), on which the session runs
+    /// [`ViewFolds::replaced`]: the windows showing the buffer drop their folds, as nvim 0.12.7 clears a
+    /// window's folds on a re-read (#2077, #2137), and hidden Views keep the ones that fit. The old Document
+    /// is gone by then, so this step stays here, before the edit.
     pub(super) fn edit_reloading<T>(
         &mut self,
         ws: &mut Workspace,
@@ -115,16 +117,10 @@ impl ViewFolds<'_> {
         edit: impl FnOnce(&mut Workspace, &mut Files) -> T,
     ) -> T {
         let doc = ws.focused_buffer();
-        let reloads = |files: &Files| files.get(&doc).map(|bf| bf.reloads);
-        let before = reloads(files);
-        if before.is_some() {
+        if files.contains_key(&doc) {
             self.settle(ws, doc);
         }
-        let out = edit(ws, files);
-        if before.is_some() && reloads(files) != before {
-            self.replaced(ws, doc, Replace::Reread);
-        }
-        out
+        edit(ws, files)
     }
 
     /// The Views whose fold state is on `doc`: the windows showing it, and the hidden Views its anchors or
@@ -225,22 +221,15 @@ impl ViewFolds<'_> {
         }
     }
 
-    /// Drop the folds of every View the workspace retired (`:close`, `:only`, `:bwipeout`) and release
-    /// their anchors when the buffer is still loaded. Hidden Views keep theirs.
-    pub(super) fn retire(&mut self, ws: &mut Workspace) {
-        self.folds.retain(|v, _| ws.view_is_live(*v));
-        self.rev.retain(|v, _| ws.view_is_live(*v));
-        let dead: Vec<ViewId> = self
-            .anchors
-            .keys()
-            .copied()
-            .filter(|v| !ws.view_is_live(*v))
-            .collect();
-        for v in dead {
-            if let Some((doc, mut a)) = self.anchors.remove(&v) {
-                if let Some(d) = ws.document_mut(doc) {
-                    a.release(d);
-                }
+    /// Drop the folds of View `v`, which the workspace retired (`:close`, `:only`, `:bwipeout`; a drained
+    /// `Lifecycle::ViewRetired`), and release its anchors when the buffer is still loaded. Hidden Views
+    /// keep theirs.
+    pub(super) fn retire(&mut self, ws: &mut Workspace, v: ViewId) {
+        self.folds.remove(&v);
+        self.rev.remove(&v);
+        if let Some((doc, mut a)) = self.anchors.remove(&v) {
+            if let Some(d) = ws.document_mut(doc) {
+                a.release(d);
             }
         }
     }

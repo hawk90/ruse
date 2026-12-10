@@ -18,6 +18,7 @@ const PASTE: Command = Command::Paste {
 
 mod buffers_tests;
 mod indent_tests;
+mod lifecycle_tests;
 mod line_cmds_tests;
 mod options_tests;
 mod queries_tests;
