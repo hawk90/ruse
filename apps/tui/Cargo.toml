@@ -115,3 +115,7 @@ harness = false
 [[bench]]
 name = "frame_panes"
 harness = false
+
+[[bench]]
+name = "sched_latency"
+harness = false
