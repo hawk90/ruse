@@ -18,6 +18,8 @@ fn file(text: &str) -> PathBuf {
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     ));
+    // A reused pid may find a dir an earlier run left behind (#2199): start empty.
+    let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     let f = std::path::absolute(d.join("f.txt")).unwrap();
     std::fs::write(&f, text).unwrap();
