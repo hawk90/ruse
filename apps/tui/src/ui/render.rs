@@ -425,15 +425,13 @@ fn doc_paints<'a>(input: &FrameInput<'a>) -> Vec<DocPaint<'a>> {
             let shown = (0..ws.window_count())
                 .find(|&i| panes.get(i).and_then(|p| p.doc) == Some(k))
                 .map(|i| ws.pane(i).doc);
-            let (bytes, rev) = shown.map_or((&[][..], ruse_core::Revision(0)), |doc| {
-                (doc.bytes(), doc.revision())
-            });
+            let rev = shown.map_or(ruse_core::Revision(0), ruse_core::Document::revision);
             let idx = if d.doc == focus.view.doc() {
                 Some(line_idx)
             } else {
                 pane_idx.get(d.doc, rev)
             };
-            DocPaint::new(d, bytes, rev, idx, conceal_on)
+            DocPaint::new(d, shown, idx, conceal_on)
         })
         .collect()
 }
@@ -521,9 +519,7 @@ mod display_tests;
 /// A `LineIndex` over `bytes`, for the renderer tests.
 #[cfg(test)]
 fn li(bytes: &[u8]) -> crate::line_index::LineIndex {
-    let mut idx = crate::line_index::LineIndex::default();
-    idx.refresh(ruse_core::Revision(0), bytes);
-    idx
+    crate::line_index::LineIndex::of_text(bytes)
 }
 
 // ---- F-031 slice 0: the display-coordinate layout seam (P1/P2/P6) + faces ----

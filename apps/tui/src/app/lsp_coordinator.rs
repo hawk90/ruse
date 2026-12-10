@@ -544,6 +544,7 @@ mod tests {
         let bytes = b"wi";
         let mut ws = Workspace::new(&bytes[..]);
         let rev = ws.focused().doc.revision();
+        let snap = ws.focused().doc.snapshot();
         let doc = ws.focused_buffer();
         let files = Files::new();
         let mut status = Status::default();
@@ -556,7 +557,7 @@ mod tests {
         // Insert mode in the requesting buffer: the reply opens the pum.
         ws.apply(&ruse_core::Command::EnterInsert);
         arm(&mut c);
-        c.sync_and_poll(&ws, &files, rev, bytes, &mut status);
+        c.sync_and_poll(&ws, &files, &snap, &mut status);
         assert!(
             c.completion_req.is_some(),
             "still in Insert: the request stays in flight"
@@ -576,7 +577,7 @@ mod tests {
         c.close_completion();
         arm(&mut c);
         ws.apply(&ruse_core::Command::EnterNormal);
-        c.sync_and_poll(&ws, &files, rev, bytes, &mut status);
+        c.sync_and_poll(&ws, &files, &snap, &mut status);
         assert!(
             c.completion_req.is_none(),
             "leaving Insert drops the request"
@@ -614,7 +615,7 @@ mod tests {
         assert!(ws.focus_buffer(other));
         ws.apply(&ruse_core::Command::EnterInsert);
         assert_eq!(LspCoordinator::insert_doc(&ws), Some(other));
-        c.sync_and_poll(&ws, &files, rev, bytes, &mut status);
+        c.sync_and_poll(&ws, &files, &snap, &mut status);
         assert!(
             c.completion_req.is_none(),
             "a buffer switch drops the request"
@@ -845,12 +846,12 @@ mod tests {
                 swapfile: true,
             },
         );
-        let bytes = ws.focused().doc.bytes().to_vec();
-        let rev = ws.focused().doc.revision();
+        let snap = ws.focused().doc.snapshot();
+        let bytes = snap.bytes();
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-trust"), false);
 
         let mut status = Status::default();
-        c.sync_and_poll(&ws, &files, rev, &bytes, &mut status);
+        c.sync_and_poll(&ws, &files, &snap, &mut status);
         assert!(
             c.lsp.is_empty() && c.lsp_tried.is_empty(),
             "no spawn attempted"
@@ -861,13 +862,13 @@ mod tests {
         // The notice is shown once, not re-asserted every frame over other status messages.
         let mut status = Status::default();
         status.echo("other");
-        c.sync_and_poll(&ws, &files, rev, &bytes, &mut status);
+        c.sync_and_poll(&ws, &files, &snap, &mut status);
         assert_eq!(status, "other");
         assert!(c.lsp_tried.is_empty());
 
         // An LSP command in an untrusted workspace says why it cannot run.
         let mut status = Status::default();
-        assert!(c.on_ex(&Ex::Format, &ws, &files, &bytes, &mut status));
+        assert!(c.on_ex(&Ex::Format, &ws, &files, bytes, &mut status));
         assert!(status.contains("untrusted"), "{status}");
 
         // `:trust` grants trust for the session (a second `:trust` is a no-op).
@@ -910,8 +911,7 @@ mod tests {
         c.lsp.insert("rust-analyzer".to_string(), client);
         let sync = |c: &mut LspCoordinator, ws: &Workspace| {
             let mut status = Status::default();
-            let bytes = ws.focused().doc.bytes().to_vec();
-            c.sync_and_poll(ws, &files, ws.focused().doc.revision(), &bytes, &mut status);
+            c.sync_and_poll(ws, &files, &ws.focused().doc.snapshot(), &mut status);
             status
         };
 
@@ -1224,7 +1224,8 @@ mod tests {
         let solicited = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
-            c.ingest("fake", polled, focus, b"", &mut status, &mut drained);
+            let snap = ws.focused().doc.snapshot();
+            c.ingest("fake", polled, focus, &snap, &mut status, &mut drained);
             let se = c
                 .pending_server_edits
                 .pop()

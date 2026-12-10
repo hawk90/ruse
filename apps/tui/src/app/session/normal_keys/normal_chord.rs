@@ -153,7 +153,7 @@ impl Session {
             lsp,
             ..
         } = self;
-        if !lsp.on_normal_key(key, at.chord, ws, files, &frame.snapshot) {
+        if !lsp.on_normal_key(key, at.chord, ws, files, frame.doc.bytes()) {
             return false;
         }
         engine.take_count();

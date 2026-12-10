@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use ruse_core::{DocumentId, Revision, Workspace};
+use ruse_core::{DocumentId, DocumentSnapshot, Revision, Workspace};
 use serde_json::Value;
 
 use super::{env_notice, LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
@@ -31,16 +31,16 @@ impl LspCoordinator {
         &mut self,
         ws: &Workspace,
         files: &Files,
-        revision: Revision,
-        snapshot: &[u8],
+        doc: &DocumentSnapshot,
         status: &mut Status,
     ) {
+        let (revision, snapshot) = (doc.revision(), doc.bytes());
         let id = ws.focused_buffer();
         let focused_uri = self.sync_focused(id, files, revision, snapshot, status);
         // Diagnostics match by DECODED path, not URI string: servers may re-encode a URI differently (hex
         // case, which reserved chars they escape) than we sent it.
         let focused_path = focused_uri.as_deref().and_then(lsp::uri_to_path);
-        let drained = self.poll_clients(id, focused_path.as_deref(), snapshot, status);
+        let drained = self.poll_clients(id, focused_path.as_deref(), doc, status);
         self.apply_drained(ws, files, revision, snapshot, drained);
     }
 
@@ -121,21 +121,14 @@ impl LspCoordinator {
         &mut self,
         id: DocumentId,
         focused_path: Option<&Path>,
-        snapshot: &[u8],
+        doc: &DocumentSnapshot,
         status: &mut Status,
     ) -> Drained {
         let mut drained = Drained::default();
         let mut clients = std::mem::take(&mut self.lsp);
         for (key, client) in clients.iter_mut() {
             let polled = client.poll();
-            self.ingest(
-                key,
-                polled,
-                (id, focused_path),
-                snapshot,
-                status,
-                &mut drained,
-            );
+            self.ingest(key, polled, (id, focused_path), doc, status, &mut drained);
         }
         self.lsp = clients;
         drained
@@ -149,7 +142,7 @@ impl LspCoordinator {
         key: &str,
         polled: Polled,
         focus: (DocumentId, Option<&Path>),
-        snapshot: &[u8],
+        doc: &DocumentSnapshot,
         status: &mut Status,
         drained: &mut Drained,
     ) {
@@ -157,7 +150,7 @@ impl LspCoordinator {
         for params in polled.diagnostics {
             if focused_path.is_some() && lsp::uri_to_path(&params.uri).as_deref() == focused_path {
                 self.diagnostics
-                    .insert(id, lsp::protocol::to_diags(snapshot, &params));
+                    .insert(id, lsp::protocol::to_diags(doc, &params));
             }
         }
         // Whether a user-triggered executeCommand is pending on this server, taken BEFORE its replies are

@@ -181,9 +181,9 @@ impl LspCoordinator {
             // The replaced span is the identifier typed before the cursor NOW, recomputed from the current
             // bytes: keys typed since the last reply (live-filter) changed it (#1932). The run is ASCII, so
             // `start` is never inside a UTF-8 sequence.
-            let bytes = ws.focused().doc.bytes().to_vec();
-            let cursor = ws.focused().view.cursor().0.min(bytes.len());
-            let start = cursor - identifier_prefix_len(&bytes, cursor);
+            let snap = ws.focused().doc.snapshot();
+            let cursor = ws.focused().view.cursor().0.min(snap.len());
+            let start = cursor - identifier_prefix_len(snap.bytes(), cursor);
             // A snippet item's `insert` is a snippet body → expand to plain text + the first-tabstop cursor;
             // a plain item inserts literally (cursor after it).
             let (text, caret) = if item.snippet {
@@ -195,7 +195,7 @@ impl LspCoordinator {
             // The resolved `additionalTextEdits` (e.g. an auto-import), converted to byte edits against the
             // CURRENT bytes and combined with the main insert into ONE Lsp-origin transaction. Cross-file
             // edits (uri != focused) are dropped this slice. The caret is shifted by imports landing before it.
-            let lines = lsp::model::LineStarts::new(&bytes);
+            let lines = lsp::model::LineStarts::new(&snap);
             let mut edits = vec![(BytePos(start), BytePos(cursor), text)];
             let mut shift: isize = 0;
             for (uri, ledits) in &item.additional {

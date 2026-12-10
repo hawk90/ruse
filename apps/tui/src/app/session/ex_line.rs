@@ -638,7 +638,7 @@ impl Session {
             lsp,
             ..
         } = self;
-        let snapshot = &frame.snapshot;
+        let snapshot = frame.doc.bytes();
         match ex {
             // `:fmt` / `:rename {new}` / `:references` / `:codeaction` (F-014): the coordinator sends
             // the request; the response is dispatched + applied (or opens a picker) on a later frame.

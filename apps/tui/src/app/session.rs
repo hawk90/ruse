@@ -84,11 +84,11 @@ pub(crate) struct TermInfo {
 }
 
 /// The values one frame computes before its key is read and the key's handlers read back (#878): the
-/// focused buffer's revision and byte snapshot (taken before any `&mut ws` edit of this key) and the pane
-/// geometry. Built by [`Session::pre_frame`], so every key — a macro-replayed one too — sees a fresh frame.
+/// focused buffer's snapshot (its revision, bytes and line starts, taken before any `&mut ws` edit of this
+/// key, D-080) and the pane geometry. Built by [`Session::pre_frame`], so every key — a macro-replayed one
+/// too — sees a fresh frame.
 pub(crate) struct FrameCtx {
-    pub(crate) revision: ruse_core::Revision,
-    pub(crate) snapshot: std::sync::Arc<Vec<u8>>,
+    pub(crate) doc: ruse_core::DocumentSnapshot,
     pub(crate) rects: Vec<Rect>,
     /// Each window's display for the frame (wrap, gutter, horizontal scroll; #615, #616).
     pub(crate) wins: Vec<WinView>,

@@ -19,13 +19,13 @@ impl Session {
             .take(self.ed.ws.window_count())
             .map(|(i, rect)| {
                 let p = self.ed.ws.pane(i);
-                let mut ix = line_index::LineIndex::default();
+                let ix;
                 let idx = if p.view.doc() == self.ed.ws.focused_buffer() {
                     &self.line_idx
                 } else if let Some(idx) = self.pane_idx.get(p.view.doc(), p.doc.revision()) {
                     idx
                 } else {
-                    ix.refresh_for(p.view.doc(), p.doc.revision(), p.doc.bytes());
+                    ix = line_index::LineIndex::of(p.doc);
                     &ix
                 };
                 let text = PaneText {
@@ -65,12 +65,8 @@ impl Session {
     }
 
     pub(super) fn nested_frame(&mut self, frame: &FrameCtx) -> FrameCtx {
-        let (revision, snapshot) = {
-            let f = self.ed.ws.focused();
-            (f.doc.revision(), f.doc.text_arc())
-        };
-        self.line_idx
-            .refresh_for(self.ed.ws.focused_buffer(), revision, &snapshot);
+        let doc = self.ed.ws.focused().doc.snapshot();
+        self.line_idx.refresh(self.ed.ws.focused().doc);
         let rects = window_rects(
             frame.cols,
             frame.text_rows,
@@ -79,8 +75,7 @@ impl Session {
         );
         let wins = self.win_views(&rects);
         FrameCtx {
-            revision,
-            snapshot,
+            doc,
             rects,
             wins,
             panes: self.pane_frames(),

@@ -166,7 +166,7 @@ impl Session {
             }
         }
         self.sync_undo_before_typed();
-        let visual_append = self.visual_paste_appends(mode, &frame.snapshot);
+        let visual_append = self.visual_paste_appends(mode, frame.doc.bytes());
         let out = self.engine.paste(&text, mode, visual_append);
         let ro_watch = self.readonly.watch(&self.ed.ws, &self.ed.files);
         let report = self.ui_opts.report;

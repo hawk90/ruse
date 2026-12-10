@@ -13,12 +13,12 @@ use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters};
 use crate::app::messages::Status;
 use crate::lsp;
 
-/// Map UTF-16 `TextEdit`s to byte edits against `bytes` (the document they apply to).
+/// Map UTF-16 `TextEdit`s to byte edits against `snap` (the document they apply to).
 pub(super) fn to_byte_edits(
-    bytes: &[u8],
+    snap: &ruse_core::DocumentSnapshot,
     ledits: Vec<lsp::protocol::LspTextEdit>,
 ) -> Vec<(BytePos, BytePos, String)> {
-    let lines = lsp::model::LineStarts::new(bytes);
+    let lines = lsp::model::LineStarts::new(snap);
     ledits
         .into_iter()
         .map(|((sl, sc), (el, ec), text)| {
@@ -209,8 +209,7 @@ pub(super) fn apply_workspace_edit(
         if opened.id.is_none() {
             continue;
         }
-        let bytes = ws.focused().doc.bytes().to_vec();
-        let byte_edits = to_byte_edits(&bytes, ledits);
+        let byte_edits = to_byte_edits(&ws.focused().doc.snapshot(), ledits);
         done.edits += byte_edits.len();
         if ws.focused_buffer() == orig {
             apply_lsp_edits(ws, rec, byte_edits);

@@ -119,7 +119,7 @@ impl Session {
             lsp,
             ..
         } = self;
-        let snapshot = &frame.snapshot;
+        let snapshot = frame.doc.bytes();
         let diags = lsp.diagnostics_for(ws.focused_buffer());
         if diags.is_empty() {
             status.echo("no diagnostics");

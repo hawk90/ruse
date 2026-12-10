@@ -63,8 +63,7 @@ impl ViewFolds<'_> {
         let Some(document) = ws.document_mut(doc) else {
             return;
         };
-        let mut idx = crate::line_index::LineIndex::default();
-        idx.refresh_for(doc, document.revision(), document.bytes());
+        let idx = crate::line_index::LineIndex::of(document);
         let mut fv = fv;
         if let Some((_, a)) = self.anchors.get_mut(&from) {
             a.follow(document, &mut fv, |o| idx.line_of(o));
@@ -169,8 +168,7 @@ impl ViewFolds<'_> {
         let Some(document) = ws.document_mut(doc) else {
             return;
         };
-        let mut idx = crate::line_index::LineIndex::default();
-        idx.refresh_for(doc, document.revision(), document.bytes());
+        let idx = crate::line_index::LineIndex::of(document);
         for v in views {
             if let (Some(fv), Some((_, a))) = (self.folds.get_mut(&v), self.anchors.get_mut(&v)) {
                 a.follow(document, fv, |o| idx.line_of(o));
@@ -220,11 +218,7 @@ impl ViewFolds<'_> {
                 true
             });
             crate::folds::renest(fv);
-            let idx = idx.get_or_insert_with(|| {
-                let mut idx = crate::line_index::LineIndex::default();
-                idx.refresh_for(doc, document.revision(), document.bytes());
-                idx
-            });
+            let idx = idx.get_or_insert_with(|| crate::line_index::LineIndex::of(document));
             let mut a = Anchored::default();
             a.anchor(document, fv, |l| idx.nth_line_start(l));
             self.anchors.insert(v, (doc, a));

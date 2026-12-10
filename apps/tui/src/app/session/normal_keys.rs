@@ -152,7 +152,7 @@ impl Session {
             Some(win) => {
                 let lines = PaneLines {
                     text: PaneText {
-                        bytes: &frame.snapshot,
+                        bytes: frame.doc.bytes(),
                         idx: line_idx,
                     },
                     win,
@@ -182,7 +182,7 @@ impl Session {
     ) -> usize {
         let so = self.scrolloff_rows();
         let Session { ed, line_idx, .. } = self;
-        let snapshot = &frame.snapshot;
+        let snapshot = frame.doc.bytes();
         let cur = line_idx.line_of(ed.ws.focused().view.cursor().0);
         let last = line_idx.line_of(snapshot.len().saturating_sub(1));
         let top = ed.ws.focused().view.top();
@@ -237,7 +237,7 @@ impl Session {
             folds,
             ..
         } = self;
-        let snapshot = &frame.snapshot;
+        let snapshot = frame.doc.bytes();
         let rects = &frame.rects;
         // Horizontal scroll (#615): `zh` / `zl` (`z<Left>` / `z<Right>`) `count` columns, `zH` / `zL`
         // half the window's width, `zs` / `ze` the cursor's column first / last, then the cursor

@@ -47,11 +47,13 @@ pub struct Document {
     anchors: AnchorStore,
     undo: UndoHistory,
     anchor_index: std::sync::OnceLock<Arc<AnchorIndex>>,
-    /// Where every line starts ([`Document::line_starts`]), made on first use after each change.
-    line_starts: std::sync::OnceLock<Vec<usize>>,
+    /// Where every line starts ([`Document::line_starts`]), made on first use after each change. Behind an
+    /// `Arc` (not `Arc<[usize]>`, whose `From<Vec>` copies) so a [`DocumentSnapshot`] shares it (D-080).
+    line_starts: std::sync::OnceLock<Arc<Vec<usize>>>,
     /// The line starts before the last change and its edits, when they had been made: the next
-    /// [`Document::line_starts`] carries them through the edits instead of scanning the text.
-    line_starts_before: Option<(Vec<usize>, EditList)>,
+    /// [`Document::line_starts`] carries them through the edits instead of scanning the text. A snapshot
+    /// still holding them does not block the carry: it reads them, it does not take them.
+    line_starts_before: Option<(Arc<Vec<usize>>, EditList)>,
     saved_node: Option<MonotonicSeq>,
     /// The line Vim's `U` restores ([`Document::line_undo`]).
     line_undo: LineUndo,
@@ -161,11 +163,17 @@ impl Document {
     /// and kept until the next, so a command that looks lines up many times scans the text once (#1257).
     #[must_use]
     pub fn line_starts(&self) -> &[usize] {
-        self.line_starts
-            .get_or_init(|| match &self.line_starts_before {
+        self.line_starts_arc()
+    }
+
+    /// [`Document::line_starts`] as the shared handle a [`DocumentSnapshot`] keeps.
+    fn line_starts_arc(&self) -> &Arc<Vec<usize>> {
+        self.line_starts.get_or_init(|| {
+            Arc::new(match &self.line_starts_before {
                 Some((starts, edits)) => carried_line_starts(starts, edits),
                 None => line_starts_of(&self.text),
             })
+        })
     }
 
     /// The text just changed by `edits`: keep the line starts made before it, if any, for the next
@@ -819,14 +827,19 @@ impl Document {
         self.undo.set_limits(limits);
     }
 
-    /// Take an immutable, revision-stamped snapshot. O(1): clones the text `Arc` and the frozen anchor
-    /// index `Arc` (INV-QUERY-SNAPSHOT, query-and-snapshot §2). The index is frozen on the first snapshot
-    /// after a change, not on every change, so a run of edits with no reader between pays for none.
+    /// Take an immutable, revision-stamped snapshot (INV-QUERY-SNAPSHOT, query-and-snapshot §2): the id,
+    /// the revision and three shared `Arc`s, the text, the line starts and the frozen anchor index. The line
+    /// starts and the anchor index are made on the first snapshot (or read) after a change, not on every
+    /// change, so a run of edits with no reader between pays for none; the line starts are carried through
+    /// the last change's edits when they were made before it ([`Document::line_starts`]). A second snapshot
+    /// at the same revision is O(1).
     #[must_use]
     pub fn snapshot(&self) -> DocumentSnapshot {
         DocumentSnapshot::new(
+            self.id,
             self.revision,
             Arc::clone(&self.text),
+            Arc::clone(self.line_starts_arc()),
             Arc::clone(
                 self.anchor_index
                     .get_or_init(|| Arc::new(AnchorIndex::from_entries(self.anchors.resolved()))),

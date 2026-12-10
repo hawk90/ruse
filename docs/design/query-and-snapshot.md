@@ -22,7 +22,7 @@ related:
 ---
 
 <!-- code-blocks: illustrative — the concrete types shown are NOT normative; the canonical home is code (internal types) or spec/contracts/ (cross-boundary), per D-038. -->
-<!-- design-code-ack: DocumentSnapshot — design ahead of code: the first vertical slice's DocumentSnapshot carries text + anchors + revision only; lines/diagnostics/syntax/kind land with C-QUERY / C-TS / buffer-kind, deliberately out of the kernel slice. -->
+<!-- design-code-ack: DocumentSnapshot — design ahead of code: the code's DocumentSnapshot carries id + revision + text + line starts (interim, D-080/D-083) + anchors (RFC-0039 slice 1, #971); kind lands with buffer-kind (RFC-0039 slice 6, #945); diagnostics and syntax are frontend-owned stamped values, not snapshot fields (D-080). -->
 
 # ruse Query / Snapshot Layer (C-QUERY)
 
@@ -620,11 +620,12 @@ tracked there.
 
 ## Migration strategy
 
-`DocumentSnapshot`, `Revision` and the `AnchorIndex` rebuild-on-commit are in `crates/core/src/snapshot.rs` and
-`document.rs`. Sequencing for the rest:
+`DocumentSnapshot`, `Revision`, the lazily frozen `AnchorIndex` and the carried line starts are in
+`crates/core/src/snapshot.rs` and `document.rs`. Sequencing for the rest:
 
-1. Land a `LineIndex` inside the snapshot (today the frontend caches one, `apps/tui/src/line_index.rs`), the
-   substrate for `Q-U16`.
+1. Done (RFC-0039 slice 1, #971): the snapshot carries the core's line starts, and the frontend's
+   `LineIndex` (`apps/tui/src/line_index.rs`) and the LSP position mapping read them; the substrate for
+   `Q-U16`.
 2. Land the `Query` trait + `QueryEngine` and the six catalog entries; wire `C-RENDER` to
    `get_render_snapshot` (C-RENDER `depends_on: [C-QUERY]` in [PRD.yaml](../../spec/PRD.yaml)).
 3. Land `Stamped<T>` + freshness rule; wire the first background consumer (`C-TS` tree-sitter) through the
