@@ -15,7 +15,7 @@ use crate::command::Command;
 use crate::editor::Mode;
 
 /// A stable, namespaced command identity — the ecosystem ABI (D-006, INV-CMD-SEMANTIC). Rendered
-/// dot-separated (`editor.undo`, `file.save`); it never changes once shipped and is independent of any
+/// dot-separated (`core.editor.undo`, `core.file.save`); it never changes once shipped and is independent of any
 /// key binding. MVP uses `&'static str` (the full design interns an `Arc<str>`).
 pub type CommandId = &'static str;
 
@@ -131,21 +131,21 @@ pub fn registry() -> Vec<CommandSpec> {
     vec![
         // Mode transitions.
         spec(
-            "editor.insert",
+            "core.editor.insert",
             "Insert",
             ModeCat,
             When::NormalFamily,
             Command::EnterInsert,
         ),
         spec(
-            "editor.insert_after",
+            "core.editor.insert_after",
             "Insert After Cursor",
             ModeCat,
             When::NormalFamily,
             Command::EnterInsertAfter,
         ),
         spec(
-            "editor.normal_mode",
+            "core.editor.normal_mode",
             "Normal Mode",
             ModeCat,
             When::Always,
@@ -153,28 +153,28 @@ pub fn registry() -> Vec<CommandSpec> {
         ),
         // History.
         spec(
-            "editor.undo",
+            "core.editor.undo",
             "Undo",
             History,
             When::NormalFamily,
             Command::Undo,
         ),
         spec(
-            "editor.redo",
+            "core.editor.redo",
             "Redo",
             History,
             When::NormalFamily,
             Command::Redo,
         ),
         spec(
-            "editor.undo_older",
+            "core.editor.undo_older",
             "Undo — Older State",
             History,
             When::NormalFamily,
             Command::UndoOlder,
         ),
         spec(
-            "editor.undo_newer",
+            "core.editor.undo_newer",
             "Undo — Newer State",
             History,
             When::NormalFamily,
@@ -182,28 +182,28 @@ pub fn registry() -> Vec<CommandSpec> {
         ),
         // Editing.
         spec(
-            "editor.join_lines",
+            "core.editor.join_lines",
             "Join Lines",
             Editing,
             When::NormalFamily,
             Command::JoinLines(1),
         ),
         spec(
-            "editor.newline",
+            "core.editor.newline",
             "Insert Newline",
             Editing,
             When::InMode(Mode::Insert),
             Command::InsertNewline,
         ),
         spec(
-            "editor.delete_back",
+            "core.editor.delete_back",
             "Delete Backward",
             Editing,
             When::InMode(Mode::Insert),
             Command::DeleteBack,
         ),
         spec(
-            "editor.break_undo",
+            "core.editor.break_undo",
             "Break Undo Group",
             Editing,
             When::InMode(Mode::Insert),
@@ -211,14 +211,14 @@ pub fn registry() -> Vec<CommandSpec> {
         ),
         // Navigation.
         spec(
-            "editor.line_start",
+            "core.editor.line_start",
             "Go to Line Start",
             Navigation,
             When::NormalFamily,
             Command::MoveLineStart,
         ),
         spec(
-            "editor.line_end",
+            "core.editor.line_end",
             "Go to Line End",
             Navigation,
             When::NormalFamily,
@@ -226,15 +226,21 @@ pub fn registry() -> Vec<CommandSpec> {
         ),
         // Selection.
         spec(
-            "editor.reselect",
+            "core.editor.reselect",
             "Reselect Last Selection",
             Selection,
             When::InMode(Mode::Normal),
             Command::ReselectVisual,
         ),
         // File.
-        spec("file.save", "Save File", File, When::Always, Command::Save),
-        spec("file.quit", "Quit", File, When::Always, Command::Quit),
+        spec(
+            "core.file.save",
+            "Save File",
+            File,
+            When::Always,
+            Command::Save,
+        ),
+        spec("core.file.quit", "Quit", File, When::Always, Command::Quit),
     ]
 }
 
@@ -276,18 +282,19 @@ mod tests {
     #[test]
     fn invoke_by_stable_id() {
         assert_eq!(
-            command_by_id("editor.undo").map(|s| s.command),
+            command_by_id("core.editor.undo").map(|s| s.command),
             Some(Command::Undo)
         );
         assert_eq!(
-            command_by_id("file.save").map(|s| s.command),
+            command_by_id("core.file.save").map(|s| s.command),
             Some(Command::Save)
         );
         assert!(command_by_id("no.such.command").is_none());
     }
 
     /// F-004 #1/#3: ids are unique, non-empty, and namespaced (a dot-separated identity) — the ABI the
-    /// palette and macros bind against.
+    /// palette and macros bind against. Built-in ids live in D-006's `core.` namespace (#951), so they
+    /// never collide with a plugin's reverse-DNS ids or read like `editor.*` config keys.
     #[test]
     fn ids_are_unique_and_namespaced() {
         let all = registry();
@@ -297,7 +304,11 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), n, "command ids must be unique");
         for s in &all {
-            assert!(s.id.contains('.'), "{} must be namespaced", s.id);
+            assert!(
+                s.id.starts_with("core.") && s.id.matches('.').count() >= 2,
+                "{} must be a core.<area>.<name> id (D-006)",
+                s.id
+            );
             assert!(!s.title.is_empty());
         }
     }
@@ -308,23 +319,29 @@ mod tests {
     fn availability_is_context_filtered() {
         let in_normal: Vec<_> = available(&normal()).iter().map(|s| s.id).collect();
         assert!(
-            in_normal.contains(&"editor.undo"),
+            in_normal.contains(&"core.editor.undo"),
             "undo is available in Normal"
         );
-        assert!(in_normal.contains(&"file.save"), "save is always available");
         assert!(
-            !in_normal.contains(&"editor.delete_back"),
+            in_normal.contains(&"core.file.save"),
+            "save is always available"
+        );
+        assert!(
+            !in_normal.contains(&"core.editor.delete_back"),
             "Insert-only command is hidden in Normal"
         );
 
         let in_insert: Vec<_> = available(&insert()).iter().map(|s| s.id).collect();
         assert!(
-            in_insert.contains(&"editor.delete_back"),
+            in_insert.contains(&"core.editor.delete_back"),
             "delete-back is available in Insert"
         );
-        assert!(in_insert.contains(&"file.save"), "save is always available");
         assert!(
-            !in_insert.contains(&"editor.undo"),
+            in_insert.contains(&"core.file.save"),
+            "save is always available"
+        );
+        assert!(
+            !in_insert.contains(&"core.editor.undo"),
             "Normal-family command is hidden in Insert"
         );
     }
@@ -340,9 +357,9 @@ mod tests {
             has_selection: true,
         };
         let ids: Vec<_> = available(&visual).iter().map(|s| s.id).collect();
-        assert!(ids.contains(&"editor.undo"));
+        assert!(ids.contains(&"core.editor.undo"));
         assert!(
-            !ids.contains(&"editor.reselect"),
+            !ids.contains(&"core.editor.reselect"),
             "reselect is Normal-only, not Visual"
         );
     }
@@ -350,7 +367,7 @@ mod tests {
     /// F-004 #3: metadata (typed arg schema + availability + category) is introspectable per command.
     #[test]
     fn metadata_is_introspectable() {
-        let s = command_by_id("file.save").unwrap();
+        let s = command_by_id("core.file.save").unwrap();
         assert_eq!(s.args, ArgSchema::None);
         assert_eq!(s.category, Category::File);
         assert_eq!(s.when, When::Always);
