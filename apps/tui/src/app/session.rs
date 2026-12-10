@@ -306,9 +306,9 @@ pub(crate) struct Session {
     /// A `:g` is running its command over the marked lines (Vim's `global_busy`): a nested `:g` runs on
     /// the current line only, and a `:s` that matches nothing is no error (#1245).
     global_busy: bool,
-    /// The error a `:silent!` hid from the status line (Vim's `v:errmsg` still records it, #609); the
-    /// headless harness reads and clears it.
-    pub(crate) silenced_error: Option<String>,
+    /// The error a `:silent!` hid from the status line, with its code (Vim's `v:errmsg` still records it,
+    /// #609); the headless harness reads and clears it.
+    pub(crate) silenced_error: Option<crate::app::messages::Msg>,
     /// The alternate file name a `:w {file}`, `:sav` or `:file {name}` left (#610).
     alt_file: Option<crate::app::ex_more::AltFile>,
     /// The working directory before the last `:cd` (`:cd -`, #610).

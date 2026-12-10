@@ -47,6 +47,8 @@ pub(crate) mod breakcheck;
 pub(crate) mod child_env;
 // Every spawned child starts with default signal dispositions and an empty mask (#1796, #1819).
 pub(crate) mod child_signals;
+// Stable error codes: the TUI table (D-082).
+pub(crate) mod codes;
 pub(crate) mod config;
 pub(crate) mod health;
 // The image files a document names, read only when regular and once per change (F-031, #1920).

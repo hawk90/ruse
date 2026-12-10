@@ -199,7 +199,9 @@ pub struct ErrorReport {
 The scheme is D-082 ([RFC-0041](../rfc/accepted/RFC-0041-error-codes-and-reports.md)): every `Error` or
 `Warning` on the message line carries an `ErrorCode`. It is the Vim number where nvim v0.12.7 gives one for the
 condition, else a dotted ruse name `<area>.<name>`; plugin codes take their D-006 reverse-DNS namespace when
-the table is exported. Ruse names are not printed in the message text.
+the table is exported. Ruse names are not printed in the message text. The type and the core's codes are
+`ruse_core::code`, the TUI's are `apps/tui/src/codes.rs`; a message's code is decided once, when it is made
+(`Msg::new`, slice 1, #964).
 
 ```
 E486              Pattern not found (the Vim number nvim shows)

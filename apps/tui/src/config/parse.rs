@@ -53,7 +53,7 @@ pub(super) fn parse_layer_in(
                 Ok(name) => name,
                 Err(note) => {
                     diags.push(Diagnostic {
-                        code: "config.migrated",
+                        code: crate::codes::CONFIG_MIGRATED.as_str(),
                         message: format!(
                             "{written} ({}) is no longer read (manual migration): {note}",
                             at(line)
@@ -64,7 +64,7 @@ pub(super) fn parse_layer_in(
             };
             if name != written && key_def(&name).is_some() {
                 diags.push(Diagnostic {
-                    code: "config.migrated",
+                    code: crate::codes::CONFIG_MIGRATED.as_str(),
                     message: format!(
                         "{written} ({}) is now {name}; read as {name} (version {version} \
                          to {current}, the file is unchanged)",
@@ -84,7 +84,7 @@ pub(super) fn parse_layer_in(
                         )
                     };
                     diags.push(Diagnostic {
-                        code: "config.locked_key_ignored",
+                        code: crate::codes::CONFIG_LOCKED_KEY_IGNORED.as_str(),
                         message: format!("{name} ignored ({}): {why}", at(line)),
                     });
                     continue;
@@ -92,7 +92,7 @@ pub(super) fn parse_layer_in(
                 match convert(def, v.get_ref()) {
                     Ok(value) => entries.push(Entry { def, value, line }),
                     Err(why) => diags.push(Diagnostic {
-                        code: "config.invalid_value",
+                        code: crate::codes::CONFIG_INVALID_VALUE.as_str(),
                         message: format!("{name} ({}): {why}; using the layer below", at(line)),
                     }),
                 }
@@ -107,7 +107,7 @@ pub(super) fn parse_layer_in(
                     stack.push((written, sub));
                 }
                 _ => diags.push(Diagnostic {
-                    code: "config.unknown_key",
+                    code: crate::codes::CONFIG_UNKNOWN_KEY.as_str(),
                     message: format!("unknown key {written} ({}); ignored", at(line)),
                 }),
             }

@@ -87,8 +87,8 @@ pub struct Source {
 /// A typed diagnostic (`config-model.md` Observability), shown once at startup.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Diagnostic {
-    /// `config.unknown_key`, `config.invalid_value`, `config.layer_quarantined`, `config.locked_key_ignored`
-    /// `config.workspace_inert` or `config.migrated`.
+    /// `config.unknown_key`, `config.invalid_value`, `config.layer_quarantined`, `config.locked_key_ignored`,
+    /// `config.workspace_inert` or `config.migrated`: a `crate::codes` constant's spelling (D-082).
     pub code: &'static str,
     pub message: String,
 }
