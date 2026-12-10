@@ -76,33 +76,30 @@ pub fn lsp_pos_to_byte(bytes: &[u8], line: u32, character: u32) -> usize {
     column_to_byte(bytes, idx, character)
 }
 
-/// The byte offset of every line start in one buffer, indexed once so that each LSP position maps in
-/// O(line): a server reply carrying N positions (diagnostics, a format or workspace edit) then costs
-/// O(file + N x line) rather than O(N x file).
+/// One buffer's positions mapped through the line starts its core snapshot carries (D-080), so each LSP
+/// position maps in O(line) with no scan of the buffer: a server reply carrying N positions (diagnostics, a
+/// format or workspace edit) costs O(N x line) rather than O(N x file).
 pub struct LineStarts<'a> {
-    bytes: &'a [u8],
-    starts: Vec<usize>,
+    snap: &'a ruse_core::DocumentSnapshot,
 }
 
 impl<'a> LineStarts<'a> {
-    /// Index the line starts of `bytes` (one pass over the buffer).
-    pub fn new(bytes: &'a [u8]) -> Self {
-        let mut starts = vec![0];
-        starts.extend(
-            bytes
-                .iter()
-                .enumerate()
-                .filter(|&(_, &b)| b == b'\n')
-                .map(|(i, _)| i + 1),
-        );
-        LineStarts { bytes, starts }
+    /// Map positions against `snap`, the text the reply applies to.
+    pub fn new(snap: &'a ruse_core::DocumentSnapshot) -> Self {
+        LineStarts { snap }
     }
 
-    /// [`lsp_pos_to_byte`] against the indexed buffer.
+    /// [`lsp_pos_to_byte`] against the snapshot.
     pub fn lsp_pos_to_byte(&self, line: u32, character: u32) -> usize {
-        match self.starts.get(line as usize) {
-            Some(&start) => column_to_byte(self.bytes, start, character),
-            None => self.bytes.len(),
+        let line = line as usize;
+        if line < self.snap.line_count() {
+            column_to_byte(
+                self.snap.bytes(),
+                self.snap.nth_line_start(line).0,
+                character,
+            )
+        } else {
+            self.snap.len()
         }
     }
 }
@@ -248,7 +245,8 @@ mod tests {
     #[test]
     fn line_starts_maps_like_the_single_call() {
         let b = &[b"x\xff\n".as_slice(), "😀 y\n\nlast".as_bytes()].concat();
-        let idx = LineStarts::new(b);
+        let snap = ruse_core::Document::new(ruse_core::DocumentId(1), b.clone()).snapshot();
+        let idx = LineStarts::new(&snap);
         for line in 0..6 {
             for ch in 0..8 {
                 assert_eq!(
@@ -276,7 +274,8 @@ mod tests {
                 0..48,
             )
         ) {
-            let idx = LineStarts::new(&b);
+            let snap = ruse_core::Document::new(ruse_core::DocumentId(1), b.clone()).snapshot();
+            let idx = LineStarts::new(&snap);
             for at in unit_boundaries(&b) {
                 let lossy = String::from_utf8_lossy(&b[..at]);
                 let line = lossy.matches('\n').count() as u32;

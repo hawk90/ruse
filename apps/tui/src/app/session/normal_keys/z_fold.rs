@@ -19,7 +19,7 @@ impl Session {
             folds,
             ..
         } = self;
-        let snapshot = &frame.snapshot;
+        let snapshot = frame.doc.bytes();
         // Fold verbs (manual folds; F-007 carve-out). `zf` folds the Visual selection; the rest act on the fold at the cursor.
         let indent = crate::folds::method(ed.ws.focused().view.window_options())
             == crate::input::FoldMethod::Indent;

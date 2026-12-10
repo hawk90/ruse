@@ -70,8 +70,8 @@ impl LspCoordinator {
             if origin.doc != ws.focused_buffer() || !origin.is_current(ws) {
                 status.warn(STALE_FORMAT);
             } else if !ledits.is_empty() {
-                let bytes = ws.focused().doc.bytes().to_vec();
-                apply_lsp_edits(ws, rec, to_byte_edits(&bytes, ledits));
+                let edits = to_byte_edits(&ws.focused().doc.snapshot(), ledits);
+                apply_lsp_edits(ws, rec, edits);
                 status.info("formatted");
             }
         }

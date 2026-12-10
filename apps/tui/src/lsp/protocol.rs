@@ -34,9 +34,12 @@ pub struct PublishDiagnosticsParams {
     pub diagnostics: Vec<LspDiagnostic>,
 }
 
-/// Convert an LSP `publishDiagnostics` payload to normalized byte-range [`Diag`]s against `bytes`.
-pub fn to_diags(bytes: &[u8], params: &PublishDiagnosticsParams) -> Vec<Diag> {
-    let lines = LineStarts::new(bytes);
+/// Convert an LSP `publishDiagnostics` payload to normalized byte-range [`Diag`]s against `snap`.
+pub fn to_diags(
+    snap: &ruse_core::DocumentSnapshot,
+    params: &PublishDiagnosticsParams,
+) -> Vec<Diag> {
+    let lines = LineStarts::new(snap);
     params
         .diagnostics
         .iter()
@@ -450,7 +453,8 @@ mod tests {
             }]
         });
         let params: PublishDiagnosticsParams = serde_json::from_value(raw).unwrap();
-        let diags = to_diags(bytes, &params);
+        let snap = ruse_core::Document::new(ruse_core::DocumentId(1), &bytes[..]).snapshot();
+        let diags = to_diags(&snap, &params);
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].severity, Severity::Error);
         assert_eq!(diags[0].message, "expected `;`");
@@ -673,6 +677,7 @@ mod tests {
             }]
         });
         let params: PublishDiagnosticsParams = serde_json::from_value(raw).unwrap();
-        assert_eq!(to_diags(b"x", &params)[0].severity, Severity::Error);
+        let snap = ruse_core::Document::new(ruse_core::DocumentId(1), "x").snapshot();
+        assert_eq!(to_diags(&snap, &params)[0].severity, Severity::Error);
     }
 }

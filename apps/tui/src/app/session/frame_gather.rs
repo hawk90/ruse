@@ -23,7 +23,7 @@ impl Session {
         size: (u16, u16),
         paint: impl FnOnce(&crate::ui::render::FrameInput<'_>, &mut crate::ui::message::Pager) -> R,
     ) -> R {
-        let (revision, snapshot, rects) = (frame.revision, &frame.snapshot, &frame.rects);
+        let (revision, snapshot, rects) = (frame.doc.revision(), frame.doc.bytes(), &frame.rects);
         // The search matches are found over the focused buffer's visible bytes.
         let visible = visible_byte_range(
             &self.ed.ws,
@@ -52,13 +52,8 @@ impl Session {
         let term_views = crate::ui::render::TermViews::new();
         // F-014: sync the focused buffer with its server + poll all clients (diagnostics + response
         // dispatch) — the coordinator owns all of it; deferred edits/refs are applied after render.
-        self.lsp.sync_and_poll(
-            &self.ed.ws,
-            &self.ed.files,
-            revision,
-            snapshot,
-            &mut self.ed.status,
-        );
+        self.lsp
+            .sync_and_poll(&self.ed.ws, &self.ed.files, &frame.doc, &mut self.ed.status);
         let focus_diags = self.lsp.diagnostics_for(self.ed.ws.focused_buffer());
         // A relative image path names a file beside the document, not under the process cwd (#829): each
         // shown buffer's blocks with their paths resolved against its file's directory, when any needs it.
@@ -216,17 +211,17 @@ impl Session {
                     return Vec::new();
                 };
                 let (rev, bytes): (_, &[u8]) = if id == focused_id {
-                    (frame.revision, &frame.snapshot)
+                    (frame.doc.revision(), frame.doc.bytes())
                 } else {
                     (pdoc.revision(), pdoc.bytes())
                 };
-                let mut own_idx = line_index::LineIndex::default();
+                let own_idx;
                 let idx = if id == focused_id {
                     &self.line_idx
                 } else if let Some(ix) = self.pane_idx.get(id, rev) {
                     ix
                 } else {
-                    own_idx.refresh_for(id, rev, bytes);
+                    own_idx = line_index::LineIndex::of(pdoc);
                     &own_idx
                 };
                 let ranges = visible_ranges(ws, &frame.rects, idx, &frame.panes, id);
@@ -251,7 +246,7 @@ impl Session {
         shown: &[DocumentId],
         image_rows: u16,
     ) -> Vec<Vec<highlight::Span>> {
-        let (revision, snapshot, rects) = (frame.revision, &frame.snapshot, &frame.rects);
+        let (revision, snapshot, rects) = (frame.doc.revision(), frame.doc.bytes(), &frame.rects);
         let focused_id = self.ed.ws.focused_buffer();
         let ws = &self.ed.ws;
         // Highlight only the VISIBLE byte ranges of each buffer (F-015 #3): the viewports of the windows
@@ -275,13 +270,13 @@ impl Session {
             } else {
                 (pdoc.revision(), pdoc.bytes())
             };
-            let mut own_idx = line_index::LineIndex::default();
+            let own_idx;
             let idx = if id == focused_id {
                 &self.line_idx
             } else if let Some(ix) = self.pane_idx.get(id, rev) {
                 ix
             } else {
-                own_idx.refresh_for(id, rev, bytes);
+                own_idx = line_index::LineIndex::of(pdoc);
                 &own_idx
             };
             let ranges = visible_ranges(ws, rects, idx, &frame.panes, id);
@@ -491,13 +486,13 @@ impl Session {
             } else {
                 (p.doc.revision(), p.doc.bytes())
             };
-            let mut own_idx = line_index::LineIndex::default();
+            let own_idx;
             let idx = if id == focused {
                 &self.line_idx
             } else if let Some(ix) = self.pane_idx.get(id, rev) {
                 ix
             } else {
-                own_idx.refresh_for(id, rev, bytes);
+                own_idx = line_index::LineIndex::of(p.doc);
                 &own_idx
             };
             let mut ranges = Vec::new();
@@ -534,7 +529,7 @@ impl Session {
             focused,
         );
         if let Some(h) = self.highlighters.get_mut(&focused) {
-            h.refresh(frame.revision, &frame.snapshot, &ranges);
+            h.refresh(frame.doc.revision(), frame.doc.bytes(), &ranges);
         }
     }
 }
@@ -757,8 +752,7 @@ mod visible_range_tests {
     fn the_visible_range_reaches_past_a_closed_fold() {
         let text: String = (0..40).map(|i| format!("l{i:02}\n")).collect();
         let ws = Workspace::new(text.as_str());
-        let mut idx = line_index::LineIndex::default();
-        idx.refresh(ruse_core::Revision(0), text.as_bytes());
+        let idx = line_index::LineIndex::of(ws.focused().doc);
         let rects = [Rect {
             x: 0,
             y: 0,

@@ -174,8 +174,8 @@ impl Session {
             lsp,
             ..
         } = self;
-        let revision = frame.revision;
-        let snapshot = &frame.snapshot;
+        let revision = frame.doc.revision();
+        let snapshot = frame.doc.bytes();
         // F-014 #5: the completion pum owns the keystream while open (nav / accept / dismiss); `<C-x><C-o>`
         // in Vim/Native Insert opens it. Each returns whether it consumed the key (so the loop `continue`s).
         if lsp.on_completion_key(key, ws, status, &mut |ws, ex| run_ex(ex, ws, recorded)) {
@@ -746,7 +746,7 @@ impl Session {
             alt_file,
             ..
         } = self;
-        let snapshot = &frame.snapshot;
+        let snapshot = frame.doc.bytes();
         match fed {
             // `.` (dot-repeat) replays the last change; record and apply each concrete command so the
             // trace (F-022) captures the resolved edit, not the `.` keypress.

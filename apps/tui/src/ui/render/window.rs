@@ -643,8 +643,7 @@ pub(crate) fn paint_pane(
     folds: &[crate::folds::Fold],
     tab: u16,
 ) {
-    let mut idx = crate::line_index::LineIndex::default();
-    idx.refresh(ruse_core::Revision(0), bytes);
+    let idx = crate::line_index::LineIndex::of_text(bytes);
     let win = WinView::plain(usize::from(rect.w), usize::from(tab));
     let fold_index = crate::folds::FoldIndex::new(folds);
     let byte_style = FaceMap::from_bytes(byte_style);
@@ -704,19 +703,20 @@ pub(super) struct DocPaint<'a> {
 }
 
 impl<'a> DocPaint<'a> {
-    /// `d`'s paint over `bytes` at `rev`: its line index is `idx` when the frame has one for it (the
-    /// focused buffer's, or the pane index the viewport pass refreshed, #1182), else built here.
+    /// `d`'s paint over `shown`, the document of the first window showing it: its line index is `idx`
+    /// when the frame has one for it (the focused buffer's, or the pane index the viewport pass refreshed,
+    /// #1182), else `shown`'s snapshot (an `Arc` clone, D-080).
     pub(super) fn new(
         d: &super::DocDecor<'a>,
-        bytes: &[u8],
-        rev: ruse_core::Revision,
+        shown: Option<&ruse_core::Document>,
         idx: Option<&'a crate::line_index::LineIndex>,
         conceal_on: bool,
     ) -> Self {
-        let mut own_idx = crate::line_index::LineIndex::default();
-        if idx.is_none() {
-            own_idx.refresh_for(d.doc, rev, bytes);
-        }
+        let bytes = shown.map_or(&[][..], ruse_core::Document::bytes);
+        let own_idx = match (idx, shown) {
+            (None, Some(doc)) => crate::line_index::LineIndex::of(doc),
+            _ => crate::line_index::LineIndex::default(),
+        };
         let signs = diagnostic_signs(d.diagnostics, idx.unwrap_or(&own_idx), bytes.len());
         DocPaint {
             idx,
@@ -931,11 +931,11 @@ pub(super) fn paint_windows(
             None => (&[], crate::folds::FoldIndex::empty()),
         };
         let empty = FaceMap::default();
-        let mut own_idx = crate::line_index::LineIndex::default();
+        let own_idx;
         let idx = match doc {
             Some(d) => d.idx(),
             None => {
-                own_idx.refresh_for(p.view.doc(), p.doc.revision(), pbytes);
+                own_idx = crate::line_index::LineIndex::of(p.doc);
                 &own_idx
             }
         };

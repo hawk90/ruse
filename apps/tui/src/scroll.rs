@@ -903,8 +903,7 @@ mod tests {
     ) -> Option<(usize, usize)> {
         let text: String = (1..=lines).map(|i| format!("l{i}\n")).collect();
         let ws = ruse_core::Workspace::new(text.as_str());
-        let mut idx = crate::line_index::LineIndex::default();
-        idx.refresh(ruse_core::Revision(0), text.as_bytes());
+        let idx = crate::line_index::LineIndex::of(ws.focused().doc);
         let win = WinView::resolve(
             ws.focused().view,
             &DisplayGlobals::default(),

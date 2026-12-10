@@ -207,7 +207,7 @@ impl Session {
             ui_opts,
             ..
         } = self;
-        let snapshot = &frame.snapshot;
+        let snapshot = frame.doc.bytes();
         // Tree-aware `=` (F-015): if the focused buffer has a live syntax tree, resolve the reindent
         // Over closed folds (#819): `j`/`k` count a fold as one line, an operator takes it whole, `o`/`p`
         // open and put past it. Before the tree-aware rewrite, which reads the cursor line `o` opens from.

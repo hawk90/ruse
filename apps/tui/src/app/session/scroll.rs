@@ -286,7 +286,7 @@ pub(super) fn viewport_line(
         ScreenMotion::ViewMiddle => viewport::ScreenTo::Middle,
         _ => viewport::ScreenTo::Low,
     };
-    let snapshot = &frame.snapshot;
+    let snapshot = frame.doc.bytes();
     // The last real line: the slot after a final newline is no line (#677), so `M` on a short
     // buffer takes the middle of its lines, not of one more.
     let last_line = line_idx

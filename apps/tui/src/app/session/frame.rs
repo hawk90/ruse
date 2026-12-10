@@ -23,7 +23,7 @@ impl Session {
         for i in 0..ws.window_count() {
             let p = ws.pane(i);
             if p.view.doc() != focus_buf {
-                pane_idx.refresh(p.view.doc(), p.doc.revision(), p.doc.bytes());
+                pane_idx.refresh(p.doc);
             }
         }
         pane_idx.retain(|d| {
@@ -533,17 +533,13 @@ impl Session {
         // Terminal-Normal's lines follow the grid; Terminal mode drops them (#1007).
         #[cfg(unix)]
         self.refresh_terminal_lines();
-        // Snapshot the FOCUSED buffer once for the frame (line index, folds, highlight parse). `text_arc()`
-        // is an Arc refcount bump (not an O(buffer) copy): a committed edit builds a fresh Arc, so this handle
-        // keeps pointing at the bytes captured here even after the later `&mut ws` borrows edit the doc.
-        let (revision, snapshot) = {
-            let f = self.ed.ws.focused();
-            (f.doc.revision(), f.doc.text_arc())
-        };
-        // Refresh the line index (rebuilds only on a revision change) so the per-frame row/viewport
-        // lookups below are O(log n), not an O(buffer) newline scan. MVP splits share this one buffer.
-        self.line_idx
-            .refresh_for(self.ed.ws.focused_buffer(), revision, &snapshot);
+        // Snapshot the FOCUSED buffer once for the frame (line index, folds, highlight parse): a few Arc
+        // refcount bumps (not an O(buffer) copy); a committed edit builds a fresh text Arc, so the snapshot
+        // keeps reading the bytes captured here even after the later `&mut ws` borrows edit the doc (D-080).
+        let doc = self.ed.ws.focused().doc.snapshot();
+        // Refresh the line index (a new core snapshot only on a revision change, its line starts carried
+        // through the edit, D-080) so the per-frame row/viewport lookups below are O(log n).
+        self.line_idx.refresh(self.ed.ws.focused().doc);
         self.refresh_pane_indexes();
         self.reconcile_folds();
         let mut panes = self.pane_frames();
@@ -564,7 +560,7 @@ impl Session {
         // for the same range, so the paint's is a cache hit.
         // Every window counts its own buffer's blocks (#1003).
         let tops: Vec<usize> = before.iter().map(|b| b.0).collect();
-        if paints && self.pane_virt_rows(revision, &snapshot, &rects, &mut panes, &tops) {
+        if paints && self.pane_virt_rows(doc.revision(), doc.bytes(), &rects, &mut panes, &tops) {
             // From where the windows stood: the first pass may have scrolled one too far (#2087).
             for (i, &(top, leftcol, skipcol)) in before.iter().enumerate() {
                 self.ed.ws.set_top(i, top);
@@ -574,8 +570,7 @@ impl Session {
             wins = self.scroll_windows(cols, term_rows, &panes).2;
         }
         FrameCtx {
-            revision,
-            snapshot,
+            doc,
             rects,
             wins,
             panes,
@@ -599,7 +594,7 @@ impl Session {
             &mut self.ed.ws,
             &mut self.ed.files,
             &mut self.highlighters,
-            &frame.snapshot,
+            frame.doc.bytes(),
             &mut self.ed.status,
             &mut |ws, ex| run_ex(ex, ws, recorded),
         );

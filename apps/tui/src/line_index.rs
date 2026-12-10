@@ -1,97 +1,98 @@
-//! A revision-cached line index (D-042 win D): the byte offset of each line start, rebuilt only when the
-//! buffer changes. Turns the per-frame line math from O(buffer) scans into O(log n) lookups.
+//! The line index the frame reads (D-042 win D, D-080): the byte offset of each line start, so the
+//! per-frame line math is O(log n) lookups, not O(buffer) scans.
 //!
 //! `render` asks "what row is the cursor on" and "where does line N start" once per pane per frame; the
 //! shared `ruse_core::pos` helpers answer each by scanning newlines from byte 0, which the `line_math`
-//! bench measured at 0.6–2.1 ms on a 100k-line buffer — several ms/frame once the viewport range needs it
-//! twice per pane. Here the newline scan happens ONCE per edit (keyed on [`Revision`], sound per INV-TXN),
-//! and every lookup is a binary search over the cached starts. Idle frames (cursor motion, scroll) reuse
-//! the cache and pay only the O(log n) lookup.
+//! bench measured at 0.6–2.1 ms on a 100k-line buffer. A [`LineIndex`] holds the core's
+//! [`DocumentSnapshot`] instead (RFC-0039 slice 1): the core carries its line starts through each edit
+//! (≈18 µs at 100,000 lines, against a 1.38 ms rescan), so a refresh is an `Arc` clone plus that carry,
+//! keyed on `(buffer, revision)` (sound per INV-TXN). Idle frames (cursor motion, scroll) reuse it.
 
-use ruse_core::{DocumentId, Revision};
+use ruse_core::{BytePos, Document, DocumentId, DocumentSnapshot, Revision};
 
-/// Keyed on `(buffer, revision)`: a revision is counted per document, so two buffers (and, before #687,
-/// a reloaded one) share revision numbers; the buffer id tells them apart.
-#[derive(Default)]
+/// A buffer's line starts at one revision: its [`DocumentSnapshot`], read through `line_of`,
+/// `nth_line_start` and the line count only (the snapshot's raw starts are interim, D-080). With no
+/// snapshot yet it answers as for an empty buffer.
+#[derive(Default, Clone)]
 pub struct LineIndex {
-    rev: Option<(DocumentId, Revision)>,
-    /// Byte offset of every line start; `starts[0]` is always 0. Length = line count.
-    starts: Vec<usize>,
-    /// The buffer length, so `nth_line_start` past the last line clamps to the end (as the viewport math
-    /// expects) rather than to the last line's start.
-    len: usize,
-    /// How many times the index was rebuilt (the #1182 regression test counts them).
+    snap: Option<DocumentSnapshot>,
+    /// How many times the index took a new snapshot (the #1182 regression test counts them).
     builds: u64,
 }
 
 impl LineIndex {
-    /// [`LineIndex::refresh_for`] for a single-buffer caller (benches, tests).
-    pub fn refresh(&mut self, rev: Revision, bytes: &[u8]) {
-        self.refresh_for(DocumentId(0), rev, bytes);
+    /// The index of `doc` as it is now.
+    #[must_use]
+    pub fn of(doc: &Document) -> LineIndex {
+        let mut idx = LineIndex::default();
+        idx.refresh(doc);
+        idx
     }
 
-    /// Rebuild the index for buffer `doc`'s `bytes` at `rev` unless it already holds that buffer at
-    /// that revision.
-    pub fn refresh_for(&mut self, doc: DocumentId, rev: Revision, bytes: &[u8]) {
-        let rev = (doc, rev);
-        if self.rev == Some(rev) {
+    /// The index of a one-off document holding `bytes`, for the tests.
+    #[cfg(test)]
+    pub(crate) fn of_text(bytes: &[u8]) -> LineIndex {
+        LineIndex::of(&Document::new(DocumentId(0), bytes))
+    }
+
+    /// Take `doc`'s snapshot unless the index already holds that buffer at its revision.
+    pub fn refresh(&mut self, doc: &Document) {
+        if self.is_at(doc.id(), doc.revision()) {
             return;
         }
-        self.starts.clear();
-        self.starts.push(0);
-        for (i, &b) in bytes.iter().enumerate() {
-            if b == b'\n' {
-                self.starts.push(i + 1);
-            }
-        }
-        self.len = bytes.len();
-        self.rev = Some(rev);
+        self.snap = Some(doc.snapshot());
         self.builds += 1;
     }
 
-    /// How many times [`LineIndex::refresh_for`] rebuilt the index.
+    /// Whether the index holds buffer `doc` at revision `rev`.
+    fn is_at(&self, doc: DocumentId, rev: Revision) -> bool {
+        self.snap
+            .as_ref()
+            .is_some_and(|s| s.id() == doc && s.revision() == rev)
+    }
+
+    /// How many times [`LineIndex::refresh`] took a new snapshot.
     #[must_use]
     pub fn builds(&self) -> u64 {
         self.builds
     }
 
-    /// The 0-based row of `byte` (the line containing it) — O(log n).
+    /// The 0-based row of `byte` (the line containing it; past the end, the last line) — O(log n).
     #[must_use]
     pub fn line_of(&self, byte: usize) -> usize {
-        // Count line-starts at or before `byte`; the containing line is the last such start.
-        self.starts
-            .partition_point(|&s| s <= byte)
-            .saturating_sub(1)
+        self.snap.as_ref().map_or(0, |s| s.line_of(BytePos(byte)))
     }
 
     /// The byte offset where 0-based `line` starts, clamped to the buffer end past the last line — O(1).
     #[must_use]
     pub fn nth_line_start(&self, line: usize) -> usize {
-        self.starts.get(line).copied().unwrap_or(self.len)
+        self.snap.as_ref().map_or(0, |s| s.nth_line_start(line).0)
+    }
+
+    /// How many line starts the buffer has: its `\n` count plus one.
+    #[must_use]
+    pub fn line_count(&self) -> usize {
+        self.snap.as_ref().map_or(1, DocumentSnapshot::line_count)
     }
 }
 
-/// One [`LineIndex`] per buffer that a window shows besides the focused one (#1182): each is rebuilt only
-/// when its own buffer's revision moves, so a split on another large buffer costs no newline scan per
-/// frame.
+/// One [`LineIndex`] per buffer that a window shows besides the focused one (#1182): each takes a new
+/// snapshot only when its own buffer's revision moves.
 #[derive(Default)]
 pub struct PaneIndexes {
     map: std::collections::HashMap<DocumentId, LineIndex>,
 }
 
 impl PaneIndexes {
-    /// Bring `doc`'s index to `rev` (a no-op when it already is).
-    pub fn refresh(&mut self, doc: DocumentId, rev: Revision, bytes: &[u8]) {
-        self.map
-            .entry(doc)
-            .or_default()
-            .refresh_for(doc, rev, bytes);
+    /// Bring `doc`'s index to its current revision (a no-op when it already is).
+    pub fn refresh(&mut self, doc: &Document) {
+        self.map.entry(doc.id()).or_default().refresh(doc);
     }
 
-    /// `doc`'s index at revision `rev`, if [`PaneIndexes::refresh`] built that one.
+    /// `doc`'s index at revision `rev`, if [`PaneIndexes::refresh`] took that one.
     #[must_use]
     pub fn get(&self, doc: DocumentId, rev: Revision) -> Option<&LineIndex> {
-        self.map.get(&doc).filter(|ix| ix.rev == Some((doc, rev)))
+        self.map.get(&doc).filter(|ix| ix.is_at(doc, rev))
     }
 
     /// Drop the indexes of the buffers no longer shown.
@@ -110,8 +111,7 @@ mod tests {
         // The index must agree with the O(n) `pos` primitives at every byte / line — it is a cache of the
         // same facts, so a differential check over a multi-line buffer pins the equivalence.
         let bytes = b"fn a() {}\n\nlet x = 1;\nend\n";
-        let mut idx = LineIndex::default();
-        idx.refresh(Revision(0), bytes);
+        let idx = LineIndex::of_text(bytes);
         for byte in 0..=bytes.len() {
             assert_eq!(
                 idx.line_of(byte),
@@ -162,7 +162,8 @@ mod tests {
                     }
                 }
                 let bytes = doc.bytes();
-                idx.refresh_for(doc.id(), doc.revision(), bytes);
+                idx.refresh(&doc);
+                proptest::prop_assert_eq!(idx.line_count(), pos::count_newlines(bytes) + 1);
                 for b in 0..=bytes.len() {
                     proptest::prop_assert_eq!(idx.line_of(b), pos::line_of(bytes, ruse_core::BytePos(b)));
                 }
@@ -175,15 +176,20 @@ mod tests {
     }
 
     #[test]
-    fn reuses_the_cache_on_unchanged_revision() {
+    fn reuses_the_snapshot_on_unchanged_revision() {
         let mut idx = LineIndex::default();
-        idx.refresh(Revision(0), b"a\nb\nc");
-        // Same revision, different bytes → stale cache retained (proves no rebuild).
-        idx.refresh(Revision(0), b"totally different and much longer\n\n\n");
+        assert_eq!((idx.line_of(5), idx.nth_line_start(3)), (0, 0), "empty");
+        idx.refresh(&Document::new(DocumentId(1), "a\nb\nc"));
+        // Same buffer and revision, different bytes → the held snapshot is kept (proves no rebuild).
+        let other = Document::new(DocumentId(1), "totally different and much longer\n\n\n");
+        idx.refresh(&other);
         assert_eq!(
-            idx.nth_line_start(1),
-            2,
+            (idx.nth_line_start(1), idx.builds()),
+            (2, 1),
             "unchanged revision keeps the old index"
         );
+        // Another buffer at the same revision is another index.
+        idx.refresh(&Document::new(DocumentId(2), "x\n"));
+        assert_eq!((idx.line_count(), idx.builds()), (2, 2));
     }
 }

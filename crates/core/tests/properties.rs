@@ -736,3 +736,94 @@ proptest! {
         }
     }
 }
+
+/// One step of the snapshot property: an edit (several edits in one transaction), an undo, a redo, a read
+/// of the line starts (so the next change carries them, or with none between two changes scans), or a
+/// snapshot kept to the end.
+#[derive(Clone, Debug)]
+enum SnapOp {
+    Edit(Vec<Edit>),
+    Undo,
+    Redo,
+    Read,
+    Snapshot,
+}
+
+fn snap_op() -> impl Strategy<Value = SnapOp> {
+    prop_oneof![
+        4 => prop::collection::vec(lined_edit(), 1..4).prop_map(SnapOp::Edit),
+        1 => Just(SnapOp::Undo),
+        1 => Just(SnapOp::Redo),
+        1 => Just(SnapOp::Read),
+        2 => Just(SnapOp::Snapshot),
+    ]
+}
+
+/// One past every `\n`, after `0`: the line starts of `b` by a plain scan.
+fn scanned_starts(b: &[u8]) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(
+            b.iter()
+                .enumerate()
+                .filter(|&(_, &c)| c == b'\n')
+                .map(|(i, _)| i + 1),
+        )
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(cases(256))]
+
+    /// INV-QUERY-SNAPSHOT with the line index (D-080, RFC-0039 slice 1): across random edits, undos and
+    /// redos, every snapshot taken along the way still reads its own id, revision, text and lines, and each
+    /// one's lines equal a fresh scan of its text, whether the document carried them or scanned.
+    #[test]
+    fn snapshots_keep_their_text_and_lines_under_later_edits(
+        init in lined(),
+        ops in prop::collection::vec(snap_op(), 0..40),
+    ) {
+        let mut doc = Document::new(DocumentId(7), init);
+        let mut held = vec![(doc.snapshot(), doc.revision(), doc.bytes().to_vec())];
+        for op in &ops {
+            match op {
+                SnapOp::Edit(raw) => {
+                    let Ok(list) = EditList::new(raw.clone()) else { continue };
+                    if list.check_bounds(doc.len()).is_err() {
+                        continue;
+                    }
+                    doc.sync_undo();
+                    doc.apply(Transaction::new(doc.revision(), list, TransactionOrigin::UserInput))
+                        .expect("in range");
+                }
+                SnapOp::Undo => {
+                    doc.undo();
+                }
+                SnapOp::Redo => {
+                    doc.redo();
+                }
+                SnapOp::Read => {
+                    let _ = doc.line_starts();
+                }
+                SnapOp::Snapshot => {
+                    held.push((doc.snapshot(), doc.revision(), doc.bytes().to_vec()));
+                }
+            }
+            for (snap, rev, text) in &held {
+                prop_assert_eq!(snap.id(), DocumentId(7));
+                prop_assert_eq!(snap.revision(), *rev);
+                prop_assert_eq!(snap.bytes(), text.as_slice());
+                let want = scanned_starts(text);
+                prop_assert_eq!(snap.line_starts(), want.as_slice(), "lines at {:?}", rev);
+                prop_assert_eq!(snap.line_count(), want.len());
+                for at in 0..=text.len() + 1 {
+                    prop_assert_eq!(snap.line_of(BytePos(at)), ruse_core::pos::line_of(text, BytePos(at)));
+                }
+                for l in 0..=want.len() + 1 {
+                    prop_assert_eq!(snap.nth_line_start(l), ruse_core::pos::nth_line_start(text, l));
+                }
+            }
+            let fresh = scanned_starts(doc.bytes());
+            prop_assert_eq!(doc.line_starts(), fresh.as_slice());
+        }
+    }
+}

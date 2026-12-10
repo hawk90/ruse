@@ -1,7 +1,7 @@
 //! LSP position mapping on a large buffer (#1935): a `publishDiagnostics` with many entries maps two
-//! positions per diagnostic on the main thread. With the line starts indexed once ([`LineStarts`]) each
-//! position costs O(line), so 20,000 diagnostics on a ~1.6 MB file stay far from the O(N x file) cost of
-//! decoding to the end of the file per position.
+//! positions per diagnostic on the main thread. Through the line starts the core snapshot carries
+//! ([`LineStarts`], D-080) each position costs O(line), so 20,000 diagnostics on a ~1.6 MB file stay far
+//! from the O(N x file) cost of decoding to the end of the file per position.
 //!
 //! Measured on a dev laptop: ~1.6 ms here, against ~5.7 s for the same positions through the one-shot
 //! `lsp_pos_to_byte` (a scan to the line start per call), which is why reply handlers index first.
@@ -34,12 +34,12 @@ fn positions() -> Vec<(u32, u32)> {
 }
 
 fn bench_lsp_pos(c: &mut Criterion) {
-    let bytes = source();
+    let snap = ruse_core::Document::new(ruse_core::DocumentId(1), source()).snapshot();
     let pos = positions();
     let mut g = c.benchmark_group("lsp_pos");
     g.bench_function("indexed_20k_on_1_6mb", |b| {
         b.iter(|| {
-            let lines = LineStarts::new(&bytes);
+            let lines = LineStarts::new(&snap);
             pos.iter()
                 .map(|&(l, ch)| lines.lsp_pos_to_byte(l, ch))
                 .sum::<usize>()
