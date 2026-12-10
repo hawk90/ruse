@@ -190,6 +190,25 @@ impl AnchorStore {
         AnchorStore::default()
     }
 
+    /// The store a replacement Document starts with (`Document::replacing`, RFC-0040 R2, #2074): no live
+    /// anchor, every slot free and every generation bumped, so no id issued before can resolve, alias an
+    /// anchor made after, or remove one. O(slots).
+    #[must_use]
+    pub(crate) fn successor(self) -> AnchorStore {
+        let mut slots = self.slots;
+        for s in &mut slots {
+            s.anchor = None;
+            s.gen = s.gen.wrapping_add(1);
+        }
+        // Popped from the back: the low slots are reused first, as a fresh store would hand them out.
+        let free = (0..slots.len() as u32).rev().collect();
+        AnchorStore {
+            slots,
+            free,
+            ..AnchorStore::default()
+        }
+    }
+
     /// Create a byte anchor at `offset` (bytes) with the given bias and span-delete policy.
     pub fn insert(&mut self, offset: BytePos, bias: Bias, policy: AnchorPolicy) -> AnchorId {
         self.insert_tracked(offset.0, Track::Byte(bias), policy)

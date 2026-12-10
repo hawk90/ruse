@@ -85,11 +85,11 @@ impl Workspace {
     pub fn reload_focused(&mut self, bytes: impl Into<Vec<u8>>) {
         let id = self.focused_buffer();
         let slot = Self::doc_slot(id);
-        let last = self.docs[slot]
-            .as_ref()
-            .map_or(crate::pos::Revision::ZERO, Document::revision);
-        let modifiable = self.docs[slot].as_ref().is_none_or(Document::is_modifiable);
-        let mut doc = Document::replacing(id, bytes, last);
+        // The focused buffer is live (`assert_invariants`: every window shows a live buffer).
+        let prev = self.docs[slot].take().expect("the focused buffer is live");
+        let modifiable = prev.is_modifiable();
+        // Its anchors are retired with the old text: an old id never resolves to a new anchor (#2074).
+        let mut doc = Document::replacing(prev, bytes);
         doc.set_undo_limits(self.undo_limits);
         doc.mark_saved();
         doc.set_modifiable(modifiable);
@@ -123,17 +123,30 @@ impl Workspace {
         }
         let slot = Self::doc_slot(id);
         let old = self.docs[slot].take().expect("live doc");
-        let mut doc = Document::replacing(id, bytes, old.revision());
+        // Each view's cursor line and column in the old text, read before the old Document is consumed.
+        let old_b = old.bytes();
+        let old_last = line_count(old_b).saturating_sub(1);
+        let places: Vec<(usize, usize)> = self
+            .views
+            .iter()
+            .flatten()
+            .filter(|v| v.doc() == id)
+            .map(|v| {
+                let at = v.cursor().0.min(old_b.len());
+                let line = old.line_of(BytePos(at));
+                (line, at - old.nth_line_start(line).0)
+            })
+            .collect();
+        let modifiable = old.is_modifiable();
+        // Its anchors are retired with the old text: an old id never resolves to a new anchor (#2074).
+        let mut doc = Document::replacing(old, bytes);
         doc.set_undo_limits(self.undo_limits);
         doc.mark_saved();
-        doc.set_modifiable(old.is_modifiable());
-        let (old_b, new_b) = (old.bytes(), doc.bytes());
-        let old_last = line_count(old_b).saturating_sub(1);
+        doc.set_modifiable(modifiable);
+        let new_b = doc.bytes();
         let new_last = line_count(new_b).saturating_sub(1);
-        for v in self.views.iter_mut().flatten().filter(|v| v.doc() == id) {
-            let at = v.cursor().0.min(old_b.len());
-            let line = old.line_of(BytePos(at));
-            let col = at - old.nth_line_start(line).0;
+        let views = self.views.iter_mut().flatten().filter(|v| v.doc() == id);
+        for (v, (line, col)) in views.zip(places) {
             let line = if follow_end && line == old_last {
                 new_last
             } else {
