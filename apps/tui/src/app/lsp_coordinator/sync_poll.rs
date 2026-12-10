@@ -6,21 +6,25 @@
 
 use std::path::Path;
 
-use ruse_core::{DocumentId, DocumentSnapshot, Revision, Workspace};
+use ruse_core::{DocumentId, DocumentSnapshot, Revision, Stamped, Workspace};
 use serde_json::Value;
 
-use super::{env_notice, LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
+use super::{env_notice, GotoJump, LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
 use crate::app::dispatch::Files;
 use crate::app::messages::Status;
 use crate::lsp::client::Polled;
 use crate::lsp::{self, LspClient};
 
+/// Status shown when a references reply is dropped because its buffer changed since the request (D-080).
+const STALE_REFERENCES: &str = "references discarded: the buffer changed since the request";
+
 /// The responses drained during the poll whose ingest is `&mut self` (`ingest_completion`,
-/// `ingest_resolve`), stashed until the drain is done.
+/// `ingest_resolve`), stashed until the drain is done: the request id, (for resolve) the pum index, and
+/// the stamped reply.
 #[derive(Default)]
 pub(super) struct Drained {
-    completions: Vec<(i64, Revision, Value)>,
-    resolves: Vec<(i64, Revision, usize, Value)>,
+    completions: Vec<(i64, Stamped<Value>)>,
+    resolves: Vec<(i64, usize, Stamped<Value>)>,
 }
 
 impl LspCoordinator {
@@ -44,7 +48,7 @@ impl LspCoordinator {
         // Diagnostics match by DECODED path, not URI string: servers may re-encode a URI differently (hex
         // case, which reserved chars they escape) than we sent it.
         let focused_path = focused_uri.as_deref().and_then(lsp::uri_to_path);
-        let drained = self.poll_clients(id, focused_path.as_deref(), doc, status);
+        let drained = self.poll_clients(ws, id, focused_path.as_deref(), doc, status);
         self.apply_drained(ws, files, revision, snapshot, drained);
     }
 
@@ -123,6 +127,7 @@ impl LspCoordinator {
     /// handlers can take `&mut self`; none of them touches `self.lsp`.
     fn poll_clients(
         &mut self,
+        ws: &Workspace,
         id: DocumentId,
         focused_path: Option<&Path>,
         doc: &DocumentSnapshot,
@@ -132,7 +137,15 @@ impl LspCoordinator {
         let mut clients = std::mem::take(&mut self.lsp);
         for (key, client) in clients.iter_mut() {
             let polled = client.poll();
-            self.ingest(key, polled, (id, focused_path), doc, status, &mut drained);
+            self.ingest(
+                ws,
+                key,
+                polled,
+                (id, focused_path),
+                doc,
+                status,
+                &mut drained,
+            );
         }
         self.lsp = clients;
         drained
@@ -141,8 +154,10 @@ impl LspCoordinator {
     /// Take in what one poll of server `key` collected, in this order: its diagnostics for the focused
     /// buffer (`focus` = its id and path), its responses and error replies (dispatched by their pending
     /// `(serverKey, id)`), then its server `workspace/applyEdit`s, stashed to apply or decline after render.
+    #[allow(clippy::too_many_arguments)] // one poll's replies and the state they are checked against
     pub(super) fn ingest(
         &mut self,
+        ws: &Workspace,
         key: &str,
         polled: Polled,
         focus: (DocumentId, Option<&Path>),
@@ -166,7 +181,7 @@ impl LspCoordinator {
             .iter()
             .any(|((k, _), p)| k == key && matches!(p.kind, LspKind::ExecuteCommand));
         for (rid, result) in polled.responses {
-            self.on_response(key, rid, result, status, drained);
+            self.on_response(ws, key, rid, result, status, drained);
         }
         for (rid, error) in polled.errors {
             self.on_error(key, rid, &error, status);
@@ -199,47 +214,93 @@ impl LspCoordinator {
         }
     }
 
-    /// Dispatch one response by the pending request it answers (removing it). Results that open a buffer
-    /// or edit are stashed for after render with the document state they were computed against, so
-    /// `apply_pending` drops one whose buffer changed since (#1927); completion and resolve go to `drained`
-    /// for `apply_drained`.
+    /// Dispatch one response by the pending request it answers (removing it), through the freshness rule
+    /// (D-080): a reply older than one its kind already took is dropped; hover (`Show`) and references
+    /// (`Exact`) are judged here. Results that open a buffer or edit are stashed for after render, stamped
+    /// with the document state they were computed against, so `apply_pending` judges them when they apply
+    /// (#1927); completion and resolve go to `drained` for `apply_drained`.
     fn on_response(
         &mut self,
+        ws: &Workspace,
         key: &str,
         rid: i64,
         result: Value,
         status: &mut Status,
         drained: &mut Drained,
     ) {
-        let Some(Pending { kind, origin }) = self.pending.remove(&(key.to_string(), rid)) else {
+        let Some(Pending {
+            kind,
+            doc,
+            base,
+            seq,
+        }) = self.pending.remove(&(key.to_string(), rid))
+        else {
             return;
         };
+        // executeCommand's result is ignored — the effect returns via `workspace/applyEdit`.
+        if matches!(kind, LspKind::ExecuteCommand) {
+            return;
+        }
+        let stamp = Stamped::new(doc, base, ());
+        if !self.newest(kind, &stamp, seq, ws) {
+            return;
+        }
         match kind {
-            LspKind::Hover => self.hover_panel = lsp::protocol::parse_hover(&result),
+            LspKind::Hover => {
+                if self.admit(kind, stamp.freshness(ws)) {
+                    self.hover_panel = lsp::protocol::parse_hover(&result);
+                }
+            }
             // Defer the jump until AFTER render — it may open a buffer (mutating `highlighters`), which
             // the frame's live `spans` borrow forbids here.
-            LspKind::Goto => self.goto_jump = lsp::protocol::parse_definition(&result),
+            LspKind::Goto { view, cursor } => {
+                self.goto_jump = lsp::protocol::parse_definition(&result).map(|target| {
+                    Stamped::new(
+                        doc,
+                        base,
+                        GotoJump {
+                            view,
+                            cursor,
+                            target,
+                        },
+                    )
+                });
+            }
             // TextEdits (UTF-16 ranges), mapped to byte ranges against the buffer when applied after render.
             LspKind::Format => {
-                self.pending_format = Some((origin, lsp::protocol::parse_text_edits(&result)));
+                self.pending_format = Some(Stamped::new(
+                    doc,
+                    base,
+                    lsp::protocol::parse_text_edits(&result),
+                ));
             }
             // A WorkspaceEdit spans files; keep the raw per-file UTF-16 edits and convert each against
             // its own bytes when applied after render (offsets are per-document).
             LspKind::Rename => {
-                self.pending_rename = Some((origin, lsp::protocol::parse_workspace_edit(&result)));
+                self.pending_rename = Some(Stamped::new(
+                    doc,
+                    base,
+                    lsp::protocol::parse_workspace_edit(&result),
+                ));
             }
             // Completion: stash for after the drain (ingested against the post-drain cursor).
-            LspKind::Completion(req_rev) => {
-                drained.completions.push((rid, req_rev, result));
-            }
+            LspKind::Completion => drained
+                .completions
+                .push((rid, Stamped::new(doc, base, result))),
             // Resolve: stash for after the drain (merged after the live-filter re-request).
-            LspKind::Resolve(req_rev, idx) => {
-                drained.resolves.push((rid, req_rev, idx, result));
+            LspKind::Resolve(idx) => {
+                drained
+                    .resolves
+                    .push((rid, idx, Stamped::new(doc, base, result)))
             }
-            // executeCommand result is ignored — the effect returns via `workspace/applyEdit`.
             LspKind::ExecuteCommand => {}
-            // References: stash the locations; the loop opens its picker after render.
+            // References: locations into the text, so only while the buffer is unchanged; the loop opens
+            // its picker after render.
             LspKind::References => {
+                if !self.admit(kind, stamp.freshness(ws)) {
+                    status.warn(STALE_REFERENCES);
+                    return;
+                }
                 let locs = lsp::protocol::parse_locations(&result);
                 if locs.is_empty() {
                     status.echo("no references");
@@ -248,7 +309,8 @@ impl LspCoordinator {
                     self.pending_refs = Some(locs);
                 }
             }
-            // Code actions: stash the edit-bearing actions; the loop opens its picker after render.
+            // Code actions: stash the edit-bearing actions; the loop opens its picker after render. The
+            // one picked is judged when it applies (`apply_code_action`).
             LspKind::CodeAction => {
                 let actions = lsp::protocol::parse_code_actions(&result);
                 if actions.is_empty() {
@@ -256,7 +318,7 @@ impl LspCoordinator {
                 } else {
                     status.echo(format!("{} code action(s)", actions.len()));
                     self.pending_actions = Some(actions);
-                    self.actions_origin = Some(origin);
+                    self.actions_origin = Some(stamp);
                 }
             }
         }
@@ -276,8 +338,9 @@ impl LspCoordinator {
         // Leaving Insert mode or the requesting buffer drops the pum and any in-flight request (#1921).
         let insert_doc = Self::insert_doc(ws);
         self.drop_completion_outside_insert(insert_doc);
-        for (rid, req_rev, result) in drained.completions {
-            self.ingest_completion(rid, req_rev, &result, cur, snapshot, revision, insert_doc);
+        for (rid, reply) in drained.completions {
+            let fresh = reply.freshness(ws);
+            self.ingest_completion(rid, fresh, &reply.payload, cur, snapshot, insert_doc);
         }
         // Live-filter: a word char / backspace edited the buffer while the pum was open — re-request now the
         // edit is synced (the sync phase's didChange bumped the revision). One request per keystroke; stale
@@ -289,8 +352,9 @@ impl LspCoordinator {
             }
         }
         // Merge resolve responses (detail/documentation/additionalTextEdits) into the pum item.
-        for (rid, req_rev, idx, result) in drained.resolves {
-            self.ingest_resolve(rid, req_rev, idx, &result, revision);
+        for (rid, idx, reply) in drained.resolves {
+            let fresh = reply.freshness(ws);
+            self.ingest_resolve(rid, fresh, idx, &reply.payload);
         }
         // Lazily resolve the selected item (fills detail/docs + auto-import), gated on it carrying `data`
         // and being unresolved. One request per selection; stale responses dropped by resolve_req + revision.
@@ -304,12 +368,13 @@ impl LspCoordinator {
                 });
             if let Some(raw) = raw {
                 if let Some((key_s, _uri)) = self.focused_server(ws, files) {
-                    self.resolve_req = self.send(
+                    self.resolve_req = self.send_at(
                         key_s,
                         "completionItem/resolve",
                         raw,
-                        LspKind::Resolve(revision, idx),
+                        LspKind::Resolve(idx),
                         ws.focused_buffer(),
+                        revision,
                     );
                 }
             }

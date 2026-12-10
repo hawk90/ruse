@@ -159,7 +159,7 @@ fn version_matches(
     else {
         return true;
     };
-    *sent == version && ws.document(*id).is_some_and(|d| d.revision() == *rev)
+    *sent == version && ruse_core::freshness(ws, *id, *rev) == ruse_core::Freshness::Current
 }
 
 /// Apply a `WorkspaceEdit` (per-file UTF-16 `TextEdit`s) across every affected file. Each file is focused

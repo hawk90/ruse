@@ -1117,7 +1117,11 @@ features:
     # ENVIRONMENT (D-077, RFC-0035): a server inherits the editor's environment (nvim parity); ruse reports
     # the credential-shaped names each received (:checkhealth, a once-per-session notice, `lsp.env` counts)
     # and opt-in lsp.env.drop / lsp.env.pass (user/machine only) hold names back. The report and notice are
-    # additions with no nvim counterpart.
+    # additions with no nvim counterpart. FRESHNESS (D-080, RFC-0039 slice 2, #972): every reply is judged by
+    # the core's one rule (`Stamped`, `freshness`, a `Lag` per reply kind); references and goto apply only
+    # while their buffer is unchanged since the request, and goto only while the window it was asked from is
+    # focused with its cursor where it was — a deliberate divergence from nvim, which jumps anyway; hover
+    # (position-free) shows even when behind.
     status: planned
     depends_on: [C-LSPHOST, C-WORKSPACE, C-SCHEDULER, C-RENDER]
     summary: >

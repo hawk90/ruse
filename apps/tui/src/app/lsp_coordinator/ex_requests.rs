@@ -142,13 +142,11 @@ impl LspCoordinator {
     ) {
         // The actions were computed against the buffer at request time; one picked after that buffer
         // changed (or closed) would edit at stale positions, so it is dropped whole.
-        if self
-            .actions_origin
-            .take()
-            .is_some_and(|origin| !origin.is_current(ws))
-        {
-            status.warn(STALE_CODE_ACTION);
-            return;
+        if let Some(origin) = self.actions_origin.take() {
+            if !self.admit(LspKind::CodeAction, origin.freshness(ws)) {
+                status.warn(STALE_CODE_ACTION);
+                return;
+            }
         }
         if !action.edit.is_empty() {
             let done = apply_workspace_edit(

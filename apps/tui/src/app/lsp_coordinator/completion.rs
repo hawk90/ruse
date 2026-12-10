@@ -3,7 +3,7 @@
 //! merges, the pum's key handling and accept, and the pum view the renderer reads.
 
 use crossterm::event::{KeyCode, KeyEvent};
-use ruse_core::{BytePos, DocumentId, ExCmd, Mode, Revision, Workspace};
+use ruse_core::{BytePos, DocumentId, ExCmd, Freshness, Mode, Revision, Workspace};
 use serde_json::Value;
 
 use super::{apply_lsp_edits, LspCoordinator, LspKind, Record};
@@ -34,12 +34,13 @@ impl LspCoordinator {
         if let Some((key_s, uri)) = self.focused_server(ws, files) {
             let cur = ws.focused().view.cursor().0.min(snapshot.len());
             let (line, ch) = lsp::model::byte_to_lsp_pos(snapshot, cur);
-            self.completion_req = self.send(
+            self.completion_req = self.send_at(
                 key_s,
                 "textDocument/completion",
                 lsp::protocol::completion_params(&uri, line, ch),
-                LspKind::Completion(revision),
+                LspKind::Completion,
                 ws.focused_buffer(),
+                revision,
             );
             self.completion_doc = Some(ws.focused_buffer());
         }
@@ -60,24 +61,27 @@ impl LspCoordinator {
     }
 
     /// Apply a completion response — the pure core of the live-filter contract, unit-tested without a client.
-    /// DISCARDS the response unless it is the LATEST request (`rid == completion_req`) AND the buffer has not
-    /// moved since (`req_rev == current_rev`), and closes it unless `insert_doc` (the focused buffer, when it
-    /// is in Insert mode) is the buffer the request was sent for (#1921). Recomputes the typed identifier prefix from the CURRENT cursor,
+    /// DISCARDS the response unless it is the LATEST request (`rid == completion_req`) AND the freshness rule
+    /// takes it (`Exact`: `fresh` is `Current`, the buffer has not moved since, D-080), and closes it unless
+    /// `insert_doc` (the focused buffer, when it is in Insert mode) is the buffer the request was sent for
+    /// (#1921). Recomputes the typed identifier prefix from the CURRENT cursor,
     /// filters items by it, and refreshes the pum — preserving the selected item by label when it survives.
     /// An empty prefix or no surviving items closes the pum.
-    #[allow(clippy::too_many_arguments)] // the reply, its request, and the buffer state it is checked against
     pub(super) fn ingest_completion(
         &mut self,
         rid: i64,
-        req_rev: Revision,
+        fresh: Freshness,
         result: &Value,
         cur: usize,
         snapshot: &[u8],
-        current_rev: Revision,
         insert_doc: Option<DocumentId>,
     ) {
-        if Some(rid) != self.completion_req || req_rev != current_rev {
-            return; // stale: a newer request is in flight, or the buffer moved since this one
+        if Some(rid) != self.completion_req {
+            self.drop_reply(LspKind::Completion, fresh, "superseded");
+            return; // stale: a newer request is in flight
+        }
+        if !self.admit(LspKind::Completion, fresh) {
+            return; // stale: the buffer moved since this request
         }
         if insert_doc != self.completion_doc {
             self.close_completion(); // Insert mode was left, or another buffer is focused
@@ -120,17 +124,21 @@ impl LspCoordinator {
     }
 
     /// Merge a `completionItem/resolve` response into the pum item at `idx` — discarded unless it is the
-    /// latest resolve request (`resolve_req` id) at the current revision and the pum + index are still valid.
+    /// latest resolve request (`resolve_req` id), the freshness rule takes it (`Exact`: `fresh` is `Current`)
+    /// and the pum + index are still valid.
     pub(super) fn ingest_resolve(
         &mut self,
         rid: i64,
-        req_rev: Revision,
+        fresh: Freshness,
         idx: usize,
         result: &Value,
-        current_rev: Revision,
     ) {
-        if Some(rid) != self.resolve_req || req_rev != current_rev {
-            return; // stale: superseded, or the buffer moved since the request
+        if Some(rid) != self.resolve_req {
+            self.drop_reply(LspKind::Resolve(idx), fresh, "superseded");
+            return; // stale: superseded
+        }
+        if !self.admit(LspKind::Resolve(idx), fresh) {
+            return; // stale: the buffer moved since the request
         }
         if let Some(item) = self.completion.as_mut().and_then(|m| m.items.get_mut(idx)) {
             lsp::protocol::apply_resolve(item, result);

@@ -11,7 +11,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use ruse_core::{BytePos, DocumentId, ExCmd, ExOutcome, Revision, TransactionOrigin, Workspace};
+use ruse_core::{
+    BytePos, DocumentId, ExCmd, ExOutcome, Freshness, FreshnessCounts, Lag, Latest, Revision,
+    Stamped, TransactionOrigin, Verdict, ViewId, Workspace,
+};
 use serde_json::Value;
 
 use crate::app::dispatch::Files;
@@ -75,48 +78,87 @@ const OUTSIDE_ROOT_NOTICE: &str =
      (add its root to RUSE_TRUSTED_WORKSPACES or workspace.trusted_roots)";
 
 /// What a pending LSP request was for, so its response (correlated by id) is dispatched correctly.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum LspKind {
     Hover,
-    Goto,
+    /// A goto-definition request from this View with its cursor at this byte: the jump applies only while
+    /// that View is focused with its cursor there (D-080, #948).
+    Goto {
+        view: ViewId,
+        cursor: BytePos,
+    },
     Format,
     Rename,
-    /// A completion request; carries the buffer revision at request time, so a response for a stale
-    /// revision (the buffer moved on since) is discarded rather than applied (F-014 live-filter).
-    Completion(Revision),
+    /// A completion request; a reply is applied only for the latest one, at its request revision (F-014
+    /// live-filter).
+    Completion,
     /// A references request; the response's locations are stashed for the loop to open its picker.
     References,
     /// A code-action request; the response's actions are stashed for the loop to open its picker.
     CodeAction,
-    /// A `completionItem/resolve` for the pum item at this index, at the request-time revision (F-014).
-    Resolve(Revision, usize),
+    /// A `completionItem/resolve` for the pum item at this index (F-014).
+    Resolve(usize),
     /// A `workspace/executeCommand` (a command-only code action) — its result is ignored; the effect
     /// returns as a server `workspace/applyEdit` (F-014).
     ExecuteCommand,
 }
 
-/// The document state a request was computed against: the buffer it was sent for and that buffer's
-/// revision as last synced to the server. An edit-bearing reply applies only while the buffer is still at
-/// this revision (#1927).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Origin {
-    doc: DocumentId,
-    rev: Revision,
-}
+impl LspKind {
+    /// What a reply of this kind does once its document moved past the request (D-080, RFC-0039 R2),
+    /// declared once here for every kind (no wildcard, so a new kind must declare one). Goto is `Exact`
+    /// and also guarded by its View and cursor (`goto_still_wanted`).
+    fn lag(self) -> Lag {
+        match self {
+            LspKind::Hover | LspKind::ExecuteCommand => Lag::Show,
+            LspKind::Goto { .. }
+            | LspKind::Format
+            | LspKind::Rename
+            | LspKind::Completion
+            | LspKind::References
+            | LspKind::CodeAction
+            | LspKind::Resolve(_) => Lag::Exact,
+        }
+    }
 
-impl Origin {
-    /// Whether the document is still open and unchanged since the request was sent.
-    fn is_current(self, ws: &Workspace) -> bool {
-        ws.document(self.doc)
-            .is_some_and(|d| d.revision() == self.rev)
+    /// The consumer's name in the counters and the log.
+    fn consumer(self) -> &'static str {
+        match self {
+            LspKind::Hover => "lsp.hover",
+            LspKind::Goto { .. } => "lsp.definition",
+            LspKind::Format => "lsp.formatting",
+            LspKind::Rename => "lsp.rename",
+            LspKind::Completion => "lsp.completion",
+            LspKind::References => "lsp.references",
+            LspKind::CodeAction => "lsp.code_action",
+            LspKind::Resolve(_) => "lsp.resolve",
+            LspKind::ExecuteCommand => "lsp.execute_command",
+        }
     }
 }
 
-/// A sent request awaiting its response: what it was for and the document state it was computed against.
+/// A sent request awaiting its response: what it was for, the document state it was computed against (the
+/// buffer and its revision), and its place in the order requests were sent.
 #[derive(Clone, Copy)]
 struct Pending {
     kind: LspKind,
-    origin: Origin,
+    doc: DocumentId,
+    base: Revision,
+    seq: u64,
+}
+
+/// One kind of reply as a consumer of the freshness rule: the newest reply it took, and its counts.
+#[derive(Default)]
+struct Consumer {
+    latest: Latest,
+    counts: FreshnessCounts,
+}
+
+/// A goto-definition reply's target, `(uri, line, UTF-16 column)`, and the View and cursor byte it was
+/// requested from.
+struct GotoJump {
+    view: ViewId,
+    cursor: BytePos,
+    target: (String, u32, u32),
 }
 
 /// A stashed server `workspace/applyEdit`.
@@ -184,16 +226,21 @@ pub(crate) struct LspCoordinator {
     /// `sync_and_poll` (gated on the item having `data` and being unresolved).
     pending_resolve: Option<usize>,
     // Deferred results — set while polling (inside the frame's `spans` borrow) and drained AFTER render.
-    goto_jump: Option<(String, u32, u32)>,
+    goto_jump: Option<Stamped<GotoJump>>,
     /// A formatting reply's edits (UTF-16 positions), mapped to bytes when applied after render.
-    pending_format: Option<(Origin, Vec<lsp::protocol::LspTextEdit>)>,
-    pending_rename: Option<(Origin, Vec<lsp::protocol::FileEdit>)>,
+    pending_format: Option<Stamped<Vec<lsp::protocol::LspTextEdit>>>,
+    pending_rename: Option<Stamped<Vec<lsp::protocol::FileEdit>>>,
     pending_refs: Option<Vec<(String, u32, u32)>>,
     pending_actions: Option<Vec<lsp::protocol::CodeAction>>,
     /// The document state the code actions handed to the picker were computed against.
-    actions_origin: Option<Origin>,
+    actions_origin: Option<Stamped<()>>,
     /// Server `workspace/applyEdit` requests to apply + reply after render.
     pending_server_edits: Vec<ServerEdit>,
+    /// The number the last request was sent with (requests are numbered in the order they are sent, across
+    /// servers, for the freshness rule's "the later request wins").
+    seq: u64,
+    /// Per reply kind ([`LspKind::consumer`]), the newest reply taken and the freshness counts (D-080).
+    consumers: HashMap<&'static str, Consumer>,
 }
 
 impl LspCoordinator {
@@ -228,6 +275,8 @@ impl LspCoordinator {
             pending_actions: None,
             actions_origin: None,
             pending_server_edits: Vec::new(),
+            seq: 0,
+            consumers: HashMap::new(),
         }
     }
 
@@ -350,16 +399,92 @@ impl LspCoordinator {
         kind: LspKind,
         doc: DocumentId,
     ) -> Option<i64> {
-        let rev = self
+        let base = self
             .lsp_docs
             .get(&doc)
             .map_or(Revision::ZERO, |(_, _, rev)| *rev);
+        self.send_at(key, method, params, kind, doc, base)
+    }
+
+    /// [`LspCoordinator::send`] with the reply's base revision given: completion and resolve are stamped
+    /// with the revision the request read its position from (F-014 live-filter).
+    fn send_at(
+        &mut self,
+        key: &str,
+        method: &str,
+        params: Value,
+        kind: LspKind,
+        doc: DocumentId,
+        base: Revision,
+    ) -> Option<i64> {
         let client = self.lsp.get_mut(key)?;
         let rid = client.request(method, params);
-        let origin = Origin { doc, rev };
-        self.pending
-            .insert((key.to_string(), rid), Pending { kind, origin });
+        self.seq += 1;
+        let seq = self.seq;
+        self.pending.insert(
+            (key.to_string(), rid),
+            Pending {
+                kind,
+                doc,
+                base,
+                seq,
+            },
+        );
         Some(rid)
+    }
+
+    /// The one freshness rule (D-080) for a reply of `kind` at `freshness`: the kind's [`Lag`] decides
+    /// whether it applies. Counted, and a drop is logged. No LSP kind declares `Rebase`.
+    fn admit(&mut self, kind: LspKind, freshness: Freshness) -> bool {
+        let verdict = kind.lag().verdict(freshness);
+        self.consumers
+            .entry(kind.consumer())
+            .or_default()
+            .counts
+            .record(freshness, verdict);
+        if verdict == Verdict::Drop {
+            let reason = if freshness == Freshness::Gone {
+                "gone"
+            } else {
+                "behind"
+            };
+            crate::log::query_stale_dropped(kind.consumer(), reason);
+        }
+        verdict == Verdict::Apply
+    }
+
+    /// Drop a reply of `kind` for a reason outside its freshness (`reason`: `superseded` by a newer
+    /// request, or `moved`: goto's View or cursor), counted and logged as the rule's drops are.
+    fn drop_reply(&mut self, kind: LspKind, freshness: Freshness, reason: &'static str) {
+        self.consumers
+            .entry(kind.consumer())
+            .or_default()
+            .counts
+            .record(freshness, Verdict::Drop);
+        crate::log::query_stale_dropped(kind.consumer(), reason);
+    }
+
+    /// Step 3 of the rule: whether a reply of `kind` stamped `stamp`, from request `seq`, is newer than the
+    /// last one this kind took (the highest base wins, then the later request); an older one is dropped.
+    fn newest(&mut self, kind: LspKind, stamp: &Stamped<()>, seq: u64, ws: &Workspace) -> bool {
+        let newer = self
+            .consumers
+            .entry(kind.consumer())
+            .or_default()
+            .latest
+            .admit(stamp, seq);
+        if !newer {
+            self.drop_reply(kind, stamp.freshness(ws), "superseded");
+        }
+        newer
+    }
+
+    /// The freshness counts of reply kind `consumer` (a test reads them).
+    #[cfg(test)]
+    fn counts(&self, consumer: &str) -> FreshnessCounts {
+        self.consumers
+            .get(consumer)
+            .map_or_else(FreshnessCounts::default, |c| c.counts)
     }
 
     /// The working directory, for relativizing picker paths.
@@ -401,8 +526,9 @@ mod tests {
             uri: uri.to_string(),
             version: None,
         };
-        c.pending_rename = Some((
-            origin_of(&ws, ws.focused_buffer()),
+        c.pending_rename = Some(stamped(
+            &ws,
+            ws.focused_buffer(),
             vec![
                 (at("file://host/a.rs"), edit("bad")),
                 (at("file://localhostfoo/a.rs"), edit("bad")),
@@ -500,8 +626,6 @@ mod tests {
     fn ingest_completion_stale_and_refilter_contract() {
         let bytes = b"let wi"; // cursor at 6 → identifier prefix "wi" (len 2)
         let cur = bytes.len();
-        let rev = Revision::ZERO;
-        let newer = rev.next();
         let ins = Some(Workspace::new(&b""[..]).focused_buffer()); // the requesting buffer, in Insert
         let result =
             json!({"items": [{"label": "width"}, {"label": "window"}, {"label": "wibble"}]});
@@ -510,19 +634,19 @@ mod tests {
         let mut c = LspCoordinator::new(std::path::PathBuf::from("/"), true);
         c.completion_req = Some(9);
         c.completion_doc = ins;
-        c.ingest_completion(1, rev, &result, cur, bytes, rev, ins);
+        c.ingest_completion(1, Freshness::Current, &result, cur, bytes, ins);
         assert!(c.completion.is_none(), "wrong id → discarded");
 
         // STALE by revision: the buffer moved on since the request → discarded.
         c.completion_req = Some(1);
         c.completion_doc = ins;
-        c.ingest_completion(1, rev, &result, cur, bytes, newer, ins);
+        c.ingest_completion(1, Freshness::Behind, &result, cur, bytes, ins);
         assert!(c.completion.is_none(), "req_rev != current → discarded");
 
         // FRESH: latest id + matching revision → open, filtered to the "wi" prefix (width/window/wibble).
         c.completion_req = Some(1);
         c.completion_doc = ins;
-        c.ingest_completion(1, rev, &result, cur, bytes, rev, ins);
+        c.ingest_completion(1, Freshness::Current, &result, cur, bytes, ins);
         let m = c.completion.as_ref().expect("fresh response opens the pum");
         assert_eq!(m.items.len(), 3);
 
@@ -530,7 +654,7 @@ mod tests {
         c.completion = Some(menu(&["width", "window", "wibble"], 1)); // "window" selected
         c.completion_req = Some(2);
         c.completion_doc = ins;
-        c.ingest_completion(2, rev, &result, cur, bytes, rev, ins);
+        c.ingest_completion(2, Freshness::Current, &result, cur, bytes, ins);
         let m = c.completion.as_ref().unwrap();
         assert_eq!(
             m.items[m.selected].label, "window",
@@ -541,7 +665,7 @@ mod tests {
         c.completion = Some(menu(&["width"], 0));
         c.completion_req = Some(3);
         c.completion_doc = ins;
-        c.ingest_completion(3, rev, &result, 0, b" ", rev, ins);
+        c.ingest_completion(3, Freshness::Current, &result, 0, b" ", ins);
         assert!(c.completion.is_none(), "empty prefix → closed");
         assert!(
             c.completion_req.is_none(),
@@ -560,7 +684,6 @@ mod tests {
         let result = json!({"items": [{"label": "width"}]});
         let bytes = b"wi";
         let mut ws = Workspace::new(&bytes[..]);
-        let rev = ws.focused().doc.revision();
         let snap = ws.focused().doc.snapshot();
         let doc = ws.focused_buffer();
         let files = Files::new();
@@ -581,11 +704,10 @@ mod tests {
         );
         c.ingest_completion(
             1,
-            rev,
+            Freshness::Current,
             &result,
             2,
             bytes,
-            rev,
             LspCoordinator::insert_doc(&ws),
         );
         assert!(c.completion.is_some(), "reply in Insert opens the pum");
@@ -601,11 +723,10 @@ mod tests {
         );
         c.ingest_completion(
             1,
-            rev,
+            Freshness::Current,
             &result,
             2,
             bytes,
-            rev,
             LspCoordinator::insert_doc(&ws),
         );
         assert!(
@@ -617,11 +738,10 @@ mod tests {
         arm(&mut c);
         c.ingest_completion(
             1,
-            rev,
+            Freshness::Current,
             &result,
             2,
             bytes,
-            rev,
             LspCoordinator::insert_doc(&ws),
         );
         assert!(c.completion.is_none() && c.completion_req.is_none());
@@ -640,11 +760,10 @@ mod tests {
         arm(&mut c);
         c.ingest_completion(
             1,
-            rev,
+            Freshness::Current,
             &result,
             2,
             bytes,
-            rev,
             LspCoordinator::insert_doc(&ws),
         );
         assert!(
@@ -658,13 +777,19 @@ mod tests {
         let mut ws = Workspace::new(text.as_bytes());
         ws.apply(&ruse_core::Command::EnterInsert);
         ws.place_focused_cursor(BytePos(text.len()));
-        let rev = ws.focused().doc.revision();
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
         c.completion_req = Some(1);
         c.completion_doc = Some(ws.focused_buffer());
         let result = json!({"items": [{"label": "width"}]});
         let ins = LspCoordinator::insert_doc(&ws);
-        c.ingest_completion(1, rev, &result, text.len(), text.as_bytes(), rev, ins);
+        c.ingest_completion(
+            1,
+            Freshness::Current,
+            &result,
+            text.len(),
+            text.as_bytes(),
+            ins,
+        );
         assert!(c.completion.is_some(), "the reply opens the pum");
         (ws, c)
     }
@@ -739,24 +864,23 @@ mod tests {
     /// stale / out-of-bounds case is a no-op (F-014 resolve contract).
     #[test]
     fn ingest_resolve_stale_index_and_merge() {
-        let rev = Revision::ZERO;
         let resolved = json!({"detail": "struct HashMap"});
         let mut c = LspCoordinator::new(std::path::PathBuf::from("/"), true);
         c.completion = Some(menu(&["HashMap", "HashSet"], 0));
         let detail0 = |c: &LspCoordinator| c.completion.as_ref().unwrap().items[0].detail.clone();
 
         c.resolve_req = Some(9); // stale id
-        c.ingest_resolve(1, rev, 0, &resolved, rev);
+        c.ingest_resolve(1, Freshness::Current, 0, &resolved);
         assert_eq!(detail0(&c), None);
 
         c.resolve_req = Some(1);
-        c.ingest_resolve(1, rev, 0, &resolved, rev.next()); // stale revision
+        c.ingest_resolve(1, Freshness::Behind, 0, &resolved); // stale revision
         assert_eq!(detail0(&c), None);
 
-        c.ingest_resolve(1, rev, 99, &resolved, rev); // bad index → no panic, no change
+        c.ingest_resolve(1, Freshness::Current, 99, &resolved); // bad index → no panic, no change
         assert_eq!(detail0(&c), None);
 
-        c.ingest_resolve(1, rev, 0, &resolved, rev); // fresh + valid → merged
+        c.ingest_resolve(1, Freshness::Current, 0, &resolved); // fresh + valid → merged
         assert_eq!(detail0(&c).as_deref(), Some("struct HashMap"));
         assert!(c.completion.as_ref().unwrap().items[0].resolved);
     }
@@ -1029,11 +1153,13 @@ mod tests {
         status
     }
 
-    fn origin_of(ws: &Workspace, doc: DocumentId) -> Origin {
-        Origin {
-            doc,
-            rev: ws.document(doc).unwrap().revision(),
-        }
+    fn origin_of(ws: &Workspace, doc: DocumentId) -> Stamped<()> {
+        stamped(ws, doc, ())
+    }
+
+    /// `payload` stamped as computed against `doc` as it is now.
+    fn stamped<T>(ws: &Workspace, doc: DocumentId, payload: T) -> Stamped<T> {
+        Stamped::new(doc, ws.document(doc).unwrap().revision(), payload)
     }
 
     /// #1927: a formatting reply computed for buffer A that arrives while buffer B is focused changes
@@ -1047,7 +1173,7 @@ mod tests {
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
         let edit = vec![((0, 0), (0, 0), "// f\n".to_string())];
 
-        c.pending_format = Some((origin_of(&ws, a), edit.clone()));
+        c.pending_format = Some(stamped(&ws, a, edit.clone()));
         ws.focus_buffer(b);
         assert!(c.has_edit_batch());
         let status = apply(&mut c, &mut ws, &mut files);
@@ -1057,7 +1183,7 @@ mod tests {
 
         // Control: the reply applies to the buffer it was computed for while that buffer is unchanged.
         ws.focus_buffer(a);
-        c.pending_format = Some((origin_of(&ws, a), edit));
+        c.pending_format = Some(stamped(&ws, a, edit));
         let status = apply(&mut c, &mut ws, &mut files);
         assert_eq!(status, "formatted");
         assert_eq!(ws.document(a).unwrap().bytes(), b"// f\nfn a() {}\n");
@@ -1072,10 +1198,7 @@ mod tests {
         let a = ws.focused_buffer();
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
         // The server's reply replaces `main` (bytes 3..7) — computed before the user typed.
-        c.pending_format = Some((
-            origin_of(&ws, a),
-            vec![((0, 3), (0, 7), "start".to_string())],
-        ));
+        c.pending_format = Some(stamped(&ws, a, vec![((0, 3), (0, 7), "start".to_string())]));
         let typed = vec![(BytePos(0), BytePos(0), "pub ".to_string())];
         assert!(ws.apply_edits(&typed, TransactionOrigin::UserInput));
         let status = apply(&mut c, &mut ws, &mut files);
@@ -1114,7 +1237,7 @@ mod tests {
             (target(&uri_b, 1), rename_x(4)), // B is at version 2 now: stale
         ];
 
-        c.pending_rename = Some((origin_of(&ws, a), edit.clone()));
+        c.pending_rename = Some(stamped(&ws, a, edit.clone()));
         let status = apply(&mut c, &mut ws, &mut files);
         assert!(status.contains("skipped 1 file(s)"), "{status}");
         assert_eq!(ws.document(a).unwrap().bytes(), b"let y = 1;\n");
@@ -1129,7 +1252,7 @@ mod tests {
         let before = origin_of(&ws, a);
         let typed = vec![(BytePos(0), BytePos(0), "// \n".to_string())];
         assert!(ws.apply_edits(&typed, TransactionOrigin::UserInput));
-        c.pending_rename = Some((before, edit));
+        c.pending_rename = Some(Stamped::new(before.doc, before.base, edit));
         let status = apply(&mut c, &mut ws, &mut files);
         assert!(status.contains("rename discarded"), "{status}");
         assert_eq!(ws.document(a).unwrap().bytes(), b"// \nlet y = 1;\n");
@@ -1252,7 +1375,7 @@ mod tests {
         ];
         let mut c = LspCoordinator::new(cwd.clone(), true);
 
-        c.pending_rename = Some((origin_of(&ws, a), edit.clone()));
+        c.pending_rename = Some(stamped(&ws, a, edit.clone()));
         let status = apply(&mut c, &mut ws, &mut files);
         assert!(
             status.contains("across 1 file(s); skipped 1 file(s) outside the trusted workspace"),
@@ -1262,7 +1385,7 @@ mod tests {
 
         // Once its root is trusted, the same entry applies.
         c.set_trusted_roots(vec![other.clone()]);
-        c.pending_rename = Some((origin_of(&ws, a), vec![edit[1].clone()]));
+        c.pending_rename = Some(stamped(&ws, a, vec![edit[1].clone()]));
         let status = apply(&mut c, &mut ws, &mut files);
         assert!(status.contains("across 1 file(s)"), "{status}");
         assert!(!status.contains("skipped"), "{status}");
@@ -1283,7 +1406,7 @@ mod tests {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
             let snap = ws.focused().doc.snapshot();
-            c.ingest("fake", polled, focus, &snap, &mut status, &mut drained);
+            c.ingest(&ws, "fake", polled, focus, &snap, &mut status, &mut drained);
             let se = c
                 .pending_server_edits
                 .pop()
@@ -1293,8 +1416,15 @@ mod tests {
         let command_pending = |c: &mut LspCoordinator| {
             let origin = origin_of(&ws, ws.focused_buffer());
             let kind = LspKind::ExecuteCommand;
-            c.pending
-                .insert(("fake".to_string(), 99), Pending { kind, origin });
+            c.pending.insert(
+                ("fake".to_string(), 99),
+                Pending {
+                    kind,
+                    doc: origin.doc,
+                    base: origin.base,
+                    seq: 0,
+                },
+            );
         };
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
 
@@ -1392,5 +1522,210 @@ mod tests {
         c.note_env("rust", env_report(&["GITHUB_TOKEN"]), &mut status);
         assert_eq!(status.text(), "", "acknowledged");
         assert!(c.env_health().1);
+    }
+
+    /// Record request `rid` of `kind` about `doc` at its current revision, as `send` does (no server).
+    fn pend(c: &mut LspCoordinator, ws: &Workspace, rid: i64, kind: LspKind, doc: DocumentId) {
+        c.seq += 1;
+        let (base, seq) = (ws.document(doc).unwrap().revision(), c.seq);
+        let pending = Pending {
+            kind,
+            doc,
+            base,
+            seq,
+        };
+        c.pending.insert(("fake".to_string(), rid), pending);
+    }
+
+    /// Take in `result` as the fake server's reply to request `rid`, as one poll; the status it left.
+    fn reply(c: &mut LspCoordinator, ws: &Workspace, rid: i64, result: &Value) -> Status {
+        let mut status = Status::default();
+        let mut drained = sync_poll::Drained::default();
+        let snap = ws.focused().doc.snapshot();
+        let polled = crate::lsp::client::Polled {
+            responses: vec![(rid, result.clone())],
+            ..Default::default()
+        };
+        let focus = (ws.focused_buffer(), None);
+        c.ingest(ws, "fake", polled, focus, &snap, &mut status, &mut drained);
+        status
+    }
+
+    /// Bring a reply about `doc` to `to`: edit `doc` past its request (`Behind`, at its end, so the
+    /// cursor stays) or close it (`Gone`).
+    fn age(ws: &mut Workspace, doc: DocumentId, to: Freshness) {
+        match to {
+            Freshness::Current => {}
+            Freshness::Behind => {
+                let end = BytePos(ws.document(doc).unwrap().bytes().len());
+                let edit = [(end, end, "// x\n".to_string())];
+                assert!(ws.apply_edits(&edit, TransactionOrigin::UserInput));
+            }
+            Freshness::Gone => {
+                let other = ws.add_buffer(&b"other\n"[..], None);
+                assert!(ws.focus_buffer(other));
+                assert!(ws.remove_buffer(doc));
+            }
+        }
+    }
+
+    /// `(current, shown_behind, stale_dropped)` of a consumer's counts.
+    fn tally(c: &LspCoordinator, consumer: &str) -> (u64, u64, u64) {
+        let n = c.counts(consumer);
+        (n.current, n.shown_behind, n.stale_dropped)
+    }
+
+    /// D-080 (RFC-0039 R2): hover is `Show`, applied at `Current` and `Behind` and dropped once its buffer
+    /// is gone; references are `Exact`, applied only at `Current`, and a dropped reply says so. Every
+    /// outcome is counted per consumer.
+    #[test]
+    fn hover_shows_behind_and_references_need_the_requested_text() {
+        let hover = json!({"contents": "fn main()"});
+        let at = json!({"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 7}});
+        let refs = json!([{"uri": "file:///a.rs", "range": at}]);
+        for (to, shown, listed) in [
+            (Freshness::Current, true, true),
+            (Freshness::Behind, true, false),
+            (Freshness::Gone, false, false),
+        ] {
+            let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
+            let a = ws.focused_buffer();
+            let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+            pend(&mut c, &ws, 1, LspKind::Hover, a);
+            pend(&mut c, &ws, 2, LspKind::References, a);
+            age(&mut ws, a, to);
+            reply(&mut c, &ws, 1, &hover);
+            assert_eq!(c.hover_panel.is_some(), shown, "hover at {to:?}");
+            let status = reply(&mut c, &ws, 2, &refs);
+            assert_eq!(c.take_refs().is_some(), listed, "references at {to:?}");
+            assert_eq!(
+                status.text().contains("references discarded"),
+                !listed,
+                "{to:?}: {}",
+                status.text()
+            );
+            let (hover_n, refs_n) = match to {
+                Freshness::Current => ((1, 0, 0), (1, 0, 0)),
+                Freshness::Behind => ((0, 1, 0), (0, 0, 1)),
+                Freshness::Gone => ((0, 0, 1), (0, 0, 1)),
+            };
+            assert_eq!(tally(&c, "lsp.hover"), hover_n, "{to:?}");
+            assert_eq!(tally(&c, "lsp.references"), refs_n, "{to:?}");
+        }
+    }
+
+    /// D-080 step 3: replies of one kind arriving out of order — the later request's reply is kept, and the
+    /// earlier one, arriving after it, is dropped as superseded rather than overwriting it.
+    #[test]
+    fn an_older_reply_arriving_later_is_dropped() {
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let a = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        pend(&mut c, &ws, 1, LspKind::Hover, a);
+        age(&mut ws, a, Freshness::Behind);
+        pend(&mut c, &ws, 2, LspKind::Hover, a);
+        reply(&mut c, &ws, 2, &json!({"contents": "newer"}));
+        reply(&mut c, &ws, 1, &json!({"contents": "older"}));
+        assert_eq!(c.hover_panel, Some(vec!["newer".to_string()]));
+        assert_eq!(tally(&c, "lsp.hover"), (1, 0, 1));
+    }
+
+    /// D-080: the edit-bearing and completion replies are `Exact`; besides `Behind` (the tests above for
+    /// each kind), a reply whose buffer was closed is dropped too.
+    #[test]
+    fn replies_for_a_closed_buffer_are_dropped() {
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let rename = vec![rename_x_in("file:///a.rs")];
+        let format = stamped(&ws, a, vec![((0, 0), (0, 0), "x".to_string())]);
+        let rename = stamped(&ws, a, rename);
+        c.actions_origin = Some(origin_of(&ws, a));
+        age(&mut ws, a, Freshness::Gone);
+        c.pending_format = Some(format);
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert!(status.contains("formatting discarded"), "{status}");
+        c.pending_rename = Some(rename);
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert!(status.contains("rename discarded"), "{status}");
+        let action = lsp::protocol::CodeAction {
+            title: "Rename".into(),
+            edit: vec![rename_x_in("file:///a.rs")],
+            command: None,
+        };
+        let mut status = Status::default();
+        let mut recorded = Vec::new();
+        c.apply_code_action(
+            &action,
+            &mut ws,
+            &mut files,
+            &mut Highlighters::new(),
+            &mut status,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+        );
+        assert!(status.text().contains("code action discarded"));
+        assert_eq!(ws.buffers().len(), 1, "no file was opened");
+
+        c.completion_req = Some(1);
+        c.completion_doc = Some(a);
+        let items = json!({"items": [{"label": "width"}]});
+        c.ingest_completion(1, Freshness::Gone, &items, 2, b"wi", Some(a));
+        assert!(c.completion.is_none());
+        c.completion = Some(menu(&["HashMap"], 0));
+        c.resolve_req = Some(2);
+        c.ingest_resolve(2, Freshness::Gone, 0, &json!({"detail": "struct HashMap"}));
+        assert_eq!(c.completion.as_ref().unwrap().items[0].detail, None);
+        for consumer in ["lsp.formatting", "lsp.rename", "lsp.code_action"] {
+            assert_eq!(tally(&c, consumer), (0, 0, 1), "{consumer}");
+        }
+        assert_eq!(tally(&c, "lsp.completion"), (0, 0, 1));
+        assert_eq!(tally(&c, "lsp.resolve"), (0, 0, 1));
+    }
+
+    /// D-080, #948: a goto reply jumps only while its buffer is unchanged and the View it was requested
+    /// from is still live, focused and with its cursor at the requested byte. A cursor motion, a switch to
+    /// another window (`:split` focuses the new one, as `C-w w` would) or the requesting View's retirement,
+    /// all with no edit, drop it, as does an edit; with nothing moved it jumps.
+    #[test]
+    fn goto_jumps_only_from_where_it_was_requested() {
+        let dir = crate::TestDir::new("lsp-goto-guard");
+        let path = dir.join("a.rs");
+        let text = "fn main() {}\nfn other() {}\n";
+        std::fs::write(&path, text).unwrap();
+        let start = json!({"line": 1, "character": 3});
+        let def = json!({"uri": lsp::path_to_uri(&path), "range": {"start": start, "end": start}});
+        let target = "fn main() {}\n".len() + 3;
+        // Request from the focused View after `before`, change the workspace with `after`, then take the
+        // reply in and apply it after render: the focused cursor and the definition counts.
+        let run = |before: fn(&mut Workspace), after: fn(&mut Workspace)| {
+            let mut ws = Workspace::new(text.as_bytes());
+            let a = ws.focused_buffer();
+            let mut files = Files::new();
+            file_at(&mut files, a, &path.display().to_string());
+            let mut c = LspCoordinator::new(dir.to_path_buf(), true);
+            before(&mut ws);
+            let kind = LspKind::Goto {
+                view: ws.focused_view(),
+                cursor: ws.focused().view.cursor(),
+            };
+            pend(&mut c, &ws, 1, kind, a);
+            after(&mut ws);
+            reply(&mut c, &ws, 1, &def);
+            apply(&mut c, &mut ws, &mut files);
+            (ws.focused().view.cursor().0, tally(&c, "lsp.definition"))
+        };
+        let nothing: fn(&mut Workspace) = |_| {};
+        assert_eq!(run(nothing, nothing), (target, (1, 0, 0)), "nothing moved");
+        let moved: fn(&mut Workspace) = |ws| ws.place_focused_cursor(BytePos(1));
+        assert_eq!(run(nothing, moved), (1, (0, 0, 1)), "cursor moved");
+        let split: fn(&mut Workspace) = |ws| {
+            ws.split(ruse_core::SplitDir::Horizontal);
+        };
+        assert_eq!(run(nothing, split), (0, (0, 0, 1)), "another window");
+        let close: fn(&mut Workspace) = |ws| assert!(ws.close_focused());
+        assert_eq!(run(split, close), (0, (0, 0, 1)), "its View retired");
+        let edit: fn(&mut Workspace) = |ws| age(ws, ws.focused_buffer(), Freshness::Behind);
+        assert_eq!(run(nothing, edit), (0, (0, 0, 1)), "the buffer changed");
     }
 }
