@@ -956,6 +956,47 @@ mod tests {
         );
     }
 
+    /// RFC-0040 R4 (#945): the coordinator reads the buffer's kind, not only whether it has a file. A
+    /// buffer that is not `Normal` is never opened to a server, even with a file entry; a `Normal` one
+    /// under the trusted working directory is. A live fake server stands in for the real one.
+    #[cfg(unix)]
+    #[test]
+    fn a_buffer_that_is_not_normal_is_not_given_to_a_server() {
+        let base = crate::TestDir::new("lsp-kind");
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let normal = ws.focused_buffer();
+        let term = ws.add_buffer_of(ruse_core::BufferKind::Terminal, &b"$ ls\n"[..], None);
+        let mut files = Files::new();
+        file_at(
+            &mut files,
+            normal,
+            &base.join("main.rs").display().to_string(),
+        );
+        file_at(
+            &mut files,
+            term,
+            &base.join("term.rs").display().to_string(),
+        );
+        let mut c = LspCoordinator::new(base.to_path_buf(), true);
+        let mut fake = std::process::Command::new("sh");
+        fake.args(["-c", "cat >/dev/null"]);
+        let client = LspClient::spawn(fake, "file:///").expect("sh starts");
+        c.lsp.insert("rust-analyzer".to_string(), client);
+        let sync = |c: &mut LspCoordinator, ws: &Workspace| {
+            let mut status = Status::default();
+            c.sync_and_poll(ws, &files, &ws.focused().doc.snapshot(), &mut status);
+        };
+        ws.focus_buffer(term);
+        sync(&mut c, &ws);
+        assert!(!c.lsp_docs.contains_key(&term), "no didOpen for a terminal");
+        ws.focus_buffer(normal);
+        sync(&mut c, &ws);
+        assert!(
+            c.lsp_docs.contains_key(&normal),
+            "didOpen for a Normal buffer"
+        );
+    }
+
     /// A file buffer at `path` registered in `files` (the file need not exist).
     fn file_at(files: &mut Files, id: DocumentId, path: &str) {
         files.insert(

@@ -47,7 +47,14 @@ impl Session {
             .ws
             .buffers()
             .into_iter()
-            .filter(|b| b.modified && !self.terminals.contains_key(&b.id))
+            .filter(|b| {
+                b.modified
+                    && self
+                        .ed
+                        .ws
+                        .document(b.id)
+                        .is_some_and(|d| d.kind() == ruse_core::BufferKind::Normal)
+            })
             .filter(|b| match self.ed.files.get(&b.id) {
                 Some(bf) => root.as_ref().is_none_or(|r| {
                     std::path::absolute(&bf.path)

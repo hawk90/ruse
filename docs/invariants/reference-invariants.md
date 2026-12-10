@@ -76,9 +76,11 @@ remove it in the change that closes the gap (#891).
   undo history is itself consistent: one root (the oldest kept state), no orphaned parents, `seq` increasing
   with creation and never renumbered. No state within the bound is lost; branching loses nothing.
   *Guards:* TEXT-12/13.
-- **INV-BUFFER-KIND** — *(NOT YET ENFORCED — there is no buffer-kind type: every Document is editable.
-  The terminal (F-011) keeps its grid outside any Document (`apps/tui/src/term_buffer.rs`), so the exemption
-  is never exercised.)* **Ephemeral/append-only buffers** (terminal/PTY, streaming logs, generated output,
+- **INV-BUFFER-KIND** — *(PARTLY ENFORCED — the kind is a field of the Document (`BufferKind`, nvim
+  `'buftype'` names: `Normal`, `NoFile`, `Terminal`; `crates/core/src/document.rs`, D-081). `Terminal` replaces
+  its text by snapshot, with no undo (`Workspace::replace_snapshot`), and the journal, the LSP coordinator and
+  `:wa` / save-some-buffers read the kind. Streaming, generated and read-only kinds, and the large-file mode as a
+  kind, are not built.)* **Ephemeral/append-only buffers** (terminal/PTY, streaming logs, generated output,
   and large-file/degraded mode) are an explicit exception to INV-TXN/INV-UNDO: they use a bounded or absent
   undo log and an append path that is not a full transaction. The large-file/degraded mode has no undo window
   of its own: it keeps the bound of every buffer (D-067), the incremental journal and highlighting off. A buffer's kind

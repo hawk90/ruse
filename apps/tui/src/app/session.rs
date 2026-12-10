@@ -680,6 +680,38 @@ mod journal_tests {
         (s, j, file, dir)
     }
 
+    /// RFC-0040 R4 (#945): the journal reads the buffer's kind. A buffer that is not `Normal` (here a
+    /// file buffer marked `Terminal`) gets no journal writer and no journal, however modified; marked
+    /// `Normal` again, it is journaled.
+    #[test]
+    fn the_journal_skips_a_buffer_that_is_not_normal() {
+        // `rescue` syncs the process-global rescue store: one test at a time.
+        let _serial = crate::recover::STORE_TEST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut s, j, file, _dir) = journaled("kind", b"a\n");
+        s.rescue = true;
+        s.ed.files.write.updatecount = 1;
+        let id = s.ed.ws.focused_buffer();
+        s.journal_writers.clear();
+        s.ed.ws
+            .document_mut(id)
+            .unwrap()
+            .set_kind(ruse_core::BufferKind::Terminal);
+        let typed = vec![(BytePos(0), BytePos(0), "x".to_string())];
+        assert!(s.ed.ws.apply_edits(&typed, TransactionOrigin::UserInput));
+        s.pre_frame(80, 24);
+        assert!(!s.journal_writers.contains_key(&id), "no writer");
+        assert!(j.replay(Some(&file)).is_none(), "no journal");
+        s.ed.ws
+            .document_mut(id)
+            .unwrap()
+            .set_kind(ruse_core::BufferKind::Normal);
+        s.pre_frame(80, 24);
+        assert!(s.journal_writers.contains_key(&id), "journaled once Normal");
+        crate::recover::sync(Vec::new());
+    }
+
     /// #1202: an LSP edit batch is a risky operation (RFC-0023 §4). The typing before it reaches the journal
     /// before the batch applies, with no idle wait.
     #[test]

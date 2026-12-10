@@ -678,8 +678,6 @@ impl Session {
                 },
             highlighters,
             alt_file,
-            #[cfg(unix)]
-            terminals,
             folds,
             fold_anchors,
             fold_rev,
@@ -693,12 +691,19 @@ impl Session {
         };
         match ex {
             Ex::BufferDelete { force } => self.ex_bdelete(force),
-            // `:wa` / `:wqa` / `:xa`: write every modified buffer with a file (a terminal has none to write).
+            // `:wa` / `:wqa` / `:xa`: write every modified buffer with a file; a terminal or `nofile` buffer
+            // is never written, by its kind (nvim's `bt_dontwrite`, RFC-0040 R4).
             Ex::WriteAll { quit: then_quit } => {
-                #[cfg(unix)]
-                let skip = |id: DocumentId| terminals.contains_key(&id);
-                #[cfg(not(unix))]
-                let skip = |_: DocumentId| false;
+                let unwritten: Vec<DocumentId> = ws
+                    .buffers()
+                    .iter()
+                    .map(|b| b.id)
+                    .filter(|&id| {
+                        ws.document(id)
+                            .is_some_and(|d| d.kind() != ruse_core::BufferKind::Normal)
+                    })
+                    .collect();
+                let skip = |id: DocumentId| unwritten.contains(&id);
                 let ok = crate::app::file_cmds::ex_write_all(ws, files, status, skip);
                 if ok && then_quit {
                     *quit = may_quit(ws, status, false);

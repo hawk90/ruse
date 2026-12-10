@@ -149,6 +149,10 @@ fn install_hook_with(restore: fn()) {
     }));
 }
 
+/// Serialises the tests that use the process-global store (a session test with `rescue` on syncs it too).
+#[cfg(test)]
+pub(crate) static STORE_TEST: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,9 +204,6 @@ mod tests {
         assert_eq!(j.replay(Some(&doc)).as_deref(), Some(&b"later work"[..]));
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    /// Serialises the tests that use the process-global store.
-    static STORE_TEST: Mutex<()> = Mutex::new(());
 
     /// #897: the installed panic hook itself journals the store before the panic unwinds. There is no way to
     /// make the shipped binary panic on purpose (and no production trigger should exist), so this is the
