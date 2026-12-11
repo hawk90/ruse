@@ -351,8 +351,9 @@ pub(crate) fn lsp_frame_error() {
 
 /// `query.stale_dropped`: an async result was dropped by the freshness rule (D-080, RFC-0039 R2), logged
 /// where it is dropped. `consumer` is a fixed name (`lsp.definition`), `reason` a fixed word: `behind` (its
-/// document changed since), `gone` (the document was closed), `superseded` (a newer one was taken) or
-/// `moved` (goto: its View lost focus or its cursor moved). Routine while typing, so `debug`.
+/// document changed since), `gone` (the document was closed), `superseded` (a newer one was taken),
+/// `moved` (goto: its View lost focus or its cursor moved) or `lost` (`lsp.diagnostics`: its pool job
+/// panicked, #2246). Routine while typing, so `debug`.
 pub(crate) fn query_stale_dropped(consumer: &str, reason: &str) {
     tracing::debug!(event = "query.stale_dropped", consumer, reason);
 }

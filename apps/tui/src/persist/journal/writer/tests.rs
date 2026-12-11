@@ -299,7 +299,7 @@ fn a_large_base_is_hashed_off_the_input_path() {
     let done = sched.wait(task);
     let want = Output::JournalHash(rj01::sha256(&disk));
     assert_eq!(
-        done.iter().map(|c| c.output).collect::<Vec<_>>(),
+        done.iter().map(|c| c.output.clone()).collect::<Vec<_>>(),
         [Some(want)]
     );
     assert!(w.hash_done(task, Some(rj01::sha256(&disk))));

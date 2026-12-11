@@ -281,7 +281,9 @@ pub(super) fn sync_journals(
         .collect();
     for task in awaited {
         let done = sched.wait(task);
-        apply_completions(done, journal_writers);
+        // The other results drained with it (a diagnostics conversion) go back for the pass to apply.
+        let rest = apply_completions(done, journal_writers);
+        sched.requeue(rest);
     }
     for (id, w) in journal_writers.iter_mut() {
         let (Some(doc), Some(bf)) = (ws.document(*id), files.get(id)) else {
@@ -296,20 +298,37 @@ pub(super) fn sync_journals(
 
 /// Apply the worker pool's results, drained in `seq` order (RFC-0038 slice 3): a journal base hash goes
 /// to its buffer's writer. One whose writer has let its text go since (the buffer became clean, was
-/// re-read, or its journal was rewritten) is dropped as stale.
+/// re-read, or its journal was rewritten) is dropped as stale. Returns the results that are not a journal's,
+/// in order, for the LSP coordinator (`apply_diagnostics`, #2246): a diagnostics conversion, or an empty
+/// result (its worker died) that no writer claims.
 pub(super) fn apply_completions(
     done: Vec<crate::sched::Completion>,
     journal_writers: &mut HashMap<DocumentId, persist::journal::Writer>,
-) {
+) -> Vec<crate::sched::Completion> {
+    use crate::sched::Output;
+    let mut rest = Vec::new();
     for c in done {
-        let hash = c.output.map(|crate::sched::Output::JournalHash(h)| h);
+        let hash = match c.output {
+            Some(Output::JournalHash(h)) => Some(h),
+            Some(Output::Diagnostics(_)) => {
+                rest.push(c);
+                continue;
+            }
+            None => None,
+        };
         let applied = journal_writers
             .get_mut(&c.doc)
             .is_some_and(|w| w.hash_done(c.task, hash));
-        if !applied {
+        if applied {
+            continue;
+        }
+        if hash.is_some() {
             crate::log::sched_completion_stale("superseded");
+        } else {
+            rest.push(c);
         }
     }
+    rest
 }
 
 /// Report a journal sync: a failure is shown once per failing run, as Neovim's E303 is, rather than

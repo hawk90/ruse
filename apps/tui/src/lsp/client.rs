@@ -12,9 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::codec::spawn_reader;
-use super::protocol::{
-    did_change_params, did_open_params, initialize_params, PublishDiagnosticsParams,
-};
+use super::protocol::{did_change_params, did_open_params, initialize_params};
 use super::writer::{coalesce_key, Sent, Writer};
 use crate::sched::{byte_lane, LaneRx, Pump};
 
@@ -219,7 +217,7 @@ impl LspClient {
     /// server-to-client request (so the server never blocks), and collect diagnostics, responses and
     /// `workspace/applyEdit`s into `out`. Whether a message was taken (`false`: the lane is dry).
     pub fn take_one(&mut self, out: &mut Polled) -> bool {
-        let Some(msg) = self.rx.try_recv() else {
+        let Some(mut msg) = self.rx.try_recv() else {
             return false;
         };
         match classify(&msg, self.init_id) {
@@ -231,7 +229,7 @@ impl LspClient {
             // A `workspace/applyEdit` server→client request: surfaced so the coordinator applies the
             // edit and replies `{applied}` (we do NOT auto-reply — the reply must follow the apply).
             Incoming::ApplyEdit(id, params) => out.apply_edits.push((id, params)),
-            Incoming::Diagnostics(p) => out.diagnostics.push(p),
+            Incoming::Diagnostics => out.diagnostics.extend(Published::take(&mut msg)),
             Incoming::Response(id, result) => out.responses.push((id, result)),
             Incoming::ErrorResponse(id, error) => out.errors.push((id, error)),
             Incoming::InitResponse => self.become_ready(),
@@ -265,7 +263,8 @@ impl LspClient {
 /// What [`LspClient::poll`] collected this tick.
 #[derive(Default)]
 pub struct Polled {
-    pub diagnostics: Vec<PublishDiagnosticsParams>,
+    /// Each `publishDiagnostics`, its params still raw: they are converted off the loop (#2246).
+    pub diagnostics: Vec<Published>,
     /// `(request id, result)` for each reply to one of our requests (hover, definition, …).
     pub responses: Vec<(i64, Value)>,
     /// `(request id, error)` for each error reply to one of our requests, so the caller retires the
@@ -276,15 +275,54 @@ pub struct Polled {
     pub apply_edits: Vec<(Value, Value)>,
 }
 
-/// One `publishDiagnostics` message's dispatch on the loop, as one scheduler slice runs it for the focused
-/// buffer (RFC-0038 slice 2): classify it ([`LspClient::take_one`]), then map its ranges to bytes of `snap`
-/// (the coordinator's `to_diags`). The number of diagnostics. For the `lsp_dispatch` bench only.
-#[doc(hidden)]
-pub fn dispatch_diagnostics(msg: &Value, snap: &ruse_core::DocumentSnapshot) -> usize {
-    match classify(msg, 0) {
-        Incoming::Diagnostics(p) => super::protocol::to_diags(snap, &p).len(),
-        _ => 0,
+/// One `publishDiagnostics` as the reader parsed it: the URI of the document it is about and its raw
+/// params. The loop only matches the URI; the params are converted on the worker pool (#2246, RFC-0038
+/// § The latency bound), which also frees them.
+pub struct Published {
+    pub uri: String,
+    pub params: Value,
+}
+
+impl Published {
+    /// Move the params out of a `publishDiagnostics` message (no copy); `None` without a string `uri`.
+    fn take(msg: &mut Value) -> Option<Published> {
+        let params = msg.get_mut("params").map(Value::take)?;
+        let uri = params.get("uri").and_then(Value::as_str)?.to_owned();
+        Some(Published { uri, params })
     }
+
+    /// How many diagnostics the params carry (tests).
+    pub fn count(&self) -> usize {
+        self.params
+            .get("diagnostics")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
+    }
+}
+
+/// One `publishDiagnostics` message's dispatch on the loop, as one scheduler slice runs it for the focused
+/// buffer (#2246): classify it and move its params out ([`LspClient::take_one`]), and take the snapshot
+/// the worker maps it against. For the `lsp_dispatch` bench only; [`convert_diagnostics`] is the worker's
+/// part.
+#[doc(hidden)]
+pub fn dispatch_diagnostics(
+    mut msg: Value,
+    snap: &ruse_core::DocumentSnapshot,
+) -> Option<(Published, ruse_core::DocumentSnapshot)> {
+    match classify(&msg, 0) {
+        Incoming::Diagnostics => Published::take(&mut msg).map(|p| (p, snap.clone())),
+        _ => None,
+    }
+}
+
+/// The worker pool's part of one `publishDiagnostics` (#2246): read the params into typed values and map
+/// every range to bytes of the snapshot. For the `lsp_dispatch` bench only.
+#[doc(hidden)]
+pub fn convert_diagnostics(
+    job: (Published, ruse_core::DocumentSnapshot),
+) -> Option<super::protocol::Converted> {
+    let (p, snap) = job;
+    super::protocol::Converted::from_value(p.params, &snap)
 }
 
 /// A classified incoming message — the pure core of [`LspClient::poll`], testable without a process.
@@ -293,7 +331,8 @@ enum Incoming {
     ApplyEdit(Value, Value),
     /// Any OTHER server→client request; carries the id to null-reply (we advertise no dynamic config).
     ServerRequest(Value),
-    Diagnostics(PublishDiagnosticsParams),
+    /// A `publishDiagnostics`: the caller moves its params out ([`Published::take`]).
+    Diagnostics,
     /// A reply to one of our (non-initialize) requests: `(id, result)`.
     Response(i64, Value),
     /// An error reply to one of our (non-initialize) requests: `(id, error)`.
@@ -313,11 +352,7 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
         Some(_) if msg.get("id").is_some() => {
             Incoming::ServerRequest(msg.get("id").cloned().unwrap_or(Value::Null))
         }
-        Some("textDocument/publishDiagnostics") => msg
-            .get("params")
-            .cloned()
-            .and_then(|p| serde_json::from_value::<PublishDiagnosticsParams>(p).ok())
-            .map_or(Incoming::Other, Incoming::Diagnostics),
+        Some("textDocument/publishDiagnostics") => Incoming::Diagnostics,
         Some(_) => Incoming::Other, // window/logMessage, $/progress, …
         None => match msg.get("id").and_then(Value::as_i64) {
             // A response to one of our requests. The initialize reply is special (handshake); others carry a
@@ -790,7 +825,7 @@ mod tests {
             "jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
             "params":{"uri":"file:///x.rs","diagnostics":[]}
         });
-        assert!(matches!(classify(&diag, 7), Incoming::Diagnostics(_)));
+        assert!(matches!(classify(&diag, 7), Incoming::Diagnostics));
         // A plain notification we don't handle → Other.
         let log = json!({"jsonrpc":"2.0","method":"window/logMessage","params":{}});
         assert!(matches!(classify(&log, 7), Incoming::Other));
@@ -926,7 +961,7 @@ mod tests {
         while start.elapsed() < Duration::from_secs(120) {
             let polled = client.poll();
             for p in &polled.diagnostics {
-                if p.uri == file_uri && !p.diagnostics.is_empty() {
+                if p.uri == file_uri && p.count() > 0 {
                     got_diag = true;
                 }
             }

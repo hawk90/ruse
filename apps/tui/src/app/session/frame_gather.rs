@@ -445,13 +445,12 @@ fn term_views<'a>(
 }
 
 /// What a pass's ingest hands a language server's lane (RFC-0038 slice 2): the coordinator, its pass, the
-/// workspace its replies are judged against (D-080), the document snapshot diagnostics are mapped against,
-/// and the status line.
+/// workspace its replies are judged against (D-080), and the status line. Diagnostics are mapped on the
+/// worker pool after the ingest (#2246).
 pub(super) struct LspIngest<'a> {
     pub(super) lsp: &'a mut crate::app::lsp_coordinator::LspCoordinator,
     pub(super) ws: &'a Workspace,
     pub(super) pass: &'a mut crate::app::lsp_coordinator::LspPass,
-    pub(super) doc: &'a ruse_core::DocumentSnapshot,
     pub(super) status: &'a mut crate::app::messages::Status,
 }
 
@@ -476,7 +475,7 @@ pub(super) fn ingest_lanes(
                 #[cfg(not(unix))]
                 LaneKey::Pty(_) => Step::Dry,
                 LaneKey::Lsp(server) => lsp.as_mut().map_or(Step::Dry, |l| {
-                    l.lsp.take_one(l.ws, server, l.pass, l.doc, l.status)
+                    l.lsp.take_one(l.ws, server, l.pass, l.status)
                 }),
             });
         }
@@ -489,7 +488,7 @@ pub(super) fn ingest_lanes(
                 sched.set_backlog(terminals.values().any(term_buffer::Terminal::has_backlog));
             }
             if let Some(l) = lsp {
-                l.lsp.take_all(l.ws, l.pass, l.doc, l.status);
+                l.lsp.take_all(l.ws, l.pass, l.status);
             }
         }
     }
@@ -521,18 +520,26 @@ impl Session {
             lsp: &mut self.lsp,
             ws: &self.ed.ws,
             pass: &mut pass,
-            doc,
             status: &mut self.ed.status,
         };
         #[cfg(unix)]
         ingest_lanes(&mut self.sched, &mut self.terminals, Some(lsp));
         #[cfg(not(unix))]
         ingest_lanes(&mut self.sched, Some(lsp));
-        self.lsp.end_pass(&self.ed.ws, &self.ed.files, doc, pass);
-        // The worker pool's results, in `seq` order (RFC-0038 slice 3), after the lanes: the wake flag
-        // was cleared before them, so a result queued since wakes the loop again.
+        self.lsp
+            .end_pass(&self.ed.ws, &self.ed.files, doc, pass, &mut self.sched);
+        // After the lanes: the wake flag was cleared before them, so a result queued since wakes the loop
+        // again.
+        self.apply_pool_results();
+    }
+
+    /// The worker pool's results, in `seq` order (RFC-0038 slice 3): a journal's base hash goes to its
+    /// writer, a diagnostics conversion to the LSP coordinator (#2246).
+    pub(super) fn apply_pool_results(&mut self) {
         let done = self.sched.completions();
-        super::disk_watch::apply_completions(done, &mut self.journal_writers);
+        let rest = super::disk_watch::apply_completions(done, &mut self.journal_writers);
+        self.lsp
+            .apply_diagnostics(rest, &self.ed.ws, &mut self.sched);
     }
 
     /// Fill each window's `virt_rows` and `conceal`: the `(after_line, rows)` of the image blocks its

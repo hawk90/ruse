@@ -23,6 +23,7 @@ use crate::lsp::{self, Diag, LspClient};
 
 mod completion;
 mod deferred;
+mod diagnostics;
 mod ex_requests;
 mod navigation;
 mod sync_poll;
@@ -208,6 +209,8 @@ pub(crate) struct LspCoordinator {
     /// The publishes that replaced a buffer's diagnostics (inventory row C6: nothing looks them up, each
     /// publish rebuilds the set).
     diagnostics_counts: crate::cache::Counters,
+    /// The `publishDiagnostics` conversions on the worker pool (#2246).
+    diag_jobs: diagnostics::DiagJobs,
     /// Pending requests keyed by (server command, request id).
     pending: HashMap<(String, i64), Pending>,
     /// The transient hover panel (shown in the overlay slot; cleared on the next key).
@@ -268,6 +271,7 @@ impl LspCoordinator {
             lsp_tried: HashSet::new(),
             diagnostics: HashMap::new(),
             diagnostics_counts: crate::cache::Counters::default(),
+            diag_jobs: diagnostics::DiagJobs::default(),
             pending: HashMap::new(),
             hover_panel: None,
             completion: None,
@@ -381,14 +385,15 @@ impl LspCoordinator {
         ok
     }
 
-    /// Forget wiped buffer `id` (RFC-0040 R3): its trust check, its open-document record and its
-    /// diagnostics, and cancel the tasks of the requests in flight for it (a reply that still comes is
+    /// Forget wiped buffer `id` (RFC-0040 R3): its trust check, its open-document record, its
+    /// diagnostics and their conversions on the pool (the scheduler cancels their tasks), and cancel the tasks of the requests in flight for it (a reply that still comes is
     /// handled by its kind's checks, as before). The server is not told yet: `didClose` comes with v0.2.14
     /// (RFC-0040 R3, D1), `$/cancelRequest` with RFC-0038 slice 4.
     pub(crate) fn forget_buffer(&mut self, id: DocumentId) {
         self.file_trust.remove(&id);
         self.lsp_docs.remove(&id);
         self.diagnostics.remove(&id);
+        self.diag_jobs.forget(id);
         self.tasks.cancel_doc(id);
     }
 
@@ -399,6 +404,7 @@ impl LspCoordinator {
             .chain(self.lsp_docs.keys())
             .chain(self.diagnostics.keys())
             .copied()
+            .chain(self.diag_jobs.buffer_ids())
     }
 
     /// Show the outside-root notice for buffer `id` once (its cache entry records that it was shown).
@@ -1467,8 +1473,7 @@ mod tests {
         let solicited = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
-            let snap = ws.focused().doc.snapshot();
-            c.ingest(&ws, "fake", polled, focus, &snap, &mut status, &mut drained);
+            c.ingest(&ws, "fake", polled, focus, &mut status, &mut drained);
             let se = c
                 .pending_server_edits
                 .pop()
@@ -1603,13 +1608,12 @@ mod tests {
     fn reply(c: &mut LspCoordinator, ws: &Workspace, rid: i64, result: &Value) -> Status {
         let mut status = Status::default();
         let mut drained = sync_poll::Drained::default();
-        let snap = ws.focused().doc.snapshot();
         let polled = crate::lsp::client::Polled {
             responses: vec![(rid, result.clone())],
             ..Default::default()
         };
         let focus = (ws.focused_buffer(), None);
-        c.ingest(ws, "fake", polled, focus, &snap, &mut status, &mut drained);
+        c.ingest(ws, "fake", polled, focus, &mut status, &mut drained);
         status
     }
 
@@ -1836,13 +1840,11 @@ mod tests {
         let snap = ws.focused().doc.snapshot();
         let mut pass = c.begin_pass(&ws, &files, &snap, &mut status, &mut sched);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while c.take_one(&ws, "rust-analyzer", &mut pass, &snap, &mut status)
-            == crate::sched::Step::Dry
-        {
+        while c.take_one(&ws, "rust-analyzer", &mut pass, &mut status) == crate::sched::Step::Dry {
             assert!(std::time::Instant::now() < until, "the reply never came");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        c.end_pass(&ws, &files, &snap, pass);
+        c.end_pass(&ws, &files, &snap, pass, &mut sched);
         assert!(c.hover_panel.is_some(), "the reply was dispatched");
         assert_eq!(c.tasks().running().count(), 0);
         assert_eq!(c.tasks().ended(), (1, 0));

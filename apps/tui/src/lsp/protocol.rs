@@ -1,5 +1,5 @@
 //! The minimal LSP wire types we consume/produce (F-014 slice 1), via serde. Only the fields we use are
-//! modelled; unknown fields are ignored. Raw protocol stays inside `lsp/` — [`to_diags`] converts an incoming
+//! modelled; unknown fields are ignored. Raw protocol stays inside `lsp/` — [`Converted`] converts an incoming
 //! `publishDiagnostics` into the normalized [`Diag`] model the UI reads.
 
 use serde::Deserialize;
@@ -28,34 +28,75 @@ pub struct LspDiagnostic {
     pub message: String,
 }
 
+/// A `publishDiagnostics`'s params, as far as they are read (its `uri` is matched on the loop, from the raw
+/// message: `lsp::client::Published`).
 #[derive(Deserialize)]
 pub struct PublishDiagnosticsParams {
-    pub uri: String,
     pub diagnostics: Vec<LspDiagnostic>,
 }
 
-/// Convert an LSP `publishDiagnostics` payload to normalized byte-range [`Diag`]s against `snap`.
-pub fn to_diags(
-    snap: &ruse_core::DocumentSnapshot,
-    params: &PublishDiagnosticsParams,
-) -> Vec<Diag> {
-    let lines = LineStarts::new(snap);
-    params
-        .diagnostics
-        .iter()
-        .map(|d| {
-            let start = lines.lsp_pos_to_byte(d.range.start.line, d.range.start.character);
-            let end = lines
-                .lsp_pos_to_byte(d.range.end.line, d.range.end.character)
-                .max(start);
-            Diag {
-                start,
-                end,
-                severity: Severity::from_lsp(d.severity),
-                message: d.message.clone(),
-            }
-        })
-        .collect()
+/// An LSP range as bytes of the text `lines` maps against; the end never before the start.
+fn map_range(lines: &LineStarts<'_>, r: &LspRange) -> (usize, usize) {
+    let start = lines.lsp_pos_to_byte(r.start.line, r.start.character);
+    let end = lines
+        .lsp_pos_to_byte(r.end.line, r.end.character)
+        .max(start);
+    (start, end)
+}
+
+/// One `publishDiagnostics` converted against one snapshot: the worker pool's job (#2246, RFC-0038 § The
+/// latency bound). It keeps the LSP range each diagnostic came from, so the set can be mapped again against
+/// a later text when the buffer moved on while it was converted ([`Converted::remap`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Converted {
+    diags: Vec<Diag>,
+    /// `diags[i]`'s range as the server sent it: start line, start character, end line, end character.
+    ranges: Vec<[u32; 4]>,
+}
+
+impl Converted {
+    /// Read the raw `params` of a `publishDiagnostics` (consumed, so no message is copied) and map its
+    /// ranges against `snap`; `None` when they are not a `PublishDiagnosticsParams`.
+    pub fn from_value(params: Value, snap: &ruse_core::DocumentSnapshot) -> Option<Converted> {
+        let params: PublishDiagnosticsParams = serde_json::from_value(params).ok()?;
+        let lines = LineStarts::new(snap);
+        let (diags, ranges) = params
+            .diagnostics
+            .into_iter()
+            .map(|d| {
+                let (start, end) = map_range(&lines, &d.range);
+                let r = &d.range;
+                let range = [r.start.line, r.start.character, r.end.line, r.end.character];
+                let diag = Diag {
+                    start,
+                    end,
+                    severity: Severity::from_lsp(d.severity),
+                    message: d.message,
+                };
+                (diag, range)
+            })
+            .unzip();
+        Some(Converted { diags, ranges })
+    }
+
+    /// Map every range again, against `snap`.
+    pub fn remap(&mut self, snap: &ruse_core::DocumentSnapshot) {
+        let lines = LineStarts::new(snap);
+        for (d, &[sl, sc, el, ec]) in self.diags.iter_mut().zip(&self.ranges) {
+            d.start = lines.lsp_pos_to_byte(sl, sc);
+            d.end = lines.lsp_pos_to_byte(el, ec).max(d.start);
+        }
+    }
+
+    /// The diagnostics.
+    pub fn diags(&self) -> &[Diag] {
+        &self.diags
+    }
+
+    /// The diagnostics, to store.
+    pub fn into_diags(self) -> Vec<Diag> {
+        self.diags
+    }
 }
 
 // --- outgoing param builders (the JSON-RPC envelope is added by the client) ---
@@ -452,9 +493,9 @@ mod tests {
                 "message": "expected `;`"
             }]
         });
-        let params: PublishDiagnosticsParams = serde_json::from_value(raw).unwrap();
         let snap = ruse_core::Document::new(ruse_core::DocumentId::FIRST, &bytes[..]).snapshot();
-        let diags = to_diags(&snap, &params);
+        let conv = Converted::from_value(raw, &snap).unwrap();
+        let diags = conv.diags();
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].severity, Severity::Error);
         assert_eq!(diags[0].message, "expected `;`");
@@ -676,8 +717,8 @@ mod tests {
                 "message": "oops"
             }]
         });
-        let params: PublishDiagnosticsParams = serde_json::from_value(raw).unwrap();
         let snap = ruse_core::Document::new(ruse_core::DocumentId::FIRST, "x").snapshot();
-        assert_eq!(to_diags(&snap, &params)[0].severity, Severity::Error);
+        let conv = Converted::from_value(raw, &snap).unwrap();
+        assert_eq!(conv.diags()[0].severity, Severity::Error);
     }
 }

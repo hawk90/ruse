@@ -446,7 +446,10 @@ fn the_pool_starts_one_worker_on_the_first_job_and_drains_in_order() {
     assert!(s.completions().is_empty(), "the first job is held");
     open.send(()).unwrap();
     let done = s.wait(c);
-    let got: Vec<_> = done.iter().map(|d| (d.task, d.doc, d.output)).collect();
+    let got: Vec<_> = done
+        .iter()
+        .map(|d| (d.task, d.doc, d.output.clone()))
+        .collect();
     assert_eq!(
         got,
         [
@@ -499,7 +502,9 @@ fn a_wiped_buffer_cancels_its_pool_jobs() {
     open.send(()).unwrap();
     let done = s.wait(other.unwrap());
     assert_eq!(
-        done.iter().map(|d| (d.doc, d.output)).collect::<Vec<_>>(),
+        done.iter()
+            .map(|d| (d.doc, d.output.clone()))
+            .collect::<Vec<_>>(),
         [(doc(2), hash(2))]
     );
     assert!(!ran.load(Ordering::SeqCst), "a cancelled job does not run");
@@ -567,11 +572,16 @@ fn a_panicking_job_loses_its_worker_and_the_next_job_starts_another() {
     open.send(()).unwrap();
     let done = s.wait(behind.unwrap());
     assert_eq!(
-        done.iter().map(|d| (d.task, d.output)).collect::<Vec<_>>(),
+        done.iter()
+            .map(|d| (d.task, d.output.clone()))
+            .collect::<Vec<_>>(),
         [(boom.unwrap(), None), (behind.unwrap(), None)]
     );
     let next = s.submit(TaskKind::JournalHash, doc(1), Revision(1), job(3, None));
     let done = s.wait(next.unwrap());
-    assert_eq!(done.iter().map(|d| d.output).collect::<Vec<_>>(), [hash(3)]);
+    assert_eq!(
+        done.iter().map(|d| d.output.clone()).collect::<Vec<_>>(),
+        [hash(3)]
+    );
     assert_eq!(s.pool_stats().0, 2, "a second worker");
 }

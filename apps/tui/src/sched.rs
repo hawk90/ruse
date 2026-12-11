@@ -40,7 +40,7 @@
 //! buffer wipe trips (`$/cancelRequest` comes with slice 4).
 //!
 //! **CPU jobs (slice 3).** A [`pool`] of one worker, started by the first job, runs CPU work off the loop
-//! (the journal's base hash first, B6); each job is a task record of the scheduler's own, and its result
+//! (the journal's base hash first, B6; a language server's `publishDiagnostics` conversion, #2246); each job is a task record of the scheduler's own, and its result
 //! comes back through a bounded completion queue that the loop drains in submission (`seq`) order
 //! ([`Scheduler::completions`]). A job whose task was cancelled (its buffer wiped) is skipped if it has not
 //! started, and its result is dropped as stale (`sched.completion.stale`) if it has.
@@ -333,6 +333,9 @@ pub(crate) struct Scheduler {
     jobs: BTreeMap<u64, TaskId>,
     /// Results dropped because their task was cancelled first (`:checkhealth`).
     stale: u64,
+    /// Results drained by a caller that applies only its own kind ([`Scheduler::requeue`]), handed out
+    /// first by the next [`Scheduler::completions`].
+    requeued: Vec<Completion>,
 }
 
 /// A pool job's result for the loop to apply: its task, the document it was for and what it computed
@@ -358,6 +361,7 @@ impl Scheduler {
             tasks: Tasks::default(),
             jobs: BTreeMap::new(),
             stale: 0,
+            requeued: Vec::new(),
         }
     }
 
@@ -453,7 +457,29 @@ impl Scheduler {
     /// result whose task was cancelled meanwhile is dropped (`sched.completion.stale`).
     pub(crate) fn completions(&mut self) -> Vec<Completion> {
         let done = self.pool.drain();
-        self.complete(done)
+        let mut out = std::mem::take(&mut self.requeued);
+        out.extend(self.complete(done));
+        out
+    }
+
+    /// Hand back results a caller drained but does not apply (a journal sync waiting for its hash drains
+    /// the diagnostics conversions too): the next [`Scheduler::completions`] returns them first. They are
+    /// older than anything drained after them, so the `seq` order holds.
+    pub(crate) fn requeue(&mut self, done: Vec<Completion>) {
+        self.requeued.extend(done);
+    }
+
+    /// Cancel pool task `task` (its result is no longer wanted: a newer one supersedes it). The worker
+    /// skips it if it has not started; its result still comes back, empty, so the `seq` order never waits.
+    pub(crate) fn cancel(&self, task: TaskId) {
+        if let Some(token) = self.tasks.token(task) {
+            token.cancel();
+        }
+    }
+
+    /// The documents of the results handed back and not yet applied (the lifecycle walker).
+    pub(crate) fn requeued_docs(&self) -> impl Iterator<Item = DocumentId> + '_ {
+        self.requeued.iter().map(|c| c.doc)
     }
 
     /// Wait for `task`'s result (a risky operation needs it now), then [`Scheduler::completions`]: every
@@ -502,6 +528,7 @@ impl Scheduler {
     /// how many lanes went.
     pub(crate) fn close_owner(&mut self, doc: DocumentId) -> usize {
         self.tasks.cancel_doc(doc);
+        self.requeued.retain(|c| c.doc != doc);
         let before = self.lanes.len();
         self.lanes.retain(|l| {
             let keep = l.key.owner() != Some(doc);

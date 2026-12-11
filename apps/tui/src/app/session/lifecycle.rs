@@ -88,7 +88,8 @@ impl Session {
             .chain(self.fold_rev.values().map(|k| k.doc))
             .chain(self.sched.lanes().iter().filter_map(|l| l.key.owner()))
             .chain(self.lsp.tasks().running().map(|t| t.doc))
-            .chain(self.sched.tasks().running().map(|t| t.doc));
+            .chain(self.sched.tasks().running().map(|t| t.doc))
+            .chain(self.sched.requeued_docs());
         #[cfg(unix)]
         let docs = docs.chain(self.terminals.keys().copied());
         for id in docs {
@@ -107,5 +108,73 @@ impl Session {
         for v in views {
             assert!(ws.view_is_live(v), "a session map holds retired View {v:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{SessionInit, TermInfo};
+    use super::*;
+    use crate::sched::{Output, TaskKind};
+
+    /// #2246: a buffer wiped while its diagnostics are converted on the worker pool. The conversion is a
+    /// pool task of the buffer (the walker checks it), the wipe cancels it and forgets it in the
+    /// coordinator, and its result never reaches the wiped buffer.
+    #[test]
+    fn a_buffer_wiped_mid_conversion_leaves_nothing_behind() {
+        let dir = crate::TestDir::new("diag-wipe");
+        let mut s = Session::new(SessionInit {
+            path: None,
+            fmt: crate::persist::encoding::FileFormat::default(),
+            initial: Vec::new(),
+            status: String::new(),
+            profile: "vim",
+            term: TermInfo::default(),
+            cwd: dir.to_path_buf(),
+            trusted: false,
+            rescue: false,
+        });
+        let keep = s.ed.ws.focused_buffer();
+        let id = s.ed.ws.add_buffer(&b"aa\nbb\n"[..], Some("a.rs".into()));
+        // Hold the worker, so the conversion is still queued when its buffer goes.
+        let (open, gate) = std::sync::mpsc::channel::<()>();
+        let block = Box::new(move || {
+            let _ = gate.recv();
+            Output::JournalHash([0; 32])
+        });
+        let rev = s.ed.ws.focused().doc.revision();
+        let blocker = s.sched.submit(TaskKind::JournalHash, keep, rev, block);
+        let snap = s.ed.ws.document(id).expect("live").snapshot();
+        let params = serde_json::json!({"uri": "file:///a.rs", "diagnostics": [{
+            "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 2}},
+            "message": "b"
+        }]});
+        s.lsp
+            .submit_publishes(&snap, vec![params], Vec::new(), &mut s.sched);
+        let docs: Vec<DocumentId> = s.sched.tasks().running().map(|t| t.doc).collect();
+        assert_eq!(docs, [keep, id], "the conversion is a task of its buffer");
+        s.assert_no_retired_ids();
+
+        assert!(s.ed.ws.remove_buffer(id));
+        s.drain_lifecycle();
+        s.assert_no_retired_ids();
+        assert_eq!(s.sched.tasks().ended().1, 1, "its task was cancelled");
+        assert!(s.lsp.buffer_ids().all(|d| d != id));
+
+        open.send(()).unwrap();
+        let done = s.sched.wait(blocker.expect("the pool takes it"));
+        s.sched.requeue(done);
+        s.apply_pool_results();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while s.sched.pool_stats().1 > 0 {
+            assert!(
+                std::time::Instant::now() < until,
+                "the skipped job never came back"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            s.apply_pool_results();
+        }
+        assert!(s.lsp.diagnostics_for(id).is_empty());
+        s.assert_no_retired_ids();
     }
 }

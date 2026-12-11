@@ -23,7 +23,9 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use super::{CancelToken, Waker};
 
 /// At most this many jobs wait for the worker; one more is refused (`RejectNewest`: the submitter runs
-/// it inline). Today's one job kind is one hash per large document opened.
+/// it inline). The job kinds: one hash per large document opened, and per pass at most one
+/// `publishDiagnostics` conversion and one job that frees the publishes it superseded, plus at most one
+/// remap per buffer whose result came back stale (#2246).
 pub(crate) const JOBS: usize = 64;
 
 /// At most this many results wait for the loop; a full queue holds the worker (`NeverDrop`).
@@ -33,10 +35,13 @@ pub(crate) const DONE: usize = 64;
 pub(crate) const WORKER: &str = "ruse-sched-worker";
 
 /// What a job computes. One variant per job kind; the loop matches it to apply the result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Output {
     /// The SHA-256 of a large document's base text (RFC-0023 §5, #1203).
     JournalHash([u8; 32]),
+    /// A `publishDiagnostics` converted against its document's snapshot (#2246); `None` when its params
+    /// did not parse, or the job only freed the messages its pass let go.
+    Diagnostics(Option<crate::lsp::protocol::Converted>),
 }
 
 type Work = Box<dyn FnOnce() -> Output + Send>;

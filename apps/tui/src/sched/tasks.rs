@@ -4,8 +4,9 @@
 //! when it is sent, ended when its reply (a result or an error) arrives, cancelled when its document is
 //! wiped. A cancelled request still runs on the server until slice 4 sends `$/cancelRequest`; its reply is
 //! then dropped by the reply freshness checks, as before. The second kind (slice 3) is a worker-pool job,
-//! the journal's base hash: opened when it is submitted, ended when the loop drains its result, cancelled
-//! when its document is wiped (the worker skips it if it has not started).
+//! the journal's base hash, then (#2246) an LSP diagnostics conversion: opened when it is submitted, ended
+//! when the loop drains its result, cancelled when its document is wiped (the worker skips it if it has not
+//! started).
 
 use super::{BTreeMap, CancelToken, DocumentId, Revision};
 
@@ -25,6 +26,8 @@ pub(crate) enum TaskKind {
     },
     /// A worker-pool job: the SHA-256 of a large document's base text for its journal (RFC-0023 §5).
     JournalHash,
+    /// A worker-pool job: a `publishDiagnostics` converted against its document's snapshot (#2246).
+    LspDiagnostics,
 }
 
 impl TaskKind {
@@ -33,6 +36,7 @@ impl TaskKind {
         match self {
             TaskKind::LspRequest { method, .. } => format!("lsp {method}"),
             TaskKind::JournalHash => "journal hash".to_string(),
+            TaskKind::LspDiagnostics => "lsp diagnostics".to_string(),
         }
     }
 }
@@ -104,7 +108,7 @@ impl Tasks {
                 request: q,
                 ..
             } if s == server && *q == request => Some(r.id),
-            TaskKind::LspRequest { .. } | TaskKind::JournalHash => None,
+            TaskKind::LspRequest { .. } | TaskKind::JournalHash | TaskKind::LspDiagnostics => None,
         })
     }
 

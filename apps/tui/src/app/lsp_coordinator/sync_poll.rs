@@ -2,7 +2,8 @@
 //! take in the servers' messages (diagnostics, request responses, server `workspace/applyEdit`s) one per
 //! scheduler slice ([`LspCoordinator::take_one`], RFC-0038 slice 2) or all at once under the
 //! `RUSE_SCHED=tick` kill-switch ([`LspCoordinator::take_all`]), then apply the responses that need
-//! `&mut self` once the clients borrow is released ([`LspCoordinator::end_pass`]). The phase order is
+//! `&mut self` once the clients borrow is released and hand the pass's diagnostics to the worker pool
+//! ([`LspCoordinator::end_pass`], #2246). The phase order is
 //! load-bearing: the sync phase's didChange precedes the ingest, and the completion ingest precedes the
 //! live-filter re-request, which precedes the resolve merge and the lazy resolve request.
 
@@ -24,10 +25,15 @@ const STALE_REFERENCES: &str = "references discarded: the buffer changed since t
 
 /// The responses drained during the pass whose ingest is `&mut self` (`ingest_completion`,
 /// `ingest_resolve`), stashed until the ingest is done: the request id, (for resolve) the pum index, and
-/// the stamped reply; and the servers with a user's `executeCommand` pending when the pass began.
+/// the stamped reply; the pass's `publishDiagnostics` params, for the worker pool; and the servers with a
+/// user's `executeCommand` pending when the pass began.
 #[derive(Default)]
 pub(super) struct Drained {
     completions: Vec<(i64, Stamped<Value>)>,
+    /// The focused buffer's publishes, in arrival order (#2246).
+    publishes: Vec<Value>,
+    /// The publishes for other files: not converted, freed on the worker.
+    discard: Vec<Value>,
     resolves: Vec<(i64, usize, Stamped<Value>)>,
     /// A `workspace/applyEdit` from one of these servers answers the user's command even when the
     /// command's reply came earlier in the same pass (#1937).
@@ -57,8 +63,27 @@ impl LspCoordinator {
     ) {
         let mut sched = Scheduler::new(crate::sched::Mode::Tick);
         let mut pass = self.begin_pass(ws, files, doc, status, &mut sched);
-        self.take_all(ws, &mut pass, doc, status);
-        self.end_pass(ws, files, doc, pass);
+        self.take_all(ws, &mut pass, status);
+        self.end_pass(ws, files, doc, pass, &mut sched);
+        // The diagnostics converted on this call's pool, stored before it ends.
+        self.settle_diagnostics(ws, &mut sched);
+    }
+
+    /// Wait for every diagnostics conversion on `sched`'s pool and apply it (a test's pass).
+    #[cfg(test)]
+    pub(crate) fn settle_diagnostics(&mut self, ws: &Workspace, sched: &mut Scheduler) {
+        loop {
+            let Some(task) = sched
+                .tasks()
+                .running()
+                .find(|t| t.kind == crate::sched::TaskKind::LspDiagnostics)
+                .map(|t| t.id)
+            else {
+                break;
+            };
+            let done = sched.wait(task);
+            self.apply_diagnostics(done, ws, sched);
+        }
     }
 
     /// The sync phase: spawn the focused buffer's server once (its lanes registered with `sched`), didOpen
@@ -110,7 +135,6 @@ impl LspCoordinator {
         ws: &Workspace,
         server: &str,
         pass: &mut LspPass,
-        doc: &DocumentSnapshot,
         status: &mut Status,
     ) -> Step {
         let Some(client) = self.lsp.get_mut(server) else {
@@ -121,30 +145,30 @@ impl LspCoordinator {
             return Step::Dry;
         }
         let focus = (pass.id, pass.focused_path.as_deref());
-        self.ingest(ws, server, polled, focus, doc, status, &mut pass.drained);
+        self.ingest(ws, server, polled, focus, status, &mut pass.drained);
         Step::Fed
     }
 
     /// Every client's every queued message at once (the `RUSE_SCHED=tick` kill-switch, non-Unix targets).
-    pub(crate) fn take_all(
-        &mut self,
-        ws: &Workspace,
-        pass: &mut LspPass,
-        doc: &DocumentSnapshot,
-        status: &mut Status,
-    ) {
+    pub(crate) fn take_all(&mut self, ws: &Workspace, pass: &mut LspPass, status: &mut Status) {
         let focus = (pass.id, pass.focused_path.as_deref());
-        self.poll_clients(ws, focus, doc, status, &mut pass.drained);
+        self.poll_clients(ws, focus, status, &mut pass.drained);
     }
 
-    /// The pass's last phase: apply what the ingest stashed ([`LspCoordinator::apply_drained`]).
+    /// The pass's last phase: apply what the ingest stashed ([`LspCoordinator::apply_drained`]), and hand
+    /// the pass's diagnostics to `sched`'s worker pool, mapped against `doc` (#2246); the loop stores them
+    /// when it drains the completion queue ([`LspCoordinator::apply_diagnostics`]).
     pub(crate) fn end_pass(
         &mut self,
         ws: &Workspace,
         files: &Files,
         doc: &DocumentSnapshot,
-        pass: LspPass,
+        mut pass: LspPass,
+        sched: &mut Scheduler,
     ) {
+        let publishes = std::mem::take(&mut pass.drained.publishes);
+        let discard = std::mem::take(&mut pass.drained.discard);
+        self.submit_publishes(doc, publishes, discard, sched);
         let (revision, snapshot) = (doc.revision(), doc.bytes());
         self.apply_drained(ws, files, revision, snapshot, pass.drained);
     }
@@ -227,7 +251,7 @@ impl LspCoordinator {
         }
     }
 
-    /// The drain-everything ingest: poll every client and, per client in this order, apply its diagnostics
+    /// The drain-everything ingest: poll every client and, per client in this order, stash its diagnostics
     /// for the focused buffer, dispatch its responses by their pending `(serverKey, id)`, and stash its
     /// server `workspace/applyEdit`s. The client map is taken out for the loop and put back unchanged, so
     /// the handlers can take `&mut self`; none of them touches `self.lsp`.
@@ -235,38 +259,37 @@ impl LspCoordinator {
         &mut self,
         ws: &Workspace,
         focus: (DocumentId, Option<&Path>),
-        doc: &DocumentSnapshot,
         status: &mut Status,
         drained: &mut Drained,
     ) {
         let mut clients = std::mem::take(&mut self.lsp);
         for (key, client) in clients.iter_mut() {
             let polled = client.poll();
-            self.ingest(ws, key, polled, focus, doc, status, drained);
+            self.ingest(ws, key, polled, focus, status, drained);
         }
         self.lsp = clients;
     }
 
     /// Take in what one poll of server `key` collected, in this order: its diagnostics for the focused
-    /// buffer (`focus` = its id and path), its responses and error replies (dispatched by their pending
-    /// `(serverKey, id)`), then its server `workspace/applyEdit`s, stashed to apply or decline after render.
-    #[allow(clippy::too_many_arguments)] // one poll's replies and the state they are checked against
+    /// buffer (`focus` = its id and path), stashed for the worker pool (#2246: only the URI is read here,
+    /// the params are converted or freed on the pool after the ingest, `end_pass`), its responses and error
+    /// replies (dispatched by their pending `(serverKey, id)`), then its server `workspace/applyEdit`s,
+    /// stashed to apply or decline after render.
     pub(super) fn ingest(
         &mut self,
         ws: &Workspace,
         key: &str,
         polled: Polled,
         focus: (DocumentId, Option<&Path>),
-        doc: &DocumentSnapshot,
         status: &mut Status,
         drained: &mut Drained,
     ) {
-        let (id, focused_path) = focus;
-        for params in polled.diagnostics {
-            if focused_path.is_some() && lsp::uri_to_path(&params.uri).as_deref() == focused_path {
-                self.diagnostics
-                    .insert(id, lsp::protocol::to_diags(doc, &params));
-                self.diagnostics_counts.rebuild();
+        let (_, focused_path) = focus;
+        for p in polled.diagnostics {
+            if focused_path.is_some() && lsp::uri_to_path(&p.uri).as_deref() == focused_path {
+                drained.publishes.push(p.params);
+            } else {
+                drained.discard.push(p.params);
             }
         }
         // Whether a user-triggered executeCommand is pending on this server, taken BEFORE its replies are

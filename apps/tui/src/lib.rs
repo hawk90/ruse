@@ -58,7 +58,10 @@ pub(crate) mod image_files;
 pub(crate) mod image_format;
 pub(crate) mod indent;
 pub(crate) mod log;
-// One language-server message's dispatch on the loop, for the `lsp_dispatch` bench only (RFC-0038 slice 2).
+// One `publishDiagnostics`: its dispatch on the loop and its conversion on the worker pool, for the
+// `lsp_dispatch` bench only (RFC-0038 slice 2, #2246).
+#[doc(hidden)]
+pub use lsp::client::convert_diagnostics as lsp_convert_diagnostics;
 #[doc(hidden)]
 pub use lsp::client::dispatch_diagnostics as lsp_dispatch_diagnostics;
 // F-014 built-in LSP client + normalized diagnostics model (slice 1) — cross-platform (stdio pipes).
