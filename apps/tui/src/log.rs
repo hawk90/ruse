@@ -265,7 +265,7 @@ pub(crate) fn save_failed(doc: &Path, e: &SaveError) {
     let (failure, io) = match e {
         SaveError::ReadOnly(_) => ("read_only", None),
         SaveError::NotRegular(_) => ("not_regular", None),
-        SaveError::Untouched(err) => ("untouched", Some(err)),
+        SaveError::Open(err) | SaveError::Untouched(err) => ("untouched", Some(err)),
         SaveError::Partial { err, .. } => ("partial", Some(err)),
         SaveError::NotDurable { err, .. } => ("not_durable", Some(err)),
         SaveError::Backup(b) => ("backup", Some(&b.err)),

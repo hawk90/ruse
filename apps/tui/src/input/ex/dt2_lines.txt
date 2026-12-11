@@ -1192,6 +1192,7 @@ s/a\{2}/x/
 s/a\|$/-/g
 s/aaa/X/
 s/aaa/X/g
+s/a{x/y/
 s/a|b/X/
 s/b.c/X/
 s/b/B/c

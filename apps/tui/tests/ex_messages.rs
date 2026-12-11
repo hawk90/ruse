@@ -157,3 +157,14 @@ fn failed_expression_reports_nvims_error_at_every_entry_point() {
     assert_eq!(h.text(), "3a\n");
     assert_eq!(h.emsg(), "");
 }
+
+/// #2163: a bad `\{…}` in an `:s` pattern reads nvim's E870 wording (nvim v0.12.7 and v0.13.0 print
+/// `E870: (NFA regexp) Error reading repetition limits`, no "while"). nvim shows E554, E870 and E476 as three
+/// messages; ruse still folds them into one line until RFC-0041 slice 3.
+#[test]
+fn bad_repetition_limits_read_as_nvim_e870() {
+    assert_eq!(
+        status_after("a", r":s/a\{x/y/<CR>"),
+        r"E476: Invalid command: E870: (NFA regexp) Error reading repetition limits: E554: Syntax error in \{...}"
+    );
+}
