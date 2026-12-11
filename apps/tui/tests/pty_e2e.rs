@@ -483,13 +483,21 @@ fn no_color_keeps_the_visual_selection_reversed() {
     ed.settle();
     let mark = ed.mark();
     ed.keys("v$");
-    ed.settle();
+    // Wait for the selection itself, not a quiet period: on a loaded machine the editor can go quiet
+    // for longer than the settle window before it draws the redraw (#2196). The first frame can also
+    // land after `mark`, writing the rest of row 1 unreversed (`n`); only the selection's own cells and
+    // the absence of any other reversed cell matter.
+    let selected = |row1: &str| {
+        row1.chars().take(12).all(|c| c == 'R') && !row1.chars().skip(12).any(|c| c == 'R')
+    };
+    support::wait_until(std::time::Duration::from_secs(10), || {
+        selected(&reverse_on_row1(&ed.screen_bytes()[mark..]))
+    });
     let all = ed.screen_bytes();
     let row1 = reverse_on_row1(&all[mark..]);
-    assert_eq!(
-        row1.trim_end_matches('-'),
-        "RRRRRRRRRRRR",
-        "every cell of `fn main() {{}}` is written reversed: {:?}",
+    assert!(
+        selected(&row1),
+        "every cell of `fn main() {{}}` and no other is written reversed: {row1:?} from {:?}",
         &all[mark..]
     );
     assert!(
