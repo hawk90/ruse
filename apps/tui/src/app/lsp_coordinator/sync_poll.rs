@@ -46,6 +46,9 @@ pub(crate) struct LspPass {
     id: DocumentId,
     focused_path: Option<PathBuf>,
     drained: Drained,
+    /// The servers retired this pass after they ended, whose lanes `end_pass` closes (the scheduler is
+    /// busy running the ingest when they are retired).
+    closing: Vec<String>,
 }
 
 impl LspCoordinator {
@@ -88,8 +91,8 @@ impl LspCoordinator {
 
     /// The sync phase: spawn the focused buffer's server once (its lanes registered with `sched`), didOpen
     /// the buffer once or didChange it on a revision change, and note each server's exit. Then the ingest:
-    /// [`LspCoordinator::take_one`] per slice, or [`LspCoordinator::take_all`]; then
-    /// [`LspCoordinator::end_pass`].
+    /// [`LspCoordinator::take_one`] per slice, or [`LspCoordinator::take_all`], which retire a server that
+    /// can no longer answer ([`LspCoordinator::retire`]); then [`LspCoordinator::end_pass`].
     pub(crate) fn begin_pass(
         &mut self,
         ws: &Workspace,
@@ -125,7 +128,67 @@ impl LspCoordinator {
                 commands,
                 ..Drained::default()
             },
+            closing: Vec::new(),
         }
+    }
+
+    /// Retire the requests of server `key` once it can no longer answer them (#2213, #2248), as an error
+    /// reply retires one ([`LspCoordinator::on_error`]): its pending entry goes, a command the user ran is
+    /// reported failed, the others end quietly, and its task is cancelled. Run from the ingest, after the
+    /// pass cleared the wake flag, when the server's lane runs dry: a reader that ends later sets its EOF
+    /// flag and then wakes the loop again.
+    ///
+    /// A server that ended is retired once its reader reached EOF (or the exit grace ran out,
+    /// `LspClient::settled`), so a reply it wrote just before exiting is in its lane; that is taken in
+    /// first, and its lanes are closed in `end_pass`. A degraded server (#1930) keeps its lanes, its reader
+    /// still running; the replies it may still send to requests sent before it degraded find no pending
+    /// entry and are dropped, as the client follows up on nothing more. Idempotent: a retired server has
+    /// nothing left to retire.
+    fn retire(&mut self, ws: &Workspace, key: &str, pass: &mut LspPass, status: &mut Status) {
+        let Some(client) = self.lsp.get(key) else {
+            return;
+        };
+        let ended = client.ended();
+        if client.answers() || ended && !client.settled() {
+            return; // an ended server's last bytes may still be in the pipe: wait for EOF (or the grace)
+        }
+        if ended {
+            if let Some(mut client) = self.lsp.remove(key) {
+                let polled = client.poll();
+                let focus = (pass.id, pass.focused_path.as_deref());
+                self.ingest(ws, key, polled, focus, status, &mut pass.drained);
+                self.lsp.insert(key.to_string(), client);
+            }
+            if !pass.closing.iter().any(|k| k == key) {
+                pass.closing.push(key.to_string());
+            }
+        }
+        let reason = if ended {
+            "language server exited"
+        } else {
+            "language server stopped reading its input"
+        };
+        self.fail_requests(key, reason, status);
+    }
+
+    /// Fail every request pending on server `key` with `reason`, as an error reply with that message
+    /// would ([`LspCoordinator::on_error`]), oldest first, and cancel their tasks.
+    fn fail_requests(&mut self, key: &str, reason: &str, status: &mut Status) {
+        if !self.pending.keys().any(|(k, _)| k == key) {
+            return;
+        }
+        let mut rids: Vec<i64> = self
+            .pending
+            .keys()
+            .filter(|(k, _)| k == key)
+            .map(|(_, rid)| *rid)
+            .collect();
+        rids.sort_unstable();
+        let error = serde_json::json!({ "message": reason });
+        for rid in rids {
+            self.on_error(key, rid, &error, status);
+        }
+        self.tasks.cancel_server(key);
     }
 
     /// One scheduler slice of server `server`'s lane (RFC-0038 B2): take one message and dispatch it
@@ -142,6 +205,7 @@ impl LspCoordinator {
         };
         let mut polled = Polled::default();
         if !client.take_one(&mut polled) {
+            self.retire(ws, server, pass, status);
             return Step::Dry;
         }
         let focus = (pass.id, pass.focused_path.as_deref());
@@ -153,9 +217,32 @@ impl LspCoordinator {
     pub(crate) fn take_all(&mut self, ws: &Workspace, pass: &mut LspPass, status: &mut Status) {
         let focus = (pass.id, pass.focused_path.as_deref());
         self.poll_clients(ws, focus, status, &mut pass.drained);
+        let stopped: Vec<String> = self
+            .lsp
+            .iter()
+            .filter(|(_, c)| !c.answers())
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in stopped {
+            self.retire(ws, &key, pass, status);
+        }
     }
 
-    /// The pass's last phase: apply what the ingest stashed ([`LspCoordinator::apply_drained`]), and hand
+    /// How long the loop may wait before an exited server whose stdout is still open must be retired
+    /// anyway, in ms (`LspClient::grace_left`): `Session::poll_ms`'s timer for it (#2213).
+    pub(crate) fn wake_ms(&self) -> Option<u64> {
+        let left = self.lsp.values().filter_map(LspClient::grace_left).min()?;
+        // Round up: a timer that fires before the grace has run out finds the server unsettled and
+        // costs another pass.
+        Some(
+            u64::try_from(left.as_micros().div_ceil(1000))
+                .unwrap_or(u64::MAX)
+                .max(1),
+        )
+    }
+
+    /// The pass's last phase: close the lanes of the servers retired after they ended (#2213), apply what
+    /// the ingest stashed ([`LspCoordinator::apply_drained`]), and hand
     /// the pass's diagnostics to `sched`'s worker pool, mapped against `doc` (#2246); the loop stores them
     /// when it drains the completion queue ([`LspCoordinator::apply_diagnostics`]).
     pub(crate) fn end_pass(
@@ -166,6 +253,9 @@ impl LspCoordinator {
         mut pass: LspPass,
         sched: &mut Scheduler,
     ) {
+        for key in &pass.closing {
+            sched.close_lsp(key);
+        }
         let publishes = std::mem::take(&mut pass.drained.publishes);
         let discard = std::mem::take(&mut pass.drained.discard);
         self.submit_publishes(doc, publishes, discard, sched);

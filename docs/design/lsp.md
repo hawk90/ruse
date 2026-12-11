@@ -62,9 +62,11 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   (`WRITE_QUEUE_BYTES`, 32 MiB; an empty queue takes one message of any size) and coalesces full-text
   `didChange` per document (the newer one moves to the back). A refused message marks the client degraded
   (logged once as `degrade` `component=lsp reason=write_queue_full`) and nothing more is sent to that server
-  for the session. `Drop` only queues `shutdown`/`exit` and closes the queue (the thread closes the server's
-  stdin once they are written); ending the server fails any write still blocked; the writer thread is never
-  joined.
+  for the session: `LspClient::request` returns `None` (no pending entry, no task, #2248), and the requests
+  already in flight are failed on the next pass as an error reply would fail them (a command the user ran
+  reports `command failed`, #2213). `Drop` only queues `shutdown`/`exit` and closes the queue (the thread
+  closes the server's stdin once they are written); ending the server fails any write still blocked; the
+  writer thread is never joined.
 - **`process.rs`** — the server's process group (#1923). On Unix each server leads its own group
   (`process_group(0)`), so a wrapper script's real server and helpers that inherit its stdout are signalled
   with it. Teardown: stdin closed, up to 100 ms for the server to exit, `SIGTERM` to the group, 100 ms more,

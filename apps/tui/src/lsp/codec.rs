@@ -4,6 +4,8 @@
 //! [`write_message`] frames an outgoing message.
 
 use std::io::{self, BufRead, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use serde_json::Value;
@@ -104,10 +106,16 @@ fn read_sized_frame<R: BufRead>(r: &mut R) -> io::Result<Option<(Value, usize)>>
 /// Read frames off `r` on a dedicated thread, queueing each parsed message in the server's ingest lane `tx`
 /// (RFC-0038 B4: bounded by frame bytes, `NeverDrop`), which wakes the loop. Ends on EOF (server exit), an
 /// I/O error, a framing error (logged as `lsp.frame_error`), or once the loop's half of the lane is gone;
-/// the end wakes the loop too, so its next pass looks at the server.
-pub(crate) fn spawn_reader<R: BufRead + Send + 'static>(r: R, tx: LaneTx<Value>) -> JoinHandle<()> {
+/// the end wakes the loop too, so its next pass looks at the server. `eof` is set at the end BEFORE that
+/// wake (#2213): a pass the wake causes, or one already past the wake flag's clear, sees it set.
+pub(crate) fn spawn_reader<R: BufRead + Send + 'static>(
+    r: R,
+    tx: LaneTx<Value>,
+    eof: Arc<AtomicBool>,
+) -> JoinHandle<()> {
     thread::spawn(move || {
         forward_frames(r, &tx);
+        eof.store(true, Ordering::Release);
         tx.wake();
     })
 }
@@ -255,7 +263,7 @@ pub(crate) mod tests {
             write_message(&mut buf, &json!({"n": i, "pad": "x".repeat(64)})).unwrap();
         }
         let (tx, rx) = crate::sched::byte_lane(100, crate::sched::Pump::detached());
-        let reader = spawn_reader(Cursor::new(buf), tx);
+        let reader = spawn_reader(Cursor::new(buf), tx, Arc::default());
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while rx.queued_bytes() == 0 {
             assert!(std::time::Instant::now() < until, "nothing was queued");

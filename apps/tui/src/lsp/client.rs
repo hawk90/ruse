@@ -6,6 +6,8 @@
 use std::io::BufReader;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -22,6 +24,8 @@ pub struct LspClient {
     server: String,
     /// The server ended on its own and that was logged (#966).
     exited: bool,
+    /// When [`LspClient::check_exit`] first saw the exit ([`EXIT_GRACE`]).
+    exited_at: Option<Instant>,
     /// The server's stdin, written by its own thread through a bounded queue (#1930).
     writer: Writer,
     /// The queue filled because the server stopped reading (#1930): a message was dropped, so the server's
@@ -30,6 +34,9 @@ pub struct LspClient {
     /// The server's messages: the reader thread's scheduler lane (RFC-0038 B4), bounded by frame bytes.
     rx: LaneRx<Value>,
     reader: Option<JoinHandle<()>>,
+    /// Set by the reader thread when it ends (EOF on the server's stdout, or a framing error), before it
+    /// wakes the loop: every message the server wrote is in the lane by then (#2213).
+    eof: Arc<AtomicBool>,
     next_id: i64,
     init_id: i64,
     ready: bool,
@@ -121,42 +128,93 @@ impl LspClient {
         #[cfg(unix)]
         super::process::register(server_pid(&child));
         let (tx, rx) = byte_lane(bound, pump);
-        let reader = spawn_reader(BufReader::new(stdout), tx);
+        let eof = Arc::new(AtomicBool::new(false));
+        let reader = spawn_reader(BufReader::new(stdout), tx, Arc::clone(&eof));
         let mut client = LspClient {
             child,
             server,
             exited: false,
+            exited_at: None,
             writer: Writer::spawn(stdin),
             degraded: false,
             rx,
             reader: Some(reader),
+            eof,
             next_id: 1,
             init_id: 0,
             ready: false,
             pending: Vec::new(),
         };
-        client.init_id = client.request("initialize", initialize_params(root_uri));
+        client.init_id = client.next_id;
+        let _ = client.request("initialize", initialize_params(root_uri));
         Some(client)
     }
 
-    /// Queue `msg` for the writer thread; never blocks on the server. Once the queue has filled, the client
-    /// is degraded and sends nothing more.
-    fn send(&mut self, msg: &Value) {
+    /// Queue `msg` for the writer thread; never blocks on the server. Whether it was queued: once the
+    /// queue has filled, the client is degraded and sends nothing more; a server whose stdin failed takes
+    /// nothing either.
+    fn send(&mut self, msg: &Value) -> bool {
         if self.degraded {
-            return;
+            return false;
         }
-        if self.writer.send(msg) == Sent::Full {
-            self.degraded = true;
-            crate::log::degrade("lsp", "write_queue_full", "");
+        match self.writer.send(msg) {
+            Sent::Queued => true,
+            Sent::Full => {
+                self.degraded = true;
+                crate::log::degrade("lsp", "write_queue_full", "");
+                false
+            }
+            Sent::Closed => false,
         }
     }
 
-    /// Send a request, returning its id (correlate the reply via [`Polled::responses`]).
-    pub fn request(&mut self, method: &str, params: Value) -> i64 {
+    /// Send a request, returning its id (correlate the reply via [`Polled::responses`]); `None` when it
+    /// was not sent, so no reply will come (#2248): the client is degraded or the server has ended.
+    pub fn request(&mut self, method: &str, params: Value) -> Option<i64> {
         let id = self.next_id;
         self.next_id += 1;
-        self.send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
-        id
+        let sent = !self.ended()
+            && self.send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
+        sent.then_some(id)
+    }
+
+    /// The server can no longer send anything (#2213): its process exited (as [`LspClient::check_exit`]
+    /// last saw it) or its stdout reached EOF (the reader thread ended). Every message it wrote before
+    /// then is in the ingest lane.
+    pub fn ended(&self) -> bool {
+        self.exited || self.eof()
+    }
+
+    /// Everything the ended server wrote is in the ingest lane, so its requests can be retired after one
+    /// last drain (#2213): the reader thread finished (EOF or a framing error: every byte of the pipe was
+    /// parsed), or the process exited more than [`EXIT_GRACE`] ago while something else keeps its stdout
+    /// open.
+    pub fn settled(&self) -> bool {
+        self.eof() || self.exited_at.is_some_and(|t| t.elapsed() >= EXIT_GRACE)
+    }
+
+    /// How long until an exited server whose stdout is still open is [`LspClient::settled`] anyway: the
+    /// loop's timer for it, as nothing else wakes the loop then (#2213). `None` unless it still waits.
+    pub fn grace_left(&self) -> Option<Duration> {
+        let t = self.exited_at.filter(|_| !self.eof())?;
+        EXIT_GRACE.checked_sub(t.elapsed()).filter(|d| !d.is_zero())
+    }
+
+    /// The reader thread ended (its `eof` flag is set).
+    fn eof(&self) -> bool {
+        self.eof.load(Ordering::Acquire)
+    }
+
+    /// The server can still answer a request (#2248): it has not ended and the client is not degraded
+    /// (#1930: a degraded client sends nothing more, so it cannot reply to a server or follow up).
+    pub fn answers(&self) -> bool {
+        !self.degraded && !self.ended()
+    }
+
+    /// The server's pid (a test kills it).
+    #[cfg(all(test, unix))]
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
     }
 
     /// Send a notification now if ready, else queue it until `initialized`.
@@ -208,6 +266,7 @@ impl LspClient {
             let status = self.child.try_wait().ok().flatten();
             if let Some(status) = status {
                 self.exited = true;
+                self.exited_at = Some(Instant::now());
                 crate::log::lsp_exited(&self.server, status);
             }
         }
@@ -371,6 +430,12 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
         },
     }
 }
+
+/// How long after a server's exit was seen its requests wait for the reader thread to reach EOF before they
+/// are retired anyway (#2213). The exit is usually seen before the reader has parsed the pipe's last bytes,
+/// which may hold a final reply, so retirement waits for EOF; but a process the server started that keeps
+/// its stdout open (a grandchild that left the group) would hold EOF off forever, and its requests with it.
+const EXIT_GRACE: Duration = Duration::from_secs(2);
 
 /// How long `Drop` waits for the reader thread once the server's group is ended before detaching it (#1923).
 /// Ending the group closes every holder of the server's stdout, so the thread normally sees EOF at once; a
@@ -994,45 +1059,43 @@ mod tests {
             // Once diagnostics flow the server is ready; (re)send hover on `x` (line 1 col 4), a format, and a
             // rename of `x` at the same position.
             if got_diag && !got_hover && last_hover.elapsed() > Duration::from_secs(2) {
-                hover_id =
-                    Some(client.request("textDocument/hover", position_params(&file_uri, 1, 4)));
+                hover_id = client.request("textDocument/hover", position_params(&file_uri, 1, 4));
                 last_hover = Instant::now();
             }
             if got_diag && !got_fmt && last_fmt.elapsed() > Duration::from_secs(2) {
-                fmt_id = Some(client.request(
+                fmt_id = client.request(
                     "textDocument/formatting",
                     formatting_params(&file_uri, 4, true),
-                ));
+                );
                 last_fmt = Instant::now();
             }
             if got_diag && !got_rename && last_rename.elapsed() > Duration::from_secs(2) {
-                rename_id = Some(
-                    client.request("textDocument/rename", rename_params(&file_uri, 1, 4, "y")),
-                );
+                rename_id =
+                    client.request("textDocument/rename", rename_params(&file_uri, 1, 4, "y"));
                 last_rename = Instant::now();
             }
             // Completion at the start of the `let _=x;` expression (line 2 col 6) → many candidates.
             if got_diag && !got_completion && last_completion.elapsed() > Duration::from_secs(2) {
-                completion_id = Some(client.request(
+                completion_id = client.request(
                     "textDocument/completion",
                     completion_params(&file_uri, 2, 6),
-                ));
+                );
                 last_completion = Instant::now();
             }
             // References to `x` (line 1 col 4): its binding + use → ≥1 location.
             if got_diag && !got_refs && last_refs.elapsed() > Duration::from_secs(2) {
-                refs_id = Some(client.request(
+                refs_id = client.request(
                     "textDocument/references",
                     references_params(&file_uri, 1, 4, true),
-                ));
+                );
                 last_refs = Instant::now();
             }
             // Code action at the type-error line (empty diagnostics context — we assert the wire, not content).
             if got_diag && !got_actions && last_action.elapsed() > Duration::from_secs(2) {
-                action_id = Some(client.request(
+                action_id = client.request(
                     "textDocument/codeAction",
                     code_action_params(&file_uri, 1, 4, Value::Array(Vec::new())),
-                ));
+                );
                 last_action = Instant::now();
             }
             if got_diag
