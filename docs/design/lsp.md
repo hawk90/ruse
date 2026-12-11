@@ -144,7 +144,15 @@ diagnostics whose uri matches the focused buffer. Each server's reader and write
 dropped) and wakes the loop; the pass takes one message per slice within the 8 ms ingest budget it shares
 with the terminals, so async diagnostics render without a keypress and an idle server costs no passes. The
 `RUSE_SCHED=tick` kill-switch and non-Unix targets keep the 100 ms tick and take every queued message in one
-pass. Each request in flight is a scheduler task record (id, method, document, base revision, cancel token),
+pass. A `publishDiagnostics` is converted on the scheduler's worker pool (#2246, RFC-0038 § The latency
+bound): the slice only matches its URI to the focused buffer and moves its params out; after the ingest the
+pass's newest publish for the buffer is mapped against the buffer's snapshot on the worker, and the loop
+stores the result when it drains the completion queue, only while the buffer is still at that revision
+(D-080 `Exact`; one that moved on is mapped again against the current text, a wiped buffer drops it), and
+only if no newer publish for the buffer came meanwhile. A publish for another file is freed on the worker
+too. The new set therefore paints on the worker's wake, one wake after the pass that read it (up to the
+33 ms tick on non-Unix targets and under `RUSE_SCHED=tick`), where the inline conversion painted it in the same
+frame. Each request in flight is a scheduler task record (id, method, document, base revision, cancel token),
 ended by its reply and cancelled when its buffer is wiped; `$/cancelRequest` comes with slice 4.
 `:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.
