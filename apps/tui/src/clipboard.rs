@@ -606,30 +606,43 @@ mod tests {
         assert!(q.take().is_none());
     }
 
+    /// A liveness bound: generous enough that no load makes a healthy run reach it, so reaching it means
+    /// "never", not "slow" (#2290). It is never scaled by load. The tools the bounded tests run sleep
+    /// past it (300 s), so only the timeout under test can end them within it.
+    #[cfg(unix)]
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    /// That a bounded call that ended its tool took `took`, for a `timeout`: the deadline is the contract
+    /// and load can only lengthen it, so the lower bound is strict; the upper bound is only a hang guard,
+    /// since load also stretches the tool's end and reap (#2290).
+    #[cfg(unix)]
+    fn ended_at_the_timeout(took: Duration, timeout: Duration) {
+        assert!(
+            took >= timeout,
+            "ended before the {timeout:?} timeout: {took:?}"
+        );
+        assert!(took < HANG_GUARD, "the timeout never ended it: {took:?}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_hung_reader_is_killed_at_the_deadline() {
+        let timeout = Duration::from_millis(100);
         let start = Instant::now();
-        let got = read_bounded(("sleep", &["5"]), Duration::from_millis(100), MAX_READ);
+        let got = read_bounded(("sleep", &["300"]), timeout, MAX_READ);
         assert_eq!(got, None);
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "read must not block past the timeout"
-        );
+        ended_at_the_timeout(start.elapsed(), timeout);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_reader_holding_stdout_open_after_output_is_bounded() {
         // Writes, then keeps the pipe open: the drain never reaches EOF, so only the deadline ends the read.
+        let timeout = Duration::from_millis(100);
         let start = Instant::now();
-        let got = read_bounded(
-            ("sh", &["-c", "printf x; sleep 5"]),
-            Duration::from_millis(100),
-            MAX_READ,
-        );
+        let got = read_bounded(("sh", &["-c", "printf x; sleep 300"]), timeout, MAX_READ);
         assert_eq!(got, None);
-        assert!(start.elapsed() < Duration::from_secs(2));
+        ended_at_the_timeout(start.elapsed(), timeout);
     }
 
     #[cfg(unix)]
@@ -661,55 +674,56 @@ mod tests {
     #[test]
     fn a_writer_that_never_reads_stdin_is_bounded() {
         let text = vec![b'x'; 4 << 20];
+        let timeout = Duration::from_millis(200);
         let start = Instant::now();
-        let ok = write_bounded(("sleep", &["5"]), &text, Duration::from_millis(200));
+        let ok = write_bounded(("sleep", &["300"]), &text, timeout);
         assert!(!ok);
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "took {:?}",
-            start.elapsed()
-        );
+        ended_at_the_timeout(start.elapsed(), timeout);
     }
 
     /// #1735: a writer that takes the text but never exits is ended at the timeout.
     #[cfg(unix)]
     #[test]
     fn a_writer_that_never_exits_is_bounded() {
+        let timeout = Duration::from_millis(200);
         let start = Instant::now();
         let ok = write_bounded(
-            ("sh", &["-c", "cat >/dev/null; sleep 5"]),
+            ("sh", &["-c", "cat >/dev/null; sleep 300"]),
             b"hello",
-            Duration::from_millis(200),
+            timeout,
         );
         assert!(!ok);
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "took {:?}",
-            start.elapsed()
-        );
+        ended_at_the_timeout(start.elapsed(), timeout);
     }
 
     /// A writer that takes the text and exits 0 succeeds, also with more text than the pipe holds.
     #[cfg(unix)]
     #[test]
     fn a_prompt_writer_takes_all_the_text() {
+        // The bound is a hang guard, not the product's 2 s `WRITE_TIMEOUT`: this test checks that all the
+        // text is taken and the status kept, and under load spawning `sh` and piping 1 MiB through `cat`
+        // can outlast 2 s (#2290). The timeout itself is checked by the two `..._is_bounded` tests above.
         let text = vec![b'x'; 1 << 20];
         assert!(write_bounded(
             ("sh", &["-c", "cat >/dev/null"]),
             &text,
-            WRITE_TIMEOUT
+            HANG_GUARD
         ));
-        assert!(!write_bounded(("false", &[]), b"x", WRITE_TIMEOUT));
+        assert!(!write_bounded(("false", &[]), b"x", HANG_GUARD));
     }
 
     /// #1735 (`RA-SEC-019`): a read past the cap is refused and the tool ended, not buffered without end.
     #[cfg(unix)]
     #[test]
     fn a_read_past_the_cap_yields_none() {
+        // `yes` never ends by itself, so only the cap can end the read before this timeout. It is far above
+        // the cap's normal end under any load, yet finite: a broken cap buffers `yes` until it, and the
+        // hang guard (60 s) could hold many GB.
+        const CAP_TIMEOUT: Duration = Duration::from_secs(10);
         let start = Instant::now();
-        assert_eq!(read_bounded(("yes", &[]), READ_TIMEOUT, 1000), None);
+        assert_eq!(read_bounded(("yes", &[]), CAP_TIMEOUT, 1000), None);
         assert!(
-            start.elapsed() < READ_TIMEOUT,
+            start.elapsed() < CAP_TIMEOUT,
             "the cap, not the clock, ended it"
         );
         let got = read_bounded(("printf", &["abc"]), READ_TIMEOUT, 3);
