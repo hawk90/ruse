@@ -191,7 +191,9 @@ remove it in the change that closes the gap (#891).
   coalesces or cancels parses yet (slice 5). Stale LSP replies are dropped by revision (INV-ASYNC-ORDER).
   v0 scope (D-079): "background work" is work the session starts that outlives the command that started it. Out of scope: process infrastructure (the signal watchdog, the child reaper), command-scoped
   helpers joined or abandoned before their command returns (the shell filter's feeder and reader in
-  `apps/tui/src/shell.rs`, the non-Unix clipboard reader), and `ruse ssh`'s probe.)*
+  `apps/tui/src/shell.rs`, the non-Unix clipboard reader), and `ruse ssh`'s probe. "No unregistered thread"
+  is gated by `apps/tui/tests/no_unregistered_threads.rs` (#2204): a `thread::spawn` or `thread::Builder`
+  outside `sched/` fails unless its file is on the test's allowlist, which names each site and why.)*
   All background work is owned by a central scheduler; user input and screen refresh
   always outrank background tasks; duplicate per-document index/parse requests are coalesced and superseded
   requests cancelled. *Guards:* SCHED-1/3/4/8. (D-079 settles the v0 pass order, ingest budget and lane bounds; per-owner budgets, fairness weights and deadlines stay open — D-018.)
