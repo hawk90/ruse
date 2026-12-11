@@ -1563,7 +1563,7 @@ related:
   (D-079) where possible.
 - **Rollout:** v0.2.13: slice 1 anchor generations across a reload and the `:e!` fold rule (#2074,
   ships alone); slice 2 lifecycle events, one prune pass, the `:bd` View leak (#945); slice 3 `BufferKind` (#945);
-  slice 4 id scopes and privacy (closes #973; its `WindowId` part moves to #2079); slice 5 live-only arenas (#973, or v0.2.14). v0.2.14: slice 6 anchor
+  slice 4 id scopes and privacy (closes #973; its `WindowId` part moves to #2079); slice 5 live-only arenas (#2186). v0.2.14: slice 6 anchor
   namespaces (#942); slice 7 `Cause` and the log chain (#949). Follow-ups: `:e!` undoable under `'undoreload'`;
   `:bdelete`/`:bunload` keep the number and unload.
 - **Amends:** D-075's wording (`Scratch` → `NoFile`; the retirement `Effect` → a drained list); INV-HANDLE; and

@@ -8,11 +8,12 @@
 //! arenas keyed by [`DocumentId`] / [`ViewId`]; a [`View`] only NAMES its Document by id, never a
 //! borrow, so "same buffer in N Views" is N Views naming one id — no interior mutability, no reference
 //! cycles (INV-DOC-VIEW / INV-HANDLE). A [`Window`] is a distinct layout slot naming a View, so
-//! Buffer ≠ View ≠ Window (#4). Retired slots become `None` holes; generational handles and slot
-//! compaction are post-MVP (a stale id resolves to a `None` hole — an assert, not silent aliasing).
+//! Buffer ≠ View ≠ Window (#4). The arenas hold live entries only, sorted by id (RFC-0040 R1, the
+//! `arena` module): ids are never reused, so a retired id finds no entry and resolves to `None` — an
+//! assert, not silent aliasing — and no walk pays for the objects retired before.
 //!
 //! **Editing (the swap-trick).** To run a command, the focused `(Document, View)` is swapped OUT of
-//! its arena slots into an [`EditorState`], the UNCHANGED `plan`/`commit`/`apply_command` pipeline
+//! its arena entries into an [`EditorState`], the UNCHANGED `plan`/`commit`/`apply_command` pipeline
 //! runs, and the pair is swapped back. Nothing else can reference the Document during that window (one
 //! command at a time, single-threaded; other Views hold only its id), so the move is sound and the
 //! single-window path stays byte-identical to F-007 step (a). The register store is editor-global
@@ -24,7 +25,7 @@
 //! (focus next), `C-w c` (close focused). The full recursive layout tree, tab pages, resize
 //! constraints, and the rest of the `C-w` family are deferred (docs/design/view-window-workspace.md).
 //!
-//! **Modules.** This file keeps the arenas and the swap-trick (`lend` → edit → `reclaim`, `with_view`,
+//! **Modules.** This file keeps the arenas (their type is `arena`) and the swap-trick (`lend` → edit → `reclaim`, `with_view`,
 //! `with_focused`, `apply`). Each child adds one `impl Workspace` block: `registers` (registers and the
 //! OS clipboard), `windows` (layout and focus), `view_state` (per-view cursor, scroll and mark state),
 //! `line_cmds` (the Ex line commands), `buffers` (the buffer list), `queries` (read-only text queries at
@@ -45,22 +46,25 @@ use crate::undo::UndoLimits;
 
 /// A handle to a [`View`] in the workspace arena (INV-HANDLE, D-081). Distinct from [`DocumentId`] (a
 /// buffer) so the type system keeps Buffer ≠ View (F-007 acceptance #4). **Scope: session.** Ids count
-/// from 1 and are never reused within a process, so a retired id resolves to `None` (a retired slot is a
-/// `None` hole), never to another View; no generation is needed. The field is private: only the
+/// from 1 and are never reused within a process, so a retired id resolves to `None` (its arena entry is
+/// gone), never to another View; no generation is needed. The field is private: only the
 /// workspace issues ids. **Never shown, persisted or sent** (ID-003, the `no_process_ids` scan).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ViewId(NonZeroU64);
 
 impl ViewId {
-    /// The id held by arena slot `slot` (0-based): the workspace issues `slot + 1`.
-    fn from_slot(slot: usize) -> ViewId {
-        let n = u64::try_from(slot).map_or(u64::MAX, |s| s.saturating_add(1));
-        ViewId(NonZeroU64::new(n).expect("slot + 1 is non-zero"))
+    /// The id of a workspace's first View.
+    const FIRST: ViewId = ViewId(NonZeroU64::MIN);
+
+    /// View number `n` as an id, whether or not it was issued: for the core's tests.
+    #[cfg(test)]
+    pub(crate) fn numbered(n: u64) -> ViewId {
+        ViewId(NonZeroU64::new(n).expect("view numbers start at 1"))
     }
 
-    /// The 0-based arena slot of this id.
-    fn slot(self) -> usize {
-        usize::try_from(self.0.get() - 1).unwrap_or(usize::MAX)
+    /// The id the workspace issues after this one (ids only grow, so the arena stays sorted by a push).
+    fn next(self) -> ViewId {
+        ViewId(self.0.checked_add(1).expect("2^64 views are never issued"))
     }
 }
 
@@ -113,20 +117,24 @@ pub struct BufferInfo {
 
 /// The container the frontend drives (F-007). See the module docs for ownership / editing / layout.
 pub struct Workspace {
-    /// Buffer arena; slot `i` holds buffer number `i + 1`. `None` = a retired buffer.
-    docs: Vec<Option<Document>>,
-    /// View arena; slot `i` holds the [`ViewId`] numbered `i + 1`. `None` = a retired view.
-    views: Vec<Option<View>>,
+    /// Buffer arena: the live buffers by id (RFC-0040 R1); a retired buffer has no entry.
+    docs: Arena<DocumentId, Document>,
+    /// View arena: the live Views by id; a retired View has no entry.
+    views: Arena<ViewId, View>,
+    /// The last buffer id issued; the next buffer gets the one after it, so no id is used twice.
+    last_doc: DocumentId,
+    /// The last View id issued.
+    last_view: ViewId,
     /// The flat MVP layout — the Windows in tile order.
     windows: Vec<Window>,
     /// How the flat window list tiles (last `:split`/`:vsplit` wins for the whole list, MVP).
     split: SplitDir,
     /// Index into [`Workspace::windows`] of the focused Window.
     focus: usize,
-    /// Per-buffer display name, parallel to `docs` (`None` = an unnamed/scratch buffer, shown as
-    /// `[No Name]`; `None` slot = a retired buffer). The name is a display label, not the on-disk path —
-    /// the frontend owns the path/format (this crate is IO-free).
-    names: Vec<Option<String>>,
+    /// The display name of each named live buffer (an unnamed/scratch buffer has no entry and shows as
+    /// `[No Name]`). The name is a display label, not the on-disk path — the frontend owns the
+    /// path/format (this crate is IO-free).
+    names: Arena<DocumentId, String>,
     /// The buffer list in `:ls`/`:bnext` order (the Listed buffers, view-window-workspace.md §8.1). A
     /// buffer joins on creation and leaves when retired; the order is stable so `:bn`/`:bp` are predictable.
     buffer_order: Vec<DocumentId>,
@@ -175,6 +183,7 @@ pub struct Workspace {
     lifecycle: Vec<Lifecycle>,
 }
 
+mod arena;
 mod buffers;
 mod lifecycle;
 mod line_cmds;
@@ -184,6 +193,7 @@ mod registers;
 mod view_state;
 mod windows;
 
+use arena::Arena;
 pub use lifecycle::{Lifecycle, Replace};
 pub use options::OptionLevel;
 use registers::pull_clipboard;
@@ -197,14 +207,16 @@ impl Workspace {
         let (doc, view) = EditorState::new(initial).into_parts();
         let id = doc.id();
         Workspace {
-            docs: vec![Some(doc)],
-            views: vec![Some(view)],
+            docs: Arena::with(id, doc),
+            views: Arena::with(ViewId::FIRST, view),
+            last_doc: id,
+            last_view: ViewId::FIRST,
             windows: vec![Window {
-                view: ViewId::from_slot(0),
+                view: ViewId::FIRST,
             }],
             split: SplitDir::Horizontal,
             focus: 0,
-            names: vec![None],
+            names: Arena::new(),
             buffer_order: vec![id],
             alt: None,
             defaults: ViewOptions::DEFAULT,
@@ -228,14 +240,12 @@ impl Workspace {
         // Every OTHER view of this document (the lent one is out of the arena) pins its marks and its
         // cursor, so an edit made through the lent view moves them too (#686), as nvim's `mark_adjust`
         // moves other windows' cursors and jumplists.
-        for (i, v) in self.views.iter().enumerate() {
-            let Some(v) = v.as_ref().filter(|v| v.doc() == doc.id()) else {
-                continue;
-            };
+        let did = doc.id();
+        for (vid, v) in self.views.iter().filter(|(_, v)| v.doc() == did) {
             let mut t = v.tracked();
             t.push(Tracked::line(Some(v.cursor()), LineGravity::Cursor));
             let at = doc.pin_tracked(&t);
-            self.pins.push((ViewId::from_slot(i), at..at + t.len()));
+            self.pins.push((vid, at..at + t.len()));
         }
         let mut st = EditorState::from_parts(doc, view);
         st.swap_registers(&mut self.registers);
@@ -254,7 +264,7 @@ impl Workspace {
     /// it are dropped at a buffer's next change.
     pub fn set_undo_limits(&mut self, limits: UndoLimits) {
         self.undo_limits = limits;
-        for d in self.docs.iter_mut().flatten() {
+        for d in self.docs.values_mut() {
             d.set_undo_limits(limits);
         }
     }
@@ -277,7 +287,7 @@ impl Workspace {
         let (mut doc, view) = st.into_parts();
         let pinned = doc.take_pinned();
         for (vid, range) in std::mem::take(&mut self.pins) {
-            let Some(v) = self.views[vid.slot()].as_mut() else {
+            let Some(v) = self.views.get_mut(vid) else {
                 continue;
             };
             let (cursor, marks) = pinned[range]
@@ -290,7 +300,7 @@ impl Workspace {
         (doc, view)
     }
 
-    /// The swap-trick in one place (#769): take view `vid` and its document out of their arena slots, lend
+    /// The swap-trick in one place (#769): take view `vid` and its document out of their arena entries, lend
     /// them to `f` as an [`EditorState`] (with the clipboard provider, for the `"+`/`"*` sync), then reclaim
     /// them and put them back. The only caller of [`Workspace::lend`] / [`Workspace::reclaim`], so no path
     /// can forget the register store or the other views' pinned marks.
@@ -299,9 +309,9 @@ impl Workspace {
         vid: ViewId,
         f: impl FnOnce(&mut EditorState, &mut dyn Clipboard) -> R,
     ) -> R {
-        let view = self.views[vid.slot()].take().expect("view live");
-        let slot = Self::doc_slot(view.doc());
-        let doc = self.docs[slot].take().expect("doc live");
+        let view = self.views.take(vid).expect("view live");
+        let did = view.doc();
+        let doc = self.docs.take(did).expect("doc live");
         let mut st = self.lend(doc, view);
         let out = f(&mut st, self.clipboard.as_mut());
         // PUSH the `"+`/`"*` mirror to the OS clipboard only when this call WROTE it (a `"+y`/`"+d`, or
@@ -312,8 +322,8 @@ impl Workspace {
             self.clipboard.set(st.registers().clipboard().text());
         }
         let (doc, view) = self.reclaim(st);
-        self.docs[slot] = Some(doc);
-        self.views[vid.slot()] = Some(view);
+        self.docs.put(did, doc);
+        self.views.put(vid, view);
         out
     }
 
@@ -351,24 +361,26 @@ impl Workspace {
         let mut view = View::fresh(doc);
         view.set_options(self.defaults.clone());
         view.set_window_options(self.window_defaults.clone());
-        self.views.push(Some(view));
-        ViewId::from_slot(self.views.len() - 1)
+        self.insert_view(view)
     }
 
-    /// The arena slot index for a `DocumentId` (ids are 1-based, assigned monotonically, never reused).
-    fn doc_slot(id: DocumentId) -> usize {
-        id.slot()
+    /// Add `view` to the arena under a new id and return it.
+    fn insert_view(&mut self, view: View) -> ViewId {
+        let id = self.last_view.next();
+        self.last_view = id;
+        self.views.insert(id, view);
+        id
     }
 
-    /// The View window `i` shows, mutably (`None` for a retired slot). Panics on an `i` past the
+    /// The View window `i` shows, mutably (`None` for a retired View). Panics on an `i` past the
     /// window list, as indexing `windows` does.
     fn window_view_mut(&mut self, i: usize) -> Option<&mut View> {
         let vid = self.windows[i].view;
-        self.views[vid.slot()].as_mut()
+        self.views.get_mut(vid)
     }
 
     /// Run a command against the FOCUSED Window (the swap-trick — see the module docs). Swaps the
-    /// focused `(Document, View)` out of their arena slots into an [`EditorState`], runs the unchanged
+    /// focused `(Document, View)` out of their arena entries into an [`EditorState`], runs the unchanged
     /// `apply_command` pipeline, swaps them back, and returns the [`Effect`]s for the frontend.
     pub fn apply(&mut self, cmd: &Command) -> Vec<Effect> {
         let vid = self.windows[self.focus].view;
@@ -402,41 +414,37 @@ impl Workspace {
 
     /// The invariant walker over the whole editor state (#906): every buffer and every view by
     /// [`Document::assert_invariants`] and [`View::assert_invariants`], plus the workspace's own rules —
-    /// buffer slot `i` holds buffer number `i + 1` (so no id is used twice), every window shows a live view
-    /// of a live buffer and no two windows share a view, focus names a window, the buffer list holds each
-    /// live buffer once, the alternate buffer is live, and no positions stay pinned between commands.
+    /// each arena holds live entries only, in id order, none lent out, none past the last id issued (so no
+    /// id is used twice), every name names a live buffer, every window shows a live view of a live buffer
+    /// and no two windows share a view, focus names a window, the buffer list holds each live buffer
+    /// once, the alternate buffer is live, and no positions stay pinned between commands.
     /// The flat MVP layout has no tree, so there is no cycle to look for. Panics on the first broken
     /// rule; property and fuzz tests call it after every step.
     pub fn assert_invariants(&self) {
-        assert_eq!(
-            self.names.len(),
-            self.docs.len(),
-            "a buffer slot lost its name"
-        );
-        for (i, d) in self.docs.iter().enumerate() {
-            if let Some(d) = d {
-                assert_eq!(
-                    d.id(),
-                    DocumentId::from_slot(i),
-                    "buffer slot {i} holds another id"
-                );
-                d.assert_invariants();
-            }
+        self.docs.assert_at_rest("buffer");
+        self.views.assert_at_rest("view");
+        self.names.assert_at_rest("name");
+        for (id, d) in self.docs.iter() {
+            assert_eq!(d.id(), id, "buffer entry {id:?} holds another id");
+            assert!(id <= self.last_doc, "{id:?} was never issued");
+            d.assert_invariants();
         }
-        for (i, v) in self.views.iter().enumerate() {
-            if let Some(v) = v {
-                let d = self
-                    .document(v.doc())
-                    .unwrap_or_else(|| panic!("view {i} shows retired buffer {:?}", v.doc()));
-                v.assert_invariants(d.bytes());
-            }
+        for (id, v) in self.views.iter() {
+            assert!(id <= self.last_view, "{id:?} was never issued");
+            let d = self
+                .document(v.doc())
+                .unwrap_or_else(|| panic!("view {id:?} shows retired buffer {:?}", v.doc()));
+            v.assert_invariants(d.bytes());
+        }
+        for (id, _) in self.names.iter() {
+            assert!(self.doc_is_live(id), "retired {id:?} keeps a name");
         }
         assert!(!self.windows.is_empty(), "no window");
         assert!(self.focus < self.windows.len(), "focus past the windows");
         let mut shown = std::collections::HashSet::new();
         for w in &self.windows {
             assert!(
-                self.views.get(w.view.slot()).is_some_and(Option::is_some),
+                self.views.get(w.view).is_some(),
                 "a window shows retired view {:?}",
                 w.view
             );
@@ -452,7 +460,7 @@ impl Workspace {
         }
         assert_eq!(
             listed.len(),
-            self.docs.iter().flatten().count(),
+            self.docs.values().count(),
             "a live buffer is not listed"
         );
         if let Some(a) = self.alt {
@@ -462,7 +470,7 @@ impl Workspace {
             self.pins.is_empty(),
             "positions left pinned after a command"
         );
-        for d in self.docs.iter().flatten() {
+        for d in self.docs.values() {
             assert!(
                 d.pinned_is_empty(),
                 "{:?} still carries pinned positions",

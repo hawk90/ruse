@@ -44,8 +44,8 @@ remove it in the change that closes the gap (#891).
   *Guards:* CORE-2/3.
 - **INV-HANDLE** — *(PARTLY ENFORCED — `DocumentId` (`crates/core/src/document.rs`) and `ViewId`
   (`crates/core/src/workspace/mod.rs`) count from 1 and are never reused, with private fields and declared
-  scopes (D-081 slice 4, #973): a retired one resolves to `None`, and a typed buffer number becomes an id only
-  through `Workspace::buffer`. `AnchorId` is generation-checked (`crates/core/src/anchor.rs`), and its
+  scopes (D-081 slice 4, #973): a retired one resolves to `None` (the arenas hold live entries only, slice 5,
+  #2186), and a typed buffer number becomes an id only through `Workspace::buffer`. `AnchorId` is generation-checked (`crates/core/src/anchor.rs`), and its
   generations survive `Document::replacing` (slice 1, #2198), so an id from before `:e!` or a terminal snapshot
   never resolves after it. The `no_process_ids` scan (`apps/tui/tests/no_process_ids.rs`) keeps these ids out
   of the journal, trace, LSP and remote code (ID-003). Not yet: windows are addressed by their index in the

@@ -7,9 +7,7 @@ impl Workspace {
     /// The focused buffer, mutably — for a durable save to `mark_saved()` after writing to disk.
     pub fn focused_doc_mut(&mut self) -> &mut Document {
         let did = self.focused_buffer();
-        self.docs[Self::doc_slot(did)]
-            .as_mut()
-            .expect("focused doc live")
+        self.docs.get_mut(did).expect("focused doc live")
     }
 
     /// Make `id` the alternate buffer (`None` clears it), as `:keepalt` restores it (#609).
@@ -19,18 +17,22 @@ impl Workspace {
 
     /// Name (or rename) buffer `id`; a retired id is ignored (`:cd` renames every buffer, #610).
     pub fn set_buffer_name(&mut self, id: DocumentId, name: impl Into<String>) {
-        if let Some(slot) = self.names.get_mut(Self::doc_slot(id)) {
-            *slot = Some(name.into());
+        if !self.doc_is_live(id) {
+            return;
+        }
+        let name = name.into();
+        match self.names.get_mut(id) {
+            Some(n) => *n = name,
+            None => self.names.insert(id, name),
         }
     }
 
     /// Remove the FOCUSED buffer's name (`:0file`, #610).
     pub fn clear_focused_buffer_name(&mut self) {
-        let slot = Self::doc_slot(self.focused_buffer());
-        self.names[slot] = None;
+        self.names.remove(self.focused_buffer());
     }
 
-    /// Whether a `DocumentId` still has a live buffer slot (for tests / retirement assertions).
+    /// Whether a `DocumentId` still names a live buffer (for tests / retirement assertions).
     #[must_use]
     pub fn doc_is_live(&self, id: DocumentId) -> bool {
         self.document(id).is_some()
@@ -41,41 +43,34 @@ impl Workspace {
     /// a typed number into a [`DocumentId`] (RFC-0040 R1, D-081).
     #[must_use]
     pub fn buffer(&self, n: u64) -> Option<DocumentId> {
-        let slot = usize::try_from(n.checked_sub(1)?).ok()?;
-        self.docs.get(slot)?.as_ref().map(Document::id)
+        let id = DocumentId::from_number(n)?;
+        self.docs.get(id).map(Document::id)
     }
 
-    /// The document of buffer `id`, or `None` for a retired slot. Read-only, so a frontend can observe an
+    /// The document of buffer `id`, or `None` for a retired buffer. Read-only, so a frontend can observe an
     /// unfocused buffer (e.g. to journal its unsaved bytes) without focusing it.
     #[must_use]
     pub fn document(&self, id: DocumentId) -> Option<&Document> {
-        let slot = id.slot();
-        self.docs.get(slot).and_then(Option::as_ref)
+        self.docs.get(id)
     }
 
     /// The buffer `id`, mutably, or `None` if it is not live (an undo block or anchor owner that outlived
     /// a buffer switch).
     pub fn document_mut(&mut self, id: DocumentId) -> Option<&mut Document> {
-        let slot = id.slot();
-        self.docs.get_mut(slot).and_then(Option::as_mut)
+        self.docs.get_mut(id)
     }
 
     /// The `DocumentId` of the buffer the FOCUSED window currently shows.
     #[must_use]
     pub fn focused_buffer(&self) -> DocumentId {
         let vid = self.windows[self.focus].view;
-        self.views[vid.slot()]
-            .as_ref()
-            .expect("focused view live")
-            .doc()
+        self.views.get(vid).expect("focused view live").doc()
     }
 
-    /// The display name of buffer `id` (`None` for an unnamed/scratch buffer, or a retired slot).
+    /// The display name of buffer `id` (`None` for an unnamed/scratch buffer, or a retired one).
     #[must_use]
     pub fn buffer_name(&self, id: DocumentId) -> Option<&str> {
-        self.names
-            .get(Self::doc_slot(id))
-            .and_then(|n| n.as_deref())
+        self.names.get(id).map(String::as_str)
     }
 
     /// The alternate buffer (`#`), if one is set and still live.
@@ -87,8 +82,8 @@ impl Workspace {
     /// Name (or rename) the FOCUSED buffer — the frontend calls this to label the initial buffer with its
     /// file path, and to name a buffer when it gains a file.
     pub fn set_focused_buffer_name(&mut self, name: impl Into<String>) {
-        let slot = Self::doc_slot(self.focused_buffer());
-        self.names[slot] = Some(name.into());
+        let id = self.focused_buffer();
+        self.set_buffer_name(id, name);
     }
 
     /// Replace the focused buffer's contents with `bytes` (Vim `:e!` reload from disk): a fresh, saved
@@ -97,9 +92,8 @@ impl Workspace {
     /// [`Lifecycle::Replaced`] with [`Replace::Reload`].
     pub fn reload_focused(&mut self, bytes: impl Into<Vec<u8>>) {
         let id = self.focused_buffer();
-        let slot = Self::doc_slot(id);
         // The focused buffer is live (`assert_invariants`: every window shows a live buffer).
-        let prev = self.docs[slot].take().expect("the focused buffer is live");
+        let prev = self.docs.take(id).expect("the focused buffer is live");
         let modifiable = prev.is_modifiable();
         // Its anchors are retired with the old text: an old id never resolves to a new anchor (#2074).
         let mut doc = Document::replacing(prev, bytes);
@@ -107,12 +101,12 @@ impl Workspace {
         doc.mark_saved();
         doc.set_modifiable(modifiable);
         // Every other view of the buffer keeps its place, clamped into the new text (#686, #687).
-        for v in self.views.iter_mut().flatten().filter(|v| v.doc() == id) {
+        for v in self.views.values_mut().filter(|v| v.doc() == id) {
             let c = crate::motion::snap(doc.bytes(), v.cursor().0);
             v.set_cursor(BytePos(c));
             v.snap_offsets(doc.bytes());
         }
-        self.docs[slot] = Some(doc);
+        self.docs.put(id, doc);
         self.lifecycle.push(Lifecycle::Replaced {
             doc: id,
             reason: Replace::Reload,
@@ -138,15 +132,13 @@ impl Workspace {
         if !self.doc_is_live(id) {
             return false;
         }
-        let slot = Self::doc_slot(id);
-        let old = self.docs[slot].take().expect("live doc");
+        let old = self.docs.take(id).expect("live doc");
         // Each view's cursor line and column in the old text, read before the old Document is consumed.
         let old_b = old.bytes();
         let old_last = line_count(old_b).saturating_sub(1);
         let places: Vec<(usize, usize)> = self
             .views
-            .iter()
-            .flatten()
+            .values()
             .filter(|v| v.doc() == id)
             .map(|v| {
                 let at = v.cursor().0.min(old_b.len());
@@ -162,7 +154,7 @@ impl Workspace {
         doc.set_modifiable(modifiable);
         let new_b = doc.bytes();
         let new_last = line_count(new_b).saturating_sub(1);
-        let views = self.views.iter_mut().flatten().filter(|v| v.doc() == id);
+        let views = self.views.values_mut().filter(|v| v.doc() == id);
         for (v, (line, col)) in views.zip(places) {
             let line = if follow_end && line == old_last {
                 new_last
@@ -184,7 +176,7 @@ impl Workspace {
             v.set_cursor(BytePos(crate::motion::snap(new_b, pos)));
             v.snap_offsets(new_b);
         }
-        self.docs[slot] = Some(doc);
+        self.docs.put(id, doc);
         self.lifecycle.push(Lifecycle::Replaced {
             doc: id,
             reason: Replace::Snapshot,
@@ -214,9 +206,8 @@ impl Workspace {
                 None => false,
             }
         };
-        let slot = Self::doc_slot(id);
-        if let Some(doc) = self.docs[slot].as_ref() {
-            for v in self.views.iter_mut().flatten().filter(|v| v.doc() == id) {
+        if let Some(doc) = self.docs.get(id) {
+            for v in self.views.values_mut().filter(|v| v.doc() == id) {
                 let c = crate::motion::snap(doc.bytes(), v.cursor().0);
                 v.set_cursor(BytePos(c));
                 v.snap_offsets(doc.bytes());
@@ -239,18 +230,18 @@ impl Workspace {
         bytes: impl Into<Vec<u8>>,
         name: Option<String>,
     ) -> DocumentId {
-        let id = DocumentId::from_slot(self.docs.len());
-        // Stability §1: a duplicate DocumentId is an invariant violation, not an error.
-        debug_assert!(
-            self.docs.iter().flatten().all(|d| d.id() != id),
-            "duplicate {id:?}"
-        );
+        // Ids only grow, so a new id is past every live one (stability §1: a duplicate DocumentId is an
+        // invariant violation, not an error; `assert_invariants` checks the order).
+        let id = self.last_doc.next();
+        self.last_doc = id;
         let mut doc = Document::new(id, bytes);
         doc.set_kind(kind);
         doc.set_undo_limits(self.undo_limits);
         doc.mark_saved();
-        self.docs.push(Some(doc));
-        self.names.push(name);
+        self.docs.insert(id, doc);
+        if let Some(name) = name {
+            self.names.insert(id, name);
+        }
         self.push_view(id);
         self.buffer_order.push(id);
         id
@@ -266,19 +257,17 @@ impl Workspace {
                 .enumerate()
                 .any(|(i, w)| i != win && w.view == vid)
         };
-        let reusable = self.views.iter().enumerate().find_map(|(i, v)| {
-            let vid = ViewId::from_slot(i);
-            match v {
-                Some(view) if view.doc() == id && !shown_elsewhere(self, vid) => Some(vid),
-                _ => None,
-            }
-        });
+        let reusable = self
+            .views
+            .iter()
+            .find(|&(vid, view)| view.doc() == id && !shown_elsewhere(self, vid))
+            .map(|(vid, _)| vid);
         reusable.unwrap_or_else(|| {
             // A buffer new to this window keeps the window's display options (nvim's window-local
             // options stay with the window across `:edit` / `:buffer`).
             let opts = self.pane(win).view.window_options().clone();
             let vid = self.push_view(id);
-            if let Some(v) = self.views[vid.slot()].as_mut() {
+            if let Some(v) = self.views.get_mut(vid) {
                 v.set_window_options(opts);
             }
             vid
@@ -317,9 +306,7 @@ impl Workspace {
                     .map_or_else(|| "[No Name]".to_string(), str::to_string),
                 current: id == current,
                 alt: Some(id) == alt,
-                modified: self.docs[Self::doc_slot(id)]
-                    .as_ref()
-                    .is_some_and(Document::is_modified),
+                modified: self.docs.get(id).is_some_and(Document::is_modified),
             })
             .collect()
     }
@@ -336,7 +323,7 @@ impl Workspace {
         let view = if focused.view.doc() == id {
             Some(focused.view)
         } else {
-            self.views.iter().flatten().find(|v| v.doc() == id)
+            self.views.values().find(|v| v.doc() == id)
         };
         view.map_or(0, |v| crate::pos::line_of(doc.bytes(), v.cursor()) + 1)
     }
@@ -395,23 +382,24 @@ impl Workspace {
         // `focus_buffer` does, so a `:bd` leaves no View behind (RFC-0040 P16, RFC-0037's C2).
         for i in 0..self.windows.len() {
             let vid = self.windows[i].view;
-            if self.views[vid.slot()].as_ref().map(View::doc) == Some(id) {
+            if self.views.get(vid).map(View::doc) == Some(id) {
                 let nv = self.view_for_buffer(i, replacement);
                 self.windows[i].view = nv;
             }
         }
         // Retire every View that named `id`, then the buffer itself.
-        let dead: Vec<ViewId> = (0..self.views.len())
-            .map(ViewId::from_slot)
-            .filter(|v| self.views[v.slot()].as_ref().map(View::doc) == Some(id))
+        let dead: Vec<ViewId> = self
+            .views
+            .iter()
+            .filter(|(_, v)| v.doc() == id)
+            .map(|(vid, _)| vid)
             .collect();
         for v in dead {
             self.retire_view(v);
         }
         self.lifecycle.push(Lifecycle::BufferWiped(id));
-        let slot = Self::doc_slot(id);
-        self.docs[slot] = None;
-        self.names[slot] = None;
+        self.docs.remove(id);
+        self.names.remove(id);
         self.buffer_order.retain(|&b| b != id);
         if self.alt == Some(id) {
             self.alt = None;

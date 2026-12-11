@@ -38,9 +38,9 @@ impl Workspace {
         std::mem::take(&mut self.lifecycle)
     }
 
-    /// Retire View `id`: free its slot and record it.
+    /// Retire View `id`: remove its arena entry and record it.
     pub(super) fn retire_view(&mut self, id: ViewId) {
-        self.views[id.slot()] = None;
+        self.views.remove(id);
         self.lifecycle.push(Lifecycle::ViewRetired(id));
     }
 }
