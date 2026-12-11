@@ -819,7 +819,7 @@ transformation pipeline stays dumpable (§3.2).
   is a tracked debt, not a silent skip. The list is machine-checked; see "Test quarantine" below.
 - **Integer overflow is a bug in every profile.** Release builds wrap silently (no `overflow-checks`), so
   arithmetic on user-sized inputs (counts, columns, offsets) saturates or checks explicitly rather than
-  relying on the debug-only panic; the suite also runs under `--release` on `main`/weekly (`rust-release`,
+  relying on the debug-only panic; the suite also runs under `--release` on Rust PRs, `main` and weekly (`rust-release`,
   [ci-cd-and-release.md §1](ci-cd-and-release.md), #899).
 - **Golden/protocol payloads are frozen once published** — a changed byte is a signal, reviewed as a
   breaking change, not silently re-recorded.

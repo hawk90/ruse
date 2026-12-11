@@ -39,9 +39,11 @@ The workflow set, triggers and required checks are listed in
 
 ### Release-profile tests (#899)
 Shipped binaries are built with `[profile.release]`, so the suite also runs under it: the advisory
-`rust-release` job in `ci.yml` runs `cargo test --workspace --release` on push to `main`, weekly and on
-`workflow_dispatch` — never on a PR, and never a required check (a release-only failure is fixed forward
-on `main`, not used to block unrelated PRs). Release keeps Cargo's default **`overflow-checks = false`** for
+`rust-release` job in `ci.yml` runs `cargo test --workspace --release` on push to `main`, weekly, on
+`workflow_dispatch`, and on a PR whose diff is Rust-relevant (#2265). It is never a required check. A PR
+that breaks it waits ([github-workflow.md §6](github-workflow.md)); a failure that is already on `main` does
+not hold unrelated PRs back — its fix merges next. Until #2265 it ran only off PRs, and a debug-only test
+kept `main` red from #2216 to #2262 while every PR was green. Release keeps Cargo's default **`overflow-checks = false`** for
 now, so this job is what exercises the wrapping arithmetic that ships. Turning the checks on (a panic then
 triggers the journal rescue of every dirty buffer, #1054, instead of a silent wrap) was measured in #899 and
 held back: it costs ~4% on `highlight_incremental` at 100–1000 lines, above the 3% bar for a per-keystroke

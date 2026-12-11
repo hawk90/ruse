@@ -130,6 +130,12 @@ The repository Wiki is disabled (D-035).
     PR, wait for the re-run to pass before merging.
 
   `timeout-minutes` stays at 15 (the longest passing run took 12 min 52 s).
+- `rust-release` (`cargo test --workspace --release`) is **not** a required check either. It runs on push to
+  `main`, weekly, on demand, and on every PR whose diff the `rust` job finds Rust-relevant (#2265). A merge of
+  such a PR waits for it to pass, because neither `rust` nor the local `verify --full` builds the release
+  profile: from #2216 to #2262 a debug-only test kept `main` red on it while every PR was green. If the same
+  failure is already on `main`, it does not hold the PR back; the fix merges next, as for `security.yml` below.
+  A `cancelled` run is read as for `rust-macos` above.
 - A red `security` workflow (`security.yml`, the rustsec `advisory` job) on `main` does not block merges: it is
   diff-independent, since a new advisory in the database turns it red with no change in the repository (2026-12-07
   09:31-11:45 UTC, 11 merges, until #2130). Instead the advisory fix merges next, ahead of the queue.
