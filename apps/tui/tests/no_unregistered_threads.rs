@@ -61,12 +61,6 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "the LSP writer: a lane of RFC-0038 slice 2 (#968), still started with a bare \
          `thread::spawn`; a follow-up moves the spawn under `sched/`",
     ),
-    (
-        "apps/tui/src/persist/journal/writer.rs",
-        1,
-        "the journal base hash: becomes the worker pool's first job in RFC-0038 slice 3 (#968), \
-         which drops this entry",
-    ),
 ];
 
 /// The scheduler's own sources, where threads are registered by construction.

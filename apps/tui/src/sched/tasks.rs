@@ -3,11 +3,14 @@
 //! revision its result is computed against, and a cancel token. The first kind is an LSP request: opened
 //! when it is sent, ended when its reply (a result or an error) arrives, cancelled when its document is
 //! wiped. A cancelled request still runs on the server until slice 4 sends `$/cancelRequest`; its reply is
-//! then dropped by the reply freshness checks, as before.
+//! then dropped by the reply freshness checks, as before. The second kind (slice 3) is a worker-pool job,
+//! the journal's base hash: opened when it is submitted, ended when the loop drains its result, cancelled
+//! when its document is wiped (the worker skips it if it has not started).
 
 use super::{BTreeMap, CancelToken, DocumentId, Revision};
 
-/// A task's id: never reused in the session.
+/// A task's id: never reused within its [`Tasks`] registry. There are two (the LSP coordinator's requests
+/// and the scheduler's pool jobs), each numbering from 1, so an id names a task only with its registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct TaskId(u64);
 
@@ -20,6 +23,8 @@ pub(crate) enum TaskKind {
         request: i64,
         method: String,
     },
+    /// A worker-pool job: the SHA-256 of a large document's base text for its journal (RFC-0023 §5).
+    JournalHash,
 }
 
 impl TaskKind {
@@ -27,6 +32,7 @@ impl TaskKind {
     pub(crate) fn label(&self) -> String {
         match self {
             TaskKind::LspRequest { method, .. } => format!("lsp {method}"),
+            TaskKind::JournalHash => "journal hash".to_string(),
         }
     }
 }
@@ -78,6 +84,11 @@ impl Tasks {
         id
     }
 
+    /// Task `id`'s cancel token, while it is in flight (a pool job checks it before it starts).
+    pub(crate) fn token(&self, id: TaskId) -> Option<CancelToken> {
+        self.live.get(&id).map(|r| r.cancel.clone())
+    }
+
     /// The task ended with a result (or an error): it leaves the inventory.
     pub(crate) fn finish(&mut self, id: TaskId) -> Option<TaskRecord> {
         let record = self.live.remove(&id)?;
@@ -93,7 +104,7 @@ impl Tasks {
                 request: q,
                 ..
             } if s == server && *q == request => Some(r.id),
-            TaskKind::LspRequest { .. } => None,
+            TaskKind::LspRequest { .. } | TaskKind::JournalHash => None,
         })
     }
 

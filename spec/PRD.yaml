@@ -1360,7 +1360,8 @@ features:
     # language-server reply kind with its freshness counts (current, shown behind, rebased, dropped stale).
     # #968 (RFC-0038 slice 2): a scheduler section: how the loop is woken (WARN under RUSE_SCHED=tick), one
     # row per lane (overflow policy, bound, bytes queued in a language server's lanes) and the tasks in
-    # flight (LSP requests by kind, how many ended done or cancelled).
+    # flight (LSP requests by kind, how many ended done or cancelled). Slice 3: a pool row (the worker,
+    # started by the first job; jobs in flight; results dropped as stale); pool jobs join the tasks row.
 
   F-022:
     title: Command traces & deterministic replay

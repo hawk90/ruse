@@ -2,46 +2,39 @@
 
 use std::io::Write;
 
+use crate::sched::{Output, Scheduler, TaskId, TaskKind};
+
 use super::{
     canonical, claim, discard_file, fs, header, io, make_private_dir, now_ms, open_regular,
     path_bytes, rj01, whole, write_private, Arc, Base, ChangeDrain, Document, Duration, FileFormat,
-    Instant, Journals, OpenOptions, Path, PathBuf, COMPACT_AFTER, HASH_POLL, IDLE, PENDING_CAP,
-    SYNC_EVERY,
+    Instant, Journals, OpenOptions, Path, PathBuf, COMPACT_AFTER, IDLE, PENDING_CAP, SYNC_EVERY,
 };
 
 /// The SHA-256 of a large document's base text (RFC-0023 §5), computed off the input path (#1203): about
-/// 100 ms for 33 MiB, which the first keystroke would otherwise wait for.
+/// 100 ms for 33 MiB, which the first keystroke would otherwise wait for. The session runs it as a job on
+/// the scheduler's worker pool (RFC-0038 slice 3, [`Writer::submit_hash`]) and hands the result back when
+/// the loop drains it ([`Writer::hash_done`]). A writer no session drives (a test) hashes inline when it
+/// must write.
 #[derive(Debug)]
 enum BaseHash {
     Ready([u8; 32]),
-    Running(std::thread::JoinHandle<[u8; 32]>),
+    /// Not submitted yet.
+    Wanted,
+    /// Running as this pool task.
+    Running(TaskId),
 }
 
 impl BaseHash {
-    /// Start hashing `text` on a thread of its own; inline when no thread can be started.
-    fn start(text: Arc<Vec<u8>>) -> BaseHash {
-        let t = Arc::clone(&text);
-        match std::thread::Builder::new()
-            .name("ruse-journal-hash".into())
-            .spawn(move || rj01::sha256(&t))
-        {
-            Ok(h) => BaseHash::Running(h),
-            Err(_) => BaseHash::Ready(rj01::sha256(&text)),
-        }
-    }
-
     fn is_ready(&self) -> bool {
-        match self {
-            BaseHash::Ready(_) => true,
-            BaseHash::Running(h) => h.is_finished(),
-        }
+        matches!(self, BaseHash::Ready(_))
     }
 
-    /// The hash, waiting for the thread if it is still running.
-    fn wait(&mut self, text: &[u8]) -> [u8; 32] {
-        let h = match std::mem::replace(self, BaseHash::Ready([0; 32])) {
-            BaseHash::Ready(h) => h,
-            BaseHash::Running(t) => t.join().unwrap_or_else(|_| rj01::sha256(text)),
+    /// The hash; computed inline if it has not come back (a risky operation's flush waits for the pool
+    /// task first, so this is a writer no session drives, or a pool that lost its worker).
+    fn get(&mut self, text: &[u8]) -> [u8; 32] {
+        let h = match self {
+            BaseHash::Ready(h) => *h,
+            BaseHash::Wanted | BaseHash::Running(_) => rj01::sha256(text),
         };
         *self = BaseHash::Ready(h);
         h
@@ -229,7 +222,7 @@ impl Writer {
             {
                 // Hash a large text now, off the input path, for the journal its first change starts.
                 self.hashing = Some(HeldHeader {
-                    hash: BaseHash::start(Arc::clone(&text)),
+                    hash: BaseHash::Wanted,
                     base: Arc::clone(&text),
                     fmt: self.fmt,
                 });
@@ -305,7 +298,7 @@ impl Writer {
             self.held = Some(match self.hashing.take() {
                 Some(h) if Arc::ptr_eq(&h.base, &base) && h.fmt == fmt => h,
                 _ => HeldHeader {
-                    hash: BaseHash::start(Arc::clone(&base)),
+                    hash: BaseHash::Wanted,
                     base,
                     fmt,
                 },
@@ -336,6 +329,50 @@ impl Writer {
             && (self.rewrite || self.held.is_some() || !self.pending.is_empty())
     }
 
+    /// Run the wanted base hash, if any, as a job on `sched`'s worker pool for `doc` (RFC-0038 slice 3,
+    /// B6); inline when the pool refuses it. The session calls this after [`Writer::absorb`], and hands
+    /// the result back through [`Writer::hash_done`] when the loop drains it.
+    pub(crate) fn submit_hash(&mut self, sched: &mut Scheduler, doc: &Document) {
+        let Some(h) = self.wanted_mut() else {
+            return;
+        };
+        let text = Arc::clone(&h.base);
+        let work = Box::new(move || Output::JournalHash(rj01::sha256(&text)));
+        h.hash = match sched.submit(TaskKind::JournalHash, doc.id(), doc.revision(), work) {
+            Some(task) => BaseHash::Running(task),
+            None => BaseHash::Ready(rj01::sha256(&h.base)),
+        };
+    }
+
+    fn wanted_mut(&mut self) -> Option<&mut HeldHeader> {
+        [self.held.as_mut(), self.hashing.as_mut()]
+            .into_iter()
+            .flatten()
+            .find(|h| matches!(h.hash, BaseHash::Wanted))
+    }
+
+    /// Pool task `task` came back with `hash` (`None`: its worker died first, so it is computed here).
+    /// Whether this writer was waiting for it; `false` for a task whose text it has since let go.
+    pub(crate) fn hash_done(&mut self, task: TaskId, hash: Option<[u8; 32]>) -> bool {
+        let Some(h) = [self.held.as_mut(), self.hashing.as_mut()]
+            .into_iter()
+            .flatten()
+            .find(|h| matches!(h.hash, BaseHash::Running(t) if t == task))
+        else {
+            return false;
+        };
+        h.hash = BaseHash::Ready(hash.unwrap_or_else(|| rj01::sha256(&h.base)));
+        true
+    }
+
+    /// The pool task a flush of this writer would wait for: a fresh large journal's base hash.
+    pub(crate) fn awaited_hash(&self) -> Option<TaskId> {
+        match self.held.as_ref()?.hash {
+            BaseHash::Running(task) if self.unsynced() && !self.rewrite => Some(task),
+            _ => None,
+        }
+    }
+
     /// Whether a large document's journal still waits for its base hash.
     fn hash_running(&self) -> bool {
         !self.rewrite && self.held.as_ref().is_some_and(|h| !h.hash.is_ready())
@@ -359,19 +396,16 @@ impl Writer {
                     .is_none_or(|t| now.saturating_duration_since(t) >= IDLE))
     }
 
-    /// How long until [`Writer::due`] turns true with no further change; `None` when nothing waits.
+    /// How long until [`Writer::due`] turns true with no further change; `None` when nothing waits, or
+    /// while the base hash runs: its result wakes the loop (RFC-0038 slice 3), and the next frame asks
+    /// again.
     pub fn wake_in(&self, now: Instant) -> Option<Duration> {
-        if !self.unsynced() {
+        if !self.unsynced() || self.hash_running() {
             return None;
         }
-        let wait = self.last_change.map_or(Duration::ZERO, |t| {
+        Some(self.last_change.map_or(Duration::ZERO, |t| {
             IDLE.saturating_sub(now.saturating_duration_since(t))
-        });
-        Some(if self.hash_running() {
-            wait.max(HASH_POLL)
-        } else {
-            wait
-        })
+        }))
     }
 
     /// Write the pending records and a Marker, then `fdatasync`. On failure the records stay pending and
@@ -440,7 +474,7 @@ impl Writer {
         }
         if let Some(held) = self.held.as_mut() {
             // A large document's fresh journal: its Header and `DiskBase` first, then the records.
-            let hash = held.hash.wait(&held.base);
+            let hash = held.hash.get(&held.base);
             let base = Base::Disk {
                 len: held.base.len() as u64,
                 sha256: hash,

@@ -504,6 +504,7 @@ impl Session {
     /// with its server (the coordinator owns it). Then one pass's ingest (RFC-0038, [`ingest_lanes`]):
     /// pending PTY output into the VT grids and the servers' messages (diagnostics + response dispatch),
     /// within the shared budget, so they paint this frame; deferred edits/refs are applied after render.
+    /// Last, the worker pool's results (slice 3), in `seq` order.
     fn ingest_pass(&mut self, doc: &ruse_core::DocumentSnapshot, rects: &[Rect]) {
         #[cfg(unix)]
         resize_terminals(&mut self.terminals, &self.ed.ws, rects);
@@ -528,6 +529,10 @@ impl Session {
         #[cfg(not(unix))]
         ingest_lanes(&mut self.sched, Some(lsp));
         self.lsp.end_pass(&self.ed.ws, &self.ed.files, doc, pass);
+        // The worker pool's results, in `seq` order (RFC-0038 slice 3), after the lanes: the wake flag
+        // was cleared before them, so a result queued since wakes the loop again.
+        let done = self.sched.completions();
+        super::disk_watch::apply_completions(done, &mut self.journal_writers);
     }
 
     /// Fill each window's `virt_rows` and `conceal`: the `(after_line, rows)` of the image blocks its

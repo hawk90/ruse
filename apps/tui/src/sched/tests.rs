@@ -406,3 +406,172 @@ fn a_task_ends_with_its_reply_or_its_document() {
     assert_eq!(t.running().count(), 0);
     assert_eq!(t.ended(), (1, 2));
 }
+
+/// A pool job that returns `n` as its hash's first byte once `gate` lets it (at once with no gate).
+fn job(n: u8, gate: Option<std::sync::mpsc::Receiver<()>>) -> Box<dyn FnOnce() -> Output + Send> {
+    Box::new(move || {
+        if let Some(g) = gate {
+            let _ = g.recv();
+        }
+        hash(n).unwrap()
+    })
+}
+
+/// `n` as [`job`] returns it.
+fn hash(n: u8) -> Option<Output> {
+    let mut h = [0; 32];
+    h[0] = n;
+    Some(Output::JournalHash(h))
+}
+
+/// RFC-0038 slice 3 (B6): the pool's one worker starts on the first job, not before, and runs every later
+/// job too; each result ends its task, comes back in submission order, and wakes the loop.
+#[test]
+fn the_pool_starts_one_worker_on_the_first_job_and_drains_in_order() {
+    let mut s = Scheduler::new(Mode::Wake);
+    assert_eq!(s.pool_stats(), (0, 0, 0), "no worker before a job");
+    assert!(s.completions().is_empty());
+    let (open, gate) = std::sync::mpsc::channel();
+    let a = s.submit(
+        TaskKind::JournalHash,
+        doc(1),
+        Revision::ZERO,
+        job(1, Some(gate)),
+    );
+    let b = s.submit(TaskKind::JournalHash, doc(2), Revision::ZERO, job(2, None));
+    let c = s.submit(TaskKind::JournalHash, doc(1), Revision(3), job(3, None));
+    let (a, b, c) = (a.unwrap(), b.unwrap(), c.unwrap());
+    assert_eq!(s.pool_stats(), (1, 3, 0), "one worker for three jobs");
+    assert_eq!(s.tasks().running().count(), 3);
+    assert!(s.completions().is_empty(), "the first job is held");
+    open.send(()).unwrap();
+    let done = s.wait(c);
+    let got: Vec<_> = done.iter().map(|d| (d.task, d.doc, d.output)).collect();
+    assert_eq!(
+        got,
+        [
+            (a, doc(1), hash(1)),
+            (b, doc(2), hash(2)),
+            (c, doc(1), hash(3))
+        ]
+    );
+    assert!(s.woken(), "a result wakes the loop");
+    assert_eq!(s.tasks().running().count(), 0);
+    assert_eq!(s.tasks().ended(), (3, 0));
+    let d = s.submit(TaskKind::JournalHash, doc(1), Revision(4), job(4, None));
+    assert_eq!(s.wait(d.unwrap()).len(), 1);
+    assert_eq!(s.pool_stats().0, 1, "the same worker");
+}
+
+/// A wiped buffer cancels its pool tasks: one that has not started is skipped, and the result of one that
+/// already ran is dropped as stale, so neither reaches the loop. Other buffers' results still do.
+#[test]
+fn a_wiped_buffer_cancels_its_pool_jobs() {
+    let mut s = Scheduler::new(Mode::Wake);
+    let ran = Arc::new(AtomicBool::new(false));
+    let (open, gate) = std::sync::mpsc::channel();
+    let (started_tx, started) = std::sync::mpsc::channel();
+    let first = s.submit(
+        TaskKind::JournalHash,
+        doc(1),
+        Revision::ZERO,
+        Box::new(move || {
+            let _ = started_tx.send(());
+            let _ = gate.recv();
+            hash(1).unwrap()
+        }),
+    );
+    let r = Arc::clone(&ran);
+    let skipped = s.submit(
+        TaskKind::JournalHash,
+        doc(1),
+        Revision::ZERO,
+        Box::new(move || {
+            r.store(true, Ordering::SeqCst);
+            Output::JournalHash([0; 32])
+        }),
+    );
+    let other = s.submit(TaskKind::JournalHash, doc(2), Revision::ZERO, job(2, None));
+    assert!(first.is_some() && skipped.is_some());
+    started.recv().unwrap(); // the first job runs; the second waits behind it
+    s.close_owner(doc(1));
+    assert_eq!(s.tasks().ended(), (0, 2));
+    open.send(()).unwrap();
+    let done = s.wait(other.unwrap());
+    assert_eq!(
+        done.iter().map(|d| (d.doc, d.output)).collect::<Vec<_>>(),
+        [(doc(2), hash(2))]
+    );
+    assert!(!ran.load(Ordering::SeqCst), "a cancelled job does not run");
+    assert_eq!(
+        s.pool_stats(),
+        (1, 0, 2),
+        "both doc 1 results dropped as stale"
+    );
+}
+
+/// The job queue is bounded (`pool::JOBS`): past it a job is refused and leaves no task, so its submitter
+/// runs it inline. With no waker (the kill-switch) the tick picks a result up while a job is in flight.
+#[test]
+fn a_full_pool_refuses_a_job_and_the_tick_waits_for_one_in_flight() {
+    let mut s = Scheduler::new(Mode::Tick);
+    assert_eq!(s.wait_hint([]), None, "no lane, no job: block");
+    let (open, gate) = std::sync::mpsc::channel();
+    let first = s.submit(
+        TaskKind::JournalHash,
+        doc(1),
+        Revision::ZERO,
+        job(0, Some(gate)),
+    );
+    assert_eq!(s.wait_hint([]), Some(TICK));
+    // The worker may not have taken the first job off the queue yet: fill until one is refused.
+    let mut queued = 0;
+    while s
+        .submit(TaskKind::JournalHash, doc(1), Revision::ZERO, job(1, None))
+        .is_some()
+    {
+        queued += 1;
+        assert!(queued <= pool::JOBS, "the queue is bounded");
+    }
+    assert!(queued >= pool::JOBS - 1);
+    assert_eq!(
+        s.tasks().running().count(),
+        queued + 1,
+        "a refused job leaves no task"
+    );
+    open.send(()).unwrap();
+    let mut seen = s.wait(first.unwrap()).len();
+    while seen < queued + 1 {
+        std::thread::sleep(Duration::from_millis(5));
+        seen += s.completions().len();
+    }
+    assert_eq!(s.wait_hint([]), None);
+}
+
+/// A job that panics ends the worker (no `catch_unwind`, STAB-6): its result and those of the jobs queued
+/// behind it come back empty, in order, and the next job starts a new worker.
+#[test]
+fn a_panicking_job_loses_its_worker_and_the_next_job_starts_another() {
+    let mut s = Scheduler::new(Mode::Wake);
+    let (open, gate) = std::sync::mpsc::channel::<()>();
+    let boom = s.submit(
+        TaskKind::JournalHash,
+        doc(1),
+        Revision::ZERO,
+        Box::new(move || {
+            let _ = gate.recv();
+            panic!("a job panics (test)");
+        }),
+    );
+    let behind = s.submit(TaskKind::JournalHash, doc(2), Revision::ZERO, job(2, None));
+    open.send(()).unwrap();
+    let done = s.wait(behind.unwrap());
+    assert_eq!(
+        done.iter().map(|d| (d.task, d.output)).collect::<Vec<_>>(),
+        [(boom.unwrap(), None), (behind.unwrap(), None)]
+    );
+    let next = s.submit(TaskKind::JournalHash, doc(1), Revision(1), job(3, None));
+    let done = s.wait(next.unwrap());
+    assert_eq!(done.iter().map(|d| d.output).collect::<Vec<_>>(), [hash(3)]);
+    assert_eq!(s.pool_stats().0, 2, "a second worker");
+}

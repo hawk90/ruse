@@ -4,6 +4,7 @@
 //! 33 ms tick back. The pass count comes from the debug build's `RUSE_DEBUG_PASS_FILE`. The child is
 //! `/bin/sh` (the harness sets no SHELL). The same for a language server's reader (slice 2): diagnostics
 //! paint when they arrive, an idle server costs no passes, and the kill-switch brings the 100 ms tick back.
+//! And the worker pool (slice 3): an idle session has two threads, and a large open starts the one worker.
 
 #![cfg(unix)]
 
@@ -196,6 +197,73 @@ fn an_idle_language_server_makes_no_passes() {
     std::thread::sleep(Duration::from_secs(1));
     let ticked = passes(&file) - before;
     assert!(ticked >= 5, "the kill-switch ticked only {ticked} times");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// How many threads process `pid` runs (Linux: `/proc/<pid>/task`; macOS: `proc_pidinfo`).
+#[cfg(target_os = "linux")]
+fn threads(pid: libc::pid_t) -> Option<usize> {
+    Some(std::fs::read_dir(format!("/proc/{pid}/task")).ok()?.count())
+}
+
+/// How many threads process `pid` runs (Linux: `/proc/<pid>/task`; macOS: `proc_pidinfo`).
+#[cfg(target_os = "macos")]
+fn threads(pid: libc::pid_t) -> Option<usize> {
+    // SAFETY: an all-zero proc_taskinfo is a valid value of this plain C struct.
+    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_taskinfo>()).ok()?;
+    // SAFETY: `info` is a writable buffer of exactly `size` bytes for the PROC_PIDTASKINFO flavor.
+    let n =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size) };
+    (n == size)
+        .then(|| usize::try_from(info.pti_threadnum).ok())
+        .flatten()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn threads(_: libc::pid_t) -> Option<usize> {
+    None
+}
+
+/// RFC-0038 slice 3 (B6): an idle session runs two threads (the main loop and the signal watchdog); the
+/// worker pool's one thread starts with the first job, a large file's journal base hash (which had a
+/// thread of its own per open), and stays for the next. A risky operation's journal sync (`:!`) waits
+/// for that hash, so the journal names the disk text by its hash and replays the change on it.
+#[test]
+fn an_idle_session_has_two_threads_and_a_large_open_starts_the_worker() {
+    let dir = Scratch::new();
+    let small = dir.file("a.txt", b"a\n");
+    let mut big = vec![b'b'; ruse_tui::persist::rj01::LARGE_FILE + 1];
+    *big.last_mut().unwrap() = b'\n';
+    let big_path = dir.file("big.txt", &big);
+    let mut ed = Editor::start(&dir, &[&small]);
+    ed.settle();
+    let Some(idle) = threads(ed.pid()) else {
+        return; // no thread count on this platform
+    };
+    assert_eq!(idle, 2, "an idle session");
+    ed.keys(":e big.txt\r");
+    let started = support::wait_until(Duration::from_secs(10), || threads(ed.pid()) == Some(3));
+    assert!(started, "the worker started: {:?}", threads(ed.pid()));
+    ed.keys("x");
+    let before = ed.mark();
+    ed.keys(":!true\r");
+    let journal = dir.journals().path_for(&big_path);
+    assert!(support::wait_until(Duration::from_secs(20), || journal.exists()));
+    ed.wait_for_after(before, ":!true");
+    let replayed = dir.journals().replay(Some(&big_path));
+    assert_eq!(
+        replayed.as_deref(),
+        Some(&big[1..]),
+        "the change on the disk text"
+    );
+    ed.keys(":e a.txt\r");
+    assert_eq!(
+        threads(ed.pid()),
+        Some(3),
+        "the worker stays, no thread per hash"
+    );
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
