@@ -88,6 +88,14 @@ impl DocumentSnapshot {
         &self.text
     }
 
+    /// A shared handle on the bytes at this revision (an `Arc` clone, no copy), as
+    /// [`crate::Document::text_arc`] gives: for a cache that keeps the text it last derived from (the
+    /// highlighter's incremental reparse, RFC-0039 R3).
+    #[must_use]
+    pub fn text_arc(&self) -> Arc<Vec<u8>> {
+        Arc::clone(&self.text)
+    }
+
     /// The document as UTF-8 text, or `None` if the bytes are not valid UTF-8.
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {

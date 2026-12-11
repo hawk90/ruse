@@ -1279,6 +1279,8 @@ set fdm=bogus
 set fdm=i<Tab><Home>s/^/<End>/
 set fdm=indent
 set fdm=indent fdl=2
+set fdm=indent hlsearch sw=4 ts=8
+set fdm=manual
 set fdm=marker
 set fdm?
 set fdm? fdl?
@@ -1335,6 +1337,7 @@ set hi?
 set hid?
 set history?
 set hls?
+set hlsearch
 set ic
 set ic scs
 set ic!
@@ -1524,6 +1527,7 @@ set sw=2147483648
 set sw=2x
 set sw=4
 set sw=4 et
+set sw=4 ts=8 fdm=indent fdl=0
 set sw=8
 set sw=8 ts=2 vts=4,8
 set sw=8 ts=8 sts=4 vsts=2 et nosta
@@ -1714,6 +1718,7 @@ set vfile=log.txt
 set vfile?
 set vts=
 set vts=0
+set vts=2,6
 set wa?
 set wb?
 set wc=26

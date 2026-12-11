@@ -57,6 +57,11 @@ pub struct HealthInputs {
     pub lsp_env: Vec<(String, crate::child_env::EnvReport)>,
     /// The user or machine config sets `lsp.env.drop` or `lsp.env.pass`.
     pub lsp_env_acknowledged: bool,
+    /// Each cache by its fixed name, in inventory order (RFC-0039 R3, CACHE-006).
+    pub caches: crate::cache::Report,
+    /// Each language-server reply kind that had a reply, with how the freshness rule judged its replies
+    /// (D-080).
+    pub freshness: Vec<(&'static str, ruse_core::FreshnessCounts)>,
 }
 
 /// Where the session's recovery journals stand, for the journal rows.
@@ -224,7 +229,42 @@ pub fn report(i: &HealthInputs) -> Vec<HealthRow> {
             .iter()
             .map(|(server, r)| lsp_env_row(server, r, i.lsp_env_acknowledged)),
     )
+    .chain(cache_rows(&i.caches))
+    .chain(i.freshness.iter().map(|(kind, c)| freshness_row(kind, c)))
     .collect()
+}
+
+/// The cache section (RFC-0039 R3): one row per cache, its entries and bytes, then its hits, misses and
+/// rebuilds. Informational: a cache is never wrong to hold or drop (CACHE-003), so every row is `OK`.
+fn cache_rows(caches: &crate::cache::Report) -> impl Iterator<Item = HealthRow> + '_ {
+    caches.iter().map(|(name, s)| {
+        row(
+            &format!("cache: {name}"),
+            Status::Ok,
+            format!(
+                "{} {}, {} bytes; {} hits, {} misses, {} rebuilds",
+                s.entries,
+                if s.entries == 1 { "entry" } else { "entries" },
+                s.bytes,
+                s.counts.hits,
+                s.counts.misses,
+                s.counts.rebuilds
+            ),
+        )
+    })
+}
+
+/// How one reply kind's results came out under the freshness rule (D-080): applied current, shown while
+/// behind, rebased, dropped stale.
+fn freshness_row(kind: &str, c: &ruse_core::FreshnessCounts) -> HealthRow {
+    row(
+        &format!("replies: {kind}"),
+        Status::Ok,
+        format!(
+            "{} current, {} shown behind, {} rebased, {} dropped stale",
+            c.current, c.shown_behind, c.rebased, c.stale_dropped
+        ),
+    )
 }
 
 /// One started language server's environment (D-077): the credential-shaped names it received, `WARN`
@@ -305,7 +345,53 @@ mod tests {
             trace_commands: 7,
             journaling: Journaling::Off,
             config: None,
+            caches: Vec::new(),
+            freshness: Vec::new(),
         }
+    }
+
+    /// RFC-0039 R3: one `OK` row per cache with its size and counts, and one per reply kind the freshness
+    /// rule judged (D-080); neither counts as an issue in the summary.
+    #[test]
+    fn the_cache_section_lists_each_cache_and_reply_kind() {
+        use crate::cache::{CacheStats, Counters};
+        let mut i = sample();
+        i.caches = vec![
+            (
+                "highlight",
+                CacheStats {
+                    entries: 2,
+                    bytes: 4096,
+                    counts: Counters {
+                        hits: 30,
+                        misses: 4,
+                        rebuilds: 3,
+                    },
+                },
+            ),
+            ("line_index", CacheStats::one(800, Counters::default())),
+        ];
+        i.freshness = vec![(
+            "lsp.hover",
+            ruse_core::FreshnessCounts {
+                current: 5,
+                shown_behind: 1,
+                rebased: 0,
+                stale_dropped: 2,
+            },
+        )];
+        let l = lines(&report(&i));
+        for want in [
+            "OK   cache: highlight: 2 entries, 4096 bytes; 30 hits, 4 misses, 3 rebuilds",
+            "OK   cache: line_index: 1 entry, 800 bytes; 0 hits, 0 misses, 0 rebuilds",
+            "OK   replies: lsp.hover: 5 current, 1 shown behind, 0 rebased, 2 dropped stale",
+        ] {
+            assert!(l.contains(&want.to_string()), "{want} in {l:?}");
+        }
+        assert_eq!(
+            l.last().unwrap(),
+            "checkhealth: 12 ok, 1 issue(s) — recovery journal n/a"
+        );
     }
 
     #[test]

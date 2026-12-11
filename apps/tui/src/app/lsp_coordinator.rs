@@ -204,6 +204,9 @@ pub(crate) struct LspCoordinator {
     lsp_docs: HashMap<DocumentId, (String, i64, Revision)>, // id → (uri, version, rev)
     lsp_tried: HashSet<String>,
     diagnostics: HashMap<DocumentId, Vec<Diag>>,
+    /// The publishes that replaced a buffer's diagnostics (inventory row C6: nothing looks them up, each
+    /// publish rebuilds the set).
+    diagnostics_counts: crate::cache::Counters,
     /// Pending requests keyed by (server command, request id).
     pending: HashMap<(String, i64), Pending>,
     /// The transient hover panel (shown in the overlay slot; cleared on the next key).
@@ -260,6 +263,7 @@ impl LspCoordinator {
             lsp_docs: HashMap::new(),
             lsp_tried: HashSet::new(),
             diagnostics: HashMap::new(),
+            diagnostics_counts: crate::cache::Counters::default(),
             pending: HashMap::new(),
             hover_panel: None,
             completion: None,
@@ -312,6 +316,31 @@ impl LspCoordinator {
     ) {
         self.env_policy = policy;
         self.env_acknowledged = acknowledged;
+    }
+
+    /// The stored diagnostics, for `:checkhealth`'s cache rows (inventory row C6): an entry per buffer, the
+    /// bytes of its diagnostics and their messages, and a rebuild per publish taken in.
+    pub(crate) fn diagnostics_stats(&self) -> crate::cache::CacheStats {
+        let bytes = self
+            .diagnostics
+            .values()
+            .map(|d| {
+                crate::cache::vec_bytes(d) + d.iter().map(|x| x.message.capacity()).sum::<usize>()
+            })
+            .sum();
+        crate::cache::CacheStats {
+            entries: self.diagnostics.len(),
+            bytes,
+            counts: self.diagnostics_counts,
+        }
+    }
+
+    /// How each reply kind's results came out under the freshness rule (D-080), by its fixed consumer
+    /// name, for `:checkhealth`: the kinds that had a reply, in name order.
+    pub(crate) fn freshness_report(&self) -> Vec<(&'static str, FreshnessCounts)> {
+        let mut rows: Vec<_> = self.consumers.iter().map(|(k, c)| (*k, c.counts)).collect();
+        rows.sort_by_key(|(k, _)| *k);
+        rows
     }
 
     /// `:checkhealth`'s language-server environment rows: per started server, its report, and whether

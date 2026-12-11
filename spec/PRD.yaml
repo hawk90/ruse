@@ -1349,6 +1349,9 @@ features:
     # v0.1.8 (#938, RFC-0023 §8; health.rs, tests/fs_faults.rs): `:checkhealth` lists every row in the
     # view-only listing with the summary on the status line, and adds the recovery-journal rows (journal
     # directory; per file buffer size, last sync age, waiting changes, failed writes and path).
+    # v0.2.13 (#975, RFC-0039 R3, D-080): a cache section, one row per cache of the inventory
+    # (query-and-snapshot.md §8) with its entries, bytes, hits, misses and rebuilds, then one row per
+    # language-server reply kind with its freshness counts (current, shown behind, rebased, dropped stale).
 
   F-022:
     title: Command traces & deterministic replay

@@ -2,6 +2,8 @@
 
 use ruse_core::{DocumentId, Magic, Regex, RegexOptions, Revision};
 
+use crate::cache::{vec_bytes, CacheStats, Counters};
+
 /// The compile options as a comparable key (`RegexOptions` has no `PartialEq`).
 type OptsKey = (Magic, bool, bool);
 
@@ -16,7 +18,8 @@ fn opts_key(o: RegexOptions) -> OptsKey {
 /// Vim regex is compiled only when the pattern changes (incsearch re-types the pattern each keystroke;
 /// hlsearch holds it fixed). The key includes the buffer: revisions count per document, so two buffers
 /// share revision numbers (#687). The options are the view's `'ignorecase'` / `'smartcase'`, the ones the
-/// search itself compiles with, so the highlight paints what `n` lands on (#824).
+/// search itself compiles with, so the highlight paints what `n` lands on (#824). Inventory row C2
+/// (query-and-snapshot.md §8): the key names every input the spans read.
 #[derive(Default)]
 pub struct CachedSearch {
     key: Option<(
@@ -28,6 +31,8 @@ pub struct CachedSearch {
     )>,
     compiled: Option<(String, OptsKey, Regex)>,
     spans: Vec<(usize, usize)>,
+    /// Hits: a lookup at the same key. Misses: the spans searched again. Rebuilds: a regex compile.
+    counts: Counters,
 }
 
 impl CachedSearch {
@@ -65,14 +70,17 @@ impl CachedSearch {
         if self.key.as_ref().is_some_and(|(d, r, v, p, o)| {
             *d == doc && *r == rev && *v == visible && p == pattern && *o == ok
         }) {
+            self.counts.hit();
             return &self.spans;
         }
+        self.counts.miss();
         // Recompile only when the pattern or its options changed (a scroll or an edit keeps the same regex).
         if self
             .compiled
             .as_ref()
             .is_none_or(|(p, o, _)| p != pattern || *o != ok)
         {
+            self.counts.rebuild();
             self.compiled = Regex::compile(pattern, opts)
                 .ok()
                 .map(|re| (pattern.to_string(), ok, re));
@@ -92,6 +100,14 @@ impl CachedSearch {
         }
         self.key = Some((doc, rev, visible, pattern.to_string(), ok));
         &self.spans
+    }
+
+    /// What this cache holds and how its lookups went: one entry, its spans and its pattern (the compiled
+    /// regex's memory is not exposed).
+    #[must_use]
+    pub fn stats(&self) -> CacheStats {
+        let pattern = self.key.as_ref().map_or(0, |k| k.3.capacity());
+        CacheStats::one(vec_bytes(&self.spans) + pattern, self.counts)
     }
 }
 

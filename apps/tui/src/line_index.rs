@@ -10,14 +10,17 @@
 
 use ruse_core::{BytePos, Document, DocumentId, DocumentSnapshot, Revision};
 
+use crate::cache::{CacheStats, Counters};
+
 /// A buffer's line starts at one revision: its [`DocumentSnapshot`], read through `line_of`,
 /// `nth_line_start` and the line count only (the snapshot's raw starts are interim, D-080). With no
 /// snapshot yet it answers as for an empty buffer.
 #[derive(Default, Clone)]
 pub struct LineIndex {
     snap: Option<DocumentSnapshot>,
-    /// How many times the index took a new snapshot (the #1182 regression test counts them).
-    builds: u64,
+    /// Hits: a refresh at the held `(buffer, revision)`. Misses and rebuilds: a new snapshot taken (the
+    /// core carries or rescans its line starts; the #1182 regression test counts them).
+    counts: Counters,
 }
 
 impl LineIndex {
@@ -38,10 +41,12 @@ impl LineIndex {
     /// Take `doc`'s snapshot unless the index already holds that buffer at its revision.
     pub fn refresh(&mut self, doc: &Document) {
         if self.is_at(doc.id(), doc.revision()) {
+            self.counts.hit();
             return;
         }
         self.snap = Some(doc.snapshot());
-        self.builds += 1;
+        self.counts.miss();
+        self.counts.rebuild();
     }
 
     /// Whether the index holds buffer `doc` at revision `rev`.
@@ -54,7 +59,18 @@ impl LineIndex {
     /// How many times [`LineIndex::refresh`] took a new snapshot.
     #[must_use]
     pub fn builds(&self) -> u64 {
-        self.builds
+        self.counts.rebuilds
+    }
+
+    /// What this index holds and how its refreshes went (inventory rows L1 and C3): one entry, the line
+    /// starts it reads (8 bytes a line, shared with the core's document while current).
+    #[must_use]
+    pub fn stats(&self) -> CacheStats {
+        let bytes = self
+            .snap
+            .as_ref()
+            .map_or(0, |s| s.line_count() * std::mem::size_of::<usize>());
+        CacheStats::one(bytes, self.counts)
     }
 
     /// The 0-based row of `byte` (the line containing it; past the end, the last line) — O(log n).
@@ -98,6 +114,18 @@ impl PaneIndexes {
     /// Drop the indexes of the buffers no longer shown.
     pub fn retain(&mut self, mut shown: impl FnMut(DocumentId) -> bool) {
         self.map.retain(|d, _| shown(*d));
+    }
+
+    /// The sum of every held index's [`LineIndex::stats`].
+    #[must_use]
+    pub fn stats(&self) -> CacheStats {
+        CacheStats::sum(self.map.values().map(LineIndex::stats))
+    }
+
+    /// Every held index, by buffer, for the differential test.
+    #[cfg(test)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (DocumentId, &LineIndex)> {
+        self.map.iter().map(|(d, ix)| (*d, ix))
     }
 }
 

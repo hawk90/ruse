@@ -170,6 +170,7 @@ impl LspCoordinator {
             if focused_path.is_some() && lsp::uri_to_path(&params.uri).as_deref() == focused_path {
                 self.diagnostics
                     .insert(id, lsp::protocol::to_diags(doc, &params));
+                self.diagnostics_counts.rebuild();
             }
         }
         // Whether a user-triggered executeCommand is pending on this server, taken BEFORE its replies are

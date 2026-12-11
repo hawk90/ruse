@@ -3,7 +3,7 @@
 # Scope: DR-* design requirements only. Product features stay in spec/PRD.yaml (F-*).
 # Statuses verified against code on 2026-10-05 (code wins over docs; conflicts in notes).
 schema: 1
-updated: '2026-11-05'
+updated: '2026-12-11'
 sources:
   - docs/architecture/design-requirements.md (§1–§20, DR-* list before 2026-10-05)
 statuses:
@@ -602,33 +602,44 @@ items:
     title: Every cache names its source data and invalidation source
     area: cache
     priority: P1
-    status: partial
+    status: done
     acceptance:
       - Each cache documents its source and invalidation trigger
     evidence:
+      - docs/design/query-and-snapshot.md
+      - apps/tui/src/cache.rs::CacheStats
       - apps/tui/src/highlight/cache.rs::CachedHighlight
-      - apps/tui/src/line_index.rs
+      - apps/tui/src/line_index.rs::LineIndex
+      - apps/tui/src/app/session/cache_tests.rs::every_cache_equals_a_fresh_computation
     legacy_ids:
       - DR-CACHE-1
     source:
       - design-requirements.md §6 Cache
-    notes: The existing in-memory caches (highlight, search matches, LineIndex) document revision/viewport keys; no cache
-      registry.
+    notes: RFC-0039 slice 3 (#975, D-080) lists every cache with its key, invalidation, bound and counters in
+      query-and-snapshot.md §8 (rows L1, C1-C6 and the anchor index); a new cache adds its row in the PR that adds it.
+      Each cache's doc comment names its inventory row.
   - id: CACHE-002
-    title: Cache keys include revision, profile, capability, schema version
+    title: Cache keys include every input the value reads
     area: cache
     priority: P1
-    status: partial
+    status: done
     acceptance:
       - Keys include revision
-      - Keys include profile, capability and schema version
+      - Keys include every input the value reads, named
     evidence:
       - apps/tui/src/highlight/tests.rs::cache_recomputes_only_on_revision_change
+      - apps/tui/src/highlight/markdown_tests.rs::the_image_height_is_part_of_the_key
+      - apps/tui/src/folds/indent.rs::IndentKey
+      - apps/tui/src/app/session/cache_tests.rs::indent_folds_follow_shiftwidth_and_tabstop
     legacy_ids:
       - DR-CACHE-2
     source:
       - design-requirements.md §6 Cache
-    notes: Keys are (revision, viewport/pattern) only.
+    notes: Reworded by RFC-0039 (D-080 Q5) from "keys include profile, capability and schema version" - no in-memory cache
+      reads the profile, the only capability input is the image-block height, and no cache is persisted, so a schema version
+      has nothing to key. Slice 3 (#975) made the two incomplete keys complete - the highlighter keys the image-block
+      height (it was cleared by hand), the indent folds key 'tabstop', 'vartabstop' and 'shiftwidth' (#2159). The keys are
+      named in query-and-snapshot.md §8.
   - id: CACHE-003
     title: Any cache deletable; regeneration path on corruption
     area: cache
@@ -648,16 +659,21 @@ items:
     title: A cache hit never changes the semantic result
     area: cache
     priority: P0
-    status: partial
+    status: done
     acceptance:
       - Cached and uncached computation give the same result, under test
     evidence:
+      - apps/tui/src/app/session/cache_tests.rs::every_cache_equals_a_fresh_computation
       - apps/tui/src/highlight/search.rs::cached_search_matches_and_bounds_to_viewport
+      - apps/tui/src/highlight/tests.rs::incremental_matches_full_parse_across_edits
     legacy_ids:
       - DR-CACHE-4
     source:
       - design-requirements.md §6 Cache
-    notes: Cache-reuse tests exist; no differential test of cached vs fresh results.
+    notes: RFC-0039 slice 3 (#975) - a property test drives a session through random edits, undos, scrolls, window
+      changes, patterns and options, and after each step checks the line indexes, the highlighter, the search spans and
+      the indent folds against a fresh computation. The image-file cache reads files and keeps its own stamp tests; the
+      diagnostics are server state, not derived.
   - id: CACHE-005
     title: Remote vs local cache trust boundary distinguished
     area: cache
@@ -676,16 +692,22 @@ items:
     title: Cache size and eviction observable; caches managed independently
     area: cache
     priority: P2
-    status: todo
+    status: done
     acceptance:
       - Cache size/eviction is observable
       - Palette/syntax/LSP-position caches are managed independently
-    evidence: []
+    evidence:
+      - apps/tui/src/cache.rs::CacheStats
+      - apps/tui/src/health.rs::the_cache_section_lists_each_cache_and_reply_kind
+      - apps/tui/src/log.rs::cache_stats
     legacy_ids:
       - DR-CACHE-6
     source:
       - design-requirements.md §6 Cache
-    notes: No cache metrics are exposed.
+    notes: RFC-0039 slice 3 (#975) - each cache reports entries, bytes, hits, misses and rebuilds, listed by :checkhealth
+      and logged as the rate-limited cache.stats event; an eviction shows as the entry count falling (no cache evicts by
+      size; each is bounded by the buffers or Views it serves). Each cache is its own structure with its own key and
+      counters. There is no palette cache; the LSP position mapping reads the snapshot's line index (slice 1).
   - id: ID-001
     title: 'ID scopes: process-local / session-local / workspace-persistent / global'
     area: id

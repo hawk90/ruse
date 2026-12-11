@@ -288,7 +288,7 @@ fn several_ranges_query_each_and_cache_on_the_set() {
     let mut h = CachedHighlight::for_ext("rs").expect("rust grammar loads");
     let src = b"fn a() {}\n/* one\ntwo */\nfn b() {}\n";
     let ranges = [0..17, 17..src.len()];
-    h.refresh(Revision(0), src, &ranges);
+    h.refresh(Revision(0), &std::sync::Arc::new(src.to_vec()), &ranges);
     let spans = h.current().0.to_vec();
     assert!(
         spans
@@ -302,6 +302,6 @@ fn several_ranges_query_each_and_cache_on_the_set() {
     assert!(spans.iter().any(|s| (s.start, s.end) == (10, 17)));
     assert!(spans.iter().any(|s| (s.start, s.end) == (17, 23)));
     // Same revision and ranges: a cache hit, even over other bytes.
-    h.refresh(Revision(0), b"", &ranges);
+    h.refresh(Revision(0), &std::sync::Arc::default(), &ranges);
     assert_eq!(h.current().0, spans.as_slice());
 }

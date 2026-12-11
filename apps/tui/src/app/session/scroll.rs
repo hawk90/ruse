@@ -127,7 +127,7 @@ impl super::Session {
         }
         let range = self.line_idx.nth_line_start(start)..self.line_idx.nth_line_start(end);
         h.set_image_rows(self.image_rows);
-        h.refresh(f.doc.revision(), f.doc.bytes(), &[range]);
+        h.refresh(f.doc.revision(), &f.doc.text_arc(), &[range]);
         let (virt, conceal) = super::frame_gather::row_decor(h, self.ui_opts.conceal);
         ScrollDecor { virt, conceal }
     }

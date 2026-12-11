@@ -165,6 +165,33 @@ fn markdown_heading_content_is_not_inline_reparsed() {
     );
 }
 
+/// RFC-0039 R3 (C1's key): the image-block height is an input of the blocks, so a new height at the same
+/// revision and range re-emits them at it, as a fresh highlighter would; the same height again is a hit.
+#[test]
+fn the_image_height_is_part_of_the_key() {
+    let src = std::sync::Arc::new(b"text\n\n![a cat](cat.png)\n\nmore\n".to_vec());
+    let whole = all(&src);
+    let range = std::slice::from_ref(&whole);
+    let mut h = CachedHighlight::for_ext("md").expect("markdown grammar loads");
+    h.set_image_rows(2);
+    h.refresh(Revision(0), &src, range);
+    assert_eq!(h.current().1[0].height, 2);
+    h.set_image_rows(12);
+    h.refresh(Revision(0), &src, range);
+    let mut fresh = CachedHighlight::for_ext("md").expect("markdown grammar loads");
+    fresh.set_image_rows(12);
+    fresh.refresh(Revision(0), &src, range);
+    assert_eq!(h.current(), fresh.current());
+    assert_eq!(h.current().1[0].height, 12);
+    h.refresh(Revision(0), &src, range);
+    let c = h.stats().counts;
+    assert_eq!(
+        (c.hits, c.misses, c.rebuilds),
+        (1, 2, 1),
+        "one parse, two queries, one hit"
+    );
+}
+
 #[test]
 fn markdown_image_makes_a_virtline_placeholder() {
     let mut h = CachedHighlight::for_ext("md").expect("markdown grammar loads");
