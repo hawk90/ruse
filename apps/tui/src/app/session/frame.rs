@@ -188,6 +188,7 @@ impl Session {
             readonly,
             unnamed_start,
             rescue,
+            sched,
             ..
         } = self;
         readonly.follow(files);
@@ -236,6 +237,8 @@ impl Session {
                 // Drain the change log (and drop the journal of a buffer that became clean: undone back to
                 // the saved text, saved, or re-read with `:e!`, #862), then sync if the policy says so.
                 w.absorb(doc, bf.fmt, now);
+                // A large clean text's base hash runs on the worker pool (RFC-0038 slice 3).
+                w.submit_hash(sched, doc);
                 if w.due_every(now, files.write.updatecount) {
                     let r = w.flush(doc);
                     journal_outcome(r, *id, &bf.path, w.journal(), journal_failed, status);

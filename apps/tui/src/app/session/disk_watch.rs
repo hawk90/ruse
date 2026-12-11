@@ -34,9 +34,10 @@ impl Session {
             },
             journal_writers,
             journal_failed,
+            sched,
             ..
         } = self;
-        sync_journals(ws, files, journal_writers, journal_failed, status);
+        sync_journals(ws, files, journal_writers, journal_failed, status, sched);
     }
 
     /// How long until a buffered journal sync is due, for the event loop's poll timeout.
@@ -256,13 +257,16 @@ pub(super) fn journal_health(
     }
 }
 
-/// [`Session::sync_journals`] over the session's fields, for a caller that holds them borrowed apart.
+/// [`Session::sync_journals`] over the session's fields, for a caller that holds them borrowed apart. A
+/// large journal whose base hash still runs on the worker pool waits for it here (RFC-0038 slice 3): a
+/// risky operation's sync always writes.
 pub(super) fn sync_journals(
     ws: &mut Workspace,
     files: &Files,
     journal_writers: &mut HashMap<DocumentId, persist::journal::Writer>,
     journal_failed: &mut HashSet<DocumentId>,
     status: &mut Status,
+    sched: &mut crate::sched::Scheduler,
 ) {
     let now = std::time::Instant::now();
     for (id, w) in journal_writers.iter_mut() {
@@ -270,9 +274,40 @@ pub(super) fn sync_journals(
             continue;
         };
         w.absorb(doc, bf.fmt, now); // the changes made since the frame began, too
+    }
+    let awaited: Vec<crate::sched::TaskId> = journal_writers
+        .values()
+        .filter_map(persist::journal::Writer::awaited_hash)
+        .collect();
+    for task in awaited {
+        let done = sched.wait(task);
+        apply_completions(done, journal_writers);
+    }
+    for (id, w) in journal_writers.iter_mut() {
+        let (Some(doc), Some(bf)) = (ws.document(*id), files.get(id)) else {
+            continue;
+        };
         if w.unsynced() {
             let r = w.flush(doc);
             journal_outcome(r, *id, &bf.path, w.journal(), journal_failed, status);
+        }
+    }
+}
+
+/// Apply the worker pool's results, drained in `seq` order (RFC-0038 slice 3): a journal base hash goes
+/// to its buffer's writer. One whose writer has let its text go since (the buffer became clean, was
+/// re-read, or its journal was rewritten) is dropped as stale.
+pub(super) fn apply_completions(
+    done: Vec<crate::sched::Completion>,
+    journal_writers: &mut HashMap<DocumentId, persist::journal::Writer>,
+) {
+    for c in done {
+        let hash = c.output.map(|crate::sched::Output::JournalHash(h)| h);
+        let applied = journal_writers
+            .get_mut(&c.doc)
+            .is_some_and(|w| w.hash_done(c.task, hash));
+        if !applied {
+            crate::log::sched_completion_stale("superseded");
         }
     }
 }

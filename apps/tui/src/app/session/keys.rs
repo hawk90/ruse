@@ -250,6 +250,7 @@ impl Session {
             lsp,
             journal_writers,
             journal_failed,
+            sched,
             ..
         } = self;
         // A picker owns the keystream while open (F-004 / F-013 NAT-3): its transient keymap filters/moves,
@@ -312,7 +313,7 @@ impl Session {
                 Some(Accepted::Action(action)) => {
                     if !action.edit.is_empty() {
                         // An LSP edit batch syncs the journal first (RFC-0023 §4, #1202).
-                        sync_journals(ws, files, journal_writers, journal_failed, status);
+                        sync_journals(ws, files, journal_writers, journal_failed, status, sched);
                     }
                     lsp.apply_code_action(
                         &action,

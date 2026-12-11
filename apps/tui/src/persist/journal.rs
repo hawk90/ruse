@@ -60,9 +60,6 @@ pub const IDLE: Duration = Duration::from_millis(4000);
 /// Sync once this many changes are buffered (Vim's `updatecount` default).
 pub const SYNC_EVERY: usize = 200;
 
-/// How often the event loop looks again while a large document's base hash runs (#1203).
-const HASH_POLL: Duration = Duration::from_millis(20);
-
 /// Compaction threshold: the edit payload since the last Checkpoint must pass this and the Checkpoint's size.
 pub const COMPACT_AFTER: u64 = 1 << 20;
 

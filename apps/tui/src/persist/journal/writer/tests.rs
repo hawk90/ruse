@@ -262,31 +262,49 @@ fn a_large_file_read_in_another_encoding_recovers() {
 
 /// #1203: the base hash of a large document starts when the writer first sees the clean text, and the
 /// first change only buffers its record behind a held Header; the flush writes the Header and its
-/// `DiskBase` first, waiting for the hash if it still runs. A risky operation's flush always writes.
+/// `DiskBase` first. The hash runs as one job on the scheduler's worker pool (RFC-0038 slice 3): the
+/// writer is not due and asks for no wake-up while it runs, and takes the result the loop drains.
 #[test]
 fn a_large_base_is_hashed_off_the_input_path() {
+    use crate::sched::{Mode, Output, Scheduler};
     let (j, dir) = scratch("large-hash");
     let file = dir.join("big.txt");
     // Buffer text is line-terminated (RFC-0024).
     let mut disk = vec![b'a'; rj01::LARGE_FILE + 1];
     *disk.last_mut().unwrap() = b'\n';
     let mut d = opened(&disk);
+    let mut sched = Scheduler::new(Mode::Wake);
     let mut w = Writer::new(&j, &file, FileFormat::default());
     w.absorb(&mut d, FileFormat::default(), Instant::now());
     assert!(w.hashing.is_some(), "hashing began at the clean text");
+    w.submit_hash(&mut sched, &d);
+    let task = match w.hashing.as_ref().map(|h| &h.hash) {
+        Some(BaseHash::Running(task)) => *task,
+        other => panic!("the hash runs on the pool: {other:?}"),
+    };
     // Another clean frame reuses that hash rather than start another one.
     let first = w.hashing.as_ref().map(|h| Arc::as_ptr(&h.base));
     w.absorb(&mut d, FileFormat::default(), Instant::now());
+    w.submit_hash(&mut sched, &d);
     assert_eq!(w.hashing.as_ref().map(|h| Arc::as_ptr(&h.base)), first);
+    assert_eq!(sched.tasks().running().count(), 1, "one job, not two");
     insert(&mut d, 0, "+");
     let now = Instant::now();
     w.absorb(&mut d, FileFormat::default(), now);
     assert!(w.held.is_some() && w.hashing.is_none());
     assert!(!w.journal().exists(), "nothing is on disk before the hash");
-    if w.hash_running() {
-        assert!(!w.due(now + IDLE), "not due while the hash runs");
-        assert!(w.wake_in(now + IDLE) >= Some(HASH_POLL));
-    }
+    assert_eq!(w.awaited_hash(), Some(task));
+    assert!(!w.due(now + IDLE), "not due while the hash runs");
+    assert_eq!(w.wake_in(now + IDLE), None, "its result wakes the loop");
+    let done = sched.wait(task);
+    let want = Output::JournalHash(rj01::sha256(&disk));
+    assert_eq!(
+        done.iter().map(|c| c.output).collect::<Vec<_>>(),
+        [Some(want)]
+    );
+    assert!(w.hash_done(task, Some(rj01::sha256(&disk))));
+    assert!(!w.hash_done(task, None), "taken once");
+    assert!(w.due(now + IDLE), "due once the hash is in");
     w.flush(&d).unwrap();
     assert!(w.held.is_none());
     let raw = read_journal(w.journal()).unwrap();

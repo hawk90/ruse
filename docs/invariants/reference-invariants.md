@@ -187,18 +187,23 @@ remove it in the change that closes the gap (#891).
 
 ## Scheduler
 
-- **INV-SCHED-1** — *(PARTLY ENFORCED — D-079's `sched` module (`apps/tui/src/sched.rs`, RFC-0038 slices 1-2)
+- **INV-SCHED-1** — *(PARTLY ENFORCED — D-079's `sched` module (`apps/tui/src/sched.rs`, RFC-0038 slices 1-3)
   owns each `:terminal`'s PTY reader and writer and each language server's reader and writer as lanes with
   a bound, an overflow policy and a cancel token (a terminal's tripped by its buffer's wipe), wakes the loop
   instead of a tick on Unix, and feeds their output within one per-pass ingest budget; the LSP requests in
-  flight are task records, cancelled when their buffer is wiped (`$/cancelRequest` is slice 4). Still on an
-  ad-hoc thread: the journal hash (`apps/tui/src/persist/journal/writer.rs`; slice 3). Nothing coalesces or
-  cancels parses yet (slice 5). Stale LSP replies are dropped by revision (INV-ASYNC-ORDER).
+  flight are task records, cancelled when their buffer is wiped (`$/cancelRequest` is slice 4). CPU jobs run
+  on its worker pool (`sched/pool.rs`, one worker started by the first job), the journal's base hash first,
+  and come back through a bounded completion queue drained on the loop in `seq` order; a job whose buffer
+  is wiped is skipped, or its result dropped as stale. Slices 1-3 make it true for v0's scope (RFC-0038
+  § Reference Invariants) except its parse half: nothing coalesces or cancels parses yet (slice 5). Stale
+  LSP replies are dropped by revision (INV-ASYNC-ORDER).
   v0 scope (D-079): "background work" is work the session starts that outlives the command that started it. Out of scope: process infrastructure (the signal watchdog, the child reaper), command-scoped
   helpers joined or abandoned before their command returns (the shell filter's feeder and reader in
   `apps/tui/src/shell.rs`, the non-Unix clipboard reader), and `ruse ssh`'s probe. "No unregistered thread"
   is gated by `apps/tui/tests/no_unregistered_threads.rs` (#2204): a `thread::spawn` or `thread::Builder`
-  outside `sched/` fails unless its file is on the test's allowlist, which names each site and why.)*
+  outside `sched/` fails unless its file is on the test's allowlist, which names each site and why; the
+  journal hash left it with slice 3, and the LSP reader and writer stay on it, lane pumps still started
+  with a bare `thread::spawn` until a follow-up moves the spawn under `sched/`.)*
   All background work is owned by a central scheduler; user input and screen refresh
   always outrank background tasks; duplicate per-document index/parse requests are coalesced and superseded
   requests cancelled. *Guards:* SCHED-1/3/4/8. (D-079 settles the v0 pass order, ingest budget and lane bounds; per-owner budgets, fairness weights and deadlines stay open — D-018.)

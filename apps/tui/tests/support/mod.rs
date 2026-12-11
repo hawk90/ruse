@@ -651,6 +651,11 @@ impl Editor {
         }
     }
 
+    /// The editor's pid (to count its threads).
+    pub fn pid(&self) -> libc::pid_t {
+        self.pid
+    }
+
     /// The exit status if the child has exited, without waiting.
     pub fn try_status(&mut self) -> Option<i32> {
         if self.status.is_none() {

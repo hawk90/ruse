@@ -89,6 +89,19 @@ pub struct Scheduling {
     pub finished: u64,
     /// Tasks cancelled this session (their owner went).
     pub cancelled: u64,
+    /// The worker pool (RFC-0038 slice 3).
+    pub pool: PoolInput,
+}
+
+/// The worker pool: one worker, started by the first job.
+#[derive(Default)]
+pub struct PoolInput {
+    /// The worker runs (a job was submitted this session).
+    pub started: bool,
+    /// Jobs submitted whose result the loop has not drained yet.
+    pub in_flight: usize,
+    /// Results dropped because their task was cancelled or their consumer had moved on.
+    pub stale: u64,
 }
 
 /// One lane: its producer and direction (`lsp rust-analyzer in`), overflow policy, bound, and the bytes
@@ -129,6 +142,19 @@ fn scheduler_rows(s: &Scheduling) -> Vec<HealthRow> {
             format!("{}, bound {}{queued}", l.policy, l.bound),
         )
     });
+    let p = &s.pool;
+    let pool = row(
+        "pool",
+        Status::Ok,
+        if p.started {
+            format!(
+                "1 worker, {} job(s) in flight; {} result(s) dropped as stale",
+                p.in_flight, p.stale
+            )
+        } else {
+            "1 worker, not started (no job yet)".into()
+        },
+    );
     let running = if s.tasks.is_empty() {
         "none running".to_string()
     } else {
@@ -149,7 +175,7 @@ fn scheduler_rows(s: &Scheduling) -> Vec<HealthRow> {
     );
     std::iter::once(wakeup)
         .chain(lanes)
-        .chain(std::iter::once(tasks))
+        .chain([pool, tasks])
         .collect()
 }
 
@@ -481,23 +507,23 @@ mod tests {
         }
         assert_eq!(
             l.last().unwrap(),
-            // The 11 of `sample` (its scheduler and tasks rows included), the 2 caches and 1 reply kind.
-            "checkhealth: 14 ok, 1 issue(s) — recovery journal n/a"
+            // The 12 of `sample` (its scheduler, pool and tasks rows included), the 2 caches and 1 reply kind.
+            "checkhealth: 15 ok, 1 issue(s) — recovery journal n/a"
         );
     }
 
     #[test]
     fn report_covers_every_check_and_all_ok_reads_clean() {
         let rows = report(&sample());
-        // profile, 4 term caps, grammar, buffers, trace, journal, config, scheduler, tasks = 12 rows.
-        assert_eq!(rows.len(), 12);
+        // profile, 4 term caps, grammar, buffers, trace, journal, config, scheduler, pool, tasks = 13 rows.
+        assert_eq!(rows.len(), 13);
         assert!(rows[..8].iter().all(|r| r.status == Status::Ok));
         assert_eq!(rows[8].status, Status::Absent, "a headless session");
         assert_eq!(rows[9].label, "config");
         assert_eq!(rows[9].status, Status::Ok);
         assert_eq!(
             summary_line(&rows),
-            "checkhealth: 11 ok, 1 issue(s) — recovery journal n/a"
+            "checkhealth: 12 ok, 1 issue(s) — recovery journal n/a"
         );
     }
 
@@ -522,7 +548,7 @@ mod tests {
         i.grammar_ok = false; // -> Absent
         let rows = report(&i);
         let s = summary_line(&rows);
-        assert!(s.starts_with("checkhealth: 9 ok, 3 issue(s)"), "{s}");
+        assert!(s.starts_with("checkhealth: 10 ok, 3 issue(s)"), "{s}");
         assert!(s.contains("term: sgr-mouse WARN"), "{s}");
         assert!(s.contains("syntax grammar n/a"), "{s}");
     }
@@ -595,7 +621,7 @@ mod tests {
         assert_eq!(l[12], "OK   journal: h.txt: clean, no journal");
         assert_eq!(
             l.last().unwrap(),
-            "checkhealth: 15 ok, 1 issue(s) — journal: g.txt WARN"
+            "checkhealth: 16 ok, 1 issue(s) — journal: g.txt WARN"
         );
         i.journaling = Journaling::NoStateDir;
         assert!(summary_line(&report(&i)).contains("recovery journal WARN"));
@@ -644,8 +670,9 @@ mod tests {
         assert_eq!(ra.detail, "held back by lsp.env.drop: RUSE_TEST_TOKEN");
     }
 
-    /// RFC-0038 slice 2: the scheduler section lists how the loop is woken (the kill-switch is a WARN), each
-    /// lane with its policy, bound and queued bytes, and the tasks in flight by kind with how many ended.
+    /// RFC-0038 slices 2-3: the scheduler section lists how the loop is woken (the kill-switch is a WARN),
+    /// each lane with its policy, bound and queued bytes, the worker pool, and the tasks in flight by kind
+    /// with how many ended.
     #[test]
     fn the_scheduler_section_lists_lanes_and_tasks() {
         let mut i = sample();
@@ -672,9 +699,14 @@ mod tests {
             ],
             finished: 10,
             cancelled: 1,
+            pool: PoolInput {
+                started: true,
+                in_flight: 1,
+                stale: 2,
+            },
         };
         let l = lines(&report(&i));
-        let tail: Vec<&str> = l[l.len() - 5..l.len() - 1]
+        let tail: Vec<&str> = l[l.len() - 6..l.len() - 1]
             .iter()
             .map(String::as_str)
             .collect();
@@ -684,6 +716,7 @@ mod tests {
                 "OK   scheduler: woken by its lanes, 8 ms ingest budget per pass",
                 "OK   lane: pty 3 in: NeverDrop, bound 64 x 4096 B",
                 "OK   lane: lsp rust-analyzer in: NeverDrop, bound 134217728 B, 512 B queued",
+                "OK   pool: 1 worker, 1 job(s) in flight; 2 result(s) dropped as stale",
                 "OK   tasks: 3 running (lsp textDocument/hover x2, lsp textDocument/completion x1); \
                  10 done, 1 cancelled",
             ]
@@ -697,5 +730,7 @@ mod tests {
         assert_eq!(s.status, Status::Warn);
         let t = rows.iter().find(|r| r.label == "tasks").unwrap();
         assert_eq!(t.detail, "none running; 0 done, 0 cancelled");
+        let p = rows.iter().find(|r| r.label == "pool").unwrap();
+        assert_eq!(p.detail, "1 worker, not started (no job yet)");
     }
 }

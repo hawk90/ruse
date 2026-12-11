@@ -76,7 +76,8 @@ all now would be exactly the "pattern names first" over-design warned against ab
   `save.backup_failed` / `save.stale_temp_removed`, `lsp.env` (two counts, D-077) / `lsp.spawned` / `lsp.spawn_failed` / `lsp.exited` / `lsp.stopped` /
   `lsp.frame_dropped` / `lsp.frame_error`, `query.stale_dropped` (debug: an async result the freshness rule dropped, by consumer and a fixed reason, D-080), `cache.stats` (debug: one cache's entries, bytes, hits, misses and rebuilds by its fixed name, every cache at most once a minute after a paint, RFC-0039 R3), `degrade` (`component` `syntax`, `terminal`, `lsp` or `config` for safe mode, a fixed `reason`),
   `config.diagnostic`, and the scheduler's `sched.lane.opened` / `sched.lane.closed` (producer kind,
-  direction, policy or reason) and `sched.task.cancelled` (task kind, reason; debug) (RFC-0038). `tracing` has no `fatal` level: a fatal event is `error` with `severity="fatal"`.
+  direction, policy or reason), `sched.task.cancelled` (task kind, reason; debug) and `sched.completion.stale`
+  (reason `cancelled` or `superseded`; debug) (RFC-0038). `tracing` has no `fatal` level: a fatal event is `error` with `severity="fatal"`.
   **Privacy (§10's default):** no field carries buffer text, a message's text (only its `E486`-style code),
   an environment variable or a path; a file is a stable 16-hex-digit hash of its path (`doc`, `journal`) and
   its extension, and an error is its `io::ErrorKind` and OS error number. A panic is logged by its

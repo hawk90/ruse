@@ -209,8 +209,9 @@ impl Session {
     }
 }
 
-/// `:checkhealth`'s scheduler section (RFC-0038 slice 2): how the loop is woken, each lane with the bytes
-/// queued in it where the lane counts them (a language server's), and the LSP requests in flight.
+/// `:checkhealth`'s scheduler section (RFC-0038 slices 2-3): how the loop is woken, each lane with the
+/// bytes queued in it where the lane counts them (a language server's), the worker pool, and the tasks in
+/// flight (LSP requests and pool jobs).
 fn scheduling(
     sched: &crate::sched::Scheduler,
     lsp: &crate::app::lsp_coordinator::LspCoordinator,
@@ -240,13 +241,26 @@ fn scheduling(
             }
         })
         .collect();
-    let tasks = lsp.tasks();
-    let (finished, cancelled) = tasks.ended();
+    // The LSP requests (the coordinator's records) and the pool's jobs (the scheduler's), oldest first
+    // within each.
+    let (lsp_done, lsp_cancelled) = lsp.tasks().ended();
+    let (pool_done, pool_cancelled) = sched.tasks().ended();
+    let (started, in_flight, stale) = sched.pool_stats();
     health::Scheduling {
         wakeup,
         lanes,
-        tasks: tasks.running().map(|t| t.kind.label()).collect(),
-        finished,
-        cancelled,
+        tasks: lsp
+            .tasks()
+            .running()
+            .chain(sched.tasks().running())
+            .map(|t| t.kind.label())
+            .collect(),
+        finished: lsp_done + pool_done,
+        cancelled: lsp_cancelled + pool_cancelled,
+        pool: health::PoolInput {
+            started: started > 0,
+            in_flight,
+            stale,
+        },
     }
 }

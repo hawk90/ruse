@@ -413,6 +413,13 @@ pub(crate) fn sched_task_cancelled(kind: &str, reason: &str) {
     tracing::debug!(event = "sched.task.cancelled", kind, reason);
 }
 
+/// A pool job's result was dropped instead of applied (RFC-0038 slice 3): `reason` `cancelled` (its task
+/// was cancelled while it ran: its document was wiped) or `superseded` (its consumer had moved on to
+/// another job's result).
+pub(crate) fn sched_completion_stale(reason: &str) {
+    tracing::debug!(event = "sched.completion.stale", reason);
+}
+
 /// A debug build's pass counter for an end-to-end test (RFC-0038): when `RUSE_DEBUG_PASS_FILE` is set, the
 /// main loop writes how many passes it has made into that file after each one, so a test can check that an
 /// idle session does not wake. Not compiled into a release build.

@@ -276,7 +276,36 @@ fn fds_threads_and_children_return_to_baseline_probe() {
             after, threads,
             "threads leaked: {before} before, {after:?} after"
         );
+        scheduler_pool_starts_lazily(before);
     }
+}
+
+/// RFC-0038 slice 3 (B6): a scheduler starts no thread of its own; its pool's one worker starts with the
+/// first job and runs every later one (no thread per job, as the journal hash had), and it ends with the
+/// scheduler. So an idle session keeps its threads, and a large open adds one.
+fn scheduler_pool_starts_lazily(baseline: usize) {
+    use crate::sched::{Mode, Output, Scheduler, TaskKind};
+    let mut s = Scheduler::new(Mode::Wake);
+    let _pump = s.pump();
+    assert_eq!(
+        thread_count(),
+        Some(baseline),
+        "an idle scheduler adds no thread"
+    );
+    for n in 0..3u64 {
+        let job = Box::new(|| Output::JournalHash([0; 32]));
+        let task = s.submit(
+            TaskKind::JournalHash,
+            ruse_core::DocumentId::FIRST,
+            ruse_core::Revision::ZERO,
+            job,
+        );
+        assert_eq!(s.wait(task.expect("the pool takes it")).len(), 1);
+        assert_eq!(thread_count(), Some(baseline + 1), "job {n}: one worker");
+    }
+    drop(s);
+    let after = settles_to(Some(baseline), thread_count);
+    assert_eq!(after, Some(baseline), "the worker ends with its scheduler");
 }
 
 /// Outer half of [`spawn_under_fd_exhaustion_fails_cleanly_probe`].

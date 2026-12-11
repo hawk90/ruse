@@ -38,6 +38,12 @@
 //! egress lane (`lsp::writer`, coalescing full-text `didChange`). Its requests in flight are [`Tasks`]: an
 //! id, a kind, the document and base revision the reply is computed against, and a cancel token, which a
 //! buffer wipe trips (`$/cancelRequest` comes with slice 4).
+//!
+//! **CPU jobs (slice 3).** A [`pool`] of one worker, started by the first job, runs CPU work off the loop
+//! (the journal's base hash first, B6); each job is a task record of the scheduler's own, and its result
+//! comes back through a bounded completion queue that the loop drains in submission (`seq`) order
+//! ([`Scheduler::completions`]). A job whose task was cancelled (its buffer wiped) is skipped if it has not
+//! started, and its result is dropped as stale (`sched.completion.stale`) if it has.
 
 // Off Unix no PTY lane exists yet (ConPTY is F-011 slice 3).
 #![cfg_attr(not(unix), allow(dead_code))]
@@ -320,17 +326,38 @@ pub(crate) struct Scheduler {
     /// The last pass stopped on its budget, or (in [`Mode::Tick`]) a terminal's own budget, with output
     /// still queued: the next wait is zero.
     backlog: bool,
+    /// The worker pool and its completion queue (slice 3).
+    pool: Pool,
+    /// The pool's jobs as task records, and which task each job `seq` runs.
+    tasks: Tasks,
+    jobs: BTreeMap<u64, TaskId>,
+    /// Results dropped because their task was cancelled first (`:checkhealth`).
+    stale: u64,
+}
+
+/// A pool job's result for the loop to apply: its task, the document it was for and what it computed
+/// (`None`: the worker died before it ran; the submitter does the work itself).
+#[derive(Debug)]
+pub(crate) struct Completion {
+    pub(crate) task: TaskId,
+    pub(crate) doc: DocumentId,
+    pub(crate) output: Option<Output>,
 }
 
 impl Scheduler {
     pub(crate) fn new(mode: Mode) -> Scheduler {
+        let waker = Waker::default();
         Scheduler {
             mode,
-            waker: Waker::default(),
+            pool: Pool::new(waker.clone()),
+            waker,
             lanes: Vec::new(),
             cursor: 0,
             budget: BUDGET,
             backlog: false,
+            tasks: Tasks::default(),
+            jobs: BTreeMap::new(),
+            stale: 0,
         }
     }
 
@@ -399,8 +426,82 @@ impl Scheduler {
         self.register_lane(key, Dir::Egress, Overflow::CoalesceLatest, writes, pump);
     }
 
-    /// Buffer `doc` was wiped: trip its lanes' tokens and drop them. Returns how many went.
+    /// Run `work` on the pool as a task of `kind` for `doc` at `base` (B6). Its task, or `None` when the
+    /// pool refused it (its queue is full, or no worker could be started): the caller runs it itself.
+    pub(crate) fn submit(
+        &mut self,
+        kind: TaskKind,
+        doc: DocumentId,
+        base: Revision,
+        work: Box<dyn FnOnce() -> Output + Send>,
+    ) -> Option<TaskId> {
+        let task = self.tasks.open(kind, doc, base);
+        let cancel = self.tasks.token(task)?;
+        match self.pool.submit(cancel, work) {
+            Some(seq) => {
+                self.jobs.insert(seq, task);
+                Some(task)
+            }
+            None => {
+                self.tasks.finish(task);
+                None
+            }
+        }
+    }
+
+    /// The pool's results that have arrived, in `seq` order (INV-ASYNC-ORDER): each ends its task. A
+    /// result whose task was cancelled meanwhile is dropped (`sched.completion.stale`).
+    pub(crate) fn completions(&mut self) -> Vec<Completion> {
+        let done = self.pool.drain();
+        self.complete(done)
+    }
+
+    /// Wait for `task`'s result (a risky operation needs it now), then [`Scheduler::completions`]: every
+    /// result up to it and any that arrived after, in `seq` order. At once if `task` is not on the pool.
+    pub(crate) fn wait(&mut self, task: TaskId) -> Vec<Completion> {
+        let done = match self.jobs.iter().find(|(_, t)| **t == task) {
+            Some((&seq, _)) => self.pool.wait(seq),
+            None => self.pool.drain(),
+        };
+        self.complete(done)
+    }
+
+    fn complete(&mut self, done: Vec<pool::Done>) -> Vec<Completion> {
+        let mut out = Vec::with_capacity(done.len());
+        for d in done {
+            let Some(task) = self.jobs.remove(&d.seq) else {
+                continue;
+            };
+            match self.tasks.finish(task) {
+                Some(record) => out.push(Completion {
+                    task,
+                    doc: record.doc,
+                    output: d.output,
+                }),
+                None => {
+                    self.stale += 1;
+                    crate::log::sched_completion_stale("cancelled");
+                }
+            }
+        }
+        out
+    }
+
+    /// The pool's task records (`:checkhealth`).
+    pub(crate) fn tasks(&self) -> &Tasks {
+        &self.tasks
+    }
+
+    /// The pool: how many workers were started, how many jobs are in flight, and how many results were
+    /// dropped as stale (`:checkhealth`).
+    pub(crate) fn pool_stats(&self) -> (u64, usize, u64) {
+        (self.pool.started(), self.pool.in_flight(), self.stale)
+    }
+
+    /// Buffer `doc` was wiped: trip its lanes' tokens and drop them, and cancel its pool tasks. Returns
+    /// how many lanes went.
     pub(crate) fn close_owner(&mut self, doc: DocumentId) -> usize {
+        self.tasks.cancel_doc(doc);
         let before = self.lanes.len();
         self.lanes.retain(|l| {
             let keep = l.key.owner() != Some(doc);
@@ -487,16 +588,19 @@ impl Scheduler {
 
     /// How long the loop may wait for a key: zero while a lane still holds output the budget left queued;
     /// in [`Mode::Tick`] at most the shortest tick of an open ingest lane ([`TICK`] for a terminal,
-    /// [`LSP_TICK`] for a language server); else the nearest of `timers`; else `None` (block until a key or
-    /// a wake).
+    /// [`LSP_TICK`] for a language server; [`TICK`] while a pool job runs); else the nearest of `timers`;
+    /// else `None` (block until a key or a wake).
     pub(crate) fn wait_hint(&self, timers: impl IntoIterator<Item = Duration>) -> Option<Duration> {
         let lanes = if self.backlog {
             Some(Duration::ZERO)
         } else if self.mode == Mode::Tick {
+            // With no waker, a pool job's result is picked up by the tick too.
+            let pool = (self.pool.in_flight() > 0).then_some(TICK);
             self.lanes
                 .iter()
                 .filter(|l| l.dir == Dir::Ingest)
                 .map(|l| l.key.tick())
+                .chain(pool)
                 .min()
         } else {
             None
@@ -518,10 +622,13 @@ impl Scheduler {
 }
 
 mod byte_lane;
+pub(crate) mod pool;
 mod tasks;
 
 pub(crate) use byte_lane::{byte_lane, LaneRx, LaneTx};
-pub(crate) use tasks::{TaskKind, Tasks};
+pub(crate) use pool::Output;
+use pool::Pool;
+pub(crate) use tasks::{TaskId, TaskKind, Tasks};
 
 #[cfg(test)]
 mod tests;

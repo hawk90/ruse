@@ -45,9 +45,10 @@ render always win, collapse only-latest-matters duplicates, bound every queue, s
 workspaces and plugins, degrade feature quality (not availability) under load, and hand results back to the
 single-threaded deterministic executor (D-002) without any worker ever touching editor state.
 
-> **Code status (#891):** `C-SCHEDULER` is partly built (D-079, RFC-0038 slices 1-2), so INV-SCHED-1 is
-> partly enforced: the terminals' PTY pumps and the language servers' pumps are scheduler lanes and the LSP
-> requests in flight are task records; the journal hash still runs on an ad-hoc thread. See its marker in
+> **Code status (#891):** `C-SCHEDULER` is partly built (D-079, RFC-0038 slices 1-3), so INV-SCHED-1 is
+> partly enforced: the terminals' PTY pumps and the language servers' pumps are scheduler lanes, the LSP
+> requests in flight are task records, and the journal's base hash runs on the worker pool; parses are not
+> scheduled yet (slice 5). See its marker in
 > [reference-invariants.md](../invariants/reference-invariants.md) and [§ What v0 builds](#what-v0-builds-d-079).
 
 ### What v0 builds (D-079)
@@ -69,13 +70,15 @@ token) and registered as a lane with an owner, a direction, a bound and an overf
 | `:checkhealth` (2) | a `scheduler` row (woken, or the kill-switch's tick as a WARN), one row per lane (policy, bound, bytes queued for an LSP lane) and a `tasks` row (running by kind, done, cancelled) |
 | Log events (2) | `sched.lane.opened`/`closed` (kind, direction, policy or reason), `sched.task.cancelled` (kind, reason) |
 | Kill-switch (1, 2) | `RUSE_SCHED=tick`, one release: the 33 ms and 100 ms ticks, the per-terminal drain budget and the drain of every server's messages in one pass, as before |
-| Worker pool of 1 and `seq`-ordered completions (3); `$/cancelRequest`, debounce, deadlines (4); parse off the loop (5); watcher lane (6) | later slices |
+| Worker pool (3) | one worker thread (`ruse-sched-worker`), started by the first job, so an idle session keeps its 2 threads; jobs run one at a time in submission order. At most 64 jobs wait (`RejectNewest`: a refused job runs inline in its submitter). Each job is a task record of the scheduler's own (kind, document, base revision, cancel token); a wipe of its document cancels it, and a job whose token tripped before it starts is skipped. A job that panics ends the worker (no `catch_unwind`, STAB-6). The next drain notices after taking the results already queued; a job submitted before that finds the queue disconnected, is refused and runs inline in its submitter (its task ends as done), and the results queued but not drained are lost with the dead queue. Either way the jobs still in flight come back empty (the journal writer hashes itself) and the next job starts a new worker. Task ids are unique per registry (the LSP requests and the pool jobs each number from 1). First job: the journal's base hash of a large document (RFC-0023 §5), which had a thread per open |
+| Completion queue (3) | bounded (64, `NeverDrop`: a full queue holds the worker); the worker wakes the loop after each result; the loop drains it after the lanes, in `seq` order (a result waits for every older one). A result whose task was cancelled, or whose consumer has moved on (the journal writer let that text go), is dropped as stale (`sched.completion.stale`). A risky operation's journal sync waits for a base hash still running (`Scheduler::wait`). Under the kill-switch and off Unix the tick runs while a job is in flight |
+| The LSP diagnostics conversion as a pool job (#2246, next, v0.2.13: one 10k-diagnostic message costs ~7 ms on the loop, past RFC-0038's ~2 ms bound); `$/cancelRequest`, debounce, deadlines (4); parse off the loop (5); watcher lane (6) | later |
 
 Designed here but not built for v0: per-owner CPU/memory/IO/bandwidth budgets (§5), fairness weights, aging
 and priority-inversion detection (§7), the degrade controller (§11), the WASM epoch hook (§8). The pass order
 is a recorded divergence from §6 step 1: one key per pass, not all ready input first (RFC-0038 Q8).
 
-<!-- design-code-ack: Scheduler, LaneKey, Overflow — design ahead of code: RFC-0038's illustration is the whole v0 scheduler; slices 1-2 build the PTY and LSP lanes (`LaneKey::Lsp(server)` with a direction, as `Pty` has, for the illustration's `LspIn`) and the task records, which the LSP coordinator holds as a `sched::Tasks` rather than the `Scheduler`; `live`, `pool` and `completions` come with slices 3-4; the code also keeps the kill-switch `mode` and the pass's `backlog`. -->
+<!-- design-code-ack: Scheduler, LaneKey, Overflow — design ahead of code: RFC-0038's illustration is the whole v0 scheduler; slices 1-2 build the PTY and LSP lanes (`LaneKey::Lsp(server)` with a direction, as `Pty` has, for the illustration's `LspIn`) and the task records, which the LSP coordinator holds as a `sched::Tasks` rather than the `Scheduler`; slice 3 builds `pool` and the completion queue (the pool owns the queue's receiver, and the `Scheduler` keeps the pool jobs' own `Tasks` and a `seq` to task map); `live` comes with slice 4; the code also keeps the kill-switch `mode` and the pass's `backlog`. -->
 
 ## Goals
 
@@ -677,8 +680,8 @@ Submitted ─▶ Queued ─▶ Running ─▶ Completed
 This doc depends on (defined in [reference-invariants.md](../invariants/reference-invariants.md); not
 redefined here):
 
-> **Code status (#891):** INV-SCHED-1, INV-PLUGIN-NO-CORE, INV-PLUGIN-ISOLATED and INV-STATUS are not yet
-> enforced in code; INV-ERR-CLASS is only partly enforced. See their markers in
+> **Code status (#891):** INV-PLUGIN-NO-CORE, INV-PLUGIN-ISOLATED and INV-STATUS are not yet enforced in
+> code; INV-SCHED-1 (RFC-0038 slices 1-3, all but the parse half) and INV-ERR-CLASS are only partly enforced. See their markers in
 > [reference-invariants.md](../invariants/reference-invariants.md).
 
 - **INV-SCHED-1** — all background work is centrally owned; input/render outrank background; duplicate
