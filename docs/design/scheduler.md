@@ -61,7 +61,7 @@ cancel token) and registered as a lane with an owner, a direction, a bound and a
 | Built (slice) | What |
 | --- | --- |
 | Lanes (1) | `Pty(DocumentId)` × {ingest, egress}; owner = the terminal's buffer; LSP lanes in slice 2 |
-| Wake-up (1) | Unix: a pump sends, then swaps a shared flag and self-sends `SIGWINCH` only if it was clear; the loop clears it before it ingests; no tick, the loop blocks when nothing is queued and no timer is due. Off Unix: the ticks stay |
+| Wake-up (1) | Unix: a pump sends, then sets a shared flag and self-sends `SIGWINCH` only if the loop waits for a key, at most once per wait (#2220: a signal pending while the loop is busy is read ahead of a key typed meanwhile, which crossterm then does not report again); the loop clears the flag before it ingests and does not block while it is set; no tick, the loop blocks when nothing is queued and no timer is due. Off Unix: the ticks stay |
 | Ingest budget (1) | 8 ms per pass shared by every lane, checked between slices (a PTY slice is 256 bytes), round-robin from a cursor that advances one lane per pass, FIFO within a lane |
 | `wait_hint` (1) | zero while a pass left output queued, else the nearest timer, else block |
 | Cancel tokens (1) | tripped when the owner goes: a terminal's buffer wipe (the lifecycle drain); a window close does not end a terminal's job (nvim) |

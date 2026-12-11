@@ -77,3 +77,43 @@ fn an_idle_terminal_makes_no_passes() {
     ed.keys("\u{1c}\u{e}:qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
+
+/// #2220: keys typed beside a flooding `:terminal` are read and painted one after another. A wake used to
+/// signal whenever a pump sent while none was pending, so under a flood that drains dry every pass a
+/// `SIGWINCH` was pending each time the loop polled; crossterm reports such a poll as a resize without
+/// reading the tty, and its edge-triggered tty registration does not report the key again until more input
+/// arrives, so the next key never painted. A wake now signals only a loop that waits.
+#[test]
+fn keys_paint_while_a_terminal_floods() {
+    /// A key paints in milliseconds; a starved one never does.
+    const KEY_LIMIT: Duration = Duration::from_secs(3);
+    let dir = Scratch::new();
+    let mut ed = Editor::start(&dir, &[]);
+    // The flood starts once the layout is built, so the setup keys settle on a quiet screen.
+    ed.keys(":terminal sh -c 'sleep 2; exec yes'\r");
+    ed.keys("\u{1c}\u{e}");
+    ed.keys(":split\r:enew\r");
+    ed.keys_then_wait_for("i@@", "@@");
+    let flooding = support::wait_until(Duration::from_secs(10), || {
+        ed.rows().iter().filter(|r| r.trim() == "y").count() >= 3
+    });
+    assert!(flooding, "no flood:\n{}", ed.rows().join("\n"));
+    let mut want = String::from("@@");
+    for i in 0..30 {
+        want.push('k');
+        let typed = Instant::now();
+        ed.send(b"k");
+        let painted =
+            support::wait_until(KEY_LIMIT, || ed.rows().iter().any(|r| r.contains(&want)));
+        assert!(
+            painted,
+            "key {i} not painted after {:?}:\n{}",
+            typed.elapsed(),
+            ed.rows().join("\n")
+        );
+    }
+    ed.send(b"\x1b");
+    std::thread::sleep(Duration::from_millis(200));
+    ed.send(b":qa!\r");
+    assert_eq!(ed.exit_within(Duration::from_secs(10)), Some(0));
+}

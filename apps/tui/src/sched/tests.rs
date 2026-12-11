@@ -112,10 +112,10 @@ fn a_pass_visits_every_ingest_lane_from_the_cursor() {
     assert_eq!(seen, [2, 2, 3, 3, 3, 3, 1, 1, 1]);
 }
 
-/// The waker's flag (RFC-0038 § Waking): only the wake that sets it would signal, the loop's clear
-/// re-opens it, and with nothing fed the pass reports no change.
+/// The waker's flag (RFC-0038 § Waking): a wake sets it, the loop's clear re-opens it, and with nothing
+/// fed the pass reports no change.
 #[test]
-fn a_wake_sets_the_flag_once_until_the_loop_clears_it() {
+fn a_wake_sets_the_flag_until_the_loop_clears_it() {
     let (mut s, pumps) = with_lanes(Mode::Wake, 2);
     assert!(!s.woken());
     pumps[0].wake();
@@ -125,6 +125,61 @@ fn a_wake_sets_the_flag_once_until_the_loop_clears_it() {
     assert!(!s.woken(), "the pass cleared the flag before it drained");
     pumps[1].wake();
     assert!(s.woken(), "a send after the clear wakes again");
+}
+
+/// #2220: a wake signals only a loop that sleeps, once per sleep. A busy loop is never signalled (a
+/// `SIGWINCH` pending when it next polls would be read ahead of a key typed meanwhile, and crossterm would
+/// not report that key again); it sees the flag instead and does not block.
+#[test]
+fn a_wake_signals_only_a_sleeping_loop_once() {
+    let (mut s, _pumps) = with_lanes(Mode::Wake, 1);
+    assert!(!s.waker.wake(), "the loop is busy: no signal");
+    assert!(!s.sleep(), "output is pending: the loop must not block");
+    assert!(
+        !s.waker.wake(),
+        "the loop took its sleep back: still no signal"
+    );
+    s.woke();
+    s.ingest(&mut || Duration::ZERO, &mut |_| Step::Dry);
+    assert!(s.sleep(), "nothing pending: the loop blocks");
+    assert!(s.waker.wake(), "the first wake of a sleep signals");
+    assert!(!s.waker.wake(), "at most one signal per sleep");
+    s.woke();
+    assert!(!s.waker.wake(), "the loop is awake: no signal");
+}
+
+/// The order that loses no wake (RFC-0038 § Waking, step (c)): a single send racing the loop's sleep
+/// either is seen by the loop, which then does not block, or finds the loop asleep and signals it.
+#[test]
+fn a_wake_racing_the_sleep_is_never_lost() {
+    use std::sync::Barrier;
+    let (mut s, pumps) = with_lanes(Mode::Wake, 1);
+    let waker = pumps[0].waker.clone();
+    let go = Arc::new(Barrier::new(2));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pump = {
+        let go = go.clone();
+        std::thread::spawn(move || {
+            for _ in 0..20_000 {
+                go.wait();
+                tx.send(waker.wake()).unwrap();
+                go.wait();
+            }
+        })
+    };
+    for _ in 0..20_000 {
+        s.ingest(&mut || Duration::ZERO, &mut |_| Step::Dry);
+        go.wait();
+        let blocks = s.sleep();
+        let signalled = rx.recv().unwrap();
+        s.woke();
+        assert!(
+            !blocks || signalled,
+            "the loop blocked and no wake signalled it"
+        );
+        go.wait();
+    }
+    pump.join().unwrap();
 }
 
 /// Wiping a terminal's buffer trips its lanes' token: the pump sees it and wakes nobody, and the lanes

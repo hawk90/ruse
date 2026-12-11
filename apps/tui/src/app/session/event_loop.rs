@@ -676,14 +676,25 @@ fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, b
             // Input read ahead while a long command polled for CTRL-C comes first, in order.
             let ev = if let Some(ev) = crate::breakcheck::pop() {
                 ev
-            } else if let Some(ms) = s.poll_ms() {
-                if event::poll(std::time::Duration::from_millis(ms))? {
-                    event::read()?
-                } else {
-                    return Ok(None); // timed out: a timer fell due, or queued lane output
-                }
             } else {
-                event::read()?
+                // A scheduler wake signals only while the loop waits here (RFC-0038 § Waking, #2220);
+                // with lane output already pending the wait is zero.
+                let wait = s.poll_ms();
+                let wait = if wait != Some(0) && !s.sched.sleep() {
+                    Some(0)
+                } else {
+                    wait
+                };
+                let ev = match wait {
+                    Some(ms) => event::poll(std::time::Duration::from_millis(ms))
+                        .and_then(|ready| ready.then(event::read).transpose()),
+                    None => event::read().map(Some),
+                };
+                s.sched.woke();
+                match ev? {
+                    Some(ev) => ev,
+                    None => return Ok(None), // timed out: a timer fell due, or queued lane output
+                }
             };
             match ev {
                 Event::Key(k) => (k, false),
