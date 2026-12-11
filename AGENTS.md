@@ -52,6 +52,8 @@ python3 tools/ruse.py verify --full                     # what pre-push (lefthoo
   either the branch moved (`cancel-in-progress`; a newer run exists on the branch) or no macOS runner was acquired
   (no runner name, no steps, annotation "The job was not acquired by Runner", ends ~15 min after it was queued).
   Re-run the second (`gh run rerun <run-id> --job <job-id>`).
+- `rust-release` (the release-profile suite) is not required either; it runs on every Rust-relevant PR, and a
+  merge waits for it to pass unless the same failure is already on `main` (github-workflow.md §6, #2265).
 - A red `security.yml` on `main` does not block merges (it is diff-independent: new advisories land in the
   database); the advisory fix merges next, ahead of the queue.
 - Docs are written in English and structured for agents to parse, whatever language the chat is in.
