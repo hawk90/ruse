@@ -1706,56 +1706,74 @@ related:
   INV-UNDO, INV-ANCHOR, INV-QUERY-SNAPSHOT, INV-TEXT-TERMINATED, INV-POS-TYPED, INV-DOC-VIEW, #1672, #1290,
   #971, #2172.
 
-## D-084 — Open files are watched by an own kqueue/inotify backend behind a FileWatcher trait; the sweep stays the fallback; a reload carries positions and waits only for what it cannot carry · open
-- **Proposed:** File buffers on local filesystems get an OS watch from an own backend behind a
-  subscription-shaped `FileWatcher` trait (an owner subscribes to a file reference: `watch_file` now,
-  `watch_tree` reserved; no local path or fd in the trait, so the remote agent and plugins fit): kqueue on the
-  file and its parent directory (macOS), inotify on the parent directory (Linux). One pump thread, started and
-  owned by the scheduler (`LaneKey::Watch`, RFC-0038 slice 6, needs slices 1 and 2), collects watched objects
-  and delivers one bounded batch after 100 ms without events (1 s at most). An event only asks the stat+hash
-  judge, which runs where the file is; the sweep (idle, focus, after Ex/shell, `:checktime`) stays as the
-  lost-event fallback, runs on overflow and re-arms. At most one event-triggered read per document per
-  second; past 32 MiB the hash runs on the pool as a D-080 `Stamped` result applied only while current
-(`Lag::Exact`). Network/FUSE/9P mounts, Windows, BSD and subscriptions past a
-  budget are polled; one budget model with a per-backend cost (kqueue fds capped at `min(256, soft limit / 4)`;
-  one inotify instance and at most 256 directory watches, the per-user pool shared with other programs; kernel
-  refusals polled); `RLIMIT_NOFILE` is not raised; `files.exclude` does not apply to open files.
-  W11/W12/E211 show at once. **An `'autoread'` reload lands at the check, in any mode, and carries every View's
-  cursor, Visual anchor, Emacs mark and Insert-session positions through its edit as marks are**, re-seating at
-  the cursor a session whose start the edit replaced. A position goes with the byte it sits on: the start of the first changed line counts as
-  replaced; a replaced cursor, anchor or mark keeps its line and column. **It waits only while** a macro or
-  `@:` replay runs or its undo block is still open (every document), the document has an open undo block (a
-  reload inside one is forced to join it, `Document::apply`), a nested Ex line (`:normal`, `:g`) runs (its
-  after-Ex check moves to the end of the top-level line), a block insert is armed in any View of the document,
-  a `:s///c` confirm loop asks, or a key sequence is in flight in the focused window (a count, operator,
-  register, Insert prefix or `CTRL-X` submode, Emacs prefix). A change found meanwhile (a local check or a
-  remote verdict) waits in a per-document reload-wanted set and is judged afresh when the row clears; the
-  judged `FileChanged` event fires once per change, at that decision. The
-  predicate reads no core mode, so it holds for both profiles (the Emacs profile sits in core Insert); an Emacs
-  region or minibuffer does not defer, as in `auto-revert-handler`. Justified by code, not by parity: today's
-  reload clamps those positions instead of carrying them, so a block insert replicates into lines never
-  selected, a replay runs its rest on unseen text and can cut its undo block (#1496), a reload inside an open
-  undo block joins it and leaves the saved node inside a group, a confirm loop applies
-  its answers to other matches, and Insert's stop points and `'[` go stale (RFC-0043 R6); this happens today on
-  focus gain and the idle timer, so the rule ships first as a bug fix. Deferring every pending action instead
-  was rejected: a clean buffer deferred past the user's first keystroke becomes W12 and a refused `:w` in the
-  common "Insert, switch away, checkout, come back, type" case. Reloading just before the first modifying
-  command was rejected: that edit lands on text no frame showed. nvim 0.12.7 also reloads at the check in
-  Insert (`edit.c:430-437`); the deferral and the carrying diverge from it and are recorded in
-  `docs/parity/neovim.md`'s deliberate divergences. The Emacs profile arms watches only with
-  `editor.autoread` on (auto-revert). `files.watcher`: `native` = events + sweep (default), `poll` = sweep only
-  (the rollback), `off` = explicit triggers only. No crate: DEP-WATCH becomes `usage: own`.
-- **Rejected:** `notify` 9.0.0 now (+5-8 crates; CC0-1.0, BSL-1.0 and ISC outside `deny.toml`; 4-6
-  crate-owned threads on macOS against INV-SCHED-1; failed at the 197th watch under the 256 soft limit);
-  polling only; events without a sweep; reloading under every pending state; deferring every pending action
-  to Normal mode; reloading before the first modifying command; a local-filesystem allowlist; raising
-  `RLIMIT_NOFILE` at start (inherited by every child, helps kqueue only).
-- **Open:** RFC-0043's open questions (Linux unmeasured, where a reload lands, fixed budget, the Emacs profile
-  without auto-revert, constants, virtiofs, BSD).
+## D-084 — Open files are watched by own native backends (FSEvents, inotify) behind a FileWatcher trait; the sweep stays the fallback; a reload lands by hunks, carries positions and waits only for what it cannot carry · open
+- **Proposed:** File buffers get an OS watch from an own backend behind a subscription-shaped `FileWatcher`
+  trait (an owner subscribes to a file reference: `watch_file` now, `watch_tree` reserved; no local path or fd
+  in the trait, so the remote agent and plugins fit). **macOS: FSEvents**, one stream of the open files' paths
+  with `FileEvents | NoDefer`, latency 0.05 s, no `WatchRoot`, through an own std-only FFI to CoreServices: it
+  saw every save pattern measured with no fd per file and no re-arm (revision 6; kqueue, revision 5's macOS
+  backend, needed fds per file and directory, re-arming, and hit `EMFILE` at 1,000 files); one kqueue
+  `EVFILT_FS` registration reports mount changes. **Linux: inotify** on parent directories (a file watch for a
+  single-file bind mount). kqueue moves to a later BSD slice, after a FreeBSD build in CI. One pump thread,
+  started and owned by the scheduler (`LaneKey::Watch`, RFC-0038 slice 6, needs slices 1 and 2), delivers one
+  bounded batch after 100 ms without events (1 s at most); on macOS CoreServices adds one OS thread. An event
+  only asks the stat+hash judge, which runs where the file is (the remote agent holds the baseline, judges and
+  pushes verdicts). The sweep stays the lost-event fallback, decoupled from `journal::IDLE`: 60 s of idleness for
+  natively watched local files, 4 s for polled files and files on remote-type filesystems (today it wakes an
+  idle editor every 4 s). At most one event-triggered read per document per second; past 32 MiB the read, hash
+  and hunk search run on the pool as a D-080 `Stamped` result applied only while current (`Lag::Exact`). One
+  budget and priority policy for every backend (focused > shown > modified hidden > recent clean > known
+  changed; marginal cost first; stat on promotion, demote lazily); caps FSEvents 4,096 paths, inotify 256
+  directories; `RLIMIT_NOFILE` is not raised; macOS polls non-`MNT_LOCAL` and FUSE mounts; Linux watches every
+  non-pseudo filesystem and keeps the 4 s sweep on remote types; `files.exclude` does not apply to open files. A
+  watch is armed only when something acts on its event promptly: the Emacs profile with auto-revert off arms
+  none. W11/W12/E211 show at once. **An `'autoread'` reload lands at the check, in any mode, with no
+  input-quiet gate, as one transaction of per-hunk edits** (bounded Myers, `persist/diff.rs`; the head/tail edit
+  as fallback); it carries every View's cursor, first visible line, Visual anchor, Emacs mark and Insert-session
+  positions through each hunk (a position goes with the byte it sits on; a replaced cursor, anchor, mark or
+  viewport keeps its line and column; a session whose start was replaced is re-seated at the cursor). Reloaded
+  hunks in view are highlighted for 1.5 s with a message; the first change within 1 s that meets a reloaded
+  hunk is warned about after it runs, never blocked (`u` undoes it, then the reload). A gate cannot remove the
+  race (modelled: the next key planned against old text in 27-64% of active reloads at once, 18-53% behind a
+  0.3-1 s quiet gate, which also turns 8-83% of clean reloads into W12); overlap decides the harm (measured on
+  ruse's history: the head/tail edit replaces 30% of a changed file on average, the real hunks 2.7%). **It waits
+  only while** a macro or `@:` replay runs or its undo block is still open (every document), the document has an
+  open undo block (a reload inside one is forced to join it, `Document::apply`), a nested Ex line (`:normal`,
+  `:g`) runs (its after-Ex check moves to the end of the top-level line), a block insert is armed in any View of
+  the document, a `:s///c` confirm loop asks, or a key sequence is in flight in the focused window (a count,
+  operator, register, Insert prefix or `CTRL-X` submode, Emacs prefix). A change found meanwhile (a local check
+  or a remote verdict) waits in a per-document reload-wanted set and is judged afresh when the row clears; the
+  judged `FileChanged` event fires once per change, at that decision, with the hunk ranges. The predicate reads
+  no core mode, so it holds for both profiles (the Emacs profile sits in core Insert); an Emacs region or
+  minibuffer does not defer, as in `auto-revert-handler`. Justified by code, not by parity: today's reload
+  clamps positions instead of carrying them, so a block insert replicates into lines never selected, a replay
+  runs its rest on unseen text and can cut its undo block (#1496), a reload inside an open undo block joins it
+  and leaves the saved node inside a group, a confirm loop applies its answers to other matches, and Insert's
+  stop points and `'[` go stale (RFC-0043 R6); this happens today, so that slice ships first as a bug fix. nvim
+  0.12.7 reloads at the check in Insert too (`edit.c:430-437`) and restores the cursor and top line by number;
+  the deferral, the carrying, the reload by hunks, the highlight and the warning diverge and are recorded in
+  `docs/parity/neovim.md`'s deliberate divergences. `files.watcher`: `native` = events + sweep (default),
+  `poll` = the 4 s sweep only (the rollback), `off` = explicit triggers only. No crate: DEP-WATCH becomes
+  `usage: own`.
+- **Rejected:** `notify` 9.0.0 now (+5-8 crates; CC0-1.0 and BSL-1.0 outside `deny.toml`; crate-owned threads
+  against INV-SCHED-1; `WatchRoot`, failed at the 197th watch under the 256 soft limit); `objc2-core-services`
+  bindings (+2 crates, ~65,000 generated lines for a dozen calls); kqueue as the macOS backend, also for the
+  focused buffer only (the 100 ms debounce hides its latency gain); polling only; events without a sweep;
+  reloading under every pending state; deferring every pending action to Normal mode (W12 and a refused save in
+  the common "Insert, switch away, checkout, come back, type" case; never reloads under Emacs); reloading
+  before the first modifying command (that edit lands on text no frame showed); an input-quiet gate (the numbers
+  above; a held key starves it for 12-22 s at p95); swallowing or confirming the first key after a reload (~12%
+  false positives, timing- rather than overlap-based, splits half-typed key chunks); a local-filesystem
+  allowlist; raising `RLIMIT_NOFILE` at start (inherited by every child; moot without kqueue).
+- **Open:** RFC-0043's open questions (Linux unmeasured; where and how a reload lands, with the 3-way merge into
+  a modified buffer as a later D-record; 3a FSEvents run loop or dispatch queue; 3b stream restarts; 3c the
+  shared budget and priority; the Emacs profile without auto-revert; constants; Docker Desktop and WSL2 mounts;
+  BSD). The race model and the overlap proxy are modelled or measured on ruse's own history, not in an editor.
 - **Re-evaluate:** when a directory-watching consumer is scheduled (LSP `didChangeWatchedFiles`, a file
   tree, a search index, the remote agent's tree): its own RFC, `notify` measured again; when remote watching
-  (#668) is designed; when ruse owns its tty reader (RFC-0030, unmerged; fold the pump into the loop's poll);
-  when Windows or BSD is scheduled.
+  (#668) is designed; when ruse owns its tty reader (RFC-0030, unmerged; fold the Linux pump into the loop's
+  poll); when Apple drops run-loop scheduling of FSEvents; when Windows or BSD is scheduled; when measured
+  inter-command intervals contradict the race model.
 - Refs: [RFC-0043](../docs/rfc/proposed/RFC-0043-open-file-watcher.md), D-034, D-039, D-064, D-079, D-081,
   D-080, D-082, RFC-0038, RFC-0039, RFC-0003, F-008, F-017, DEP-WATCH, CAP-WATCHER, XPLAT-005, PERSIST-001, INV-SCHED-1,
-  INV-FAIL-BOUNDED, INV-CAP-DEGRADE, ID-003, #1012, #1496, #668, #2204, #2217, #2219, #2220.
+  INV-FAIL-BOUNDED, INV-CAP-DEGRADE, ID-003, #1012, #1496, #668, #2204, #2217, #2219, #2220, #2225.
