@@ -47,20 +47,18 @@ fn bounds_at(text: &[u8], pos: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// `[start, end)` of line `n` (0-based), or `None` past the last line.
-fn bounds_of(text: &[u8], n: usize) -> Option<(usize, usize)> {
-    let mut start = 0;
-    for _ in 0..n {
-        start += text[start..].iter().position(|&b| b == b'\n')? + 1;
-    }
-    Some(bounds_at(text, start))
+/// Where the lines of a text start: `U`'s bookkeeping finds its line through them instead of counting
+/// newlines from byte 0 (RFC-0042 R1). The document answers from its line index.
+pub(crate) trait Lines {
+    /// The 0-based line holding byte `pos`.
+    fn line_of(&self, pos: usize) -> usize;
+    /// Where 0-based line `n` starts, or `None` past the last line.
+    fn line_start(&self, n: usize) -> Option<usize>;
 }
 
-fn line_of(text: &[u8], pos: usize) -> usize {
-    text[..pos.min(text.len())]
-        .iter()
-        .filter(|&&b| b == b'\n')
-        .count()
+/// `[start, end)` of line `n` (0-based) of `text`, or `None` past the last line.
+fn bounds_of(text: &[u8], lines: &impl Lines, n: usize) -> Option<(usize, usize)> {
+    Some(bounds_at(text, lines.line_start(n)?))
 }
 
 fn newlines(bytes: &[u8]) -> isize {
@@ -92,7 +90,8 @@ impl LineUndo {
 
     /// Track a fresh change from `pre` (the text before it). `fresh` is a change that starts a new undo
     /// group, which always begins a new command.
-    pub(crate) fn on_edit(&mut self, pre: &[u8], list: &EditList, fresh: bool) {
+    /// `lines` are `pre`'s; they are read only when a line is saved or followed.
+    pub(crate) fn on_edit(&mut self, pre: &[u8], lines: &impl Lines, list: &EditList, fresh: bool) {
         let cursor = self.cursor.take();
         self.armed |= fresh;
         let edits = list.edits();
@@ -104,7 +103,7 @@ impl LineUndo {
             && !edits.iter().any(|e| e.ins.contains(&b'\n'));
         if one_line {
             if std::mem::take(&mut self.armed) {
-                let line = line_of(pre, lo);
+                let line = lines.line_of(lo);
                 if self.saved.as_ref().map(|s| s.line) != Some(line) {
                     let (s, e) = bounds_at(pre, lo);
                     let col = match cursor {
@@ -135,24 +134,24 @@ impl LineUndo {
             self.saved = None;
             return;
         }
-        self.follow(pre, list);
+        self.follow(pre, lines, list);
     }
 
     /// Track an undo/redo step: the saved copy stays, but its line follows inserted or deleted lines.
-    pub(crate) fn on_reapply(&mut self, pre: &[u8], list: &EditList) {
+    pub(crate) fn on_reapply(&mut self, pre: &[u8], lines: &impl Lines, list: &EditList) {
         self.cursor = None;
-        if changes_lines(pre, list) {
-            self.follow(pre, list);
+        if self.saved.is_some() && changes_lines(pre, list) {
+            self.follow(pre, lines, list);
         }
     }
 
     /// Move the saved line's number past the lines `list` inserts or deletes before it; drop it when an
     /// edit changes, splits, joins or removes the line itself.
-    fn follow(&mut self, pre: &[u8], list: &EditList) {
+    fn follow(&mut self, pre: &[u8], lines: &impl Lines, list: &EditList) {
         let Some(saved) = self.saved.as_mut() else {
             return;
         };
-        let Some((s, e)) = bounds_of(pre, saved.line) else {
+        let Some((s, e)) = bounds_of(pre, lines, saved.line) else {
             self.saved = None;
             return;
         };
@@ -197,10 +196,10 @@ impl LineUndo {
     }
 
     /// Whether `U` has a line to restore in `text`.
-    pub(crate) fn available(&self, text: &[u8]) -> bool {
+    pub(crate) fn available(&self, lines: &impl Lines) -> bool {
         self.saved
             .as_ref()
-            .is_some_and(|s| bounds_of(text, s.line).is_some())
+            .is_some_and(|s| lines.line_start(s.line).is_some())
     }
 
     /// Plan `U` over `text` with the caret at `cursor`: the line span to replace, the saved text, and the
@@ -208,10 +207,11 @@ impl LineUndo {
     pub(crate) fn swap(
         &mut self,
         text: &[u8],
+        lines: &impl Lines,
         cursor: usize,
     ) -> Option<(usize, usize, Vec<u8>, usize)> {
         let saved = self.saved.as_mut()?;
-        let Some((s, e)) = bounds_of(text, saved.line) else {
+        let Some((s, e)) = bounds_of(text, lines, saved.line) else {
             self.saved = None;
             return None;
         };
@@ -235,6 +235,28 @@ mod tests {
         EditList::new(edits).unwrap()
     }
 
+    /// A text's lines by scanning it, as the document's index answers.
+    struct Scan<'a>(&'a [u8]);
+
+    impl Lines for Scan<'_> {
+        fn line_of(&self, pos: usize) -> usize {
+            crate::pos::raw::line_of(self.0, pos)
+        }
+        fn line_start(&self, n: usize) -> Option<usize> {
+            let mut start = 0;
+            for _ in 0..n {
+                start += self.0[start..].iter().position(|&b| b == b'\n')? + 1;
+            }
+            Some(start)
+        }
+    }
+
+    impl LineUndo {
+        fn edit(&mut self, pre: &[u8], list: &EditList, fresh: bool) {
+            self.on_edit(pre, &Scan(pre), list, fresh);
+        }
+    }
+
     fn saved_line(u: &LineUndo) -> Option<usize> {
         u.saved.as_ref().map(|s| s.line)
     }
@@ -244,7 +266,7 @@ mod tests {
     fn on_line(line: usize) -> LineUndo {
         let mut u = LineUndo::default();
         u.prime(4 * line, true);
-        u.on_edit(TEXT, &list(vec![Edit::delete(BytePos(4 * line), 1)]), false);
+        u.edit(TEXT, &list(vec![Edit::delete(BytePos(4 * line), 1)]), false);
         u
     }
 
@@ -255,7 +277,7 @@ mod tests {
         assert_eq!(u.saved.as_ref().unwrap().text, b"def");
         // A second change on the same line keeps the first copy.
         u.prime(4, true);
-        u.on_edit(
+        u.edit(
             b"abc\nef\nghi\n",
             &list(vec![Edit::delete(BytePos(4), 1)]),
             false,
@@ -266,7 +288,7 @@ mod tests {
     #[test]
     fn an_unarmed_change_does_not_save() {
         let mut u = LineUndo::default();
-        u.on_edit(TEXT, &list(vec![Edit::delete(BytePos(0), 1)]), false);
+        u.edit(TEXT, &list(vec![Edit::delete(BytePos(0), 1)]), false);
         assert_eq!(saved_line(&u), None);
     }
 
@@ -274,7 +296,7 @@ mod tests {
     fn lines_added_or_removed_above_move_the_saved_line() {
         let mut u = on_line(2);
         // A new line above (`yyP` on line 0): the saved line moves down.
-        u.on_edit(
+        u.edit(
             TEXT,
             &list(vec![Edit::insert(BytePos(0), b"new\n".to_vec())]),
             true,
@@ -282,7 +304,7 @@ mod tests {
         assert_eq!(saved_line(&u), Some(3));
         // Joining the two lines above it (`J` on line 0) moves it back up.
         let mut u = on_line(2);
-        u.on_edit(
+        u.edit(
             TEXT,
             &list(vec![Edit::replace(BytePos(3), 1, b" ".to_vec())]),
             true,
@@ -294,7 +316,7 @@ mod tests {
     fn splitting_joining_or_deleting_the_line_drops_it() {
         // `J` on the saved line joins the next one into it.
         let mut u = on_line(1);
-        u.on_edit(
+        u.edit(
             TEXT,
             &list(vec![Edit::replace(BytePos(7), 1, b" ".to_vec())]),
             true,
@@ -302,11 +324,11 @@ mod tests {
         assert_eq!(saved_line(&u), None);
         // `dd` anywhere drops it, as nvim does.
         let mut u = on_line(0);
-        u.on_edit(TEXT, &list(vec![Edit::delete(BytePos(8), 4)]), true);
+        u.edit(TEXT, &list(vec![Edit::delete(BytePos(8), 4)]), true);
         assert_eq!(saved_line(&u), None);
         // An undo that removes the line.
         let mut u = on_line(1);
-        u.on_reapply(TEXT, &list(vec![Edit::delete(BytePos(3), 4)]));
+        u.on_reapply(TEXT, &Scan(TEXT), &list(vec![Edit::delete(BytePos(3), 4)]));
         assert_eq!(saved_line(&u), None);
     }
 
@@ -314,7 +336,7 @@ mod tests {
     fn swap_restores_and_keeps_the_current_text() {
         let mut u = on_line(1);
         let now = b"abc\nef\nghi\n";
-        let (s, e, text, col) = u.swap(now, 4).unwrap();
+        let (s, e, text, col) = u.swap(now, &Scan(now), 4).unwrap();
         assert_eq!((s, e, text.as_slice(), col), (4, 6, b"def".as_slice(), 0));
         assert_eq!(u.saved.as_ref().unwrap().text, b"ef");
     }

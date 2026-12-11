@@ -140,7 +140,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Slice 1 shipped: `ErrorCode` (`ruse_core::code`) and the TUI's `codes` table; a message stores its code, the log and the oracle's `emsg` read it.
   Slices not yet shipped: 2-5. v0.2.14: 2 (#773, #963); later: 3 (after #2163), 4, 5 (plugin API).
 - Buffer storage: whole-buffer scans leave the keystroke, insert and undo paths first (storage unchanged), with exact edit capacity and `Session.initial` sharing the opening buffer; the storage design is a core `Text` of line-aligned 16 KiB blocks under `Arc` (bytes, no crate, DEP-ROPE `usage: own`), reached API first, built only when RFC-0026's trigger fires. (D-083)
-  Slices not yet shipped: all. v0.2.13: 1 (#1672, #2172; after D-080's slice 1); on RFC-0026's trigger: 2-6.
+  Shipped: slice 1 (no whole-buffer line scan on the key, insert and undo paths; carries compose; exact edit capacity; shared `Session.initial`; #2183, #2172). Not yet shipped: 2-6, on RFC-0026's trigger.
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)

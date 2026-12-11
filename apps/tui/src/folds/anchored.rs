@@ -48,8 +48,8 @@ impl Anchored {
         // there: `x` on the only char of a last line with no newline (`\nh` to `\n`) leaves the fold's
         // line nowhere (#1296). nvim keeps that line, empty; the buffer here cannot hold an empty last
         // line without a newline, so the fold goes with its line, and one that ran onto it ends a line up.
-        let last =
-            (ruse_core::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'))).max(1) - 1;
+        // From the core's line index: a newline count of the buffer here ran on every edit (RFC-0042 R1).
+        let last = doc.buffer_lines() - 1;
         // Each fold's anchors by its range: the first anchored fold with that range, as a scan finds it,
         // without one scan per fold (an indent-folded buffer re-anchors thousands on every edit, #2081).
         let mut by_range: std::collections::HashMap<(usize, usize), &[AnchorId; 3]> =

@@ -80,7 +80,7 @@ impl Session {
             Some(keyword) => {
                 let pane = ws.focused();
                 let bytes = pane.doc.bytes();
-                let cursor_line = ruse_core::pos::line_of(bytes, pane.view.cursor()) + 1;
+                let cursor_line = pane.doc.line_of(pane.view.cursor()) + 1;
                 let matches = ruse_core::keyword_line_numbers(bytes, &keyword);
                 if list {
                     let rows: Vec<(usize, String)> =
@@ -270,10 +270,8 @@ impl Session {
         if opens_fold {
             if let Some(fv) = folds.get_mut(&ed.ws.focused_view()) {
                 let pane = ed.ws.focused();
-                crate::folds::open_at(
-                    fv,
-                    ruse_core::pos::line_of(pane.doc.bytes(), pane.view.cursor()),
-                );
+                // The core's line index: this runs after every such key (RFC-0042 R1).
+                crate::folds::open_at(fv, pane.doc.line_of(pane.view.cursor()));
             }
         }
     }

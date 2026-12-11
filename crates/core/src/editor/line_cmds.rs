@@ -278,7 +278,7 @@ impl EditorState {
     /// `group_before`. `None`: the edit ran as a Normal command, whose commit already chose the entry.
     pub(super) fn set_ex_dot(&mut self, dot: usize, group_before: Option<u64>) {
         let new_step = group_before.is_some_and(|g| self.doc.history().current_group() != g);
-        self.view.push_change(self.doc.bytes(), dot, new_step);
+        self.view.push_change(&self.doc, dot, new_step);
     }
 
     /// Where `:m`/`:t` leave the cursor on the line starting at `ls` of `bytes`: the wanted column (Vim

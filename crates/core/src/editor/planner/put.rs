@@ -24,7 +24,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Pla
             move_after,
         } => paste(
             b,
-            cur,
+            (cur, st.doc.line_of(BytePos(cur))),
             st.view.mode,
             st.view.registers.get(st.view.pending_register),
             *after,
@@ -37,7 +37,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Pla
         // `zp` / `zP` — `p` / `P`, but a block's short rows get no trailing spaces (nvim `PUT_BLOCK_INNER`).
         Command::PasteBlockInner { after, count } => paste(
             b,
-            cur,
+            (cur, st.doc.line_of(BytePos(cur))),
             st.view.mode,
             st.view.registers.get(st.view.pending_register),
             *after,
@@ -65,7 +65,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Pla
                 let tmp = Register::linewise(adjusted);
                 paste(
                     b,
-                    cur,
+                    (cur, st.doc.line_of(BytePos(cur))),
                     st.view.mode,
                     &tmp,
                     *after,
@@ -78,7 +78,7 @@ pub(super) fn plan(st: &EditorState, b: &[u8], cur: usize, cmd: &Command) -> Pla
             } else {
                 paste(
                     b,
-                    cur,
+                    (cur, st.doc.line_of(BytePos(cur))),
                     st.view.mode,
                     reg,
                     *after,
@@ -352,7 +352,7 @@ impl SelectionPut<'_> {
     fn put(&self, reg: &Register, at: usize, after: bool) -> Placed {
         let p = paste(
             self.b2,
-            at,
+            (at, crate::pos::raw::line_of(self.b2, at)),
             Mode::Normal,
             reg,
             after,
@@ -685,7 +685,7 @@ fn paste_block(
 #[allow(clippy::too_many_arguments)] // paste legitimately needs the full register + gravity + gp context
 pub(super) fn paste(
     b: &[u8],
-    cur: usize,
+    (cur, cur_line): (usize, usize),
     mode: Mode,
     reg: &Register,
     after: bool,
@@ -738,7 +738,7 @@ pub(super) fn paste(
             .count();
         // nvim's linewise `do_put` marks (#1302): `'[` and `'.` at column 0 of the first put line, `']` on
         // the first byte of the last put line's last char (column 0 on an empty one).
-        let first = crate::pos::raw::line_of(b, cur) + usize::from(after);
+        let first = cur_line + usize::from(after);
         let last = first + text.iter().filter(|&&c| c == b'\n').count().max(1) - 1;
         let marks = |p: Plan| Plan {
             op_marks: Some(OpMarks {

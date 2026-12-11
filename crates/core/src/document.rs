@@ -64,10 +64,10 @@ pub struct Document {
     /// Where every line starts ([`Document::line_starts`]), made on first use after each change. Behind an
     /// `Arc` (not `Arc<[usize]>`, whose `From<Vec>` copies) so a [`DocumentSnapshot`] shares it (D-080).
     line_starts: std::sync::OnceLock<Arc<Vec<usize>>>,
-    /// The line starts before the last change and its edits, when they had been made: the next
-    /// [`Document::line_starts`] carries them through the edits instead of scanning the text. A snapshot
-    /// still holding them does not block the carry: it reads them, it does not take them.
-    line_starts_before: Option<(Arc<Vec<usize>>, EditList)>,
+    /// The line starts as they were made before the latest changes, and those changes' edits in order: the
+    /// next [`Document::line_starts`] carries them through the edits instead of scanning the text. A
+    /// snapshot still holding them does not block the carry: it reads them, it does not take them.
+    line_starts_before: Option<(Arc<Vec<usize>>, Vec<EditList>)>,
     saved_node: Option<MonotonicSeq>,
     /// The line Vim's `U` restores ([`Document::line_undo`]).
     line_undo: LineUndo,
@@ -202,19 +202,40 @@ impl Document {
     fn line_starts_arc(&self) -> &Arc<Vec<usize>> {
         self.line_starts.get_or_init(|| {
             Arc::new(match &self.line_starts_before {
-                Some((starts, edits)) => carried_line_starts(starts, edits),
+                Some((starts, lists)) => {
+                    let mut carried = carried_line_starts(starts, &lists[0]);
+                    for edits in &lists[1..] {
+                        carried = carried_line_starts(&carried, edits);
+                    }
+                    carried
+                }
                 None => line_starts_of(&self.text),
             })
         })
     }
 
     /// The text just changed by `edits`: keep the line starts made before it, if any, for the next
-    /// [`Document::line_starts`] to carry through the edits (`O(lines)` with no text scan). A change
-    /// with no lookup since the last one drops them, so a run of edits pays nothing.
+    /// [`Document::line_starts`] to carry through the edits (`O(lines)` per change, with no text scan).
+    /// Changes with no lookup between them compose: the edits queue behind the starts last made, so a key
+    /// that makes several transactions before a frame reads (`xP`, a mapping) still carries (RFC-0042 R1).
+    /// A run longer than [`MAX_CARRIED`] drops them instead, where one scan costs less than the carries.
     fn carry_line_starts(&mut self, edits: &EditList) {
-        self.line_starts_before = std::mem::take(&mut self.line_starts)
-            .into_inner()
-            .map(|starts| (starts, edits.clone()));
+        if let Some(starts) = std::mem::take(&mut self.line_starts).into_inner() {
+            self.line_starts_before = Some((starts, vec![edits.clone()]));
+        } else if let Some((_, lists)) = &mut self.line_starts_before {
+            if lists.len() < MAX_CARRIED {
+                lists.push(edits.clone());
+            } else {
+                self.line_starts_before = None;
+            }
+        }
+    }
+
+    /// Vim's line count: the lines of the text, a final `\n` ending the last one rather than starting
+    /// another; an empty text is one empty line. From the line index, in `O(1)` once it is made.
+    #[must_use]
+    pub fn buffer_lines(&self) -> usize {
+        self.line_starts().len() - usize::from(self.text.last() == Some(&b'\n'))
     }
 
     /// The 0-based row of `at` — the number of `\n` before it ([`crate::pos::line_of`]), in `O(log n)`.
@@ -419,7 +440,9 @@ impl Document {
         let new_text = txn.edits.apply_to(&self.text);
         if track {
             let fresh = txn.group_hint == GroupHint::BreakBefore;
-            self.line_undo.on_edit(&self.text, &txn.edits, fresh);
+            let mut line_undo = std::mem::take(&mut self.line_undo);
+            line_undo.on_edit(&self.text, &*self, &txn.edits, fresh);
+            self.line_undo = line_undo;
         }
         let saved: Vec<Option<(usize, usize)>> = tracked
             .iter()
@@ -639,10 +662,12 @@ impl Document {
     /// After each group's last list, the restorable `tracked` positions take the values that group saved,
     /// and the group keeps the ones they replace for the way back (Vim swaps `uh_namedm`, #686).
     fn replay(&mut self, step: UndoStep, cursor: usize, tracked: &mut [Tracked]) -> UndoCursor {
-        let cur_line = crate::pos::raw::line_of(&self.text, cursor);
+        // The line math reads the line index, carried through each list (RFC-0042 R1): nothing here
+        // counts lines from byte 0.
+        let cur_line = self.line_of(BytePos(cursor));
         let mut entries = undo_cursor::Entries::new(step.forward);
         let mut uh = (0, 0);
-        let mut lines_before = undo_cursor::line_count(&self.text);
+        let mut lines_before = self.buffer_lines();
         let mut before: Vec<Option<(usize, usize)>> = Vec::new();
         for (i, edits) in step.edits.iter().enumerate() {
             let group = step.groups.get(i).copied();
@@ -654,17 +679,22 @@ impl Document {
                     .collect();
             }
             if i == step.tail {
-                lines_before = undo_cursor::line_count(&self.text);
+                lines_before = self.buffer_lines();
                 if step.forward {
                     // A redo's `uh_cursor` is in the text before the change, which is the text right now.
-                    uh = undo_cursor::line_col(&self.text, step.cursor.0);
+                    uh = self.lined().line_col(step.cursor.0);
                 }
             }
-            let old = Arc::clone(&self.text);
+            let old = (i >= step.tail)
+                .then(|| (Arc::clone(&self.text), Arc::clone(self.line_starts_arc())));
             self.reapply(edits, step.nodes[i], tracked);
-            if i >= step.tail {
+            if let Some((old, old_starts)) = old {
                 let shape = step.undo_entry.get(i).copied().unwrap_or_default();
-                entries.push(&old, &self.text, edits, shape);
+                let old = undo_cursor::Lined {
+                    text: &old,
+                    starts: &old_starts,
+                };
+                entries.push(old, self.lined(), edits, shape);
             }
             if let Some(g) = group {
                 if step.groups.get(i + 1).copied() != Some(g) {
@@ -674,12 +704,20 @@ impl Document {
         }
         if !step.forward {
             // An undo's `uh_cursor` is in the text the undo restores.
-            uh = undo_cursor::line_col(&self.text, step.cursor.0);
+            uh = self.lined().line_col(step.cursor.0);
         }
-        let lines = undo_cursor::line_count(&self.text);
+        let lines = self.buffer_lines();
         let mut placed = undo_cursor::place(&entries.list, uh, cur_line, lines);
         placed.marks = entries.marks(lines_before, lines);
         placed
+    }
+
+    /// The text with its line starts, for an undo step's line math.
+    fn lined(&self) -> undo_cursor::Lined<'_> {
+        undo_cursor::Lined {
+            text: &self.text,
+            starts: self.line_starts(),
+        }
     }
 
     /// Put the restorable `tracked` positions back as undo group `group` saved them, keeping `before` (the
@@ -721,7 +759,7 @@ impl Document {
     /// Whether `U` has a line to restore.
     #[must_use]
     pub fn can_line_undo(&self) -> bool {
-        self.line_undo.available(&self.text)
+        self.line_undo.available(self)
     }
 
     /// Vim `U`: put back the latest changed line as it was before its run of changes, as one undoable
@@ -739,7 +777,10 @@ impl Document {
         tracked: &mut [Tracked],
     ) -> Option<BytePos> {
         let cursor = cursor.0;
-        let (s, e, text, col) = self.line_undo.swap(&self.text, cursor)?;
+        let mut line_undo = std::mem::take(&mut self.line_undo);
+        let swapped = line_undo.swap(&self.text, &*self, cursor);
+        self.line_undo = line_undo;
+        let (s, e, text, col) = swapped?;
         let len = text.len();
         let list = EditList::new(vec![Edit::replace(BytePos(s), e - s, text)])
             .expect("one edit is disjoint");
@@ -891,7 +932,9 @@ impl Document {
         tracked: &mut [Tracked],
     ) {
         let new_text = edits.apply_to(&self.text);
-        self.line_undo.on_reapply(&self.text, edits);
+        let mut line_undo = std::mem::take(&mut self.line_undo);
+        line_undo.on_reapply(&self.text, &*self, edits);
+        self.line_undo = line_undo;
         if self.changes.wants() {
             self.changes.push(ChangeEntry {
                 base_revision: self.revision,
@@ -952,10 +995,35 @@ impl Document {
     }
 }
 
+/// `U` finds its line through the line index ([`Document::line_starts`]).
+impl crate::line_undo::Lines for Document {
+    fn line_of(&self, pos: usize) -> usize {
+        Document::line_of(self, BytePos(pos))
+    }
+
+    fn line_start(&self, n: usize) -> Option<usize> {
+        self.line_starts().get(n).copied()
+    }
+}
+
+/// How many queued changes [`Document::line_starts`] carries its starts through before it rescans
+/// instead: a carry is `O(lines)` and a scan `O(bytes)`, about 65 times dearer on 80-byte lines (0.23 against
+/// 15 ms at 100 MB, RFC-0042 §1), so half of that keeps a long run of edits from costing more than a scan.
+const MAX_CARRIED: usize = 32;
+
 /// [`Document::line_starts`] of `text`: 64 bytes at a time, a mask of the newlines (which the compiler
-/// vectorises) and then one push per set bit.
+/// vectorises) and then one push per set bit. Reserved for the newline density of the first 64 KiB plus an
+/// eighth: a fixed `len / 32` reserved 2.5 times the 1.25 M starts of 100 MB of 80-byte lines (RFC-0042 R1).
 fn line_starts_of(text: &[u8]) -> Vec<usize> {
-    let mut starts = Vec::with_capacity(text.len() / 32 + 1);
+    crate::pos::scan_meter::line_list();
+    let head = &text[..text.len().min(64 << 10)];
+    let estimate = if head.is_empty() {
+        0
+    } else {
+        let lines = crate::pos::count_newlines(head).saturating_mul(text.len()) / head.len();
+        lines + lines / 8
+    };
+    let mut starts = Vec::with_capacity(estimate.min(text.len()) + 1);
     starts.push(0);
     for (k, chunk) in text.chunks(64).enumerate() {
         let mut mask = chunk
@@ -1068,6 +1136,81 @@ mod text_arc_tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Changes with no line lookup between them compose (RFC-0042 R1): the next lookup carries the starts
+    /// through all of them, scanning no text, up to [`MAX_CARRIED`] changes; past that it scans once.
+    #[test]
+    fn line_starts_carry_through_several_changes() {
+        let text: Vec<u8> = (0..400)
+            .flat_map(|i| format!("line {i}\n").into_bytes())
+            .collect();
+        for changes in [1, 2, 5, MAX_CARRIED, MAX_CARRIED + 1, MAX_CARRIED + 7] {
+            let mut d = Document::new(DocumentId(1), text.clone());
+            let _ = d.line_starts();
+            for i in 0..changes {
+                let at = (i * 37) % d.len();
+                let edit = if i % 2 == 0 {
+                    Edit::insert(BytePos(at), "a\nb")
+                } else {
+                    Edit::delete(BytePos(at), 3.min(d.len() - at))
+                };
+                d.apply(Transaction::new(
+                    d.revision(),
+                    EditList::new(vec![edit]).unwrap(),
+                    TransactionOrigin::UserInput,
+                ))
+                .unwrap();
+            }
+            let _ = crate::pos::scan_meter::take();
+            assert_eq!(d.line_starts(), line_starts_of(d.bytes()), "{changes}");
+            let built = crate::pos::scan_meter::take().line_lists;
+            // The assertion's own scan is one; the lookup adds one only past the bound.
+            let scanned = usize::from(changes > MAX_CARRIED);
+            if cfg!(debug_assertions) {
+                assert_eq!(built, 1 + scanned, "{changes}");
+            }
+        }
+    }
+
+    /// The line starts reserve near what the text needs, not a fixed `len / 32` (RFC-0042 R1).
+    #[test]
+    fn line_starts_reserve_by_the_texts_density() {
+        let lines: Vec<u8> = (0..20_000)
+            .flat_map(|i| format!("{i:079}\n").into_bytes())
+            .collect();
+        let starts = line_starts_of(&lines);
+        assert_eq!(starts.len(), 20_001);
+        assert!(
+            starts.capacity() <= starts.len() * 5 / 4,
+            "{}",
+            starts.capacity()
+        );
+        for text in [&b""[..], b"\n", b"abc", &[b'\n'; 70_000]] {
+            assert_eq!(
+                line_starts_of(text).len(),
+                crate::pos::count_newlines(text) + 1
+            );
+        }
+    }
+
+    /// [`Document::buffer_lines`] is Vim's line count.
+    #[test]
+    fn buffer_lines_is_vims_line_count() {
+        for (text, n) in [
+            ("", 1),
+            ("a", 1),
+            ("a\n", 1),
+            ("a\nb", 2),
+            ("\n", 1),
+            ("\n\n", 2),
+        ] {
+            assert_eq!(
+                Document::new(DocumentId(1), text).buffer_lines(),
+                n,
+                "{text:?}"
+            );
         }
     }
 

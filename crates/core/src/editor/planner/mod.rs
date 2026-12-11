@@ -147,7 +147,7 @@ fn apply_op(
         MarkOp::Delete if !linewise => {
             let reg = captured(b, s, e, false);
             let p = edit_yank(one(Edit::delete(BytePos(s), e - s)), s, mode, hint, reg);
-            op_marks::with_marks(p, op_marks::delete_marks(b, s, e, false, s))
+            op_marks::with_marks(p, op_marks::delete_marks(&st.doc, s, e, false, s))
         }
         MarkOp::Delete => {
             let reg = captured(b, s, e, true);
@@ -185,7 +185,7 @@ fn apply_op(
             } else {
                 start
             };
-            op_marks::with_marks(p, op_marks::delete_marks(b, s, e, true, start))
+            op_marks::with_marks(p, op_marks::delete_marks(&st.doc, s, e, true, start))
         }
         MarkOp::Change if linewise && failed => nop(cur, Mode::Normal),
         MarkOp::Change if linewise => {
@@ -226,7 +226,7 @@ fn apply_op(
             op_marks::with_marks(
                 p,
                 inclusive
-                    .then(|| op_marks::inclusive_yank_marks(b, (s, e)))
+                    .then(|| op_marks::inclusive_yank_marks(&st.doc, (s, e)))
                     .flatten(),
             )
         }

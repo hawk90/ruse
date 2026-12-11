@@ -154,7 +154,10 @@ pub(crate) struct Session {
     pub(crate) line_idx: line_index::LineIndex,
     /// The line indexes of the other buffers the windows show (#1182), refreshed by `pre_frame`.
     pub(crate) pane_idx: line_index::PaneIndexes,
-    pub(crate) initial: Vec<u8>,
+    /// The start buffer's text, the base a saved trace replays from (RFC-0020). It shares the start
+    /// document's buffer (an `Arc`, not a copy), so an unedited buffer is held once (RFC-0042 R1, D-083);
+    /// an edit gives the document a new buffer and leaves this one as it was.
+    pub(crate) initial: std::sync::Arc<Vec<u8>>,
     /// The editing options the core reads, as the session began: a saved trace starts by setting them, so
     /// it replays the same under another config (RFC-0020 R4).
     pub(crate) start_options: Vec<EditorOption>,
@@ -413,7 +416,8 @@ impl Session {
         } = init;
         let emacs_profile = profile == "emacs";
         let (ws, files, highlighters, file_buf) =
-            start_workspace(initial.clone(), path.as_ref(), fmt, emacs_profile);
+            start_workspace(initial, path.as_ref(), fmt, emacs_profile);
+        let initial = ws.focused().doc.text_arc();
         let start_options = ws.focused().view.editing_options();
         let start_registers = ws.registers().filled();
         let trace_watch = crate::app::trace_check::TraceWatch::new(&ws, &files);

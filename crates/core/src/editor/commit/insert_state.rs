@@ -217,7 +217,7 @@ pub(super) fn track_insert_start(
         st.view.insstart = Some(st.view.cursor);
         let ls = line_start(b, st.view.cursor);
         st.view.insstart_line = Some((
-            crate::pos::raw::line_of(b, st.view.cursor),
+            st.doc.line_of(crate::BytePos(st.view.cursor)),
             range::line_cells(b, ls, st.view.cell_rules()),
         ));
         st.view.insert_jumped = false;

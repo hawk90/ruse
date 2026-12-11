@@ -120,7 +120,8 @@ pub(super) fn undo_target(
     mode: Mode,
 ) -> usize {
     let b = st.doc.bytes();
-    let ls = crate::pos::raw::nth_line_start(b, placed.line);
+    // The line index, not a count from byte 0: this runs on every `u` (RFC-0042 R1).
+    let ls = st.doc.nth_line_start(placed.line).0;
     let le = line_end(b, ls);
     let at = match placed.col {
         Some(col) => snap(b, (ls + col).min(le)),

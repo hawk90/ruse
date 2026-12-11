@@ -213,7 +213,7 @@ impl Headless {
     pub fn restart_trace(&mut self) {
         self.stale = true;
         self.s.ed.ws.place_focused_cursor(ruse_core::BytePos(0));
-        self.s.initial = self.s.ed.ws.focused().doc.bytes().to_vec();
+        self.s.initial = self.s.ed.ws.focused().doc.text_arc();
         self.s.ed.recorded.clear();
         self.s.start_options = self.s.ed.ws.focused().view.editing_options();
         self.s.start_registers = self.s.ed.ws.registers().filled();

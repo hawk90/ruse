@@ -276,3 +276,18 @@ benches:
     sched_latency/3_yes/100x400: "19.8 ms"
     sched_latency/1_yes_tick/100x400: "86.6 ms"
     sched_latency/3_yes_tick/100x400: "135 ms"
+  large_edit:                       # #2183 (RFC-0042 slice 1) one edit key on a large buffer through the
+                                    # headless key path (frame work before every key): 80-byte lines, cursor
+                                    # mid-file, 100x30, `.txt`. x_u = `x` then `u`; type_bs = an Insert-mode
+                                    # char then `<BS>`; each iteration is two changes and two frames. Bench
+                                    # profile, 2026-12-11, load ~35. The keys no longer count newlines over
+                                    # the buffer; what is left is the flat buffer's copy per change and the
+                                    # carried line index. Release probe per key, same machine, before -> after
+                                    # (from the RFC-0039 slice 1 base): 10 MB x 4.19 -> 0.44 ms, u 13.4 ->
+                                    # 0.57 ms; 100 MB x 42.2 -> 2.58 ms, typing 51.2 -> 2.47 ms, u 138 ->
+                                    # 2.45 ms, dd ~96 -> 2.54 ms; RSS after 21 typed chars 3,323 -> 526 MB
+                                    # (#2172; 326 MB on a size not a page multiple).
+    large_edit/x_u/1mb: "310 us"
+    large_edit/x_u/10mb: "1.32 ms"
+    large_edit/type_bs/1mb: "277 us"
+    large_edit/type_bs/10mb: "887 us"

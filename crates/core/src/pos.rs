@@ -130,9 +130,73 @@ pub fn byte_to_cell(text: &str, b: BytePos, tab_width: impl Into<Tabs>) -> CellC
 /// never actually wrap — the same count in every profile, minus the impossible-overflow branch.
 #[must_use]
 pub fn count_newlines(bytes: &[u8]) -> usize {
+    scan_meter::scanned(bytes.len());
     bytes
         .iter()
         .fold(0usize, |n, &b| n.wrapping_add(usize::from(b == b'\n')))
+}
+
+/// A debug-build tally of the whole-text work behind a key, so a test can hold a key path to the line
+/// index (RFC-0042 R1, #2183): the bytes the newline scans read ([`count_newlines`], which every line
+/// helper here goes through), the line-start lists built from the text rather than carried
+/// ([`crate::Document::line_starts`]), and the texts an edit built ([`crate::EditList::apply_to`], one
+/// per applied change in a flat buffer). Kept per thread, so parallel tests do not mix; a release build
+/// counts nothing and [`scan_meter::take`] reads zero.
+pub mod scan_meter {
+    /// What [`take`] read.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Tally {
+        /// Bytes read by newline scans.
+        pub scanned: usize,
+        /// Line-start lists built by scanning the whole text.
+        pub line_lists: usize,
+        /// Whole texts built by applying an edit list.
+        pub texts: usize,
+    }
+
+    #[cfg(debug_assertions)]
+    thread_local! {
+        static TALLY: std::cell::Cell<Tally> = const {
+            std::cell::Cell::new(Tally {
+                scanned: 0,
+                line_lists: 0,
+                texts: 0,
+            })
+        };
+    }
+
+    #[cfg(debug_assertions)]
+    fn add(f: impl FnOnce(&mut Tally)) {
+        TALLY.with(|t| {
+            let mut v = t.get();
+            f(&mut v);
+            t.set(v);
+        });
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn add(_: impl FnOnce(&mut Tally)) {}
+
+    /// The tally since the last call on this thread, which starts a new one.
+    #[must_use]
+    pub fn take() -> Tally {
+        #[cfg(debug_assertions)]
+        return TALLY.with(std::cell::Cell::take);
+        #[cfg(not(debug_assertions))]
+        Tally::default()
+    }
+
+    pub(crate) fn scanned(n: usize) {
+        add(|t| t.scanned = t.scanned.saturating_add(n));
+    }
+
+    pub(crate) fn line_list() {
+        add(|t| t.line_lists += 1);
+    }
+
+    pub(crate) fn text() {
+        add(|t| t.texts += 1);
+    }
 }
 
 /// The 0-based row of `at` — the number of `\n` before it.

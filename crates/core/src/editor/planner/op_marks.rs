@@ -7,10 +7,12 @@ use crate::editor::{MarkAt, MarkCol, OpMarks};
 use crate::motion::line_start;
 use crate::{Plan, SelectKind};
 
-/// `pos`'s 0-based line and byte column in `b`.
-pub(super) fn line_col(b: &[u8], pos: usize) -> (usize, usize) {
-    let pos = pos.min(b.len());
-    (crate::pos::raw::line_of(b, pos), pos - line_start(b, pos))
+/// `pos`'s 0-based line and byte column in `doc`, its line from the line index, not a count from byte 0
+/// (RFC-0042 R1).
+pub(super) fn line_col(doc: &crate::Document, pos: usize) -> (usize, usize) {
+    let pos = pos.min(doc.len());
+    let line = doc.line_of(crate::BytePos(pos));
+    (line, pos - doc.nth_line_start(line).0)
 }
 
 /// `p` with its `'[` on `pos`'s byte column (an offset of the text before the command), its line kept: nvim's
@@ -20,7 +22,8 @@ pub(super) fn start_col_at(p: Plan, b: &[u8], pos: usize) -> Plan {
     let Some(mut m) = p.op_marks else {
         return p;
     };
-    m.start.col = MarkCol::Byte(line_col(b, pos).1);
+    let pos = pos.min(b.len());
+    m.start.col = MarkCol::Byte(pos - line_start(b, pos));
     Plan {
         op_marks: Some(m),
         ..p
@@ -34,14 +37,15 @@ pub(super) fn start_col_at(p: Plan, b: &[u8], pos: usize) -> Plan {
 /// lines ends in `do_join`'s `del_lines`, so `'.` is column 0 of the line after the start line, which may be
 /// past the buffer's end. `None` for a charwise delete within one line, which the default marks cover.
 pub(super) fn delete_marks(
-    b: &[u8],
+    doc: &crate::Document,
     s: usize,
     e: usize,
     linewise: bool,
     start: usize,
 ) -> Option<OpMarks> {
-    let (line, _) = line_col(b, s);
-    let (_, col) = line_col(b, start);
+    let b = doc.bytes();
+    let (line, _) = line_col(doc, s);
+    let (_, col) = line_col(doc, start);
     let at = MarkAt::new(line, MarkCol::Byte(col));
     if linewise {
         return Some(OpMarks {
@@ -92,12 +96,16 @@ pub(super) fn visual_op_start(
 /// `b_op_end` from it (#1613). `'.` is unused: a yank records none. `None` for an empty span and for one
 /// that takes a newline (`v$y`, whose `']` nvim's `decl` puts on the char before it, the first byte that
 /// [`yank_mark_span`] gives): the default marks cover those.
-pub(super) fn inclusive_yank_marks(b: &[u8], (s, e): (usize, usize)) -> Option<OpMarks> {
+pub(super) fn inclusive_yank_marks(
+    doc: &crate::Document,
+    (s, e): (usize, usize),
+) -> Option<OpMarks> {
+    let b = doc.bytes();
     if e <= s || e > b.len() || b[e - 1] == b'\n' {
         return None;
     }
-    let (sl, sc) = line_col(b, s);
-    let (el, ec) = line_col(b, e - 1);
+    let (sl, sc) = line_col(doc, s);
+    let (el, ec) = line_col(doc, e - 1);
     Some(OpMarks {
         start: MarkAt::new(sl, MarkCol::Byte(sc)),
         end: MarkAt::new(el, MarkCol::Byte(ec)),

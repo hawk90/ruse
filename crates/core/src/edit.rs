@@ -235,10 +235,18 @@ impl EditList {
     }
 
     /// Apply the edits to `buf`, returning the new buffer. Assumes [`EditList::check_bounds`] passed.
-    /// Walks edits ascending, splicing each in — O(n + total insert bytes).
+    /// Walks edits ascending, splicing each in — O(n + total insert bytes). The new buffer is reserved at
+    /// its exact length: reserving the old one made an edit that grows the text reallocate it to twice its
+    /// size, and macOS kept each freed block resident (RSS 0.4 to 3.2 GB after 21 typed characters on
+    /// 100 MB, #2172).
     #[must_use]
     pub fn apply_to(&self, buf: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(buf.len());
+        let len = self
+            .edits
+            .iter()
+            .fold(buf.len(), |n, e| n.wrapping_add_signed(e.delta()));
+        crate::pos::scan_meter::text();
+        let mut out = Vec::with_capacity(len);
         let mut cur = 0;
         for e in &self.edits {
             out.extend_from_slice(&buf[cur..e.pos.0]);
@@ -375,5 +383,25 @@ mod tests {
                 len: 5
             })
         );
+    }
+
+    /// #2172: the new buffer is reserved at its exact length, so an edit that grows the text does not
+    /// reallocate it to twice its size (and one that shrinks it holds no spare room).
+    #[test]
+    fn apply_to_reserves_the_exact_length() {
+        let buf = vec![b'a'; 4096];
+        for edits in [
+            vec![Edit::insert(BytePos(10), "xyz")],
+            vec![Edit::insert(BytePos(4096), "\n")],
+            vec![Edit::delete(BytePos(0), 1)],
+            vec![
+                Edit::replace(BytePos(0), 2, "long insert".to_string()),
+                Edit::delete(BytePos(100), 50),
+                Edit::insert(BytePos(4000), "tail"),
+            ],
+        ] {
+            let out = EditList::new(edits).unwrap().apply_to(&buf);
+            assert_eq!(out.capacity(), out.len());
+        }
     }
 }
