@@ -1706,7 +1706,7 @@ related:
   INV-UNDO, INV-ANCHOR, INV-QUERY-SNAPSHOT, INV-TEXT-TERMINATED, INV-POS-TYPED, INV-DOC-VIEW, #1672, #1290,
   #971, #2172.
 
-## D-084 — Open files are watched by an own kqueue/inotify backend behind a FileWatcher trait; the sweep stays the fallback; a reload never lands under a pending action · open
+## D-084 — Open files are watched by an own kqueue/inotify backend behind a FileWatcher trait; the sweep stays the fallback; a reload carries positions and waits only for what it cannot carry · open
 - **Proposed:** File buffers on local filesystems get an OS watch from an own backend behind a
   subscription-shaped `FileWatcher` trait (an owner subscribes to a file reference: `watch_file` now,
   `watch_tree` reserved; no local path or fd in the trait, so the remote agent and plugins fit): kqueue on the
@@ -1715,29 +1715,40 @@ related:
   and delivers one bounded batch after 100 ms without events (1 s at most). An event only asks the stat+hash
   judge, which runs where the file is; the sweep (idle, focus, after Ex/shell, `:checktime`) stays as the
   lost-event fallback, runs on overflow and re-arms. At most one event-triggered read per document per
-  second; past 32 MiB the hash runs on the pool. Network/FUSE/9P mounts, Windows, BSD and subscriptions past a
+  second; past 32 MiB the hash runs on the pool as a D-080 `Stamped` result applied only while current
+(`Lag::Exact`). Network/FUSE/9P mounts, Windows, BSD and subscriptions past a
   budget are polled; one budget model with a per-backend cost (kqueue fds capped at `min(256, soft limit / 4)`;
   one inotify instance and at most 256 directory watches, the per-user pool shared with other programs; kernel
-  refusals polled); `RLIMIT_NOFILE` is not raised. W11/W12/E211 show at once. **An `'autoread'` reload of a
-  buffer waits while the focused window shows it with an action pending** (Insert/Replace, a block insert,
-  Visual/Select, an operator or count, the command line, an Emacs minibuffer), for every trigger. Justified by
-  code, not by setting defaults: a reload clamps the cursor and the Insert-session positions instead of carrying
-  them, so a pending block insert replicates into lines never selected and Insert's `CTRL-U`/`CTRL-W`/`<BS>`
-  stops and `'[` use stale offsets (RFC-0043 R6); this already happens today on focus gain and the idle timer,
-  so the rule ships first as a bug fix. It diverges from nvim 0.12.7 (reloads in Insert, `edit.c:430-437`),
-  recorded in `docs/parity/neovim.md`'s deliberate divergences. The Emacs profile arms watches only with
+  refusals polled); `RLIMIT_NOFILE` is not raised; `files.exclude` does not apply to open files.
+  W11/W12/E211 show at once. **An `'autoread'` reload lands at the check, in any mode, and carries every View's
+  cursor, Visual anchor, Emacs mark and Insert-session positions through its edit as marks are**, re-seating at
+  the cursor a session whose start the edit replaced. **It waits only while** a macro or `@:` replay runs (every
+  document), a block insert is armed in any View of the document, a `:s///c` confirm loop asks, or a key
+  sequence is in flight in the focused window (a count, operator, register, Insert or Emacs prefix). The
+  predicate reads no core mode, so it holds for both profiles (the Emacs profile sits in core Insert); an Emacs
+  region or minibuffer does not defer, as in `auto-revert-handler`. Justified by code, not by parity: today's
+  reload clamps those positions instead of carrying them, so a block insert replicates into lines never
+  selected, a replay runs its rest on unseen text and can cut its undo block (#1496), a confirm loop applies
+  its answers to other matches, and Insert's stop points and `'[` go stale (RFC-0043 R6); this happens today on
+  focus gain and the idle timer, so the rule ships first as a bug fix. Deferring every pending action instead
+  was rejected: a clean buffer deferred past the user's first keystroke becomes W12 and a refused `:w` in the
+  common "Insert, switch away, checkout, come back, type" case. Reloading just before the first modifying
+  command was rejected: that edit lands on text no frame showed. nvim 0.12.7 also reloads at the check in
+  Insert (`edit.c:430-437`); the deferral and the carrying diverge from it and are recorded in
+  `docs/parity/neovim.md`'s deliberate divergences. The Emacs profile arms watches only with
   `editor.autoread` on (auto-revert). `files.watcher`: `native` = events + sweep (default), `poll` = sweep only
   (the rollback), `off` = explicit triggers only. No crate: DEP-WATCH becomes `usage: own`.
 - **Rejected:** `notify` 9.0.0 now (+5-8 crates; CC0-1.0, BSL-1.0 and ISC outside `deny.toml`; 4-6
   crate-owned threads on macOS against INV-SCHED-1; failed at the 197th watch under the 256 soft limit);
-  polling only; events without a sweep; reloading under a pending action; raising `RLIMIT_NOFILE` at start
-  (inherited by every child, helps kqueue only).
-- **Open:** RFC-0043's open questions (Linux unmeasured, which actions defer, fixed budget, the Emacs profile
+  polling only; events without a sweep; reloading under every pending state; deferring every pending action
+  to Normal mode; reloading before the first modifying command; a local-filesystem allowlist; raising
+  `RLIMIT_NOFILE` at start (inherited by every child, helps kqueue only).
+- **Open:** RFC-0043's open questions (Linux unmeasured, where a reload lands, fixed budget, the Emacs profile
   without auto-revert, constants, virtiofs, BSD).
 - **Re-evaluate:** when a directory-watching consumer is scheduled (LSP `didChangeWatchedFiles`, a file
   tree, a search index, the remote agent's tree): its own RFC, `notify` measured again; when remote watching
   (#668) is designed; when ruse owns its tty reader (RFC-0030, unmerged; fold the pump into the loop's poll);
   when Windows or BSD is scheduled.
 - Refs: [RFC-0043](../docs/rfc/proposed/RFC-0043-open-file-watcher.md), D-034, D-039, D-064, D-079, D-081,
-  D-082, RFC-0038, RFC-0003, F-008, F-017, DEP-WATCH, CAP-WATCHER, XPLAT-005, PERSIST-001, INV-SCHED-1,
-  INV-FAIL-BOUNDED, INV-CAP-DEGRADE, #1012, #668, #2204, #2217, #2219, #2220.
+  D-080, D-082, RFC-0038, RFC-0039, RFC-0003, F-008, F-017, DEP-WATCH, CAP-WATCHER, XPLAT-005, PERSIST-001, INV-SCHED-1,
+  INV-FAIL-BOUNDED, INV-CAP-DEGRADE, ID-003, #1012, #1496, #668, #2204, #2217, #2219, #2220.
