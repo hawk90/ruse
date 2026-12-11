@@ -534,7 +534,7 @@ items:
       - DR-SCHED-1
     source:
       - design-requirements.md §5 Background Scheduler & Resource Control
-    notes: Designed (C-SCHEDULER, D-018); D-079 builds it as `apps/tui/src/sched.rs`. Slice 1 (#1870) registers each terminal's PTY reader and writer as lanes (owner, bound, policy, cancel token); LSP readers stay ad-hoc threads until slice 2, and no task records exist yet.
+    notes: Designed (C-SCHEDULER, D-018); D-079 builds it as `apps/tui/src/sched.rs`. Slice 1 (#1870) registers each terminal's PTY reader and writer as lanes (owner, bound, policy, cancel token); slice 2 (#968) does the same for each language server's reader (128 MiB of frames, NeverDrop) and writer, and records the LSP requests in flight as tasks (id, kind, document, base revision, cancel token), listed by `:checkhealth`.
   - id: SCHED-002
     title: User input and screen refresh always outrank background work
     area: sched
@@ -551,8 +551,9 @@ items:
       - design-requirements.md §5 Background Scheduler & Resource Control
     notes: 'D-079 (RFC-0038) slice 1 (#2216) gives each terminal PTY reader and writer a scheduler lane with a shared budget
       and a Unix waker; the key-to-paint bench and the unregistered-thread gate land in #2226. Not met yet: the bench measures
-      key-to-paint p99 at 18-20 ms under a PTY flood, past D-079''s 16 ms re-evaluation trigger (#2237); LSP lanes and the
-      worker pool are slices 2-3 (#968).'
+      key-to-paint p99 at 18-20 ms under a PTY flood, past D-079''s 16 ms re-evaluation trigger (#2237); slice 2 (#968) gives each
+      language server''s reader and writer a lane in the same budget and wakes the loop for them; the worker pool is slice
+      3 (#968).'
   - id: SCHED-003
     title: Coalesce duplicate parse/index requests; cancel superseded requests
     area: sched

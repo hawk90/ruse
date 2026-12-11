@@ -45,34 +45,37 @@ render always win, collapse only-latest-matters duplicates, bound every queue, s
 workspaces and plugins, degrade feature quality (not availability) under load, and hand results back to the
 single-threaded deterministic executor (D-002) without any worker ever touching editor state.
 
-> **Code status (#891):** `C-SCHEDULER` is partly built (D-079, RFC-0038 slice 1), so INV-SCHED-1 is partly
-> enforced: the terminals' PTY pumps are scheduler lanes; the LSP pumps and the journal hash still run on
-> ad-hoc threads. See its marker in [reference-invariants.md](../invariants/reference-invariants.md) and
-> [§ What v0 builds](#what-v0-builds-d-079).
+> **Code status (#891):** `C-SCHEDULER` is partly built (D-079, RFC-0038 slices 1-2), so INV-SCHED-1 is
+> partly enforced: the terminals' PTY pumps and the language servers' pumps are scheduler lanes and the LSP
+> requests in flight are task records; the journal hash still runs on an ad-hoc thread. See its marker in
+> [reference-invariants.md](../invariants/reference-invariants.md) and [§ What v0 builds](#what-v0-builds-d-079).
 
 ### What v0 builds (D-079)
 
 [RFC-0038](../rfc/accepted/RFC-0038-central-scheduler.md) (D-079) narrows this design for v0. The scheduler is
 a `sched` module in `apps/tui` (`apps/tui/src/sched.rs`), plain state the main loop owns; the core stays
-IO-free (D-039). It owns **lanes**, not threads of its own: a blocking fd pump (PTY reader and writer; the LSP
-reader and writer from slice 2) stays a std thread, spawned with a `Pump` (the session's waker and its lane's
-cancel token) and registered as a lane with an owner, a direction, a bound and an overflow policy.
+IO-free (D-039). It owns **lanes**, not threads of its own: a blocking fd pump (PTY reader and writer, LSP
+reader and writer) stays a std thread, spawned with a `Pump` (the session's waker and its lane's cancel
+token) and registered as a lane with an owner, a direction, a bound and an overflow policy.
 
 | Built (slice) | What |
 | --- | --- |
-| Lanes (1) | `Pty(DocumentId)` × {ingest, egress}; owner = the terminal's buffer; LSP lanes in slice 2 |
-| Wake-up (1) | Unix: a pump sends, then sets a shared flag and self-sends `SIGWINCH` only if the loop waits for a key, at most once per wait (#2220: a signal pending while the loop is busy is read ahead of a key typed meanwhile, which crossterm then does not report again); the loop clears the flag before it ingests and does not block while it is set; no tick, the loop blocks when nothing is queued and no timer is due. Off Unix: the ticks stay |
-| Ingest budget (1) | 8 ms per pass shared by every lane, checked between slices (a PTY slice is 256 bytes), round-robin from a cursor that advances one lane per pass, FIFO within a lane |
+| Lanes (1, 2) | `Pty(DocumentId)` × {ingest, egress}, owner = the terminal's buffer; `Lsp(server)` × {ingest, egress}, owner = the server (slice 2): its messages in a lane of 128 MiB of frame bytes, `NeverDrop` (the reader waits, the server's stdout fills), its writes `CoalesceLatest` |
+| Wake-up (1, 2) | Unix: a pump sends, then sets a shared flag and self-sends `SIGWINCH` only if the loop waits for a key, at most once per wait (#2220: a signal pending while the loop is busy is read ahead of a key typed meanwhile, which crossterm then does not report again); the loop clears the flag before it ingests and does not block while it is set; no tick, the loop blocks when nothing is queued and no timer is due. A language server's reader wakes the loop as a terminal's does. Off Unix: the ticks stay (33 ms with a terminal, 100 ms with only a language server) |
+| Ingest budget (1, 2) | 8 ms per pass shared by every lane, checked between slices (a PTY slice is 256 bytes, an LSP slice one message), round-robin from a cursor that advances one lane per pass, FIFO within a lane |
 | `wait_hint` (1) | zero while a pass left output queued, else the nearest timer, else block |
-| Cancel tokens (1) | tripped when the owner goes: a terminal's buffer wipe (the lifecycle drain); a window close does not end a terminal's job (nvim) |
-| Kill-switch (1) | `RUSE_SCHED=tick`, one release: the 33 ms tick and the per-terminal drain budget of before |
-| Task records, `:checkhealth` section (2); worker pool of 1 and `seq`-ordered completions (3); `$/cancelRequest`, debounce, deadlines (4); parse off the loop (5); watcher lane (6) | later slices |
+| Cancel tokens (1, 2) | tripped when the owner goes: a terminal's buffer wipe (the lifecycle drain); a window close does not end a terminal's job (nvim). A language server's lanes live as long as its client |
+| Task records (2) | each LSP request in flight: id, kind (`lsp {method}`), document, base revision, cancel token; ended by its reply, cancelled (token tripped, `sched.task.cancelled`) when its buffer is wiped. The LSP coordinator holds them in a `sched::Tasks`; nothing reads the token until slice 4's `$/cancelRequest` |
+| `:checkhealth` (2) | a `scheduler` row (woken, or the kill-switch's tick as a WARN), one row per lane (policy, bound, bytes queued for an LSP lane) and a `tasks` row (running by kind, done, cancelled) |
+| Log events (2) | `sched.lane.opened`/`closed` (kind, direction, policy or reason), `sched.task.cancelled` (kind, reason) |
+| Kill-switch (1, 2) | `RUSE_SCHED=tick`, one release: the 33 ms and 100 ms ticks, the per-terminal drain budget and the drain of every server's messages in one pass, as before |
+| Worker pool of 1 and `seq`-ordered completions (3); `$/cancelRequest`, debounce, deadlines (4); parse off the loop (5); watcher lane (6) | later slices |
 
 Designed here but not built for v0: per-owner CPU/memory/IO/bandwidth budgets (§5), fairness weights, aging
 and priority-inversion detection (§7), the degrade controller (§11), the WASM epoch hook (§8). The pass order
 is a recorded divergence from §6 step 1: one key per pass, not all ready input first (RFC-0038 Q8).
 
-<!-- design-code-ack: Scheduler, LaneKey, Overflow — design ahead of code: RFC-0038's illustration is the whole v0 scheduler; slice 1 builds the PTY lanes only, so `LaneKey::LspIn` and `Overflow::CoalesceLatest` come with slice 2, and `tasks`, `live`, `pool` and `completions` with slices 2-3; the code also keeps the kill-switch `mode` and the pass's `backlog`. -->
+<!-- design-code-ack: Scheduler, LaneKey, Overflow — design ahead of code: RFC-0038's illustration is the whole v0 scheduler; slices 1-2 build the PTY and LSP lanes (`LaneKey::Lsp(server)` with a direction, as `Pty` has, for the illustration's `LspIn`) and the task records, which the LSP coordinator holds as a `sched::Tasks` rather than the `Scheduler`; `live`, `pool` and `completions` come with slices 3-4; the code also keeps the kill-switch `mode` and the pass's `backlog`. -->
 
 ## Goals
 
@@ -447,6 +450,8 @@ policy. There is no unbounded queue anywhere (design-requirements §5; architect
 | **Input** | terminal reader | large ring | **NeverDrop** (back-pressures the tty, drops nothing; a paste is one bulk event) | key input is never lost |
 | **PTY output** (built, D-079) | a `:terminal`'s reader thread | 64 chunks × 4 KiB | **NeverDrop** (the reader stops reading, the child blocks on a full PTY, #770) | a terminal's screen must not lose bytes |
 | **PTY keys** (built, D-079) | the loop, for a `:terminal`'s writer thread | 64 KiB | **RejectNewest** (the keys are dropped with a notice; a grid reply silently, #1805) | a child that stopped reading never blocks the loop |
+| **LSP in** (built, D-079) | a language server's reader thread | 128 MiB of frame bytes (2 × the largest frame) | **NeverDrop** (the reader waits; the server's stdout fills) | a dropped message desynchronises diagnostics and replies |
+| **LSP out** (built, D-079) | the loop, for a language server's writer thread | 32 MiB | **CoalesceLatest** for full-text `didChange` per document; past the bound the client degrades (#1930) | a server that stopped reading never blocks the loop |
 | **Screen refresh** | render requests | 1 (a dirty flag) | **CoalesceLatest** | a burst collapses to one paint |
 | **Parse / Index** | edits, watcher | 1 per `(kind,document)` | **CoalesceLatest** (LatestWins, §4) | only newest revision matters |
 | **Git status** | fs events, focus | 1 per workspace | **CoalesceLatest** | latest-only |

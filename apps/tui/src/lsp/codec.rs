@@ -1,12 +1,14 @@
 //! LSP JSON-RPC framing (F-014): messages are `Content-Length: N\r\n\r\n` followed by an `N`-byte JSON body.
 //! [`spawn_reader`] parses frames off the server's stdout on a dedicated thread (mirroring `pty::spawn_reader`)
-//! and forwards each parsed message over an `mpsc` channel; [`write_message`] frames an outgoing message.
+//! and queues each parsed message in the server's scheduler lane (`crate::sched`, RFC-0038);
+//! [`write_message`] frames an outgoing message.
 
 use std::io::{self, BufRead, Read, Write};
-use std::sync::mpsc::Sender;
 use std::thread::{self, JoinHandle};
 
 use serde_json::Value;
+
+use crate::sched::LaneTx;
 
 /// Frame and write one JSON-RPC message.
 pub fn write_message<W: Write>(w: &mut W, msg: &Value) -> io::Result<()> {
@@ -75,7 +77,13 @@ pub(crate) fn read_headers<R: BufRead>(r: &mut R) -> io::Result<Option<usize>> {
 /// [`MAX_FRAME_BYTES`] is DRAINED (streamed to a sink, never allocated) and yields `Value::Null`, so one
 /// oversized reply is dropped without desyncing the stream; a body that is not JSON also yields `Value::Null`
 /// (its bytes were consumed, so the stream stays in sync).
+#[cfg(any(test, fuzzing))]
 pub(crate) fn read_frame<R: BufRead>(r: &mut R) -> io::Result<Option<Value>> {
+    Ok(read_sized_frame(r)?.map(|(v, _)| v))
+}
+
+/// [`read_frame`] with the frame's `Content-Length`, which the reader's lane counts (RFC-0038 B4).
+fn read_sized_frame<R: BufRead>(r: &mut R) -> io::Result<Option<(Value, usize)>> {
     let Some(len) = read_headers(r)? else {
         return Ok(None); // EOF
     };
@@ -85,25 +93,32 @@ pub(crate) fn read_frame<R: BufRead>(r: &mut R) -> io::Result<Option<Value>> {
         if io::copy(&mut r.by_ref().take(want), &mut io::sink())? < want {
             return Ok(None); // EOF inside the oversized body
         }
-        return Ok(Some(Value::Null));
+        return Ok(Some((Value::Null, len)));
     }
     let mut buf = vec![0u8; len];
     r.read_exact(&mut buf)?;
-    Ok(Some(serde_json::from_slice(&buf).unwrap_or(Value::Null)))
+    let v = serde_json::from_slice(&buf).unwrap_or(Value::Null);
+    Ok(Some((v, len)))
 }
 
-/// Read frames off `r` on a dedicated thread, forwarding each parsed message to `tx`. Ends on EOF (server
-/// exit), an I/O error, a framing error (logged as `lsp.frame_error`), or once the receiver is dropped.
-pub fn spawn_reader<R: BufRead + Send + 'static>(r: R, tx: Sender<Value>) -> JoinHandle<()> {
-    thread::spawn(move || forward_frames(r, &tx))
+/// Read frames off `r` on a dedicated thread, queueing each parsed message in the server's ingest lane `tx`
+/// (RFC-0038 B4: bounded by frame bytes, `NeverDrop`), which wakes the loop. Ends on EOF (server exit), an
+/// I/O error, a framing error (logged as `lsp.frame_error`), or once the loop's half of the lane is gone;
+/// the end wakes the loop too, so its next pass looks at the server.
+pub(crate) fn spawn_reader<R: BufRead + Send + 'static>(r: R, tx: LaneTx<Value>) -> JoinHandle<()> {
+    thread::spawn(move || {
+        forward_frames(r, &tx);
+        tx.wake();
+    })
 }
 
-/// The body of the [`spawn_reader`] thread: forward frames until EOF, an error, or a dropped receiver.
-fn forward_frames<R: BufRead>(mut r: R, tx: &Sender<Value>) {
+/// The body of the [`spawn_reader`] thread: forward frames until EOF, an error, or a dropped receiver. A
+/// full lane holds it (the server's stdout pipe then fills and the server waits); nothing is dropped.
+fn forward_frames<R: BufRead>(mut r: R, tx: &LaneTx<Value>) {
     loop {
-        match read_frame(&mut r) {
-            Ok(Some(v)) => {
-                if !v.is_null() && tx.send(v).is_err() {
+        match read_sized_frame(&mut r) {
+            Ok(Some((v, len))) => {
+                if !v.is_null() && tx.send(v, len).is_err() {
                     break; // receiver dropped
                 }
             }
@@ -218,9 +233,9 @@ pub(crate) mod tests {
     fn reader_thread_ends_at_a_framing_error() {
         let mut buf = b"Content-Length: abc\r\n\r\n{\"a\":1}".to_vec();
         write_message(&mut buf, &json!({"after": 1})).unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = crate::sched::byte_lane(1024, crate::sched::Pump::detached());
         let lines = crate::log::tests::Capture::run(|| forward_frames(Cursor::new(buf), &tx));
-        assert!(rx.try_recv().is_err());
+        assert!(rx.try_recv().is_none());
         assert_eq!(
             lines
                 .iter()
@@ -229,6 +244,35 @@ pub(crate) mod tests {
             1,
             "{lines:#?}"
         );
+    }
+
+    /// A reader held on a full lane (RFC-0038 B4) waits on the lane, not on its input, so closing the loop's
+    /// half (as `LspClient`'s `Drop` does before its bounded join) must end it promptly.
+    #[test]
+    fn closing_a_full_lane_ends_its_blocked_reader() {
+        let mut buf = Vec::new();
+        for i in 0..8 {
+            write_message(&mut buf, &json!({"n": i, "pad": "x".repeat(64)})).unwrap();
+        }
+        let (tx, rx) = crate::sched::byte_lane(100, crate::sched::Pump::detached());
+        let reader = spawn_reader(Cursor::new(buf), tx);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while rx.queued_bytes() == 0 {
+            assert!(std::time::Instant::now() < until, "nothing was queued");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!reader.is_finished(), "the reader is held by the full lane");
+        rx.close();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !reader.is_finished() {
+            assert!(
+                std::time::Instant::now() < until,
+                "the reader stayed blocked"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        reader.join().unwrap();
     }
 
     /// One piece of a slow or broken server stream: a well-formed frame, a header with a lying length, a bare

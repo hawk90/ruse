@@ -30,6 +30,7 @@ mod workspace_edit;
 
 use completion::CompletionMenu;
 pub(crate) use navigation::not_local_file;
+pub(crate) use sync_poll::LspPass;
 
 /// Where the coordinator's writes to the focused buffer go: the session records each resolved command in
 /// the trace and runs it (`dispatch::run_ex`, RFC-0020 R6).
@@ -244,6 +245,9 @@ pub(crate) struct LspCoordinator {
     seq: u64,
     /// Per reply kind ([`LspKind::consumer`]), the newest reply taken and the freshness counts (D-080).
     consumers: HashMap<&'static str, Consumer>,
+    /// The requests in flight as scheduler tasks (RFC-0038 slice 2): opened when sent, ended by their
+    /// reply, cancelled when their buffer is wiped.
+    tasks: crate::sched::Tasks,
 }
 
 impl LspCoordinator {
@@ -281,6 +285,7 @@ impl LspCoordinator {
             pending_server_edits: Vec::new(),
             seq: 0,
             consumers: HashMap::new(),
+            tasks: crate::sched::Tasks::default(),
         }
     }
 
@@ -377,11 +382,14 @@ impl LspCoordinator {
     }
 
     /// Forget wiped buffer `id` (RFC-0040 R3): its trust check, its open-document record and its
-    /// diagnostics. The server is not told yet: `didClose` comes with v0.2.14 (RFC-0040 R3, D1).
+    /// diagnostics, and cancel the tasks of the requests in flight for it (a reply that still comes is
+    /// handled by its kind's checks, as before). The server is not told yet: `didClose` comes with v0.2.14
+    /// (RFC-0040 R3, D1), `$/cancelRequest` with RFC-0038 slice 4.
     pub(crate) fn forget_buffer(&mut self, id: DocumentId) {
         self.file_trust.remove(&id);
         self.lsp_docs.remove(&id);
         self.diagnostics.remove(&id);
+        self.tasks.cancel_doc(id);
     }
 
     /// Every buffer the coordinator keys anything by (the lifecycle walker, RFC-0040 R3).
@@ -459,6 +467,7 @@ impl LspCoordinator {
                 seq,
             },
         );
+        self.open_task(key, rid, method, doc, base);
         Some(rid)
     }
 
@@ -516,14 +525,38 @@ impl LspCoordinator {
             .map_or_else(FreshnessCounts::default, |c| c.counts)
     }
 
+    /// Record request `rid` to server `key` as a scheduler task (RFC-0038 slice 2): its method, the
+    /// document and the revision the reply is computed against, and a cancel token.
+    fn open_task(&mut self, key: &str, rid: i64, method: &str, doc: DocumentId, base: Revision) {
+        let kind = crate::sched::TaskKind::LspRequest {
+            server: key.to_string(),
+            request: rid,
+            method: method.to_string(),
+        };
+        self.tasks.open(kind, doc, base);
+    }
+
+    /// Request `rid` to server `key` was answered (a result or an error): its task ends.
+    fn end_task(&mut self, key: &str, rid: i64) {
+        if let Some(id) = self.tasks.lsp_request(key, rid) {
+            self.tasks.finish(id);
+        }
+    }
+
+    /// The LSP requests in flight, as scheduler tasks (`:checkhealth`).
+    pub(crate) fn tasks(&self) -> &crate::sched::Tasks {
+        &self.tasks
+    }
+
+    /// Per server, the frame bytes queued in its ingest lane and the bytes queued for its writer
+    /// (`:checkhealth`).
+    pub(crate) fn queued(&self, server: &str) -> Option<(usize, usize)> {
+        self.lsp.get(server).map(LspClient::queued)
+    }
+
     /// The working directory, for relativizing picker paths.
     pub(crate) fn cwd(&self) -> &std::path::Path {
         &self.cwd
-    }
-
-    /// Whether any language server is live (so the loop polls with a timeout for async diagnostics).
-    pub(crate) fn has_live_client(&self) -> bool {
-        !self.lsp.is_empty()
     }
 }
 
@@ -1756,5 +1789,78 @@ mod tests {
         assert_eq!(run(split, close), (0, (0, 0, 1)), "its View retired");
         let edit: fn(&mut Workspace) = |ws| age(ws, ws.focused_buffer(), Freshness::Behind);
         assert_eq!(run(nothing, edit), (0, (0, 0, 1)), "the buffer changed");
+    }
+
+    /// RFC-0038 slice 2: a request is a scheduler task from its send to its reply, which one scheduler
+    /// slice takes off the server's lane and dispatches; a request whose buffer is wiped is cancelled
+    /// (its task ends, counted, and its token trips).
+    #[cfg(unix)]
+    #[test]
+    fn a_request_is_a_task_until_its_reply_or_its_buffer_goes() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let rev = ws.focused().doc.revision();
+        let files = Files::new();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-tasks"), true);
+        // `initialize` is request 1; the hover below is request 2, answered at once.
+        let reply = r#"{"jsonrpc":"2.0","id":2,"result":{"contents":"TASKHOVER"}}"#;
+        let script = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'; exec cat >/dev/null",
+            reply.len()
+        );
+        let mut fake = std::process::Command::new("sh");
+        fake.args(["-c", &script]);
+        let client = LspClient::spawn(fake, "file:///").expect("sh starts");
+        c.lsp.insert("rust-analyzer".to_string(), client);
+        c.lsp_docs
+            .insert(doc, ("file:///nonexistent-ruse-tasks/a.rs".into(), 1, rev));
+
+        let rid = c.send(
+            "rust-analyzer",
+            "textDocument/hover",
+            json!({}),
+            LspKind::Hover,
+            doc,
+        );
+        assert_eq!(rid, Some(2));
+        let running: Vec<(String, DocumentId, Revision)> = c
+            .tasks()
+            .running()
+            .map(|t| (t.kind.label(), t.doc, t.base))
+            .collect();
+        assert_eq!(running, [("lsp textDocument/hover".to_string(), doc, rev)]);
+
+        // One slice takes the reply off the lane and dispatches it: the hover shows, the task ends.
+        let mut status = Status::default();
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let snap = ws.focused().doc.snapshot();
+        let mut pass = c.begin_pass(&ws, &files, &snap, &mut status, &mut sched);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while c.take_one(&ws, "rust-analyzer", &mut pass, &snap, &mut status)
+            == crate::sched::Step::Dry
+        {
+            assert!(std::time::Instant::now() < until, "the reply never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        c.end_pass(&ws, &files, &snap, pass);
+        assert!(c.hover_panel.is_some(), "the reply was dispatched");
+        assert_eq!(c.tasks().running().count(), 0);
+        assert_eq!(c.tasks().ended(), (1, 0));
+
+        // A request whose buffer is wiped before its reply: its task is cancelled.
+        c.send(
+            "rust-analyzer",
+            "textDocument/definition",
+            json!({}),
+            LspKind::Goto {
+                view: ws.focused_view(),
+                cursor: ws.focused().view.cursor(),
+            },
+            doc,
+        );
+        assert_eq!(c.tasks().running().count(), 1);
+        c.forget_buffer(doc);
+        assert_eq!(c.tasks().running().count(), 0);
+        assert_eq!(c.tasks().ended(), (1, 1));
     }
 }

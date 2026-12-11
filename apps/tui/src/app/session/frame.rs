@@ -630,16 +630,14 @@ impl Session {
     }
 
     /// How long the loop may wait for a key, in ms (`None`: block). Async output must render without a
-    /// keypress: a terminal's PTY reader wakes the loop when it queues output (RFC-0038, Unix), so its lanes
-    /// add a zero wait only while the last pass's shared budget left output queued, and nothing otherwise
-    /// (the `RUSE_SCHED=tick` kill-switch polls every `sched::TICK` instead). A live language server still
-    /// polls every [`LSP_TICK_MS`] until its reader becomes a lane (RFC-0038 slice 2). The timers: a
+    /// keypress: a terminal's PTY reader and a language server's reader wake the loop when they queue
+    /// output (RFC-0038, Unix), so their lanes add a zero wait only while the last pass's shared budget left
+    /// output queued, and nothing otherwise (the `RUSE_SCHED=tick` kill-switch and non-Unix targets poll
+    /// every `sched::TICK` with a terminal, `sched::LSP_TICK` with only a language server). The timers: a
     /// journal sync that falls due while no key arrives (RFC-0023 §4's idle trigger), the idle look at the
     /// files on disk (§8), `'autowriteall'`'s idle save, and the `'messagesopt'` `wait:` expiry.
     pub(crate) fn poll_ms(&self) -> Option<u64> {
-        let lsp = self.lsp.has_live_client().then_some(LSP_TICK_MS);
         let timers = [
-            lsp,
             self.journal_wake_ms(),
             self.disk_wake_ms(),
             self.auto_save_wake_ms(),
@@ -699,10 +697,6 @@ impl Session {
     }
 }
 
-/// F-014: with a language server live, poll every 100 ms: diagnostics arrive infrequently, so a ~10fps tick
-/// keeps them prompt without spinning. Goes on Unix when the LSP reader becomes a lane (RFC-0038 slice 2).
-const LSP_TICK_MS: u64 = 100;
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::super::{SessionInit, TermInfo};
@@ -740,7 +734,7 @@ mod tests {
         s.sched.set_budget(Duration::ZERO);
         let start = std::time::Instant::now();
         while s.poll_ms() != Some(0) && start.elapsed() < Duration::from_secs(5) {
-            super::super::frame_gather::ingest_terminals(&mut s.sched, &mut s.terminals);
+            super::super::frame_gather::ingest_lanes(&mut s.sched, &mut s.terminals, None);
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(s.poll_ms(), Some(0), "a flood never outran one pass");
@@ -751,7 +745,7 @@ mod tests {
         while (s.terminals[&id].is_running() || s.poll_ms() == Some(0))
             && start.elapsed() < Duration::from_secs(60)
         {
-            super::super::frame_gather::ingest_terminals(&mut s.sched, &mut s.terminals);
+            super::super::frame_gather::ingest_lanes(&mut s.sched, &mut s.terminals, None);
         }
         assert_ne!(s.poll_ms(), Some(0));
         assert_eq!(s.sched.wait_hint([]), None, "a dry lane blocks: no tick");

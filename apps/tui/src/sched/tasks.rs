@@ -1,0 +1,128 @@
+//! Task records (RFC-0038 slice 2): one per piece of background work in flight, so `:checkhealth` and the
+//! `sched.task.*` log events can say what runs. A record has an id, a kind, the document and the base
+//! revision its result is computed against, and a cancel token. The first kind is an LSP request: opened
+//! when it is sent, ended when its reply (a result or an error) arrives, cancelled when its document is
+//! wiped. A cancelled request still runs on the server until slice 4 sends `$/cancelRequest`; its reply is
+//! then dropped by the reply freshness checks, as before.
+
+use super::{BTreeMap, CancelToken, DocumentId, Revision};
+
+/// A task's id: never reused in the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct TaskId(u64);
+
+/// What a task is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TaskKind {
+    /// A request to language server `server` (its key), with the JSON-RPC id `request` the client gave it.
+    LspRequest {
+        server: String,
+        request: i64,
+        method: String,
+    },
+}
+
+impl TaskKind {
+    /// The kind as `:checkhealth` groups it and the log names it: `lsp textDocument/hover`.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            TaskKind::LspRequest { method, .. } => format!("lsp {method}"),
+        }
+    }
+}
+
+/// One task in flight.
+#[derive(Clone, Debug)]
+pub(crate) struct TaskRecord {
+    pub(crate) id: TaskId,
+    pub(crate) kind: TaskKind,
+    /// The document the result is for.
+    pub(crate) doc: DocumentId,
+    /// That document's revision the result is computed against. Read by the tests now; slice 4 cancels
+    /// a request whose document moved past it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) base: Revision,
+    cancel: CancelToken,
+}
+
+impl TaskRecord {
+    /// The task's cancel token (slice 4's `$/cancelRequest` reads it).
+    #[cfg(test)]
+    pub(crate) fn cancel_token(&self) -> &CancelToken {
+        &self.cancel
+    }
+}
+
+/// The tasks in flight, by id (so in the order they were opened), and how many ended each way.
+#[derive(Default)]
+pub(crate) struct Tasks {
+    next: u64,
+    live: BTreeMap<TaskId, TaskRecord>,
+    finished: u64,
+    cancelled: u64,
+}
+
+impl Tasks {
+    /// Record a task of `kind` for `doc` at `base`; its id.
+    pub(crate) fn open(&mut self, kind: TaskKind, doc: DocumentId, base: Revision) -> TaskId {
+        self.next += 1;
+        let id = TaskId(self.next);
+        let record = TaskRecord {
+            id,
+            kind,
+            doc,
+            base,
+            cancel: CancelToken::default(),
+        };
+        self.live.insert(id, record);
+        id
+    }
+
+    /// The task ended with a result (or an error): it leaves the inventory.
+    pub(crate) fn finish(&mut self, id: TaskId) -> Option<TaskRecord> {
+        let record = self.live.remove(&id)?;
+        self.finished += 1;
+        Some(record)
+    }
+
+    /// The task for language server `server`'s request `request`, if it is in flight.
+    pub(crate) fn lsp_request(&self, server: &str, request: i64) -> Option<TaskId> {
+        self.live.values().find_map(|r| match &r.kind {
+            TaskKind::LspRequest {
+                server: s,
+                request: q,
+                ..
+            } if s == server && *q == request => Some(r.id),
+            TaskKind::LspRequest { .. } => None,
+        })
+    }
+
+    /// Document `doc` was wiped: trip the token of every task for it and end them (logged as
+    /// `sched.task.cancelled`, reason `owner_gone`). How many went.
+    pub(crate) fn cancel_doc(&mut self, doc: DocumentId) -> usize {
+        let gone: Vec<TaskId> = self
+            .live
+            .values()
+            .filter(|r| r.doc == doc)
+            .map(|r| r.id)
+            .collect();
+        for id in &gone {
+            if let Some(r) = self.live.remove(id) {
+                r.cancel.cancel();
+                crate::log::sched_task_cancelled(&r.kind.label(), "owner_gone");
+            }
+        }
+        self.cancelled += gone.len() as u64;
+        gone.len()
+    }
+
+    /// The tasks in flight, oldest first.
+    pub(crate) fn running(&self) -> impl Iterator<Item = &TaskRecord> {
+        self.live.values()
+    }
+
+    /// How many tasks ended with a result, and how many were cancelled, this session.
+    pub(crate) fn ended(&self) -> (u64, u64) {
+        (self.finished, self.cancelled)
+    }
+}

@@ -2,7 +2,8 @@
 //! PTY: a `:terminal`'s output is painted when it arrives, with no key and no polling tick, and an idle
 //! `:terminal` costs the event loop no passes. `RUSE_SCHED=tick` (the one-release kill-switch) brings the
 //! 33 ms tick back. The pass count comes from the debug build's `RUSE_DEBUG_PASS_FILE`. The child is
-//! `/bin/sh` (the harness sets no SHELL).
+//! `/bin/sh` (the harness sets no SHELL). The same for a language server's reader (slice 2): diagnostics
+//! paint when they arrive, an idle server costs no passes, and the kill-switch brings the 100 ms tick back.
 
 #![cfg(unix)]
 
@@ -116,4 +117,85 @@ fn keys_paint_while_a_terminal_floods() {
     std::thread::sleep(Duration::from_millis(200));
     ed.send(b":qa!\r");
     assert_eq!(ed.exit_within(Duration::from_secs(10)), Some(0));
+}
+
+/// A fake `rust-analyzer` (RFC-0038 slice 2): reads and discards its stdin, answers `initialize` (the
+/// client's first request, id 1), then once the file `go` exists publishes one error for `main.rs` in its
+/// working directory (the editor's), and stays idle.
+const FAKE_SERVER: &str = r#"#!/bin/sh
+cat <&0 >/dev/null &
+send() { printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"; }
+send '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'
+while [ ! -f go ]; do sleep 0.05; done
+uri="file://$(pwd -P)/main.rs"
+send '{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"'"$uri"'","diagnostics":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":2}},"severity":1,"message":"boom"}]}}'
+wait
+"#;
+
+/// Start ruse on `main.rs` in a trusted scratch workspace whose `rust-analyzer` is [`FAKE_SERVER`], with
+/// `env`, counting its passes in `passes.txt`; settled once the server is up.
+fn with_server(dir: &Scratch, env: &[&str]) -> (Editor, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir.path("bin")).expect("bin dir");
+    let server = dir.file("bin/rust-analyzer", FAKE_SERVER.as_bytes());
+    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    dir.file("main.rs", b"fn main() {}\n");
+    let file = dir.path("passes.txt");
+    let path = format!("PATH={}:/usr/bin:/bin", dir.path("bin").display());
+    let root = std::fs::canonicalize(dir.path("")).expect("scratch root");
+    let trusted = format!("RUSE_TRUSTED_WORKSPACES={}", root.display());
+    let pass_env = format!("RUSE_DEBUG_PASS_FILE={}", file.display());
+    let env: Vec<&str> = env
+        .iter()
+        .copied()
+        .chain([path.as_str(), trusted.as_str(), pass_env.as_str()])
+        .collect();
+    let mut ed = Editor::start_env(dir, &[Path::new("main.rs")], &env);
+    ed.settle();
+    (ed, file)
+}
+
+/// A language server's diagnostics are painted when they arrive, with no key: its reader wakes the loop
+/// (RFC-0038 slice 2). With the kill-switch the 100 ms LSP tick paints them too.
+#[test]
+fn diagnostics_paint_without_a_key() {
+    for env in [&[][..], &["RUSE_SCHED=tick"][..]] {
+        let dir = Scratch::new();
+        let (mut ed, _) = with_server(&dir, env);
+        let mark = ed.mark();
+        let sent = Instant::now();
+        dir.file("go", b"");
+        ed.wait_for_after(mark, "[E:1 W:0]");
+        let took = sent.elapsed();
+        assert!(
+            took < Duration::from_millis(3500),
+            "{env:?}: painted after {took:?}"
+        );
+        ed.keys(":qa!\r");
+        assert_eq!(ed.exit_status(), 0, "{env:?}");
+    }
+}
+
+/// An idle language server makes the loop pass at most once a second (an idle timer may fall in the
+/// window), where the kill-switch's 100 ms LSP tick makes about 10 (RFC-0038 slice 2: `LSP_TICK_MS` is gone
+/// on Unix).
+#[test]
+fn an_idle_language_server_makes_no_passes() {
+    let dir = Scratch::new();
+    let (mut ed, file) = with_server(&dir, &[]);
+    let before = passes(&file);
+    std::thread::sleep(Duration::from_secs(1));
+    let idle = passes(&file) - before;
+    assert!(idle <= 1, "{idle} passes in an idle second");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+
+    let dir = Scratch::new();
+    let (mut ed, file) = with_server(&dir, &["RUSE_SCHED=tick"]);
+    let before = passes(&file);
+    std::thread::sleep(Duration::from_secs(1));
+    let ticked = passes(&file) - before;
+    assert!(ticked >= 5, "the kill-switch ticked only {ticked} times");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
 }

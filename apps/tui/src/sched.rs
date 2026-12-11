@@ -29,25 +29,43 @@
 //! [`Scheduler::arm`] says that source exists. Off Unix there is no waker, and the scheduler runs in
 //! [`Mode::Tick`].
 //!
-//! **Kill-switch.** `RUSE_SCHED=tick` ([`Mode::from_env`], for one release) restores the polling tick and
-//! the per-terminal drain budget (`term_buffer::DRAIN_BUDGET`) of before.
+//! **Kill-switch.** `RUSE_SCHED=tick` ([`Mode::from_env`], for one release) restores the polling ticks, the
+//! per-terminal drain budget (`term_buffer::DRAIN_BUDGET`) and the drain of every language server's
+//! messages in one pass, as before.
+//!
+//! **Language servers (slice 2).** A server's reader is an ingest lane bounded by frame bytes
+//! ([`byte_lane`], `NeverDrop`, B4), fed one message per slice under the shared budget; its writer is an
+//! egress lane (`lsp::writer`, coalescing full-text `didChange`). Its requests in flight are [`Tasks`]: an
+//! id, a kind, the document and base revision the reply is computed against, and a cancel token, which a
+//! buffer wipe trips (`$/cancelRequest` comes with slice 4).
 
-// Off Unix no producer has a lane yet (ConPTY is F-011 slice 3; the LSP lanes come with RFC-0038 slice 2).
+// Off Unix no PTY lane exists yet (ConPTY is F-011 slice 3).
 #![cfg_attr(not(unix), allow(dead_code))]
 
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use ruse_core::DocumentId;
+use ruse_core::{DocumentId, Revision};
 
 /// B2: the wall time one pass may spend feeding lane output to its consumers, shared by all lanes and
 /// checked between slices, so a pass overshoots it by at most one slice (RFC-0038 § The latency bound).
 pub(crate) const BUDGET: Duration = Duration::from_millis(8);
 
-/// [`Mode::Tick`]'s poll interval while a lane is open (≈30 passes a second): today's terminal tick, kept
-/// for the kill-switch and for targets with no waker.
+/// [`Mode::Tick`]'s poll interval while a terminal lane is open (≈30 passes a second): the terminal tick of
+/// before, kept for the kill-switch and for targets with no waker.
 pub(crate) const TICK: Duration = Duration::from_millis(33);
+
+/// [`Mode::Tick`]'s poll interval while only language-server lanes are open (≈10 passes a second): the LSP
+/// tick of before (`LSP_TICK_MS`). Gone on Unix, where the reader wakes the loop; kept elsewhere (D-079).
+pub(crate) const LSP_TICK: Duration = Duration::from_millis(100);
+
+/// B4: a language server's ingest lane holds at most this many bytes of frames, counted from each frame's
+/// `Content-Length` as the reader queues it, `NeverDrop`: twice the largest frame the reader accepts
+/// (`lsp::codec::MAX_FRAME_BYTES`), so one maximal frame always fits behind another. The lane holds parsed
+/// JSON, whose heap is a multiple of the frame bytes, so the memory bound is that multiple of this.
+pub(crate) const LSP_IN_BYTES: usize = 2 * crate::lsp::codec::MAX_FRAME_BYTES;
 
 /// How the loop learns of lane output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,13 +188,43 @@ pub(crate) enum LaneKey {
     /// A `:terminal`'s PTY, owned by its buffer: it ends when the buffer is wiped, not when a window on it
     /// closes (nvim 0.12.7 keeps a hidden terminal's job, D-079).
     Pty(DocumentId),
+    /// A language server's pipes, owned by the server (its key, `lsp::server_for_ext`): they live as long
+    /// as the session's client for it.
+    Lsp(&'static str),
 }
 
 impl LaneKey {
-    /// The buffer whose wipe ends the lane.
-    pub(crate) fn owner(self) -> DocumentId {
+    /// The buffer whose wipe ends the lane; `None` for a lane no buffer owns (a language server's).
+    pub(crate) fn owner(self) -> Option<DocumentId> {
         match self {
-            LaneKey::Pty(id) => id,
+            LaneKey::Pty(id) => Some(id),
+            LaneKey::Lsp(_) => None,
+        }
+    }
+
+    /// The producer kind, as the `sched.lane.*` log events name it.
+    pub(crate) fn kind(self) -> &'static str {
+        match self {
+            LaneKey::Pty(_) => "pty",
+            LaneKey::Lsp(_) => "lsp",
+        }
+    }
+
+    /// [`Mode::Tick`]'s poll interval while this lane is open.
+    fn tick(self) -> Duration {
+        match self {
+            LaneKey::Pty(_) => TICK,
+            LaneKey::Lsp(_) => LSP_TICK,
+        }
+    }
+}
+
+impl std::fmt::Display for LaneKey {
+    /// `pty 3` (the terminal's buffer number) or `lsp rust-analyzer` (the server's key).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LaneKey::Pty(id) => write!(f, "pty {}", id.number()),
+            LaneKey::Lsp(server) => write!(f, "lsp {server}"),
         }
     }
 }
@@ -190,13 +238,37 @@ pub(crate) enum Dir {
     Egress,
 }
 
-/// What a full lane does (scheduler.md §10's names). `CoalesceLatest` comes with the LSP lanes (slice 2).
+impl Dir {
+    /// `in` (producer to loop) or `out` (loop to producer).
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Dir::Ingest => "in",
+            Dir::Egress => "out",
+        }
+    }
+}
+
+/// What a full lane does (scheduler.md §10's names).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Overflow {
-    /// Back-pressure the producer; drop nothing (PTY output, #770).
+    /// Back-pressure the producer; drop nothing (PTY output, #770; a language server's messages, B4).
     NeverDrop,
+    /// A newer item replaces a queued one with the same key; past the bound the item is refused (a
+    /// language server's full-text `didChange` per document; a refusal degrades the client, #1930).
+    CoalesceLatest,
     /// Refuse what does not fit and say so (keys for a child that stopped reading, #1805).
     RejectNewest,
+}
+
+impl Overflow {
+    /// scheduler.md §10's name.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Overflow::NeverDrop => "NeverDrop",
+            Overflow::CoalesceLatest => "CoalesceLatest",
+            Overflow::RejectNewest => "RejectNewest",
+        }
+    }
 }
 
 /// A lane's bound.
@@ -208,15 +280,22 @@ pub(crate) enum Bound {
     Bytes(usize),
 }
 
+impl std::fmt::Display for Bound {
+    /// `64 x 4096 B` or `65536 B`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Bound::Chunks { count, size } => write!(f, "{count} x {size} B"),
+            Bound::Bytes(n) => write!(f, "{n} B"),
+        }
+    }
+}
+
 /// One registered lane: the inventory entry for a producer.
 #[derive(Clone, Debug)]
 pub(crate) struct Lane {
     pub(crate) key: LaneKey,
     pub(crate) dir: Dir,
-    // Read by the tests now and by `:checkhealth`'s scheduler section (RFC-0038 slice 2).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) policy: Overflow,
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) bound: Bound,
     cancel: CancelToken,
 }
@@ -286,6 +365,7 @@ impl Scheduler {
         bound: Bound,
         pump: &Pump,
     ) {
+        crate::log::sched_lane_opened(key.kind(), dir.name(), policy.name());
         self.lanes.push(Lane {
             key,
             dir,
@@ -309,13 +389,24 @@ impl Scheduler {
         self.register_lane(key, Dir::Egress, Overflow::RejectNewest, keys, pump);
     }
 
+    /// A language server's two lanes (B4): its messages (`NeverDrop`, [`LSP_IN_BYTES`] of frames) and its
+    /// writer queue (`CoalesceLatest` for full-text `didChange`, `lsp::writer::WRITE_QUEUE_BYTES`).
+    pub(crate) fn register_lsp(&mut self, server: &'static str, pump: &Pump) {
+        let key = LaneKey::Lsp(server);
+        let messages = Bound::Bytes(LSP_IN_BYTES);
+        self.register_lane(key, Dir::Ingest, Overflow::NeverDrop, messages, pump);
+        let writes = Bound::Bytes(crate::lsp::writer::WRITE_QUEUE_BYTES);
+        self.register_lane(key, Dir::Egress, Overflow::CoalesceLatest, writes, pump);
+    }
+
     /// Buffer `doc` was wiped: trip its lanes' tokens and drop them. Returns how many went.
     pub(crate) fn close_owner(&mut self, doc: DocumentId) -> usize {
         let before = self.lanes.len();
         self.lanes.retain(|l| {
-            let keep = l.key.owner() != doc;
+            let keep = l.key.owner() != Some(doc);
             if !keep {
                 l.cancel.cancel();
+                crate::log::sched_lane_closed(l.key.kind(), l.dir.name(), "owner_gone");
             }
             keep
         });
@@ -395,13 +486,18 @@ impl Scheduler {
     }
 
     /// How long the loop may wait for a key: zero while a lane still holds output the budget left queued;
-    /// in [`Mode::Tick`] at most [`TICK`] while an ingest lane is open; else the nearest of `timers`; else
-    /// `None` (block until a key or a wake).
+    /// in [`Mode::Tick`] at most the shortest tick of an open ingest lane ([`TICK`] for a terminal,
+    /// [`LSP_TICK`] for a language server); else the nearest of `timers`; else `None` (block until a key or
+    /// a wake).
     pub(crate) fn wait_hint(&self, timers: impl IntoIterator<Item = Duration>) -> Option<Duration> {
         let lanes = if self.backlog {
             Some(Duration::ZERO)
-        } else if self.mode == Mode::Tick && self.lanes.iter().any(|l| l.dir == Dir::Ingest) {
-            Some(TICK)
+        } else if self.mode == Mode::Tick {
+            self.lanes
+                .iter()
+                .filter(|l| l.dir == Dir::Ingest)
+                .map(|l| l.key.tick())
+                .min()
         } else {
             None
         };
@@ -420,6 +516,12 @@ impl Scheduler {
         self.waker.0.pending.load(Ordering::Acquire)
     }
 }
+
+mod byte_lane;
+mod tasks;
+
+pub(crate) use byte_lane::{byte_lane, LaneRx, LaneTx};
+pub(crate) use tasks::{TaskKind, Tasks};
 
 #[cfg(test)]
 mod tests;

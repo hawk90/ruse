@@ -1122,6 +1122,12 @@ features:
     # while their buffer is unchanged since the request, and goto only while the window it was asked from is
     # focused with its cursor where it was — a deliberate divergence from nvim, which jumps anyway; hover
     # (position-free) shows even when behind.
+    # #968 (RFC-0038 slice 2, D-079): each server's reader and writer
+    # are C-SCHEDULER lanes; the reader's lane holds at most 128 MiB of frames (NeverDrop: a flooding
+    # server waits, nothing is dropped; it was unbounded) and wakes the loop, which takes one message per
+    # slice within the 8 ms per-pass budget it shares with the terminals; on Unix the 100 ms LSP tick is
+    # gone (kept off Unix and under RUSE_SCHED=tick). Requests in flight are task records (cancelled when
+    # their buffer is wiped; $/cancelRequest is slice 4), listed by :checkhealth.
     status: planned
     depends_on: [C-LSPHOST, C-WORKSPACE, C-SCHEDULER, C-RENDER]
     summary: >
@@ -1352,6 +1358,9 @@ features:
     # v0.2.13 (#975, RFC-0039 R3, D-080): a cache section, one row per cache of the inventory
     # (query-and-snapshot.md §8) with its entries, bytes, hits, misses and rebuilds, then one row per
     # language-server reply kind with its freshness counts (current, shown behind, rebased, dropped stale).
+    # #968 (RFC-0038 slice 2): a scheduler section: how the loop is woken (WARN under RUSE_SCHED=tick), one
+    # row per lane (overflow policy, bound, bytes queued in a language server's lanes) and the tasks in
+    # flight (LSP requests by kind, how many ended done or cancelled).
 
   F-022:
     title: Command traces & deterministic replay

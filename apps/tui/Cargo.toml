@@ -109,6 +109,10 @@ name = "lsp_pos"
 harness = false
 
 [[bench]]
+name = "lsp_dispatch"
+harness = false
+
+[[bench]]
 name = "fold_index"
 harness = false
 
