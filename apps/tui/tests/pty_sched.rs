@@ -58,6 +58,10 @@ fn terminal_output_paints_without_a_key() {
 /// An idle `:terminal` makes the loop pass at most once a second (an idle timer, the disk check every
 /// `persist::journal::IDLE`, may fall in the window), where the kill-switch's tick makes about 30.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the pass counter (RUSE_DEBUG_PASS_FILE) exists only in debug builds"
+)]
 fn an_idle_terminal_makes_no_passes() {
     let dir = Scratch::new();
     let (mut ed, file) = terminal(&dir, &[]);
@@ -181,6 +185,10 @@ fn diagnostics_paint_without_a_key() {
 /// window), where the kill-switch's 100 ms LSP tick makes about 10 (RFC-0038 slice 2: `LSP_TICK_MS` is gone
 /// on Unix).
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the pass counter (RUSE_DEBUG_PASS_FILE) exists only in debug builds"
+)]
 fn an_idle_language_server_makes_no_passes() {
     let dir = Scratch::new();
     let (mut ed, file) = with_server(&dir, &[]);
