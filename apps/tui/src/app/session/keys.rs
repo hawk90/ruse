@@ -622,9 +622,18 @@ impl Session {
     /// `{count}:`.
     fn seeded_cmdline(&mut self, fed: Feed) {
         let Session {
-            ed: Editing { ws, status, .. },
+            ed:
+                Editing {
+                    ws,
+                    status,
+                    recorded,
+                    files,
+                    ..
+                },
             engine,
             search_hl,
+            last_ex_line,
+            alt_file,
             ..
         } = self;
         match fed {
@@ -648,6 +657,8 @@ impl Session {
                 // A search (`/pat`, `?pat`, `n`, `N`, bare, under an operator or `!`) whose pattern matches
                 // nowhere fails with E486 and nothing runs (#901); with no previous pattern, E35 (#1173).
                 if search_misses(&cmd, ws, status) {
+                    // `"/` holds the pattern that failed, as nvim's (#2176).
+                    sync_special_registers(ws, recorded, engine, last_ex_line, files, alt_file);
                     return;
                 }
                 if no_previous_pattern(&cmd) {
