@@ -13,7 +13,7 @@ summary: >
   trait, the backends, re-arming, mount detection, one resource-budget model for every platform, the lane,
   and when an `'autoread'` reload may land: at the check, carrying the cursor and the Insert-session
   positions through it, except while a key sequence is in flight or a state the reload cannot carry is
-  pending (a macro replay, a block insert, a `:s///c` confirm loop). Code analysis shows today's reload
+  pending (a macro replay, an open undo block or nested Ex line, a block insert, a `:s///c` confirm loop). Code analysis shows today's reload
   breaks those states, so that slice ships first as a bug fix.
 audience: [maintainers, contributors, llm-agents]
 status: proposed
@@ -83,8 +83,8 @@ that sweep; one budget model with a per-backend cost covers every platform. W11/
 `'autoread'` reload lands at the check, in any mode and either profile, and carries every view's cursor, the
 Visual anchor or Emacs mark, and the Insert-session positions through its edit, re-seating a session whose
 start the edit replaced at the cursor. It waits only while a key sequence is in flight (an operator, count or
-prefix) or while a state it cannot carry is pending: a macro or `@:` replay, an armed block insert, a `:s///c`
-confirm loop. That rule applies to every trigger and is a bug fix, because a reload today breaks those states
+prefix) or while a state it cannot carry is pending: a macro or `@:` replay, an open undo block or nested Ex
+line (`:normal`, `:g`), an armed block insert, a `:s///c` confirm loop. That rule applies to every trigger and is a bug fix, because a reload today breaks those states
 and Insert's stop points ([§ R6](#r6-when-a-reload-may-happen)). `files.watcher`: `native` (events + sweep),
 `poll` (sweep only, the rollback), `off` (explicit triggers only). No crate is added; `notify` stays the
 candidate for directory watching, decided in its own RFC.
@@ -568,14 +568,16 @@ the cases below are those where nothing has been changed since the last save or 
 | Insert completion (`CTRL-N`) | `Completion { applied, base }` | unreachable: a completion modifies the buffer | — |
 | A macro or `@:` replay in progress (`@{reg}`, `@:`, a count of them) | the replay queue; one undo block per replay (#1496) | each replayed key runs a full loop pass, the idle check and the frame before the next key (`event_loop.rs:221-238`; queued keys first, `replay.rs:20-40`), so a reload lands between two replayed keys: the rest of the replay runs on text it was not recorded against and that no frame showed (a replay paints less often, `replay.rs:12-13`); a replay that had brought the buffer back to its saved state has its one undo block cut in two by the reload's `sync_undo` | **breaks state** (wrong text edited; undo block split) |
 | `:s///c` confirm loop | `Confirm { subs, answers }`: the matches found on the old text, the answers so far (`ui/prompts.rs:29-44`); the buffer is untouched until the loop ends | the loop ends by running the `:s` again with the answers (`prompts.rs:116-117`), so each answer lands on whatever match now has its index | **breaks state** (answers applied to other matches) |
-| Count, operator, register or prefix pending (`2d`, `"a`, `g`, `[`, Insert's `CTRL-R`/`CTRL-O`, an Emacs `C-x`/`M-g`/`C-u` prefix) | in the input engine (`InputEngine::pending`, `input/mod.rs:502`), no positions | the rest of the command, typed against the old text before a repaint could be read, runs from a clamped cursor on new text | **edits unseen text** (the key is in flight) |
+| An open undo block on the document: a `:normal` or `:g` line (`as_normal`, `nested.rs:221-228`; `:g` runs through it, `nested.rs:342-350`, `:420`), a replay's block until the pass after its last key, a `CTRL-O`-grouped open (`dispatch/open.rs:194-208`) | `Document::undo_block` (`in_undo_block`, `document.rs:555`); inside it `Document::apply` forces `GroupHint::JoinPrev` (`:443-446`) | the check runs after every Ex command, nested ones too (`ex_line.rs:297`), so a nested `:checktime`, or an Ex command run by a replay's last key, reloads while the block is open: the reload's `sync_undo` (`:791`, `:793`) does not stop the forced join, so the reload becomes part of the block (its first change, if the block had none yet), the block's later changes join it, and `mark_saved` marks a node in the middle of the group; `:normal` also suspends the replay queue (`nested.rs:221`), so `Session::replaying` is false there | **breaks state** (one `u` takes back the reload and the user's edits together; the saved node sits inside a group) |
+| Count, operator, register or prefix pending (`2d`, `"a`, `g`, `[`, Insert's `CTRL-R`/`CTRL-O`/`CTRL-X`, an Emacs `C-x`/`M-g`/`C-u` prefix) | in the input engine (`InputEngine::pending`, `input/mod.rs:502`), no positions | the rest of the command, typed against the old text before a repaint could be read, runs from a clamped cursor on new text | **edits unseen text** (the key is in flight) |
 | Visual / Select; Emacs region active | the anchor or mark raw (clamped); `'<`/`'>` tracked | the selection covers other text, repainted before the next key | surprise |
 | Command line or Emacs minibuffer open | the typed line; ranges resolve at execution; `'<,'>` tracked | the line runs on the new text, which the frame behind it shows | surprise |
 | Terminal mode | the focused buffer is a terminal, not a file buffer | other buffers are not under an action | — |
 
-Three rows break state today and are a bug, under today's triggers (focus gain, the idle timer; `:checktime`
-from `i_CTRL-O`); the watcher would make them likely, as its notices drain on every pass. Undo is **not**
-untouched, contrary to revision 2: the replay row splits its undo block. A reload under a clean Insert
+Five rows break state today and are a bug, under today's triggers (focus gain, the idle timer, `:checktime`
+from `i_CTRL-O`, a `:checktime` inside `:normal`, `:g` or at the end of a replay); the watcher would make them
+likely, as its notices drain on every pass. Undo is **not** untouched, contrary to revision 2: the replay row
+splits its undo block and the undo-block row joins the reload into one. A reload under a clean Insert
 session splits nothing the session typed (it typed nothing: the buffer is at its saved node); the session's
 later typing is one step after the reload.
 
@@ -606,10 +608,17 @@ vanilla:
   the new text before the next key, and the positions follow their text:
   - every View of the document has its cursor, its Visual anchor and Emacs mark, and its Insert-session
     positions (`insert_start`, `insstart`; `insert_col` and `insstart_line` re-derived) carried through the
-    reload's edit as marks are (`View::tracked`). A position in the shared head or tail keeps its text; a cursor
-    in the replaced middle keeps its line and column, clamped, as nvim restores the cursor's line and column and checks it (`buf_reload`, `fileio.c:3146`, `:3227-3228`); a session whose
-    `insert_start` or `insstart` lies in the replaced middle is **re-seated at the cursor**, as if Insert began
-    there (`insert_jumped` cleared), since the text it began on is gone;
+    reload's edit (`View::tracked`). **A position goes with the byte it sits on.** `Edit::lines_changed` keeps a
+    head `[0, h)` that ends at a line start and a tail `[t, old_len]`, and replaces `[h, t)`. A position
+    `p < h` is unchanged; `p >= t` (end of file included) is carried by the length difference, so with a pure
+    insertion (`h == t`) a position at `h` moves down with its line; `h <= p < t` is in the **middle**, its bytes
+    replaced, so a position exactly at the start of the first changed line counts as middle;
+  - a cursor, Visual anchor or Emacs mark in the middle keeps its line and column, clamped to the new text, as
+    nvim restores the cursor's line and column and checks it (`buf_reload`, `fileio.c:3146`, `:3227-3228`), so a
+    selection keeps its shape instead of collapsing onto the edit boundary. At `p == h` that rule and the head
+    rule give the same offset (the same line, column 0); the difference is the next point;
+  - a session whose `insert_start` or `insstart` lies in the middle (at `h` included: the line it began on was
+    replaced) is **re-seated at the cursor**, as if Insert began there (`insert_jumped` cleared);
   - it **waits** while a deferring row of the predicate below holds, and on the first pass in which none holds the document is
     checked afresh and reloaded if still clean (W12 if not);
   - Replace adds nothing: clean means its stack is empty.
@@ -619,15 +628,23 @@ after its first printable key, `normal_keys.rs:427-428`; profile tests feed that
 
 | Defers the reload of | Vim and Native profiles | Emacs profile | Why it cannot be carried |
 | --- | --- | --- | --- |
-| every document | a macro or `@:` replay in progress (`Session::replaying`) | the same, when keyboard macros come (none today) | a replay can switch buffers; its keys were recorded against the old text; its one undo block |
+| every document | a macro or `@:` replay in progress: keys queued (`Session::replaying`) **or its undo block not yet closed** (`Session::macro_undo` is `Some`: the block closes on the pass after the last key, `replay.rs:35-38`, so an Ex command as the last key, `@:` included, is still inside it) | the same, when keyboard macros come (none today) | a replay can switch buffers; its keys were recorded against the old text; its one undo block |
+| the document holding it | an open undo block (`Document::in_undo_block()`) | the same | a reload inside it joins the block (`document.rs:443-446`) |
+| every document, until the top-level line ends | a nested Ex line: inside `:normal` (`normal_depth > 0`) or `:g` (`global_busy`) | the same, if the profile runs them | the nested line's keys and commands were written against the text the top-level line saw |
 | the document of any View holding it | an armed block insert (`block_insert` is `Some`) | not reachable | its geometry names lines; carrying offsets cannot keep "the selected rows" |
 | the document `:s` runs on | a `:s///c` confirm loop (`Session::confirm` is `Some`) | the same, when `query-replace` comes (none today) | its answers are tied to the matches found on the old text |
-| the focused window's document | a key sequence in flight: `!InputEngine::at_clean_boundary()` (`input/mod.rs:523`) apart from the command line and command window, or an Insert prefix (`CTRL-R`, `CTRL-V`, `CTRL-K`, `CTRL-O`) | a pending prefix or argument (`C-x`, `C-c`, `M-g`, `C-u`, `M-`*digits*): the same engine query | nothing to carry, but the rest of the command was typed against the old text |
+| the focused window's document | a key sequence in flight: `!InputEngine::at_clean_boundary()` (`input/mod.rs:523`) apart from the command line and command window, or an Insert prefix (`CTRL-R`, `CTRL-V`, `CTRL-K`, `CTRL-O`, and the `CTRL-X` completion submode awaiting its selector, `feed_insert.rs:26`) | a pending prefix or argument (`C-x`, `C-c`, `M-g`, `C-u`, `M-`*digits*): the same engine query | nothing to carry, but the rest of the command was typed against the old text |
 | — (reloads at once) | Normal, Insert, Replace, Visual, Select, the command line, Terminal | everything else, including an active region and an open minibuffer (as `auto-revert-handler`) | carried, or holds no positions |
 
 The cost of the deferral rows is small and recorded: a replay and a key in flight last milliseconds to a
 second; a block insert or a confirm loop can be left open, and if the user then completes it the buffer is
 modified and W12 replaces the reload (Side effects, Q2).
+
+**Nested after-Ex checks.** The check after an Ex command (`ex_line.rs:297`) does not run inside a nested line:
+inside `:normal` or `:g` it records that a check is wanted (and whether it announces, OR'd across the nested
+commands), and `run_ex_line` runs that check once when the top-level line has ended and `as_normal` has closed
+its block. The undo-block row alone would cover the focused document; the nested row also covers another
+buffer a `:normal` switched to, whose block `as_normal` did not open. Its messages wait those milliseconds too.
 
 **Scope: every trigger.** The rule applies to watch events, focus gain, the idle sweep and `:checktime` alike
 (a `:checktime` from `i_CTRL-O` has `CTRL-O` in flight and defers until its command ends). **Slice 1 is
@@ -707,7 +724,7 @@ unit in use against its cap and the kernel limit it hit, if any (`max_user_watch
 | Slice | Issue | Milestone | Content | Ships alone? |
 | --- | --- | --- | --- | --- |
 | 0 | #1012 | v0.2.19 | this RFC, D-084 | — |
-| 1 | new (bug) | v0.2.19, first | **R6's rule for today's triggers**: reproducers (block insert + focus gain; Insert after caret keys + idle reload, `CTRL-U` stop; a replay running past the idle period; a `:s///c` loop + focus gain), the carrying of cursor, anchor, mark and Insert positions with the re-seat, the deferral predicate per profile, the parity rows and spec notes; `pty_disk_changed.rs`'s trigger tests pinned to `files.watcher = poll` once slice 2 lands | yes: a bug fix with no watcher |
+| 1 | new (bug) | v0.2.19, first | **R6's rule for today's triggers**: reproducers (block insert + focus gain; Insert after caret keys + idle reload, `CTRL-U` stop; a replay running past the idle period; a `:s///c` loop + focus gain; `:normal`/`:g` with a nested `:checktime`; a replay ending in `:checktime`), the nested after-Ex check moved to the end of the top-level line, the carrying of cursor, anchor, mark and Insert positions with the re-seat, the deferral predicate per profile, the parity rows and spec notes; `pty_disk_changed.rs`'s trigger tests pinned to `files.watcher = poll` once slice 2 lands | yes: a bug fix with no watcher |
 | 2 | #1012 | v0.2.19 | `watch` module, trait, `Fake`, subscriptions, per-document checks with the rate limit and still-moving re-check, the judged event, `files.watcher` wired; kqueue backend; `spawn_pump`, `close_lane`, `MergeSet`, `LaneKey::Watch`; `:checkhealth` section; DEP-WATCH, CAP-WATCHER, platform-sensitive paths | needs 1 and RFC-0038 slices 1-2 (and #2220) |
 | 3 | #1012 | v0.2.19 | inotify backend: directory watches, `IN_Q_OVERFLOW` → sweep, `EMFILE`/`ENOSPC` → polled, `f_type` detection; Linux measurements (Q1); XPLAT-005 evidence | needs 2 |
 
@@ -724,10 +741,18 @@ Slice 3 may slip a release without harm: Linux keeps today's sweep.
     past the idle period) edits the text it was recorded against and leaves one undo block, then the reload or
     W12 follows; a `:s///c` loop with a `FocusGained` applies the answers to the matches shown; `d` then a
     notice then `w` deletes the old word; `:checktime` via `i_CTRL-O` waits for the `CTRL-O` command;
+    **`:normal :checktime^M…`** (and `@a` running it) and **`:g/pat/checktime`** whose early lines changed
+    nothing do not reload inside the line: the reload follows the line, as its own undo step, `u` after it
+    restores the old text, and the saved node is the reload's; **a replay whose last key runs `:checktime`**
+    (`@a` ending in it, and `@:` repeating it) leaves the replay's one undo block whole and reloads on the next
+    pass; with a change landing while `CTRL-X` waits for its selector, the reload waits;
   - *reloads at once and carries:* Insert with the caret not moved, the change above the caret: typing lands on
     the same text; Insert after caret keys, the change above: `CTRL-U` stops where it would without the reload
     and `'[`/`']` bracket the typed text; the change covering `insstart`: the session is re-seated at the cursor;
-    Visual: the selection covers the same text; the command line: runs on the new text; a buffer in another
+    Visual: the selection covers the same text; **boundaries**: with the cursor, `insstart` or the Visual
+    anchor exactly at the start of the first changed line, the cursor and anchor keep their line and column 0
+    and the session is re-seated; with a pure insertion above, they move down with their line; an anchor inside
+    the changed lines keeps its line and column; the command line: runs on the new text; a buffer in another
     window reloads at once; `u` after the reload restores the old text in one step;
   - *Emacs profile*, `editor.autoread` on: with no minibuffer, a change reloads (the profile sits in core
     Insert); with an active region, it reloads and the region keeps its text; with an open `C-x C-f` minibuffer,
@@ -766,8 +791,8 @@ Slice 3 may slip a release without harm: Linux keeps today's sweep.
 - **A reload while you are in Insert or have a selection.** The text changes under an open session, as in
   nvim; the frame shows it before the next key, and the cursor and session follow their text. A user who
   expected ruse to hold the text until `<Esc>` (revision 2's rule) sees it change earlier.
-- **A deferred reload can become W12.** While a replay runs, a block insert is armed, a `:s///c` loop asks or a
-  command is half typed, the reload waits; if the user then completes it, the buffer is modified and the
+- **A deferred reload can become W12.** While a replay runs, a block insert is armed, a `:s///c` loop asks, an
+  undo block is open or a command is half typed, the reload waits; if the user then completes it, the buffer is modified and the
   reload is lost to W12 and a refused `:w`, the cost (a) pays everywhere, here confined to states that last
   milliseconds or that the user rarely leaves open. `[disk changed]` shows meanwhile, so a user who leaves a
   block insert or a confirm loop open sees why.
@@ -870,8 +895,8 @@ watched and swept anyway, so the denylist fails toward the cheaper miss (R4).
    and this RFC's appendix.
 2. **Where a reload lands.** (a) defer every pending action to Normal mode; (b) defer only the state-breaking
    rows; (c) reload just before the first modifying command; (d) reload at the check, carrying the cursor,
-   anchor, mark and Insert positions, and defer only a replay, a block insert, a `:s///c` loop and a half-typed
-   command. *Recommendation:* (d). Its cost: a reload under an open Insert session or selection, and W12 when
+   anchor, mark and Insert positions, and defer only a replay, a block insert, a `:s///c` loop, an open undo
+   block or nested Ex line, and a half-typed command. *Recommendation:* (d). Its cost: a reload under an open Insert session or selection, and W12 when
    the user completes one of the four deferred states after a change (R6, Side effects). One sub-question: a
    block insert or confirm loop left open for long could cancel itself on a pending reload instead of waiting;
    *recommendation:* wait, as cancelling discards what the user set up.
@@ -895,6 +920,14 @@ this RFC to `accepted/`, and corrects RFC-0038's row 6 (R8).
 Revision 3 answers the re-review of revision 2 (NOT READY: B1-B3 and seven smaller points) and is rebased on
 `main` `2afab6fc` (line references refreshed):
 
+- **Revision 4 (re-review of revision 3, B1'):** a reload inside an open undo block joins it, since
+  `Document::apply` forces `JoinPrev` there, and two paths slipped past the predicate: a nested Ex line
+  (`:normal`, `:g`, whose `as_normal` also suspends the replay queue) and an Ex command as a replay's last key
+  (the block closes a pass later). New deferring rows: an open undo block (every profile), the replay's block
+  until closed, and nested after-Ex checks moved to the end of the top-level line; tests for `:normal` with a
+  nested `:checktime`, a `:g`, and a replay ending in `:checktime`. Also: the boundary rule ("a position goes
+  with the byte it sits on"; the start of the first changed line is middle), the Visual anchor and Emacs mark
+  follow the cursor's line-and-column rule, and Insert's `CTRL-X` submode joins the in-flight prefixes.
 - **B1, macro replay:** a reload between two replayed keys runs the rest of the replay on new text and can cut
   its one undo block (#1496); revision 2's "Undo is not broken" was false and is withdrawn. A replay in progress
   defers every reload; tests added.

@@ -43,7 +43,7 @@ digest still lists as not yet shipped.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0043](proposed/RFC-0043-open-file-watcher.md) | Watching open files: an own kqueue/inotify backend behind a FileWatcher trait, the polling sweep as its fallback | D-084 | maintainer acceptance; the backend choice is decided (#1012, 2026-12-11); revision 3 after the re-review; seven open questions remain | [persistence-and-recovery §5](../design/persistence-and-recovery.md), [scheduler](../design/scheduler.md) |
+| [RFC-0043](proposed/RFC-0043-open-file-watcher.md) | Watching open files: an own kqueue/inotify backend behind a FileWatcher trait, the polling sweep as its fallback | D-084 | maintainer acceptance; the backend choice is decided (#1012, 2026-12-11); revision 4 after the re-reviews; seven open questions remain | [persistence-and-recovery §5](../design/persistence-and-recovery.md), [scheduler](../design/scheduler.md) |
 ## Accepted
 
 | RFC | Title | Decisions | Note | Design detail |

@@ -1722,13 +1722,18 @@ related:
   refusals polled); `RLIMIT_NOFILE` is not raised; `files.exclude` does not apply to open files.
   W11/W12/E211 show at once. **An `'autoread'` reload lands at the check, in any mode, and carries every View's
   cursor, Visual anchor, Emacs mark and Insert-session positions through its edit as marks are**, re-seating at
-  the cursor a session whose start the edit replaced. **It waits only while** a macro or `@:` replay runs (every
-  document), a block insert is armed in any View of the document, a `:s///c` confirm loop asks, or a key
-  sequence is in flight in the focused window (a count, operator, register, Insert or Emacs prefix). The
+  the cursor a session whose start the edit replaced. A position goes with the byte it sits on: the start of the first changed line counts as
+  replaced; a replaced cursor, anchor or mark keeps its line and column. **It waits only while** a macro or
+  `@:` replay runs or its undo block is still open (every document), the document has an open undo block (a
+  reload inside one is forced to join it, `Document::apply`), a nested Ex line (`:normal`, `:g`) runs (its
+  after-Ex check moves to the end of the top-level line), a block insert is armed in any View of the document,
+  a `:s///c` confirm loop asks, or a key sequence is in flight in the focused window (a count, operator,
+  register, Insert prefix or `CTRL-X` submode, Emacs prefix). The
   predicate reads no core mode, so it holds for both profiles (the Emacs profile sits in core Insert); an Emacs
   region or minibuffer does not defer, as in `auto-revert-handler`. Justified by code, not by parity: today's
   reload clamps those positions instead of carrying them, so a block insert replicates into lines never
-  selected, a replay runs its rest on unseen text and can cut its undo block (#1496), a confirm loop applies
+  selected, a replay runs its rest on unseen text and can cut its undo block (#1496), a reload inside an open
+  undo block joins it and leaves the saved node inside a group, a confirm loop applies
   its answers to other matches, and Insert's stop points and `'[` go stale (RFC-0043 R6); this happens today on
   focus gain and the idle timer, so the rule ships first as a bug fix. Deferring every pending action instead
   was rejected: a clean buffer deferred past the user's first keystroke becomes W12 and a refused `:w` in the
