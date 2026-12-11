@@ -253,20 +253,26 @@ benches:
                                     # start, 33 at its end; 12 cores). p99 spread over the 3 runs (load 5-33):
                                     # 0_yes/50x200 1.1-6.7 ms, 0_yes/100x400 5.5-7.7 ms, 1_yes_tick/50x200
                                     # 53-73 ms, 3_yes_tick/50x200 115-173 ms, 1_yes_tick/100x400 20-87 ms,
-                                    # 3_yes_tick/100x400 114-141 ms. The waker cases STARVE on macOS in every
-                                    # run: the first key paints (10-55 ms), the next is not painted within the
-                                    # harness's 10 s cap, recorded as 10 s (one SIGWINCH wake per pass reaches
-                                    # crossterm ahead of the tty, so each pass reads a resize, not the key).
+                                    # 3_yes_tick/100x400 114-141 ms. The waker cases starved on macOS before
+                                    # #2220 (a SIGWINCH pending while the loop was busy came out of crossterm's
+                                    # poll ahead of the key, which was then not reported again). Since #2220
+                                    # (a wake signals only a waiting loop), bench profile, 2026-12-11, 3 runs
+                                    # (load 5-19), every key painted; the waker values are run 3's (load 5),
+                                    # p50/p99: 1_yes/50x200 13.9/18.0 ms, 3_yes/50x200 14.0/18.1 ms,
+                                    # 1_yes/100x400 16.7/19.7 ms, 3_yes/100x400 16.5/19.8 ms; p99 spread
+                                    # 18.0-18.2, 18.1-38.4, 19.7, 19.8-19.9 ms. The same runs' `_tick` p99s:
+                                    # 1_yes_tick 18.0-39.1 / 19.6-19.8 ms, 3_yes_tick 53-66 / 58-75 ms
+                                    # (50x200 / 100x400). The p99 past 16 ms is #2205's.
                                     # `_tick` is the RUSE_SCHED=tick kill-switch. The terminals were left
                                     # through Terminal-Normal, so each frame also refreshes their 10,000-line
                                     # snapshot: with 'scrollback' 1, 1_yes_tick/50x200 p99 was 16.6 ms, not 48.
     sched_latency/0_yes/50x200: "1.09 ms"
-    sched_latency/1_yes/50x200: "10000 ms"
-    sched_latency/3_yes/50x200: "10000 ms"
+    sched_latency/1_yes/50x200: "18.0 ms"
+    sched_latency/3_yes/50x200: "18.1 ms"
     sched_latency/1_yes_tick/50x200: "57.4 ms"
     sched_latency/3_yes_tick/50x200: "173 ms"
     sched_latency/0_yes/100x400: "7.68 ms"
-    sched_latency/1_yes/100x400: "10000 ms"
-    sched_latency/3_yes/100x400: "10000 ms"
+    sched_latency/1_yes/100x400: "19.7 ms"
+    sched_latency/3_yes/100x400: "19.8 ms"
     sched_latency/1_yes_tick/100x400: "86.6 ms"
     sched_latency/3_yes_tick/100x400: "135 ms"

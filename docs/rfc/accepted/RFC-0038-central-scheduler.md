@@ -434,6 +434,8 @@ impl Scheduler {
   is at most one signal per pass. The channel supplies the happens-before for the data itself. A `std::sync::mpsc` channel cannot report "was empty", so the flag,
   not the channel, decides. The SIGWINCH wake arrives as `Event::Resize`, which `next_key` already treats as a
   pass (`event_loop.rs:604`). Off Unix, `wake()` does nothing and `wait_hint` keeps the ticks.
+  **Amended by #2220** ([§ Amendments](#amendments)): the signal goes only to a loop that waits for a key,
+  at most once per wait; a busy loop sees the flag and does not block.
 - **Budget slicing.** A lane yields at most one slice at a time; the clock is checked between slices, so a
   pass overshoots B2 by at most one slice (about 0.1 ms for a PTY lane, one message for an LSP lane)
   ([§ The latency bound](#the-latency-bound-k1-d-019)).
@@ -466,6 +468,12 @@ unmerged), and longer if that is not accepted. What was checked [code, cited]:
   the clipboard and capability-probe reads handle EINTR (`clipboard.rs:340`,
   `terminal/capabilities.rs:138`). Nothing found that misbehaves; slice 1 re-greps `poll(` and `read(` for
   EINTR handling as part of its review.
+- **A wake read ahead of a key** (missed by this audit; #2220, [§ Amendments](#amendments)). crossterm 0.29's
+  `try_read` returns `Resize` for a poll that reported the signal without reading the tty in that turn
+  (`crossterm-0.29.0/src/event/source/unix/mio.rs`, the `SIGNAL_TOKEN` arm), and mio registers the tty
+  edge-triggered (`EV_CLEAR` on kqueue, `EPOLLET` on epoll; `mio-1.2.5/src/sys/unix/selector/`), so a key
+  in the same poll result is not reported again until more input arrives. A real resize has always had this
+  race; a wake that signals whenever the flag was clear made it happen every pass under a flood.
 - **Per-wake cost.** On SIGWINCH crossterm calls `terminal::size()`: it opens `/dev/tty` and runs
   `TIOCGWINSZ` (`crossterm-0.29.0/src/terminal/sys/unix.rs:70-78`), and if that fails it *spawns `tput`*
   (`:97-104`). An `Err` from there propagates through `event::poll()?` (`event_loop.rs:582`) and ends the
@@ -689,6 +697,46 @@ tokio size gap attributed to the test `main`s):
   the pool worker starts lazily; the waker's send-then-flag order is normative; policies use scheduler.md
   §10's names (`NeverDrop`); the INV-SCHED-1 annotation conflict is named; `app/lsp_coordinator/sync_poll.rs`;
   the tokio size figures state the `main` used.
+
+## Amendments
+
+### #2220: a wake signals only a loop that waits (2026-12-11)
+
+**Found** by the latency harness (#2204, `apps/tui/benches/sched_latency.rs`) on macOS: with one or three
+`:terminal` windows running `yes`, the first key painted and the next one never did. Instrumented: ~110
+passes/s, ~80 self-sent `SIGWINCH`/s and as many resizes read, and at every resize the tty held unread input
+(a `poll(2)` probe on fd 0 said readable at 936 of 976 resizes in one run) while the key count stayed frozen.
+
+**Cause.** The macOS PTY delivers less than a pass ingests, so the lane ran dry every pass and the 8 ms budget
+never ended one: the pass cleared the flag, the next send signalled, and the `SIGWINCH` was pending while the
+loop ingested and painted. A key typed meanwhile became ready after the signal, so the next poll reported both,
+signal first; crossterm returned the resize and dropped the tty readiness, which its edge-triggered
+registration does not report again until more input arrives ([§ The interim waker](#the-interim-waker-sigwinch-audited)).
+Slice 1's claim (`sched.rs`, `Scheduler::ingest`) that "under a sustained flood no SIGWINCH is sent" held
+only while the budget ended every pass.
+
+**Rule now** (`apps/tui/src/sched.rs`, normative): (1) a pump sends; (2) it sets `pending`, then swaps
+`sleeping` to false and signals only if it was true. The loop (a) clears `pending`, (b) drains; before it
+waits for a key, (c) it sets `sleeping`, then reads `pending`: if set, it takes `sleeping` back (a swap) and
+waits zero, unless a pump took it first (then that pump's signal is on its way and the loop blocks for it);
+(d) after the wait it clears `sleeping`. (2) and (c) are each a store then a load, all `SeqCst`, so at least
+one side sees the other: no wake is lost. Only the swap that takes `sleeping` signals, so there is at most one
+signal per wait and none while the loop is busy.
+
+**What it guarantees, and what is left.** No signal is pending through a pass the loop spends busy, so a key
+typed during a pass is read at the next poll. Two narrow windows remain, both the race a real resize has
+always had: a key that arrives in the microseconds between a signal reaching a waiting loop and the loop's
+poll collecting it, and a wake that takes `sleeping` just as the wait ends for a key (its signal then lands in
+the next pass). In each, the key is read with the next input. Measured on macOS (debug build, a `yes`
+terminal beside an Insert window): no key stuck over 300 bursts of 10 keys at 7, 13 and 41 ms gaps; the
+harness's waker cases paint every key (numbers in `spec/perf-baseline.yaml`). Only ruse's own tty reader
+(RFC-0030, D-071) removes the windows: its wake pipe is not a signal.
+
+**Not done, and why.** Draining every ready input event per pass (Q8) would not help: the key was not behind
+the resize in crossterm's queue, it was unread in the tty. A self-pipe beside the tty cannot be added to
+crossterm's poll, and a level-triggered `poll(2)` of ruse's own on the tty and a pipe would need its own
+`SIGWINCH` handler chained ahead of crossterm's (a new direct dependency or raw `sigaction` chaining):
+larger than this fix, and RFC-0030 replaces both. The 8 ms budget and one key per pass are unchanged.
 
 ## D-record draft
 

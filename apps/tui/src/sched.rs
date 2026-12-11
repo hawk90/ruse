@@ -1,16 +1,27 @@
 //! The central scheduler (C-SCHEDULER, D-079, RFC-0038 slice 1): plain state the main loop owns, no lock
-//! (INV-NO-GLOBAL-STATE; only the waker's flag is shared with the pumps). It owns every background producer
+//! (INV-NO-GLOBAL-STATE; only the waker's flags are shared with the pumps). It owns every background producer
 //! as a **lane**: an owner, a direction, a bound, an overflow policy (scheduler.md §10's names) and a cancel
 //! token. The blocking fd pumps stay std threads (the PTY reader and writer, `crate::pty`), each handed a
 //! [`Pump`] when it is spawned; the loop feeds their output to its consumer within one shared per-pass
 //! budget instead of a budget per producer, and is woken when a lane fills instead of polling a tick.
 //!
-//! **Waking (normative order, RFC-0038).** A pump (1) sends into its lane, then (2) calls [`Pump::wake`],
-//! which swaps the shared flag to true and signals only if it was false. The loop (a) swaps the flag back
-//! to false, then (b) drains ([`Scheduler::ingest`]). A send that (b) misses happened after (a), so its (2)
-//! either finds the flag false and signals, or finds it true because another pump set it after (a), and that
-//! pump's signal is still pending: no wake is lost, and there is at most one signal per pass. Both sides use
-//! `swap` with `AcqRel`, so the clear in (a) also acquires every send that set the flag before it.
+//! **Waking (normative order, RFC-0038, amended by #2220).** A pump (1) sends into its lane, then (2) calls
+//! [`Pump::wake`], which sets the shared `pending` flag and then signals only if it takes the loop's
+//! `sleeping` flag (a swap to false that finds it true). The loop (a) clears `pending`, then (b) drains
+//! ([`Scheduler::ingest`]); before it waits for a key it (c) sets `sleeping`, then reads `pending`: if output
+//! is already pending it takes `sleeping` back and does not block ([`Scheduler::sleep`]); after the wait it
+//! (d) clears `sleeping` ([`Scheduler::woke`]). (2) and (c) are a store then a load on the two flags, all
+//! `SeqCst`, so at least one side sees the other's store: either the pump finds `sleeping` set and signals,
+//! or the loop finds `pending` set and does not block. No wake is lost, and only the swap that takes
+//! `sleeping` signals: **at most one signal per wait, and none to a loop marked busy.**
+//!
+//! Why the signal waits for the loop to sleep (#2220): crossterm reports a `SIGWINCH` from a poll that also
+//! saw the tty ready without reading the tty, and its edge-triggered registration (mio: `EV_CLEAR`,
+//! `EPOLLET`) does not report that tty again until more input arrives. A signal sent while the loop was busy
+//! is pending when the loop next polls, so a key typed during that pass came out behind it and was lost
+//! until the next key: under a flood that drains dry every pass (a macOS PTY), every pass. What is left is
+//! the race a real resize has always had, in narrow windows (a key landing as a signal reaches a waiting
+//! loop; a wake taking `sleeping` as the wait ends for a key): RFC-0038 § Amendments.
 //!
 //! **The signal, Unix only.** Until ruse owns its tty reader (RFC-0030, unmerged), the signal is the
 //! self-sent `SIGWINCH` the fatal-signal handlers already use (`crate::signals`): crossterm's event source
@@ -71,21 +82,27 @@ pub(crate) struct Waker(Arc<WakeState>);
 struct WakeState {
     /// A pump sent since the loop last cleared it.
     pending: AtomicBool,
+    /// The loop is waiting for a key (or about to): the first wake to take this signals.
+    sleeping: AtomicBool,
     /// The loop's event source exists and [`Mode::Wake`] is on: a wake signals.
     armed: AtomicBool,
 }
 
 impl Waker {
-    /// Mark output pending; signal the loop if nothing was pending yet.
-    fn wake(&self) {
-        if !self.0.pending.swap(true, Ordering::AcqRel) && self.0.armed.load(Ordering::Acquire) {
+    /// Mark output pending; signal the loop if it sleeps and no other wake has signalled it yet. Whether
+    /// this call took the loop's sleep (and so signalled, when armed).
+    fn wake(&self) -> bool {
+        self.0.pending.store(true, Ordering::SeqCst);
+        let took = self.0.sleeping.swap(false, Ordering::SeqCst);
+        if took && self.0.armed.load(Ordering::Acquire) {
             signal();
         }
+        took
     }
 
     /// Clear the flag before a drain; whether it was set.
     fn clear(&self) -> bool {
-        self.0.pending.swap(false, Ordering::AcqRel)
+        self.0.pending.swap(false, Ordering::SeqCst)
     }
 }
 
@@ -338,9 +355,8 @@ impl Scheduler {
         for key in keys[start..].iter().chain(&keys[..start]) {
             loop {
                 if fed && elapsed() >= self.budget {
-                    // The next pass comes at once (`wait_hint` is zero), so the flag is set again: a pump
-                    // that sends meanwhile need not signal. Under a sustained flood no SIGWINCH is sent,
-                    // so no resize event queues ahead of the keys.
+                    // The next pass comes at once (`wait_hint` is zero, and `sleep` sees the flag), so the
+                    // loop does not sleep and no pump signals it.
                     self.backlog = true;
                     self.waker.0.pending.store(true, Ordering::Release);
                     return true;
@@ -352,6 +368,25 @@ impl Scheduler {
             }
         }
         fed
+    }
+
+    /// The loop is about to wait for a key (RFC-0038 § Waking, step (c)): whether it may block. In
+    /// [`Mode::Wake`] it marks itself sleeping, so the next wake signals; if a pump sent since the last
+    /// ingest, it takes the mark back and must not block (that pump found it busy and did not signal),
+    /// unless a pump already took the mark, whose signal is on its way. Always true in [`Mode::Tick`].
+    /// Every call is followed by [`Scheduler::woke`] once the wait ends.
+    pub(crate) fn sleep(&self) -> bool {
+        if self.mode != Mode::Wake {
+            return true;
+        }
+        let w = &self.waker.0;
+        w.sleeping.store(true, Ordering::SeqCst);
+        !(w.pending.load(Ordering::SeqCst) && w.sleeping.swap(false, Ordering::SeqCst))
+    }
+
+    /// The wait for a key ended (step (d)): no wake signals until the next [`Scheduler::sleep`].
+    pub(crate) fn woke(&self) {
+        self.waker.0.sleeping.store(false, Ordering::SeqCst);
     }
 
     /// [`Mode::Tick`]: whether a terminal's own drain stopped on its budget with output queued.

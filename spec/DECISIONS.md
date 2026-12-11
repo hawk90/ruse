@@ -1437,9 +1437,16 @@ related:
   pumps); thread count matters (more than ~8 servers or terminals, or a thread-count regression); a plugin
   host, remote session or second CPU-job owner exists; the latency gate shows key-to-paint p99 above 16 ms
   under a flood; an LSP message dispatch costs more than ~2 ms.
+- **Amended 2026-12-11 (#2220) — the wake-up rule; the rest is unchanged.** A pump sets the flag and signals
+  only if the loop waits for a key, at most once per wait (the loop marks itself sleeping before it polls and
+  does not block if the flag is already set); it no longer signals whenever the flag was clear. A `SIGWINCH`
+  pending while the loop was busy came out of crossterm's next poll ahead of a key typed meanwhile, and
+  crossterm's edge-triggered tty registration did not report that key again until more input arrived: under a
+  flood that drains dry every pass (macOS), keys starved. The race a real resize has always had remains, in
+  narrow windows; ruse's own tty reader (RFC-0030) removes it. RFC-0038 § Amendments.
 - Refs: [RFC-0038](../docs/rfc/accepted/RFC-0038-central-scheduler.md), D-002, D-018, D-019, D-034, D-039,
   INV-SCHED-1, INV-ASYNC-ORDER, INV-QUERY-SNAPSHOT, SCHED-001, SCHED-002, SCHED-003, MULTI-005, F-011, F-014,
-  #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972.
+  #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972, #2220.
 
 ## D-080 — The query layer for v0: the core snapshot carries the line index, one freshness rule stamps every async result, caches are inventoried; the Query engine waits for a boundary · decided (design)
 - **Context:** #970, #971, #972, #975. query-and-snapshot.md promises a `Query` trait with a six-entry
