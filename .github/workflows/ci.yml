@@ -6,9 +6,10 @@
 # (pty/forkpty, terminal) can be clean on Linux and broken on macOS. Same Rust-relevance gate.
 # `fuzz-smoke` is advisory (not required): each cargo-fuzz target built with ASan and run for 20 seconds from
 # its committed seed corpus (#1319). Same Rust-relevance gate; the long runs are the weekly fuzz.yml.
-# `rust-release` is advisory (not required) and NOT run on PRs: `cargo test --workspace --release` on push
-# to main, weekly, and on demand (#899) — shipped binaries are built with the release profile, so its
-# codegen (optimiser; `debug_assertions` and `overflow-checks` off) must be tested too.
+# `rust-release` is advisory (not required): `cargo test --workspace --release` on push to main, weekly, on
+# demand (#899), and on a PR under the same Rust-relevance gate (#2265: push-only let `main` stay red from #2216
+# to #2262 unseen) — shipped binaries are built with the release profile, so its codegen (optimiser;
+# `debug_assertions` and `overflow-checks` off) must be tested too.
 # Security (docs/operations/ci-cd-and-release.md §11): actions pinned by SHA, least-privilege token.
 name: ci
 on:
@@ -167,8 +168,10 @@ jobs:
           if-no-files-found: ignore
 
   rust-release:
-    # Release-profile test suite (#899). Never on pull_request, so it can neither block nor slow a PR.
-    if: github.event_name != 'pull_request'
+    # Release-profile test suite (#899). Not required, so it cannot block a PR; a merge waits for it on a
+    # Rust-relevant PR (docs/operations/github-workflow.md §6, #2265). Off a PR the detector always says '1'.
+    needs: rust
+    if: needs.rust.outputs.rust == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
