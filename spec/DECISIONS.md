@@ -1728,7 +1728,9 @@ related:
   reload inside one is forced to join it, `Document::apply`), a nested Ex line (`:normal`, `:g`) runs (its
   after-Ex check moves to the end of the top-level line), a block insert is armed in any View of the document,
   a `:s///c` confirm loop asks, or a key sequence is in flight in the focused window (a count, operator,
-  register, Insert prefix or `CTRL-X` submode, Emacs prefix). The
+  register, Insert prefix or `CTRL-X` submode, Emacs prefix). A change found meanwhile (a local check or a
+  remote verdict) waits in a per-document reload-wanted set and is judged afresh when the row clears; the
+  judged `FileChanged` event fires once per change, at that decision. The
   predicate reads no core mode, so it holds for both profiles (the Emacs profile sits in core Insert); an Emacs
   region or minibuffer does not defer, as in `auto-revert-handler`. Justified by code, not by parity: today's
   reload clamps those positions instead of carrying them, so a block insert replicates into lines never

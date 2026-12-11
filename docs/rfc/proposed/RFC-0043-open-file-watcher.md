@@ -259,6 +259,10 @@ degraded status". The design fits as follows:
   bytes; shipping them to hash would defeat the point): the client sends "check `resource` against
   `(stat, hash)`", the agent answers `Same | Changed | Gone`. The session calls the judge through one
   `Judge` seam per `FileRef` kind; `persist::disk` is the local one.
+- **Remote verdicts wait like local ones.** An agent's `Changed` reply is an async result stamped under D-080
+  (`Stamped { doc, base }`): one that comes back `Behind` (the buffer changed since the request) is dropped and
+  judged again. One that arrives while an R6 deferring row holds enters the same reload-wanted set and, once the
+  row clears, is judged afresh with a new round trip, never applied from the old reply.
 - **Disconnect = events lost.** On resume the client issues `Sweep(Resumed)` for that session's buffers
   (REM-WATCH-2), as an inotify overflow does locally. A remote host without a working watcher reports its
   subscriptions as polled, shown as degraded (INV-CAP-DEGRADE).
@@ -568,7 +572,7 @@ the cases below are those where nothing has been changed since the last save or 
 | Insert completion (`CTRL-N`) | `Completion { applied, base }` | unreachable: a completion modifies the buffer | — |
 | A macro or `@:` replay in progress (`@{reg}`, `@:`, a count of them) | the replay queue; one undo block per replay (#1496) | each replayed key runs a full loop pass, the idle check and the frame before the next key (`event_loop.rs:221-238`; queued keys first, `replay.rs:20-40`), so a reload lands between two replayed keys: the rest of the replay runs on text it was not recorded against and that no frame showed (a replay paints less often, `replay.rs:12-13`); a replay that had brought the buffer back to its saved state has its one undo block cut in two by the reload's `sync_undo` | **breaks state** (wrong text edited; undo block split) |
 | `:s///c` confirm loop | `Confirm { subs, answers }`: the matches found on the old text, the answers so far (`ui/prompts.rs:29-44`); the buffer is untouched until the loop ends | the loop ends by running the `:s` again with the answers (`prompts.rs:116-117`), so each answer lands on whatever match now has its index | **breaks state** (answers applied to other matches) |
-| An open undo block on the document: a `:normal` or `:g` line (`as_normal`, `nested.rs:221-228`; `:g` runs through it, `nested.rs:342-350`, `:420`), a replay's block until the pass after its last key, a `CTRL-O`-grouped open (`dispatch/open.rs:194-208`) | `Document::undo_block` (`in_undo_block`, `document.rs:555`); inside it `Document::apply` forces `GroupHint::JoinPrev` (`:443-446`) | the check runs after every Ex command, nested ones too (`ex_line.rs:297`), so a nested `:checktime`, or an Ex command run by a replay's last key, reloads while the block is open: the reload's `sync_undo` (`:791`, `:793`) does not stop the forced join, so the reload becomes part of the block (its first change, if the block had none yet), the block's later changes join it, and `mark_saved` marks a node in the middle of the group; `:normal` also suspends the replay queue (`nested.rs:221`), so `Session::replaying` is false there | **breaks state** (one `u` takes back the reload and the user's edits together; the saved node sits inside a group) |
+| An open undo block on the document: a `:normal` or `:g` line (`as_normal`, `nested.rs:221-228`; `:g` runs through it, `nested.rs:342-350`, `:420`), a replay's block until the pass after its last key, the recovery offer's synchronous group (`apply_recovery`, `dispatch/open.rs:194-208`) | `Document::undo_block` (`in_undo_block`, `document.rs:555`); inside it `Document::apply` forces `GroupHint::JoinPrev` (`:443-446`) | the check runs after every Ex command, nested ones too (`ex_line.rs:297`), so a nested `:checktime`, or an Ex command run by a replay's last key, reloads while the block is open: the reload's `sync_undo` (`:791`, `:793`) does not stop the forced join, so the reload becomes part of the block (its first change, if the block had none yet), the block's later changes join it, and `mark_saved` marks a node in the middle of the group; `:normal` also suspends the replay queue (`nested.rs:221`), so `Session::replaying` is false there | **breaks state** (one `u` takes back the reload and the user's edits together; the saved node sits inside a group) |
 | Count, operator, register or prefix pending (`2d`, `"a`, `g`, `[`, Insert's `CTRL-R`/`CTRL-O`/`CTRL-X`, an Emacs `C-x`/`M-g`/`C-u` prefix) | in the input engine (`InputEngine::pending`, `input/mod.rs:502`), no positions | the rest of the command, typed against the old text before a repaint could be read, runs from a clamped cursor on new text | **edits unseen text** (the key is in flight) |
 | Visual / Select; Emacs region active | the anchor or mark raw (clamped); `'<`/`'>` tracked | the selection covers other text, repainted before the next key | surprise |
 | Command line or Emacs minibuffer open | the typed line; ranges resolve at execution; `'<,'>` tracked | the line runs on the new text, which the frame behind it shows | surprise |
@@ -619,8 +623,12 @@ vanilla:
     rule give the same offset (the same line, column 0); the difference is the next point;
   - a session whose `insert_start` or `insstart` lies in the middle (at `h` included: the line it began on was
     replaced) is **re-seated at the cursor**, as if Insert began there (`insert_jumped` cleared);
-  - it **waits** while a deferring row of the predicate below holds, and on the first pass in which none holds the document is
-    checked afresh and reloaded if still clean (W12 if not);
+  - it **waits** while a deferring row of the predicate below holds. The wait is held in a per-document
+    **reload-wanted set** on the session: a check that finds a change while a row holds (a watcher notice
+    consumed then, the idle sweep, focus gain, `:checktime`, a remote agent's verdict) adds the document to it;
+    `Lifecycle::BufferWiped` removes it. On the first pass in which no row holds, every document in the set is
+    judged afresh (a new stat, and read and hash if it moved) and reloaded if still clean (W12 if not). Without
+    the set, a notice consumed during the wait would be lost until the next sweep, up to ~4 s of idleness;
   - Replace adds nothing: clean means its stack is empty.
 
 **The predicate, per profile.** It reads no core `Mode` (the Emacs profile is in core `Mode::Insert` for good
@@ -687,6 +695,12 @@ the hook point for `FileChangedShell`/`FileChangedShellPost` when ruse has autoc
 
 `scope: workspace` as today; a change applies to subscriptions made after it. R6's rule holds under all three.
 `RUSE_SCHED=tick` does not change it.
+
+**The judged event fires once per change.** `FileChanged { doc, state, reloaded }` (R6) is emitted once, at the
+decision: when the check judges the change and acts on it (reloads, gives W12/E211, or with `'autoread'` off
+gives W11). A change whose reload waits in the reload-wanted set emits nothing while it waits and emits once
+when it is judged afresh, with the outcome of that judgement. It never fires both at the wait and at the
+landing, as Vim's `FileChangedShell` fires once per change. `[disk changed]` meanwhile is status, not an event.
 
 ### R8. Spec and doc changes (made by the slices that ship them, AGENTS.md)
 
@@ -920,6 +934,10 @@ this RFC to `accepted/`, and corrects RFC-0038's row 6 (R8).
 Revision 3 answers the re-review of revision 2 (NOT READY: B1-B3 and seven smaller points) and is rebased on
 `main` `2afab6fc` (line references refreshed):
 
+- **Revision 5 (READY review of revision 4, non-blocking):** the undo-block row's `open.rs` reference is
+  `apply_recovery`'s group, not a `CTRL-O` one; R6 names the per-document reload-wanted set (fed by notices and
+  checks consumed during a wait, cleared by `BufferWiped`, judged afresh when the row clears); Fit 1 sends
+  remote verdicts through the same set and the D-080 freshness rule; R7 says `FileChanged` fires once per change.
 - **Revision 4 (re-review of revision 3, B1'):** a reload inside an open undo block joins it, since
   `Document::apply` forces `JoinPrev` there, and two paths slipped past the predicate: a nested Ex line
   (`:normal`, `:g`, whose `as_normal` also suspends the replay queue) and an Ex command as a replay's last key
