@@ -46,8 +46,8 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed. Revision 2, after an independent review (NOT READY) and the maintainer's direction of
-  2026-12-11 ([§ Changes since review](#changes-since-review)). The backend choice is **decided** (#1012,
+- **Status:** proposed. Revision 7, after four independent reviews, the maintainer's direction of 2026-12-11
+  and three deep-dive studies on Q2 and Q3 ([§ Changes since review](#changes-since-review)). The backend choice is **decided** (#1012,
   "double-check and go with the recommendation"); this RFC records it and specifies the design. What is
   still open is in [§ Open questions](#open-questions).
 - **Author(s):** Claude Opus 5.5, for maintainer review
@@ -63,7 +63,7 @@ related:
      use), the shape every later watcher consumer (remote agent, plugins, LSP didChangeWatchedFiles, a file
      tree) is written against, and a user-visible rule about when an 'autoread' reload may happen. -->
 
-Evidence tags: **[code]** read at `main` `2afab6fc` (line numbers there) or on the local branch named;
+Evidence tags: **[code]** read at `main` `7404b4d4` (line numbers there) or on the local branch named;
 **[measured]** run on this machine (Apple Silicon, macOS 27.2, APFS); **[study]** measured by the #1012
 trade-off study, probe sources re-read but not re-run; **[cited]** read in a pinned or installed upstream
 source; **[inferred]** reasoned, not observed.
@@ -79,7 +79,7 @@ pump thread, started through the scheduler, coalesces what the kernel reports pe
 ~100 ms quiet window and hands one bounded batch to the loop. An event never decides anything: it asks the
 stat+hash judge (`persist::disk` for a local file), so lost, duplicated or spurious events cost at most a stat,
 and the sweep stays as the lost-event fallback: every 4 s of input idleness for polled files and files on
-remote-type filesystems, every 60 s for natively watched local ones (today it wakes an idle editor every 4 s).
+filesystems not known to be local, every 60 s for natively watched ones on known-local types (today it wakes an idle editor every 4 s).
 macOS network and FUSE mounts, Windows, BSD and subscriptions past a budget are polled; one budget and priority
 policy covers every backend. W11/W12/E211 show at once.
 
@@ -97,7 +97,7 @@ directory watching, decided in its own RFC.
 
 ## Motivation / Problem
 
-### 1. Premise check on `main` (`2afab6fc`)
+### 1. Premise check on `main` (`7404b4d4`)
 
 **How a change on disk is noticed today** [code]:
 
@@ -107,7 +107,7 @@ directory watching, decided in its own RFC.
   changed is re-read inline, in any mode, as one undoable change (`autoread`, `:122`;
   `Workspace::reload_undoable`, `crates/core/src/workspace/buffers.rs:187`).
 - It runs after every Ex command, announcing only after an external one or `:checktime` (`ex_line.rs:297`);
-  on `FocusGained`, in any mode (`event_loop.rs:698-701`); and on an idle timer 4000 ms after the last key and
+  on `FocusGained`, in any mode (`event_loop.rs:709-712`); and on an idle timer 4000 ms after the last key and
   the last check (`idle_disk_check`, `disk_watch.rs:142`; `persist/journal.rs:58`), folded into the poll
   timeout (`disk_wake_ms`, `disk_watch.rs:211`; `frame.rs:644`). Both conditions reset
   only on a key or a check, so **an idle editor wakes every 4 s for as long as it is idle**, and a user who types
@@ -219,7 +219,7 @@ every other option; #2219 lands independently.
 
 W6 fails (+5-8 crates, three licenses outside `deny.toml`). W3 fails: 4-6 crate-owned threads on macOS
 [study], unregistrable, against RFC-0038's two-thread idle test (`an_idle_session_has_two_threads_and_a_large_open_starts_the_worker`
-in the `pty_sched` test, branch `feat/968-worker-pool`). W4: the crate failed at the 197th watch under the soft
+in the `pty_sched` test, branch `feat/968-worker-pool`, not merged). W4: the crate failed at the 197th watch under the soft
 limit 256 [study]. W5: it detects no network mount (Zed does that in front of it). W9: the natural backend for
 recursive directory trees.
 
@@ -332,7 +332,8 @@ covers containers and WSL as a remote provider. Per platform:
 
 | Platform | Backend | Notes |
 | --- | --- | --- |
-| Linux, local (ext4, btrfs, xfs, tmpfs, overlayfs in a container) | inotify | per-user limits shared with every other program (R5); rare safety sweep |
+| Linux, known-local types (ext4, btrfs, xfs, tmpfs, …) | inotify | per-user limits shared with every other program (R5); rare safety sweep |
+| Linux overlayfs (containers) | inotify and the 4 s sweep | its layers may be on NFS, so not known local (R4) |
 | Linux, network or cluster (NFS, SMB, AFS, Ceph, GPFS, Lustre), sshfs, other FUSE | inotify **and** the 4 s sweep | events for local writes only; other hosts' writes come from the sweep, and NFS attribute caching (up to 60 s, nfs(5)) can make even the stat stale; `:checkhealth` says so |
 | Docker Desktop (virtiofs, gRPC FUSE) | inotify and the 4 s sweep | Docker Desktop injects host events into the VM (Docker blog p=25052; release notes 4.85, 4.100) [cited by the study] |
 | Linux single-file bind mount | a watch on the file itself, the 4 s sweep, a `:checkhealth` warning | a parent-directory watch misses host writes, and a host atomic save is invisible inside (moby#15793) [cited by the study] |
@@ -359,7 +360,7 @@ covers containers and WSL as a remote provider. Per platform:
 | INV-FAIL-BOUNDED | budget, overflow → sweep, pump death → polled |
 | INV-ASYNC-ORDER, D-080 | notices applied on the loop in delivery order; stale tokens dropped; the pool hash is `Stamped` and `Lag::Exact` (R5) |
 | INV-NO-GLOBAL-STATE | the subscription table is the session's |
-| INV-TXN, INV-UNDO, INV-ORIGIN | a reload is one undoable transaction with origin `Reload` (`document.rs:785-796`) |
+| INV-TXN, INV-UNDO, INV-ORIGIN | a reload is one undoable transaction with origin `Reload` (`document.rs:826-838`) |
 | INV-CAP-DEGRADE | unwatchable → polled, shown in `:checkhealth` |
 | INV-PLUGIN-NO-CORE | plugins get judged events only |
 | LSP `didChangeWatchedFiles`, CAP-FILE-TREE-UI, search indexes | deferred to the directory-watching RFC (`watch_tree`) |
@@ -396,7 +397,8 @@ is warned about (nobody else highlights a reload);
 ```rust
 // A new `watch` module in apps/tui — frontend-only; the core stays IO-free (D-039).
 pub(crate) enum FileRef { Local(PathBuf) /* , Remote { session, resource } with F-017 */ }
-pub(crate) enum WatchOwner { Buffer(DocumentId) /* , Plugin(..), Lsp(..), Tree(..) later */ }
+pub(crate) enum WatchOwner { Buffer(DocumentId), Config /* the layer files, `.ruse/`, the trust record (#1152) */
+                             /* , Plugin(..), Lsp(..), Tree(..) later */ }
 
 pub(crate) trait FileWatcher {
     /// Subscribe `owner` to changes of `file` (replacing the owner's previous subscription). Never fails: a
@@ -435,7 +437,11 @@ under `target/`), and an unwatched one is still swept, so excluding it would onl
 **Tokens.** Each kernel registration carries a `u64` token never reused (as RFC-0040's ids): inotify `wd`
 (watch descriptors are not reused within an instance until it wraps [cited, inotify(7)]); for FSEvents, which
 reports paths, the pump maps a reported path to the token of the subscription that asked for it, through a
-path → token table the loop hands it with each stream (re)start; kqueue `udata` (BSD, later). The loop owns the
+path → token table the loop hands it with each stream (re)start, **keyed by `std::fs::canonicalize`** (on
+macOS `realpath`, which returns the on-disk case and the name as stored, as FSEvents reports it), not by the
+path the user typed (`foo.RS` on a case-insensitive APFS volume, or a decomposed name, would never match). A
+case-only rename by another program (`Foo.rs` → `foo.rs`) changes the canonical path, so its events find no
+token until the sweep resolves the path again and restarts the stream; kqueue `udata` (BSD, later). The loop owns the
 token → subscription table; the pump shares nothing else with it, and a token the loop no longer knows is
 ignored.
 
@@ -463,14 +469,14 @@ scheduled on the run loop of the pump thread (`spawn_pump`, R5); the pump stops 
   costs ~16 fds per path; `notify` 9 sets it (`notify-9.0.0/src/fsevent.rs:435-437`), which likely explains the
   study's failure at the 197th watch [reasoned].
 - Changing the watched set means a new stream: 14-37 ms at 1,000 paths, on the pump thread. A stream started
-  with `sinceWhen` = the last event id replays the gap (7 ms) and ends with `HistoryDone`.
+  with `sinceWhen` = an earlier event id replays the gap (7 ms measured) and ends with `HistoryDone`.
 - The parent directory renamed away or removed: silent until the path exists again, then the next change is
   seen at once (kqueue as revision 5 wrote it went blind until the sweep re-armed). E211 is the sweep's either
   way.
 - Volumes: FAT32/ExFAT (FSKit) and HFS+ images work. On eject FSEvents says nothing, so **one kqueue
   `EVFILT_FS` registration** (system-wide `VQ_MOUNT`/`VQ_UNMOUNT`, no root) asks for a `Sweep(Mounts)` that
   re-runs R4 and checks every subscription; its kqueue fd joins the pump's run loop as a `CFFileDescriptor`
-  source [reasoned, not probed]. A path watch survives a remount. **Not tested:** SMB, NFS, macFUSE,
+  source [reasoned, **unprobed**; see the FFI paragraph]. A path watch survives a remount. **Not tested:** SMB, NFS, macFUSE,
   `KernelDropped`; R4 polls the first three.
 - Overflow: a stalled callback during 60,000 creations produced `UserDropped | MustScanSubDirs` (0x3). Any of
   `MustScanSubDirs`, `UserDropped`, `KernelDropped`, `RootChanged` maps to `Notice::Sweep(Overflow)`.
@@ -479,8 +485,16 @@ scheduled on the run loop of the pump thread (`spawn_pump`, R5); the pump stops 
   (`FSEventStreamSetDispatchQueue`) needs no own thread and one OS thread (Q3a).
 
 **The FFI is own and std-only**: `#[link(name = "CoreServices", kind = "framework")]` and
-`CoreFoundation`, a dozen `extern "C"` declarations (stream create/start/stop/invalidate/release, run loop
-get/run/stop, `CFArray`/`CFString` creation and release, `CFFileDescriptor` for `EVFILT_FS`), no crate. The
+`CoreFoundation`, a dozen `extern "C"` declarations (stream create/start/stop/invalidate/release,
+`FSEventsGetCurrentEventId`, run loop get/run/stop, `CFArray`/`CFString` creation and release,
+`CFFileDescriptor` for `EVFILT_FS`), no crate. Under D-034 it is recorded in `spec/dependencies.yaml` as a
+system-framework link of DEP-WATCH (R8). Every `unsafe` block carries a `// SAFETY:` comment naming the
+invariant it relies on (ownership of each CF object, the callback's context pointer outliving the stream, the
+run loop's thread). The framework link adds dyld work at every start, watcher used or not: slice 2 measures
+the startup delta (`hyperfine` on `ruse --version` and a headless open, with and without the link) and, if it is
+above 1 ms, loads the frameworks lazily with `dlopen` at the first subscription. The `CFFileDescriptor` +
+`EVFILT_FS` path is **unprobed**: slice 2 probes it first, and if it does not work, the mount notice falls back
+to the sweep's `(dev, ino)` compare as on Linux. The
 probe built and ran as 93 lines with 10 `unsafe` sites; a full backend is about 250-350 lines, all inside the
 `watch` module's macOS file. `objc2-core-services` (+2 crates, Zlib/Apache/MIT, ~65,000 generated lines) and
 `notify` 9 (+5 crates, CC0-1.0 and BSL-1.0 outside `deny.toml`, `WatchRoot`) were weighed and not taken (W6).
@@ -534,21 +548,27 @@ Before arming, `statfs(2)` on the resolved file's directory, cached with the sub
   report `MNT_LOCAL` [measured, `kq2`]; FSEvents worked on FAT32, ExFAT and HFS+ disk images [measured,
   `deep/q3`], whose `MNT_LOCAL` the probe did not record (slice 2 checks it). FSEvents on a network mount is not measured, so it is not
   trusted there.
-- **Linux: watch every filesystem that is not a pseudo filesystem; the type list is for status and the sweep
-  period, not for refusing a watch.** inotify on NFS, SMB, FUSE (sshfs, Docker Desktop's virtiofs and gRPC
-  FUSE), 9P (WSL2 `/mnt/c`), Ceph, AFS, GPFS or Lustre reports what the local kernel does, and on Docker Desktop
-  more (it injects host events); it misses other hosts' writes. So a file there is watched **and** keeps the
-  4 s sweep (R5), and `:checkhealth` says "watched (local writes only)". The remote-type list: NFS `0x6969`, SMB
-  `0x517B`, CIFS `0xFF534D42`, SMB2 `0xFE534D42`, FUSE `0x65735546`, V9FS `0x01021997`, CEPH `0x00C36400`, AFS
-  (kafs `0x6B414653`, OpenAFS `0x5346414F`), CODA `0x73757245`, GPFS `0x47504653`, Lustre `0x0BD00BD0`. Most
-  values are `linux/magic.h`'s; GPFS and Lustre are out of tree [cited by the review, not re-read]. The
-  pseudo filesystems (`proc` `0x9FA0`, `sysfs` `0x62656572`, `cgroup2` `0x63677270`, `debugfs` `0x64626720`,
-  `tracefs` `0x74726163`) are `Polled(Mount)`: their files change without events.
-- **Why a list of remote types, not of local ones.** A miss costs little either way, because the sweep runs for
-  every subscription: a remote type missing from the list is watched with the rare safety sweep, so another
-  host's write waits up to that period (R5) instead of 4 s; a local type missing from an allowlist would be
-  swept every 4 s and still watched, costing only wake-ups. `:checkhealth` prints each directory's `f_type`
-  (Linux) or `f_fstypename` (macOS), so a missing type is reportable.
+- **Linux: watch every filesystem that is not a pseudo filesystem; the sweep period comes from a list of
+  filesystem types known to be local, and the remote-type list is for status only.** inotify on any of them
+  reports what the local kernel does (on Docker Desktop more: it injects host events) and misses other hosts'
+  writes, so a watch is always worth having; what differs is how soon the sweep must look for what the watch
+  cannot see. **Known local** (the 60 s safety sweep, R5): ext2/3/4 `0xEF53`, xfs `0x58465342`, btrfs
+  `0x9123683E`, tmpfs `0x01021994`, ramfs `0x858458F6`, f2fs `0xF2F52010`, zfs `0x2FC12FC1`, bcachefs
+  `0xCA451A4E`, exfat `0x2011BAB0`, msdos/vfat `0x4D44`. **Everything else** keeps the 4 s sweep, among them
+  overlayfs `0x794C7630` (its upper or lower layer may be on NFS; containers pay today's cost), NFS, SMB, FUSE,
+  9P, Ceph, AFS, GPFS, Lustre and any shared-storage type not listed (ocfs2, gfs2, beegfs, orangefs). Emacs's
+  own documentation warns that a file on a filesystem without change notification for other hosts' writes
+  must not rely on notification alone (`autorevert.el:316-321`). The **remote-type list** names what
+  `:checkhealth` reports as "watched (local writes only)": NFS `0x6969`, SMB `0x517B`, CIFS `0xFF534D42`, SMB2
+  `0xFE534D42`, FUSE `0x65735546`, V9FS `0x01021997`, CEPH `0x00C36400`, AFS (kafs `0x6B414653`, OpenAFS
+  `0x5346414F`), CODA `0x73757245`, GPFS `0x47504653`, Lustre `0x0BD00BD0`. Most values are `linux/magic.h`'s;
+  GPFS and Lustre are out of tree [cited by the review, not re-read]. The pseudo filesystems (`proc` `0x9FA0`,
+  `sysfs` `0x62656572`, `cgroup2` `0x63677270`, `debugfs` `0x64626720`, `tracefs` `0x74726163`) are
+  `Polled(Mount)`: their files change without events.
+- **Why a local list decides the period** (revision 6 had it backwards). A type missing from a remote list would
+  silently get 60 s for another host's write; a type missing from the local list gets 4 s, which costs only
+  wake-ups, today's behaviour. The local list fails toward the cheaper miss. On macOS the same test is
+  `MNT_LOCAL` and not a FUSE name.
 - **NFS attribute caching** (`actimeo`, up to 60 s, nfs(5)) can make the sweep's stat stale too; `:checkhealth`
   says so for NFS directories, and `:checktime` cannot do better than the client's cache.
 - A `statfs` error → `Polled(Error)`.
@@ -590,9 +610,11 @@ the clipboard tool) unless each spawn path restored it, and a child using `selec
 
 **FSEvents stream restarts** (Q3b). The stream's path set is fixed at creation, so a subscription change
 needs a new stream (14-37 ms at 1,000 paths, on the pump thread). The loop batches subscription changes per
-pass and hands the pump the new path set; the pump stops the old stream and starts one with `sinceWhen` = the
-last event id it saw, so nothing in the gap is lost (the replay ends with `HistoryDone`), then the loop stats
-every subscription once. An unsubscribe does not restart: its path stays in the stream and its events find no
+pass and hands the pump the new path set; the pump takes the current event id at stop
+(`FSEventsGetCurrentEventId`), stops the old stream and starts one with `sinceWhen` = that id, so only the
+milliseconds between stop and start are replayed (the replay ends with `HistoryDone`); replaying from the last
+event *seen* could replay hours of history after a long idle period. The loop then stats every subscription
+once, which covers correctness whatever the replay shows. An unsubscribe does not restart: its path stays in the stream and its events find no
 token (ignored) until the next restart for another reason. A burst of opens (`:args **/*.rs`) costs one
 restart per loop pass, not per file.
 
@@ -605,31 +627,49 @@ runs 4 s (`journal::IDLE`) after the last key and after the last check, so **an 
 as long as it is idle**, and a user typing without a 4 s pause gets no sweep at all. This RFC:
 
 - **decouples** the sweep from `journal::IDLE` (a journal constant, not a disk one) into its own constants;
-- gives each subscription a period: **4 s** while polled, or watched on a remote-type filesystem (R4); a rare
-  **safety sweep of 60 s** while natively watched on a local filesystem, as Emacs drops its poll when
-  notification works (`auto-revert-avoid-polling`, `autorevert.el:313-327`). The sweep runs when the earliest
-  due subscription is due, after the input-idle condition as today, and checks the subscriptions that are due;
+- gives each subscription a period: a rare **safety sweep of 60 s** while natively watched on a filesystem
+  known to be local (R4); **4 s** otherwise (polled, or watched on any other type). Emacs does not do this by
+  default: `auto-revert-avoid-polling` is nil (`autorevert.el:313-325`), so Emacs polls every 5 s on top of
+  notification unless the user opts in; the 60 s period is ruse's choice, made because the watch is trusted only
+  where the filesystem is known local and every overflow already triggers a sweep. The sweep runs when the
+  earliest due subscription is due, after the input-idle condition as today, and checks the subscriptions
+  that are due;
 - keeps the input-idle condition: the sweep still never runs during continuous typing, so a polled file is
   **not** "at most 4 s late" while the user types; focus gain, an Ex or shell command, `:checktime` and the
   before-save check still catch it. R9 says so.
 
-So an idle editor whose files are all watched natively wakes once a minute for the disk, not every 4 s.
+**The config layer files** (#1152) are checked by the same sweep today: `check_disk` calls `watch_config`
+first (`disk_watch.rs:58-61`, `config_apply.rs:133-139`), and the idle sweep runs whenever `config_paths` is set,
+even with no file buffer (`:145`, `:212`); `config-model.md:400-404` promises the layer files are re-checked on
+idle and calls that watcher-driven. They become subscriptions of their own, `WatchOwner::Config`: the layer
+files, the `.ruse/` directory and the trust record, armed by the same backends and periods (an event reloads the
+config at once; the sweep is 60 s when natively watched on a known-local filesystem, 4 s otherwise), so they set a
+sweep due time with no buffer open. **`files.watcher` does not govern them:** under `poll` and `off` they keep
+today's 4 s idle check. That key is workspace-scoped and could be set by the very workspace layer whose changes
+are being detected; `off` means "no watching of my files", not "stop noticing config changes", and a handful of
+`lstat`s every 4 s is today's cost. Chosen over keeping a fixed 4 s for them in every mode, which would wake an
+idle editor every 4 s forever and undo the fix above.
+
+So an idle editor whose files and config are all watched natively on known-local filesystems wakes once a minute for
+the disk, not every 4 s.
 
 **The pump and its lane (RFC-0038 slice 6; needs slices 1 and 2).**
 
-- **Started by the scheduler.** `register_lane` starts no thread (`sched.rs:370-389` on `feat/968-worker-pool`),
-  and the #2204 gate (the `no_unregistered_threads` test on `test/2204-sched-latency-gate`) fails a
-  `thread::spawn` outside `sched.rs`/`sched/` unless `ALLOWED` names its file. The watcher's pump is started by
+- **Started by the scheduler.** On `main`, `register_lane` records a lane and starts no thread
+  (`apps/tui/src/sched.rs:281-298`; the PTY's threads are spawned in `pty.rs`, handed a `Pump`), and the #2204
+  gate (`apps/tui/tests/no_unregistered_threads.rs`, `ALLOWED` at `:18`) fails a `thread::spawn` outside
+  `sched.rs`/`sched/` unless `ALLOWED` names its file. The watcher's pump is started by
   a helper in `sched/` (`Scheduler::spawn_pump(key, name, body)`, which registers the lane and spawns
   `ruse-watch`), so no `ALLOWED` entry is needed and later pumps can use it too. On macOS the body runs the
   FSEvents run loop; CoreServices also starts one parked OS work-queue thread that ruse does not spawn (Q3a,
   Tests).
-- **Lane key and close.** `LaneKey::Watch`, owner `None` (session-owned, as slice 2's `LaneKey::Lsp`, whose
-  `owner()` returns `Option<DocumentId>`). Slice 2's `close_owner(doc)` cannot close a lane with no owner, so
+- **Lane key and close.** `LaneKey::Watch`, owner `None` (session-owned). On `main` `LaneKey` has only `Pty`
+  and `owner()` returns a `DocumentId` (`sched.rs:169-182`); RFC-0038 slice 2 (`feat/968-lsp-lane`, no PR yet)
+  makes it `Option<DocumentId>` for `LaneKey::Lsp`. Slice 2's `close_owner(doc)` cannot close a lane with no owner, so
   the scheduler gains `close_lane(key)`, called when the last subscription goes (the pump stops) and at exit.
-- **Tick under the kill-switch.** `RUSE_SCHED=tick` makes `arm()` a no-op (`sched.rs:354-358`), so the loop
+- **Tick under the kill-switch.** `RUSE_SCHED=tick` makes `arm()` a no-op (`sched.rs:265-269`), so the loop
   polls each lane at its `tick()`; `LaneKey::Watch` ticks at 100 ms, as `LaneKey::Lsp`.
-- **Wake.** After #2220 (`fix/2220-waker-key-starvation`, `29c311a8`) a wake signals only a loop that is
+- **Wake.** Since #2227 (the #2220 fix, on `main`) a wake signals only a loop that is
   waiting for a key, at most once per wait. A burst still costs a pass per wait, so the pump debounces:
   it gathers tokens and delivers when no new event came for 100 ms, or 1 s after the first if events keep
   coming, then wakes once. A busy directory costs at most one pass per 100 ms quiet window, one per second
@@ -647,8 +687,11 @@ reload re-reads it and computes its hunks (R6), all on the loop and outside the 
 
 - an event-triggered read for one document runs at most once per second; a document whose stat moves again
   inside that second is checked at its end (a log flushed every second is read once a second, not per write);
+- the hunk search runs on the loop only for a changed middle of at most 2 MiB (R6 (E) 1, measured); larger,
+  the reload is one head/tail edit until the pool exists;
 - a file larger than `rj01::LARGE_FILE` (32 MiB, `persist/rj01.rs:60`) is event-checked by stat only; when it
-  moved, the read, the hash and the hunk search run as a pool job (RFC-0038 slice 3). That is an async result
+  moved, the read, the hash and the hunk search run as a pool job (RFC-0038 slice 3, not yet on `main`; until
+  it is, today's loop-side read stays for these files, as the sweep does it now). That is an async result
   under D-080's one freshness rule (`crates/core/src/stamped.rs`): the job returns `Stamped { doc, base, payload }`,
   `base` the document's revision when the job was queued and the payload the disk stat before and after the
   read, the hash, the bytes and the hunks. Its kind is `Lag::Exact`: `Current` applies it (the reload, still
@@ -667,15 +710,18 @@ doubling to 1.6 s, after which the sweep owns it. The deadline joins the schedul
 ### R6. When a reload may happen
 
 **What a reload of a clean buffer does to state in flight** [code]. `Workspace::reload_undoable`
-(`crates/core/src/workspace/buffers.rs:187`) calls `Document::reload_tracked` (`crates/core/src/document.rs:785-796`):
+(`crates/core/src/workspace/buffers.rs:187-213`) calls `Document::reload_tracked` (`crates/core/src/document.rs:826-838`):
 one `Edit::lines_changed` transaction (the shared head and tail kept, the middle replaced, `edit.rs:58`) with
-`sync_undo` before and after (`:791`, `:793`) and `mark_saved`. Marks, the change list and the jumplist are
-carried through that edit (`View::tracked`, `view.rs:70-104`); every view's cursor, the Visual anchor, the Emacs
+`sync_undo` before and after (`:832`, `:834`) and `mark_saved`. **Only the focused View's** marks, change list and jumplist are carried through that edit (`View::tracked`,
+`view.rs:70-104`, gathered by `with_tracked` for the focused buffer only, `buffers.rs:197-199`); a document
+that is not focused gets `reload_tracked(bytes, &mut [])` (`:201-202`), and every View of the document, the
+focused one's cursor included, is only snapped afterwards (`:205-211`): another window on the buffer, a
+split of the same buffer, a hidden buffer's View in the arena. Every cursor, the Visual anchor, the Emacs
 mark and the Insert-session positions are only **clamped** into the new text (`snap_offsets`, `view.rs:19-62`),
 so they keep their byte offset over different text. The Insert-session fields and the block insert are **per
 View** (`block_insert`, `editor/mod.rs:159`; `insert_start`, `insstart`, `insstart_line`, `:277-291`; reset per
 View at `view.rs:207`, `:236-239`), so a View that is not focused can hold them too. "Clean" matters: a buffer
-whose undo state is not the saved one (`is_modified`, `document.rs:770-772`) is never reloaded (W12 instead), so
+whose undo state is not the saved one (`is_modified`, `document.rs:811-813`) is never reloaded (W12 instead), so
 the cases below are those where nothing has been changed since the last save or read.
 
 | State in flight in any View of the buffer, or in the session | Held as | After a reload today | Verdict |
@@ -688,7 +734,7 @@ the cases below are those where nothing has been changed since the last save or 
 | Insert completion (`CTRL-N`) | `Completion { applied, base }` | unreachable: a completion modifies the buffer | — |
 | A macro or `@:` replay in progress (`@{reg}`, `@:`, a count of them) | the replay queue; one undo block per replay (#1496) | each replayed key runs a full loop pass, the idle check and the frame before the next key (`event_loop.rs:221-238`; queued keys first, `replay.rs:20-40`), so a reload lands between two replayed keys: the rest of the replay runs on text it was not recorded against and that no frame showed (a replay paints less often, `replay.rs:12-13`); a replay that had brought the buffer back to its saved state has its one undo block cut in two by the reload's `sync_undo` | **breaks state** (wrong text edited; undo block split) |
 | `:s///c` confirm loop | `Confirm { subs, answers }`: the matches found on the old text, the answers so far (`ui/prompts.rs:29-44`); the buffer is untouched until the loop ends | the loop ends by running the `:s` again with the answers (`prompts.rs:116-117`), so each answer lands on whatever match now has its index | **breaks state** (answers applied to other matches) |
-| An open undo block on the document: a `:normal` or `:g` line (`as_normal`, `nested.rs:221-228`; `:g` runs through it, `nested.rs:342-350`, `:420`), a replay's block until the pass after its last key, the recovery offer's synchronous group (`apply_recovery`, `dispatch/open.rs:194-208`) | `Document::undo_block` (`in_undo_block`, `document.rs:555`); inside it `Document::apply` forces `GroupHint::JoinPrev` (`:443-446`) | the check runs after every Ex command, nested ones too (`ex_line.rs:297`), so a nested `:checktime`, or an Ex command run by a replay's last key, reloads while the block is open: the reload's `sync_undo` (`:791`, `:793`) does not stop the forced join, so the reload becomes part of the block (its first change, if the block had none yet), the block's later changes join it, and `mark_saved` marks a node in the middle of the group; `:normal` also suspends the replay queue (`nested.rs:221`), so `Session::replaying` is false there | **breaks state** (one `u` takes back the reload and the user's edits together; the saved node sits inside a group) |
+| An open undo block on the document: a `:normal` or `:g` line (`as_normal`, `nested.rs:223-229`; `:g` runs through it, `nested.rs:342-350`, `:420`), a replay's block until the pass after its last key, the recovery offer's synchronous group (`apply_recovery`, `dispatch/open.rs:194-208`) | `Document::undo_block` (`in_undo_block`, `document.rs:578`); inside it `Document::apply` forces `GroupHint::JoinPrev` (`:466-470`) | the check runs after every Ex command, nested ones too (`ex_line.rs:297`), so a nested `:checktime`, or an Ex command run by a replay's last key, reloads while the block is open: the reload's `sync_undo` (`:832`, `:834`) does not stop the forced join, so the reload becomes part of the block (its first change, if the block had none yet), the block's later changes join it, and `mark_saved` marks a node in the middle of the group; `:normal` also suspends the replay queue (`nested.rs:223`), so `Session::replaying` is false there | **breaks state** (one `u` takes back the reload and the user's edits together; the saved node sits inside a group) |
 | Count, operator, register or prefix pending (`2d`, `"a`, `g`, `[`, Insert's `CTRL-R`/`CTRL-O`/`CTRL-X`, an Emacs `C-x`/`M-g`/`C-u` prefix) | in the input engine (`InputEngine::pending`, `input/mod.rs:502`), no positions | the rest of the command, typed against the old text before a repaint could be read, runs from a clamped cursor on new text | **edits unseen text** (the key is in flight) |
 | Visual / Select; Emacs region active | the anchor or mark raw (clamped); `'<`/`'>` tracked | the selection covers other text, repainted before the next key | surprise |
 | Command line or Emacs minibuffer open | the typed line; ranges resolve at execution; `'<,'>` tracked | the line runs on the new text, which the frame behind it shows | surprise |
@@ -726,9 +772,12 @@ vanilla:
 - **(d) Reload at the check, carrying what can be carried; defer only what cannot be carried or is in
   flight** (revision 5; kept as the base of (E) below). The reload lands when ruse looks (an event, focus gain, idle, `:checktime`), the frame shows
   the new text before the next key, and the positions follow their text:
-  - every View of the document has its cursor, its Visual anchor and Emacs mark, and its Insert-session
-    positions (`insert_start`, `insstart`; `insert_col` and `insstart_line` re-derived) carried through the
-    reload's edit (`View::tracked`). **A position goes with the byte it sits on.** `Edit::lines_changed` keeps a
+  - **every View of the document**, shown or hidden (the arena keeps a hidden buffer's View), has its marks,
+    change list, jumplist, cursor, Visual anchor and Emacs mark, and Insert-session positions (`insert_start`,
+    `insstart`; `insert_col` and `insstart_line` re-derived) carried through the reload's edit. Today only the
+    focused View's `tracked()` is (above): that is a **pre-existing bug**, the common watcher case (a change to
+    a buffer in another window or a hidden one), fixed by slice 1a: the reload gathers every View's
+    `tracked()` plus these fields. **A position goes with the byte it sits on.** `Edit::lines_changed` keeps a
     head `[0, h)` that ends at a line start and a tail `[t, old_len]`, and replaces `[h, t)`. A position
     `p < h` is unchanged; `p >= t` (end of file included) is carried by the length difference, so with a pure
     insertion (`h == t`) a position at `h` moves down with its line; `h <= p < t` is in the **middle**, its bytes
@@ -755,8 +804,9 @@ key, and what decides the harm.
 *Timing cannot remove the race* [modelled: `sim/race.py`, `race2.py`; human timing from Woods et al. 2015
 (PMC4374455, simple RT ≈ 231 ms), the stop-signal consensus (Verbruggen et al. 2019, eLife 46323, SSRT 200-250 ms)
 and Dhakal et al. CHI 2018 (mean inter-key interval 238.7 ms)]. With the reload at once, the next key was
-planned against the old text in 27-64% of reloads that land while the user is active. An input-quiet gate of
-0.3-1 s lowers that only to 18-53%, while turning 8-44% (normal typing) or 23-83% (fast typing) of clean
+planned against the old text in 27-64% of reloads that land while the user is active in the coding scenarios,
+and 74-96% in the prose and `browse_repeat` scenarios (`race.out`). An input-quiet gate of 0.3-1 s lowers that
+only to 18-53% and 39-81%, while turning 8-44% (normal typing) or 23-83% (fast typing) of clean
 reloads into W12, because the user's next change lands first; a held key starves the gate for 12-22 s at p95.
 
 *Overlap decides the harm* [measured on ruse's history, `sim/hunks.py`, 1,320 file changes]. Today's single
@@ -779,28 +829,48 @@ So (E) keeps (d)'s timing, with **no quiet gate**, and adds:
 1. **A reload by hunks.** One transaction (`TransactionOrigin::Reload`, one undo step) with one edit per changed
    block of lines. The hunks come from the bounded Myers search ruse already has (`apps/tui/src/persist/diff.rs`:
    `MAX_D` 2,000 differing lines, `MAX_WORK` 20,000,000 steps, `MAX_LINES` 1,000,000, `:13-17`) over the lines
-   between the shared head and tail; when the search stops, the reload falls back to today's one
-   `Edit::lines_changed`. R6's carry rule (head, middle, tail, the boundary gravity) applies **per hunk**: a
+   between the shared head and tail, **cut on bytes first** (as `Edit::lines_changed` does, `edit.rs:58`), so only
+   the changed middle is split into lines; when the search stops, the reload falls back to today's one
+   `Edit::lines_changed`. **Cost, measured by the revision 6 review** (release build of `persist/diff.rs`, scratch
+   `myb`): splitting a whole text into lines costs ~15 ms at 15 MiB and ~30 ms at 32 MiB, and the search alone
+   23-46 ms when its bound stops it (100,000-490,000 lines, 1,500-2,000 changes); `diff::unified` splits the
+   whole text even when it then skips the search past `MAX_LINES`. So on the loop, the search runs only when the
+   changed middle is at most **2 MiB** (`RELOAD_DIFF_ON_LOOP`); above it, until RFC-0038 slice 3's worker pool is
+   on `main` (it is not: `feat/968-worker-pool`, no PR, checked 2026-12-11), the reload uses the single head/tail
+   edit, which is today's behaviour and cost; once the pool lands, the search for a larger middle runs in the
+   pool job with the read and hash (R5). R6's carry rule (head, middle, tail, the boundary gravity) applies **per hunk**: a
    position between two hunks is carried by the length change of the hunks above it. The diff is frontend code
-   (`persist/`); the core gains `Document::reload_hunks(edits, tracked)` beside `reload_tracked`, taking the
-   edit list, so the core stays IO-free (D-039). Past `LARGE_FILE` the search runs in the pool job (R5).
+   (`persist/`); the core gains `Workspace::reload_hunks(id, edits)` beside `reload_undoable`, taking the edit
+   list and gathering every View's tracked positions itself, so the core stays IO-free (D-039).
 2. **The viewport carried.** Each View's first visible line is carried like the cursor (`View::top` is a row
-   index today, set by the frontend, `crates/core/src/editor/view.rs:734-742`); inside a hunk it keeps its line
+   index today, set by the frontend, `crates/core/src/editor/view.rs:735-743`); inside a hunk it keeps its line
    number, clamped. The window shows the same text after a reload above it; `H`/`M`/`L` target the same text.
+   `skipcol` (the virtual columns of a wrapped top line scrolled out, `view.rs:822-829`) is kept when the top
+   line is carried and reset to 0 when the top line falls in a hunk, since its line was replaced. Manual folds
+   already follow edits by line anchors (`apps/tui/src/folds.rs:16`), so they follow the hunks; indent folds
+   are recomputed per revision (cache C4).
    nvim restores `topline` by number (above); this diverges and gets a parity row.
 3. **The change shown.** A reloaded hunk that intersects a visible window is highlighted for 1.5 s, or until the
-   document next changes, or until `<C-l>`. The message is `"{name}" reloaded: {n} change(s) (u undoes)` under
+   document next changes, or until `<C-l>`. The highlight is a decoration layer of its own in the painter,
+   drawn under the selection and search layers, from the hunk anchors; its end is a deadline in the scheduler's
+   `wait_hint` (RFC-0038 K2), so the frame that clears it is woken for, not polled. The message is `"{name}" reloaded: {n} change(s) (u undoes)` under
    Vim/Native and ``Reverting buffer `{name}'`` under Emacs (`autorevert.el:851`), at most one per document per
    second (R5's read bound). A config key (`files.reload_highlight_ms`, default 1500, 0 off) arrives with the
    highlight (`config-model.md` derives keys with their feature). Per-hunk reload and the viewport carry belong
-   in slice 1; the highlight may be its own slice (1b).
+   in slice 1b with the highlight; slice 1a is the bug fix alone.
 4. **An overlapping first edit warned, never blocked.** The reloaded hunks are tracked as anchors. The first
-   command that changes the document within 1 s after the frame that first showed the reload is checked: if its
-   change meets a reloaded hunk, or the span from the cursor's carried position to the change meets one (`3jdd`
-   across an inserted hunk), or, for an Ex range given by line numbers, the lines above the range do (`:10,20d`
-   after lines were inserted above line 10; `:.d` is relative and is not warned), the command runs and then
-   `W: the change touched text reloaded from disk {ms} ms before; u undoes it` shows (`C-/` under Emacs; its
-   code is RFC-0041's). `u` undoes the command; a second `u` undoes the reload. Nothing is blocked or discarded.
+   command that changes the document within 1 s after the frame that first showed the reload is checked, **if
+   its transaction's origin is `UserInput` or `Macro`** (`transaction.rs:9-25`): a language server's edit or
+   format, a plugin, a remote peer or another reload is not the user's aim and is never blamed on them. It warns
+   if its change meets a reloaded hunk; or, for a command whose target was chosen by a count or a line motion
+   (`3jdd`, `5x`, `dj`), if the span from the cursor's carried position to the change meets one (a search or
+   mark motion, `Gdd`, `/pat<CR>x`, aims by content and is judged by its change alone); or, for an Ex range
+   given by absolute line numbers, if the lines above the range do (`:10,20d` after lines were inserted above
+   line 10; `:.d` is relative and is not warned). The command runs, then the warning shows with an RFC-0041
+   code, `file.reload_overlap`: "the change touched text reloaded from disk {ms} ms before; u undoes it" (`C-/`
+   under Emacs). `u` undoes the command; a second `u` undoes the reload. Nothing is blocked or discarded. A
+   buffer hidden when it was reloaded was never shown, so its 1 s window opens at the first frame that shows
+   it, and only if that comes within 1 s of the reload; otherwise no warning applies.
 5. **Unchanged:** the deferral rows, the reload-wanted set and `FileChanged` firing once (R7); `FileChanged` may
    carry the hunk ranges. A deferred landing is shown and warned the same way.
 6. **Open, with its own D-record later:** a 3-way merge into a **modified** buffer (the base is the text last
@@ -808,14 +878,15 @@ So (E) keeps (d)'s timing, with **no quiet gate**, and adds:
    modified buffer. Not in this RFC.
 
 Rejected beside (a)-(c): **(e) an input-quiet gate** (wait until the user has paused 0.3-1 s): it lowers the
-race only from 27-64% to 18-53%, turns 8-83% of clean reloads into W12, and starves for 12-22 s under a held
+race only from 27-64% to 18-53% (coding) and from 74-96% to 39-81% (prose, browsing), turns 8-83% of clean reloads into W12, and starves for 12-22 s under a held
 key. **(f) Swallow or confirm the first key after a reload:** about 12% false positives [modelled], decided by
 timing rather than overlap, and it breaks a half-typed chunk of keys apart (`d` swallowed, `w` run).
 
 **Uncertain, recorded:** the race constant τ and the key-stream model are modelled, not measured in an editor
 (an opt-in local histogram of inter-command intervals would settle them); overlap is measured on ruse's own
 commits as a proxy, and coding agents may overlap far more; the 1 s and 1.5 s constants are judgement; the Myers
-cost on the reload path is not benchmarked (slice 1 times it at the 32 MiB edge).
+cost is measured only in isolation (the review's `myb`), not on the reload path; slice 1b times it at the
+2 MiB loop bound.
 
 **The predicate, per profile.** It reads no core `Mode` (the Emacs profile is in core `Mode::Insert` for good
 after its first printable key, `normal_keys.rs:427-428`; profile tests feed that mode):
@@ -823,7 +894,7 @@ after its first printable key, `normal_keys.rs:427-428`; profile tests feed that
 | Defers the reload of | Vim and Native profiles | Emacs profile | Why it cannot be carried |
 | --- | --- | --- | --- |
 | every document | a macro or `@:` replay in progress: keys queued (`Session::replaying`) **or its undo block not yet closed** (`Session::macro_undo` is `Some`: the block closes on the pass after the last key, `replay.rs:35-38`, so an Ex command as the last key, `@:` included, is still inside it) | the same, when keyboard macros come (none today) | a replay can switch buffers; its keys were recorded against the old text; its one undo block |
-| the document holding it | an open undo block (`Document::in_undo_block()`) | the same | a reload inside it joins the block (`document.rs:443-446`) |
+| the document holding it | an open undo block (`Document::in_undo_block()`) | the same | a reload inside it joins the block (`document.rs:466-470`) |
 | every document, until the top-level line ends | a nested Ex line: inside `:normal` (`normal_depth > 0`) or `:g` (`global_busy`) | the same, if the profile runs them | the nested line's keys and commands were written against the text the top-level line saw |
 | the document of any View holding it | an armed block insert (`block_insert` is `Some`) | not reachable | its geometry names lines; carrying offsets cannot keep "the selected rows" |
 | the document `:s` runs on | a `:s///c` confirm loop (`Session::confirm` is `Some`) | the same, when `query-replace` comes (none today) | its answers are tied to the matches found on the old text |
@@ -849,7 +920,7 @@ RFC-0041's.
 
 **Parity.** nvim 0.12.7 reloads at the check in any mode, Insert included (`edit.c:430-437`,
 `autocmd.c:2724-2727`), and nvim 0.13.0's watcher too; (E) keeps that timing. These parts diverge and are
-recorded by slice 1 (1b for the highlight) per the parity process (#1907), justified in D-084 by the tables
+recorded by slices 1a (the deferral and carry) and 1b (the rest) per the parity process (#1907), justified in D-084 by the tables
 and numbers above:
 
 - a row in `docs/parity/neovim.md` "Deliberate divergences": *'autoread' reload during a replay, a block
@@ -868,8 +939,7 @@ and numbers above:
   hunks keep their text (30% to 2.7% of a file replaced, measured) | same;
 - a row *showing an 'autoread' reload* | nvim shows nothing for a silent reload | ruse highlights the reloaded
   hunks in view for 1.5 s and says `"{name}" reloaded: {n} change(s) (u undoes)`, and warns after a first edit
-  within 1 s that overlaps them | the user sees what changed and when an edit landed on it | same (slice 1b
-  for the highlight);
+  within 1 s that overlaps them | the user sees what changed and when an edit landed on it | same;
 - `spec/PRD.yaml` F-008 notes (the `'autoread'` sentence near the #619 buffer-state note, `:804`): "…re-read
   as one undoable change of the changed hunks, carrying the cursor, the viewport and Insert positions,
   shown and warned on overlap; deferred during a replay, an open undo block, a block insert, a confirm loop or
@@ -887,7 +957,7 @@ the hook point for `FileChangedShell`/`FileChangedShellPost` when ruse has autoc
 
 | Value | OS watch | Idle sweep | After Ex/shell, `:checktime`, focus gain, before save |
 | --- | --- | --- | --- |
-| `native` (default) | yes, where R2-R5 allow and R5's rule arms (Emacs profile: only with `editor.autoread`) | 60 s for files watched natively on a local filesystem; 4 s for the rest (R5) | yes |
+| `native` (default) | yes, where R2-R5 allow and R5's rule arms (Emacs profile: only with `editor.autoread`) | 60 s for files watched natively on a known-local filesystem; 4 s for the rest (R5) | yes |
 | `poll` | no | 4 s (today's triggers: the rollback) | yes |
 | `off` | no | **no** | yes |
 
@@ -902,13 +972,15 @@ landing, as Vim's `FileChangedShell` fires once per change. `[disk changed]` mea
 
 ### R8. Spec and doc changes (made by the slices that ship them, AGENTS.md)
 
-- Slice 1: `docs/parity/neovim.md`, PRD F-008 notes and `editor.autoread` desc as in R6 (the deferral rows, the
-  carried positions and viewport, the reload by hunks, the overlap warning); `files.watcher` desc gets R7's
-  table and loses "not yet runtime-wired" (`files.exclude` keeps it); XPLAT-005 note; the stale PERSIST-001
-  note (`design-requirements.yaml`: "no mtime/hash check") corrected to #938's judge; the sweep constants
-  split from `journal::IDLE` (R5).
-- Slice 1b: `files.reload_highlight_ms` in `spec/config-schema.yaml` (int, default 1500, 0 off, scope user),
-  with the highlight.
+- Slice 1a: `docs/parity/neovim.md`'s deferral row, PRD F-008 notes and the `editor.autoread` desc (the deferral
+  rows and the carry of every View); XPLAT-005 note; the stale PERSIST-001 note (`design-requirements.yaml`: "no
+  mtime/hash check") corrected to #938's judge.
+- Slice 1b: the parity rows for the reload by hunks, the viewport and the highlight and warning; the
+  `editor.autoread` desc's sentence on hunks; `files.reload_highlight_ms` in `spec/config-schema.yaml` (int,
+  default 1500, 0 off, scope user); the code `file.reload_overlap` in RFC-0041's table; the sweep constants split
+  from `journal::IDLE`; `config-model.md`'s #1152 paragraph updated for `WatchOwner::Config` (watched, 60 s or
+  4 s, and 4 s under `files.watcher` `poll`/`off`).
+- Slice 2 also: `files.watcher` desc gets R7's table and loses "not yet runtime-wired" (`files.exclude` keeps it).
 - Slice 2: the cache inventory (`query-and-snapshot.md` §8, RFC-0039 R3) gains two rows: **C7** the mount
   verdict per watched directory (key: the directory's `(dev, ino)`; invalidated when its last subscription goes,
   the sweep finds another `(dev, ino)` at the path, or a `Sweep(Mounts)`; bound: one per watched directory,
@@ -922,7 +994,8 @@ landing, as Vim's `FileChangedShell` fires once per change. `[disk changed]` mea
 - Slice 2 also: **DEP-WATCH** `usage: own`, purpose "open-file watcher: own FSEvents FFI (macOS, std only) and
   inotify (Linux, `libc`) behind `FileWatcher` (D-084)", `alternatives: [notify 9 (wrapped; the
   directory-watching candidate, its own RFC), objc2-core-services (bindings), kqueue (own; BSD), polling sweep
-  (own)]`, `exit_strategy: FileWatcher trait swap`; **CAP-WATCHER** `implementation: own`, `prd: [F-008]`;
+  (own)]`, `exit_strategy: FileWatcher trait swap`, and a note that the macOS backend links the CoreServices and
+  CoreFoundation system frameworks through an own FFI (no crate; D-034's record of a new link); **CAP-WATCHER** `implementation: own`, `prd: [F-008]`;
   `scheduler.md` (`LaneKey::Watch`, `MergeSet`, `spawn_pump`, `close_lane`, the CoreServices OS thread);
   `apps/tui/src/watch/**` and its tests join the platform-sensitive paths (`github-workflow.md` §6, AGENTS.md).
 - Slice 3: XPLAT-005 evidence and status `partial` (NFD half: #2217); the Linux CI jobs (Tests).
@@ -944,8 +1017,8 @@ statement that the sweep waits for an input pause, so a polled file can be late 
 | Slice | Issue | Milestone | Content | Ships alone? |
 | --- | --- | --- | --- | --- |
 | 0 | #1012 | v0.2.19 | this RFC, D-084 | — |
-| 1 | new (bug) | v0.2.19, first | **R6 for today's triggers**: reproducers (block insert + focus gain; Insert after caret keys + idle reload, `CTRL-U` stop; a replay running past the idle period; a `:s///c` loop + focus gain; `:normal`/`:g` with a nested `:checktime`; a replay ending in `:checktime`), the nested after-Ex check moved to the end of the top-level line, the deferral predicate per profile, the reload-wanted set; the **reload by hunks** (`Document::reload_hunks`, `persist/diff.rs`), the carrying of cursor, anchor, mark, Insert positions and **viewport** per hunk with the re-seat; the reload message; the **overlap warning** (an injectable clock on `Session`); the sweep periods split from `journal::IDLE`; the parity rows and spec notes; `pty_disk_changed.rs`'s trigger tests pinned to `files.watcher = poll` once slice 2 lands | yes: a bug fix and reload model with no watcher |
-| 1b | new | v0.2.19 | the reload highlight and `files.reload_highlight_ms` | needs 1 |
+| 1a | new (bug) | v0.2.19, first | **the bug fix, no watcher**: reproducers written against today's code (block insert + focus gain; Insert after caret keys + idle reload, `CTRL-U` stop; a replay running past the idle period; a `:s///c` loop + focus gain; `:normal`/`:g` with a nested `:checktime`; a replay ending in `:checktime`; a reload of a buffer in a window that is not focused and of a hidden buffer, whose marks today are only snapped); the deferral predicate per profile; the nested after-Ex check moved to the end of the top-level line; the reload-wanted set; the carry of every View's marks, cursor, anchor, mark and Insert positions with the re-seat, through today's single head/tail edit; the parity row for the deferral; `pty_disk_changed.rs`'s trigger tests pinned to `files.watcher = poll` once slice 2 lands | yes |
+| 1b | new | v0.2.19 | **the reload feature**: the reload by hunks (`Workspace::reload_hunks`, `persist/diff.rs` with the byte cut, the 2 MiB loop bound), the viewport carry with `skipcol`, the message, the highlight layer with `files.reload_highlight_ms`, the overlap warning (`file.reload_overlap`, an injectable clock on `Session`); the sweep periods split from `journal::IDLE` and `WatchOwner::Config`'s periods; their parity rows and spec notes | needs 1a |
 | 2 | #1012 | v0.2.19 | `watch` module, trait, `Fake`, subscriptions, R5's priority and budget, per-document checks with the rate limit and still-moving re-check, the judged event, `files.watcher` wired; **FSEvents backend** (own FFI, one stream, restarts, `EVFILT_FS`); `spawn_pump`, `close_lane`, `MergeSet`, `LaneKey::Watch`; `:checkhealth` section; DEP-WATCH, CAP-WATCHER, platform-sensitive paths | needs 1 and RFC-0038 slices 1-2 (and #2220) |
 | 3 | #1012 | v0.2.19 | inotify backend: directory watches, the single-file bind mount case, `IN_Q_OVERFLOW` → sweep, `EMFILE`/`ENOSPC` → polled, `f_type` status; Linux CI jobs and measurements (Q1); XPLAT-005 evidence | needs 2 |
 | BSD | new | not scheduled | a FreeBSD `cargo check` in CI, then the kqueue backend (R2, R3, R5's fd budget, Q3c's `RLIMIT` question) | needs 2 and a CI runner |
@@ -954,7 +1027,7 @@ Slice 3 may slip a release without harm: Linux keeps today's sweep. Windows has 
 
 ### Tests
 
-- **R6 deferral and carry** (every platform, required CI; slice 1), each with a changed file and a clean
+- **R6 deferral and carry** (every platform, required CI; slice 1a), each with a changed file and a clean
   buffer, and each state-breaking case written first against today's code, where it must fail:
   - *defers:* a block insert armed (`CTRL-V jj I`) survives a `FocusGained` and an idle reload: `<Esc>`
     replicates onto the selected rows only, then W12; a block insert armed in a View that is not focused holds
@@ -975,26 +1048,31 @@ Slice 3 may slip a release without harm: Linux keeps today's sweep. Windows has 
     anchor exactly at the start of the first changed line, the cursor and anchor keep their line and column 0
     and the session is re-seated; with a pure insertion above, they move down with their line; an anchor inside
     the changed lines keeps its line and column; the command line: runs on the new text; a buffer in another
-    window reloads at once;
+    window reloads at once; **a window that is not focused** on the reloaded buffer (a split, and another
+    buffer's window focused) and **a hidden buffer**: their marks, change list, jumplist and cursor keep their
+    text, where today they are only snapped (must fail on today's code);
   - *Emacs profile*, `editor.autoread` on: with no minibuffer, a change reloads (the profile sits in core
     Insert); with an active region, it reloads and the region keeps its text; with an open `C-x C-f` minibuffer,
     it reloads; with `C-x` pending, it waits for the command; with `editor.autoread` off, nothing reloads and
     nothing is said.
-- **R6 (E)** (slice 1 unless noted; time-dependent ones use an injectable clock on `Session`):
+- **R6 (E)** (slice 1b unless noted; time-dependent ones use an injectable clock on `Session`):
   1. hunk carry: the file changes at line 2 (+3 lines) and at line 900; a cursor at line 450 ends on the same
      text, now at line 453;
   2. the middle rule per hunk, and the boundary at a hunk's first line;
-  3. past `MAX_D` the reload falls back to one head/tail edit, still one undo step;
+  3. past `MAX_D`, and for a changed middle over 2 MiB, the reload falls back to one head/tail edit, still one
+     undo step; a 30 MiB file whose middle is small runs the search on the middle only;
   4. viewport carry: 10 lines inserted above the window; the window shows the same text, and `H`/`M`/`L` target
      the same text;
   5. one `u` after a reload by hunks restores the old text exactly; the saved node is after the reload;
-  6. (slice 1b) the highlight shows only when a hunk is visible; it clears by time or at the next change; it is
+  6. the highlight shows only when a hunk is visible; it clears by time or at the next change; it is
      off at 0; it never shows for a hidden buffer;
   7. the message text per profile; at most one per document per second;
   8. the warning fires: the reload replaces the cursor line, `dd` 200 ms later warns; `u`, `u`;
   9. the warning's span: `3jdd` crossing an inserted hunk warns;
   10. an Ex range by line numbers: `:10,20d` after an insertion above line 10 warns; `:.d` does not;
-  11. no warning: `dd` outside the hunks; after more than 1 s; motions only; a second command;
+  11. no warning: `dd` outside the hunks; after more than 1 s; motions only; a second command; an LSP format
+      or a plugin edit over a hunk; `Gdd` and `/pat<CR>x` whose change misses the hunks, though the cursor
+      crossed one; a buffer hidden at the reload and shown 2 s later;
   12. Insert: typing at a re-seated position inside a hunk warns once;
   13. Emacs: `C-k` on a reloaded line warns and names `C-/`; an active region does not defer;
   14. a deferred landing after `:s///c`: `dd` within 1 s warns;
@@ -1002,12 +1080,15 @@ Slice 3 may slip a release without harm: Linux keeps today's sweep. Windows has 
   16. `FileChanged` fires once and carries the hunk ranges;
   17. (with #668) a remote verdict applied on the client reproduces 1, 4 and 8;
   18. no gate: a notice arriving between two Normal commands applies on the next pass.
+- **Config** (slice 1b, then 2): a layer file edited with no buffer open is reloaded by the 4 s sweep under
+  `poll` and `off`, and at once by an event under `native`; with every buffer natively watched, a config edit
+  still arrives by its own event.
 - **Unit, fake backend** (slice 2): a clean buffer re-reads, a modified one gets W12, a deletion E211; a
   duplicate event costs a stat; a lost event is found by the sweep; own saves (rename-over and in place) are
   silent; a token for a wiped buffer is ignored; `Sweep` checks all; a torn read is discarded and retried;
   the per-document rate limit holds; a file over `LARGE_FILE` hashes and diffs on the pool; the budget polls the
   excess in R5's priority order, promotes with a stat, demotes lazily and reports the kernel limit; the sweep
-  period is 60 s for a native local subscription and 4 s for a polled or remote-type one; `poll`/`off` arm
+  period is 60 s for a native subscription on a known-local type and 4 s for any other (polled, overlayfs, NFS, an unknown type); `poll`/`off` arm
   nothing and `off` drops the idle deadline; the Emacs profile arms nothing until `editor.autoread` is on.
 - **Platform** (real kernel, temp dir; slices 2-3): rename-over, in place, truncate, append, delete,
   re-create, a symlinked file, **the parent directory renamed away and re-created, removed and re-created, and
@@ -1029,7 +1110,7 @@ Slice 3 may slip a release without harm: Linux keeps today's sweep. Windows has 
   directory storm" (a script rewriting files beside an open one, key-to-paint p99 recorded).
 - **Perf:** check cost per batch at 1, 100 and 1,000 watched buffers; disk wake-ups of an idle session with 100
   watched buffers (one per 60 s, none from events); stream restart time at 1,000 paths; the Myers search at the
-  32 MiB edge.
+  2 MiB loop bound and, once the pool exists, at the 32 MiB edge.
 
 ## Side effects and mitigations
 
@@ -1047,15 +1128,21 @@ Slice 3 may slip a release without harm: Linux keeps today's sweep. Windows has 
   modified and the reload is lost to W12 and a refused `:w`, the cost (a) pays everywhere, here confined to
   states that last milliseconds or that the user rarely leaves open (the 3-way merge, open item 6, would retire
   it). `[disk changed]` shows meanwhile.
-- **The sweep slows for watched files** from 4 s to 60 s: a change the watch missed (a lost event that was not
-  an overflow) is found up to a minute later instead of 4 s, unless a focus gain, command or `:checktime`
-  comes first.
+- **The sweep slows for watched files** on known-local filesystems from 4 s to 60 s: a change the watch missed (a
+  lost event that was not an overflow) is found up to a minute later instead of 4 s, unless a focus gain,
+  command or `:checktime` comes first. That includes **E211**: a deletion the watch saw is reported at once,
+  but where the watch is silent (FSEvents while the parent directory is gone, R2) the sweep's 60 s is the bound,
+  not 4 s.
 - **`files.watcher = off` now also stops the idle sweep**, as its description always promised.
 
 ## Rollback
 
-`files.watcher = "poll"` (per user or workspace, no rebuild) restores today's triggers. A revert of slices 2-3
-removes the watcher; slice 1 is a bug fix and stays. No format, protocol or persistent state changes.
+`files.watcher = "poll"` (per user or workspace, no rebuild) restores today's triggers for file buffers; it does
+not undo slices 1a and 1b, which change how every reload behaves under every trigger. Slice 1a is a bug fix and
+stays. Slice 1b's highlight turns off with `files.reload_highlight_ms = 0`; the reload by hunks, the viewport
+carry and the overlap warning have no switch: rolling them back is a revert of slice 1b, after which a reload
+is today's single head/tail edit again with 1a's carry. A revert of slices 2-3 removes the watcher. No format,
+protocol or persistent state changes.
 
 ## Reference Invariants
 
@@ -1066,7 +1153,7 @@ Message codes and wording: RFC-0041 (D-082).
 ## Failure modes & Recovery
 
 - **Events lost** (overflow → an immediate sweep; network FS, a missed re-arm): the sweep finds the change
-  within its period of idleness (4 s polled or remote-type, 60 s native local) or at the next focus gain,
+  within its period of idleness (60 s native on a known-local type, 4 s otherwise) or at the next focus gain,
   command or `:checktime`, and re-arms.
 - **Spurious or duplicate events:** a stat each; the judge says `Same`.
 - **The pump exits** (or the FSEvents stream fails to start): its lane closes; the loop logs once, sweeps, and
@@ -1087,9 +1174,9 @@ check, so a save still never overwrites an external change silently.
 
 Revision 5 said "an idle editor with watched files does not wake"; that was false. Today the idle sweep wakes
 an idle editor every 4 s for as long as it is idle (`disk_watch.rs:142-150`, `:211-219`). With this RFC, an idle
-editor whose files are all natively watched on local filesystems wakes for the disk once a minute (the safety
+editor whose files are all natively watched on known-local filesystems wakes for the disk once a minute (the safety
 sweep), and an event costs one batch, a stat per affected subscription and at most one read, hash and hunk
-search per document per second (on the pool past 32 MiB). Polled and remote-type files keep the 4 s idle
+search per document per second (on the pool past 32 MiB). Polled files and files on other types keep the 4 s idle
 sweep. The sweep itself is unchanged and is being cut by #2219. A reload costs a bounded Myers search
 (`MAX_WORK` 20,000,000 steps) on top of today's read; unbenchmarked, timed in slice 1.
 
@@ -1116,8 +1203,8 @@ the stream's callbacks then run on an OS thread outside the scheduler (Q3a). **D
 (each event wakes the loop, which sets a deadline): simpler, but one pass per wait during a burst; kept as the
 fallback if the pump's debounce is hard to test. **Name filtering in the pump on Linux** (a read-only snapshot
 of watched names per `wd`): fewer stats, but shared state between pump and loop and a set bounded by names,
-not by subscriptions. R6's (a)-(c), (e) and (f), with the reasons each was rejected, are in R6. **An allowlist
-of local filesystem types** instead of R4's list of remote ones: a miss is cheaper the other way (R4).
+not by subscriptions. R6's (a)-(c), (e) and (f), with the reasons each was rejected, are in R6. **A list of remote types deciding the 60 s period** (revision 6): an unlisted shared-storage type would get
+60 s silently; R4 now decides the period by a list of known-local types, and the remote list is for status.
 
 ## Rejected approaches
 
@@ -1184,7 +1271,7 @@ of local filesystem types** instead of R4's list of remote ones: a miss is cheap
 4. **The Emacs profile without auto-revert:** *recommendation:* arm no watches, by the rule "arm a watch only
    when something acts on the event promptly" (Fit 2); the first-edit prompt (#2225) gets a synchronous stat.
 5. **The constants** (100 ms quiet, 1 s max, 1 read per document per second, re-check 100 ms → 1.6 s, the 60 s
-   and 4 s sweeps, 1 s warning window, 1.5 s highlight, the caps): fixed, no config key but the highlight's, as
+   and 4 s sweeps, the 2 MiB loop bound of the hunk search, 1 s warning window, 1.5 s highlight, the caps): fixed, no config key but the highlight's, as
    nvim hard-codes 100 ms and Emacs its 2.5 s lockout; `emacs.auto_revert_interval` and
    `emacs.auto_revert_avoid_polling` arrive with an auto-revert feature, per `config-model.md`'s depth-first rule.
 6. **Docker Desktop and WSL2 mounts:** *recommendation:* watch and keep the 4 s sweep (R4), measured by hand in
@@ -1197,6 +1284,26 @@ See `spec/DECISIONS.md` D-084 (open; this PR adds it as proposed). The acceptanc
 this RFC to `accepted/`, and corrects RFC-0038's row 6 (R8).
 
 ## Changes since review
+
+Revision 7 answers the fifth review of revision 6 (NOT READY: four blocking findings), rebased on `main`
+`7404b4d4` with every reference refreshed (`document.rs` after #2229; `sched.rs` and the thread gate now on
+`main`; RFC-0038 slices 2 and 3 not merged):
+
+- **Config files** (#1152): `WatchOwner::Config` subscriptions for the layer files, `.ruse/` and the trust
+  record, with their own sweep due time; `files.watcher` does not govern them (4 s under `poll`/`off`).
+- **Linux periods:** the 60 s sweep only for filesystem types known to be local; everything else 4 s; the
+  remote list is status only (revision 6 had the miss direction backwards).
+- **The carry premise was false outside the focused window:** `reload_undoable` carries only the focused
+  View's `tracked()`; slice 1a fixes it for every View, with tests for a window that is not focused and a
+  hidden buffer.
+- **The hunk search's cost, measured by the reviewer:** byte cut before the line split; on the loop only for a
+  changed middle up to 2 MiB; the worker pool is not on `main`, so larger middles keep today's single edit.
+- The overlap warning is limited to `UserInput`/`Macro` origins and to count and line motions, has the code
+  `file.reload_overlap`, and defines the hidden-buffer case; `skipcol` and folds across a reload; the highlight
+  layer and its `wait_hint` deadline; FSEvents keys by `std::fs::canonicalize`; restarts from the current event
+  id; D-034 items (dependencies record, startup delta, `SAFETY` comments, the unprobed `EVFILT_FS` path); the
+  Emacs `auto-revert-avoid-polling` default corrected; the prose and browsing race numbers; slice 1 split into
+  1a (bug fix) and 1b (feature) with an honest rollback; E211's 60 s bound; the stale Status line.
 
 Revision 6 answers the maintainer's reopening of Q2 and Q3 ("think it through deeply"; parity is the floor),
 with three studies (`deep/q2`, `deep/q3`, `deep/q4`):

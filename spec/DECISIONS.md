@@ -1719,23 +1719,31 @@ related:
   bounded batch after 100 ms without events (1 s at most); on macOS CoreServices adds one OS thread. An event
   only asks the stat+hash judge, which runs where the file is (the remote agent holds the baseline, judges and
   pushes verdicts). The sweep stays the lost-event fallback, decoupled from `journal::IDLE`: 60 s of idleness for
-  natively watched local files, 4 s for polled files and files on remote-type filesystems (today it wakes an
-  idle editor every 4 s). At most one event-triggered read per document per second; past 32 MiB the read, hash
-  and hunk search run on the pool as a D-080 `Stamped` result applied only while current (`Lag::Exact`). One
+  files natively watched on a filesystem type known to be local (Linux: a list of local types; macOS:
+  `MNT_LOCAL` and not FUSE), 4 s for everything else, so an unlisted shared-storage type errs toward 4 s (today
+  the sweep wakes an idle editor every 4 s). The config layer files, `.ruse/` and the trust record (#1152) are
+  `WatchOwner::Config` subscriptions with the same periods; `files.watcher` does not govern them (4 s under
+  `poll`/`off`), as a workspace layer must not be able to stop the detection of its own changes. At most one event-triggered read per document per second; the hunk search runs on the loop only for a changed middle
+  of at most 2 MiB, cut on bytes first (measured: a line split costs ~30 ms at 32 MiB, the bounded search
+  23-46 ms); larger, the reload is today's single head/tail edit until RFC-0038's worker pool is on `main`;
+  past 32 MiB the read, hash and hunk search then run on the pool as a D-080 `Stamped` result applied only while
+  current (`Lag::Exact`). One
   budget and priority policy for every backend (focused > shown > modified hidden > recent clean > known
   changed; marginal cost first; stat on promotion, demote lazily); caps FSEvents 4,096 paths, inotify 256
   directories; `RLIMIT_NOFILE` is not raised; macOS polls non-`MNT_LOCAL` and FUSE mounts; Linux watches every
-  non-pseudo filesystem and keeps the 4 s sweep on remote types; `files.exclude` does not apply to open files. A
+  non-pseudo filesystem, the remote-type list for status only; `files.exclude` does not apply to open files. A
   watch is armed only when something acts on its event promptly: the Emacs profile with auto-revert off arms
   none. W11/W12/E211 show at once. **An `'autoread'` reload lands at the check, in any mode, with no
   input-quiet gate, as one transaction of per-hunk edits** (bounded Myers, `persist/diff.rs`; the head/tail edit
-  as fallback); it carries every View's cursor, first visible line, Visual anchor, Emacs mark and Insert-session
-  positions through each hunk (a position goes with the byte it sits on; a replaced cursor, anchor, mark or
+  as fallback); it carries **every View's** (shown or hidden) marks, change list, jumplist, cursor, first visible line,
+  Visual anchor, Emacs mark and Insert-session positions through each hunk (today only the focused View's
+  marks are carried and every other View is only snapped: a pre-existing bug slice 1a fixes) (a position goes with the byte it sits on; a replaced cursor, anchor, mark or
   viewport keeps its line and column; a session whose start was replaced is re-seated at the cursor). Reloaded
-  hunks in view are highlighted for 1.5 s with a message; the first change within 1 s that meets a reloaded
-  hunk is warned about after it runs, never blocked (`u` undoes it, then the reload). A gate cannot remove the
-  race (modelled: the next key planned against old text in 27-64% of active reloads at once, 18-53% behind a
-  0.3-1 s quiet gate, which also turns 8-83% of clean reloads into W12); overlap decides the harm (measured on
+  hunks in view are highlighted for 1.5 s with a message; the first change within 1 s by the user (origin
+  `UserInput` or `Macro`) that meets a reloaded hunk, or crosses one by a count or line motion, is warned about
+  after it runs (`file.reload_overlap`), never blocked (`u` undoes it, then the reload). A gate cannot remove the
+  race (modelled: the next key planned against old text in 27-64% of active reloads at once when coding and
+  74-96% in prose and browsing, 18-53% and 39-81% behind a 0.3-1 s quiet gate, which also turns 8-83% of clean reloads into W12); overlap decides the harm (measured on
   ruse's history: the head/tail edit replaces 30% of a changed file on average, the real hunks 2.7%). **It waits
   only while** a macro or `@:` replay runs or its undo block is still open (every document), the document has an
   open undo block (a reload inside one is forced to join it, `Document::apply`), a nested Ex line (`:normal`,
@@ -1763,8 +1771,8 @@ related:
   the common "Insert, switch away, checkout, come back, type" case; never reloads under Emacs); reloading
   before the first modifying command (that edit lands on text no frame showed); an input-quiet gate (the numbers
   above; a held key starves it for 12-22 s at p95); swallowing or confirming the first key after a reload (~12%
-  false positives, timing- rather than overlap-based, splits half-typed key chunks); a local-filesystem
-  allowlist; raising `RLIMIT_NOFILE` at start (inherited by every child; moot without kqueue).
+  false positives, timing- rather than overlap-based, splits half-typed key chunks); a list of remote types
+  deciding the 60 s period (an unlisted shared-storage type would get 60 s silently); raising `RLIMIT_NOFILE` at start (inherited by every child; moot without kqueue).
 - **Open:** RFC-0043's open questions (Linux unmeasured; where and how a reload lands, with the 3-way merge into
   a modified buffer as a later D-record; 3a FSEvents run loop or dispatch queue; 3b stream restarts; 3c the
   shared budget and priority; the Emacs profile without auto-revert; constants; Docker Desktop and WSL2 mounts;
