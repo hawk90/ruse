@@ -1706,27 +1706,38 @@ related:
   INV-UNDO, INV-ANCHOR, INV-QUERY-SNAPSHOT, INV-TEXT-TERMINATED, INV-POS-TYPED, INV-DOC-VIEW, #1672, #1290,
   #971, #2172.
 
-## D-084 — Open files are watched by an own kqueue/inotify backend behind a FileWatcher trait; the sweep stays the fallback and a reload waits for Normal mode · open
+## D-084 — Open files are watched by an own kqueue/inotify backend behind a FileWatcher trait; the sweep stays the fallback; a reload never lands under a pending action · open
 - **Proposed:** File buffers on local filesystems get an OS watch from an own backend behind a
-  subscription-shaped `FileWatcher` trait (`watch_file(doc, path)` now, `watch_tree(root, globs)` reserved):
-  kqueue on the file and its parent directory (macOS), inotify on the parent directory filtered by name
-  (Linux). One pump thread, a registered scheduler lane (`LaneKey::Watch`, RFC-0038 slice 6, needs slices 1
-  and 2), coalesces per subscription and delivers after 100 ms without events (1 s at most). An event only
-  asks for `persist::disk::check`; stat+hash stays the judge; the sweep (idle, focus, after Ex/shell,
-  `:checktime`) stays as the lost-event fallback, and an overflow runs it. Own saves re-arm the watch
-  (rename-over gives a new inode). Network/FUSE/9P mounts (`statfs`), Windows, and buffers past an fd/watch
-  budget (`min(256, soft limit / 4)` fds on macOS; the kernel's on Linux) are polled. W11/W12/E211 show at
-  once; an `'autoread'` reload of the focused buffer waits until its window is in Normal mode, for every
-  trigger (a recorded divergence from nvim, which reloads in Insert mode). `files.watcher`: `native` = events
-  + sweep (default), `poll` = sweep only (the rollback), `off` = explicit triggers only. No crate: DEP-WATCH
-  becomes `usage: own`.
+  subscription-shaped `FileWatcher` trait (an owner subscribes to a file reference: `watch_file` now,
+  `watch_tree` reserved; no local path or fd in the trait, so the remote agent and plugins fit): kqueue on the
+  file and its parent directory (macOS), inotify on the parent directory (Linux). One pump thread, started and
+  owned by the scheduler (`LaneKey::Watch`, RFC-0038 slice 6, needs slices 1 and 2), collects watched objects
+  and delivers one bounded batch after 100 ms without events (1 s at most). An event only asks the stat+hash
+  judge, which runs where the file is; the sweep (idle, focus, after Ex/shell, `:checktime`) stays as the
+  lost-event fallback, runs on overflow and re-arms. At most one event-triggered read per document per
+  second; past 32 MiB the hash runs on the pool. Network/FUSE/9P mounts, Windows, BSD and subscriptions past a
+  budget are polled; one budget model with a per-backend cost (kqueue fds capped at `min(256, soft limit / 4)`;
+  one inotify instance and at most 256 directory watches, the per-user pool shared with other programs; kernel
+  refusals polled); `RLIMIT_NOFILE` is not raised. W11/W12/E211 show at once. **An `'autoread'` reload of a
+  buffer waits while the focused window shows it with an action pending** (Insert/Replace, a block insert,
+  Visual/Select, an operator or count, the command line, an Emacs minibuffer), for every trigger. Justified by
+  code, not by setting defaults: a reload clamps the cursor and the Insert-session positions instead of carrying
+  them, so a pending block insert replicates into lines never selected and Insert's `CTRL-U`/`CTRL-W`/`<BS>`
+  stops and `'[` use stale offsets (RFC-0043 R6); this already happens today on focus gain and the idle timer,
+  so the rule ships first as a bug fix. It diverges from nvim 0.12.7 (reloads in Insert, `edit.c:430-437`),
+  recorded in `docs/parity/neovim.md`'s deliberate divergences. The Emacs profile arms watches only with
+  `editor.autoread` on (auto-revert). `files.watcher`: `native` = events + sweep (default), `poll` = sweep only
+  (the rollback), `off` = explicit triggers only. No crate: DEP-WATCH becomes `usage: own`.
 - **Rejected:** `notify` 9.0.0 now (+5-8 crates; CC0-1.0, BSL-1.0 and ISC outside `deny.toml`; 4-6
-  crate-owned threads on macOS that break INV-SCHED-1; failed at the 197th watch under the 256 soft limit);
-  polling only; events without a sweep; reloading mid-insert.
-- **Open:** RFC-0043's open questions (Linux unmeasured, fd soft limit, which buffers wait, reload
-  mid-insert, BSD, constants).
+  crate-owned threads on macOS against INV-SCHED-1; failed at the 197th watch under the 256 soft limit);
+  polling only; events without a sweep; reloading under a pending action; raising `RLIMIT_NOFILE` at start
+  (inherited by every child, helps kqueue only).
+- **Open:** RFC-0043's open questions (Linux unmeasured, which actions defer, fixed budget, the Emacs profile
+  without auto-revert, constants, virtiofs, BSD).
 - **Re-evaluate:** when a directory-watching consumer is scheduled (LSP `didChangeWatchedFiles`, a file
-  tree, remote): its own RFC, `notify` measured again; when ruse owns its tty reader (RFC-0030, unmerged) (fold the pump into the loop's poll);
-  when Windows is scheduled.
+  tree, a search index, the remote agent's tree): its own RFC, `notify` measured again; when remote watching
+  (#668) is designed; when ruse owns its tty reader (RFC-0030, unmerged; fold the pump into the loop's poll);
+  when Windows or BSD is scheduled.
 - Refs: [RFC-0043](../docs/rfc/proposed/RFC-0043-open-file-watcher.md), D-034, D-039, D-064, D-079, D-081,
-  RFC-0017, RFC-0038, DEP-WATCH, CAP-WATCHER, XPLAT-005, INV-SCHED-1, INV-FAIL-BOUNDED, #1012, #2217, #2219.
+  D-082, RFC-0038, RFC-0003, F-008, F-017, DEP-WATCH, CAP-WATCHER, XPLAT-005, PERSIST-001, INV-SCHED-1,
+  INV-FAIL-BOUNDED, INV-CAP-DEGRADE, #1012, #668, #2204, #2217, #2219, #2220.
