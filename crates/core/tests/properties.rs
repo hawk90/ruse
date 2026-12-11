@@ -308,7 +308,7 @@ proptest! {
         raw in prop::collection::vec(edit(), 0..5),
         wrong_base in any::<bool>(),
     ) {
-        let mut doc = Document::new(DocumentId(1), init);
+        let mut doc = Document::new(DocumentId::FIRST, init);
         let Ok(list) = EditList::new(raw) else { return Ok(()); };
         let in_range = list.check_bounds(doc.len()).is_ok();
 
@@ -351,7 +351,7 @@ proptest! {
         specs in prop::collection::vec((0usize..40, bias(), policy()), 0..6),
         raw in prop::collection::vec(edit(), 0..4),
     ) {
-        let mut doc = Document::new(DocumentId(1), init);
+        let mut doc = Document::new(DocumentId::FIRST, init);
         let ids: Vec<_> = specs
             .into_iter()
             .map(|(off, b, p)| doc.create_anchor(BytePos(off.min(doc.len())), b, p))
@@ -408,7 +408,7 @@ proptest! {
         specs in prop::collection::vec((0usize..45, track()), 0..30),
         txns in prop::collection::vec(prop::collection::vec(lined_edit(), 0..5), 1..5),
     ) {
-        let mut doc = Document::new(DocumentId(1), init);
+        let mut doc = Document::new(DocumentId::FIRST, init);
         let mut want: Vec<(AnchorId, usize, Track, bool)> = specs
             .into_iter()
             .map(|(off, t)| {
@@ -666,7 +666,7 @@ proptest! {
         limits in undo_limits(),
         ops in prop::collection::vec(undo_op(), 0..80),
     ) {
-        let mut doc = Document::new(DocumentId(1), init.clone());
+        let mut doc = Document::new(DocumentId::FIRST, init.clone());
         doc.set_undo_limits(limits);
         let mut texts = std::collections::HashMap::new();
         texts.insert(doc.history().current_seq(), init);
@@ -782,7 +782,7 @@ proptest! {
         init in lined(),
         ops in prop::collection::vec(snap_op(), 0..40),
     ) {
-        let mut doc = Document::new(DocumentId(7), init);
+        let mut doc = Document::new(DocumentId::FIRST, init);
         let mut held = vec![(doc.snapshot(), doc.revision(), doc.bytes().to_vec())];
         for op in &ops {
             match op {
@@ -809,7 +809,7 @@ proptest! {
                 }
             }
             for (snap, rev, text) in &held {
-                prop_assert_eq!(snap.id(), DocumentId(7));
+                prop_assert_eq!(snap.id(), DocumentId::FIRST);
                 prop_assert_eq!(snap.revision(), *rev);
                 prop_assert_eq!(snap.bytes(), text.as_slice());
                 let want = scanned_starts(text);

@@ -716,44 +716,61 @@ items:
     acceptance:
       - Every ID type declares its scope
     evidence:
-      - docs/design/view-window-workspace.md
+      - crates/core/src/document.rs::DocumentId
+      - crates/core/src/workspace/mod.rs::ViewId
+      - crates/core/src/anchor.rs::AnchorId
+      - crates/core/src/pos.rs::Revision
+      - crates/core/src/undo.rs::MonotonicSeq
+      - docs/rfc/accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md
     legacy_ids:
       - DR-ID-1
     source:
       - design-requirements.md §7 IDs, Generations, Time
-    notes: Scope chain described in the design doc; ID types in code (ViewId, DocumentId, AnchorId) don't declare scope.
+    notes: 'The core id types declare their scope in their doc comments (RFC-0040 R1 scope table, D-081 slice 4, #973):
+      DocumentId and ViewId session, AnchorId one document''s store, Revision one DocumentId, MonotonicSeq one
+      history. Partial: the frontend''s own ids (LSP request ids, journal record seq, remote ids) are not audited,
+      WindowId does not exist yet (#2079), and AnchorNs and Cause come with RFC-0040 slices 6 and 7.'
   - id: ID-002
     title: Reusable slot IDs carry a generation
     area: id
     priority: P1
-    status: partial
+    status: done
     acceptance:
       - Anchor handles are generation-checked
-      - Workspace/view slot IDs are generation-checked
+      - Workspace/view IDs are never reused or generation-checked (D-081)
     evidence:
       - crates/core/src/anchor.rs::AnchorId
       - crates/core/src/anchor.rs::stale_id_is_not_resolvable
+      - crates/core/src/workspace/tests/buffers_tests.rs::an_anchor_id_from_before_a_replace_never_resolves_after_it
+      - crates/core/src/workspace/tests/buffers_tests.rs::a_buffer_number_names_only_a_live_buffer_and_is_never_reused
+      - crates/core/src/workspace/mod.rs::assert_invariants
     legacy_ids:
       - DR-ID-2
     source:
       - design-requirements.md §7 IDs, Generations, Time
-    notes: 'AnchorId is generational; ViewId/DocumentId are bare indexes (workspace/mod.rs: generational validation is post-MVP).'
+    notes: 'The only reusable slot ids are anchors: AnchorId is generational, and its generations survive
+      Document::replacing (#2198). DocumentId and ViewId are never reused (D-081 reworded the acceptance from
+      "generation-checked"), with private fields, so a retired one resolves to None and a frontend gets one only from the
+      workspace (DocumentId::FIRST aside, #973). The arenas keep None holes until RFC-0040 slice 5 (#2186), a memory cost, not a reuse.'
   - id: ID-003
     title: Process-local IDs never persisted in external protocols
     area: id
     priority: P0
-    status: partial
+    status: done
     acceptance:
       - No process-local ID crosses a protocol or persisted format
     evidence:
+      - apps/tui/tests/no_process_ids.rs::no_protocol_or_persisted_format_code_names_a_process_local_id
       - apps/tui/src/remote/protocol.rs
       - crates/core/src/trace.rs
     legacy_ids:
       - DR-ID-3
     source:
       - design-requirements.md §7 IDs, Generations, Time
-    notes: 'Holds today: traces store commands + a content hash, the remote protocol uses paths. Not checked by any test or
-      lint.'
+    notes: 'The no-process-ids scan (RFC-0040 R1, #973) fails if apps/tui/src/persist, lsp or remote (outside tests) or
+      crates/core/src/trace.rs names DocumentId, ViewId, AnchorId, AnchorNs or Cause: traces store commands and a
+      content hash, the remote protocol and LSP use paths and URIs. RJ01 records carry Revision and MonotonicSeq,
+      which are scoped to one journal (D-064), not process-local.'
   - id: ID-004
     title: Monotonic sequence for ordering; display time separate from timeout time
     area: id

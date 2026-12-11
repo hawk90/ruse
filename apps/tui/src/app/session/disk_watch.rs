@@ -61,7 +61,7 @@ impl Session {
         self.watch_config();
         let focused = self.ed.ws.focused_buffer();
         let mut ids: Vec<DocumentId> = self.ed.files.keys().copied().collect();
-        ids.sort_by_key(|id| (*id != focused, id.0));
+        ids.sort_by_key(|id| (*id != focused, id.number()));
         let mut first = None;
         for id in ids {
             let Some(bf) = self.ed.files.get(&id) else {
@@ -237,7 +237,7 @@ pub(super) fn journal_health(
     };
     let now = std::time::Instant::now();
     let mut ids: Vec<DocumentId> = files.keys().copied().collect();
-    ids.sort_by_key(|id| id.0);
+    ids.sort_by_key(|id| id.number());
     let buffers = ids
         .into_iter()
         .filter_map(|id| {

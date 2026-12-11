@@ -47,11 +47,11 @@ related:
 
 | | done | partial | todo | total |
 |---|---|---|---|---|
-| P0 | 6 | 8 | 0 | 14 |
-| P1 | 13 | 32 | 2 | 47 |
+| P0 | 7 | 7 | 0 | 14 |
+| P1 | 14 | 31 | 2 | 47 |
 | P2 | 10 | 29 | 8 | 47 |
 | P3 | 0 | 2 | 1 | 3 |
-| **all** | **29** | **71** | **11** | **111** |
+| **all** | **31** | **69** | **11** | **111** |
 
 Most requirements are *partial*: designed in `docs/design/`, `spec/` or an RFC, but not yet implemented or
 enforced. The done set is concentrated in spec discipline (§1), determinism/replay (§4), and product scope

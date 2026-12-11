@@ -2,7 +2,7 @@ use super::*;
 use crate::folds::tests::f;
 
 fn doc(text: &str) -> Document {
-    Document::new(ruse_core::DocumentId(1), text.as_bytes().to_vec())
+    Document::new(ruse_core::DocumentId::FIRST, text.as_bytes().to_vec())
 }
 
 /// Apply one edit at `pos` deleting `del` bytes and inserting `ins`.

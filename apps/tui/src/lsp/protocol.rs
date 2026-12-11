@@ -453,7 +453,7 @@ mod tests {
             }]
         });
         let params: PublishDiagnosticsParams = serde_json::from_value(raw).unwrap();
-        let snap = ruse_core::Document::new(ruse_core::DocumentId(1), &bytes[..]).snapshot();
+        let snap = ruse_core::Document::new(ruse_core::DocumentId::FIRST, &bytes[..]).snapshot();
         let diags = to_diags(&snap, &params);
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].severity, Severity::Error);
@@ -677,7 +677,7 @@ mod tests {
             }]
         });
         let params: PublishDiagnosticsParams = serde_json::from_value(raw).unwrap();
-        let snap = ruse_core::Document::new(ruse_core::DocumentId(1), "x").snapshot();
+        let snap = ruse_core::Document::new(ruse_core::DocumentId::FIRST, "x").snapshot();
         assert_eq!(to_diags(&snap, &params)[0].severity, Severity::Error);
     }
 }

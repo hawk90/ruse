@@ -11,7 +11,7 @@ pub(super) fn scratch(tag: &str) -> (Journals, crate::TestDir) {
 }
 
 pub(super) fn opened(text: &[u8]) -> Document {
-    let mut d = Document::new(DocumentId(1), text.to_vec());
+    let mut d = Document::new(DocumentId::FIRST, text.to_vec());
     d.mark_saved();
     d
 }

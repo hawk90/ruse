@@ -116,7 +116,7 @@ impl Session {
         } else {
             // Its file entry, highlighter and journal go with the lifecycle drain (RFC-0040 R3).
             ws.remove_buffer(id);
-            status.info(format!("buffer {} deleted", id.0));
+            status.info(format!("buffer {} deleted", id.number()));
         }
     }
 

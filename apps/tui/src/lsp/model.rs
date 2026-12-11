@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn line_starts_maps_like_the_single_call() {
         let b = &[b"x\xff\n".as_slice(), "😀 y\n\nlast".as_bytes()].concat();
-        let snap = ruse_core::Document::new(ruse_core::DocumentId(1), b.clone()).snapshot();
+        let snap = ruse_core::Document::new(ruse_core::DocumentId::FIRST, b.clone()).snapshot();
         let idx = LineStarts::new(&snap);
         for line in 0..6 {
             for ch in 0..8 {
@@ -274,7 +274,7 @@ mod tests {
                 0..48,
             )
         ) {
-            let snap = ruse_core::Document::new(ruse_core::DocumentId(1), b.clone()).snapshot();
+            let snap = ruse_core::Document::new(ruse_core::DocumentId::FIRST, b.clone()).snapshot();
             let idx = LineStarts::new(&snap);
             for at in unit_boundaries(&b) {
                 let lossy = String::from_utf8_lossy(&b[..at]);

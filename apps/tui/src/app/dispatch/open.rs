@@ -28,7 +28,7 @@ pub(crate) fn buffer_for_path(files: &Files, path: &Path) -> Option<DocumentId> 
         .iter()
         .filter(|(_, bf)| canon(&bf.path) == target)
         .map(|(id, _)| *id)
-        .min_by_key(|id| id.0)
+        .min_by_key(|id| id.number())
 }
 
 /// Open `file` and focus it, register its file identity + highlighter, and return a status line. Shared

@@ -1,7 +1,13 @@
 use super::*;
 
+/// Buffer number `n`, issued the only way outside the core can: by a workspace.
 fn doc(n: u64) -> DocumentId {
-    DocumentId(n)
+    let mut ws = ruse_core::Workspace::new("");
+    let mut id = DocumentId::FIRST;
+    while id.number() < n {
+        id = ws.add_buffer("", None);
+    }
+    id
 }
 
 /// A scheduler in `mode` with `n` terminal lanes (docs 1..=n) and their pumps.
@@ -96,7 +102,7 @@ fn a_pass_visits_every_ingest_lane_from_the_cursor() {
     for pass in 0..2 {
         seen.clear();
         assert!(s.ingest(&mut || Duration::ZERO, &mut |key| {
-            let LaneKey::Pty(DocumentId(i)) = key;
+            let i = key.owner().number();
             seen.push(i);
             let n = &mut left[usize::try_from(i - 1).unwrap()];
             if *n == 0 {

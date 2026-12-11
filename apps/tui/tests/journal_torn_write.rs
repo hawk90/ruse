@@ -39,7 +39,7 @@ fn insert(d: &mut Document, at: usize, s: &str) {
 /// A journal written by the real writer in two syncs: "disk\n" → "1disk\n" (first sync) → "21disk\n"
 /// (second). Returns the journal's path, its bytes, and where the second sync's records begin.
 fn two_syncs(j: &Journals, file: &std::path::Path) -> (PathBuf, Vec<u8>, usize) {
-    let mut d = Document::new(DocumentId(1), b"disk\n".to_vec());
+    let mut d = Document::new(DocumentId::FIRST, b"disk\n".to_vec());
     d.mark_saved();
     let mut w = Writer::new(j, file, FileFormat::default());
     w.absorb(&mut d, FileFormat::default(), Instant::now());

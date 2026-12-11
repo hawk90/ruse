@@ -15,7 +15,7 @@ impl Workspace {
             .expect("focused doc live")
             .bytes();
         let lines = crate::pos::count_newlines(b) + usize::from(b.last() != Some(&b'\n'));
-        let view = self.views[vid.0].as_mut().expect("focused view live");
+        let view = self.views[vid.slot()].as_mut().expect("focused view live");
         let line = match range {
             SubRange::CurrentLine => crate::pos::raw::line_of(b, view.cursor().0),
             SubRange::WholeFile => lines.saturating_sub(1),
@@ -177,7 +177,7 @@ impl Workspace {
     /// `'cindent'`. Insert mode then takes no typeahead run, as nvim's `cindent_on()`.
     pub fn set_indenter(&mut self, on: bool) {
         let vid = self.windows[self.focus].view;
-        if let Some(view) = self.views[vid.0].as_mut() {
+        if let Some(view) = self.views[vid.slot()].as_mut() {
             view.set_indenter(on);
         }
     }

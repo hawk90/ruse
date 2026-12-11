@@ -186,8 +186,8 @@ Ownership is partitioned one-fact-one-owner, extending
 /// Never reused in the session (D-081); counts from 1000 like `win_getid()`, added with its first consumer (#2079).
 pub struct WindowId(NonZeroU32);
 /// A presentation of one Document. Belongs to at most one Window at a time (may be detached/hidden).
-/// Never reused in the session (D-081).
-pub struct ViewId(u32);
+/// Never reused in the session, counts from 1, private field (D-081).
+pub struct ViewId(NonZeroU64);
 // DocumentId is defined by RFC-0008; we only hold it.
 
 pub struct View {
@@ -846,9 +846,9 @@ projection keyed by the focused/hosted `DocumentId`, not a separate store.
 
 ## Migration strategy
 
-`DocumentId` and `ViewId` (plain indexes), view-local state, the flat layout, multi-view of one buffer and the
-buffer list are in place. `WindowId` is not (#2079); ids are never reused, not generation-checked, and their privacy and scopes are
-D-081's slice 4 (#973). Order for the rest, respecting `depends_on` (C-VIEW → C-RENDER, C-ANCHOR; C-WORKSPACE → C-DOCUMENT,
+`DocumentId` and `ViewId` (never-reused, private-field ids with declared scopes, D-081 slice 4, #973), view-local
+state, the flat layout, multi-view of one buffer and the buffer list are in place. `WindowId` is not (#2079); ids are
+never reused, not generation-checked. Order for the rest, respecting `depends_on` (C-VIEW → C-RENDER, C-ANCHOR; C-WORKSPACE → C-DOCUMENT,
 C-VIEW): the split tree + solve + full `C-w` surface + tabs; the lifecycle/leak model (§3) with scheduler task
 cancellation; kinds + interactive write-back (§5); narrowing (§6); overlays (§7); multi-root, session
 save/restore, settings scope (§8). Session and settings formats are versioned from v1 (INV-ADDITIVE) so

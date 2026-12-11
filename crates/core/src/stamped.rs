@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn latest_orders_by_base_then_request_and_across_documents_by_request() {
-        let (a, b) = (DocumentId(1), DocumentId(2));
+        let (a, b) = (DocumentId::numbered(1), DocumentId::numbered(2));
         let mut l = Latest::default();
         assert!(l.admit(&Stamped::new(a, Revision(3), ()), 5));
         assert!(!l.admit(&Stamped::new(a, Revision(2), ()), 9), "lower base");

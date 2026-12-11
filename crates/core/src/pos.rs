@@ -14,6 +14,10 @@ use crate::cells::Tabs;
 /// Opaque and comparable; it is **not** a wall clock and **not** a tree position. *Every* apply —
 /// including an undo's inverse — increases it (persistence-and-recovery §1), so "is the buffer
 /// modified?" is answered by undo-node identity, never by comparing revision magnitudes.
+///
+/// **Scope: one [`DocumentId`](crate::DocumentId)**: never reused, and it continues across
+/// `Document::replacing`, so `(id, revision)` names one text for the whole session (RFC-0040 R1). It
+/// appears in RJ01 records, scoped there to one journal (D-064).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Revision(pub u64);
 

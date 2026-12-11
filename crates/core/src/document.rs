@@ -7,6 +7,7 @@
 //! *navigate* the undo tree, re-applying stored inverse/forward edits as new revisions without creating
 //! new undo nodes (persistence §7).
 
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use std::collections::HashMap;
@@ -23,9 +24,44 @@ use crate::transaction::{GroupHint, Transaction, TransactionOrigin};
 use crate::undo::{MonotonicSeq, UndoHistory, UndoLimits, UndoStep};
 use crate::undo_cursor::{self, UndoCursor};
 
-/// A typed, generation-free document handle (INV-HANDLE). Process-unique id per open document.
+/// A buffer handle (INV-HANDLE, D-081). **Scope: session.** Ids count from 1 and are never reused within
+/// a process (nvim's buffer numbers, B1), so a retired id resolves to `None`, never to another buffer;
+/// no generation is needed. The number is what the user sees and types (`:ls`, `:b N`, E86): read it
+/// with [`DocumentId::number`], look a typed one up with [`Workspace::buffer`](crate::Workspace::buffer).
+/// The field is private: only the workspace issues ids. **Never persisted or sent** (ID-003): the
+/// journal, trace, LSP and remote protocols name a buffer by its path (the `no_process_ids` scan).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct DocumentId(pub u64);
+pub struct DocumentId(NonZeroU64);
+
+impl DocumentId {
+    /// The id of a workspace's first buffer, and of an [`EditorState`](crate::EditorState)'s or any
+    /// stand-alone Document's. Every session issues it, so naming it forges nothing.
+    pub const FIRST: DocumentId = DocumentId(NonZeroU64::MIN);
+
+    /// The buffer number the user sees and types (`:ls`, `:b N`): 1 for the first buffer.
+    #[must_use]
+    pub fn number(self) -> u64 {
+        self.0.get()
+    }
+
+    /// Buffer number `n` as an id, whether or not it was issued: for the core's tests (a stale or
+    /// never-issued id). Outside the core a typed number goes through `Workspace::buffer`.
+    #[cfg(test)]
+    pub(crate) fn numbered(n: u64) -> DocumentId {
+        DocumentId(NonZeroU64::new(n).expect("buffer numbers start at 1"))
+    }
+
+    /// The id held by arena slot `slot` (0-based): the workspace issues `slot + 1`.
+    pub(crate) fn from_slot(slot: usize) -> DocumentId {
+        let n = u64::try_from(slot).map_or(u64::MAX, |s| s.saturating_add(1));
+        DocumentId(NonZeroU64::new(n).expect("slot + 1 is non-zero"))
+    }
+
+    /// The 0-based arena slot of this id.
+    pub(crate) fn slot(self) -> usize {
+        usize::try_from(self.0.get() - 1).unwrap_or(usize::MAX)
+    }
+}
 
 /// What kind of buffer a Document is (RFC-0040 R4, D-081, INV-BUFFER-KIND), by nvim's `'buftype'` names.
 /// More variants (`NoWrite`, `AcWrite`, `Help`, `Prompt`, `Quickfix`) come with their consumers.
@@ -1094,7 +1130,7 @@ mod text_arc_tests {
             })
             .collect();
         for text in [&b""[..], b"\n", b"a", b"a\n", b"\n\nb", &long] {
-            let mut d = Document::new(DocumentId(1), text.to_vec());
+            let mut d = Document::new(DocumentId::FIRST, text.to_vec());
             check(&d);
             let edit = EditList::new(vec![Edit::insert(BytePos(0), "x\ny\n")]).unwrap();
             d.apply(Transaction::new(
@@ -1114,7 +1150,7 @@ mod text_arc_tests {
                 .collect();
             for a in 0..=len {
                 for b in a..=len {
-                    let mut d = Document::new(DocumentId(1), text.clone());
+                    let mut d = Document::new(DocumentId::FIRST, text.clone());
                     let _ = d.line_starts();
                     let mut es = vec![Edit::replace(BytePos(a), b - a, "\nq\n")];
                     if b + 2 <= len {
@@ -1147,7 +1183,7 @@ mod text_arc_tests {
             .flat_map(|i| format!("line {i}\n").into_bytes())
             .collect();
         for changes in [1, 2, 5, MAX_CARRIED, MAX_CARRIED + 1, MAX_CARRIED + 7] {
-            let mut d = Document::new(DocumentId(1), text.clone());
+            let mut d = Document::new(DocumentId::FIRST, text.clone());
             let _ = d.line_starts();
             for i in 0..changes {
                 let at = (i * 37) % d.len();
@@ -1207,7 +1243,7 @@ mod text_arc_tests {
             ("\n\n", 2),
         ] {
             assert_eq!(
-                Document::new(DocumentId(1), text).buffer_lines(),
+                Document::new(DocumentId::FIRST, text).buffer_lines(),
                 n,
                 "{text:?}"
             );
@@ -1216,7 +1252,7 @@ mod text_arc_tests {
 
     #[test]
     fn text_arc_is_a_cheap_shared_handle() {
-        let d = Document::new(DocumentId(1), b"abc".to_vec());
+        let d = Document::new(DocumentId::FIRST, b"abc".to_vec());
         // Two handles point at the SAME allocation (a refcount bump, not a copy).
         let a = d.text_arc();
         let b = d.text_arc();
@@ -1228,7 +1264,7 @@ mod text_arc_tests {
     fn a_held_snapshot_survives_a_later_edit() {
         // The whole point: a snapshot taken before an edit keeps the OLD bytes, because a committed edit
         // builds a fresh Arc rather than mutating the shared one in place.
-        let mut d = Document::new(DocumentId(1), b"abc".to_vec());
+        let mut d = Document::new(DocumentId::FIRST, b"abc".to_vec());
         let snapshot = d.text_arc();
         d.apply(Transaction::new(
             d.revision(),
@@ -1244,7 +1280,7 @@ mod text_arc_tests {
     /// after the block the next change starts its own group again.
     #[test]
     fn an_undo_block_undoes_as_one_step() {
-        let mut d = Document::new(DocumentId(1), b"abc".to_vec());
+        let mut d = Document::new(DocumentId::FIRST, b"abc".to_vec());
         let put = |d: &mut Document, at: usize, s: &[u8]| {
             let list = EditList::new(vec![Edit::insert(BytePos(at), s.to_vec())]).unwrap();
             let txn = Transaction::new(d.revision(), list, TransactionOrigin::UserInput)
@@ -1282,7 +1318,7 @@ mod text_arc_tests {
     /// #765: an empty edit list is no undo step and does not make the buffer modified.
     #[test]
     fn an_empty_transaction_is_no_undo_step() {
-        let mut d = Document::new(DocumentId(1), b"abc".to_vec());
+        let mut d = Document::new(DocumentId::FIRST, b"abc".to_vec());
         d.mark_saved();
         let rev = d.revision();
         let empty = EditList::new(Vec::new()).unwrap();
@@ -1298,7 +1334,7 @@ mod text_arc_tests {
     /// #766: a save closes the undo group, so undoing the change made after it lands on the saved state.
     #[test]
     fn a_save_breaks_the_undo_group() {
-        let mut d = Document::new(DocumentId(1), b"abc".to_vec());
+        let mut d = Document::new(DocumentId::FIRST, b"abc".to_vec());
         put_continue(&mut d, 0, b"1");
         d.mark_saved();
         put_continue(&mut d, 0, b"2");
@@ -1311,7 +1347,7 @@ mod text_arc_tests {
     /// #678: an undo sync makes the next change its own step even when it asks to continue the group.
     #[test]
     fn an_undo_sync_starts_a_new_step() {
-        let mut d = Document::new(DocumentId(1), b"abc".to_vec());
+        let mut d = Document::new(DocumentId::FIRST, b"abc".to_vec());
         put_continue(&mut d, 0, b"1");
         put_continue(&mut d, 0, b"2");
         d.sync_undo();

@@ -33,21 +33,30 @@ impl Workspace {
     /// Whether a `DocumentId` still has a live buffer slot (for tests / retirement assertions).
     #[must_use]
     pub fn doc_is_live(&self, id: DocumentId) -> bool {
-        self.document(id).is_some() // id 0 is no buffer (#870), never a slot underflow
+        self.document(id).is_some()
+    }
+
+    /// The live buffer the user calls number `n` (`:b N`, `:ls`), or `None` when no live buffer has that
+    /// number: 0, a number never issued, or a retired buffer's (#870; Vim's E86). The only way to turn
+    /// a typed number into a [`DocumentId`] (RFC-0040 R1, D-081).
+    #[must_use]
+    pub fn buffer(&self, n: u64) -> Option<DocumentId> {
+        let slot = usize::try_from(n.checked_sub(1)?).ok()?;
+        self.docs.get(slot)?.as_ref().map(Document::id)
     }
 
     /// The document of buffer `id`, or `None` for a retired slot. Read-only, so a frontend can observe an
     /// unfocused buffer (e.g. to journal its unsaved bytes) without focusing it.
     #[must_use]
     pub fn document(&self, id: DocumentId) -> Option<&Document> {
-        let slot = (id.0 as usize).checked_sub(1)?;
+        let slot = id.slot();
         self.docs.get(slot).and_then(Option::as_ref)
     }
 
     /// The buffer `id`, mutably, or `None` if it is not live (an undo block or anchor owner that outlived
     /// a buffer switch).
     pub fn document_mut(&mut self, id: DocumentId) -> Option<&mut Document> {
-        let slot = (id.0 as usize).checked_sub(1)?;
+        let slot = id.slot();
         self.docs.get_mut(slot).and_then(Option::as_mut)
     }
 
@@ -55,7 +64,10 @@ impl Workspace {
     #[must_use]
     pub fn focused_buffer(&self) -> DocumentId {
         let vid = self.windows[self.focus].view;
-        self.views[vid.0].as_ref().expect("focused view live").doc()
+        self.views[vid.slot()]
+            .as_ref()
+            .expect("focused view live")
+            .doc()
     }
 
     /// The display name of buffer `id` (`None` for an unnamed/scratch buffer, or a retired slot).
@@ -227,7 +239,7 @@ impl Workspace {
         bytes: impl Into<Vec<u8>>,
         name: Option<String>,
     ) -> DocumentId {
-        let id = DocumentId(self.docs.len() as u64 + 1);
+        let id = DocumentId::from_slot(self.docs.len());
         // Stability §1: a duplicate DocumentId is an invariant violation, not an error.
         debug_assert!(
             self.docs.iter().flatten().all(|d| d.id() != id),
@@ -255,7 +267,7 @@ impl Workspace {
                 .any(|(i, w)| i != win && w.view == vid)
         };
         let reusable = self.views.iter().enumerate().find_map(|(i, v)| {
-            let vid = ViewId(i);
+            let vid = ViewId::from_slot(i);
             match v {
                 Some(view) if view.doc() == id && !shown_elsewhere(self, vid) => Some(vid),
                 _ => None,
@@ -266,7 +278,7 @@ impl Workspace {
             // options stay with the window across `:edit` / `:buffer`).
             let opts = self.pane(win).view.window_options().clone();
             let vid = self.push_view(id);
-            if let Some(v) = self.views[vid.0].as_mut() {
+            if let Some(v) = self.views[vid.slot()].as_mut() {
                 v.set_window_options(opts);
             }
             vid
@@ -383,15 +395,15 @@ impl Workspace {
         // `focus_buffer` does, so a `:bd` leaves no View behind (RFC-0040 P16, RFC-0037's C2).
         for i in 0..self.windows.len() {
             let vid = self.windows[i].view;
-            if self.views[vid.0].as_ref().map(View::doc) == Some(id) {
+            if self.views[vid.slot()].as_ref().map(View::doc) == Some(id) {
                 let nv = self.view_for_buffer(i, replacement);
                 self.windows[i].view = nv;
             }
         }
         // Retire every View that named `id`, then the buffer itself.
         let dead: Vec<ViewId> = (0..self.views.len())
-            .map(ViewId)
-            .filter(|v| self.views[v.0].as_ref().map(View::doc) == Some(id))
+            .map(ViewId::from_slot)
+            .filter(|v| self.views[v.slot()].as_ref().map(View::doc) == Some(id))
             .collect();
         for v in dead {
             self.retire_view(v);

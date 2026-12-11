@@ -11,6 +11,16 @@ fn opts_key(o: RegexOptions) -> OptsKey {
     (o.magic, o.ignore_case, o.smart_case)
 }
 
+/// What the cached spans were computed for: the buffer (`None` for a single-buffer caller), revision,
+/// visible range, pattern and options.
+type SpansKey = (
+    Option<DocumentId>,
+    Revision,
+    std::ops::Range<usize>,
+    String,
+    OptsKey,
+);
+
 /// Cached hlsearch / incsearch match spans for the focused pane (F-009 #1). Same shape as
 /// [`CachedHighlight`](super::CachedHighlight): keyed on `(revision, viewport, pattern, options)`, so an
 /// unchanged frame — cursor motion, a mode switch — does no work, and a scroll or a new revision
@@ -22,13 +32,7 @@ fn opts_key(o: RegexOptions) -> OptsKey {
 /// (query-and-snapshot.md §8): the key names every input the spans read.
 #[derive(Default)]
 pub struct CachedSearch {
-    key: Option<(
-        DocumentId,
-        Revision,
-        std::ops::Range<usize>,
-        String,
-        OptsKey,
-    )>,
+    key: Option<SpansKey>,
     compiled: Option<(String, OptsKey, Regex)>,
     spans: Vec<(usize, usize)>,
     /// Hits: a lookup at the same key. Misses: the spans searched again. Rebuilds: a regex compile.
@@ -44,14 +48,7 @@ impl CachedSearch {
         visible: std::ops::Range<usize>,
         pattern: &str,
     ) -> &[(usize, usize)] {
-        self.spans_in(
-            DocumentId(0),
-            rev,
-            bytes,
-            visible,
-            pattern,
-            RegexOptions::default(),
-        )
+        self.spans_keyed(None, rev, bytes, visible, pattern, RegexOptions::default())
     }
 
     /// Match spans of `pattern`, compiled with `opts`, within the `visible` byte range of buffer `doc`'s
@@ -60,6 +57,19 @@ impl CachedSearch {
     pub fn spans_in(
         &mut self,
         doc: DocumentId,
+        rev: Revision,
+        bytes: &[u8],
+        visible: std::ops::Range<usize>,
+        pattern: &str,
+        opts: RegexOptions,
+    ) -> &[(usize, usize)] {
+        self.spans_keyed(Some(doc), rev, bytes, visible, pattern, opts)
+    }
+
+    /// [`CachedSearch::spans_in`] keyed on `doc`, or on no buffer for a single-buffer caller.
+    fn spans_keyed(
+        &mut self,
+        doc: Option<DocumentId>,
         rev: Revision,
         bytes: &[u8],
         visible: std::ops::Range<usize>,
@@ -178,7 +188,7 @@ mod tests {
             ..RegexOptions::default()
         };
         let mut at = |o| {
-            s.spans_in(DocumentId(0), Revision(0), bytes, 0..7, "foo", o)
+            s.spans_keyed(None, Revision(0), bytes, 0..7, "foo", o)
                 .to_vec()
         };
         assert_eq!(at(RegexOptions::default()), [(0, 3)]);
@@ -186,11 +196,11 @@ mod tests {
         assert_eq!(at(RegexOptions::default()), [(0, 3)]);
         // Smartcase: an uppercase letter makes it case-sensitive again.
         assert_eq!(
-            s.spans_in(DocumentId(0), Revision(0), bytes, 0..7, "Foo", ic(true)),
+            s.spans_keyed(None, Revision(0), bytes, 0..7, "Foo", ic(true)),
             &[(4, 7)]
         );
         assert_eq!(
-            s.spans_in(DocumentId(0), Revision(0), bytes, 0..7, "Foo", ic(false)),
+            s.spans_keyed(None, Revision(0), bytes, 0..7, "Foo", ic(false)),
             &[(0, 3), (4, 7)]
         );
     }

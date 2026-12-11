@@ -12,7 +12,7 @@ use ruse_core::{
 };
 
 fuzz_target!(|data: &[u8]| {
-    let mut doc = Document::new(DocumentId(1), b"ab\ncd\n".to_vec());
+    let mut doc = Document::new(DocumentId::FIRST, b"ab\ncd\n".to_vec());
     let mut anchors = Vec::new();
     let mut it = data.chunks(4);
     for _ in 0..256 {

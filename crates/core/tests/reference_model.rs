@@ -232,7 +232,7 @@ proptest! {
         init in prop::collection::vec(prop_oneof![Just(b'a'), Just(b'\n'), Just(b'b')], 0..12),
         ops in prop::collection::vec(op(), 1..40),
     ) {
-        let mut doc = Document::new(DocumentId(1), init.clone());
+        let mut doc = Document::new(DocumentId::FIRST, init.clone());
         doc.mark_saved();
         let mut model = Model::new(&init);
         let mut hist = History::default();
@@ -540,7 +540,7 @@ proptest! {
         ops in prop::collection::vec(line_op(), 1..40),
     ) {
         let mut model = LineModel { lines: init, marks: Vec::new() };
-        let mut doc = Document::new(DocumentId(1), model.bytes());
+        let mut doc = Document::new(DocumentId::FIRST, model.bytes());
         let mut anchors: Vec<(usize, AnchorId)> = Vec::new();
         let mut tracked: Vec<(usize, Tracked)> = Vec::new();
         let mut done: Vec<LineStep> = Vec::new();

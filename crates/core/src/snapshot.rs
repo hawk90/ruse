@@ -185,7 +185,7 @@ mod tests {
     /// changes the next snapshot only (INV-QUERY-SNAPSHOT).
     #[test]
     fn a_snapshot_keeps_the_kind_it_was_taken_with() {
-        let mut doc = crate::Document::new(DocumentId(1), "a\n");
+        let mut doc = crate::Document::new(DocumentId::FIRST, "a\n");
         let normal = doc.snapshot();
         assert_eq!(normal.kind(), BufferKind::Normal);
         doc.set_kind(BufferKind::NoFile);

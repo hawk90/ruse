@@ -19,7 +19,7 @@ fn source(lines: usize) -> Vec<u8> {
 
 /// `n` lines whose line starts were built, then one 1-byte insert mid-file: the next read carries them.
 fn edited(n: usize) -> Document {
-    let mut d = Document::new(DocumentId(1), source(n));
+    let mut d = Document::new(DocumentId::FIRST, source(n));
     let _ = d.line_starts();
     let list = EditList::new(vec![Edit::insert(BytePos(d.len() / 2), "x")]).expect("one edit");
     d.apply(Transaction::new(
@@ -34,7 +34,7 @@ fn edited(n: usize) -> Document {
 fn bench_line_index(c: &mut Criterion) {
     let mut g = c.benchmark_group("line_index");
     for &n in &[1_000usize, 10_000, 100_000] {
-        let doc = Document::new(DocumentId(1), source(n));
+        let doc = Document::new(DocumentId::FIRST, source(n));
         let idx = LineIndex::of(&doc);
         let end = doc.len();
 
@@ -53,7 +53,7 @@ fn bench_line_index(c: &mut Criterion) {
         // With no line starts built before the change (two transactions between frames): a full scan.
         g.bench_with_input(BenchmarkId::new("scan", n), &n, |b, &n| {
             b.iter_batched_ref(
-                || Document::new(DocumentId(1), source(n)),
+                || Document::new(DocumentId::FIRST, source(n)),
                 |d| LineIndex::of(d),
                 BatchSize::LargeInput,
             )
@@ -61,7 +61,7 @@ fn bench_line_index(c: &mut Criterion) {
     }
     // A second snapshot at one revision, from 1 KB to 4 MB: flat.
     for (name, lines) in [("1kb", 25usize), ("64kb", 1_600), ("4mb", 100_000)] {
-        let doc = Document::new(DocumentId(1), source(lines));
+        let doc = Document::new(DocumentId::FIRST, source(lines));
         let _ = doc.snapshot();
         g.bench_function(BenchmarkId::new("snapshot", name), |b| {
             b.iter(|| doc.snapshot())

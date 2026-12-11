@@ -76,6 +76,30 @@ fn nohidden_refuses_to_leave_a_changed_buffer() {
     assert_eq!(h.status(), "E445: Other window contains changes");
 }
 
+/// RFC-0040 R1 (#973): `:b N` goes through `Workspace::buffer` now that a `DocumentId` cannot be built
+/// from a typed number; switching and E86 are unchanged. Buffer numbers are never reused (nvim B1).
+#[test]
+fn b_n_switches_to_a_live_buffer_and_e86_names_any_other_number() {
+    let h = vim(":enew<CR>itwo<Esc>:b1<CR>");
+    assert_eq!(h.text(), "one\n");
+    let h = vim(":enew<CR>itwo<Esc>:b1<CR>:b 2<CR>");
+    assert_eq!(h.text(), "two\n");
+    // A number never issued; a wiped buffer's; the same once a newer buffer (3) exists.
+    for (keys, n, stays) in [
+        (":b 9<CR>", 9, "one\n"),
+        (":enew<CR>:bd<CR>:b2<CR>", 2, "one\n"),
+        (":enew<CR>:bd<CR>:enew<CR>:b2<CR>", 2, ""),
+    ] {
+        let h = vim(keys);
+        assert_eq!(
+            h.status(),
+            format!("E86: buffer {n} does not exist"),
+            "{keys}"
+        );
+        assert_eq!(h.text(), stays, "{keys}");
+    }
+}
+
 #[test]
 fn confirm_asks_and_the_answer_decides() {
     let prompt = "Save changes to \"Untitled\"? [Y]es, (N)o, (C)ancel: ";
