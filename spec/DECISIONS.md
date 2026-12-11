@@ -1735,9 +1735,13 @@ related:
   changed; marginal cost first; stat on promotion, demote lazily); caps FSEvents 4,096 paths, inotify 256
   directories; `RLIMIT_NOFILE` is not raised; macOS polls non-`MNT_LOCAL` and FUSE mounts; Linux watches every
   non-pseudo filesystem, the remote-type list for status only; `files.exclude` does not apply to open files. A
-  watch is armed only when something acts on its event promptly: the Emacs profile with auto-revert off arms
-  no buffer watch, while its config subscriptions still arm (the pump runs for them alone rather than a 4 s
-  config poll). W11/W12/E211 show at once. **An `'autoread'` reload lands at the check, in any mode, with no
+  watch is armed only when something acts on its event promptly: under the Emacs profile with auto-revert off
+  buffers are armed notify-only (an event updates the disk state and `[disk changed]`, never reloads or
+  announces), with a 60 s sweep for any that cannot be watched, so an idle Emacs session never wakes every 4 s
+  (real Emacs runs no timer there; its visit, save and first-edit checks stay the guard); the config
+  subscriptions arm in every profile. FSEvents overflow flags sweep only the subscriptions under the flagged
+  path (a build under a watched ancestor sweeps nothing else), at most once per 2 s. A symlinked config file's
+  target stays unwatched (#2231). W11/W12/E211 show at once. **An `'autoread'` reload lands at the check, in any mode, with no
   input-quiet gate, as one transaction of per-hunk edits** (bounded Myers, `persist/diff.rs`; the head/tail edit
   as fallback); it carries **every View's** (shown or hidden) marks, change list, jumplist, cursor, first visible line,
   Visual anchor, Emacs mark and Insert-session positions through each hunk (today only the focused View's

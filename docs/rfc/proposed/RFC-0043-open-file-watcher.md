@@ -14,7 +14,7 @@ summary: >
   lands: at the check with no input-quiet gate, as one transaction of per-hunk edits that carries the cursor,
   the viewport and the Insert positions, highlighted, with a warning when the first edit overlaps it, and
   deferred only while a state it cannot carry is pending. Today's reload breaks those states, so that slice
-  ships first as a bug fix. Revision 8 is current (see Changes since review).
+  ships first as a bug fix. Revision 9 is current (see Changes since review).
 audience: [maintainers, contributors, llm-agents]
 status: proposed
 related:
@@ -46,7 +46,7 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed. Revision 8, after six independent reviews, the maintainer's direction of 2026-12-11
+- **Status:** proposed. Revision 9, after seven independent reviews, the maintainer's direction of 2026-12-11
   and three deep-dive studies on Q2 and Q3 ([§ Changes since review](#changes-since-review)). The backend choice is **decided** (#1012,
   "double-check and go with the recommendation"); this RFC records it and specifies the design. What is
   still open is in [§ Open questions](#open-questions).
@@ -306,15 +306,21 @@ degraded status". The design fits as follows:
 **When a watch is armed: when something acts on its event promptly.** That is the rule, not a profile
 exception. The Vim and Native profiles act on every event (W11, W12, E211, `'autoread'`), so they arm for every
 file buffer R5's priority allows, `'autoread'` off included: W11 is a non-blocking warning, and an earlier one
-helps. The Emacs profile with `editor.autoread` off (auto-revert off) acts on no buffer's event between
-commands, so it arms **no buffer watch**, as Emacs, which uses neither a watch nor a timer there
-(`autorevert.el:615-688`) and stats synchronously at three points: the first edit (`insdel.c:2169-2174`,
+helps. The Emacs profile with `editor.autoread` off (auto-revert off) reloads nothing and says nothing between
+commands, but ruse still shows the buffer's disk state (`[disk changed]`, and E211 when the file is gone), so it
+arms its buffers in a **notify-only** mode: an event updates the disk state and the indicator and never reloads
+or announces. That needs no extra thread (the pump runs for config anyway, below) and no idle wake-up, where
+keeping the indicator current by a 4 s sweep would wake an idle Emacs session every 4 s; real Emacs runs no
+watch and no timer there (`autorevert.el:615-688`), so notify-only does better than vanilla without acting
+differently. Emacs stats synchronously at three points: the first edit (`insdel.c:2169-2174`,
 `filelock.c:601-608`), a re-visit (`files.el:2617`) and a save (`files.el:6108`). ruse already does the last two
 (`emacs_files/visit.rs:149`, `disk::conflicts`); the first-edit prompt (#2225) needs a synchronous stat at the
-first edit whatever the watcher does. The sweep keeps `[disk changed]` and the visit message current (Q4).
+first edit whatever the watcher does: those three checks stay the real guard, and the watch only keeps the
+indicator fresh. A notify-only buffer that cannot be watched natively (a polled mount, past the budget) is
+swept every **60 s**, not 4 s (R5), for the same reason (Q4).
 **The config subscriptions are not auto-revert**: they are ruse's own config service (#1152), act at once (a
-config reload), and arm in every profile, so under `files.watcher = native` the pump runs for them alone in an
-Emacs session with auto-revert off. That is one parked thread instead of a 4 s idle wake-up for config, which
+config reload), and arm in every profile, so under `files.watcher = native` the pump runs in an Emacs session with
+auto-revert off even with no file open. That is one parked thread instead of a 4 s idle wake-up for config, which
 would bring back the wake-ups R5 removes; a 4 s config poll is therefore not the Emacs steady state.
 With `editor.autoread` on, Emacs arms and the reload follows R6's per-profile predicate. That predicate reads
 no core `Mode`: an Emacs session sits in core `Mode::Insert` for good after its first printable key
@@ -425,8 +431,11 @@ pub(crate) enum Notice { Check(WatchOwner), Sweep(SweepCause /* Overflow | PumpE
 ```
 
 Implementations: `Native` (the OS backend of the target), `Fake` (tests), later `Agent` (remote). Under
-`poll`/`off`, on a target without a backend, or under the Emacs profile with `editor.autoread` off,
-`watch_file` returns `Polled(Setting|Platform)` and nothing runs. Buffer subscriptions are made where a
+`poll`/`off` or on a target without a backend, `watch_file` returns `Polled(Setting|Platform)` and no
+buffer watch runs (the config subscriptions follow their own rule, below). Under the Emacs profile with
+`editor.autoread` off a buffer subscription is armed **notify-only** (Fit 2): `watch_file` takes a
+`Mode { Act, NotifyOnly }`, and a `Check` for a notify-only owner runs the judge and updates the disk state and
+`[disk changed]`, never the reload or a message. Buffer subscriptions are made where a
 buffer's file is first read (`disk::saw`'s callers: open, `:e`, `:e!`, `:sav`, `:file`), re-armed after every
 own save, and dropped on `Lifecycle::BufferWiped` (`app/session/lifecycle.rs:17`) and on a path change. Only
 buffers shown in a window are armed first (R5). Only regular files are armed (`S_ISREG` after resolving
@@ -454,6 +463,9 @@ child path below it:
   missed one is the sweep's (R5).
 - **The path exists:** the subscription still watches its parent directory (it may be replaced by a rename),
   which also covers the `.ruse` directory itself.
+- **Out of scope: a symlinked config file.** `Stamp::of` stats with `symlink_metadata` (`config/reload.rs:49`),
+  so an edit to a symlinked config file's target is not seen today, and this RFC keeps that (it watches the
+  link's directory). Tracked as #2231.
 
 **`files.exclude` does not apply to open files.** Its globs (`.git`, `node_modules`, `target`,
 `config-schema.yaml:175`) hide paths from the tree, search and directory watching, where a match saves work
@@ -505,8 +517,14 @@ scheduled on the run loop of the pump thread (`spawn_pump`, R5); the pump stops 
   re-runs R4 and checks every subscription; its kqueue fd joins the pump's run loop as a `CFFileDescriptor`
   source [reasoned, **unprobed**; see the FFI paragraph]. A path watch survives a remount. **Not tested:** SMB, NFS, macFUSE,
   `KernelDropped`; R4 polls the first three.
-- Overflow: a stalled callback during 60,000 creations produced `UserDropped | MustScanSubDirs` (0x3). Any of
-  `MustScanSubDirs`, `UserDropped`, `KernelDropped`, `RootChanged` maps to `Notice::Sweep(Overflow)`.
+- Overflow: a stalled callback during 60,000 creations produced `UserDropped | MustScanSubDirs` (0x3). These
+  flags come with the path under which events were lost. As a config subscription can watch a broad ancestor
+  (the workspace root while `.ruse/` is absent, or `$HOME`), a `cargo build` under it must not force full
+  sweeps: a `MustScanSubDirs` or `UserDropped` event becomes a sweep of **only the subscriptions whose watched
+  path (file or ancestor) lies under the flagged path**, and none if no subscription does (`target/debug`
+  never matches `.ruse/config.toml`); `KernelDropped` and `RootChanged` sweep everything. Overflow sweeps are
+  rate-limited to one per 2 s: flags arriving meanwhile merge (the union of flagged paths, a sticky "all" bit)
+  into the next one.
 - Threads: run-loop scheduling costs one own thread (the pump) plus one parked OS work-queue thread that
   CoreServices starts; scheduling on a run loop is deprecated since macOS 13 but works. A dispatch queue
   (`FSEventStreamSetDispatchQueue`) needs no own thread and one OS thread (Q3a).
@@ -645,9 +663,10 @@ once, which covers correctness whatever the replay shows. An unsubscribe does no
 token (ignored) until the next restart for another reason. A burst of opens (`:args **/*.rs`) costs one
 restart per loop pass, not per file.
 
-**Overflow.** `IN_Q_OVERFLOW`, an FSEvents dropped or must-rescan flag, `ERROR_NOTIFY_ENUM_DIR`, a
-read or `kevent` error, or the pump exiting → `Notice::Sweep`: the loop runs the per-document check over every
-file buffer, and the sweep's re-arm (R3).
+**Overflow.** `IN_Q_OVERFLOW`, an FSEvents dropped or must-rescan flag (scoped to the subscriptions under its
+path, R2), `ERROR_NOTIFY_ENUM_DIR`, a read or `kevent` error, or the pump exiting → `Notice::Sweep`: the loop
+runs the per-subscription check over the affected subscriptions (all, unless scoped), and the sweep's re-arm
+(R3). Overflow sweeps run at most once per 2 s; later causes merge into the pending one.
 
 **Sweep periods** [code: `disk_watch.rs:142-150`, `:211-219`; `persist/journal.rs:58`]. Today one idle sweep
 runs 4 s (`journal::IDLE`) after the last key and after the last check, so **an idle editor wakes every 4 s for
@@ -655,7 +674,9 @@ as long as it is idle**, and a user typing without a 4 s pause gets no sweep at 
 
 - **decouples** the sweep from `journal::IDLE` (a journal constant, not a disk one) into its own constants;
 - gives each subscription a period: a rare **safety sweep of 60 s** while natively watched on a filesystem
-  known to be local (R4); **4 s** otherwise (polled, or watched on any other type). Emacs does not do this by
+  known to be local (R4); **4 s** otherwise (polled, or watched on any other type); **60 s in every case for a
+  notify-only subscription** (Emacs, auto-revert off, Fit 2), where nothing acts promptly on the result and the
+  visit, save and first-edit checks are the guard. Emacs does not do this by
   default: `auto-revert-avoid-polling` is nil (`autorevert.el:313-325`), so Emacs polls every 5 s on top of
   notification unless the user opts in; the 60 s period is ruse's choice, made because the watch is trusted only
   where the filesystem is known local and every overflow already triggers a sweep. The sweep runs when the
@@ -987,7 +1008,7 @@ the hook point for `FileChangedShell`/`FileChangedShellPost` when ruse has autoc
 
 | Value | OS watch | Idle sweep | After Ex/shell, `:checktime`, focus gain, before save |
 | --- | --- | --- | --- |
-| `native` (default) | yes, where R2-R5 allow and R5's rule arms (Emacs profile: only with `editor.autoread`) | 60 s for files watched natively on a known-local filesystem; 4 s for the rest (R5) | yes |
+| `native` (default) | yes, where R2-R5 allow (Emacs profile with `editor.autoread` off: buffer watches are notify-only) | 60 s for files watched natively on a known-local filesystem and for every notify-only buffer; 4 s for the rest (R5) | yes |
 | `poll` | no | 4 s (today's triggers: the rollback) | yes |
 | `off` | no | **config files only, 4 s** (R5) | yes |
 
@@ -1115,15 +1136,19 @@ Slice 3 may slip a release without harm: Linux keeps today's sweep. Windows has 
   every buffer natively watched; `/etc/ruse/config.toml`, the user `config.toml` and `.ruse/` created where
   they were absent (and their parent directories with them) are seen by the ancestor watch; on macOS the
   `/etc` → `/private/etc` symlink is resolved; under `poll` and `off` the config keeps the 4 s sweep; an Emacs
-  session with auto-revert off and no buffer watch runs the pump for config alone and wakes for the disk once
-  a minute.
+  session with auto-revert off and no file open runs the pump for config alone and wakes for the disk once a
+  minute.
 - **Unit, fake backend** (slice 2): a clean buffer re-reads, a modified one gets W12, a deletion E211; a
   duplicate event costs a stat; a lost event is found by the sweep; own saves (rename-over and in place) are
   silent; a token for a wiped buffer is ignored; `Sweep` checks all; a torn read is discarded and retried;
   the per-document rate limit holds; a file over `LARGE_FILE` hashes and diffs on the pool; the budget polls the
   excess in R5's priority order, promotes with a stat, demotes lazily and reports the kernel limit; the sweep
   period is 60 s for a native subscription on a known-local type and 4 s for any other (polled, overlayfs, NFS, an unknown type); `poll`/`off` arm
-  nothing; under `off` the only idle deadline left is the config files' 4 s; the Emacs profile arms nothing until `editor.autoread` is on.
+  nothing; under `off` the only idle deadline left is the config files' 4 s; the Emacs profile with `editor.autoread` off arms its buffers notify-only: an event sets `[disk changed]` and
+  never reloads or announces, and **an Emacs session with a file open, auto-revert off and every subscription
+  idle has no idle deadline under 60 s**, natively watched or polled; an FSEvents `MustScanSubDirs` under the
+  workspace root (a `cargo build`) sweeps no subscription outside the flagged path, and a burst of overflow
+  flags sweeps at most once per 2 s.
 - **Platform** (real kernel, temp dir; slices 2-3): rename-over, in place, truncate, append, delete,
   re-create, a symlinked file, **the parent directory renamed away and re-created, removed and re-created, and
   replaced by a rename** (a later write is seen once the path exists); a FIFO is `Polled(NotRegular)`;
@@ -1304,10 +1329,11 @@ not by subscriptions. R6's (a)-(c), (e) and (f), with the reasons each was rejec
    - **3c. The shared budget and priority rule:** one priority order and marginal-cost rule for every backend,
      caps FSEvents 4,096 paths, inotify 256 directories, Windows 256 directories, BSD kqueue
      `min(256, soft / 4)`. *Recommendation:* as R5 states; `RLIMIT_NOFILE` is moot until the BSD slice.
-4. **The Emacs profile without auto-revert:** *recommendation:* arm no **buffer** watch, by the rule "arm a
-   watch only when something acts on the event promptly" (Fit 2); the config subscriptions still arm (the
-   config service acts at once), so the pump runs for them; the first-edit prompt (#2225) gets a synchronous
-   stat.
+4. **The Emacs profile without auto-revert:** *recommendation:* arm its buffers **notify-only** (an event
+   updates the disk state and `[disk changed]`, never reloads), with the 60 s sweep for any it cannot watch; the
+   pump runs anyway for config; the visit, save and first-edit checks (#2225, a synchronous stat) stay the
+   guard. Rejected: no buffer watch with the 4 s sweep (an idle Emacs session would wake every 4 s); no buffer
+   watch and no sweep (the indicator would go stale).
 5. **The constants** (100 ms quiet, 1 s max, 1 read per document per second, re-check 100 ms → 1.6 s, the 60 s
    and 4 s sweeps, the 1 MiB loop bound of the hunk search, 1 s warning window, 1.5 s highlight, the caps): fixed, no config key but the highlight's, as
    nvim hard-codes 100 ms and Emacs its 2.5 s lockout; `emacs.auto_revert_interval` and
@@ -1322,6 +1348,12 @@ See `spec/DECISIONS.md` D-084 (open; this PR adds it as proposed). The acceptanc
 this RFC to `accepted/`, and corrects RFC-0038's row 6 (R8).
 
 ## Changes since review
+
+Revision 9 answers the seventh review of revision 8 (NOT READY: an Emacs session with auto-revert off woke every
+4 s, its buffers being polled): such buffers are armed notify-only (Fit 2, R1, R5, R7, Q4, tests), with 60 s for
+any that cannot be watched; overflow flags under a broad ancestor sweep only the subscriptions under the flagged
+path, at most once per 2 s; the remaining "no watch" wording is limited to buffer watches; a symlinked config
+file is out of scope (#2231).
 
 Revision 8 answers the sixth review of revision 7 (NOT READY: two contradictions from `WatchOwner::Config`):
 
