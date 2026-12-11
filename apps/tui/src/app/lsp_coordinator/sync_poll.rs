@@ -1,10 +1,13 @@
-//! The per-frame LSP tick (`LspCoordinator::sync_and_poll`), split by phase: sync the focused buffer to its
-//! server, drain every client (diagnostics, request responses, server `workspace/applyEdit`s), then apply
-//! the responses that need `&mut self` once the clients borrow is released. The phase order is load-bearing:
-//! the sync phase's didChange precedes the poll, and the completion ingest precedes the live-filter
-//! re-request, which precedes the resolve merge and the lazy resolve request.
+//! One pass's LSP work, split by phase: sync the focused buffer to its server ([`LspCoordinator::begin_pass`]),
+//! take in the servers' messages (diagnostics, request responses, server `workspace/applyEdit`s) one per
+//! scheduler slice ([`LspCoordinator::take_one`], RFC-0038 slice 2) or all at once under the
+//! `RUSE_SCHED=tick` kill-switch ([`LspCoordinator::take_all`]), then apply the responses that need
+//! `&mut self` once the clients borrow is released ([`LspCoordinator::end_pass`]). The phase order is
+//! load-bearing: the sync phase's didChange precedes the ingest, and the completion ingest precedes the
+//! live-filter re-request, which precedes the resolve merge and the lazy resolve request.
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use ruse_core::{DocumentId, DocumentSnapshot, Revision, Stamped, Workspace};
 use serde_json::Value;
@@ -14,23 +17,37 @@ use crate::app::dispatch::Files;
 use crate::app::messages::Status;
 use crate::lsp::client::Polled;
 use crate::lsp::{self, LspClient};
+use crate::sched::{Scheduler, Step};
 
 /// Status shown when a references reply is dropped because its buffer changed since the request (D-080).
 const STALE_REFERENCES: &str = "references discarded: the buffer changed since the request";
 
-/// The responses drained during the poll whose ingest is `&mut self` (`ingest_completion`,
-/// `ingest_resolve`), stashed until the drain is done: the request id, (for resolve) the pum index, and
-/// the stamped reply.
+/// The responses drained during the pass whose ingest is `&mut self` (`ingest_completion`,
+/// `ingest_resolve`), stashed until the ingest is done: the request id, (for resolve) the pum index, and
+/// the stamped reply; and the servers with a user's `executeCommand` pending when the pass began.
 #[derive(Default)]
 pub(super) struct Drained {
     completions: Vec<(i64, Stamped<Value>)>,
     resolves: Vec<(i64, usize, Stamped<Value>)>,
+    /// A `workspace/applyEdit` from one of these servers answers the user's command even when the
+    /// command's reply came earlier in the same pass (#1937).
+    commands: HashSet<String>,
+}
+
+/// One pass's LSP state between its phases: the focused buffer, the path its diagnostics match, and what
+/// the ingest stashed.
+pub(crate) struct LspPass {
+    id: DocumentId,
+    focused_path: Option<PathBuf>,
+    drained: Drained,
 }
 
 impl LspCoordinator {
     /// Keep the language server in sync with the FOCUSED file buffer (spawn once per server, didOpen once
-    /// per buffer, didChange on a revision change), then poll every client: apply the focused buffer's
-    /// diagnostics and dispatch request responses. Missing servers / non-code buffers are silent no-ops.
+    /// per buffer, didChange on a revision change), then take in every client's messages: apply the focused
+    /// buffer's diagnostics and dispatch request responses. Missing servers / non-code buffers are silent
+    /// no-ops. The session runs the phases itself, the ingest inside the scheduler's pass.
+    #[cfg(test)]
     pub(crate) fn sync_and_poll(
         &mut self,
         ws: &Workspace,
@@ -38,19 +55,98 @@ impl LspCoordinator {
         doc: &DocumentSnapshot,
         status: &mut Status,
     ) {
+        let mut sched = Scheduler::new(crate::sched::Mode::Tick);
+        let mut pass = self.begin_pass(ws, files, doc, status, &mut sched);
+        self.take_all(ws, &mut pass, doc, status);
+        self.end_pass(ws, files, doc, pass);
+    }
+
+    /// The sync phase: spawn the focused buffer's server once (its lanes registered with `sched`), didOpen
+    /// the buffer once or didChange it on a revision change, and note each server's exit. Then the ingest:
+    /// [`LspCoordinator::take_one`] per slice, or [`LspCoordinator::take_all`]; then
+    /// [`LspCoordinator::end_pass`].
+    pub(crate) fn begin_pass(
+        &mut self,
+        ws: &Workspace,
+        files: &Files,
+        doc: &DocumentSnapshot,
+        status: &mut Status,
+        sched: &mut Scheduler,
+    ) -> LspPass {
         let (revision, snapshot) = (doc.revision(), doc.bytes());
         let id = ws.focused_buffer();
         // A server is given a `Normal` buffer only, by its kind (RFC-0040 R4): never a terminal's lines or
         // a `nofile` buffer, whatever the registry says. The kind is the snapshot's, the one the synced text
         // was taken with (RFC-0039 slice 6).
         let focused_uri = (doc.kind() == ruse_core::BufferKind::Normal)
-            .then(|| self.sync_focused(id, files, revision, snapshot, status))
+            .then(|| self.sync_focused(id, files, revision, snapshot, status, sched))
             .flatten();
         // Diagnostics match by DECODED path, not URI string: servers may re-encode a URI differently (hex
         // case, which reserved chars they escape) than we sent it.
         let focused_path = focused_uri.as_deref().and_then(lsp::uri_to_path);
-        let drained = self.poll_clients(ws, id, focused_path.as_deref(), doc, status);
-        self.apply_drained(ws, files, revision, snapshot, drained);
+        for client in self.lsp.values_mut() {
+            client.check_exit();
+        }
+        let commands = self
+            .pending
+            .iter()
+            .filter(|(_, p)| matches!(p.kind, LspKind::ExecuteCommand))
+            .map(|((k, _), _)| k.clone())
+            .collect();
+        LspPass {
+            id,
+            focused_path,
+            drained: Drained {
+                commands,
+                ..Drained::default()
+            },
+        }
+    }
+
+    /// One scheduler slice of server `server`'s lane (RFC-0038 B2): take one message and dispatch it
+    /// ([`LspCoordinator::ingest`]). `Dry` when nothing is queued (or the server is gone).
+    pub(crate) fn take_one(
+        &mut self,
+        ws: &Workspace,
+        server: &str,
+        pass: &mut LspPass,
+        doc: &DocumentSnapshot,
+        status: &mut Status,
+    ) -> Step {
+        let Some(client) = self.lsp.get_mut(server) else {
+            return Step::Dry;
+        };
+        let mut polled = Polled::default();
+        if !client.take_one(&mut polled) {
+            return Step::Dry;
+        }
+        let focus = (pass.id, pass.focused_path.as_deref());
+        self.ingest(ws, server, polled, focus, doc, status, &mut pass.drained);
+        Step::Fed
+    }
+
+    /// Every client's every queued message at once (the `RUSE_SCHED=tick` kill-switch, non-Unix targets).
+    pub(crate) fn take_all(
+        &mut self,
+        ws: &Workspace,
+        pass: &mut LspPass,
+        doc: &DocumentSnapshot,
+        status: &mut Status,
+    ) {
+        let focus = (pass.id, pass.focused_path.as_deref());
+        self.poll_clients(ws, focus, doc, status, &mut pass.drained);
+    }
+
+    /// The pass's last phase: apply what the ingest stashed ([`LspCoordinator::apply_drained`]).
+    pub(crate) fn end_pass(
+        &mut self,
+        ws: &Workspace,
+        files: &Files,
+        doc: &DocumentSnapshot,
+        pass: LspPass,
+    ) {
+        let (revision, snapshot) = (doc.revision(), doc.bytes());
+        self.apply_drained(ws, files, revision, snapshot, pass.drained);
     }
 
     /// The sync phase: spawn the focused buffer's server once (trust-gated), then didOpen the buffer once
@@ -62,6 +158,7 @@ impl LspCoordinator {
         revision: Revision,
         snapshot: &[u8],
         status: &mut Status,
+        sched: &mut Scheduler,
     ) -> Option<String> {
         let bf = files.get(&id)?;
         let (key, cmd, lang) = bf
@@ -86,10 +183,18 @@ impl LspCoordinator {
             return None;
         }
         // Spawn the server once (track attempts so a missing binary is not retried each frame).
+        // Its reader and writer are the scheduler's lanes for it (RFC-0038 slice 2).
         if !self.lsp.contains_key(key) && self.lsp_tried.insert(key.to_string()) {
-            let (client, report) =
-                LspClient::spawn_with(cmd, &self.root_uri, &self.env_policy, std::env::vars_os());
+            let pump = sched.pump();
+            let (client, report) = LspClient::spawn_with(
+                cmd,
+                &self.root_uri,
+                &self.env_policy,
+                std::env::vars_os(),
+                pump.clone(),
+            );
             if let Some(c) = client {
+                sched.register_lsp(key, &pump);
                 self.note_env(key, report, status);
                 self.lsp.insert(key.to_string(), c);
             }
@@ -122,34 +227,24 @@ impl LspCoordinator {
         }
     }
 
-    /// The drain phase: poll every client and, per client in this order, apply its diagnostics for the
-    /// focused buffer, dispatch its responses by their pending `(serverKey, id)`, and stash its server
-    /// `workspace/applyEdit`s. The client map is taken out for the loop and put back unchanged, so the
-    /// handlers can take `&mut self`; none of them touches `self.lsp`.
+    /// The drain-everything ingest: poll every client and, per client in this order, apply its diagnostics
+    /// for the focused buffer, dispatch its responses by their pending `(serverKey, id)`, and stash its
+    /// server `workspace/applyEdit`s. The client map is taken out for the loop and put back unchanged, so
+    /// the handlers can take `&mut self`; none of them touches `self.lsp`.
     fn poll_clients(
         &mut self,
         ws: &Workspace,
-        id: DocumentId,
-        focused_path: Option<&Path>,
+        focus: (DocumentId, Option<&Path>),
         doc: &DocumentSnapshot,
         status: &mut Status,
-    ) -> Drained {
-        let mut drained = Drained::default();
+        drained: &mut Drained,
+    ) {
         let mut clients = std::mem::take(&mut self.lsp);
         for (key, client) in clients.iter_mut() {
             let polled = client.poll();
-            self.ingest(
-                ws,
-                key,
-                polled,
-                (id, focused_path),
-                doc,
-                status,
-                &mut drained,
-            );
+            self.ingest(ws, key, polled, focus, doc, status, drained);
         }
         self.lsp = clients;
-        drained
     }
 
     /// Take in what one poll of server `key` collected, in this order: its diagnostics for the focused
@@ -175,17 +270,21 @@ impl LspCoordinator {
             }
         }
         // Whether a user-triggered executeCommand is pending on this server, taken BEFORE its replies are
-        // dispatched: a server may send the command's reply in the same poll as the `workspace/applyEdit`
-        // it caused, and that edit still answers the user's action (#1937). Once the reply (result or
-        // error) is dispatched the request is retired, so an applyEdit in a later poll is unsolicited.
-        let command_pending = self
-            .pending
-            .iter()
-            .any(|((k, _), p)| k == key && matches!(p.kind, LspKind::ExecuteCommand));
+        // dispatched, or was when the pass began: a server may send the command's reply in the same pass as
+        // the `workspace/applyEdit` it caused, and that edit still answers the user's action (#1937). Once
+        // the reply (result or error) is dispatched the request is retired, so an applyEdit in a later pass
+        // is unsolicited.
+        let command_pending = drained.commands.contains(key)
+            || self
+                .pending
+                .iter()
+                .any(|((k, _), p)| k == key && matches!(p.kind, LspKind::ExecuteCommand));
         for (rid, result) in polled.responses {
+            self.end_task(key, rid);
             self.on_response(ws, key, rid, result, status, drained);
         }
         for (rid, error) in polled.errors {
+            self.end_task(key, rid);
             self.on_error(key, rid, &error, status);
         }
         // Server `workspace/applyEdit` requests: stash them to apply (or decline) + reply after render

@@ -222,6 +222,20 @@ benches:
                                     # ~15 s for 20,000 diagnostics; the one-shot scan-to-line call still
                                     # takes ~5.7 s here, so reply handlers index the line starts first.
     lsp_pos/indexed_20k_on_1_6mb: "1.63 ms"
+  lsp_dispatch:                     # #968 (RFC-0038 slice 2) one publishDiagnostics of 10,000 diagnostics on a
+                                    # 10,000-line buffer (~1.8 MB frame): an LSP lane's slice is one message,
+                                    # so this is what one slice can overshoot the 8 ms budget by. Bench
+                                    # profile, 2026-12-11, load average ~8-11 (lsp_pos read 1.37 ms, its
+                                    # baseline 1.63 ms). dispatch (on the loop) = classify (the parsed Value cloned
+                                    # and turned into typed params: 6.4 ms) + the byte mapping (~1 ms);
+                                    # decode (the frame's JSON, on the reader thread) is off the loop.
+                                    # Re-run on d2f0b93b at load ~30: 7.62 / 7.15 / 9.12 ms (lsp_pos 1.52
+                                    # ms), within the noise. Over RFC-0038's ~2 ms bound (§ The latency
+                                    # bound): the conversion moves to the worker pool in #2246, its own PR
+                                    # right after slice 3 (v0.2.13).
+    lsp_dispatch/dispatch/10k_diags_on_10k_lines: "7.06 ms"
+    lsp_dispatch/classify/10k_diags: "6.38 ms"
+    lsp_dispatch/decode/10k_diags: "7.78 ms"
   fold_index:                       # #841 a frame's fold questions: 20,000 lines, ~5,000 nested indent
                                     # folds all closed (zM), every line asked hidden/closed-start, index
                                     # built per frame. Bench profile, 2026-12-07. Before (a walk over the

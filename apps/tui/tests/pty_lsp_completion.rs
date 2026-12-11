@@ -4,9 +4,9 @@
 //! arrives late is reproduced without timing. Each case types keys into the real binary on a PTY, writes
 //! the buffer, and checks the file.
 //!
-//! The editor redraws on every poll tick while a language server is live, so the output never goes quiet
-//! and [`Editor::keys`] (which settles) would wait out its limit after every chunk. These tests write with
-//! [`Editor::send`] and synchronize on screen text instead; only the start-up settle waits out its limit.
+//! These tests write with [`Editor::send`] and synchronize on screen text, not on quiet output: under the
+//! `RUSE_SCHED=tick` kill-switch the editor redraws on every 100 ms tick while a language server is live,
+//! so the output never goes quiet (on Unix the server's reader wakes the loop instead, RFC-0038 slice 2).
 
 #![cfg(unix)]
 

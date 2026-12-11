@@ -39,27 +39,16 @@ impl Session {
         let (shown, slots) = self.shown_slots(rects.len());
         let plain_spans = self.refresh_doc_highlights(frame, &shown, state.image_rows);
         let search_spans = self.hlsearch_spans(frame, &shown, state.doc_search);
+        self.ingest_pass(&frame.doc, rects);
         // The Native leader (which-key) hint owns the command line while armed (F-013 NAT-2).
         let leader_hint = self.engine.leader_hint();
         let (cmd_line, cmd_caret) =
             cmd_line(self.overlay.as_ref(), &self.engine, leader_hint.as_ref());
-        // F-011: reap terminals whose buffer was closed (Drop hangs up the child), resize each to its window
-        // rect (so the child reflows), then pull pending PTY output into its VT grid so it paints this frame.
         // `term_views` lends each grid to the renderer. On non-unix this is always empty.
         #[cfg(unix)]
-        let term_views = term_views(
-            &mut self.sched,
-            &mut self.terminals,
-            &self.ed.ws,
-            &mut self.ed.status,
-            rects,
-        );
+        let term_views = term_views(&mut self.terminals, &mut self.ed.status);
         #[cfg(not(unix))]
         let term_views = crate::ui::render::TermViews::new();
-        // F-014: sync the focused buffer with its server + poll all clients (diagnostics + response
-        // dispatch) — the coordinator owns all of it; deferred edits/refs are applied after render.
-        self.lsp
-            .sync_and_poll(&self.ed.ws, &self.ed.files, &frame.doc, &mut self.ed.status);
         let focus_diags = self.lsp.diagnostics_for(self.ed.ws.focused_buffer());
         // A relative image path names a file beside the document, not under the process cwd (#829): each
         // shown buffer's blocks with their paths resolved against its file's directory, when any needs it.
@@ -425,25 +414,28 @@ fn one_shot(engine: &crate::input::InputEngine) -> Option<crate::ui::render::One
 }
 
 /// F-011: resize each terminal to its window rect (a terminal whose buffer was wiped was reaped by the
-/// lifecycle drain, RFC-0040 R3; Drop hangs up the child) so the child reflows, then pull pending PTY
-/// output into the VT grids within the pass's ingest budget ([`ingest_terminals`]) so it paints this frame.
-/// `term_views` lends each grid to the renderer. On non-unix this is always empty. A terminal that dropped
-/// keys because its child stopped reading says so on the status line (#1805).
+/// lifecycle drain, RFC-0040 R3; Drop hangs up the child) so the child reflows.
 #[cfg(unix)]
-fn term_views<'a>(
-    sched: &mut crate::sched::Scheduler,
-    terminals: &'a mut HashMap<DocumentId, term_buffer::Terminal>,
+fn resize_terminals(
+    terminals: &mut HashMap<DocumentId, term_buffer::Terminal>,
     ws: &Workspace,
-    status: &mut crate::app::messages::Status,
     rects: &[Rect],
-) -> crate::ui::render::TermViews<'a> {
+) {
     for (i, rect) in rects.iter().enumerate().take(ws.window_count()) {
         let doc = ws.pane(i).view.doc();
         if let Some(t) = terminals.get_mut(&doc) {
             t.resize(rect.h.max(1), rect.w.max(1));
         }
     }
-    ingest_terminals(sched, terminals);
+}
+
+/// F-011: lend each terminal's grid (fed this pass by [`ingest_lanes`]) to the renderer. A terminal that
+/// dropped keys because its child stopped reading says so on the status line (#1805).
+#[cfg(unix)]
+fn term_views<'a>(
+    terminals: &'a mut HashMap<DocumentId, term_buffer::Terminal>,
+    status: &mut crate::app::messages::Status,
+) -> crate::ui::render::TermViews<'a> {
     for t in terminals.values_mut() {
         if t.take_dropped_input() {
             status.warn(DROPPED_INPUT);
@@ -452,29 +444,53 @@ fn term_views<'a>(
     terminals.iter().map(|(id, t)| (*id, t.grid())).collect()
 }
 
-/// One pass's ingest of terminal output (RFC-0038 slice 1): the scheduler visits the terminals' lanes
-/// round-robin, a slice at a time, within one budget shared by all of them (B2, B5). Under the
-/// `RUSE_SCHED=tick` kill-switch each terminal drains within its own budget instead, as before.
-#[cfg(unix)]
-pub(super) fn ingest_terminals(
+/// What a pass's ingest hands a language server's lane (RFC-0038 slice 2): the coordinator, its pass, the
+/// workspace its replies are judged against (D-080), the document snapshot diagnostics are mapped against,
+/// and the status line.
+pub(super) struct LspIngest<'a> {
+    pub(super) lsp: &'a mut crate::app::lsp_coordinator::LspCoordinator,
+    pub(super) ws: &'a Workspace,
+    pub(super) pass: &'a mut crate::app::lsp_coordinator::LspPass,
+    pub(super) doc: &'a ruse_core::DocumentSnapshot,
+    pub(super) status: &'a mut crate::app::messages::Status,
+}
+
+/// One pass's ingest (RFC-0038 slices 1-2): the scheduler visits every ingest lane round-robin, a slice at
+/// a time (256 bytes of a terminal's output, one language server message), within one budget shared by all
+/// of them (B2, B5). Under the `RUSE_SCHED=tick` kill-switch (and on every non-Unix target) each terminal
+/// drains within its own budget and every server's queued messages are taken in at once, as before.
+pub(super) fn ingest_lanes(
     sched: &mut crate::sched::Scheduler,
-    terminals: &mut HashMap<DocumentId, term_buffer::Terminal>,
+    #[cfg(unix)] terminals: &mut HashMap<DocumentId, term_buffer::Terminal>,
+    mut lsp: Option<LspIngest<'_>>,
 ) {
     use crate::sched::{LaneKey, Mode, Step};
     match sched.mode() {
         Mode::Wake => {
             let start = std::time::Instant::now();
             sched.ingest(&mut || start.elapsed(), &mut |key| match key {
+                #[cfg(unix)]
                 LaneKey::Pty(id) => terminals
                     .get_mut(&id)
                     .map_or(Step::Dry, term_buffer::Terminal::feed_slice),
+                #[cfg(not(unix))]
+                LaneKey::Pty(_) => Step::Dry,
+                LaneKey::Lsp(server) => lsp.as_mut().map_or(Step::Dry, |l| {
+                    l.lsp.take_one(l.ws, server, l.pass, l.doc, l.status)
+                }),
             });
         }
         Mode::Tick => {
-            for t in terminals.values_mut() {
-                t.drain();
+            #[cfg(unix)]
+            {
+                for t in terminals.values_mut() {
+                    t.drain();
+                }
+                sched.set_backlog(terminals.values().any(term_buffer::Terminal::has_backlog));
             }
-            sched.set_backlog(terminals.values().any(term_buffer::Terminal::has_backlog));
+            if let Some(l) = lsp {
+                l.lsp.take_all(l.ws, l.pass, l.doc, l.status);
+            }
         }
     }
 }
@@ -484,6 +500,36 @@ pub(super) fn ingest_terminals(
 pub(crate) const DROPPED_INPUT: &str = "terminal input dropped: the program is not reading it";
 
 impl Session {
+    /// F-011: resize each terminal to its window rect (so the child reflows). F-014: sync the focused buffer
+    /// with its server (the coordinator owns it). Then one pass's ingest (RFC-0038, [`ingest_lanes`]):
+    /// pending PTY output into the VT grids and the servers' messages (diagnostics + response dispatch),
+    /// within the shared budget, so they paint this frame; deferred edits/refs are applied after render.
+    fn ingest_pass(&mut self, doc: &ruse_core::DocumentSnapshot, rects: &[Rect]) {
+        #[cfg(unix)]
+        resize_terminals(&mut self.terminals, &self.ed.ws, rects);
+        #[cfg(not(unix))]
+        let _ = rects;
+        let mut pass = self.lsp.begin_pass(
+            &self.ed.ws,
+            &self.ed.files,
+            doc,
+            &mut self.ed.status,
+            &mut self.sched,
+        );
+        let lsp = LspIngest {
+            lsp: &mut self.lsp,
+            ws: &self.ed.ws,
+            pass: &mut pass,
+            doc,
+            status: &mut self.ed.status,
+        };
+        #[cfg(unix)]
+        ingest_lanes(&mut self.sched, &mut self.terminals, Some(lsp));
+        #[cfg(not(unix))]
+        ingest_lanes(&mut self.sched, Some(lsp));
+        self.lsp.end_pass(&self.ed.ws, &self.ed.files, doc, pass);
+    }
+
     /// Fill each window's `virt_rows` and `conceal`: the `(after_line, rows)` of the image blocks its
     /// buffer's highlighter finds in the ranges its windows show as they now stand, at the painter's block
     /// height (#820, every window since #1003), and the ranges it conceals there while conceal is on

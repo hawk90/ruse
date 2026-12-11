@@ -28,7 +28,7 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
 ```
  std::process (pipes)     reader thread              session (main loop)
  ┌───────────────┐  stdout ┌──────────────┐  Value   ┌──────────────────────────────┐
- │ rust-analyzer │────────▶│ codec: frame │──mpsc───▶│ LspClient.poll(): handshake, │
+ │ rust-analyzer │────────▶│ codec: frame │──lane───▶│ LspClient.poll(): handshake, │
  │  (child)      │◀──stdin─│  + parse     │          │  reply to server requests,   │
  └───────────────┘   LspClient.send        │         │  collect publishDiagnostics  │
                                                        └───────────┬──────────────────┘
@@ -40,7 +40,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
 ```
 
 - **`codec.rs`** — JSON-RPC framing (`Content-Length` + body); `spawn_reader` parses frames off the server's
-  stdout on a thread (mirrors `pty::spawn_reader`); `write_message` frames outgoing. A server's `Content-Length` is bounded (`MAX_FRAME_BYTES`, 64 MiB — LSP
+  stdout on a thread (mirrors `pty::spawn_reader`) into the server's scheduler lane, counted by
+  `Content-Length` against its 128 MiB bound (RFC-0038 B4); `write_message` frames outgoing. A server's `Content-Length` is bounded (`MAX_FRAME_BYTES`, 64 MiB — LSP
   has no protocol cap and the 4 MiB remote budget is too small for real completion/diagnostic replies): an
   over-limit body is drained without allocating and skipped, so the stream stays in sync. `read_headers`
   (shared with `remote/protocol.rs`) matches header names case-insensitively; a missing or unparsable
@@ -50,7 +51,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   `publishDiagnostics` into normalized byte-range diagnostics. Raw protocol never leaves `lsp/`.
 - **`client.rs`** — `LspClient`: one server process; `spawn` (→ `None` if the binary is missing, so a missing
   server is a silent no-op); the `initialize`→`initialized`→`didOpen` handshake (notifications before ready are
-  queued); `poll()` drains messages via the pure `classify`, **replies to server→client requests** so the
+  queued); `take_one()` takes one message off the reader's lane (one scheduler slice) and `poll()` all of
+  them (the kill-switch), each via the pure `classify`, **replying to server→client requests** so the
   server never blocks, and returns diagnostics; `did_open`/`did_change`; `Drop` = queue shutdown/exit, end the server's process group (`process.rs`), and a
   join of the reader thread bounded to 100 ms (detached after that).
   Pending notifications coalesce: a full-text `didChange` replaces a pending one for the same document, so a
@@ -135,10 +137,16 @@ the user's files. OS sandboxing is researched in #2042.
 
 `LspCoordinator` (`apps/tui/src/app/lsp_coordinator.rs`) keeps the clients by server key, the per-document
 `(uri, version, rev)`, and the diagnostics. Each frame it syncs the **focused** file buffer (spawn once, `didOpen`
-once, `didChange` full-document on a revision change), then `poll()`s every client and stores diagnostics whose
-uri matches the focused buffer. The poll-gate that keeps the loop responsive for a terminal is extended to
-"terminal OR any LSP client" (a slower ~10fps tick when only an LSP is live) so async diagnostics render
-without a keypress. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
+once, `didChange` full-document on a revision change), then takes in the clients' messages and stores
+diagnostics whose uri matches the focused buffer. Each server's reader and writer are scheduler lanes
+(RFC-0038 slice 2, D-079): the reader queues each parsed message in a lane bounded by 128 MiB of frame bytes
+(`NeverDrop`: a full lane holds the reader, so a flooding server waits on its own stdout and nothing is
+dropped) and wakes the loop; the pass takes one message per slice within the 8 ms ingest budget it shares
+with the terminals, so async diagnostics render without a keypress and an idle server costs no passes. The
+`RUSE_SCHED=tick` kill-switch and non-Unix targets keep the 100 ms tick and take every queued message in one
+pass. Each request in flight is a scheduler task record (id, method, document, base revision, cancel token),
+ended by its reply and cancelled when its buffer is wiped; `$/cancelRequest` comes with slice 4.
+`:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.
 
 ## Determinism boundary (F-022)

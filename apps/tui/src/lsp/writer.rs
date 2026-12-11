@@ -152,6 +152,11 @@ impl Writer {
         self.out.ready.notify_one();
     }
 
+    /// The bytes of frames waiting for the server to read them (`:checkhealth`).
+    pub(crate) fn queued_bytes(&self) -> usize {
+        self.out.lock().bytes
+    }
+
     #[cfg(test)]
     fn queued(&self) -> (usize, usize) {
         let q = self.out.lock();

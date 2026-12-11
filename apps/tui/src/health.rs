@@ -62,6 +62,95 @@ pub struct HealthInputs {
     /// Each language-server reply kind that had a reply, with how the freshness rule judged its replies
     /// (D-080).
     pub freshness: Vec<(&'static str, ruse_core::FreshnessCounts)>,
+    /// The central scheduler (RFC-0038): how it is woken, its lanes and its tasks.
+    pub scheduler: Scheduling,
+}
+
+/// How the scheduler learns of lane output (RFC-0038, D-079).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Wakeup {
+    /// A pump wakes the loop; nothing arriving, the loop blocks (Unix).
+    #[default]
+    Wake,
+    /// The `RUSE_SCHED=tick` kill-switch: the loop polls on a tick.
+    KillSwitch,
+    /// No waker on this platform: the loop polls on a tick.
+    NoWaker,
+}
+
+/// The scheduler's section: its wake-up, each lane and the tasks in flight.
+#[derive(Default)]
+pub struct Scheduling {
+    pub wakeup: Wakeup,
+    pub lanes: Vec<LaneInput>,
+    /// One label per task in flight, oldest first (`lsp textDocument/hover`).
+    pub tasks: Vec<String>,
+    /// Tasks that ended with a result this session.
+    pub finished: u64,
+    /// Tasks cancelled this session (their owner went).
+    pub cancelled: u64,
+}
+
+/// One lane: its producer and direction (`lsp rust-analyzer in`), overflow policy, bound, and the bytes
+/// queued in it when known.
+pub struct LaneInput {
+    pub name: String,
+    pub policy: &'static str,
+    pub bound: String,
+    pub queued: Option<usize>,
+}
+
+/// The scheduler rows: how it is woken, one row per lane, and the tasks.
+fn scheduler_rows(s: &Scheduling) -> Vec<HealthRow> {
+    let wakeup = match s.wakeup {
+        Wakeup::Wake => row(
+            "scheduler",
+            Status::Ok,
+            "woken by its lanes, 8 ms ingest budget per pass".into(),
+        ),
+        Wakeup::KillSwitch => row(
+            "scheduler",
+            Status::Warn,
+            "RUSE_SCHED=tick: polling on a tick instead of being woken".into(),
+        ),
+        Wakeup::NoWaker => row(
+            "scheduler",
+            Status::Ok,
+            "polling on a tick (no waker on this platform)".into(),
+        ),
+    };
+    let lanes = s.lanes.iter().map(|l| {
+        let queued = l
+            .queued
+            .map_or_else(String::new, |n| format!(", {n} B queued"));
+        row(
+            &format!("lane: {}", l.name),
+            Status::Ok,
+            format!("{}, bound {}{queued}", l.policy, l.bound),
+        )
+    });
+    let running = if s.tasks.is_empty() {
+        "none running".to_string()
+    } else {
+        let mut kinds: Vec<(&str, usize)> = Vec::new();
+        for t in &s.tasks {
+            match kinds.iter_mut().find(|(k, _)| k == t) {
+                Some((_, n)) => *n += 1,
+                None => kinds.push((t, 1)),
+            }
+        }
+        let kinds: Vec<String> = kinds.iter().map(|(k, n)| format!("{k} x{n}")).collect();
+        format!("{} running ({})", s.tasks.len(), kinds.join(", "))
+    };
+    let tasks = row(
+        "tasks",
+        Status::Ok,
+        format!("{running}; {} done, {} cancelled", s.finished, s.cancelled),
+    );
+    std::iter::once(wakeup)
+        .chain(lanes)
+        .chain(std::iter::once(tasks))
+        .collect()
 }
 
 /// Where the session's recovery journals stand, for the journal rows.
@@ -231,6 +320,7 @@ pub fn report(i: &HealthInputs) -> Vec<HealthRow> {
     )
     .chain(cache_rows(&i.caches))
     .chain(i.freshness.iter().map(|(kind, c)| freshness_row(kind, c)))
+    .chain(scheduler_rows(&i.scheduler))
     .collect()
 }
 
@@ -347,6 +437,7 @@ mod tests {
             config: None,
             caches: Vec::new(),
             freshness: Vec::new(),
+            scheduler: Scheduling::default(),
         }
     }
 
@@ -390,22 +481,23 @@ mod tests {
         }
         assert_eq!(
             l.last().unwrap(),
-            "checkhealth: 12 ok, 1 issue(s) — recovery journal n/a"
+            // The 11 of `sample` (its scheduler and tasks rows included), the 2 caches and 1 reply kind.
+            "checkhealth: 14 ok, 1 issue(s) — recovery journal n/a"
         );
     }
 
     #[test]
     fn report_covers_every_check_and_all_ok_reads_clean() {
         let rows = report(&sample());
-        // profile, 4 term caps, grammar, buffers, trace, journal, config = 10 rows.
-        assert_eq!(rows.len(), 10);
+        // profile, 4 term caps, grammar, buffers, trace, journal, config, scheduler, tasks = 12 rows.
+        assert_eq!(rows.len(), 12);
         assert!(rows[..8].iter().all(|r| r.status == Status::Ok));
         assert_eq!(rows[8].status, Status::Absent, "a headless session");
         assert_eq!(rows[9].label, "config");
         assert_eq!(rows[9].status, Status::Ok);
         assert_eq!(
             summary_line(&rows),
-            "checkhealth: 9 ok, 1 issue(s) — recovery journal n/a"
+            "checkhealth: 11 ok, 1 issue(s) — recovery journal n/a"
         );
     }
 
@@ -430,7 +522,7 @@ mod tests {
         i.grammar_ok = false; // -> Absent
         let rows = report(&i);
         let s = summary_line(&rows);
-        assert!(s.starts_with("checkhealth: 7 ok, 3 issue(s)"), "{s}");
+        assert!(s.starts_with("checkhealth: 9 ok, 3 issue(s)"), "{s}");
         assert!(s.contains("term: sgr-mouse WARN"), "{s}");
         assert!(s.contains("syntax grammar n/a"), "{s}");
     }
@@ -503,7 +595,7 @@ mod tests {
         assert_eq!(l[12], "OK   journal: h.txt: clean, no journal");
         assert_eq!(
             l.last().unwrap(),
-            "checkhealth: 13 ok, 1 issue(s) — journal: g.txt WARN"
+            "checkhealth: 15 ok, 1 issue(s) — journal: g.txt WARN"
         );
         i.journaling = Journaling::NoStateDir;
         assert!(summary_line(&report(&i)).contains("recovery journal WARN"));
@@ -550,5 +642,60 @@ mod tests {
         let ra = rows.iter().find(|r| r.label == "lsp env: rust").unwrap();
         assert_eq!(ra.status, Status::Ok);
         assert_eq!(ra.detail, "held back by lsp.env.drop: RUSE_TEST_TOKEN");
+    }
+
+    /// RFC-0038 slice 2: the scheduler section lists how the loop is woken (the kill-switch is a WARN), each
+    /// lane with its policy, bound and queued bytes, and the tasks in flight by kind with how many ended.
+    #[test]
+    fn the_scheduler_section_lists_lanes_and_tasks() {
+        let mut i = sample();
+        i.scheduler = Scheduling {
+            wakeup: Wakeup::Wake,
+            lanes: vec![
+                LaneInput {
+                    name: "pty 3 in".into(),
+                    policy: "NeverDrop",
+                    bound: "64 x 4096 B".into(),
+                    queued: None,
+                },
+                LaneInput {
+                    name: "lsp rust-analyzer in".into(),
+                    policy: "NeverDrop",
+                    bound: "134217728 B".into(),
+                    queued: Some(512),
+                },
+            ],
+            tasks: vec![
+                "lsp textDocument/hover".into(),
+                "lsp textDocument/completion".into(),
+                "lsp textDocument/hover".into(),
+            ],
+            finished: 10,
+            cancelled: 1,
+        };
+        let l = lines(&report(&i));
+        let tail: Vec<&str> = l[l.len() - 5..l.len() - 1]
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                "OK   scheduler: woken by its lanes, 8 ms ingest budget per pass",
+                "OK   lane: pty 3 in: NeverDrop, bound 64 x 4096 B",
+                "OK   lane: lsp rust-analyzer in: NeverDrop, bound 134217728 B, 512 B queued",
+                "OK   tasks: 3 running (lsp textDocument/hover x2, lsp textDocument/completion x1); \
+                 10 done, 1 cancelled",
+            ]
+        );
+        i.scheduler = Scheduling {
+            wakeup: Wakeup::KillSwitch,
+            ..Scheduling::default()
+        };
+        let rows = report(&i);
+        let s = rows.iter().find(|r| r.label == "scheduler").unwrap();
+        assert_eq!(s.status, Status::Warn);
+        let t = rows.iter().find(|r| r.label == "tasks").unwrap();
+        assert_eq!(t.detail, "none running; 0 done, 0 cancelled");
     }
 }

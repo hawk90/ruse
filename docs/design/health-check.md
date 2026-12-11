@@ -34,6 +34,7 @@ land):
 | recovery journal (RFC-0023 §8) | the journal directory, and per file buffer its size, last sync age and failed writes, then its path | no state directory (WARN), the buffer's last journal write failed (WARN), a session that does not journal (absent) |
 | cache: *name* (RFC-0039 R3) | one row per cache of the inventory ([query-and-snapshot.md §8](query-and-snapshot.md)): entries, bytes, hits, misses, rebuilds | — (informational: a cache is never wrong to hold or drop) |
 | replies: *kind* (D-080) | per language-server reply kind that had a reply: applied current, shown behind, rebased, dropped stale | — (informational) |
+| scheduler (RFC-0038 slice 2) | woken by its lanes (Unix), or polling on a tick where no waker exists; one `lane:` row per lane (`pty 3 in`, `lsp rust-analyzer out`) with its overflow policy, bound and, for a language server's lanes, the bytes queued; a `tasks` row with the LSP requests in flight by kind and how many ended done or cancelled | the `RUSE_SCHED=tick` kill-switch is set (WARN) |
 
 Each row is `Status { Ok | Warn | Absent }` + a one-line human reason — the ok/warn/error shape Neovim uses.
 

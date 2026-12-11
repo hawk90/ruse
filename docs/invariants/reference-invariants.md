@@ -187,12 +187,13 @@ remove it in the change that closes the gap (#891).
 
 ## Scheduler
 
-- **INV-SCHED-1** — *(PARTLY ENFORCED — D-079's `sched` module (`apps/tui/src/sched.rs`, RFC-0038 slice 1)
-  owns each `:terminal`'s PTY reader and writer as lanes with a bound, an overflow policy and a cancel token
-  tripped by the buffer's wipe, wakes the loop instead of a tick on Unix, and feeds their output within one
-  per-pass ingest budget. Still on ad-hoc threads: the LSP reader and writer (`apps/tui/src/lsp/codec.rs`,
-  `lsp/writer.rs`; slice 2) and the journal hash (`apps/tui/src/persist/journal/writer.rs`; slice 3). Nothing
-  coalesces or cancels parses yet (slice 5). Stale LSP replies are dropped by revision (INV-ASYNC-ORDER).
+- **INV-SCHED-1** — *(PARTLY ENFORCED — D-079's `sched` module (`apps/tui/src/sched.rs`, RFC-0038 slices 1-2)
+  owns each `:terminal`'s PTY reader and writer and each language server's reader and writer as lanes with
+  a bound, an overflow policy and a cancel token (a terminal's tripped by its buffer's wipe), wakes the loop
+  instead of a tick on Unix, and feeds their output within one per-pass ingest budget; the LSP requests in
+  flight are task records, cancelled when their buffer is wiped (`$/cancelRequest` is slice 4). Still on an
+  ad-hoc thread: the journal hash (`apps/tui/src/persist/journal/writer.rs`; slice 3). Nothing coalesces or
+  cancels parses yet (slice 5). Stale LSP replies are dropped by revision (INV-ASYNC-ORDER).
   v0 scope (D-079): "background work" is work the session starts that outlives the command that started it. Out of scope: process infrastructure (the signal watchdog, the child reaper), command-scoped
   helpers joined or abandoned before their command returns (the shell filter's feeder and reader in
   `apps/tui/src/shell.rs`, the non-Unix clipboard reader), and `ruse ssh`'s probe. "No unregistered thread"

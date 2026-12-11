@@ -45,9 +45,11 @@ impl Session {
             journals,
             journal_writers,
             lsp,
+            sched,
             ..
         } = self;
         let (lsp_env, lsp_env_acknowledged) = lsp.env_health();
+        let scheduler = scheduling(sched, lsp);
         let inputs = health::HealthInputs {
             profile: profile_name,
             caret: if *emacs_profile {
@@ -72,6 +74,7 @@ impl Session {
             lsp_env_acknowledged,
             caches,
             freshness: lsp.freshness_report(),
+            scheduler,
         };
         // Every check's line in the listing, the summary on the status line (RFC-0023 §8).
         status.output(health::lines(&health::report(&inputs)));
@@ -203,5 +206,47 @@ impl Session {
             status.echo(format!("{} register(s)", snapshot.len()));
             *overlay = Some(Overlay::Registers(register_picker::open(snapshot)));
         }
+    }
+}
+
+/// `:checkhealth`'s scheduler section (RFC-0038 slice 2): how the loop is woken, each lane with the bytes
+/// queued in it where the lane counts them (a language server's), and the LSP requests in flight.
+fn scheduling(
+    sched: &crate::sched::Scheduler,
+    lsp: &crate::app::lsp_coordinator::LspCoordinator,
+) -> health::Scheduling {
+    use crate::sched::{Dir, LaneKey, Mode};
+    let wakeup = match sched.mode() {
+        Mode::Wake => health::Wakeup::Wake,
+        Mode::Tick if cfg!(unix) => health::Wakeup::KillSwitch,
+        Mode::Tick => health::Wakeup::NoWaker,
+    };
+    let lanes = sched
+        .lanes()
+        .iter()
+        .map(|l| {
+            let queued = match l.key {
+                LaneKey::Lsp(server) => lsp.queued(server).map(|(inq, outq)| match l.dir {
+                    Dir::Ingest => inq,
+                    Dir::Egress => outq,
+                }),
+                LaneKey::Pty(_) => None,
+            };
+            health::LaneInput {
+                name: format!("{} {}", l.key, l.dir.name()),
+                policy: l.policy.name(),
+                bound: l.bound.to_string(),
+                queued,
+            }
+        })
+        .collect();
+    let tasks = lsp.tasks();
+    let (finished, cancelled) = tasks.ended();
+    health::Scheduling {
+        wakeup,
+        lanes,
+        tasks: tasks.running().map(|t| t.kind.label()).collect(),
+        finished,
+        cancelled,
     }
 }

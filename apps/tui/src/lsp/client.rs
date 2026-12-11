@@ -6,7 +6,6 @@
 use std::io::BufReader;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -17,6 +16,7 @@ use super::protocol::{
     did_change_params, did_open_params, initialize_params, PublishDiagnosticsParams,
 };
 use super::writer::{coalesce_key, Sent, Writer};
+use crate::sched::{byte_lane, LaneRx, Pump};
 
 pub struct LspClient {
     child: Child,
@@ -29,7 +29,8 @@ pub struct LspClient {
     /// The queue filled because the server stopped reading (#1930): a message was dropped, so the server's
     /// view of the documents is stale; nothing more is sent for the session (logged once as `degrade`).
     degraded: bool,
-    rx: Receiver<Value>,
+    /// The server's messages: the reader thread's scheduler lane (RFC-0038 B4), bounded by frame bytes.
+    rx: LaneRx<Value>,
     reader: Option<JoinHandle<()>>,
     next_id: i64,
     init_id: i64,
@@ -46,18 +47,44 @@ impl LspClient {
     /// missing server is a silent no-op, never a hang.
     #[cfg(test)]
     pub fn spawn(command: Command, root_uri: &str) -> Option<LspClient> {
+        Self::spawn_bounded(command, root_uri, crate::sched::LSP_IN_BYTES)
+    }
+
+    /// [`LspClient::spawn`] with an ingest lane of `bound` bytes, so a test can fill it.
+    #[cfg(test)]
+    pub(crate) fn spawn_bounded(
+        command: Command,
+        root_uri: &str,
+        bound: usize,
+    ) -> Option<LspClient> {
         let policy = crate::child_env::EnvPolicy::default();
-        Self::spawn_with(command, root_uri, &policy, std::env::vars_os()).0
+        let pump = Pump::detached();
+        Self::spawn_lane(command, root_uri, &policy, std::env::vars_os(), pump, bound).0
     }
 
     /// [`LspClient::spawn`] with the environment policy (`lsp.env.*`, D-077) over the editor's `outer`
-    /// environment. The report names (never values) what the server received and what was held back; it is
-    /// made whether or not the server starts.
+    /// environment, its reader and writer on `pump` (the lanes the caller registers with the scheduler,
+    /// `Scheduler::register_lsp`). The report names (never values) what the server received and what was
+    /// held back; it is made whether or not the server starts.
     pub fn spawn_with(
+        command: Command,
+        root_uri: &str,
+        policy: &crate::child_env::EnvPolicy,
+        outer: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+        pump: Pump,
+    ) -> (Option<LspClient>, crate::child_env::EnvReport) {
+        let bound = crate::sched::LSP_IN_BYTES;
+        Self::spawn_lane(command, root_uri, policy, outer, pump, bound)
+    }
+
+    /// [`LspClient::spawn_with`] with an ingest lane of `bound` bytes.
+    fn spawn_lane(
         mut command: Command,
         root_uri: &str,
         policy: &crate::child_env::EnvPolicy,
         outer: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+        pump: Pump,
+        bound: usize,
     ) -> (Option<LspClient>, crate::child_env::EnvReport) {
         command
             .stdin(Stdio::piped())
@@ -71,11 +98,18 @@ impl LspClient {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         crate::log::lsp_env(&server, report.received.len(), report.held_back.len());
-        (Self::start(command, server, root_uri), report)
+        (Self::start(command, server, root_uri, pump, bound), report)
     }
 
-    /// Start the configured `command` as server `server` and send `initialize`.
-    fn start(mut command: Command, server: String, root_uri: &str) -> Option<LspClient> {
+    /// Start the configured `command` as server `server`, its reader on an ingest lane of `bound` bytes
+    /// woken through `pump`, and send `initialize`.
+    fn start(
+        mut command: Command,
+        server: String,
+        root_uri: &str,
+        pump: Pump,
+        bound: usize,
+    ) -> Option<LspClient> {
         let mut child = match command.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -88,7 +122,7 @@ impl LspClient {
         let stdout = child.stdout.take()?;
         #[cfg(unix)]
         super::process::register(server_pid(&child));
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = byte_lane(bound, pump);
         let reader = spawn_reader(BufReader::new(stdout), tx);
         let mut client = LspClient {
             child,
@@ -155,14 +189,20 @@ impl LspClient {
         );
     }
 
-    /// Drain incoming messages: drive the handshake, answer server-to-client requests (so the server never
-    /// blocks), and return diagnostics + any request responses that arrived. Call once per frame.
+    /// Drain every incoming message ([`LspClient::check_exit`], then [`LspClient::take_one`] until the lane
+    /// is dry): what the `RUSE_SCHED=tick` kill-switch and non-Unix targets do once per pass.
     pub fn poll(&mut self) -> Polled {
         let mut out = Polled::default();
-        // A server that ended on its own (a crash, or an exit the editor did not ask for) is logged once;
-        // its features stop for the session (no restart yet).
-        // On Unix the exit is observed without reaping (#1923): the leader's zombie keeps its group id ours
-        // until `Drop` has ended whatever is left of the group.
+        self.check_exit();
+        while self.take_one(&mut out) {}
+        out
+    }
+
+    /// Log a server that ended on its own (a crash, or an exit the editor did not ask for), once; its
+    /// features stop for the session (no restart yet). On Unix the exit is observed without reaping
+    /// (#1923): the leader's zombie keeps its group id ours until `Drop` has ended whatever is left of the
+    /// group.
+    pub fn check_exit(&mut self) {
         if !self.exited {
             #[cfg(unix)]
             let status = super::process::exited(server_pid(&self.child));
@@ -173,24 +213,36 @@ impl LspClient {
                 crate::log::lsp_exited(&self.server, status);
             }
         }
-        while let Ok(msg) = self.rx.try_recv() {
-            match classify(&msg, self.init_id) {
-                // A server→client REQUEST: reply with a null result so the server proceeds (we advertise no
-                // dynamic capabilities / config).
-                Incoming::ServerRequest(id) => {
-                    self.send(&json!({"jsonrpc":"2.0","id":id,"result":Value::Null}));
-                }
-                // A `workspace/applyEdit` server→client request: surfaced so the coordinator applies the
-                // edit and replies `{applied}` (we do NOT auto-reply — the reply must follow the apply).
-                Incoming::ApplyEdit(id, params) => out.apply_edits.push((id, params)),
-                Incoming::Diagnostics(p) => out.diagnostics.push(p),
-                Incoming::Response(id, result) => out.responses.push((id, result)),
-                Incoming::ErrorResponse(id, error) => out.errors.push((id, error)),
-                Incoming::InitResponse => self.become_ready(),
-                Incoming::Other => {}
+    }
+
+    /// One scheduler slice (RFC-0038 B2): take one message off the lane, drive the handshake, answer a
+    /// server-to-client request (so the server never blocks), and collect diagnostics, responses and
+    /// `workspace/applyEdit`s into `out`. Whether a message was taken (`false`: the lane is dry).
+    pub fn take_one(&mut self, out: &mut Polled) -> bool {
+        let Some(msg) = self.rx.try_recv() else {
+            return false;
+        };
+        match classify(&msg, self.init_id) {
+            // A server→client REQUEST: reply with a null result so the server proceeds (we advertise no
+            // dynamic capabilities / config).
+            Incoming::ServerRequest(id) => {
+                self.send(&json!({"jsonrpc":"2.0","id":id,"result":Value::Null}));
             }
+            // A `workspace/applyEdit` server→client request: surfaced so the coordinator applies the
+            // edit and replies `{applied}` (we do NOT auto-reply — the reply must follow the apply).
+            Incoming::ApplyEdit(id, params) => out.apply_edits.push((id, params)),
+            Incoming::Diagnostics(p) => out.diagnostics.push(p),
+            Incoming::Response(id, result) => out.responses.push((id, result)),
+            Incoming::ErrorResponse(id, error) => out.errors.push((id, error)),
+            Incoming::InitResponse => self.become_ready(),
+            Incoming::Other => {}
         }
-        out
+        true
+    }
+
+    /// The frame bytes queued in the ingest lane, and the bytes queued for the writer (`:checkhealth`).
+    pub(crate) fn queued(&self) -> (usize, usize) {
+        (self.rx.queued_bytes(), self.writer.queued_bytes())
     }
 
     /// Reply to a server→client request `id` with `result` (used for `workspace/applyEdit` after applying).
@@ -222,6 +274,17 @@ pub struct Polled {
     /// `(request id, applyEdit params)` for each `workspace/applyEdit` the server issued (F-014). The
     /// coordinator applies the edit then `respond`s `{applied}`.
     pub apply_edits: Vec<(Value, Value)>,
+}
+
+/// One `publishDiagnostics` message's dispatch on the loop, as one scheduler slice runs it for the focused
+/// buffer (RFC-0038 slice 2): classify it ([`LspClient::take_one`]), then map its ranges to bytes of `snap`
+/// (the coordinator's `to_diags`). The number of diagnostics. For the `lsp_dispatch` bench only.
+#[doc(hidden)]
+pub fn dispatch_diagnostics(msg: &Value, snap: &ruse_core::DocumentSnapshot) -> usize {
+    match classify(msg, 0) {
+        Incoming::Diagnostics(p) => super::protocol::to_diags(snap, &p).len(),
+        _ => 0,
+    }
 }
 
 /// A classified incoming message — the pure core of [`LspClient::poll`], testable without a process.
@@ -305,6 +368,9 @@ impl Drop for LspClient {
         if !self.exited {
             crate::log::lsp_stopped(&self.server);
         }
+        // A reader blocked on a full ingest lane waits on the lane, not on the pipe, so ending the server
+        // does not end it: close the lane first, so its send fails and it returns (RFC-0038 B4).
+        self.rx.close();
         if let Some(h) = self.reader.take() {
             let deadline = Instant::now() + READER_GRACE;
             while !h.is_finished() && Instant::now() < deadline {
@@ -349,7 +415,8 @@ mod tests {
                 "sh",
             ])
             .arg(&out);
-            let (client, report) = LspClient::spawn_with(cmd, "file:///", policy, outer());
+            let (client, report) =
+                LspClient::spawn_with(cmd, "file:///", policy, outer(), Pump::detached());
             let client = client.expect("sh starts");
             let deadline = Instant::now() + Duration::from_secs(10);
             while !out.exists() && Instant::now() < deadline {
@@ -588,6 +655,61 @@ mod tests {
             "drop blocked for {:?}",
             start.elapsed()
         );
+    }
+
+    /// RFC-0038 B4 (#911's scripted peer): a server that floods the editor while the loop takes nothing is
+    /// held back by the ingest lane's byte bound (`NeverDrop`): the lane stops at its bound, the server
+    /// blocks on its full stdout before it finishes, and once the loop takes messages again every one
+    /// arrives, in order, and the server finishes.
+    #[cfg(unix)]
+    #[test]
+    fn a_flooding_server_is_held_at_the_lane_bound_and_loses_nothing() {
+        const FRAMES: usize = 64;
+        const PAD: usize = 16 * 1024;
+        const BOUND: usize = 128 * 1024;
+        let dir = crate::TestDir::new("lsp-in-bound");
+        let done = dir.join("done");
+        // Each frame is a publishDiagnostics for `file:///{i}` padded to about 16 KiB (the pad is an unknown
+        // field the client ignores): 64 frames are 1 MiB, far past the bound plus the pipe's buffer.
+        let script = format!(
+            "pad=$(head -c {PAD} /dev/zero | tr '\\0' x); i=0; while [ $i -lt {FRAMES} ]; do \
+             b='{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":\
+             {{\"uri\":\"file:///'$i'\",\"diagnostics\":[],\"pad\":\"'$pad'\"}}}}'; \
+             printf 'Content-Length: %d\\r\\n\\r\\n%s' ${{#b}} \"$b\"; i=$((i+1)); done; \
+             : > \"$1\"; exec cat >/dev/null"
+        );
+        let mut flood = Command::new("sh");
+        flood.args(["-c", &script, "sh"]).arg(&done);
+        let mut c = LspClient::spawn_bounded(flood, "file:///", BOUND).expect("sh starts");
+
+        // The loop takes nothing: the lane fills until the next frame would not fit, and stays there.
+        let frame = PAD + 120;
+        let until = Instant::now() + Duration::from_secs(20);
+        while c.queued().0 + frame <= BOUND {
+            assert!(Instant::now() < until, "the lane never filled");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let full = c.queued().0;
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(c.queued().0, full, "the lane grew past its bound");
+        assert!(
+            full <= BOUND,
+            "{full} bytes queued against a {BOUND}-byte bound"
+        );
+        assert!(!done.exists(), "the server was never held back");
+
+        // The loop takes messages again: all of them arrive, in order, and the server finishes.
+        let mut uris = Vec::new();
+        let until = Instant::now() + Duration::from_secs(20);
+        while !(uris.len() == FRAMES && done.exists()) && Instant::now() < until {
+            let mut out = Polled::default();
+            while c.take_one(&mut out) {}
+            uris.extend(out.diagnostics.into_iter().map(|p| p.uri));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let want: Vec<String> = (0..FRAMES).map(|i| format!("file:///{i}")).collect();
+        assert_eq!(uris, want, "every message, in order");
+        assert!(done.exists(), "the server finished once the lane drained");
     }
 
     /// A server that cannot start, one that dies on its own, and one the editor stops are each logged

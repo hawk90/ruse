@@ -395,6 +395,24 @@ pub(crate) fn debug_panic_if_requested() {
     }
 }
 
+/// The scheduler registered a lane (RFC-0038): its producer kind (`pty`, `lsp`), direction (`in`, `out`) and
+/// overflow policy (scheduler.md §10's name). Never the buffer or the server: the paired `lsp.spawned` names
+/// a server.
+pub(crate) fn sched_lane_opened(kind: &str, dir: &str, policy: &str) {
+    tracing::info!(event = "sched.lane.opened", kind, dir, policy);
+}
+
+/// The scheduler dropped a lane and tripped its token, for `reason` (`owner_gone`: its buffer was wiped).
+pub(crate) fn sched_lane_closed(kind: &str, dir: &str, reason: &str) {
+    tracing::info!(event = "sched.lane.closed", kind, dir, reason);
+}
+
+/// A task in flight was cancelled (RFC-0038): its kind (`lsp textDocument/hover`) and `reason`
+/// (`owner_gone`: its document was wiped).
+pub(crate) fn sched_task_cancelled(kind: &str, reason: &str) {
+    tracing::debug!(event = "sched.task.cancelled", kind, reason);
+}
+
 /// A debug build's pass counter for an end-to-end test (RFC-0038): when `RUSE_DEBUG_PASS_FILE` is set, the
 /// main loop writes how many passes it has made into that file after each one, so a test can check that an
 /// idle session does not wake. Not compiled into a release build.

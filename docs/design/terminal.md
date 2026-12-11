@@ -143,8 +143,8 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   (#1818) need no tick; a child that exits while another process still holds the PTY open is noticed
   within 250 ms (the reader's exit watch). Wiping the buffer trips the lanes' cancel token; closing a
   window does not end the job (nvim). `RUSE_SCHED=tick` (one release) restores the 33 ms tick and the
-  per-terminal budget. A live language server still polls every 100 ms (`LSP_TICK_MS`) until its reader
-  becomes a lane (RFC-0038 slice 2).
+  per-terminal budget. A language server's reader is a lane in the same pass and budget (RFC-0038 slice
+  2), so it no longer polls on Unix either.
 
 ## VT grid model (slice 2)
 
