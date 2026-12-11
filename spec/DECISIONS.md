@@ -1722,10 +1722,13 @@ related:
   files natively watched on a filesystem type known to be local (Linux: a list of local types; macOS:
   `MNT_LOCAL` and not FUSE), 4 s for everything else, so an unlisted shared-storage type errs toward 4 s (today
   the sweep wakes an idle editor every 4 s). The config layer files, `.ruse/` and the trust record (#1152) are
-  `WatchOwner::Config` subscriptions with the same periods; `files.watcher` does not govern them (4 s under
-  `poll`/`off`), as a workspace layer must not be able to stop the detection of its own changes. At most one event-triggered read per document per second; the hunk search runs on the loop only for a changed middle
-  of at most 2 MiB, cut on bytes first (measured: a line split costs ~30 ms at 32 MiB, the bounded search
-  23-46 ms); larger, the reload is today's single head/tail edit until RFC-0038's worker pool is on `main`;
+  `WatchOwner::Config` subscriptions with the same periods, armed on the nearest existing ancestor directory of
+  each path (most are absent until created; `.ruse` is a directory) and matched by name, in every profile;
+  `files.watcher` does not govern them (4 s under `poll`/`off`), as a workspace layer must not be able to stop
+  the detection of its own changes. At most one event-triggered read per document per second; the hunk search runs on the loop only for a changed middle
+  of at most 1 MiB, cut on bytes first (measured: a line split costs ~30 ms at 32 MiB, the bounded search
+  23-46 ms, and 20 ms on a 2.1 MiB middle with 999 changes, over the 8 ms ingest budget; slice 1b's bench must
+  keep the 1 MiB worst case within it); larger, the reload is today's single head/tail edit until RFC-0038's worker pool is on `main`;
   past 32 MiB the read, hash and hunk search then run on the pool as a D-080 `Stamped` result applied only while
   current (`Lag::Exact`). One
   budget and priority policy for every backend (focused > shown > modified hidden > recent clean > known
@@ -1733,7 +1736,8 @@ related:
   directories; `RLIMIT_NOFILE` is not raised; macOS polls non-`MNT_LOCAL` and FUSE mounts; Linux watches every
   non-pseudo filesystem, the remote-type list for status only; `files.exclude` does not apply to open files. A
   watch is armed only when something acts on its event promptly: the Emacs profile with auto-revert off arms
-  none. W11/W12/E211 show at once. **An `'autoread'` reload lands at the check, in any mode, with no
+  no buffer watch, while its config subscriptions still arm (the pump runs for them alone rather than a 4 s
+  config poll). W11/W12/E211 show at once. **An `'autoread'` reload lands at the check, in any mode, with no
   input-quiet gate, as one transaction of per-hunk edits** (bounded Myers, `persist/diff.rs`; the head/tail edit
   as fallback); it carries **every View's** (shown or hidden) marks, change list, jumplist, cursor, first visible line,
   Visual anchor, Emacs mark and Insert-session positions through each hunk (today only the focused View's
