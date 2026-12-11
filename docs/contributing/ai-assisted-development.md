@@ -50,7 +50,9 @@ The goal is not to police *whether* AI was used. The questions that gate a merge
 
 ## PR-template "AI assistance" block
 
-Include this block in every PR. Pick one disclosure line and fill the fields if applicable:
+Include this block in every PR. Pick one disclosure line and fill the fields if applicable. `ruse pr check`
+(the `change-policy` job) fails a PR body that ticks neither line or both; Renovate and Dependabot are exempt
+(#2266).
 
 ```markdown
 ### AI assistance

@@ -60,6 +60,26 @@ def _contract_from_body(text: str) -> dict | None:
     return gate
 
 
+# The AI-assistance disclosure (docs/contributing/ai-assisted-development.md): a PR body ticks exactly one of
+# its two lines. A template left unticked says nothing, so it fails (#2266).
+_AI_LINES = (
+    re.compile(r"^\s*[-*]\s*\[[xX]\]\s*No significant AI assistance\b", re.M),
+    re.compile(r"^\s*[-*]\s*\[[xX]\]\s*AI-assisted\b", re.M),
+)
+
+
+def _ai_disclosure(body: str) -> tuple[bool, str]:
+    """(ok, message) for the body's AI-assistance block: exactly one of its two lines ticked."""
+    ticked = [bool(r.search(body)) for r in _AI_LINES]
+    n = sum(ticked)
+    if n == 1:
+        which = "no significant AI assistance" if ticked[0] else "AI-assisted"
+        return True, f"AI assistance disclosed ({which})"
+    why = "neither line is ticked" if n == 0 else "both lines are ticked"
+    return False, ("AI assistance: tick exactly one of \"No significant AI assistance\" and \"AI-assisted\" "
+                   f"— {why} (docs/contributing/ai-assisted-development.md)")
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="ruse pr check")
     ap.add_argument("--issue", help="change workspace to check (default: active)")
@@ -112,6 +132,10 @@ def main(argv: list[str]) -> int:
     warns: list[str] = []
     if bot_note:
         warns.append(bot_note)
+
+    # AI-assistance disclosure: a human PR body only; a trusted bot writes no template.
+    if ci and (args.actor or "").strip() not in TRUSTED_BOTS:
+        checks.append(_ai_disclosure(body))
 
     # contract structural validity
     errs, cwarns = contract.validate(c, m)

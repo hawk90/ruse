@@ -80,7 +80,8 @@ def _gate(kind, contracts=None, artifacts=None, allow=("apps/",)):
     con.update(contracts or {})
     block = {"v": 1, "kind": kind, "goal": "x", "affected": {"requirements": ["F-008"]},
              "contracts": con, "artifacts": art, "allow_paths": list(allow), "forbid_paths": []}
-    return "Refs #1204\n\n<!-- ruse-gate:v1 -->\n```json\n" + json.dumps(block) + "\n```\n"
+    # A ticked AI-assistance line, which `pr check` requires of a human PR body (#2266).
+    return "Refs #1204\n\n- [x] AI-assisted\n\n<!-- ruse-gate:v1 -->\n```json\n" + json.dumps(block) + "\n```\n"
 
 
 def _check(body, files):

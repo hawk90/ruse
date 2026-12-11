@@ -67,5 +67,55 @@ class TestPrCheckBotGate(unittest.TestCase):
         self.assertEqual(_run(["crates/core/src/lib.rs"], actor="dependabot[bot]"), 1)
 
 
+_GATE = """<!-- ruse-gate:v1 -->
+```json
+{"affected": {}, "allow_paths": [], "artifacts": {"issue": "#1"}, "contracts": {}, "forbid_paths": [],
+ "goal": "test", "kind": "build", "v": 1}
+```
+"""
+
+
+def _run_body(text, files, actor="some-human"):
+    """Run `pr check` in CI mode over an explicit file list with the given PR body."""
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as fh:
+        fh.write(text)
+        body = fh.name
+    try:
+        with redirect_stdout(io.StringIO()):
+            return pr_check.main(["--pr-body", body, "--files", *files, "--actor", actor])
+    finally:
+        os.remove(body)
+
+
+class TestPrCheckAiDisclosure(unittest.TestCase):
+    """#2266: a human PR body ticks exactly one AI-assistance line (ai-assisted-development.md)."""
+
+    def test_one_line_ticked_passes(self):
+        self.assertTrue(pr_check._ai_disclosure("- [x] AI-assisted\n")[0])
+        self.assertTrue(pr_check._ai_disclosure("- [X] No significant AI assistance\n- [ ] AI-assisted\n")[0])
+
+    def test_template_left_unticked_fails(self):
+        ok, msg = pr_check._ai_disclosure("- [ ] No significant AI assistance\n- [ ] AI-assisted\n")
+        self.assertFalse(ok)
+        self.assertIn("neither", msg)
+
+    def test_both_ticked_fails(self):
+        ok, msg = pr_check._ai_disclosure("- [x] No significant AI assistance\n- [x] AI-assisted\n")
+        self.assertFalse(ok)
+        self.assertIn("both", msg)
+
+    def test_a_mention_in_prose_is_not_a_tick(self):
+        self.assertFalse(pr_check._ai_disclosure("We tick [x] AI-assisted below.\n")[0])
+
+    def test_human_body_without_the_tick_fails_the_check(self):
+        self.assertEqual(_run_body(_GATE, [".github/labeler.yml"]), 1)
+
+    def test_human_body_with_the_tick_passes_the_check(self):
+        self.assertEqual(_run_body(_GATE + "\n- [x] AI-assisted\n", [".github/labeler.yml"]), 0)
+
+    def test_trusted_bot_is_exempt(self):
+        self.assertEqual(_run_body(_GATE, [".github/labeler.yml"], actor="renovate[bot]"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
