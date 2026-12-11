@@ -83,7 +83,11 @@ impl Seen {
     /// hashes the file. A file that comes back after it was gone is compared by content again, so one
     /// restored as ruse saw it is the same (nvim forgets a deleted file's timestamp and never notices).
     pub fn check(&mut self, path: &Path) -> State {
-        let now = stat(path);
+        self.check_stat(path, stat(path))
+    }
+
+    /// [`Seen::check`] with `now`, the stat of `path` the caller just took.
+    fn check_stat(&mut self, path: &Path, now: Option<Stat>) -> State {
         if now == self.last {
             return self.state;
         }
@@ -102,13 +106,35 @@ impl Seen {
 /// What this process last read from or wrote to each file, keyed by canonical path. Every read of a
 /// buffer's file and every save records here ([`saw`]), as every save clears the journal by path
 /// ([`super::journal::clear`]), so no call site needs the session's file registry.
-fn registry() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Seen>> {
-    static R: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Seen>>> =
-        std::sync::OnceLock::new();
+#[derive(Default)]
+struct Registry {
+    seen: std::collections::HashMap<PathBuf, Seen>,
+    /// The canonical key each path was last given as resolved to (#2219), so the sweep over every file
+    /// buffer stats each file without canonicalizing it again. A cached key is trusted only while the
+    /// path's stat equals the one its entry last saw (same device, inode, length and mtime: the path still
+    /// names that very file); any other stat (the file changed, is gone, or the path now leads elsewhere:
+    /// a symlink repointed, a parent directory renamed or replaced) canonicalizes again, as every check did
+    /// before, and a path not cached yet does too. Only paths that resolved to an entry are cached.
+    keys: std::collections::HashMap<PathBuf, PathBuf>,
+}
+
+impl Registry {
+    /// Remember that `path` resolved to the key `k`.
+    fn remember(&mut self, path: &Path, k: PathBuf) {
+        if self.keys.get(path) != Some(&k) {
+            self.keys.insert(path.to_path_buf(), k);
+        }
+    }
+}
+
+fn registry() -> &'static std::sync::Mutex<Registry> {
+    static R: std::sync::OnceLock<std::sync::Mutex<Registry>> = std::sync::OnceLock::new();
     R.get_or_init(Default::default)
 }
 
 fn key(path: &Path) -> PathBuf {
+    #[cfg(test)]
+    tests::CANONICALIZED.with(|n| n.set(n.get() + 1));
     super::journal::canonical(path)
 }
 
@@ -120,19 +146,34 @@ pub const CHANGED_SINCE_READ: &str =
 /// Record that ruse just read `bytes` from `path`, or wrote them to it.
 pub fn saw(path: &Path, bytes: &[u8]) {
     let seen = Seen::of(path, bytes);
+    let k = key(path);
     if let Ok(mut r) = registry().lock() {
-        r.insert(key(path), seen);
+        r.seen.insert(k.clone(), seen);
+        r.remember(path, k);
     }
 }
 
-/// [`Seen::check`] for `path`; [`State::Same`] for a file ruse has not read or written.
+/// [`Seen::check`] for `path`; [`State::Same`] for a file ruse has not read or written. When `path` still
+/// names the file its entry last saw, this is one stat and no canonicalization ([`Registry::keys`]).
 pub fn check(path: &Path) -> State {
+    let now = stat(path);
+    let Ok(mut r) = registry().lock() else {
+        return State::Same;
+    };
+    if now.is_some() {
+        if let Some(k) = r.keys.get(path) {
+            if let Some(s) = r.seen.get(k).filter(|s| s.last == now) {
+                return s.state;
+            }
+        }
+    }
     let k = key(path);
-    registry()
-        .lock()
-        .ok()
-        .and_then(|mut r| r.get_mut(&k).map(|s| s.check(path)))
-        .unwrap_or(State::Same)
+    let Some(state) = r.seen.get_mut(&k).map(|s| s.check_stat(path, now)) else {
+        r.keys.remove(path); // never read or written: nothing to remember
+        return State::Same;
+    };
+    r.remember(path, k);
+    state
 }
 
 /// Whether a save without `!` to `path` would overwrite a change another program made. A file that is
@@ -153,7 +194,8 @@ pub fn appended(path: &Path, before: State) {
     if before != State::Same {
         return;
     }
-    let known = registry().lock().is_ok_and(|r| r.contains_key(&key(path)));
+    let k = key(path);
+    let known = registry().lock().is_ok_and(|r| r.seen.contains_key(&k));
     if known {
         if let Ok(bytes) = crate::persist::read_file(path) {
             saw(path, &bytes);
@@ -164,6 +206,148 @@ pub fn appended(path: &Path, before: State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// How many times this thread computed a registry key (#2219).
+        pub(super) static CANONICALIZED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    fn canonicalized() -> u32 {
+        CANONICALIZED.with(std::cell::Cell::take)
+    }
+
+    /// The sweep's common path (#2219): a file that has not moved since its entry last saw it is a stat,
+    /// with no canonicalization. A change, and the stat after it, look the key up again.
+    #[test]
+    fn an_unchanged_file_is_checked_without_canonicalizing() {
+        let dir = crate::TestDir::new("disk-key");
+        let f = dir.join("k.txt");
+        fs::write(&f, b"one\n").unwrap();
+        saw(&f, b"one\n");
+        canonicalized();
+        for _ in 0..3 {
+            assert_eq!(check(&f), State::Same);
+        }
+        assert_eq!(canonicalized(), 0, "unchanged: no canonicalize");
+        fs::write(&f, b"two!\n").unwrap();
+        assert_eq!(check(&f), State::Changed);
+        assert_eq!(canonicalized(), 1, "the stat moved: resolved again");
+        assert_eq!(check(&f), State::Changed);
+        assert_eq!(canonicalized(), 0, "then unchanged again");
+        let never = dir.join("never.txt");
+        assert_eq!(check(&never), State::Same, "never seen");
+    }
+
+    /// A symlink and its target are one entry, whichever was read and whichever is checked; the cached
+    /// key of the link follows it when it is repointed at another file ruse has seen.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_and_its_target_share_one_entry() {
+        let dir = crate::TestDir::new("disk-link");
+        let (a, b, link) = (dir.join("a.txt"), dir.join("b.txt"), dir.join("l.txt"));
+        fs::write(&a, b"a\n").unwrap();
+        fs::write(&b, b"b\n").unwrap();
+        std::os::unix::fs::symlink(&a, &link).unwrap();
+        saw(&link, b"a\n"); // read through the link
+        saw(&b, b"b\n");
+        assert_eq!(check(&a), State::Same);
+        assert_eq!(check(&link), State::Same);
+        fs::write(&a, b"other\n").unwrap();
+        assert_eq!(check(&link), State::Changed, "a change to the target");
+        assert_eq!(check(&a), State::Changed, "the same entry");
+        saw(&a, b"other\n"); // saved through the target
+        assert_eq!(check(&link), State::Same, "the save counts for the link");
+        // Repointed at b, which then changes: b's entry, not a's.
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&b, &link).unwrap();
+        assert_eq!(check(&link), State::Same);
+        fs::write(&b, b"b changed\n").unwrap();
+        assert_eq!(check(&link), State::Changed, "the link now leads to b");
+        assert_eq!(check(&a), State::Same, "a is untouched");
+    }
+
+    /// A path through a directory symlink finds the right entry when the directory link is repointed,
+    /// though the file's own name is the same in both directories: the cached key (d1/f) is not trusted
+    /// for the file the path now names (d2/f, as ruse saw it).
+    #[cfg(unix)]
+    #[test]
+    fn a_repointed_parent_directory_resolves_again() {
+        let dir = crate::TestDir::new("disk-dir");
+        let (d1, d2, dl) = (dir.join("d1"), dir.join("d2"), dir.join("dl"));
+        fs::create_dir(&d1).unwrap();
+        fs::create_dir(&d2).unwrap();
+        fs::write(d1.join("f"), b"one\n").unwrap();
+        fs::write(d2.join("f"), b"two\n").unwrap();
+        saw(&d1.join("f"), b"one\n");
+        saw(&d2.join("f"), b"two\n");
+        std::os::unix::fs::symlink(&d1, &dl).unwrap();
+        let p = dl.join("f");
+        assert_eq!(check(&p), State::Same);
+        fs::remove_file(&dl).unwrap();
+        std::os::unix::fs::symlink(&d2, &dl).unwrap();
+        assert_eq!(check(&p), State::Same, "d2/f is as ruse saw it");
+        fs::write(d2.join("f"), b"two, changed\n").unwrap();
+        assert_eq!(check(&p), State::Changed, "d2/f's entry");
+        assert_eq!(check(&d1.join("f")), State::Same);
+    }
+
+    /// A file renamed away is gone under its old name; under its new name it is the file ruse recorded
+    /// there, if any (a `:file`/`:saveas` rename of the buffer, then its save, records the new name).
+    #[test]
+    fn a_rename_finds_the_entry_of_the_new_name() {
+        let dir = crate::TestDir::new("disk-mv");
+        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+        fs::write(&a, b"one\n").unwrap();
+        saw(&a, b"one\n");
+        assert_eq!(check(&a), State::Same);
+        fs::rename(&a, &b).unwrap();
+        assert_eq!(check(&a), State::Gone, "renamed away");
+        assert_eq!(check(&b), State::Same, "never recorded under b");
+        saw(&b, b"one\n");
+        fs::write(&b, b"theirs\n").unwrap();
+        assert_eq!(check(&b), State::Changed);
+        // A new file at the old name is compared with what ruse saw there.
+        fs::write(&a, b"one\n").unwrap();
+        assert_eq!(check(&a), State::Same, "restored as read");
+        fs::write(&a, b"new!\n").unwrap();
+        assert_eq!(check(&a), State::Changed);
+    }
+
+    /// Through a session (#2219): a buffer read through a symlink sees a change made to its target, and
+    /// after `:file` and `:saveas` the sweep checks the buffer's new file, not its old one.
+    #[cfg(unix)]
+    #[test]
+    fn the_sweep_follows_a_link_file_and_saveas() {
+        use crate::headless::{Headless, Profile};
+        let dir = crate::TestDir::new("disk-sess");
+        let (t, link) = (dir.join("t.txt"), dir.join("l.txt"));
+        fs::write(&t, b"one\n").unwrap();
+        std::os::unix::fs::symlink(&t, &link).unwrap();
+        let mut h = Headless::visiting(Profile::Vim, &link);
+        h.keys(":set noautoread<CR>");
+        fs::write(&t, b"other\n").unwrap();
+        let w11 = |h: &mut Headless| h.keys(":checktime<CR>").status().starts_with("W11:");
+        assert!(w11(&mut h), "a change to the link's target: {}", h.status());
+        h.keys(":e!<CR>");
+        assert!(!w11(&mut h), "read again");
+        // `:file` renames the buffer: its old file changing is no longer its concern.
+        let r = dir.join("r.txt");
+        h.keys(&format!(":file {}<CR>:w<CR>", r.display()));
+        assert!(r.exists(), "{}", h.status());
+        fs::write(&t, b"third\n").unwrap();
+        assert!(!w11(&mut h), "the old file");
+        fs::write(&r, b"theirs\n").unwrap();
+        assert!(w11(&mut h), "the renamed file: {}", h.status());
+        h.keys(":e!<CR>");
+        // `:saveas` likewise.
+        let s = dir.join("s.txt");
+        h.keys(&format!(":saveas {}<CR>", s.display()));
+        assert!(!w11(&mut h), "just saved");
+        fs::write(&r, b"fourth\n").unwrap();
+        assert!(!w11(&mut h), "the file before :saveas");
+        fs::write(&s, b"again\n").unwrap();
+        assert!(w11(&mut h), "the saved-as file: {}", h.status());
+    }
 
     /// The registry follows a read, a check and a save of one path.
     #[test]
