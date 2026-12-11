@@ -1706,8 +1706,8 @@ related:
   INV-UNDO, INV-ANCHOR, INV-QUERY-SNAPSHOT, INV-TEXT-TERMINATED, INV-POS-TYPED, INV-DOC-VIEW, #1672, #1290,
   #971, #2172.
 
-## D-084 — Open files are watched by own native backends (FSEvents, inotify) behind a FileWatcher trait; the sweep stays the fallback; a reload lands by hunks, carries positions and waits only for what it cannot carry · open
-- **Proposed:** File buffers get an OS watch from an own backend behind a subscription-shaped `FileWatcher`
+## D-084 — Open files are watched by own native backends (FSEvents, inotify) behind a FileWatcher trait; the sweep stays the fallback; a reload lands by hunks, carries positions and waits only for what it cannot carry · decided (design)
+- **Decision:** File buffers get an OS watch from an own backend behind a subscription-shaped `FileWatcher`
   trait (an owner subscribes to a file reference: `watch_file` now, `watch_tree` reserved; no local path or fd
   in the trait, so the remote agent and plugins fit). **macOS: FSEvents**, one stream of the open files' paths
   with `FileEvents | NoDefer`, latency 0.05 s, no `WatchRoot`, through an own std-only FFI to CoreServices: it
@@ -1735,13 +1735,15 @@ related:
   changed; marginal cost first; stat on promotion, demote lazily); caps FSEvents 4,096 paths, inotify 256
   directories; `RLIMIT_NOFILE` is not raised; macOS polls non-`MNT_LOCAL` and FUSE mounts; Linux watches every
   non-pseudo filesystem, the remote-type list for status only; `files.exclude` does not apply to open files. A
-  watch is armed only when something acts on its event promptly: under the Emacs profile with auto-revert off
+  watch is armed only when something acts on or shows its event promptly: under the Emacs profile with auto-revert off
   buffers are armed notify-only (an event updates the disk state and `[disk changed]`, never reloads or
-  announces), with a 60 s sweep for any that cannot be watched, so an idle Emacs session never wakes every 4 s
+  announces; `FileChanged` still fires, carrying the mode; ranked below every acting subscription, within the
+  same caps), with a 60 s sweep for any that cannot be watched, so an idle Emacs session never wakes every 4 s
   (real Emacs runs no timer there; its visit, save and first-edit checks stay the guard); the config
-  subscriptions arm in every profile. FSEvents overflow flags sweep only the subscriptions under the flagged
-  path (a build under a watched ancestor sweeps nothing else), at most once per 2 s. A symlinked config file's
-  target stays unwatched (#2231). W11/W12/E211 show at once. **An `'autoread'` reload lands at the check, in any mode, with no
+  subscriptions arm in every profile. FSEvents overflow flags sweep only the subscriptions whose target lies under the flagged
+  path, a flag on the way from a watched ancestor to its target included (a build under a watched ancestor
+  sweeps nothing else), at most once per 2 s. A symlinked config file's
+  target stays unwatched (#2231). W11/W12/E211 show at once (the Vim profile); `[disk changed]` stays set while a file is gone. **An `'autoread'` reload lands at the check, in any mode, with no
   input-quiet gate, as one transaction of per-hunk edits** (bounded Myers, `persist/diff.rs`; the head/tail edit
   as fallback); it carries **every View's** (shown or hidden) marks, change list, jumplist, cursor, first visible line,
   Visual anchor, Emacs mark and Insert-session positions through each hunk (today only the focused View's
@@ -1781,15 +1783,20 @@ related:
   above; a held key starves it for 12-22 s at p95); swallowing or confirming the first key after a reload (~12%
   false positives, timing- rather than overlap-based, splits half-typed key chunks); a list of remote types
   deciding the 60 s period (an unlisted shared-storage type would get 60 s silently); raising `RLIMIT_NOFILE` at start (inherited by every child; moot without kqueue).
-- **Open:** RFC-0043's open questions (Linux unmeasured; where and how a reload lands, with the 3-way merge into
-  a modified buffer as a later D-record; 3a FSEvents run loop or dispatch queue; 3b stream restarts; 3c the
-  shared budget and priority; the Emacs profile without auto-revert; constants; Docker Desktop and WSL2 mounts;
-  BSD). The race model and the overlap proxy are modelled or measured on ruse's own history, not in an editor.
+- **Accepted 2026-12-11** by the lead under the maintainer's delegation; RFC-0043's open questions (Linux
+  unmeasured; where and how a reload lands; 3a FSEvents on the pump's run loop; 3b stream restarts; 3c the shared
+  budget and priority; the Emacs profile without auto-revert notify-only; constants; Docker Desktop and WSL2
+  mounts; BSD) were decided as recommended. Still open: the 3-way merge into a modified buffer (a later
+  D-record). The race model and the overlap proxy are modelled or measured on ruse's own history, not in an
+  editor.
+- **Rollout:** v0.2.19: slice 1a (the reload bug fix, no watcher) first, then 1b (reload by hunks, carry,
+  highlight, warning, sweep periods), 2 (the `watch` module and FSEvents; needs RFC-0038 slices 1-2 and #2220;
+  RFC-0038's row 6 moves to v0.2.19, needs 1, 2) and 3 (inotify); BSD (kqueue) unscheduled.
 - **Re-evaluate:** when a directory-watching consumer is scheduled (LSP `didChangeWatchedFiles`, a file
   tree, a search index, the remote agent's tree): its own RFC, `notify` measured again; when remote watching
   (#668) is designed; when ruse owns its tty reader (RFC-0030, unmerged; fold the Linux pump into the loop's
   poll); when Apple drops run-loop scheduling of FSEvents; when Windows or BSD is scheduled; when measured
   inter-command intervals contradict the race model.
-- Refs: [RFC-0043](../docs/rfc/proposed/RFC-0043-open-file-watcher.md), D-034, D-039, D-064, D-079, D-081,
+- Refs: [RFC-0043](../docs/rfc/accepted/RFC-0043-open-file-watcher.md), D-034, D-039, D-064, D-079, D-081,
   D-080, D-082, RFC-0038, RFC-0039, RFC-0003, F-008, F-017, DEP-WATCH, CAP-WATCHER, XPLAT-005, PERSIST-001, INV-SCHED-1,
   INV-FAIL-BOUNDED, INV-CAP-DEGRADE, ID-003, #1012, #1496, #668, #2204, #2217, #2219, #2220, #2225.

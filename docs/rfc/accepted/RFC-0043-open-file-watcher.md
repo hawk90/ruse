@@ -14,9 +14,10 @@ summary: >
   lands: at the check with no input-quiet gate, as one transaction of per-hunk edits that carries the cursor,
   the viewport and the Insert positions, highlighted, with a warning when the first edit overlaps it, and
   deferred only while a state it cannot carry is pending. Today's reload breaks those states, so that slice
-  ships first as a bug fix. Revision 9 is current (see Changes since review).
+  ships first as a bug fix. Accepted 2026-12-11 (D-084) by the lead under the maintainer's delegation; its
+  open questions were decided as recommended.
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../design/persistence-and-recovery.md
   - ../../design/scheduler.md
@@ -46,13 +47,14 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed. Revision 9, after seven independent reviews, the maintainer's direction of 2026-12-11
-  and three deep-dive studies on Q2 and Q3 ([§ Changes since review](#changes-since-review)). The backend choice is **decided** (#1012,
-  "double-check and go with the recommendation"); this RFC records it and specifies the design. What is
-  still open is in [§ Open questions](#open-questions).
+- **Status:** accepted: D-084 decided (design). Accepted 2026-12-11 by the lead under the maintainer's
+  delegation; its open questions were decided as recommended ([§ Open questions](#open-questions)). The
+  backend choice was the maintainer's (#1012, "double-check and go with the recommendation"). Revision 10,
+  after eight independent reviews, the maintainer's direction of 2026-12-11 and three deep-dive studies on Q2
+  and Q3 ([§ Changes since review](#changes-since-review)).
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-11
-- **Decision link:** [D-084](../../../spec/DECISIONS.md) (open, proposed here). Builds on D-079 (RFC-0038:
+- **Decision link:** [D-084](../../../spec/DECISIONS.md) (decided (design)). Builds on D-079 (RFC-0038:
   the watcher lane is its slice 6) and D-081 (RFC-0040, lifecycle events); refines the watcher half of
   `persistence-and-recovery.md` §5 and D-064's §8 sweep; amends nothing in D-034 (no new crate).
 - **Issues:** #1012. Touches #2219 (cheaper sweep, independent), #2217 (NFD filename tests, split from
@@ -277,6 +279,9 @@ degraded status". The design fits as follows:
 - **"Polled" remote files are polled by the agent** on its own host, at R5's sweep periods; the client never
   sweeps remote files one by one over the wire. The agent applies R5's cost model with its own host's limits;
   the client sends each subscription's priority rank (R5) so both ends agree which files are watched.
+  **Each subscription carries its `Mode` and its rank:** the client sends `Act` or `NotifyOnly` (R1; the agent
+  derives the sweep period from it, R5) and the R5 rank with every subscription, and sends them again when
+  they change (focus moves, `editor.autoread` toggles).
 - **Frames and transfers.** A verdict carries no file content; the reload's bytes travel as the remote buffer
   read does, within the protocol's 4 MiB frame cap (`remote/protocol.rs:18`) and, past it, by the chunked or
   delta transfer the remote runtime uses (anti-pattern REMOTE 13: no full re-transfer of large files). The hunk
@@ -303,11 +308,13 @@ degraded status". The design fits as follows:
 | On the first edit of a changed buffer | — (W12 at the check) | asks (`ask-user-about-supersession-threat`) | not built today; the judged state the watcher keeps fresh is what that prompt needs (follow-up) |
 | Before a save | refused without `!` (ruse, #938) | asks "changed since visited or saved" | unchanged: `disk::conflicts` |
 
-**When a watch is armed: when something acts on its event promptly.** That is the rule, not a profile
+**When a watch is armed: when something acts on or shows its event promptly.** That is the rule, not a profile
 exception. The Vim and Native profiles act on every event (W11, W12, E211, `'autoread'`), so they arm for every
 file buffer R5's priority allows, `'autoread'` off included: W11 is a non-blocking warning, and an earlier one
 helps. The Emacs profile with `editor.autoread` off (auto-revert off) reloads nothing and says nothing between
-commands, but ruse still shows the buffer's disk state (`[disk changed]`, and E211 when the file is gone), so it
+commands, but ruse still shows the buffer's disk state in `[disk changed]` (not E211: the Emacs profile
+announces nothing, `disk_watch.rs:94-96`; a check that finds the file gone clears the indicator today,
+`:79-83`, and slice 1b keeps it set while the file is gone, in every profile), so it
 arms its buffers in a **notify-only** mode: an event updates the disk state and the indicator and never reloads
 or announces. That needs no extra thread (the pump runs for config anyway, below) and no idle wake-up, where
 keeping the indicator current by a 4 s sweep would wake an idle Emacs session every 4 s; real Emacs runs no
@@ -331,7 +338,7 @@ neither (`autorevert.el:817-845`, Emacs 31.1).
 **3. Plugins and events (RFC-0003, INV-PLUGIN-NO-CORE).** A plugin sees handles, snapshots and events, never
 internal types. The trait's owner is a `WatchOwner` (`Buffer(DocumentId)` now; `Plugin(id)`, `Lsp(server)`,
 `Tree(view)` later), so a plugin subscription to a file is one more owner, and a directory subscription is
-`watch_tree`. What plugins and Vim autocmds get is the **judged** event (`FileChanged { doc, state, reloaded }`,
+`watch_tree`. What plugins and Vim autocmds get is the **judged** event (`FileChanged { doc, state, reloaded, mode }`,
 emitted after the check, R6), not kernel events, so a plugin cannot be flooded by a build directory and never
 sees a false positive.
 
@@ -411,9 +418,9 @@ pub(crate) enum WatchOwner { Buffer(DocumentId), Config /* the layer files, `.ru
                              /* , Plugin(..), Lsp(..), Tree(..) later */ }
 
 pub(crate) trait FileWatcher {
-    /// Subscribe `owner` to changes of `file` (replacing the owner's previous subscription). Never fails: a
-    /// file the backend cannot watch comes back polled, with the reason.
-    fn watch_file(&mut self, owner: WatchOwner, file: &FileRef) -> Watch;
+    /// Subscribe `owner` to changes of `file` in `mode` (replacing the owner's previous subscription). Never
+    /// fails: a file the backend cannot watch comes back polled, with the reason.
+    fn watch_file(&mut self, owner: WatchOwner, file: &FileRef, mode: Mode) -> Watch;
     fn unwatch(&mut self, owner: WatchOwner);
     /// Re-register on what is at the file's path now (after an own save, a re-created file or directory).
     fn rearm(&mut self, owner: WatchOwner);
@@ -425,6 +432,7 @@ pub(crate) trait FileWatcher {
     // fn watch_tree(&mut self, owner: WatchOwner, root: &FileRef, globs: &Globs) -> Result<Watch, Unsupported>;
 }
 
+pub(crate) enum Mode { Act, NotifyOnly /* Emacs profile, auto-revert off (Fit 2) */ }
 pub(crate) enum Watch { Native, Polled(PollReason) }
 pub(crate) enum PollReason { Setting, Platform, Mount(FsKind), NotRegular, Budget(Limit), Error(io::ErrorKind) }
 pub(crate) enum Notice { Check(WatchOwner), Sweep(SweepCause /* Overflow | PumpExited | Resumed */) }
@@ -433,8 +441,8 @@ pub(crate) enum Notice { Check(WatchOwner), Sweep(SweepCause /* Overflow | PumpE
 Implementations: `Native` (the OS backend of the target), `Fake` (tests), later `Agent` (remote). Under
 `poll`/`off` or on a target without a backend, `watch_file` returns `Polled(Setting|Platform)` and no
 buffer watch runs (the config subscriptions follow their own rule, below). Under the Emacs profile with
-`editor.autoread` off a buffer subscription is armed **notify-only** (Fit 2): `watch_file` takes a
-`Mode { Act, NotifyOnly }`, and a `Check` for a notify-only owner runs the judge and updates the disk state and
+`editor.autoread` off a buffer subscription is armed **notify-only** (Fit 2): `watch_file`'s `mode` is
+`Mode::NotifyOnly`, and a `Check` for a notify-only owner runs the judge and updates the disk state and
 `[disk changed]`, never the reload or a message. Buffer subscriptions are made where a
 buffer's file is first read (`disk::saw`'s callers: open, `:e`, `:e!`, `:sav`, `:file`), re-armed after every
 own save, and dropped on `Lifecycle::BufferWiped` (`app/session/lifecycle.rs:17`) and on a path change. Only
@@ -520,9 +528,13 @@ scheduled on the run loop of the pump thread (`spawn_pump`, R5); the pump stops 
 - Overflow: a stalled callback during 60,000 creations produced `UserDropped | MustScanSubDirs` (0x3). These
   flags come with the path under which events were lost. As a config subscription can watch a broad ancestor
   (the workspace root while `.ruse/` is absent, or `$HOME`), a `cargo build` under it must not force full
-  sweeps: a `MustScanSubDirs` or `UserDropped` event becomes a sweep of **only the subscriptions whose watched
-  path (file or ancestor) lies under the flagged path**, and none if no subscription does (`target/debug`
-  never matches `.ruse/config.toml`); `KernelDropped` and `RootChanged` sweep everything. Overflow sweeps are
+  sweeps: a `MustScanSubDirs` or `UserDropped` event becomes a sweep of **only the subscriptions whose target
+  path lies under the flagged path** (or is it). That covers a flag above the watched path (file or ancestor)
+  and a flag on the way from a watched ancestor to its target: with the ancestor `$HOME` watched while
+  `~/.config` is absent, a burst that creates `~/.config/ruse/config.toml` and drops events flagged at
+  `~/.config` sweeps that config subscription. None is swept if no target lies under the flagged path
+  (`target/debug` never matches `.ruse/config.toml`); `KernelDropped` and `RootChanged` sweep everything. A
+  change this rule misses is still found by the subscription's own sweep, 60 s at most (R5). Overflow sweeps are
   rate-limited to one per 2 s: flags arriving meanwhile merge (the union of flagged paths, a sticky "all" bit)
   into the next one.
 - Threads: run-loop scheduling costs one own thread (the pump) plus one parked OS work-queue thread that
@@ -643,7 +655,9 @@ there); recently shown clean buffers, most recent first; last, buffers already k
 state is decided until the user acts). Within the order, **marginal cost** decides: a subscription whose unit
 is already paid (on Linux, a buffer whose directory is already watched) costs nothing and is always armed.
 Promotion stats the file at once (a change missed while polled is caught then); demotion is lazy, only when a
-higher-ranked subscription needs the slot. The rank is also what the client sends the remote agent (Fit 1).
+higher-ranked subscription needs the slot. **Notify-only subscriptions** (Fit 2) rank below every `Act`
+subscription, in the same order among themselves, and count against the same caps (4,096 FSEvents paths, 256
+inotify directories). The rank is also what the client sends the remote agent (Fit 1).
 When another program has used up the user's inotify instances or watches, ruse's subscriptions are polled
 from the first one or from the refused directory on, `:checkhealth` names the limit
 (`fs.inotify.max_user_instances` or `max_user_watches`), and nothing else degrades.
@@ -999,7 +1013,7 @@ and numbers above:
   session with their text, and waits while a macro replays, a block insert is armed, `:s///c` asks or a command
   is half typed (D-084). The reload replaces only the changed lines and carries the window too."
 
-**The judged event.** After each check the session emits `FileChanged { doc, state, reloaded }` internally:
+**The judged event.** After each check the session emits `FileChanged { doc, state, reloaded, mode }` internally:
 the hook point for `FileChangedShell`/`FileChangedShellPost` when ruse has autocmds, for Emacs's
 `after-revert-hook`, and for plugin subscriptions (§ Fit 3). Nothing consumes it in this RFC's slices but the
 `:checkhealth` counters and the tests.
@@ -1015,9 +1029,10 @@ the hook point for `FileChangedShell`/`FileChangedShellPost` when ruse has autoc
 `scope: workspace` as today; a change applies to subscriptions made after it. R6's rule holds under all three.
 `RUSE_SCHED=tick` does not change it.
 
-**The judged event fires once per change.** `FileChanged { doc, state, reloaded }` (R6) is emitted once, at the
+**The judged event fires once per change.** `FileChanged { doc, state, reloaded, mode }` (R6) is emitted once, at the
 decision: when the check judges the change and acts on it (reloads, gives W12/E211, or with `'autoread'` off
-gives W11). A change whose reload waits in the reload-wanted set emits nothing while it waits and emits once
+gives W11) or, for a notify-only subscription, shows it (sets `[disk changed]`). **It fires for notify-only
+subscriptions too**, carrying `mode: NotifyOnly`, so a plugin sees the change while ruse does not act on it. A change whose reload waits in the reload-wanted set emits nothing while it waits and emits once
 when it is judged afresh, with the outcome of that judgement. A reload's event carries its hunk ranges (R6 (E)). It never fires both at the wait and at the
 landing, as Vim's `FileChangedShell` fires once per change. `[disk changed]` meanwhile is status, not an event.
 
@@ -1051,7 +1066,7 @@ landing, as Vim's `FileChangedShell` fires once per change. `[disk changed]` mea
   `apps/tui/src/watch/**` and its tests join the platform-sensitive paths (`github-workflow.md` §6, AGENTS.md).
 - Slice 3: XPLAT-005 evidence and status `partial` (NFD half: #2217); the Linux CI jobs (Tests).
 - BSD slice: a FreeBSD `cargo check` step in CI first (Q7), then the kqueue backend.
-- The acceptance PR: RFC-0038's slice table row 6 becomes "#1012 | **v0.2.19** | … | **needs 1, 2**" (slice 1's
+- The acceptance PR (made): RFC-0038's slice table row 6 becomes "#1012 | **v0.2.19** | … | **needs 1, 2**" (slice 1's
   lanes and waker, slice 2's owner-less lane key and lane policies).
 
 ### R9. `:checkhealth`
@@ -1069,7 +1084,7 @@ statement that the sweep waits for an input pause, so a polled file can be late 
 | --- | --- | --- | --- | --- |
 | 0 | #1012 | v0.2.19 | this RFC, D-084 | — |
 | 1a | new (bug) | v0.2.19, first | **the bug fix, no watcher**: reproducers written against today's code (block insert + focus gain; Insert after caret keys + idle reload, `CTRL-U` stop; a replay running past the idle period; a `:s///c` loop + focus gain; `:normal`/`:g` with a nested `:checktime`; a replay ending in `:checktime`; a reload of a buffer in a window that is not focused and of a hidden buffer, whose marks today are only snapped); the deferral predicate per profile; the nested after-Ex check moved to the end of the top-level line; the reload-wanted set; the carry of every View's marks, cursor, anchor, mark and Insert positions with the re-seat, through today's single head/tail edit; the parity row for the deferral; `pty_disk_changed.rs`'s trigger tests pinned to `files.watcher = poll` once slice 2 lands | yes |
-| 1b | new | v0.2.19 | **the reload feature**: the reload by hunks (`Workspace::reload_hunks`, `persist/diff.rs` with the byte cut, the 1 MiB loop bound), the viewport carry with `skipcol`, the message, the highlight layer with `files.reload_highlight_ms`, the overlap warning (`file.reload_overlap`, an injectable clock on `Session`); the sweep constants split from `journal::IDLE` (the config files keep the 4 s sweep in 1b: `WatchOwner` exists only from slice 2, which gives them their watch and periods); their parity rows and spec notes | needs 1a |
+| 1b | new | v0.2.19 | **the reload feature**: the reload by hunks (`Workspace::reload_hunks`, `persist/diff.rs` with the byte cut, the 1 MiB loop bound), the viewport carry with `skipcol`, the message, the highlight layer with `files.reload_highlight_ms`, the overlap warning (`file.reload_overlap`, an injectable clock on `Session`); `[disk changed]` kept set while the file is gone, in every profile (today a `Gone` check clears it, `disk_watch.rs:79-83`); the sweep constants split from `journal::IDLE` (the config files keep the 4 s sweep in 1b: `WatchOwner` exists only from slice 2, which gives them their watch and periods); their parity rows and spec notes | needs 1a |
 | 2 | #1012 | v0.2.19 | `watch` module, trait, `Fake`, subscriptions, R5's priority and budget, per-document checks with the rate limit and still-moving re-check, the judged event, `files.watcher` wired; **FSEvents backend** (own FFI, one stream, restarts, `EVFILT_FS`); `spawn_pump`, `close_lane`, `MergeSet`, `LaneKey::Watch`; `:checkhealth` section; DEP-WATCH, CAP-WATCHER, platform-sensitive paths | needs 1 and RFC-0038 slices 1-2 (and #2220) |
 | 3 | #1012 | v0.2.19 | inotify backend: directory watches, the single-file bind mount case, `IN_Q_OVERFLOW` → sweep, `EMFILE`/`ENOSPC` → polled, `f_type` status; Linux CI jobs and measurements (Q1); XPLAT-005 evidence | needs 2 |
 | BSD | new | not scheduled | a FreeBSD `cargo check` in CI, then the kqueue backend (R2, R3, R5's fd budget, Q3c's `RLIMIT` question) | needs 2 and a CI runner |
@@ -1131,6 +1146,10 @@ Slice 3 may slip a release without harm: Linux keeps today's sweep. Windows has 
   16. `FileChanged` fires once and carries the hunk ranges;
   17. (with #668) a remote verdict applied on the client reproduces 1, 4 and 8;
   18. no gate: a notice arriving between two Normal commands applies on the next pass.
+- **Gone indicator** (slice 1b): under the Emacs profile a file deleted under a clean buffer sets `[disk changed]`
+  at the next check with no E211 message, and later checks keep it set while the file stays gone; re-creating
+  the file with the same bytes clears it. Under the Vim profile the same deletion gives E211 once and keeps the
+  indicator set.
 - **Config.** Slice 1b: a layer file edited with no buffer open is still reloaded by the 4 s sweep (no
   `WatchOwner` yet). Slice 2: under `native` an edit reloads at once by its event, with no buffer open and with
   every buffer natively watched; `/etc/ruse/config.toml`, the user `config.toml` and `.ruse/` created where
@@ -1147,7 +1166,11 @@ Slice 3 may slip a release without harm: Linux keeps today's sweep. Windows has 
   nothing; under `off` the only idle deadline left is the config files' 4 s; the Emacs profile with `editor.autoread` off arms its buffers notify-only: an event sets `[disk changed]` and
   never reloads or announces, and **an Emacs session with a file open, auto-revert off and every subscription
   idle has no idle deadline under 60 s**, natively watched or polled; an FSEvents `MustScanSubDirs` under the
-  workspace root (a `cargo build`) sweeps no subscription outside the flagged path, and a burst of overflow
+  workspace root (a `cargo build`) sweeps no subscription whose target is outside the flagged path; with the config
+  watched on the ancestor `$HOME` while `~/.config` is absent, a `MustScanSubDirs` flagged at `~/.config` (on the
+  way to `~/.config/ruse/config.toml`) sweeps that config subscription; notify-only subscriptions are polled
+  before any `Act` one when the cap binds; `FileChanged` fires for a notify-only buffer with `mode: NotifyOnly`;
+  and a burst of overflow
   flags sweeps at most once per 2 s.
 - **Platform** (real kernel, temp dir; slices 2-3): rename-over, in place, truncate, append, delete,
   re-create, a symlinked file, **the parent directory renamed away and re-created, removed and re-created, and
@@ -1311,6 +1334,10 @@ not by subscriptions. R6's (a)-(c), (e) and (f), with the reasons each was rejec
 
 ## Open questions
 
+All nine (Q1, Q2, Q3a-Q3c, Q4-Q7) were decided by the lead under the maintainer's delegation on 2026-12-11, as
+recommended below, after the eighth independent review found revision 9 READY; the maintainer delegated the
+acceptance itself too (D-084 decided (design)). Q2's 3-way merge into a modified buffer stays a later D-record.
+
 1. **Linux is not measured.** Every backend figure here is macOS. Slice 3 measures each save pattern, overflow
    recovery, an exhausted `max_user_watches`, the single-file bind mount, and WSL2 and Docker Desktop before it
    ships; *recommendation:* in its PR and this RFC's appendix.
@@ -1344,10 +1371,18 @@ not by subscriptions. R6's (a)-(c), (e) and (f), with the reasons each was rejec
 
 ## D-record draft
 
-See `spec/DECISIONS.md` D-084 (open; this PR adds it as proposed). The acceptance PR marks it decided, moves
-this RFC to `accepted/`, and corrects RFC-0038's row 6 (R8).
+See `spec/DECISIONS.md` D-084 (decided (design)). The acceptance moved this RFC to `accepted/` and corrected
+RFC-0038's row 6 (R8).
 
 ## Changes since review
+
+Revision 10 is the acceptance. It folds in the eighth review's non-blocking points (revision 9 READY): Fit 2 no
+longer claims the Emacs profile shows E211 (it announces nothing; slice 1b keeps `[disk changed]` set while the
+file is gone, with a test); R2's overflow rule sweeps by the target path, so a flag on the way from a watched
+ancestor to the target sweeps it (with a test; the subscription's sweep bounds a miss); R1's `watch_file` takes
+the `Mode`; R5 ranks notify-only subscriptions below every `Act` one, within the same caps; R7 fires
+`FileChanged` for notify-only subscriptions, carrying the mode; Fit 1 sends the mode and the rank with each
+remote subscription; Fit 2's rule reads "acts on or shows its event promptly".
 
 Revision 9 answers the seventh review of revision 8 (NOT READY: an Emacs session with auto-revert off woke every
 4 s, its buffers being polled): such buffers are armed notify-only (Fit 2, R1, R5, R7, Q4, tests), with 60 s for

@@ -502,7 +502,7 @@ blocks editing." Moving the parse off the loop stays possible later behind the s
 | 3 | #968 | v0.2.13 | worker pool (1) and completion queue; the journal base hash (T5) is its first job; `seq`-ordered drain | yes |
 | 4 | #1021 | v0.2.14 | `$/cancelRequest` from cancelled LSP tasks; `didChange` debounce on the `CoalesceLatest` lane; request deadlines (#2010) | needs 2 |
 | 5 | new | v0.2.14 or later | tree-sitter parse as a pool job on a `DocumentSnapshot`, cancel through `progress_callback`, result through #972's freshness rule; needs RFC-0039 slices 1 (#971, a `DocumentSnapshot` with lines) and 2 (#972, a `Stamped<Tree>` held in the TUI) | needs 3, #971, #972 |
-| 6 | #1012 | v0.2.13 or later | the file watcher's events arrive on a `CoalesceLatest`/debounced lane | needs 1 |
+| 6 | #1012 | v0.2.19 | the file watcher's events arrive on a `CoalesceLatest`/debounced lane (RFC-0043 slice 2, D-084) | needs 1, 2 |
 
 Slices 1-3 make C-SCHEDULER exist for F-011 and F-014; slice 5 is the "duplicate parse coalesced, superseded
 cancelled" half of INV-SCHED-1.

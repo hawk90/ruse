@@ -43,7 +43,6 @@ digest still lists as not yet shipped.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0043](proposed/RFC-0043-open-file-watcher.md) | Watching open files: own native backends (FSEvents, inotify) behind a FileWatcher trait, the polling sweep as their fallback | D-084 | maintainer acceptance; the backend choice is decided (#1012, 2026-12-11); revision 9 after the seventh review (Q2 and Q3 reopened by the maintainer in revision 6); nine open questions remain (Q3 split into 3a-3c) | [persistence-and-recovery §5](../design/persistence-and-recovery.md), [scheduler](../design/scheduler.md) |
 ## Accepted
 
 | RFC | Title | Decisions | Note | Design detail |
@@ -87,6 +86,7 @@ digest still lists as not yet shipped.
 | [RFC-0040](accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md) | Ids, anchors and buffer lifetimes: never-reused handles, anchor generations across a reload, observable retirement | D-081 | approved 2026-12-09, open questions decided by the lead under delegation; slices 1 (#2074), 2-3 (#945), 4 (#973) in v0.2.13, 5 (#973) in v0.2.13 or v0.2.14, 6 (#942) and 7 (#949) in v0.2.14 | [anchor-store](../design/anchor-store.md), [buffer-arena-and-global-state](../design/buffer-arena-and-global-state.md), [view-window-workspace](../design/view-window-workspace.md) |
 | [RFC-0041](accepted/RFC-0041-error-codes-and-reports.md) | Stable error codes, error reports and context chains | D-082 | approved 2026-12-09, open questions decided by the lead under delegation; slice 1 (#964) in v0.2.13, 2 (#773, #963) in v0.2.14, 3-4 later, 5 with a plugin API | [stability-and-observability](../design/stability-and-observability.md), [lsp](../design/lsp.md) |
 | [RFC-0042](accepted/RFC-0042-buffer-storage.md) | Buffer storage for large files: scans off the keystroke path first, then line-aligned blocks | D-083 | approved 2026-12-09, open questions decided by the lead under delegation (Q2 differently: blocks are the design, but only slice 1 with #2172 and a shared `Session.initial` is scheduled, in v0.2.13; slices 2-6 wait for RFC-0026's trigger) | [anchor-store](../design/anchor-store.md), [persistence-and-recovery](../design/persistence-and-recovery.md) |
+| [RFC-0043](accepted/RFC-0043-open-file-watcher.md) | Watching open files: own native backends (FSEvents, inotify) behind a FileWatcher trait, the polling sweep as their fallback | D-084 | approved 2026-12-11 by the lead under the maintainer's delegation, open questions decided as recommended; slices 1a (the reload bug fix, first), 1b, 2 (FSEvents) and 3 (inotify) in v0.2.19; BSD (kqueue) unscheduled; RFC-0038's row 6 moved to v0.2.19 | [persistence-and-recovery §5](../design/persistence-and-recovery.md), [scheduler](../design/scheduler.md) |
 
 ## Rejected (do-not-relitigate)
 
