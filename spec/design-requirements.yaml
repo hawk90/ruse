@@ -549,8 +549,10 @@ items:
       - DR-SCHED-2
     source:
       - design-requirements.md §5 Background Scheduler & Resource Control
-    notes: 'Holds by construction today: one main loop, background I/O on reader threads drained per frame, highlight bounded
-      to the viewport. Not enforced by a scheduler (INV-SCHED-1 unimplemented).'
+    notes: 'D-079 (RFC-0038) slice 1 (#2216) gives each terminal PTY reader and writer a scheduler lane with a shared budget
+      and a Unix waker; the key-to-paint bench and the unregistered-thread gate land in #2226. Not met yet: the bench measures
+      key-to-paint p99 at 18-20 ms under a PTY flood, past D-079''s 16 ms re-evaluation trigger (#2237); LSP lanes and the
+      worker pool are slices 2-3 (#968).'
   - id: SCHED-003
     title: Coalesce duplicate parse/index requests; cancel superseded requests
     area: sched
@@ -1135,7 +1137,7 @@ items:
       - DR-STAB-2
     source:
       - design-requirements.md §11 Extended Error / Log / Status
-    notes: Typed errors render Vim-style status messages and log once via tracing; no error-code scheme in code yet. D-082 (RFC-0041) decides it - Vim numbers where nvim gives one, dotted ruse names otherwise, an ErrorReport with links - built from slice 1 (#964).
+    notes: Typed errors render Vim-style status messages and log once via tracing; D-082 (RFC-0041) slice 1 (#2207) adds the error-code scheme (crates/core/src/code.rs, apps/tui/src/codes.rs) - Vim numbers where nvim gives one, dotted ruse names otherwise; Vim error chains and core error types gain codes in slices 3-4 (#2239, #2240).
   - id: STAB-003
     title: Fields that must never be logged, by default
     area: stab
