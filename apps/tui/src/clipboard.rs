@@ -728,19 +728,27 @@ mod tests {
         // A `Tool` holds `'static` args; leaking one test string is fine.
         let script: &'static str = Box::leak(script.into_boxed_str());
         let args: &'static [&'static str] = Box::leak(vec!["-c", script].into_boxed_slice());
-        let start = Instant::now();
-        let got = read_bounded(("sh", args), Duration::from_millis(200), MAX_READ);
-        assert_eq!(got, None);
-        assert!(
-            start.elapsed() < Duration::from_secs(2),
-            "took {:?}",
-            start.elapsed()
-        );
-        let pid: libc::pid_t = std::fs::read_to_string(&pidfile)
-            .expect("the shell wrote its job's pid")
-            .trim()
-            .parse()
-            .unwrap();
+        // On a loaded machine the bound can end the shell before it forks the job, leaving no grandchild
+        // to check (#2283): retry with a longer bound until the shell got that far.
+        let mut bound = Duration::from_millis(200);
+        let pid: libc::pid_t = loop {
+            let start = Instant::now();
+            let got = read_bounded(("sh", args), bound, MAX_READ);
+            assert_eq!(got, None);
+            assert!(
+                start.elapsed() < bound + Duration::from_secs(2),
+                "took {:?} for a {bound:?} bound",
+                start.elapsed()
+            );
+            if let Ok(pid) = std::fs::read_to_string(&pidfile) {
+                break pid.trim().parse().unwrap();
+            }
+            assert!(
+                bound < Duration::from_secs(10),
+                "the shell never forked its job"
+            );
+            bound *= 4;
+        };
         let until = Instant::now() + Duration::from_secs(2);
         // SAFETY: signal 0 only probes whether `pid` exists.
         while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < until {
