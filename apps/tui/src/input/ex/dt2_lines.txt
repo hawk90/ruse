@@ -966,6 +966,8 @@ normal ixyz
 normal ixéy
 normal iéxy
 normal l
+normal lia<C-v><C-r>tb
+normal lia<C-v><C-r>xb
 normal lixy
 normal oxy
 normal ujx

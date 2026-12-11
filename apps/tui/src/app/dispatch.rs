@@ -299,6 +299,10 @@ pub(crate) fn run_repeat(
     }
     let literal = literal_text(&r.unit);
     let typeahead = ws.typeahead();
+    // The first repetition is stuffed after an `<Esc>` of its own too, so a run the head left open (a
+    // `2.`'s first insert) ends here (#2168).
+    ws.set_typeahead(false);
+    ws.set_typeahead(typeahead);
     let mut done: u32 = 0;
     while done < r.times {
         if *quit || ruse_core::interrupt::breakcheck() {

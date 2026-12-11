@@ -225,6 +225,7 @@ impl View {
             dot_past_end: false,
             new_change: false,
             typeahead: false,
+            redo: false,
             typeahead_run: None,
             indenter: false,
             change_idx: 0,
@@ -775,6 +776,11 @@ impl View {
         if !on {
             self.typeahead_run = None;
         }
+    }
+
+    /// Whether the typeahead is a redo (#2168, see [`crate::Workspace::set_redo`]).
+    pub(crate) fn set_redo(&mut self, on: bool) {
+        self.redo = on;
     }
 
     /// Whether the buffer has an indenter that re-indents on typed keys (#1650, see [`View::indenter`]).
