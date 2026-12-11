@@ -22,7 +22,7 @@ related:
 ---
 
 <!-- code-blocks: illustrative — the concrete types shown are NOT normative; the canonical home is code (internal types) or spec/contracts/ (cross-boundary), per D-038. -->
-<!-- design-code-ack: DocumentSnapshot — design ahead of code: the code's DocumentSnapshot carries id + revision + text + line starts (interim, D-080/D-083) + anchors (RFC-0039 slice 1, #971); kind lands with buffer-kind (RFC-0039 slice 6, #945); diagnostics and syntax are frontend-owned stamped values, not snapshot fields (D-080). -->
+<!-- design-code-ack: DocumentSnapshot — design ahead of code: the code's DocumentSnapshot carries id + revision + text + line starts (interim, D-080/D-083) + anchors (RFC-0039 slice 1, #971) + `BufferKind` (RFC-0039 slice 6, #971; the kind set is Normal/NoFile/Terminal, D-081); diagnostics and syntax are frontend-owned stamped values, not snapshot fields (D-080). -->
 <!-- design-code-ack: Stamped, Freshness — §3's sketch predates D-080; the code (`crates/core/src/stamped.rs`, RFC-0039 slice 2, #972) follows RFC-0039 R2, as the amendment note atop §3 says: `Stamped { doc, base, payload }` with the request id in the consumer's key, and `Freshness` is `Current`/`Behind`/`Gone` with a per-kind `Lag`. -->
 
 # ruse Query / Snapshot Layer (C-QUERY)
@@ -188,7 +188,7 @@ Two properties make INV-QUERY-SNAPSHOT structural rather than a convention:
 > **Amended by D-080 ([RFC-0039](../rfc/accepted/RFC-0039-query-layer-and-snapshots.md) R1):** the core
 > `DocumentSnapshot` carries the buffer id, the revision, the text, the anchors and the core's carried line
 > index (interim: callers use `line_of`, `nth_line_start` and the line count, not the raw slice; D-083's block
-> store replaces it when its slices 2-6 are triggered), and `BufferKind` once it exists (D-081). Syntax trees and diagnostics are **not** core
+> store replaces it when its slices 2-6 are triggered), and the `BufferKind` it was taken with (D-081, RFC-0039 slice 6). Syntax trees and diagnostics are **not** core
 > snapshot fields: they are frontend-owned values stamped with the revision they describe (§3); tree-sitter is
 > frontend-only (`DEP-TREESITTER`), and the core stays dependency-free. The sketch below is the original design.
 
