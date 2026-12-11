@@ -156,6 +156,8 @@ fn commands_end_where_nvim_ends_them() {
     assert_eq!(split("w !cat|x"), ["w !cat|x"]);
     assert_eq!(split("s/a|b/X/|d"), ["s/a|b/X/", "d"]);
     assert_eq!(split("s/a\\|b/X/|d"), ["s/a\\|b/X/", "d"]);
+    // #2157: also after the blanks before the delimiter.
+    assert_eq!(split("s /a|b/X/|d"), ["s /a|b/X/", "d"]);
     assert_eq!(split("sil normal x|y"), ["sil normal x|y"]);
     assert_eq!(
         split("set ts=8|set sw=4|:set noet"),

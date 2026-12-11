@@ -1102,6 +1102,7 @@ retab! 4,8
 rn
 rn widget
 s
+s a/b/
 s e
 s g
 s g 2
