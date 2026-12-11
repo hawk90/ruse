@@ -127,6 +127,8 @@ impl Session {
             ed,
             engine,
             search_hl,
+            last_ex_line,
+            alt_file,
             ..
         } = self;
         let cmd = match cmd {
@@ -153,6 +155,16 @@ impl Session {
             return None;
         }
         if search_misses(&cmd, &mut ed.ws, &mut ed.status) {
+            // nvim stores the pattern before it scans, so `"/` holds it after a failed search too (#2176);
+            // refreshed here as `dispatch_resolved` would, which a failed search never reaches.
+            sync_special_registers(
+                &mut ed.ws,
+                &mut ed.recorded,
+                engine,
+                last_ex_line,
+                &ed.files,
+                alt_file,
+            );
             // A `*`/`#` that fails under 'nowrapscan' (#1558) still runs: the cursor moves to the keyword's
             // start, as nvim's `nv_ident` puts it there before it searches.
             if matches!(
