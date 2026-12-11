@@ -30,7 +30,8 @@ the repo's `xtask`. Two subcommands, of which `spec validate` is built:
 
 | Kind | Files | Role |
 | --- | --- | --- |
-| State (YAML) | `spec/PRD.yaml`, `spec/POLICY.yaml`, `spec/context-profiles.yaml`, `spec/glossary.yaml`, `spec/capabilities.yaml`, `spec/dependencies.yaml`, `spec/config-schema.yaml`, `spec/review-axes.yaml`, `spec/phases.yaml` | parsed as data |
+| State (YAML) | `spec/PRD.yaml`, `spec/POLICY.yaml`, `spec/context-profiles.yaml`, `spec/glossary.yaml`, `spec/capabilities.yaml`, `spec/dependencies.yaml`, `spec/config-schema.yaml`, `spec/review-axes.yaml`, `spec/phases.yaml`, `spec/design-requirements.yaml` | parsed as data |
+| Generated table | `docs/parity/roadmap.md` (from `tools/gen_roadmap.py`) | compared with a fresh render (check 10) |
 | ID registries (Markdown) | `docs/invariants/reference-invariants.md` (INV-*), `docs/anti-patterns/anti-patterns.md` (CATEGORY-n), `spec/DECISIONS.md` (D-*), `spec/ARCHITECTURE.md` (ARCH-*) | IDs extracted for cross-ref checks |
 | Link surface | all `*.md` under `spec/` and `docs/` | relative links resolved |
 
@@ -50,19 +51,39 @@ Anti-pattern categories are ALL-CAPS by convention, so section headers like `## 
 
 ## Checks (validate)
 
-1. **YAML parses**; PRD `stage/priority/status` and POLICY `strength/status` are within their closed enum
-   sets; no duplicate `F-`/`C-`/`D-` IDs.
+The list below follows the numbered sections of `tools/spec-validate.py`, in the order it runs them.
+
+1. **YAML parses** (`PRD`, `POLICY`, `context-profiles`, `glossary`, `capabilities`, `dependencies`,
+   `config-schema`); PRD `stage/priority/status` and POLICY `strength/status` are within their closed enum
+   sets; no duplicate `F-`/`C-`/`D-` IDs. Every anti-pattern catalog item carries a `[P0]`–`[P3]` severity tag.
 2. **PRD component `depends_on`** resolve, and respect **build_stage order** `kernel < input < tui < workspace <
    plugin < remote` (a component may not depend on a later-stage component; D-036). This makes the build order
    machine-checkable (V-10/V-11 could not have slipped past this).
-3. **PRD feature `depends_on`** resolve to a component or feature. A feature's `trace.design` paths resolve,
-   and a `status: done` feature's `trace.verify` is non-empty and every `trace.verify` / `trace.contract`
-   path resolves to a real file (#886; `tools/rusekit/spec_trace.py`).
+3. **PRD feature `depends_on`** resolve to a component or feature.
 4. **POLICY `invariants:`** resolve to the INV-* registry.
-5. **POLICY `antipattern.refs`** resolve to a real anti-pattern catalog ID (`CODE-n` in range).
+5. **POLICY `antipattern.refs`** resolve to a real anti-pattern catalog ID (`CODE-n` in range), and each
+   `evidence_tests` entry names an evidence some principle cites and a test file that exists.
+   - **5b. `capabilities.yaml` and `dependencies.yaml`:** enum fields are within their closed sets; a
+     capability's `requires`, `dep` and `prd` links resolve.
+   - **5c.** A PRD component's `ref:` path resolves (relative to `spec/`).
+   - **5d.** A PRD feature's `trace.design` paths resolve.
+   - **5d'.** A `status: done` feature's `trace.verify` is non-empty and every `trace.verify` /
+     `trace.contract` path resolves to a real file (#886; `tools/rusekit/spec_trace.py`).
+   - **5e. Definition-of-Done readiness:** every `mvp` or `must` feature has a `trace.design` and acceptance
+     criteria.
+   - **5f. `config-schema.yaml`:** `type`, `scope` and `merge` are within their closed sets; an `enum` setting
+     lists its values.
 6. **context-profiles `include`** resolve to a known ID (F/C/ENG/ARCH/D/INV), an anti-pattern ID, or an
-   existing file.
+   existing file (a miss is a warning).
 7. **Every Markdown relative link** under `spec/` and `docs/` resolves.
+8. **The review-axes catalog** (`spec/review-axes.yaml`) validates (`tools/review_axes.py`).
+9. **The delivery-phase ladder** (`spec/phases.yaml`) validates and refines the PRD feature stages
+   (`tools/phases.py`).
+10. **The generated roadmap table** in `docs/parity/roadmap.md` (between its `BEGIN GENERATED` / `END`
+    markers) matches what `python3 tools/gen_roadmap.py` builds from `spec/phases.yaml`; a stale table fails
+    (regenerate with `python3 tools/gen_roadmap.py --write`).
+11. **The design-requirements registry** (`spec/design-requirements.yaml`) parses, its ids are unique, every
+    evidence path (and `::symbol`) exists, and a `done` or `partial` item names evidence (#2212).
 
 The v1 implementation is intentionally **precise (zero false positives)**: it does not fuzzily parse
 free-text `Refs:` lines in DECISIONS or parity IDs (those are reviewed). Planned strict additions as the
@@ -78,6 +99,7 @@ Authored source → generated output (never hand-edit the outputs — D-021):
 | `spec/CONTEXT.md`, `.context/<profile>.md` | PROJECT + PRD + ARCHITECTURE + POLICY + DECISIONS + context-profiles.yaml |
 | human glossary table (in PROJECT.md or a generated page) + `glossary.json` | `spec/glossary.yaml` |
 | `anti-patterns.index.yaml` (id → category → label) | `docs/anti-patterns/anti-patterns.md` |
+| the phase table in `docs/parity/roadmap.md` (`tools/gen_roadmap.py --write`; check 10 fails when stale) | `spec/phases.yaml` |
 
 ## Output & exit codes
 

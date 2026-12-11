@@ -191,7 +191,8 @@ Plugin manifests may require a minimum channel: `editor_channel = "stable"`, `ap
 
 ## 8. Manual Deploy Fallback (documented, not default)
 
-Automated deploy is the norm; document manual procedures for failures (keep tokens out of shell history/logs):
+Automated deploy is the norm; document manual procedures for failures (keep tokens out of shell history/logs).
+The runbooks below are planned: `docs/runbooks/` does not exist yet.
 
 ```
 docs/runbooks/

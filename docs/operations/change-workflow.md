@@ -113,7 +113,7 @@ sandboxed agents cannot write, so every field an author fills is a command-line 
 
 ```bash
 python3 tools/ruse.py change start --issue 42 --kind implementation --area core --goal "..." \
-    --allow crates/core/ --allow docs/design/document-model.md --forbid spec/DECISIONS.md \
+    --allow crates/core/ --allow docs/design/anchor-store.md --forbid spec/DECISIONS.md \
     --spec-ref C-TRANSACTION --spec-ref INV-TXN --non-goal "no UI change" --rfc RFC-0021 --decision D-062
 python3 tools/ruse.py change set --issue 42 --allow tools/              # append to allow_paths
 python3 tools/ruse.py change set --issue 42 --replace --allow tools/    # replace allow_paths

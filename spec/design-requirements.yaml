@@ -755,7 +755,7 @@ items:
     notes: 'The only reusable slot ids are anchors: AnchorId is generational, and its generations survive
       Document::replacing (#2198). DocumentId and ViewId are never reused (D-081 reworded the acceptance from
       "generation-checked"), with private fields, so a retired one resolves to None and a frontend gets one only from the
-      workspace (DocumentId::FIRST aside, #973). The arenas keep None holes until RFC-0040 slice 5 (#2186), a memory cost, not a reuse.'
+      workspace (DocumentId::FIRST aside, #973). The arenas hold live entries only (RFC-0040 slice 5, #2186, shipped by #2236): retiring removes the entry.'
   - id: ID-003
     title: Process-local IDs never persisted in external protocols
     area: id
