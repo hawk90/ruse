@@ -45,7 +45,7 @@ python3 tools/ruse.py verify --full                     # what pre-push (lefthoo
   `tools/rusekit/change/**` or `tools/rusekit/{repo,contract,model,render}.py`; a PR's own workflows produce its
   required checks, so these go to the maintainer (#1922). Renovate does not automerge them either.
 - `rust-macos` is not required. Wait for it before merging only when the diff touches a platform-sensitive path
-  (pty, signals, reaping, child signal/env setup, terminal, persistence, clipboard, shell, `lsp/process.rs`,
+  (pty, signals, the scheduler's waker, reaping, child signal/env setup, terminal, persistence, clipboard, shell, `lsp/process.rs`,
   `remote/transport.rs`, the PTY/suspend/agent-client integration tests, the shell-spawning tests
   `resource_bounds.rs` and `shell_options.rs`, `.github/`); the exact list is in
   [docs/operations/github-workflow.md](docs/operations/github-workflow.md) §6. A `cancelled` job is never a pass:
