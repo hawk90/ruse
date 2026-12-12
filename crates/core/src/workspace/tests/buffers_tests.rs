@@ -68,7 +68,8 @@ fn an_undoable_reload_is_one_step_back_to_the_discarded_text() {
 }
 
 /// #2187: a re-read of the same text is still a step (nvim saves the buffer before it reads): `u` gives the
-/// same text back, unsaved, with the cursor on the first line; the edit before it is the next `u`.
+/// same text back, unsaved, with the cursor where `:e!` left it (no line changed, nvim's
+/// `u_find_first_changed`); the edit before it is the next `u`.
 #[test]
 fn an_undoable_reload_of_the_same_text_is_still_a_step() {
     let mut w = Workspace::new(b"one\ntwo\n".to_vec());
@@ -82,9 +83,26 @@ fn an_undoable_reload_of_the_same_text_is_still_a_step() {
     w.apply(&Command::Undo);
     assert_eq!(w.focused().doc.bytes(), text.as_slice());
     assert!(w.focused().doc.is_modified());
-    assert_eq!(w.focused().view.cursor(), BytePos(0), "the first line");
+    assert_eq!(w.focused().view.cursor(), BytePos(4), "line 2, column 0");
     w.apply(&Command::Undo);
     assert_eq!(w.focused().doc.bytes(), b"one\ntwo\n");
+}
+
+/// #2187: an empty buffer re-read as empty is a step too, as in nvim: `u` takes it back, unsaved.
+#[test]
+fn an_undoable_reload_of_an_empty_buffer_is_a_step() {
+    let mut w = Workspace::new(Vec::new());
+    w.focused_doc_mut().mark_saved();
+    assert!(!w.focused().doc.can_undo());
+    assert!(w.reload_focused_undoable(Vec::new()));
+    assert!(w.focused().doc.can_undo());
+    assert!(!w.focused().doc.is_modified());
+    w.apply(&Command::Undo);
+    assert_eq!(w.focused().doc.bytes(), b"");
+    assert!(w.focused().doc.is_modified(), "back before the re-read");
+    w.apply(&Command::Redo);
+    assert!(!w.focused().doc.is_modified());
+    w.assert_invariants();
 }
 
 /// #2187: a reload that drops the history keeps the cursor's line and column too, clamped into the new text.

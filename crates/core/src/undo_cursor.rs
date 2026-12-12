@@ -76,6 +76,10 @@ pub(crate) enum UndoEntry {
     /// One entry from the first edited line to the last: a blockwise operator, whose `op_shift` /
     /// `op_delete` / `op_tilde` / `op_replace` / `block_insert` saves the block's lines at once.
     One,
+    /// One entry over the whole buffer, whatever the edits touch: a re-read that nvim's `do_ecmd` saved
+    /// whole for undo (`:e!` under `'undoreload'`, #2187), so `u`/`CTRL-R` go to `uh_cursor` and bracket
+    /// every line with `'[`/`']`. Its edits hold only the changed lines, and may be none.
+    Whole,
     /// No entry: the lines are in an earlier change of the same undo step, which saved them already. A
     /// block change copying its text down the block (nvim's `op_change` saves nothing for that copy; its
     /// `op_delete` saved the block's lines), or what an Insert types after its first change ([`InsertSave`]).
@@ -208,6 +212,17 @@ pub(crate) fn entries(
     out: &mut Vec<Entry>,
 ) {
     if shape == UndoEntry::Covered {
+        return;
+    }
+    if shape == UndoEntry::Whole {
+        let lines = |t: Lined| t.starts.len() - usize::from(t.text.last() == Some(&b'\n'));
+        let (oldsize, newsize) = (lines(old), lines(new));
+        out.push(Entry {
+            top: 0,
+            oldsize,
+            newsize,
+            same: same_lines(old.text, 0, new.text, 0, oldsize.min(newsize)),
+        });
         return;
     }
     let first = out.len();

@@ -454,7 +454,8 @@ impl Document {
         }
         // An empty edit list changes nothing, so it is no undo step and leaves the modified state alone
         // (INV-UNDO, #765); the revision still advances (INV-TXN).
-        if txn.edits.is_empty() {
+        // A re-read's step is recorded even when it changes nothing (`UndoEntry::Whole`, #2187).
+        if txn.edits.is_empty() && txn.undo_entry != undo_cursor::UndoEntry::Whole {
             let base = self.revision;
             self.revision = self.revision.next();
             if self.changes.wants() {
@@ -880,58 +881,80 @@ impl Document {
             return false;
         };
         let txn = Transaction::new(self.revision, edits, TransactionOrigin::Reload);
-        self.sync_undo();
-        let ok = self.apply_tracked(txn, tracked).is_ok();
-        self.sync_undo();
-        self.mark_saved();
-        ok
+        self.reread_step(txn, tracked)
     }
 
-    /// Re-read the text as `bytes` for `:e!` under `'undoreload'` (#2187): ONE undo step of its own (the
-    /// changed lines only), carrying `tracked` through it, then mark the result saved and retire every
-    /// anchor, as [`Document::replacing`] does (RFC-0040 R2, D-081: no anchor outlives a re-read). nvim's
-    /// `do_ecmd` saves the whole buffer for undo before it reads, so the step is recorded even when the text
-    /// read is the same: `u` then brings back the same text, unsaved. `cursor` is where the cursor stands;
-    /// `u` puts it back there when it is on the first line the re-read changed, else at that line's start
-    /// (nvim's `u_undoredo` over the reload's entry). Returns whether a step was recorded (an empty text
-    /// re-read as empty records none).
+    /// Re-read the text as `bytes` for `:e!` under `'undoreload'` (#2187): ONE undo step of its own,
+    /// carrying `tracked` through it, then mark the result saved and retire every anchor, as
+    /// [`Document::replacing`] does (RFC-0040 R2, D-081: no anchor outlives a re-read).
+    ///
+    /// nvim's `do_ecmd` saves the whole buffer for undo before it reads, so the step is one entry over the
+    /// whole buffer (`u` and `CTRL-R` bracket it with `'[`/`']`), recorded even when the text read is the
+    /// same (an empty step: `u` brings back the same text, unsaved). The edit itself holds the changed lines
+    /// only. Where `u` and `CTRL-R` put the cursor is nvim's `u_find_first_changed`: the first of the new
+    /// text's lines but its last that differs from the old one, at column 0; else, when the line count
+    /// changed, the line after the shorter text's lines; else `cursor`, where the cursor stood. Returns
+    /// whether the step was recorded.
     pub fn reread_undoable(
         &mut self,
         bytes: Vec<u8>,
         cursor: BytePos,
         tracked: &mut [Tracked],
     ) -> bool {
-        let old = self.bytes();
-        let mut edit = Edit::lines_changed(old, bytes);
-        if edit.del == 0 && edit.ins.is_empty() {
-            // The same text: its first line replaced by itself is the step nvim records.
-            let end = old
-                .iter()
-                .position(|&b| b == b'\n')
-                .map_or(old.len(), |i| i + 1);
-            edit = Edit::replace(BytePos(0), end, old[..end].to_vec());
-        }
-        let first = self.line_of(edit.pos);
-        let uh = if self.line_of(cursor) == first {
-            BytePos(cursor.0.min(old.len()))
-        } else {
-            self.nth_line_start(first)
-        };
+        let uh = self.first_changed(&bytes).unwrap_or(cursor);
+        let uh = BytePos(uh.0.min(self.text.len()));
+        let edit = Edit::lines_changed(self.bytes(), bytes);
         let ok = match EditList::new(vec![edit]) {
-            Ok(edits) if !edits.is_empty() => {
+            Ok(edits) => {
                 let txn = Transaction::new(self.revision, edits, TransactionOrigin::Reload)
-                    .with_cursor(uh);
-                self.sync_undo();
-                let ok = self.apply_tracked(txn, tracked).is_ok();
-                self.sync_undo();
-                ok
+                    .with_cursor(uh)
+                    .with_undo_entry(undo_cursor::UndoEntry::Whole);
+                self.reread_step(txn, tracked)
             }
-            _ => false,
+            Err(_) => {
+                self.mark_saved();
+                false
+            }
         };
-        self.mark_saved();
         let anchors = std::mem::replace(&mut self.anchors, AnchorStore::new());
         self.anchors = anchors.successor();
         self.rebuild_index();
+        ok
+    }
+
+    /// nvim's `u_find_first_changed` for a re-read to `new`: the start of the first line, of the new text's
+    /// lines but its last, that differs from the old text's; else, when the line counts differ, the start of
+    /// line `min(new lines, old lines + 1)` (1-based) in the old text, clamped to its end; else `None`.
+    fn first_changed(&self, new: &[u8]) -> Option<BytePos> {
+        let lines = |t: &[u8]| {
+            let n = t.iter().filter(|&&b| b == b'\n').count() + 1;
+            n - usize::from(t.last() == Some(&b'\n'))
+        };
+        let line_end = |t: &[u8], from: usize| -> usize {
+            t[from..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(t.len(), |i| from + i)
+        };
+        let old = self.bytes();
+        let (n_old, n_new) = (lines(old), lines(new));
+        let (mut a, mut b) = (0, 0);
+        for _ in 0..n_new.saturating_sub(1).min(n_old) {
+            let (ae, be) = (line_end(old, a), line_end(new, b));
+            if old[a..ae] != new[b..be] {
+                return Some(BytePos(a));
+            }
+            (a, b) = ((ae + 1).min(old.len()), (be + 1).min(new.len()));
+        }
+        (n_new != n_old).then(|| self.nth_line_start(n_new.min(n_old + 1) - 1))
+    }
+
+    /// Record `txn`, a re-read, as an undo step of its own, then mark the result saved.
+    fn reread_step(&mut self, txn: Transaction, tracked: &mut [Tracked]) -> bool {
+        self.sync_undo();
+        let ok = self.apply_tracked(txn, tracked).is_ok();
+        self.sync_undo();
+        self.mark_saved();
         ok
     }
 
