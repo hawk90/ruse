@@ -40,7 +40,7 @@ pub struct Diag {
     pub start: usize,
     pub end: usize,
     pub severity: Severity,
-    pub message: String,
+    pub message: std::sync::Arc<str>,
 }
 
 /// `(errors, warnings)` counts for the status line.
@@ -294,7 +294,7 @@ mod tests {
             start: 0,
             end: 1,
             severity: sev,
-            message: String::new(),
+            message: "".into(),
         };
         let v = vec![d(Severity::Error), d(Severity::Warning), d(Severity::Error)];
         assert_eq!(counts(&v), (2, 1));

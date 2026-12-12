@@ -115,7 +115,7 @@ impl Rig {
         let snap = self.ws.focused().doc.snapshot();
         let mut status = Status::default();
         self.c
-            .sync_and_poll(&self.ws, &self.files, &snap, &mut status);
+            .sync_and_poll(&mut self.ws, &self.files, &snap, &mut status);
     }
 
     /// Passes until the server answered `initialize`.
@@ -843,6 +843,7 @@ fn a_code_action_syncs_its_inline_edit_before_its_command() {
         title: "fix".to_string(),
         edit: vec![insert(&uri_a), insert(&uri_b)],
         command: Some(("x.fix".to_string(), Vec::new())),
+        file_ops: false,
     };
     let mut highlighters = crate::app::dispatch::Highlighters::new();
     let mut status = Status::default();

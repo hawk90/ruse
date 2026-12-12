@@ -28,7 +28,11 @@ impl Session {
                 Lifecycle::Replaced {
                     doc,
                     reason: Replace::Reload,
-                } => vf.replaced(&mut self.ed.ws, doc, view_folds::Replace::Reread),
+                } => {
+                    vf.replaced(&mut self.ed.ws, doc, view_folds::Replace::Reread);
+                    // Its diagnostics come back against the new text (#778), as nvim's `BufRead` does.
+                    self.lsp.reread_diagnostics(&mut self.ed.ws, doc);
+                }
                 // A terminal snapshot carries the folds at its call site, which knows the lines the
                 // scrollback dropped (`Session::replace_terminal_lines`).
                 Lifecycle::Replaced {
@@ -144,13 +148,12 @@ mod tests {
         });
         let rev = s.ed.ws.focused().doc.revision();
         let blocker = s.sched.submit(TaskKind::JournalHash, keep, rev, block);
-        let snap = s.ed.ws.document(id).expect("live").snapshot();
         let params = serde_json::json!({"uri": "file:///a.rs", "diagnostics": [{
             "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 2}},
             "message": "b"
         }]});
         s.lsp
-            .submit_publishes(&snap, vec![params], Vec::new(), &mut s.sched);
+            .submit_publishes(&mut s.ed.ws, vec![(id, params)], Vec::new(), &mut s.sched);
         let docs: Vec<DocumentId> = s.sched.tasks().running().map(|t| t.doc).collect();
         assert_eq!(docs, [keep, id], "the conversion is a task of its buffer");
         s.assert_no_retired_ids();

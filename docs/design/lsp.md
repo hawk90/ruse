@@ -98,11 +98,50 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   reported once a session and nothing else happens (#773). This hard-coded map is the seam a config-driven `language-servers` registry replaces later.
   `path_to_uri` / `uri_to_path` convert between paths and RFC 3986 `file://` URIs (percent-encoded via
   `DEP-PERCENT-ENCODING`; spaces, `%`, `#`, non-ASCII round-trip). Every server-supplied URI is decoded
-  through `uri_to_path`, and diagnostics match the focused buffer by decoded path, not URI string.
+  through `uri_to_path`, and diagnostics match a buffer open to a server by decoded path, not URI string.
   `uri_to_path` accepts only a local file (#1936): the `file` scheme, an empty or exactly `localhost`
   authority, then an absolute path. Any other URI is rejected: a goto or references jump to it reports
   "not a local file", the references picker leaves it out, and a rename, code action or server
   `workspace/applyEdit` skips that file and says so on the status line (`applyEdit` replies `applied: false`).
+
+## Client capabilities (#1014)
+
+`initialize` advertises exactly what the client handles, per LSP 3.17 `ClientCapabilities`
+(`protocol::client_capabilities`). Servers gate features on these: without `codeActionLiteralSupport`
+rust-analyzer offers no code actions, and without `snippetSupport` no snippet items. Over-claiming is as
+wrong as under-claiming: the server then sends shapes the client drops. nvim's
+`vim.lsp.protocol.make_client_capabilities()` is the reference for the shape, not for the values. The
+JSON is pinned by `client_capabilities_are_pinned` (`lsp/protocol.rs`); a feature PR that starts handling
+a capability flips it in the code, this table and the pin together.
+
+| Capability | Sent | Grounded in |
+|---|---|---|
+| `general.positionEncodings` | `["utf-16"]` | positions are UTF-16 everywhere (`sync::lsp_pos`, `model::LineStarts::lsp_pos_to_byte`); the reply's `positionEncoding` is not read |
+| `workspace.applyEdit` | `true` | `client::classify` surfaces it; `deferred.rs` applies it when it answers a command the user ran (#1937) |
+| `workspace.workspaceEdit.documentChanges` | `true` | `protocol::parse_workspace_edit` reads the versioned form; `workspace_edit.rs` checks the version (#1927) |
+| `workspace.workspaceEdit.resourceOperations` | absent | ruse does not create, rename or delete files: an edit with such an entry is declined whole (`parse_workspace_edit` → `FileOps`), the user is warned (`lsp.edit_refused`) and a server `applyEdit` is replied `applied: false` with a `failureReason` |
+| `workspace.workspaceEdit.failureHandling` | absent | a skipped file does not stop the others (`apply_workspace_edit`), which is none of `abort`/`transactional`/`undo`/`textOnlyTransactional` |
+| `workspace.executeCommand` | `{}` (static) | `ex_requests.rs` sends it for a command-bearing code action |
+| `workspace.configuration`, `workDoneProgress`, `showMessage` | absent | `client::classify` answers other server requests with `null`, which is not a configuration result |
+| `textDocument.synchronization` | `willSave`, `willSaveWaitUntil`, `didSave`: `false` | only `didOpen`/`didChange`/`didClose` are sent (`client.rs`, `writer.rs`); ranged `didChange` follows the server's `textDocumentSync` (`sync::SyncKind`, RFC-0044) |
+| `textDocument.publishDiagnostics` | `relatedInformation: false` | `protocol::Converted` keeps range, severity and message; tags, `versionSupport`, `codeDescription`, `data` are not read |
+| `completion.completionItem.snippetSupport` | `true` | `snippet::expand` renders a 3.17 snippet body (#785) |
+| `completion.completionItem.resolveSupport.properties` | `documentation` | only what may arrive late: resolve is lazy (sent on selection) and accept does not wait for it. `additionalTextEdits` would let a server (rust-analyzer's flyimport) hold an item's auto-import back for resolve, lost on a fast accept; `detail` would leave the pum's type column empty until resolved. `apply_resolve` merges all three when a server sends them anyway (`completion_resolve_support_matches_apply_resolve`); a resolved `command` is not run. Accept-time resolve and auto-import land with #1018, which re-advertises `additionalTextEdits` |
+| `completion.completionItem.documentationFormat` | `["plaintext"]` | documentation is kept as text (`documentation_text`), not rendered |
+| `completion` `insertReplaceSupport`, `contextSupport`, `completionList.itemDefaults`, `labelDetailsSupport` | absent | the accept path replaces the typed identifier, not the item's range; no `context` is sent; item defaults are not merged |
+| `hover.contentFormat` | `["plaintext"]` | the hover panel shows the text as is (`protocol::parse_hover`) |
+| `definition.linkSupport` | `true` | `protocol::parse_location` reads `LocationLink` (`targetUri`, `targetSelectionRange`) |
+| `references`, `formatting` | `{}` (static) | `ex_requests.rs` |
+| `rename.prepareSupport` | `false` | no `textDocument/prepareRename` is sent |
+| `codeAction.codeActionLiteralSupport` | every 3.17 base kind | `protocol::parse_code_actions` takes a literal of any kind with an inline edit and/or a command |
+| `codeAction` `resolveSupport`, `dataSupport`, `disabledSupport`, `isPreferredSupport` | absent | no `codeAction/resolve` is sent; a disabled action would be offered as live |
+
+Every `dynamicRegistration` is `false`: a `client/registerCapability` request gets the `null` reply.
+
+Without `resourceOperations`, rust-analyzer fails a `codeAction` request whose answer needs a file
+operation (for example "Create module" on an unresolved `mod m;`) with JSON-RPC error -32803
+(`RequestFailed`); ruse shows it as a failed request (`code actions failed: …`, `lsp.request_failed`,
+#773) rather than an empty list.
 
 ## Workspace trust gate (D-058)
 
@@ -223,25 +262,89 @@ goes. `:untrust` closes every document before the servers are shut down. Hiding 
 nvim (D1). `:e!` (`Replaced { Reload }`) is not a close and reopen: the document keeps its id, and the new
 text reaches the server as a ranged or full `didChange` (D-081, D-085 amendments).
 
-**Ingest.** After the sync phase, the coordinator takes in the clients' messages and stores
-diagnostics whose uri matches the focused buffer. Each server's reader and writer are scheduler lanes
+**Ingest.** After the sync phase, the coordinator takes in the clients' messages and stores the
+diagnostics whose uri matches a buffer open to a server, focused or not (#778). Each server's reader and writer are scheduler lanes
 (RFC-0038 slice 2, D-079): the reader queues each parsed message in a lane bounded by 128 MiB of frame bytes
 (`NeverDrop`: a full lane holds the reader, so a flooding server waits on its own stdout and nothing is
 dropped) and wakes the loop; the pass takes one message per slice within the 8 ms ingest budget it shares
 with the terminals, so async diagnostics render without a keypress and an idle server costs no passes. The
 `RUSE_SCHED=tick` kill-switch and non-Unix targets keep the 100 ms tick and take every queued message in one
 pass. A `publishDiagnostics` is converted on the scheduler's worker pool (#2246, RFC-0038 § The latency
-bound): the slice only matches its URI to the focused buffer and moves its params out; after the ingest the
-pass's newest publish for the buffer is mapped against the buffer's snapshot on the worker, and the loop
+bound): the slice only matches its URI to a buffer and moves its params out; after the ingest the
+pass's newest publish for each buffer is mapped against that buffer's snapshot on the worker, and the loop
 stores the result when it drains the completion queue, only while the buffer is still at that revision
 (D-080 `Exact`; one that moved on is mapped again against the current text, a wiped buffer drops it), and
-only if no newer publish for the buffer came meanwhile. A publish for another file is freed on the worker
-too. The new set therefore paints on the worker's wake, one wake after the pass that read it (up to the
+only if no newer publish for the buffer came meanwhile. A publish for a file that no buffer open to a server
+holds is freed on the worker too. The new set therefore paints on the worker's wake, one wake after the pass that read it (up to the
 33 ms tick on non-Unix targets and under `RUSE_SCHED=tick`), where the inline conversion painted it in the same
 frame. Each request in flight is a scheduler task record (id, method, document, base revision, cancel token),
 ended by its reply and cancelled when its buffer is wiped; `$/cancelRequest` comes with slice 4.
 `:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.
+
+**Stored diagnostics follow edits (#778, RFC-0039 slice 4).** A set is stored when it is `Current`. At that
+point each diagnostic gets two anchors in its document's anchor store (`lsp_coordinator/diag_store.rs`), as
+manual folds do:
+- its start, with `Bias::After`: text typed at the start goes before the diagnostic;
+- its end, with `Bias::Before`: text typed at the end does not widen it.
+
+The next publish for the buffer releases the old set's anchors. The anchor sweep carries the set through
+every later edit at `O(A + E)` (INV-ANCHOR). Before a frame reads the sets, `follow_diagnostics` re-reads
+the range of every set whose document moved: at the start of `ingest_pass`, before `:diagnostics`
+lists them, and before `:codeaction` builds its `context.diagnostics`. A set whose document did not move costs one revision compare. So the underline, the count,
+`:diagnostics` and a code action's `context.diagnostics` name the text the server meant. They do not
+name the bytes that now stand where that text was.
+
+A point (an empty range) stays a point. nvim widens an empty range to one column and clamps the column to
+the line's last character (`set_position_extmarks`). ruse anchors a point the same way, over one
+character:
+- **mid-line:** the character it stands before, shown at its start;
+- **at a non-empty line's end:** the line's last character, shown at its end. `A` and typing leave the
+  point over that character, as in nvim;
+- **on an empty line:** the line break (`\n` or `\r\n`);
+- **at the end of the text after a line break:** nothing to cover. Only here do both anchors use
+  `AnchorPolicy::Invalidate`, as nvim's extmarks carry `invalidate = true`.
+
+These rules decide what is dropped:
+- **Text deleted.** A diagnostic whose non-empty range is now empty (its text was deleted or replaced)
+  is dropped, and its anchors are released. A point goes when the character it is anchored over is
+  deleted:
+  - `x` on it, or on a line's last character for a point at the line's end;
+  - `dd` on its line, an empty line included, and a last line with no line break after it.
+- **Set dropped while its buffer lives** (`:untrust`). Its anchors are released at the next follow.
+
+**Re-read (`:e!`).** A re-read replaces the anchor store (RFC-0040 R2, D-081), so no anchor survives it.
+Each set keeps the publish it came from, in LSP positions. When the session drains
+`Lifecycle::Replaced { Reload }`, `reread_diagnostics` converts that publish again against the new text
+and anchors it afresh. Positions past the end clamp, as a fresh publish's do. A follow that finds a set's
+anchors gone before the drain does the same. This covers both `reload_focused` and, under `'undoreload'`,
+`reload_focused_undoable` (#2187). nvim does the same: its `BufRead` handler calls `set_position_extmarks`
+on the cached diagnostics. A diagnostic dropped by an edit before the re-read comes back, as in nvim,
+whose cache keeps the published set. D-081 holds: the anchors are new ones, made from LSP positions.
+
+The anchoring was checked by an ad hoc headless probe against nvim 0.13.0, the local build; the parity pin
+is v0.12.7 (`spec/parity/upstreams.yaml`). nvim's diagnostics carry `invalidate = true` extmarks
+(`vim/diagnostic/_store.lua`, `set_position_extmarks`). The probe gave the same positions for these
+cases: a line above, text at the start, text at the end, and the range deleted (nvim: the extmark is
+`invalid`, not shown).
+
+Recorded deviations:
+- **Undo.** nvim restores an invalidated extmark when the deletion is undone, so the diagnostic shows
+  again. ruse has released its anchors, so it stays dropped until the next publish or re-read. The server
+  publishes for the undone text anyway.
+- **Files no buffer has open.** nvim keeps a publish for a file no buffer holds; `vim.uri_to_bufnr`
+  creates an unloaded buffer for it. ruse keeps diagnostics only for a buffer open to a server. Such a
+  buffer is the one whose text the server is known to hold, synced as #783 describes. A publish for any
+  other file is freed. The workspace-wide list stays on the remaining list (F-014).
+
+Still to come for slice 4:
+- advertising `publishDiagnostics.versionSupport`;
+- dropping a publish whose `version` is behind, which replaces the `Behind` remap above (#2253; the
+  `initialize` capabilities belong with #1014);
+- moving the diagnostic anchors into their own `AnchorNs` when RFC-0040 slice 6 lands (#942). RFC-0039
+  and RFC-0040 order slice 4 after slice 6. This slice landed first, by the lead's decision: the change can
+  be reversed, and diagnostics that follow edits now serve the user. Until #942, the anchors sit in
+  namespace 0 with every other anchor.
 
 ## Determinism boundary (F-022)
 
@@ -367,7 +470,7 @@ exit grace, once per server, and the report shows with no key typed. The server 
   Verified end-to-end against real rust-analyzer (diagnostics + hover + formatting) in the `#[ignore]` smoke.
 - **Slice 4 (landed):** rename (`:rename {new}` / `:rn {new}`) — `textDocument/rename` at the cursor →
   a `WorkspaceEdit` (`parse_workspace_edit` reads both the `changes` map and the `documentChanges` array;
-  resource ops are skipped — this slice only rewrites text) whose per-file edits are applied across **every**
+  an edit with a create, rename or delete operation is declined whole, #1014) whose per-file edits are applied across **every**
   affected buffer. Each file is focused in turn (an already-open buffer is reused, else opened — deferred
   after render, like goto, since opening mutates `highlighters`), its UTF-16 edits are mapped to byte offsets
   against **its own** bytes, and applied as one `TransactionOrigin::Lsp` undo group (per-file undo). Focus is
@@ -395,7 +498,9 @@ exit grace, once per server, and the report shows with no key typed. The server 
   `Severity::to_lsp` + `byte_to_lsp_pos`, so the server offers their quickfixes alongside assists) →
   `parse_code_actions` (see Command code actions) → an **action picker** (`ui/action_picker.rs`, a `Picker<CodeAction>`) listing titles;
   Enter applies the selected action's `WorkspaceEdit` via the shared multi-file `apply_workspace_edit` (the
-  same path as rename). The live smoke asserts the request/response wire round-trips.
+  same path as rename). An action whose edit creates, renames or deletes files stays in the picker (flagged
+  `file_ops`, its edit emptied): picking it runs neither its edit nor its command and warns `lsp.edit_refused`,
+  so the user learns why nothing happens (#1014). The live smoke asserts an actionable code action comes back.
 - **Coordinator (2026-08-20, #306):** all app-side LSP orchestration now lives in `app/lsp_coordinator.rs`
   (`LspCoordinator`) — the session loop just calls its methods. `lsp/` stays the pure client. Future LSP work
   goes in the coordinator.
@@ -450,7 +555,7 @@ exit grace, once per server, and the report shows with no key typed. The server 
   returns as a server→client `workspace/applyEdit` request, which the client now SURFACES (`Incoming::ApplyEdit`)
   instead of null-replying: the coordinator stashes it, applies the TEXT edits (`apply_workspace_edit`, one
   `Lsp` transaction per file) in `apply_pending`, then `respond`s `{applied}`. **Trust posture:** apply text
-  edits only (resource ops already dropped by `parse_workspace_edit`), NO process execution, `executeCommand`
+  edits only (an edit with file operations is declined whole, #1014), NO process execution, `executeCommand`
   fired ONLY for a user-selected action (never auto). The edit scope is below.
 - **Server edit scope (#1937):** the client advertises `workspace.applyEdit: true` and applies a server
   `workspace/applyEdit` only when it answers a user action: an `executeCommand` the user triggered (a

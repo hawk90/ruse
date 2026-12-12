@@ -3,7 +3,7 @@
 
 use crate::app::session::disk_watch::journal_health;
 // The pickers come through the session's own imports; this module is their only user.
-use crate::app::session::{diag_picker, marks_picker, register_picker, Editing, FrameCtx, Session};
+use crate::app::session::{diag_picker, marks_picker, register_picker, Editing, Session};
 use crate::health;
 use crate::ui::overlay::Overlay;
 
@@ -175,14 +175,15 @@ impl Session {
 
     /// `:diagnostics` (F-014): open a picker over the focused buffer's already-collected
     /// diagnostics (no server round-trip); Enter jumps to the selected one.
-    pub(in crate::app::session) fn ex_diagnostics(&mut self, frame: &FrameCtx) {
+    pub(in crate::app::session) fn ex_diagnostics(&mut self) {
         let Session {
             ed: Editing { ws, status, .. },
             overlay,
             lsp,
             ..
         } = self;
-        let snapshot = frame.doc.bytes();
+        lsp.follow_diagnostics(ws);
+        let snapshot = ws.focused().doc.bytes();
         let diags = lsp.diagnostics_for(ws.focused_buffer());
         if diags.is_empty() {
             status.echo("no diagnostics");

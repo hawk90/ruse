@@ -512,6 +512,8 @@ impl Session {
         #[cfg(not(unix))]
         let _ = rects;
         let cut = self.take_cut();
+        // The stored diagnostics follow the edits made since the last frame (#778).
+        self.lsp.follow_diagnostics(&mut self.ed.ws);
         let mut pass = self.lsp.begin_pass(
             &self.ed.ws,
             &self.ed.files,
@@ -530,7 +532,7 @@ impl Session {
         #[cfg(not(unix))]
         ingest_lanes(&mut self.sched, Some(lsp), cut);
         self.lsp
-            .end_pass(&self.ed.ws, &self.ed.files, doc, pass, &mut self.sched);
+            .end_pass(&mut self.ed.ws, &self.ed.files, doc, pass, &mut self.sched);
         // After the lanes: the wake flag was cleared before them, so a result queued since wakes the loop
         // again.
         self.apply_pool_results();
@@ -542,7 +544,7 @@ impl Session {
         let done = self.sched.completions();
         let rest = super::disk_watch::apply_completions(done, &mut self.journal_writers);
         self.lsp
-            .apply_diagnostics(rest, &self.ed.ws, &mut self.sched);
+            .apply_diagnostics(rest, &mut self.ed.ws, &mut self.sched);
     }
 
     /// Fill each window's `virt_rows` and `conceal`: the `(after_line, rows)` of the image blocks its

@@ -584,7 +584,7 @@ impl Session {
         match ex {
             Ex::NoHighlight => *search_hl = None, // `:noh` clears the search highlight (F-009 #1)
             Ex::InspectConfig(key) => self.ex_inspect_config(key),
-            Ex::Diagnostics => self.ex_diagnostics(frame),
+            Ex::Diagnostics => self.ex_diagnostics(),
             Ex::Registers => self.ex_registers(),
             // `:ascii`/`:as` — the ex synonym of `ga`: print the char-under-cursor's value.
             Ex::Ascii => {
@@ -646,6 +646,10 @@ impl Session {
             // `:fmt` / `:rename {new}` / `:references` / `:codeaction` (F-014): the coordinator sends
             // the request; the response is dispatched + applied (or opens a picker) on a later frame.
             ex @ (Ex::Format | Ex::Rename(_) | Ex::References | Ex::CodeAction) => {
+                // A code action's `context.diagnostics` are the stored ones as they now stand (#778).
+                if ex == Ex::CodeAction {
+                    lsp.follow_diagnostics(ws);
+                }
                 lsp.on_ex(&ex, ws, files, snapshot, status);
             }
             // `:trust` (D-058): the user grants workspace trust for this session; language servers

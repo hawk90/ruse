@@ -4,7 +4,7 @@
 use ruse_core::Workspace;
 use serde_json::Value;
 
-use super::workspace_edit::{apply_workspace_edit, report_workspace_edit};
+use super::workspace_edit::{apply_workspace_edit, decline_file_ops, report_workspace_edit};
 use super::{LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{Files, Highlighters};
 use crate::app::messages::Status;
@@ -67,10 +67,9 @@ impl LspCoordinator {
                 let (line, ch) = lsp::model::byte_to_lsp_pos(snapshot, cursor);
                 // Reconstruct the LSP diagnostics overlapping the cursor so the server offers their
                 // quickfixes (alongside cursor-position assists/refactors).
-                let diags = self.diagnostics.get(&ws.focused_buffer());
+                let diags = self.diagnostics.get(ws.focused_buffer());
                 let ctx: Vec<Value> = diags
-                    .into_iter()
-                    .flatten()
+                    .iter()
                     .filter(|d| d.start <= cursor && cursor <= d.end)
                     .map(|d| {
                         let (sl, sc) = lsp::model::byte_to_lsp_pos(snapshot, d.start);
@@ -81,7 +80,7 @@ impl LspCoordinator {
                                 "end": {"line": el, "character": ec}
                             },
                             "severity": d.severity.to_lsp(),
-                            "message": d.message,
+                            "message": &*d.message,
                         })
                     })
                     .collect();
@@ -155,6 +154,11 @@ impl LspCoordinator {
                 status.warn(STALE_CODE_ACTION);
                 return;
             }
+        }
+        // Its edit creates, renames or deletes files: declined whole, its command included (#1014).
+        if action.file_ops {
+            decline_file_ops(status);
+            return;
         }
         if !action.edit.is_empty() {
             let done = apply_workspace_edit(
