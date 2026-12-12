@@ -49,8 +49,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   and logs `lsp.frame_error` rather than misreading later frames (#1929).
 - **`protocol.rs`** — the minimal serde types we consume/produce; `to_diags(bytes, params)` converts an LSP
   `publishDiagnostics` into normalized byte-range diagnostics. Raw protocol never leaves `lsp/`.
-- **`client.rs`** — `LspClient`: one server process; `spawn` (→ `None` if the binary is missing, so a missing
-  server is a silent no-op); the `initialize`→`initialized`→`didOpen` handshake (notifications before ready are
+- **`client.rs`** — `LspClient`: one server process; `spawn` (→ `None` if the binary is missing; the coordinator
+  reports it once, `lsp.spawn_failed`, #773); the `initialize`→`initialized`→`didOpen` handshake (notifications before ready are
   queued); `take_one()` takes one message off the reader's lane (one scheduler slice) and `poll()` all of
   them (the kill-switch), each via the pure `classify`, **replying to server→client requests** so the
   server never blocks, and returns diagnostics; `did_open`/`did_change`; `Drop` = queue shutdown/exit, end the server's process group (`process.rs`), and a
@@ -94,8 +94,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   are UTF-16 line/character — an emoji is 2 units; this walks a line's UTF-16 units to a byte offset).
 - **`mod.rs`** — `server_for_ext` maps an extension to `(server key, launch Command, languageId)`, one
   process per server key (rust→rust-analyzer, py→pyright, ts/js→typescript-language-server, go→gopls,
-  c/cpp/h→clangd, lua→lua-language-server; ts+js share one key, c+cpp share `clangd`). A missing binary is a
-  silent no-op. This hard-coded map is the seam a config-driven `language-servers` registry replaces later.
+  c/cpp/h→clangd, lua→lua-language-server; ts+js share one key, c+cpp share `clangd`). A missing binary is
+  reported once a session and nothing else happens (#773). This hard-coded map is the seam a config-driven `language-servers` registry replaces later.
   `path_to_uri` / `uri_to_path` convert between paths and RFC 3986 `file://` URIs (percent-encoded via
   `DEP-PERCENT-ENCODING`; spaces, `%`, `#`, non-ASCII round-trip). Every server-supplied URI is decoded
   through `uri_to_path`, and diagnostics match the focused buffer by decoded path, not URI string.
@@ -294,22 +294,37 @@ that send) is skipped and counted in the status; a server `workspace/applyEdit` 
 `{applied: false, failureReason}`. A null or non-positive version (or the `changes` map form) names no
 version and is not checked, as in nvim.
 
-**Failures the user is told about (#773, RFC-0041 slice 2's LSP codes).** A request the user made (hover,
-goto, `:fmt`, `:rename`, `:references`, `:codeaction`, a picked action's command; `LspKind::label`) that
-fails is reported as `<label> failed: <message>` (`hover`, `definition`, `formatting`, `rename`,
+**Failures the user is told about (#773, part of RFC-0041 slice 2's LSP codes).** A request the user made
+(hover, goto, `:fmt`, `:rename`, `:references`, `:codeaction`, a picked action's command; `LspKind::label`)
+that fails is reported as `<label> failed: <message>` (`hover`, `definition`, `formatting`, `rename`,
 `references`, `code actions`, `command`), an error with code `lsp.request_failed`, in the same shape as
 the `… discarded` and `command timed out` reports. It fails three ways: the server's error reply (its
 `message`, or `error <code>` when it has none); the server exited or stopped reading its input while the
 request was in flight (`language server exited` / `language server stopped reading its input`, the pass
 that retires the server's requests, #2213, #2248); or the request was not sent, because its server had
 already exited or stopped reading (`LspCoordinator::send_or_report`): the progress text (`formatting…`)
-is then not shown, so nothing is left on the line that no reply will replace. The failure is logged once,
-as `lsp.request_failed` with the request's kind, its JSON-RPC `rpc_code` (none when the server cannot
-answer) and `error_code`; the message gives no second `message` event (`Status::give_logged`). A request
-the user did not make by itself (completion's re-requests, `completionItem/resolve`) shows nothing when it
-fails, and each such kind is logged the first time only (`quiet_failures`), so a failing server cannot
-flood the message line or the log. A server that answers `initialize` with an error never becomes ready;
-the user is told once, `language server <key> failed to initialize: <message>`, with the same code.
+is then not shown, so nothing is left on the line that no reply will replace. When several requests in
+flight fail together because their server went, one message is shown, for the newest the user made; every
+one is logged. A benign cancel or race is logged and never shown: `RequestCancelled` (-32800),
+`ContentModified` (-32801; the LSP spec says not to show it: `x` then `K` while the server re-analyses must
+not show an error) and `ServerCancelled` (-32802), as nvim hides them (`runtime/lua/vim/lsp/handlers.lua`,
+`rpc.lua`). A failure is logged once, as `lsp.request_failed` with the request's kind (its consumer name,
+`lsp.formatting`), its JSON-RPC `rpc_code` (none when the server cannot answer) and, when it was shown,
+`error_code`; a shown message gives no second `message` event (`Status::give_logged`). A request the user
+did not make by itself (completion's re-requests, `completionItem/resolve`) shows nothing when it fails,
+and each such kind is logged the first time only (`quiet_failures`), so a failing server cannot flood the
+message line or the log. A server that answers `initialize` with an error never becomes ready; the user is
+told once, `language server <key> failed to initialize: <message>`, with the same code (retiring such a
+server is #2326). nvim shows an error reply as `<client>: <code>: <message>`
+(`runtime/lua/vim/lsp/handlers.lua`); ruse names the feature instead of the server and keeps the JSON-RPC
+code in the log.
+
+**A server that cannot start (#773, RFC-0041 N9).** A server whose program cannot be started (most often:
+not installed) is reported once a session per server key (`lsp_tried`): `language server <key> failed to
+start: <program> is not installed, not on PATH, or not executable` (nvim's N9 wording; the program's name,
+never its path), a warning with code `lsp.spawn_failed`, which its `lsp.spawn_failed` event carries as
+`error_code`. As the servers are a built-in map, not a list the user configured, this is a warning, and a
+user without a language's server sees it once, the first time a file of that language is focused.
 
 **A crashed server (#773).** A server that exits on its own with a non-zero code, or by a signal other
 than `SIGTERM`, is reported once, when its exit is first seen: `language server <key> quit with exit code
@@ -318,12 +333,10 @@ than `SIGTERM`, is reported once, when its exit is first seen: `language server 
 N10): a clean exit or `SIGTERM` (someone stopped it on purpose) is logged only, and a request in flight to
 it still reports `… failed: language server exited`. The reader usually sees the server's EOF a moment
 before the exit can be seen, so after an EOF the loop's timer (`wake_ms`, `LspClient::exit_poll`) looks
-for the exit every 20 ms for up to the 2 s exit grace, and the report shows with no key typed. The server is
-not restarted (supervision with restart and backoff is #963); its features stay off for the session.
-nvim shows the server's error reply as `<client>: <code>: <message>` (`runtime/lua/vim/lsp/handlers.lua`)
-and hides `ContentModified`; ruse names the feature instead of the server and keeps the JSON-RPC code in the
-log, and shows every error reply to a request the user made, `ContentModified` included, since the user
-is otherwise left with no result and no reason.
+for the exit, 20 ms first and then as far off as the time since the EOF (about 8 looks), for up to the 2 s
+exit grace, once per server, and the report shows with no key typed. The server is not restarted
+(supervision with restart and backoff is #963); its features stay off for the session. A framing error
+(`lsp.frame_error`) is still logged only (#2326).
 
 ## Slicing
 

@@ -118,7 +118,7 @@ impl LspCoordinator {
             .lsp
             .get(key)
             .map_or("language server exited", LspClient::silent_reason);
-        self.report_failure(key, kind, None, reason, status);
+        self.report_failure(key, kind, None, reason, true, status);
         false
     }
 

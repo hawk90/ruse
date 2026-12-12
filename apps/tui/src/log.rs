@@ -308,12 +308,15 @@ pub(crate) fn lsp_env(server: &str, received: usize, held_back: usize) {
 }
 
 /// `lsp.spawn_failed`: the language server `server` could not be started (most often: not installed).
+/// The editor reports every such failure to the user (`LspCoordinator::spawn_server`, #773), so the event
+/// carries that report's code as `error_code` and stays the one record.
 pub(crate) fn lsp_spawn_failed(server: &str, e: &io::Error) {
     tracing::warn!(
         event = "lsp.spawn_failed",
         server,
         error_kind = error_kind(e),
-        os_error = os_error(e)
+        os_error = os_error(e),
+        error_code = crate::codes::LSP_SPAWN_FAILED.as_str()
     );
 }
 

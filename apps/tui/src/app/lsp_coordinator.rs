@@ -2975,15 +2975,18 @@ mod tests {
         });
         assert_eq!(c.tasks().running().count(), 0, "no task is left");
         assert_eq!(c.tasks().ended(), (0, 2), "both were cancelled");
-        // Each request the user made says why it failed (#773), whichever message the crash report
-        // (`lsp.server_crashed`, tested below) left last.
+        // One message for the requests that failed together (#773): the newest the user made (the
+        // command) says why; the hover is logged only. The crash report (`lsp.server_crashed`, tested
+        // below) may be the last message.
         let shown: Vec<&str> = status.history().last(None).collect();
-        for failed in [
-            "hover failed: language server exited",
-            "command failed: language server exited",
-        ] {
-            assert!(shown.contains(&failed), "{failed}: {shown:?}");
-        }
+        assert!(
+            shown.contains(&"command failed: language server exited"),
+            "{shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|m| m.starts_with("hover failed")),
+            "{shown:?}"
+        );
 
         // A request to the dead server is not sent: no task, no pending entry.
         let hover = c.send(key, "textDocument/hover", json!({}), LspKind::Hover, doc);
@@ -3320,6 +3323,18 @@ mod tests {
             pend(&mut c, &ws, 20, LspKind::Format, doc);
             let status = take(&mut c, 20, json!({"code": -32601}));
             assert_eq!(status.text(), "formatting failed: error -32601");
+            // A benign cancel or race (`x` then `K` while the server re-analyses: ContentModified) is
+            // logged, never shown, as the LSP spec asks and nvim does.
+            for (rid, rpc) in (40..).zip([-32800, -32801, -32802]) {
+                pend(&mut c, &ws, rid, LspKind::Hover, doc);
+                let status = take(
+                    &mut c,
+                    rid,
+                    json!({"code": rpc, "message": "content modified"}),
+                );
+                assert_eq!(status.text(), "", "{rpc}");
+                assert!(c.pending.is_empty());
+            }
             // Completion and resolve: nothing shown, however often they fail.
             for rid in 30..33 {
                 for kind in [LspKind::Completion, LspKind::Resolve(0)] {
@@ -3334,7 +3349,16 @@ mod tests {
             .iter()
             .filter(|l| l.contains("event=\"lsp.request_failed\""))
             .collect();
-        assert_eq!(failed.len(), shown.len() + 1 + 2, "{failed:#?}");
+        assert_eq!(failed.len(), shown.len() + 1 + 3 + 2, "{failed:#?}");
+        let benign: Vec<_> = failed
+            .iter()
+            .filter(|l| l.contains("rpc_code=-3280"))
+            .collect();
+        assert_eq!(benign.len(), 3, "{benign:#?}");
+        assert!(
+            benign.iter().all(|l| !l.contains("error_code")),
+            "{benign:#?}"
+        );
         assert!(
             failed[0].contains("kind=\"lsp.hover\"")
                 && failed[0].contains("rpc_code=-32603")
@@ -3457,6 +3481,36 @@ mod tests {
             "{lines:#?}"
         );
         assert_eq!(c.lsp.len(), 1, "not restarted");
+    }
+
+    /// #773 (RFC-0041 N9): a server that cannot be started (its program does not exist) is reported, a
+    /// warning with code `lsp.spawn_failed` naming the program, never its path; its `lsp.spawn_failed`
+    /// event carries the code and is the one log record. No client or lane is left.
+    #[test]
+    fn a_server_that_cannot_start_is_reported() {
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-spawn"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let mut status = Status::default();
+        let lines = crate::log::tests::Capture::run(|| {
+            let missing = std::process::Command::new("/nonexistent/ruse-no-such-server");
+            c.spawn_server("rust-analyzer", missing, &mut status, &mut sched);
+        });
+        assert_eq!(
+            status.text(),
+            "language server rust-analyzer failed to start: ruse-no-such-server is not installed, \
+             not on PATH, or not executable"
+        );
+        assert_eq!(status.code(), Some(crate::codes::LSP_SPAWN_FAILED));
+        let failed = crate::log::tests::line(&lines, "lsp.spawn_failed");
+        assert!(
+            failed.contains("error_code=\"lsp.spawn_failed\""),
+            "{failed}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains("event=\"message\"")),
+            "{lines:#?}"
+        );
+        assert!(c.lsp.is_empty() && sched.lanes().is_empty());
     }
 
     /// #773: a server that answers `initialize` with an error never becomes ready; the user is told once,

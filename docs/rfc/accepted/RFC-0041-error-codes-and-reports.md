@@ -459,6 +459,10 @@ pub(crate) enum Field { Str(&'static str), Int(i64), Hash(u64) }
   which shows and keeps it but emits no `message` event. So each failure is logged once, at its owner (RFC-0010
   §3); a failure with no other owner is logged at `Status`. The privacy rule of `log.rs` holds: a `Field` is a
   static string, a number or a hash, never message text, a path or buffer text (D-017 stays open).
+  *As shipped for the LSP (#773, D-082 amendment 2026-12-12):* the field is `error_code`, not `code`
+  (`lsp.exited` already uses `code` for the exit code), and the single-link message is given by
+  `Status::give_logged` (shown and kept, no `message` event) until `ErrorReport` and `report_logged` land
+  (#2326).
 - **Two namespaces:** log event names (`lsp.exited`) say what happened; error codes say which failure the user was
   told about. They are separate lists. A code may be spelled like an event (`lsp.spawn_failed`) only when it names
   exactly the failure that event records. The `lsp.exited` event covers clean exits too, so the code for an
@@ -500,7 +504,7 @@ symbol (`permission-denied`) beside a code (Q6 decided: no).
 | # | Issue | Milestone | Content | User-visible |
 | --- | --- | --- | --- | --- |
 | 1 | #964 | v0.2.13 | `ErrorCode` in core and the two tables (125 E, 3 W, 6 `config.*`); `Msg`, `Status`, the `:silent!` slot and `History` entries carry `Option<ErrorCode>`; `Status::set` derives it once, for Error and Warning kinds only, by looking a leading `E<n>:`/`W<n>:` up in the tables (a number in no table fails a `debug_assert!`, which keeps the tables complete); `log::message` and `headless::emsg` read the stored code, deleting `message_code` (`log.rs:124`) and `emsg_code` (`headless.rs:570`) | none |
-| 2 | with #773, #963 | v0.2.14 | `ErrorReport`; `lsp.spawn_failed`, `lsp.server_crashed` (only on nvim's N10 condition), `lsp.request_failed` (context `method`, `rpc_code`), `lsp.frame_error`, `lsp.request_timeout` (#2010) shown as nvim shows them (N9-N11); the `lsp.*` log events gain `code` and stay the single log record (`report_logged`); the supervisor's `Failed { code }`; PRD F-014 updated | yes: server failures shown |
+| 2 | with #773, #963 | v0.2.14 | `ErrorReport`; `lsp.spawn_failed`, `lsp.server_crashed` (only on nvim's N10 condition), `lsp.request_failed` (context `method`, `rpc_code`), `lsp.frame_error`, `lsp.request_timeout` (#2010) shown as nvim shows them (N9-N11); the `lsp.*` log events gain `code` and stay the single log record (`report_logged`); the supervisor's `Failed { code }`; PRD F-014 updated. *Shipped by #773:* `lsp.spawn_failed`, `lsp.server_crashed`, `lsp.request_failed` (context `kind`, not `method`, and `rpc_code`; benign cancels and `ContentModified` logged, not shown) with `error_code` on the owner's event and `Status::give_logged`; `ErrorReport`, `lsp.frame_error` and retiring a server after an `initialize` error remain, #2326 (v0.2.15) | yes: server failures shown |
 | 3 | new, next milestone | after v0.2.14 | Vim chains as separate links: `:s`/`:g` pattern errors and no-previous-pattern (N2-N4), `E870` wording; `E212` with nvim's text for a failed open-for-write (N5), and the existing `E212` of `:w >>` (`app/file_cmds/write.rs:47`) switched from `io::Error`'s `Permission denied (os error 13)` to the lower-case text (#2163 lands on its own first, in v0.2.14, as plain text fixes for E870 and E212; slice 3 then only moves those texts into links with codes); rows and hit-enter as in § Reference; the 4 fake `E:` sites get ruse names (`pattern.unsupported`, `pattern.invalid`, `cmdline.cwd_unreadable`, `terminal.start_failed`); the 3 `Debug` messages get `Display` and `trace.*` codes. Oracle fixtures captured first | yes: parity fixes |
 | 4 | new | after slice 3 | core error types gain `code()`, built on the existing `ExprError::code()`: its return type becomes `Option<ErrorCode>`, and its three divergences get ruse names (`expr.type_mismatch`, `expr.div_by_zero`, `expr.overflow`), leaving `None` only for `Empty`, which gives no message; `RegexError::Syntax`, `Effect::Error`; the 3 `Result<_, String>` and about 16 uncoded literals get codes; `Status::error`/`warn` require a code and the text parser goes; `has_error_number` (`labels.rs:101`) goes | none |
 | 5 | deferred (D-040, plugin API) | — | export the table to `spec/contracts/` (`kind: error`), additive-only gate, Emacs condition symbols | — |
@@ -533,7 +537,12 @@ stays code-less here; it changes only with the remote protocol (§ Re-evaluation
    code or a signal other than 0 and 15. The existing `lsp.*` event stays the one log record (`report_logged`).
    An exit by signal 15 (SIGTERM) is not reported by nvim; `log::lsp_exited` (`log.rs:345-356`) marks it
    `crashed=true`, and in slice 2 that event stays as it is and carries no `code`: a `code` field appears on an
-   owner's event only when a report is shown for it.
+   owner's event only when a report is shown for it. *As shipped (#773, D-082 amendment 2026-12-12):* the
+   field is `error_code`; N10 reads `language server <key> quit with exit code <n> and signal <s>` (the
+   server key, no log-file hint) and N9 `language server <key> failed to start: <program> is not installed,
+   not on PATH, or not executable`, both warnings; an error reply reads `<feature> failed: <message>`. What
+   remains of this item (`lsp.frame_error`, `ErrorReport`, retiring a server after an `initialize` error) is
+   #2326.
 3. **The JSON-RPC error code kept** as a context field (`rpc_code`), instead of dropped (`sync_poll.rs:200`).
 4. **A code for the supervisor's status** (#963: `Failed { code }`, restart and disable notices), referring to the
    event's code without merging status into the report (D-016).

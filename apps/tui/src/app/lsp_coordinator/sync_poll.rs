@@ -23,6 +23,11 @@ use crate::lsp::sync::CrFlag;
 use crate::lsp::{self, LspClient};
 use crate::sched::{Scheduler, Step};
 
+/// The JSON-RPC error codes of a benign cancel or race, logged and never shown (#773): `RequestCancelled`
+/// (-32800), `ContentModified` (-32801, which the LSP spec says not to show) and `ServerCancelled`
+/// (-32802), as nvim hides them (`runtime/lua/vim/lsp/handlers.lua`, `rpc.lua`).
+const BENIGN_RPC_CODES: [i64; 3] = [-32800, -32801, -32802];
+
 /// Status shown when a references reply is dropped because its buffer changed since the request (D-080).
 const STALE_REFERENCES: &str = "references discarded: the buffer changed since the request";
 
@@ -232,9 +237,16 @@ impl LspCoordinator {
             .map(|(_, rid)| *rid)
             .collect();
         rids.sort_unstable();
+        // One message for the lot (#773): the newest request the user made says why; the others are
+        // logged only.
+        let shown = rids.iter().rev().copied().find(|rid| {
+            self.pending
+                .get(&(key.to_string(), *rid))
+                .is_some_and(|p| p.kind.label().is_some())
+        });
         let error = serde_json::json!({ "message": reason });
         for rid in rids {
-            self.on_error(key, rid, &error, status);
+            self.on_error(key, rid, &error, Some(rid) == shown, status);
         }
         self.tasks.cancel_server(key);
     }
@@ -386,19 +398,7 @@ impl LspCoordinator {
         // Spawn the server once (track attempts so a missing binary is not retried each frame).
         // Its reader and writer are the scheduler's lanes for it (RFC-0038 slice 2).
         if !self.lsp.contains_key(key) && self.lsp_tried.insert(key.to_string()) {
-            let pump = sched.pump();
-            let (client, report) = LspClient::spawn_with(
-                cmd,
-                &self.root_uri,
-                &self.env_policy,
-                std::env::vars_os(),
-                pump.clone(),
-            );
-            if let Some(c) = client {
-                sched.register_lsp(key, &pump);
-                self.note_env(key, report, status);
-                self.lsp.insert(key.to_string(), c);
-            }
+            self.spawn_server(key, cmd, status, sched);
         }
         let client = self.lsp.get_mut(key)?;
         // The server sees the file's view: without `'endofline'` the buffer's final newline is not part of
@@ -512,7 +512,7 @@ impl LspCoordinator {
         for (rid, error) in polled.errors {
             self.end_task(key, rid);
             self.note_command_reply(key, rid, true);
-            self.on_error(key, rid, &error, status);
+            self.on_error(key, rid, &error, true, status);
         }
         // Server `workspace/applyEdit` requests: stash them to apply (or decline) + reply after render
         // (applying needs `&mut ws`), with the versions the command they answer was sent against (#2256).
@@ -535,28 +535,31 @@ impl LspCoordinator {
     }
 
     /// Retire the request an error reply answers (or one its server can no longer answer, `fail_requests`)
-    /// and report it ([`LspCoordinator::report_failure`]).
-    fn on_error(&mut self, key: &str, rid: i64, error: &Value, status: &mut Status) {
+    /// and report it ([`LspCoordinator::report_failure`]; `show: false` logs it only).
+    fn on_error(&mut self, key: &str, rid: i64, error: &Value, show: bool, status: &mut Status) {
         let Some(Pending { kind, .. }) = self.pending.remove(&(key.to_string(), rid)) else {
             return;
         };
         let rpc_code = error.get("code").and_then(Value::as_i64);
         let message = error.get("message").and_then(Value::as_str).unwrap_or("");
-        self.report_failure(key, kind, rpc_code, message, status);
+        self.report_failure(key, kind, rpc_code, message, show, status);
     }
 
     /// Report that a request of `kind` to server `key` failed with `message` (#773, RFC-0041 slice 2): a
     /// request the user made is shown as `{label} failed: {message}`, an error with code
     /// `lsp.request_failed`, and logged once as `lsp.request_failed` with its JSON-RPC `rpc_code` (`None`
-    /// when the server can no longer answer). One the user did not make by itself (completion, resolve)
-    /// is not shown, and its kind is logged the first time only, so a failing server cannot flood the
-    /// message line or the log.
+    /// when the server can no longer answer). Not shown, only logged: a benign cancel or race
+    /// ([`BENIGN_RPC_CODES`]: the LSP spec says not to show `ContentModified`, and nvim hides it), and a
+    /// failure the caller does not `show` (all but one of a dead server's requests, `fail_requests`). One
+    /// the user did not make by itself (completion, resolve) is not shown either, and its kind is logged
+    /// the first time only, so a failing server cannot flood the message line or the log.
     pub(super) fn report_failure(
         &mut self,
         key: &str,
         kind: LspKind,
         rpc_code: Option<i64>,
         message: &str,
+        show: bool,
         status: &mut Status,
     ) {
         let Some(label) = kind.label() else {
@@ -565,6 +568,10 @@ impl LspCoordinator {
             }
             return;
         };
+        if !show || rpc_code.is_some_and(|c| BENIGN_RPC_CODES.contains(&c)) {
+            crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, None);
+            return;
+        }
         let code = crate::codes::LSP_REQUEST_FAILED;
         crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, Some(code));
         let text = match (message, rpc_code) {
@@ -762,6 +769,44 @@ impl LspCoordinator {
 }
 
 impl LspCoordinator {
+    /// Start server `key` as `cmd`, its reader and writer on lanes registered with `sched`. A server that
+    /// cannot be started (most often: not installed) is reported, as a warning with code
+    /// `lsp.spawn_failed` (#773, RFC-0041 N9); its `lsp.spawn_failed` event carries the code and stays the
+    /// one log record. The caller tries each key once a session (`lsp_tried`), so it is said once.
+    pub(super) fn spawn_server(
+        &mut self,
+        key: &'static str,
+        cmd: std::process::Command,
+        status: &mut Status,
+        sched: &mut Scheduler,
+    ) {
+        let program = Path::new(cmd.get_program())
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let pump = sched.pump();
+        let (client, report) = LspClient::spawn_with(
+            cmd,
+            &self.root_uri,
+            &self.env_policy,
+            std::env::vars_os(),
+            pump.clone(),
+        );
+        let Some(c) = client else {
+            status.give_logged(Msg::coded(
+                Kind::Warning,
+                format!(
+                    "language server {key} failed to start: {program} is not installed, not on \
+                     PATH, or not executable"
+                ),
+                crate::codes::LSP_SPAWN_FAILED,
+            ));
+            return;
+        };
+        sched.register_lsp(key, &pump);
+        self.note_env(key, report, status);
+        self.lsp.insert(key.to_string(), c);
+    }
+
     /// Keep server `key`'s environment report for `:checkhealth`, and show the credential notice the first
     /// time in the session a server receives such names while the user has not decided (D-077).
     pub(super) fn note_env(

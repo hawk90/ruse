@@ -234,10 +234,12 @@ impl LspClient {
     /// How soon the loop should look again for the exit of a server whose stdout reached EOF while its
     /// exit was not seen yet (#773): the reader usually sees EOF a moment before the process can be
     /// waited for, and nothing else wakes the loop for the exit, whose crash report would wait for a key.
-    /// Polled at [`EXIT_POLL`] for up to [`EXIT_GRACE`] after the EOF was seen; `None` otherwise.
+    /// Polled for up to [`EXIT_GRACE`] after the EOF was seen, backing off: the next look is as far off as
+    /// the time since the EOF, at least [`EXIT_POLL`] (20, 20, 40, 80 … ms: about 8 looks); `None`
+    /// otherwise.
     pub fn exit_poll(&self) -> Option<Duration> {
-        let t = self.eof_at.filter(|_| !self.exited)?;
-        (t.elapsed() < EXIT_GRACE).then_some(EXIT_POLL)
+        let since = self.eof_at.filter(|_| !self.exited)?.elapsed();
+        (since < EXIT_GRACE).then(|| since.max(EXIT_POLL))
     }
 
     /// The crash the user has not been told about yet, once (#773): its exit status, set when
@@ -676,8 +678,8 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
 /// its stdout open (a grandchild that left the group) would hold EOF off forever, and its requests with it.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 
-/// How often the loop looks for the exit of a server whose stdout reached EOF first
-/// ([`LspClient::exit_poll`]): a few looks, for [`EXIT_GRACE`] at most, once per server.
+/// The shortest wait before the loop looks again for the exit of a server whose stdout reached EOF first
+/// ([`LspClient::exit_poll`], which backs off from it): a few looks, for [`EXIT_GRACE`] at most, once per server.
 const EXIT_POLL: Duration = Duration::from_millis(20);
 
 /// Whether an exit the editor did not ask for is reported to the user (`lsp.server_crashed`, #773): nvim's
@@ -746,6 +748,59 @@ impl Drop for LspClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #773: nvim's crash rule (RFC-0041 N10): a non-zero exit code or a signal other than SIGTERM.
+    #[cfg(unix)]
+    #[test]
+    fn a_crash_is_a_nonzero_code_or_a_signal_other_than_sigterm() {
+        use std::os::unix::process::ExitStatusExt;
+        for (raw, crash) in [
+            (0, false),
+            (3 << 8, true),
+            (libc::SIGTERM, false),
+            (libc::SIGKILL, true),
+            (libc::SIGSEGV, true),
+        ] {
+            assert_eq!(
+                is_crash(ExitStatus::from_raw(raw)),
+                crash,
+                "raw status {raw}"
+            );
+        }
+        assert_eq!(exit_parts(ExitStatus::from_raw(3 << 8)), (3, 0));
+        assert_eq!(
+            exit_parts(ExitStatus::from_raw(libc::SIGKILL)),
+            (0, libc::SIGKILL)
+        );
+    }
+
+    /// #773: after a server's EOF with its exit unseen, the loop looks again at [`EXIT_POLL`] first, then
+    /// as far off as the time since the EOF, and not at all once [`EXIT_GRACE`] has passed or the exit
+    /// was seen. The EOF time is set, never waited for. The server ends on EOF on its stdin (#2311).
+    #[test]
+    fn the_exit_poll_backs_off_and_ends_with_the_grace() {
+        let mut cat = Command::new("sh");
+        cat.args(["-c", "exec cat >/dev/null"]);
+        let mut c = LspClient::spawn(cat, "file:///").expect("sh starts");
+        assert_eq!(c.exit_poll(), None, "no EOF seen");
+        let ago = |d: Duration| {
+            Instant::now()
+                .checked_sub(d)
+                .expect("an instant that far back")
+        };
+        c.eof_at = Some(Instant::now());
+        assert_eq!(c.exit_poll(), Some(EXIT_POLL));
+        c.eof_at = Some(ago(Duration::from_millis(500)));
+        assert!(c
+            .exit_poll()
+            .is_some_and(|d| d >= Duration::from_millis(500)));
+        c.eof_at = Some(ago(EXIT_GRACE + Duration::from_millis(1)));
+        assert_eq!(c.exit_poll(), None, "past the grace");
+        c.eof_at = Some(Instant::now());
+        c.exited = true;
+        assert_eq!(c.exit_poll(), None, "the exit was seen");
+        c.exited = false;
+    }
 
     /// The full text `text` as a change.
     fn full(text: &str) -> Change {
