@@ -8,9 +8,8 @@ use ruse_core::AnchorNs;
 pub(crate) const FOLDS: AnchorNs = AnchorNs::new(1);
 /// The two anchors per marked line a `:g` holds while it runs (`Session::run_global`), none after.
 pub(crate) const GLOBAL: AnchorNs = AnchorNs::new(2);
-/// The LSP diagnostics' anchors, two per diagnostic (#778). Allocated here; the diagnostic store is
-/// moved into it by the #963 work (#942 stays open until then), so until then its anchors count as
-/// unowned.
+/// The LSP diagnostics' anchors, two per diagnostic (#778): the diagnostic store's
+/// (`lsp_coordinator/diag_store.rs`), which clears the namespace when a buffer's whole set goes (#942).
 pub(crate) const DIAGNOSTICS: AnchorNs = AnchorNs::new(3);
 
 /// Every namespace by the name `:checkhealth` shows it under.
