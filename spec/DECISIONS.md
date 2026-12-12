@@ -1472,6 +1472,11 @@ related:
     - Flood throughput while typing: about a quarter lower (12,086 → 8,962 slices/s at 50×200).
   - **Left open:** the Terminal-Normal snapshot that runs every pass (#2270) and the cost of cell-writing slices
     (#2205). RFC-0038 § Amendments.
+- **Amended 2026-12-13 (#2205) — the PTY slice; the rest is unchanged.** "A PTY slice stays 256 bytes" now
+  reads: at most 256 bytes, and it ends early, before its next escape sequence, once the grid's bulk operations
+  (erases, row blanks, ICH/DCH, RIS, the alternate screen; DECALN and REP weighted for their allocation) wrote
+  64 Ki cells (`SLICE_CELLS`). A cell-writing slice cost 6-42 times a scroll slice (bench `term_slice`) and a
+  key waits for up to two slices (#2237). Where a slice ends changes no cell. RFC-0038 § Amendments.
 - **Amended 2026-12-12 (D-085, #1020) — the LSP out lane; the rest is unchanged.** "LSP out 32 MiB with
   `didChange` coalescing" now reads: ranged `didChange` frames of a document generation queue to
   `min(text bytes, 1 MiB)`, past which one deferred full text (serialized by the writer thread) replaces them
