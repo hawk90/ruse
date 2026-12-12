@@ -1130,7 +1130,11 @@ features:
     # the core's one rule (`Stamped`, `freshness`, a `Lag` per reply kind); references and goto apply only
     # while their buffer is unchanged since the request, and goto only while the window it was asked from is
     # focused with its cursor where it was — a deliberate divergence from nvim, which jumps anyway; hover
-    # (position-free) shows even when behind.
+    # (position-free) shows even when behind. #948: a goto is a jump, as nvim's vim.lsp.buf.definition is —
+    # it pushes the cursor it leaves on the requesting window's jumplist (core push_jump; ExCmd::Jump, trace
+    # verb ex_jump, in the same file), so <C-o> returns and <C-i> goes forward again; a dropped goto pushes
+    # nothing and, when its buffer changed while the window still waits where it asked, says so ("definition
+    # discarded: ..."). <C-o> back across files after a cross-file goto waits on buffer-naming entries (#946).
     # #968 (RFC-0038 slice 2, D-079): each server's reader and writer
     # are C-SCHEDULER lanes; the reader's lane holds at most 128 MiB of frames (NeverDrop: a flooding
     # server waits, nothing is dropped; it was unbounded) and wakes the loop, which takes one message per
@@ -1396,7 +1400,7 @@ features:
       - Same initial document + same command trace → byte-identical final state (determinism is the contract).
       - "`:trace save` writes the session's command list; `ruse --replay <trace> <file>` reproduces the edits."
       - "Ex edits (`:s` and its repeats `&`/`g&`/`:&&`, `:s///c` with its answers, `:g`, `:normal`, `:sort`, `:m`, `:t`, `:d`, `:r`, `:{range}!`) are recorded as resolved commands (D-061); replay reproduces them without reading a file or running a command."
-      - "Core state the session writes outside a command is recorded too (RFC-0020 R6): a language server's edits as the resolved edit list (`ex_edits`), the `:keepjumps` switch (`ex_keepjumps`), and register values no recorded command produced (`ex_register`: the read-only `\"/ \": \". \"% \"#`, clipboard reads, a macro's keys, and the registers filled when the trace began); `:trace save` says registers and clipboard text are included."
+      - "Core state the session writes outside a command is recorded too (RFC-0020 R6): a language server's edits as the resolved edit list (`ex_edits`), the `:keepjumps` switch (`ex_keepjumps`), a language server's goto in the same buffer as the jump it is (`ex_jump`, #948), and register values no recorded command produced (`ex_register`: the read-only `\"/ \": \". \"% \"#`, clipboard reads, a macro's keys, and the registers filled when the trace began); `:trace save` says registers and clipboard text are included."
       - "`:trace save` writes a trace only if it replays to the buffer it follows (#690): it replays the trace first, and a session it cannot follow (the file re-read by `:e!`, commands run in another buffer, the start buffer closed) is refused with the reason and nothing is written. A switch to another window on the buffer records that window's cursor and wanted column (`ex_place`, `ex_want`, #1272)."
       - "`ruse --replay <trace> <file>` reads the file as the editor opens it (BOM dropped, CRLF as LF) and prints the result as `:w` writes it back (BOM, line endings, final newline), so a trace saved on a CRLF or BOM file replays onto that file and prints the bytes the session wrote."
       - A trace round-trips through its text form (to_text/from_text) without changing what it replays to.

@@ -172,6 +172,7 @@ pub(crate) fn samples() -> Vec<ExCmd> {
         ExCmd::Set(EditorOption::CaretGravity(CaretGravity::OnChar)),
         ExCmd::Set(EditorOption::CaretGravity(CaretGravity::BetweenChar)),
         ExCmd::Place(BytePos(17)),
+        ExCmd::Jump(BytePos(9)),
         ExCmd::Want(3),
         ExCmd::Want(super::super::range::MAXCOL),
         ExCmd::UndoSync,

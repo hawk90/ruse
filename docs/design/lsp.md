@@ -223,7 +223,14 @@ Value)] }`; the session keys a pending map by `(serverKey, id)` to dispatch each
 sends the cursor position; `parse_hover`/`parse_definition` normalize the cross-shape results. Hover renders in
 the bottom **overlay-rows panel** (dismissed on the next key); goto jumps the cursor (same file → move; other
 file → `open_file_into_buffer` then move), **deferred until after render** because opening a buffer mutates
-`highlighters` which the frame's live `spans` borrow forbids.
+`highlighters` which the frame's live `spans` borrow forbids. Goto is a jump (#948), as nvim's
+`vim.lsp.buf.definition` is (its `:cfirst` sets the pcmark): the cursor it leaves goes on the requesting
+View's jumplist through the core's `push_jump`, so `<C-o>` returns and `<C-i>` goes forward again. In the same
+file it runs as `ExCmd::Jump` (trace verb `ex_jump`), which records the entry only when the cursor moves and
+honours `:keepjumps`; to another file the entry goes on the requesting View before the open moves the focus.
+Jumplist entries name no buffer yet, so `<C-o>` from the target does not cross back to the requesting file
+(nvim's does); the way back is `<C-^>`, whose View then walks back with `<C-o>`. Cross-buffer entries are
+#946.
 
 **Reply freshness (#1927, D-080).** Each pending request records the buffer it was sent for and that
 buffer's revision as last synced to the server (completion and resolve: the revision the request read its
@@ -239,8 +246,10 @@ it is picked. A formatting reply applies only to the focused buffer it was compu
 it was requested from to be live, focused and with its cursor at the requested byte (#948's freshness half):
 a cursor motion or a window or buffer switch with no edit drops it, where nvim and Helix jump anyway
 (positions-history.md); the user repeats it. A dropped formatting, rename, references or code-action reply
-shows a "… discarded: the buffer changed since the request" status; a dropped goto, hover or completion is
-silent. Every outcome is counted per kind (`FreshnessCounts`), and each drop is logged as
+shows a "… discarded: the buffer changed since the request" status, and so does a goto dropped because its
+buffer changed while its View still waits at the requested cursor (#948: the user is still waiting for the
+jump); a goto dropped because the user moved on, a hover or a completion is silent. A dropped goto pushes no
+jumplist entry. Every outcome is counted per kind (`FreshnessCounts`), and each drop is logged as
 `query.stale_dropped` (debug). Within a `WorkspaceEdit`
 (rename, code action, server `workspace/applyEdit`), a `documentChanges` entry whose
 `textDocument.version` differs from the version last sent for that document (or whose buffer changed after
@@ -399,8 +408,8 @@ version and is not checked, as in nvim.
   user never reviewed.
 - **Later:** snippet slice 2 (tabstop navigation);
   a docs side-panel; signature help; trigger-character auto-popup; a
-  source-preview line in the references picker; a floating name-input prompt + resource-op renames; a jumplist
-  for `<C-o>` back-navigation; merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` ([RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085: slice 1 shipped, #1020; next the core's change hint, #2307, and `utf-8` position negotiation, #2308); remote (C-AGENT); `C-SCHEDULER`.
+  source-preview line in the references picker; a floating name-input prompt + resource-op renames; `<C-o>`
+  back across files after a cross-file goto (jumplist entries that name a buffer, #946); merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` ([RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085: slice 1 shipped, #1020; next the core's change hint, #2307, and `utf-8` position negotiation, #2308); remote (C-AGENT); `C-SCHEDULER`.
 
 ## Verification
 

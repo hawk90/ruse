@@ -148,6 +148,10 @@ pub enum ExCmd {
     /// The cursor placed at a byte offset by the frontend (`:normal`'s per-line column 0, a `:g` landing
     /// line, a `:s///c` match left under the cursor). Leaves the wanted column alone, as the live placement.
     Place(BytePos),
+    /// A jump the frontend resolved (an LSP go-to-definition, #948): like Vim's `setpcmark` before the jump,
+    /// the cursor is recorded on the jumplist when the (snapped) target differs from it, then the cursor is
+    /// placed there as [`ExCmd::Place`] places it, so `CTRL-O` returns. `:keepjumps` records nothing.
+    Jump(BytePos),
     /// The wanted column (Vim's `curswant`) set by the frontend: `MAXCOL` after `$`. A switch to
     /// another window on the same buffer brings that window's cursor ([`ExCmd::Place`]) and its wanted
     /// column, which the next `j`/`k`/`G` reads (#1272).

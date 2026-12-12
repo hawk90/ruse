@@ -181,7 +181,10 @@ This doc depends on and is governed by:
 - **INV-ORIGIN** — every recorded entry carries its origin (UserInput | Macro | Plugin | Lsp | AiAgent |
   RemotePeer); a macro replaying `G` pushes the jumplist identically to interactive `G`.
 - **INV-ASYNC-ORDER** — LSP "go-to-definition" is a jump: its async result carries a request id + revision;
-  a stale result is dropped and does **not** push the jumplist (guards a "jump to nowhere" race).
+  a stale result is dropped and does **not** push the jumplist (guards a "jump to nowhere" race). Landed
+  (#948): the reply is `Exact` and also needs its View live, focused and at the requested cursor (D-080); an
+  applied one pushes the pre-jump cursor on the requesting View's jumplist (`ExCmd::Jump` in the same file;
+  `push_focused_jump` before a cross-file open, whose `<C-o>` back across buffers waits on #946).
 - **INV-CAP-DEGRADE** — a persisted global mark whose file changed re-anchors by fingerprint; if the anchor
   can't be re-established it **degrades** to a clamped line position with a status note, it does not vanish.
 

@@ -289,6 +289,7 @@ impl ExCmd {
                 format!("ex_set {name} {value}")
             }
             ExCmd::Place(at) => format!("ex_place {}", at.0),
+            ExCmd::Jump(at) => format!("ex_jump {}", at.0),
             ExCmd::Want(col) if *col == super::super::range::MAXCOL => "ex_want $".into(),
             ExCmd::Want(col) => format!("ex_want {col}"),
             ExCmd::UndoSync => "ex_undo_sync".into(),
@@ -568,6 +569,7 @@ fn decode_mark_option(verb: &str, a: &mut Args<'_>) -> Result<Option<ExCmd>, Com
 fn decode_state(verb: &str, a: &mut Args<'_>) -> Result<Option<ExCmd>, CommandParseError> {
     Ok(Some(match verb {
         "ex_place" => ExCmd::Place(BytePos(a.num()?)),
+        "ex_jump" => ExCmd::Jump(BytePos(a.num()?)),
         "ex_want" => match a.tok()? {
             "$" => ExCmd::Want(super::super::range::MAXCOL),
             n => ExCmd::Want(n.parse().map_err(|_| a.bad())?),

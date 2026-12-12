@@ -18,6 +18,9 @@ use crate::lsp;
 /// Status shown when a reply is dropped because its buffer changed since the request (#1927).
 const STALE_FORMAT: &str = "formatting discarded: the buffer changed since the request";
 const STALE_RENAME: &str = "rename discarded: the buffer changed since the request";
+/// Status shown when a goto is dropped because its buffer changed while its View waited at the requested
+/// cursor (#948); a goto dropped because the user moved on is dropped silently.
+pub(super) const STALE_GOTO: &str = "definition discarded: the buffer changed since the request";
 
 impl LspCoordinator {
     /// Apply the deferred goto jump, format edits, and multi-file rename now render is done (opening a
@@ -34,12 +37,13 @@ impl LspCoordinator {
         rec: Record<'_>,
     ) {
         // Goto: same file → move the cursor; another file → open it, then move. Only while the buffer is
-        // unchanged and the requesting View is focused with its cursor where it was (D-080, #948).
+        // unchanged and the requesting View is focused with its cursor where it was (D-080, #948). It is
+        // a jump: the cursor it leaves goes on the jumplist (Vim's `setpcmark`), so `CTRL-O` returns.
         // A location that is not a local file (#1936) is reported and not opened.
         let goto = self
             .goto_jump
             .take()
-            .filter(|j| self.goto_still_wanted(ws, j));
+            .filter(|j| self.goto_still_wanted(ws, j, status));
         let goto = goto.and_then(|j| {
             let (uri, l, c) = j.payload.target;
             let path = lsp::uri_to_path(&uri);
@@ -56,9 +60,13 @@ impl LspCoordinator {
             if cur_path.as_deref() == Some(target.as_path()) {
                 rec(
                     ws,
-                    ExCmd::Place(BytePos(lsp::model::lsp_pos_to_byte(snapshot, l, c))),
+                    ExCmd::Jump(BytePos(lsp::model::lsp_pos_to_byte(snapshot, l, c))),
                 );
             } else {
+                // The entry goes on the requesting View's own jumplist, before the open moves the focus;
+                // entries name no buffer yet, so `CTRL-O` from the target does not cross back (#946). A
+                // failed open leaves the entry at the unmoved cursor, which the next walk folds away.
+                ws.push_focused_jump(ws.focused().view.cursor());
                 let opened =
                     open_file_into_buffer(&target.display().to_string(), ws, files, highlighters);
                 if opened.id.is_some() {
@@ -172,8 +180,15 @@ impl LspCoordinator {
     /// Whether a goto reply still applies (D-080, RFC-0039 R2): `Exact` (its buffer unchanged since the
     /// request), and the View it was requested from is still live, focused and with its cursor at the
     /// requested byte. A cursor motion or a window or buffer switch with no edit drops it too, where nvim
-    /// and Helix jump anyway (positions-history.md); the user repeats the request.
-    fn goto_still_wanted(&mut self, ws: &Workspace, jump: &Stamped<GotoJump>) -> bool {
+    /// and Helix jump anyway (positions-history.md); the user repeats the request. That drop is silent (the
+    /// user moved on); a drop while the View still waits where it asked, because the buffer changed, says
+    /// so on `status`, as a dropped format, rename or references reply does.
+    fn goto_still_wanted(
+        &mut self,
+        ws: &Workspace,
+        jump: &Stamped<GotoJump>,
+        status: &mut Status,
+    ) -> bool {
         let GotoJump { view, cursor, .. } = jump.payload;
         let kind = LspKind::Goto { view, cursor };
         let fresh = jump.freshness(ws);
@@ -184,7 +199,11 @@ impl LspCoordinator {
             self.drop_reply(kind, fresh, "moved");
             return false;
         }
-        self.admit(kind, fresh)
+        let admitted = self.admit(kind, fresh);
+        if !admitted && here {
+            status.warn(STALE_GOTO);
+        }
+        admitted
     }
 
     /// Whether [`LspCoordinator::apply_pending`] has an edit batch to apply (format edits, a rename, a

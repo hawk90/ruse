@@ -2542,7 +2542,8 @@ mod tests {
     /// D-080, #948: a goto reply jumps only while its buffer is unchanged and the View it was requested
     /// from is still live, focused and with its cursor at the requested byte. A cursor motion, a switch to
     /// another window (`:split` focuses the new one, as `C-w w` would) or the requesting View's retirement,
-    /// all with no edit, drop it, as does an edit; with nothing moved it jumps.
+    /// all with no edit, drop it silently; an edit while the View waits drops it with a warning (as a
+    /// dropped format, rename or references reply); with nothing moved it jumps.
     #[test]
     fn goto_jumps_only_from_where_it_was_requested() {
         let dir = crate::TestDir::new("lsp-goto-guard");
@@ -2568,21 +2569,145 @@ mod tests {
             pend(&mut c, &ws, 1, kind, a);
             after(&mut ws);
             reply(&mut c, &ws, 1, &def);
-            apply(&mut c, &mut ws, &mut files);
-            (ws.focused().view.cursor().0, tally(&c, "lsp.definition"))
+            let status = apply(&mut c, &mut ws, &mut files);
+            let warned = status.text().to_string();
+            (
+                ws.focused().view.cursor().0,
+                tally(&c, "lsp.definition"),
+                warned,
+            )
         };
+        let silent = String::new;
+        let stale = || deferred::STALE_GOTO.to_string();
         let nothing: fn(&mut Workspace) = |_| {};
-        assert_eq!(run(nothing, nothing), (target, (1, 0, 0)), "nothing moved");
+        assert_eq!(
+            run(nothing, nothing),
+            (target, (1, 0, 0), silent()),
+            "nothing moved"
+        );
         let moved: fn(&mut Workspace) = |ws| ws.place_focused_cursor(BytePos(1));
-        assert_eq!(run(nothing, moved), (1, (0, 0, 1)), "cursor moved");
+        assert_eq!(
+            run(nothing, moved),
+            (1, (0, 0, 1), silent()),
+            "cursor moved"
+        );
         let split: fn(&mut Workspace) = |ws| {
             ws.split(ruse_core::SplitDir::Horizontal);
         };
-        assert_eq!(run(nothing, split), (0, (0, 0, 1)), "another window");
+        assert_eq!(
+            run(nothing, split),
+            (0, (0, 0, 1), silent()),
+            "another window"
+        );
         let close: fn(&mut Workspace) = |ws| assert!(ws.close_focused());
-        assert_eq!(run(split, close), (0, (0, 0, 1)), "its View retired");
+        assert_eq!(
+            run(split, close),
+            (0, (0, 0, 1), silent()),
+            "its View retired"
+        );
         let edit: fn(&mut Workspace) = |ws| age(ws, ws.focused_buffer(), Freshness::Behind);
-        assert_eq!(run(nothing, edit), (0, (0, 0, 1)), "the buffer changed");
+        assert_eq!(
+            run(nothing, edit),
+            (0, (0, 0, 1), stale()),
+            "the buffer changed"
+        );
+    }
+
+    /// #948: a goto is a jump, as nvim's `vim.lsp.buf.definition` is (its `:cfirst` sets the pcmark;
+    /// nvim 0.13: from `a.txt:1:1` to `a.txt:3:2`, `CTRL-O` returns and `CTRL-I` goes forward again). In
+    /// the same file the cursor it leaves goes on the jumplist and the trace records the jump; to another
+    /// file the entry goes on the requesting View's jumplist, so the way back is `CTRL-^` then `CTRL-O`
+    /// (an entry naming another buffer, nvim's cross-file `CTRL-O`, is #946). A dropped goto records
+    /// nothing.
+    #[test]
+    fn goto_is_a_jump_that_ctrl_o_returns_from() {
+        let dir = crate::TestDir::new("lsp-goto-jump");
+        let (a_path, b_path) = (dir.join("a.rs"), dir.join("b.rs"));
+        let text = "fn main() {}\nfn other() {}\nfn third() {}\n";
+        std::fs::write(&a_path, text).unwrap();
+        std::fs::write(&b_path, "fn b() {}\nfn bee() {}\n").unwrap();
+        let at = |path: &std::path::Path| {
+            let p = json!({"line": 1, "character": 3});
+            json!({"uri": lsp::path_to_uri(path), "range": {"start": p, "end": p}})
+        };
+        let goto = |c: &mut LspCoordinator, ws: &mut Workspace, files: &mut Files, def: &Value| {
+            let kind = LspKind::Goto {
+                view: ws.focused_view(),
+                cursor: ws.focused().view.cursor(),
+            };
+            let doc = ws.focused_buffer();
+            let rid = i64::try_from(c.seq).unwrap() + 1;
+            pend(c, ws, rid, kind, doc);
+            reply(c, ws, rid, def);
+            let mut highlighters = Highlighters::new();
+            let mut status = Status::default();
+            let mut recorded = Vec::new();
+            let snapshot = ws.focused().doc.bytes().to_vec();
+            c.apply_pending(
+                ws,
+                files,
+                &mut highlighters,
+                &snapshot,
+                &mut status,
+                &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+            );
+            recorded
+        };
+        let mut ws = Workspace::new(text.as_bytes());
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        file_at(&mut files, a, &a_path.display().to_string());
+        let mut c = LspCoordinator::new(dir.to_path_buf(), true);
+        let target = "fn main() {}\n".len() + 3;
+
+        // Same file: the jump is recorded, CTRL-O returns, CTRL-I goes forward again.
+        ws.place_focused_cursor(BytePos(1));
+        let recorded = goto(&mut c, &mut ws, &mut files, &at(&a_path));
+        assert_eq!(ws.focused().view.cursor().0, target);
+        assert_eq!(
+            recorded,
+            [ruse_core::Command::Ex(ExCmd::Jump(BytePos(target)))]
+        );
+        assert_eq!(ws.jumps_snapshot(), [BytePos(1)]);
+        ws.apply(&ruse_core::Command::GotoOlderJump);
+        assert_eq!(ws.focused().view.cursor().0, 1, "CTRL-O returns");
+        ws.apply(&ruse_core::Command::GotoNewerJump);
+        assert_eq!(ws.focused().view.cursor().0, target, "CTRL-I goes forward");
+
+        // A goto dropped because the cursor moved records nothing.
+        let before = ws.jumps_snapshot();
+        let kind = LspKind::Goto {
+            view: ws.focused_view(),
+            cursor: ws.focused().view.cursor(),
+        };
+        pend(&mut c, &ws, 90, kind, a);
+        ws.place_focused_cursor(BytePos(0));
+        reply(&mut c, &ws, 90, &at(&a_path));
+        apply(&mut c, &mut ws, &mut files);
+        assert_eq!(ws.focused().view.cursor().0, 0, "dropped");
+        assert_eq!(ws.jumps_snapshot(), before, "a dropped goto is no jump");
+
+        // Another file: it opens there; the entry is on a's View, which CTRL-^ and CTRL-O walk back to.
+        ws.place_focused_cursor(BytePos(5));
+        let recorded = goto(&mut c, &mut ws, &mut files, &at(&b_path));
+        assert!(
+            recorded.is_empty(),
+            "a trace does not follow a buffer switch"
+        );
+        let b = ws.focused_buffer();
+        assert_ne!(b, a, "b.rs opened");
+        assert_eq!(ws.focused().view.cursor().0, "fn b() {}\n".len() + 3);
+        ws.apply(&ruse_core::Command::GotoOlderJump);
+        assert_eq!(
+            ws.focused_buffer(),
+            b,
+            "CTRL-O does not cross buffers (#946)"
+        );
+        assert!(ws.focus_buffer(a));
+        assert_eq!(ws.focused().view.cursor().0, 5, "a's View kept its cursor");
+        ws.place_focused_cursor(BytePos(text.len() - 2));
+        ws.apply(&ruse_core::Command::GotoOlderJump);
+        assert_eq!(ws.focused().view.cursor().0, 5, "CTRL-O in a returns");
     }
 
     /// RFC-0038 slice 2: a request is a scheduler task from its send to its reply, which one scheduler
