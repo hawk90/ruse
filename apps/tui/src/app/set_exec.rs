@@ -452,7 +452,7 @@ pub(crate) fn run_set(
                     Ok(Some(n)) => notice = Some(n),
                     Ok(None) => {}
                     Err(e) => {
-                        out.error = Some(e);
+                        out.error = Some(format!("{}: {text}", e.message()));
                         return out;
                     }
                 }
@@ -492,7 +492,7 @@ fn write_typed(host: &mut OptionHost<'_>, lvl: OptionLevel, opt: Opt, val: OptVa
 
 /// One `opt=val` (`+=`, `-=`, `^=`) argument of a `:set` line at `scope`: `Ok(None)` once the value is
 /// written at `lvl`, `Ok(Some(notice))` when ruse does not support the value, `Err` with the error that
-/// stops the line.
+/// stops the line (the caller shows it with the argument text).
 fn assign(
     host: &mut OptionHost<'_>,
     scope: SetScope,
@@ -501,7 +501,7 @@ fn assign(
     op: AssignOp,
     val: &RawVal,
     text: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, crate::input::set_cmd::ValueError> {
     let def = opt_def(opt);
     let value = assign_value(def, host.read(opt, scope), op, val);
     // 'scroll' above the window's height is nvim's E49.
@@ -547,7 +547,7 @@ fn assign(
             Ok((!unknown.is_empty())
                 .then(|| format!("fileencodings: unknown encoding skipped: {unknown}")))
         }
-        Err(e) => Err(format!("{}: {text}", e.message())),
+        Err(e) => Err(e),
     }
 }
 
