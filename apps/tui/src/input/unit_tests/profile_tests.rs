@@ -508,3 +508,13 @@ fn emacs_profile_is_a_nine_tier_stack() {
         Some(true)
     );
 }
+
+/// RFC-0046 R8: `M-x eglot-reconnect` (Eglot's name) runs the session's `:lsp restart` for the focused
+/// buffer's kind.
+#[test]
+fn mx_eglot_reconnect_restarts_the_language_server() {
+    assert_eq!(
+        crate::input::emacs::emacs_action_by_name("eglot-reconnect"),
+        Some(EmacsAction::EglotReconnect)
+    );
+}

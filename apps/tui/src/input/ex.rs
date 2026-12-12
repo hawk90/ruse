@@ -75,6 +75,10 @@ pub enum Ex {
     CodeAction,
     /// `:diagnostics`/`:diags`/`:diag` — list the focused buffer's diagnostics; Enter jumps (F-014).
     Diagnostics,
+    /// `:lsp restart [key]` — restart language server kind `key`, or the focused buffer's (RFC-0046 R8).
+    LspRestart(Option<String>),
+    /// `:lsp {sub}` with a subcommand ruse does not have (`Invalid subcommand`, RFC-0046 R8).
+    LspInvalid(String),
     /// `:trust` — trust the current workspace for this session, allowing language servers to start
     /// (INV-TRUST-1, D-058), and record the content-bound trust that loads its `.ruse/config.toml` (D-062).
     Trust,

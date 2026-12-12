@@ -60,6 +60,10 @@ pub enum Expand<'a> {
     /// The value after `:set {name}=` (`name` is the option's long name), or one part of it after a `,`
     /// or `:` for an option with fixed values (`:set wim=full,l`).
     OptionValue { name: &'static str, mode: ValueMode },
+    /// The subcommand after `:lsp` (RFC-0046 R8).
+    LspSub,
+    /// The server kind after `:lsp restart`: the kinds with state (RFC-0046 R8).
+    LspServer,
     /// The argument of `command` (its full name), which no built-in source completes.
     Arg { command: &'a str },
 }
@@ -149,6 +153,10 @@ pub trait CompletionContext {
     fn home(&self) -> Option<PathBuf> {
         std::env::var_os("HOME").map(PathBuf::from)
     }
+    /// The language server kinds with state, for `:lsp restart ` (RFC-0046 R8).
+    fn lsp_servers(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A context with nothing outside the line: files come from the real file system.
@@ -184,6 +192,7 @@ impl Default for Completer {
                 Box::new(FileNames),
                 Box::new(BufferNames),
                 Box::new(OptionNames),
+                Box::new(LspWords),
             ],
         }
     }
@@ -282,6 +291,12 @@ pub fn context(line: &str) -> Option<(usize, Expand<'static>)> {
             Expand::Buffer
         } else if name == "set" {
             return set_context(&arg[piece..]).map(|(off, e)| (at + off, e));
+        } else if name == "lsp" {
+            match arg[..piece].trim() {
+                "" => Expand::LspSub,
+                "restart" => Expand::LspServer,
+                _ => Expand::Arg { command: name },
+            }
         } else {
             Expand::Arg { command: name }
         };
@@ -644,6 +659,25 @@ impl CompletionSource for OptionNames {
     }
 }
 
+/// `:lsp ` completes its subcommand, `restart`, and `:lsp restart ` the server kinds with state, as nvim's
+/// `lsp_complete` does (RFC-0046 R8).
+struct LspWords;
+impl CompletionSource for LspWords {
+    fn complete(&self, req: &Request<'_>, ctx: &dyn CompletionContext) -> Option<Matches> {
+        let words = match req.expand {
+            Expand::LspSub => vec!["restart".to_string()],
+            Expand::LspServer => ctx.lsp_servers(),
+            _ => return None,
+        };
+        let items = words
+            .into_iter()
+            .filter(|w| w.starts_with(req.word))
+            .map(Item::plain)
+            .collect();
+        Some(Matches { items, pum_at: 0 })
+    }
+}
+
 /// The word `<Up>` in the file wildmenu completes next: the directory above the one `word` is in
 /// (nvim's `wildmenu_process_key_filenames`). `dir/sub/x` → `dir/`; `dir/x` and `dir/sub/` → `` (the
 /// current directory); `x` → `../`; `../x` → `../../`.
@@ -772,12 +806,28 @@ mod tests {
         fn home(&self) -> Option<PathBuf> {
             Some(PathBuf::from("/home/u"))
         }
+        fn lsp_servers(&self) -> Vec<String> {
+            vec!["gopls".into(), "rust-analyzer".into()]
+        }
     }
 
     fn texts(line: &str) -> Option<Vec<String>> {
         Completer::default()
             .complete(line, &Fake)
             .map(|c| c.matches.items.into_iter().map(|i| i.text).collect())
+    }
+
+    /// RFC-0046 R8: `:lsp ` completes `restart`, and `:lsp restart ` the kinds with state.
+    #[test]
+    fn lsp_completes_its_subcommand_and_the_server_kinds() {
+        assert_eq!(texts("lsp "), Some(vec!["restart".into()]));
+        assert_eq!(texts("lsp re"), Some(vec!["restart".into()]));
+        assert_eq!(texts("lsp x"), Some(vec![]));
+        assert_eq!(
+            texts("lsp restart "),
+            Some(vec!["gopls".into(), "rust-analyzer".into()])
+        );
+        assert_eq!(texts("lsp restart ru"), Some(vec!["rust-analyzer".into()]));
     }
 
     #[test]

@@ -495,6 +495,8 @@ impl Session {
             | Ex::Rename(..)
             | Ex::References
             | Ex::CodeAction
+            | Ex::LspRestart(..)
+            | Ex::LspInvalid(..)
             | Ex::Trust
             | Ex::Untrust
             | Ex::ConfigReload) => self.ex_services(ex, frame),
@@ -642,6 +644,7 @@ impl Session {
                 ws, files, status, ..
             },
             lsp,
+            sched,
             ..
         } = self;
         let snapshot = frame.doc.bytes();
@@ -654,6 +657,11 @@ impl Session {
                     lsp.follow_diagnostics(ws);
                 }
                 lsp.on_ex(&ex, ws, files, snapshot, status);
+            }
+            // `:lsp restart [key]` (RFC-0046 R8): the kind is spawned again on the next pass.
+            Ex::LspRestart(key) => lsp.restart_cmd(key.as_deref(), ws, files, status, sched),
+            Ex::LspInvalid(sub) => {
+                crate::app::lsp_coordinator::LspCoordinator::bad_subcommand(&sub, status)
             }
             // `:trust` (D-058): the user grants workspace trust for this session; language servers
             // start on the next frame's sync. It also records the content-bound trust of the workspace
