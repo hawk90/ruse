@@ -32,6 +32,9 @@ import tempfile
 import termios
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from oracle import nvim_binary  # noqa: E402
+
 ROWS, COLS = 24, 80
 VTTEST_VERSION = "2.7 (20251205)"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -111,7 +114,7 @@ def record():
 
 def libvterm_screen(path):
     out = subprocess.run(
-        ["nvim", "--clean", "--headless", "-l", os.path.join(HERE, "vttest_screen.lua"), str(ROWS), str(COLS), path],
+        [nvim_binary(), "--clean", "--headless", "-l", os.path.join(HERE, "vttest_screen.lua"), str(ROWS), str(COLS), path],
         capture_output=True, text=True, check=True,
     ).stdout
     lines = out.split("\n")[:-1]
@@ -135,7 +138,7 @@ def main():
             screens.append({"name": name, "key": key, "output": out.decode("latin-1"),
                             "screen": libvterm_screen(path)})
             print(name, file=sys.stderr)
-    nvim = subprocess.run(["nvim", "--version"], capture_output=True, text=True).stdout.split("\n")[0]
+    nvim = subprocess.run([nvim_binary(), "--version"], capture_output=True, text=True).stdout.split("\n")[0]
     fixture = {
         "vttest": VTTEST_VERSION,
         "command": f"TERM=vt100 vttest {ROWS}x{COLS}.{COLS}; keys: 1 RET, RET until the menu, 2 RET, "

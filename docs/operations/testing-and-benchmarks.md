@@ -403,12 +403,12 @@ generalize to any oracle:
   sha256, and unpacks it into `${XDG_CACHE_HOME:-~/.cache}/ruse-dev/parity/nvim-<version_label>/`, shared by
   every worktree. `oracle.py --selftest` then names the pinned version. A repin is a separate decision: it
   regenerates the corpus, and every changed expectation must be reviewed. The 0.13.0 repin was not adopted
-  because 0.13 changes Vim semantics (visual-repeat, ins-repeat, undo cursor); see #2208. One build
+  because 0.13 changes Vim semantics (visual-repeat, ins-repeat, undo cursor); see #2208 and #2332. One build
   difference: the release binary links its own utf8proc, while Homebrew's links the system one (2.12,
   Unicode 17). The corpus and `pattern_oracle.py` agree across the two, but `case_tables.py` and
   `char_classes.py` do not: run through the release binary, their `--check` reports the committed tables,
   generated from the Homebrew build at #2069, as stale. Do not regenerate them from the side-by-side
-  install as part of an unrelated change.
+  install as part of an unrelated change; #2333 decides which build they follow.
   **Non-corruption is the load-bearing property** (three prior harnesses corrupted their own first
   observation): feed keys with `nvim_feedkeys(...,'xt')` then read state via the API AFTER — never through a
   call that itself mutates. The `t` feeds the keys **as typed** (#901): untyped keys are flushed after a

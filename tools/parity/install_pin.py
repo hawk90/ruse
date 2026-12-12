@@ -82,7 +82,8 @@ def platform_suffix() -> str:
 
 def install_dir(version: str) -> Path:
     """Where `--install` puts the pinned nvim: beside the upstream sources `fetch.py` caches."""
-    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    base = xdg if xdg and os.path.isabs(xdg) else os.path.join(os.path.expanduser("~"), ".cache")
     return Path(base) / "ruse-dev" / "parity" / f"nvim-{version}"
 
 
@@ -103,7 +104,7 @@ def install_neovim() -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         tarball = Path(tmp) / "nvim.tar.gz"
-        with urllib.request.urlopen(p["ORACLE_URL"]) as resp, open(tarball, "wb") as out:
+        with urllib.request.urlopen(p["ORACLE_URL"], timeout=60) as resp, open(tarball, "wb") as out:
             shutil.copyfileobj(resp, out)
         digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
         if digest != p["ORACLE_SHA256"]:
