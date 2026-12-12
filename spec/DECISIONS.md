@@ -2027,7 +2027,7 @@ related:
   FileType autocmd (`lsp.lua:520-568`, `:646`) starts a new server on the next file load of the filetype, for that
   buffer only, with no limit; `:lsp restart` restarts a running client. Eglot (emacs-31.1) reconnects after any
   unrequested shutdown if the server lasted more than 3 s (`eglot-autoreconnect`).
-- **Proposal (RFC-0046 revision 2; policy and Q1-Q5 set by the lead 2026-12-13):**
+- **Proposal (RFC-0046 revision 3; policy and Q1-Q5 set by the lead 2026-12-13):**
   - **Scope:** the LSP supervisor only; the Health Registry, `SystemHealth`, the diagnostic bundle and trace
     propagation stay deferred (D-040); INV-STATUS stays not enforced.
   - **Crash:** #773's rule (non-zero code or a signal other than SIGTERM), including before `initialize` is
@@ -2048,7 +2048,9 @@ related:
     event; these logs move from `check_exit` to the coordinator. A request with no answering client reports
     `lsp.request_failed` with a reason by state: "language server exited" (backoff), "language server stopped;
     :lsp restart <key>", "language server disabled; :lsp restart <key>".
-  - **Restart mechanics:** the ingest records the crash; `end_pass` fails the requests, cancels the tasks, closes
+  - **Restart mechanics:** the ingest records the end only once its cause is known (exit seen, the EOF grace run
+    out, or an `initialize` error; EOF alone only retires, as #2213), with an injected clock in `check_exit` and
+    `exit_poll`; `end_pass` fails the requests, cancels the tasks, closes
     the lanes and only then drops and reaps the client, so no `pending`, `solicits` or task entry of the kind
     survives (debug-asserted; no generation keys) and the old lanes close before the new ones register under the
     same `LaneKey`. Diagnostics, in-flight diagnostics jobs and the pass's stashed publishes of the kind are
@@ -2062,7 +2064,7 @@ related:
     `disable` answer "Invalid subcommand" until their follow-up (a temporary divergence).
   - **State:** per kind `Starting | Ready | Recovering { attempt } | Stopped | Failed { code }`, named after the
     stability design §11.1 (no `Degraded`; the crash edge goes Ready to Recovering), one `:checkhealth` row per
-    kind. `:untrust` clears it and cancels every deadline; re-trust starts fresh.
+    kind (with the session's crash total). `:untrust` clears it and cancels every deadline; re-trust starts fresh.
   - **Divergence from nvim, recorded:** an automatic restart of every buffer's server after a crash, bounded by
     backoff and a threshold, for the user: in nvim a crashed server returns only for a file the user loads again,
     other buffers of its kind stay without one until reloaded, and a crash loop is unbounded.

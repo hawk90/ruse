@@ -42,7 +42,7 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed, revision 2. The lead set the policy choices (2026-12-13) after the premise check on #963,
+- **Status:** proposed, revision 3. The lead set the policy choices (2026-12-13) after the premise check on #963,
   and decided Q1-Q5 after the first review ([§ Changes since review](#changes-since-review)). No question is left
   open.
 - **Author(s):** Claude Opus 5.5, for maintainer review
@@ -148,7 +148,7 @@ This RFC adds a supervisor for language servers only, keyed per kind as D-086 re
   `grace_left` (`:247`) feed `wake_ms` (`sync_poll.rs:317`).
 - **Retirement (#2213, #2248).** An ended client is retired once it is `settled` (its reader reached EOF, or the
   exit was seen more than `EXIT_GRACE`, 2 s, ago; `client.rs:241-243`).
-  - `retire` (`sync_poll.rs:168-196`) takes in its last messages, calls `fail_requests`, and pushes the key onto
+  - `retire` (`sync_poll.rs:168-189`) takes in its last messages, calls `fail_requests`, and pushes the key onto
     `pass.closing`.
   - `end_pass` closes those lanes (`sync_poll.rs:353-355`).
   - `fail_requests` (`sync_poll.rs:246`) drops the key's `solicits`, fails its `pending` entries with one message
@@ -328,10 +328,23 @@ as `lsp.request_failed` (`<feature> failed: <reason>`, no new code), with the re
 
 ### R6. Restart: retire, drop, clear, reopen
 
-**R6a. At the crash.** The crash is acted on where today's retirement acts: in the ingest (`retire`, once the
-client is `settled`) or, for case 2 of R2, when the `initialize` error is taken in. The ingest runs with
-`self.lsp` swapped out (`sync_poll.rs:557`), so it only records `pass.crashed.push((key, cause))` next to
-`pass.closing`. Everything else happens in `end_pass`, after the swap is restored:
+**R6a. At the crash.** Retirement (`retire`, once the client is `settled`) and the end of the client are two
+steps, because `settled()` is true at reader EOF (`client.rs:241-243`). That usually comes before `check_exit` has
+seen the exit. Dropping the client then would run `process::end` (`process.rs:113-123`: a 100 ms wait, then TERM
+and KILL), which throws the exit status away. A clean exit, a crash and EOF without an exit could then not be
+told apart, R2's case 3 could never fire, and a server about to exit 101 could be TERMed and counted as no crash.
+So:
+
+- **Retire as today.** At EOF the client is retired as today: its requests fail and its lanes close in
+  `end_pass` (#2213). It stays in `self.lsp`, and `exit_poll` keeps waking the loop to look for the exit.
+- **Record the end only once its cause is known.** The ingest records `pass.crashed.push((key, cause))` only when
+  one of these holds:
+  1. `check_exit(now)` saw the exit: a crash or a clean exit, by `is_crash`;
+  2. `eof_at + EXIT_GRACE <= now` with no exit seen (case 3);
+  3. an `initialize` error was taken in (case 2).
+- **A clean exit takes the same path,** with the cause `Clean`, and ends in `Stopped`.
+- **Act in `end_pass`.** The ingest runs with `self.lsp` swapped out (`sync_poll.rs:557`), so it only records the
+  cause. Everything below happens in `end_pass`, after the swap is restored:
 
 1. **Fail and cancel.** `fail_requests(key, reason)` drops *K*'s `solicits`, fails its `pending` entries with one
    message (#773), and cancels their tasks. Then `tasks.cancel_server(key)` cancels any remaining `LspRequest`
@@ -372,8 +385,9 @@ The restart:
 
 1. **Spawn.** The spawn runs in `LspCoordinator.cwd` under the D-077 environment policy, and `register_lsp`
    registers its lanes.
-2. **`initialize` carries the copied folder list.** `spawn_with` already takes a `Vec<Folder>`
-   (`client.rs:114-116`). The canonical working directory stays `rootUri` and the first folder.
+2. **`initialize` carries the copied folder list.** `spawn_with` already takes an `Option<Vec<Folder>>`
+   (`client.rs:114-116`). The canonical working directory stays `rootUri` and the first folder. Under the
+   `RUSE_LSP_ROOT=cwd` kill-switch the restart passes `None`, as the first start does (D-086).
    - This is simpler than re-adding the folders afterwards, and it works for a server that declares
      `workspaceFolders.supported` without `changeNotifications`.
    - It **amends RFC-0045 § "#963"**, which said `initialize` with the working directory and then the folders
@@ -383,10 +397,13 @@ The restart:
 3. **Reopen.** Send `didOpen` for each document with its current text and a fresh `LspDoc` (RFC-0044: the
    version and the last-sent text are per generation). The focused document goes first, then the rest by
    `DocumentId`.
+   - **The `reopen` list.** The documents from R6a step 3 are kept per kind as
+     `Supervised.reopen: Vec<DocumentId>`, from the crash until each document is opened to the new client, so
+     the list carries over across passes. A document wiped meanwhile is removed from it (`forget_buffer`).
    - **This is new machinery.** Today only the focused buffer, and buffers whose text moved (#783), are synced
-     to a server. Reopening every unfocused document at a restart walks the list through the RFC-0044 path
-     under the existing per-pass budget (`moved_budget`, `doc_sync.rs`). What the budget defers is opened in
-     later passes.
+     to a server. Reopening every unfocused document at a restart walks the `reopen` list through the RFC-0044
+     path under the existing per-pass budget (`moved_budget`, `doc_sync.rs`). What the budget defers stays on
+     the list for later passes.
 
 If no document remains at the deadline, *K* stays `Recovering` with its deadline passed, and the next sync of a
 file of kind *K* spawns it with that file. A `Failed` kind is never spawned by focus or load.
@@ -420,7 +437,12 @@ enum ServerState {
     Stopped,                                    // exited cleanly or by SIGTERM; never restarted automatically
     Failed { code: ErrorCode },                 // `lsp.server_disabled` or `lsp.spawn_failed`
 }
-struct Supervised { state: ServerState, crashes: u32 }   // HashMap<String /* kind */, Supervised>
+struct Supervised {                                      // HashMap<String /* kind */, Supervised>
+    state: ServerState,
+    crashes: u32,          // the decaying count (R4)
+    session_crashes: u32,  // every crash this session, for `:checkhealth` (R9)
+    reopen: Vec<DocumentId>, // documents still to reopen to the new client (R6b)
+}
 ```
 
 - **Departures from §11.1, recorded:**
@@ -469,7 +491,7 @@ One row per kind with state, `lsp server: <key>`:
 | State | Text | Level |
 | --- | --- | --- |
 | Starting | `starting` | OK |
-| Ready | `ready; crash count <n>` (`n` after R4's decay) | OK |
+| Ready | `ready; crash count <n> (<m> this session)` (`n` after R4's decay; `m` every crash of the kind this session) | OK |
 | Recovering | `recovering: attempt <a>, next start in <t>`, or `recovering: attempt <a>, starting` | WARN |
 | Stopped | `stopped: exited cleanly; :lsp restart <key>` | OK |
 | Failed (crashes) | `failed: disabled after 5 crashes (lsp.server_disabled); :lsp restart <key>` | WARN |
@@ -489,6 +511,10 @@ and the next focus spawns as at startup.
 - **The clock is injected.** The supervisor's entry points take `now: Instant`: `on_crash(key, cause, now)`,
   `restart_due(now)` and `wake_ms(now)`. That is how `expire(now, …)` (`sync_poll.rs:212`) already works for
   #2010. The session passes `Instant::now()`, and the tests pass synthetic instants.
+- **The client's exit clock is injected too.** `LspClient::check_exit(now)`, `exit_poll(now)`,
+  `grace_left(now)` and `settled(now)` take `now`, and `eof_at` and `exited_at` are stamped with it, not with
+  `Instant::now()` (`client.rs:491, 497` today). Otherwise R6a's grace (case 3) could only be tested by waiting a
+  real 2 s.
 - **Exits are still seen through `exit_poll` (#773).** On Unix the loop gets no wake on the exit itself when a
   grandchild keeps stdout open (#963 comment 2). This RFC keeps `exit_poll` timing. Waking on a child's exit
   (SIGCHLD, kqueue `EVFILT_PROC`, pidfd) is a follow-up issue in the next milestone.
@@ -586,6 +612,10 @@ Options A and B above. Also considered:
 
 ## Rejected approaches
 
+- **Going quiet about a repeated crash after the first run** (for example, an out-of-memory kill every 4 minutes,
+  R4). Rejected: each run warns once, as nvim and Eglot warn on every unexpected exit, because each crash costs
+  the user a re-index and the cause is theirs to fix. `:checkhealth`'s Ready row shows the session total
+  (`ready; crash count 0 (7 this session)`), so the pattern is visible without a new message.
 - **Restart on a clean exit.** A server that exits 0 was told to, or chose to. nvim and #773 treat it as not a
   failure. Eglot does reconnect on one, and ruse instead starts it on the next file load, as nvim does.
 - **Restart a failed kind on a file load.** That would restart the crash loop with no backoff (R6c).
@@ -712,8 +742,12 @@ All tests are deterministic and count- and event-based.
    at `t + 1 h`, by focus or by a load. A hover then says `language server disabled; :lsp restart rust-analyzer`.
 7. **`initialize` error.** It counts as a crash, the client is retired, and the message is shown at the first
    crash only.
-8. **EOF without exit.** A script that closes stdout and sleeps: after the exit grace (driven by the injected
-   clock), it is counted as a crash, its group is ended, and the text names closed output.
+8. **EOF without exit.** A script that closes stdout and sleeps. At `eof_at + 1999 ms` nothing is recorded and
+   the client stays retired in the map. At `eof_at + EXIT_GRACE` (injected clock, no real wait) it is counted as
+   a crash, its group is ended, and the text names closed output.
+8a. **The cause is known before the drop.** A script that closes stdout, then exits 101 a moment later: it is
+   counted as a crash (`lsp.server_crashed`, exit code 101), not TERMed. The same script exiting 0 ends in
+   `Stopped` with no message. Both are driven by `check_exit(now)` with the exit made visible before the grace.
 9. **Clean exit.** `Stopped`, and no restart at `t + 1 h` or on focus. An `:e` of a file of that kind spawns it
    once and reopens the other documents.
 10. **The vanished binary.** A good first start, then the binary is removed and the server crashes: the restart's
@@ -772,7 +806,14 @@ gaps) and the lead's decisions on it:
    - crash logging moved to the coordinator;
    - the `Drop` cost stated;
    - #2326 coordination.
-8. **Smaller fixes:**
+8. **Revision 3 (the re-review):**
+   - R6a records the end only once its cause is known: an exit seen, the grace run out, or an `initialize`
+     error. EOF alone no longer drops the client, which would have TERMed it and lost its status.
+   - `check_exit`, `exit_poll`, `grace_left` and `settled` take an injected `now`.
+   - The `reopen` list is named, and the kill-switch passes `None` folders.
+   - `:checkhealth` shows the session's crash total, and quieting repeated runs is rejected.
+   - Tests 8 and 8a are added.
+9. **Smaller fixes:**
    - `expire`'s location;
    - the census count;
    - OOM as the realistic crash;
