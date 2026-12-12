@@ -7,8 +7,8 @@ version: 1
 generated: true
 generator: tools/parity/extract_neovim.py
 upstream: neovim
-revision: 96097f57c767ade032da024a1be55686e8c4badd
-version_label: v0.12.7
+revision: 16d7f0183c8213197910de9c444f7e918d30cf30
+version_label: v0.13.0
 surface: event
 source_of_record: 'S: src/nvim/auevents.lua'
 items:
@@ -65,14 +65,6 @@ items:
   event: BufLeave
   window_local: true
   desc: before leaving a buffer
-  attestation:
-  - S
-  status: unclassified
-- id: nvim.event.bufmodifiedset
-  surface: event
-  event: BufModifiedSet
-  window_local: true
-  desc: after the 'modified' state of a buffer changes
   attestation:
   - S
   status: unclassified
@@ -172,6 +164,14 @@ items:
   attestation:
   - S
   status: unclassified
+- id: nvim.event.chanclose
+  surface: event
+  event: ChanClose
+  window_local: false
+  desc: null
+  attestation:
+  - S
+  status: unclassified
 - id: nvim.event.chaninfo
   surface: event
   event: ChanInfo
@@ -185,6 +185,14 @@ items:
   event: ChanOpen
   window_local: false
   desc: channel was opened
+  attestation:
+  - S
+  status: unclassified
+- id: nvim.event.cmdatom
+  surface: event
+  event: CmdAtom
+  window_local: false
+  desc: after an atomic user operation (motion, operator, insert, mapping, …)
   attestation:
   - S
   status: unclassified
@@ -772,6 +780,14 @@ items:
   attestation:
   - S
   status: unclassified
+- id: nvim.event.sessionwritepre
+  surface: event
+  event: SessionWritePre
+  window_local: false
+  desc: before writing a session file
+  attestation:
+  - S
+  status: unclassified
 - id: nvim.event.sessionwritepost
   surface: event
   event: SessionWritePost
@@ -900,6 +916,14 @@ items:
   attestation:
   - S
   status: unclassified
+- id: nvim.event.tabmoved
+  surface: event
+  event: TabMoved
+  window_local: false
+  desc: after a tab was moved
+  attestation:
+  - S
+  status: unclassified
 - id: nvim.event.tabnew
   surface: event
   event: TabNew
@@ -1001,6 +1025,22 @@ items:
   event: TextChangedT
   window_local: true
   desc: text was modified in Terminal mode
+  attestation:
+  - S
+  status: unclassified
+- id: nvim.event.textputpost
+  surface: event
+  event: TextPutPost
+  window_local: true
+  desc: after some text was put
+  attestation:
+  - S
+  status: unclassified
+- id: nvim.event.textputpre
+  surface: event
+  event: TextPutPre
+  window_local: true
+  desc: before some text was put
   attestation:
   - S
   status: unclassified
@@ -1140,3 +1180,12 @@ items:
   attestation:
   - S
   status: unclassified
+- id: nvim.event.bufmodifiedset
+  surface: event
+  event: BufModifiedSet
+  window_local: true
+  desc: after the 'modified' state of a buffer changes
+  attestation:
+  - S
+  status: unclassified
+  upstream_gone: true

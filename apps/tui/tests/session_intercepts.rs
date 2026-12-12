@@ -712,7 +712,7 @@ fn a_search_that_matches_nowhere_is_e486_and_nothing_runs() {
 }
 
 /// #2176: a search that fails still sets `"/`, as nvim stores the pattern before it scans (probed on nvim
-/// 0.13.0, which the pinned 0.12.7 agrees with per the issue: `/zzz<CR>` -> E486, `@/` is `zzz`). An
+/// 0.13.0, now the pin, which 0.12.7 agreed with per the issue: `/zzz<CR>` -> E486, `@/` is `zzz`). An
 /// abandoned search (`<Esc>`, CTRL-C on the line) leaves `"/` as it was. Read from the store without
 /// another command, so no later dispatch refreshes the register first.
 #[test]

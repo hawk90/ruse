@@ -4,10 +4,10 @@
   "note": "GENERATED — every `expect` was captured from the pinned Neovim oracle, never hand-written. Regenerate with `python3 tools/parity/oracle.py --generate`. JSON is a subset of YAML 1.2, so this .yaml parses on both ends without a YAML dep.",
   "oracle": {
     "editor": "neovim",
-    "invoke": "nvim --headless -u NONE -i NONE -l <script>",
-    "nvim_version": "NVIM v0.12.7",
-    "pin_version_label": "v0.12.7",
-    "pin_revision": "96097f57c767ade032da024a1be55686e8c4badd",
+    "invoke": "RUSE_ORACLE_PROBE=<script> nvim --headless -u NONE -i NONE -n -V1 -c \"lua dofile(os.getenv('RUSE_ORACLE_PROBE'))\" -c 'qa!'",
+    "nvim_version": "NVIM v0.13.0",
+    "pin_version_label": "v0.13.0",
+    "pin_revision": "16d7f0183c8213197910de9c444f7e918d30cf30",
     "captured_observables": [
       "text",
       "cursor",
@@ -7074,7 +7074,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n"
       }
     },
@@ -7560,7 +7560,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n"
       }
     },
@@ -11977,7 +11977,7 @@
         "text": [
           "Xaaaa",
           "Xbbbb",
-          "cccc"
+          "Xcccc"
         ],
         "cursor": [
           2,
@@ -12010,11 +12010,11 @@
         "text": [
           "Zaaaa",
           "Zbbbb",
-          "ZZcccc",
-          "Zdddd"
+          "Zcccc",
+          "dddd"
         ],
         "cursor": [
-          3,
+          4,
           0
         ],
         "reg_unnamed": {
@@ -12026,7 +12026,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": false,
+        "failed": true,
         "mode": "n",
         "visual": null
       }
@@ -13154,11 +13154,11 @@
       "expect": {
         "text": [
           "xZcd",
-          "Zabcd"
+          "xZcd"
         ],
         "cursor": [
           2,
-          0
+          1
         ],
         "reg_unnamed": {
           "text": "",
@@ -15130,7 +15130,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n"
       }
     },
@@ -15157,7 +15157,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n"
       }
     },
@@ -15401,14 +15401,14 @@
       "keys": "vlld3.",
       "expect": {
         "text": [
-          "ghijklmnop"
+          "op"
         ],
         "cursor": [
           1,
           0
         ],
         "reg_unnamed": {
-          "text": "def",
+          "text": "defghijklmn",
           "type": "charwise"
         },
         "reg0": {
@@ -15435,9 +15435,6 @@
       "keys": "Vjd2.",
       "expect": {
         "text": [
-          "e",
-          "f",
-          "g",
           "h"
         ],
         "cursor": [
@@ -15445,7 +15442,7 @@
           0
         ],
         "reg_unnamed": {
-          "text": "c\nd\n",
+          "text": "c\nd\ne\nf\ng\n",
           "type": "linewise"
         },
         "reg0": {
@@ -23681,11 +23678,11 @@
       "keys": "lix<Right>y<Esc>.",
       "expect": {
         "text": [
-          "axbyyc"
+          "axbxyyc"
         ],
         "cursor": [
           1,
-          3
+          5
         ],
         "reg_unnamed": {
           "text": "",
@@ -26836,14 +26833,14 @@
       "keys": "/foo<CR>0vgnd.",
       "expect": {
         "text": [
-          "o c foo d"
+          " c foo d"
         ],
         "cursor": [
           1,
           0
         ],
         "reg_unnamed": {
-          "text": " b fo",
+          "text": " b foo",
           "type": "charwise"
         },
         "reg0": {
@@ -31023,11 +31020,11 @@
         "mode": "n",
         "marks": {
           "<": [
-            1,
+            3,
             0
           ],
           ">": [
-            2,
+            4,
             0
           ],
           "[": [
@@ -31059,15 +31056,16 @@
       "keys": "vjDj.",
       "expect": {
         "text": [
-          "c"
+          "c",
+          ""
         ],
         "cursor": [
-          1,
+          2,
           0
         ],
         "reg_unnamed": {
-          "text": "d\ne\n",
-          "type": "linewise"
+          "text": "d\ne",
+          "type": "charwise"
         },
         "reg0": {
           "text": "",
@@ -31078,11 +31076,11 @@
         "mode": "n",
         "marks": {
           "<": [
-            1,
+            2,
             0
           ],
           ">": [
-            1,
+            2,
             0
           ],
           "[": [
@@ -31094,11 +31092,11 @@
             0
           ],
           ".": [
-            2,
+            3,
             0
           ]
         },
-        "vmode": "linewise",
+        "vmode": "charwise",
         "visual": null
       }
     },
@@ -31135,12 +31133,12 @@
         "mode": "n",
         "marks": {
           "<": [
-            1,
+            2,
             0
           ],
           ">": [
-            1,
-            2
+            2,
+            3
           ],
           "[": [
             2,
@@ -31258,7 +31256,7 @@
           "a"
         ],
         "cursor": [
-          2,
+          1,
           0
         ],
         "reg_unnamed": {
@@ -31291,7 +31289,7 @@
           "d"
         ],
         "cursor": [
-          3,
+          2,
           0
         ],
         "reg_unnamed": {
@@ -31322,8 +31320,8 @@
           "ghi"
         ],
         "cursor": [
-          2,
-          0
+          1,
+          2
         ],
         "reg_unnamed": {
           "text": "",
@@ -31353,8 +31351,8 @@
           "ghi"
         ],
         "cursor": [
-          2,
-          0
+          1,
+          2
         ],
         "reg_unnamed": {
           "text": "",
@@ -31417,7 +31415,7 @@
           "a"
         ],
         "cursor": [
-          3,
+          1,
           0
         ],
         "reg_unnamed": {
@@ -31450,7 +31448,7 @@
           "d"
         ],
         "cursor": [
-          4,
+          1,
           0
         ],
         "reg_unnamed": {
@@ -31483,7 +31481,7 @@
           "d"
         ],
         "cursor": [
-          2,
+          4,
           0
         ],
         "reg_unnamed": {
@@ -31516,7 +31514,7 @@
           "d"
         ],
         "cursor": [
-          3,
+          2,
           0
         ],
         "reg_unnamed": {
@@ -41951,11 +41949,11 @@
       "expect": {
         "text": [
           "Xone Ytwo three",
-          "Y  four five"
+          "X  Yfour five"
         ],
         "cursor": [
           2,
-          0
+          3
         ],
         "reg_unnamed": {
           "text": "",
@@ -42259,11 +42257,11 @@
         "text": [
           "abXcdef",
           "xyY",
-          "loYnger line"
+          "loXYnger line"
         ],
         "cursor": [
           3,
-          2
+          3
         ],
         "reg_unnamed": {
           "text": "",
@@ -42491,7 +42489,7 @@
       "expect": {
         "text": [
           "aYbXcdef",
-          "Yxyzw"
+          "YXxyzw"
         ],
         "cursor": [
           2,
@@ -42522,11 +42520,11 @@
         "text": [
           "Xabcdef",
           "xYy",
-          "Yzzz"
+          "XYzzz"
         ],
         "cursor": [
           3,
-          0
+          1
         ],
         "reg_unnamed": {
           "text": "",
@@ -43078,7 +43076,7 @@
         "text": [
           "foo",
           "bar",
-          "BAZ",
+          "baz",
           "foo"
         ],
         "cursor": [
@@ -43093,8 +43091,8 @@
           "text": "",
           "type": ""
         },
-        "emsg": "",
-        "failed": false,
+        "emsg": "E20",
+        "failed": true,
         "mode": "n"
       }
     },
@@ -45535,7 +45533,7 @@
         ],
         "cursor": [
           1,
-          6
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -45634,7 +45632,7 @@
         ],
         "cursor": [
           2,
-          2
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -46137,7 +46135,7 @@
         ],
         "cursor": [
           1,
-          5
+          6
         ],
         "reg_unnamed": {
           "text": "e",
@@ -46166,7 +46164,7 @@
         ],
         "cursor": [
           1,
-          4
+          8
         ],
         "reg_unnamed": {
           "text": "def ",
@@ -46195,7 +46193,7 @@
         ],
         "cursor": [
           1,
-          4
+          6
         ],
         "reg_unnamed": {
           "text": "def ",
@@ -46230,7 +46228,7 @@
         ],
         "cursor": [
           1,
-          0
+          4
         ],
         "reg_unnamed": {
           "text": "abc ",
@@ -46353,8 +46351,8 @@
           "def ghi"
         ],
         "cursor": [
-          2,
-          0
+          3,
+          4
         ],
         "reg_unnamed": {
           "text": "\ndef ",
@@ -47084,7 +47082,7 @@
           "def"
         ],
         "cursor": [
-          1,
+          2,
           2
         ],
         "reg_unnamed": {
@@ -47117,7 +47115,7 @@
           "ghi"
         ],
         "cursor": [
-          2,
+          3,
           1
         ],
         "reg_unnamed": {
@@ -47212,7 +47210,7 @@
           "ghi"
         ],
         "cursor": [
-          1,
+          2,
           2
         ],
         "reg_unnamed": {
@@ -47571,7 +47569,7 @@
           "ghi"
         ],
         "cursor": [
-          2,
+          3,
           1
         ],
         "reg_unnamed": {
@@ -47605,7 +47603,7 @@
         ],
         "cursor": [
           2,
-          0
+          1
         ],
         "reg_unnamed": {
           "text": "def\nghi\n",
@@ -47640,7 +47638,7 @@
         ],
         "cursor": [
           2,
-          0
+          1
         ],
         "reg_unnamed": {
           "text": "",
@@ -47672,7 +47670,7 @@
           "ghi"
         ],
         "cursor": [
-          2,
+          3,
           1
         ],
         "reg_unnamed": {
@@ -47705,7 +47703,7 @@
           "ghi"
         ],
         "cursor": [
-          2,
+          3,
           1
         ],
         "reg_unnamed": {
@@ -47843,7 +47841,7 @@
         ],
         "cursor": [
           2,
-          1
+          2
         ],
         "reg_unnamed": {
           "text": "ef\nhi",
@@ -47875,7 +47873,7 @@
           "c"
         ],
         "cursor": [
-          2,
+          1,
           0
         ],
         "reg_unnamed": {
@@ -47910,7 +47908,7 @@
           "d"
         ],
         "cursor": [
-          3,
+          1,
           4
         ],
         "reg_unnamed": {
@@ -47941,7 +47939,7 @@
           "def"
         ],
         "cursor": [
-          1,
+          2,
           0
         ],
         "reg_unnamed": {
@@ -48046,7 +48044,7 @@
           "c"
         ],
         "cursor": [
-          2,
+          3,
           0
         ],
         "reg_unnamed": {
@@ -48081,8 +48079,8 @@
           "d"
         ],
         "cursor": [
-          3,
-          0
+          1,
+          4
         ],
         "reg_unnamed": {
           "text": "",
@@ -49616,7 +49614,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": false,
+        "failed": true,
         "mode": "n",
         "undo": []
       }
@@ -57241,7 +57239,7 @@
           0
         ],
         "reg_unnamed": {
-          "text": "f",
+          "text": "d",
           "type": "charwise"
         },
         "reg0": {
@@ -59513,7 +59511,7 @@
         ],
         "cursor": [
           1,
-          4
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -72071,14 +72069,14 @@
       "expect": {
         "text": [
           "bcdef",
-          "fgh"
+          "cdefgh"
         ],
         "cursor": [
           2,
           0
         ],
         "reg_unnamed": {
-          "text": "abcde",
+          "text": "ab",
           "type": "charwise"
         },
         "reg0": {
@@ -72104,15 +72102,15 @@
         "text": [
           "ab",
           "ab",
-          "efgh",
-          "efgh"
+          "bcdefgh",
+          "bcdefgh"
         ],
         "cursor": [
           3,
           0
         ],
         "reg_unnamed": {
-          "text": "abcd\nabcd",
+          "text": "a\na",
           "type": "blockwise"
         },
         "reg0": {
@@ -72138,8 +72136,8 @@
         "text": [
           "xxxxab",
           "xxxxab",
-          "xxxxefgh",
-          "xxxxefgh"
+          "xbcdefgh",
+          "xbcdefgh"
         ],
         "cursor": [
           3,
@@ -72168,14 +72166,14 @@
       "expect": {
         "text": [
           "x",
-          "efgh"
+          "cdefgh"
         ],
         "cursor": [
           2,
           0
         ],
         "reg_unnamed": {
-          "text": "abcd",
+          "text": "ab",
           "type": "charwise"
         },
         "reg0": {
@@ -72200,15 +72198,15 @@
         "text": [
           "ab",
           "ab",
-          "cdefgh",
-          "cdefgh"
+          "bcdefgh",
+          "bcdefgh"
         ],
         "cursor": [
           3,
           0
         ],
         "reg_unnamed": {
-          "text": "ab\nab",
+          "text": "a\na",
           "type": "blockwise"
         },
         "reg0": {
@@ -72233,8 +72231,8 @@
         "text": [
           "宽ab",
           "宽ab",
-          "ABcdefgh",
-          "ABcdefgh"
+          "Abcdefgh",
+          "Abcdefgh"
         ],
         "cursor": [
           3,
@@ -73995,6 +73993,7 @@
         "text": [
           "ab",
           "abcd",
+          "",
           ""
         ],
         "cursor": [
@@ -74272,11 +74271,11 @@
         "text": [
           "ab",
           "aby",
-          "z"
+          "zx"
         ],
         "cursor": [
           3,
-          0
+          1
         ],
         "reg_unnamed": {
           "text": "w",
@@ -74303,11 +74302,11 @@
         "text": [
           "ab",
           "aby",
-          ""
+          "ab"
         ],
         "cursor": [
           3,
-          0
+          1
         ],
         "reg_unnamed": {
           "text": "x",
@@ -74330,11 +74329,11 @@
       "keys": "\"ayiwggdGv\"apu.",
       "expect": {
         "text": [
-          ""
+          "ab"
         ],
         "cursor": [
           1,
-          0
+          1
         ],
         "reg_unnamed": {
           "text": "ab\n",
@@ -78610,26 +78609,26 @@
       "keys": ":d #<CR>\"1p",
       "expect": {
         "text": [
-          "b1",
           "a1",
+          "b1",
           "a2",
           "b2",
           "a3"
         ],
         "cursor": [
-          2,
+          1,
           0
         ],
         "reg_unnamed": {
-          "text": "a1\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
         "reg0": {
-          "text": "a1\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
-        "emsg": "",
-        "failed": false,
+        "emsg": "E353",
+        "failed": true,
         "mode": "n"
       }
     },
@@ -78656,15 +78655,15 @@
           0
         ],
         "reg_unnamed": {
-          "text": "a1\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
         "reg0": {
-          "text": "a1\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
-        "emsg": "",
-        "failed": false,
+        "emsg": "E488",
+        "failed": true,
         "mode": "n"
       }
     },
@@ -78680,6 +78679,8 @@
       "keys": ":d # 2<CR>",
       "expect": {
         "text": [
+          "a1",
+          "b1",
           "a2",
           "b2",
           "a3"
@@ -78689,15 +78690,15 @@
           0
         ],
         "reg_unnamed": {
-          "text": "a1\nb1\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
         "reg0": {
-          "text": "a1\nb1\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
-        "emsg": "",
-        "failed": false,
+        "emsg": "E488",
+        "failed": true,
         "mode": "n"
       }
     },
@@ -78724,15 +78725,15 @@
           0
         ],
         "reg_unnamed": {
-          "text": "a1\nb1\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
         "reg0": {
-          "text": "a1\nb1\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
-        "emsg": "",
-        "failed": false,
+        "emsg": "E488",
+        "failed": true,
         "mode": "n"
       }
     },
@@ -78749,8 +78750,9 @@
       "expect": {
         "text": [
           "a1",
-          "a2",
           "b1",
+          "a1",
+          "a2",
           "b2",
           "a3"
         ],
@@ -78759,15 +78761,15 @@
           0
         ],
         "reg_unnamed": {
-          "text": "b1\n",
+          "text": "a1\n",
           "type": "linewise"
         },
         "reg0": {
-          "text": "b1\n",
+          "text": "a1\n",
           "type": "linewise"
         },
-        "emsg": "",
-        "failed": false,
+        "emsg": "E488",
+        "failed": true,
         "mode": "n"
       }
     },
@@ -79018,23 +79020,26 @@
       "keys": ":g/a/d #<CR>",
       "expect": {
         "text": [
+          "a1",
           "b1",
-          "b2"
+          "a2",
+          "b2",
+          "a3"
         ],
         "cursor": [
-          2,
+          1,
           0
         ],
         "reg_unnamed": {
-          "text": "a3\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
         "reg0": {
-          "text": "a3\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
-        "emsg": "",
-        "failed": false,
+        "emsg": "E488",
+        "failed": true,
         "mode": "n"
       }
     },
@@ -79608,7 +79613,7 @@
           "a3"
         ],
         "cursor": [
-          2,
+          1,
           0
         ],
         "reg_unnamed": {
@@ -80573,7 +80578,7 @@
           "six"
         ],
         "cursor": [
-          1,
+          3,
           0
         ],
         "reg_unnamed": {
@@ -80610,7 +80615,7 @@
           "six"
         ],
         "cursor": [
-          6,
+          2,
           0
         ],
         "reg_unnamed": {
@@ -80759,8 +80764,8 @@
           "six"
         ],
         "cursor": [
-          1,
-          2
+          3,
+          4
         ],
         "reg_unnamed": {
           "text": "",
@@ -80833,7 +80838,7 @@
           "six"
         ],
         "cursor": [
-          6,
+          1,
           0
         ],
         "reg_unnamed": {
@@ -80909,7 +80914,7 @@
           "six"
         ],
         "cursor": [
-          1,
+          2,
           0
         ],
         "reg_unnamed": {
@@ -81427,7 +81432,7 @@
           "six"
         ],
         "cursor": [
-          2,
+          1,
           0
         ],
         "reg_unnamed": {
@@ -81464,7 +81469,7 @@
           "six"
         ],
         "cursor": [
-          2,
+          1,
           0
         ],
         "reg_unnamed": {
@@ -81501,7 +81506,7 @@
           "six"
         ],
         "cursor": [
-          6,
+          1,
           0
         ],
         "reg_unnamed": {
@@ -81578,7 +81583,7 @@
           "six"
         ],
         "cursor": [
-          4,
+          1,
           0
         ],
         "reg_unnamed": {
@@ -90818,7 +90823,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n",
         "regs": {
           "1": {
@@ -90891,7 +90896,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n",
         "regs": {
           "1": {
@@ -98421,7 +98426,7 @@
         ],
         "cursor": [
           1,
-          1
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -98460,7 +98465,7 @@
         ],
         "cursor": [
           1,
-          1
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -98630,7 +98635,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": false,
+        "failed": true,
         "mode": "n"
       }
     },
@@ -98669,10 +98674,11 @@
       "keys": "i<C-o>gQvi<CR>Z<Esc>",
       "expect": {
         "text": [
+          "vi",
           "Zabcd"
         ],
         "cursor": [
-          1,
+          2,
           0
         ],
         "reg_unnamed": {
@@ -98697,23 +98703,26 @@
       "keys": "gQnormal x<CR>vi<CR>",
       "expect": {
         "text": [
-          "oo bar",
+          "foo bar",
+          "rmal x",
+          "vi",
+          "",
           "baz"
         ],
         "cursor": [
-          1,
+          4,
           0
         ],
         "reg_unnamed": {
-          "text": "f",
-          "type": "charwise"
+          "text": "",
+          "type": ""
         },
         "reg0": {
           "text": "",
           "type": ""
         },
-        "emsg": "",
-        "failed": false,
+        "emsg": "E35",
+        "failed": true,
         "mode": "n"
       }
     },
@@ -101618,7 +101627,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n"
       }
     },
@@ -109429,7 +109438,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n",
         "regs": {
           "1": {
@@ -109502,7 +109511,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n",
         "regs": {
           "1": {
@@ -109577,7 +109586,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n",
         "regs": {
           "1": {
@@ -109800,7 +109809,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": true,
+        "failed": false,
         "mode": "n",
         "regs": {
           "1": {
@@ -110774,23 +110783,22 @@
       "expect": {
         "text": [
           "a",
-          "b",
           "b"
         ],
         "cursor": [
-          2,
+          1,
           0
         ],
         "reg_unnamed": {
-          "text": "b\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
         "reg0": {
-          "text": "b\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
-        "emsg": "",
-        "failed": false,
+        "emsg": "E353",
+        "failed": true,
         "mode": "n",
         "regs": {
           "1": {
@@ -110846,30 +110854,29 @@
       "keys": "\"#dd\"0p\"1p",
       "expect": {
         "text": [
+          "a",
           "b",
-          "a",
-          "a",
           "c"
         ],
         "cursor": [
-          3,
+          1,
           0
         ],
         "reg_unnamed": {
-          "text": "a\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
         "reg0": {
-          "text": "a\n",
-          "type": "linewise"
+          "text": "",
+          "type": ""
         },
-        "emsg": "",
-        "failed": false,
+        "emsg": "E353",
+        "failed": true,
         "mode": "n",
         "regs": {
           "1": {
-            "text": "a\n",
-            "type": "linewise"
+            "text": "",
+            "type": ""
           },
           "2": {
             "text": "",
@@ -157136,11 +157143,11 @@
         "mode": "n",
         "marks": {
           "<": [
-            1,
+            3,
             4
           ],
           ">": [
-            2,
+            4,
             4
           ],
           "[": [
@@ -158594,12 +158601,12 @@
         "mode": "n",
         "marks": {
           "<": [
-            1,
-            1
+            3,
+            0
           ],
           ">": [
-            3,
-            1
+            5,
+            0
           ],
           "[": [
             3,
@@ -180305,7 +180312,7 @@
           "text": "",
           "type": ""
         },
-        "emsg": "E474",
+        "emsg": "E487",
         "failed": true,
         "mode": "n"
       }
@@ -180359,7 +180366,7 @@
           "text": "",
           "type": ""
         },
-        "emsg": "E474",
+        "emsg": "E475",
         "failed": true,
         "mode": "n"
       }
@@ -189779,11 +189786,11 @@
         "text": [
           "ab",
           "aby",
-          "z"
+          "zx"
         ],
         "cursor": [
           3,
-          0
+          1
         ],
         "reg_unnamed": {
           "text": "w",
@@ -189806,11 +189813,11 @@
       "keys": "yiwwviwpw.",
       "expect": {
         "text": [
-          "abc abc "
+          "abc abc def"
         ],
         "cursor": [
           1,
-          7
+          10
         ],
         "reg_unnamed": {
           "text": "uvw",
@@ -189833,11 +189840,11 @@
       "keys": "yiwwviwPw.",
       "expect": {
         "text": [
-          "abc abc "
+          "abc abc abc"
         ],
         "cursor": [
           1,
-          7
+          10
         ],
         "reg_unnamed": {
           "text": "abc",
@@ -189860,11 +189867,11 @@
       "keys": "yiwwvlp0.",
       "expect": {
         "text": [
-          "c abcfgh"
+          "dec abcfgh"
         ],
         "cursor": [
           1,
-          0
+          1
         ],
         "reg_unnamed": {
           "text": "ab",
@@ -189892,6 +189899,7 @@
       "expect": {
         "text": [
           "a",
+          "b",
           "c",
           "d",
           "e"
@@ -189928,6 +189936,8 @@
         "text": [
           "a",
           "a",
+          "b",
+          "c",
           "f"
         ],
         "cursor": [
@@ -189959,6 +189969,7 @@
       "keys": "yyjVPj.",
       "expect": {
         "text": [
+          "a",
           "a",
           "a",
           "d",
@@ -189994,8 +190005,8 @@
         "text": [
           "acd",
           "agh",
-          "kl",
-          "op"
+          "abkl",
+          "efop"
         ],
         "cursor": [
           3,
@@ -190027,8 +190038,8 @@
         "text": [
           "acd",
           "agh",
-          "kl",
-          "op"
+          "akl",
+          "aop"
         ],
         "cursor": [
           3,
@@ -190055,11 +190066,11 @@
       "keys": "yiwwviw3pw.",
       "expect": {
         "text": [
-          "ab ababab  gh"
+          "ab ababab cdcdcd gh"
         ],
         "cursor": [
           1,
-          10
+          15
         ],
         "reg_unnamed": {
           "text": "ef",
@@ -190082,14 +190093,14 @@
       "keys": "yiwwviwp2w3.",
       "expect": {
         "text": [
-          "ab ab ef  ij"
+          "ab ab ef gh ij"
         ],
         "cursor": [
           1,
-          9
+          13
         ],
         "reg_unnamed": {
-          "text": "gh",
+          "text": "cd",
           "type": "charwise"
         },
         "reg0": {
@@ -190097,7 +190108,7 @@
           "type": "charwise"
         },
         "emsg": "",
-        "failed": false,
+        "failed": true,
         "mode": "n"
       }
     },
@@ -190109,11 +190120,11 @@
       "keys": "\"ayiwwviw\"apw.",
       "expect": {
         "text": [
-          "ab ab  gh"
+          "ab ab ab gh"
         ],
         "cursor": [
           1,
-          6
+          7
         ],
         "reg_unnamed": {
           "text": "ef",
@@ -190136,11 +190147,11 @@
       "keys": "\"ayiwwviw\"aPw.",
       "expect": {
         "text": [
-          "ab ab  gh"
+          "ab ab ab gh"
         ],
         "cursor": [
           1,
-          6
+          7
         ],
         "reg_unnamed": {
           "text": "ab",
@@ -190190,11 +190201,11 @@
       "keys": "yiwwviwpw.w.",
       "expect": {
         "text": [
-          "ab ab   ij"
+          "ab ab cd ef ij"
         ],
         "cursor": [
           1,
-          7
+          10
         ],
         "reg_unnamed": {
           "text": "gh",
@@ -190222,15 +190233,15 @@
           "ab",
           "",
           "ab",
-          "f",
+          "cdef",
           "gh ij"
         ],
         "cursor": [
           4,
-          0
+          1
         ],
         "reg_unnamed": {
-          "text": " e",
+          "text": " ",
           "type": "charwise"
         },
         "reg0": {
@@ -190255,6 +190266,7 @@
         "text": [
           "ab",
           "ab",
+          "cd",
           "gh"
         ],
         "cursor": [
@@ -194582,7 +194594,7 @@
           "e5"
         ],
         "cursor": [
-          2,
+          1,
           0
         ],
         "reg_unnamed": {
@@ -194905,7 +194917,7 @@
             0
           ],
           "]": [
-            1,
+            2,
             0
           ],
           ".": [
@@ -194949,7 +194961,7 @@
         "mode": "n",
         "marks": {
           "[": [
-            4,
+            3,
             0
           ],
           "]": [
@@ -195401,6 +195413,10 @@
         "mode": "n",
         "marks": {
           "[": [
+            1,
+            0
+          ],
+          "]": [
             1,
             0
           ],
@@ -196952,7 +196968,7 @@
         ],
         "cursor": [
           4,
-          79
+          119
         ],
         "reg_unnamed": {
           "text": "",
@@ -200144,11 +200160,11 @@
         "mode": "n",
         "marks": {
           "<": [
-            1,
+            2,
             0
           ],
           ">": [
-            1,
+            2,
             0
           ],
           "[": [
@@ -200180,15 +200196,15 @@
           "IJ"
         ],
         "cursor": [
-          1,
-          1
+          2,
+          0
         ],
         "reg_unnamed": {
-          "text": "BC",
+          "text": "IJ",
           "type": "charwise"
         },
         "reg0": {
-          "text": "BC",
+          "text": "IJ",
           "type": "charwise"
         },
         "emsg": "",
@@ -200196,20 +200212,20 @@
         "mode": "n",
         "marks": {
           "<": [
-            1,
-            1
+            2,
+            0
           ],
           ">": [
-            1,
-            2
-          ],
-          "[": [
-            1,
+            2,
             1
           ],
+          "[": [
+            2,
+            0
+          ],
           "]": [
-            1,
-            2
+            2,
+            1
           ],
           ".": [
             2,
@@ -200252,11 +200268,11 @@
         "mode": "n",
         "marks": {
           "<": [
-            1,
+            3,
             0
           ],
           ">": [
-            2,
+            4,
             1
           ],
           "[": [
@@ -200877,11 +200893,11 @@
         "mode": "n",
         "marks": {
           "<": [
-            1,
+            2,
             1
           ],
           ">": [
-            2,
+            3,
             1
           ],
           "[": [
@@ -200911,13 +200927,13 @@
       "keys": ":set ts=8 sw=4 et<CR>w<C-v>j>3.",
       "expect": {
         "text": [
-          "abc         def",
-          "ghi         jkl",
+          "abc     def",
+          "ghi     jkl",
           "mno pqr"
         ],
         "cursor": [
-          1,
-          4
+          3,
+          6
         ],
         "reg_unnamed": {
           "text": "",
@@ -200928,7 +200944,7 @@
           "type": ""
         },
         "emsg": "",
-        "failed": false,
+        "failed": true,
         "mode": "n",
         "marks": {
           "<": [
@@ -200936,8 +200952,8 @@
             4
           ],
           ">": [
-            2,
-            4
+            3,
+            6
           ],
           "[": [
             1,
@@ -200945,7 +200961,7 @@
           ],
           "]": [
             2,
-            14
+            10
           ],
           ".": [
             1,
@@ -202090,11 +202106,11 @@
         "mode": "n",
         "marks": {
           "<": [
-            1,
+            3,
             1
           ],
           ">": [
-            2,
+            4,
             1
           ],
           "[": [
@@ -202536,15 +202552,15 @@
       "expect": {
         "text": [
           "aXYd",
-          "eXXY",
-          "iXXY"
+          "eXYh",
+          "iXYl"
         ],
         "cursor": [
-          2,
-          3
+          3,
+          2
         ],
         "reg_unnamed": {
-          "text": "Yh\nYl",
+          "text": "bc\nfg\njk",
           "type": "blockwise"
         },
         "reg0": {
@@ -202552,32 +202568,32 @@
           "type": ""
         },
         "emsg": "",
-        "failed": false,
+        "failed": true,
         "mode": "n",
         "marks": {
           "<": [
-            1,
-            1
+            2,
+            2
           ],
           ">": [
             3,
             2
           ],
           "[": [
-            2,
-            2
+            1,
+            1
           ],
           "]": [
-            2,
-            4
+            1,
+            3
           ],
           ".": [
-            3,
+            2,
             0
           ],
           "^": [
-            2,
-            4
+            1,
+            3
           ]
         },
         "vmode": "blockwise",
@@ -202838,12 +202854,12 @@
       "setup": "set shiftwidth=4 expandtab",
       "expect": {
         "text": [
-          "    abc def",
+          "        abc def",
           "        ghi jkl",
-          "    mno"
+          "mno"
         ],
         "cursor": [
-          2,
+          1,
           4
         ],
         "reg_unnamed": {
@@ -202867,15 +202883,15 @@
             -1
           ],
           "[": [
-            2,
+            1,
             4
           ],
           "]": [
-            3,
-            6
+            2,
+            14
           ],
           ".": [
-            2,
+            1,
             0
           ]
         },
@@ -205387,7 +205403,7 @@
         ],
         "cursor": [
           1,
-          2
+          1
         ],
         "reg_unnamed": {
           "text": "",
@@ -205589,14 +205605,6 @@
         "failed": false,
         "mode": "n",
         "marks": {
-          "<": [
-            1,
-            1
-          ],
-          ">": [
-            2,
-            1
-          ],
           "[": [
             1,
             0
@@ -205610,7 +205618,7 @@
             0
           ]
         },
-        "vmode": "blockwise",
+        "vmode": "",
         "visual": null,
         "undo": []
       }
@@ -205646,14 +205654,6 @@
         "failed": false,
         "mode": "n",
         "marks": {
-          "<": [
-            1,
-            1
-          ],
-          ">": [
-            2,
-            1
-          ],
           "[": [
             1,
             0
@@ -205667,7 +205667,7 @@
             0
           ]
         },
-        "vmode": "blockwise",
+        "vmode": "",
         "visual": null,
         "undo": [
           [
@@ -205686,11 +205686,11 @@
       "keys": "yiwwviwgpw.",
       "expect": {
         "text": [
-          "ab ab  gh"
+          "ab ab cd gh"
         ],
         "cursor": [
           1,
-          6
+          8
         ],
         "reg_unnamed": {
           "text": "ef",
@@ -206009,10 +206009,11 @@
         "text": [
           "ab",
           "ab",
-          "ef"
+          "ef",
+          "cd"
         ],
         "cursor": [
-          3,
+          4,
           0
         ],
         "reg_unnamed": {
@@ -206328,12 +206329,12 @@
         "text": [
           "aabcc",
           "dabcf",
-          "hi",
-          "kl"
+          "bhi",
+          "ekl"
         ],
         "cursor": [
-          3,
-          0
+          4,
+          1
         ],
         "reg_unnamed": {
           "text": "g\nj",
@@ -209024,7 +209025,7 @@
         ],
         "cursor": [
           1,
-          3
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -209287,7 +209288,7 @@
         ],
         "cursor": [
           1,
-          3
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -209339,7 +209340,7 @@
         ],
         "cursor": [
           1,
-          2
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -209393,7 +209394,7 @@
         ],
         "cursor": [
           1,
-          3
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -209444,7 +209445,7 @@
         ],
         "cursor": [
           1,
-          3
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -209499,7 +209500,7 @@
         ],
         "cursor": [
           1,
-          2
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -209547,7 +209548,7 @@
         ],
         "cursor": [
           3,
-          3
+          0
         ],
         "reg_unnamed": {
           "text": "",
@@ -210102,14 +210103,14 @@
       "keys": "yiwwviwpw.",
       "expect": {
         "text": [
-          "ab ab j"
+          "ab ab cdef ij"
         ],
         "cursor": [
           1,
-          6
+          9
         ],
         "reg_unnamed": {
-          "text": "gh i",
+          "text": "gh",
           "type": "charwise"
         },
         "reg0": {
@@ -210122,11 +210123,11 @@
         "marks": {
           "<": [
             1,
-            3
+            6
           ],
           ">": [
             1,
-            4
+            9
           ],
           "[": [
             1,
@@ -210134,7 +210135,7 @@
           ],
           "]": [
             1,
-            6
+            9
           ],
           ".": [
             1,
@@ -212548,14 +212549,6 @@
         "failed": false,
         "mode": "n",
         "marks": {
-          "<": [
-            1,
-            1
-          ],
-          ">": [
-            1,
-            1
-          ],
           "[": [
             1,
             1
@@ -212565,7 +212558,7 @@
             3
           ]
         },
-        "vmode": "charwise"
+        "vmode": ""
       }
     },
     {
@@ -215862,7 +215855,7 @@
       "keys": ":set wim=list:full<CR>:set lin<Tab><Home>s/^/<End>/<CR>",
       "expect": {
         "text": [
-          "set linabc"
+          "set linebreakabc"
         ],
         "cursor": [
           1,
@@ -215889,7 +215882,7 @@
       "keys": ":set wim=list:full<CR>:set lin<Tab><Tab><Home>s/^/<End>/<CR>",
       "expect": {
         "text": [
-          "set linebreakabc"
+          "set linesabc"
         ],
         "cursor": [
           1,
@@ -215943,7 +215936,7 @@
       "keys": ":set wim=list:full<CR>:set numberw<Tab><Home>s/^/<End>/<CR>",
       "expect": {
         "text": [
-          "set numberwabc"
+          "set numberwidthabc"
         ],
         "cursor": [
           1,
@@ -216861,7 +216854,7 @@
       "keys": ":set wim=<C-a><Home>s/^/<End>/<CR>",
       "expect": {
         "text": [
-          "set wim=full longest list lastused noselectabc"
+          "set wim=full longest list lastused noselect noinsertabc"
         ],
         "cursor": [
           1,
@@ -216996,7 +216989,7 @@
       "keys": ":set wim=longest:full<CR>:set wim=<C-a><Home>s/^/<End>/<CR>",
       "expect": {
         "text": [
-          "set wim=longest:full full longest list lastused noselectabc"
+          "set wim=longest:full full longest list lastused noselect noinsertabc"
         ],
         "cursor": [
           1,
@@ -217023,7 +217016,7 @@
       "keys": ":set wim=lastused,full<CR>:set wim+=<C-a><Home>s/^/<End>/<CR>",
       "expect": {
         "text": [
-          "set wim+=full longest list lastused noselectabc"
+          "set wim+=full longest list lastused noselect noinsertabc"
         ],
         "cursor": [
           1,
@@ -217185,7 +217178,7 @@
       "keys": ":set wim=list:full<CR>:set lin<Tab><Right><Home>s/^/<End>/<CR>",
       "expect": {
         "text": [
-          "set linebreakabc"
+          "set linesabc"
         ],
         "cursor": [
           1,
@@ -228874,7 +228867,7 @@
         "emsg": "",
         "failed": false,
         "mode": "n",
-        "topline": 12
+        "topline": 13
       }
     },
     {
@@ -229195,7 +229188,7 @@
         "emsg": "",
         "failed": false,
         "mode": "n",
-        "topline": 13
+        "topline": 14
       }
     },
     {

@@ -75,7 +75,8 @@ compatibility is decided explicitly per behavior. See
 [../architecture/design-requirements.md](../architecture/design-requirements.md) §2 and the CI parity gate in
 [../operations/ci-cd-and-release.md](../operations/ci-cd-and-release.md) §3.
 
-The nvim oracle runs the pinned release, not whatever `nvim` the machine has. When the two differ,
+The nvim oracle runs the pinned release, not whatever `nvim` the machine has. The pin follows the latest nvim
+release, and each repin judges every behaviour change it brings (D-088). When the two differ,
 `python3 tools/parity/install_pin.py neovim --install` installs the pinned release side by side in
 `${XDG_CACHE_HOME:-~/.cache}/ruse-dev/parity/nvim-<version_label>/`, and the oracle tools use it before PATH
 (`RUSE_NVIM` overrides both). See
