@@ -62,6 +62,7 @@ $r ins.txt
 %s/\n\n/X/
 %s/\n\zs/X/
 %s/a*\n/X/g
+%s/a//gn
 %s/a/A/gc
 %s/a/X/
 %s/a/b/
@@ -160,6 +161,7 @@ $r ins.txt
 0r!echo hi
 1,2!sort
 1,2!true
+1,2&&
 1,2>
 1,2> 2
 1,2d
@@ -202,6 +204,7 @@ $r ins.txt
 1,3y
 1,3y a
 1,4norm dd
+1,4s/a//n
 1,4s/x/Z/
 1,5<
 1,5d
@@ -264,8 +267,10 @@ $r ins.txt
 2,3p
 2,3print
 2,3retab! 4
+2,3s/a//n
 2,3s/a\|c/Z\r/g
 2,3s/b/X/
+2,3s/z//n
 2,3sort
 2,3t$
 2,3t0
@@ -347,6 +352,7 @@ $r ins.txt
 2retab! 4
 2s/\n/-/
 2s/\n//
+2s/a//n
 2s/a/b/ 5
 2s/b/y/
 2w! {}
@@ -423,6 +429,7 @@ $r ins.txt
 3put!
 3r ! ls -la
 3s/L/X/
+3s/a//n
 3s/c/X/
 3s/zz/y/
 3sort!
@@ -735,6 +742,7 @@ g/a/nu
 g/a/p
 g/a/s//X/
 g/a/s//x/
+g/a/s//x/n
 g/a/s/1/X/ 2
 g/a/s/1/X/|>|d
 g/a/s/1/X/|d
@@ -1149,6 +1157,7 @@ s/^/X<C-r>=<BS>Y/
 s/^/X<C-r>=nosuch
 s/^/X<C-r>={expr}
 s/^/XY/<Left><Left><C-r>=7*6
+s/a//n 2
 s/a/X/
 s/a/X/<C-v>
 s/a/X/g
