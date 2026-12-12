@@ -15,7 +15,7 @@ summary: >
   (4) the server's view: the `'endofline'` strip, the lossy UTF-8 decode and line breaks, snapped in both the
   old and the new text;
   (5) the lifetime of the held text.
-  It also adds a kill-switch and a stalled-server and differential test. Revision 5, after three independent
+  It also adds a kill-switch and a stalled-server and differential test. Revision 6, after four independent
   reviews.
 audience: [maintainers, contributors, llm-agents]
 status: proposed
@@ -37,8 +37,8 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed; D-085 is open, with Q1-Q4 decided by the maintainer (2026-12-12). Revision 5, after
-  three independent reviews and the maintainer's user-first direction
+- **Status:** proposed; D-085 is open, with Q1-Q4 decided by the maintainer (2026-12-12). Revision 6, after
+  four independent reviews and the maintainer's user-first direction
   ([§ Changes since review](#changes-since-review)).
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-12
@@ -80,7 +80,8 @@ arrives, diffing from the `didOpen` text.
 - the inserted bytes are at least half the new text's bytes;
 - the document holds a lone `\r`;
 - no last-sent text is held;
-- the in-session heal is due: at `:w`, and on refocus after 500 ranged changes (R7);
+- the in-session heal is due: after a save, or on the next idle pass after 500 ranged changes, and only if
+  something was sent ranged since the last full text (R7);
 - the kill-switch `RUSE_LSP_SYNC=full` is set.
 
 `didOpen` stays full. Like every full text, it is built off the loop. No persisted state and no crate are
@@ -304,6 +305,18 @@ recommendation, withdrawn).**
     and version in place. Without the eol flag, `:set noeol` while an item is queued would send the old final
     newline under the new version. Each replacement also updates `sent` (R1 step 4) and resets the item's
     lone-`\r` flag to unknown.
+  - *A Full change* (the heal, `sent = None`, a wide span, a lone `\r`, the kill-switch) is handled under the
+    same lock.
+    - If a deferred `didChange` item of the generation is queued, the Full change replaces it.
+    - Otherwise it removes the generation's queued ranged `didChange` items and enqueues one deferred item at
+      the back with the next version.
+  - *A queued deferred `didOpen` is never replaced or merged into.* Only `didChange` items are replaceable,
+    and later changes queue behind the `didOpen`. Rewriting it would resend version 1 with newer text, and
+    `version_matches` (`workspace_edit.rs:147`) would then refuse workspace edits for the document.
+  - *Versions stay monotonic:* every full send, collapse, heal or replacement carries the next `didChange`
+    version, and an item is only ever replaced by a newer version of itself.
+  - *A queued `didClose`* removes the queued `didChange` items of the generation it ends. The server is about
+    to drop that text, so sending it is wasted work, and the pinned snapshots are freed at once.
   - *The race this makes safe:* a deferred item may be popped between the coordinator's diff and the offer.
     The Range was computed against `sent`, and `sent` is that popped item's snapshot, so queuing the Range
     behind it is correct. If the item is still queued, the Range is discarded and the item takes the new
@@ -326,14 +339,18 @@ recommendation, withdrawn).**
     replaced the queued item; 1 full text was built, on the writer, and 0 on the loop. The main loop spent
     142.5 ms in all, 0.03 ms a key, at load average 247. The server received 5.5 MB in 4,744 messages.
   - A variant with 2b's trigger plus deferred full text built 1 full text on the writer and sent 4.3 MB.
-- *D-079:* its coalescing line is amended (D-085). `sent` always equals the deferred item's snapshot (each
-  replacement updates both), so the item is counted as 0 against the lane's 32 MiB bound. It is bounded
-  instead by one pinned snapshot per document. When `sent` is dropped while the item is still queued (the
-  unfocused drop, R5, or `forget_buffer`), its bytes are recounted as *pinned bytes*, reported in
-  `:checkhealth`. They are not added to the lane's refusal tally, so the recount can never push the lane past
-  its bound or degrade the client. Memory stays bounded by one snapshot per queued deferred item, at most one
-  per document generation. Counting the view size in the refusal tally would refuse a collapse on a file over
-  32 MiB whenever anything else is queued, and the client would degrade.
+- *D-079:* its coalescing line is amended (D-085). Lane accounting, maintainer decision (2026-12-12):
+  - *The item backing the current `sent` counts 0.* `sent` always equals that deferred item's snapshot (each
+    replacement updates both), so the item pins nothing extra; it is bounded by one snapshot per document.
+    Counting it at view size would refuse a collapse on a file over 32 MiB whenever anything else is queued,
+    and the client would degrade.
+  - *An orphaned item counts in full.* When `sent` is dropped while the item is still queued (the unfocused
+    drop, R5, or `forget_buffer`), its bytes are added to the lane's refusal tally as *pinned bytes*, shown in
+    `:checkhealth`. The recount itself never refuses anything, but later sends are refused past the 32 MiB
+    bound, and D-079's degrade applies.
+  - *Why both rules:* without them, a stalled server plus repeated `:bw` and `:e` grows memory by one file
+    size per cycle and never degrades, which breaks D-079 and INV-FAIL-BOUNDED. A queued `didClose` also
+    drops the generation's queued `didChange` items, as above.
 - *Request order:* a full `didChange` collapsed to the back of the queue passes requests already queued
   behind the frames it replaced, which was already true of today's coalescing. 2c's in-place replacement also
   puts newer text ahead of requests queued after the item. Both are harmless for edits and positions: every
@@ -487,11 +504,12 @@ it (Q3), so a way back always exists.
 
 ### R1. The coordinator
 
-The `lsp_docs` entry gains `server` (the key), `client_gen` and `sent: Option<Sent>`, where
+The `lsp_docs` entry gains `server` (the key), `client_gen`, `heal_due: bool` and `sent: Option<Sent>`, where
 `Sent { snap: DocumentSnapshot, eol: bool, lone_cr: CrFlag, ranged_since_full: u32 }`. `CrFlag` is one
 shared tri-state (unknown, clear, set): a full send creates it unknown and shares it with the deferred item,
-whose writer sets it at pop; a ranged send keeps clear only if its span check finds no lone `\r`. The sync is keyed on `(revision, eol)`. Today
-toggling `'endofline'` alone sends nothing until the next edit; keying on both fixes that pre-existing gap.
+whose writer sets it at pop; a ranged send keeps clear only if its span check finds no lone `\r`. The sync runs when `(revision, eol)` changes, or when the heal is due (R7) even if the revision has not
+moved. Today toggling `'endofline'` alone sends nothing until the next edit; keying on both fixes that
+pre-existing gap.
 
 On a change:
 1. If `!client.answers()`, do nothing (Decision 5). If `!client.ready()`, send nothing and keep `last_rev`
@@ -502,7 +520,8 @@ On a change:
    - `sent` is `None`;
    - `sent.lone_cr` is set or unknown (unknown only replaces the still-queued item, so nothing is built on
      the loop);
-   - the in-session heal is due (R7).
+   - the in-session heal is due (`heal_due`, or `ranged_since_full` has reached 500; R7). It is consumed by
+     this send.
 3. Otherwise compute the span (R2). Use full text if the span's **inserted bytes** (`new_end - a` in the new
    view) are at least half the new view's bytes. That is the single size metric; a pure deletion, including
    deleting everything, has zero inserted bytes and goes ranged.
@@ -537,14 +556,19 @@ sent in order, and within a frame trivially.
   is built in `protocol.rs`; a `Full` change is serialized by the writer thread.
 - The writer makes the enqueue, collapse or replace choice under its queue lock (§ Decision 2c).
 - `didOpen` is a deferred item too, serialized at pop, so its 107-354 ms at 100 MB also leaves the loop. The
-  pre-`initialize` pending list holds the same item type.
+  pre-`initialize` pending list holds the same item type, and `become_ready` flushes it first.
+  - Its lone-`\r` scan (Decision 4b) now also happens at pop, through the item's `CrFlag`.
+  - Trust (INV-TRUST-1) is checked before the item is made, as today. No item exists for an untrusted
+    file.
 - Queue items carry their document URI, its open generation and their size. A deferred item's size is the
   bytes it alone pins (§ Decision 2c). A per-(URI, generation) tally answers 2c's cap. A queued `didClose` or
   `didOpen` closes the generation for merging.
 - A deferred item carries the shared `CrFlag` (R1), which the writer sets at pop, before it writes the frame.
   Every snapshot replacement resets it to unknown.
-- A deferred item counts 0 against the lane's refusal tally. Once `sent` is dropped, its bytes are reported as
-  pinned bytes, outside that tally (§ Decision 2c).
+- A deferred item counts 0 against the lane's refusal tally while it backs the current `sent`. Once `sent` is
+  dropped, its bytes count in the tally as pinned bytes (§ Decision 2c). A queued `didClose` drops the
+  generation's queued `didChange` items.
+- Only deferred `didChange` items are replaceable. A deferred `didOpen` never is.
 
 ### R4. Tests
 
@@ -591,6 +615,21 @@ sent in order, and within a frame trivially.
 - **Startup:** while the reply is withheld, keys send no `didChange`. The reply then arrives with no
   further key or message, and one ranged change, relative to the `didOpen` text, must still reach the server
   (the `end_pass` re-sync).
+- **Heal:**
+  - a save with no edit sends nothing;
+  - a save after ranged changes sends exactly one full text, with no new revision;
+  - a save of an unfocused document heals at its next sync;
+  - on an idle pass after 500 ranged changes, one full text is sent with no key.
+- **Deferred `didOpen`:** queued before `initialize` answers, flushed first from the pending list by
+  `become_ready`, and never replaced by a later change.
+- **Lane accounting:**
+  - an orphaned deferred item (its `sent` dropped) counts in the refusal tally, and a later send past the
+    bound degrades;
+  - repeated `:bw` and `:e` against a stalled server keeps memory bounded;
+  - a queued `didClose` drops the generation's queued `didChange` items.
+- **Writer Full cases:** a Full change with ranged items queued enqueues one deferred item with the next
+  version. A Full change with a deferred `didChange` queued replaces it. Versions stay monotonic.
+- **Debug self-check:** a deliberately wrong span is caught.
 - **Existing tests are unchanged.** `pty_lsp_writes` and `client.rs`' coalescing tests run against a server
   announcing `{}`, which keeps full text under Q1.
 
@@ -600,7 +639,7 @@ sent in order, and within a frame trivially.
   extra.
 - **Between an edit and the next sync:** one older text is pinned. Below 32 MiB, for a language with a
   tree-sitter grammar, that is the same revision the highlighter pins (`highlight/cache.rs:49-52`). There is
-  no grammar for ts/tsx, C++ or Lua (`highlight/grammars.rs:110-118`), so there it is extra memory. Above 32
+  no grammar for ts/tsx, C++ or Lua (the `GRAMMARS` table, `highlight/grammars.rs:17`, looked up by `grammar_for`, `:87-92`), so there it is extra memory. Above 32
   MiB there is no highlighter, so a 100 MB file holds 100 MB extra for the length of one frame.
 - **Before `initialize` (2b-ii):** the `didOpen` text stays pinned until the reply, about one extra copy per
   document during startup.
@@ -635,15 +674,27 @@ computed on the server's text and land at wrong byte positions in the user's buf
 because the revision matches. Tests are the first line of defence; two runtime ones follow:
 - **Debug self-check:** in debug builds, every ranged change is applied to `lossy(old view)` with an
   independent decoder and compared with `lossy(new view)`. A mismatch panics in tests and logs
-  `lsp.sync_mismatch` otherwise. It is O(n) per send, so it is debug only.
+  `lsp.sync_mismatch` otherwise.
+  - It is O(n) per send, about 1.5 ms at 2 MiB in a debug build, so it is debug only.
+  - It runs only for views up to 8 MiB, so a debug run on a huge file is not slowed per key.
+  - `pty_lsp_writes`' 2 MiB tests are unaffected: their server announces `{}` and so gets full text (Q1),
+    and no ranged change is checked.
 - **In-session heal (maintainer decision, 2026-12-12):** a full resync, built off the loop as a deferred item
-  (1a), at every `:w` of the document, and when a document regains focus after N = 500 ranged changes since
-  its last full send.
-  - A span bug then heals without a restart, at the latest by the next save or refocus.
-  - *Why N = 500:* one full send per 500 ranged ones adds about 4.3 KiB per key at 2 MiB, about 2 % of
-    today's per-key bytes. It costs no main-loop time, because the frame is built at pop. It bounds how
-    long an unsaved divergence can last to a few hundred keys of active work.
-  - A save already makes most servers re-read the file, so a full send at `:w` is the cheapest moment.
+  (1a). The bound is "the next save or 500 ranged changes, whichever comes first".
+  - *Save trigger:* the coordinator has no save signal today, so the save path sets `heal_due` on the
+    document's entry. The next sync of that document consumes it, even if the revision has not moved.
+  - *What counts as a save:* `:w`, `:wa`, `'autowriteall'` idle saves and saves of unfocused documents. An
+    unfocused document heals when it is next synced.
+  - *When it fires:* only when `ranged_since_full > 0`. A save with nothing ranged since the last full send
+    sends nothing, so an idle autosave of a 100 MB file does not resend 103 MB.
+  - *Count trigger:* the heal also fires on the next idle pass after `ranged_since_full` reaches N = 500, not
+    only on refocus.
+  - *Why N = 500:* one full send per 500 ranged ones adds about 4.3 KiB per key at 2 MiB. That is about 0.2 %
+    of today's 2,159,629 bytes per key. It costs no main-loop time, because the frame is built at pop. 500 is
+    a heuristic: no divergence rate was measured. It is revisited if the self-check or the heal ever find a
+    divergence.
+  - ruse advertises `didSave: false` (`protocol.rs:114`) and sends no `didSave`, so the save itself tells the
+    server nothing. The full send is what heals.
 
 ## Reference Invariants
 
@@ -659,7 +710,7 @@ because the revision matches. Tests are the first line of defence; two runtime o
 
 | Failure | Effect | Recovery |
 | --- | --- | --- |
-| A span bug | Server copy diverges silently. Diagnostics are wrong, and completion, rename, format and code-action edits land at wrong byte positions in the user's buffer: they pass `Exact` because the revision matches | Tests; the debug self-check; the in-session heal at `:w` and on refocus after 500 ranged changes (R7); the kill-switch |
+| A span bug | Server copy diverges silently. Diagnostics are wrong, and completion, rename, format and code-action edits land at wrong byte positions in the user's buffer: they pass `Exact` because the revision matches | Tests; the debug self-check; the in-session heal at the next save or after 500 ranged changes (R7); the kill-switch |
 | A server mis-applies ranged changes | The same as a span bug | The heal (R7); `RUSE_LSP_SYNC=full`, named in `:checkhealth`; a per-server key is a follow-up |
 | Server stops reading | Ranged frames up to the cap, then one deferred full item | It reads again; or the lane bound degrades as today (D-079) |
 | Client degraded or ended | The sync is a no-op; entries are kept while it stays in the map | A replacement (none today, #963) has a new generation and starts with `didOpen` |
@@ -776,8 +827,9 @@ Filed at acceptance besides the slices: requests sent before `initialize` answer
 
 1. **None or absent `textDocumentSync`.** Maintainer decision (2026-12-12): ruse keeps sending `didOpen`,
    full-text `didChange` and `didClose` to such a server.
-   - *Scope:* it affects no configured server today. The two probed (rust-analyzer, clangd) declare
-     Incremental with `openClose: true` (§ Compatibility). The rule is defensive.
+   - *Scope:* the two probed servers (rust-analyzer, clangd) declare Incremental, with `openClose: true`.
+     pyright, typescript-language-server, gopls and lua-language-server are expected to, to be confirmed at
+     the slice 1 smoke run (§ Compatibility). The rule is defensive.
    - *Why:* an unknown or future server that omits or misdeclares the capability still gets the text, and
      sending text a server does not use costs the user nothing visible.
    - *Evidence:* the LSP spec reads None or absent as "do not sync", with `openClose` defaulting to false, and
@@ -799,6 +851,25 @@ Filed at acceptance besides the slices: requests sent before `initialize` answer
 All four are decided; D-085 waits only on acceptance.
 
 ## Changes since review
+
+Revision 6 answers the double check of revision 5 (`d52a2819`):
+1. **The heal has a trigger.** A save sets `heal_due`, and the next sync consumes it even with no new
+   revision. It fires only if something was sent ranged since the last full text, and it covers `:wa`,
+   `'autowriteall'` and unfocused saves.
+2. **N = 500:** the share is corrected to about 0.2 %. Per the maintainer, the heal also fires on the next
+   idle pass at N. 500 is stated as a heuristic.
+3. **Removed** "a save already makes most servers re-read the file": ruse sends no `didSave`.
+4. **Lane accounting, maintainer decision:** orphaned pinned bytes count in the refusal tally, and a queued
+   `didClose` drops the generation's queued `didChange` items.
+5. **Q1 scope:** only two servers were probed; the other four are to be confirmed at the smoke run.
+6. **2c writer cases:** a Full change with ranged items queued, a deferred `didOpen` that is never replaced,
+   and monotonic versions.
+
+Also: the grammar citation is corrected, the R4 tests are added, the `didOpen` lone-`\r` scan and trust
+order are stated, D-085's Remote line is fixed, and the self-check is measured (1.5 ms at 2 MiB in debug)
+and gated at 8 MiB.
+
+### Revision 5
 
 Revision 5 answers a fresh independent double check of revision 4 (`96d20b3b`):
 1. **Range carries the text.** `Change::Range` carries the new snapshot and eol flag. The writer makes the
