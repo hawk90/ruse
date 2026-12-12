@@ -1999,8 +1999,9 @@ related:
   - **Library files** (Cargo registry and git caches, rustup toolchains and the sysroot, GOMODCACHE, GOROOT)
     are not walked, add no folder and never start a server. They go to the kind's running server, subject to
     Q1; the locations come from ruse's environment and match as canonical prefixes.
-  - **Kill-switch:** `RUSE_LSP_ROOT=cwd` returns to today's behaviour except the canonical `rootUri` (#2313's
-    fix stays); with no folder capability declared, `workspace/workspaceFolders` is answered `null` as today.
+  - **Kill-switch:** `RUSE_LSP_ROOT=cwd` returns to today's behaviour except three fixes that stay: the
+    canonical `rootUri` (#2313), the close and reopen of a document whose URI changed, and the server process in
+    `LspCoordinator.cwd`. With no folder capability declared, `workspace/workspaceFolders` is answered `null` as today.
   - **Divergence from nvim, recorded:** lspconfig's per-root `root_dir` starts a client per root, and nvim adds
     folders only on an explicit `add_workspace_folder`. ruse adds them automatically to one server.
   - **#963:** its restart state stays per kind; this decision does not block it.

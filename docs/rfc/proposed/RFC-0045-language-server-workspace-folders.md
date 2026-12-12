@@ -15,7 +15,8 @@ summary: >
   supports folder change notifications; in slice 1 only for rust-analyzer, the one kind measured;
   (3) a document whose URI changes (`:saveas`) is closed and reopened;
   (4) library files (Cargo, rustup and Go caches) go to the kind's running server, never start one;
-  (5) `RUSE_LSP_ROOT=cwd` returns to today's behaviour except the canonical `rootUri`.
+  (5) `RUSE_LSP_ROOT=cwd` returns to today's behaviour except three fixes that stay (canonical `rootUri`,
+  reopen on a URI change, process cwd).
   Revision 3 drops revision 2's server per (kind, root), whose ServerId, slots and cap no measured case needs.
   Open until the maintainer decides Q1-Q2 (D-086).
 audience: [maintainers, contributors, llm-agents]
@@ -69,7 +70,9 @@ So this RFC keeps one server per kind and teaches it the project roots of the fi
   declaration and the first folder.
 - A library file (Cargo registry and git caches, rustup toolchains and the sysroot, GOMODCACHE, GOROOT) goes to
   the kind's running server without a walk and never starts a server.
-- `RUSE_LSP_ROOT=cwd` returns to today's behaviour except the canonical `rootUri` (#2313's fix stays); with no folder capability declared, `workspace/workspaceFolders` is answered `null` as today.
+- `RUSE_LSP_ROOT=cwd` returns to today's behaviour except three fixes that stay: the canonical `rootUri` (#2313),
+  the close and reopen of a document whose URI changed, and the server process in `LspCoordinator.cwd`. With no
+  folder capability declared, `workspace/workspaceFolders` is answered `null` as today.
 
 This diverges from nvim on purpose. nvim-lspconfig's per-root `root_dir` starts a new client per root, and
 nvim adds workspace folders only on an explicit `add_workspace_folder`. ruse adds them automatically to one
@@ -207,7 +210,9 @@ Adopt (b) with R1-R4. Drop (a) to #1010's design space; reject (c).
   and definition. Behind the scenes, ruse told rust-analyzer about `services/api` as a workspace folder.
 - A goto into a dependency (`~/.cargo/registry/...`) opens a buffer that hover and definition work in (Q1).
 - `:checkhealth` lists each server's workspace folders. A server that does not support folder changes says so.
-- `RUSE_LSP_ROOT=cwd` returns to today's behaviour except the canonical `rootUri` (#2313's fix stays); with no folder capability declared, `workspace/workspaceFolders` is answered `null` as today.
+- `RUSE_LSP_ROOT=cwd` returns to today's behaviour except three fixes that stay: the canonical `rootUri` (#2313),
+  the close and reopen of a document whose URI changed, and the server process in `LspCoordinator.cwd`. With no
+  folder capability declared, `workspace/workspaceFolders` is answered `null` as today.
 
 ## Reference-level explanation
 
@@ -311,7 +316,8 @@ manifest, so the root is the working directory and nothing is sent; rust-analyze
 
 **Cost.** A walk is a few `stat`s per ancestor (at most depth × markers, about 80 for a ten-deep path) and one
 or two small manifest reads, once per buffer, cached beside the buffer's `file_trust` entry and cleared with it.
-It runs only for a kind with adds on (rust-analyzer in slice 1) whose server supports folder changes.
+It runs only for a kind with adds on (rust-analyzer in slice 1): for the file that starts the server, before its
+capabilities are known, and afterwards only when the server supports folder changes.
 
 ### R3. Library files (slice 2)
 
@@ -330,8 +336,11 @@ filter is Q1.
 
 ### R4. Kill-switch (slice 1)
 
-`RUSE_LSP_ROOT=cwd` returns to today's behaviour except the canonical `rootUri` (#2313's fix stays); with no folder capability declared, `workspace/workspaceFolders` is answered `null` as today. It sends no `workspaceFolders`, adds no folders and routes no library
-files; the (kind, URI) check and the process working directory are not affected. It follows `RUSE_LSP_SYNC=full` (D-085), and
+`RUSE_LSP_ROOT=cwd` returns to today's behaviour except three fixes that stay: the canonical `rootUri` (#2313),
+the close and reopen of a document whose URI changed, and the server process in `LspCoordinator.cwd`. With no
+folder capability declared, `workspace/workspaceFolders` is answered `null` as today.
+It sends no `workspaceFolders`, adds no folders and routes no library
+files. It follows `RUSE_LSP_SYNC=full` (D-085), and
 `:checkhealth` names it while it is set. It stays until a per-server config key replaces it.
 
 ### #963
