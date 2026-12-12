@@ -917,6 +917,35 @@ waker and drop the rules, revert the implementing PR.
 **Not done.** The snapshot refresh runs every pass, once for each changed Terminal-Normal terminal: about
 2.5 ms with three terminals. It is the largest cost left in the bound and is filed separately (#2270).
 
+### #2205: a PTY slice also ends on the cells it writes (2026-12-13)
+
+**Found** by slice 1's own bench (`term_slice`), as § The latency bound asked: since #1807 a slice of scrolls
+costs about its rows' blanks, but one 4-byte `CSI 2 J` writes a whole screen, so 256 bytes of ED, IL/DL in a
+region or SU/SD cost 6-9 times a scroll slice at 50×200 and 13-42 times at 100×400, and 256 bytes of DECALN
+(`ESC # 8`, a `String` allocated per cell) 100-400 times. Under #2237 a key waits for up to two slices, so at
+100×400 two ED slices (about 4 ms each idle) put a cell-writing flood near 12 ms idle and past 16 ms under load
+(§ #2237 above).
+
+**Rule now** (`ChunkParser::advance_slice`, `term_grid/chunk.rs`, normative): a PTY slice is still at most
+256 bytes (`DRAIN_SLICE`), and it also ends once the grid's bulk operations wrote `SLICE_CELLS` (64 Ki) cells.
+The grid counts the cells it erases, blanks (a scroll's or IL/DL's row), shifts (ICH/DCH), switches (RIS, the
+alternate screen) or fills with text (DECALN and REP, 16 each, for the allocation); a printable counts nothing,
+since it costs a byte of its own. The slice is fed in pieces that each start at an ESC and checked between
+pieces, so it overshoots by at most one sequence (a screen of cells) plus the C0 controls in that piece. The
+first piece is always fed, so a slice always progresses. 64 Ki cells is one scroll slice at 100×400 (128 rows
+of 400 blanks), so scrolling slices at today's sizes are not cut; this is not revision 2's cut by scrolled
+cells.
+
+**What it guarantees.** VT behaviour is unchanged: where a slice ends changes no cell (the slicing property
+test now also ends slices on a cell bound of 1-300, and a grid test checks ED/EL/IL/DL/SU/SD with wide glyphs
+and regions with a one-cell bound). Measured (`term_slice`, bench profile, load 190-250 on 12 cores, so
+upper bounds; the ratio is to the same run's scroll slice): at 100×400 a cell-writing slice went from 13-42
+times a scroll slice (DECALN about 400 times) to 0.1-3.5 times; at 50×200 to at most 1.8 times. Numbers in
+`spec/perf-baseline.yaml` `term_slice`.
+
+**Cost.** One `ChunkParser::advance` per ESC in a slice; `sgr_text` (an escape sequence every 4 bytes, no bulk
+write), run back to back, read 22/12 µs after and 42/23 µs before, so no cost shows at that load.
+
 ### #2184: typed keys already waiting hold the paint (2026-12-13)
 
 **Found.** Q8 kept one key per pass, and every pass painted, so a burst of typed keys (an unbracketed paste,

@@ -27,9 +27,9 @@ mod reply;
 mod scrollback;
 mod sgr;
 mod tabs;
-pub use chunk::ChunkParser;
 #[cfg(test)]
 use chunk::{incomplete_utf8_tail, OscTrack};
+pub use chunk::{ChunkParser, SLICE_CELLS};
 use scrollback::ScrollRow;
 pub use scrollback::{SCROLLBACK_DEFAULT, SCROLLBACK_LIMIT};
 use tabs::default_tab_stop;
@@ -37,6 +37,11 @@ use tabs::default_tab_stop;
 /// Combining marks kept per cell; further marks are dropped (#780). xterm keeps 2 by default (up to 10 with
 /// `combiningChars`); 8 covers stacked diacritics and Hebrew points with cantillation and still bounds a cell.
 const COMBINING_MAX: usize = 8;
+
+/// What one cell given text of its own counts in [`Grid::written`], against 1 for a blank (#2205): its text
+/// is a `String` allocated per cell, and the erase that later clears it frees it. Bench `term_slice` at load
+/// ~200: DECALN 119-146 ns a cell, a whole-screen erase 5-17 ns.
+const TEXT_CELL: usize = 16;
 
 /// One grid cell: the (usually single-char) text, its style, and whether it is the right half of a wide glyph
 /// to the left (the painter skips continuations — the wide glyph already covered two columns). The default
@@ -171,6 +176,12 @@ pub struct Grid {
     /// The `[Process exited N]` notice and the line it overlays, counted from the first row ever kept (the
     /// dropped rows included, so it stays on its line as rows drop off the top) (#1834).
     exit_notice: Option<(u64, String)>,
+    /// Cells the bulk operations wrote, cleared or dropped since the grid began (wrapping): the erases, row
+    /// blanks of a scroll or IL/DL, ICH/DCH, REP, DECALN, RIS and the alternate screen's switches; a cell
+    /// given text (REP, DECALN) counts [`TEXT_CELL`]. A printable is not counted, since it costs a byte of
+    /// its own. [`ChunkParser::advance_slice`] ends a slice on it
+    /// (#2205).
+    written: usize,
 }
 
 /// What DECSC / SCOSC save and DECRC / SCORC restore (#1803): the position, the pen, DECOM and the
@@ -228,6 +239,7 @@ impl Grid {
             replies: reply::Replies::default(),
             charsets: charset::Charsets::default(),
             exit_notice: None,
+            written: 0,
         }
     }
 
@@ -413,6 +425,22 @@ impl Grid {
         (row < self.rows && col < self.cols).then(|| &self.cells[row as usize][col as usize])
     }
 
+    /// A bulk operation wrote (cleared, dropped) `cells` cells ([`Grid::written`]).
+    fn wrote(&mut self, cells: usize) {
+        self.written = self.written.wrapping_add(cells);
+    }
+
+    /// [`Grid::written`].
+    #[cfg(test)]
+    pub(crate) fn cells_written(&self) -> usize {
+        self.written
+    }
+
+    /// The whole screen's cells, as one RIS, DECALN or alternate-screen switch writes them.
+    fn screen_cells(&self) -> usize {
+        usize::from(self.rows) * usize::from(self.cols)
+    }
+
     fn row_mut(&mut self, row: u16) -> &mut [GridCell] {
         &mut self.cells[row as usize]
     }
@@ -563,6 +591,7 @@ impl Grid {
     /// Set all cells of row `r` to a blank carrying the current style.
     fn blank_row(&mut self, r: u16) {
         let style = self.style;
+        self.wrote(usize::from(self.cols));
         self.row_mut(r).fill(GridCell::blank(style));
     }
 
@@ -631,6 +660,7 @@ impl Grid {
         self.cut_wide_at(row, from);
         self.cut_wide_at(row, to);
         let style = self.style;
+        self.wrote(usize::from(to - from));
         self.row_mut(row)[from as usize..to as usize].fill(GridCell::blank(style));
     }
 
@@ -692,6 +722,7 @@ impl Grid {
         let row = self.cy;
         self.cut_wide_at(row, self.cx);
         self.cut_wide_at(row, self.cols - n);
+        self.wrote(usize::from(self.cols - self.cx));
         let (style, cx, n) = (self.style, self.cx as usize, n as usize);
         let line = &mut self.row_mut(row)[cx..];
         line.rotate_right(n); // the cells pushed past the right edge come round to the cursor, then blank
@@ -705,6 +736,7 @@ impl Grid {
         let row = self.cy;
         self.cut_wide_at(row, self.cx);
         self.cut_wide_at(row, self.cx + n);
+        self.wrote(usize::from(self.cols - self.cx));
         let (style, cx, n) = (self.style, self.cx as usize, n as usize);
         let line = &mut self.row_mut(row)[cx..];
         line.rotate_left(n); // the deleted cells come round to the right edge, then blank
@@ -716,6 +748,7 @@ impl Grid {
         if self.alt.is_some() {
             return;
         }
+        self.wrote(self.screen_cells());
         let cells = std::mem::replace(&mut self.cells, blank_screen(self.rows, self.cols));
         self.alt = Some(Box::new(AltState {
             cells,
@@ -732,6 +765,7 @@ impl Grid {
 
     fn leave_alt_screen(&mut self) {
         if let Some(alt) = self.alt.take() {
+            self.wrote(self.screen_cells());
             self.cells = alt.cells;
             self.cx = alt.cx.min(self.cols - 1);
             self.cy = alt.cy.min(self.rows - 1);
@@ -750,6 +784,7 @@ impl Grid {
             style: CellStyle::default(),
             continuation: false,
         };
+        self.wrote(self.screen_cells() * TEXT_CELL);
         for row in &mut self.cells {
             row.fill(e.clone());
         }
@@ -782,6 +817,9 @@ impl Grid {
     }
 
     fn full_reset(&mut self) {
+        if self.alt.is_some() {
+            self.wrote(self.screen_cells()); // the alternate screen's cells are dropped too
+        }
         self.alt = None;
         self.style = CellStyle::default();
         self.saved = None;
@@ -801,6 +839,7 @@ impl Grid {
         self.origin = false;
         self.charsets = charset::Charsets::default();
         self.tabs = (0..self.cols as usize).map(default_tab_stop).collect();
+        self.wrote(self.screen_cells());
         self.cells = blank_screen(self.rows, self.cols);
     }
 }
@@ -1387,6 +1426,72 @@ mod tests {
         assert_eq!(g.cursor(), (1, 1));
         feed(&mut g, b"\x1b[?25l\x1b[?2004h"); // DECRST / DECSET still apply
         assert!(!g.cursor_visible() && g.bracketed_paste());
+    }
+
+    /// #2205: the grid after each cell-writing sequence (ED, EL, IL, DL, SU, SD) over rows holding a wide
+    /// glyph, inside and outside a scroll region, and the same grid when a slice ends after every sequence
+    /// ([`ChunkParser::advance_slice`] with a one-cell bound), so ending slices early changes no cell.
+    #[test]
+    fn cell_writing_sequences_leave_the_same_grid_when_slices_end_early() {
+        const FILL: &[u8] =
+            "\x1b[1;1HAA한AA\x1b[2;1HBB한BB\x1b[3;1HCC한CC\x1b[4;1HDD한DD".as_bytes();
+        let (a, b, c, d, blank) = ("AA한AA", "BB한BB", "CC한CC", "DD한DD", "      ");
+        let cases: [(&str, &[u8], [&str; 4], usize); 12] = [
+            // ED 0 from the right half of the wide glyph: it goes whole, and every row below.
+            ("ed0", b"\x1b[2;4H\x1b[J", [a, "BB    ", blank, blank], 0),
+            // ED 1 to its left half: every row above, and the glyph whole.
+            ("ed1", b"\x1b[3;3H\x1b[1J", [blank, blank, "    CC", d], 0),
+            ("ed2", b"\x1b[2;2H\x1b[2J", [blank; 4], 0),
+            ("el0", b"\x1b[1;3H\x1b[K", ["AA    ", b, c, d], 0),
+            ("el1", b"\x1b[4;4H\x1b[1K", [a, b, c, "    DD"], 0),
+            ("el2", b"\x1b[3;6H\x1b[2K", [a, b, blank, d], 0),
+            // IL/DL inside the region rows 2-3: row 4 stays, the row pushed out of the region is lost.
+            (
+                "il_region",
+                b"\x1b[2;3r\x1b[2;1H\x1b[L",
+                [a, blank, b, d],
+                0,
+            ),
+            (
+                "dl_region",
+                b"\x1b[2;3r\x1b[2;1H\x1b[M",
+                [a, c, blank, d],
+                0,
+            ),
+            // SU/SD scroll the region whatever the cursor row; a region below the top feeds no scrollback.
+            (
+                "su_region",
+                b"\x1b[2;3r\x1b[4;1H\x1b[S",
+                [a, c, blank, d],
+                0,
+            ),
+            ("sd_region", b"\x1b[2;3r\x1b[99T", [a, blank, blank, d], 0),
+            // SU on the whole screen, and on a region at its top, feed the scrollback.
+            ("su_screen", b"\x1b[2S", [c, d, blank, blank], 2),
+            ("su_top_region", b"\x1b[1;3r\x1b[S", [b, c, blank, d], 1),
+        ];
+        let rows = |g: &Grid| (0..g.rows).map(|r| row_text(g, r)).collect::<Vec<_>>();
+        for (name, seq, want, scrolled) in cases {
+            let bytes = [FILL, seq].concat();
+            let mut whole = Grid::new(4, 6);
+            ChunkParser::new().advance(&mut whole, &bytes);
+            assert_eq!(rows(&whole), want, "{name}");
+            assert_eq!(whole.scrollback.len(), scrolled, "{name}");
+
+            let (mut parser, mut sliced) = (ChunkParser::new(), Grid::new(4, 6));
+            let mut at = 0;
+            while at < bytes.len() {
+                at += parser.advance_slice(&mut sliced, &bytes[at..], 1);
+            }
+            assert_eq!(rows(&sliced), want, "{name}, sliced");
+            assert_eq!(sliced.cursor(), whole.cursor(), "{name}, sliced");
+            assert_eq!(sliced.scrollback.len(), scrolled, "{name}, sliced");
+        }
+
+        // An erase takes the pen's background (BCE), as xterm and libvterm do.
+        let mut g = Grid::new(2, 4);
+        feed(&mut g, b"ab\x1b[41m\x1b[2J");
+        assert_eq!(g.cell(1, 3).map(|(_, s)| s.bg), Some(Color::AnsiValue(1)));
     }
 
     /// #781: `CSI 3 J` erases the scrollback only; `CSI 2 J` erases the screen only.

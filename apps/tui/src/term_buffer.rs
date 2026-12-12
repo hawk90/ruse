@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use crate::pty::{Pty, UnixPty};
-use crate::term_grid::{ChunkParser, Grid};
+use crate::term_grid::{ChunkParser, Grid, SLICE_CELLS};
 
 mod snapshot;
 pub use snapshot::Snapshot;
@@ -51,10 +51,10 @@ pub const DRAIN_BUDGET: DrainBudget = DrainBudget {
 /// The parser is fed in slices of at most this many bytes, so a time budget can stop a pass inside a 4 KiB
 /// chunk and overshoots by at most one slice. Since #1807 a scroll rotates row handles and copies no cell:
 /// a slice of `y\n` (128 scrolls) on a 50×200 grid is ~0.1 ms (bench `term_scroll`, ~0.8 µs a line). The
-/// costly bytes write many cells instead: bench `term_slice` measures the worst 256-byte slices (ED and EL
-/// fills, IL/DL inside a scroll region, SU/SD; `spec/perf-baseline.yaml`), about 6-9 times a scroll slice
-/// on a 50×200 grid and 20-27 times on 100×400 (ED 2 repeated 64 times: ~1 ms and ~4 ms on an idle
-/// machine, estimated from a loaded run).
+/// costly bytes write many cells instead (ED and EL fills, IL/DL inside a scroll region, SU/SD, DECALN, RIS):
+/// 256 bytes of them cost 6-9 times a scroll slice on a 50×200 grid and 13-42 times on 100×400, so a slice
+/// also ends once its sequences wrote [`SLICE_CELLS`] cells (#2205; bench `term_slice`,
+/// `spec/perf-baseline.yaml`).
 pub(crate) const DRAIN_SLICE: usize = 256;
 
 /// The PTY output side of a terminal: the channel, the chunk being fed (kept across ticks when a budget
@@ -64,6 +64,8 @@ struct Output {
     chunk: Vec<u8>,
     /// Bytes of `chunk` already fed.
     at: usize,
+    /// The cells a slice may write before it ends early ([`SLICE_CELLS`]; smaller in tests).
+    slice_cells: usize,
     /// Set once the channel disconnects, the backlog is fed and the child has exited. Guards `send` (no
     /// writes to a dead child) and makes the `[Process exited N]` line appear exactly once; the buffer
     /// stays as a readable screen until closed.
@@ -80,6 +82,7 @@ impl Output {
             rx,
             chunk: Vec::new(),
             at: 0,
+            slice_cells: SLICE_CELLS,
             exited: false,
             backlog: false,
         }
@@ -120,7 +123,8 @@ impl Output {
     }
 
     /// Feed one slice of queued output to the parser: at most [`DRAIN_SLICE`] bytes and at most `max`, the
-    /// rest of a chunk kept for the next call. A disconnect shows `[Process exited N]` once, as nvim's
+    /// rest of a chunk kept for the next call. A slice whose sequences write [`SLICE_CELLS`] cells ends
+    /// early, before the next escape sequence ([`ChunkParser::advance_slice`], #2205). A disconnect shows `[Process exited N]` once, as nvim's
     /// default `TermClose` handler does (#1818), an overlay on the line below the cursor, not grid text
     /// (#1834), with `N` from `exit_code`, and sets `exited`; it is only seen after the backlog, so the last
     /// output lands first. A child that closed its output but has not exited yet gets the notice on a later
@@ -154,9 +158,8 @@ impl Output {
             .len()
             .min(self.at + DRAIN_SLICE)
             .min(self.at + max);
-        parser.advance(grid, &self.chunk[self.at..end]);
-        let n = end - self.at;
-        self.at = end;
+        let n = parser.advance_slice(grid, &self.chunk[self.at..end], self.slice_cells);
+        self.at += n;
         Fed::Bytes(n)
     }
 }
@@ -549,16 +552,93 @@ mod tests {
         assert_eq!(out.rx.try_iter().count(), 1);
     }
 
+    /// #2205: a slice of cell-writing sequences ends once they wrote [`SLICE_CELLS`] cells, before the next
+    /// escape sequence, and leaves the rest of the chunk for the next slice; the grid ends as after one
+    /// feed. A slice of text and scrolls still takes its whole [`DRAIN_SLICE`].
+    #[test]
+    fn a_slice_ends_on_the_cells_its_sequences_write() {
+        let (rows, cols) = (100u16, 400u16);
+        let screen = usize::from(rows) * usize::from(cols);
+        let ed = b"\x1b[2J".repeat(DRAIN_SLICE / 4); // 64 whole-screen erases: 2.56M cells
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        tx.send(ed.clone()).unwrap();
+        tx.send(b"y\n".repeat(DRAIN_SLICE / 2)).unwrap();
+        drop(tx);
+        let mut out = Output::new(rx);
+        let (mut parser, mut grid) = (ChunkParser::new(), Grid::new(rows, cols));
+        let mut whole = Grid::new(rows, cols);
+        // The cursor on the last row, so each `y\n` scrolls.
+        parser.advance(&mut grid, b"\x1b[999;1H");
+        let mut all = b"\x1b[999;1H".to_vec();
+        all.extend(&ed);
+        all.extend(b"y\n".repeat(DRAIN_SLICE / 2));
+        ChunkParser::new().advance(&mut whole, &all);
+
+        let mut slices = Vec::new();
+        loop {
+            let before = grid.cells_written();
+            match out.feed_slice(&mut parser, &mut grid, DRAIN_SLICE, exit_0) {
+                Fed::Bytes(n) => slices.push((n, grid.cells_written() - before)),
+                Fed::Dry | Fed::Exited => break,
+            }
+        }
+        // The erases: SLICE_CELLS / screen + 1 of them a slice (two at 100x400), never more than the
+        // bound plus one sequence's screen.
+        let per = SLICE_CELLS.div_ceil(screen);
+        let (erases, rest) = slices.split_at(64 / per);
+        for &(n, cells) in erases {
+            assert_eq!(n, 4 * per, "a slice ends after {per} erases");
+            assert!(
+                (SLICE_CELLS..SLICE_CELLS + screen).contains(&cells),
+                "{cells} cells"
+            );
+        }
+        // The scrolls write a row's blanks each, 128 x 400 = 51,200 cells: under the bound, one slice.
+        assert_eq!(rest, &[(DRAIN_SLICE, 128 * usize::from(cols))]);
+        assert_eq!(end_state(&grid), end_state(&whole));
+    }
+
+    /// #2205: the first piece of a slice is fed whatever it writes, so a slice bound of one cell still
+    /// feeds one sequence (or the text before one) a slice and the stream drains.
+    #[test]
+    fn a_slice_always_feeds_one_sequence() {
+        let (mut parser, mut grid) = (ChunkParser::new(), Grid::new(4, 10));
+        let bytes = b"ab\x1b[2Jcd\x1b[2Kef";
+        let mut fed = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            let n = parser.advance_slice(&mut grid, &bytes[at..], 1);
+            fed.push(n);
+            at += n;
+        }
+        // `ab` writes no bulk cells, so the first slice runs on to the erase that ends it.
+        assert_eq!(fed, [8, 6]);
+        let (mut whole_parser, mut whole) = (ChunkParser::new(), Grid::new(4, 10));
+        whole_parser.advance(&mut whole, bytes);
+        assert_eq!(end_state(&grid), end_state(&whole));
+    }
+
     /// The grid a stream leaves: its scrollback and screen text, and its cursor.
     fn end_state(grid: &Grid) -> (Vec<u8>, (u16, u16)) {
         (snapshot::snapshot(grid).text, grid.cursor())
     }
 
     /// The bytes the slicing property is built from: text, line ends, and the cell-writing sequences a
-    /// slice is costly on (ED, EL, IL, DL, SU, SD, a scroll region), split anywhere.
+    /// slice is costly on and ends early after (ED, EL, IL, DL, SU, SD, a scroll region, ECH, ICH, DCH,
+    /// REP, DECALN, RIS, the alternate screen), split anywhere.
     fn piece() -> impl proptest::strategy::Strategy<Value = &'static [u8]> {
         proptest::sample::select(vec![
             &b"ab"[..],
+            b"[J",
+            b"[1J",
+            b"[4X",
+            b"[3@",
+            b"[2P",
+            b"[3b",
+            b"#8",
+            b"c",
+            b"[?1049h",
+            b"[?1049l",
             b"y\r\n",
             b"\n",
             "\u{e9}\u{4e00}".as_bytes(),
@@ -582,10 +662,13 @@ mod tests {
 
         /// RFC-0038 slicing invariance (#1870): however the PTY reads cut a stream into chunks and the
         /// passes cut it into slices (the scheduler's one slice at a time under the shared budget, or the
-        /// kill-switch's per-terminal byte budget), the grid ends as after one feed of the whole stream.
+        /// kill-switch's per-terminal byte budget), and wherever a slice ends on the cells its sequences
+        /// wrote (#2205, a bound of a few cells so it ends often), the grid ends as after one feed of the
+        /// whole stream.
         #[test]
         fn any_split_across_passes_yields_the_same_grid(
             pieces in proptest::collection::vec(piece(), 0..80),
+            slice_cells in 1usize..300,
             reads in proptest::collection::vec(1usize..700, 1..12),
             passes in proptest::collection::vec(
                 (proptest::bool::ANY, 1usize..6, 1usize..2000),
@@ -612,6 +695,7 @@ mod tests {
             }
             drop(tx);
             let mut out = Output::new(rx);
+            out.slice_cells = slice_cells;
             let (mut parser, mut grid) = (ChunkParser::new(), Grid::new(6, 20));
             grid.set_scrollback_max(50);
             let mut pass = 0;

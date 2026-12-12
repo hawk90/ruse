@@ -8,6 +8,14 @@ use super::Grid;
 /// clipboard payload; this matches it.
 const OSC_MAX: usize = 1 << 20;
 
+/// The cells a slice may write before it ends early (#2205): the bound [`ChunkParser::advance_slice`]
+/// takes from the scheduler. Since #1807 a slice of scrolls costs about its rows' blanks (128 scrolls of a
+/// 400-column grid blank 51,200 cells), while one 4-byte `CSI 2 J` writes the whole screen, so 64 of them
+/// cost 13-42 times as much on a 100x400 grid (bench `term_slice`). 64 Ki cells is one scroll slice at that
+/// size; a slice then costs at most this plus one escape sequence (at most a screen of cells) plus the C0
+/// controls among its bytes, whatever the sequences.
+pub const SLICE_CELLS: usize = 64 * 1024;
+
 /// The `vte` parser fed so that a PTY read boundary cannot change the grid (#1765). Feeding a stream in
 /// pieces must give the grid one feed gives, since a read can end anywhere.
 ///
@@ -109,6 +117,32 @@ impl ChunkParser {
         if start < bytes.len() {
             self.parser.advance(grid, &bytes[start..]);
         }
+    }
+
+    /// Feed a prefix of `bytes` to `grid` and return its length: all of `bytes`, unless the grid's bulk
+    /// operations write `max_cells` cells first, in which case the slice ends before the next ESC (#2205).
+    /// The rest is the caller's to feed later; any split gives the grid one feed gives ([`Self::advance`]),
+    /// so where the slice ends changes nothing but when the rest is fed.
+    ///
+    /// The pieces fed run from one ESC to the next, so each holds at most one escape sequence's final
+    /// byte, and the bound overshoots by at most one sequence (a screen of cells: ED, SU/SD, IL/DL, DECALN,
+    /// RIS) plus the C0 controls in that piece (LF scrolls, a row each). At least one piece is fed, so a
+    /// slice always makes progress.
+    pub fn advance_slice(&mut self, grid: &mut Grid, bytes: &[u8], max_cells: usize) -> usize {
+        let start = grid.written;
+        let mut at = 0;
+        while at < bytes.len() {
+            let end = bytes[at + 1..]
+                .iter()
+                .position(|&b| b == 0x1b)
+                .map_or(bytes.len(), |i| at + 1 + i);
+            self.advance(grid, &bytes[at..end]);
+            at = end;
+            if grid.written.wrapping_sub(start) >= max_cells {
+                break;
+            }
+        }
+        at
     }
 
     /// Feed one piece of child output to `grid`.
