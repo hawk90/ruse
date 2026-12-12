@@ -593,8 +593,6 @@ fn comparator_detects_a_planted_mismatch() {
     );
 }
 
-/// Every entry of the committed list cites its open issue (#1583); checked apart from the corpus run so a
-/// missing cite fails fast.
 /// #2187: a `disk` fixture's name is a plain file name, and its scratch directory goes with the run.
 #[test]
 fn a_disk_fixture_is_a_plain_file_in_a_scratch_directory() {
@@ -616,6 +614,8 @@ fn a_disk_fixture_is_a_plain_file_in_a_scratch_directory() {
     );
 }
 
+/// Every entry of the committed list cites its open issue (#1583); checked apart from the corpus run so a
+/// missing cite fails fast.
 #[test]
 fn every_known_divergence_names_an_issue() {
     let body = include_str!("../../../tests/parity/vim/known-divergences.txt");
