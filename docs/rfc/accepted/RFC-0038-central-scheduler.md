@@ -536,7 +536,7 @@ cancelled" half of INV-SCHED-1.
   a bracketed paste sets it) and `a_replay_clears_the_mark_and_keeps_the_full_budget` (with input the CTRL-C
   check read ahead), and `the_session_ingest_feeds_one_step_after_a_typed_key_and_stops_on_ready_input` (the
   session's own ingest pass on a terminal lane, armed as the loop arms it). The latency gate above covers
-  both rules once re-measured (pending under #2237).
+  both rules: re-measured 2026-12-12 (load 7-22), waker p99 2.3-4.4 ms, max 11.8 ms (`spec/perf-baseline.yaml`).
 
 ## Side effects and mitigations
 
