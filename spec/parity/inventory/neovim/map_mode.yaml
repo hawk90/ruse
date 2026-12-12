@@ -7,8 +7,8 @@ version: 1
 generated: true
 generator: tools/parity/extract_neovim.py
 upstream: neovim
-revision: 96097f57c767ade032da024a1be55686e8c4badd
-version_label: v0.12.7
+revision: 16d7f0183c8213197910de9c444f7e918d30cf30
+version_label: v0.13.0
 surface: map_mode
 source_of_record: 'D: runtime/doc/map.txt'
 items:

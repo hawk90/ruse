@@ -391,8 +391,8 @@ anchors gone before the drain does the same. This covers both `reload_focused` a
 on the cached diagnostics. A diagnostic dropped by an edit before the re-read comes back, as in nvim,
 whose cache keeps the published set. D-081 holds: the anchors are new ones, made from LSP positions.
 
-The anchoring was checked by an ad hoc headless probe against nvim 0.13.0, the local build; the parity pin
-is v0.12.7 (`spec/parity/upstreams.yaml`). nvim's diagnostics carry `invalidate = true` extmarks
+The anchoring was checked by an ad hoc headless probe against nvim 0.13.0, the local build and now
+the parity pin (`spec/parity/upstreams.yaml`). nvim's diagnostics carry `invalidate = true` extmarks
 (`vim/diagnostic/_store.lua`, `set_position_extmarks`). The probe gave the same positions for these
 cases: a line above, text at the start, text at the end, and the range deleted (nvim: the extmark is
 `invalid`, not shown).
@@ -433,7 +433,7 @@ the bottom **overlay-rows panel** (dismissed on the next key); goto jumps the cu
 file → `open_file_into_buffer` then move), **deferred until after render** because opening a buffer mutates
 `highlighters` which the frame's live `spans` borrow forbids. Goto is a jump (#948), as nvim's
 `vim.lsp.buf.definition` is (its `:cfirst` sets the pcmark; an ad-hoc probe of nvim 0.13.0, the pinned
-oracle being v0.12.7): the cursor it leaves goes on the requesting View's jumplist through the core's
+oracle now): the cursor it leaves goes on the requesting View's jumplist through the core's
 `push_jump`, so `<C-o>` returns and `<C-i>` goes forward again, and the wanted column is set where it lands
 (`j` keeps it). It runs as `ExCmd::Jump` (trace verb `ex_jump`), which always records the entry, as Vim's
 `m'` does (an entry equal to the last is skipped; one on the cursor's line is folded when the list is
@@ -752,9 +752,9 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   still applies. A code action with an inline edit and a command syncs every document open to that server
   whose text moved (each file the inline edit changed, focused or not) before it sends the command (as
   nvim's `Client:request` flushes pending changes), so the command is computed against, and its window
-  records, the text the user sees. **Divergence from nvim v0.12.7 (the pinned oracle,
+  records, the text the user sees. **Divergence from nvim v0.13.0 (the pinned oracle,
   `spec/parity/upstreams.yaml`) and Helix:** both apply an unversioned server edit to the buffer as it is
-  when it arrives (nvim `runtime/lua/vim/lsp/util.lua:540-542`, `apply_text_document_edit`, checks only a
+  when it arrives (nvim `runtime/lua/vim/lsp/util.lua:407-418`, `apply_text_document_edit`, checks only a
   non-null version; Helix's `apply_text_edits` checks only `Some(version)`), so an edit computed against
   older text lands at stale positions; ruse declines it and
   the user reruns the action. The deadline lives on `Pending`, read from `Instant::now()` (passed in, so

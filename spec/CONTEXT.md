@@ -97,6 +97,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - spec/ (state) + docs/ (reference). (D-021)
 - Two-crate editor; remote/plugin/render boundaries deferred until needed. (D-039)
 - Parity = machine census of SHA-pinned upstreams; humans classify, never enumerate. (D-043)
+- The nvim oracle pin follows the latest nvim release; nvim is evidence, not authority: each repin's behaviour changes are judged, adopted (known divergences until fixed) or recorded as deviations. (D-088)
 - Engine keeps Vim factory defaults; better-than-Vim defaults live at the frontend layer. (D-056)
 - Macros record raw keystrokes into the a-z registers. (D-055)
 - Editor-global state moves to the Workspace; buffers gain disposition + kind. (D-057)

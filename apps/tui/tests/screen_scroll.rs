@@ -777,12 +777,13 @@ fn an_image_in_a_paragraph_two_windows_share_has_one_block() {
 
 /// #2166: with 'smoothscroll', `zz` (nvim's `scroll_cursor_halfway` `do_sms` branch) and `zb`
 /// (`scroll_cursor_bot`) put the cursor line to the row, the top line cut by skipped columns; `zt` drops
-/// them when the top line changes. nvim v0.13.0 headless on the probe buffer in the 20x8 window (the
-/// pinned v0.12.7's `move.c` takes the same branches), each case from a fresh buffer:
+/// them when the top line changes. nvim v0.13.0, now the pin, headless on the probe buffer in the 20x8
+/// window (v0.12.7's `move.c` takes the same branches), each case from a fresh buffer:
 /// `(setup, keys, top line, skipped columns)`. Left out: `so=3 13Gzb` (nvim 12/0), where nvim's `zb`
 /// itself recentres for 'scrolloff' (`scroll_cursor_bot` falls back to `scroll_cursor_halfway`) and
 /// ruse's frame pass scrolls instead; and nosmoothscroll `11Gzz`, where v0.13.0 (9) keeps the
-/// above/below counts across `scroll_cursor_halfway`'s loop and v0.12.7 (10, as ruse) does not.
+/// above/below counts across `scroll_cursor_halfway`'s loop and v0.12.7 (10, as ruse) does not (adopted
+/// by D-088, to fix under #2332).
 const SMS_RECENTER: &[(&str, &str, usize, usize)] = &[
     ("so=0", "10Gzz", 9, 0),
     ("so=0", "11Gzz", 9, 20),

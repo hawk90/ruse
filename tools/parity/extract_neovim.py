@@ -286,9 +286,11 @@ def _ex_slug(name: str) -> str:
 
 
 def _ex_flag_bits(text: str) -> dict[str, int]:
-    """The `local NAME = 0x…` / `local NAME = bit.bor(A, B)` flag constants at the head of ex_cmds.lua."""
+    """The `local NAME = 0x…` / `local NAME = bit.bor(A, B)` flag constants at the head of ex_cmds.lua.
+    A constant may end in a `-- …` comment (v0.13.0's BUFLOCK_OK and LOCK_OK do)."""
     bits: dict[str, int] = {}
-    for m in re.finditer(r"^local ([A-Z][A-Z0-9_]*) = (0x[0-9a-fA-F]+|bit\.bor\(([^)]*)\))\s*$", text, re.M):
+    for m in re.finditer(r"^local ([A-Z][A-Z0-9_]*) = (0x[0-9a-fA-F]+|bit\.bor\(([^)]*)\))\s*(?:--.*)?$",
+                         text, re.M):
         name, value, parts = m.group(1), m.group(2), m.group(3)
         if parts is None:
             bits[name] = int(value, 16)
@@ -303,7 +305,8 @@ def ex_min_abbrevs(names: list[str]) -> list[int]:
     """Each command's shortest abbreviation under nvim's `find_ex_command` (ex_docmd.c, v0.12.6): the
     `one_letter_cmd` exceptions (`k`, `s{c,g,i,I,r}`), `:def` forced unknown, the `d{l,p}` flag rule, then
     the FIRST name in table order with the word as a prefix, starting from the `cmdidxs` index of the
-    word's first one or two letters. A symbol command is its one character. `names` is the table, in
+    word's first one or two letters, and since v0.13.0 `:ho` forced unknown (the `horizontal` modifier
+    needs 3 chars, ex_docmd.c:3179). A symbol command is its one character. `names` is the table, in
     order; the minimum is a consequence of that order and is stored nowhere upstream."""
     first1: dict[str, int] = {}
     first2: dict[str, int] = {}
@@ -349,7 +352,7 @@ def ex_min_abbrevs(names: list[str]) -> list[int]:
             return None
         for name in names[start:]:
             if name.startswith(w[:n]):
-                return name
+                return None if name == "horizontal" and len(w) == 2 else name
         return None
 
     out = []

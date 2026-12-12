@@ -25,7 +25,7 @@ fn marks_snapshot_lists_named_then_dot_and_caret() {
 /// `setpcmark` (`m'`) does, so `CTRL-O` returns and `CTRL-I` goes forward again, and sets the wanted
 /// column where it lands, so `j` keeps it. A jump onto the cursor itself records an entry that the next
 /// `CTRL-O` folds away (on the cursor's line); `:keepjumps` keeps it off the list. Ad-hoc probe of nvim
-/// 0.13.0 `vim.lsp.buf.definition` (the pinned oracle is v0.12.7): `CTRL-O`/`CTRL-I` walk it, `j` after
+/// 0.13.0 `vim.lsp.buf.definition` (now the pinned oracle): `CTRL-O`/`CTRL-I` walk it, `j` after
 /// a goto to column 2 lands on column 2.
 #[test]
 fn an_ex_jump_records_where_it_left() {

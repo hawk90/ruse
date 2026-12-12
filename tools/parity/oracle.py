@@ -56,7 +56,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 UPSTREAMS = REPO_ROOT / "spec" / "parity" / "upstreams.yaml"
 DEFAULT_CORPUS = REPO_ROOT / "tests" / "parity" / "vim" / "fixtures" / "corpus.yaml"
 
-INVOKE = "nvim --headless -u NONE -i NONE -l <script>"
+INVOKE = (
+    "RUSE_ORACLE_PROBE=<script> nvim --headless -u NONE -i NONE -n -V1 "
+    "-c \"lua dofile(os.getenv('RUSE_ORACLE_PROBE'))\" -c 'qa!'"
+)
 
 # The Lua probe. It sets the buffer, homes the cursor, applies the fixture's optional `setup` ex command,
 # feeds the keys SYNCHRONOUSLY, then reads state. Every line after feedkeys is a pure read — this ordering
@@ -64,6 +67,13 @@ INVOKE = "nvim --headless -u NONE -i NONE -l <script>"
 # (see the shift_right_line fixture: config-dependent ops need a config-matched oracle run).
 _LUA = r"""
 local input = vim.json.decode([==[ %s ]==])
+-- The answer goes to a file of its own (#2332), never stdout, where a print command (`:p`, `:z`, #609) and
+-- the `-V1` messages write.
+local function answer(t)
+  local f = assert(io.open(input.answer, 'w'))
+  f:write(vim.json.encode(t))
+  f:close()
+end
 -- A `bytes` fixture (#1232) passes its lines, and reads back its text and registers, as hex: JSON cannot
 -- carry a byte that is not UTF-8.
 local function unhex(s) return (s:gsub('..', function(h) return string.char(tonumber(h, 16)) end)) end
@@ -107,7 +117,7 @@ if input.probe_failed then
   _G.ruse_reached = false
   local sentinel = vim.api.nvim_replace_termcodes('<Cmd>lua _G.ruse_reached = true<CR>', true, false, true)
   vim.api.nvim_feedkeys(tc .. sentinel, 'x', false)
-  io.write(vim.json.encode({ failed = not _G.ruse_reached }))
+  answer({ failed = not _G.ruse_reached })
   return
 end
 -- 't': as typed, the way a user's keys arrive, so a failed command does not swallow the keys after it.
@@ -170,7 +180,7 @@ if input.undo then
   end
   state.undo = undo
 end
-io.write(vim.json.encode(state))
+answer(state)
 """
 
 
@@ -268,32 +278,36 @@ def _regtype(rt: str) -> str:
 
 
 def _nvim(payload: dict) -> dict:
-    """One fresh `nvim` process over `payload`; the probe's JSON answer."""
-    src = _LUA % json.dumps(payload)
-    with tempfile.NamedTemporaryFile(
-        "w", suffix=".lua", delete=False, encoding="utf-8"
-    ) as fh:
-        fh.write(src)
-        script = fh.name
-    try:
-        proc = subprocess.run(
-            [nvim_binary(), "--headless", "-u", "NONE", "-i", "NONE", "-l", script],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise OracleError(f"nvim timed out on keys={payload['keys']!r}") from exc
-    finally:
-        Path(script).unlink(missing_ok=True)
-    if proc.returncode != 0 or not proc.stdout:
+    """One fresh `nvim` process over `payload`; the probe's JSON answer.
+
+    The probe runs from `-c`, not `-l` (#2332): `-l` sets `silent_mode`, under which nvim 0.13 fails a
+    backwards range with E493 (`ex_docmd.c:2213`) where an interactive nvim asks "Backwards range given,
+    OK to swap (y/n)?". `-n` and `-V1` keep the rest of what `-l` set (no swap file, 'verbose' 1). The
+    answer goes to a file of its own, so what nvim writes to stdout (a print command such as `:p` or `:z`,
+    #609, and the `-V1` messages) cannot mix into it."""
+    with tempfile.TemporaryDirectory(prefix="ruse-oracle-") as tmp:
+        script = Path(tmp) / "probe.lua"
+        answer = Path(tmp) / "answer.json"
+        script.write_text(_LUA % json.dumps({**payload, "answer": str(answer)}), encoding="utf-8")
+        try:
+            proc = subprocess.run(
+                [nvim_binary(), "--headless", "-u", "NONE", "-i", "NONE", "-n", "-V1",
+                 "-c", "lua dofile(os.getenv('RUSE_ORACLE_PROBE'))", "-c", "qa!"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                stdin=subprocess.DEVNULL,
+                env={**os.environ, "RUSE_ORACLE_PROBE": str(script)},
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise OracleError(f"nvim timed out on keys={payload['keys']!r}") from exc
+        got = answer.read_text(encoding="utf-8") if answer.exists() else ""
+    if proc.returncode != 0 or not got:
         raise OracleError(
             f"nvim failed (rc={proc.returncode}) on keys={payload['keys']!r}: "
-            f"{proc.stderr.strip() or '<no stderr>'}"
+            f"{(proc.stderr + proc.stdout).strip() or '<no output>'}"
         )
-    # A print command (`:p`, `:z`, #609) writes its lines to stdout ahead of the answer, which the probe
-    # writes last, on a line of its own.
-    return json.loads(proc.stdout.rsplit("\n", 1)[-1])
+    return json.loads(got)
 
 
 def _latin1_lines(lines: list[str]) -> list[str]:

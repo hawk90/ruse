@@ -7,8 +7,8 @@ version: 1
 generated: true
 generator: tools/parity/extract_neovim.py
 upstream: neovim
-revision: 96097f57c767ade032da024a1be55686e8c4badd
-version_label: v0.12.7
+revision: 16d7f0183c8213197910de9c444f7e918d30cf30
+version_label: v0.13.0
 surface: mode_key
 source_of_record: 'D: runtime/doc/index.txt'
 items:
@@ -51,13 +51,6 @@ items:
   attestation:
   - D
   tag: i_CTRL-E
-  status: unclassified
-- id: nvim.key.insert.c_F
-  surface: mode_key.insert
-  key: CTRL-F
-  desc: not used (but by default it's in 'cinkeys' to re-indent the current line)
-  attestation:
-  - D
   status: unclassified
 - id: nvim.key.insert.c_Gx20c_J
   surface: mode_key.insert
@@ -235,6 +228,14 @@ items:
   - D
   tag: i_CTRL-Q
   status: unclassified
+- id: nvim.key.insert.c_SHIFT-Qx20x7bcharx7d
+  surface: mode_key.insert
+  key: CTRL-SHIFT-Q {char}
+  desc: like CTRL-Q unless |tui-modifyOtherKeys| is active
+  attestation:
+  - D
+  tag: i_CTRL-SHIFT-Q
+  status: unclassified
 - id: nvim.key.insert.c_Rx20x7bregisterx7d
   surface: mode_key.insert
   key: CTRL-R {register}
@@ -243,12 +244,29 @@ items:
   - D
   tag: i_CTRL-R
   status: unclassified
-- id: nvim.key.insert.c_S
+- id: nvim.key.insert.c_Rx20c_Rx20x7bregisterx7d
   surface: mode_key.insert
-  key: CTRL-S
-  desc: not used or used for terminal control flow
+  key: CTRL-R CTRL-R {register}
+  desc: insert the contents of a register literally
   attestation:
   - D
+  tag: i_CTRL-R_CTRL-R
+  status: unclassified
+- id: nvim.key.insert.c_Rx20c_Ox20x7bregisterx7d
+  surface: mode_key.insert
+  key: CTRL-R CTRL-O {register}
+  desc: insert the contents of a register literally and don't auto-indent
+  attestation:
+  - D
+  tag: i_CTRL-R_CTRL-O
+  status: unclassified
+- id: nvim.key.insert.c_Rx20c_Px20x7bregisterx7d
+  surface: mode_key.insert
+  key: CTRL-R CTRL-P {register}
+  desc: insert the contents of a register literally and fix indent.
+  attestation:
+  - D
+  tag: i_CTRL-R_CTRL-P
   status: unclassified
 - id: nvim.key.insert.c_T
   surface: mode_key.insert
@@ -273,6 +291,22 @@ items:
   attestation:
   - D
   tag: i_CTRL-V
+  status: unclassified
+- id: nvim.key.insert.c_SHIFT-Vx20x7bcharx7d
+  surface: mode_key.insert
+  key: CTRL-SHIFT-V {char}
+  desc: like CTRL-V unless |tui-modifyOtherKeys| is active
+  attestation:
+  - D
+  tag: i_CTRL-SHIFT-V
+  status: unclassified
+- id: nvim.key.insert.c_Vx20x7bnumberx7d
+  surface: mode_key.insert
+  key: CTRL-V {number}
+  desc: insert three digit decimal number as a single byte.
+  attestation:
+  - D
+  tag: i_CTRL-V_digit
   status: unclassified
 - id: nvim.key.insert.c_W
   surface: mode_key.insert
@@ -314,19 +348,21 @@ items:
   - D
   tag: i_CTRL-[
   status: unclassified
-- id: nvim.key.insert.c_x5cx20ax20-x20z
+- id: nvim.key.insert.c_x5cx20c_N
   surface: mode_key.insert
-  key: CTRL-\ a - z
-  desc: reserved for extensions
+  key: CTRL-\ CTRL-N
+  desc: go to Normal mode
   attestation:
   - D
+  tag: i_CTRL-\_CTRL-N
   status: unclassified
-- id: nvim.key.insert.c_x5cx20others
+- id: nvim.key.insert.c_x5cx20c_G
   surface: mode_key.insert
-  key: CTRL-\ others
-  desc: not used
+  key: CTRL-\ CTRL-G
+  desc: go to Normal mode
   attestation:
   - D
+  tag: i_CTRL-\_CTRL-G
   status: unclassified
 - id: nvim.key.insert.c_x5d
   surface: mode_key.insert
@@ -352,13 +388,6 @@ items:
   - D
   tag: i_CTRL-_
   status: unclassified
-- id: nvim.key.insert.Spacex20tox20x27x7ex27
-  surface: mode_key.insert
-  key: <Space> to '~'
-  desc: not used, except '0' and '^' followed by CTRL-D
-  attestation:
-  - D
-  status: unclassified
 - id: nvim.key.insert.0x20c_D
   surface: mode_key.insert
   key: 0 CTRL-D
@@ -382,13 +411,6 @@ items:
   attestation:
   - D
   tag: i_<Del>
-  status: unclassified
-- id: nvim.key.insert.Metax20charactersx20x280x80x20tox200xffx2cx20128
-  surface: mode_key.insert
-  key: Meta characters (0x80 to 0xff, 128 to 255)
-  desc: not used
-  attestation:
-  - D
   status: unclassified
 - id: nvim.key.insert.Left
   surface: mode_key.insert
@@ -606,6 +628,14 @@ items:
   - D
   tag: i_<ScrollWheelRight>
   status: unclassified
+- id: nvim.key.insert.S-ScrollWheelRight
+  surface: mode_key.insert
+  key: <S-ScrollWheelRight>
+  desc: move window one page right
+  attestation:
+  - D
+  tag: i_<S-ScrollWheelRight>
+  status: unclassified
 - id: nvim.key.insert.c_Xx20c_D
   surface: mode_key.insert
   key: CTRL-X CTRL-D
@@ -750,27 +780,6 @@ items:
   - D
   tag: i_CTRL-X_s
   status: unclassified
-- id: nvim.key.insert.c_L
-  surface: mode_key.insert
-  key: CTRL-L
-  desc: insert one character from the current match
-  attestation:
-  - D
-  status: unclassified
-- id: nvim.key.insert.other
-  surface: mode_key.insert
-  key: other
-  desc: stop completion and insert the typed character
-  attestation:
-  - D
-  status: unclassified
-- id: nvim.key.normal.c_x40
-  surface: mode_key.normal
-  key: CTRL-@
-  desc: not used
-  attestation:
-  - D
-  status: unsupported
 - id: nvim.key.normal.c_A
   surface: mode_key.normal
   key: CTRL-A
@@ -894,13 +903,6 @@ items:
   tag: CTRL-J
   moves_cursor: true
   status: deferred
-- id: nvim.key.normal.c_K
-  surface: mode_key.normal
-  key: CTRL-K
-  desc: not used
-  attestation:
-  - D
-  status: unsupported
 - id: nvim.key.normal.c_L
   surface: mode_key.normal
   key: CTRL-L
@@ -963,13 +965,6 @@ items:
   tag: CTRL-P
   moves_cursor: true
   status: deferred
-- id: nvim.key.normal.c_Q
-  surface: mode_key.normal
-  key: CTRL-Q
-  desc: not used, or used for terminal control flow
-  attestation:
-  - D
-  status: unsupported
 - id: nvim.key.normal.c_R
   surface: mode_key.normal
   key: CTRL-R
@@ -980,13 +975,6 @@ items:
   undoable: true
   status: deferred
   family: FAM-PERSISTENCE
-- id: nvim.key.normal.c_S
-  surface: mode_key.normal
-  key: CTRL-S
-  desc: not used, or used for terminal control flow
-  attestation:
-  - D
-  status: unsupported
 - id: nvim.key.normal.c_T
   surface: mode_key.normal
   key: CTRL-T
@@ -1046,13 +1034,6 @@ items:
   tag: CTRL-Z
   status: targeted
   family: FAM-SUSPEND-RESUME
-- id: nvim.key.normal.c_x5bx20Esc
-  surface: mode_key.normal
-  key: CTRL-[ <Esc>
-  desc: not used
-  attestation:
-  - D
-  status: unsupported
 - id: nvim.key.normal.c_x5cx20c_N
   surface: mode_key.normal
   key: CTRL-\ CTRL-N
@@ -1071,20 +1052,6 @@ items:
   tag: CTRL-\_CTRL-G
   status: targeted
   family: FAM-EDIT-VIM-GRAMMAR
-- id: nvim.key.normal.c_x5cx20ax20-x20z
-  surface: mode_key.normal
-  key: CTRL-\ a - z
-  desc: reserved for extensions
-  attestation:
-  - D
-  status: unsupported
-- id: nvim.key.normal.c_x5cx20others
-  surface: mode_key.normal
-  key: CTRL-\ others
-  desc: not used
-  attestation:
-  - D
-  status: unsupported
 - id: nvim.key.normal.c_x5d
   surface: mode_key.normal
   key: CTRL-]
@@ -1109,13 +1076,6 @@ items:
   - D
   tag: CTRL-<Tab>
   status: deferred
-- id: nvim.key.normal.c__
-  surface: mode_key.normal
-  key: CTRL-_
-  desc: not used
-  attestation:
-  - D
-  status: unsupported
 - id: nvim.key.normal.Space
   surface: mode_key.normal
   key: <Space>
@@ -1842,13 +1802,6 @@ items:
   - D
   tag: '['
   status: deferred
-- id: nvim.key.normal.x5c
-  surface: mode_key.normal
-  key: \
-  desc: not used
-  attestation:
-  - D
-  status: unsupported
 - id: nvim.key.normal.x5dx7bcharx7d
   surface: mode_key.normal
   key: ']{char}'
@@ -2170,16 +2123,15 @@ items:
 - id: nvim.key.normal.Q
   surface: mode_key.normal
   key: Q
-  desc: replay last recorded register
+  desc: 'place/remove a multicursor; with [count]:'
   attestation:
   - D
   tag: Q
-  undoable: true
   status: deferred
-- id: nvim.key.normal.qx3a
+- id: nvim.key.normal.x5bcountx5dqx3a
   surface: mode_key.normal
-  key: 'q:'
-  desc: 'edit : command-line in command-line window'
+  key: '[count]q:'
+  desc: 'edit : command-line in command-line window,'
   attestation:
   - D
   tag: 'q:'
@@ -2372,7 +2324,7 @@ items:
 - id: nvim.key.normal.C-LeftMouse
   surface: mode_key.normal
   key: <C-LeftMouse>
-  desc: '":ta" to the keyword at the mouse click'
+  desc: place a multicursor at mouse-click
   attestation:
   - D
   tag: <C-LeftMouse>
@@ -2385,6 +2337,14 @@ items:
   - D
   tag: <C-Right>
   moves_cursor: true
+  status: unsupported
+- id: nvim.key.normal.C-RightMouse
+  surface: mode_key.normal
+  key: <C-RightMouse>
+  desc: same as "CTRL-T"
+  attestation:
+  - D
+  tag: <C-RightMouse>
   status: unsupported
 - id: nvim.key.normal.C-Tab
   surface: mode_key.normal
@@ -2566,6 +2526,14 @@ items:
   tag: <S-Right>
   moves_cursor: true
   status: unsupported
+- id: nvim.key.normal.S-RightMouse
+  surface: mode_key.normal
+  key: <S-RightMouse>
+  desc: same as "#" at the mouse click position
+  attestation:
+  - D
+  tag: <S-RightMouse>
+  status: unsupported
 - id: nvim.key.normal.S-Up
   surface: mode_key.normal
   key: <S-Up>
@@ -2693,6 +2661,15 @@ items:
   tag: v_ab
   status: targeted
   family: FAM-EDIT-VIM-GRAMMAR
+- id: nvim.key.text_object.al
+  surface: mode_key.text_object
+  key: al
+  desc: all lines (entire buffer)
+  attestation:
+  - D
+  tag: v_al
+  status: deferred
+  note: new in nvim 0.13 (D-088); not implemented in ruse yet, to be targeted when it lands (#2332)
 - id: nvim.key.text_object.ap
   surface: mode_key.text_object
   key: ap
@@ -2846,6 +2823,15 @@ items:
   tag: v_ib
   status: targeted
   family: FAM-EDIT-VIM-GRAMMAR
+- id: nvim.key.text_object.il
+  surface: mode_key.text_object
+  key: il
+  desc: inner line (without surrounding whitespace)
+  attestation:
+  - D
+  tag: v_il
+  status: deferred
+  note: new in nvim 0.13 (D-088); not implemented in ruse yet, to be targeted when it lands (#2332)
 - id: nvim.key.text_object.ip
   surface: mode_key.text_object
   key: ip
@@ -2931,13 +2917,6 @@ items:
   attestation:
   - D
   tag: CTRL-W_CTRL-F
-  status: unclassified
-- id: nvim.key.normal.window.c_Wx20c_G
-  surface: mode_key.normal.window
-  key: CTRL-W CTRL-G
-  desc: same as "CTRL-W g .."
-  attestation:
-  - D
   status: unclassified
 - id: nvim.key.normal.window.c_Wx20c_H
   surface: mode_key.normal.window
@@ -3259,6 +3238,14 @@ items:
   - D
   tag: CTRL-W_F
   status: unclassified
+- id: nvim.key.normal.window.c_Wx20gx20c_x5d
+  surface: mode_key.normal.window
+  key: CTRL-W g CTRL-]
+  desc: split window and do |:tjump| to tag under
+  attestation:
+  - D
+  tag: CTRL-W_g_CTRL-]
+  status: unclassified
 - id: nvim.key.normal.window.c_Wx20gx20x5d
   surface: mode_key.normal.window
   key: CTRL-W g ]
@@ -3483,6 +3470,14 @@ items:
   - D
   tag: CTRL-W_<Left>
   status: unclassified
+- id: nvim.key.normal.window.c_Wx20Right
+  surface: mode_key.normal.window
+  key: CTRL-W <Right>
+  desc: same as "CTRL-W l"
+  attestation:
+  - D
+  tag: CTRL-W_<Right>
+  status: unclassified
 - id: nvim.key.normal.bracket.x5bx20c_D
   surface: mode_key.normal.bracket
   key: '[ CTRL-D'
@@ -3551,6 +3546,15 @@ items:
   attestation:
   - D
   tag: '[/'
+  moves_cursor: true
+  status: unclassified
+- id: nvim.key.normal.bracket.x5bC
+  surface: mode_key.normal.bracket
+  key: '[C'
+  desc: jump to N previous multicursor
+  attestation:
+  - D
+  tag: '[C'
   moves_cursor: true
   status: unclassified
 - id: nvim.key.normal.bracket.x5bD
@@ -3674,6 +3678,15 @@ items:
   tag: '[{'
   moves_cursor: true
   status: unclassified
+- id: nvim.key.normal.bracket.x5bMiddleMouse
+  surface: mode_key.normal.bracket
+  key: '[<MiddleMouse>'
+  desc: same as "[p"
+  attestation:
+  - D
+  tag: '[<MiddleMouse>'
+  undoable: true
+  status: unclassified
 - id: nvim.key.normal.bracket.x5dx20c_D
   surface: mode_key.normal.bracket
   key: '] CTRL-D'
@@ -3742,6 +3755,15 @@ items:
   attestation:
   - D
   tag: ']/'
+  moves_cursor: true
+  status: unclassified
+- id: nvim.key.normal.bracket.x5dC
+  surface: mode_key.normal.bracket
+  key: ']C'
+  desc: jump to N next multicursor
+  attestation:
+  - D
+  tag: ']C'
   moves_cursor: true
   status: unclassified
 - id: nvim.key.normal.bracket.x5dD
@@ -3864,6 +3886,23 @@ items:
   - D
   tag: ']}'
   moves_cursor: true
+  status: unclassified
+- id: nvim.key.normal.bracket.x5dMiddleMouse
+  surface: mode_key.normal.bracket
+  key: ']<MiddleMouse>'
+  desc: same as "]p"
+  attestation:
+  - D
+  tag: ']<MiddleMouse>'
+  undoable: true
+  status: unclassified
+- id: nvim.key.normal.g.gx20c_A
+  surface: mode_key.normal.g
+  key: g CTRL-A
+  desc: insert an ascending number at each
+  attestation:
+  - D
+  tag: g_CTRL-A
   status: unclassified
 - id: nvim.key.normal.g.gx20c_G
   surface: mode_key.normal.g
@@ -4089,14 +4128,6 @@ items:
   - D
   tag: gP
   undoable: true
-  status: unclassified
-- id: nvim.key.normal.g.gQ
-  surface: mode_key.normal.g
-  key: gQ
-  desc: switch to "Ex" mode with Vim editing
-  attestation:
-  - D
-  tag: gQ
   status: unclassified
 - id: nvim.key.normal.g.gR
   surface: mode_key.normal.g
@@ -4403,17 +4434,10 @@ items:
 - id: nvim.key.normal.g.gLeftMouse
   surface: mode_key.normal.g
   key: g<LeftMouse>
-  desc: same as <C-LeftMouse>
+  desc: '":tag" on the keyword at mouse-click'
   attestation:
   - D
   tag: g<LeftMouse>
-  status: unclassified
-- id: nvim.key.normal.g.gMiddleMouse
-  surface: mode_key.normal.g
-  key: g<MiddleMouse>
-  desc: same as <C-MiddleMouse>
-  attestation:
-  - D
   status: unclassified
 - id: nvim.key.normal.g.gRightMouse
   surface: mode_key.normal.g
@@ -4885,6 +4909,22 @@ items:
   tag: o_CTRL-V
   status: targeted
   family: FAM-EDIT-VIM-GRAMMAR
+- id: nvim.key.visual.c_x5cx20c_N
+  surface: mode_key.visual
+  key: CTRL-\ CTRL-N
+  desc: stop Visual mode
+  attestation:
+  - D
+  tag: v_CTRL-\_CTRL-N
+  status: unclassified
+- id: nvim.key.visual.c_x5cx20c_G
+  surface: mode_key.visual
+  key: CTRL-\ CTRL-G
+  desc: go to Normal mode
+  attestation:
+  - D
+  tag: v_CTRL-\_CTRL-G
+  status: unclassified
 - id: nvim.key.visual.c_A
   surface: mode_key.visual
   key: CTRL-A
@@ -5213,6 +5253,14 @@ items:
   - D
   tag: v_ab
   status: unclassified
+- id: nvim.key.visual.al
+  surface: mode_key.visual
+  key: al
+  desc: extend highlighted area to all lines
+  attestation:
+  - D
+  tag: v_al
+  status: unclassified
 - id: nvim.key.visual.ap
   surface: mode_key.visual
   key: ap
@@ -5411,6 +5459,14 @@ items:
   - D
   tag: v_ib
   status: unclassified
+- id: nvim.key.visual.il
+  surface: mode_key.visual
+  key: il
+  desc: select inner line under cursor
+  attestation:
+  - D
+  tag: v_il
+  status: unclassified
 - id: nvim.key.visual.ip
   surface: mode_key.visual
   key: ip
@@ -5535,13 +5591,6 @@ items:
   - D
   tag: v_~
   undoable: true
-  status: unclassified
-- id: nvim.key.cmdline.c_x40
-  surface: mode_key.cmdline
-  key: CTRL-@
-  desc: not used
-  attestation:
-  - D
   status: unclassified
 - id: nvim.key.cmdline.c_A
   surface: mode_key.cmdline
@@ -5703,13 +5752,6 @@ items:
   - D
   tag: c_CTRL-N
   status: unclassified
-- id: nvim.key.cmdline.c_O
-  surface: mode_key.cmdline
-  key: CTRL-O
-  desc: not used
-  attestation:
-  - D
-  status: unclassified
 - id: nvim.key.cmdline.c_P
   surface: mode_key.cmdline
   key: CTRL-P
@@ -5734,12 +5776,21 @@ items:
   - D
   tag: c_CTRL-R
   status: unclassified
-- id: nvim.key.cmdline.c_S
+- id: nvim.key.cmdline.c_Rx20c_Rx20x7bregnamex7d
   surface: mode_key.cmdline
-  key: CTRL-S
-  desc: not used, or used for terminal control flow
+  key: CTRL-R CTRL-R {regname}
+  desc: null
   attestation:
   - D
+  tag: c_CTRL-R_CTRL-R
+  status: unclassified
+- id: nvim.key.cmdline.c_Rx20c_Ox20x7bregnamex7d
+  surface: mode_key.cmdline
+  key: CTRL-R CTRL-O {regname}
+  desc: insert the contents of a register or object under the cursor literally
+  attestation:
+  - D
+  tag: c_CTRL-R_CTRL-O
   status: unclassified
 - id: nvim.key.cmdline.c_T
   surface: mode_key.cmdline
@@ -5773,27 +5824,6 @@ items:
   - D
   tag: c_CTRL-W
   status: unclassified
-- id: nvim.key.cmdline.c_X
-  surface: mode_key.cmdline
-  key: CTRL-X
-  desc: not used (reserved for completion)
-  attestation:
-  - D
-  status: unclassified
-- id: nvim.key.cmdline.c_Y
-  surface: mode_key.cmdline
-  key: CTRL-Y
-  desc: copy (yank) modeless selection
-  attestation:
-  - D
-  status: unclassified
-- id: nvim.key.cmdline.c_Z
-  surface: mode_key.cmdline
-  key: CTRL-Z
-  desc: not used (reserved for suspend)
-  attestation:
-  - D
-  status: unclassified
 - id: nvim.key.cmdline.Esc
   surface: mode_key.cmdline
   key: <Esc>
@@ -5810,34 +5840,29 @@ items:
   - D
   tag: c_CTRL-[
   status: unclassified
-- id: nvim.key.cmdline.c_x5cx20ax20-x20d
+- id: nvim.key.cmdline.c_x5cx20c_N
   surface: mode_key.cmdline
-  key: CTRL-\ a - d
-  desc: reserved for extensions
+  key: CTRL-\ CTRL-N
+  desc: go to Normal mode, abandon command-line
   attestation:
   - D
+  tag: c_CTRL-\_CTRL-N
   status: unclassified
-- id: nvim.key.cmdline.c_x5cx20ex20x7bexprx7dx20replacex20thex20command
+- id: nvim.key.cmdline.c_x5cx20c_G
   surface: mode_key.cmdline
-  key: CTRL-\ e {expr} replace the command line with the result of
-  desc: '{expr}'
+  key: CTRL-\ CTRL-G
+  desc: go to Normal mode, abandon command-line
+  attestation:
+  - D
+  tag: c_CTRL-\_CTRL-G
+  status: unclassified
+- id: nvim.key.cmdline.c_x5cx20ex20x7bexprx7d
+  surface: mode_key.cmdline
+  key: CTRL-\ e {expr}
+  desc: replace the command line with the result of {expr}
   attestation:
   - D
   tag: c_CTRL-\_e
-  status: unclassified
-- id: nvim.key.cmdline.c_x5cx20fx20-x20z
-  surface: mode_key.cmdline
-  key: CTRL-\ f - z
-  desc: reserved for extensions
-  attestation:
-  - D
-  status: unclassified
-- id: nvim.key.cmdline.c_x5cx20others
-  surface: mode_key.cmdline
-  key: CTRL-\ others
-  desc: not used
-  attestation:
-  - D
   status: unclassified
 - id: nvim.key.cmdline.c_x5d
   surface: mode_key.cmdline
@@ -5991,6 +6016,13 @@ items:
   - D
   tag: c_<LeftMouse>
   status: unclassified
+- id: nvim.key.cmdline.c_Y
+  surface: mode_key.cmdline
+  key: CTRL-Y
+  desc: accept selected match and stop completion
+  attestation:
+  - D
+  status: unclassified
 - id: nvim.key.cmdline.other
   surface: mode_key.cmdline
   key: other
@@ -6003,9 +6035,252 @@ items:
   enumerable: false
   reason: 'index.txt states the namespace as a forwarding rule, not a key table: all keys except CTRL-\ go to the job. Enumeration
     is impossible by construction; the policy is the content. Classification must capture it as an unmatched-key policy.'
-  evidence_prose: "In a |terminal| buffer all keys except CTRL-\\ are forwarded to the terminal job.  If CTRL-\\ is pressed,\
-    \ the next key is forwarded unless it is CTRL-N or CTRL-O. Use |CTRL-\\_CTRL-N| to go to Normal mode. Use |t_CTRL-\\_CTRL-O|\
-    \ to execute one normal mode command and then return to terminal mode. You found it, Arthur!\t\t\t\t*holy-grail*"
+  evidence_prose: In a |terminal| buffer all keys except CTRL-\ are forwarded to the terminal job.  If CTRL-\ is pressed,
+    the next key is forwarded unless it is CTRL-N or CTRL-O. Use |CTRL-\_CTRL-N| to go to Normal mode. Use |t_CTRL-\_CTRL-O|
+    to execute one normal mode command and then return to terminal mode.
   attestation:
   - D
   status: unclassified
+- id: nvim.key.cmdline.c_O
+  surface: mode_key.cmdline
+  key: CTRL-O
+  desc: not used
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.cmdline.c_S
+  surface: mode_key.cmdline
+  key: CTRL-S
+  desc: not used, or used for terminal control flow
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.cmdline.c_X
+  surface: mode_key.cmdline
+  key: CTRL-X
+  desc: not used (reserved for completion)
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.cmdline.c_Z
+  surface: mode_key.cmdline
+  key: CTRL-Z
+  desc: not used (reserved for suspend)
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.cmdline.c_x40
+  surface: mode_key.cmdline
+  key: CTRL-@
+  desc: not used
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.cmdline.c_x5cx20ax20-x20d
+  surface: mode_key.cmdline
+  key: CTRL-\ a - d
+  desc: reserved for extensions
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.cmdline.c_x5cx20ex20x7bexprx7dx20replacex20thex20command
+  surface: mode_key.cmdline
+  key: CTRL-\ e {expr} replace the command line with the result of
+  desc: '{expr}'
+  attestation:
+  - D
+  tag: c_CTRL-\_e
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.cmdline.c_x5cx20fx20-x20z
+  surface: mode_key.cmdline
+  key: CTRL-\ f - z
+  desc: reserved for extensions
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.cmdline.c_x5cx20others
+  surface: mode_key.cmdline
+  key: CTRL-\ others
+  desc: not used
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.insert.Metax20charactersx20x280x80x20tox200xffx2cx20128
+  surface: mode_key.insert
+  key: Meta characters (0x80 to 0xff, 128 to 255)
+  desc: not used
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.insert.Spacex20tox20x27x7ex27
+  surface: mode_key.insert
+  key: <Space> to '~'
+  desc: not used, except '0' and '^' followed by CTRL-D
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.insert.c_F
+  surface: mode_key.insert
+  key: CTRL-F
+  desc: not used (but by default it's in 'cinkeys' to re-indent the current line)
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.insert.c_L
+  surface: mode_key.insert
+  key: CTRL-L
+  desc: insert one character from the current match
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.insert.c_S
+  surface: mode_key.insert
+  key: CTRL-S
+  desc: not used or used for terminal control flow
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.insert.c_x5cx20ax20-x20z
+  surface: mode_key.insert
+  key: CTRL-\ a - z
+  desc: reserved for extensions
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.insert.c_x5cx20others
+  surface: mode_key.insert
+  key: CTRL-\ others
+  desc: not used
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.insert.other
+  surface: mode_key.insert
+  key: other
+  desc: stop completion and insert the typed character
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.normal.c_K
+  surface: mode_key.normal
+  key: CTRL-K
+  desc: not used
+  attestation:
+  - D
+  status: unsupported
+  upstream_gone: true
+- id: nvim.key.normal.c_Q
+  surface: mode_key.normal
+  key: CTRL-Q
+  desc: not used, or used for terminal control flow
+  attestation:
+  - D
+  status: unsupported
+  upstream_gone: true
+- id: nvim.key.normal.c_S
+  surface: mode_key.normal
+  key: CTRL-S
+  desc: not used, or used for terminal control flow
+  attestation:
+  - D
+  status: unsupported
+  upstream_gone: true
+- id: nvim.key.normal.c__
+  surface: mode_key.normal
+  key: CTRL-_
+  desc: not used
+  attestation:
+  - D
+  status: unsupported
+  upstream_gone: true
+- id: nvim.key.normal.c_x40
+  surface: mode_key.normal
+  key: CTRL-@
+  desc: not used
+  attestation:
+  - D
+  status: unsupported
+  upstream_gone: true
+- id: nvim.key.normal.c_x5bx20Esc
+  surface: mode_key.normal
+  key: CTRL-[ <Esc>
+  desc: not used
+  attestation:
+  - D
+  status: unsupported
+  upstream_gone: true
+- id: nvim.key.normal.c_x5cx20ax20-x20z
+  surface: mode_key.normal
+  key: CTRL-\ a - z
+  desc: reserved for extensions
+  attestation:
+  - D
+  status: unsupported
+  upstream_gone: true
+- id: nvim.key.normal.c_x5cx20others
+  surface: mode_key.normal
+  key: CTRL-\ others
+  desc: not used
+  attestation:
+  - D
+  status: unsupported
+  upstream_gone: true
+- id: nvim.key.normal.g.gMiddleMouse
+  surface: mode_key.normal.g
+  key: g<MiddleMouse>
+  desc: same as <C-MiddleMouse>
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.normal.g.gQ
+  surface: mode_key.normal.g
+  key: gQ
+  desc: switch to "Ex" mode with Vim editing
+  attestation:
+  - D
+  tag: gQ
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.normal.qx3a
+  surface: mode_key.normal
+  key: 'q:'
+  desc: 'edit : command-line in command-line window'
+  attestation:
+  - D
+  tag: 'q:'
+  status: deferred
+  upstream_gone: true
+- id: nvim.key.normal.window.c_Wx20c_G
+  surface: mode_key.normal.window
+  key: CTRL-W CTRL-G
+  desc: same as "CTRL-W g .."
+  attestation:
+  - D
+  status: unclassified
+  upstream_gone: true
+- id: nvim.key.normal.x5c
+  surface: mode_key.normal
+  key: \
+  desc: not used
+  attestation:
+  - D
+  status: unsupported
+  upstream_gone: true

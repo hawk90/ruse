@@ -26,8 +26,8 @@ install_pin = _load("install_pin")
 class InstallPinTest(unittest.TestCase):
     def test_both_oracles_are_pinned_to_their_version(self):
         nvim = install_pin.pin("neovim")
-        self.assertEqual(nvim["ORACLE_VERSION"], "v0.12.7")
-        self.assertIn("/v0.12.7/", nvim["ORACLE_URL"])
+        self.assertEqual(nvim["ORACLE_VERSION"], "v0.13.0")
+        self.assertIn("/v0.13.0/", nvim["ORACLE_URL"])
         emacs = install_pin.pin("emacs")
         self.assertEqual(emacs["ORACLE_VERSION"], "31.1")
         self.assertTrue(emacs["ORACLE_URL"].endswith("emacs-31.1.tar.xz"))
@@ -38,8 +38,8 @@ class InstallPinTest(unittest.TestCase):
         # #2208: a developer's machine installs the same release for its own platform.
         for suffix in ("macos_arm64", "macos_x86_64"):
             p = install_pin.pin("neovim", suffix)
-            self.assertEqual(p["ORACLE_VERSION"], "v0.12.7")
-            self.assertIn(f"/v0.12.7/nvim-{suffix.replace('_', '-', 1)}.tar.gz", p["ORACLE_URL"])
+            self.assertEqual(p["ORACLE_VERSION"], "v0.13.0")
+            self.assertIn(f"/v0.13.0/nvim-{suffix.replace('_', '-', 1)}.tar.gz", p["ORACLE_URL"])
             self.assertRegex(p["ORACLE_SHA256"], r"^[0-9a-f]{64}$")
 
     def test_the_oracle_runs_the_side_by_side_install_before_path(self):

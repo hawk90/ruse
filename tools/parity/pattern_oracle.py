@@ -310,7 +310,8 @@ CASES: list[str | tuple[str, str | list[str], str, str]] = [
     (r"\u", "a", "ic", ""),
     (r"[A-Z]", "a", "ic", ""),
     # Vim never case-folds a class atom or a recognised class spelling, so no Unicode fold sneaks in
-    # (U+212A KELVIN SIGN folds to k, U+017F LONG S to s); other collections fold like literals.
+    # (U+212A KELVIN SIGN folds to k, U+017F LONG S to s); other collections fold like literals. nvim 0.13
+    # folds the two into the ranges marked known(2332), as `k`/`[k]` already did; ruse adopts that (D-088).
     (r"\a", "K", "ic", ""),
     (r"\w", "ſ", "ic", ""),
     (r"\W", "K", "ic", ""),
@@ -322,15 +323,15 @@ CASES: list[str | tuple[str, str | list[str], str, str]] = [
     (r"k", "K", "ic", ""),
     (r"[k]", "K", "ic", ""),
     (r"[s]", "ſ", "ic", ""),
-    (r"[a-z]", "K", "ic", ""),
+    (r"[a-z]", "K", "ic", known(2332)),
     (r"[a-z]", "K", "ic", ""),
     (r"[a-z]", "K", "", ""),
     (r"[A-Z]", "k", "ic", ""),
-    (r"[^a-z]", "K", "ic", ""),
+    (r"[^a-z]", "K", "ic", known(2332)),
     (r"[^a-z]", "K", "ic", ""),
-    (r"[a-zA-Z]", "K", "ic", ""),
-    (r"[A-Za-z_]", "K", "ic", ""),
-    (r"[a-zA-Z0-9_]", "ſ", "ic", ""),
+    (r"[a-zA-Z]", "K", "ic", known(2332)),
+    (r"[A-Za-z_]", "K", "ic", known(2332)),
+    (r"[a-zA-Z0-9_]", "ſ", "ic", known(2332)),
     (r"[0-9a-fA-F]", "K", "ic", ""),
     (r"[a-z_]", "K", "ic", ""),
     (r"[a-z0-9]", "K", "ic", ""),

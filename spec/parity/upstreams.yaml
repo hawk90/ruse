@@ -79,8 +79,8 @@ source_of_record:
 upstreams:
   neovim:
     repo: https://github.com/neovim/neovim.git
-    revision: 96097f57c767ade032da024a1be55686e8c4badd   # v0.12.7
-    version_label: v0.12.7
+    revision: 16d7f0183c8213197910de9c444f7e918d30cf30   # v0.13.0
+    version_label: v0.13.0
     role: primary            # ruse's editing-language reference; Vim is derived as a computed delta
     census_scope:
       include:
@@ -250,19 +250,19 @@ upstreams:
 oracles:
   neovim:
     binary: nvim
-    invoke: "nvim --headless -u NONE -i NONE -S <script>"
+    invoke: "RUSE_ORACLE_PROBE=<script> nvim --headless -u NONE -i NONE -n -V1 -c \"lua dofile(os.getenv('RUSE_ORACLE_PROBE'))\" -c 'qa!'"   # not -l (#2332)
     # The binary the scheduled recapture installs (.github/workflows/oracle.yml, #904): the official release
     # tarball of version_label, checked against this sha256 (the release's own published digest) before use.
-    install_url: https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-linux-x86_64.tar.gz
-    install_sha256: bb488a65a18b75c4bf35f128ac91b962eab845ba0e89685f33609b70f6090a12
+    install_url: https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-linux-x86_64.tar.gz
+    install_sha256: c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
     # The same release for a developer's machine, installed side by side with whatever nvim is on PATH
     # (#2208): `python3 tools/parity/install_pin.py neovim --install` puts it in
     # ${XDG_CACHE_HOME:-~/.cache}/ruse-dev/parity/nvim-<version_label>/, where the oracle tools look before
     # PATH. Linux x86_64 uses install_url above. Each sha256 is the release's own published digest.
-    install_url_macos_arm64: https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-macos-arm64.tar.gz
-    install_sha256_macos_arm64: 465d836c7a5bf950f026c4f2debc4764f5699a26e56f431da098bcbbfeab2c70
-    install_url_macos_x86_64: https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-macos-x86_64.tar.gz
-    install_sha256_macos_x86_64: 1a50e1483158dd5a12e7ebdbdef194848950e25589e948ddfa00ec02fd49c7b5
+    install_url_macos_arm64: https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-macos-arm64.tar.gz
+    install_sha256_macos_arm64: e7370c530d093f0e3091fb49a0251f541bfa2dcadc09f39acc78521e0f011c47
+    install_url_macos_x86_64: https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-macos-x86_64.tar.gz
+    install_sha256_macos_x86_64: 3762e9267659514fd361f3bed754be47ac28b416c4fa83098c88ff2a286eee79
     status: usable
     observable: [text, cursor, mode, selection, registers, register_type, marks, undo_tree, errmsg, jumplist]
   vim:
