@@ -94,7 +94,10 @@ fn wq_stays_open_when_the_write_fails() {
     let _unlock = Unlock(&locked);
 
     let mut ed = Editor::start(&dir, &[std::path::Path::new("locked/f.txt")]);
-    ed.keys_then_wait_for(&format!("inew {ESC}:wq\r"), "write failed");
+    ed.keys_then_wait_for(
+        &format!("inew {ESC}:wq\r"),
+        "E212: Can't open file for writing: permission denied",
+    );
     assert!(ed.is_running(), ":wq must not exit after a failed write");
     drop(ed);
     assert!(!file.exists());
@@ -458,7 +461,13 @@ fn a_failed_wait_reports_time_bytes_status_and_screen() {
     let err = std::thread::spawn(move || ed.wait_for("never drawn"))
         .join()
         .expect_err("the text never appears");
-    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    // A wait on a live child that never draws the text gives up only at the hang guard; half of it
+    // separates "failed at once" from "waited it out" at any load (#2297).
+    assert!(
+        started.elapsed() < support::HANG_GUARD / 2,
+        "the wait on an exited child took {:?}",
+        started.elapsed()
+    );
     let msg = err.downcast_ref::<String>().expect("a formatted message");
     assert!(
         msg.contains("no \"never drawn\" on screen: after "),
@@ -483,13 +492,22 @@ fn no_color_keeps_the_visual_selection_reversed() {
     ed.settle();
     let mark = ed.mark();
     ed.keys("v$");
-    ed.settle();
+    // Wait for the selection itself, not a quiet period: on a loaded machine the editor can go quiet
+    // for longer than the settle window before it draws the redraw (#2196). The first frame can also
+    // land after `mark`, writing the rest of row 1 unreversed (`n`); only the selection's own cells and
+    // the absence of any other reversed cell matter.
+    let selected = |row1: &str| {
+        row1.chars().take(12).all(|c| c == 'R') && !row1.chars().skip(12).any(|c| c == 'R')
+    };
+    // Bounded by the hang guard: a 10 s bound expired under load with nothing yet drawn (#2297).
+    support::wait_until(support::HANG_GUARD, || {
+        selected(&reverse_on_row1(&ed.screen_bytes()[mark..]))
+    });
     let all = ed.screen_bytes();
     let row1 = reverse_on_row1(&all[mark..]);
-    assert_eq!(
-        row1.trim_end_matches('-'),
-        "RRRRRRRRRRRR",
-        "every cell of `fn main() {{}}` is written reversed: {:?}",
+    assert!(
+        selected(&row1),
+        "every cell of `fn main() {{}}` and no other is written reversed: {row1:?} from {:?}",
         &all[mark..]
     );
     assert!(

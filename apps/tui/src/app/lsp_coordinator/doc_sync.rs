@@ -1,0 +1,335 @@
+//! The text sync of each open document to its server (RFC-0044, D-085): the last-sent text per (document,
+//! client), the choice between a ranged change and full text, the in-session heal, and its counters.
+//!
+//! A document's entry records the text its server holds (`sent`) and for which client instance. On a change
+//! of `(revision, 'endofline')` the views are diffed into one ranged change, or the text goes whole (built by
+//! the writer thread, never here) when the server did not announce incremental sync, the kill-switch
+//! `RUSE_LSP_SYNC=full` is set, there is no last-sent text, the text may hold a lone `\r`, the heal is due, or
+//! the change inserts at least half the text.
+
+use ruse_core::{DocumentId, DocumentSnapshot, Revision, Workspace};
+
+use super::LspCoordinator;
+use crate::lsp::sync::{self, Change, CrFlag, Offer, Reason, SyncKind, HEAL_EVERY};
+
+/// The text a server holds for a document: the snapshot it was sent from and its `'endofline'`, whether it
+/// holds a lone `\r` (shared with a deferred item still queued), and the ranged changes since the last full
+/// text (R1).
+pub(super) struct SentText {
+    pub(super) snap: DocumentSnapshot,
+    pub(super) eol: bool,
+    pub(super) lone_cr: CrFlag,
+    pub(super) ranged_since_full: u32,
+    /// The text went as a `didOpen`, which is never replaced in the queue: while its flag is unknown, the
+    /// loop scans it once rather than send full text behind it.
+    pub(super) opened: bool,
+}
+
+/// One document opened to a server.
+pub(super) struct LspDoc {
+    pub(super) uri: String,
+    /// The version last sent.
+    pub(super) version: i64,
+    /// The revision last synced: a request's reply is stamped with it (D-080).
+    pub(super) rev: Revision,
+    /// `'endofline'` as last synced.
+    pub(super) eol: bool,
+    /// The server key and the client instance the document was opened to (5b).
+    pub(super) server: &'static str,
+    pub(super) client_gen: u64,
+    /// The document's save count as last seen; a change sets `heal_due` (R7).
+    pub(super) saves: u64,
+    pub(super) heal_due: bool,
+    pub(super) sent: Option<SentText>,
+    /// The reasons already logged as `lsp.sync_full` for this document.
+    logged: u8,
+}
+
+impl LspDoc {
+    pub(super) fn new(
+        uri: String,
+        rev: Revision,
+        eol: bool,
+        server: &'static str,
+        client_gen: u64,
+        saves: u64,
+        sent: Option<SentText>,
+    ) -> LspDoc {
+        LspDoc {
+            uri,
+            version: 1,
+            rev,
+            eol,
+            server,
+            client_gen,
+            saves,
+            heal_due: false,
+            sent,
+            logged: 0,
+        }
+    }
+}
+
+impl LspDoc {
+    /// An entry for a test that stands a document up as opened (no client instance, no last-sent text).
+    #[cfg(test)]
+    pub(super) fn opened(uri: &str, version: i64, rev: Revision) -> LspDoc {
+        let mut d = LspDoc::new(uri.to_string(), rev, true, "rust-analyzer", 0, 0, None);
+        d.version = version;
+        d
+    }
+}
+
+/// What a sync sends.
+enum Plan {
+    /// Nothing: the views are equal.
+    Same,
+    Full(Reason),
+    Range(Change),
+}
+
+/// Whether `RUSE_LSP_SYNC=full` is set (read once, at startup).
+pub(super) fn kill_switch_from_env() -> bool {
+    std::env::var_os("RUSE_LSP_SYNC").is_some_and(|v| v == "full")
+}
+
+impl LspCoordinator {
+    /// The per-pass bookkeeping before the sync (R5, R7): a document saved since the last pass is due a
+    /// heal, and a document other than the focused one whose text moved since it was last sent drops that
+    /// text (its next sync sends full text), so an unfocused edit pins nothing.
+    pub(super) fn note_documents(&mut self, ws: &Workspace, focused: DocumentId) {
+        for (id, d) in &mut self.lsp_docs {
+            let Some(doc) = ws.document(*id) else {
+                continue;
+            };
+            if doc.saves() != d.saves {
+                d.saves = doc.saves();
+                d.heal_due = true;
+            }
+            if *id != focused
+                && d.sent
+                    .as_ref()
+                    .is_some_and(|s| s.snap.revision() != doc.revision())
+            {
+                d.sent = None;
+            }
+        }
+    }
+
+    /// Sync document `id`, already open to its server, to `snap` with `'endofline'` `eol` (R1). Nothing is
+    /// built while the client cannot answer or is another instance than the one the document was opened
+    /// to; nothing is sent before `initialize` is answered (2b-ii: `rev` stays, so the change goes once it
+    /// is); otherwise a change of `(revision, eol)`, or a due heal, is sent.
+    pub(super) fn sync_doc(&mut self, id: DocumentId, snap: &DocumentSnapshot, eol: bool) {
+        let kill_switch = self.sync_full;
+        let Some(d) = self.lsp_docs.get_mut(&id) else {
+            return;
+        };
+        let Some(client) = self.lsp.get_mut(d.server) else {
+            return;
+        };
+        if !client.answers() || client.generation() != d.client_gen || !client.ready() {
+            return;
+        }
+        let moved = (d.rev, d.eol) != (snap.revision(), eol);
+        // A `didOpen` still queued (not yet scanned by the writer) is never replaced, so a full text would
+        // only queue behind it: scan its text here, once, so the change can go ranged (a refinement of
+        // RFC-0044 § 2c; one byte pass).
+        if moved {
+            if let Some(sent) = d
+                .sent
+                .as_ref()
+                .filter(|s| s.opened && s.lone_cr.lone().is_none())
+            {
+                sent.lone_cr
+                    .publish(sync::has_lone_cr(sync::view(sent.snap.bytes(), sent.eol)));
+            }
+        }
+        let ranged = d.sent.as_ref().map_or(0, |s| s.ranged_since_full);
+        let heal = (d.heal_due && ranged > 0) || (moved && ranged >= HEAL_EVERY);
+        d.heal_due = false;
+        if !moved && !heal {
+            return;
+        }
+        let full = if client.sync_kind() != SyncKind::Incremental {
+            Some(Reason::Kind)
+        } else if kill_switch {
+            Some(Reason::KillSwitch)
+        } else if d.sent.is_none() {
+            Some(Reason::NoSent)
+        } else if let Some(lone) = d
+            .sent
+            .as_ref()
+            .map(|s| s.lone_cr.lone())
+            .filter(|l| *l != Some(false))
+        {
+            // Unknown: the full text last sent is still queued (the writer scans it at pop), and this
+            // one only replaces it.
+            Some(if lone.is_some() {
+                Reason::LoneCr
+            } else {
+                Reason::PendingScan
+            })
+        } else if heal {
+            Some(Reason::Heal)
+        } else {
+            None
+        };
+        let plan = match (full, &d.sent) {
+            (None, Some(sent)) => {
+                let old = sync::view(sent.snap.bytes(), sent.eol);
+                let new = sync::view(snap.bytes(), eol);
+                match sync::span(old, new) {
+                    // The same text under a new revision (an undo back to the text sent): nothing to send.
+                    None => Plan::Same,
+                    Some(s) if s.inserted() > 0 && 2 * s.inserted() >= new.len() => {
+                        Plan::Full(Reason::WideSpan)
+                    }
+                    Some(s) if sync::span_lone_cr(old, new, s) => Plan::Full(Reason::LoneCr),
+                    Some(s) => {
+                        let start = sync::lsp_pos(&sent.snap, s.a);
+                        let end = sync::lsp_pos(&sent.snap, s.old_end);
+                        let text = String::from_utf8_lossy(&new[s.a..s.new_end]).into_owned();
+                        #[cfg(debug_assertions)]
+                        if !sync::self_check(old, new, start, end, &text) {
+                            crate::log::lsp_sync_mismatch(d.server);
+                            #[cfg(test)]
+                            panic!("lsp.sync_mismatch: {start:?}..{end:?} {text:?}");
+                        }
+                        Plan::Range(Change::Range {
+                            start,
+                            end,
+                            text,
+                            snap: snap.clone(),
+                            eol,
+                        })
+                    }
+                }
+            }
+            (reason, _) => Plan::Full(reason.unwrap_or(Reason::NoSent)),
+        };
+        let (change, reason) = match plan {
+            Plan::Same => {
+                d.rev = snap.revision();
+                d.eol = eol;
+                if let Some(sent) = d.sent.as_mut() {
+                    sent.snap = snap.clone();
+                    sent.eol = eol;
+                }
+                return;
+            }
+            Plan::Range(range) => (range, None),
+            Plan::Full(reason) => (
+                Change::Full {
+                    snap: snap.clone(),
+                    eol,
+                },
+                Some(reason),
+            ),
+        };
+        #[cfg(test)]
+        {
+            self.text_builds += 1;
+        }
+        let offer = client.did_change(&d.uri, d.version + 1, change);
+        // A refusal leaves the entry as it was: nothing was sent (5b).
+        if !matches!(offer, Offer::Refused) {
+            d.version += 1;
+            d.rev = snap.revision();
+            d.eol = eol;
+        }
+        let stats = &mut client.stats;
+        match offer {
+            Offer::Refused => {}
+            Offer::Ranged => {
+                let since = d.sent.as_ref().map_or(0, |s| s.ranged_since_full);
+                d.sent = Some(SentText {
+                    snap: snap.clone(),
+                    eol,
+                    lone_cr: CrFlag::known(false),
+                    ranged_since_full: since + 1,
+                    opened: false,
+                });
+            }
+            Offer::Full { cr, collapsed } => {
+                let reason = if collapsed {
+                    Reason::QueuedCap
+                } else {
+                    reason.unwrap_or(Reason::NoSent)
+                };
+                stats.full[reason.index()] += 1;
+                let bit = 1u8 << reason.index();
+                if d.logged & bit == 0 {
+                    d.logged |= bit;
+                    crate::log::lsp_sync_full(d.server, reason.name());
+                }
+                d.sent = Some(SentText {
+                    snap: snap.clone(),
+                    eol,
+                    lone_cr: cr,
+                    ranged_since_full: 0,
+                    opened: false,
+                });
+            }
+        }
+    }
+
+    /// The count heal before a request (R7): once 500 ranged changes went since the last full text, the
+    /// text the server should already hold (`sent`) is sent whole at the next version before a request
+    /// about document `id` goes to `key`, so the request's positions are computed on healed text. The
+    /// revision the request is stamped with does not move. Nothing is sent while the client is not ready or
+    /// cannot answer.
+    pub(super) fn heal_before_request(&mut self, key: &str, id: DocumentId) {
+        let Some(d) = self.lsp_docs.get_mut(&id).filter(|d| d.server == key) else {
+            return;
+        };
+        let Some(sent) = d
+            .sent
+            .as_mut()
+            .filter(|s| s.ranged_since_full >= HEAL_EVERY)
+        else {
+            return;
+        };
+        let Some(client) = self.lsp.get_mut(key) else {
+            return;
+        };
+        if !client.answers() || !client.ready() || client.generation() != d.client_gen {
+            return;
+        }
+        let change = Change::Full {
+            snap: sent.snap.clone(),
+            eol: sent.eol,
+        };
+        if let Offer::Full { cr, .. } = client.did_change(&d.uri, d.version + 1, change) {
+            d.version += 1;
+            client.stats.full[Reason::Heal.index()] += 1;
+            sent.lone_cr = cr;
+            sent.ranged_since_full = 0;
+            sent.opened = false;
+        }
+    }
+
+    /// `:checkhealth`'s sync rows: per started server, how it takes `didChange` and the counters.
+    pub(crate) fn sync_health(&self) -> Vec<crate::health::LspSync> {
+        let mut rows: Vec<crate::health::LspSync> = self
+            .lsp
+            .iter()
+            .map(|(key, c)| {
+                let (built, bytes, pinned) = c.writer_stats();
+                crate::health::LspSync {
+                    server: key.clone(),
+                    kind: c.sync_kind(),
+                    kill_switch: self.sync_full,
+                    stats: c.stats,
+                    built: (built, bytes),
+                    pinned,
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| a.server.cmp(&b.server));
+        rows
+    }
+}
+
+#[cfg(test)]
+mod tests;

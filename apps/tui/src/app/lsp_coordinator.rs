@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use ruse_core::{
     BytePos, DocumentId, ExCmd, ExOutcome, Freshness, FreshnessCounts, Lag, Latest, Revision,
@@ -24,6 +25,7 @@ use crate::lsp::{self, Diag, LspClient};
 mod completion;
 mod deferred;
 mod diagnostics;
+mod doc_sync;
 mod ex_requests;
 mod navigation;
 mod sync_poll;
@@ -122,6 +124,25 @@ impl LspKind {
         }
     }
 
+    /// How long a request of this kind may stay pending before it is retired and reported
+    /// (`lsp.request_timeout`, #2010), declared for every kind (no wildcard). Only a command the user ran
+    /// has one: while it is pending a server `workspace/applyEdit` is accepted (#1937), so a server that
+    /// never replies must not keep that window open. The other kinds' replies are only shown or applied
+    /// by their own freshness checks, and a newer request supersedes them.
+    fn deadline(self) -> Option<Duration> {
+        match self {
+            LspKind::ExecuteCommand => Some(EXECUTE_COMMAND_DEADLINE),
+            LspKind::Hover
+            | LspKind::Goto { .. }
+            | LspKind::Format
+            | LspKind::Rename
+            | LspKind::Completion
+            | LspKind::References
+            | LspKind::CodeAction
+            | LspKind::Resolve(_) => None,
+        }
+    }
+
     /// The consumer's name in the counters and the log.
     fn consumer(self) -> &'static str {
         match self {
@@ -138,14 +159,22 @@ impl LspKind {
     }
 }
 
+/// How long a `workspace/executeCommand` the user ran waits for its reply (#2010). Unmeasured: nvim and
+/// VS Code have neither the edit gate (#1937) nor a timeout, and a slow `go mod`, a cold tsserver or a
+/// jdtls import can take tens of seconds; any finite bound ends the window that never closed. Revisit on
+/// the first report (RFC-0038's budget table).
+const EXECUTE_COMMAND_DEADLINE: Duration = Duration::from_secs(120);
+
 /// A sent request awaiting its response: what it was for, the document state it was computed against (the
-/// buffer and its revision), and its place in the order requests were sent.
+/// buffer and its revision), its place in the order requests were sent, and when it is retired unanswered
+/// ([`LspKind::deadline`]).
 #[derive(Clone, Copy)]
 struct Pending {
     kind: LspKind,
     doc: DocumentId,
     base: Revision,
     seq: u64,
+    deadline: Option<Instant>,
 }
 
 /// One kind of reply as a consumer of the freshness rule: the newest reply it took, and its counts.
@@ -203,7 +232,14 @@ pub(crate) struct LspCoordinator {
     /// One client per server (keyed by server command); the buffers opened into them; the servers already
     /// tried to spawn (so a missing binary is not retried each frame); the normalized diagnostics.
     lsp: HashMap<String, LspClient>,
-    lsp_docs: HashMap<DocumentId, (String, i64, Revision)>, // id → (uri, version, rev)
+    /// The documents opened to a server, with the text each server holds (RFC-0044).
+    lsp_docs: HashMap<DocumentId, doc_sync::LspDoc>,
+    /// `RUSE_LSP_SYNC=full`, read at startup: every `didChange` carries the whole text (RFC-0044).
+    sync_full: bool,
+    /// The `didOpen` items and `didChange`s made (a test counts that nothing is built for a client that
+    /// cannot answer).
+    #[cfg(test)]
+    text_builds: u64,
     lsp_tried: HashSet<String>,
     diagnostics: HashMap<DocumentId, Vec<Diag>>,
     /// The publishes that replaced a buffer's diagnostics (inventory row C6: nothing looks them up, each
@@ -249,7 +285,7 @@ pub(crate) struct LspCoordinator {
     /// Per reply kind ([`LspKind::consumer`]), the newest reply taken and the freshness counts (D-080).
     consumers: HashMap<&'static str, Consumer>,
     /// The requests in flight as scheduler tasks (RFC-0038 slice 2): opened when sent, ended by their
-    /// reply, cancelled when their buffer is wiped.
+    /// reply, cancelled when their buffer is wiped or their server can no longer answer (#2213).
     tasks: crate::sched::Tasks,
 }
 
@@ -268,6 +304,9 @@ impl LspCoordinator {
             env_reports: std::collections::BTreeMap::new(),
             lsp: HashMap::new(),
             lsp_docs: HashMap::new(),
+            sync_full: doc_sync::kill_switch_from_env(),
+            #[cfg(test)]
+            text_builds: 0,
             lsp_tried: HashSet::new(),
             diagnostics: HashMap::new(),
             diagnostics_counts: crate::cache::Counters::default(),
@@ -427,13 +466,13 @@ impl LspCoordinator {
             .and_then(|e| e.to_str())
             .and_then(lsp::server_for_ext)
             .map(|(k, _, _)| k)?;
-        let uri = self.lsp_docs.get(&bid).map(|(u, _, _)| u.clone())?;
+        let uri = self.lsp_docs.get(&bid).map(|d| d.uri.clone())?;
         Some((key, uri))
     }
 
     /// Send a request about buffer `doc` to `key`'s client and record its pending kind with the revision of
     /// `doc` the server last saw (the state the reply is computed against); returns the request id (or
-    /// `None` if the client is gone).
+    /// `None` if the client is gone or did not send it).
     fn send(
         &mut self,
         key: &str,
@@ -442,10 +481,7 @@ impl LspCoordinator {
         kind: LspKind,
         doc: DocumentId,
     ) -> Option<i64> {
-        let base = self
-            .lsp_docs
-            .get(&doc)
-            .map_or(Revision::ZERO, |(_, _, rev)| *rev);
+        let base = self.lsp_docs.get(&doc).map_or(Revision::ZERO, |d| d.rev);
         self.send_at(key, method, params, kind, doc, base)
     }
 
@@ -460,8 +496,11 @@ impl LspCoordinator {
         doc: DocumentId,
         base: Revision,
     ) -> Option<i64> {
+        // R7: past 500 ranged changes, the server's copy is healed before a request about the document.
+        self.heal_before_request(key, doc);
         let client = self.lsp.get_mut(key)?;
-        let rid = client.request(method, params);
+        // A request the client did not send gets no reply: it is neither pending nor a task (#2248).
+        let rid = client.request(method, params)?;
         self.seq += 1;
         let seq = self.seq;
         self.pending.insert(
@@ -471,6 +510,7 @@ impl LspCoordinator {
                 doc,
                 base,
                 seq,
+                deadline: kind.deadline().map(|d| Instant::now() + d),
             },
         );
         self.open_task(key, rid, method, doc, base);
@@ -1006,11 +1046,7 @@ mod tests {
         c.lsp.insert("rust-analyzer".to_string(), client);
         c.lsp_docs.insert(
             ws.focused_buffer(),
-            (
-                "file:///nonexistent-ruse-omni/src/main.rs".to_string(),
-                1,
-                rev,
-            ),
+            doc_sync::LspDoc::opened("file:///nonexistent-ruse-omni/src/main.rs", 1, rev),
         );
         assert!(
             !omni(&mut c, ctrl('x'), false, false),
@@ -1291,10 +1327,14 @@ mod tests {
         let uri_b = lsp::path_to_uri(&path_b);
         let mut c = LspCoordinator::new(root.to_path_buf(), true);
         // The versions last sent: A at 3, B at 2, each at the buffer's current revision.
-        c.lsp_docs
-            .insert(a, (uri_a.clone(), 3, ws.document(a).unwrap().revision()));
-        c.lsp_docs
-            .insert(b, (uri_b.clone(), 2, ws.document(b).unwrap().revision()));
+        c.lsp_docs.insert(
+            a,
+            doc_sync::LspDoc::opened(&uri_a, 3, ws.document(a).unwrap().revision()),
+        );
+        c.lsp_docs.insert(
+            b,
+            doc_sync::LspDoc::opened(&uri_b, 2, ws.document(b).unwrap().revision()),
+        );
         let target = |uri: &str, version| lsp::protocol::EditTarget {
             uri: uri.to_string(),
             version: Some(version),
@@ -1490,6 +1530,7 @@ mod tests {
                     doc: origin.doc,
                     base: origin.base,
                     seq: 0,
+                    deadline: None,
                 },
             );
         };
@@ -1543,6 +1584,205 @@ mod tests {
         let mut ws = ws;
         let status = apply(&mut c, &mut ws, &mut Files::new());
         assert!(status.contains("declined a server edit"), "{status}");
+    }
+
+    /// #2010: a command the user ran solicits a server edit only until its deadline. Before it, an
+    /// applyEdit answers the user; at it, the command is retired unanswered (its task cancelled) and the
+    /// user is told, with code `lsp.request_timeout`; after it, an applyEdit is declined, and a late reply
+    /// (a result or an error) finds nothing pending and changes nothing. Time is given, never waited for.
+    #[test]
+    fn a_command_past_its_deadline_is_retired_and_solicits_no_edit() {
+        let ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let focus = (doc, None);
+        let apply_edit = (json!("s1"), json!({"edit": {"changes": {}}}));
+        let ingest = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
+            let mut status = Status::default();
+            let mut drained = sync_poll::Drained::default();
+            c.ingest(&ws, "fake", polled, focus, &mut status, &mut drained);
+            status
+        };
+        let edit_solicited = |c: &mut LspCoordinator| {
+            let polled = crate::lsp::client::Polled {
+                apply_edits: vec![apply_edit.clone()],
+                ..Default::default()
+            };
+            ingest(c, polled);
+            c.pending_server_edits
+                .pop()
+                .expect("the applyEdit is stashed")
+                .solicited
+        };
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        pend(&mut c, &ws, 7, LspKind::ExecuteCommand, doc);
+        let base = ws.document(doc).unwrap().revision();
+        c.open_task("fake", 7, "workspace/executeCommand", doc, base);
+        let deadline = c.pending[&("fake".to_string(), 7)]
+            .deadline
+            .expect("a command has a deadline");
+
+        // Within the window: nothing expires, and the edit answers the user.
+        let mut status = Status::default();
+        c.expire(deadline - Duration::from_millis(1), &mut status);
+        assert_eq!(status.text(), "");
+        assert_eq!(c.pending.len(), 1);
+        assert!(edit_solicited(&mut c), "within the deadline: solicited");
+
+        // At the deadline: retired, its task cancelled, and the user told with the stable code.
+        c.expire(deadline, &mut status);
+        assert!(c.pending.is_empty(), "the deadline retired the command");
+        assert_eq!(c.tasks.running().count(), 0);
+        assert_eq!(c.tasks.ended(), (0, 1), "cancelled, not finished");
+        assert_eq!(
+            status.text(),
+            "command timed out: no reply from fake in 120 s; a later edit from it is declined"
+        );
+        assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_TIMEOUT));
+        assert_eq!(
+            status.history().codes(),
+            vec![Some(crate::codes::LSP_REQUEST_TIMEOUT)]
+        );
+        c.expire(deadline + Duration::from_secs(60), &mut status);
+        assert_eq!(status.history().codes().len(), 1, "reported once");
+
+        // After it: an applyEdit is unsolicited, and declined when applied.
+        let later = edit_solicited(&mut c);
+        assert!(!later, "after the deadline: unsolicited");
+        c.pending_server_edits.push(ServerEdit {
+            key: "fake".into(),
+            reply_id: json!("s2"),
+            edit: Vec::new(),
+            solicited: later,
+        });
+        let mut ws2 = Workspace::new(&b"let x = 1;\n"[..]);
+        let status = apply(&mut c, &mut ws2, &mut Files::new());
+        assert!(status.contains("declined a server edit"), "{status}");
+
+        // A late reply, then a late error reply: nothing pending, nothing reported, nothing ends twice.
+        let polled = crate::lsp::client::Polled {
+            responses: vec![(7, Value::Null)],
+            ..Default::default()
+        };
+        assert_eq!(ingest(&mut c, polled).text(), "");
+        let polled = crate::lsp::client::Polled {
+            errors: vec![(7, json!({"code": -32603, "message": "too late"}))],
+            ..Default::default()
+        };
+        assert_eq!(ingest(&mut c, polled).text(), "", "no `command failed`");
+        assert!(c.pending.is_empty());
+        assert_eq!(c.tasks.ended(), (0, 1));
+    }
+
+    /// #2010: a reply and the edit it caused that reached the server's lane in time are not lost to the
+    /// deadline when they are read after it (the ingest budget left them queued, or the loop was blocked):
+    /// a command of a server whose lane holds messages is not expired; the edit answers the user. A
+    /// command left unanswered expires in the first pass that finds the lane empty. The lane is waited for
+    /// by its state (the frames queued), the deadline is given.
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_queued_in_time_is_not_expired_unread() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let rev = ws.focused().doc.revision();
+        let files = Files::new();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-deadline"), true);
+        // `initialize` is request 1; the commands below are 2 (answered, after its edit) and 3 (never).
+        let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
+        let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
+        let script = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{edit}' '{reply}'; \
+             exec 3>&1; exec cat >/dev/null",
+            edit.len(),
+            reply.len()
+        );
+        let mut fake = std::process::Command::new("sh");
+        fake.args(["-c", &script]);
+        let client = LspClient::spawn(fake, "file:///").expect("sh starts");
+        c.lsp.insert("rust-analyzer".to_string(), client);
+        c.lsp_docs.insert(
+            doc,
+            doc_sync::LspDoc::opened("file:///nonexistent-ruse-deadline/a.rs", 1, rev),
+        );
+        let run = |c: &mut LspCoordinator| {
+            c.send(
+                "rust-analyzer",
+                "workspace/executeCommand",
+                json!({}),
+                LspKind::ExecuteCommand,
+                doc,
+            )
+        };
+        assert_eq!(run(&mut c), Some(2));
+        assert_eq!(run(&mut c), Some(3));
+        let key = |rid| ("rust-analyzer".to_string(), rid);
+        let deadline = c.pending[&key(3)].deadline.expect("`send` sets a deadline");
+        let past = deadline + Duration::from_secs(1);
+
+        // Both frames queued (the reader thread's event), none read yet.
+        let both = edit.len() + reply.len();
+        let until = Instant::now() + Duration::from_secs(10);
+        while c.queued("rust-analyzer").map(|q| q.0) != Some(both) {
+            assert!(Instant::now() < until, "the frames never queued");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Past the deadline with the lane holding messages: nothing expires.
+        let mut status = Status::default();
+        c.expire(past, &mut status);
+        assert_eq!(c.pending.len(), 2, "{status}");
+        assert_eq!(status.text(), "");
+
+        // The pass reads them: the edit answers the user, the reply retires command 2.
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let snap = ws.focused().doc.snapshot();
+        let mut pass = c.begin_pass(&ws, &files, &snap, &mut status, &mut sched);
+        while c.take_one(&ws, "rust-analyzer", &mut pass, &mut status) == crate::sched::Step::Fed {}
+        c.end_pass(&ws, &files, &snap, pass, &mut sched);
+        let solicited: Vec<bool> = c.pending_server_edits.iter().map(|e| e.solicited).collect();
+        assert_eq!(
+            solicited,
+            [true],
+            "the edit read after the deadline still counts"
+        );
+        assert!(!c.pending.contains_key(&key(2)), "its reply retired it");
+        assert_eq!(status.text(), "");
+
+        // The lane is empty now: the unanswered command expires.
+        c.expire(past, &mut status);
+        assert!(c.pending.is_empty());
+        assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_TIMEOUT));
+    }
+
+    /// #2010: the pass expires a command due before it takes the commands that solicit an edit, and the
+    /// loop's timer wakes it for the deadline while nothing else would.
+    #[test]
+    fn the_pass_expires_a_due_command_and_the_loop_wakes_for_it() {
+        let ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        assert_eq!(c.wake_ms(), None, "nothing pending, no server: no timer");
+
+        pend(&mut c, &ws, 7, LspKind::ExecuteCommand, doc);
+        let ms = c.wake_ms().expect("a timer for the deadline");
+        assert!((1..=120_000).contains(&ms), "{ms}");
+        // A request kind with no deadline sets no timer.
+        pend(&mut c, &ws, 8, LspKind::Hover, doc);
+        assert_eq!(c.pending[&("fake".to_string(), 8)].deadline, None);
+
+        // Already due when the pass begins: the pass retires it.
+        c.pending
+            .get_mut(&("fake".to_string(), 7))
+            .unwrap()
+            .deadline = Some(Instant::now());
+        let mut status = Status::default();
+        let snap = ws.focused().doc.snapshot();
+        c.sync_and_poll(&ws, &Files::new(), &snap, &mut status);
+        assert!(!c.pending.contains_key(&("fake".to_string(), 7)));
+        assert!(
+            c.pending.contains_key(&("fake".to_string(), 8)),
+            "hover waits"
+        );
+        assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_TIMEOUT));
     }
 
     fn env_report(received: &[&str]) -> crate::child_env::EnvReport {
@@ -1600,6 +1840,7 @@ mod tests {
             doc,
             base,
             seq,
+            deadline: kind.deadline().map(|d| Instant::now() + d),
         };
         c.pending.insert(("fake".to_string(), rid), pending);
     }
@@ -1806,18 +2047,21 @@ mod tests {
         let rev = ws.focused().doc.revision();
         let files = Files::new();
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-tasks"), true);
-        // `initialize` is request 1; the hover below is request 2, answered at once.
+        // `initialize` is request 1; the hover below is request 2, answered at once. Fd 3 keeps the
+        // server's stdout open after the reply (no EOF: it still answers).
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":{"contents":"TASKHOVER"}}"#;
         let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'; exec cat >/dev/null",
+            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'; exec 3>&1; exec cat >/dev/null",
             reply.len()
         );
         let mut fake = std::process::Command::new("sh");
         fake.args(["-c", &script]);
         let client = LspClient::spawn(fake, "file:///").expect("sh starts");
         c.lsp.insert("rust-analyzer".to_string(), client);
-        c.lsp_docs
-            .insert(doc, ("file:///nonexistent-ruse-tasks/a.rs".into(), 1, rev));
+        c.lsp_docs.insert(
+            doc,
+            doc_sync::LspDoc::opened("file:///nonexistent-ruse-tasks/a.rs", 1, rev),
+        );
 
         let rid = c.send(
             "rust-analyzer",
@@ -1864,5 +2108,301 @@ mod tests {
         c.forget_buffer(doc);
         assert_eq!(c.tasks().running().count(), 0);
         assert_eq!(c.tasks().ended(), (1, 1));
+    }
+
+    /// Start `script` under `sh` as server `rust-analyzer` for `doc`, its lanes registered with `sched`
+    /// the way `sync_focused` registers a spawned server's.
+    #[cfg(unix)]
+    fn fake_server(
+        c: &mut LspCoordinator,
+        sched: &mut crate::sched::Scheduler,
+        script: &str,
+        doc: DocumentId,
+        rev: Revision,
+    ) {
+        let mut fake = std::process::Command::new("sh");
+        fake.args(["-c", script]);
+        let pump = sched.pump();
+        let policy = crate::child_env::EnvPolicy::default();
+        let (client, _) =
+            LspClient::spawn_with(fake, "file:///", &policy, std::env::vars_os(), pump.clone());
+        sched.register_lsp("rust-analyzer", &pump);
+        c.lsp
+            .insert("rust-analyzer".to_string(), client.expect("sh starts"));
+        c.lsp_docs.insert(
+            doc,
+            doc_sync::LspDoc::opened("file:///nonexistent-ruse-exit/a.rs", 1, rev),
+        );
+    }
+
+    /// One pass's sync and ingest phases, as the session runs them under the kill-switch (`take_all`).
+    #[cfg(unix)]
+    fn pass(
+        c: &mut LspCoordinator,
+        ws: &Workspace,
+        sched: &mut crate::sched::Scheduler,
+        status: &mut Status,
+    ) {
+        let files = Files::new();
+        let snap = ws.focused().doc.snapshot();
+        let mut pass = c.begin_pass(ws, &files, &snap, status, sched);
+        c.take_all(ws, &mut pass, status);
+        c.end_pass(ws, &files, &snap, pass, sched);
+    }
+
+    /// One pass as the session runs it in `Mode::Wake`: the sync phase, the scheduler's ingest (one message
+    /// per slice, `take_one`), then the apply phase.
+    #[cfg(unix)]
+    fn wake_pass(
+        c: &mut LspCoordinator,
+        ws: &Workspace,
+        sched: &mut crate::sched::Scheduler,
+        status: &mut Status,
+    ) {
+        let files = Files::new();
+        let snap = ws.focused().doc.snapshot();
+        let mut pass = c.begin_pass(ws, &files, &snap, status, sched);
+        let start = std::time::Instant::now();
+        sched.ingest(&mut || start.elapsed(), &mut |key| match key {
+            crate::sched::LaneKey::Lsp(server) => c.take_one(ws, server, &mut pass, status),
+            crate::sched::LaneKey::Pty(_) => crate::sched::Step::Dry,
+        });
+        c.end_pass(ws, &files, &snap, pass, sched);
+    }
+
+    /// Run passes as the event loop does while no key is typed, until `done`: after each pass the loop
+    /// waits for a scheduler wake or for the coordinator's timer (`wake_ms`, which `Session::poll_ms`
+    /// adds); with neither it would block for good, which fails the test.
+    #[cfg(unix)]
+    fn run_without_keys(
+        c: &mut LspCoordinator,
+        ws: &Workspace,
+        sched: &mut crate::sched::Scheduler,
+        status: &mut Status,
+        done: impl Fn(&LspCoordinator, &crate::sched::Scheduler) -> bool,
+    ) {
+        use std::time::{Duration, Instant};
+        let begun = Instant::now();
+        loop {
+            wake_pass(c, ws, sched, status);
+            if done(c, sched) {
+                return;
+            }
+            assert!(begun.elapsed() < Duration::from_secs(30), "never done");
+            let timer = c.wake_ms().map(Duration::from_millis);
+            let asleep = Instant::now();
+            while !sched.woken() && timer.is_none_or(|t| asleep.elapsed() < t) {
+                assert!(
+                    asleep.elapsed() < Duration::from_secs(10),
+                    "the loop would block: no wake and no timer"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    /// #2213, #2248: a server killed with requests in flight leaves no lane, task or pending entry: with
+    /// no key typed, the passes its reader's EOF wakes close its lanes, cancel its request tasks
+    /// (`:checkhealth` lists no task and counts them cancelled) and retire its pending requests as an
+    /// error reply would (the command the user ran is reported failed). A request to it afterwards is not
+    /// sent, so it opens no task.
+    #[cfg(unix)]
+    #[test]
+    fn a_killed_server_leaves_no_lane_task_or_pending_request() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        // Reads everything, answers nothing; fd 3 keeps its stdout open (`cat >/dev/null` alone closes it,
+        // which is the server's EOF).
+        fake_server(
+            &mut c,
+            &mut sched,
+            "exec 3>&1; exec cat >/dev/null",
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let key = "rust-analyzer";
+        let hover = c.send(key, "textDocument/hover", json!({}), LspKind::Hover, doc);
+        let command = c.send(
+            key,
+            "workspace/executeCommand",
+            json!({}),
+            LspKind::ExecuteCommand,
+            doc,
+        );
+        assert_eq!((hover, command), (Some(2), Some(3)));
+        let mut status = Status::default();
+        pass(&mut c, &ws, &mut sched, &mut status);
+        assert_eq!(
+            c.tasks().running().count(),
+            2,
+            "a live server keeps its requests"
+        );
+        assert_eq!(c.pending.len(), 2);
+        assert_eq!(sched.lanes().len(), 2);
+
+        let pid = libc::pid_t::try_from(c.lsp[key].pid()).expect("a pid");
+        // SAFETY: SIGKILL to the fake server this test started.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+        run_without_keys(&mut c, &ws, &mut sched, &mut status, |c, sched| {
+            c.pending.is_empty() && sched.lanes().is_empty()
+        });
+        assert_eq!(c.tasks().running().count(), 0, "no task is left");
+        assert_eq!(c.tasks().ended(), (0, 2), "both were cancelled");
+        assert_eq!(status.text(), "command failed: language server exited");
+
+        // A request to the dead server is not sent: no task, no pending entry.
+        let hover = c.send(key, "textDocument/hover", json!({}), LspKind::Hover, doc);
+        assert_eq!(hover, None);
+        pass(&mut c, &ws, &mut sched, &mut status);
+        assert_eq!(c.tasks().running().count(), 0);
+        assert!(c.pending.is_empty());
+        assert_eq!(c.tasks().ended(), (0, 2));
+    }
+
+    /// #2213: a server's exit is seen before the reply it wrote last is read (here a process it started
+    /// writes the reply after the server exited, holding its stdout): the server is retired only once its
+    /// stdout reached EOF, so the reply is delivered and its task ends with it, not failed or cancelled;
+    /// the passes run on wakes alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_written_before_the_exit_is_read_is_delivered() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let dir = crate::TestDir::new("lsp-last-reply");
+        let go = dir.join("go");
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        // Waits until the test has sent its hover (request 2), then exits at once, leaving behind a
+        // process that writes the reply a moment later.
+        let reply = r#"{"jsonrpc":"2.0","id":2,"result":{"contents":"LASTWORDS"}}"#;
+        let script = format!(
+            "while [ ! -e '{}' ]; do sleep 0.01; done; \
+             (sleep 0.05; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}') & exit 0",
+            go.display(),
+            reply.len()
+        );
+        fake_server(
+            &mut c,
+            &mut sched,
+            &script,
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let key = "rust-analyzer";
+        let hover = c.send(key, "textDocument/hover", json!({}), LspKind::Hover, doc);
+        assert_eq!(hover, Some(2));
+        std::fs::write(&go, b"").unwrap();
+        let mut status = Status::default();
+        run_without_keys(&mut c, &ws, &mut sched, &mut status, |c, sched| {
+            c.pending.is_empty() && sched.lanes().is_empty()
+        });
+        assert!(c.hover_panel.is_some(), "the last reply was delivered");
+        assert_eq!(c.tasks().ended(), (1, 0), "its task ended with the reply");
+    }
+
+    /// #2213: a server that exits while a process it started keeps its stdout open never reaches EOF, so
+    /// once a pass saw the exit the coordinator's timer (`wake_ms`, in `Session::poll_ms`) brings the
+    /// pass that retires it after the exit grace, with no key typed and no wake; then the timer is gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_whose_stdout_stays_open_is_retired_after_the_exit_grace() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let dir = crate::TestDir::new("lsp-exit-grace");
+        let go = dir.join("go");
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        // Waits for the test's hover, then exits, leaving a process that holds its stdout and writes nothing.
+        let script = format!(
+            "while [ ! -e '{}' ]; do sleep 0.01; done; (sleep 20) & exit 0",
+            go.display()
+        );
+        let rev = ws.focused().doc.revision();
+        fake_server(&mut c, &mut sched, &script, doc, rev);
+        let key = "rust-analyzer";
+        let hover = c.send(key, "textDocument/hover", json!({}), LspKind::Hover, doc);
+        assert_eq!(hover, Some(2));
+        assert_eq!(c.wake_ms(), None, "no timer while the server runs");
+        std::fs::write(&go, b"").unwrap();
+        // The pass a key makes sees the exit.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !c.lsp[key].ended() {
+            assert!(std::time::Instant::now() < until, "the exit was never seen");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            c.lsp.get_mut(key).unwrap().check_exit();
+        }
+        let mut status = Status::default();
+        wake_pass(&mut c, &ws, &mut sched, &mut status);
+        assert_eq!(
+            c.pending.len(),
+            1,
+            "within the grace the request waits for EOF"
+        );
+        assert!(
+            c.wake_ms().is_some_and(|ms| ms <= 2000),
+            "{:?}",
+            c.wake_ms()
+        );
+        run_without_keys(&mut c, &ws, &mut sched, &mut status, |c, sched| {
+            c.pending.is_empty() && sched.lanes().is_empty()
+        });
+        assert_eq!(c.tasks().running().count(), 0);
+        assert_eq!(c.tasks().ended(), (0, 1));
+        assert_eq!(c.wake_ms(), None, "the timer is gone with the grace");
+    }
+
+    /// #2248: a degraded client (#1930: its server stopped reading, so its write queue filled) sends
+    /// nothing more: the request it refused opens no task, and the next pass retires the requests it had
+    /// sent (their tasks cancelled, nothing pending). Its lanes stay: its reader still runs.
+    #[cfg(unix)]
+    #[test]
+    fn a_degraded_server_leaves_no_task_or_pending_request() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        // Never reads its stdin.
+        fake_server(
+            &mut c,
+            &mut sched,
+            "exec sleep 60",
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let key = "rust-analyzer";
+        let pad = "y".repeat(8 * 1024 * 1024);
+        let mut sent = 0;
+        while c
+            .send(
+                key,
+                "textDocument/hover",
+                json!({"pad": pad}),
+                LspKind::Hover,
+                doc,
+            )
+            .is_some()
+        {
+            sent += 1;
+            assert!(sent < 16, "the write queue never filled");
+        }
+        assert!(sent > 0);
+        assert_eq!(
+            c.tasks().running().count(),
+            sent,
+            "the refused request opened no task"
+        );
+        assert_eq!(c.pending.len(), sent);
+        let mut status = Status::default();
+        pass(&mut c, &ws, &mut sched, &mut status);
+        assert_eq!(c.tasks().running().count(), 0);
+        assert_eq!(c.tasks().ended(), (0, sent as u64));
+        assert!(c.pending.is_empty());
+        assert_eq!(
+            sched.lanes().len(),
+            2,
+            "a degraded server's lanes stay open"
+        );
     }
 }

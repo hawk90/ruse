@@ -53,6 +53,18 @@ impl Msg {
         };
         Msg { kind, text, code }
     }
+    /// An error or a warning with a ruse code (D-082), which its text never spells (`lsp.request_timeout`).
+    pub(crate) fn coded(kind: Kind, text: impl Into<String>, code: ErrorCode) -> Msg {
+        debug_assert!(
+            matches!(kind, Kind::Error | Kind::Warning),
+            "{kind:?} has no code"
+        );
+        Msg {
+            kind,
+            text: text.into(),
+            code: Some(code),
+        }
+    }
     pub(crate) fn error(text: impl Into<String>) -> Msg {
         Msg::new(Kind::Error, text)
     }

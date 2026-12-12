@@ -157,6 +157,8 @@ fn split_at_bar(cmd: &str, from: usize) -> (String, Option<String>) {
 /// `:s/pat/rep/flags`: the `|` that ends it comes after the pattern and the replacement (a `|` inside them
 /// is literal); an unterminated pattern or replacement owns the rest of the line.
 fn split_substitute(cmd: &str, arg_at: usize) -> (String, Option<String>) {
+    // The blanks before the delimiter are skipped, as `parse_substitute` does (#2157).
+    let arg_at = cmd.len() - cmd[arg_at..].trim_start_matches([' ', '\t']).len();
     let arg = &cmd[arg_at..];
     match arg.chars().next() {
         Some(delim) if delim.is_ascii_punctuation() && !matches!(delim, '\\' | '"' | '|') => {

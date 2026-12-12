@@ -13,7 +13,10 @@ here (avoiding the harness duplication that a fragile Python re-scan would be):
 This checker owns ONLY what clippy cannot see, so there is no overlap:
 
   1. `Result<_, String>`         — a stringly-typed error the design rejects (§2). clippy has no lint for a
-                                   specific generic argument, so a source scan is the only option.
+                                   specific generic argument, so a source scan is the only option. The
+                                   error type is the second top-level argument, found with brackets
+                                   balanced (#2162), so a nested Ok type cannot hide it. Only `String`
+                                   itself counts: D-041 names that one argument, not tuples or `&str`.
   2. `panic = "abort"` (Cargo)   — kills crash-recovery (STAB-5). clippy lints Rust, not Cargo manifests.
 
 Comments and string/char literals are blanked before scanning so prose that merely NAMES a pattern (this
@@ -100,6 +103,63 @@ def strip_comments_strings(src: str) -> str:
     return "".join(out)
 
 
+RESULT_OPEN = re.compile(r"\bResult\s*(?:::\s*)?<")
+# The error type that is a `String`, however it is spelled (`std::string::String`, `::alloc::string::String`).
+STRING_TYPE = re.compile(r"(?:(?:::)?(?:std|alloc)::string::)?String")
+OPEN, CLOSE = "<([{", ">)]}"
+
+
+def generic_args(code: str, start: int) -> list[str] | None:
+    """The top-level arguments of the `<...>` opened just before `start`, split at depth-0 commas.
+
+    Angle brackets, parens, square brackets and braces are balanced together (a regex cannot), so the `>`
+    of a nested `Vec<u8>`, the comma of a `(A, B)` tuple, the `;` of a `[u8; 4]` array or a `{ N }` const
+    argument never ends or splits an argument. `->` (an `Fn` return type) is not a bracket. `None` when a
+    `;`, `{` or `}` comes at the top level of the list (a `<` comparison, not a type).
+    """
+    depth, args, cur, i, n = 1, [], [], start, len(code)
+    while i < n:
+        c = code[i]
+        if c == "-" and code[i + 1 : i + 2] == ">":
+            cur.append("->")
+            i += 2
+            continue
+        if depth == 1 and c in ";{}":
+            return None
+        if c in OPEN:
+            depth += 1
+        elif c in CLOSE:
+            depth -= 1
+            if depth == 0:
+                last = "".join(cur)
+                if last.strip():  # a trailing comma (`Result<T, E,>`) adds no argument
+                    args.append(last)
+                return args
+        elif c == "," and depth == 1:
+            args.append("".join(cur))
+            cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    return None
+
+
+def string_errors(code: str) -> list[int]:
+    """1-based lines where a `Result<T, String>` (type, alias, or turbofish) starts in comment-free `code`.
+
+    Only the error type after the top-level comma is compared, whitespace removed, so a `String` inside
+    the Ok type (`Result<Vec<String>, E>`) and a one-argument alias (`io::Result<String>`) do not count.
+    """
+    lines, line, seen = [], 1, 0
+    for m in RESULT_OPEN.finditer(code):
+        line, seen = line + code.count("\n", seen, m.start()), m.start()
+        args = generic_args(code, m.end())
+        if args and len(args) == 2 and STRING_TYPE.fullmatch(re.sub(r"\s+", "", args[1])):
+            lines.append(line)
+    return lines
+
+
 def scan_source() -> list[dict]:
     findings: list[dict] = []
     files: list[str] = []
@@ -108,10 +168,9 @@ def scan_source() -> list[dict]:
     for path in sorted(set(files)):
         rel = os.path.relpath(path, ROOT)
         code = strip_comments_strings(open(path, encoding="utf-8").read())
-        for ln, line in enumerate(code.splitlines(), 1):
-            if re.search(r"Result\s*<[^>]*,\s*String\s*>", line):
-                findings.append({"rel": rel, "ln": ln, "rule": "string-error",
-                                 "msg": "`Result<_, String>` — use a typed error enum (stability §2)"})
+        for ln in string_errors(code):
+            findings.append({"rel": rel, "ln": ln, "rule": "string-error",
+                             "msg": "`Result<_, String>` — use a typed error enum (stability §2)"})
     return findings
 
 

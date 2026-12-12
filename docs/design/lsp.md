@@ -54,17 +54,33 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   queued); `take_one()` takes one message off the reader's lane (one scheduler slice) and `poll()` all of
   them (the kill-switch), each via the pure `classify`, **replying to server→client requests** so the
   server never blocks, and returns diagnostics; `did_open`/`did_change`; `Drop` = queue shutdown/exit, end the server's process group (`process.rs`), and a
-  join of the reader thread bounded to 100 ms (detached after that).
-  Pending notifications coalesce: a full-text `didChange` replaces a pending one for the same document, so a
-  server that never answers `initialize` holds one copy per document (#1930).
+  join of the reader thread bounded to 100 ms (detached after that). It reads the server's `textDocumentSync`
+  kind from the `initialize` result (the number form or the object form's `change`; `None` or nothing
+  announced keeps full text, RFC-0044 Q1).
+  Pending notifications coalesce: a held full-text `didChange` takes a later change for the same document in
+  place, so a server that never answers `initialize` holds one copy per document (#1930); the coordinator
+  sends no `didChange` before then (RFC-0044 2b-ii).
+- **`sync.rs`** — incremental sync (RFC-0044, D-085): the server's *view* of a buffer (without the final `\n`
+  when `'endofline'` is off), the span between the last-sent view and the new one (4 KiB-chunk common prefix
+  and suffix, snapped in both views to unit boundaries, never splitting a `\r\n`, and whole lines where a
+  touched line holds an ill-formed subpart), its UTF-16 positions from the old snapshot's line index, the
+  lone-`\r` checks, and the debug self-check that replays each ranged change as a server would.
 - **`writer.rs`** — the outgoing side (#1930): every message is framed and queued for one writer thread per
   server, so the editor never blocks on a server that stops reading its stdin. The queue is bounded
-  (`WRITE_QUEUE_BYTES`, 32 MiB; an empty queue takes one message of any size) and coalesces full-text
-  `didChange` per document (the newer one moves to the back). A refused message marks the client degraded
+  (`WRITE_QUEUE_BYTES`, 32 MiB; an empty queue takes one message of any size). A document's whole text
+  (`didOpen`, a full `didChange`) is queued as a *deferred* item holding the snapshot and serialized by the
+  writer thread at pop, which also scans it for a lone `\r`. Ranged `didChange` frames of one open generation
+  (from a `didOpen` to its `didClose`) queue in order up to `min(text bytes, 1 MiB)`; the change past that cap
+  removes them and queues one deferred full text, which later changes replace in place (RFC-0044 § 2c). A
+  queued `didClose` drops its generation's `didChange` items; a queued `didOpen` is never replaced. A deferred
+  item counts 0 against the bound while it backs the document's last-sent text, and its text once that is
+  dropped (an orphan). A refused message marks the client degraded
   (logged once as `degrade` `component=lsp reason=write_queue_full`) and nothing more is sent to that server
-  for the session. `Drop` only queues `shutdown`/`exit` and closes the queue (the thread closes the server's
-  stdin once they are written); ending the server fails any write still blocked; the writer thread is never
-  joined.
+  for the session: `LspClient::request` returns `None` (no pending entry, no task, #2248), and the requests
+  already in flight are failed on the next pass as an error reply would fail them (a command the user ran
+  reports `command failed`, #2213). `Drop` only queues `shutdown`/`exit` and closes the queue (the thread
+  closes the server's stdin once they are written); ending the server fails any write still blocked; the
+  writer thread is never joined.
 - **`process.rs`** — the server's process group (#1923). On Unix each server leads its own group
   (`process_group(0)`), so a wrapper script's real server and helpers that inherit its stdout are signalled
   with it. Teardown: stdin closed, up to 100 ms for the server to exit, `SIGTERM` to the group, 100 ms more,
@@ -136,8 +152,20 @@ the user's files. OS sandboxing is researched in #2042.
 ## Session integration + render
 
 `LspCoordinator` (`apps/tui/src/app/lsp_coordinator.rs`) keeps the clients by server key, the per-document
-`(uri, version, rev)`, and the diagnostics. Each frame it syncs the **focused** file buffer (spawn once, `didOpen`
-once, `didChange` full-document on a revision change), then takes in the clients' messages and stores
+entry (uri, version, the revision last synced, the server key and client instance it was opened to, and the
+text last sent: `lsp_coordinator/doc_sync.rs`), and the diagnostics. Each frame it syncs the **focused** file
+buffer (spawn once, `didOpen` once per client instance, `didChange` on a change of revision or `'endofline'`):
+one ranged change against the last-sent text, or full text when the server did not announce incremental sync,
+`RUSE_LSP_SYNC=full` is set, there is no last-sent text (an unfocused document whose text moved drops it), the
+text holds a lone `\r` or the last full text is still queued unscanned (`pending_scan`: it is replaced in
+place), the in-session heal is due (a save after ranged
+changes, or 500 ranged changes: then also before the next request about the document), or the change inserts at
+least half the text (RFC-0044 R1, R7). Implementation refinement of RFC-0044 § 2c: a `didOpen` still queued is never
+replaced, so a full text could only queue behind it; when the next change finds the `didOpen`'s lone-`\r` flag
+unknown, the loop scans that text once (one byte pass, about 0.05-0.2 ms at 2 MiB) and publishes the flag,
+which the writer then does not scan again, and the change goes ranged behind the `didOpen`. Nothing is built for a client that cannot answer; nothing is sent before
+`initialize` is answered, and the pass that takes the reply syncs the edits made meanwhile. Then it takes in
+the clients' messages and stores
 diagnostics whose uri matches the focused buffer. Each server's reader and writer are scheduler lanes
 (RFC-0038 slice 2, D-079): the reader queues each parsed message in a lane bounded by 128 MiB of frame bytes
 (`NeverDrop`: a full lane holds the reader, so a flooding server waits on its own stdout and nothing is
@@ -197,7 +225,8 @@ version and is not checked, as in nvim.
 
 ## Slicing
 
-- **Slice 1 (landed):** local diagnostics for Rust; underline + status count; full-document `didChange`.
+- **Slice 1 (landed):** local diagnostics for Rust; underline + status count; full-document `didChange`
+  (incremental since RFC-0044 slice 1, #1020).
 - **Slice 2 (landed):** hover (`K`) + goto-definition (`<C-]>`) + the request-response infra.
 - **Slice 3 (landed):** format (`:fmt`) — `textDocument/formatting` → `TextEdit[]` → byte ranges →
   `Workspace::apply_edits` (core `EditorState::apply_edits`, one `TransactionOrigin::Lsp` undo group per F-005).
@@ -278,7 +307,21 @@ version and is not checked, as in nvim.
   selected code action) is still pending on that server. Whether one is pending is taken per client BEFORE
   that poll's responses are dispatched, so an edit arriving in the same poll as the command's reply still
   counts; once the command's reply — a result or an error (`Polled.errors`, which retires the request and
-  reports a failed command) — is dispatched, an applyEdit in a later poll no longer counts. An unsolicited edit (nothing user-triggered pending) is declined — reply `{applied: false,
+  reports a failed command) — is dispatched, an applyEdit in a later poll no longer counts. **Deadline
+  (#2010):** a pending `executeCommand` is also retired, unanswered, 120 s after it was sent
+  (`EXECUTE_COMMAND_DEADLINE`, unmeasured, RFC-0038's budget table; `LspKind::deadline` declares it per
+  kind, and only this kind has one): each pass, before it takes the commands that solicit an edit, retires
+  the due ones (`LspCoordinator::expire`, `sync_poll.rs`), cancels their tasks (`sched.task.cancelled`,
+  reason `deadline`) and shows `command timed out: no reply from <server> in 120 s; a later edit from it is
+  declined` as an error with code `lsp.request_timeout` (D-082, RFC-0041). A command of a server whose
+  ingest lane still holds messages is not retired: its reply or edit may be queued there, arrived in time
+  but unread (the shared ingest budget, a blocked or stopped loop); it expires in the first pass that finds
+  the lane empty. An applyEdit taken in after that is unsolicited and declined; a late reply finds no
+  pending entry and is dropped. The deadline lives on `Pending`, read from `Instant::now()` (passed in, so
+  tests give the time), not on the task record with an injected clock as `scheduler.md` sketches. The loop's timer (`wake_ms`) includes the nearest
+  deadline, so the report shows while the editor is idle. The server is not told (`$/cancelRequest` comes
+  with RFC-0038 slice 4, #1021); the other kinds' deadlines stay open
+  there. An unsolicited edit (nothing user-triggered pending) is declined — reply `{applied: false,
   failureReason}` and a one-line status notice — and nothing is opened. There is no confirm prompt yet
   (a follow-up). Every `WorkspaceEdit` (server applyEdit, rename, code action) also has a root check: an
   entry for a file outside the working directory and the user's trusted roots (`trust::file_in_roots`, the
@@ -296,7 +339,7 @@ version and is not checked, as in nvim.
 - **Later:** snippet slice 2 (tabstop navigation);
   a docs side-panel; signature help; trigger-character auto-popup; a
   source-preview line in the references picker; a floating name-input prompt + resource-op renames; a jumplist
-  for `<C-o>` back-navigation; merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange`; remote (C-AGENT); `C-SCHEDULER`.
+  for `<C-o>` back-navigation; merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` ([RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085: slice 1 shipped, #1020; next the core's change hint, #2307, and `utf-8` position negotiation, #2308); remote (C-AGENT); `C-SCHEDULER`.
 
 ## Verification
 

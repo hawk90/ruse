@@ -1,4 +1,6 @@
+import sys
 import unittest
+from unittest import mock
 
 from . import _support  # noqa: F401
 from rusekit.verify import run
@@ -61,6 +63,33 @@ class TestFailureExcerpt(unittest.TestCase):
         lines = run.failure_excerpt(out, "")
         self.assertEqual(len(lines), run.TEST_REPORT_LINES + 1)
         self.assertTrue(lines[-1].startswith("... (381 more lines"))
+
+
+class TestStepTimeout(unittest.TestCase):
+    """#2279: the per-step limit scales with how oversubscribed the machine is."""
+
+    def test_an_idle_or_normally_loaded_machine_keeps_the_base_limit(self):
+        self.assertEqual(run.step_timeout(0.5, 12), (600, ""))
+        self.assertEqual(run.step_timeout(12.0, 12), (600, ""))
+
+    def test_an_unknown_load_keeps_the_base_limit(self):
+        self.assertEqual(run.step_timeout(None, 12), (600, ""))
+        self.assertEqual(run.step_timeout(30.0, None), (600, ""))
+
+    def test_an_oversubscribed_machine_scales_the_limit_and_says_why(self):
+        self.assertEqual(run.step_timeout(24.0, 12), (1200, "load 24.0 on 12 CPUs"))
+
+    def test_the_scale_is_capped(self):
+        self.assertEqual(run.step_timeout(300.0, 12), (2400, "load 300.0 on 12 CPUs"))
+
+    def test_a_raised_limit_is_recorded_and_named_on_timeout(self):
+        st = {"name": "slow", "cmd": [sys.executable, "-c", "import time; time.sleep(5)"]}
+        with mock.patch.object(run, "_current_load", return_value=(24.0, 12)), \
+                mock.patch.object(run, "STEP_TIMEOUT_S", 1):
+            r = run._run_step(st)
+        self.assertEqual(r["exit_code"], 124)
+        self.assertEqual((r["timeout_s"], r["timeout_reason"]), (2, "load 24.0 on 12 CPUs"))
+        self.assertIn("timed out after 2s (load 24.0 on 12 CPUs)", r["stderr_tail"])
 
 
 if __name__ == "__main__":

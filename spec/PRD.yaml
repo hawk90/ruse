@@ -1076,7 +1076,9 @@ features:
     priority: should
     # progress (slice 1, #294): local DIAGNOSTICS are in. `apps/tui/src/lsp/` = a cross-platform LSP client
     # (stdio pipes + reader thread + mpsc, reusing the terminal async seam), a serde JSON-RPC codec
-    # (DEP-SERDE), the initialize/initialized/didOpen handshake + full-document didChange, and a NORMALIZED
+    # (DEP-SERDE), the initialize/initialized/didOpen handshake + didChange (full-document until #1020, then
+    # incremental for a server announcing it: one ranged change per sync, any full text built off the loop,
+    # RFC-0044/D-085; RUSE_LSP_SYNC=full restores full text), and a NORMALIZED
     # model (byte-range Diag; UTF-16 position mapping) the UI reads — raw protocol never leaves lsp/
     # (acceptance). Diagnostics underline the range + an [E:n W:n] status count; the poll-gate extends to keep
     # the loop responsive while a server is live. Rust only (rust-analyzer), one process per server. Slice 2
@@ -1144,7 +1146,7 @@ features:
       - No duplicate per-plugin LSP process is spawned for the same server.
       - No language server is spawned for an untrusted workspace; trust comes only from the user (INV-TRUST-1, D-058).
       - A file outside the trusted working directory and every user-trusted root is not given to a language server (no spawn, no didOpen) (INV-TRUST-1, #1933).
-      - A server workspace/applyEdit applies only while a user-triggered executeCommand is pending (else it is declined with applied:false), and no WorkspaceEdit (applyEdit, rename, code action) edits a file outside the trusted roots (#1937).
+      - A server workspace/applyEdit applies only while a user-triggered executeCommand is pending (else it is declined with applied:false), and no WorkspaceEdit (applyEdit, rename, code action) edits a file outside the trusted roots (#1937). A command unanswered after 120 s (counted once its server's queued messages are read) is retired and reported as timed out (code lsp.request_timeout), and an applyEdit after that is declined (#2010).
       - A language server's environment follows lsp.env.drop / lsp.env.pass (PATH always kept), and :checkhealth names the credential-shaped variables each server received, never their values (D-077).
 
   F-015:
@@ -1443,7 +1445,9 @@ features:
     # window closes stays loaded and hidden (#1044); uppercase marks work within their own buffer (#1103); marks,
     # the jumplist and the change list follow edits as line anchors (#1124). Remaining (RFC-0018 accepted
     # 2026-11-03): cross-buffer `A, (DocumentId, Anchor) jumplist entries with degrade-to-(path, line, col) on
-    # retirement, buffer disposition/kind, the retirement Effect, editable q:, other-buffers completion.
+    # retirement, editable q:, other-buffers completion, and the rest of buffer disposition: the unloaded
+    # state and 'bufhidden' (RFC-0040 K-A; #2187). #945 shipped the kind (`BufferKind`, #2214, #2228), observable
+    # retirement (drained lifecycle events, #2210) and the derived listed/hidden state.
     trace:
       # Census-N/A (like F-007, D-043): this is ruse WORKSPACE ARCHITECTURE (C-WORKSPACE/C-VIEW ownership +
       # C-POSHIST/C-REGISTER scope) — "where editor-global state is owned" is an INV-DOC-VIEW/INV-NO-GLOBAL-STATE

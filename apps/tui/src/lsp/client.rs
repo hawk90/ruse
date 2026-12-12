@@ -6,14 +6,17 @@
 use std::io::BufReader;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::codec::spawn_reader;
-use super::protocol::{did_change_params, did_open_params, initialize_params};
-use super::writer::{coalesce_key, Sent, Writer};
+use super::protocol::{did_change_range_params, initialize_params};
+use super::sync::{Change, CrFlag, Offer, SyncKind, SyncStats};
+use super::writer::{Deferred, Sent, Writer};
 use crate::sched::{byte_lane, LaneRx, Pump};
 
 pub struct LspClient {
@@ -22,6 +25,8 @@ pub struct LspClient {
     server: String,
     /// The server ended on its own and that was logged (#966).
     exited: bool,
+    /// When [`LspClient::check_exit`] first saw the exit ([`EXIT_GRACE`]).
+    exited_at: Option<Instant>,
     /// The server's stdin, written by its own thread through a bounded queue (#1930).
     writer: Writer,
     /// The queue filled because the server stopped reading (#1930): a message was dropped, so the server's
@@ -30,14 +35,34 @@ pub struct LspClient {
     /// The server's messages: the reader thread's scheduler lane (RFC-0038 B4), bounded by frame bytes.
     rx: LaneRx<Value>,
     reader: Option<JoinHandle<()>>,
+    /// Set by the reader thread when it ends (EOF on the server's stdout, or a framing error), before it
+    /// wakes the loop: every message the server wrote is in the lane by then (#2213).
+    eof: Arc<AtomicBool>,
     next_id: i64,
     init_id: i64,
     ready: bool,
     /// Notifications (didOpen/didChange) issued before `initialized` — flushed once the server is ready. A
-    /// full-text `didChange` replaces a pending one for the same document (#1930), so a server that never
-    /// answers `initialize` holds at most one copy of each document here.
-    pending: Vec<Value>,
+    /// held full `didChange` takes a later change for the same document in place (#1930), so a server that
+    /// never answers `initialize` holds at most one copy of each document here.
+    pending: Vec<Held>,
+    /// This client instance among every client started this session (RFC-0044 5b): a document's last-sent
+    /// text belongs to one instance, and a new one starts with `didOpen`.
+    generation: u64,
+    /// How the server takes `didChange`, from its `initialize` result.
+    sync: SyncKind,
+    /// The server answered `initialize` since the coordinator last asked ([`LspClient::take_became_ready`]).
+    became_ready: bool,
+    /// The sync counters (`:checkhealth`).
+    pub(crate) stats: SyncStats,
 }
+
+/// A notification held until `initialize` is answered: a deferred text (a `didOpen` or a full `didChange`).
+enum Held {
+    Text(Deferred),
+}
+
+/// The next client generation (RFC-0044 5b).
+static GENERATION: AtomicU64 = AtomicU64::new(1);
 
 impl LspClient {
     /// Spawn `command` (already carrying its args) as a language server rooted at `root_uri`, sending the
@@ -121,70 +146,249 @@ impl LspClient {
         #[cfg(unix)]
         super::process::register(server_pid(&child));
         let (tx, rx) = byte_lane(bound, pump);
-        let reader = spawn_reader(BufReader::new(stdout), tx);
+        let eof = Arc::new(AtomicBool::new(false));
+        let reader = spawn_reader(BufReader::new(stdout), tx, Arc::clone(&eof));
         let mut client = LspClient {
             child,
             server,
             exited: false,
+            exited_at: None,
             writer: Writer::spawn(stdin),
             degraded: false,
             rx,
             reader: Some(reader),
+            eof,
             next_id: 1,
             init_id: 0,
             ready: false,
             pending: Vec::new(),
+            generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+            sync: SyncKind::None,
+            became_ready: false,
+            stats: SyncStats::default(),
         };
-        client.init_id = client.request("initialize", initialize_params(root_uri));
+        client.init_id = client.next_id;
+        let _ = client.request("initialize", initialize_params(root_uri));
         Some(client)
     }
 
-    /// Queue `msg` for the writer thread; never blocks on the server. Once the queue has filled, the client
-    /// is degraded and sends nothing more.
-    fn send(&mut self, msg: &Value) {
+    /// Queue `msg` for the writer thread; never blocks on the server. Whether it was queued: once the
+    /// queue has filled, the client is degraded and sends nothing more; a server whose stdin failed takes
+    /// nothing either.
+    fn send(&mut self, msg: &Value) -> bool {
         if self.degraded {
-            return;
+            return false;
         }
-        if self.writer.send(msg) == Sent::Full {
+        match self.writer.send(msg) {
+            Sent::Queued => true,
+            Sent::Full => {
+                self.degraded = true;
+                crate::log::degrade("lsp", "write_queue_full", "");
+                false
+            }
+            Sent::Closed => false,
+        }
+    }
+
+    /// Send a request, returning its id (correlate the reply via [`Polled::responses`]); `None` when it
+    /// was not sent, so no reply will come (#2248): the client is degraded or the server has ended.
+    pub fn request(&mut self, method: &str, params: Value) -> Option<i64> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let sent = !self.ended()
+            && self.send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
+        sent.then_some(id)
+    }
+
+    /// The server can no longer send anything (#2213): its process exited (as [`LspClient::check_exit`]
+    /// last saw it) or its stdout reached EOF (the reader thread ended). Every message it wrote before
+    /// then is in the ingest lane.
+    pub fn ended(&self) -> bool {
+        self.exited || self.eof()
+    }
+
+    /// Everything the ended server wrote is in the ingest lane, so its requests can be retired after one
+    /// last drain (#2213): the reader thread finished (EOF or a framing error: every byte of the pipe was
+    /// parsed), or the process exited more than [`EXIT_GRACE`] ago while something else keeps its stdout
+    /// open.
+    pub fn settled(&self) -> bool {
+        self.eof() || self.exited_at.is_some_and(|t| t.elapsed() >= EXIT_GRACE)
+    }
+
+    /// How long until an exited server whose stdout is still open is [`LspClient::settled`] anyway: the
+    /// loop's timer for it, as nothing else wakes the loop then (#2213). `None` unless it still waits.
+    pub fn grace_left(&self) -> Option<Duration> {
+        let t = self.exited_at.filter(|_| !self.eof())?;
+        EXIT_GRACE.checked_sub(t.elapsed()).filter(|d| !d.is_zero())
+    }
+
+    /// The reader thread ended (its `eof` flag is set).
+    fn eof(&self) -> bool {
+        self.eof.load(Ordering::Acquire)
+    }
+
+    /// The server can still answer a request (#2248): it has not ended and the client is not degraded
+    /// (#1930: a degraded client sends nothing more, so it cannot reply to a server or follow up).
+    pub fn answers(&self) -> bool {
+        !self.degraded && !self.ended()
+    }
+
+    /// Degrade the client as a queue refusal does (a test).
+    #[cfg(test)]
+    pub(crate) fn degrade_for_test(&mut self) {
+        self.degraded = true;
+    }
+
+    /// The server's pid (a test kills it).
+    #[cfg(all(test, unix))]
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// The server answered `initialize`: `initialized` and the held notifications went out.
+    pub fn ready(&self) -> bool {
+        self.ready
+    }
+
+    /// How the server takes `didChange` ([`SyncKind::None`] until `initialize` is answered).
+    pub fn sync_kind(&self) -> SyncKind {
+        self.sync
+    }
+
+    /// This client instance (RFC-0044 5b).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether the server answered `initialize` since the last call (the coordinator's re-sync, 2b-ii).
+    pub fn take_became_ready(&mut self) -> bool {
+        std::mem::take(&mut self.became_ready)
+    }
+
+    /// Whether the writer thread has taken every queued item (a test waits for it rather than racing it).
+    #[cfg(test)]
+    pub(crate) fn writer_idle(&self) -> bool {
+        self.writer.queued().0 == 0
+    }
+
+    /// The writer thread's deferred texts serialized and their bytes, and the pinned bytes of orphaned
+    /// ones (`:checkhealth`).
+    pub(crate) fn writer_stats(&self) -> (u64, u64, usize) {
+        let (built, bytes) = self.writer.built();
+        (built, bytes, self.writer.pinned_bytes())
+    }
+
+    /// A queue refusal degrades the client (#1930); `Closed` sends nothing more either.
+    fn refused(&mut self, sent: Sent) {
+        if sent == Sent::Full {
             self.degraded = true;
             crate::log::degrade("lsp", "write_queue_full", "");
         }
     }
 
-    /// Send a request, returning its id (correlate the reply via [`Polled::responses`]).
-    pub fn request(&mut self, method: &str, params: Value) -> i64 {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
-        id
-    }
-
-    /// Send a notification now if ready, else queue it until `initialized`.
-    fn notify(&mut self, method: &str, params: Value) {
-        let msg = json!({"jsonrpc":"2.0","method":method,"params":params});
-        if self.ready {
-            self.send(&msg);
-        } else {
-            if let Some(key) = coalesce_key(&msg) {
-                self.pending
-                    .retain(|p| coalesce_key(p).as_deref() != Some(key.as_str()));
+    /// `didOpen` `uri` at `version` with the text of `snap` (`eol`: `'endofline'`), as a deferred item the
+    /// writer thread serializes (RFC-0044 R3); held until `initialize` is answered. `cr` is the item's
+    /// lone-`\r` flag, shared with the caller's record. Whether it was queued or held.
+    #[allow(clippy::too_many_arguments)]
+    pub fn did_open(
+        &mut self,
+        uri: &str,
+        language: &'static str,
+        version: i64,
+        snap: ruse_core::DocumentSnapshot,
+        eol: bool,
+        cr: CrFlag,
+    ) -> bool {
+        if self.degraded {
+            return false;
+        }
+        let item = Deferred {
+            uri: uri.to_string(),
+            version,
+            language: Some(language),
+            snap,
+            eol,
+            cr,
+        };
+        if !self.ready {
+            self.pending.push(Held::Text(item));
+            return true;
+        }
+        match self.writer.open(item) {
+            Sent::Queued => true,
+            sent => {
+                self.refused(sent);
+                false
             }
-            self.pending.push(msg);
         }
     }
 
-    pub fn did_open(&mut self, uri: &str, language_id: &str, version: i64, text: &str) {
-        self.notify(
-            "textDocument/didOpen",
-            did_open_params(uri, language_id, version, text),
-        );
-    }
-
-    pub fn did_change(&mut self, uri: &str, version: i64, text: &str) {
-        self.notify(
-            "textDocument/didChange",
-            did_change_params(uri, version, text),
-        );
+    /// Hand `change` of `uri` at `version` to the writer (RFC-0044 § 2c), which queues a range, collapses
+    /// past the cap, or replaces a queued full text. Before `initialize` is answered a change is held as
+    /// full text, taking a held one for the document in place.
+    pub fn did_change(&mut self, uri: &str, version: i64, change: Change) -> Offer {
+        if self.degraded {
+            return Offer::Refused;
+        }
+        let (frame, snap, eol) = match change {
+            Change::Full { snap, eol } => (None, snap, eol),
+            Change::Range {
+                start,
+                end,
+                text,
+                snap,
+                eol,
+            } => {
+                let msg = json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":
+                    did_change_range_params(uri, version, start, end, &text)});
+                let mut frame = Vec::new();
+                if super::codec::write_message(&mut frame, &msg).is_err() {
+                    return Offer::Refused;
+                }
+                (Some(frame), snap, eol)
+            }
+        };
+        if !self.ready {
+            let held = self.pending.iter_mut().find_map(|h| match h {
+                Held::Text(d) if d.uri == uri && d.language.is_none() => Some(d),
+                _ => None,
+            });
+            let cr = match held {
+                Some(d) => {
+                    (d.snap, d.eol, d.version) = (snap, eol, version);
+                    d.cr.share()
+                }
+                None => {
+                    let cr = CrFlag::unknown();
+                    self.pending.push(Held::Text(Deferred {
+                        uri: uri.to_string(),
+                        version,
+                        language: None,
+                        snap,
+                        eol,
+                        cr: cr.share(),
+                    }));
+                    cr
+                }
+            };
+            return Offer::Full {
+                cr,
+                collapsed: false,
+            };
+        }
+        let len = frame.as_ref().map_or(0, Vec::len);
+        let (offer, sent) = self
+            .writer
+            .change(uri, version, frame, snap, eol, CrFlag::unknown());
+        match offer {
+            Offer::Refused => self.refused(sent),
+            Offer::Ranged => {
+                self.stats.ranged += 1;
+                self.stats.ranged_bytes += len as u64;
+            }
+            Offer::Full { .. } => {}
+        }
+        offer
     }
 
     /// Drain every incoming message ([`LspClient::check_exit`], then [`LspClient::take_one`] until the lane
@@ -208,6 +412,7 @@ impl LspClient {
             let status = self.child.try_wait().ok().flatten();
             if let Some(status) = status {
                 self.exited = true;
+                self.exited_at = Some(Instant::now());
                 crate::log::lsp_exited(&self.server, status);
             }
         }
@@ -232,7 +437,10 @@ impl LspClient {
             Incoming::Diagnostics => out.diagnostics.extend(Published::take(&mut msg)),
             Incoming::Response(id, result) => out.responses.push((id, result)),
             Incoming::ErrorResponse(id, error) => out.errors.push((id, error)),
-            Incoming::InitResponse => self.become_ready(),
+            Incoming::InitResponse(caps) => {
+                self.sync = SyncKind::from_capabilities(&caps);
+                self.become_ready();
+            }
             Incoming::Other => {}
         }
         true
@@ -253,9 +461,24 @@ impl LspClient {
             return;
         }
         self.ready = true;
+        self.became_ready = true;
         self.send(&json!({"jsonrpc":"2.0","method":"initialized","params":{}}));
-        for msg in std::mem::take(&mut self.pending) {
-            self.send(&msg);
+        for held in std::mem::take(&mut self.pending) {
+            if self.degraded {
+                break;
+            }
+            match held {
+                Held::Text(d) if d.language.is_some() => {
+                    let sent = self.writer.open(d);
+                    self.refused(sent);
+                }
+                Held::Text(d) => {
+                    let (_, sent) = self
+                        .writer
+                        .change(&d.uri, d.version, None, d.snap, d.eol, d.cr);
+                    self.refused(sent);
+                }
+            }
         }
     }
 }
@@ -337,8 +560,8 @@ enum Incoming {
     Response(i64, Value),
     /// An error reply to one of our (non-initialize) requests: `(id, error)`.
     ErrorResponse(i64, Value),
-    /// The response to our `initialize` request (handshake complete).
-    InitResponse,
+    /// The response to our `initialize` request (handshake complete), with the server's `capabilities`.
+    InitResponse(Value),
     Other,
 }
 
@@ -359,7 +582,11 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
             // result we correlate by id.
             Some(id) if msg.get("result").is_some() => {
                 if id == init_id {
-                    Incoming::InitResponse
+                    Incoming::InitResponse(
+                        msg.pointer("/result/capabilities")
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                    )
                 } else {
                     Incoming::Response(id, msg.get("result").cloned().unwrap_or(Value::Null))
                 }
@@ -371,6 +598,12 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
         },
     }
 }
+
+/// How long after a server's exit was seen its requests wait for the reader thread to reach EOF before they
+/// are retired anyway (#2213). The exit is usually seen before the reader has parsed the pipe's last bytes,
+/// which may hold a final reply, so retirement waits for EOF; but a process the server started that keeps
+/// its stdout open (a grandchild that left the group) would hold EOF off forever, and its requests with it.
+const EXIT_GRACE: Duration = Duration::from_secs(2);
 
 /// How long `Drop` waits for the reader thread once the server's group is ended before detaching it (#1923).
 /// Ending the group closes every holder of the server's stdout, so the thread normally sees EOF at once; a
@@ -421,6 +654,20 @@ impl Drop for LspClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The full text `text` as a change.
+    fn full(text: &str) -> Change {
+        Change::Full {
+            snap: ruse_core::Document::new(ruse_core::DocumentId::FIRST, text).snapshot(),
+            eol: true,
+        }
+    }
+
+    /// `didOpen` `uri` with `text`.
+    fn open(c: &mut LspClient, uri: &str, text: &str) -> bool {
+        let snap = ruse_core::Document::new(ruse_core::DocumentId::FIRST, text).snapshot();
+        c.did_open(uri, "rust", 1, snap, true, CrFlag::unknown())
+    }
 
     /// D-077 end to end: a fake server writes the environment it was started with. The default policy
     /// reports the credential-shaped names it received; `lsp.env.drop` keeps them from it, and
@@ -622,20 +869,22 @@ mod tests {
         silent.args(["-c", "exec cat >/dev/null"]);
         let mut c = LspClient::spawn(silent, "file:///").expect("sh starts");
         let text = "x".repeat(64 * 1024);
-        c.did_open("file:///a.rs", "rust", 1, &text);
-        c.did_open("file:///b.rs", "rust", 1, &text);
+        assert!(open(&mut c, "file:///a.rs", &text));
+        assert!(open(&mut c, "file:///b.rs", &text));
         for v in 2..102 {
-            c.did_change("file:///a.rs", v, &text);
-            c.did_change("file:///b.rs", v, &text);
+            c.did_change("file:///a.rs", v, full(&text));
+            c.did_change("file:///b.rs", v, full(&text));
         }
         let methods: Vec<(&str, i64)> = c
             .pending
             .iter()
-            .map(|m| {
-                (
-                    m["method"].as_str().unwrap_or_default(),
-                    m["params"]["textDocument"]["version"].as_i64().unwrap_or(0),
-                )
+            .map(|Held::Text(d)| {
+                let method = if d.language.is_some() {
+                    "textDocument/didOpen"
+                } else {
+                    "textDocument/didChange"
+                };
+                (method, d.version)
             })
             .collect();
         assert_eq!(
@@ -672,9 +921,9 @@ mod tests {
         assert!(c.ready, "initialize answered");
         let text = "y".repeat(1024 * 1024);
         let start = std::time::Instant::now();
-        c.did_open("file:///big.rs", "rust", 1, &text);
+        assert!(open(&mut c, "file:///big.rs", &text));
         for v in 2..20 {
-            c.did_change("file:///big.rs", v, &text);
+            c.did_change("file:///big.rs", v, full(&text));
             c.poll();
         }
         assert!(
@@ -796,7 +1045,7 @@ mod tests {
     fn classify_init_response_diagnostics_and_requests() {
         // The initialize response (id matches, has a result) → InitResponse.
         let init = json!({"jsonrpc":"2.0","id":7,"result":{"capabilities":{}}});
-        assert!(matches!(classify(&init, 7), Incoming::InitResponse));
+        assert!(matches!(classify(&init, 7), Incoming::InitResponse(_)));
         // A different id / no result is not the init response.
         assert!(matches!(classify(&json!({"id":7}), 7), Incoming::Other));
         // A non-init response is correlated by id.
@@ -934,7 +1183,7 @@ mod tests {
         let file_uri = format!("file://{}", main_rs.display());
         let mut client =
             LspClient::spawn(PCommand::new("rust-analyzer"), &root_uri).expect("spawn RA");
-        client.did_open(&file_uri, "rust", 1, src);
+        assert!(open(&mut client, &file_uri, src));
 
         let (
             mut got_diag,
@@ -994,45 +1243,43 @@ mod tests {
             // Once diagnostics flow the server is ready; (re)send hover on `x` (line 1 col 4), a format, and a
             // rename of `x` at the same position.
             if got_diag && !got_hover && last_hover.elapsed() > Duration::from_secs(2) {
-                hover_id =
-                    Some(client.request("textDocument/hover", position_params(&file_uri, 1, 4)));
+                hover_id = client.request("textDocument/hover", position_params(&file_uri, 1, 4));
                 last_hover = Instant::now();
             }
             if got_diag && !got_fmt && last_fmt.elapsed() > Duration::from_secs(2) {
-                fmt_id = Some(client.request(
+                fmt_id = client.request(
                     "textDocument/formatting",
                     formatting_params(&file_uri, 4, true),
-                ));
+                );
                 last_fmt = Instant::now();
             }
             if got_diag && !got_rename && last_rename.elapsed() > Duration::from_secs(2) {
-                rename_id = Some(
-                    client.request("textDocument/rename", rename_params(&file_uri, 1, 4, "y")),
-                );
+                rename_id =
+                    client.request("textDocument/rename", rename_params(&file_uri, 1, 4, "y"));
                 last_rename = Instant::now();
             }
             // Completion at the start of the `let _=x;` expression (line 2 col 6) → many candidates.
             if got_diag && !got_completion && last_completion.elapsed() > Duration::from_secs(2) {
-                completion_id = Some(client.request(
+                completion_id = client.request(
                     "textDocument/completion",
                     completion_params(&file_uri, 2, 6),
-                ));
+                );
                 last_completion = Instant::now();
             }
             // References to `x` (line 1 col 4): its binding + use → ≥1 location.
             if got_diag && !got_refs && last_refs.elapsed() > Duration::from_secs(2) {
-                refs_id = Some(client.request(
+                refs_id = client.request(
                     "textDocument/references",
                     references_params(&file_uri, 1, 4, true),
-                ));
+                );
                 last_refs = Instant::now();
             }
             // Code action at the type-error line (empty diagnostics context — we assert the wire, not content).
             if got_diag && !got_actions && last_action.elapsed() > Duration::from_secs(2) {
-                action_id = Some(client.request(
+                action_id = client.request(
                     "textDocument/codeAction",
                     code_action_params(&file_uri, 1, 4, Value::Array(Vec::new())),
-                ));
+                );
                 last_action = Instant::now();
             }
             if got_diag

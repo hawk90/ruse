@@ -269,7 +269,8 @@ impl Session {
     }
 
     /// `:s///n`: REPORT ONLY — count the matches and echo the tally, editing nothing (Vim `:s///n`).
-    /// Overrides `c` (like Vim). `substitute_count` borrows `&`, so no edit / undo / cursor move.
+    /// Overrides `c` (like Vim). No edit / undo / cursor move; a count that found a match sets `'[`/`']`
+    /// to the range's ends, as nvim's `do_sub` does (#2156).
     fn substitute_count_only(&mut self, run: &SubRun) {
         let Session {
             ed: Editing { ws, status, .. },

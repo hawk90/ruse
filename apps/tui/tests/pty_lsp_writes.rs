@@ -7,8 +7,8 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
-use support::{wait_until, Editor, Scratch};
+use std::time::{Duration, Instant};
+use support::{wait_until, Editor, Scratch, HANG_GUARD};
 
 /// A fake `rust-analyzer`: records its pid, answers `initialize` (id 1, the client's first request), then
 /// never reads stdin again.
@@ -16,7 +16,7 @@ const FAKE_SERVER: &str = r#"#!/bin/sh
 echo $$ > server.pid
 reply='{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'
 printf 'Content-Length: %s\r\n\r\n%s' "${#reply}" "$reply"
-exec sleep 40
+exec sleep 300
 "#;
 
 #[test]
@@ -36,7 +36,7 @@ fn a_server_that_stops_reading_does_not_block_editing_or_quit() {
     let trusted = format!("RUSE_TRUSTED_WORKSPACES={}", dir.path("").display());
     let mut ed = Editor::start_env(&dir, &[Path::new("main.rs")], &[&path, &trusted]);
     assert!(
-        wait_until(Duration::from_secs(10), || dir.path("server.pid").exists()),
+        wait_until(HANG_GUARD, || dir.path("server.pid").exists()),
         "the fake server started"
     );
     ed.keys("ihello\u{1b}");
@@ -44,20 +44,32 @@ fn a_server_that_stops_reading_does_not_block_editing_or_quit() {
     ed.keys("xu");
     assert!(ed.is_running());
     ed.keys(":q!\r");
-    assert_eq!(
-        ed.exit_within(Duration::from_secs(10)),
-        Some(0),
-        ":q! exits promptly"
-    );
+    // A writer blocked on the full pipe would hang the editor for good, so a hang guard is the check. How
+    // fast it gets there is not this test's contract: under load each key's full 2 MiB didChange (#1020)
+    // made the exit 0.6-16 s late without ever hanging (#2070).
+    //
+    // A typed key can also sit unread until the next byte arrives (#2288, a lost tty wake with its own
+    // test). An Esc every 2 s wakes such a reader and does nothing once `:q!` has run, so only a writer
+    // blocked behind the server can still reach the guard.
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = ed.exit_within(Duration::from_secs(2)) {
+            break Some(status);
+        }
+        if start.elapsed() >= HANG_GUARD {
+            break None;
+        }
+        ed.send(b"\x1b");
+    };
+    assert_eq!(status, Some(0), ":q! exits (no hang behind the server)");
 
     let pid: libc::pid_t = std::fs::read_to_string(dir.path("server.pid"))
         .expect("server.pid")
         .trim()
         .parse()
         .expect("a pid");
+    // The server sleeps longer than the guard, so it is gone only if the editor ended it.
     // SAFETY: signal 0 only probes whether the pid exists.
-    let gone = wait_until(Duration::from_secs(5), || unsafe {
-        libc::kill(pid, 0) != 0
-    });
+    let gone = wait_until(HANG_GUARD, || unsafe { libc::kill(pid, 0) != 0 });
     assert!(gone, "the server was ended with the editor");
 }

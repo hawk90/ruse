@@ -147,22 +147,49 @@ def failure_excerpt(out: str, err: str) -> list[str]:
     return lines
 
 
+STEP_TIMEOUT_S = 600
+STEP_TIMEOUT_MAX_SCALE = 4
+
+
+def step_timeout(load1: float | None, ncpu: int | None) -> tuple[int, str]:
+    """The per-step limit and, when it is raised, why. The limit catches a hung step; on an oversubscribed
+    machine a healthy step is slower by about load/ncpu, so the limit scales by that, from 1x (idle or
+    normally loaded) to a 4x cap (#2279). An unknown load or CPU count keeps the base limit."""
+    if not load1 or not ncpu:
+        return STEP_TIMEOUT_S, ""
+    scale = min(max(load1 / ncpu, 1.0), STEP_TIMEOUT_MAX_SCALE)
+    if scale <= 1.0:
+        return STEP_TIMEOUT_S, ""
+    return int(STEP_TIMEOUT_S * scale), f"load {load1:.1f} on {ncpu} CPUs"
+
+
+def _current_load() -> tuple[float | None, int | None]:
+    try:
+        return os.getloadavg()[0], os.cpu_count()
+    except OSError:
+        return None, os.cpu_count()
+
+
 def _run_step(st: dict) -> dict:
     t0 = time.time()
+    limit, why = step_timeout(*_current_load())
     try:
         p = subprocess.run(st["cmd"], cwd=repo.ROOT, capture_output=True, text=True,
-                           timeout=600)
+                           timeout=limit)
         code, out, errtxt = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired as e:
         partial = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        code, out, errtxt = 124, partial, "timed out after 600s"
+        code, out, errtxt = 124, partial, f"timed out after {limit}s" + (f" ({why})" if why else "")
     except FileNotFoundError as e:
         code, out, errtxt = 127, "", str(e)
     dur = int((time.time() - t0) * 1000)
-    return {"step": st["name"], "command": " ".join(st["cmd"]),
-            "exit_code": code, "duration_ms": dur,
-            "stderr_tail": "\n".join(errtxt.splitlines()[-STDERR_TAIL_LINES:]),
-            "_excerpt": failure_excerpt(out, errtxt) if code != 0 else []}
+    rec = {"step": st["name"], "command": " ".join(st["cmd"]),
+           "exit_code": code, "duration_ms": dur,
+           "stderr_tail": "\n".join(errtxt.splitlines()[-STDERR_TAIL_LINES:]),
+           "_excerpt": failure_excerpt(out, errtxt) if code != 0 else []}
+    if why:
+        rec["timeout_s"], rec["timeout_reason"] = limit, why
+    return rec
 
 
 def main(argv: list[str]) -> int:
@@ -224,6 +251,8 @@ def main(argv: list[str]) -> int:
         good = r["exit_code"] == 0
         passed = passed and good
         line = f"{st['name']:<16} exit={r['exit_code']} {r['duration_ms']}ms"
+        if "timeout_s" in r:
+            line += f" (limit {r['timeout_s']}s: {r['timeout_reason']})"
         (render.ok if good else render.fail)(line)
         for ln in excerpt:
             print("      " + render.c(ln, "dim"))

@@ -180,4 +180,22 @@ impl Workspace {
     pub fn typeahead(&self) -> bool {
         self.views.values().any(|v| v.typeahead)
     }
+
+    /// Mark the typeahead applied from now on as a redo (#2168): a `.`, a count's repeats or an
+    /// `i_CTRL-A`, which nvim stuffs from its redo buffer. That buffer holds the text a `<C-r>` inserted,
+    /// so in a redo a register's text joins the run of plain chars around it, where a typed `<C-r>` ends
+    /// the run before it. The TUI sets it for every multi-command feed (`Feed::Replay`/`Feed::Repeat`),
+    /// which also covers Insert-mode cursor moves and `i_CTRL-W`/`i_CTRL-U`: harmless, as only a register
+    /// splice reads it and only a redo replays one.
+    pub fn set_redo(&mut self, on: bool) {
+        for view in self.views.values_mut() {
+            view.set_redo(on);
+        }
+    }
+
+    /// Whether the typeahead is a redo (see [`Workspace::set_redo`]).
+    #[must_use]
+    pub fn redo(&self) -> bool {
+        self.views.values().any(|v| v.redo)
+    }
 }

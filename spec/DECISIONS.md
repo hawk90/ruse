@@ -142,7 +142,7 @@ related:
 - **Open:** exact field list and retention windows.
 - **Re-evaluate:** before any telemetry/diagnostic-export ships.
 
-## D-018 — Background scheduler owns all background work · decided (principle) / open (budgets)
+## D-018 — Background scheduler owns all background work · decided (principle) / open (budgets) · budgets SETTLED by D-079
 - **Decision (principle, locked):** all background work goes through one central scheduler; input + render
   always outrank background; duplicate per-document index/parse is coalesced and superseded work cancelled.
 - **Open (do not lock yet):** per-task priority/deadline/cost/budget *specifics* — no MVP feature exercises
@@ -150,6 +150,9 @@ related:
 - **Reason:** the ownership principle prevents the Neovim "plugins accumulate → slow" failure; the numbers
   can't be validated pre-workload.
 - **Re-evaluate:** set budgets when F-011/F-014 provide real load.
+- **Settled by D-079 (2026-12-09):** the trigger fired (F-011 and F-014 shipped); D-079 sets the v0 budgets (pass
+  order, one per-pass ingest budget shared by all lanes, lane bounds). Per-owner budgets, fairness and aging stay
+  open there, not here.
 - Refs: INV-SCHED-1, ENG-ASYNC-001. (V-12, V-16)
 
 ## D-019 — Performance latency budgets exist and gate CI · decided
@@ -1444,9 +1447,37 @@ related:
   crossterm's edge-triggered tty registration did not report that key again until more input arrived: under a
   flood that drains dry every pass (macOS), keys starved. The race a real resize has always had remains, in
   narrow windows; ruse's own tty reader (RFC-0030) removes it. RFC-0038 § Amendments.
+- **Amended 2026-12-12 (#2237) — the budget rule, wake mode only; the rest is unchanged.** Accepted under the
+  maintainer's delegation 2026-12-12, after an independent review to READY.
+  - **Why:** the trigger "key-to-paint p99 above 16 ms under a flood" fired (18-20 ms). A key typed during a
+    pass waits for the rest of that pass, and then for a whole next pass that ingests a full 8 ms budget
+    before painting it. The ≈ 8.5-9 ms above counted one ingest; the measured wait is about two passes.
+  - **Rule 1:** in wake mode, once the scheduler is armed, ready input ends a pass's ingest after at least
+    one step. Ready input is the CTRL-C check's read-ahead or a zero-timeout crossterm `poll`, checked at most
+    every 250 µs. Any event counts. Not while a replay is pending. Every painted pass still ingests at least
+    one step, so continuous input lowers the ingest to one step per pass, never to zero.
+  - **Rule 2:** the pass after a typed key ingests one step. A typed key is a key with `from_replay` false
+    that is not a Release (terminal input, the read-ahead, a prompt answer, an Alt chord's tail), or a
+    bracketed paste; a replay that starts clears the mark. Queued output keeps the next pass immediate, and a
+    replay's painted passes keep the full budget.
+  - **Unchanged:** one key per pass; the 8 ms budget for every other pass; tick mode.
+  - **Measured** (prototype, `yes` flood):
+    - 50×200 at load ~4: p99 2.47 ms.
+    - 100×400 at a steady load of 10-12, three runs: p99 4.4-10.3 ms; max 6-47 ms, the max from CPU
+      contention stretching one phase (a 48 ms frame), not a third pass.
+    - Either rule alone: p99 ~10-12 ms.
+    - Flood throughput while typing: about a quarter lower (12,086 → 8,962 slices/s at 50×200).
+  - **Left open:** the Terminal-Normal snapshot that runs every pass (#2270) and the cost of cell-writing slices
+    (#2205). RFC-0038 § Amendments.
+- **Amended 2026-12-12 (D-085, #1020) — the LSP out lane; the rest is unchanged.** "LSP out 32 MiB with
+  `didChange` coalescing" now reads: ranged `didChange` frames of a document generation queue to
+  `min(text bytes, 1 MiB)`, past which one deferred full text (serialized by the writer thread) replaces them
+  and takes later changes in place; a deferred text counts 0 while it backs the document's last-sent text
+  and its bytes once orphaned, and a refusal past the 32 MiB bound degrades the client as before.
 - Refs: [RFC-0038](../docs/rfc/accepted/RFC-0038-central-scheduler.md), D-002, D-018, D-019, D-034, D-039,
   INV-SCHED-1, INV-ASYNC-ORDER, INV-QUERY-SNAPSHOT, SCHED-001, SCHED-002, SCHED-003, MULTI-005, F-011, F-014,
-  #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972, #2220.
+  #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972, #2220, #2237, #2184, #2270,
+  #2205, #2204.
 
 ## D-080 — The query layer for v0: the core snapshot carries the line index, one freshness rule stamps every async result, caches are inventoried; the Query engine waits for a boundary · decided (design)
 - **Context:** #970, #971, #972, #975. query-and-snapshot.md promises a `Query` trait with a six-entry
@@ -1800,3 +1831,104 @@ related:
 - Refs: [RFC-0043](../docs/rfc/accepted/RFC-0043-open-file-watcher.md), D-034, D-039, D-064, D-079, D-081,
   D-080, D-082, RFC-0038, RFC-0039, RFC-0003, F-008, F-017, DEP-WATCH, CAP-WATCHER, XPLAT-005, PERSIST-001, INV-SCHED-1,
   INV-FAIL-BOUNDED, INV-CAP-DEGRADE, ID-003, #1012, #1496, #668, #2204, #2217, #2219, #2220, #2225.
+
+## D-085 — Incremental didChange: diff the last-sent text, queue ranged changes to a cap, build any full text off the loop · decided (design)
+- **Context:** #1020. Each revision of the focused buffer goes to its server as the whole text, built and
+  serialized on the main loop (`sync_poll.rs:323`, `protocol.rs:133`). A one-character edit costs a
+  2,159,629-byte frame and 2.0-4.6 ms on 2 MiB, and a 103 MB frame and 107-354 ms on 100 MB (measured under
+  load, RFC-0044 § Premise); `sample` showed it on every key of `pty_lsp_writes` (#2070). The server's
+  `textDocumentSync` is not read. D-080 Q6 gave #1020 its own design and ruled out the journal's change log.
+- **Decision (RFC-0044 revision 7):**
+  - **Source:**
+    - Keep the last-sent server view per (document, client): the frame's `DocumentSnapshot` (an `Arc`; the
+      render pass already takes it) and its `'endofline'` flag.
+    - Send the single common-prefix/suffix span between that view and the current one, found by a 4 KiB-chunk
+      compare (0.07-0.09 ms at 2 MiB, about 5 ms at 100 MB).
+    - Slice 2 bounds the compare with a core dirty-span hint, about 1 µs. The hint is a bounded ring of
+      per-revision `(lo, suf)` bounds, recorded in O(1) per edit; it records no edits and carries no
+      positions. D-080's trigger does not fire (confirmed by the maintainer at acceptance).
+  - **Writer (amends D-079's "LSP out 32 MiB with `didChange` coalescing"):**
+    - Ranged changes queue in order, up to `min(full view, 1 MiB)` per document open generation. A queued
+      `didClose` or `didOpen` ends merging into earlier items. The cap is fixed, not scaled with the 32 MiB
+      lane (Q4, maintainer decision 2026-12-12): it bounds the replay work per document (about 4,000 single-key frames), and a
+      full text of 1 MiB or less costs about the same to send. Revisit only if the counters show
+      `queued_cap` in practice.
+    - Past that cap, every queued `didChange` of the generation collapses into one deferred full item: an `Arc`
+      snapshot that the writer thread serializes when it takes the frame. The writer also scans that snapshot
+      for a lone `\r` before writing. Later changes replace its snapshot, eol flag and version, and each
+      replacement updates `sent`. The enqueue, collapse or replace choice is made under the writer's queue
+      lock, with the new snapshot and eol flag that each ranged change carries. An empty tally takes one
+      ranged change of any size. `didOpen` is a deferred item too.
+      `sent` always equals the item's snapshot, so the item counts 0 against the lane, bounded instead by
+      one pinned snapshot per document. If `sent` is dropped while it is queued, its bytes count in the
+      lane's refusal tally as pinned bytes (maintainer decision 2026-12-12); the recount refuses nothing
+      itself, but later sends past the bound degrade as D-079 says. The pinned bytes leave the tally when a
+      replacement makes the item back `sent` again, or when the item is popped. A queued `didClose` drops the queued
+      `didChange` items of the generation it ends.
+    - A Full change (heal, no `sent`, wide span, lone `\r`, kill-switch) under the same lock replaces a queued
+      deferred `didChange` item, or removes the generation's ranged items and enqueues one deferred item with
+      the next version. A deferred `didOpen` is never replaced or merged into. Versions stay monotonic. Its shared
+      tri-state lone-`\r` flag (the same type `sent` holds) resets to unknown on each replacement.
+    - The main loop never builds a full `didChange`. A stalled-server probe built 0 full texts against
+      today's 120.
+    - Before `initialize` answers, no `didChange` is sent; `end_pass` re-syncs in the pass the reply
+      arrives, diffing from the `didOpen` text, without the spawn/trust path.
+  - **Encoding:** UTF-16, the one encoding every server must accept, so positions work with every server and
+    nothing that works today is put at risk. `positionEncoding` negotiation (exact columns on invalid bytes)
+    is a follow-up with both encodings under test.
+  - **The server's view:**
+    - Diff the `'endofline'`-stripped views, and key the sync on (revision, eol).
+    - Snap the span in both the old and the new view to `utf8_chunks` units and out of `\r\n` pairs.
+    - Widen it to whole lines where either view has an ill-formed subpart.
+    - Send full text while the document holds a lone `\r`, or when the inserted bytes are at least half of
+      the new view (a deletion goes ranged).
+  - **Lifetime:**
+    - `sent` belongs to one (document, client instance) pair. Entries are dropped only when a client is
+      removed or replaced; a new spawn bumps `client_gen`, and a stale generation means a `didOpen`.
+    - The sync is a no-op while the client does not answer (degraded or ended), so nothing is built for it.
+    - It updates when a frame is queued, held, or merged (a snapshot replacement); a refusal or `Closed`
+      ends sends as today.
+    - It is dropped when the revision moves while the document is unfocused, and the refocus sends full text.
+  - **None or absent `textDocumentSync` (Q1, maintainer decision 2026-12-12):** ruse keeps sending
+    `didOpen`, full-text `didChange` and `didClose`. The two probed servers (rust-analyzer, clangd) declare
+    Incremental; pyright, typescript-language-server, gopls and lua-language-server are expected to, to be
+    confirmed at the slice 1 smoke run. The rule is defensive: an unknown server that omits or misdeclares the capability still gets the text, and text a server does not use
+    costs the user nothing visible. This is
+    ruse's choice; the LSP spec's default and nvim (which send nothing) are evidence, not authority.
+  - **Kill-switch:** `RUSE_LSP_SYNC=full` (Q3, maintainer decision 2026-12-12). It is a way back for a user
+    whose server mis-applies ranged changes, with no rebuild and no config change. `:checkhealth` names it
+    while sync is incremental. It is not removed after a release; it stays until a per-server config key
+    replaces it.
+  - **Runtime mitigations (maintainer decision 2026-12-12):** a diverged copy puts server edits (completion,
+    rename, format, code actions) at wrong positions in the user's buffer, and they pass `Exact`.
+    - A debug-build self-check applies each ranged change and compares the result.
+    - An in-session heal sends a full resync, built off the loop. It runs at the next sync after a save
+      (`:w`, `:wa`, `'autowriteall'`, unfocused saves), where a save sets `heal_due` and the sync consumes it
+      even with no new revision. Once 500 ranged changes have been sent, it also runs at the next sync or
+      before the next request to that server for that document, whichever comes first (maintainer decision
+      2026-12-12, no timer). A diverged copy harms the user only through a reply, and every request then
+      goes out after the heal. It fires only if something was sent ranged since the last full text, and
+      every full send resets the count.
+    - The bound is the next save or 500 ranged changes, whichever comes first. 500 adds about 0.2 % of
+      today's per-key bytes at 2 MiB and is a heuristic; no divergence rate was measured.
+  - **Remote:** incremental sync is necessary but not sufficient for the 4 MiB client↔agent budget, since
+    `didOpen`, collapses, heals and full-sync servers still send full frames. C-AGENT must hold the text
+    agent-side or chunk frames.
+  - **Evidence:** a smoke run against at least rust-analyzer in slice 1's acceptance; a proptest with an independent LSP position decoder; a scripted-server differential test,
+    once Incremental and once Full; a stalled-server test counting full sends by reason; a client-lifetime
+    test.
+- **Decided questions:** Q1-Q4 are maintainer decisions of 2026-12-12: Q1 keep syncing None/absent servers;
+  Q2 full text when the inserted bytes are at least half the new view (a deletion goes ranged); Q3 the
+  environment variable; Q4 the fixed cap.
+- **Accepted by the maintainer 2026-12-12.**
+- **Rollout:** slice 1 #1020 (v0.2.14, shipped); slice 2 the 1D hint #2307 (v0.3.0); slice 3 `positionEncoding`
+  #2308 (v0.3.0). Filed alongside: #2309 (requests sent before `initialize` answers).
+- **Amends:** D-079's "LSP out 32 MiB with `didChange` coalescing": ranged changes queue to a per-document
+  cap, past which one deferred full item replaces them; orphaned pinned bytes count in the refusal tally.
+- **Re-evaluate if:** D-083's blocks land (compare blocks by pointer) or its slice 6 gives an edit source;
+  D-080 adopts rebase-through-edits; a server misbehaves under ranged sync; #1021's debounce, #963's restart
+  or a remote LSP changes where or for which client changes are built; a real server misbehaves because ruse
+  syncs a document it declared None or absent for (errors shown to the user, wasted CPU on huge files).
+- Refs: [RFC-0044](../docs/rfc/accepted/RFC-0044-incremental-didchange.md), D-079, D-080, D-083, D-039,
+  D-058, RFC-0038, RFC-0039, RFC-0042, F-014, INV-FAIL-BOUNDED, INV-QUERY-SNAPSHOT, INV-TRUST-1, #1020, #783,
+  #1015, #1021, #911, #963, #2070, #2307, #2308, #2309.

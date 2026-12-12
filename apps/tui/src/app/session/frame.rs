@@ -638,13 +638,16 @@ impl Session {
     /// output queued, and nothing otherwise (the `RUSE_SCHED=tick` kill-switch and non-Unix targets poll
     /// every `sched::TICK` with a terminal, `sched::LSP_TICK` with only a language server). The timers: a
     /// journal sync that falls due while no key arrives (RFC-0023 §4's idle trigger), the idle look at the
-    /// files on disk (§8), `'autowriteall'`'s idle save, and the `'messagesopt'` `wait:` expiry.
+    /// files on disk (§8), `'autowriteall'`'s idle save, the `'messagesopt'` `wait:` expiry, the exit
+    /// grace of a language server whose stdout is still open (#2213), and a pending LSP request's deadline
+    /// (#2010).
     pub(crate) fn poll_ms(&self) -> Option<u64> {
         let timers = [
             self.journal_wake_ms(),
             self.disk_wake_ms(),
             self.auto_save_wake_ms(),
             self.message_wake_ms(),
+            self.lsp.wake_ms(),
         ];
         self.sched
             .wait_hint(timers.into_iter().flatten().map(Duration::from_millis))

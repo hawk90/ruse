@@ -53,13 +53,32 @@ pub(super) fn with_write_opts(fmt: FileFormat, opts: FileOpts) -> FileFormat {
     }
 }
 
+/// A `++enc=` name ruse's encoding table lacks. `Display` is nvim's message (`E474`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UnknownEncoding(pub(crate) String);
+
+impl std::fmt::Display for UnknownEncoding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "E474: Invalid argument: fenc={}", self.0)
+    }
+}
+
+/// The status line shows it as it is (`Status::error` takes `impl Into<String>`).
+impl From<UnknownEncoding> for String {
+    fn from(e: UnknownEncoding) -> String {
+        e.to_string()
+    }
+}
+
 /// The encoding `++enc=` names, or nvim's E474 for a name ruse's table lacks (RFC-0025 §2.2: nvim takes any
 /// name and hands it to iconv). Every file command checks it before it reads or writes anything.
-pub(crate) fn enc_opt(opts: FileOpts) -> Result<Option<persist::codec::FileEncoding>, String> {
+pub(crate) fn enc_opt(
+    opts: FileOpts,
+) -> Result<Option<persist::codec::FileEncoding>, UnknownEncoding> {
     opts.enc
         .map(|n| {
             persist::codec::FileEncoding::from_name(n.as_str())
-                .map_err(|_| format!("E474: Invalid argument: fenc={}", n.as_str()))
+                .map_err(|_| UnknownEncoding(n.as_str().to_string()))
         })
         .transpose()
 }

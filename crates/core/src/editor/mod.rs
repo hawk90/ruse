@@ -224,6 +224,12 @@ pub struct View {
     /// More keys are pending right after the one being applied (#1650): the frontend sets it while it feeds a
     /// `:normal` payload, a macro replay or a repeat, the keys nvim holds as typeahead (`vpeekc()`).
     pub(crate) typeahead: bool,
+    /// The typeahead is a redo (#2168): a `.`, a count's repeats or an `i_CTRL-A`, which nvim stuffs from
+    /// the redo buffer. That holds the text a `<C-r>` inserted, not the `<C-r>` key, so the register's
+    /// text continues the run its insert was in instead of starting one of its own. The frontend sets it
+    /// for every multi-command feed it applies as typeahead, which includes Insert-mode cursor moves and
+    /// `i_CTRL-W`/`i_CTRL-U`; none of those carries a register splice, so only the redos are affected.
+    pub(crate) redo: bool,
     /// The run of typeahead chars Insert mode is taking as one insert, whose first char is `'.` (#1650;
     /// see `commit::typeahead`). Closed when the typeahead ends ([`View::set_typeahead`]).
     typeahead_run: Option<commit::TypeaheadRun>,

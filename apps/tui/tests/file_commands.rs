@@ -45,7 +45,10 @@ fn write_variants_reach_the_right_files() {
     assert_eq!(read_written(&dir, "piped.txt", "b\n"), "b\n");
     ed.keys(":w %:r.bak\r");
     assert_eq!(read_written(&dir, "f.bak", "a\nb\nc\n"), "a\nb\nc\n");
-    ed.keys_then_wait_for(":w >> nofile.txt\r", "E212");
+    ed.keys_then_wait_for(
+        ":w >> nofile.txt\r",
+        "E212: Can't open file for writing: no such file or directory",
+    );
     assert!(!dir.path("nofile.txt").exists());
     assert_eq!(
         read_written(&dir, "f.txt", "a\nb\nc\n"),

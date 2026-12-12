@@ -69,18 +69,27 @@ New files follow the [module layout and test-file conventions](docs/contributing
 
 ## Required checks
 
-Every PR:
+This is the full list (the README and the [quickstart](docs/contributing/quickstart.md) link here;
+`AGENTS.md` § Verify before pushing repeats it for agents). Every PR:
 
 ```
 python3 tools/spec-validate.py        # doc-system integrity — always
 ```
 
-When `crates/` is touched, also:
+When a Rust-relevant path changes (the `detect` step in `.github/workflows/ci.yml`: `crates/`, `apps/`, `tests/`, `fuzz/`,
+the Cargo files, `.cargo/`, the toolchain and lint configs, `deny.toml`, `ci.yml`, `spec/architecture.yaml`,
+`spec/dependencies.yaml`), also:
 
 ```
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+```
+
+Before pushing, run every CI step that has a local counterpart at once (the Lefthook pre-push hook runs the same command):
+
+```
+python3 tools/ruse.py verify --full
 ```
 
 CI enforces these; run them locally before pushing. Development uses the toolchain pinned in

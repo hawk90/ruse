@@ -265,7 +265,7 @@ pub(crate) fn save_failed(doc: &Path, e: &SaveError) {
     let (failure, io) = match e {
         SaveError::ReadOnly(_) => ("read_only", None),
         SaveError::NotRegular(_) => ("not_regular", None),
-        SaveError::Untouched(err) => ("untouched", Some(err)),
+        SaveError::Open(err) | SaveError::Untouched(err) => ("untouched", Some(err)),
         SaveError::Partial { err, .. } => ("partial", Some(err)),
         SaveError::NotDurable { err, .. } => ("not_durable", Some(err)),
         SaveError::Backup(b) => ("backup", Some(&b.err)),
@@ -349,6 +349,20 @@ pub(crate) fn lsp_frame_error() {
     tracing::error!(event = "lsp.frame_error");
 }
 
+/// `lsp.sync_full`: a document's change went to server `server` as full text instead of a ranged change
+/// (RFC-0044), for a fixed `reason` (`kind`, `kill_switch`, `no_sent`, `wide_span`, `lone_cr`, `queued_cap`, `pending_scan`,
+/// `heal`); logged once per reason per document. Routine, so `debug`.
+pub(crate) fn lsp_sync_full(server: &str, reason: &str) {
+    tracing::debug!(event = "lsp.sync_full", server, reason);
+}
+
+/// `lsp.sync_mismatch`: a debug build's self-check found that a ranged change sent to server `server`
+/// does not reproduce the buffer's text (RFC-0044 R7): the server's copy diverged. No field carries text.
+#[cfg(debug_assertions)]
+pub(crate) fn lsp_sync_mismatch(server: &str) {
+    tracing::error!(event = "lsp.sync_mismatch", server);
+}
+
 /// `query.stale_dropped`: an async result was dropped by the freshness rule (D-080, RFC-0039 R2), logged
 /// where it is dropped. `consumer` is a fixed name (`lsp.definition`), `reason` a fixed word: `behind` (its
 /// document changed since), `gone` (the document was closed), `superseded` (a newer one was taken),
@@ -403,13 +417,15 @@ pub(crate) fn sched_lane_opened(kind: &str, dir: &str, policy: &str) {
     tracing::info!(event = "sched.lane.opened", kind, dir, policy);
 }
 
-/// The scheduler dropped a lane and tripped its token, for `reason` (`owner_gone`: its buffer was wiped).
+/// The scheduler dropped a lane and tripped its token, for `reason` (`owner_gone`: its buffer was wiped;
+/// `server_gone`: its language server ended).
 pub(crate) fn sched_lane_closed(kind: &str, dir: &str, reason: &str) {
     tracing::info!(event = "sched.lane.closed", kind, dir, reason);
 }
 
 /// A task in flight was cancelled (RFC-0038): its kind (`lsp textDocument/hover`) and `reason`
-/// (`owner_gone`: its document was wiped).
+/// (`owner_gone`: its document was wiped; `server_gone`: its language server can no longer answer;
+/// `deadline`: its request went unanswered past its deadline, #2010).
 pub(crate) fn sched_task_cancelled(kind: &str, reason: &str) {
     tracing::debug!(event = "sched.task.cancelled", kind, reason);
 }

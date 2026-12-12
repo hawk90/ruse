@@ -121,28 +121,61 @@ mod file_picker_tests {
     use super::*;
 
     /// F-013 NAT-3: the picker walks the tree and lists real files; the name query narrows; hidden and
-    /// build dirs are skipped. Runs against this crate's own `src/` (cwd is the package root under cargo).
+    /// build dirs are skipped. Hermetic: walks a temp tree it builds, so it passes from any working
+    /// directory (#2174).
     #[test]
     fn file_picker_walks_and_filters() {
-        let p = open_in(Path::new("src"));
-        assert!(!p.rows().is_empty(), "src/ has files to list");
-        assert!(
-            p.rows().iter().any(|(d, _)| d.contains("picker.rs")),
-            "the picker source is listed: {:?}",
-            p.rows()
+        let dir = crate::TestDir::new("walk");
+        for rel in [
+            "src/main.rs",
+            "src/ui/picker.rs",
+            "src/ui/file_picker.rs",
+            "doc/notes.md",
+            ".hidden/picker.rs",
+            "target/picker.rs",
+            "node_modules/picker.rs",
+        ] {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).expect("create a tree dir");
+            std::fs::write(&path, "").expect("write a tree file");
+        }
+        // Rows display the full path under the temp root; compare them relative to it.
+        let root = dir.display().to_string();
+        let rel = |rows: Vec<(String, bool)>| -> Vec<String> {
+            rows.into_iter()
+                .map(|(d, _)| {
+                    let r = d.strip_prefix(&root).unwrap_or(&d);
+                    r.trim_start_matches(std::path::MAIN_SEPARATOR)
+                        .replace('\\', "/")
+                })
+                .collect()
+        };
+
+        let p = open_in(&dir);
+        assert_eq!(
+            rel(p.rows()),
+            [
+                "doc/notes.md",
+                "src/main.rs",
+                "src/ui/file_picker.rs",
+                "src/ui/picker.rs"
+            ],
+            "every real file is listed; hidden, target, and node_modules are skipped"
         );
 
-        let mut q = open_in(Path::new("src"));
-        for c in "picker.rs".chars() {
+        let mut q = open_in(&dir);
+        for c in "picker".chars() {
             q.on_key(crossterm::event::KeyEvent::new(
                 crossterm::event::KeyCode::Char(c),
                 crossterm::event::KeyModifiers::NONE,
             ));
         }
-        assert!(!q.rows().is_empty(), "query narrows to picker sources");
-        assert!(
-            q.rows().iter().all(|(d, _)| d.contains("picker")),
-            "every remaining row matches the query"
+        let mut narrowed = rel(q.rows());
+        narrowed.sort();
+        assert_eq!(
+            narrowed,
+            ["src/ui/file_picker.rs", "src/ui/picker.rs"],
+            "the query narrows to the picker sources"
         );
     }
 

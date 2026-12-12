@@ -19,13 +19,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const QUIET: Duration = Duration::from_millis(200);
-const MAX_WAIT: Duration = Duration::from_secs(10);
+/// How long a screen, exit or input wait goes before the harness calls the run hung: [`HANG_GUARD`]. Every
+/// such wait is for something that must happen, so its bound is a liveness guard, not a latency check; a
+/// 10 s bound failed whole PTY files at load ~235 (#2285).
+const MAX_WAIT: Duration = HANG_GUARD;
 /// The first frame waits longer than a redraw: a debug binary starting while other suites build or run
 /// is slow to load, and a wait that ends early only turns "slow" into a false failure.
-const FIRST_FRAME_WAIT: Duration = Duration::from_secs(20);
+const FIRST_FRAME_WAIT: Duration = HANG_GUARD;
 
 /// Whether `hay` holds `needle`.
-fn contains(hay: &[u8], needle: &[u8]) -> bool {
+pub fn contains(hay: &[u8], needle: &[u8]) -> bool {
     needle.is_empty() || hay.windows(needle.len()).any(|w| w == needle)
 }
 
@@ -116,6 +119,94 @@ impl Scratch {
     }
 }
 
+/// A liveness bound: how long a test waits for something that must happen before it calls the run hung.
+/// A hang guard, not a latency check: generous enough that no load makes a healthy run reach it, so a
+/// failure means "never", not "slow". What a tight budget used to guard (work that costs too much) is
+/// checked on the child's CPU time instead ([`Editor::cpu_time`]), which load barely inflates.
+pub const HANG_GUARD: Duration = Duration::from_secs(60);
+
+/// The CPU time (user + system) live process `pid` has used so far: the task's totals from `proc_pidinfo`
+/// (`PROC_PIDTASKINFO`, which keeps the time of threads that ended), in Mach absolute-time units that are
+/// not nanoseconds on arm64, so converted with `mach_timebase_info`.
+#[cfg(target_os = "macos")]
+fn process_cpu(pid: libc::pid_t) -> Option<Duration> {
+    /// `mach_timebase_info_data_t`; libc's binding is deprecated in favour of the `mach2` crate.
+    #[repr(C)]
+    struct Timebase {
+        numer: u32,
+        denom: u32,
+    }
+    extern "C" {
+        fn mach_timebase_info(info: *mut Timebase) -> libc::c_int;
+    }
+    let mut base = Timebase { numer: 0, denom: 0 };
+    // SAFETY: `base` is a valid, writable `mach_timebase_info_data_t`.
+    if unsafe { mach_timebase_info(&mut base) } != 0 || base.denom == 0 {
+        return None;
+    }
+    // SAFETY: an all-zero proc_taskinfo is a valid value of this plain C struct.
+    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_taskinfo>()).ok()?;
+    // SAFETY: `info` is a writable buffer of exactly `size` bytes for the PROC_PIDTASKINFO flavor.
+    let n =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size) };
+    if n != size {
+        return None;
+    }
+    let ticks = u128::from(info.pti_total_user) + u128::from(info.pti_total_system);
+    let nanos = ticks * u128::from(base.numer) / u128::from(base.denom);
+    Some(Duration::from_nanos(u64::try_from(nanos).ok()?))
+}
+
+/// The CPU time (user + system) live process `pid` has used so far: `utime` + `stime` from
+/// `/proc/<pid>/stat`, in clock ticks (`_SC_CLK_TCK`).
+#[cfg(target_os = "linux")]
+fn process_cpu(pid: libc::pid_t) -> Option<Duration> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name (field 2) is in parentheses and may hold spaces: count fields after its `)`.
+    // There the first is `state` (field 3), so `utime` (14) and `stime` (15) are the 12th and 13th.
+    let mut rest = stat.rsplit_once(')')?.1.split_whitespace();
+    let utime: u64 = rest.nth(11)?.parse().ok()?;
+    let stime: u64 = rest.next()?.parse().ok()?;
+    // SAFETY: sysconf only reads a configuration value.
+    let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
+    if hz == 0 {
+        return None;
+    }
+    Some(Duration::from_secs_f64((utime + stime) as f64 / hz as f64))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn process_cpu(_: libc::pid_t) -> Option<Duration> {
+    None
+}
+
+/// The CPU time (user + system) the calling thread has used so far: for in-process work (a [`Headless`]
+/// session runs on the test's own thread), where the process total would count the tests running beside
+/// it. Like [`Editor::cpu_time`] it barely grows with the machine's load, so a test can bound the work a
+/// step costs without failing on a busy machine (#2297).
+///
+/// [`Headless`]: ruse_tui::headless::Headless
+pub fn thread_cpu() -> Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable timespec.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
+    let secs = u64::try_from(ts.tv_sec).unwrap_or(0);
+    let nanos = u32::try_from(ts.tv_nsec).unwrap_or(0);
+    Duration::new(secs, nanos)
+}
+
+/// A `timeval` from `rusage` as a [`Duration`] (the field types differ between macOS and Linux).
+fn timeval(t: libc::timeval) -> Duration {
+    let secs = u64::try_from(t.tv_sec).unwrap_or(0);
+    let micros = u32::try_from(t.tv_usec).unwrap_or(0);
+    Duration::from_secs(secs) + Duration::from_micros(u64::from(micros))
+}
+
 /// Wait (bounded) until `cond` holds; whether it did.
 pub fn wait_until(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + limit;
@@ -139,7 +230,7 @@ impl Drop for Scratch {
 /// Read `path` until it holds `want` or a bounded deadline passes, then return what it holds. On a loaded CI
 /// runner a write can land after the editor's output went quiet, so a single read right after `:w` races.
 pub fn wait_for_file(path: &Path, want: &[u8]) -> Vec<u8> {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + HANG_GUARD;
     loop {
         let on_disk = std::fs::read(path).unwrap_or_default();
         if on_disk == want || Instant::now() >= deadline {
@@ -155,6 +246,8 @@ pub struct Editor {
     pid: libc::pid_t,
     output: Arc<Mutex<Vec<u8>>>,
     status: Option<i32>,
+    /// The child's CPU time (user + system), from the `wait4` that reaped it.
+    cpu: Option<Duration>,
     /// Asks the reader thread to stop and drop its duplicate of the master, so [`Editor::hang_up`] can close
     /// every master handle.
     reader_stop: Arc<std::sync::atomic::AtomicBool>,
@@ -441,6 +534,7 @@ impl Editor {
             pid,
             output,
             status: None,
+            cpu: None,
             reader_stop,
             reader: Some(reader),
         };
@@ -480,8 +574,7 @@ impl Editor {
     /// everything the child wrote is in `output`.
     fn drain_after_exit(&mut self) {
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(1)
-            && self.reader.as_ref().is_some_and(|r| !r.is_finished())
+        while start.elapsed() < HANG_GUARD && self.reader.as_ref().is_some_and(|r| !r.is_finished())
         {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -527,6 +620,12 @@ impl Editor {
     /// cells partly match what the row held before (`  endofline` over `:set eol?`) is not contiguous in
     /// the raw output.
     pub fn wait_for_after(&mut self, mark: usize, text: &str) -> String {
+        self.wait_for_after_within(mark, text, MAX_WAIT)
+    }
+
+    /// As [`Editor::wait_for_after`], bounded by `limit` instead of [`MAX_WAIT`]: for a wait whose bound
+    /// is a hang guard ([`HANG_GUARD`]), not a latency check.
+    pub fn wait_for_after_within(&mut self, mark: usize, text: &str, limit: Duration) -> String {
         let start = Instant::now();
         let before = {
             let out = self.output.lock().unwrap();
@@ -552,7 +651,7 @@ impl Editor {
             // A child that exited cannot draw any more; say so at once instead of waiting out the limit.
             // The reader may still hold its last bytes, so look once more after it drained them.
             let exited = self.try_status().is_some();
-            if exited || start.elapsed() >= MAX_WAIT {
+            if exited || start.elapsed() >= limit {
                 if exited {
                     self.drain_after_exit();
                     let out = self.output.lock().unwrap();
@@ -656,20 +755,43 @@ impl Editor {
         self.pid
     }
 
-    /// The exit status if the child has exited, without waiting.
+    /// The exit status if the child has exited, without waiting. Reaps with `wait4`, keeping the child's
+    /// CPU time for [`Editor::cpu_time`].
     pub fn try_status(&mut self) -> Option<i32> {
         if self.status.is_none() {
             let mut raw = 0;
-            // SAFETY: `pid` is this harness's own child and `raw` is a valid out-pointer.
-            if unsafe { libc::waitpid(self.pid, &mut raw, libc::WNOHANG) } == self.pid {
+            // SAFETY: an all-zero rusage is a valid value of this plain C struct.
+            let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+            // SAFETY: `pid` is this harness's own child; `raw` and `usage` are valid out-pointers.
+            if unsafe { libc::wait4(self.pid, &mut raw, libc::WNOHANG, &mut usage) } == self.pid {
                 self.status = Some(if libc::WIFEXITED(raw) {
                     libc::WEXITSTATUS(raw)
                 } else {
                     -libc::WTERMSIG(raw)
                 });
+                self.cpu = Some(timeval(usage.ru_utime) + timeval(usage.ru_stime));
             }
         }
         self.status
+    }
+
+    /// The CPU time (user + system) the child used over its whole life, once it has exited and been reaped
+    /// (by [`Editor::try_status`], [`Editor::exit_status`] or [`Editor::exit_within`]); `None` before. Unlike
+    /// a wall-clock time it barely grows with the machine's load, so a test can bound the work a command
+    /// costs without failing on a busy machine (#2287). The reaped total also counts the child processes the
+    /// editor waited for (shells, filters); [`Editor::cpu_now`] does not, which adds milliseconds at most.
+    pub fn cpu_time(&self) -> Option<Duration> {
+        self.cpu
+    }
+
+    /// The CPU time (user + system) the running child has used so far, all its threads; `None` once it has
+    /// exited or where the platform gives no reading. With [`Editor::cpu_time`] after its exit, a test
+    /// tells the CPU one step cost: `cpu_time() - cpu_now()` read when the step was sent.
+    pub fn cpu_now(&mut self) -> Option<Duration> {
+        if self.try_status().is_some() {
+            return None;
+        }
+        process_cpu(self.pid)
     }
 
     /// Wait for the child to exit and return its status; a signal `n` is reported as `-n`.

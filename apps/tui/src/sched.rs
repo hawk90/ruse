@@ -194,8 +194,9 @@ pub(crate) enum LaneKey {
     /// A `:terminal`'s PTY, owned by its buffer: it ends when the buffer is wiped, not when a window on it
     /// closes (nvim 0.12.7 keeps a hidden terminal's job, D-079).
     Pty(DocumentId),
-    /// A language server's pipes, owned by the server (its key, `lsp::server_for_ext`): they live as long
-    /// as the session's client for it.
+    /// A language server's pipes, owned by the server (its key, `lsp::server_for_ext`): they close when its
+    /// stdout reaches EOF, or 2 s after its exit was seen while something else holds that stdout open
+    /// (`lsp::client`'s `EXIT_GRACE`, #2213).
     Lsp(&'static str),
 }
 
@@ -535,6 +536,21 @@ impl Scheduler {
             if !keep {
                 l.cancel.cancel();
                 crate::log::sched_lane_closed(l.key.kind(), l.dir.name(), "owner_gone");
+            }
+            keep
+        });
+        before - self.lanes.len()
+    }
+
+    /// Language server `server` ended (#2213): trip its lanes' token and drop them. Returns how many lanes
+    /// went (none once they are gone).
+    pub(crate) fn close_lsp(&mut self, server: &str) -> usize {
+        let before = self.lanes.len();
+        self.lanes.retain(|l| {
+            let keep = !matches!(l.key, LaneKey::Lsp(s) if s == server);
+            if !keep {
+                l.cancel.cancel();
+                crate::log::sched_lane_closed(l.key.kind(), l.dir.name(), "server_gone");
             }
             keep
         });

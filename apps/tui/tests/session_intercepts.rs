@@ -6,6 +6,8 @@
 //! nvim's default; ruse hardcodes `scrolloff=3`). Expected
 //! results match Neovim 0.12.6 unless a comment pins a known divergence by its issue.
 
+mod support;
+
 use ruse_core::{Mode, SelectKind};
 use ruse_tui::headless::Headless;
 
@@ -709,6 +711,46 @@ fn a_search_that_matches_nowhere_is_e486_and_nothing_runs() {
     assert_eq!(run("abc\n", "l/zzz<CR>x").text(), "ac\n");
 }
 
+/// #2176: a search that fails still sets `"/`, as nvim stores the pattern before it scans (probed on nvim
+/// 0.13.0, which the pinned 0.12.7 agrees with per the issue: `/zzz<CR>` -> E486, `@/` is `zzz`). An
+/// abandoned search (`<Esc>`, CTRL-C on the line) leaves `"/` as it was. Read from the store without
+/// another command, so no later dispatch refreshes the register first.
+#[test]
+fn a_failed_search_sets_the_search_register() {
+    for (keys, want) in [
+        ("/zzz<CR>", "zzz"),
+        ("/foo<CR>/zzz<CR>", "zzz"),
+        ("/foo<CR>?zzz<CR>", "zzz"),
+        ("/foo<CR>/zzz<CR>n", "zzz"),
+        ("/foo<CR>d/zzz<CR>", "zzz"),
+        ("/foo<CR>!/zzz<CR>", "zzz"),
+        (":set nows<CR>G$/foo<CR>", "foo"),
+        ("/foo<CR>/zzz<Esc>", "foo"),
+        ("/foo<CR>/zz<C-c>", "foo"),
+        ("/zzz<Esc>", ""),
+    ] {
+        let h = run("foo bar\nbaz foo\nqux\n", keys);
+        assert_eq!(search_register(&h), want, "{keys}");
+    }
+    // `*` under 'nowrapscan' that finds nothing below still records its pattern.
+    let h = run("foo bar\nbaz foo\nqux\n", ":set nows<CR>j$b*");
+    assert_eq!(
+        h.status(),
+        "E385: Search hit BOTTOM without match for: \\<foo\\>"
+    );
+    assert_eq!(search_register(&h), "\\<foo\\>");
+    // The Emacs profile's isearch never writes `"/`.
+    let mut h = Headless::emacs("foo bar\nbaz foo\nqux\n");
+    h.keys("<C-s>zzz<CR>");
+    assert_eq!(search_register(&h), "");
+}
+
+/// The `"/` slot as stored, without the refresh a `"/p` or `c_CTRL-R` runs first (`:registers` does not
+/// list it).
+fn search_register(h: &Headless) -> String {
+    String::from_utf8_lossy(h.registers().get(Some('/')).text()).into_owned()
+}
+
 /// #1670: CTRL-C during a search stops it (the scan polls the interrupt between lines). As nvim 0.12.7
 /// (probed: an interrupted `/\(.*\)\{5}z` on 3 M lines): the cursor stays, the message is the error
 /// `Interrupted` (`v:errmsg`, no E-number),
@@ -891,10 +933,16 @@ fn g_normal_skips_lines_an_earlier_pass_deleted_or_joined() {
 fn a_failed_motion_ends_a_recursive_macro() {
     // `qaq` empties `a`, then `qa0xj@aq` records a macro that calls itself; replaying it stops when `j`
     // fails on the last line, instead of running on to the replay key cap (#1085, nvim v0.12.6).
-    let started = std::time::Instant::now();
+    // Running on to the cap costs work, so it is bounded on this thread's CPU (the session runs on it),
+    // which load barely inflates, not on wall time (#2297).
+    let started = support::thread_cpu();
     let h = run("a1\na2\na3\na4\n", "qaqqa0xj@aq@a");
+    let cost = support::thread_cpu() - started;
     assert_eq!(h.text(), "1\n2\n3\n4\n");
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert!(
+        cost < std::time::Duration::from_secs(10),
+        "took {cost:?} of CPU"
+    );
     // Keys typed after the failure still run: only the replay is flushed.
     assert_eq!(run("abc\n", "$wx").text(), "ab\n");
 }

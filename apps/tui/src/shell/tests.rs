@@ -452,37 +452,102 @@ fn output_past_the_limit_is_cut_off_and_the_command_killed() {
     assert_eq!(out.raw, b"abc");
 }
 
+/// A liveness bound: how long a test waits for something that must happen before it calls the run hung.
+/// A hang guard, not a latency check: generous enough that no load makes a healthy run reach it, so a
+/// failure means "never", not "slow" (#2290). It is never scaled by load.
+const HANG_GUARD: Duration = Duration::from_secs(60);
+
+/// What a command that waits to be interrupted sleeps: longer than [`HANG_GUARD`], so a command whose
+/// signal was lost outlives every bound and fails the test instead of ending by itself in time. A command
+/// that exits on SIGTERM runs it in the background (`{NAP} & : > ready; wait`), so the sleep is already
+/// forked, and in the group, when the marker appears. Forked after the marker, a group SIGTERM landing
+/// during the fork could miss the new child and leave it running past the test.
+const NAP: &str = "sleep 300";
+
 thread_local! {
-    static STARTED: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    /// The readiness markers the interrupt hook waits for, and when the wait started.
+    static AWAITED: std::cell::RefCell<(Vec<std::path::PathBuf>, Option<Instant>)> =
+        const { std::cell::RefCell::new((Vec::new(), None)) };
+    /// When the hook raised the interrupt, and whether the markers had appeared (`false`: [`HANG_GUARD`]
+    /// ran out first).
+    static FIRED: std::cell::Cell<Option<(Instant, bool)>> = const { std::cell::Cell::new(None) };
 }
 
-/// An interrupt hook that sees CTRL-C 200 ms after the test started, once the shell surely runs.
-fn ctrl_c_after_200ms() -> bool {
-    STARTED.with(|s| {
-        s.get()
-            .is_some_and(|t| t.elapsed() >= Duration::from_millis(200))
-    })
+/// The interrupt hook: CTRL-C as soon as every awaited marker exists, so a command is interrupted only
+/// once it said it is ready (its traps set, its job forked, its output written), never after a fixed
+/// delay that load can outlast (#2290). Past [`HANG_GUARD`] it fires anyway, and the test fails on the
+/// missing markers.
+fn ctrl_c_once_ready() -> bool {
+    if FIRED.with(std::cell::Cell::get).is_some() {
+        return true;
+    }
+    let (ready, hung) = AWAITED.with(|a| {
+        let a = a.borrow();
+        (
+            a.0.iter().all(|p| p.exists()),
+            a.1.is_some_and(|t| t.elapsed() >= HANG_GUARD),
+        )
+    });
+    if ready || hung {
+        FIRED.with(|f| f.set(Some((Instant::now(), ready))));
+    }
+    ready || hung
 }
 
-/// Run `f` with [`ctrl_c_after_200ms`] as this thread's interrupt hook; returns what `f` returned and how
-/// long it took, and checks the interrupt was left raised for the caller to take.
-fn interrupted<T>(f: impl FnOnce() -> T) -> (T, Duration) {
-    STARTED.with(|s| s.set(Some(Instant::now())));
-    ruse_core::interrupt::set_hook(Some(ctrl_c_after_200ms));
-    let t0 = Instant::now();
+/// A scratch directory for one test's markers and pidfiles, removed on drop.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("ruse-shell-{tag}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the scratch directory");
+        Self(dir)
+    }
+
+    fn path(&self, name: &str) -> std::path::PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Run `f` with [`ctrl_c_once_ready`], waiting for `markers`, as this thread's interrupt hook. Returns what
+/// `f` returned and how long after the interrupt it did; panics when the markers never appeared.
+fn interrupt_when<T>(markers: &[&std::path::Path], f: impl FnOnce() -> T) -> (T, Duration) {
+    let awaited = markers.iter().map(|p| p.to_path_buf()).collect();
+    AWAITED.with(|a| *a.borrow_mut() = (awaited, Some(Instant::now())));
+    FIRED.with(|f| f.set(None));
+    ruse_core::interrupt::set_hook(Some(ctrl_c_once_ready));
     let got = f();
-    let took = t0.elapsed();
+    let returned = Instant::now();
     ruse_core::interrupt::set_hook(None);
+    let Some((at, ready)) = FIRED.with(std::cell::Cell::get) else {
+        panic!("the command ended before it was interrupted");
+    };
+    assert!(ready, "the command never said it was ready: {markers:?}");
+    (got, returned - at)
+}
+
+/// [`interrupt_when`] for `:!`, which leaves the interrupt raised for the caller to take.
+fn interrupted<T>(markers: &[&std::path::Path], f: impl FnOnce() -> T) -> (T, Duration) {
+    let got = interrupt_when(markers, f);
     assert!(
         ruse_core::interrupt::take(),
         "the interrupt stays raised for the caller"
     );
-    (got, took)
+    got
 }
 
-/// Whether process `pid` is gone, waiting up to two seconds for it to be killed and reaped.
+/// Whether process `pid` is gone, waiting up to [`HANG_GUARD`] for it to be killed and reaped.
 fn gone(pid: libc::pid_t) -> bool {
-    let until = Instant::now() + Duration::from_secs(2);
+    let until = Instant::now() + HANG_GUARD;
     while Instant::now() < until {
         // SAFETY: signal 0 checks for existence only; nothing is delivered.
         if unsafe { libc::kill(pid, 0) } != 0 {
@@ -493,60 +558,114 @@ fn gone(pid: libc::pid_t) -> bool {
     false
 }
 
+/// The pid a command wrote to `file`.
+fn pid_in(file: &std::path::Path) -> libc::pid_t {
+    std::fs::read_to_string(file)
+        .expect("the shell wrote the pid")
+        .trim()
+        .parse()
+        .expect("a pid")
+}
+
+/// Whether the cancel of the shell `shell` returned (at `returned`) before its group's SIGKILL at the end
+/// of the grace. The cancel returns once the shell exits and leaves that SIGKILL to the reaper thread
+/// (#1787), so a cancel that waited out the grace would come after it. Judged by the order of the
+/// recorded events, not by a clock that load stretches (#2290); `since` is before the shell started.
+fn returned_before_the_kill(shell: libc::pid_t, since: Instant, returned: Instant) -> bool {
+    let (end, events) = crate::reap::trace::wait_end(shell, since, HANG_GUARD);
+    assert!(
+        end.is_some(),
+        "the shell {shell} was never reaped: {events:?}"
+    );
+    let kill = events
+        .iter()
+        .find_map(|&(at, e)| {
+            matches!(
+                e,
+                crate::reap::trace::Event::Signal {
+                    sig: libc::SIGKILL,
+                    sent: true
+                }
+            )
+            .then_some(since + at)
+        })
+        .unwrap_or_else(|| panic!("the group was never SIGKILLed: {events:?}"));
+    returned < kill
+}
+
 /// #855: CTRL-C (the interrupt checkpoint) ends a running command at once: the shell's whole process
 /// group is killed, a background job included, and `:!` gets `Interrupted`, not the output.
 #[test]
 fn an_interrupt_kills_the_running_command_and_its_group() {
-    let dir = std::env::temp_dir().join(format!("ruse-shell-855-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let pidfile = dir.join("pid");
-    let _ = std::fs::remove_file(&pidfile);
-    let cmd = format!("sleep 30 & echo $! > '{}'; wait", pidfile.display());
-    let (got, took) = interrupted(|| capture(&SH, &cmd));
+    let dir = Scratch::new("855");
+    let (pidfile, ready) = (dir.path("pid"), dir.path("ready"));
+    let cmd = format!(
+        "{NAP} & echo $! > '{}'; : > '{}'; wait",
+        pidfile.display(),
+        ready.display()
+    );
+    let (got, _) = interrupted(&[&ready], || capture(&SH, &cmd));
     assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
-    assert!(took < Duration::from_secs(5), "took {took:?}");
-    let pid: libc::pid_t = std::fs::read_to_string(&pidfile)
-        .expect("the shell wrote its job's pid")
-        .trim()
-        .parse()
-        .unwrap();
+    let pid = pid_in(&pidfile);
     assert!(
         gone(pid),
         "the background `sleep` {pid} outlived the interrupt"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// #1748: CTRL-C sends SIGTERM first, so a command that traps it can clean up (here: remove its temp
-/// file) and exit within the grace, before any SIGKILL; nvim's `proc_stop` does the same.
+/// #1748: CTRL-C sends SIGTERM first, so a command that traps it can clean up (here: write a file) and
+/// exit within the grace, before any SIGKILL; nvim's `proc_stop` does the same.
 #[test]
 fn an_interrupt_lets_the_command_clean_up_on_sigterm() {
-    let dir = std::env::temp_dir().join(format!("ruse-shell-1748-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let tmp = dir.join("lock");
+    let dir = Scratch::new("1748");
+    let (cleaned, shell, ready) = (dir.path("cleaned"), dir.path("shell"), dir.path("ready"));
+    // The grace is the product's 2 s, so the trap must run within it even under load: it forks nothing
+    // (a builtin redirect, not `rm`), and the shell waits in `wait`, which a trapped signal ends at once,
+    // not behind a foreground `sleep` it would first have to reap (#2290).
     let cmd = format!(
-        "touch '{0}'; trap 'rm -f \"{0}\"; exit 0' TERM; while :; do sleep 0.05; done",
-        tmp.display()
+        "trap 'echo done > \"{0}\"; exit 0' TERM; echo $$ > '{1}'; {NAP} & : > '{2}'; wait",
+        cleaned.display(),
+        shell.display(),
+        ready.display()
     );
-    let (got, took) = interrupted(|| capture(&SH, &cmd));
+    let since = Instant::now();
+    let (got, _) = interrupted(&[&ready], || capture(&SH, &cmd));
+    let returned = Instant::now();
     assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
+    // The file is there only if the trap ran: a SIGKILL would have left none.
+    assert!(cleaned.exists(), "the SIGTERM trap never cleaned up");
     assert!(
-        took < Duration::from_secs(2),
-        "the trap ran within the grace, so no SIGKILL wait: {took:?}"
+        returned_before_the_kill(pid_in(&shell), since, returned),
+        "the trap ran within the grace, so the cancel does not wait for the SIGKILL"
     );
-    assert!(!tmp.exists(), "the SIGTERM trap never cleaned up");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// #1748: a command that ignores SIGTERM is still ended: SIGKILL follows once the grace runs out.
 #[test]
 fn an_interrupt_kills_a_command_that_ignores_sigterm() {
-    let (got, took) = interrupted(|| capture(&SH, "trap '' TERM; sleep 30"));
-    assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
-    assert!(
-        took >= Duration::from_secs(2) && took < Duration::from_secs(6),
-        "SIGKILL comes after the 2 s grace: {took:?}"
+    let dir = Scratch::new("1748k");
+    let (shell, ready) = (dir.path("shell"), dir.path("ready"));
+    let cmd = format!(
+        "echo $$ > '{}'; trap '' TERM; : > '{}'; {NAP}",
+        shell.display(),
+        ready.display()
     );
+    let (got, took) = interrupted(&[&ready], || capture(&SH, &cmd));
+    assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
+    // The cancel returns `Interrupted` even if the shell outlived it, so check that it is gone.
+    let pid = pid_in(&shell);
+    assert!(
+        gone(pid),
+        "the shell {pid} that ignores SIGTERM was never killed"
+    );
+    // The 2 s grace is the contract (nvim's `KILL_TIMEOUT_MS`), timed from the interrupt: load can only
+    // lengthen it, so its lower bound is strict. The upper bound is only a hang guard, since load also
+    // stretches the SIGKILL's delivery and the reap; a command never killed sleeps past it ([`NAP`]).
+    assert!(
+        took >= Duration::from_secs(2),
+        "SIGKILL came before the 2 s grace: {took:?}"
+    );
+    assert!(took < HANG_GUARD, "the command was never killed: {took:?}");
 }
 
 /// #1787: a grandchild in the command's group that ignores SIGTERM does not outlive the cancel: the
@@ -554,38 +673,36 @@ fn an_interrupt_kills_a_command_that_ignores_sigterm() {
 /// out. nvim leaves such a process running; ruse does not.
 #[test]
 fn an_interrupt_kills_a_grandchild_that_ignores_sigterm() {
-    let dir = std::env::temp_dir().join(format!("ruse-shell-1787-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let pidfile = dir.join("pid");
-    let _ = std::fs::remove_file(&pidfile);
-    // The subshell ignores SIGTERM and execs `sleep`, which keeps the ignored disposition.
+    let dir = Scratch::new("1787");
+    let (shell, trapped, pidfile, ready) = (
+        dir.path("shell"),
+        dir.path("trapped"),
+        dir.path("pid"),
+        dir.path("ready"),
+    );
+    // The subshell ignores SIGTERM, says so, and execs `sleep`, which keeps the ignored disposition.
     let cmd = format!(
-        "(trap '' TERM; exec sleep 30) & echo $! > '{}'; wait",
-        pidfile.display()
+        "echo $$ > '{}'; (trap '' TERM; : > '{}'; exec {NAP}) & echo $! > '{}'; : > '{}'; wait",
+        shell.display(),
+        trapped.display(),
+        pidfile.display(),
+        ready.display()
     );
-    let (got, took) = interrupted(|| capture(&SH, &cmd));
+    let since = Instant::now();
+    let (got, _) = interrupted(&[&trapped, &ready], || capture(&SH, &cmd));
+    let returned = Instant::now();
     assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
-    assert!(
-        took < Duration::from_secs(2),
-        "the shell exited on SIGTERM, so the cancel does not wait out the grace: {took:?}"
-    );
-    let pid: libc::pid_t = std::fs::read_to_string(&pidfile)
-        .expect("the shell wrote its job's pid")
-        .trim()
-        .parse()
-        .unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
-    // SAFETY: signal 0 checks for existence only; nothing is delivered.
-    while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    // SAFETY: as above.
-    let alive = unsafe { libc::kill(pid, 0) } == 0;
+    let pid = pid_in(&pidfile);
+    let early = returned_before_the_kill(pid_in(&shell), since, returned);
+    let alive = !gone(pid);
     if alive {
         // SAFETY: `pid` is the test's own grandchild; do not leak it past a failure.
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        early,
+        "the shell exited on SIGTERM, so the cancel does not wait out the grace"
+    );
     assert!(
         !alive,
         "the grandchild {pid} that ignores SIGTERM survived the cancel"
@@ -595,9 +712,18 @@ fn an_interrupt_kills_a_grandchild_that_ignores_sigterm() {
 /// #855: the wait after the command closed its output is interruptible too.
 #[test]
 fn an_interrupt_ends_a_command_that_closed_its_output() {
-    let (got, took) = interrupted(|| capture(&SH, "exec >&- 2>&-; sleep 30"));
+    let dir = Scratch::new("855c");
+    let (shell, ready) = (dir.path("shell"), dir.path("ready"));
+    let cmd = format!(
+        "echo $$ > '{}'; exec >&- 2>&-; {NAP} & : > '{}'; wait",
+        shell.display(),
+        ready.display()
+    );
+    let (got, took) = interrupted(&[&ready], || capture(&SH, &cmd));
     assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
-    assert!(took < Duration::from_secs(5), "took {took:?}");
+    assert!(took < HANG_GUARD, "the command was never ended: {took:?}");
+    let pid = pid_in(&shell);
+    assert!(gone(pid), "the shell {pid} outlived the interrupt");
 }
 
 /// #1837: the shell has no controlling terminal and leads its own session and group, as nvim's `:!`
@@ -610,7 +736,8 @@ fn the_shell_has_no_controlling_terminal() {
         "read -r x </dev/tty; echo rc=$?; [ \"$(ps -o pgid= -p $$ | tr -d ' ')\" = $$ ] && echo leader",
     )
     .unwrap();
-    assert!(t0.elapsed() < Duration::from_secs(5));
+    // A hang guard: a read that reached a terminal would block, while `rc=` below shows it failed (#2290).
+    assert!(t0.elapsed() < HANG_GUARD, "took {:?}", t0.elapsed());
     assert!(
         out.text.contains("rc=1") || out.text.contains("rc=2"),
         "{}",
@@ -619,13 +746,10 @@ fn the_shell_has_no_controlling_terminal() {
     assert!(out.text.contains("leader"), "{}", out.text);
 }
 
-/// Run `f` with [`ctrl_c_after_200ms`] as this thread's interrupt hook, for a filter or `:r !` read: they
-/// take the interrupt themselves (nvim's `do_filter` resets `got_int`), so none is left raised.
-fn interrupted_taken<T>(f: impl FnOnce() -> T) -> T {
-    STARTED.with(|s| s.set(Some(Instant::now())));
-    ruse_core::interrupt::set_hook(Some(ctrl_c_after_200ms));
-    let got = f();
-    ruse_core::interrupt::set_hook(None);
+/// [`interrupt_when`] for a filter or `:r !` read: they take the interrupt themselves (nvim's `do_filter`
+/// resets `got_int`), so none is left raised.
+fn interrupted_taken<T>(markers: &[&std::path::Path], f: impl FnOnce() -> T) -> (T, Duration) {
+    let got = interrupt_when(markers, f);
     assert!(
         !ruse_core::interrupt::take(),
         "a filter or read takes the interrupt, as do_filter resets got_int"
@@ -638,17 +762,25 @@ fn interrupted_taken<T>(f: impl FnOnce() -> T) -> T {
 /// the lines); what it would have written later is not there, and no `shell returned` note is given.
 #[test]
 fn an_interrupted_filter_keeps_its_partial_output() {
-    let cmd = "printf 'a\\nb\\n'; sleep 30; echo c";
+    let dir = Scratch::new("1747f");
     for sh in [SH.clone(), temp_sh(">%s 2>&1")] {
-        let t0 = Instant::now();
-        let out = interrupted_taken(|| filter(&sh, cmd, b"one\ntwo\n")).expect("partial output");
-        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+        // The marker comes after the output, so the interrupt cannot land before it is written.
+        let ready = dir.path(&format!("ready-{}", sh.temp));
+        let cmd = format!(
+            "printf 'a\\nb\\n'; {NAP} & : > '{}'; wait; echo c",
+            ready.display()
+        );
+        let (out, took) = interrupted_taken(&[&ready], || filter(&sh, &cmd, b"one\ntwo\n"));
+        let out = out.expect("partial output");
+        assert!(took < HANG_GUARD, "{took:?}");
         assert!(out.interrupted, "temp={}", sh.temp);
         assert_eq!(out.raw, b"a\nb\n", "temp={}", sh.temp);
         assert_eq!(out.failure(), None, "temp={}", sh.temp);
         // Nothing written yet: the output is empty, so the filter removes the lines, as in nvim.
-        let out =
-            interrupted_taken(|| filter(&sh, "sleep 30; echo c", b"one\n")).expect("no output");
+        let ready = dir.path(&format!("empty-{}", sh.temp));
+        let cmd = format!("{NAP} & : > '{}'; wait; echo c", ready.display());
+        let (out, _) = interrupted_taken(&[&ready], || filter(&sh, &cmd, b"one\n"));
+        let out = out.expect("no output");
         assert!(out.interrupted && out.raw.is_empty(), "{out:?}");
     }
 }
@@ -656,8 +788,12 @@ fn an_interrupted_filter_keeps_its_partial_output() {
 /// #1747: an interrupted `:r !` read keeps its partial output too (nvim's `do_filter` with no input).
 #[test]
 fn an_interrupted_read_keeps_its_partial_output() {
+    let dir = Scratch::new("1747r");
     for sh in [SH.clone(), temp_sh(">%s 2>&1")] {
-        let out = interrupted_taken(|| read(&sh, "echo a; sleep 30")).expect("partial output");
+        let ready = dir.path(&format!("ready-{}", sh.temp));
+        let cmd = format!("echo a; {NAP} & : > '{}'; wait", ready.display());
+        let (out, _) = interrupted_taken(&[&ready], || read(&sh, &cmd));
+        let out = out.expect("partial output");
         assert!(out.interrupted, "temp={}", sh.temp);
         assert_eq!(out.text, "a\n", "temp={}", sh.temp);
     }
@@ -666,8 +802,11 @@ fn an_interrupted_read_keeps_its_partial_output() {
 /// #1747: `:w !` still reports the interrupt as an error and leaves it raised for the caller.
 #[test]
 fn an_interrupted_write_pipe_is_an_error() {
+    let dir = Scratch::new("1747w");
     for sh in [SH.clone(), temp_sh(">%s 2>&1")] {
-        let (got, _) = interrupted(|| pipe(&sh, "echo a; sleep 30", b"x\n"));
+        let ready = dir.path(&format!("ready-{}", sh.temp));
+        let cmd = format!("echo a; {NAP} & : > '{}'; wait", ready.display());
+        let (got, _) = interrupted(&[&ready], || pipe(&sh, &cmd, b"x\n"));
         assert!(matches!(got, Err(ShellError::Interrupted)), "{got:?}");
     }
 }

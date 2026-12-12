@@ -87,7 +87,7 @@ pub(crate) fn regex_error_msg(e: &ruse_core::RegexError) -> String {
     match e {
         ruse_core::RegexError::Unsupported(m) => format!("E: unsupported pattern: {m}"),
         ruse_core::RegexError::Syntax(m) if m.starts_with("E554:") => {
-            format!("E870: (NFA regexp) Error while reading repetition limits: {m}")
+            format!("E870: (NFA regexp) Error reading repetition limits: {m}")
         }
         ruse_core::RegexError::Syntax(m) if has_error_number(m) => m.clone(),
         ruse_core::RegexError::Syntax(m) => format!("E: bad pattern: {m}"),

@@ -10,6 +10,11 @@ pub trait Lines {
     fn count(&self) -> usize;
     /// The screen rows line `l` takes, at least 1 (nvim's `plines_win_nofill`, unlimited).
     fn height(&self, l: usize) -> usize;
+    /// [`Lines::height`] uncapped: an implementation may stop counting a line's rows past the window,
+    /// this counts them all (the rows a 'smoothscroll' top line skips are measured with it, #2166).
+    fn full_height(&self, l: usize) -> usize {
+        self.height(l)
+    }
     /// The closed fold holding line `l`, as `(first, last)`.
     fn fold(&self, l: usize) -> Option<(usize, usize)>;
     /// Whether the window has any closed fold (nvim's `hasAnyFolding`).
@@ -378,8 +383,15 @@ pub fn update_topline(
 
 /// nvim's `scroll_cursor_halfway` with 'smoothscroll' (#615): the cursor line in the middle of the
 /// window to the row, the line above it cut by skipped columns (`width` cells a row). Returns the top
-/// line and its skipped columns.
-fn halfway_sms(lines: &impl Lines, cursor: usize, height: usize, width: usize) -> (usize, usize) {
+/// line and its skipped columns. With `atend` (`zz`, #2166) only the rows above the cursor line count,
+/// half of those it leaves; else a line below is added with each one above (a far jump).
+fn halfway_sms(
+    lines: &impl Lines,
+    cursor: usize,
+    height: usize,
+    width: usize,
+    atend: bool,
+) -> (usize, usize) {
     let (lo, hi) = lines.fold(cursor).unwrap_or((cursor, cursor));
     let mut loff = LineOff {
         lnum: lo as isize,
@@ -390,6 +402,13 @@ fn halfway_sms(lines: &impl Lines, cursor: usize, height: usize, width: usize) -
         height: 0,
     };
     let mut used = rows_of(lines, lo, height);
+    let want = if atend {
+        let half = height.saturating_sub(used) / 2;
+        used = 0;
+        half
+    } else {
+        height
+    };
     let mut topline = lo;
     let mut skipcol = 0;
     while topline > 0 {
@@ -398,30 +417,72 @@ fn halfway_sms(lines: &impl Lines, cursor: usize, height: usize, width: usize) -
         if loff.lnum < 0 {
             break;
         }
-        loff.height = match lines.fold(loff.lnum as usize) {
+        let folded = match lines.fold(loff.lnum as usize) {
             Some((s, _)) => {
                 loff.lnum = s as isize;
-                1
+                true
             }
-            None => lines.height(loff.lnum as usize).max(1),
+            None => false,
+        };
+        loff.height = if folded {
+            1
+        } else {
+            lines.height(loff.lnum as usize).max(1)
         };
         used += loff.height;
-        if (boff.lnum as usize) + 1 < lines.count() {
+        if !atend && (boff.lnum as usize) + 1 < lines.count() {
             botline_forw(lines, &mut boff, height);
             used += boff.height;
         }
-        if used > height {
-            if used - loff.height < height {
+        if used > want {
+            let before = used - loff.height;
+            if before < want {
                 topline = loff.lnum as usize;
-                // nvim's `skipcol_from_plines`.
-                let off = used - height;
-                skipcol = width * off;
+                // nvim's `skipcol_from_plines`: the line's rows that do not fit above those counted.
+                let full = if folded {
+                    1
+                } else {
+                    lines.full_height(topline).max(loff.height)
+                };
+                skipcol = width * full.saturating_sub(want - before);
             }
             break;
         }
         topline = loff.lnum as usize;
     }
     (fold_start(lines, topline), skipcol)
+}
+
+/// nvim's `scroll_cursor_bot` placing the top for `zb` with 'smoothscroll' (#2166): the lines from the
+/// cursor's up, at their full height, fill the window, and the first that does not fit whole shows its
+/// last rows (its skipped columns, `width` cells a row). Returns the top line and its skipped columns.
+fn bottom_sms(lines: &impl Lines, cursor: usize, height: usize, width: usize) -> (usize, usize) {
+    let mut top = fold_start(lines, cursor);
+    let mut l = lines.fold(cursor).map_or(cursor, |(_, e)| e) + 1;
+    let mut used = 0;
+    let mut skipcol = 0;
+    while l > 0 {
+        let (lnum, h, folded) = match lines.fold(l - 1) {
+            Some((s, _)) => (s, 1, true),
+            None => (l - 1, lines.height(l - 1).max(1), false),
+        };
+        l = lnum;
+        if used + h > height {
+            if used < height {
+                top = lnum;
+                let full = if folded {
+                    1
+                } else {
+                    lines.full_height(lnum).max(h)
+                };
+                skipcol = width * full.saturating_sub(height - used);
+            }
+            break;
+        }
+        top = lnum;
+        used += h;
+    }
+    (top, skipcol)
 }
 
 /// [`update_topline`] with 'smoothscroll' when `sms` holds the text width: a far jump then centres the
@@ -439,7 +500,7 @@ pub fn update_topline_sms(
 ) -> (usize, Option<usize>) {
     let half = |prefer_above: bool| match sms {
         Some(w) => {
-            let (t, s) = halfway_sms(lines, cursor, height, w);
+            let (t, s) = halfway_sms(lines, cursor, height, w, false);
             (t, Some(s))
         }
         None => (halfway(lines, cursor, height, false, prefer_above), None),
@@ -571,6 +632,30 @@ pub fn recenter_lines(lines: &impl Lines, cursor: usize, height: usize, to: Rece
                 top = loff.lnum as usize;
             }
             top
+        }
+    }
+}
+
+/// [`recenter_lines`] in a window with 'smoothscroll' and 'wrap', `width` cells a row (#2166): `zz` and
+/// `zb` place the cursor line to the row, the top line cut by skipped columns (the `do_sms` branches of
+/// nvim's `scroll_cursor_halfway` / `scroll_cursor_bot`). Returns the top line and its skipped columns,
+/// `None` for `zt`, which leaves them (nvim drops them when the top line changes).
+pub fn recenter_lines_sms(
+    lines: &impl Lines,
+    cursor: usize,
+    height: usize,
+    to: RecenterTo,
+    width: usize,
+) -> (usize, Option<usize>) {
+    match to {
+        RecenterTo::Top => (recenter_lines(lines, cursor, height, to), None),
+        RecenterTo::Center => {
+            let (top, skip) = halfway_sms(lines, cursor, height, width, true);
+            (top, Some(skip))
+        }
+        RecenterTo::Bottom => {
+            let (top, skip) = bottom_sms(lines, cursor, height, width);
+            (top, Some(skip))
         }
     }
 }

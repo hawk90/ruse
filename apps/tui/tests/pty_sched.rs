@@ -14,12 +14,44 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use support::{Editor, Scratch};
 
-/// How many passes the editor's main loop has made, as it last wrote them to `file`.
+/// How many passes the editor's main loop has made, as it last wrote them to `file` (0 before the first).
+/// The editor rewrites the file in place after each pass, so a read can land between its truncation and
+/// its write; such a read is retried rather than taken as 0.
 fn passes(file: &Path) -> u64 {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0)
+    let mut n = None;
+    support::wait_until(support::HANG_GUARD, || {
+        match std::fs::read_to_string(file) {
+            Ok(s) => {
+                n = s.trim().parse().ok();
+                n.is_some()
+            }
+            Err(_) => {
+                n = Some(0);
+                true
+            }
+        }
+    });
+    n.unwrap_or_else(|| panic!("no pass count in {}", file.display()))
+}
+
+/// The fewest passes the editor made in one second, once it has made its first: seconds are measured one
+/// after another until one has at most 1 pass, or until [`support::HANG_GUARD`]. On a loaded machine the
+/// passes that finish starting (a server's handshake, a shell's prompt, the frames they draw) can outlast
+/// any quiet window and land in a measured second (#2285); a "held still for 500 ms" wait was only a guess
+/// that startup had ended, so a later second is measured instead (#2297). A session that never goes idle
+/// passes every second, so none comes in under the bound and the caller's assert fails. A second that load
+/// stretches only lets more idle timers in, so it never hides a busy loop.
+fn fewest_passes_in_a_second(file: &Path) -> u64 {
+    let started = support::wait_until(support::HANG_GUARD, || passes(file) > 0);
+    assert!(started, "the editor made no pass");
+    let mut fewest = u64::MAX;
+    support::wait_until(support::HANG_GUARD, || {
+        let before = passes(file);
+        std::thread::sleep(Duration::from_secs(1));
+        fewest = fewest.min(passes(file) - before);
+        fewest <= 1
+    });
+    fewest
 }
 
 /// Start ruse in `dir` with `env`, counting its passes in `passes.txt`, and open a `:terminal` whose shell
@@ -33,23 +65,37 @@ fn terminal(dir: &Scratch, env: &[&str]) -> (Editor, std::path::PathBuf) {
     (ed, file)
 }
 
+/// Moves the idle disk check (debug builds only, #2289) past [`support::HANG_GUARD`], so in a test that
+/// waits for a paint without a key only the wake can paint.
+const NO_IDLE_CHECK: &str = "RUSE_DEBUG_DISK_IDLE_MS=600000";
+
+/// How long a paint driven by a wake may take. In a debug build [`NO_IDLE_CHECK`] removes the idle check, so
+/// nothing but the wake can paint and the bound is only a hang guard. A release build ignores that variable
+/// and runs the disk check 4 s (`persist::journal::IDLE`) after the last key, which would paint too: there
+/// the bound is the assertion, a paint before that timer.
+fn wake_paint_bound() -> Duration {
+    if cfg!(debug_assertions) {
+        support::HANG_GUARD
+    } else {
+        Duration::from_millis(3500)
+    }
+}
+
 /// Output that arrives a second after the last key is painted without another key: the PTY reader wakes
-/// the loop (on Unix there is no tick left to pick it up). It must show well before the first idle timer
-/// (the disk check, `persist::journal::IDLE` = 4 s after the last key), which would paint it too.
+/// the loop (on Unix there is no tick left to pick it up). The first idle timer (the disk check,
+/// `persist::journal::IDLE` = 4 s after the last key) would paint it too, so see [`wake_paint_bound`].
 #[test]
 fn terminal_output_paints_without_a_key() {
     for env in [&[][..], &["RUSE_SCHED=tick"][..]] {
         let dir = Scratch::new();
-        let (mut ed, _) = terminal(&dir, env);
+        let env: Vec<&str> = env.iter().copied().chain([NO_IDLE_CHECK]).collect();
+        let (mut ed, _) = terminal(&dir, &env);
         // The typed line echoes `ruse_$((6*7))`; only the shell's output reads `ruse_42`.
         let typed = Instant::now();
         ed.keys("sleep 1; echo ruse_$((6*7))\r");
-        ed.wait_for("ruse_42");
+        ed.wait_for_after_within(0, "ruse_42", wake_paint_bound());
         let took = typed.elapsed();
-        assert!(
-            took < Duration::from_millis(3500),
-            "{env:?}: painted after {took:?}"
-        );
+        assert!(took < wake_paint_bound(), "{env:?}: painted after {took:?}");
         ed.keys("\u{1c}\u{e}:qa!\r");
         assert_eq!(ed.exit_status(), 0, "{env:?}");
     }
@@ -65,11 +111,8 @@ fn terminal_output_paints_without_a_key() {
 fn an_idle_terminal_makes_no_passes() {
     let dir = Scratch::new();
     let (mut ed, file) = terminal(&dir, &[]);
-    ed.settle();
-    let before = passes(&file);
-    std::thread::sleep(Duration::from_secs(1));
-    let idle = passes(&file) - before;
-    assert!(idle <= 1, "{idle} passes in an idle second");
+    let idle = fewest_passes_in_a_second(&file);
+    assert!(idle <= 1, "{idle} passes in the idlest second");
     ed.keys("\u{1c}\u{e}:qa!\r");
     assert_eq!(ed.exit_status(), 0);
 
@@ -91,8 +134,8 @@ fn an_idle_terminal_makes_no_passes() {
 /// arrives, so the next key never painted. A wake now signals only a loop that waits.
 #[test]
 fn keys_paint_while_a_terminal_floods() {
-    /// A key paints in milliseconds; a starved one never does.
-    const KEY_LIMIT: Duration = Duration::from_secs(3);
+    /// A key paints in milliseconds; a starved one never does, so the bound is a hang guard.
+    const KEY_LIMIT: Duration = support::HANG_GUARD;
     let dir = Scratch::new();
     let mut ed = Editor::start(&dir, &[]);
     // The flood starts once the layout is built, so the setup keys settle on a quiet screen.
@@ -100,7 +143,7 @@ fn keys_paint_while_a_terminal_floods() {
     ed.keys("\u{1c}\u{e}");
     ed.keys(":split\r:enew\r");
     ed.keys_then_wait_for("i@@", "@@");
-    let flooding = support::wait_until(Duration::from_secs(10), || {
+    let flooding = support::wait_until(support::HANG_GUARD, || {
         ed.rows().iter().filter(|r| r.trim() == "y").count() >= 3
     });
     assert!(flooding, "no flood:\n{}", ed.rows().join("\n"));
@@ -118,17 +161,29 @@ fn keys_paint_while_a_terminal_floods() {
             ed.rows().join("\n")
         );
     }
+    // Leave Insert before `:`, seen on the screen rather than slept out: `ESC :` read together would not
+    // be `<Esc>` then `:` (#2297). The flood never goes quiet, so `keys` cannot settle here.
+    assert!(
+        ed.rows().iter().any(|r| r.contains("INSERT")),
+        "Insert is shown:\n{}",
+        ed.rows().join("\n")
+    );
     ed.send(b"\x1b");
-    std::thread::sleep(Duration::from_millis(200));
+    let normal = support::wait_until(support::HANG_GUARD, || {
+        !ed.rows().iter().any(|r| r.contains("INSERT"))
+    });
+    assert!(normal, "Insert never ended:\n{}", ed.rows().join("\n"));
     ed.send(b":qa!\r");
-    assert_eq!(ed.exit_within(Duration::from_secs(10)), Some(0));
+    assert_eq!(ed.exit_within(support::HANG_GUARD), Some(0));
 }
 
-/// A fake `rust-analyzer` (RFC-0038 slice 2): reads and discards its stdin, answers `initialize` (the
+/// A fake `rust-analyzer` (RFC-0038 slice 2): copies its stdin to `stdin.log`, answers `initialize` (the
 /// client's first request, id 1), then once the file `go` exists publishes one error for `main.rs` in its
 /// working directory (the editor's), and stays idle.
 const FAKE_SERVER: &str = r#"#!/bin/sh
-cat <&0 >/dev/null &
+# fd 3: dash gives an asynchronous command /dev/null as stdin, before its own redirections.
+exec 3<&0
+cat <&3 >stdin.log &
 send() { printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"; }
 send '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'
 while [ ! -f go ]; do sleep 0.05; done
@@ -138,7 +193,8 @@ wait
 "#;
 
 /// Start ruse on `main.rs` in a trusted scratch workspace whose `rust-analyzer` is [`FAKE_SERVER`], with
-/// `env`, counting its passes in `passes.txt`; settled once the server is up.
+/// `env`, counting its passes in `passes.txt`; returned once the handshake is done (the server has the
+/// `didOpen`, which the client sends only after it read the `initialize` reply).
 fn with_server(dir: &Scratch, env: &[&str]) -> (Editor, std::path::PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir.path("bin")).expect("bin dir");
@@ -156,6 +212,15 @@ fn with_server(dir: &Scratch, env: &[&str]) -> (Editor, std::path::PathBuf) {
         .chain([path.as_str(), trusted.as_str(), pass_env.as_str()])
         .collect();
     let mut ed = Editor::start_env(dir, &[Path::new("main.rs")], &env);
+    let log = dir.path("stdin.log");
+    let opened = support::wait_until(support::HANG_GUARD, || {
+        std::fs::read(&log).is_ok_and(|b| support::contains(&b, b"textDocument/didOpen"))
+    });
+    assert!(
+        opened,
+        "the server got no didOpen:\n{}",
+        ed.rows().join("\n")
+    );
     ed.settle();
     (ed, file)
 }
@@ -166,16 +231,14 @@ fn with_server(dir: &Scratch, env: &[&str]) -> (Editor, std::path::PathBuf) {
 fn diagnostics_paint_without_a_key() {
     for env in [&[][..], &["RUSE_SCHED=tick"][..]] {
         let dir = Scratch::new();
-        let (mut ed, _) = with_server(&dir, env);
+        let env: Vec<&str> = env.iter().copied().chain([NO_IDLE_CHECK]).collect();
+        let (mut ed, _) = with_server(&dir, &env);
         let mark = ed.mark();
         let sent = Instant::now();
         dir.file("go", b"");
-        ed.wait_for_after(mark, "[E:1 W:0]");
+        ed.wait_for_after_within(mark, "[E:1 W:0]", wake_paint_bound());
         let took = sent.elapsed();
-        assert!(
-            took < Duration::from_millis(3500),
-            "{env:?}: painted after {took:?}"
-        );
+        assert!(took < wake_paint_bound(), "{env:?}: painted after {took:?}");
         ed.keys(":qa!\r");
         assert_eq!(ed.exit_status(), 0, "{env:?}");
     }
@@ -192,10 +255,8 @@ fn diagnostics_paint_without_a_key() {
 fn an_idle_language_server_makes_no_passes() {
     let dir = Scratch::new();
     let (mut ed, file) = with_server(&dir, &[]);
-    let before = passes(&file);
-    std::thread::sleep(Duration::from_secs(1));
-    let idle = passes(&file) - before;
-    assert!(idle <= 1, "{idle} passes in an idle second");
+    let idle = fewest_passes_in_a_second(&file);
+    assert!(idle <= 1, "{idle} passes in the idlest second");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 
@@ -252,20 +313,40 @@ fn an_idle_session_has_two_threads_and_a_large_open_starts_the_worker() {
     };
     assert_eq!(idle, 2, "an idle session");
     ed.keys(":e big.txt\r");
-    let started = support::wait_until(Duration::from_secs(10), || threads(ed.pid()) == Some(3));
+    let started = support::wait_until(support::HANG_GUARD, || threads(ed.pid()) == Some(3));
     assert!(started, "the worker started: {:?}", threads(ed.pid()));
     ed.keys("x");
-    let before = ed.mark();
-    ed.keys(":!true\r");
+    // The contract, checked by the command itself: the journal is synced before a `:!` runs, so the
+    // command finds it non-empty (the atomic save renames a written file over the empty one created first,
+    // so non-empty is complete). Waiting for the command's output, not its echo, waits for it to finish
+    // (#2285); `SYN''CED` echoes as typed and prints `SYNCED`.
     let journal = dir.journals().path_for(&big_path);
-    assert!(support::wait_until(Duration::from_secs(20), || journal.exists()));
-    ed.wait_for_after(before, ":!true");
+    ed.keys(&format!(
+        ":!test -s '{}' && echo SYN''CED\r",
+        journal.display()
+    ));
+    // The sync first waits for the 32 MiB file's base hash on the worker: on a loaded debug build that
+    // can outlast `wait_for`'s 10 s, so the bound here is the hang guard.
+    let synced = support::wait_until(support::HANG_GUARD, || {
+        ed.rows().iter().any(|r| r.trim() == "SYNCED")
+    });
+    assert!(synced, "no SYNCED:\n{}", ed.rows().join("\n"));
+    let want = &big[1..];
     let replayed = dir.journals().replay(Some(&big_path));
-    assert_eq!(
-        replayed.as_deref(),
-        Some(&big[1..]),
-        "the change on the disk text"
+    // Lengths, not the 32 MiB texts, in the message.
+    assert!(
+        replayed.as_deref() == Some(want),
+        "the change on the disk text: replays to {:?} bytes, want {}",
+        replayed.map(|t| t.len()),
+        want.len()
     );
+    // The `:!`'s output reader (`shell::run`'s unnamed reader thread) can still be ending after its output
+    // shows (#2285): seen by name (proc_pidinfo) as a 4th, unnamed thread while the `:!` runs, gone soon
+    // after; the only permanent helper, `reaper`, never appeared. Wait for it to end, then check the
+    // count holds at 3 across the next open: the worker stays, and a per-hash thread would have ended too,
+    // leaving 2.
+    let ended = support::wait_until(support::HANG_GUARD, || threads(ed.pid()) == Some(3));
+    assert!(ended, "the :! reader ended: {:?}", threads(ed.pid()));
     ed.keys(":e a.txt\r");
     assert_eq!(
         threads(ed.pid()),

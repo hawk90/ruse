@@ -136,8 +136,9 @@ local terms:
 Depends on and enforces (registry: [reference-invariants.md](../invariants/reference-invariants.md);
 not redefined here):
 
-> **Code status (#891):** INV-BUFFER-KIND, INV-STATUS, INV-RENDER-IR, INV-SCHED-1 and INV-PROTOCOL-VERSIONED
-> are not yet enforced in code; INV-HANDLE and INV-ERR-CLASS are only partly enforced. See their markers in
+> **Code status (#891):** INV-STATUS, INV-RENDER-IR and INV-PROTOCOL-VERSIONED are not yet enforced in code;
+> INV-BUFFER-KIND (`BufferKind`), INV-SCHED-1 (RFC-0038 slices 1-3), INV-HANDLE and INV-ERR-CLASS are only
+> partly enforced. See their markers in
 > [reference-invariants.md](../invariants/reference-invariants.md).
 
 - **INV-DOC-VIEW** — the spine: Document ≠ View ≠ Window ≠ File; a Document never references a View;
@@ -222,7 +223,7 @@ open/closed bit. This keeps INV-DOC-VIEW intact (no fold state on the Document) 
 fold *providers*. `foldmethod=manual` folds are purely view-local anchor pairs.
 
 **Where it is stored (D-078, [RFC-0037](../rfc/accepted/RFC-0037-view-local-folds.md)).** The View owns its fold
-state logically, but folds are frontend-only (AGENTS.md). So the TUI keeps one `FoldState` (ranges, open/closed,
+state logically, but fold ranges and open/closed bits are frontend-only (D-078). So the TUI keeps one `FoldState` (ranges, open/closed,
 line anchors) per `ViewId` in a side table, not as a field of the core `View`. The fold *options* (`'foldmethod'`,
 `'foldlevel'`, `'foldenable'`) are option values in the core's per-window `WindowOptions`, beside `'foldcolumn'`.
 The rules:
@@ -380,7 +381,8 @@ Guarantees this closes:
 
 - **No leaked background tasks.** Closing the last View of a buffer cancels its scheduler-owned work
   (parse, index, decoration providers, LSP `didClose`) — the dangling-view failure RFC-0002 names,
-  required by INV-SCHED-1 (not yet enforced: there is no central scheduler; see
+  required by INV-SCHED-1 (partly enforced: RFC-0038 slices 1-3 cancel a `:terminal`'s lanes and a
+  buffer's LSP requests on its wipe, but nothing cancels parses yet; see
   [reference-invariants.md](../invariants/reference-invariants.md)). A buffer kept *hidden* keeps only the
   work a hidden buffer legitimately needs (e.g. it stops per-frame decoration but keeps its journal open).
 - **No dead-document leak.** A View cannot outlive its Document silently: a `DocumentId` in a `View`
@@ -978,9 +980,9 @@ multi-client render pinning. None require re-opening the model above.
 This doc depends on / enforces (registry: [reference-invariants.md](../invariants/reference-invariants.md);
 not redefined here):
 
-> **Code status (#891):** INV-BUFFER-KIND, INV-STATUS, INV-RENDER-IR, INV-SCHED-1 and INV-PROTOCOL-VERSIONED
-> are not yet enforced in code; INV-HANDLE, INV-ERR-CLASS and INV-PRIORITY are only partly enforced. See
-> their markers in [reference-invariants.md](../invariants/reference-invariants.md).
+> **Code status (#891):** INV-STATUS, INV-RENDER-IR and INV-PROTOCOL-VERSIONED are not yet enforced in code;
+> INV-BUFFER-KIND (`BufferKind`), INV-SCHED-1 (RFC-0038 slices 1-3), INV-HANDLE, INV-ERR-CLASS and
+> INV-PRIORITY are only partly enforced. See their markers in [reference-invariants.md](../invariants/reference-invariants.md).
 
 - **INV-DOC-VIEW** — Document ≠ View ≠ Window ≠ File; view-local state (cursor/selection/viewport/folds)
   lives only on the View; the Document never knows a View; one Document, many Views. Narrowing is a

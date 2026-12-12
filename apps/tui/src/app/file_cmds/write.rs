@@ -44,7 +44,11 @@ impl std::fmt::Display for WriteFailure {
             WriteFailure::NoFileName => f.write_str("E32: No file name"),
             WriteFailure::ReadOnly => f.write_str(crate::app::dispatch::E45),
             WriteFailure::Partial => f.write_str("E140: Use ! to write partial buffer"),
-            WriteFailure::Append(e) => write!(f, "E212: Can't open file for writing: {e}"),
+            WriteFailure::Append(e) => write!(
+                f,
+                "E212: Can't open file for writing: {}",
+                persist::atomic::reason(e)
+            ),
             WriteFailure::Shell(e) => write!(f, "{e}"),
             WriteFailure::File(e) => write!(f, "{e}"),
             WriteFailure::Encode(u) => f.write_str(&persist::fenc::e513(*u)),

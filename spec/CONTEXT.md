@@ -45,8 +45,9 @@ Neovim/Emacs oracles (D-043; `tests/parity/`; pins in `spec/parity/upstreams.yam
 Post-MVP features with **partial slices landed** while PRD status stays `planned` until a done-decision:
 F-011 PTY terminal buffer · F-012 Emacs profile · F-013 Native profile · F-014 LSP (diagnostics, goto, rename, formatting, completion, references, code actions) ·
 F-015 tree-sitter highlight + injections + indent · F-017 remote (SSH transport + fs service) · F-030 `:checkhealth` ·
-F-031 rich Markdown/Org rendering. Not started: F-016 plugins, F-018 GUI (parked), F-019 marketplace,
-F-020 AI agent, F-021 debugger, F-032 buffer arena (design decided, D-057). Exact state: [PRD.yaml](PRD.yaml) + `git log --grep F-0NN`.
+F-031 rich Markdown/Org rendering · F-032 buffer arena (D-057: the Workspace-owned register store, hidden buffers,
+`BufferKind` and drained retirement events; the unloaded state and 'bufhidden' are not built, #2187). Not started: F-016 plugins, F-018 GUI
+(parked), F-019 marketplace, F-020 AI agent, F-021 debugger. Exact state: [PRD.yaml](PRD.yaml) + `git log --grep F-0NN`.
 
 ## Core invariants
 Registry: [reference-invariants.md](../docs/invariants/reference-invariants.md), whose markers win over this list.
@@ -65,7 +66,8 @@ but no design may cite it as holding. *partly* = only part holds; the registry n
 - Plugins are isolated over a versioned protocol; never touch core types. All three *not yet enforced*: no
   plugin host exists (F-016 planned). (INV-PLUGIN-NO-CORE, INV-PLUGIN-ISOLATED, INV-PROTOCOL-VERSIONED)
 - Core is a single-threaded deterministic executor; stale async results dropped; one scheduler owns background
-  work. (INV-ASYNC-ORDER; INV-SCHED-1 *not yet enforced*: no central scheduler exists, D-018)
+  work. (INV-ASYNC-ORDER; INV-SCHED-1 *partly*: D-079's scheduler, RFC-0038 slices 1-3, owns the PTY and LSP
+  lanes and the CPU-job pool; nothing coalesces or cancels parses yet)
 - Expected failures = typed errors; impossible states = asserts; log once at boundaries; blast radius is
   bounded; status is a per-component state machine. (INV-ERR-CLASS *partly*, INV-FAIL-BOUNDED;
   INV-STATUS *not yet enforced*: the Health Registry is deferred, D-040)
@@ -107,14 +109,14 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - The recovery journal is per-transaction RJ01 records in the state dir. (D-064)
 - Buffer text is line-terminated; the final newline is `'endofline'`. (D-065)
 - File encodings are decoded at the tui persist boundary; default `fileencodings` is `ucs-bom,utf-8`. (D-066)
-  Shipped: slice 1 of RFC-0025 only (codec + RJ01 journal schema 1.2, no user-visible change); `'fenc'`/`'fencs'`,
-  detection, `++enc` (slice 2) and the Emacs coding-system commands (slice 3) are not built.
+  Shipped: slices 1 (codec + RJ01 journal schema 1.2) and 2 (`'fenc'`/`'fencs'`, detection, `++enc`, `++bad`, E513;
+  #1971) of RFC-0025. The Emacs coding-system commands (slice 3) are not built.
 - Undo is bounded by `'undolevels'` and a 256 MiB budget; search stops at the first match; highlighting has a budget. (D-067)
-  Shipped: slice 1 of RFC-0026 only (the undo bound, `editor.undolevels` / `editor.undo_max_bytes`); the
-  stop-at-first-match search (slice 2), highlight budget (slice 3) and Emacs large-file question (slice 4) are not built.
+  Shipped: slices 1 (the undo bound, `editor.undolevels` / `editor.undo_max_bytes`) and 2 (the stop-at-first-match
+  search, #2189) of RFC-0026. The highlight budget (slice 3) and Emacs large-file question (slice 4) are not built.
 - The bottom is the bar plus `'cmdheight'` (default 1) message rows; listing output goes through one pager. (D-068)
-  Shipped: slice 1 of RFC-0027 only (`'cmdheight'` and one bottom layout); `'shortmess'` (slice 2), the output
-  rows and pager (slice 3) and `'messagesopt'` (slice 4) are not built.
+  Shipped: slices 1 (`'cmdheight'` and one bottom layout, #1686), 2 (`'shortmess'`, #1967) and 3-4 (the output
+  rows and pager; `'messagesopt'` `wait:`; #1979) of RFC-0027. Rollout complete.
 - Trace lines that would not read back exactly are written as `line_hex`; `:trace save` records a `result_hash=` that `--replay` checks. (D-069)
   Slices not yet shipped: the structural save check and `line_hex` (slices 1–2, #721) and the result hash (slice 3, #1264) are not built.
 - Acceptance criteria get permanent ids `F-NNN.ACk`; tests link them with `// covers:`; done criteria are linked or `legacy-unlinked` waived, ratcheted. (D-070)
@@ -138,11 +140,13 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Shipped: slice 1 (anchor generations across `Document::replacing`, the hidden-View fold rule; #2074), slice 2 (the drained `Lifecycle` list, one prune pass with a debug walker, `:bd` reuses a hidden View; #945), slice 3 (`BufferKind` on the Document, terminals marked, read by the journal, LSP and `:wa`; #945), slice 4 (private id fields counting from 1, declared scopes, `Workspace::buffer(n)` for a typed number, the `no_process_ids` scan; #973), slice 5 (live-only arenas sorted by id, binary search; a motion after 10,000 split/close cycles 0.84 µs instead of 7.7, peak RSS 3.0 MB instead of 54; #2186). Not yet shipped: v0.2.14: 6 (#942), 7 (#949).
 - Every `Error`/`Warning` on the message line carries a stable code: the Vim number where nvim gives one, else a dotted ruse name (`lsp.spawn_failed`; `config.*` kept; plugin codes reverse-DNS when exported); a TUI `ErrorReport` shows its links as the rows of one message, cause first, and logs once; ruse names are not printed; a code is never reused. (D-082)
   Slice 1 shipped: `ErrorCode` (`ruse_core::code`) and the TUI's `codes` table; a message stores its code, the log and the oracle's `emsg` read it.
-  Slices not yet shipped: 2-5. v0.2.14: 2 (#773, #963); later: 3 (after #2163), 4, 5 (plugin API).
+  Slices not yet shipped: 2-5. v0.2.14: 2 (#773, #963); later: 3 (its prerequisite shipped), 4, 5 (plugin API).
 - Buffer storage: whole-buffer scans leave the keystroke, insert and undo paths first (storage unchanged), with exact edit capacity and `Session.initial` sharing the opening buffer; the storage design is a core `Text` of line-aligned 16 KiB blocks under `Arc` (bytes, no crate, DEP-ROPE `usage: own`), reached API first, built only when RFC-0026's trigger fires. (D-083)
   Shipped: slice 1 (no whole-buffer line scan on the key, insert and undo paths; carries compose; exact edit capacity; shared `Session.initial`; #2183, #2172). Not yet shipped: 2-6, on RFC-0026's trigger.
 - Open files are watched by own backends behind a subscription-shaped `FileWatcher` trait on a scheduler lane (FSEvents one-stream FFI on macOS, inotify on Linux, kqueue later for BSD; no crate); an event only asks the stat+hash judge, the sweep stays the fallback (60 s for natively watched known-local files and notify-only Emacs buffers, else 4 s), config files are `WatchOwner::Config`; an `'autoread'` reload lands at the check by hunks, carries every View's positions, is highlighted, warns on an overlapping first edit, and waits only for states it cannot carry; `files.watcher` native/poll/off. (D-084)
   Slices not yet shipped: all. v0.2.19: 1a (the reload bug fix, first), 1b, 2 (after RFC-0038 slices 1-2), 3; BSD unscheduled.
+- Incremental `didChange`: the coordinator keeps the last-sent server view per (document, client) and sends the single prefix/suffix span as one UTF-16 ranged change, snapped in both views, to servers that declare Incremental; ranged changes queue to `min(full, 1 MiB)` per document generation, past which one deferred full item (serialized by the writer thread) replaces them; full text otherwise, before requests after 500 ranged changes and at the next sync after a save; `RUSE_LSP_SYNC=full` kill-switch. (D-085)
+  Shipped: slice 1 (the span, the writer's cap and deferred full texts, the heal, the kill-switch, the `:checkhealth` sync rows; #1020). Not yet shipped: v0.3.0: 2 (#2307, the core dirty-span hint), 3 (#2308, `positionEncoding`).
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)
@@ -170,10 +174,13 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - The spec-context generator that will replace this digest. (D-022, #982)
 - Remote protocol version-skew policy. (D-024)
 - Debugger backend detail. (D-032)
-- Open details inside decided records: keymap provenance order (D-008), scheduler budgets (D-018), editing
-  grammar details (D-025).
+- Open details inside decided records: keymap provenance order (D-008), per-owner scheduler budgets, fairness and
+  aging (D-079; D-079 settled D-018's v0 budgets), editing grammar details (D-025).
 
 ## Where things live
-`spec/`: PROJECT (vision/glossary), PRD.yaml (features), phases.yaml (releases), ARCHITECTURE.md (map), POLICY.yaml
-(enforced rules), DECISIONS.md (hard choices), parity/ (census + pins). `docs/`: deep design, parity research, full anti-pattern catalog,
+`spec/`: PROJECT (vision), glossary.yaml (terms), PRD.yaml (features), capabilities.yaml (capability ledger),
+config-schema.yaml (settings), phases.yaml (releases), ARCHITECTURE.md (map), POLICY.yaml (enforced rules),
+DECISIONS.md (hard choices), design-requirements.yaml (DR-* status), dependencies.yaml (crates, D-034),
+contracts/ (format and protocol contracts), parity/ (census + pins), verification.yaml (what checks what),
+change-kinds.yaml (PR kinds), review-axes.yaml, perf-baseline.yaml; the rest: `ls spec/`. `docs/`: deep design, parity research, full anti-pattern catalog,
 invariants, protocols, operations. Templates in `spec/templates/`.

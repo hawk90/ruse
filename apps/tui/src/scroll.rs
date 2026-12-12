@@ -867,7 +867,17 @@ impl Lines for TopSkipped<'_> {
     }
 
     fn height(&self, l: usize) -> usize {
-        let h = self.lines.height(l);
+        if l == self.top && self.rows > 0 {
+            // The rows left of all of them: the capped count would leave too few of a line taller
+            // than the window (#2166).
+            self.full_height(l)
+        } else {
+            self.lines.height(l)
+        }
+    }
+
+    fn full_height(&self, l: usize) -> usize {
+        let h = self.lines.full_height(l);
         if l == self.top {
             h.saturating_sub(self.rows).max(1)
         } else {

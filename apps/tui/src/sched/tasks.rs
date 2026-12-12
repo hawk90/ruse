@@ -1,9 +1,10 @@
 //! Task records (RFC-0038 slice 2): one per piece of background work in flight, so `:checkhealth` and the
 //! `sched.task.*` log events can say what runs. A record has an id, a kind, the document and the base
 //! revision its result is computed against, and a cancel token. The first kind is an LSP request: opened
-//! when it is sent, ended when its reply (a result or an error) arrives, cancelled when its document is
-//! wiped. A cancelled request still runs on the server until slice 4 sends `$/cancelRequest`; its reply is
-//! then dropped by the reply freshness checks, as before. The second kind (slice 3) is a worker-pool job,
+//! when it is sent (never for a request the client did not send, #2248), ended when its reply (a result or
+//! an error) arrives, cancelled when its document is wiped or its server can no longer answer (#2213). A
+//! cancelled request still runs on the server until slice 4 sends `$/cancelRequest`; its reply is then
+//! dropped by the reply freshness checks, as before. The second kind (slice 3) is a worker-pool job,
 //! the journal's base hash, then (#2246) an LSP diagnostics conversion: opened when it is submitted, ended
 //! when the loop drains its result, cancelled when its document is wiped (the worker skips it if it has not
 //! started).
@@ -115,16 +116,36 @@ impl Tasks {
     /// Document `doc` was wiped: trip the token of every task for it and end them (logged as
     /// `sched.task.cancelled`, reason `owner_gone`). How many went.
     pub(crate) fn cancel_doc(&mut self, doc: DocumentId) -> usize {
+        self.cancel_where(|r| r.doc == doc, "owner_gone")
+    }
+
+    /// Language server `server` can no longer answer (#2213, #2248: it ended, or its client degraded):
+    /// trip the token of every request task to it and end them (logged as `sched.task.cancelled`, reason
+    /// `server_gone`). How many went.
+    pub(crate) fn cancel_server(&mut self, server: &str) -> usize {
+        let to = |r: &TaskRecord| matches!(&r.kind, TaskKind::LspRequest { server: s, .. } if s == server);
+        self.cancel_where(to, "server_gone")
+    }
+
+    /// Language server `server`'s request `request` passed its deadline unanswered (#2010): trip its
+    /// token and end it (logged as `sched.task.cancelled`, reason `deadline`). Whether it was in flight.
+    pub(crate) fn cancel_request(&mut self, server: &str, request: i64) -> bool {
+        let to = |r: &TaskRecord| matches!(&r.kind, TaskKind::LspRequest { server: s, request: q, .. } if s == server && *q == request);
+        self.cancel_where(to, "deadline") > 0
+    }
+
+    /// Cancel every task `which` selects, for `reason`. How many went.
+    fn cancel_where(&mut self, which: impl Fn(&TaskRecord) -> bool, reason: &str) -> usize {
         let gone: Vec<TaskId> = self
             .live
             .values()
-            .filter(|r| r.doc == doc)
+            .filter(|r| which(r))
             .map(|r| r.id)
             .collect();
         for id in &gone {
             if let Some(r) = self.live.remove(id) {
                 r.cancel.cancel();
-                crate::log::sched_task_cancelled(&r.kind.label(), "owner_gone");
+                crate::log::sched_task_cancelled(&r.kind.label(), reason);
             }
         }
         self.cancelled += gone.len() as u64;

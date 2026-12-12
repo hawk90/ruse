@@ -8,17 +8,67 @@
 mod support;
 
 use std::path::Path;
-use std::time::Duration;
-use support::{Editor, Scratch};
+use std::time::{Duration, Instant};
+use support::{Editor, Scratch, HANG_GUARD};
 
 /// `CTRL-\ CTRL-N` in the legacy key encoding (0x1c 0x0e).
 const TO_NORMAL: &str = "\u{1c}\u{e}";
+
+/// Wait (up to [`HANG_GUARD`]) until the screen ([`Editor::rows`]) satisfies `ok`, and return it; fail with
+/// `what` and the screen.
+fn wait_rows(ed: &Editor, what: &str, mut ok: impl FnMut(&[String]) -> bool) -> Vec<String> {
+    let start = Instant::now();
+    loop {
+        let rows = ed.rows();
+        if ok(&rows) {
+            return rows;
+        }
+        assert!(
+            start.elapsed() < HANG_GUARD,
+            "{what} after {:.1?}: {rows:#?}",
+            start.elapsed()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Type `keys`, then wait (up to [`HANG_GUARD`]) until a row the keys changed holds `text`. A row that
+/// held it before the keys does not count, so a stale frame cannot meet the wait.
+fn keys_then_row(ed: &mut Editor, keys: &str, text: &str) -> Vec<String> {
+    let before = ed.rows();
+    ed.keys(keys);
+    wait_rows(
+        ed,
+        &format!("no new row with {text:?} after {keys:?}"),
+        |rows| {
+            rows.iter()
+                .zip(&before)
+                .any(|(row, was)| row != was && row.contains(text))
+        },
+    )
+}
+
+/// Wait (up to [`HANG_GUARD`]) until `path` holds `want`, and return what it holds then.
+fn file_once(path: &Path, want: &[u8]) -> Vec<u8> {
+    let mut got = Vec::new();
+    support::wait_until(HANG_GUARD, || {
+        got = std::fs::read(path).unwrap_or_default();
+        got == want
+    });
+    got
+}
+
+/// The editor's exit status, waiting up to [`HANG_GUARD`] for it to quit.
+fn quit_status(ed: &mut Editor) -> i32 {
+    ed.exit_within(HANG_GUARD)
+        .unwrap_or_else(|| panic!("ruse did not quit: {:#?}", ed.rows()))
+}
 
 /// `:w`, then the file's bytes once the editor reports the write. The editor's `written` reply is the
 /// condition, not a fixed poll of the file (#2136): `:w` fsyncs the file and its directory, which disk
 /// traffic on a loaded machine slows, and a poll that ran out read the old text.
 fn written(ed: &mut Editor, file: &Path) -> Vec<u8> {
-    ed.keys_then_wait_for(":w\r", "written");
+    keys_then_row(ed, ":w\r", "written");
     std::fs::read(file).unwrap_or_default()
 }
 
@@ -27,8 +77,8 @@ fn written(ed: &mut Editor, file: &Path) -> Vec<u8> {
 fn exited_terminal(dir: &Scratch, text: &str) -> (Editor, std::path::PathBuf) {
     let file = dir.file("f.txt", text.as_bytes());
     let mut ed = Editor::start(dir, &[Path::new("f.txt")]);
-    ed.keys_then_wait_for(":terminal\r", "$");
-    ed.keys_then_wait_for("exit 1\r", "[Process exited 1]");
+    keys_then_row(&mut ed, ":terminal\r", "$");
+    keys_then_row(&mut ed, "exit 1\r", "[Process exited 1]");
     (ed, file)
 }
 
@@ -42,7 +92,7 @@ fn ctrl_backslash_ctrl_n_after_exit_then_qa_quits() {
     let dir = Scratch::new();
     let (mut ed, _) = exited_terminal(&dir, "one\n");
     ed.keys(&format!("{TO_NORMAL}:qa!\r"));
-    assert_eq!(ed.exit_status(), 0, "`:qa!` did not quit");
+    assert_eq!(quit_status(&mut ed), 0, "`:qa!` did not quit");
 }
 
 /// nvim: in Terminal mode after the exit, any key closes the terminal buffer and is used up; the window
@@ -54,14 +104,14 @@ fn a_key_after_exit_closes_the_terminal_and_is_used_up() {
     ed.keys("i");
     ed.keys("ay\u{1b}");
     assert_eq!(written(&mut ed, &file), b"oyne\n");
-    ed.keys_then_wait_for(":ls\r", "f.txt");
+    keys_then_row(&mut ed, ":ls\r", "f.txt");
     assert!(
         !ed.rows().concat().contains("[terminal]"),
         "the terminal buffer is gone: {:#?}",
         ed.rows()
     );
     ed.keys(":q\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 /// nvim: `CTRL-\` after the exit still waits for its second key, and a key other than `CTRL-N` closes
@@ -74,7 +124,7 @@ fn ctrl_backslash_then_another_key_after_exit_closes_the_terminal() {
     ed.keys("ay\u{1b}");
     assert_eq!(written(&mut ed, &file), b"oyne\n");
     ed.keys(":q\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 // ---- The Normal grammar in Terminal-Normal (#1781) ----------------------------------------------------
@@ -89,14 +139,12 @@ const PROMPT: &str = "PS1=P> ";
 fn terminal_after(dir: &Scratch, line: &str, last: &str) -> (Editor, std::path::PathBuf) {
     let file = dir.file("f.txt", b"one\n");
     let mut ed = Editor::start_env(dir, &[Path::new("f.txt")], &[PROMPT]);
-    ed.keys_then_wait_for(":terminal\r", "P>");
+    keys_then_row(&mut ed, ":terminal\r", "P>");
     ed.keys(&format!("{line}\r"));
-    let done = support::wait_until(Duration::from_secs(10), || {
-        ed.rows()
-            .windows(2)
+    wait_rows(&ed, &format!("no {last:?} above a prompt"), |rows| {
+        rows.windows(2)
             .any(|w| w[0].trim_end() == last && w[1].trim_end() == "P>")
     });
-    assert!(done, "no {last:?} above a prompt: {:#?}", ed.rows());
     (ed, file)
 }
 
@@ -104,7 +152,7 @@ fn terminal_after(dir: &Scratch, line: &str, last: &str) -> (Editor, std::path::
 /// write it ([`written`]), and check the file holds `want`. A mismatch shows the screen, so a wrong
 /// yank tells itself apart from a slow write.
 fn yank_in_terminal_normal(ed: &mut Editor, file: &Path, keys: &str, want: &[u8]) {
-    ed.keys_then_wait_for(&format!("{TO_NORMAL}{keys}:b1\r"), "f.txt");
+    keys_then_row(ed, &format!("{TO_NORMAL}{keys}:b1\r"), "f.txt");
     ed.keys("\"ap");
     let got = written(ed, file);
     assert_eq!(
@@ -124,7 +172,7 @@ fn a_registered_yank_in_terminal_normal_fills_the_register() {
     let (mut ed, file) = terminal_after(&dir, "echo hi", "hi");
     yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\nP> \n");
     ed.keys(":qa!\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 // ---- Terminal-Normal over the scrollback and screen (#1007) -------------------------------------------
@@ -141,7 +189,7 @@ fn a_search_in_terminal_normal_reaches_the_scrollback() {
     let (mut ed, file) = terminal_after(&dir, "seq 1 50", "50");
     yank_in_terminal_normal(&mut ed, &file, "/^25\r\"ayy", b"one\n25\n");
     ed.keys(":qa!\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 /// nvim: entering Terminal-Normal does not scroll: the window still shows the screen rows (`30`..`50`
@@ -150,24 +198,47 @@ fn a_search_in_terminal_normal_reaches_the_scrollback() {
 fn entering_terminal_normal_keeps_the_screen_in_view() {
     let dir = Scratch::new();
     let (mut ed, _) = terminal_after(&dir, "seq 1 50", "50");
-    ed.keys_then_wait_for(TO_NORMAL, "NORMAL");
-    let rows = ed.rows();
-    assert_eq!(rows[0].trim_end(), "30", "{rows:#?}");
-    assert_eq!(rows[21].trim_end(), "P>", "{rows:#?}");
-    assert_eq!(ed.cursor().0, 21, "the cursor is on the prompt row");
+    // Terminal mode showed the same rows, so the wait needs the mode word too; and the cursor is placed
+    // last in a frame, so it is part of the state waited for rather than read once `NORMAL` shows (#2136).
+    ed.keys(TO_NORMAL);
+    wait_rows(
+        &ed,
+        "Terminal-Normal does not show `30`..`50` with the cursor on the prompt row",
+        |rows| {
+            rows.iter().any(|r| r.contains("NORMAL"))
+                && rows[0].trim_end() == "30"
+                && rows[21].trim_end() == "P>"
+                && ed.cursor().0 == 21
+        },
+    );
     ed.keys(":qa!\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 /// `gg` goes to the oldest line, and a count moves from it: `gg4j` is the line `4` (line 1 is the
 /// command line `P> seq 1 50`), and `"a2yy` yanks it and `5`.
+///
+/// `gg` is checked on the screen before the count runs (#2136): a loaded run once yanked `3` and `4`, one
+/// line too high, and only the file was left to show it. Now a buffer whose oldest lines are not the
+/// command line and `1` fails here with the window on them, and the count is checked from a top it saw.
 #[test]
 fn counts_and_motions_in_terminal_normal_walk_the_lines() {
     let dir = Scratch::new();
     let (mut ed, file) = terminal_after(&dir, "seq 1 50", "50");
-    yank_in_terminal_normal(&mut ed, &file, "gg4j\"a2yy", b"one\n4\n5\n");
+    ed.keys(&format!("{TO_NORMAL}gg"));
+    wait_rows(
+        &ed,
+        "`gg` does not show the command line and `1` at the top",
+        |rows| {
+            rows.iter().any(|r| r.contains("NORMAL"))
+                && rows[0].trim_end() == "P> seq 1 50"
+                && rows[1].trim_end() == "1"
+                && ed.cursor().0 == 0
+        },
+    );
+    yank_in_terminal_normal(&mut ed, &file, "4j\"a2yy", b"one\n4\n5\n");
     ed.keys(":qa!\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 // ---- 'scrollback' (#1847) ------------------------------------------------------------------------------
@@ -181,11 +252,15 @@ fn counts_and_motions_in_terminal_normal_walk_the_lines() {
 fn lowering_scrollback_drops_the_oldest_lines() {
     let dir = Scratch::new();
     let (mut ed, file) = terminal_after(&dir, "seq 1 50", "50");
-    ed.keys_then_wait_for(&format!("{TO_NORMAL}:set scbk?\r"), "scrollback=10000");
-    ed.keys_then_wait_for(":setlocal scbk=3\r:set scbk?\r", "scrollback=3");
+    keys_then_row(
+        &mut ed,
+        &format!("{TO_NORMAL}:set scbk?\r"),
+        "scrollback=10000",
+    );
+    keys_then_row(&mut ed, ":setlocal scbk=3\r:set scbk?\r", "scrollback=3");
     yank_in_terminal_normal(&mut ed, &file, "gg\"ayy", b"one\n27\n");
     ed.keys(":qa!\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 /// `:set scbk=5` before `:terminal` gives it 5 rows: after `seq 1 50` and `MARK`, about `26`..`30`. The
@@ -202,16 +277,18 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     let file = dir.file("f.txt", b"one\n");
     let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &[PROMPT]);
     ed.keys(":set scbk=5\r");
-    ed.keys_then_wait_for(":terminal\r", "P>");
+    keys_then_row(&mut ed, ":terminal\r", "P>");
     // One command line, so no echo scrolls the screen once `MARK` is drawn. A live terminal never goes
     // quiet, so `keys` would settle past the sleep: send without settling.
     ed.send(b"seq 1 50; echo MA''RK; sleep 2; seq 100 102\r");
-    ed.wait_for("MARK");
+    wait_rows(&ed, "no `MARK`", |rows| {
+        rows.iter().any(|r| r.contains("MARK"))
+    });
     ed.send(format!("{TO_NORMAL}gg/^30\r").as_bytes());
     // The line `30` is on, as `:.=` reports it on the message row (bounded, #1913).
     ed.send(b":.=\r");
     let mut found = None;
-    support::wait_until(Duration::from_secs(5), || {
+    support::wait_until(HANG_GUARD, || {
         found = ed.rows()[23].trim_end().parse::<usize>().ok();
         found.is_some()
     });
@@ -224,7 +301,9 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     // The window follows the cursor, so `102` is never drawn: ask `:.=` until the drop has moved the
     // cursor up 3 lines, rather than sleeping past the shell's `sleep 2`.
     let want = (found - 3).to_string();
-    let moved = support::wait_until(Duration::from_secs(10), || {
+    // The 500 ms is only how long one ask waits before asking again, not a gate: a late answer is
+    // re-asked, and only the hang guard fails the test (#2297).
+    let moved = support::wait_until(HANG_GUARD, || {
         ed.send(b":.=\r");
         support::wait_until(Duration::from_millis(500), || {
             ed.rows()[23].trim_end() == want
@@ -238,7 +317,7 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     );
     yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\n30\n");
     ed.keys(":qa!\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 /// The terminal's lines are 'nomodifiable': `x` is E21 and changes nothing.
@@ -246,9 +325,9 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
 fn a_change_in_terminal_normal_is_e21() {
     let dir = Scratch::new();
     let (mut ed, _) = terminal_after(&dir, "echo hi", "hi");
-    ed.keys_then_wait_for(&format!("{TO_NORMAL}x"), "E21");
+    keys_then_row(&mut ed, &format!("{TO_NORMAL}x"), "E21");
     ed.keys(":qa!\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 /// Output that arrives in Terminal-Normal reaches its lines: `?^LATE` finds it and `"ayy` yanks it. Then
@@ -259,17 +338,19 @@ fn output_keeps_arriving_in_terminal_normal() {
     let file = dir.file("f.txt", b"one\n");
     let out = dir.path("out.txt");
     let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &[PROMPT]);
-    ed.keys_then_wait_for(":terminal\r", "P>");
+    keys_then_row(&mut ed, ":terminal\r", "P>");
     ed.keys(&format!("sleep 1; echo LA''TE\r{TO_NORMAL}"));
-    ed.wait_for("LATE");
+    wait_rows(&ed, "no `LATE`", |rows| {
+        rows.iter().any(|r| r.contains("LATE"))
+    });
     // A live terminal never goes quiet, so each settle runs to the harness's limit: type it at once.
     ed.keys("?^LATE\r\"ayyiecho ok > out.txt\r");
-    assert_eq!(support::wait_for_file(&out, b"ok\n"), b"ok\n");
-    ed.keys_then_wait_for(&format!("{TO_NORMAL}:b1\r"), "f.txt");
+    assert_eq!(file_once(&out, b"ok\n"), b"ok\n");
+    keys_then_row(&mut ed, &format!("{TO_NORMAL}:b1\r"), "f.txt");
     ed.keys("\"ap");
     assert_eq!(written(&mut ed, &file), b"one\nLATE\n");
     ed.keys(":qa!\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 /// nvim: `2:` in Terminal-Normal opens the command line with the count as a range, `:.,.+1`. ruse seeds
@@ -279,10 +360,10 @@ fn output_keeps_arriving_in_terminal_normal() {
 fn a_count_in_terminal_normal_reaches_the_next_key() {
     let dir = Scratch::new();
     let mut ed = Editor::start(&dir, &[]);
-    ed.keys_then_wait_for(":terminal\r", "$");
-    ed.keys_then_wait_for(&format!("{TO_NORMAL}2:"), ":1,2");
+    keys_then_row(&mut ed, ":terminal\r", "$");
+    keys_then_row(&mut ed, &format!("{TO_NORMAL}2:"), ":1,2");
     ed.keys("\u{1b}:qa!\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 /// nvim: a selection's `<Esc>` on a terminal buffer leaves it in Terminal-Normal (`nt`), so `i` resumes
@@ -295,9 +376,9 @@ fn a_selection_escape_in_terminal_normal_stays_in_terminal_normal() {
     ed.keys(&format!(
         ":terminal\r{TO_NORMAL}v\u{1b}iecho ok > out.txt\r"
     ));
-    assert_eq!(support::wait_for_file(&out, b"ok\n"), b"ok\n");
+    assert_eq!(file_once(&out, b"ok\n"), b"ok\n");
     ed.keys(&format!("{TO_NORMAL}:qa!\r"));
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 // ---- A paste into a terminal whose child exited (#1832) -----------------------------------------------
@@ -323,7 +404,7 @@ fn a_paste_after_exit_is_dropped_and_keeps_the_terminal() {
     ed.keys("ay\u{1b}");
     assert_eq!(written(&mut ed, &file), b"oyne\n");
     ed.keys(":q\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }
 
 /// nvim: the same in Terminal-Normal after the exit: the paste is dropped and the buffer stays open in
@@ -332,15 +413,17 @@ fn a_paste_after_exit_is_dropped_and_keeps_the_terminal() {
 fn a_paste_after_exit_in_terminal_normal_is_dropped() {
     let dir = Scratch::new();
     let (mut ed, file) = exited_terminal(&dir, "one\n");
-    ed.keys(TO_NORMAL);
+    keys_then_row(&mut ed, TO_NORMAL, "NORMAL");
     ed.raw_chunks(&[PASTE_XY]);
+    // Keys are handled in order, so once `:set ts?` replies the paste has been: the screen then shows
+    // whether it closed the terminal, without waiting for the output to go quiet (#2136).
+    let rows = keys_then_row(&mut ed, ":set ts?\r", "tabstop=");
     assert!(
-        ed.rows().concat().contains("[Process exited 1]"),
-        "the paste closed the terminal: {:#?}",
-        ed.rows()
+        rows.concat().contains("[Process exited 1]") && !rows.concat().contains("f.txt"),
+        "the paste closed the terminal: {rows:#?}"
     );
     ed.keys(":qa!\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
     assert_eq!(std::fs::read(&file).unwrap(), b"one\n");
 }
 
@@ -353,20 +436,19 @@ fn a_paste_after_exit_in_terminal_normal_is_dropped() {
 fn the_exit_notice_is_not_yanked() {
     let dir = Scratch::new();
     let (mut ed, file) = exited_terminal(&dir, "one\n");
+    // Terminal mode painted the notice too, so the wait needs the mode word in the same frame (#2136).
     ed.keys(TO_NORMAL);
-    assert!(
-        ed.rows().concat().contains("[Process exited 1]"),
-        "Terminal-Normal paints the notice: {:#?}",
-        ed.rows()
-    );
+    wait_rows(&ed, "Terminal-Normal does not paint the notice", |rows| {
+        rows.iter().any(|r| r.contains("NORMAL")) && rows.concat().contains("[Process exited 1]")
+    });
     ed.keys("ggyG:e f.txt\rGp:w\r");
     let mut text = String::new();
-    let written = support::wait_until(Duration::from_secs(10), || {
+    let written = support::wait_until(HANG_GUARD, || {
         text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
         text.contains("exit 1")
     });
     assert!(written, "the yank was not put: {text:?}");
     assert!(!text.contains("Process"), "the notice was yanked: {text:?}");
     ed.keys(":qa!\r");
-    assert_eq!(ed.exit_status(), 0);
+    assert_eq!(quit_status(&mut ed), 0);
 }

@@ -178,6 +178,15 @@ impl Lines for PaneLines<'_> {
         self.text_rows(l) + self.virt_rows(l)
     }
 
+    fn full_height(&self, l: usize) -> usize {
+        let text = if self.win.wrap {
+            self.rows_within(l, usize::MAX)
+        } else {
+            1
+        };
+        text + self.virt_rows(l)
+    }
+
     fn fold(&self, l: usize) -> Option<(usize, usize)> {
         self.fold_index.closed_range(l)
     }
