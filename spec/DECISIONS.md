@@ -435,6 +435,9 @@ related:
   re-scoped by D-082: every message-line error and warning carries a stable code (the Vim number where nvim gives
   one, else a dotted ruse name), and a TUI `ErrorReport` carries context chains. The supervisor, health registry,
   diagnostic bundle and trace propagation stay deferred here.
+- **Amended 2026-12-13 (RFC-0046 accepted, D-087).** The supervisor is decided for language servers only: per-kind
+  restart with backoff, failure after five crashes, `:lsp restart`. The Health Registry, `SystemHealth` and a
+  supervisor for any other component stay deferred here.
 - Refs: [../docs/design/stability-and-observability.md](../docs/design/stability-and-observability.md), RFC-0012, D-039, INV-ERR-CLASS, INV-FAIL-BOUNDED, INV-STATUS.
 
 ## D-041 — The assert/error/log discipline is a merge gate, not a review convention · decided
@@ -2018,7 +2021,7 @@ related:
   D-034, RFC-0044, F-014, INV-TRUST-1, INV-FAIL-BOUNDED, INV-REMOTE-FIRST, XPLAT-002, TRUST-002, DEP-TOML,
   #2006, #2313, #963, #1010, #1933, #2005.
 
-## D-087 — Language servers are supervised per kind: restart with backoff, fail after five crashes, `:lsp restart` · open
+## D-087 — Language servers are supervised per kind: restart with backoff, fail after five crashes, `:lsp restart` · decided
 - **Context:** #963. A crashed language server stays dead for the session: `lsp_tried` blocks a respawn and the
   ended client is retired but never dropped or reaped. RFC-0010 §6 promises a supervisor (restart policy, backoff,
   crash count, disable threshold); D-040 deferred it to the LSP slice, and its 2026-12-09 amendment re-scoped only
@@ -2068,18 +2071,20 @@ related:
   - **Divergence from nvim, recorded:** an automatic restart of every buffer's server after a crash, bounded by
     backoff and a threshold, for the user: in nvim a crashed server returns only for a file the user loads again,
     other buffers of its kind stay without one until reloaded, and a crash loop is unbounded.
-- **Open:** none in the RFC; acceptance is the maintainer's.
+- **Decided by the maintainer (2026-12-13):** RFC-0046 accepted as proposed, except Q4: the Emacs profile gets
+  `M-x eglot-reconnect` for R8 in slice 3, the first of the `eglot-*` family (#2339 adds the rest).
 - **Rollout:** slice 1 retire, drop and reap in `end_pass`, the no-survivor invariant, cleared diagnostics, the
   state gate and N9 guard, crash logs in the coordinator; slice 2 the schedule, decay, the restart and reopen,
   the load rule, codes and `:checkhealth`; slice 3 `:lsp restart` (all #963, v0.2.14). Follow-ups in the next
-  milestone: wake on a child's exit (SIGCHLD, `EVFILT_PROC`, pidfd); `:lsp stop`/`enable`/`disable`; LSP and Ex
-  commands from the Emacs profile (a known gap, filed by the lead).
-- **Amends (on acceptance):** D-040's deferral of the supervisor, for language servers only (an amendment line on
+  milestone: wake on a child's exit (SIGCHLD, `EVFILT_PROC`, pidfd); `:lsp stop`/`enable`/`disable`; the rest of
+  the Emacs profile's `eglot-*` commands (#2339).
+- **Amends:** D-040's deferral of the supervisor, for language servers only (an amendment line on
   D-040); RFC-0045's restart order (folders in `initialize`); D-082's 2026-12-12 amendment and RFC-0041's slice-2
   row (the `initialize`-error retirement moves from #2326 to #963). Code table: three `lsp.*` codes under D-082.
 - **Re-evaluate if:** a user needs another schedule; a hang detector is needed; C-AGENT runs servers remotely; a
-  second supervised component appears (lift the state into the Health Registry); the nvim pin moves to 0.13
-  (E5800/E5805/E5806 replace the two ruse codes, D-082's correction rule).
-- Refs: [RFC-0046](../docs/rfc/proposed/RFC-0046-language-server-supervision.md), RFC-0010, RFC-0041, RFC-0044,
+  second supervised component appears (lift the state into the Health Registry). The nvim pin moves to 0.13 in
+  v0.2.14 (#2332): if it lands before slice 3, slice 3 uses nvim's E5800/E5805/E5806 in place of
+  `lsp.bad_subcommand`/`lsp.no_client` (D-082's rule: the Vim number where nvim gives one).
+- Refs: [RFC-0046](../docs/rfc/accepted/RFC-0046-language-server-supervision.md), RFC-0010, RFC-0041, RFC-0044,
   RFC-0045, D-040, D-082, D-086, D-077, D-058, F-014, INV-FAIL-BOUNDED, INV-TRUST-1, INV-STATUS, INV-ERR-CLASS,
   #963, #773, #2326, #2010, #2213, #2248, #2249.

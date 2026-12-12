@@ -24,7 +24,7 @@ summary: >
   The Health Registry and `SystemHealth` stay deferred. nvim restarts nothing on a crash but starts a server again
   on the next file open of its filetype; Eglot reconnects when the server lasted more than 3 s.
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../design/lsp.md
   - ../../design/health-check.md
@@ -42,12 +42,13 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed, revision 3. The lead set the policy choices (2026-12-13) after the premise check on #963,
-  and decided Q1-Q5 after the first review ([§ Changes since review](#changes-since-review)). No question is left
-  open.
+- **Status:** accepted 2026-12-13 by the maintainer, revision 3. The lead set the policy choices after the
+  premise check on #963 and decided Q1-Q5 after the first review
+  ([§ Changes since review](#changes-since-review)). At acceptance the maintainer reversed Q4: the Emacs profile
+  gets `M-x eglot-reconnect` in slice 3, as the first of the `eglot-*` family (#2339).
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-13
-- **Decision link:** [D-087](../../../spec/DECISIONS.md) (open). On acceptance:
+- **Decision link:** [D-087](../../../spec/DECISIONS.md) (decided). On acceptance:
   - an amendment line is recorded on D-040, re-scoping the LSP supervisor only;
   - RFC-0045's restart order is amended (R6);
   - the #2326 edits listed in [§ Coordination](#coordination-with-2326) are made.
@@ -56,8 +57,8 @@ related:
   (request deadlines), #2213 / #2248 (retirement and the exit grace), #2249 (edit windows).
   - **Follow-ups in the next milestone:** waking the loop on a child's exit (SIGCHLD, kqueue `EVFILT_PROC`,
     pidfd); the remaining `:lsp` subcommands.
-  - **Known gap:** the Emacs profile cannot reach `:lsp restart`. The lead files a next-milestone issue for
-    reaching LSP and Ex commands from the Emacs profile, as an `eglot-*` family or an `M-x` fallback to Ex.
+  - **Emacs profile:** `M-x eglot-reconnect` reaches R8 (slice 3). It is the first of the `eglot-*` family that
+    #2339 (v0.2.15) completes for the other LSP commands.
 
 ## Summary
 
@@ -483,8 +484,10 @@ struct Supervised {                                      // HashMap<String /* ki
   - If the spawn fails, N9 is shown and the state is `Failed { lsp.spawn_failed }`.
 - **Completion.** `:lsp ` completes `restart`, and `:lsp restart ` completes the keys that have state, as nvim's
   `lsp_complete` does.
-- **The Emacs profile** cannot reach it: `M-x` resolves only Emacs command names (`feed_cmdline.rs:450-460`).
-  This is a known gap, filed by the lead for the next milestone (Q4).
+- **The Emacs profile** reaches it as `M-x eglot-reconnect` (Eglot's name, `eglot.el:1712`). `M-x` resolves
+  only Emacs command names (`feed_cmdline.rs:450-460`), so the name is added to that table and runs R8 for the
+  focused buffer's kind, with the same errors. Without it a failed kind could not be re-enabled from the Emacs
+  profile at all (Q4, decided by the maintainer). It is the first of the `eglot-*` family; #2339 adds the rest.
 
 ### R9. `:checkhealth`
 
@@ -661,10 +664,10 @@ Options A and B above. Also considered:
 | --- | --- | --- | --- |
 | 1 | #963 | retire, drop and reap an ended client in `end_pass` (lanes closed first); the no-survivor invariant with its `debug_assert!`; `revoke_trust` clears `solicits`; clear a crashed server's diagnostics, its in-flight jobs and its stashed publishes; the `ServerState` map replacing `lsp_tried` as the gate, with the N9 guard as "shown"; the crash log moved to the coordinator. No restart yet: a crash goes straight to `Failed`, a clean exit to `Stopped` | lsp.md (crash paragraph); PRD F-014 (diagnostics cleared) |
 | 2 | #963 | R2-R7 and R9-R11: the EOF-without-exit crash, the `initialize` error retired, the schedule, decay, the restart with the folder list in `initialize`, reopening unfocused documents, the load hook for `Stopped`, `lsp.server_disabled`, `lsp.restarted`, the `:checkhealth` row, `:untrust` | lsp.md, health-check.md, stability-and-observability.md (event list; §9's example points here); RFC-0045 amendment; PRD F-014; codes.rs; D-040 amendment line; #2326 edits; CONTEXT.md |
-| 3 | #963 | R8: `:lsp restart [key]`, its errors and completion | PRD F-014; capabilities.yaml; codes.rs |
+| 3 | #963 | R8: `:lsp restart [key]`, its errors and completion; `M-x eglot-reconnect` in the Emacs profile | PRD F-014; capabilities.yaml; codes.rs |
 | follow-up | new, next milestone | wake the loop on a child's exit (SIGCHLD / `EVFILT_PROC` / pidfd) | scheduler.md |
 | follow-up | new, next milestone | `:lsp stop`, `:lsp enable`, `:lsp disable` | — |
-| follow-up | new, next milestone (lead) | LSP and Ex commands from the Emacs profile (`eglot-*` names or an `M-x` fallback to Ex) | — |
+| follow-up | #2339, v0.2.15 | the rest of the `eglot-*` family for the Emacs profile's LSP commands | — |
 
 Slices 1-3 may land as one PR if review allows. All are in v0.2.14 with #963.
 
@@ -775,8 +778,9 @@ None. All five were decided by the lead on 2026-12-13:
 - **Q1:** no config key.
 - **Q2:** `:lsp stop`, `enable` and `disable` are a follow-up.
 - **Q3:** degraded servers are not supervised, but EOF without an exit within the grace is a crash.
-- **Q4:** `M-x eglot-reconnect` is dropped. Reaching LSP and Ex commands from the Emacs profile is a
-  next-milestone issue.
+- **Q4:** the lead dropped `M-x eglot-reconnect`; the maintainer restored it at acceptance (an Emacs-profile
+  user must be able to re-enable a failed kind). It lands in slice 3 as the first `eglot-*` command; #2339 adds
+  the rest.
 - **Q5:** `Stopped` is kept, the states are aligned with §11.1 (`Failed { code }`), a stopped kind restarts on
   a file load, and a failed one does not.
 

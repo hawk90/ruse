@@ -149,6 +149,8 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Shipped: slice 1 (the span, the writer's cap and deferred full texts, the heal, the kill-switch, the `:checkhealth` sync rows; #1020). Not yet shipped: v0.3.0: 2 (#2307, the core dirty-span hint), 3 (#2308, `positionEncoding`).
 - Language servers: one per kind; `initialize` declares `workspaceFolders` with the canonical working directory, and each opened file's project root (a per-kind marker walk with a Cargo step that follows Cargo's rule, bounded by the innermost trusted root) is added as a folder, rust-analyzer only until another kind is probed; library files (Cargo, rustup, Go caches) go to the running server; `RUSE_LSP_ROOT=cwd` turns it off. (D-086)
   Slices not yet shipped: all. v0.2.14: 1 (#2006), 2 (#2329).
+- Language servers are supervised per kind: a crash (#773's rule, an `initialize` error, or EOF with no exit) restarts the kind on the next pass, then after 1 s, 5 s and 15 s; the fifth crash fails it, the count decaying by one per 3 minutes Ready; a clean exit stops it until a file of its kind is loaded; `:lsp restart [key]` (Emacs: `M-x eglot-reconnect`) re-enables. (D-087)
+  Slices not yet shipped: all. v0.2.14: 1-3 (#963).
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)
