@@ -224,10 +224,13 @@ sends the cursor position; `parse_hover`/`parse_definition` normalize the cross-
 the bottom **overlay-rows panel** (dismissed on the next key); goto jumps the cursor (same file → move; other
 file → `open_file_into_buffer` then move), **deferred until after render** because opening a buffer mutates
 `highlighters` which the frame's live `spans` borrow forbids. Goto is a jump (#948), as nvim's
-`vim.lsp.buf.definition` is (its `:cfirst` sets the pcmark): the cursor it leaves goes on the requesting
-View's jumplist through the core's `push_jump`, so `<C-o>` returns and `<C-i>` goes forward again. In the same
-file it runs as `ExCmd::Jump` (trace verb `ex_jump`), which records the entry only when the cursor moves and
-honours `:keepjumps`; to another file the entry goes on the requesting View before the open moves the focus.
+`vim.lsp.buf.definition` is (its `:cfirst` sets the pcmark; an ad-hoc probe of nvim 0.13.0, the pinned
+oracle being v0.12.7): the cursor it leaves goes on the requesting View's jumplist through the core's
+`push_jump`, so `<C-o>` returns and `<C-i>` goes forward again, and the wanted column is set where it lands
+(`j` keeps it). It runs as `ExCmd::Jump` (trace verb `ex_jump`), which always records the entry, as Vim's
+`m'` does (an entry equal to the last is skipped; one on the cursor's line is folded when the list is
+walked), and honours `:keepjumps`; to another file a jump to the cursor itself records the entry on the
+requesting View before the open moves the focus, so a trace replays it.
 Jumplist entries name no buffer yet, so `<C-o>` from the target does not cross back to the requesting file
 (nvim's does); the way back is `<C-^>`, whose View then walks back with `<C-o>`. Cross-buffer entries are
 #946.
@@ -409,7 +412,8 @@ version and is not checked, as in nvim.
 - **Later:** snippet slice 2 (tabstop navigation);
   a docs side-panel; signature help; trigger-character auto-popup; a
   source-preview line in the references picker; a floating name-input prompt + resource-op renames; `<C-o>`
-  back across files after a cross-file goto (jumplist entries that name a buffer, #946); merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` ([RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085: slice 1 shipped, #1020; next the core's change hint, #2307, and `utf-8` position negotiation, #2308); remote (C-AGENT); `C-SCHEDULER`.
+  back across files after a cross-file goto (jumplist entries that name a buffer, #946); picker jumps
+  (references, lines, diagnostics, marks, positions) that push the jumplist as a goto does (#2322); merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` ([RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085: slice 1 shipped, #1020; next the core's change hint, #2307, and `utf-8` position negotiation, #2308); remote (C-AGENT); `C-SCHEDULER`.
 
 ## Verification
 

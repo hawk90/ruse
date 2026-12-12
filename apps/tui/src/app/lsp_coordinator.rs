@@ -2613,10 +2613,11 @@ mod tests {
         );
     }
 
-    /// #948: a goto is a jump, as nvim's `vim.lsp.buf.definition` is (its `:cfirst` sets the pcmark;
-    /// nvim 0.13: from `a.txt:1:1` to `a.txt:3:2`, `CTRL-O` returns and `CTRL-I` goes forward again). In
-    /// the same file the cursor it leaves goes on the jumplist and the trace records the jump; to another
-    /// file the entry goes on the requesting View's jumplist, so the way back is `CTRL-^` then `CTRL-O`
+    /// #948: a goto is a jump, as nvim's `vim.lsp.buf.definition` is (its `:cfirst` sets the pcmark; an
+    /// ad-hoc probe of nvim 0.13.0, the pinned oracle being v0.12.7: from `a.txt:1:1` to `a.txt:3:2`,
+    /// `CTRL-O` returns and `CTRL-I` goes forward again). In the same file the cursor it leaves goes on the
+    /// jumplist and the trace records the jump; to another file the entry goes on the requesting View's
+    /// jumplist, recorded as a jump to the cursor itself, so the way back is `CTRL-^` then `CTRL-O`
     /// (an entry naming another buffer, nvim's cross-file `CTRL-O`, is #946). A dropped goto records
     /// nothing.
     #[test]
@@ -2690,10 +2691,8 @@ mod tests {
         // Another file: it opens there; the entry is on a's View, which CTRL-^ and CTRL-O walk back to.
         ws.place_focused_cursor(BytePos(5));
         let recorded = goto(&mut c, &mut ws, &mut files, &at(&b_path));
-        assert!(
-            recorded.is_empty(),
-            "a trace does not follow a buffer switch"
-        );
+        // The entry is recorded in a, before the switch the trace does not follow.
+        assert_eq!(recorded, [ruse_core::Command::Ex(ExCmd::Jump(BytePos(5)))]);
         let b = ws.focused_buffer();
         assert_ne!(b, a, "b.rs opened");
         assert_eq!(ws.focused().view.cursor().0, "fn b() {}\n".len() + 3);

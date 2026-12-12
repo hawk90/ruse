@@ -63,10 +63,12 @@ impl LspCoordinator {
                     ExCmd::Jump(BytePos(lsp::model::lsp_pos_to_byte(snapshot, l, c))),
                 );
             } else {
-                // The entry goes on the requesting View's own jumplist, before the open moves the focus;
-                // entries name no buffer yet, so `CTRL-O` from the target does not cross back (#946). A
-                // failed open leaves the entry at the unmoved cursor, which the next walk folds away.
-                ws.push_focused_jump(ws.focused().view.cursor());
+                // The entry goes on the requesting View's own jumplist, before the open moves the focus,
+                // as a recorded jump to the cursor itself (so a trace replays it); entries name no buffer
+                // yet, so `CTRL-O` from the target does not cross back (#946). A failed open leaves the
+                // entry at the unmoved cursor, which the next walk folds away.
+                let here = ws.focused().view.cursor();
+                rec(ws, ExCmd::Jump(here));
                 let opened =
                     open_file_into_buffer(&target.display().to_string(), ws, files, highlighters);
                 if opened.id.is_some() {
