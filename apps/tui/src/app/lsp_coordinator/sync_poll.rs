@@ -55,6 +55,12 @@ pub(super) struct Drained {
 }
 
 impl Drained {
+    /// Stash a publish from server `key` for document `id`, as the ingest does (RFC-0046 test 5).
+    #[cfg(test)]
+    pub(super) fn stash_publish(&mut self, key: &str, id: DocumentId, params: Value) {
+        self.publishes.push((key.to_string(), id, params));
+    }
+
     /// Drop the publishes server `key` sent this pass: its client ended (RFC-0046 R6a step 5).
     pub(super) fn drop_publishes(&mut self, key: &str) {
         self.publishes.retain(|(k, _, _)| k != key);

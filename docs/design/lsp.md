@@ -523,10 +523,14 @@ process and lose the exit status. The coordinator, not `check_exit`, decides wha
 in the lane, fails the requests with one message and cancels their tasks, so no `pending`, `solicits` or
 `LspRequest` task entry of the server survives (debug-asserted; a new client's request ids start at 1
 against empty maps); it closes the server's lanes before any later pass registers a new client's under the
-same `LaneKey`; it drops the client, which ends and reaps its process group; and it clears the diagnostics
-of every document that was open to it, with their conversions in flight on the pool and the publishes the
-pass stashed from it (nvim and Eglot clear them too). It keeps the client's folder list and the documents
-that were open to it for the restart.
+same `LaneKey`; it drops the client, which ends and reaps its process group (a silent end is logged once,
+as `lsp.exited`, not again as `lsp.stopped`); and it clears the diagnostics of every document the kind may
+have published for (each of its `lsp_docs` entries, whichever client opened it, and the documents waiting
+to be reopened), with their conversions in flight on the pool and the publishes the pass stashed from it
+(nvim and Eglot clear them too). The edits the server asked for (`workspace/applyEdit`) that wait to be
+applied are dropped, so no reply reaches a new client under the old request id. It keeps the client's
+folder list and the documents that were open to it for the restart. `:lsp restart` retires a live client
+through the same steps (`retire_client`).
 
 **Supervision (RFC-0046, D-087).** Each kind has a state (`supervisor.rs`, after the stability design's
 §11.1): `Starting`, `Ready { since }`, `Recovering { attempt, due }`, `Stopped`, `Failed { code }`; it is
@@ -538,7 +542,7 @@ current client's), applied when a crash is counted; a crash with the count at 0 
 the first crash of a run is shown (`lsp.server_crashed` or the `initialize` error); the later ones of the run
 are logged. The loop's timer (`wake_ms`) includes the next deadline, so no key is needed. `begin_pass`, before
 the focused buffer's sync, starts each kind whose deadline is due again (`lsp.restarted` with `attempt`,
-`delay_ms` and `manual`), when a document that was open to it still exists and passes the trust filter;
+`delay_ms` and `manual`, once the spawn succeeded), when a document that was open to it still exists and passes the trust filter;
 otherwise the kind waits, due, for the next sync of a file of its kind. The new client gets `initialize`
 with the old client's folder list (RFC-0045's restart order), then `didOpen` with the current text of every
 document that was open to it, the focused one first and the rest by id; a later sync sends only what moved

@@ -229,15 +229,23 @@ fn a_server_that_closes_its_output_and_runs_on_is_ended_after_the_grace() {
     assert!(c.lsp.contains_key(RA), "within the grace it stays");
     assert!(sched.lanes().is_empty(), "retired at the EOF");
     assert!(status.history().last(None).next().is_none());
-    pass_at(
-        &mut c,
-        &mut ws,
-        &files,
-        &mut sched,
-        &mut status,
-        t + ms(2000),
-    );
+    let lines = crate::log::tests::Capture::run(|| {
+        pass_at(
+            &mut c,
+            &mut ws,
+            &files,
+            &mut sched,
+            &mut status,
+            t + ms(2000),
+        );
+    });
     assert!(c.lsp.is_empty(), "ended at the grace");
+    // Logged once, as `lsp.exited`: the drop that ends it adds no `lsp.stopped`.
+    assert!(crate::log::tests::line(&lines, "lsp.exited").contains("crashed=true"));
+    assert!(
+        !lines.iter().any(|l| l.contains("event=\"lsp.stopped\"")),
+        "{lines:#?}"
+    );
     assert!(
         crate::reap::peek(pid).is_err(),
         "its group was ended and reaped"
@@ -316,6 +324,14 @@ fn the_crash_count_decays_while_ready() {
     let mut s = Supervised::new(ServerState::Ready { since: t });
     s.crashes = 1;
     assert!(s.on_crash(t + min(3)).first, "a new run");
+
+    // The boundaries: 179 s Ready takes nothing off; 7 minutes from a count of 1 stops at 0.
+    let mut s = Supervised::new(ServerState::Ready { since: t });
+    s.crashes = 2;
+    assert_eq!(s.crashes_at(t + Duration::from_secs(179)), 2);
+    assert_eq!(s.crashes_at(t + Duration::from_secs(180)), 1);
+    s.crashes = 1;
+    assert_eq!(s.crashes_at(t + min(7)), 0);
 
     let mut s = Supervised::new(ServerState::Starting);
     let mut now = t;
@@ -596,6 +612,15 @@ pub(super) fn server(caps: &str, rest: &str) -> String {
 /// A server that takes folder changes and full text.
 pub(super) const CHANGES: &str = r#"{"textDocumentSync":1,"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}}"#;
 
+/// `message` as one frame, printed by `sh`.
+fn frame(message: &serde_json::Value) -> String {
+    let body = message.to_string();
+    format!(
+        "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'",
+        body.len()
+    )
+}
+
 /// A `publishDiagnostics` for `uri` with one error, printed by `sh`.
 fn publish_for(uri: &str) -> String {
     let body = json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
@@ -621,9 +646,11 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     let b_path = r.cwd.join("one/src/b.rs");
     // The first server publishes for `a.rs` on cue, then crashes on cue; the second records what it reads.
     let rest = format!(
-        "if [ -e '{{d}}/crashed' ]; then cat > '{{d}}/second.log'; exit 0; fi; touch '{{d}}/crashed'; \
+        "if [ -e '{{d}}/crashed' ]; then cat <&0 > '{{d}}/second.log' & \
+         while [ ! -e '{{d}}/hovered' ]; do sleep 0.01; done; {}; wait; exit 0; fi; touch '{{d}}/crashed'; \
          while [ ! -e '{{d}}/pub' ]; do sleep 0.01; done; {}; \
          while [ ! -e '{{d}}/go' ]; do sleep 0.01; done; exit 3",
+        frame(&json!({"jsonrpc":"2.0","id":2,"result":{"contents":"HOVERMARK"}})),
         publish_for(&crate::lsp::path_to_uri(&a_path))
     );
     r.serve(&server(CHANGES, &rest));
@@ -711,6 +738,13 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
         r.c.send(RA, "textDocument/hover", json!({}), LspKind::Hover, a);
     assert_eq!(hover, Some(2), "the new client's ids start again");
     assert_eq!(r.c.pending.len(), 1);
+    // The new server's reply to id 2 answers that hover: nothing fails.
+    let shown = r.shown().len();
+    r.touch("hovered");
+    r.until("the reply to id 2 never arrived", |r| {
+        r.c.pending.is_empty()
+    });
+    assert_eq!(r.shown().len(), shown, "{:?}", r.shown());
 }
 
 /// RFC-0046 test 6: a server that crashes on every start is spawned five times, on the backoff's clock,
@@ -945,13 +979,24 @@ fn lsp_restart_replaces_a_live_server_quietly() {
     r.until("never ready", |r| {
         r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)
     });
+    // The first server marks itself after its `initialize` reply, so the second can tell it is second.
+    r.until("the first server never marked itself", |r| {
+        r.cwd.join("first").exists()
+    });
     let hover =
         r.c.send(RA, "textDocument/hover", json!({}), LspKind::Hover, a);
     assert_eq!(hover, Some(2));
     let old = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
     let mut status = Status::default();
-    r.c.restart_cmd(None, &r.ws, &r.files, &mut status, &mut r.sched);
+    let lines = crate::log::tests::Capture::run(|| {
+        r.c.restart_cmd(None, &r.ws, &r.files, &mut status, &mut r.sched);
+    });
     assert_eq!(status.text(), "", "nothing shown: {:?}", status.text());
+    let failed = crate::log::tests::line(&lines, "lsp.request_failed");
+    assert!(
+        !failed.contains("error_code"),
+        "logged, not shown: {failed}"
+    );
     assert!(r.c.lsp.is_empty() && r.c.pending.is_empty());
     assert!(r.sched.lanes().is_empty());
     assert!(
@@ -1031,4 +1076,105 @@ fn lsp_restart_errors_give_their_codes() {
     let mut status = Status::default();
     r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
     assert_eq!(status.text(), super::super::UNTRUSTED_NOTICE);
+}
+
+/// RFC-0046 test 5, without timing: in the pass that settles a crash, a publish the ingest stashed from
+/// it and a conversion of its publish already on the pool are both dropped, so neither stores anything
+/// after the end.
+#[test]
+fn the_pass_that_settles_a_crash_drops_its_stashed_and_converting_publishes() {
+    let (mut c, mut ws, mut sched) = rig("diags-settle");
+    let doc = ws.focused_buffer();
+    let rev = ws.focused().doc.revision();
+    let dir = crate::TestDir::new("lsp-settle-diags");
+    let go = dir.join("go");
+    let script = format!(
+        "while [ ! -e '{}' ]; do sleep 0.01; done; exit 3",
+        go.display()
+    );
+    fake_server(&mut c, &mut sched, &script, doc, rev);
+    std::fs::write(&go, b"").expect("write");
+    wait(
+        || {
+            let now = Instant::now();
+            let client = c.lsp.get_mut(RA).expect("the client");
+            client.check_exit(now);
+            client.end(now).is_some()
+        },
+        "the end was never known",
+    );
+    let uri = c.lsp_docs[&doc].uri.clone();
+    let params = json!({"uri": uri, "diagnostics": [{"range": {
+        "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 2}},
+        "severity": 1, "message": "boom"}]});
+    let files = Files::new();
+    let mut status = Status::default();
+    let snap = ws.focused().doc.snapshot();
+    let mut pass = c.begin_pass(&ws, &files, &snap, Instant::now(), &mut status, &mut sched);
+    assert!(pass.ended.iter().any(|(k, _)| k == RA), "settled this pass");
+    pass.drained.stash_publish(RA, doc, params.clone());
+    c.submit_publishes(&mut ws, vec![(doc, params)], Vec::new(), &mut sched);
+    assert_eq!(c.diag_jobs.in_flight(), 1, "one conversion on the pool");
+    c.end_pass(&mut ws, &files, &snap, pass, &mut status, &mut sched);
+    assert!(c.lsp.is_empty());
+    wait(
+        || {
+            c.settle_diagnostics(&mut ws, &mut sched);
+            c.diag_jobs.in_flight() == 0
+        },
+        "a conversion never finished",
+    );
+    assert!(c.diagnostics_for(doc).is_empty(), "nothing was stored");
+}
+
+/// RFC-0046 R6a: the diagnostics a kind published for a document opened to an earlier client of it (its
+/// `lsp_docs` entry not of the ending client's generation, as for a document still waiting to be
+/// reopened) go when the kind's client ends.
+#[test]
+fn a_crash_clears_the_diagnostics_of_documents_opened_to_an_earlier_client() {
+    let (mut c, mut ws, mut sched) = rig("diags-gen");
+    let doc = ws.focused_buffer();
+    let rev = ws.focused().doc.revision();
+    let dir = crate::TestDir::new("lsp-gen-diags");
+    let go = dir.join("go");
+    let script = format!(
+        "while [ ! -e '{}' ]; do sleep 0.01; done; exit 3",
+        go.display()
+    );
+    fake_server(&mut c, &mut sched, &script, doc, rev);
+    c.lsp_docs.get_mut(&doc).expect("opened").client_gen += 100;
+    let diag = crate::lsp::Diag {
+        start: 0,
+        end: 2,
+        severity: crate::lsp::model::Severity::Error,
+        message: "boom".into(),
+    };
+    c.diagnostics.set_fixed(doc, vec![diag]);
+    std::fs::write(&go, b"").expect("write");
+    let mut status = Status::default();
+    run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, _| {
+        c.lsp.is_empty()
+    });
+    assert!(c.diagnostics_for(doc).is_empty(), "no stale diagnostics");
+}
+
+/// RFC-0046 R6a: an edit the ended server asked for (`workspace/applyEdit`) that waits to be applied is
+/// dropped with it, so its reply never reaches a new client under the old request id.
+#[test]
+fn a_retired_servers_waiting_edits_are_dropped() {
+    let mut r = Rig::new("lsp-restart-edits");
+    r.serve(&server("{}", "cat >/dev/null"));
+    r.open("a.rs");
+    r.until("never ready", |r| {
+        r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)
+    });
+    r.c.pending_server_edits.push(super::super::ServerEdit {
+        key: RA.to_string(),
+        reply_id: json!(7),
+        edit: Vec::new(),
+        sent: None,
+    });
+    let mut status = Status::default();
+    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    assert!(r.c.pending_server_edits.is_empty());
 }

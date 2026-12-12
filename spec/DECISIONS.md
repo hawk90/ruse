@@ -2103,7 +2103,8 @@ related:
 - **Re-evaluate if:** a user needs another schedule; a hang detector is needed; C-AGENT runs servers remotely; a
   second supervised component appears (lift the state into the Health Registry). The nvim pin moves to 0.13 in
   v0.2.14 (#2332): if it lands before slice 3, slice 3 uses nvim's E5800/E5805/E5806 in place of
-  `lsp.bad_subcommand`/`lsp.no_client` (D-082's rule: the Vim number where nvim gives one).
+  `lsp.bad_subcommand`/`lsp.no_client` (D-082's rule: the Vim number where nvim gives one). Slice 3 landed
+  first, on the v0.12.7 pin, with the ruse codes; the switch to E5800/E5805/E5806 is #2344.
 - Refs: [RFC-0046](../docs/rfc/accepted/RFC-0046-language-server-supervision.md), RFC-0010, RFC-0041, RFC-0044,
   RFC-0045, D-040, D-082, D-086, D-077, D-058, F-014, INV-FAIL-BOUNDED, INV-TRUST-1, INV-STATUS, INV-ERR-CLASS,
   #963, #773, #2326, #2010, #2213, #2248, #2249.
