@@ -1969,65 +1969,40 @@ related:
   D-058, RFC-0038, RFC-0039, RFC-0042, F-014, INV-FAIL-BOUNDED, INV-QUERY-SNAPSHOT, INV-TRUST-1, #1020, #783,
   #1015, #1021, #911, #963, #2070, #2307, #2308, #2309.
 
-## D-086 — Language servers run one per (kind, project root), behind a never-reused ServerId; roots come from per-kind markers bounded by the trusted root · open
-- **Context:** #2006, #963. Every server is keyed by its kind (`lsp::server_for_ext`'s `&'static str`) and
-  started with the working directory as `rootUri` (`lsp_coordinator.rs:350`, `sync_poll.rs:789`,
-  `protocol.rs:104-116`). Since #1933 a file under another trusted root is handed to that cwd-rooted server, so
-  its project model does not contain the file. #963's restart has no identity: a new client would reuse the
-  key, and its request ids, which start at 1, would collide in `pending` and `solicits`.
-- **Proposed (RFC-0045 revision 2, open):**
-  - **Identity:** a `ServerId` per server process, minted by the coordinator and never reused, replaces the
-    string key everywhere: the client map, `LspDoc` (subsuming `client_gen`), `pending` and `solicits`,
-    `ServerEdit`, `env_reports`, `sched::Tasks` and `LaneKey::Lsp`. `ServerId` is defined in `sched`. A slot
-    keyed by (kind, `LspRoot`) holds what outlives a process. `ServerId` is process-local and joins the ID-003
-    scan. `:checkhealth` and messages show the kind and the root; logs add `server_id` and the root's `path_id`.
-    Lane labels are display-only. Slice 1 changes no behaviour and keeps today's working-directory URI.
-  - **Roots:**
-    - **Markers:** per-kind groups (nvim-lspconfig's lists). The walk never climbs above the innermost trusted
-      root holding the file (INV-TRUST-1), and falls back to that root, which is the working directory
-      (`LspCoordinator.cwd` at startup) for files under it.
-    - **Cargo step:** a workspace search parsed from `Cargo.toml` with no `cargo` subprocess, following Cargo's
-      rule: the first ancestor `[workspace]` whose `exclude` (a path prefix) does not cover the crate, with a
-      literal member overriding `exclude`, and `members` not checked. So a member crate gets its workspace's
-      root, and no glob crate is needed (DEP-TOML's purpose widens).
-    - **Q6:** whether this search may climb to the outermost trusted root holding the file.
-    - **Library files** (Cargo, rustup and Go caches, the sysroot, GOROOT) never start a server; they go to
-      the kind's most recently used live slot, or none.
-    - **`LspRoot`** is opaque, compared by canonical path (not `(dev, ino)`), and built over a probe a remote
-      agent can run (`exists`, `read_small`, `canonicalize`). `rootUri` uses the canonical root, closing
-      #2313 for detected roots. Windows is not claimed.
-    - **On each sync**, a changed (`ServerId`, URI) sends `didClose` and then `didOpen`. This covers
-      `:saveas`, and a `:cd` causes no churn.
-  - **Spawn:** the process working directory is the root, and `initialize` sends `rootUri` plus
-    `workspaceFolders: [root]` with the capability. `workspace/workspaceFolders` is answered;
-    `didChangeWorkspaceFolders` is never sent.
-  - **Failures:** a missing binary (`NotFound`, `PermissionDenied`) is remembered per kind; any other failed
-    start per slot. `:untrust` clears both.
-  - **`:untrust`:** it still stops every server (#2005) until #1010, whose per-root revoke filters slots by
-    root.
-  - **#963:** restart count, backoff and disabled live on the slot, not on the `ServerId`: a restart mints a new
-    id, so a counter on the id would reset every crash.
-  - **Bounds:**
-    - At most 8 live servers per kind, counting slots whose process has not ended.
-    - Past the cap, a new root is not served: a once-per-buffer notice, re-checked each sync, not recorded as
-      a failure; in slice 2 only `:untrust` frees slots.
-    - A notice once a session per kind at its third server.
-    - `RUSE_LSP_ROOT=cwd` maps every file to the slot (kind, working directory), which is today's behaviour,
-      #2006 included, with the process in the working directory.
-  - **Measured:** rust-analyzer 1.99.0 held 528.0 and 536.5 MiB as two processes on tiny crates, and 534.6 MiB
-    as one process with both as `workspaceFolders`. A second root costs about 0.5 GiB.
-  - **Alternatives:** one server per kind with `workspaceFolders` is deferred (it saves the 0.5 GiB, but a
-    removed folder does not stop the code the server runs for it, support varies by server, and one crash
-    takes every root down). The status quo plus a notice is rejected (#2006 stays).
-- **Open questions:** Q1 the cap and notice numbers; Q2 the kill-switch; Q3 `workspaceFolders`; Q4 the process
-  working directory; Q5 the session-grant prerequisite until #1010; Q6 the outermost bound for the Cargo
-  search. RFC-0045 recommends an answer to each.
-- **Rollout:** slice 1 the `ServerId` refactor, no behaviour change (v0.2.14); slice 2 roots and per-root
-  spawn, #2006 (v0.2.14); slice 3 supervision, #963 (v0.2.14).
-- **Re-evaluate if:** users hit the cap or the notice, or memory reports name a kind (map several slots to one
-  `ServerId` for kinds that support `workspaceFolders`); #1010 lands per-root trust; the config-driven server
-  registry lands; C-AGENT brings remote LSP; a marker created mid-session must be honoured.
-- Refs: [RFC-0045](../docs/rfc/proposed/RFC-0045-language-server-identity-and-roots.md), D-058, D-040, D-039,
-  D-079, D-081, D-085, RFC-0038, RFC-0040, RFC-0044, F-014, INV-TRUST-1, INV-FAIL-BOUNDED, INV-SCHED-1,
-  INV-REMOTE-FIRST, ID-001, ID-003, SCHED-004, XPLAT-002, DEP-TOML, #2006, #963, #1010, #1933, #2005, #773,
-  #2313.
+## D-086 — One language server per kind; each opened file's project root is added to it as a workspace folder · open
+- **Context:** #2006, #2313. Every server is keyed by its kind and started with the working directory as
+  `rootUri` (`lsp_coordinator.rs:350`, `sync_poll.rs:789`, `protocol.rs:104-116`), with no workspace folders.
+  Measured against rust-analyzer stable (RFC-0045 § Evidence), a crate two levels below the working directory
+  with no `Cargo.toml` above it gets no diagnostics, hover or definition. The subdirectory and one-level
+  layouts work, and a registry file works on the wire but is refused by ruse's own trust filter (#1933). The
+  same server serves the deep crate fully once `didChangeWorkspaceFolders` adds its root.
+- **Proposed (RFC-0045 revision 3, open):**
+  - **One server per kind, as today.** Revision 2's server per (kind, root) (`ServerId`, slots, cap, notice) is
+    dropped: no measured case needs a second process, which costs about 0.5 GiB for rust-analyzer (measured).
+  - **Folders:** `initialize` sends `rootUri` and `workspaceFolders: [cwd]`, both from the canonical working
+    directory (closing #2313 there), and declares `workspace.workspaceFolders`. `workspace/workspaceFolders` is
+    answered with the current list.
+  - **Adds:** when a file is first handed to the server, a per-kind marker walk finds its project root,
+    bounded by the innermost trusted root holding the file. The walk's Cargo step follows Cargo's rule: the
+    first ancestor `[workspace]` whose `exclude` (a path prefix) does not cover the crate, a literal member
+    overriding `exclude`, `members` unchecked, parsed with DEP-TOML and no `cargo` subprocess. If no announced
+    folder equals the root and the server declared `workspaceFolders.supported` and `changeNotifications`, the
+    root is added with `didChangeWorkspaceFolders` before the file's `didOpen`. Folders compare by canonical
+    path, are deduplicated, and are not removed during the session.
+  - **Library files** (Cargo registry and git caches, rustup toolchains and the sysroot, GOMODCACHE, GOROOT)
+    are not walked, add no folder and never start a server. They go to the kind's running server, subject to
+    Q1.
+  - **Kill-switch:** `RUSE_LSP_ROOT=cwd` turns off the folder declaration, the adds and the library routing.
+  - **Divergence from nvim, recorded:** lspconfig's per-root `root_dir` starts a client per root, and nvim adds
+    folders only on an explicit `add_workspace_folder`. ruse adds them automatically to one server.
+  - **#963:** its restart state stays per kind; this decision does not block it.
+- **Open questions:** Q1 whether a library file may pass the #1933 trust filter (recommended: yes, to the
+  running server only); Q2 whether a file under another trusted root gets its root added (recommended: yes).
+- **Rollout:** slice 1 folders, the walk and the kill-switch, #2006 (v0.2.14); slice 2 library routing (an
+  issue filed at acceptance, v0.2.14).
+- **Re-evaluate if:** #1010 lands per-root trust and revoke (a per-root server may be needed); a server
+  mishandles folder adds, or folder lists grow large (add removal or a per-server key); the config-driven
+  server registry lands; C-AGENT brings remote LSP.
+- Refs: [RFC-0045](../docs/rfc/proposed/RFC-0045-language-server-workspace-folders.md), D-058, D-039, D-085,
+  D-034, RFC-0044, F-014, INV-TRUST-1, INV-FAIL-BOUNDED, INV-REMOTE-FIRST, XPLAT-002, TRUST-002, DEP-TOML,
+  #2006, #2313, #963, #1010, #1933, #2005.
