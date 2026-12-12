@@ -36,7 +36,13 @@ pub(super) fn reload_focused_file(ws: &mut Workspace, files: &mut Files, opts: F
                 read.note,
                 &files.shortmess,
             );
-            ws.reload_focused(read.text);
+            // Under `'undoreload'` the re-read is an undo step `u` takes back (#2187), as nvim saves the
+            // buffer for undo before it reads; past it the history goes with the old text.
+            if files.undoreload.applies(ws.focused().doc.buffer_lines()) {
+                ws.reload_focused_undoable(read.text);
+            } else {
+                ws.reload_focused(read.text);
+            }
             // The changes were thrown away on purpose (`:e!`); a journal of them must not be offered on
             // the next start (#862). Neovim's swap file then holds the re-read text, which offers nothing.
             persist::journal::discard(Some(&path));
@@ -106,3 +112,6 @@ pub(crate) fn plus_cmd_line(cmd: &str) -> String {
         cmd.to_string()
     }
 }
+
+#[cfg(test)]
+mod tests;

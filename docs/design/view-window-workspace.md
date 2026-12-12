@@ -396,6 +396,15 @@ Guarantees this closes:
 - **Unloading flushes.** `unload_document` flushes/rotates the crash journal and drops the anchor store;
   it is the only place a Document's memory is reclaimed.
 
+Where the code stands (#2187, nvim v0.12.7): there is no unloaded state yet. `:bd` wipes the buffer, so
+`:b N` after `:bd N` is `E86` where nvim reads the file again under the same number, and `:bunload` and
+`'bufhidden'` are not offered. nvim's unloaded buffer keeps its number with no text loaded, which is an id
+with no Document: D-081 has live ids and retired ones only, and RFC-0040 Q10 leaves that third state to its
+own design. A re-read of a loaded buffer (`:e!`) keeps the Document: under `'undoreload'` (lines at most its
+value, 10000 as nvim) the re-read is one undo step `u` takes back, else the Document is replaced
+(`Document::replacing`) and its undo history goes; either way its anchors are retired (D-081) and the cursor
+keeps its line and column.
+
 ### 4. The same buffer in many views (VW-MULTI)
 
 One `DocumentId`, N `View`s. What is **shared** vs **independent**:

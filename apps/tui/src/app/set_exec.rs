@@ -210,6 +210,7 @@ impl OptionHost<'_> {
             | Opt::WildCharM
             | Opt::More
             | Opt::UndoLevels
+            | Opt::UndoReload
             | Opt::History
             | Opt::CpOptions
             | Opt::VerboseFile => self.get_session_ui(opt),
@@ -328,6 +329,7 @@ impl OptionHost<'_> {
             | Opt::WildCharM
             | Opt::More
             | Opt::UndoLevels
+            | Opt::UndoReload
             | Opt::History => self.put_session_ui(opt, val, on, text),
             Opt::AutoRead
             | Opt::AutoWrite

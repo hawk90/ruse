@@ -39,6 +39,7 @@ pub(crate) fn config_key(opt: Opt) -> Option<&'static str> {
         Opt::SwapFile => "files.swapfile",
         Opt::UpdateCount => "files.updatecount",
         Opt::UndoLevels => "editor.undolevels",
+        Opt::UndoReload => "editor.undoreload",
         Opt::Backup => "files.backup",
         Opt::WriteBackup => "files.writebackup",
         Opt::BackupDir => "files.backupdir",

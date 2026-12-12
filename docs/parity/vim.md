@@ -159,7 +159,7 @@ Source: `pattern.txt`, `change.txt`.
 ## VIM-UNDO — Undo, Undo-tree, Persistent Undo
 Source: `undo.txt`.
 - `u C-r U`; branching tree: new change after undo **branches** (no history loss). `g-`/`g+` traverse **chronological** states; `:undolist`, `:earlier`/`:later {N|5m|3f}`.
-- `:undojoin`, Insert `C-g u` (undo break). `undofile`/`undodir` persistent; `undolevels`.
+- `:undojoin`, Insert `C-g u` (undo break). `undofile`/`undodir` persistent; `undolevels`; `undoreload` (`:e!` as an undo step, #2187).
 - **⚠️ VIM-UNDO-1**: chronological `g-`/`g+`, line-level re-doable `U`, `:earlier Nf`. Map onto ruse's transaction/undo model (TEXT-12/13). This validates the design's "undo by logical unit" decision.
 
 ## VIM-EX — Ex Command System
