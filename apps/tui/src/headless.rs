@@ -41,6 +41,8 @@ pub enum SetRefused {
     Unimplemented(String),
     /// The message the `:set` gave: an error, or a notice that ruse does not support a value.
     Message(String),
+    /// Arguments with a `|`, which the caller splits into commands: the arguments as given.
+    Bar(String),
 }
 
 impl std::fmt::Display for SetRefused {
@@ -48,6 +50,7 @@ impl std::fmt::Display for SetRefused {
         match self {
             SetRefused::Unimplemented(arg) => write!(f, "ruse does not implement `{arg}`"),
             SetRefused::Message(msg) => f.write_str(msg),
+            SetRefused::Bar(args) => write!(f, "`{args}` holds a `|`: split it into commands"),
         }
     }
 }
@@ -219,9 +222,14 @@ impl Headless {
 
     /// Run `:set {args}` through ruse's own `:set` (the grammar of `input/set_cmd.rs` and its executor)
     /// before any key, for a parity fixture whose oracle ran the same options (#2165). Nothing reaches the
-    /// command-line history or `":`. `Err` says what ruse does not apply ([`SetRefused`]); an option ruse
-    /// does not implement is refused before any is set.
+    /// command-line history or `":`. `Err` says what ruse does not apply ([`SetRefused`]). `args` is one
+    /// `:set` line: a `|` in it is refused, not split. A `|` or an option ruse does not implement is refused
+    /// before any option is set; on an error or a not-supported notice ([`SetRefused::Message`]) the
+    /// arguments before it are already applied, as `:set` leaves them.
     pub fn set_options(&mut self, args: &str) -> Result<(), SetRefused> {
+        if args.contains('|') {
+            return Err(SetRefused::Bar(args.to_string()));
+        }
         let line = crate::input::set_cmd::parse_set_command(&format!("set {args}"))
             .expect("`set` is the `:set` command");
         if let Some((_, text)) = line

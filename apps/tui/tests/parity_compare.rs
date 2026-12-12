@@ -74,18 +74,33 @@ fn drive_ruse(
     h
 }
 
-/// The setups a fixture runs in the oracle that are not options (`oracle.py`): each makes nvim start where
-/// ruse starts, so ruse has nothing to apply for it.
+/// The setups a fixture runs in the oracle that are not options (`oracle.py`). Each aligns what the
+/// fixtures using it observe with where ruse starts, so ruse has nothing to apply for it; each also leaves
+/// state in nvim that ruse lacks, named below, so a new fixture that observes that state is not
+/// comparable under the idiom. An idiom matches only as whole `|`-separated commands ([`ruse_setup`]).
 const ORACLE_ONLY_SETUPS: [&str; 4] = [
-    // `UNDO_SETUP`: an undo break after the oracle's `nvim_buf_set_lines`; ruse's buffer opens with no undo.
+    // `UNDO_SETUP`: an undo break after the oracle's `nvim_buf_set_lines`, so `u` undoes only the keys'
+    // change. Leaves in nvim: the undo entry of `nvim_buf_set_lines` below the break.
     "let &undolevels = &undolevels",
-    // Clears the undo entry `nvim_buf_set_lines` makes, so nvim has no history, as ruse has none (#1111).
+    // Clears the undo entry `nvim_buf_set_lines` makes, so `u` has nothing to undo, as in ruse (#1111).
+    // Leaves in nvim: `.`, `".`, `'^` and `'[`/`']` from the `a <BS><Esc>` it types.
     r#"set ul=-1 | exe "normal! a \<BS>\<Esc>" | set ul=1000"#,
-    // Drops the line `nvim_buf_set_lines` saved for `U`; ruse's buffer opens with nothing for `U`.
+    // Drops the line `nvim_buf_set_lines` saved for `U`, so `U` has nothing to restore, as in ruse.
+    // Leaves in nvim: the undo entries of the append and the delete, and `'[`/`']`.
     "call append('$', '') | $d _ | call cursor(1, 1)",
     // nvim's Python indent script reads syntax groups; ruse's tree-aware indent always reads the tree.
+    // Leaves in nvim: syntax highlighting, which no fixture observes.
     "syntax on",
 ];
+
+/// The commands of `setup` (`|`-separated, trimmed, empty ones dropped).
+fn setup_commands(setup: &str) -> Vec<&str> {
+    setup
+        .split('|')
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .collect()
+}
 
 /// What a fixture's `setup` asks of ruse ([`ruse_setup`]).
 #[derive(Debug, Default, PartialEq)]
@@ -102,12 +117,18 @@ struct RuseSetup {
 /// other command is refused, and `Headless::set_options` refuses an option ruse does not apply, so a
 /// fixture never compares under options that differ between the sides.
 fn ruse_setup(setup: &str) -> Result<RuseSetup, String> {
-    let mut rest = setup.to_string();
-    for idiom in ORACLE_ONLY_SETUPS {
-        rest = rest.replace(idiom, "");
-    }
+    let idioms: Vec<Vec<&str>> = ORACLE_ONLY_SETUPS.map(setup_commands).to_vec();
+    let cmds = setup_commands(setup);
     let mut out = RuseSetup::default();
-    for cmd in rest.split('|').map(str::trim).filter(|c| !c.is_empty()) {
+    let mut i = 0;
+    while i < cmds.len() {
+        // An idiom is a whole run of commands, never a part of one.
+        if let Some(idiom) = idioms.iter().find(|idiom| cmds[i..].starts_with(idiom)) {
+            i += idiom.len();
+            continue;
+        }
+        let cmd = cmds[i];
+        i += 1;
         let Some(args) = cmd.strip_prefix("set ") else {
             return Err(format!(
                 "`{cmd}` is not a `:set` the harness applies to ruse"
@@ -700,9 +721,24 @@ fn a_fixture_setup_applies_or_is_refused() {
             set: vec!["sw=4 et".into()],
         })
     );
-    for bad in ["set ls=2", "let g:x = 1", "set fo=t\\ q", "normal! x"] {
+    for bad in [
+        "set ls=2",
+        "let g:x = 1",
+        "set fo=t\\ q",
+        "normal! x",
+        "setlocal ts=4",
+        "set ts=4 | syntax on now",
+    ] {
         assert!(ruse_setup(bad).is_err(), "{bad:?} is refused");
     }
+    // An idiom is whole commands: `syntax on` inside a `:set` stays in it, for `:set` to refuse.
+    assert_eq!(
+        ruse_setup("set ts=4 syntax on"),
+        Ok(RuseSetup {
+            no_status_line: false,
+            set: vec!["ts=4 syntax on".into()],
+        })
+    );
 
     // The options reach ruse: `>>` indents with a tab under `noexpandtab`, with spaces by default.
     let lines = vec!["x".to_string()];
@@ -715,13 +751,31 @@ fn a_fixture_setup_applies_or_is_refused() {
 
     // An option ruse does not implement is refused by name, as is an error.
     let mut h = Headless::vim("x\n");
+    let tabstop = |h: &Headless| h.workspace().focused().view.tabs().tabstop();
+    let start = tabstop(&h);
+    assert_ne!(start, 2);
     assert_eq!(
-        h.set_options("ts=4 spell"),
+        h.set_options("ts=2 spell"),
         Err(SetRefused::Unimplemented("spell".into()))
     );
+    assert_eq!(tabstop(&h), start, "refused before `ts=2` was set");
+    assert_eq!(
+        h.set_options("ts=2 | set et"),
+        Err(SetRefused::Bar("ts=2 | set et".into()))
+    );
+    assert_eq!(tabstop(&h), start, "refused before `ts=2` was set");
     let err = h.set_options("bogus").unwrap_err();
     assert!(err.to_string().starts_with("E518"), "{err}");
-    assert_eq!(h.set_options("ts=4 et"), Ok(()));
+    // An error stops the line after the arguments before it, as `:set` does.
+    let err = h.set_options("ts=2 bogus").unwrap_err();
+    assert!(err.to_string().starts_with("E518"), "{err}");
+    assert_eq!(tabstop(&h), 2);
+    assert_eq!(
+        h.set_options("ts=4 syntax on"),
+        Err(SetRefused::Unimplemented("syntax".into()))
+    );
+    assert_eq!(h.set_options("ts=3 et"), Ok(()));
+    assert_eq!(tabstop(&h), 3);
 }
 
 /// Every entry of the committed list cites its open issue (#1583); checked apart from the corpus run so a
