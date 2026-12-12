@@ -102,6 +102,8 @@ impl LspCoordinator {
         sched: &mut Scheduler,
     ) -> LspPass {
         let id = ws.focused_buffer();
+        // #783: the unfocused documents whose text moved (a `:bufdo`, an edit applied elsewhere) first.
+        self.sync_moved(ws, files, Some(id));
         self.note_documents(ws, id);
         // A server is given a `Normal` buffer only, by its kind (RFC-0040 R4): never a terminal's lines or
         // a `nofile` buffer, whatever the registry says. The kind is the snapshot's, the one the synced text
@@ -331,6 +333,10 @@ impl LspCoordinator {
             if let (true, Some(bf)) = (ready, files.get(&pass.id)) {
                 self.sync_doc(pass.id, doc, bf.fmt.final_newline);
             }
+        }
+        // #783: and so does every other document open to it whose text moved meanwhile.
+        if !became.is_empty() {
+            self.sync_moved(ws, files, Some(pass.id));
         }
         let publishes = std::mem::take(&mut pass.drained.publishes);
         let discard = std::mem::take(&mut pass.drained.discard);

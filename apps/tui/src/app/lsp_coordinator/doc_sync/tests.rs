@@ -280,6 +280,12 @@ fn copy(msgs: &[Value], uri: &str) -> Option<String> {
                     };
                 }
             }
+            // The server drops its copy; a later `didOpen` starts its versions again.
+            "textDocument/didClose" => {
+                text = None;
+                version = 0;
+                continue;
+            }
             _ => continue,
         }
         let v = v.unwrap_or(0);
@@ -649,15 +655,15 @@ fn a_server_after_untrust_and_trust_is_opened_with_the_current_text() {
     );
 }
 
-/// R5: an unfocused document whose text moved since it was sent drops that text; the next focus sends
-/// full text (`no_sent`).
+/// #783: an unfocused document whose text moved (a `:bufdo`) is synced in the next pass, ranged against
+/// the text last sent, without being focused.
 #[test]
-fn an_unfocused_edit_drops_the_last_sent_text() {
+fn an_unfocused_edit_is_synced_in_the_next_pass() {
     let script = Script {
         sync: "2",
         ..Script::default()
     };
-    let mut r = Rig::new("lsp-sync-unfocused", "fn main() {}\n", script);
+    let mut r = Rig::new("lsp-sync-unfocused", &padded("fn main() {}\n"), script);
     r.pass();
     r.ready();
     let a = r.a;
@@ -668,11 +674,38 @@ fn an_unfocused_edit_drops_the_last_sent_text() {
     assert!(r.entry(a).sent.is_some(), "unchanged: kept");
     r.edit(a, 0, 0, "// renamed\n");
     r.pass();
-    assert!(r.entry(a).sent.is_none(), "moved while unfocused: dropped");
+    assert_eq!(r.entry(a).rev, r.ws.document(a).unwrap().revision());
+    assert_eq!(r.stats().ranged, 1, "{:?}", r.stats());
+    assert_eq!(r.stats().full_total(), 0);
+    r.converges("log", a);
+    // Focusing it again sends nothing more.
+    let version = r.entry(a).version;
     r.ws.focus_buffer(a);
     r.pass();
-    assert_eq!(r.stats().full[Reason::NoSent.index()], 1);
-    r.converges("log", a);
+    assert_eq!(r.entry(a).version, version);
+}
+
+/// R5: an unfocused document whose text moved and whose sync cannot go (its client degraded) drops the
+/// text last sent, so the unfocused edit pins nothing.
+#[test]
+fn an_unfocused_edit_that_cannot_sync_drops_the_last_sent_text() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-unfocused-drop", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    let b = r.ws.add_buffer(&b"fn b() {}\n"[..], None);
+    r.file(b, "b.rs");
+    r.ws.focus_buffer(b);
+    r.pass();
+    assert!(r.entry(a).sent.is_some(), "unchanged: kept");
+    r.c.lsp.get_mut(KEY).unwrap().degrade_for_test();
+    r.edit(a, 0, 0, "// renamed\n");
+    r.pass();
+    assert!(r.entry(a).sent.is_none(), "moved while unfocused: dropped");
 }
 
 /// R4 lane accounting: a deferred text whose record is dropped (`:bw`) counts its bytes against the lane
@@ -869,5 +902,183 @@ fn a_code_action_syncs_its_inline_edit_before_its_command() {
         );
     }
     assert_eq!(copy(&msgs, &uri_a), Some(r.expected(a)));
+    assert_eq!(copy(&msgs, &uri_b), Some(r.expected(b)));
+}
+
+impl Rig {
+    /// Wipe buffer `id` as `:bw` does, and drain the workspace's lifecycle events into the coordinator as
+    /// the session's drain does (`Session::drain_lifecycle`, RFC-0040 R3).
+    fn wipe(&mut self, id: DocumentId) {
+        assert!(self.ws.remove_buffer(id));
+        for event in self.ws.take_lifecycle() {
+            if let ruse_core::Lifecycle::BufferWiped(gone) = event {
+                self.c.forget_buffer(gone);
+                self.files.remove(&gone);
+            }
+        }
+    }
+
+    /// Wait until the recording server logged a message of `method`, and return the log.
+    fn until_logged(&self, method_name: &str) -> Vec<Value> {
+        let until = Instant::now() + HANG_GUARD;
+        loop {
+            let msgs = received(&self.dir.join("log"));
+            if msgs.iter().any(|m| method(m) == method_name) {
+                return msgs;
+            }
+            assert!(
+                Instant::now() < until,
+                "{method_name} never reached the server"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// #783 (RFC-0040 D1): a wiped buffer is closed on its server and its entry goes; the file opened again in
+/// a new buffer is one `didOpen` after the `didClose`, and the server's copy is the new buffer's text.
+#[test]
+fn a_wiped_buffer_is_closed_and_reopening_it_opens_it_once() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-783-wipe", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    let uri = r.entry(a).uri.clone();
+    let other = r.ws.add_buffer(&b"x\n"[..], None);
+    r.ws.focus_buffer(other);
+    r.wipe(a);
+    assert!(r.c.lsp_docs.is_empty(), "the wiped buffer's entry goes");
+    assert!(r.c.buffer_ids().all(|d| d != a));
+    r.until_logged("textDocument/didClose");
+
+    let again = r.ws.add_buffer(&b"fn again() {}\n"[..], None);
+    r.file(again, "a.rs");
+    r.ws.focus_buffer(again);
+    r.pass();
+    r.pass();
+    assert_eq!(r.entry(again).uri, uri, "the same file, the same URI");
+    let msgs = r.converges("log", again);
+    let order: Vec<&str> = doc_msgs(&msgs, &uri).map(method).collect();
+    assert_eq!(
+        order,
+        [
+            "textDocument/didOpen",
+            "textDocument/didClose",
+            "textDocument/didOpen"
+        ]
+    );
+    assert_eq!(r.c.lsp_docs.len(), 1);
+}
+
+/// #783: a buffer wiped before its server answered `initialize` was never seen open by it: its held
+/// `didOpen` is dropped and no `didClose` goes.
+#[test]
+fn a_buffer_wiped_before_the_server_is_ready_is_never_opened() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-783-early", "fn main() {}\n", script);
+    // The sync phase only: the client has taken nothing in, so it is not ready and holds the didOpen.
+    let snap = r.ws.focused().doc.snapshot();
+    let mut status = Status::default();
+    let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
+    let pass =
+        r.c.begin_pass(&r.ws, &r.files, &snap, &mut status, &mut sched);
+    drop(pass);
+    assert!(!r.c.lsp[KEY].ready());
+    let a = r.a;
+    let other = r.ws.add_buffer(&b"x\n"[..], None);
+    r.ws.focus_buffer(other);
+    r.wipe(a);
+    r.until_ready();
+    r.c.lsp
+        .get_mut(KEY)
+        .unwrap()
+        .request("x/sentinel", json!({}))
+        .expect("queued");
+    let msgs = r.until_logged("x/sentinel");
+    assert!(
+        msgs.iter().all(|m| !method(m).starts_with("textDocument/")),
+        "{msgs:?}"
+    );
+}
+
+/// #783: a rename's edit to a buffer that is not focused reaches the server as it is applied, ranged
+/// against the text last sent, without the buffer being focused again; the focused buffer's change goes
+/// with the next pass, as any focused edit.
+#[test]
+fn a_rename_syncs_the_unfocused_buffers_it_changed_at_once() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-783-rename", &padded("fn main() {}\n"), script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    let b = r.ws.add_buffer(padded("fn b() {}\n").as_bytes(), None);
+    r.file(b, "b.rs");
+    r.ws.focus_buffer(b);
+    r.pass();
+    r.settle(b);
+    r.ws.focus_buffer(a);
+    r.pass();
+    r.drain();
+    let (uri_a, uri_b) = (r.entry(a).uri.clone(), r.entry(b).uri.clone());
+    let insert = |uri: &str| {
+        let target = crate::lsp::protocol::EditTarget {
+            uri: uri.to_string(),
+            version: None,
+        };
+        (target, vec![((0, 3), (0, 3), "renamed_".to_string())])
+    };
+    let rev = r.ws.document(a).unwrap().revision();
+    r.c.pending_rename = Some(ruse_core::Stamped::new(
+        a,
+        rev,
+        vec![insert(&uri_a), insert(&uri_b)],
+    ));
+    let mut highlighters = crate::app::dispatch::Highlighters::new();
+    let mut status = Status::default();
+    let mut recorded = Vec::new();
+    let shown = r.ws.focused().doc.bytes().to_vec();
+    r.c.apply_pending(
+        &mut r.ws,
+        &mut r.files,
+        &mut highlighters,
+        &shown,
+        &mut status,
+        &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+    );
+    assert_eq!(r.ws.focused_buffer(), a, "focus is restored");
+    assert!(r
+        .ws
+        .document(b)
+        .unwrap()
+        .bytes()
+        .starts_with(b"fn renamed_b()"));
+    let rev_b = r.ws.document(b).unwrap().revision();
+    assert_eq!(
+        r.entry(b).rev,
+        rev_b,
+        "the unfocused buffer synced at the apply"
+    );
+    assert!(
+        r.entry(b).sent.is_some(),
+        "its last-sent text is the new one"
+    );
+    assert_eq!(r.stats().ranged, 1, "{:?}", r.stats());
+    assert_eq!(r.stats().full_total(), 0);
+    r.converges("log", b);
+    // The focused buffer goes with the pass, as before.
+    r.pass();
+    r.converges("log", a);
+    assert_eq!(r.stats().ranged, 2, "{:?}", r.stats());
+    let msgs = received(&r.dir.join("log"));
     assert_eq!(copy(&msgs, &uri_b), Some(r.expected(b)));
 }

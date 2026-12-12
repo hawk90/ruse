@@ -1889,6 +1889,8 @@ related:
     - It updates when a frame is queued, held, or merged (a snapshot replacement); a refusal or `Closed`
       ends sends as today.
     - It is dropped when the revision moves while the document is unfocused, and the refocus sends full text.
+      #783 (as RFC-0044 foresaw) narrows this: an unfocused document whose revision moved is synced at once,
+      ranged, and `sent` is dropped only when that sync cannot go (`docs/design/lsp.md`, Unfocused documents).
   - **None or absent `textDocumentSync` (Q1, maintainer decision 2026-12-12):** ruse keeps sending
     `didOpen`, full-text `didChange` and `didClose`. The two probed servers (rust-analyzer, clangd) declare
     Incremental; pyright, typescript-language-server, gopls and lua-language-server are expected to, to be

@@ -7,9 +7,11 @@
 //! `RUSE_LSP_SYNC=full` is set, there is no last-sent text, the text may hold a lone `\r`, the heal is due, or
 //! the change inserts at least half the text.
 
-use ruse_core::{DocumentId, DocumentSnapshot, Revision, Workspace};
+use ruse_core::{BufferKind, DocumentId, DocumentSnapshot, Revision, Workspace};
 
 use super::LspCoordinator;
+use crate::app::dispatch::Files;
+use crate::lsp;
 use crate::lsp::sync::{self, Change, CrFlag, Offer, Reason, SyncKind, HEAL_EVERY};
 
 /// The text a server holds for a document: the snapshot it was sent from and its `'endofline'`, whether it
@@ -94,9 +96,10 @@ pub(super) fn kill_switch_from_env() -> bool {
 }
 
 impl LspCoordinator {
-    /// The per-pass bookkeeping before the sync (R5, R7): a document saved since the last pass is due a
-    /// heal, and a document other than the focused one whose text moved since it was last sent drops that
-    /// text (its next sync sends full text), so an unfocused edit pins nothing.
+    /// The per-pass bookkeeping after [`LspCoordinator::sync_moved`] (R5, R7): a document saved since the
+    /// last pass is due a heal, and a document other than the focused one whose text still moved since it
+    /// was last sent (its sync could not go: the client is not ready or cannot answer) drops that text (its
+    /// next sync sends full text), so an unfocused edit pins nothing.
     pub(super) fn note_documents(&mut self, ws: &Workspace, focused: DocumentId) {
         for (id, d) in &mut self.lsp_docs {
             let Some(doc) = ws.document(*id) else {
@@ -113,6 +116,52 @@ impl LspCoordinator {
             {
                 d.sent = None;
             }
+        }
+    }
+
+    /// Sync every document open to a server whose `(revision, 'endofline')` moved since it was last synced,
+    /// `skip` (the focused buffer, which `sync_focused` syncs with the frame's snapshot) aside (#783). An
+    /// unfocused buffer a workspace edit (rename, code action, server `applyEdit`) or `:bufdo` changed so
+    /// reaches the server at once, ranged against its last-sent text, and the server never holds a
+    /// half-applied multi-file edit. A document whose text did not move costs one revision compare; only a
+    /// document still `Normal`, still mapped by its extension to the server it was opened to, and still in
+    /// a trusted root is synced. A save alone does not heal here: that waits for the next sync of the
+    /// document, so no full text is queued behind requests already queued (#2318). A sync that cannot go
+    /// (the client not ready or cannot answer) leaves the entry for [`LspCoordinator::note_documents`]'s
+    /// drop.
+    pub(super) fn sync_moved(&mut self, ws: &Workspace, files: &Files, skip: Option<DocumentId>) {
+        if !self.trusted {
+            return;
+        }
+        let moved: Vec<DocumentId> = self
+            .lsp_docs
+            .iter()
+            .filter(|(id, d)| {
+                Some(**id) != skip
+                    && ws.document(**id).is_some_and(|doc| {
+                        let eol = files.get(id).map_or(d.eol, |bf| bf.fmt.final_newline);
+                        (doc.revision(), eol) != (d.rev, d.eol)
+                    })
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in moved {
+            let (Some(doc), Some(bf)) = (ws.document(id), files.get(&id)) else {
+                continue;
+            };
+            let key = bf
+                .path
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(lsp::server_for_ext)
+                .map(|(k, _, _)| k);
+            if doc.kind() != BufferKind::Normal
+                || key != self.lsp_docs.get(&id).map(|d| d.server)
+                || !self.file_trusted(id, &bf.path)
+            {
+                continue;
+            }
+            self.sync_doc(id, &doc.snapshot(), bf.fmt.final_newline);
         }
     }
 

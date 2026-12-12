@@ -150,6 +150,8 @@ impl LspCoordinator {
                 highlighters,
                 rec,
             );
+            // #783: the unfocused files the edit changed reach their servers now.
+            self.sync_moved(ws, files, Some(ws.focused_buffer()));
             report_workspace_edit("applied", &done, status);
         }
         if let Some((command, arguments)) = &action.command {

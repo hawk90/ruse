@@ -323,6 +323,20 @@ impl LspClient {
         }
     }
 
+    /// `didClose` `uri` (#783, RFC-0040 D1). Before `initialize` is answered the document's held `didOpen`
+    /// and change are dropped instead: the server never saw it open. Once queued, the writer drops the
+    /// document's queued `didChange` items of the generation it ends (RFC-0044 § 2c).
+    pub fn did_close(&mut self, uri: &str) {
+        if !self.ready {
+            self.pending.retain(|h| match h {
+                Held::Text(d) => d.uri != uri,
+            });
+            return;
+        }
+        self.send(&json!({"jsonrpc":"2.0","method":"textDocument/didClose",
+            "params": {"textDocument": {"uri": uri}}}));
+    }
+
     /// Hand `change` of `uri` at `version` to the writer (RFC-0044 § 2c), which queues a range, collapses
     /// past the cap, or replaces a queued full text. Before `initialize` is answered a change is held as
     /// full text, taking a held one for the document in place.

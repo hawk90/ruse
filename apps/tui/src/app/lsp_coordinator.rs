@@ -513,14 +513,33 @@ impl LspCoordinator {
 
     /// Forget wiped buffer `id` (RFC-0040 R3): its trust check, its open-document record, its
     /// diagnostics and their conversions on the pool (the scheduler cancels their tasks), and cancel the tasks of the requests in flight for it (a reply that still comes is
-    /// handled by its kind's checks, as before). The server is not told yet: `didClose` comes with v0.2.14
-    /// (RFC-0040 R3, D1), `$/cancelRequest` with RFC-0038 slice 4.
+    /// handled by its kind's checks, as before). The server the document was opened to is sent `didClose`
+    /// (RFC-0040 R3, D1, #783), so a buffer opened again on the file is one `didOpen` after it;
+    /// `$/cancelRequest` comes with RFC-0038 slice 4.
     pub(crate) fn forget_buffer(&mut self, id: DocumentId) {
         self.file_trust.remove(&id);
-        self.lsp_docs.remove(&id);
+        if let Some(d) = self.lsp_docs.remove(&id) {
+            self.close_doc(&d);
+        }
         self.diagnostics.remove(&id);
         self.diag_jobs.forget(id);
         self.tasks.cancel_doc(id);
+    }
+
+    /// Send `didClose` for document `d`, just removed from `lsp_docs`, to the client instance it was opened
+    /// to, while that client can still take it. Nothing goes while another buffer still holds the same URI
+    /// open to that instance (one file reached by two paths canonicalizes to one URI).
+    fn close_doc(&mut self, d: &doc_sync::LspDoc) {
+        let shared = self
+            .lsp_docs
+            .values()
+            .any(|o| o.uri == d.uri && o.server == d.server && o.client_gen == d.client_gen);
+        let Some(client) = self.lsp.get_mut(d.server) else {
+            return;
+        };
+        if !shared && client.answers() && client.generation() == d.client_gen {
+            client.did_close(&d.uri);
+        }
     }
 
     /// Every buffer the coordinator keys anything by (the lifecycle walker, RFC-0040 R3).

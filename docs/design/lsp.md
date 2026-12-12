@@ -180,7 +180,7 @@ entry (uri, version, the revision last synced, the server key and client instanc
 text last sent: `lsp_coordinator/doc_sync.rs`), and the diagnostics. Each frame it syncs the **focused** file
 buffer (spawn once, `didOpen` once per client instance, `didChange` on a change of revision or `'endofline'`):
 one ranged change against the last-sent text, or full text when the server did not announce incremental sync,
-`RUSE_LSP_SYNC=full` is set, there is no last-sent text (an unfocused document whose text moved drops it), the
+`RUSE_LSP_SYNC=full` is set, there is no last-sent text (an unfocused document whose sync could not go drops it), the
 text holds a lone `\r` or the last full text is still queued unscanned (`pending_scan`: it is replaced in
 place), the in-session heal is due (a save after ranged
 changes, or 500 ranged changes: then also before the next request about the document), or the change inserts at
@@ -188,7 +188,32 @@ least half the text (RFC-0044 R1, R7). Implementation refinement of RFC-0044 § 
 replaced, so a full text could only queue behind it; when the next change finds the `didOpen`'s lone-`\r` flag
 unknown, the loop scans that text once (one byte pass, about 0.05-0.2 ms at 2 MiB) and publishes the flag,
 which the writer then does not scan again, and the change goes ranged behind the `didOpen`. Nothing is built for a client that cannot answer; nothing is sent before
-`initialize` is answered, and the pass that takes the reply syncs the edits made meanwhile. Then it takes in
+`initialize` is answered, and the pass that takes the reply syncs the edits made meanwhile (to every document
+open to that server).
+
+**Unfocused documents (#783).** A document open to a server but not focused whose `(revision, 'endofline')`
+moved is synced too (`sync_moved`), by the same rules as the focused one (ranged against its last-sent text,
+or full text): at the start of each pass (a `:bufdo`, an edit applied in another way), and right after a
+multi-file `WorkspaceEdit` is applied (a rename, a code action's inline edit, a server `workspace/applyEdit`,
+whose reply then follows its `didChange`s). The server so never holds half of a multi-file edit and computes
+its next diagnostics and requests against the text the user sees, as nvim (whose `on_lines` sends every
+attached buffer's change, debounced) does. The bounds of D-085 hold: a document whose text did not move costs
+one revision compare per pass, and the work is one diff per changed document, which the next focus would
+otherwise have had to do as a full text. A sync that cannot go (the client is not ready, cannot answer, or is
+another instance) leaves the document to the R5 drop rule: its last-sent text is dropped, so the unfocused edit
+pins nothing, and its next sync sends full text (for a server that becomes ready, in that pass). Only a
+document still `Normal`, still mapped by its extension to the server it was opened to, and still inside a
+trusted root is synced. A save of an unfocused document only marks its heal due, which its next sync consumes:
+the unfocused sync never queues a heal's full text without a revision change, so it adds nothing to #2318.
+
+**Closing (#783, RFC-0040 D1).** When the session drains a `BufferWiped` event (`:bw`, `:bd`, an exited
+terminal; `Session::drain_lifecycle`), `forget_buffer` drops the document's entry and sends `didClose` to the
+client instance it was opened to (when that client can still answer, and no other buffer holds the same URI
+open to it). The writer then drops the document's queued `didChange` items of that generation (RFC-0044 § 2c).
+A file opened again is a new buffer, so it gets one `didOpen` after the `didClose`. A buffer wiped before its
+server answered `initialize` was never seen open: its held `didOpen` and change are dropped and no `didClose`
+goes. `:untrust` closes every document before the servers are shut down. Hiding a buffer closes nothing, as in
+nvim (D1). `:e!` (`Replaced { Reload }`) still reaches the server as a `didChange` of the new text. Then it takes in
 the clients' messages and stores
 diagnostics whose uri matches the focused buffer. Each server's reader and writer are scheduler lanes
 (RFC-0038 slice 2, D-079): the reader queues each parsed message in a lane bounded by 128 MiB of frame bytes
