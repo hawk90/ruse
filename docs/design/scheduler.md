@@ -77,7 +77,10 @@ token) and registered as a lane with an owner, a direction, a bound and an overf
 
 Designed here but not built for v0: per-owner CPU/memory/IO/bandwidth budgets (§5), fairness weights, aging
 and priority-inversion detection (§7), the degrade controller (§11), the WASM epoch hook (§8). The pass order
-is a recorded divergence from §6 step 1: one key per pass, not all ready input first (RFC-0038 Q8).
+is a recorded divergence from §6 step 1: one key per pass, not all ready input first (RFC-0038 Q8). Since
+#2184 a pass with a typed key already waiting holds its paint (and so its ingest), for at most 8 ms after the
+last paint and only while the last painted message is still current: a burst paints about every 8 ms, not per
+key (RFC-0038 § Amendments).
 
 <!-- design-code-ack: Scheduler, LaneKey, Overflow — design ahead of code: RFC-0038's illustration is the whole v0 scheduler; slices 1-2 build the PTY and LSP lanes (`LaneKey::Lsp(server)` with a direction, as `Pty` has, for the illustration's `LspIn`) and the task records, which the LSP coordinator holds as a `sched::Tasks` rather than the `Scheduler`; slice 3 builds `pool` and the completion queue (the pool owns the queue's receiver, and the `Scheduler` keeps the pool jobs' own `Tasks` and a `seq` to task map); `live` comes with slice 4; the code also keeps the kill-switch `mode` and the pass's `backlog`. -->
 

@@ -36,7 +36,7 @@ impl LspCoordinator {
         snapshot: &[u8],
         revision: Revision,
     ) {
-        if let Some((key_s, uri)) = self.focused_server(ws, files) {
+        if let Some((key_s, uri)) = self.request_target(ws, files) {
             let cur = ws.focused().view.cursor().0.min(snapshot.len());
             let (line, ch) = lsp::model::byte_to_lsp_pos(snapshot, cur);
             self.completion_req = self.send_at(

@@ -561,6 +561,43 @@ fn five_hundred_ranged_changes_heal_before_a_request_or_with_the_next_edit() {
     r.converges("log", a);
 }
 
+/// #2184: a request goes after the focused buffer's changes, even when no pass synced them (typed keys
+/// already waiting hold the paint, whose sync phase sends them): `ciwfoo<Esc>K` in one burst edits, then
+/// asks for hover with no pass between, and the server reads the `didChange` first, at the text the hover's
+/// position is in. As nvim flushes its pending changes before every request.
+#[test]
+fn a_request_goes_after_the_changes_no_pass_synced() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-request", &padded("fn main() {}\n"), script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    let version = r.entry(a).version;
+    // `ciwfoo<Esc>` on `main`, with no pass after it.
+    r.edit(a, 3, 4, "foo");
+    let snapshot = r.ws.focused().doc.bytes().to_vec();
+    let k = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('K'));
+    let mut status = Status::default();
+    assert!(r
+        .c
+        .on_normal_key(k, true, &r.ws, &r.files, &snapshot, &mut status));
+    assert_eq!(r.entry(a).version, version + 1, "the change went with K");
+    assert_eq!(r.entry(a).rev, r.ws.document(a).unwrap().revision());
+    let msgs = r.until_logged("textDocument/hover");
+    let change = msgs
+        .iter()
+        .rposition(|m| method(m) == "textDocument/didChange");
+    let hover = msgs.iter().position(|m| method(m) == "textDocument/hover");
+    assert!(
+        change.zip(hover).is_some_and(|(c, h)| c < h),
+        "didChange {change:?} before hover {hover:?}"
+    );
+    r.converges("log", a);
+}
+
 /// R4 client lifetime: a client that cannot answer (ended, or degraded) is given nothing over several
 /// passes with edits, and no text is built for it; a replacement client (a new instance under the same
 /// key) is sent `didOpen`.

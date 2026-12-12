@@ -31,7 +31,7 @@ impl LspCoordinator {
         ) {
             return false;
         }
-        let Some((key_s, uri)) = self.focused_server(ws, files) else {
+        let Some((key_s, uri)) = self.request_target(ws, files) else {
             status.warn(self.refusal(ws, files).0.to_string());
             return true;
         };
@@ -177,7 +177,7 @@ impl LspCoordinator {
             report_workspace_edit("applied", &done, status);
         }
         if let Some((command, arguments)) = &action.command {
-            if let Some((key_s, _uri)) = self.focused_server(ws, files) {
+            if let Some((key_s, _uri)) = self.request_target(ws, files) {
                 let sent = self.send_or_report(
                     key_s,
                     "workspace/executeCommand",

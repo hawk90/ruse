@@ -25,6 +25,9 @@
 //! only when it is shown again (#2270), so its flood costs the ingest alone. A key not painted within
 //! [`STARVED`] counts as starved; after [`STARVED_KEYS`] of them the case stops early and says so, and its
 //! numbers are those of the keys timed so far.
+//! `sched_latency/burst_<n>_yes/<rows>x<cols>` (#2184) writes [`BURST`] keys to the PTY at once instead and
+//! times the last one's paint, [`BURSTS`] times; it prints `[min p50 max]`, so `ruse bench` reads the p50,
+//! and the frames each burst painted.
 //!
 //! **Output.** Not criterion: criterion reports a central estimate, and the budget is a p99. Each case
 //! prints one line in criterion's shape, `<case> time: [p50 p99 max]`, so `ruse bench` reads the **p99**
@@ -389,6 +392,70 @@ mod unix {
         }
     }
 
+    /// Keys in one burst: written to the PTY at once, as an unbracketed paste or a key repeat that outruns
+    /// the frames arrives (#2184).
+    const BURST: usize = 200;
+    /// Bursts timed per case.
+    const BURSTS: usize = 20;
+
+    /// How many frames `bytes` holds: each frame that writes cells hides the cursor first (`flush_diff`).
+    fn frames(bytes: &[u8]) -> usize {
+        bytes.windows(6).filter(|w| w == b"\x1b[?25l").count()
+    }
+
+    /// A burst of [`BURST`] keys typed at once into the Insert-mode window (`x`s, then a `Z`): the time from
+    /// the write to the chunk that paints the last key, and the frames painted meanwhile (#2184). Between
+    /// bursts `<Esc>S@@` empties the line again, untimed.
+    fn burst_case(name: &str, rows: u16, cols: u16, terms: usize) {
+        let mut s = Session::start(rows, cols, false);
+        set_up(&mut s, terms, false);
+        let mut burst = vec![b'x'; BURST - 1];
+        burst.push(b'Z');
+        let (mut took, mut painted) = (Vec::with_capacity(BURSTS), Vec::with_capacity(BURSTS));
+        for _ in 0..BURSTS {
+            let typed = s.keys(&burst);
+            let mut n = 0;
+            let at = loop {
+                let Ok((at, bytes)) = s.chunks.recv_timeout(KEY_WAIT) else {
+                    panic!("burst not painted in {KEY_WAIT:?}; screen:\n{}", s.dump());
+                };
+                n += frames(&bytes);
+                s.parser.advance(&mut s.grid, &bytes);
+                if find(&s.grid, "Z").is_some() {
+                    break at;
+                }
+            };
+            took.push(at.saturating_duration_since(typed));
+            painted.push(n);
+            s.keys(b"\x1bS@@");
+            s.until("the emptied line", |g| {
+                find(g, "Z").is_none() && find(g, "@@").is_some()
+            });
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        drop(s);
+        took.sort();
+        painted.sort_unstable();
+        let (p50, max) = (pct(&took, 50), took[took.len() - 1]);
+        println!(
+            "{name:<40} time:   [{} {} {}]",
+            ms(took[0]),
+            ms(p50),
+            ms(max)
+        );
+        println!(
+            "{:<40} to the last key's paint: min {}  p50 {}  max {}; frames: min {}  p50 {}  max {}  \
+             ({BURSTS} bursts of {BURST} keys)",
+            "",
+            ms(took[0]),
+            ms(p50),
+            ms(max),
+            painted[0],
+            painted[painted.len() / 2],
+            painted[painted.len() - 1]
+        );
+    }
+
     pub fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if !args.iter().any(|a| a == "--bench") {
@@ -418,6 +485,13 @@ mod unix {
                     continue;
                 }
                 case(&name, rows, cols, terms, tick, hidden);
+            }
+            for terms in [0, 1] {
+                let name = format!("sched_latency/burst_{terms}_yes/{rows}x{cols}");
+                if filter.is_some_and(|f| !name.contains(f.as_str())) {
+                    continue;
+                }
+                burst_case(&name, rows, cols, terms);
             }
         }
     }

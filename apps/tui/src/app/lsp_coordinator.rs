@@ -684,6 +684,26 @@ impl LspCoordinator {
         Some((key, uri))
     }
 
+    /// [`LspCoordinator::focused_server`] for a request about to be sent: the focused buffer's changes
+    /// since its last sync reach the server first, as nvim flushes its pending changes before every request
+    /// (#2184). Between two paints the sync phase does not run (typed keys already waiting hold the paint,
+    /// and a macro replay paints every 100 ms), so a request from a held key would otherwise go ahead of
+    /// the `didChange` for the keys before it, with a position in text the server has not seen.
+    fn request_target(&mut self, ws: &Workspace, files: &Files) -> Option<(&'static str, String)> {
+        let target = self.focused_server(ws, files)?;
+        let id = ws.focused_buffer();
+        let eol = files.get(&id).map(|bf| bf.fmt.final_newline);
+        let lags = self
+            .lsp_docs
+            .get(&id)
+            .zip(eol)
+            .is_some_and(|(d, eol)| (d.rev, d.eol) != (ws.focused().doc.revision(), eol));
+        if let (true, Some(eol)) = (lags, eol) {
+            self.sync_doc(id, &ws.focused().doc.snapshot(), eol);
+        }
+        Some(target)
+    }
+
     /// Send a request about buffer `doc` to `key`'s client and record its pending kind with the revision of
     /// `doc` the server last saw (the state the reply is computed against); returns the request id (or
     /// `None` if the client is gone or did not send it).
