@@ -392,8 +392,23 @@ The Neovim half is live and is the primary way the Vim input engine is now built
 generalize to any oracle:
 
 - **Oracle = pinned binary, black-box.** `tools/parity/oracle.py` runs the pinned `nvim` (`--headless -u NONE
-  -i NONE`); the local `nvim` must equal the census pin (`version_label` in
+  -i NONE`); that `nvim` must equal the census pin (`version_label` in
   [spec/parity/upstreams.yaml](../../spec/parity/upstreams.yaml)) and its version is recorded in every run.
+  The oracle tools (`oracle.py`, `extract_neovim.py`, `case_tables.py`, `char_classes.py`,
+  `pattern_oracle.py`, `gov parity_oracle`) run the nvim that `oracle.nvim_binary()` picks: `RUSE_NVIM` when
+  set, else the pinned release installed side by side, else `nvim` from PATH.
+- **When the machine's nvim moves past the pin** (a Homebrew upgrade, #2208), install the pinned release
+  beside it instead of repinning: `python3 tools/parity/install_pin.py neovim --install` downloads the
+  release tarball for the platform (`install_url[_macos_arm64|_macos_x86_64]` in `upstreams.yaml`), checks its
+  sha256, and unpacks it into `${XDG_CACHE_HOME:-~/.cache}/ruse-dev/parity/nvim-<version_label>/`, shared by
+  every worktree. `oracle.py --selftest` then names the pinned version. A repin is a separate decision: it
+  regenerates the corpus, and every changed expectation must be reviewed. The 0.13.0 repin was not adopted
+  because 0.13 changes Vim semantics (visual-repeat, ins-repeat, undo cursor); see #2208. One build
+  difference: the release binary links its own utf8proc, while Homebrew's links the system one (2.12,
+  Unicode 17). The corpus and `pattern_oracle.py` agree across the two, but `case_tables.py` and
+  `char_classes.py` do not: run through the release binary, their `--check` reports the committed tables,
+  generated from the Homebrew build at #2069, as stale. Do not regenerate them from the side-by-side
+  install as part of an unrelated change.
   **Non-corruption is the load-bearing property** (three prior harnesses corrupted their own first
   observation): feed keys with `nvim_feedkeys(...,'xt')` then read state via the API AFTER — never through a
   call that itself mutates. The `t` feeds the keys **as typed** (#901): untyped keys are flushed after a

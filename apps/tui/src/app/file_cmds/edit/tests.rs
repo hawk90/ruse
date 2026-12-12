@@ -1,7 +1,7 @@
 //! `:e!` under `'undoreload'` (#2187): the expected values are nvim's, from the `i2187_*` fixtures
-//! (`tools/parity/fixtures/nvim/i2187.jsonl`), probed with nvim v0.13.0 through the oracle harness
-//! because the pinned v0.12.7 cannot run here (#2208); the pinned source's `do_ecmd` (`ex_cmds.c:2733`) is
-//! the rule they follow.
+//! (`tools/parity/fixtures/nvim/i2187.jsonl`), first probed with nvim v0.13.0 and now captured in the
+//! corpus by the pinned v0.12.7 (#2208); the pinned source's `do_ecmd` (`ex_cmds.c:2733`) is the rule they
+//! follow.
 
 use crate::headless::{Headless, Profile};
 

@@ -1,15 +1,26 @@
 """The oracle binaries the scheduled recapture installs (#904): `tools/parity/install_pin.py` reads them from
-spec/parity/upstreams.yaml and refuses a pin whose URL does not name the editor's version_label."""
+spec/parity/upstreams.yaml and refuses a pin whose URL does not name the editor's version_label. The same
+release installs side by side on a developer's machine, and the oracle runs it before PATH's nvim (#2208)."""
 import importlib.util
 import os
+import sys
+import tempfile
 import unittest
+from unittest import mock
 
 from . import _support  # noqa: F401
 
-PATH = os.path.join(_support.TOOLS, "parity", "install_pin.py")
-SPEC = importlib.util.spec_from_file_location("install_pin", PATH)
-install_pin = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(install_pin)
+
+def _load(name: str):
+    path = os.path.join(_support.TOOLS, "parity", f"{name}.py")
+    sys.path.insert(0, os.path.dirname(path))
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+install_pin = _load("install_pin")
 
 
 class InstallPinTest(unittest.TestCase):
@@ -22,6 +33,29 @@ class InstallPinTest(unittest.TestCase):
         self.assertTrue(emacs["ORACLE_URL"].endswith("emacs-31.1.tar.xz"))
         for p in (nvim, emacs):
             self.assertRegex(p["ORACLE_SHA256"], r"^[0-9a-f]{64}$")
+
+    def test_every_side_by_side_platform_is_pinned_to_the_version(self):
+        # #2208: a developer's machine installs the same release for its own platform.
+        for suffix in ("macos_arm64", "macos_x86_64"):
+            p = install_pin.pin("neovim", suffix)
+            self.assertEqual(p["ORACLE_VERSION"], "v0.12.7")
+            self.assertIn(f"/v0.12.7/nvim-{suffix.replace('_', '-', 1)}.tar.gz", p["ORACLE_URL"])
+            self.assertRegex(p["ORACLE_SHA256"], r"^[0-9a-f]{64}$")
+
+    def test_the_oracle_runs_the_side_by_side_install_before_path(self):
+        oracle = _load("oracle")
+        with tempfile.TemporaryDirectory() as cache:
+            env = {k: v for k, v in os.environ.items() if k != "RUSE_NVIM"}
+            env["XDG_CACHE_HOME"] = cache
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(oracle.nvim_binary(), "nvim")
+                label = oracle.read_pin()["version_label"]
+                binary = os.path.join(cache, "ruse-dev", "parity", f"nvim-{label}", "nvim-macos-arm64", "bin", "nvim")
+                os.makedirs(os.path.dirname(binary))
+                open(binary, "w").close()
+                self.assertEqual(oracle.nvim_binary(), binary)
+                with mock.patch.dict(os.environ, {"RUSE_NVIM": "/opt/x/nvim"}):
+                    self.assertEqual(oracle.nvim_binary(), "/opt/x/nvim")
 
     def test_a_url_for_another_version_is_refused(self):
         lines = [

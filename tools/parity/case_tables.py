@@ -112,7 +112,7 @@ def run_nvim(candidates: list[tuple[int, int]]) -> dict:
         script = Path(tmp) / "probe.lua"
         script.write_text(_NVIM_LUA.replace("%q", json.dumps(str(pairs))), encoding="utf-8")
         proc = subprocess.run(
-            ["nvim", "--headless", "-u", "NONE", "-i", "NONE", "-l", str(script)],
+            [oracle.nvim_binary(), "--headless", "-u", "NONE", "-i", "NONE", "-l", str(script)],
             capture_output=True,
             text=True,
             timeout=600,

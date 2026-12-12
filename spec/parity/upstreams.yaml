@@ -255,6 +255,14 @@ oracles:
     # tarball of version_label, checked against this sha256 (the release's own published digest) before use.
     install_url: https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-linux-x86_64.tar.gz
     install_sha256: bb488a65a18b75c4bf35f128ac91b962eab845ba0e89685f33609b70f6090a12
+    # The same release for a developer's machine, installed side by side with whatever nvim is on PATH
+    # (#2208): `python3 tools/parity/install_pin.py neovim --install` puts it in
+    # ${XDG_CACHE_HOME:-~/.cache}/ruse-dev/parity/nvim-<version_label>/, where the oracle tools look before
+    # PATH. Linux x86_64 uses install_url above. Each sha256 is the release's own published digest.
+    install_url_macos_arm64: https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-macos-arm64.tar.gz
+    install_sha256_macos_arm64: 465d836c7a5bf950f026c4f2debc4764f5699a26e56f431da098bcbbfeab2c70
+    install_url_macos_x86_64: https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-macos-x86_64.tar.gz
+    install_sha256_macos_x86_64: 1a50e1483158dd5a12e7ebdbdef194848950e25589e948ddfa00ec02fd49c7b5
     status: usable
     observable: [text, cursor, mode, selection, registers, register_type, marks, undo_tree, errmsg, jumplist]
   vim:

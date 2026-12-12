@@ -38,7 +38,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from oracle import OracleError, assert_pin, nvim_version, read_pin  # noqa: E402
+from oracle import OracleError, assert_pin, nvim_binary, nvim_version, read_pin  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TABLE = REPO_ROOT / "crates" / "core" / "tests" / "pattern_oracle" / "cases.rs"
@@ -782,7 +782,7 @@ def capture() -> tuple[list[dict], str]:
         script = Path(tmp) / "probe.lua"
         script.write_text(_LUA % json.dumps(str(data)), encoding="utf-8")
         proc = subprocess.run(
-            ["nvim", "--headless", "-u", "NONE", "-i", "NONE", "-l", str(script)],
+            [nvim_binary(), "--headless", "-u", "NONE", "-i", "NONE", "-l", str(script)],
             capture_output=True,
             text=True,
             timeout=120,

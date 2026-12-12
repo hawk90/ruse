@@ -42,11 +42,15 @@ Usage:
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import install_pin  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 UPSTREAMS = REPO_ROOT / "spec" / "parity" / "upstreams.yaml"
@@ -207,11 +211,27 @@ def read_pin() -> dict[str, str]:
     return {"revision": rev, "version_label": ver}
 
 
+def nvim_binary() -> str:
+    """The nvim every oracle tool runs (#2208): `RUSE_NVIM` when set, else the pinned release that
+    `install_pin.py neovim --install` put beside PATH's nvim, else `nvim` from PATH. The side-by-side
+    install keeps the oracle working when the machine's nvim moves past the pin; `assert_pin` still
+    refuses whichever binary this picks if it is not the pin."""
+    env = os.environ.get("RUSE_NVIM")
+    if env:
+        return env
+    try:
+        label = read_pin()["version_label"]
+    except (OracleError, OSError):
+        return "nvim"
+    have = install_pin.installed_nvim(label)
+    return str(have) if have is not None else "nvim"
+
+
 def nvim_version() -> str:
     """The first line of `nvim --version`, e.g. 'NVIM v0.12.4'. Recorded in every run."""
     try:
         out = subprocess.run(
-            ["nvim", "--version"], capture_output=True, text=True, check=True
+            [nvim_binary(), "--version"], capture_output=True, text=True, check=True
         )
     except (OSError, subprocess.CalledProcessError) as exc:
         raise OracleError(f"cannot run `nvim --version`: {exc}") from exc
@@ -257,7 +277,7 @@ def _nvim(payload: dict) -> dict:
         script = fh.name
     try:
         proc = subprocess.run(
-            ["nvim", "--headless", "-u", "NONE", "-i", "NONE", "-l", script],
+            [nvim_binary(), "--headless", "-u", "NONE", "-i", "NONE", "-l", script],
             capture_output=True,
             text=True,
             timeout=30,

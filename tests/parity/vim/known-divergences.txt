@@ -68,3 +68,7 @@ i1613_ygn_wide # #1665: '< '> and visualmode() after ygn: nvim's gn selects the 
 # #609 slice 1b: a :s///c loop started by :g ends the :g and drops the line's rest (parent behaviour kept).
 i609_global_confirm_rest_yy # #1978: nvim prompts for every :g match and runs the payload's rest after each (bx b); ruse's :g stops at the first confirm loop and keeps no rest (bx b ax z)
 i609_iput_expr_escaped_bar # #609: :iput is not implemented yet (RFC-0033 slice 4a); the fixture pins that its `=` expression keeps `\|` as `|`
+
+# #2187: `:bd`/`:bunload` then `:b1`; nvim keeps the buffer number and reloads the file, ruse has no unloaded state yet.
+i2187_bd_then_b # #2320: `:bd` wipes the buffer in ruse, so `:b1` fails with E86 and the text is the empty buffer; nvim unloads it, keeps buffer 1 and `:b1` reads the file again
+i2187_bunload_then_b # #2320: ruse has no `:bunload` (E492); nvim unloads the buffer and `:b1` reads the file again
