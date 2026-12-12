@@ -150,6 +150,7 @@ $r ins.txt
 /zz/
 /zz/d
 0
+08}
 0d
 0f
 0put
