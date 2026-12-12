@@ -164,7 +164,7 @@ impl Session {
 
     /// `:set` / `:setlocal` / `:setglobal` (#614): the grammar is `input/set_cmd.rs`, the values it
     /// reads and writes are behind `set_exec::OptionHost`.
-    pub(super) fn ex_set(&mut self, line: crate::input::set_cmd::SetLine, frame: &FrameCtx) {
+    pub(crate) fn ex_set(&mut self, line: crate::input::set_cmd::SetLine, frame: &FrameCtx) {
         let Session {
             ed:
                 Editing {

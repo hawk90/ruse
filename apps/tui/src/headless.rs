@@ -34,6 +34,27 @@ pub enum Profile {
     Native,
 }
 
+/// Why [`Headless::set_options`] did not apply a `:set` line.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum SetRefused {
+    /// An option nvim knows and ruse does not implement: the argument as written.
+    Unimplemented(String),
+    /// The message the `:set` gave: an error, or a notice that ruse does not support a value.
+    Message(String),
+    /// Arguments with a `|`, which the caller splits into commands: the arguments as given.
+    Bar(String),
+}
+
+impl std::fmt::Display for SetRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SetRefused::Unimplemented(arg) => write!(f, "ruse does not implement `{arg}`"),
+            SetRefused::Message(msg) => f.write_str(msg),
+            SetRefused::Bar(args) => write!(f, "`{args}` holds a `|`: split it into commands"),
+        }
+    }
+}
+
 /// One editor session driven without a terminal. See the module docs.
 pub struct Headless {
     s: Session,
@@ -197,6 +218,40 @@ impl Headless {
         self.s.ui_opts.cmdheight = rows;
         self.frame = Headless::settle(&mut self.s, self.cols, self.rows);
         self
+    }
+
+    /// Run `:set {args}` through ruse's own `:set` (the grammar of `input/set_cmd.rs` and its executor)
+    /// before any key, for a parity fixture whose oracle ran the same options (#2165). Nothing reaches the
+    /// command-line history or `":`. `Err` says what ruse does not apply ([`SetRefused`]). `args` is one
+    /// `:set` line: a `|` in it is refused, not split. A `|` or an option ruse does not implement is refused
+    /// before any option is set; on an error or a not-supported notice ([`SetRefused::Message`]) the
+    /// arguments before it are already applied, as `:set` leaves them.
+    pub fn set_options(&mut self, args: &str) -> Result<(), SetRefused> {
+        if args.contains('|') {
+            return Err(SetRefused::Bar(args.to_string()));
+        }
+        let line = crate::input::set_cmd::parse_set_command(&format!("set {args}"))
+            .expect("`set` is the `:set` command");
+        if let Some((_, text)) = line
+            .args
+            .iter()
+            .find(|(a, _)| matches!(a, crate::input::set_cmd::SetArg::Unsupported(_)))
+        {
+            return Err(SetRefused::Unimplemented(text.trim_end().to_string()));
+        }
+        if self.stale {
+            self.frame = Headless::settle(&mut self.s, self.cols, self.rows);
+            self.stale = false;
+        }
+        let serial = self.s.ed.status.serial();
+        self.s.ex_set(line, &self.frame);
+        // A bare `:set` of supported values gives no message: any message is an error or a notice that a
+        // value was not applied.
+        if self.s.ed.status.serial() != serial {
+            return Err(SetRefused::Message(self.s.ed.status.text().to_string()));
+        }
+        self.frame = Headless::settle(&mut self.s, self.cols, self.rows);
+        Ok(())
     }
 
     /// Install `clipboard` as the system clipboard behind `"+`/`"*` (the binary installs the OS one).

@@ -1233,16 +1233,26 @@ mod tests {
             "selection kept by label"
         );
 
-        // EMPTY PREFIX closes the pum (cursor not after an identifier char).
-        c.completion = Some(menu(&["width"], 0));
+        // EMPTY PREFIX at the trigger (no pum open) opens nothing (cursor not after an identifier char).
+        c.completion = None;
         c.completion_req = Some(3);
         c.completion_doc = ins;
-        c.ingest_completion(3, Freshness::Current, &result, 0, b" ", ins);
-        assert!(c.completion.is_none(), "empty prefix → closed");
+        c.ingest_completion(3, Freshness::Current, &result, 1, b" ", ins);
+        assert!(
+            c.completion.is_none(),
+            "empty prefix at the trigger → closed"
+        );
         assert!(
             c.completion_req.is_none(),
             "closing clears the latest-id guard"
         );
+
+        // EMPTY PREFIX with the pum open: live filtering Backspaced to the start → every item (#1998).
+        c.completion = Some(menu(&["width"], 0));
+        c.completion_req = Some(4);
+        c.completion_doc = ins;
+        c.ingest_completion(4, Freshness::Current, &result, 1, b" ", ins);
+        assert_eq!(c.completion.as_ref().map(|m| m.items.len()), Some(3));
     }
 
     /// #1921: a completion reply opens the pum only in the buffer it was requested for, while that buffer
@@ -1408,6 +1418,105 @@ mod tests {
         let (mut ws, mut c) = open_menu("éwi");
         type_edit(&mut ws, 3, 4, "");
         assert_eq!(accept(&mut ws, &mut c), "éwidth");
+    }
+
+    /// Feed `<BS>` to the open pum as the session does: the pum sees the key first, then (unconsumed) it
+    /// deletes the char before the cursor, and a live-filter re-request's reply is ingested. Returns whether
+    /// the pum is still open.
+    fn backspace(ws: &mut Workspace, c: &mut LspCoordinator) -> bool {
+        let (mut recorded, mut status) = (Vec::new(), Status::default());
+        let bs = KeyEvent::from(KeyCode::Backspace);
+        assert!(
+            !c.on_completion_key(bs, ws, &mut status, &mut |ws, ex| {
+                run_ex(ex, ws, &mut recorded)
+            }),
+            "Backspace is never consumed: it always deletes"
+        );
+        let cur = ws.focused().view.cursor().0;
+        let prev = ws.focused().doc.snapshot().bytes()[..cur]
+            .iter()
+            .rposition(|b| !(0x80..0xC0).contains(b))
+            .expect("a char before the cursor");
+        type_edit(ws, prev, cur, "");
+        if std::mem::take(&mut c.refilter) && c.completion.is_some() {
+            // The re-request sync_and_poll sends, and its reply.
+            let rid = c.completion_req.map_or(1, |r| r + 1);
+            c.completion_req = Some(rid);
+            let result =
+                json!({"items": [{"label": "width"}, {"label": "window"}, {"label": "fold"}]});
+            let snap = ws.focused().doc.snapshot();
+            let cur = ws.focused().view.cursor().0;
+            let ins = LspCoordinator::insert_doc(ws);
+            c.ingest_completion(rid, Freshness::Current, &result, cur, snap.bytes(), ins);
+        }
+        c.completion.is_some()
+    }
+
+    /// #1998: Backspace with the pum open live-filters while the cursor stays at or after the completion's
+    /// start (the identifier before the cursor, which an accepted item replaces), and ends completion,
+    /// deleting as typed, once it would go before that start. Ground truth, Neovim 0.12.7 (`nvim -u NONE`,
+    /// an `omnifunc` returning `width`/`widget`/`wide`/`window`, `completeopt=menuone,noinsert`):
+    /// `iwid<C-x><C-o><BS><CR>` gives `wi` and a new line, as nvim ends completion on a Backspace into the
+    /// text typed before the trigger; ruse keeps filtering there and `<CR>` accepts, an intentional
+    /// divergence (docs/design/lsp.md, docs/parity/neovim.md). Past the start both end completion:
+    /// `ifoo.wid<C-x><C-o><BS><BS><BS><BS><CR>` gives `foo` and a new line in nvim.
+    #[test]
+    fn backspace_filters_to_the_start_and_closes_before_it() {
+        // Within the typed prefix: the pum stays, re-filtered; <CR> accepts the item.
+        let (mut ws, mut c) = open_menu("wid");
+        assert!(backspace(&mut ws, &mut c), "`wi`: the pum stays");
+        let m = c.completion.as_ref().unwrap();
+        let labels: Vec<_> = m.items.iter().map(|it| it.label.as_str()).collect();
+        assert_eq!(labels, ["width", "window"], "re-filtered by `wi`");
+        assert_eq!(accept(&mut ws, &mut c), "width");
+
+        // Down to the start, then before it: the pum lists every item at the start, then closes and the
+        // Backspace deletes the `.`; the word before it (`foo`) is never offered for replacement.
+        let (mut ws, mut c) = open_menu("foo.wid");
+        assert!(backspace(&mut ws, &mut c));
+        assert!(backspace(&mut ws, &mut c));
+        assert!(backspace(&mut ws, &mut c), "at the start: the pum stays");
+        assert_eq!(c.completion.as_ref().map(|m| m.items.len()), Some(3));
+        assert!(!backspace(&mut ws, &mut c), "before the start: closed");
+        assert!(c.completion_req.is_none() && !c.refilter, "no re-request");
+        assert_eq!(ws.focused().doc.bytes(), b"foo", "the text stays as typed");
+        let (mut recorded, mut status) = (Vec::new(), Status::default());
+        let enter = KeyEvent::from(KeyCode::Enter);
+        assert!(
+            !c.on_completion_key(enter, &mut ws, &mut status, &mut |ws, ex| {
+                run_ex(ex, ws, &mut recorded)
+            }),
+            "<CR> after the close goes on to the editor"
+        );
+
+        // With the pum closed a Backspace is the editor's alone: no live-filter re-request is armed.
+        let bs = KeyEvent::from(KeyCode::Backspace);
+        assert!(
+            !c.on_completion_key(bs, &mut ws, &mut status, &mut |ws, ex| {
+                run_ex(ex, ws, &mut recorded)
+            })
+        );
+        assert!(!c.refilter, "a closed pum sends no refilter");
+
+        // Multi-byte text before the start: the pum stays at the start, then the Backspace before it
+        // closes the pum and deletes the `é` whole.
+        let (mut ws, mut c) = open_menu("éwid");
+        assert!(backspace(&mut ws, &mut c));
+        assert!(backspace(&mut ws, &mut c));
+        assert!(backspace(&mut ws, &mut c), "at the start: the pum stays");
+        assert!(!backspace(&mut ws, &mut c), "before the start: closed");
+        assert_eq!(ws.focused().doc.bytes(), b"", "the `é` is deleted whole");
+
+        // A non-ASCII letter is not part of the identifier the pum replaces: it ends completion.
+        let (mut ws, mut c) = open_menu("wi");
+        let (mut recorded, mut status) = (Vec::new(), Status::default());
+        let e_acute = KeyEvent::from(KeyCode::Char('é'));
+        assert!(
+            !c.on_completion_key(e_acute, &mut ws, &mut status, &mut |ws, ex| {
+                run_ex(ex, ws, &mut recorded)
+            })
+        );
+        assert!(c.completion.is_none());
     }
 
     /// #774: an auto-import inserted where the completed word starts lands before the word, the caret after

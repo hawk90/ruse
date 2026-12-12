@@ -226478,6 +226478,93 @@
       }
     },
     {
+      "name": "i1998_ctrl_n_bs",
+      "lines": [
+        "foo fob",
+        "f"
+      ],
+      "keys": "jA<C-n><BS><Esc>",
+      "expect": {
+        "text": [
+          "foo fob",
+          "fo"
+        ],
+        "cursor": [
+          2,
+          1
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1998_ctrl_n_bs_typed",
+      "lines": [
+        "foo fob",
+        "f"
+      ],
+      "keys": "jA<C-n><BS>x<Esc>",
+      "expect": {
+        "text": [
+          "foo fob",
+          "fox"
+        ],
+        "cursor": [
+          2,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "i1998_ctrl_n_bs_past_start",
+      "lines": [
+        "foo fob",
+        "x f"
+      ],
+      "keys": "jA<C-n><BS><BS><BS>y<Esc>",
+      "expect": {
+        "text": [
+          "foo fob",
+          "x y"
+        ],
+        "cursor": [
+          2,
+          2
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "",
+        "failed": false,
+        "mode": "n"
+      }
+    },
+    {
       "name": "i2009_block_change_ctrl_o_I_cr",
       "lines": [
         "0a",
