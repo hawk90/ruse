@@ -1807,7 +1807,7 @@ related:
   2,159,629-byte frame and 2.0-4.6 ms on 2 MiB, and a 103 MB frame and 107-354 ms on 100 MB (measured under
   load, RFC-0044 § Premise); `sample` showed it on every key of `pty_lsp_writes` (#2070). The server's
   `textDocumentSync` is not read. D-080 Q6 gave #1020 its own design and ruled out the journal's change log.
-- **Proposed (RFC-0044 revision 3, open):**
+- **Proposed (RFC-0044 revision 4, open):**
   - **Source:**
     - Keep the last-sent server view per (document, client): the frame's `DocumentSnapshot` (an `Arc`; the
       render pass already takes it) and its `'endofline'` flag.
@@ -1819,18 +1819,22 @@ related:
   - **Writer (amends D-079's "LSP out 32 MiB with `didChange` coalescing"):**
     - Ranged changes queue in order, up to `min(full view, 1 MiB)` per document open generation. A queued
       `didClose` or `didOpen` ends merging into earlier items. The cap is fixed, not scaled with the 32 MiB
-      lane (Q4, maintainer): it bounds the replay work per document (about 4,000 single-key frames), and a
+      lane (Q4, maintainer decision 2026-12-12): it bounds the replay work per document (about 4,000 single-key frames), and a
       full text of 1 MiB or less costs about the same to send. Revisit only if the counters show
       `queued_cap` in practice.
     - Past that cap, every queued `didChange` of the generation collapses into one deferred full item: an `Arc`
       snapshot that the writer thread serializes when it takes the frame. The writer also scans that snapshot
       for a lone `\r` before writing. Later changes replace its snapshot, and each replacement updates `sent`.
-      The item counts against the lane at the bytes it alone pins.
+      `sent` always equals the item's snapshot, so the item counts 0 against the lane, bounded instead by
+      one pinned snapshot per document; it is recounted at the view size if `sent` is dropped while it is
+      queued. Its lone-`\r` flag resets to unknown on each replacement.
     - The main loop never builds a full `didChange`. A stalled-server probe built 0 full texts against
       today's 120.
     - Before `initialize` answers, no `didChange` is sent; `end_pass` re-syncs in the pass the reply
-      arrives, diffing from the `didOpen` text.
-  - **Encoding:** UTF-16, as every LSP mapping today; `positionEncoding` negotiation is a follow-up.
+      arrives, diffing from the `didOpen` text, without the spawn/trust path.
+  - **Encoding:** UTF-16, the one encoding every server must accept, so positions work with every server and
+    nothing that works today is put at risk. `positionEncoding` negotiation (exact columns on invalid bytes)
+    is a follow-up with both encodings under test.
   - **The server's view:**
     - Diff the `'endofline'`-stripped views, and key the sync on (revision, eol).
     - Snap the span in both the old and the new view to `utf8_chunks` units and out of `\r\n` pairs.
@@ -1841,21 +1845,27 @@ related:
     - `sent` belongs to one (document, client instance) pair. Entries are dropped only when a client is
       removed or replaced; a new spawn bumps `client_gen`, and a stale generation means a `didOpen`.
     - The sync is a no-op while the client does not answer (degraded or ended), so nothing is built for it.
-    - It updates only when a frame was queued or held; a refusal or `Closed` ends sends as today.
+    - It updates when a frame is queued, held, or merged (a snapshot replacement); a refusal or `Closed`
+      ends sends as today.
     - It is dropped when the revision moves while the document is unfocused, and the refocus sends full text.
-  - **Divergence (Q1):** None or absent `textDocumentSync` keeps full text in slice 1, unlike the LSP default
-    and nvim (no `didChange`; `openClose` gates `didOpen`/`didClose`). A parity follow-up covers both.
-  - **Kill-switch:** `RUSE_LSP_SYNC=full` for one release. `didOpen` stays full.
+  - **None or absent `textDocumentSync` (Q1, maintainer decision 2026-12-12):** ruse keeps sending
+    `didOpen`, full-text `didChange` and `didClose`. That works with servers that omit or misdeclare the
+    capability, which is common, and text a server does not use costs the user nothing visible. This is
+    ruse's choice; the LSP spec's default and nvim (which send nothing) are evidence, not authority.
+  - **Kill-switch:** `RUSE_LSP_SYNC=full` for one release (Q3, maintainer decision 2026-12-12), a way back for
+    a user whose server mis-applies ranged changes, with no rebuild and no config change. `didOpen` stays full.
   - **Evidence:** a proptest with an independent LSP position decoder; a scripted-server differential test,
     once Incremental and once Full; a stalled-server test counting full sends by reason; a client-lifetime
     test.
-- **Open questions:** Q1 the None/absent divergence (proposed: keep it, file parity). Q2 (half, on the sent
-  bytes), Q3 (the environment variable) and Q4 (the fixed cap) were answered by the maintainer.
-- **Rollout:** slice 1 #1020 (v0.2.14); slice 2 the 1D hint; slice 3 `positionEncoding`; slice 4 sync-kind and
-  `openClose` parity (issues filed at acceptance).
+- **Decided questions:** Q1-Q4 are maintainer decisions of 2026-12-12: Q1 keep syncing None/absent servers;
+  Q2 full text when the inserted bytes are at least half the new view (a deletion goes ranged); Q3 the
+  environment variable; Q4 the fixed cap. D-085 waits only on acceptance.
+- **Rollout:** slice 1 #1020 (v0.2.14); slice 2 the 1D hint; slice 3 `positionEncoding` (issues filed at
+  acceptance).
 - **Re-evaluate if:** D-083's blocks land (compare blocks by pointer) or its slice 6 gives an edit source;
   D-080 adopts rebase-through-edits; a server misbehaves under ranged sync; #1021's debounce, #963's restart
-  or a remote LSP changes where or for which client changes are built.
+  or a remote LSP changes where or for which client changes are built; a real server misbehaves because ruse
+  syncs a document it declared None or absent for (errors shown to the user, wasted CPU on huge files).
 - Refs: [RFC-0044](../docs/rfc/proposed/RFC-0044-incremental-didchange.md), D-079, D-080, D-083, D-039,
   D-058, RFC-0038, RFC-0039, RFC-0042, F-014, INV-FAIL-BOUNDED, INV-QUERY-SNAPSHOT, INV-TRUST-1, #1020, #783,
   #1015, #1021, #911, #963, #2070.

@@ -15,7 +15,7 @@ summary: >
   (4) the server's view: the `'endofline'` strip, the lossy UTF-8 decode and line breaks, snapped in both the
   old and the new text;
   (5) the lifetime of the held text.
-  It also adds a kill-switch and a stalled-server and differential test. Revision 3, after two independent
+  It also adds a kill-switch and a stalled-server and differential test. Revision 4, after two independent
   reviews.
 audience: [maintainers, contributors, llm-agents]
 status: proposed
@@ -37,7 +37,8 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed; D-085 is open. Revision 3, after two independent reviews
+- **Status:** proposed; D-085 is open, with Q1-Q4 decided by the maintainer (2026-12-12). Revision 4, after
+  two independent reviews and the maintainer's user-first direction
   ([§ Changes since review](#changes-since-review)).
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-12
@@ -47,7 +48,7 @@ related:
 - **Issues:**
   - Closes #1020.
   - Touches #783, #1021, #1015, #911 and #963.
-  - Files two follow-ups at acceptance: `positionEncoding` negotiation, and a sync-kind/`openClose` parity issue.
+  - Files two follow-ups at acceptance: the 1D hint and `positionEncoding` negotiation.
 
 ## Summary
 
@@ -74,7 +75,7 @@ arrives, diffing from the `didOpen` text.
 **A degraded or ended client** gets no sync at all: no text is built for it.
 
 **Full text is still sent when:**
-- the server declares Full, None or nothing (a recorded divergence, see Q1);
+- the server declares Full, None or nothing (ruse's choice for working with more servers, see Q1);
 - the sent span is at least half the new text's bytes;
 - the document holds a lone `\r`;
 - no last-sent text is held;
@@ -143,7 +144,11 @@ one `Arc` clone per sent revision.
 
 ### 2. What other editors do [cited]
 
-Neovim v0.12.7 (the pinned oracle, `spec/parity/upstreams.yaml:82`):
+This is evidence, not authority. Each choice below is argued from what is better for the user: stability,
+fewer surprises, working with more real servers, less latency and memory. nvim's choices and the LSP spec's
+defaults are supporting data.
+
+Neovim v0.12.7 (`spec/parity/upstreams.yaml:82`):
 - **Sync kind.** It normalizes `textDocumentSync` with LSP defaults. When the field is absent it uses
   `{openClose = false, change = None}` (`runtime/lua/vim/lsp/protocol.lua:654-665`).
 - **Gating.** It sends `didChange` by `change`, and `didOpen`/`didClose` only when `openClose` is true.
@@ -156,8 +161,8 @@ Neovim v0.12.7 (the pinned oracle, `spec/parity/upstreams.yaml:82`):
 - **Debounce.** Changes queue per buffer under `debounce_text_changes` (`pending_changes`, `:34`, `:369`).
 - **Encodings.** It advertises `general.positionEncodings = {'utf-8', 'utf-16', 'utf-32'}` (`protocol.lua:347`).
 
-So nvim also holds the previous text. It narrows its diff with an edited line range, which is what this RFC's
-1D hint gives ruse.
+So another mature client also pays for holding the previous text and narrows its diff with an edited range.
+That is evidence that the cost is acceptable in practice, which is what this RFC's A and 1D are judged on.
 
 ### 3. The problem
 
@@ -308,10 +313,12 @@ recommendation, withdrawn).**
     replaced the queued item; 1 full text was built, on the writer, and 0 on the loop. The main loop spent
     142.5 ms in all, 0.03 ms a key, at load average 247. The server received 5.5 MB in 4,744 messages.
   - A variant with 2b's trigger plus deferred full text built 1 full text on the writer and sent 4.3 MB.
-- *D-079:* its coalescing line is amended (D-085). The lane's 32 MiB bound counts a deferred item at the bytes
-  it alone pins. That is 0 while `sent` or the Document holds the same snapshot, and the view size only for a
-  revision nothing else holds. Counting the view size always would refuse a collapse on a file over 32 MiB
-  whenever anything else is queued, and the client would degrade.
+- *D-079:* its coalescing line is amended (D-085). `sent` always equals the deferred item's snapshot (each
+  replacement updates both), so the item is counted as 0 against the lane's 32 MiB bound. It is bounded
+  instead by one pinned snapshot per document. The count is recomputed to the view size only when `sent` is
+  dropped while the item is still queued: the unfocused drop (R5) or `forget_buffer`. Counting the view size
+  always would refuse a collapse on a file over 32 MiB whenever anything else is queued, and the client would
+  degrade.
 - *Request order:* a full `didChange` collapsed to the back of the queue passes requests already queued
   behind the frames it replaced, which was already true of today's coalescing. 2c's in-place replacement also
   puts newer text ahead of requests queued after the item. Both are harmless for edits and positions: every
@@ -332,21 +339,26 @@ recommendation, withdrawn).**
     (`event_loop.rs:682-693`, `frame.rs:643-654`), so without help the server would stay on the `didOpen`
     text until the next key or message.
   - *Fix:* `end_pass` syncs the focused document again when a client became ready during the pass. It
-    already holds the frame's snapshot. The alternative, `wake_ms()` returning `Some(0)` while a ready client
+    already holds the frame's snapshot. The re-sync skips the spawn and trust path, because the client
+    already exists and its file was trusted at `didOpen`. That path is the only one that needs `status`
+    (`sync_focused` takes it for trust notices), which `end_pass` does not have. The alternative, `wake_ms()` returning `Some(0)` while a ready client
     has an unsynced focused document, costs one more pass.
 
 ### Decision 3: position encoding
 
 **3a. UTF-16 only (recommended).**
-- This is today's behaviour. Every mapping counts UTF-16 units, with each ill-formed sequence as one U+FFFD
-  unit (`lsp/model.rs:107-160`).
-- A ranged change needs two columns, each O(line).
+- It works with every server: UTF-16 is the one encoding every server must accept, so no server can get
+  positions it does not understand.
+- It adds no risk to what already works. Every mapping counts UTF-16 units today, with each ill-formed
+  sequence as one U+FFFD unit (`lsp/model.rs:107-160`).
+- A ranged change needs two columns, each O(line), which is too small for a user to notice.
 
-**3b. Negotiate `general.positionEncodings` (`utf-8` first, as nvim does).**
-- UTF-8 columns are byte offsets, so they are cheaper and exact on invalid bytes.
-- But the encoding becomes a per-client parameter of every mapping: diagnostics, hover, goto, every edit kind,
-  completion. One missed site corrupts edits.
-- Planned as a follow-up issue.
+**3b. Negotiate `general.positionEncodings`, `utf-8` first.**
+- *User benefit:* exact columns on lines with invalid bytes, where UTF-16 counting can only approximate, and
+  slightly cheaper column math. nvim advertises utf-8 first, which is evidence that servers handle it.
+- *User risk:* the encoding becomes a per-client parameter of every mapping (diagnostics, hover, goto, every
+  edit kind, completion). One missed site would corrupt edits the user applies.
+- Planned as a follow-up issue, so that risk is taken in a change of its own with both encodings under test.
 
 ### Decision 4: the server's view, in both the old and the new text
 
@@ -443,7 +455,9 @@ Nothing changes for the user except speed: a key on a large file no longer costs
 - the bytes sent.
 
 `RUSE_LSP_SYNC=full`, read at startup, restores today's behaviour for one release (a WARN in `:checkhealth`).
-It is the counterpart of nvim's `flags.allow_incremental_sync = false`.
+It gives a user whose server mis-applies ranged changes a way back that needs no rebuild and no config change,
+named after what it does. nvim's `flags.allow_incremental_sync = false` is evidence that such an escape
+hatch gets used.
 
 ## Reference-level explanation
 
@@ -488,15 +502,16 @@ sent in order, and within a frame trivially.
 ### R3. The client and writer (raw protocol stays in `lsp/`, #1015)
 
 - `initialize`'s result is read for `textDocumentSync`, in the number form or the object form's `change`, into
-  `SyncKind { None, Full, Incremental }` inside `lsp/`. `None` and absent keep full text in slice 1 (Q1, a
-  recorded divergence).
+  `SyncKind { None, Full, Incremental }` inside `lsp/`. `None` and absent keep full text (Q1, ruse's choice).
 - `LspClient::did_change` takes `Change::{Full(snapshot, eol), Range { start, end, text }}` and returns whether
   it was queued. JSON is built in `protocol.rs`; a `Full` change is serialized by the writer thread.
 - Queue items carry their document URI, its open generation and their size. A deferred item's size is the
   bytes it alone pins (§ Decision 2c). A per-(URI, generation) tally answers 2c's cap. A queued `didClose` or
   `didOpen` closes the generation for merging.
 - A deferred item carries a shared lone-`\r` flag (unknown, clear, set) that the writer sets at pop, before it
-  writes the frame.
+  writes the frame. The flag resets to unknown on every snapshot replacement.
+- A deferred item counts 0 against the lane while `sent` holds its snapshot, and its view size once `sent`
+  is dropped (§ Decision 2c).
 
 ### R4. Tests
 
@@ -644,6 +659,9 @@ complementary: a debounced sync diffs across several revisions and sends one cha
 - #1021's debounce, #963's restart or remote LSP (C-AGENT) change when, where or for which client changes are
   built.
 - The `positionEncoding` follow-up lands: the span's columns use the negotiated encoding.
+- A real server is shown to misbehave because ruse syncs a document it declared None or absent for (Q1):
+  errors shown to the user, or wasted CPU on huge files. Then honour the declaration for that server, or for
+  all.
 
 ## Slices
 
@@ -652,28 +670,46 @@ complementary: a debounced sync diffs across several revisions and sends one cha
 | 1 | #1020 | v0.2.14 | R1-R5: sync kind read; `sent` per (document, client) with the unfocused drop; sync keyed on (revision, eol); A with 4b snapping; writer 2c with the deferred full item; 2b-ii; kill-switch; counters; all R4 tests | `spec/PRD.yaml:1079` (F-014 "full-document didChange"); `lsp.md:58-63` (coalescing), `:142` (session sync), `:202` (slice list), `:301` (Later); `health-check.md` (counters, kill-switch WARN); `scheduler.md` (the LSP out-lane rule); D-079 amendment line | closes #1020; touches #783 (its `didClose` drops `sent`, its unfocused sync replaces the drop), #1015, #911, #963 (a restart drops the client's entries) |
 | 2 | to file at acceptance | v0.2.14 or next | 1D: the core's per-revision bounds ring and fold API, read by R2 | `query-and-snapshot.md` (the hint), D-085 rollout | — |
 | 3 | to file at acceptance | next milestone | `general.positionEncodings` negotiation; every mapping parameterized; both encodings under test | `lsp.md`, F-014 | — |
-| 4 | to file at acceptance | next milestone | sync-kind parity: None/absent sends no `didChange`; `openClose` gates `didOpen`/`didClose` (nvim `protocol.lua:654-665`) | `lsp.md`, `parity/neovim.md` | ends Q1's divergence |
 
 #1021 (debounce) is independent. Whichever of #1021 and slice 1 lands second adapts to the held `sent`.
 
 ## Open questions
 
-1. **None or absent `textDocumentSync`.** The LSP spec reads it as "do not sync": no `didChange`. The object
-   form's `openClose` defaults to false. nvim gates `didOpen`/`didClose` on `openClose`
-   (`protocol.lua:654-665`). **Proposed:**
-   - Slice 1 keeps full text for None or absent, because existing tests and fake servers reply
-     `{"capabilities":{}}`.
-   - Record that in D-085 as an explicit divergence from the spec and nvim.
-   - File slice 4 for parity, covering `openClose` too.
-2. **Size metric.** Answered by the maintainer: half, measured once on the sent text's bytes (the inserted span
-   against the new view). An empty insertion goes ranged.
-3. **Kill-switch.** Answered by the maintainer: the environment variable `RUSE_LSP_SYNC=full` for one release,
-   as `RUSE_SCHED=tick`. A per-server config key is a follow-up if a server misbehaves.
-4. **2c's cap.** Answered by the maintainer: fixed at `min(full view, 1 MiB)`, not scaled with the 32 MiB lane
-   bound. The cap bounds the replay work per document (about 4,000 single-key frames), and a full text of
-   1 MiB or less costs about the same to send. Revisit only if the counters show `queued_cap` in practice.
+1. **None or absent `textDocumentSync`.** Maintainer decision (2026-12-12): ruse keeps sending `didOpen`,
+   full-text `didChange` and `didClose` to such a server.
+   - *Why:* it works with servers that omit or misdeclare the capability, which is common in practice. Sending
+     text a server does not use costs the user nothing visible.
+   - *Evidence:* the LSP spec reads None or absent as "do not sync", with `openClose` defaulting to false, and
+     nvim follows it (`protocol.lua:654-665`). This is ruse's choice, made for the user.
+   - *Re-evaluate if* a real server misbehaves because of it (§ Re-evaluation conditions).
+2. **Size metric.** Maintainer decision (2026-12-12): full text when the inserted bytes are at least half the
+   new view, one metric on the sent text's bytes; an empty insertion (delete-all) goes ranged. *Why:* past
+   half, a full replace costs the server about the same to receive and less to apply.
+3. **Kill-switch.** Maintainer decision (2026-12-12): the environment variable `RUSE_LSP_SYNC=full` for one
+   release, as `RUSE_SCHED=tick`. *Why:* a user hit by a server bug gets a way back at once, with no config
+   schema to learn for a temporary switch. A per-server config key is a follow-up if a server misbehaves.
+4. **2c's cap.** Maintainer decision (2026-12-12): fixed at `min(full view, 1 MiB)`, not scaled with the 32 MiB
+   lane bound. *Why:* the cap bounds the replay work per document (about 4,000 single-key frames), and a full
+   text of 1 MiB or less costs about the same to send. Revisit only if the counters show `queued_cap` in
+   practice.
+
+All four are decided; D-085 waits only on acceptance.
 
 ## Changes since review
+
+Revision 4 applies the maintainer's direction of 2026-12-12: user convenience comes first, and nvim and the
+LSP spec are evidence, not authority. Every choice argued from "nvim does" or "the spec default is" is
+restated as a user benefit: § 2's framing, 3a and 3b, the kill-switch, Q1 and the size and cap rationales.
+- Q1 is decided as ruse's choice: keep syncing servers that declare None or nothing. The parity slice became
+  a re-evaluation trigger.
+- Q2-Q4 are recorded as maintainer decisions with their rationale.
+- Nits taken:
+  - lane accounting (0, bounded by the pinned snapshot, recomputed when `sent` drops);
+  - the lone-`\r` flag resets on each replacement;
+  - the `end_pass` re-sync skips the spawn and trust path;
+  - D-085's "Lifetime" drops "only".
+
+### Revision 3
 
 Revision 3 answers the second review of revision 2 (`173a8f0d`), which confirmed the direction, the stall
 probe, the ordering, the versions and the snapshot claims.
