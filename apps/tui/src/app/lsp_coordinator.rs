@@ -379,12 +379,62 @@ impl LspCoordinator {
         });
     }
 
-    /// `:untrust` — take back the session's trust: no language server starts from now on (one already
-    /// running keeps running until it exits).
-    pub(crate) fn revoke_trust(&mut self) {
+    /// `:untrust` — take back the session's trust (#2005): no language server starts from now on, and
+    /// every running one is shut down, as each was started for the working directory whose trust went (a
+    /// server runs workspace code on its own, so refusing its requests alone would not stop it). Its lanes
+    /// on `sched` close, its requests in flight are dropped (their tasks cancelled), and what the
+    /// coordinator holds for it goes: the documents opened to it, its diagnostics, the completion pum, the
+    /// code actions and its stashed server edits. `:trust` starts the servers again. How many servers were
+    /// stopped.
+    pub(crate) fn revoke_trust(&mut self, sched: &mut crate::sched::Scheduler) -> usize {
         self.trusted = false;
         self.trust_notice_shown = false;
+        let docs: Vec<DocumentId> = self.buffer_ids().collect();
+        for id in docs {
+            self.forget_buffer(id);
+        }
         self.file_trust.clear();
+        self.pending.clear();
+        self.pending_server_edits.clear();
+        self.pending_actions = None;
+        self.actions_origin = None;
+        self.hover_panel = None;
+        self.close_completion();
+        let keys: Vec<String> = self.lsp.keys().cloned().collect();
+        for key in &keys {
+            self.tasks.cancel_server(key);
+            sched.close_lsp(key);
+        }
+        // Each client's `Drop` queues `shutdown`/`exit`, ends the server's process group and reaps it.
+        self.lsp.clear();
+        self.lsp_tried.clear();
+        keys.len()
+    }
+
+    /// Why an LSP command on the focused buffer cannot run, and whether the reason is the trust gate
+    /// (INV-TRUST-1): the workspace is not trusted (for a buffer a server would take), the file lies
+    /// outside every trusted root, or the buffer has no language server. A key that otherwise falls through
+    /// still says why when the gate refused it (#2005).
+    fn refusal(&self, ws: &Workspace, files: &Files) -> (&'static str, bool) {
+        let bid = ws.focused_buffer();
+        let has_server = files.get(&bid).is_some_and(|bf| {
+            bf.path
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(lsp::server_for_ext)
+                .is_some()
+        });
+        let outside = files
+            .get(&bid)
+            .and_then(|bf| self.file_trust.get(&bid).map(|t| (bf, t)))
+            .is_some_and(|(bf, (p, ok, _))| *p == bf.path && !ok);
+        if !self.trusted {
+            (UNTRUSTED_NOTICE, has_server)
+        } else if outside {
+            (OUTSIDE_ROOT_NOTICE, true)
+        } else {
+            ("no language server for this buffer", false)
+        }
     }
 
     /// Install the language-server environment policy (`lsp.env.*`, read at startup; both keys are locked,
@@ -489,7 +539,11 @@ impl LspCoordinator {
     }
 
     /// The `(server key, uri)` for the FOCUSED buffer, if it is backed by a spawned+opened language server.
+    /// `None` while the workspace is untrusted, whatever is still recorded (INV-TRUST-1, #2005).
     fn focused_server(&self, ws: &Workspace, files: &Files) -> Option<(&'static str, String)> {
+        if !self.trusted {
+            return None;
+        }
         let bid = ws.focused_buffer();
         let key = files
             .get(&bid)?
@@ -2889,5 +2943,120 @@ mod tests {
             2,
             "a degraded server's lanes stay open"
         );
+    }
+
+    /// #2005: `:untrust` shuts down the servers already running (each was started for the working
+    /// directory whose trust went): their process is ended and reaped, their lanes close, their requests
+    /// in flight and the documents opened to them are dropped. After it, hover (`K`), goto (`<C-]>`),
+    /// `:rename`, `:codeaction` and a listed code action's command send nothing to any server, and each
+    /// says why. `:trust` lets the server start again.
+    #[cfg(unix)]
+    #[test]
+    fn untrust_stops_the_servers_and_every_request_says_why() {
+        let dir = crate::TestDir::new("lsp-untrust");
+        let seen = dir.join("seen");
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let rev = ws.focused().doc.revision();
+        let mut files = Files::new();
+        files.insert(
+            doc,
+            crate::app::dispatch::BufferFile {
+                path: PathBuf::from("/nonexistent-ruse-untrust/src/main.rs"),
+                fmt: Default::default(),
+                read_only: false,
+                reloads: 0,
+                large: false,
+                swapfile: true,
+            },
+        );
+        let bytes = ws.focused().doc.bytes().to_vec();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-untrust"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
+        // The server records what it is sent; it ends at EOF on its stdin, so it cannot outlive the
+        // test process (#2311).
+        let script = format!("exec cat >'{}'", seen.display());
+        fake_server(&mut c, &mut sched, &script, doc, rev);
+        let pid = libc::pid_t::try_from(c.lsp["rust-analyzer"].pid()).expect("a pid");
+        let read = || std::fs::read_to_string(&seen).unwrap_or_default();
+
+        // While trusted, `K` reaches the server (the recording works).
+        let k = KeyEvent::from(KeyCode::Char('K'));
+        let mut status = Status::default();
+        assert!(c.on_normal_key(k, true, &ws, &files, &bytes, &mut status));
+        assert_eq!(c.pending.len(), 1);
+        let begun = std::time::Instant::now();
+        while !read().contains("textDocument/hover") {
+            assert!(
+                begun.elapsed() < std::time::Duration::from_secs(30),
+                "the hover never reached the server"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+
+        // `:untrust`: the server is shut down and reaped, its lanes and its request go.
+        assert_eq!(c.revoke_trust(&mut sched), 1);
+        assert!(c.lsp.is_empty() && c.lsp_tried.is_empty() && c.lsp_docs.is_empty());
+        assert!(!crate::lsp::process::is_live(pid), "the server was ended");
+        assert!(crate::reap::peek(pid).is_err(), "the server was reaped");
+        assert!(sched.lanes().is_empty(), "its lanes closed");
+        assert!(c.pending.is_empty());
+        assert_eq!(c.tasks().running().count(), 0);
+
+        // Every LSP command is refused with the reason, and opens no request.
+        let ctrl_bracket =
+            KeyEvent::new(KeyCode::Char(']'), crossterm::event::KeyModifiers::CONTROL);
+        for key in [k, ctrl_bracket] {
+            let mut status = Status::default();
+            assert!(
+                c.on_normal_key(key, true, &ws, &files, &bytes, &mut status),
+                "the key is taken, not passed on"
+            );
+            assert!(status.contains("untrusted"), "{status}");
+        }
+        for ex in [
+            Ex::Rename("y".into()),
+            Ex::CodeAction,
+            Ex::Format,
+            Ex::References,
+        ] {
+            let mut status = Status::default();
+            assert!(c.on_ex(&ex, &ws, &files, &bytes, &mut status));
+            assert!(status.contains("untrusted"), "{ex:?}: {status}");
+        }
+        // A code action listed before `:untrust` and picked after it runs no server command.
+        let action = lsp::protocol::CodeAction {
+            title: "Fix".into(),
+            edit: Vec::new(),
+            command: Some(("fix.it".into(), Vec::new())),
+        };
+        let mut status = Status::default();
+        let mut recorded = Vec::new();
+        c.apply_code_action(
+            &action,
+            &mut ws,
+            &mut files,
+            &mut Highlighters::new(),
+            &mut status,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+        );
+        assert!(status.contains("untrusted"), "{status}");
+        assert!(c.pending.is_empty() && c.tasks().running().count() == 0);
+        let sent = read();
+        for method in [
+            "textDocument/definition",
+            "textDocument/rename",
+            "textDocument/codeAction",
+            "textDocument/formatting",
+            "textDocument/references",
+            "workspace/executeCommand",
+        ] {
+            assert!(!sent.contains(method), "{method} reached the server");
+        }
+
+        // `:trust` lets the server start again (its key is no longer marked as tried).
+        let mut status = Status::default();
+        c.grant_trust(&mut status);
+        assert!(c.trusted && c.lsp_tried.is_empty());
     }
 }

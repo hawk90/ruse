@@ -241,7 +241,8 @@ The loader (#614, `apps/tui/src/trust.rs`, `apps/tui/src/config.rs`) settles the
   absolute root path, as in Helix, and the directory is mode 0700. Nothing is written under the repository.
 - **Commands** — `:trust` grants the session's language-server trust (D-058, unchanged), writes the record,
   and reloads the config so the workspace layer applies at once. `:untrust` (nvim spelling:
-  `:trust ++remove`) deletes the record, takes back the session grant, and reloads. A value that came from the
+  `:trust ++remove`) deletes the record, takes back the session grant (shutting down the running language
+  servers, #2005), and reloads. A value that came from the
   workspace goes back to the layer below, or to the default. Options typed with `:set` keep their values.
 - **Links** — the loader reads `.ruse/config.toml` only as a regular file inside a real `.ruse/` directory.
   A symbolic link at either place quarantines the layer, so nothing outside the hashed set can load.

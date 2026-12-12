@@ -6,11 +6,14 @@ use ruse_core::{DocumentId, Workspace};
 
 use super::{LspCoordinator, LspKind};
 use crate::app::dispatch::{is_ctrl, Files};
+use crate::app::messages::Status;
 use crate::lsp::{self, Diag};
 
 impl LspCoordinator {
     /// `K` = hover, `<C-]>` = goto-definition (Normal, when the focused buffer has a live server). Returns
-    /// whether the key was consumed (both keys fall through when there is no server).
+    /// whether the key was consumed: both keys fall through when there is no server, except when the trust
+    /// gate keeps one from the buffer (an untrusted workspace, a file outside the trusted roots), where they
+    /// say so on `status` and send nothing (#2005).
     pub(crate) fn on_normal_key(
         &mut self,
         key: KeyEvent,
@@ -18,6 +21,7 @@ impl LspCoordinator {
         ws: &Workspace,
         files: &Files,
         snapshot: &[u8],
+        status: &mut Status,
     ) -> bool {
         // `K` only unmodified (SHIFT aside); `<C-]>` in either encoding (a legacy terminal sends `CTRL-5`).
         let k = matches!(key.code, KeyCode::Char('K')) && !crate::input::is_chord(key);
@@ -43,7 +47,11 @@ impl LspCoordinator {
             );
             return true;
         }
-        false
+        let (why, gated) = self.refusal(ws, files);
+        if gated {
+            status.warn(why.to_string());
+        }
+        gated
     }
 
     /// Any key dismisses a shown hover panel (a fresh `K` re-populates it after its response).

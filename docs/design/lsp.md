@@ -125,6 +125,26 @@ say the same, and no server sees it until its root is listed. The check is cache
 cleared when the trust decision changes. `:trust` still trusts the working directory only; trusting another
 root from inside the session is the per-root trust of #1010.
 
+Revoking trust stops the servers (#2005). `:untrust` takes back the session grant and shuts down every running
+server: each was started with the working directory as `rootUri`, so each lost its trust with it. The client's
+`Drop` runs the normal teardown (queue `shutdown`/`exit`, end the process group, reap; see `process.rs` below),
+the server's scheduler lanes close, its requests in flight are dropped and their tasks cancelled, and what the
+coordinator kept for it goes: the documents opened to it, its diagnostics, the completion pum, the listed code
+actions and stashed server `workspace/applyEdit`s. The status says how many servers stopped. From then on no
+request reaches a server: `K`, `<C-]>`, `<C-x><C-o>`, `:fmt`, `:rename`, `:references`, `:codeaction` and a
+code action picked from a list made before `:untrust` each show the untrusted notice and send nothing
+(`focused_server` is `None` while untrusted). `K` and `<C-]>` otherwise fall through when a buffer has no
+server; under the trust gate (an untrusted workspace, or a file outside the trusted roots) they are taken and
+say why. `:trust` starts the servers again on the next focus of a code buffer, each with a fresh `didOpen`.
+
+Shutting down was chosen over gating each request. A language server runs workspace code on its own, without
+being asked (rust-analyzer re-runs `build.rs` and proc-macros when files change), so refusing requests would
+leave that code running under a revoked grant; stopping the server is the only state equal to never having
+trusted the workspace, which is what INV-TRUST-1 promises. It also needs no check at each request site, so a
+request path added later cannot miss the gate. The cost is that the servers' state (indexes, caches) is lost
+and rebuilt on `:trust`; trust changes are rare and user-initiated. The teardown is synchronous and bounded
+as at quit (at most about 300 ms per server that ignores `exit`: the exit, `SIGTERM` and reader graces).
+
 This gate is root-bound. The workspace *config* layer is additionally content-bound (D-062): the user-side
 trust record also holds a hash of the workspace's `.ruse/` contents, and if they change after the grant the
 workspace config is stale and not loaded until the user re-confirms
