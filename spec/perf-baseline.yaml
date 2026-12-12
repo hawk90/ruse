@@ -284,8 +284,14 @@ benches:
                                     # 1_yes/100x400 16.7/19.7 ms, 3_yes/100x400 16.5/19.8 ms; p99 spread
                                     # 18.0-18.2, 18.1-38.4, 19.7, 19.8-19.9 ms. The same runs' `_tick` p99s:
                                     # 1_yes_tick 18.0-39.1 / 19.6-19.8 ms, 3_yes_tick 53-66 / 58-75 ms
-                                    # (50x200 / 100x400). The p99 past 16 ms is the pass
-                                    # structure (#2237: a key waits the rest of a pass plus a whole pass), not #2205's.
+                                    # (50x200 / 100x400). The p99 past 16 ms was the pass
+                                    # structure (a key waited the rest of a pass plus a whole pass), not #2205's.
+                                    # ALL VALUES BELOW ARE PRE-#2237 (waker p99 18.0-19.8 ms). #2237 (D-079
+                                    # amended: ready input ends the ingest; one step after a typed key) is
+                                    # implemented but NOT re-measured here: the machine's load was 25-220
+                                    # throughout. The re-measure with both rules is pending under #2237, which
+                                    # stays open until it lands (the prototype measured p99 2.5-10 ms, RFC-0038
+                                    # § Amendments). `ruse bench --check` warns only on a case slower than these.
                                     # `_tick` is the RUSE_SCHED=tick kill-switch. The terminals were left
                                     # through Terminal-Normal, so each frame also refreshes their 10,000-line
                                     # snapshot: with 'scrollback' 1, 1_yes_tick/50x200 p99 was 16.6 ms, not 48.

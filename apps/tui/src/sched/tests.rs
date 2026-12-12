@@ -161,6 +161,12 @@ fn a_typed_key_pass_feeds_one_step() {
         one_step: true,
         on_input: false,
     };
+    assert_eq!(
+        cut_pass(&mut s, cut, SLICE),
+        80,
+        "unarmed (headless): the rule does not apply"
+    );
+    s.arm(source(false).0);
     assert_eq!(cut_pass(&mut s, cut, Duration::ZERO), 1);
     assert_eq!(s.wait_hint([]), Some(Duration::ZERO), "output still queued");
     assert_eq!(

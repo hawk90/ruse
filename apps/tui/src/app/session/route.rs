@@ -127,7 +127,8 @@ impl Session {
             }
         }
         // A replay that starts (a typed `@q`) clears the typed-key mark: its first painted pass keeps the
-        // full budget (RFC-0038's #2237 amendment, rule 2).
+        // full budget (RFC-0038's #2237 amendment, rule 2). A replay flushed within this same key (its
+        // first command failed) started too, so that key loses its one-step pass, on purpose.
         if !replayed_before && self.macros.replay_pending() {
             self.typed_pass = false;
         }

@@ -23,9 +23,18 @@ impl Session {
         }
     }
 
+    /// Arm the scheduler (the loop's event source exists): a wake may signal it, and an ingest asks
+    /// whether input is ready, the CTRL-C check's read-ahead first, then `tty` (RFC-0038's #2237
+    /// amendment, rule 1).
+    pub(crate) fn arm_scheduler(&mut self, tty: fn() -> bool) {
+        self.sched
+            .arm(Box::new(move || crate::breakcheck::input_ready(tty)));
+    }
+
     /// The [`crate::sched::Cut`] for this pass's ingest, taking the typed-key mark (rule 2). Neither rule
     /// applies while a replay is pending: its painted passes keep the full budget, and the input the
-    /// CTRL-C check read ahead waits for the replay to end anyway.
+    /// CTRL-C check read ahead waits for the replay to end anyway. Neither applies to an unarmed
+    /// scheduler either (a headless session): [`crate::sched::Scheduler::ingest_cut`] checks that.
     pub(super) fn take_cut(&mut self) -> crate::sched::Cut {
         let typed = std::mem::take(&mut self.typed_pass);
         let replaying = self.replaying();

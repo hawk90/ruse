@@ -196,7 +196,7 @@ fn run_frames(
 ) -> io::Result<()> {
     // crossterm's event source exists (`run` polled it first), so a scheduler wake, a self-sent SIGWINCH,
     // now reaches a blocked key read as a resize event (RFC-0038), and ready input ends an ingest (#2237).
-    s.sched.arm(Box::new(crate::breakcheck::input_ready));
+    s.arm_scheduler(crate::breakcheck::tty_ready);
     while !s.ed.quit {
         // SIGTERM / SIGHUP (#857): end the session; the caller journals every modified buffer and the
         // guard restores the terminal. The handler's wake-up lands here via a resize event.
@@ -805,7 +805,11 @@ mod tests {
             "the replay that started cleared the typed `a`'s mark, and a replayed key sets none"
         );
 
-        s.mark_typed(None);
+        crate::breakcheck::push(Event::Paste("pasted".into()));
+        assert!(
+            next_key(&mut s, &frame).unwrap().is_none(),
+            "a paste is no key"
+        );
         assert!(s.take_cut().one_step, "a bracketed paste marks too");
     }
 
@@ -829,5 +833,52 @@ mod tests {
             "the replay's pass: no cut but the budget"
         );
         assert!(crate::breakcheck::pop().is_some());
+    }
+
+    /// #2237, wired end to end: the session's own ingest pass (`ingest_pass`), on a terminal lane holding
+    /// one 1 MiB chunk, armed as the loop arms it with the terminal stubbed out. The budget is lifted, so
+    /// only the rules end a pass; the counts are of fed bytes, never of time.
+    #[cfg(unix)]
+    #[test]
+    fn the_session_ingest_feeds_one_step_after_a_typed_key_and_stops_on_ready_input() {
+        use crate::term_buffer::DRAIN_SLICE;
+        const CHUNK: usize = 1 << 20;
+        let dir = crate::TestDir::new("typed-ingest");
+        let mut s = session(&dir);
+        s.sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let pump = s.sched.pump();
+        let Ok(mut term) = crate::term_buffer::Terminal::spawn(&["/bin/cat"], 24, 80, pump.clone())
+        else {
+            return; // no PTY available (sandbox) — nothing to assert
+        };
+        let tx = term.feed_from_test();
+        let id = s.ed.ws.focused_buffer();
+        s.terminals.insert(id, term);
+        s.sched.register_pty(id, &pump);
+        s.sched.set_budget(std::time::Duration::MAX);
+        s.arm_scheduler(|| false);
+        tx.send(vec![b'y'; CHUNK]).unwrap();
+        let frame = s.pre_frame(80, 24);
+        let fed = |s: &Session| s.terminals[&id].fed_of_chunk();
+
+        // A typed key: the next pass feeds one step.
+        s.meta_tail = Some(key('l', KeyEventKind::Press));
+        next_key(&mut s, &frame).unwrap().expect("the queued key");
+        s.ingest_pass(&frame.doc, &[]);
+        assert_eq!(fed(&s), DRAIN_SLICE, "one step after a typed key");
+
+        // Input the CTRL-C check read ahead ends the next pass after a step, long before the chunk ends.
+        crate::breakcheck::push(Event::Key(key('x', KeyEventKind::Press)));
+        s.ingest_pass(&frame.doc, &[]);
+        let cut = fed(&s);
+        assert!(
+            cut > DRAIN_SLICE && cut < CHUNK,
+            "ready input cut the pass at {cut}"
+        );
+        assert!(crate::breakcheck::pop().is_some());
+
+        // No input and no typed key: the pass feeds the rest.
+        s.ingest_pass(&frame.doc, &[]);
+        assert_eq!(fed(&s), CHUNK, "nothing cut this pass");
     }
 }

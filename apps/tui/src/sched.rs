@@ -8,7 +8,7 @@
 //! **Waking (normative order, RFC-0038, amended by #2220).** A pump (1) sends into its lane, then (2) calls
 //! [`Pump::wake`], which sets the shared `pending` flag and then signals only if it takes the loop's
 //! `sleeping` flag (a swap to false that finds it true). The loop (a) clears `pending`, then (b) drains
-//! ([`Scheduler::ingest`]); before it waits for a key it (c) sets `sleeping`, then reads `pending`: if output
+//! ([`Scheduler::ingest_cut`]); before it waits for a key it (c) sets `sleeping`, then reads `pending`: if output
 //! is already pending it takes `sleeping` back and does not block ([`Scheduler::sleep`]); after the wait it
 //! (d) clears `sleeping` ([`Scheduler::woke`]). (2) and (c) are a store then a load on the two flags, all
 //! `SeqCst`, so at least one side sees the other's store: either the pump finds `sleeping` set and signals,
@@ -71,7 +71,8 @@ pub(crate) type InputReady = Box<dyn FnMut() -> bool + Send>;
 /// § Amendments, #2237). [`Mode::Wake`] only; the default cuts nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Cut {
-    /// Rule 2: the pass after a typed key ingests one step (one PTY slice or one LSP message).
+    /// Rule 2: the pass after a typed key ingests one step (one PTY slice or one LSP message), once
+    /// [`Scheduler::arm`] ran.
     pub(crate) one_step: bool,
     /// Rule 1: ready input ends the ingest after at least one step, checked at most every
     /// [`INPUT_CHECK`], and only once [`Scheduler::arm`] gave the source. The caller clears it while a
@@ -259,7 +260,7 @@ impl std::fmt::Display for LaneKey {
 /// Which way a lane's data flows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Dir {
-    /// Producer → loop: drained within [`BUDGET`] by [`Scheduler::ingest`].
+    /// Producer → loop: drained within [`BUDGET`] by [`Scheduler::ingest_cut`].
     Ingest,
     /// Loop → producer (keys for a child): queued by the loop, written by the pump; never drained here.
     Egress,
@@ -609,7 +610,8 @@ impl Scheduler {
     /// cursor, feeding each one slice at a time through `feed` until it runs dry or the pass is cut.
     /// `elapsed` is the time since the pass began. Between slices, after the first (always fed, so a
     /// flood still progresses), the pass ends when (RFC-0038 § Amendments, #2237):
-    /// - `cut.one_step` is set: the pass after a typed key ingests one step (rule 2);
+    /// - `cut.one_step` is set and the scheduler is [armed](Scheduler::arm): the pass after a typed key
+    ///   ingests one step (rule 2);
     /// - the shared budget is spent;
     /// - `cut.on_input` is set, the scheduler is [armed](Scheduler::arm), and its source reports ready
     ///   input, asked at most once per [`INPUT_CHECK`] of ingest (rule 1).
@@ -637,7 +639,10 @@ impl Scheduler {
         let start = self.cursor % n;
         self.cursor = (start + 1) % n;
         let budget = self.budget;
-        let mut input = if cut.on_input && self.waker.0.armed.load(Ordering::Acquire) {
+        // Both rules apply only once the loop armed the scheduler (RFC-0038 § Amendments, #2237).
+        let armed = self.waker.0.armed.load(Ordering::Acquire);
+        let one_step = cut.one_step && armed;
+        let mut input = if cut.on_input && armed {
             self.input.as_mut()
         } else {
             None
@@ -646,7 +651,7 @@ impl Scheduler {
         let mut fed = false;
         for key in keys[start..].iter().chain(&keys[..start]) {
             loop {
-                if fed && (cut.one_step || spent(elapsed(), budget, &mut checked, &mut input)) {
+                if fed && (one_step || spent(elapsed(), budget, &mut checked, &mut input)) {
                     // The next pass comes at once (`wait_hint` is zero, and `sleep` sees the flag), so the
                     // loop does not sleep and no pump signals it.
                     self.backlog = true;

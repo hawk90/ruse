@@ -506,7 +506,7 @@ impl Session {
     /// pending PTY output into the VT grids and the servers' messages (diagnostics + response dispatch),
     /// within the shared budget, so they paint this frame; deferred edits/refs are applied after render.
     /// Last, the worker pool's results (slice 3), in `seq` order.
-    fn ingest_pass(&mut self, doc: &ruse_core::DocumentSnapshot, rects: &[Rect]) {
+    pub(super) fn ingest_pass(&mut self, doc: &ruse_core::DocumentSnapshot, rects: &[Rect]) {
         #[cfg(unix)]
         resize_terminals(&mut self.terminals, &self.ed.ws, rects);
         #[cfg(not(unix))]

@@ -534,7 +534,9 @@ cancelled" half of INV-SCHED-1.
   `an_unarmed_or_replaying_ingest_never_polls_and_keeps_the_budget`; `session/event_loop.rs`
   `a_typed_key_marks_one_step_and_a_release_or_replayed_key_does_not` (a replay that starts clears the mark,
   a bracketed paste sets it) and `a_replay_clears_the_mark_and_keeps_the_full_budget` (with input the CTRL-C
-  check read ahead). The latency gate above covers both rules.
+  check read ahead), and `the_session_ingest_feeds_one_step_after_a_typed_key_and_stops_on_ready_input` (the
+  session's own ingest pass on a terminal lane, armed as the loop arms it). The latency gate above covers
+  both rules.
 
 ## Side effects and mitigations
 
