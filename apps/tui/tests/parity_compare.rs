@@ -10,7 +10,7 @@
 //! captured by `tools/parity/oracle.py`. Run with `-- --nocapture` to see the tally.
 
 use ruse_core::{BytePos, Command, Mode, SelectKind};
-use ruse_tui::headless::Headless;
+use ruse_tui::headless::{Headless, Profile};
 use serde_json::{json, Value};
 
 mod parity_ratchet;
@@ -28,18 +28,30 @@ mod parity_ratchet;
 ///
 /// A `bytes` fixture (#1232) spells each byte of its lines as one Latin-1 char, so a line can hold bytes
 /// that are not UTF-8 ([`latin1_bytes`]); its text and registers are read back the same way.
+///
+/// A `disk` fixture (#2187) visits a file that holds its lines, in a scratch directory of its own, so `:e!`
+/// and `:b N` after `:bd` read it again, as the oracle's run does; the directory goes after the keys.
 fn drive_ruse(
     lines: &[String],
     keys: &str,
     file: Option<&str>,
+    disk: Option<&str>,
     raw: bool,
     setup: &str,
 ) -> Headless {
     let text = ruse_input(lines);
-    let h = match file {
+    let mut scratch = None;
+    let h = match (file, disk) {
         _ if raw => Headless::vim_bytes(&latin1_bytes(&text)),
-        Some(file) => Headless::vim_named(&text, file),
-        None => Headless::vim(&text),
+        (_, Some(disk)) => {
+            let dir = scratch_dir();
+            let path = dir.join(disk);
+            std::fs::write(&path, &text).expect("the fixture's file");
+            scratch = Some(dir);
+            Headless::visiting(Profile::Vim, &path)
+        }
+        (Some(file), None) => Headless::vim_named(&text, file),
+        (None, None) => Headless::vim(&text),
     };
     let mut h = h.vanilla_search_case();
     // A page fixture captured with `laststatus=0` has nvim's 23-row window: ruse's `'cmdheight'` 0 has the
@@ -48,7 +60,21 @@ fn drive_ruse(
         h = h.with_cmdheight(0);
     }
     h.keys(keys);
+    // The keys ran to the end, and no observable reads the file again.
+    if let Some(dir) = scratch {
+        let _ = std::fs::remove_dir_all(dir);
+    }
     h
+}
+
+/// A new scratch directory under the system's temporary one, for a `disk` fixture's file: each run makes
+/// its own, so concurrent runs never share a file.
+fn scratch_dir() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("ruse-parity-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    dir
 }
 
 /// Whether the fixture opens as a terminated buffer (see [`drive_ruse`]): every fixture with a line does.
@@ -224,7 +250,14 @@ fn fixture_diffs(fx: &Value) -> Vec<String> {
 
     let raw = fx["bytes"].as_bool().unwrap_or(false);
     let setup = fx["setup"].as_str().unwrap_or_default();
-    let mut h = drive_ruse(&lines, keys, fx["file"].as_str(), raw, setup);
+    let mut h = drive_ruse(
+        &lines,
+        keys,
+        fx["file"].as_str(),
+        fx["disk"].as_str(),
+        raw,
+        setup,
+    );
 
     // ruse observables.
     let r_text = ruse_text(&h, terminated(&lines), raw);

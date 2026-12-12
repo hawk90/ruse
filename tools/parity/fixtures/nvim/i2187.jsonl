@@ -1,0 +1,28 @@
+# #2187 (RFC-0040 follow-ups, D-081): `:e!` under 'undoreload', and `:bdelete`/`:bunload` keeping the buffer
+# number. Each fixture edits a file that holds its lines (`disk`), so `:e!` and `:b N` read it again.
+# nvim's do_ecmd saves the whole buffer for undo before the re-read when the buffer has at most 'undoreload'
+# lines (default 10000; negative: always; 0: never), so `u` brings back the discarded text, and the reload is
+# a step even when the text read is the same; past 'undoreload' the history goes. The cursor keeps its line
+# and, under 'nostartofline', its column. `u` puts the cursor on the first line the reload changed, at the
+# column it had there.
+# Probed with nvim v0.13.0 (not the pin, #2208) through this harness's `run_neovim`:
+#   e_bang_undo text ["one","hree"] cursor [2,0], undo walk ["one","three"], ["one","two","three"]
+#   e_bang_undo_redo ["one","two","three"] [2,0]; e_bang_undo_twice ["one","three"] [2,0]
+#   e_bang_undo_first_changed_line ["one","wo","three"] [2,0]; e_bang_undo_cursor_column ["one","two","thee"] [3,2]
+#   e_bang_keeps_cursor ["one","two","three"] [3,2]; undoreload 0 and 1: ["one","two","three"] [2,0];
+#   undoreload 2 and -1: ["one","hree"] [2,0]; e_bang_same_text_then_u ["ne","two","three"] [1,0]
+#   bd_then_b ["one","two","three"] [1,0] and bunload_then_b ["one","two","three"] [2,1], no error (ruse: E86 and
+#   E492; `:bd` keeping the number needs the unloaded state, which D-081 leaves to its own design).
+{"name": "i2187_e_bang_undo", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": "jddx:e!<CR>u", "observe": ["undo"]}
+{"name": "i2187_e_bang_undo_redo", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": "jddx:e!<CR>u<C-r>"}
+{"name": "i2187_e_bang_undo_twice", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": "jddx:e!<CR>uu"}
+{"name": "i2187_e_bang_undo_first_changed_line", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": "jxjll:e!<CR>u"}
+{"name": "i2187_e_bang_undo_cursor_column", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": "jjllx:e!<CR>u"}
+{"name": "i2187_e_bang_keeps_cursor", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": "jjllx:e!<CR>"}
+{"name": "i2187_e_bang_undoreload_zero", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": ":set ur=0<CR>jddx:e!<CR>u"}
+{"name": "i2187_e_bang_undoreload_at_line_count", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": ":set ur=2<CR>jddx:e!<CR>u"}
+{"name": "i2187_e_bang_undoreload_below_line_count", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": ":set ur=1<CR>jddx:e!<CR>u"}
+{"name": "i2187_e_bang_undoreload_negative", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": ":set ur=-1<CR>jddx:e!<CR>u"}
+{"name": "i2187_e_bang_same_text_then_u", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": "x:w<CR>:e!<CR>u"}
+{"name": "i2187_bd_then_b", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": "jl:enew<CR>:b1<CR>:bd<CR>:b1<CR>"}
+{"name": "i2187_bunload_then_b", "lines": ["one", "two", "three"], "disk": "f.txt", "keys": "jl:enew<CR>:b1<CR>:bun<CR>:b1<CR>"}
