@@ -117,6 +117,7 @@ impl LspCoordinator {
         for client in self.lsp.values_mut() {
             client.check_exit();
         }
+        self.report_crashes(status);
         // Before the ingest: a command past its deadline no longer solicits an edit (#2010).
         self.expire(Instant::now(), status);
         LspPass {
@@ -144,6 +145,7 @@ impl LspCoordinator {
             return;
         };
         let ended = client.ended();
+        let reason = client.silent_reason();
         if client.answers() || ended && !client.settled() {
             return; // an ended server's last bytes may still be in the pipe: wait for EOF (or the grace)
         }
@@ -158,12 +160,9 @@ impl LspCoordinator {
                 pass.closing.push(key.to_string());
             }
         }
-        let reason = if ended {
-            "language server exited"
-        } else {
-            "language server stopped reading its input"
-        };
         self.fail_requests(key, reason, status);
+        // The last poll may have been the one that saw the exit.
+        self.report_crashes(status);
     }
 
     /// Retire every request whose deadline ([`LspKind::deadline`]) is not after `now`, unanswered (#2010):
@@ -275,10 +274,13 @@ impl LspCoordinator {
         for key in stopped {
             self.retire(ws, &key, pass, status);
         }
+        // The polls above may have seen an exit.
+        self.report_crashes(status);
     }
 
     /// How long the loop may wait before an exited server whose stdout is still open must be retired
-    /// anyway (`LspClient::grace_left`, #2213), or a pending request reaches its deadline (#2010), in ms:
+    /// anyway (`LspClient::grace_left`, #2213), a pending request reaches its deadline (#2010), or a server
+    /// whose stdout ended is looked at again for its exit (`LspClient::exit_poll`, #773), in ms:
     /// `Session::poll_ms`'s timer for them.
     pub(crate) fn wake_ms(&self) -> Option<u64> {
         let now = Instant::now();
@@ -287,11 +289,13 @@ impl LspCoordinator {
             .values()
             .filter_map(|p| p.deadline)
             .map(|d| d.saturating_duration_since(now));
+        let exits = self.lsp.values().filter_map(LspClient::exit_poll);
         let left = self
             .lsp
             .values()
             .filter_map(LspClient::grace_left)
             .chain(deadlines)
+            .chain(exits)
             .min()?;
         // Round up: a timer that fires before the grace or the deadline has run out finds nothing due
         // and costs another pass.
@@ -478,6 +482,18 @@ impl LspCoordinator {
         drained: &mut Drained,
     ) {
         let (_, focused_path) = focus;
+        // A server that refused `initialize` never becomes ready: say so once (it answers it once, #773).
+        if let Some(error) = polled.init_error {
+            let rpc_code = error.get("code").and_then(Value::as_i64);
+            let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+            let code = crate::codes::LSP_REQUEST_FAILED;
+            crate::log::lsp_request_failed(key, "lsp.initialize", rpc_code, Some(code));
+            status.give_logged(Msg::coded(
+                Kind::Error,
+                format!("language server {key} failed to initialize: {message}"),
+                code,
+            ));
+        }
         for p in polled.diagnostics {
             if focused_path.is_some() && lsp::uri_to_path(&p.uri).as_deref() == focused_path {
                 drained.publishes.push(p.params);
@@ -518,15 +534,61 @@ impl LspCoordinator {
         self.close_solicits(key);
     }
 
-    /// Retire the request an error reply answers. A failed command the user ran is reported; other
-    /// failed requests end quietly (their feature shows nothing).
+    /// Retire the request an error reply answers (or one its server can no longer answer, `fail_requests`)
+    /// and report it ([`LspCoordinator::report_failure`]).
     fn on_error(&mut self, key: &str, rid: i64, error: &Value, status: &mut Status) {
         let Some(Pending { kind, .. }) = self.pending.remove(&(key.to_string(), rid)) else {
             return;
         };
-        if matches!(kind, LspKind::ExecuteCommand) {
-            let message = error.get("message").and_then(Value::as_str).unwrap_or("");
-            status.error(format!("command failed: {message}"));
+        let rpc_code = error.get("code").and_then(Value::as_i64);
+        let message = error.get("message").and_then(Value::as_str).unwrap_or("");
+        self.report_failure(key, kind, rpc_code, message, status);
+    }
+
+    /// Report that a request of `kind` to server `key` failed with `message` (#773, RFC-0041 slice 2): a
+    /// request the user made is shown as `{label} failed: {message}`, an error with code
+    /// `lsp.request_failed`, and logged once as `lsp.request_failed` with its JSON-RPC `rpc_code` (`None`
+    /// when the server can no longer answer). One the user did not make by itself (completion, resolve)
+    /// is not shown, and its kind is logged the first time only, so a failing server cannot flood the
+    /// message line or the log.
+    pub(super) fn report_failure(
+        &mut self,
+        key: &str,
+        kind: LspKind,
+        rpc_code: Option<i64>,
+        message: &str,
+        status: &mut Status,
+    ) {
+        let Some(label) = kind.label() else {
+            if self.quiet_failures.insert(kind.consumer()) {
+                crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, None);
+            }
+            return;
+        };
+        let code = crate::codes::LSP_REQUEST_FAILED;
+        crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, Some(code));
+        let text = match (message, rpc_code) {
+            ("", Some(n)) => format!("{label} failed: error {n}"),
+            ("", None) => format!("{label} failed"),
+            (m, _) => format!("{label} failed: {m}"),
+        };
+        status.give_logged(Msg::coded(Kind::Error, text, code));
+    }
+
+    /// Tell the user once about each server that crashed (#773, RFC-0041 N10): `language server {key}
+    /// quit with exit code {code} and signal {signal}`, a warning with code `lsp.server_crashed` (its
+    /// `lsp.exited` log event carries the code). A clean exit or SIGTERM is not shown
+    /// (`lsp::client::is_crash`). The server is not restarted (#963).
+    pub(super) fn report_crashes(&mut self, status: &mut Status) {
+        for (key, client) in self.lsp.iter_mut() {
+            if let Some(exit) = client.take_crash() {
+                let (code, signal) = lsp::client::exit_parts(exit);
+                status.give_logged(Msg::coded(
+                    Kind::Warning,
+                    format!("language server {key} quit with exit code {code} and signal {signal}"),
+                    crate::codes::LSP_SERVER_CRASHED,
+                ));
+            }
         }
     }
 

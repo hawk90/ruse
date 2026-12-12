@@ -77,8 +77,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   dropped (an orphan). A refused message marks the client degraded
   (logged once as `degrade` `component=lsp reason=write_queue_full`) and nothing more is sent to that server
   for the session: `LspClient::request` returns `None` (no pending entry, no task, #2248), and the requests
-  already in flight are failed on the next pass as an error reply would fail them (a command the user ran
-  reports `command failed`, #2213). `Drop` only queues `shutdown`/`exit` and closes the queue (the thread
+  already in flight are failed on the next pass as an error reply would fail them (a request the user made
+  reports `… failed: language server stopped reading its input`, #2213, #773). `Drop` only queues `shutdown`/`exit` and closes the queue (the thread
   closes the server's stdin once they are written); ending the server fails any write still blocked; the
   writer thread is never joined.
 - **`process.rs`** — the server's process group (#1923). On Unix each server leads its own group
@@ -293,6 +293,37 @@ jumplist entry. Every outcome is counted per kind (`FreshnessCounts`), and each 
 that send) is skipped and counted in the status; a server `workspace/applyEdit` with a skipped entry replies
 `{applied: false, failureReason}`. A null or non-positive version (or the `changes` map form) names no
 version and is not checked, as in nvim.
+
+**Failures the user is told about (#773, RFC-0041 slice 2's LSP codes).** A request the user made (hover,
+goto, `:fmt`, `:rename`, `:references`, `:codeaction`, a picked action's command; `LspKind::label`) that
+fails is reported as `<label> failed: <message>` (`hover`, `definition`, `formatting`, `rename`,
+`references`, `code actions`, `command`), an error with code `lsp.request_failed`, in the same shape as
+the `… discarded` and `command timed out` reports. It fails three ways: the server's error reply (its
+`message`, or `error <code>` when it has none); the server exited or stopped reading its input while the
+request was in flight (`language server exited` / `language server stopped reading its input`, the pass
+that retires the server's requests, #2213, #2248); or the request was not sent, because its server had
+already exited or stopped reading (`LspCoordinator::send_or_report`): the progress text (`formatting…`)
+is then not shown, so nothing is left on the line that no reply will replace. The failure is logged once,
+as `lsp.request_failed` with the request's kind, its JSON-RPC `rpc_code` (none when the server cannot
+answer) and `error_code`; the message gives no second `message` event (`Status::give_logged`). A request
+the user did not make by itself (completion's re-requests, `completionItem/resolve`) shows nothing when it
+fails, and each such kind is logged the first time only (`quiet_failures`), so a failing server cannot
+flood the message line or the log. A server that answers `initialize` with an error never becomes ready;
+the user is told once, `language server <key> failed to initialize: <message>`, with the same code.
+
+**A crashed server (#773).** A server that exits on its own with a non-zero code, or by a signal other
+than `SIGTERM`, is reported once, when its exit is first seen: `language server <key> quit with exit code
+<n> and signal <s>`, a warning with code `lsp.server_crashed`, which the `lsp.exited` event carries as
+`error_code` and stays the one log record. That is nvim's rule (`runtime/lua/vim/lsp/client.lua`, RFC-0041
+N10): a clean exit or `SIGTERM` (someone stopped it on purpose) is logged only, and a request in flight to
+it still reports `… failed: language server exited`. The reader usually sees the server's EOF a moment
+before the exit can be seen, so after an EOF the loop's timer (`wake_ms`, `LspClient::exit_poll`) looks
+for the exit every 20 ms for up to the 2 s exit grace, and the report shows with no key typed. The server is
+not restarted (supervision with restart and backoff is #963); its features stay off for the session.
+nvim shows the server's error reply as `<client>: <code>: <message>` (`runtime/lua/vim/lsp/handlers.lua`)
+and hides `ContentModified`; ruse names the feature instead of the server and keeps the JSON-RPC code in the
+log, and shows every error reply to a request the user made, `ContentModified` included, since the user
+is otherwise left with no result and no reason.
 
 ## Slicing
 

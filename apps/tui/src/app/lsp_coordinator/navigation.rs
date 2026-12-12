@@ -38,12 +38,13 @@ impl LspCoordinator {
                 let view = ws.focused_view();
                 ("textDocument/definition", LspKind::Goto { view, cursor })
             };
-            self.send(
+            self.send_or_report(
                 key_s,
                 method,
                 lsp::protocol::position_params(&uri, line, ch),
                 kind,
                 ws.focused_buffer(),
+                status,
             );
             return true;
         }

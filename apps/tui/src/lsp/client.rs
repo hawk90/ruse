@@ -5,7 +5,7 @@
 
 use std::io::BufReader;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -27,6 +27,13 @@ pub struct LspClient {
     exited: bool,
     /// When [`LspClient::check_exit`] first saw the exit ([`EXIT_GRACE`]).
     exited_at: Option<Instant>,
+    /// The exit the user is to be told about, until [`LspClient::take_crash`] takes it (#773): set once,
+    /// when the exit is seen, only for a crash by nvim's rule ([`is_crash`]).
+    crash: Option<ExitStatus>,
+    /// When [`LspClient::check_exit`] first saw the reader's EOF while the exit was not seen yet: the loop
+    /// looks for the exit for up to [`EXIT_GRACE`] after it ([`LspClient::exit_poll`]), so a crash is
+    /// reported without waiting for a key.
+    eof_at: Option<Instant>,
     /// The server's stdin, written by its own thread through a bounded queue (#1930).
     writer: Writer,
     /// The queue filled because the server stopped reading (#1930): a message was dropped, so the server's
@@ -153,6 +160,8 @@ impl LspClient {
             server,
             exited: false,
             exited_at: None,
+            crash: None,
+            eof_at: None,
             writer: Writer::spawn(stdin),
             degraded: false,
             rx,
@@ -222,6 +231,27 @@ impl LspClient {
         EXIT_GRACE.checked_sub(t.elapsed()).filter(|d| !d.is_zero())
     }
 
+    /// How soon the loop should look again for the exit of a server whose stdout reached EOF while its
+    /// exit was not seen yet (#773): the reader usually sees EOF a moment before the process can be
+    /// waited for, and nothing else wakes the loop for the exit, whose crash report would wait for a key.
+    /// Polled at [`EXIT_POLL`] for up to [`EXIT_GRACE`] after the EOF was seen; `None` otherwise.
+    pub fn exit_poll(&self) -> Option<Duration> {
+        let t = self.eof_at.filter(|_| !self.exited)?;
+        (t.elapsed() < EXIT_GRACE).then_some(EXIT_POLL)
+    }
+
+    /// The crash the user has not been told about yet, once (#773): its exit status, set when
+    /// [`LspClient::check_exit`] saw an exit [`is_crash`] holds for.
+    pub fn take_crash(&mut self) -> Option<ExitStatus> {
+        self.crash.take()
+    }
+
+    /// [`LspClient::check_exit`] saw the process exit (a test).
+    #[cfg(test)]
+    pub(crate) fn exit_seen(&self) -> bool {
+        self.exited
+    }
+
     /// The reader thread ended (its `eof` flag is set).
     fn eof(&self) -> bool {
         self.eof.load(Ordering::Acquire)
@@ -231,6 +261,16 @@ impl LspClient {
     /// (#1930: a degraded client sends nothing more, so it cannot reply to a server or follow up).
     pub fn answers(&self) -> bool {
         !self.degraded && !self.ended()
+    }
+
+    /// Why a request to this server was not sent or will not be answered (#773): the words after
+    /// `formatting failed: `.
+    pub fn silent_reason(&self) -> &'static str {
+        if self.ended() {
+            "language server exited"
+        } else {
+            "language server stopped reading its input"
+        }
     }
 
     /// Degrade the client as a queue refusal does (a test).
@@ -417,7 +457,8 @@ impl LspClient {
     /// Log a server that ended on its own (a crash, or an exit the editor did not ask for), once; its
     /// features stop for the session (no restart yet). On Unix the exit is observed without reaping
     /// (#1923): the leader's zombie keeps its group id ours until `Drop` has ended whatever is left of the
-    /// group.
+    /// group. A crash ([`is_crash`]) is also kept for the user's report ([`LspClient::take_crash`], #773),
+    /// whose code the log event carries.
     pub fn check_exit(&mut self) {
         if !self.exited {
             #[cfg(unix)]
@@ -427,7 +468,12 @@ impl LspClient {
             if let Some(status) = status {
                 self.exited = true;
                 self.exited_at = Some(Instant::now());
-                crate::log::lsp_exited(&self.server, status);
+                let crash = is_crash(status);
+                let shown = crash.then_some(crate::codes::LSP_SERVER_CRASHED);
+                crate::log::lsp_exited(&self.server, status, shown);
+                self.crash = crash.then_some(status);
+            } else if self.eof_at.is_none() && self.eof() {
+                self.eof_at = Some(Instant::now());
             }
         }
     }
@@ -455,6 +501,8 @@ impl LspClient {
                 self.sync = SyncKind::from_capabilities(&caps);
                 self.become_ready();
             }
+            // The server refused `initialize`: it never becomes ready; the coordinator tells the user.
+            Incoming::InitError(error) => out.init_error = Some(error),
             Incoming::Other => {}
         }
         true
@@ -510,6 +558,8 @@ pub struct Polled {
     /// `(request id, applyEdit params)` for each `workspace/applyEdit` the server issued (F-014). The
     /// coordinator applies the edit then `respond`s `{applied}`.
     pub apply_edits: Vec<(Value, Value)>,
+    /// The error the server answered `initialize` with, if it refused it (#773).
+    pub init_error: Option<Value>,
 }
 
 /// One `publishDiagnostics` as the reader parsed it: the URI of the document it is about and its raw
@@ -576,6 +626,8 @@ enum Incoming {
     ErrorResponse(i64, Value),
     /// The response to our `initialize` request (handshake complete), with the server's `capabilities`.
     InitResponse(Value),
+    /// An error reply to our `initialize` request: the server will not start.
+    InitError(Value),
     Other,
 }
 
@@ -605,8 +657,13 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
                     Incoming::Response(id, msg.get("result").cloned().unwrap_or(Value::Null))
                 }
             }
-            Some(id) if id != init_id && msg.get("error").is_some() => {
-                Incoming::ErrorResponse(id, msg.get("error").cloned().unwrap_or(Value::Null))
+            Some(id) if msg.get("error").is_some() => {
+                let error = msg.get("error").cloned().unwrap_or(Value::Null);
+                if id == init_id {
+                    Incoming::InitError(error)
+                } else {
+                    Incoming::ErrorResponse(id, error)
+                }
             }
             _ => Incoming::Other,
         },
@@ -618,6 +675,27 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
 /// which may hold a final reply, so retirement waits for EOF; but a process the server started that keeps
 /// its stdout open (a grandchild that left the group) would hold EOF off forever, and its requests with it.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
+
+/// How often the loop looks for the exit of a server whose stdout reached EOF first
+/// ([`LspClient::exit_poll`]): a few looks, for [`EXIT_GRACE`] at most, once per server.
+const EXIT_POLL: Duration = Duration::from_millis(20);
+
+/// Whether an exit the editor did not ask for is reported to the user (`lsp.server_crashed`, #773): nvim's
+/// rule (`runtime/lua/vim/lsp/client.lua`, RFC-0041 N10), a non-zero exit code or a signal other than
+/// SIGTERM. A clean exit, and SIGTERM (someone stopped it on purpose), are logged only.
+pub(crate) fn is_crash(status: ExitStatus) -> bool {
+    let (code, signal) = exit_parts(status);
+    code != 0 || signal != 0 && signal != 15
+}
+
+/// An exit's `(code, signal)` as nvim reports them: a process ended by a signal has exit code 0.
+pub(crate) fn exit_parts(status: ExitStatus) -> (i32, i32) {
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(&status).unwrap_or(0);
+    #[cfg(not(unix))]
+    let signal = 0;
+    (status.code().unwrap_or(0), signal)
+}
 
 /// How long `Drop` waits for the reader thread once the server's group is ended before detaching it (#1923).
 /// Ending the group closes every holder of the server's stdout, so the thread normally sees EOF at once; a

@@ -219,11 +219,12 @@ impl Status {
     /// no `:silent` hides it. An empty text clears the line. An error or a warning carries the code its
     /// text starts with ([`Msg::new`]).
     pub(crate) fn set(&mut self, kind: Kind, text: impl Into<String>) {
-        self.give_rows(Msg::new(kind, text), false);
+        self.give_rows(Msg::new(kind, text), false, false);
     }
 
-    /// [`Status::set`], `output` saying whether `text` already starts with the typed command line.
-    fn give_rows(&mut self, msg: Msg, output: bool) {
+    /// [`Status::set`], `output` saying whether `text` already starts with the typed command line, and
+    /// `logged` whether the failure's owner already logged it ([`Status::give_logged`]).
+    fn give_rows(&mut self, msg: Msg, output: bool, logged: bool) {
         let Msg { kind, text, code } = msg;
         self.serial += 1;
         self.residue = None;
@@ -242,8 +243,9 @@ impl Status {
         if kept {
             self.history.push(&text, code);
         }
-        // An error or warning is logged once, here where it is given (#966); `:silent!` hid it on purpose.
-        if self.silence != Silence::All {
+        // An error or warning is logged once, here where it is given (#966), unless its owner logged it
+        // with a richer event; `:silent!` hid it on purpose.
+        if self.silence != Silence::All && !logged {
             crate::log::message(kind, code, text.len());
         }
         // nvim keeps what it shows for `g<`, the command line that gave it first, but not under
@@ -272,7 +274,7 @@ impl Status {
         if more > 0 {
             all.push(format!("({more} more lines)"));
         }
-        self.give_rows(Msg::echo(all.join("\n")), true);
+        self.give_rows(Msg::echo(all.join("\n")), true, false);
     }
 
     /// [`Status::output`] of a shell command (`:!`, `:w !`): shown from its end, as nvim v0.12.6 shows it
@@ -357,7 +359,13 @@ impl Status {
         self.set(Kind::Echo, text);
     }
     pub(crate) fn give(&mut self, msg: Msg) {
-        self.give_rows(msg, false);
+        self.give_rows(msg, false, false);
+    }
+    /// [`Status::give`] for a failure whose owner already logged it with a richer event that carries the
+    /// message's code (`lsp.exited`, `lsp.request_failed`): shown and kept, with no `message` event, so the
+    /// failure is logged once (RFC-0041 `report_logged`).
+    pub(crate) fn give_logged(&mut self, msg: Msg) {
+        self.give_rows(msg, false, true);
     }
 
     /// Clear the line. The history keeps what it had.

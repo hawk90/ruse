@@ -9,7 +9,7 @@ use super::{LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{Files, Highlighters};
 use crate::app::messages::Status;
 use crate::input::Ex;
-use crate::lsp;
+use crate::lsp::{self, LspClient};
 
 /// Status shown when a reply is dropped because its buffer changed since the request (#1927).
 const STALE_CODE_ACTION: &str = "code action discarded: the buffer changed since the request";
@@ -35,40 +35,32 @@ impl LspCoordinator {
             status.warn(self.refusal(ws, files).0.to_string());
             return true;
         };
-        match ex {
-            Ex::Format => {
-                self.send(
-                    key_s,
-                    "textDocument/formatting",
-                    lsp::protocol::formatting_params(&uri, 4, true),
-                    LspKind::Format,
-                    ws.focused_buffer(),
-                );
-                status.echo("formatting…");
-            }
+        let (method, params, kind, progress) = match ex {
+            Ex::Format => (
+                "textDocument/formatting",
+                lsp::protocol::formatting_params(&uri, 4, true),
+                LspKind::Format,
+                "formatting…".to_string(),
+            ),
             Ex::Rename(new_name) => {
                 let (line, ch) =
                     lsp::model::byte_to_lsp_pos(snapshot, ws.focused().view.cursor().0);
-                self.send(
-                    key_s,
+                (
                     "textDocument/rename",
                     lsp::protocol::rename_params(&uri, line, ch, new_name),
                     LspKind::Rename,
-                    ws.focused_buffer(),
-                );
-                status.echo(format!("renaming → {new_name}…"));
+                    format!("renaming → {new_name}…"),
+                )
             }
             Ex::References => {
                 let (line, ch) =
                     lsp::model::byte_to_lsp_pos(snapshot, ws.focused().view.cursor().0);
-                self.send(
-                    key_s,
+                (
                     "textDocument/references",
                     lsp::protocol::references_params(&uri, line, ch, true),
                     LspKind::References,
-                    ws.focused_buffer(),
-                );
-                status.echo("finding references…");
+                    "finding references…".to_string(),
+                )
             }
             Ex::CodeAction => {
                 let cursor = ws.focused().view.cursor().0;
@@ -93,18 +85,41 @@ impl LspCoordinator {
                         })
                     })
                     .collect();
-                self.send(
-                    key_s,
+                (
                     "textDocument/codeAction",
                     lsp::protocol::code_action_params(&uri, line, ch, Value::Array(ctx)),
                     LspKind::CodeAction,
-                    ws.focused_buffer(),
-                );
-                status.echo("finding code actions…");
+                    "finding code actions…".to_string(),
+                )
             }
             _ => unreachable!("guarded by the matches! above"),
+        };
+        if self.send_or_report(key_s, method, params, kind, ws.focused_buffer(), status) {
+            status.echo(progress);
         }
         true
+    }
+
+    /// Send a request the user made; when it was not sent (its server exited or stopped reading its
+    /// input, #2248), say why on `status` instead of nothing (#773). Whether it was sent.
+    pub(super) fn send_or_report(
+        &mut self,
+        key: &str,
+        method: &str,
+        params: Value,
+        kind: LspKind,
+        doc: ruse_core::DocumentId,
+        status: &mut Status,
+    ) -> bool {
+        if self.send(key, method, params, kind, doc).is_some() {
+            return true;
+        }
+        let reason = self
+            .lsp
+            .get(key)
+            .map_or("language server exited", LspClient::silent_reason);
+        self.report_failure(key, kind, None, reason, status);
+        false
     }
 
     /// The code actions resolved this frame (the loop opens its generic picker from these).
@@ -159,14 +174,17 @@ impl LspCoordinator {
         }
         if let Some((command, arguments)) = &action.command {
             if let Some((key_s, _uri)) = self.focused_server(ws, files) {
-                self.send(
+                let sent = self.send_or_report(
                     key_s,
                     "workspace/executeCommand",
                     serde_json::json!({ "command": command, "arguments": arguments }),
                     LspKind::ExecuteCommand,
                     ws.focused_buffer(),
+                    status,
                 );
-                status.echo(format!("running: {}", action.title));
+                if sent {
+                    status.echo(format!("running: {}", action.title));
+                }
             } else {
                 // The server is gone since the actions were listed: say so rather than nothing.
                 status.warn(self.refusal(ws, files).0.to_string());
