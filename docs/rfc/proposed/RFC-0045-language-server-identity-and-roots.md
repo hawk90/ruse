@@ -10,7 +10,7 @@ summary: >
   (1) identity: a never-reused `ServerId` per server process replaces the string key everywhere, including
   `LaneKey::Lsp`, with a slot per (kind, root) holding what outlives a process;
   (2) roots: per-kind markers found by a walk that never climbs above the innermost trusted root holding the
-  file, compared by canonical path, with a Cargo workspace step that follows Cargo's own rule so a member
+  file (except the Cargo workspace search, Q6), compared by canonical path, with a Cargo workspace step that follows Cargo's own rule so a member
   crate gets its workspace's root (Q6 proposes letting that step climb to the outermost trusted root), and
   library files that never start a server;
   (3) spawn failures: a missing binary is remembered per kind, a failed start per (kind, root);
@@ -147,9 +147,9 @@ is the LSP half of that sentence, without #1010's per-root trust.
   - `initialize` sends `rootUri`, `rootPath` and `workspaceFolders = [root]` (`lsp/client.lua:562`), and the
     client declares `workspace.workspaceFolders = true` (`lsp/protocol.lua:598`).
   - `didChangeWorkspaceFolders` is sent only on an explicit `add_workspace_folder` / `remove_workspace_folder`
-    (`lsp/client.lua:1365`).
+    (`lsp/client.lua:1480`, `:1502`; callers `lsp/buf.lua:1059`, `:1082`).
   - A client is not stopped when its last buffer detaches: `_on_detach` sends `didClose` and keeps the client
-    (`lsp/client.lua:1480`, `:1502`).
+    (`lsp/client.lua:1365`).
   - `vim.fs.root` (`fs.lua:475`) climbs to the filesystem root with no upper bound. Each marker item is tried
     against all ancestors before the next item, and a nested list gives equal priority.
 - **nvim-lspconfig** (`~/.local/share/nvim/lazy/nvim-lspconfig/lsp/`), the configs most nvim users run:
@@ -418,7 +418,7 @@ Example: `RUSE_TRUSTED_WORKSPACES=~/code`, with the working directory at `~/code
 Such a file (reached by goto, for example) is served by the kind's most recently used live slot, or by none if
 there is none. lspconfig does the same (`rust_analyzer.lua:70-86`, `gopls.lua:88-101`). The file is still
 subject to the trust filter (#1933). Today such a file lies outside every trusted root and is not served at
-all, and that stays so unless the user lists the cache as a trusted root.
+all, and that stays so unless a trusted root holds the cache (a trusted `~`, for example).
 
 **Markers.** Each kind has ordered groups. Within a group the nearest directory with any of its markers wins
 (nvim's "equal priority" nested list). The first group with a hit decides.
@@ -444,7 +444,7 @@ run once, from the file's directory:
    If there is none, go on to the next group.
 2. If `C/Cargo.toml` has a `[workspace]` table, the root is `C`.
 3. If it sets `package.workspace = "<path>"`, the candidate is `C/<path>`. It is accepted if it lies within
-   the bound and has a `[workspace]` table.
+   step 4's bound (Q6) and has a `[workspace]` table.
 4. Otherwise walk up from `C`'s parent to the bound (Q6), skipping each `[workspace]` whose `exclude` covers
    `C`. The first one that does not is the root, `W`. `members` is not checked, because Cargo does not check it
    to find the workspace.
@@ -566,7 +566,9 @@ file under another listed root. #1010 separates these.
 
 ## Reference Invariants
 
-- **INV-TRUST-1:** strengthened. The root never lies above the innermost trusted root holding the file. No
+- **INV-TRUST-1:** strengthened. The root never lies above a trusted root holding the file: the innermost one
+  for every marker group and the fallback, and the outermost one for the Cargo workspace search if Q6 is
+  accepted. No
   server starts without the session grant, and the gate is unchanged. A server per root is what makes #1010's
   per-root revoke able to stop exactly what it revokes.
 - **INV-FAIL-BOUNDED:** the per-kind cap keeps the number of processes and lanes bounded. One root's crash
