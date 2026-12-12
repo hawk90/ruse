@@ -43,7 +43,7 @@ digest still lists as not yet shipped.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0046](proposed/RFC-0046-language-server-supervision.md) | Language-server supervision: restart per kind with backoff, disable after five crashes, `:lsp restart` | D-087 | D-087 is open (Q1-Q5); amends D-040 for the LSP supervisor only | [lsp](../design/lsp.md), [health-check](../design/health-check.md), [stability-and-observability](../design/stability-and-observability.md) |
+| [RFC-0046](proposed/RFC-0046-language-server-supervision.md) | Language-server supervision: restart per kind with backoff, fail after five crashes, `:lsp restart` | D-087 | D-087 is open (revision 2, Q1-Q5 decided by the lead; awaiting acceptance); amends D-040 for the LSP supervisor only, RFC-0045's restart order | [lsp](../design/lsp.md), [health-check](../design/health-check.md), [stability-and-observability](../design/stability-and-observability.md) |
 
 RFC-0030/0031 and D-071/072 are reserved by unmerged drafts: RFC-0030 / D-071 (own tty input reader, #1118) and
 RFC-0031 / D-072 (colour depth and dumb terminals, #1011), on the local branches `rfc/1118-own-tty-input-reader` and

@@ -2018,48 +2018,66 @@ related:
   D-034, RFC-0044, F-014, INV-TRUST-1, INV-FAIL-BOUNDED, INV-REMOTE-FIRST, XPLAT-002, TRUST-002, DEP-TOML,
   #2006, #2313, #963, #1010, #1933, #2005.
 
-## D-087 — Language servers are supervised per kind: restart with backoff, disable after five crashes, `:lsp restart` · open
+## D-087 — Language servers are supervised per kind: restart with backoff, fail after five crashes, `:lsp restart` · open
 - **Context:** #963. A crashed language server stays dead for the session: `lsp_tried` blocks a respawn and the
-  ended client is never dropped or reaped. RFC-0010 §6 promises a supervisor (restart policy, backoff, crash count,
-  disable threshold); D-040 deferred it to the LSP slice, and its 2026-12-09 amendment re-scoped only `ErrorCode`.
-  The stability design's §9 schedule is an example with the fourth step missing. RFC-0045 fixed the restart order
-  and D-086 the per-kind key. nvim v0.12.7 never restarts a crashed client and offers `:lsp restart`; Eglot
-  (emacs-31.1) reconnects if the server lasted more than 3 s (`eglot-autoreconnect`).
-- **Proposal (RFC-0046, policy set by the lead 2026-12-13):**
+  ended client is retired but never dropped or reaped. RFC-0010 §6 promises a supervisor (restart policy, backoff,
+  crash count, disable threshold); D-040 deferred it to the LSP slice, and its 2026-12-09 amendment re-scoped only
+  `ErrorCode`. The stability design's §9 schedule is an example with the fourth step missing. RFC-0045 fixed a
+  restart order and D-086 the per-kind key. nvim v0.12.7 restarts nothing on a crash, but its `vim.lsp.enable`
+  FileType autocmd (`lsp.lua:520-568`, `:646`) starts a new server on the next file load of the filetype, for that
+  buffer only, with no limit; `:lsp restart` restarts a running client. Eglot (emacs-31.1) reconnects after any
+  unrequested shutdown if the server lasted more than 3 s (`eglot-autoreconnect`).
+- **Proposal (RFC-0046 revision 2; policy and Q1-Q5 set by the lead 2026-12-13):**
   - **Scope:** the LSP supervisor only; the Health Registry, `SystemHealth`, the diagnostic bundle and trace
     propagation stay deferred (D-040); INV-STATUS stays not enforced.
   - **Crash:** #773's rule (non-zero code or a signal other than SIGTERM), including before `initialize` is
-    answered, and an error reply to `initialize` (the server is retired; that part of #2326). A clean exit or
-    SIGTERM stops the kind (`Stopped`), no restart. A spawn failure is never retried (`Disabled { lsp.spawn_failed }`).
-  - **Schedule, per kind:** restart at once, then after 1 s, 5 s, 15 s; the fifth crash disables the kind for the
-    session. Fixed constants, no config key. Deadlines feed `wake_ms`; the clock is injected.
-  - **Reset:** the count returns to 0 once the server has stayed Ready (`initialize` answered) for 3 minutes,
-    applied when the next crash is seen.
+    answered; an error reply to `initialize` (the server is retired: that part of #2326 moves to v0.2.14); stdout
+    at EOF with no exit within the 2 s exit grace (the group is ended). A clean exit or SIGTERM is `Stopped`:
+    never restarted automatically, started again by the next user file load of its kind (nvim's FileType rule),
+    not by focus. A spawn failure is never retried (`Failed { lsp.spawn_failed }`); N9's guard is "shown for this
+    key", not "spawn tried".
+  - **Schedule, per kind:** restart on the next pass, then after 1 s, 5 s, 15 s; the fifth crash is
+    `Failed { lsp.server_disabled }` for the session, not restarted by a load. Fixed constants, no config key.
+    Deadlines feed `wake_ms` (0 when due); the clock is injected.
+  - **Decay:** the count drops by one per full 3 minutes Ready (`initialize` answered), applied when a crash is
+    seen. Bound: at most 4 + Ready time / 3 min crashes before failing; a crash every 4 minutes still restarts for
+    the session, each reported as a new run. No hard session cap.
   - **User and log:** `lsp.server_crashed` (and the `initialize` error) shown for the first crash of a run only;
     restarts logged as `lsp.restarted {attempt}`; a new Warning `lsp.server_disabled`, "language server <key>
-    disabled after <n> crashes; :lsp restart <key> to retry", carried as `error_code` by the disabling crash's
-    event. A request while recovering or disabled reports `… failed: language server exited` (#773).
-  - **Restart:** pending requests fail as #773's; the ended client is dropped and reaped at once; its diagnostics
-    are cleared (as nvim, `client.lua:1398`); `pending` and solicit windows are keyed by client generation; the
-    new server gets `initialize` (working directory), then the kind's folders, then `didOpen` with the current
-    text (RFC-0045 § #963).
-  - **`:lsp restart [key]`:** the named kind or the focused buffer's; resets the count and re-enables a disabled
-    or stopped kind (unlike nvim, which cannot restart an exited client). Errors in nvim v0.12.7's texts with
-    codes `lsp.no_client` and `lsp.bad_subcommand`; E471 with no argument. `M-x eglot-reconnect` in the Emacs
-    profile. `:lsp stop`/`enable`/`disable` are a follow-up.
-  - **State:** per kind `Starting | Ready | Recovering { attempt } | Stopped | Disabled { code }`, one
-    `:checkhealth` row per kind. `:untrust` clears it and cancels every deadline; re-trust starts fresh.
-  - **Divergence from nvim, recorded:** automatic restart, for the user: otherwise a crashed server is dead for
-    the session until the user notices and types a command.
-- **Open:** RFC-0046's Q1-Q5 (a config key, `:lsp stop`, degraded servers, the Emacs entry, the `Stopped` state).
-- **Rollout:** slice 1 drop and reap, generation keys, cleared diagnostics, the state gate; slice 2 the schedule,
-  reset, restart, codes and `:checkhealth`; slice 3 `:lsp restart` (all #963, v0.2.14). Follow-ups in the next
-  milestone: wake on a child's exit (SIGCHLD, `EVFILT_PROC`, pidfd); `:lsp stop`.
-- **Amends (on acceptance):** D-040's deferral of the supervisor, for language servers only; an amendment line
-  is recorded on D-040. Code table: three `lsp.*` codes added under D-082.
+    disabled after <n> crashes; :lsp restart <key> to retry", carried as `error_code` by the failing crash's
+    event; these logs move from `check_exit` to the coordinator. A request with no answering client reports
+    `lsp.request_failed` with a reason by state: "language server exited" (backoff), "language server stopped;
+    :lsp restart <key>", "language server disabled; :lsp restart <key>".
+  - **Restart mechanics:** the ingest records the crash; `end_pass` fails the requests, cancels the tasks, closes
+    the lanes and only then drops and reaps the client, so no `pending`, `solicits` or task entry of the kind
+    survives (debug-asserted; no generation keys) and the old lanes close before the new ones register under the
+    same `LaneKey`. Diagnostics, in-flight diagnostics jobs and the pass's stashed publishes of the kind are
+    cleared (as nvim, `client.lua:1398`). The new server gets `initialize` with the copied folder list (amending
+    RFC-0045 § #963), then `didOpen` with the current text of every document that was open to it, unfocused ones
+    included. `revoke_trust` also clears `solicits`.
+  - **`:lsp restart [key]`:** the named kind or the focused buffer's; zeroes the count and restarts a running,
+    recovering, stopped or failed kind (unlike nvim, which cannot restart an exited client); in-flight requests
+    fail quietly ("language server restarted"). Errors in nvim v0.12.7's texts with codes `lsp.no_client` (nvim
+    0.13's E5805 and E5806) and `lsp.bad_subcommand` (E5800); E471 with no argument. `:lsp stop`/`enable`/
+    `disable` answer "Invalid subcommand" until their follow-up (a temporary divergence).
+  - **State:** per kind `Starting | Ready | Recovering { attempt } | Stopped | Failed { code }`, named after the
+    stability design §11.1 (no `Degraded`; the crash edge goes Ready to Recovering), one `:checkhealth` row per
+    kind. `:untrust` clears it and cancels every deadline; re-trust starts fresh.
+  - **Divergence from nvim, recorded:** an automatic restart of every buffer's server after a crash, bounded by
+    backoff and a threshold, for the user: in nvim a crashed server returns only for a file the user loads again,
+    other buffers of its kind stay without one until reloaded, and a crash loop is unbounded.
+- **Open:** none in the RFC; acceptance is the maintainer's.
+- **Rollout:** slice 1 retire, drop and reap in `end_pass`, the no-survivor invariant, cleared diagnostics, the
+  state gate and N9 guard, crash logs in the coordinator; slice 2 the schedule, decay, the restart and reopen,
+  the load rule, codes and `:checkhealth`; slice 3 `:lsp restart` (all #963, v0.2.14). Follow-ups in the next
+  milestone: wake on a child's exit (SIGCHLD, `EVFILT_PROC`, pidfd); `:lsp stop`/`enable`/`disable`; LSP and Ex
+  commands from the Emacs profile (a known gap, filed by the lead).
+- **Amends (on acceptance):** D-040's deferral of the supervisor, for language servers only (an amendment line on
+  D-040); RFC-0045's restart order (folders in `initialize`); D-082's 2026-12-12 amendment and RFC-0041's slice-2
+  row (the `initialize`-error retirement moves from #2326 to #963). Code table: three `lsp.*` codes under D-082.
 - **Re-evaluate if:** a user needs another schedule; a hang detector is needed; C-AGENT runs servers remotely; a
   second supervised component appears (lift the state into the Health Registry); the nvim pin moves to 0.13
-  (`E5800`/`E5805`/`E5806` replace the two ruse codes, D-082's correction rule).
-- Refs: [RFC-0046](../docs/rfc/proposed/RFC-0046-language-server-supervision.md), RFC-0010, RFC-0041, RFC-0045,
-  D-040, D-082, D-086, D-077, D-058, F-014, INV-FAIL-BOUNDED, INV-TRUST-1, INV-STATUS, INV-ERR-CLASS, #963, #773,
-  #2326, #2010, #2213, #2249.
+  (E5800/E5805/E5806 replace the two ruse codes, D-082's correction rule).
+- Refs: [RFC-0046](../docs/rfc/proposed/RFC-0046-language-server-supervision.md), RFC-0010, RFC-0041, RFC-0044,
+  RFC-0045, D-040, D-082, D-086, D-077, D-058, F-014, INV-FAIL-BOUNDED, INV-TRUST-1, INV-STATUS, INV-ERR-CLASS,
+  #963, #773, #2326, #2010, #2213, #2248, #2249.
