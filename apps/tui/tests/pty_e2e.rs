@@ -94,7 +94,10 @@ fn wq_stays_open_when_the_write_fails() {
     let _unlock = Unlock(&locked);
 
     let mut ed = Editor::start(&dir, &[std::path::Path::new("locked/f.txt")]);
-    ed.keys_then_wait_for(&format!("inew {ESC}:wq\r"), "write failed");
+    ed.keys_then_wait_for(
+        &format!("inew {ESC}:wq\r"),
+        "E212: Can't open file for writing: permission denied",
+    );
     assert!(ed.is_running(), ":wq must not exit after a failed write");
     drop(ed);
     assert!(!file.exists());

@@ -40,12 +40,15 @@ pub(crate) fn parse_substitute(line: &str, gdefault: bool) -> Option<Result<SubS
         .find(|c: char| !matches!(c, '0'..='9' | ',' | '%' | '.' | '$'))
         .unwrap_or(line.len());
     let (range_str, rest) = line.split_at(split);
-    // The command verb is `s` or `substitute`, then a single-char delimiter.
+    // The command verb is `s` or `substitute`, then a single-char delimiter. nvim skips the blanks before
+    // the argument (`skipwhite`), so `:s /a/b/` substitutes (#2157). `"` is never a delimiter: it begins a
+    // repeat's comment (`do_sub` repeats on `0-9 c e g r i I p | "`), as does a letter (`:sort`, `:s g`).
     let rest = rest
         .strip_prefix("substitute")
-        .or_else(|| rest.strip_prefix('s'))?;
+        .or_else(|| rest.strip_prefix('s'))?
+        .trim_start_matches([' ', '\t']);
     let delim = rest.chars().next()?;
-    if !delim.is_ascii_punctuation() {
+    if !delim.is_ascii_punctuation() || delim == '"' {
         return None; // e.g. `:sort` — `o` is not a delimiter
     }
     let body = &rest[delim.len_utf8()..];

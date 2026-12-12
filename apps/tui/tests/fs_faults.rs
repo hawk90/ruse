@@ -83,7 +83,11 @@ fn write_into_a_read_only_directory() {
     let mut ed = Editor::start(&dir, &[Path::new("ro/f.txt")]);
     ed.keys_then_wait_for(&format!("inew {ESC}:w\r"), "\"ro/f.txt\" 1L, 9B written");
     assert_eq!(support::wait_for_file(&file, b"new orig\n"), b"new orig\n");
-    ed.keys_then_wait_for(&format!(":e ro/g.txt\rinew {ESC}:w\r"), "write failed");
+    // nvim v0.12.7/v0.13.0: libuv's lower-case reason, no `(os error 13)` (#2163).
+    ed.keys_then_wait_for(
+        &format!(":e ro/g.txt\rinew {ESC}:w\r"),
+        "E212: Can't open file for writing: permission denied",
+    );
     ed.keys_then_wait_for(":q\r", "E37: No write since last change");
     assert!(ed.is_running(), ":q must refuse the unsaved edit");
     drop(ed);
@@ -144,7 +148,10 @@ fn write_after_the_directory_disappears_keeps_the_edit() {
     let mut ed = Editor::start(&dir, &[Path::new("gone/f.txt")]);
     ed.keys(&format!("inew {ESC}"));
     std::fs::remove_dir_all(&sub).unwrap();
-    ed.keys_then_wait_for(":w\r", "write failed");
+    ed.keys_then_wait_for(
+        ":w\r",
+        "E212: Can't open file for writing: no such file or directory",
+    );
     ed.keys_then_wait_for(":q\r", "E37: No write since last change");
     assert!(ed.is_running(), ":q must refuse the unsaved edit");
     std::fs::create_dir(&sub).unwrap();

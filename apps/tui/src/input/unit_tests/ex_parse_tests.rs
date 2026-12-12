@@ -630,6 +630,48 @@ fn escaped_delimiter_stays_in_the_pattern() {
     assert_eq!(s.replacement, "c");
 }
 
+/// #2157: nvim skips the blanks before `:s`'s argument (`skipwhite`), so a delimiter may follow them
+/// (probed on nvim v0.13.0; the fixture capture waits on the oracle repin, #2208).
+#[test]
+fn blanks_before_the_delimiter_are_skipped() {
+    for line in ["s /a/b/", "s  /a/b/", "s\t/a/b/", "substitute /a/b/"] {
+        let s = sub(line);
+        assert_eq!(
+            (s.pattern.as_str(), s.replacement.as_str()),
+            ("a", "b"),
+            "`:{line}`"
+        );
+        assert_eq!(s.range, SubRange::CurrentLine, "`:{line}`");
+    }
+    assert!(sub("s /a/b/g").global);
+    assert_eq!(sub("%s /a/b/").range, SubRange::WholeFile);
+    let s = sub("s #a#b#g 2");
+    assert_eq!((s.pattern.as_str(), s.replacement.as_str()), ("a", "b"));
+    assert!(s.global && s.count == Some(2));
+    // `&` right after `:s`, with or without a blank, is a delimiter (`do_sub` repeats only on `0-9 c e g r
+    // i I p | "`; keep-flags `&` is only `:&&`): an empty pattern and replacement.
+    let s = sub("s &");
+    assert_eq!((s.pattern.as_str(), s.replacement.as_str()), ("", ""));
+    assert_eq!(sub("s&"), sub("s &"));
+    let s = sub("s /");
+    assert_eq!((s.pattern.as_str(), s.replacement.as_str()), ("", ""));
+    // `"` is never a delimiter: it starts the comment of a repeat, with or without a blank.
+    for line in ["s \"a\"b\"", "s\"a\"b\""] {
+        assert!(
+            matches!(parse_ex(line), Ex::RepeatSubstitute(_)),
+            "`:{line}` repeats"
+        );
+    }
+    // A letter is no delimiter, after a blank or not.
+    assert!(matches!(parse_ex("s a/b/"), Ex::Fail(m) if m.starts_with("E146")));
+    // `:g`'s payload takes the same form.
+    let g = glob("g/a/s /a/b/");
+    assert!(matches!(
+        g.cmd,
+        GlobalPayload::Core(GlobalCmd::Substitute { ref pattern, .. }) if pattern == "a"
+    ));
+}
+
 #[test]
 fn sort_is_not_a_substitute() {
     // `:sort` is its own command (the `o` is not an `:s` delimiter), never a substitute.

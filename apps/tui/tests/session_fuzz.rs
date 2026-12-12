@@ -432,7 +432,8 @@ fn a_counted_insert_with_an_empty_register_splice_is_one_undo_step() {
 
 /// #2058: a counted insert whose body is not plain text replays key by key on one growing line; the line
 /// bookkeeping no longer rescans that line per key, and the text, caret, `'[` and undo come out as nvim
-/// v0.12.7 leaves them (`l300ia<C-r>9b<Esc>` on `cd`: caret col 601, `` `[ `` col 2, one undo step).
+/// v0.12.7 leaves them (`l300ia<C-r>9b<Esc>` on `cd`: caret col 601, `` `[ `` col 2, one undo step), and `'.`
+/// as nvim v0.13.0 does (col 600; the fixture capture waits on the oracle repin, #2208).
 #[test]
 fn a_counted_non_literal_insert_on_one_line_types_every_repeat() {
     let mut h = Headless::vim("cd\n");
@@ -440,6 +441,9 @@ fn a_counted_non_literal_insert_on_one_line_types_every_repeat() {
     let body = "ab".repeat(300);
     assert_eq!(h.text(), format!("c{body}d\n"));
     assert_eq!(h.cursor(), 600);
+    // `'.` is on the last repeat's first char, col 600 (#2168).
+    let dot = h.workspace().focused().view.last_change();
+    assert_eq!(dot, Some(ruse_core::BytePos(599)));
     h.keys("`[");
     assert_eq!(h.cursor(), 1);
     h.keys("u");

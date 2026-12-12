@@ -774,3 +774,90 @@ fn an_image_in_a_paragraph_two_windows_share_has_one_block() {
         .unwrap_or_default();
     assert!(after.ends_with("|w50"), "{screen}");
 }
+
+/// #2166: with 'smoothscroll', `zz` (nvim's `scroll_cursor_halfway` `do_sms` branch) and `zb`
+/// (`scroll_cursor_bot`) put the cursor line to the row, the top line cut by skipped columns; `zt` drops
+/// them when the top line changes. nvim v0.13.0 headless on the probe buffer in the 20x8 window (the
+/// pinned v0.12.7's `move.c` takes the same branches), each case from a fresh buffer:
+/// `(setup, keys, top line, skipped columns)`. Left out: `so=3 13Gzb` (nvim 12/0), where nvim's `zb`
+/// itself recentres for 'scrolloff' (`scroll_cursor_bot` falls back to `scroll_cursor_halfway`) and
+/// ruse's frame pass scrolls instead; and nosmoothscroll `11Gzz`, where v0.13.0 (9) keeps the
+/// above/below counts across `scroll_cursor_halfway`'s loop and v0.12.7 (10, as ruse) does not.
+const SMS_RECENTER: &[(&str, &str, usize, usize)] = &[
+    ("so=0", "10Gzz", 9, 0),
+    ("so=0", "11Gzz", 9, 20),
+    ("so=0", "12Gzz", 10, 0),
+    ("so=0", "13Gzz", 12, 0),
+    ("so=0", "14Gzz", 12, 20),
+    ("so=0", "20Gzz", 18, 20),
+    ("so=0", "11z.", 9, 20),
+    ("so=0", "40Gzz", 39, 0),
+    ("so=0", "2Gzz", 1, 0),
+    ("so=0", "11Gzz12Gzz", 10, 0),
+    ("so=0", "11Gzzzt", 11, 0),
+    ("so=0", "11Gzb", 6, 40),
+    ("so=0", "13Gzb", 9, 20),
+    ("so=0", "14Gzb", 9, 40),
+    ("so=0", "15Gzb", 12, 0),
+    ("so=0", "11Gzzzb", 6, 40),
+    ("so=3", "10Gzz", 9, 0),
+    ("so=3", "11Gzz", 9, 20),
+    ("so=3", "12Gzz", 10, 0),
+    ("so=3", "14Gzz", 12, 20),
+    ("so=3", "20Gzz", 18, 20),
+    ("so=3", "11Gzz12Gzz", 10, 0),
+    ("so=3", "11Gzb", 9, 0),
+    ("so=3", "15Gzb", 13, 0),
+    ("so=3", "11Gzt", 9, 20),
+    ("so=3", "11Gzzzt", 9, 20),
+    ("so=3", "11Gzzzb", 9, 0),
+    ("so=0 nosmoothscroll", "12Gzz", 10, 0),
+    ("so=0 nosmoothscroll", "13Gzb", 10, 0),
+];
+
+#[test]
+fn recenter_under_smoothscroll_skips_columns_like_nvim() {
+    sms_recenter_like_nvim(&probe(), SMS_RECENTER);
+}
+
+/// #2166: the line cut at the top is taller than the window (300 cells, 15 rows of 20): its skipped
+/// columns count all its rows. nvim v0.13.0 as above: `(setup, keys, top line, skipped columns)`. Left
+/// out, as `so=3 13Gzb` above: `so=3 4Gzb` (nvim 2/220).
+const SMS_RECENTER_TALL: &[(&str, &str, usize, usize)] = &[
+    ("so=0", "3Gzz", 2, 240),
+    ("so=0", "4Gzz", 2, 260),
+    ("so=0", "5Gzz", 2, 280),
+    ("so=0", "3Gzb", 2, 160),
+    ("so=0", "4Gzb", 2, 180),
+    ("so=0", "6Gzb", 2, 220),
+    ("so=3", "3Gzz", 2, 240),
+    ("so=3", "4Gzz", 2, 260),
+    ("so=3", "5Gzz", 2, 280),
+    ("so=3", "3Gzb", 2, 160),
+    ("so=3", "6Gzb", 2, 220),
+];
+
+#[test]
+fn recenter_under_smoothscroll_cuts_a_tall_top_line_like_nvim() {
+    let text = format!("top\n{}\nb\nc\nd\ne\n", "a".repeat(300));
+    sms_recenter_like_nvim(&text, SMS_RECENTER_TALL);
+}
+
+/// Each `(setup, keys, top line, skipped columns)` from a fresh `text` in the 20x8 window.
+fn sms_recenter_like_nvim(text: &str, cases: &[(&str, &str, usize, usize)]) {
+    let mut bad = Vec::new();
+    for &(setup, keys, top, skipcol) in cases {
+        let mut h = Headless::with_size(Profile::Vim, text, 20, 10);
+        h.keys(&format!(":set smoothscroll {setup}<CR>"));
+        h.keys(keys);
+        let view = &h.workspace().focused().view;
+        let got = (view.top() + 1, view.skipcol());
+        if got != (top, skipcol) {
+            bad.push(format!(
+                "{setup} {keys}: got {got:?}, nvim {:?}",
+                (top, skipcol)
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+}

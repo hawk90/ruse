@@ -374,7 +374,7 @@ fn unwritable_directory_falls_back_to_in_place() {
     assert_eq!(r.unwrap(), Method::InPlace);
     assert_eq!(read(&f), b"new\n");
     assert_eq!(ino(&f), before);
-    assert!(matches!(fresh, Err(SaveError::Untouched(_))), "{fresh:?}");
+    assert!(matches!(fresh, Err(SaveError::Open(_))), "{fresh:?}");
 }
 
 /// An in-place write that fails part-way says the file may be partly written.

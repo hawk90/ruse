@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 mod fault;
+mod reason;
 mod temp;
 /// Copy a file's extended attributes (on Linux also its POSIX ACL, `system.posix_acl_access`) to the new
 /// file. An `Err` means one could not be reproduced, so the caller writes in place instead of losing it.
@@ -47,6 +48,7 @@ mod xattr;
 
 #[cfg(test)]
 pub(crate) use fault::*;
+pub use reason::reason;
 use temp::*;
 
 /// Symlink hops followed before giving up (Linux's `MAXSYMLINKS`); guards a link cycle.
@@ -99,6 +101,9 @@ pub enum SaveError {
     ReadOnly(PathBuf),
     /// The target is a FIFO, socket, device or directory (#907); nothing was written.
     NotRegular(PathBuf),
+    /// `E212`: the file (or the temp beside it that replaces it) could not be opened for writing; nothing
+    /// was written.
+    Open(io::Error),
     /// The save failed before the target was touched: the file on disk is unchanged.
     Untouched(io::Error),
     /// An in-place write failed after it began: the file may hold part of the new bytes.
@@ -124,16 +129,19 @@ impl std::fmt::Display for SaveError {
             SaveError::NotRegular(p) => {
                 write!(f, "write failed: {}: is not a regular file", p.display())
             }
-            SaveError::Untouched(e) => write!(f, "write failed: {e}"),
+            SaveError::Open(e) => write!(f, "E212: Can't open file for writing: {}", reason(e)),
+            SaveError::Untouched(e) => write!(f, "write failed: {}", reason(e)),
             SaveError::Partial { path, err } => write!(
                 f,
-                "E514: Write error, \"{}\" may be partly written: {err}",
-                path.display()
+                "E514: Write error, \"{}\" may be partly written: {}",
+                path.display(),
+                reason(err)
             ),
             SaveError::NotDurable { path, err } => write!(
                 f,
-                "E667: Fsync failed: \"{}\": {err} (written but not proven durable)",
-                path.display()
+                "E667: Fsync failed: \"{}\": {} (written but not proven durable)",
+                path.display(),
+                reason(err)
             ),
             SaveError::Backup(e) => write!(f, "{e}"),
             SaveError::Kept { err, note } => write!(f, "{err}; {note}"),
@@ -151,7 +159,8 @@ impl SaveError {
             SaveError::Backup(b) => b.err.kind(),
             SaveError::ReadOnly(_) => io::ErrorKind::PermissionDenied,
             SaveError::NotRegular(_) => io::ErrorKind::InvalidInput,
-            SaveError::Untouched(err)
+            SaveError::Open(err)
+            | SaveError::Untouched(err)
             | SaveError::Partial { err, .. }
             | SaveError::NotDurable { err, .. } => err.kind(),
         }
@@ -444,7 +453,7 @@ fn replace(
         {
             return Err(Attempt::InPlace)
         }
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(Attempt::Fail(SaveError::Open(e))),
     };
     let filled = fill_temp(&mut f, target, bytes, existing, sync);
     drop(f);
@@ -565,17 +574,17 @@ fn in_place_write(
             use std::os::unix::fs::PermissionsExt;
             let mode = meta.permissions().mode();
             fs::set_permissions(target, fs::Permissions::from_mode(mode | 0o200))
-                .map_err(|_| SaveError::Untouched(e))?;
+                .map_err(|_| SaveError::Open(e))?;
             restore = Some(meta.permissions());
             match open(target) {
                 Ok(f) => f,
                 Err(e) => {
                     let _ = fs::set_permissions(target, meta.permissions());
-                    return Err(SaveError::Untouched(e));
+                    return Err(SaveError::Open(e));
                 }
             }
         }
-        Err(e) => return Err(SaveError::Untouched(e)),
+        Err(e) => return Err(SaveError::Open(e)),
     };
     #[cfg(not(unix))]
     let _ = (meta, force);

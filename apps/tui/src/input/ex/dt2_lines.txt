@@ -966,6 +966,8 @@ normal ixyz
 normal ixéy
 normal iéxy
 normal l
+normal lia<C-v><C-r>tb
+normal lia<C-v><C-r>xb
 normal lixy
 normal oxy
 normal ujx
@@ -1102,6 +1104,7 @@ retab! 4,8
 rn
 rn widget
 s
+s a/b/
 s e
 s g
 s g 2
@@ -1189,6 +1192,7 @@ s/a\{2}/x/
 s/a\|$/-/g
 s/aaa/X/
 s/aaa/X/g
+s/a{x/y/
 s/a|b/X/
 s/b.c/X/
 s/b/B/c
@@ -1483,6 +1487,7 @@ set si
 set si noai
 set siso=3
 set smd?
+set smoothscroll {setup}
 set sms?
 set so=-2
 set so=0
