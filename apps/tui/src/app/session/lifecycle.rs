@@ -28,7 +28,11 @@ impl Session {
                 Lifecycle::Replaced {
                     doc,
                     reason: Replace::Reload,
-                } => vf.replaced(&mut self.ed.ws, doc, view_folds::Replace::Reread),
+                } => {
+                    vf.replaced(&mut self.ed.ws, doc, view_folds::Replace::Reread);
+                    // Its diagnostics come back against the new text (#778), as nvim's `BufRead` does.
+                    self.lsp.reread_diagnostics(&mut self.ed.ws, doc);
+                }
                 // A terminal snapshot carries the folds at its call site, which knows the lines the
                 // scrollback dropped (`Session::replace_terminal_lines`).
                 Lifecycle::Replaced {

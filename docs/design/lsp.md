@@ -290,28 +290,40 @@ manual folds do:
 
 The next publish for the buffer releases the old set's anchors. The anchor sweep carries the set through
 every later edit at `O(A + E)` (INV-ANCHOR). Before a frame reads the sets, `follow_diagnostics` re-reads
-the range of every set whose document moved: at the start of `ingest_pass`, and before `:diagnostics`
-lists them. A set whose document did not move costs one revision compare. So the underline, the count,
+the range of every set whose document moved: at the start of `ingest_pass`, before `:diagnostics`
+lists them, and before `:codeaction` builds its `context.diagnostics`. A set whose document did not move costs one revision compare. So the underline, the count,
 `:diagnostics` and a code action's `context.diagnostics` name the text the server meant. They do not
 name the bytes that now stand where that text was.
 
-Three rules decide what is dropped:
+A point (an empty range) stays a point. It is anchored over the character it stands before, as nvim widens
+an empty range to one column (`set_position_extmarks`). At a line's end there is no such character; there
+both anchors use `AnchorPolicy::Invalidate`, as nvim's extmarks carry `invalidate = true`.
+
+These rules decide what is dropped:
 - **Text deleted.** A diagnostic whose non-empty range is now empty (its text was deleted or replaced)
-  is dropped, and its anchors are released.
-- **Text replaced.** A diagnostic whose anchors are gone is dropped. `:e!` replaces the anchor store
-  (RFC-0040 R2), so a re-read buffer shows no diagnostics until the server publishes again after the
-  `didChange` ruse sends.
+  is dropped, and its anchors are released. A point goes when the character it stands before is deleted,
+  or when deleted text surrounds it (`dd` on its line, also at the line's end).
 - **Set dropped while its buffer lives** (`:untrust`). Its anchors are released at the next follow.
 
-The anchoring is checked against nvim 0.13.0, whose diagnostics carry `invalidate = true` extmarks
-(`vim/diagnostic/_store.lua`, `set_position_extmarks`). A headless probe gave the same positions for each
-case above: a line above, text at the start, text at the end, and the range deleted (nvim: the extmark is
+**Re-read (`:e!`).** A re-read replaces the anchor store (RFC-0040 R2, D-081), so no anchor survives it.
+Each set keeps the publish it came from, in LSP positions. When the session drains
+`Lifecycle::Replaced { Reload }`, `reread_diagnostics` converts that publish again against the new text
+and anchors it afresh. Positions past the end clamp, as a fresh publish's do. A follow that finds a set's
+anchors gone before the drain does the same. This covers both `reload_focused` and, under `'undoreload'`,
+`reload_focused_undoable` (#2187). nvim does the same: its `BufRead` handler calls `set_position_extmarks`
+on the cached diagnostics. A diagnostic dropped by an edit before the re-read comes back, as in nvim,
+whose cache keeps the published set. D-081 holds: the anchors are new ones, made from LSP positions.
+
+The anchoring was checked by an ad hoc headless probe against nvim 0.13.0, the local build; the parity pin
+is v0.12.7 (`spec/parity/upstreams.yaml`). nvim's diagnostics carry `invalidate = true` extmarks
+(`vim/diagnostic/_store.lua`, `set_position_extmarks`). The probe gave the same positions for these
+cases: a line above, text at the start, text at the end, and the range deleted (nvim: the extmark is
 `invalid`, not shown).
 
 Recorded deviations:
 - **Undo.** nvim restores an invalidated extmark when the deletion is undone, so the diagnostic shows
-  again. ruse has released its anchors, so it stays dropped until the next publish. The server publishes
-  for the undone text anyway.
+  again. ruse has released its anchors, so it stays dropped until the next publish or re-read. The server
+  publishes for the undone text anyway.
 - **Files no buffer has open.** nvim keeps a publish for a file no buffer holds; `vim.uri_to_bufnr`
   creates an unloaded buffer for it. ruse keeps diagnostics only for a buffer open to a server. Such a
   buffer is the one whose text the server is known to hold, synced as #783 describes. A publish for any
@@ -320,7 +332,11 @@ Recorded deviations:
 Still to come for slice 4:
 - advertising `publishDiagnostics.versionSupport`;
 - dropping a publish whose `version` is behind, which replaces the `Behind` remap above (#2253; the
-  `initialize` capabilities belong with #1014).
+  `initialize` capabilities belong with #1014);
+- moving the diagnostic anchors into their own `AnchorNs` when RFC-0040 slice 6 lands (#942). RFC-0039
+  and RFC-0040 order slice 4 after slice 6. This slice landed first, by the lead's decision: the change can
+  be reversed, and diagnostics that follow edits now serve the user. Until #942, the anchors sit in
+  namespace 0 with every other anchor.
 
 ## Determinism boundary (F-022)
 

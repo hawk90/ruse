@@ -811,6 +811,29 @@ mod tests {
         KeyEvent::new(code, mods)
     }
 
+    /// #778: `:diagnostics` lists where the stored diagnostics stand after the edits made since the
+    /// publish, not where the server put them.
+    #[test]
+    fn the_diagnostics_list_shows_positions_that_followed_edits() {
+        let mut h = Headless::with_size(Profile::Vim, "one\ntwo\n", 40, 10);
+        let doc = h.workspace().focused_buffer();
+        let params = serde_json::json!({"uri": "file:///a.rs", "diagnostics": [{
+            "range": {"start": {"line": 1, "character": 1}, "end": {"line": 1, "character": 3}},
+            "severity": 1, "message": "bad"
+        }]});
+        let s = &mut h.s;
+        s.lsp
+            .submit_publishes(&mut s.ed.ws, vec![(doc, params)], Vec::new(), &mut s.sched);
+        s.lsp.settle_diagnostics(&mut s.ed.ws, &mut s.sched);
+        h.keys("ggOzero<Esc>:diagnostics<CR>");
+        let screen = h.screen();
+        assert!(
+            screen.contains("3:2 [E] bad"),
+            "the moved position:\n{screen}"
+        );
+        assert!(!screen.contains("2:2 [E] bad"), "{screen}");
+    }
+
     /// #1003: a window on a buffer with diagnostics shows its sign column, sign and underline when
     /// another buffer has the focus, as nvim's does (`'signcolumn'` auto).
     #[test]

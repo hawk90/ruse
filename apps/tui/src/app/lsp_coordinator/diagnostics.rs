@@ -120,10 +120,14 @@ impl LspCoordinator {
     ) {
         // The newest publish per buffer, in the order the buffers were first named.
         let mut newest: Vec<(DocumentId, Value)> = Vec::new();
+        let mut at: HashMap<DocumentId, usize> = HashMap::new();
         for (id, params) in publishes {
-            match newest.iter_mut().find(|(d, _)| *d == id) {
-                Some((_, kept)) => discard.push(std::mem::replace(kept, params)),
-                None => newest.push((id, params)),
+            match at.get(&id) {
+                Some(&i) => discard.push(std::mem::replace(&mut newest[i].1, params)),
+                None => {
+                    at.insert(id, newest.len());
+                    newest.push((id, params));
+                }
             }
         }
         let mut first = true;
@@ -287,7 +291,7 @@ impl LspCoordinator {
             .or_default()
             .counts
             .record(freshness, Verdict::Apply);
-        self.diagnostics.set(ws, doc, conv.into_diags());
+        self.diagnostics.set(ws, doc, conv);
         self.diagnostics_counts.rebuild();
     }
 
@@ -295,6 +299,13 @@ impl LspCoordinator {
     /// before a frame reads them (`Session::ingest_pass`) and before `:diagnostics` lists them.
     pub(crate) fn follow_diagnostics(&mut self, ws: &mut Workspace) {
         self.diagnostics.follow(ws);
+    }
+
+    /// Buffer `id` was re-read (`:e!`, `Lifecycle::Replaced { Reload }`): its stored set is converted
+    /// again from the published positions against the new text and anchored afresh, as nvim's `BufRead`
+    /// handler puts the cached diagnostics back (#778).
+    pub(crate) fn reread_diagnostics(&mut self, ws: &mut Workspace, id: DocumentId) {
+        self.diagnostics.reread(ws, id);
     }
 
     /// Count and log a conversion that was not stored.
@@ -561,22 +572,87 @@ mod tests {
         assert_eq!(stored(&c, &ws), [diag(11, "c")]);
         assert_eq!(anchors(&ws), 2);
 
-        // A replaced document retires every anchor: the set goes until the server publishes again.
+        // A re-read (`:e!`) retires every anchor (D-081); the set comes back from the positions the server
+        // published, against the new text, anchored afresh (nvim's `BufRead`), even the one deleted
+        // before. The lifecycle hook does it; a follow that sees the anchors gone first does the same.
         ws.reload_focused(&b"aa\nbb\ncc\n"[..]);
+        let id = ws.focused_buffer();
+        c.reread_diagnostics(&mut ws, id);
+        assert_eq!(stored(&c, &ws), [diag(3, "b"), diag(6, "c")]);
+        assert_eq!(anchors(&ws), 4, "new anchors only");
+        type_at(&mut c, &mut ws, 0, "\n");
+        assert_eq!(
+            stored(&c, &ws),
+            [diag(4, "b"), diag(7, "c")],
+            "they follow again"
+        );
+        // Under 'undoreload' (#2187): the same, through `follow`. Past the end, positions clamp.
+        assert!(ws.reload_focused_undoable(&b"aa\nbb\n"[..]));
         c.follow_diagnostics(&mut ws);
-        assert!(stored(&c, &ws).is_empty());
+        assert_eq!(stored(&c, &ws), [diag(3, "b"), (6, 6, "c".to_string())]);
+        assert_eq!(anchors(&ws), 4);
 
         // A new publish replaces the set and releases the old anchors.
         pass(&mut c, &mut ws, &mut s, vec![publish(&[(0, "a")])]);
         c.settle_diagnostics(&mut ws, &mut s);
-        pass(&mut c, &mut ws, &mut s, vec![publish(&[(2, "c")])]);
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "b")])]);
         c.settle_diagnostics(&mut ws, &mut s);
-        assert_eq!(stored(&c, &ws), [diag(6, "c")]);
+        assert_eq!(stored(&c, &ws), [diag(3, "b")]);
         assert_eq!(anchors(&ws), 2, "the replaced set's anchors are released");
 
         // Dropped while its buffer lives (`:untrust`): the anchors go at the next follow.
         c.forget_buffer(ws.focused_buffer());
         c.follow_diagnostics(&mut ws);
+        assert_eq!(anchors(&ws), 0);
+    }
+
+    /// A publish of points (empty ranges): `(line, character)` each.
+    fn points(at: &[(u32, u32)]) -> Value {
+        let diags: Vec<Value> = at
+            .iter()
+            .map(|(line, ch)| {
+                let p = json!({"line": line, "character": ch});
+                json!({"range": {"start": p, "end": p}, "severity": 1, "message": "p"})
+            })
+            .collect();
+        json!({"uri": "file:///a.rs", "diagnostics": diags})
+    }
+
+    /// #778: a point diagnostic (an empty range) stays a point and follows edits beside it, and goes when
+    /// the text around it is deleted, as nvim's `invalidate` extmark (widened to one column) does: the
+    /// character it stands before deleted, or its line deleted (`dd`), also at the line's end.
+    #[test]
+    fn a_point_diagnostic_goes_with_the_text_around_it() {
+        let (mut ws, mut c, mut s) = setup(); // "aa\nbb\ncc\n"
+                                              // Before "b" (3), at the end of "bb" (5), before "c" (6).
+        pass(
+            &mut c,
+            &mut ws,
+            &mut s,
+            vec![points(&[(1, 0), (1, 2), (2, 0)])],
+        );
+        c.settle_diagnostics(&mut ws, &mut s);
+        let pt = |at: usize| (at, at, "p".to_string());
+        assert_eq!(stored(&c, &ws), [pt(3), pt(5), pt(6)]);
+
+        // Typed beside them: they move with their text and stay points.
+        type_at(&mut c, &mut ws, 3, "x"); // "aa\nxbb\ncc\n"
+        type_at(&mut c, &mut ws, 6, "y"); // "aa\nxbby\ncc\n"
+        assert_eq!(stored(&c, &ws), [pt(4), pt(7), pt(8)]);
+        assert_eq!(anchors(&ws), 6);
+
+        // `dd` on "xbby": both points on it go (one before a character, one at the line's end).
+        let dd = [(BytePos(3), BytePos(8), String::new())];
+        assert!(ws.apply_edits(&dd, TransactionOrigin::UserInput));
+        c.follow_diagnostics(&mut ws);
+        assert_eq!(stored(&c, &ws), [pt(3)], "only the one before \"c\" stays");
+        assert_eq!(anchors(&ws), 2);
+
+        // `x` on the "c" it stands before: it goes too.
+        let x = [(BytePos(3), BytePos(4), String::new())];
+        assert!(ws.apply_edits(&x, TransactionOrigin::UserInput));
+        c.follow_diagnostics(&mut ws);
+        assert!(stored(&c, &ws).is_empty());
         assert_eq!(anchors(&ws), 0);
     }
 
