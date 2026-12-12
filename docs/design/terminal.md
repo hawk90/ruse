@@ -138,7 +138,11 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   terminal costs no passes. Each pass, before the paint, the scheduler feeds the terminals' output slice by
   slice within one 8 ms budget shared by all of them, round-robin from a start that rotates each pass; when
   the budget stops it with output still queued, the next poll uses a zero timeout, so the loop feeds again
-  at once while each pass still reads a ready key first (#770, #1740). The reader also wakes the loop when
+  at once while each pass still reads a ready key first (#770, #1740). Under a flood a key does not wait
+  for a whole budget (#2237, RFC-0038 § Amendments): ready input ends the ingest after at least one step
+  (checked at most every 250 µs), and the pass after a typed key ingests one step, so the key paints after
+  about two frames plus two steps (the prototype measured a p99 of 2.5-10 ms); neither applies during a macro
+  replay. The reader also wakes the loop when
   the child exits: after EOF it waits for the exit status, so `[Process exited N]` and the close on exit
   (#1818) need no tick; a child that exits while another process still holds the PTY open is noticed
   within 250 ms (the reader's exit watch). Wiping the buffer trips the lanes' cancel token; closing a

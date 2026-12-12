@@ -529,6 +529,12 @@ cancelled" half of INV-SCHED-1.
   100×400 grids, recorded in `spec/perf-baseline.yaml`; a bench of worst-case 256-byte PTY slices per grid size.
 - `fds_threads_and_children_return_to_baseline` pins that an idle session has 2 threads (the pool worker
   starts lazily).
+- #2237 ([§ Amendments](#amendments)): `sched/tests.rs` `ready_input_ends_an_armed_ingest_after_its_first_step`
+  (an injected source; at most one check per 250 µs), `a_typed_key_pass_feeds_one_step`,
+  `an_unarmed_or_replaying_ingest_never_polls_and_keeps_the_budget`; `session/event_loop.rs`
+  `a_typed_key_marks_one_step_and_a_release_or_replayed_key_does_not` (a replay that starts clears the mark,
+  a bracketed paste sets it) and `a_replay_clears_the_mark_and_keeps_the_full_budget` (with input the CTRL-C
+  check read ahead). The latency gate above covers both rules.
 
 ## Side effects and mitigations
 

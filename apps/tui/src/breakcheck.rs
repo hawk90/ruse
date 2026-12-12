@@ -78,6 +78,14 @@ pub(crate) fn pop() -> Option<Event> {
     TYPEAHEAD.with(|t| t.borrow_mut().pop_front())
 }
 
+/// Whether input waits for the event loop (rule 1 of RFC-0038's #2237 amendment, `sched::Cut::on_input`):
+/// an event this thread read ahead, or one crossterm's zero-timeout `poll` reports. crossterm keeps an
+/// event it parsed for the next `read`, so asking loses, reorders and duplicates nothing. A failed `poll`
+/// counts as ready: the ingest ends, and the loop's own poll meets the error.
+pub(crate) fn input_ready() -> bool {
+    TYPEAHEAD.with(|t| !t.borrow().is_empty()) || !matches!(event::poll(Duration::ZERO), Ok(false))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

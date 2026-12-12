@@ -14,6 +14,27 @@ impl Session {
         self.macros.replay_pending()
     }
 
+    /// The event loop read a typed key (`from_replay` false, not a Release) or a bracketed paste: the next
+    /// painted pass ingests one step, so the key paints after one step instead of a whole budget (rule 2
+    /// of RFC-0038's #2237 amendment).
+    pub(crate) fn mark_typed(&mut self, key: Option<KeyEvent>) {
+        if key.is_none_or(|k| k.kind != crossterm::event::KeyEventKind::Release) {
+            self.typed_pass = true;
+        }
+    }
+
+    /// The [`crate::sched::Cut`] for this pass's ingest, taking the typed-key mark (rule 2). Neither rule
+    /// applies while a replay is pending: its painted passes keep the full budget, and the input the
+    /// CTRL-C check read ahead waits for the replay to end anyway.
+    pub(super) fn take_cut(&mut self) -> crate::sched::Cut {
+        let typed = std::mem::take(&mut self.typed_pass);
+        let replaying = self.replaying();
+        crate::sched::Cut {
+            one_step: typed && !replaying,
+            on_input: !replaying,
+        }
+    }
+
     /// The next key the session queued for itself, if any, with its `from_replay` flag: the key half of a
     /// split Alt chord (typed, #896), else the next key of a macro replay (`@{reg}`, `@:`). The caller runs
     /// a full frame before each one and feeds it to [`Session::on_key`] before reading the terminal.
