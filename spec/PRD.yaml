@@ -1144,7 +1144,7 @@ features:
       - No duplicate per-plugin LSP process is spawned for the same server.
       - No language server is spawned for an untrusted workspace; trust comes only from the user (INV-TRUST-1, D-058).
       - A file outside the trusted working directory and every user-trusted root is not given to a language server (no spawn, no didOpen) (INV-TRUST-1, #1933).
-      - A server workspace/applyEdit applies only while a user-triggered executeCommand is pending (else it is declined with applied:false), and no WorkspaceEdit (applyEdit, rename, code action) edits a file outside the trusted roots (#1937).
+      - A server workspace/applyEdit applies only while a user-triggered executeCommand is pending (else it is declined with applied:false), and no WorkspaceEdit (applyEdit, rename, code action) edits a file outside the trusted roots (#1937). A command unanswered after 30 s is retired and reported as timed out (code lsp.request_timeout), and an applyEdit after that is declined (#2010).
       - A language server's environment follows lsp.env.drop / lsp.env.pass (PATH always kept), and :checkhealth names the credential-shaped variables each server received, never their values (D-077).
 
   F-015:

@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use ruse_core::{
     BytePos, DocumentId, ExCmd, ExOutcome, Freshness, FreshnessCounts, Lag, Latest, Revision,
@@ -122,6 +123,25 @@ impl LspKind {
         }
     }
 
+    /// How long a request of this kind may stay pending before it is retired and reported
+    /// (`lsp.request_timeout`, #2010), declared for every kind (no wildcard). Only a command the user ran
+    /// has one: while it is pending a server `workspace/applyEdit` is accepted (#1937), so a server that
+    /// never replies must not keep that window open. The other kinds' replies are only shown or applied
+    /// by their own freshness checks, and a newer request supersedes them.
+    fn deadline(self) -> Option<Duration> {
+        match self {
+            LspKind::ExecuteCommand => Some(EXECUTE_COMMAND_DEADLINE),
+            LspKind::Hover
+            | LspKind::Goto { .. }
+            | LspKind::Format
+            | LspKind::Rename
+            | LspKind::Completion
+            | LspKind::References
+            | LspKind::CodeAction
+            | LspKind::Resolve(_) => None,
+        }
+    }
+
     /// The consumer's name in the counters and the log.
     fn consumer(self) -> &'static str {
         match self {
@@ -138,14 +158,22 @@ impl LspKind {
     }
 }
 
+/// How long a `workspace/executeCommand` the user ran waits for its reply (#2010): the same bound as a
+/// remote agent call (`remote::client::DEFAULT_CALL_TIMEOUT`). nvim and VS Code set none; a command that
+/// edits through `workspace/applyEdit` usually replies within a second, and one that does real work
+/// (a project-wide organize-imports) within a few.
+const EXECUTE_COMMAND_DEADLINE: Duration = Duration::from_secs(30);
+
 /// A sent request awaiting its response: what it was for, the document state it was computed against (the
-/// buffer and its revision), and its place in the order requests were sent.
+/// buffer and its revision), its place in the order requests were sent, and when it is retired unanswered
+/// ([`LspKind::deadline`]).
 #[derive(Clone, Copy)]
 struct Pending {
     kind: LspKind,
     doc: DocumentId,
     base: Revision,
     seq: u64,
+    deadline: Option<Instant>,
 }
 
 /// One kind of reply as a consumer of the freshness rule: the newest reply it took, and its counts.
@@ -472,6 +500,7 @@ impl LspCoordinator {
                 doc,
                 base,
                 seq,
+                deadline: kind.deadline().map(|d| Instant::now() + d),
             },
         );
         self.open_task(key, rid, method, doc, base);
@@ -1491,6 +1520,7 @@ mod tests {
                     doc: origin.doc,
                     base: origin.base,
                     seq: 0,
+                    deadline: None,
                 },
             );
         };
@@ -1544,6 +1574,132 @@ mod tests {
         let mut ws = ws;
         let status = apply(&mut c, &mut ws, &mut Files::new());
         assert!(status.contains("declined a server edit"), "{status}");
+    }
+
+    /// #2010: a command the user ran solicits a server edit only until its deadline. Before it, an
+    /// applyEdit answers the user; at it, the command is retired unanswered (its task cancelled) and the
+    /// user is told, with code `lsp.request_timeout`; after it, an applyEdit is declined, and a late reply
+    /// (a result or an error) finds nothing pending and changes nothing. Time is given, never waited for.
+    #[test]
+    fn a_command_past_its_deadline_is_retired_and_solicits_no_edit() {
+        let ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let focus = (doc, None);
+        let apply_edit = (json!("s1"), json!({"edit": {"changes": {}}}));
+        let ingest = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
+            let mut status = Status::default();
+            let mut drained = sync_poll::Drained::default();
+            c.ingest(&ws, "fake", polled, focus, &mut status, &mut drained);
+            status
+        };
+        let edit_solicited = |c: &mut LspCoordinator| {
+            let polled = crate::lsp::client::Polled {
+                apply_edits: vec![apply_edit.clone()],
+                ..Default::default()
+            };
+            ingest(c, polled);
+            c.pending_server_edits
+                .pop()
+                .expect("the applyEdit is stashed")
+                .solicited
+        };
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        pend(&mut c, &ws, 7, LspKind::ExecuteCommand, doc);
+        let base = ws.document(doc).unwrap().revision();
+        c.open_task("fake", 7, "workspace/executeCommand", doc, base);
+        let deadline = Instant::now() + LspKind::ExecuteCommand.deadline().unwrap();
+        c.pending
+            .get_mut(&("fake".to_string(), 7))
+            .unwrap()
+            .deadline = Some(deadline);
+
+        // Within the window: nothing expires, and the edit answers the user.
+        let mut status = Status::default();
+        c.expire(deadline - Duration::from_millis(1), &mut status);
+        assert_eq!(status.text(), "");
+        assert_eq!(c.pending.len(), 1);
+        assert!(edit_solicited(&mut c), "within the deadline: solicited");
+
+        // At the deadline: retired, its task cancelled, and the user told with the stable code.
+        c.expire(deadline, &mut status);
+        assert!(c.pending.is_empty(), "the deadline retired the command");
+        assert_eq!(c.tasks.running().count(), 0);
+        assert_eq!(c.tasks.ended(), (0, 1), "cancelled, not finished");
+        assert_eq!(
+            status.text(),
+            "command timed out: no reply from fake in 30 s"
+        );
+        assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_TIMEOUT));
+        assert_eq!(
+            status.history().codes(),
+            vec![Some(crate::codes::LSP_REQUEST_TIMEOUT)]
+        );
+        c.expire(deadline + Duration::from_secs(60), &mut status);
+        assert_eq!(status.history().codes().len(), 1, "reported once");
+
+        // After it: an applyEdit is unsolicited, and declined when applied.
+        let later = edit_solicited(&mut c);
+        assert!(!later, "after the deadline: unsolicited");
+        c.pending_server_edits.push(ServerEdit {
+            key: "fake".into(),
+            reply_id: json!("s2"),
+            edit: Vec::new(),
+            solicited: later,
+        });
+        let mut ws2 = Workspace::new(&b"let x = 1;\n"[..]);
+        let status = apply(&mut c, &mut ws2, &mut Files::new());
+        assert!(status.contains("declined a server edit"), "{status}");
+
+        // A late reply, then a late error reply: nothing pending, nothing reported, nothing ends twice.
+        let polled = crate::lsp::client::Polled {
+            responses: vec![(7, Value::Null)],
+            ..Default::default()
+        };
+        assert_eq!(ingest(&mut c, polled).text(), "");
+        let polled = crate::lsp::client::Polled {
+            errors: vec![(7, json!({"code": -32603, "message": "too late"}))],
+            ..Default::default()
+        };
+        assert_eq!(ingest(&mut c, polled).text(), "", "no `command failed`");
+        assert!(c.pending.is_empty());
+        assert_eq!(c.tasks.ended(), (0, 1));
+    }
+
+    /// #2010: the pass expires a command due before it takes the commands that solicit an edit, and the
+    /// loop's timer wakes it for the deadline while nothing else would.
+    #[test]
+    fn the_pass_expires_a_due_command_and_the_loop_wakes_for_it() {
+        let ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        assert_eq!(c.wake_ms(), None, "nothing pending, no server: no timer");
+
+        pend(&mut c, &ws, 7, LspKind::ExecuteCommand, doc);
+        let deadline = Instant::now() + LspKind::ExecuteCommand.deadline().unwrap();
+        c.pending
+            .get_mut(&("fake".to_string(), 7))
+            .unwrap()
+            .deadline = Some(deadline);
+        let ms = c.wake_ms().expect("a timer for the deadline");
+        assert!((1..=30_000).contains(&ms), "{ms}");
+        // A request kind with no deadline sets no timer.
+        pend(&mut c, &ws, 8, LspKind::Hover, doc);
+        assert_eq!(c.pending[&("fake".to_string(), 8)].deadline, None);
+
+        // Already due when the pass begins: the pass retires it.
+        c.pending
+            .get_mut(&("fake".to_string(), 7))
+            .unwrap()
+            .deadline = Some(Instant::now());
+        let mut status = Status::default();
+        let snap = ws.focused().doc.snapshot();
+        c.sync_and_poll(&ws, &Files::new(), &snap, &mut status);
+        assert!(!c.pending.contains_key(&("fake".to_string(), 7)));
+        assert!(
+            c.pending.contains_key(&("fake".to_string(), 8)),
+            "hover waits"
+        );
+        assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_TIMEOUT));
     }
 
     fn env_report(received: &[&str]) -> crate::child_env::EnvReport {
@@ -1601,6 +1757,7 @@ mod tests {
             doc,
             base,
             seq,
+            deadline: None,
         };
         c.pending.insert(("fake".to_string(), rid), pending);
     }

@@ -121,6 +121,7 @@ codes! {
     CONFIG_MIGRATED = "config.migrated" Config,
     CONFIG_UNKNOWN_KEY = "config.unknown_key" Config,
     CONFIG_WORKSPACE_INERT = "config.workspace_inert" Config,
+    LSP_REQUEST_TIMEOUT = "lsp.request_timeout" Lsp,
 }
 
 /// The code spelled `s`, from either table.
@@ -172,7 +173,10 @@ mod tests {
                 .filter(|r| r.code.as_str().starts_with(p))
                 .count()
         };
-        assert_eq!((count('E'), count('W'), count('c')), (126, 3, 6));
+        assert_eq!(
+            (count('E'), count('W'), count('c'), count('l')),
+            (126, 3, 6, 1)
+        );
     }
 
     #[test]

@@ -127,6 +127,13 @@ impl Tasks {
         self.cancel_where(to, "server_gone")
     }
 
+    /// Language server `server`'s request `request` passed its deadline unanswered (#2010): trip its
+    /// token and end it (logged as `sched.task.cancelled`, reason `deadline`). Whether it was in flight.
+    pub(crate) fn cancel_request(&mut self, server: &str, request: i64) -> bool {
+        let to = |r: &TaskRecord| matches!(&r.kind, TaskKind::LspRequest { server: s, request: q, .. } if s == server && *q == request);
+        self.cancel_where(to, "deadline") > 0
+    }
+
     /// Cancel every task `which` selects, for `reason`. How many went.
     fn cancel_where(&mut self, which: impl Fn(&TaskRecord) -> bool, reason: &str) -> usize {
         let gone: Vec<TaskId> = self
