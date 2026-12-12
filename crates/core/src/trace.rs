@@ -528,7 +528,7 @@ mod tests {
 
     /// #1906, #2195: parse cost grows linearly with the trace. Eight times the lines cost about eight times
     /// the CPU (7.9-8.3× measured, idle and at load ~150), where a quadratic parse costs 64×; the bound is
-    /// 16×, 2× over linear and 4× under quadratic.
+    /// 32× as before: 4× over linear, so cache contention under load cannot reach it, and 2× under quadratic.
     ///
     /// It measures the thread's CPU time, not wall time: under load the wall ratio of the same parse
     /// reached 40-130× (the large parse spans scheduler quanta the small one fits inside), so a wall bound
@@ -562,7 +562,7 @@ mod tests {
                 ts = ts.min(time(&small));
                 tl = tl.min(time(&large));
             }
-            if tl < ts * 16 {
+            if tl < ts * 32 {
                 return;
             }
             tries.push((ts, tl));

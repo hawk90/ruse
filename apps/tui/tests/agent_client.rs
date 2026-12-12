@@ -88,9 +88,10 @@ fn client_writes_stats_and_lists_through_the_agent() {
 
 /// A transport that starts but never runs the agent (here `sleep`, standing in for an `ssh` session whose
 /// remote command never answers) fails the handshake with `TimedOut` within the deadline instead of blocking.
-/// The `TimedOut` kind is the correctness check; the elapsed time is only a liveness bound
-/// ([`support::HANG_GUARD`]), and the peer sleeps past it, so a client that blocks until the peer exits
-/// fails instead of waiting the sleep out (#2297).
+/// The deadline used is the explicit 200 ms, not `DEFAULT_CALL_TIMEOUT` (30 s, #1919): the error names
+/// it, and the wait lasted at least that long. These are the correctness checks, by content not by wall
+/// time; the upper bound is only a liveness bound ([`support::HANG_GUARD`]), and the peer sleeps past
+/// it, so a client that blocks until the peer exits fails instead of waiting the sleep out (#2297).
 #[cfg(unix)]
 #[test]
 fn a_peer_that_never_replies_fails_the_handshake_with_timed_out() {
@@ -102,6 +103,15 @@ fn a_peer_that_never_replies_fails_the_handshake_with_timed_out() {
         .err()
         .expect("a silent peer must not connect");
     assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert!(
+        err.to_string().contains("200ms"),
+        "the explicit deadline, not the default, timed out: {err}"
+    );
+    assert!(
+        t.elapsed() >= Duration::from_millis(200),
+        "gave up before the deadline: {:?}",
+        t.elapsed()
+    );
     assert!(
         t.elapsed() < support::HANG_GUARD,
         "returned before the peer exited: {:?}",
