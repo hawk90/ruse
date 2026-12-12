@@ -335,6 +335,24 @@ mod tests {
         s.tasks().running().next().map(|t| t.id).expect("a task")
     }
 
+    /// A job that tells the returned receiver when the worker has taken it, then waits for the sender:
+    /// a test that fills the pool's queue behind it waits for the first, so the worker cannot free a slot
+    /// after the queue is full (#2305).
+    fn gated_started() -> (
+        std::sync::mpsc::Sender<()>,
+        std::sync::mpsc::Receiver<()>,
+        Job,
+    ) {
+        let (open, gate) = std::sync::mpsc::channel::<()>();
+        let (started_tx, started) = std::sync::mpsc::channel::<()>();
+        let job: Job = Box::new(move || {
+            let _ = started_tx.send(());
+            let _ = gate.recv();
+            Output::JournalHash([0; 32])
+        });
+        (open, started, job)
+    }
+
     /// A job that waits for the returned sender before it ends (`panics`: then panics).
     fn gated(panics: bool) -> (std::sync::mpsc::Sender<()>, Job) {
         let (open, gate) = std::sync::mpsc::channel::<()>();
@@ -439,8 +457,9 @@ mod tests {
     fn a_refused_or_orphaned_conversion_runs_inline() {
         let (ws, mut c, mut s) = setup();
         let (doc, rev) = (ws.focused_buffer(), ws.focused().doc.revision());
-        let (open, block) = gated(false);
+        let (open, started, block) = gated_started();
         let blocker = s.submit(TaskKind::JournalHash, doc, rev, block).unwrap();
+        started.recv().expect("the worker takes the blocker");
         let filler = || -> Job { Box::new(|| Output::JournalHash([1; 32])) };
         while s
             .submit(TaskKind::JournalHash, doc, rev, filler())
