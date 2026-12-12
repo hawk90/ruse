@@ -1,0 +1,628 @@
+//! RFC-0045 slice 1 against recording servers: a `sh` script per server kind that answers `initialize`
+//! with the given capabilities, asks `workspace/workspaceFolders` once, records its process directory, and
+//! writes every message it reads to `{kind}.log` until its stdin ends. The tests read what the server was
+//! sent, in order; no assertion depends on timing.
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use ruse_core::{DocumentId, Workspace};
+use serde_json::{json, Value};
+
+use super::{LspCoordinator, HANG_GUARD};
+use crate::app::dispatch::{BufferFile, Files};
+use crate::app::messages::Status;
+use crate::lsp;
+
+const RA: &str = "rust-analyzer";
+const PKG: &str = "[package]\nname = \"x\"\n";
+
+/// A server that takes folder changes.
+const CHANGES: &str = r#"{"textDocumentSync":1,"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}}"#;
+/// The same, `changeNotifications` given as a registration id.
+const CHANGES_ID: &str = r#"{"textDocumentSync":1,"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":"ws-folders"}}}"#;
+/// A server that supports folders but not their change notifications.
+const NO_CHANGES: &str =
+    r#"{"textDocumentSync":1,"workspace":{"workspaceFolders":{"supported":true}}}"#;
+
+/// The recording server's script, `{key}` left for the coordinator to fill. With `hold` it answers
+/// `initialize` only once `init.go` exists in `dir`.
+fn script(dir: &Path, caps: &str, hold: bool) -> String {
+    let d = dir.display();
+    let reply = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"capabilities":{caps}}}}}"#);
+    let ask = r#"{"jsonrpc":"2.0","id":"wf","method":"workspace/workspaceFolders"}"#;
+    let wait = if hold {
+        format!("while [ ! -e '{d}/init.go' ]; do sleep 0.01; done; ")
+    } else {
+        String::new()
+    };
+    format!(
+        "pwd -P > '{d}/{{key}}.pwd'; {wait}\
+         printf 'Content-Length: %s\\r\\n\\r\\n%s' {} '{reply}'; \
+         printf 'Content-Length: %s\\r\\n\\r\\n%s' {} '{ask}'; \
+         cat > '{d}/{{key}}.log'",
+        reply.len(),
+        ask.len(),
+    )
+}
+
+/// A coordinator whose servers are the recording script, and a workspace in `cwd`.
+struct Rig {
+    dir: crate::TestDir,
+    cwd: PathBuf,
+    ws: Workspace,
+    files: Files,
+    c: LspCoordinator,
+}
+
+impl Rig {
+    fn new(name: &str, caps: &str, hold: bool) -> Rig {
+        Rig::at(name, caps, hold, false)
+    }
+
+    /// With `link`, the working directory is a symbolic link to the real one (#2313).
+    fn at(name: &str, caps: &str, hold: bool, link: bool) -> Rig {
+        let dir = crate::TestDir::new(name);
+        let real = dir.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let cwd = if link {
+            let l = dir.join("link");
+            std::os::unix::fs::symlink(&real, &l).unwrap();
+            l
+        } else {
+            real
+        };
+        let mut c = LspCoordinator::new(cwd.clone(), true);
+        c.root_switch = false;
+        c.fake_server = Some(script(&dir, caps, hold));
+        Rig {
+            dir,
+            cwd,
+            ws: Workspace::new(&b""[..]),
+            files: Files::new(),
+            c,
+        }
+    }
+
+    /// Write `text` to `rel` under the working directory.
+    fn put(&self, rel: &str, text: &str) -> PathBuf {
+        let path = self.cwd.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// Open `rel` (created) in a new focused buffer and run one pass.
+    fn open(&mut self, rel: &str) -> DocumentId {
+        let path = self.put(rel, "fn main() {}\n");
+        self.open_path(path)
+    }
+
+    /// Open the existing file at `path` in a new focused buffer and run one pass.
+    fn open_path(&mut self, path: PathBuf) -> DocumentId {
+        let id = self.ws.add_buffer(&b"fn main() {}\n"[..], None);
+        self.files.insert(
+            id,
+            BufferFile {
+                path,
+                fmt: Default::default(),
+                read_only: false,
+                reloads: 0,
+                large: false,
+                swapfile: true,
+            },
+        );
+        self.ws.focus_buffer(id);
+        self.pass();
+        id
+    }
+
+    fn pass(&mut self) {
+        let snap = self.ws.focused().doc.snapshot();
+        let mut status = Status::default();
+        self.c
+            .sync_and_poll(&mut self.ws, &self.files, &snap, &mut status);
+    }
+
+    /// What server `key` read, in order.
+    fn sent(&self, key: &str) -> Vec<Value> {
+        let bytes = std::fs::read(self.dir.join(format!("{key}.log"))).unwrap_or_default();
+        let mut cur = std::io::Cursor::new(bytes);
+        let mut out = Vec::new();
+        while let Ok(Some(v)) = lsp::codec::read_frame(&mut cur) {
+            out.push(v);
+        }
+        out
+    }
+
+    /// Passes until what server `key` read satisfies `done`.
+    fn until(&mut self, key: &str, done: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+        let until = Instant::now() + HANG_GUARD;
+        loop {
+            self.pass();
+            let sent = self.sent(key);
+            if done(&sent) {
+                return sent;
+            }
+            assert!(Instant::now() < until, "never done: {sent:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Passes until server `key` read the `didOpen` of `uri`.
+    fn opened(&mut self, key: &str, uri: &str) -> Vec<Value> {
+        self.until(key, |s| s.iter().any(|m| is_open(m, uri)))
+    }
+
+    /// The URI the server knows `rel` by.
+    fn uri(&self, rel: &str) -> String {
+        lsp::path_to_uri(&std::fs::canonicalize(self.cwd.join(rel)).unwrap())
+    }
+
+    /// The working directory's folder.
+    fn cwd_folder(&self) -> Value {
+        let canon = std::fs::canonicalize(&self.cwd).unwrap();
+        folder(&canon)
+    }
+
+    /// `rel`'s folder.
+    fn folder(&self, rel: &str) -> Value {
+        folder(&std::fs::canonicalize(self.cwd.join(rel)).unwrap())
+    }
+}
+
+fn folder(canon: &Path) -> Value {
+    json!({
+        "uri": lsp::path_to_uri(canon),
+        "name": canon.file_name().unwrap().to_string_lossy(),
+    })
+}
+
+fn method(m: &Value) -> &str {
+    m.get("method").and_then(Value::as_str).unwrap_or("")
+}
+
+fn is_open(m: &Value, uri: &str) -> bool {
+    method(m) == "textDocument/didOpen" && m["params"]["textDocument"]["uri"] == uri
+}
+
+/// The messages of the given methods, as (method, its URI or added folders) in order.
+fn trail(sent: &[Value], methods: &[&str]) -> Vec<(String, Value)> {
+    sent.iter()
+        .filter(|m| methods.contains(&method(m)))
+        .map(|m| {
+            let what = match method(m) {
+                "workspace/didChangeWorkspaceFolders" => {
+                    assert_eq!(m["params"]["event"]["removed"], json!([]));
+                    m["params"]["event"]["added"].clone()
+                }
+                "initialize" => m["params"]["workspaceFolders"].clone(),
+                "initialized" => Value::Null,
+                _ => m["params"]["textDocument"]["uri"].clone(),
+            };
+            (method(m).to_string(), what)
+        })
+        .collect()
+}
+
+const ADD: &str = "workspace/didChangeWorkspaceFolders";
+const OPEN: &str = "textDocument/didOpen";
+const CLOSE: &str = "textDocument/didClose";
+
+fn adds(sent: &[Value]) -> usize {
+    sent.iter().filter(|m| method(m) == ADD).count()
+}
+
+/// The client's answer to the server's `workspace/workspaceFolders` request.
+fn folders_answer(sent: &[Value]) -> Option<Value> {
+    sent.iter()
+        .find(|m| m.get("id") == Some(&json!("wf")) && m.get("method").is_none())
+        .map(|m| m["result"].clone())
+}
+
+/// #2313: under a symbolically linked working directory, `initialize` carries the canonical `rootUri` and
+/// first folder, the form the document URIs take, and declares the folder capability; the server runs in
+/// the working directory. A file whose root is the working directory sends no add.
+#[test]
+fn initialize_carries_the_canonical_root_and_folder() {
+    let mut r = Rig::at("lsp-folders-2313", CHANGES, false, true);
+    r.open("src/main.rs");
+    let uri = r.uri("src/main.rs");
+    let sent = r.opened(RA, &uri);
+    let init = &sent[0];
+    assert_eq!(method(init), "initialize");
+    let canon = std::fs::canonicalize(&r.cwd).unwrap();
+    assert_ne!(canon, r.cwd, "the working directory is a link");
+    assert_eq!(init["params"]["rootUri"], lsp::path_to_uri(&canon));
+    assert_eq!(init["params"]["workspaceFolders"], json!([r.cwd_folder()]));
+    assert_eq!(
+        init["params"]["capabilities"]["workspace"]["workspaceFolders"],
+        json!(true)
+    );
+    assert!(uri.starts_with(&format!("{}/", lsp::path_to_uri(&canon))));
+    assert_eq!(adds(&sent), 0);
+    let pwd = std::fs::read_to_string(r.dir.join(format!("{RA}.pwd"))).unwrap();
+    assert_eq!(Path::new(pwd.trim_end()), canon, "the server's directory");
+    // The server's `workspace/workspaceFolders` is answered with the list, not `null`.
+    let sent = r.until(RA, |s| folders_answer(s).is_some());
+    assert_eq!(folders_answer(&sent), Some(json!([r.cwd_folder()])));
+}
+
+/// Case A: the file that starts rust-analyzer has its crate's root in `initialize`; a later file of
+/// another crate sends one `didChangeWorkspaceFolders` before its `didOpen`; a second file of a known
+/// project, and a file whose root is the working directory, send none.
+#[test]
+fn case_a_roots_go_in_initialize_then_as_one_add_before_didopen() {
+    let mut r = Rig::new("lsp-folders-case-a", CHANGES, false);
+    r.put("services/api/Cargo.toml", PKG);
+    r.put("services/web/Cargo.toml", PKG);
+    r.open("services/api/src/main.rs");
+    let api = r.uri("services/api/src/main.rs");
+    let sent = r.opened(RA, &api);
+    assert_eq!(
+        sent[0]["params"]["workspaceFolders"],
+        json!([r.cwd_folder(), r.folder("services/api")])
+    );
+    assert_eq!(adds(&sent), 0, "the spawning file's root needs no add");
+
+    r.open("services/web/src/main.rs");
+    let web = r.uri("services/web/src/main.rs");
+    let sent = r.opened(RA, &web);
+    assert_eq!(
+        trail(&sent, &[ADD, OPEN]),
+        vec![
+            (OPEN.into(), json!(api)),
+            (ADD.into(), json!([r.folder("services/web")])),
+            (OPEN.into(), json!(web)),
+        ]
+    );
+
+    r.open("services/api/src/lib.rs");
+    r.open("top.rs");
+    let (lib, top) = (r.uri("services/api/src/lib.rs"), r.uri("top.rs"));
+    let sent = r.until(RA, |s| {
+        s.iter().any(|m| is_open(m, &lib)) && s.iter().any(|m| is_open(m, &top))
+    });
+    assert_eq!(
+        adds(&sent),
+        1,
+        "no add for a known root or the working directory"
+    );
+    let health = r.c.folder_health();
+    assert_eq!(health.len(), 1);
+    assert_eq!(
+        health[0].folders,
+        [".", "services/api", "services/web"],
+        "relative to the working directory"
+    );
+    assert_eq!(health[0].changes, Some(true));
+}
+
+/// A server that does not declare `changeNotifications` gets no add; one that declares it as a
+/// registration id string does.
+#[test]
+fn only_a_server_with_change_notifications_gets_an_add() {
+    for (caps, want) in [(NO_CHANGES, 0), (CHANGES_ID, 1)] {
+        let mut r = Rig::new("lsp-folders-changes", caps, false);
+        r.put("services/api/Cargo.toml", PKG);
+        r.open("top.rs");
+        let top = r.uri("top.rs");
+        r.opened(RA, &top);
+        r.open("services/api/src/main.rs");
+        let api = r.uri("services/api/src/main.rs");
+        let sent = r.opened(RA, &api);
+        assert_eq!(adds(&sent), want, "{caps}");
+        assert_eq!(r.c.folder_health()[0].changes, Some(want == 1));
+    }
+}
+
+/// Slice 1 adds folders for rust-analyzer only: pyright and clangd, though they take folder changes,
+/// get the working directory as their one folder and no add for a project below it.
+#[test]
+fn pyright_and_clangd_get_no_add() {
+    let mut r = Rig::new("lsp-folders-other-kinds", CHANGES, false);
+    r.put("py/pyproject.toml", "");
+    r.put("py2/setup.py", "");
+    r.put("cpp/compile_commands.json", "[]");
+    for (key, first, second) in [
+        ("pyright", "py/pkg/x.py", "py2/y.py"),
+        ("clangd", "cpp/x.c", "cpp/sub/y.c"),
+    ] {
+        r.open(first);
+        let uri = r.uri(first);
+        let sent = r.opened(key, &uri);
+        assert_eq!(
+            sent[0]["params"]["workspaceFolders"],
+            json!([r.cwd_folder()]),
+            "{key}"
+        );
+        r.open(second);
+        let uri = r.uri(second);
+        let sent = r.opened(key, &uri);
+        assert_eq!(adds(&sent), 0, "{key}");
+    }
+}
+
+/// An add made before `initialize` is answered is held as its own item: a `didClose` of another document
+/// (which drops that document's held `didOpen`) keeps it, and it goes out ahead of the `didOpen` it
+/// precedes once the server is ready.
+#[test]
+fn a_held_add_survives_a_close_and_goes_in_order() {
+    let mut r = Rig::new("lsp-folders-held", CHANGES, true);
+    r.put("services/api/Cargo.toml", PKG);
+    let top = r.open("top.rs");
+    r.open("services/api/src/main.rs");
+    assert!(!r.c.lsp[RA].ready(), "initialize is held");
+    r.c.forget_buffer(top);
+    std::fs::write(r.dir.join("init.go"), "").unwrap();
+    let api = r.uri("services/api/src/main.rs");
+    let sent = r.opened(RA, &api);
+    assert_eq!(
+        trail(&sent, &["initialize", "initialized", ADD, OPEN, CLOSE]),
+        vec![
+            ("initialize".into(), json!([r.cwd_folder()])),
+            ("initialized".into(), Value::Null),
+            (ADD.into(), json!([r.folder("services/api")])),
+            (OPEN.into(), json!(api)),
+        ]
+    );
+}
+
+/// `:saveas` (the buffer's file changes): `didClose` of the old URI, the new file's root added, then
+/// `didOpen` of the new URI.
+#[test]
+fn saveas_reopens_with_the_new_uri_adding_its_root_first() {
+    let mut r = Rig::new("lsp-folders-saveas", CHANGES, false);
+    let id = r.open("top.rs");
+    let top = r.uri("top.rs");
+    r.opened(RA, &top);
+    r.put("services/api/Cargo.toml", PKG);
+    let new = r.put("services/api/src/main.rs", "fn main() {}\n");
+    r.files.get_mut(&id).unwrap().path = new;
+    let api = r.uri("services/api/src/main.rs");
+    let sent = r.opened(RA, &api);
+    assert_eq!(
+        trail(&sent, &[ADD, OPEN, CLOSE]),
+        vec![
+            (OPEN.into(), json!(top)),
+            (CLOSE.into(), json!(top)),
+            (ADD.into(), json!([r.folder("services/api")])),
+            (OPEN.into(), json!(api)),
+        ]
+    );
+    assert_eq!(r.c.lsp_docs[&id].uri, api);
+}
+
+/// Move buffer `id` to the file at `path` (created), as `:saveas` does, and run one pass.
+fn save_as(r: &mut Rig, id: DocumentId, path: &Path) {
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(path, "fn main() {}\n").expect("write");
+    r.files.get_mut(&id).expect("a file").path = path.to_path_buf();
+    r.pass();
+}
+
+/// `:saveas` to a file outside every trusted root: only the `didClose` of the old URI goes, the document
+/// is forgotten, and no request is routed for the buffer (`focused_server` is `None`), so a rename can
+/// never edit the file the buffer left.
+#[test]
+fn saveas_outside_the_roots_only_closes() {
+    let mut r = Rig::new("lsp-folders-saveas-out", CHANGES, false);
+    let id = r.open("top.rs");
+    let top = r.uri("top.rs");
+    r.opened(RA, &top);
+    let out = r.dir.join("outside/x.rs");
+    save_as(&mut r, id, &out);
+    assert!(!r.c.lsp_docs.contains_key(&id));
+    assert_eq!(r.c.focused_server(&r.ws, &r.files), None);
+    let sent = r.until(RA, |s| s.iter().any(|m| method(m) == CLOSE));
+    assert_eq!(
+        trail(&sent, &[ADD, OPEN, CLOSE]),
+        vec![(OPEN.into(), json!(top)), (CLOSE.into(), json!(top))]
+    );
+    // A request on the buffer now refuses instead of going to the old URI.
+    let mut status = Status::default();
+    let bytes = r.ws.focused().doc.bytes().to_vec();
+    assert!(r.c.on_ex(
+        &crate::input::Ex::Rename("y".into()),
+        &r.ws,
+        &r.files,
+        &bytes,
+        &mut status
+    ));
+    assert!(status.contains("outside the trusted workspace"), "{status}");
+}
+
+/// `:saveas` to a file no server takes (`.txt`) closes the document; to another kind (`.py`) closes it
+/// on rust-analyzer and opens it on pyright.
+#[test]
+fn saveas_to_another_kind_closes_and_reopens_there() {
+    let mut r = Rig::new("lsp-folders-saveas-kind", CHANGES, false);
+    let id = r.open("top.rs");
+    let top = r.uri("top.rs");
+    r.opened(RA, &top);
+    let txt = r.cwd.join("notes.txt");
+    save_as(&mut r, id, &txt);
+    assert!(!r.c.lsp_docs.contains_key(&id));
+    assert_eq!(r.c.focused_server(&r.ws, &r.files), None);
+    r.until(RA, |s| s.iter().any(|m| method(m) == CLOSE));
+
+    let id = r.open("b.rs");
+    let b = r.uri("b.rs");
+    r.opened(RA, &b);
+    let py = r.cwd.join("b.py");
+    save_as(&mut r, id, &py);
+    let py_uri = r.uri("b.py");
+    let sent = r.until(RA, |s| {
+        s.iter()
+            .any(|m| method(m) == CLOSE && m["params"]["textDocument"]["uri"] == b)
+    });
+    assert_eq!(
+        trail(&sent, &[OPEN, CLOSE]),
+        vec![
+            (OPEN.into(), json!(top)),
+            (CLOSE.into(), json!(top)),
+            (OPEN.into(), json!(b)),
+            (CLOSE.into(), json!(b)),
+        ]
+    );
+    r.opened("pyright", &py_uri);
+    assert_eq!(r.c.lsp_docs[&id].server, "pyright");
+    assert_eq!(
+        r.c.focused_server(&r.ws, &r.files),
+        Some(("pyright", py_uri))
+    );
+}
+
+/// #2006: a file under another trusted root (outside the working directory) gets its project root added.
+#[test]
+fn a_crate_under_another_trusted_root_is_added() {
+    let mut r = Rig::new("lsp-folders-other-root", CHANGES, false);
+    let other = r.dir.join("other");
+    std::fs::create_dir_all(other.join("crate/src")).expect("mkdir");
+    std::fs::write(other.join("crate/Cargo.toml"), PKG).expect("write");
+    let file = other.join("crate/src/x.rs");
+    std::fs::write(&file, "fn main() {}\n").expect("write");
+    r.c.set_trusted_roots(vec![other.clone()]);
+    r.open("top.rs");
+    let top = r.uri("top.rs");
+    r.opened(RA, &top);
+    r.open_path(file.clone());
+    let x = lsp::path_to_uri(&std::fs::canonicalize(&file).expect("canonical"));
+    let sent = r.opened(RA, &x);
+    let krate = folder(&std::fs::canonicalize(other.join("crate")).expect("canonical"));
+    assert_eq!(
+        trail(&sent, &[ADD, OPEN]),
+        vec![
+            (OPEN.into(), json!(top)),
+            (ADD.into(), json!([krate])),
+            (OPEN.into(), json!(x)),
+        ]
+    );
+}
+
+/// The walk runs once per (buffer, path), and not at all for a server that answered `initialize`
+/// without folder changes.
+#[test]
+fn the_walk_runs_once_per_buffer_and_only_while_adds_can_go() {
+    let mut r = Rig::new("lsp-folders-walks", CHANGES, false);
+    r.put("services/api/Cargo.toml", PKG);
+    r.open("top.rs");
+    let top = r.uri("top.rs");
+    r.opened(RA, &top);
+    for _ in 0..3 {
+        r.pass();
+    }
+    assert_eq!(r.c.walks, 1, "once for the open buffer");
+    r.open("services/api/src/main.rs");
+    let api = r.uri("services/api/src/main.rs");
+    r.opened(RA, &api);
+    for _ in 0..3 {
+        r.pass();
+    }
+    assert_eq!(r.c.walks, 2, "once more for the second buffer");
+
+    let mut r = Rig::new("lsp-folders-walks-none", NO_CHANGES, false);
+    r.put("services/api/Cargo.toml", PKG);
+    r.open("top.rs");
+    let top = r.uri("top.rs");
+    r.opened(RA, &top);
+    assert!(r.c.lsp[RA].ready());
+    assert_eq!(
+        r.c.walks, 1,
+        "the spawning file, before the support was known"
+    );
+    r.open("services/api/src/main.rs");
+    let api = r.uri("services/api/src/main.rs");
+    r.opened(RA, &api);
+    assert_eq!(r.c.walks, 1, "no walk for a server without folder changes");
+}
+
+/// An add held before `initialize` is dropped when the server turns out not to take folder changes.
+#[test]
+fn a_held_add_is_dropped_without_change_support() {
+    let mut r = Rig::new("lsp-folders-held-none", NO_CHANGES, true);
+    r.put("services/api/Cargo.toml", PKG);
+    r.open("top.rs");
+    r.open("services/api/src/main.rs");
+    assert!(!r.c.lsp[RA].ready(), "initialize is held");
+    std::fs::write(r.dir.join("init.go"), "").expect("write");
+    let api = r.uri("services/api/src/main.rs");
+    let sent = r.opened(RA, &api);
+    assert_eq!(adds(&sent), 0);
+    assert_eq!(r.c.folder_health()[0].folders, ["."]);
+}
+
+/// `:cd` rewrites a buffer's path but not its file: the canonical URI is unchanged, so nothing is closed,
+/// opened or added.
+#[test]
+fn cd_sends_nothing() {
+    let mut r = Rig::new("lsp-folders-cd", CHANGES, false);
+    r.put("services/api/Cargo.toml", PKG);
+    let id = r.open("services/api/src/main.rs");
+    let api = r.uri("services/api/src/main.rs");
+    r.opened(RA, &api);
+    let builds = r.c.text_builds;
+    let other = r.cwd.join("services/api/../api/./src/main.rs");
+    r.files.get_mut(&id).unwrap().path = other.clone();
+    r.pass();
+    r.pass();
+    assert_eq!(r.c.closes, 0, "no didClose");
+    assert_eq!(r.c.text_builds, builds, "no didOpen");
+    assert_eq!(r.c.lsp_docs[&id].uri, api);
+    assert_eq!(r.c.lsp_docs[&id].path, other);
+    assert_eq!(r.c.folder_health()[0].folders, [".", "services/api"]);
+}
+
+/// `:untrust` stops the server and its list goes with it; after `:trust` the new server starts with the
+/// working directory and the focused file's root only.
+#[test]
+fn untrust_and_trust_reset_the_list() {
+    let mut r = Rig::new("lsp-folders-trust", CHANGES, false);
+    r.put("services/api/Cargo.toml", PKG);
+    r.put("services/web/Cargo.toml", PKG);
+    r.open("services/api/src/main.rs");
+    r.open("services/web/src/main.rs");
+    let web = r.uri("services/web/src/main.rs");
+    let sent = r.opened(RA, &web);
+    assert_eq!(adds(&sent), 1);
+    let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
+    assert_eq!(r.c.revoke_trust(&mut sched), 1);
+    assert!(r.c.folder_health().is_empty());
+    r.c.grant_trust(&mut Status::default());
+    let want = json!([r.cwd_folder(), r.folder("services/web")]);
+    let sent = r.until(RA, |s| {
+        s.first()
+            .is_some_and(|m| method(m) == "initialize" && m["params"]["workspaceFolders"] == want)
+            && s.iter().any(|m| is_open(m, &web))
+    });
+    assert_eq!(adds(&sent), 0);
+}
+
+/// `RUSE_LSP_ROOT=cwd`: no folder capability and no `workspaceFolders` in `initialize` (the `rootUri`
+/// stays canonical), `workspace/workspaceFolders` answered `null`, no add; `:checkhealth` lists no
+/// folders and names the switch.
+#[test]
+fn the_kill_switch_sends_no_folders() {
+    let mut r = Rig::at("lsp-folders-kill-switch", CHANGES, false, true);
+    r.c.root_switch = true;
+    r.put("services/api/Cargo.toml", PKG);
+    r.put("services/web/Cargo.toml", PKG);
+    r.open("services/api/src/main.rs");
+    r.open("services/web/src/main.rs");
+    let web = r.uri("services/web/src/main.rs");
+    let sent = r.until(RA, |s| {
+        s.iter().any(|m| is_open(m, &web)) && folders_answer(s).is_some()
+    });
+    let init = &sent[0]["params"];
+    assert!(init.get("workspaceFolders").is_none(), "{init}");
+    assert!(init["capabilities"]["workspace"]
+        .get("workspaceFolders")
+        .is_none());
+    let canon = std::fs::canonicalize(&r.cwd).unwrap();
+    assert_eq!(init["rootUri"], lsp::path_to_uri(&canon));
+    assert_eq!(folders_answer(&sent), Some(Value::Null));
+    assert_eq!(adds(&sent), 0);
+    assert!(r.c.folder_health().is_empty());
+    assert!(r.c.root_switch());
+}

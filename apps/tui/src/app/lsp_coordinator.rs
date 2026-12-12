@@ -28,6 +28,8 @@ mod diag_store;
 mod diagnostics;
 mod doc_sync;
 mod ex_requests;
+#[cfg(test)]
+mod folder_tests;
 mod navigation;
 mod sync_poll;
 mod workspace_edit;
@@ -250,8 +252,26 @@ struct Solicit {
 
 /// Owns the app-side LSP state and drives one [`LspClient`] per language server.
 pub(crate) struct LspCoordinator {
+    /// Every server's `rootUri`: the canonical working directory (RFC-0045 R1, #2313), the form document
+    /// URIs use.
     root_uri: String,
+    /// The working directory, fixed at startup (`:cd` does not move it): the servers' root and process
+    /// directory.
     cwd: PathBuf,
+    /// Its canonical form, every server's first workspace folder (RFC-0045 R1).
+    cwd_canon: PathBuf,
+    /// `RUSE_LSP_ROOT=cwd`, read at startup (RFC-0045 R4): no folder capability, no `workspaceFolders`,
+    /// no folder adds.
+    root_switch: bool,
+    /// Per buffer, the project root the walk found for its file (RFC-0045 R2), cached by the path it was
+    /// made for beside `file_trust` and cleared with it.
+    doc_roots: HashMap<DocumentId, (PathBuf, Option<lsp::roots::Detected>)>,
+    /// The walks run (a test counts that the cache and the gate hold).
+    #[cfg(test)]
+    walks: u64,
+    /// A `sh -c` script a test starts instead of every server's binary, `{key}` replaced by the server's.
+    #[cfg(test)]
+    fake_server: Option<String>,
     /// The workspace-trust decision (INV-TRUST-1, D-058). Language servers execute workspace code (e.g.
     /// rust-analyzer runs `build.rs` + proc-macros), so NO server is spawned while this is false. Granted
     /// only by the user: `RUSE_TRUSTED_WORKSPACES` at startup or `:trust` (`grant_trust`).
@@ -348,9 +368,17 @@ pub(crate) struct LspCoordinator {
 
 impl LspCoordinator {
     pub(crate) fn new(cwd: PathBuf, trusted: bool) -> LspCoordinator {
+        let cwd_canon = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
         LspCoordinator {
-            root_uri: lsp::path_to_uri(&cwd),
+            root_uri: lsp::path_to_uri(&cwd_canon),
             cwd,
+            cwd_canon,
+            root_switch: lsp::roots::kill_switch_from_env(),
+            doc_roots: HashMap::new(),
+            #[cfg(test)]
+            walks: 0,
+            #[cfg(test)]
+            fake_server: None,
             trusted,
             trust_notice_shown: false,
             trusted_roots: Vec::new(),
@@ -402,6 +430,7 @@ impl LspCoordinator {
         } else {
             self.trusted = true;
             self.file_trust.clear();
+            self.doc_roots.clear();
             format!(
                 "workspace trusted for this session: language servers enabled ({})",
                 self.cwd.display()
@@ -425,6 +454,7 @@ impl LspCoordinator {
             self.forget_buffer(id);
         }
         self.file_trust.clear();
+        self.doc_roots.clear();
         self.pending.clear();
         self.pending_server_edits.clear();
         self.pending_actions = None;
@@ -520,6 +550,7 @@ impl LspCoordinator {
     pub(crate) fn set_trusted_roots(&mut self, roots: Vec<PathBuf>) {
         self.trusted_roots = roots;
         self.file_trust.clear();
+        self.doc_roots.clear();
     }
 
     /// Whether buffer `id`'s file at `path` lies inside a trusted root: the working directory (trusted, as
@@ -537,6 +568,33 @@ impl LspCoordinator {
         ok
     }
 
+    /// The project root of buffer `id`'s file at `path` for server `kind` (RFC-0045 R2): the walk, bounded
+    /// by the innermost trusted root holding the file (the working directory or one of `trusted_roots`),
+    /// cached per buffer and path.
+    fn project_root(
+        &mut self,
+        id: DocumentId,
+        path: &std::path::Path,
+        kind: &str,
+    ) -> Option<lsp::roots::Detected> {
+        if let Some((p, found)) = self.doc_roots.get(&id) {
+            if p == path {
+                return found.clone();
+            }
+        }
+        let roots: Vec<PathBuf> = std::iter::once(self.cwd.clone())
+            .chain(self.trusted_roots.iter().cloned())
+            .collect();
+        #[cfg(test)]
+        {
+            self.walks += 1;
+        }
+        let found = lsp::roots::detect_root(kind, path, &roots, &lsp::roots::LocalProbe);
+        self.doc_roots
+            .insert(id, (path.to_path_buf(), found.clone()));
+        found
+    }
+
     /// Forget wiped buffer `id` (RFC-0040 R3): its trust check, its open-document record, its
     /// diagnostics and their conversions on the pool (the scheduler cancels their tasks), and cancel the tasks of the requests in flight for it (a reply that still comes is
     /// handled by its kind's checks, as before). The server the document was opened to is sent `didClose`
@@ -544,6 +602,7 @@ impl LspCoordinator {
     /// `$/cancelRequest` comes with RFC-0038 slice 4.
     pub(crate) fn forget_buffer(&mut self, id: DocumentId) {
         self.file_trust.remove(&id);
+        self.doc_roots.remove(&id);
         if let Some(d) = self.lsp_docs.remove(&id) {
             self.close_doc(&d);
         }
@@ -576,6 +635,7 @@ impl LspCoordinator {
     pub(crate) fn buffer_ids(&self) -> impl Iterator<Item = DocumentId> + '_ {
         self.file_trust
             .keys()
+            .chain(self.doc_roots.keys())
             .chain(self.lsp_docs.keys())
             .chain(self.diagnostics.keys())
             .copied()
@@ -593,20 +653,34 @@ impl LspCoordinator {
     }
 
     /// The `(server key, uri)` for the FOCUSED buffer, if it is backed by a spawned+opened language server.
-    /// `None` while the workspace is untrusted, whatever is still recorded (INV-TRUST-1, #2005).
+    /// `None` while the workspace is untrusted, whatever is still recorded (INV-TRUST-1, #2005); and unless
+    /// the buffer's current file was found inside a trusted root and its document is open to that file's
+    /// server, so a request never goes for a URI the buffer has left (`:saveas` before the next sync,
+    /// RFC-0045 R1).
     fn focused_server(&self, ws: &Workspace, files: &Files) -> Option<(&'static str, String)> {
         if !self.trusted {
             return None;
         }
         let bid = ws.focused_buffer();
-        let key = files
-            .get(&bid)?
+        let bf = files.get(&bid)?;
+        let inside = self
+            .file_trust
+            .get(&bid)
+            .is_some_and(|(p, ok, _)| *p == bf.path && *ok);
+        if !inside {
+            return None;
+        }
+        let key = bf
             .path
             .extension()
             .and_then(|e| e.to_str())
             .and_then(lsp::server_for_ext)
             .map(|(k, _, _)| k)?;
-        let uri = self.lsp_docs.get(&bid).map(|d| d.uri.clone())?;
+        let uri = self
+            .lsp_docs
+            .get(&bid)
+            .filter(|d| d.server == key)
+            .map(|d| d.uri.clone())?;
         Some((key, uri))
     }
 
@@ -795,6 +869,39 @@ impl LspCoordinator {
     /// (`:checkhealth`).
     pub(crate) fn queued(&self, server: &str) -> Option<(usize, usize)> {
         self.lsp.get(server).map(LspClient::queued)
+    }
+
+    /// `:checkhealth`'s folder rows (RFC-0045): per started server with a folder list, its folders,
+    /// relative to the working directory (`.` for it) or `~`-abbreviated, and whether it takes folder
+    /// changes (unknown until `initialize` is answered).
+    pub(crate) fn folder_health(&self) -> Vec<crate::health::LspFolders> {
+        let shown = |p: &std::path::Path| match p.strip_prefix(&self.cwd_canon) {
+            Ok(rest) if rest.as_os_str().is_empty() => ".".to_string(),
+            Ok(rest) => rest.display().to_string(),
+            Err(_) => {
+                let abs = p.display().to_string();
+                crate::input::home_relative(&abs).unwrap_or(abs)
+            }
+        };
+        let mut rows: Vec<crate::health::LspFolders> = self
+            .lsp
+            .iter()
+            .filter_map(|(key, c)| {
+                let folders = c.folders()?.iter().map(|f| shown(f.path())).collect();
+                Some(crate::health::LspFolders {
+                    server: key.clone(),
+                    folders,
+                    changes: c.ready().then(|| c.folder_changes()),
+                })
+            })
+            .collect();
+        rows.sort_by(|a, b| a.server.cmp(&b.server));
+        rows
+    }
+
+    /// Whether the `RUSE_LSP_ROOT=cwd` kill-switch is set (`:checkhealth`).
+    pub(crate) fn root_switch(&self) -> bool {
+        self.root_switch
     }
 
     /// The working directory, for relativizing picker paths.
@@ -1486,6 +1593,7 @@ mod tests {
             ws.focused_buffer(),
             doc_sync::LspDoc::opened("file:///nonexistent-ruse-omni/src/main.rs", 1, rev),
         );
+        inside(&mut c, ws.focused_buffer(), &files);
         assert!(
             !omni(&mut c, ctrl('x'), false, false),
             "CTRL-X still the engine's"
@@ -3183,8 +3291,13 @@ mod tests {
         fake.args(["-c", script]);
         let pump = sched.pump();
         let policy = crate::child_env::EnvPolicy::default();
-        let (client, _) =
-            LspClient::spawn_with(fake, "file:///", &policy, std::env::vars_os(), pump.clone());
+        let (client, _) = LspClient::spawn_with(
+            fake,
+            ("file:///", None),
+            &policy,
+            std::env::vars_os(),
+            pump.clone(),
+        );
         sched.register_lsp("rust-analyzer", &pump);
         c.lsp
             .insert("rust-analyzer".to_string(), client.expect("sh starts"));
@@ -3520,6 +3633,7 @@ mod tests {
         // test process (#2311).
         let script = format!("exec cat >'{}'", seen.display());
         fake_server(&mut c, &mut sched, &script, doc, rev);
+        inside(&mut c, doc, &files);
         let pid = libc::pid_t::try_from(c.lsp["rust-analyzer"].pid()).expect("a pid");
         let read = || std::fs::read_to_string(&seen).unwrap_or_default();
 
@@ -3717,6 +3831,13 @@ mod tests {
     }
 
     /// A buffer of `path` in `files`, as a file the user opened.
+    /// Record buffer `doc`'s file as checked inside a trusted root, as a sync would (a test that stands a
+    /// document up as opened without one).
+    fn inside(c: &mut LspCoordinator, doc: DocumentId, files: &Files) {
+        let path = files[&doc].path.clone();
+        c.file_trust.insert(doc, (path, true, false));
+    }
+
     fn opened_file(files: &mut Files, doc: DocumentId, path: &str) {
         files.insert(
             doc,
@@ -3746,6 +3867,7 @@ mod tests {
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let rev = ws.focused().doc.revision();
         fake_server(&mut c, &mut sched, "exit 0", doc, rev);
+        inside(&mut c, doc, &files);
         let key = "rust-analyzer";
         let until = Instant::now() + HANG_GUARD;
         while !c.lsp[key].exit_seen() {
@@ -3829,7 +3951,7 @@ mod tests {
         let mut status = Status::default();
         let lines = crate::log::tests::Capture::run(|| {
             let missing = std::process::Command::new("/nonexistent/ruse-no-such-server");
-            c.spawn_server("rust-analyzer", missing, &mut status, &mut sched);
+            c.spawn_server("rust-analyzer", missing, None, &mut status, &mut sched);
         });
         assert_eq!(
             status.text(),

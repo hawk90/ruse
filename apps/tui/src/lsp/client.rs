@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use super::codec::spawn_reader;
 use super::protocol::{did_change_range_params, initialize_params};
+use super::roots::Folder;
 use super::sync::{Change, CrFlag, Offer, SyncKind, SyncStats};
 use super::writer::{Deferred, Sent, Writer};
 use crate::sched::{byte_lane, LaneRx, Pump};
@@ -57,15 +58,27 @@ pub struct LspClient {
     generation: u64,
     /// How the server takes `didChange`, from its `initialize` result.
     sync: SyncKind,
+    /// The workspace folders the server was told about (RFC-0045 R1): sent in `initialize`, then appended
+    /// to by [`LspClient::add_folder`], deduplicated by canonical path and never removed. `None` under the
+    /// `RUSE_LSP_ROOT=cwd` kill-switch: no folder capability is declared and `workspace/workspaceFolders`
+    /// is answered `null`.
+    folders: Option<Vec<Folder>>,
+    /// The server declared `workspace.workspaceFolders.supported` and `changeNotifications` (`true` or a
+    /// registration id) in its `initialize` result: it takes `didChangeWorkspaceFolders`. A later dynamic
+    /// registration is not honoured.
+    folder_changes: bool,
     /// The server answered `initialize` since the coordinator last asked ([`LspClient::take_became_ready`]).
     became_ready: bool,
     /// The sync counters (`:checkhealth`).
     pub(crate) stats: SyncStats,
 }
 
-/// A notification held until `initialize` is answered: a deferred text (a `didOpen` or a full `didChange`).
+/// A notification held until `initialize` is answered: a deferred text (a `didOpen` or a full `didChange`),
+/// or a folder add (RFC-0045 R1), sent ahead of the `didOpen` it precedes once the server's folder support
+/// is known, and dropped if it has none. Its own variant keeps [`LspClient::did_close`] from dropping it.
 enum Held {
     Text(Deferred),
+    Folder(Folder),
 }
 
 /// The next client generation (RFC-0044 5b).
@@ -89,28 +102,30 @@ impl LspClient {
     ) -> Option<LspClient> {
         let policy = crate::child_env::EnvPolicy::default();
         let pump = Pump::detached();
-        Self::spawn_lane(command, root_uri, &policy, std::env::vars_os(), pump, bound).0
+        let roots = (root_uri, None);
+        Self::spawn_lane(command, roots, &policy, std::env::vars_os(), pump, bound).0
     }
 
     /// [`LspClient::spawn`] with the environment policy (`lsp.env.*`, D-077) over the editor's `outer`
     /// environment, its reader and writer on `pump` (the lanes the caller registers with the scheduler,
-    /// `Scheduler::register_lsp`). The report names (never values) what the server received and what was
-    /// held back; it is made whether or not the server starts.
+    /// `Scheduler::register_lsp`). `roots`: the `rootUri` and the workspace folders to announce (`None`:
+    /// no folder capability, the `RUSE_LSP_ROOT=cwd` kill-switch). The report names (never values) what
+    /// the server received and what was held back; it is made whether or not the server starts.
     pub fn spawn_with(
         command: Command,
-        root_uri: &str,
+        roots: (&str, Option<Vec<Folder>>),
         policy: &crate::child_env::EnvPolicy,
         outer: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
         pump: Pump,
     ) -> (Option<LspClient>, crate::child_env::EnvReport) {
         let bound = crate::sched::LSP_IN_BYTES;
-        Self::spawn_lane(command, root_uri, policy, outer, pump, bound)
+        Self::spawn_lane(command, roots, policy, outer, pump, bound)
     }
 
     /// [`LspClient::spawn_with`] with an ingest lane of `bound` bytes.
     fn spawn_lane(
         mut command: Command,
-        root_uri: &str,
+        roots: (&str, Option<Vec<Folder>>),
         policy: &crate::child_env::EnvPolicy,
         outer: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
         pump: Pump,
@@ -128,15 +143,15 @@ impl LspClient {
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         crate::log::lsp_env(&server, report.received.len(), report.held_back.len());
-        (Self::start(command, server, root_uri, pump, bound), report)
+        (Self::start(command, server, roots, pump, bound), report)
     }
 
     /// Start the configured `command` as server `server`, its reader on an ingest lane of `bound` bytes
-    /// woken through `pump`, and send `initialize`.
+    /// woken through `pump`, and send `initialize` with `roots` (`rootUri`, folders).
     fn start(
         mut command: Command,
         server: String,
-        root_uri: &str,
+        (root_uri, folders): (&str, Option<Vec<Folder>>),
         pump: Pump,
         bound: usize,
     ) -> Option<LspClient> {
@@ -173,11 +188,14 @@ impl LspClient {
             pending: Vec::new(),
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
             sync: SyncKind::None,
+            folders,
+            folder_changes: false,
             became_ready: false,
             stats: SyncStats::default(),
         };
         client.init_id = client.next_id;
-        let _ = client.request("initialize", initialize_params(root_uri));
+        let params = initialize_params(root_uri, client.folders.as_deref());
+        let _ = client.request("initialize", params);
         Some(client)
     }
 
@@ -372,6 +390,7 @@ impl LspClient {
         if !self.ready {
             self.pending.retain(|h| match h {
                 Held::Text(d) => d.uri != uri,
+                Held::Folder(_) => true,
             });
             return;
         }
@@ -493,6 +512,13 @@ impl LspClient {
             Incoming::ServerRequest(id) => {
                 self.send(&json!({"jsonrpc":"2.0","id":id,"result":Value::Null}));
             }
+            // RFC-0045 R1: the folder list; `null` (a single file, LSP 3.17) under the kill-switch.
+            Incoming::WorkspaceFolders(id) => {
+                let result = self.folders.as_ref().map_or(Value::Null, |f| {
+                    Value::Array(f.iter().map(Folder::json).collect())
+                });
+                self.send(&json!({"jsonrpc":"2.0","id":id,"result":result}));
+            }
             // A `workspace/applyEdit` server→client request: surfaced so the coordinator applies the
             // edit and replies `{applied}` (we do NOT auto-reply — the reply must follow the apply).
             Incoming::ApplyEdit(id, params) => out.apply_edits.push((id, params)),
@@ -501,6 +527,7 @@ impl LspClient {
             Incoming::ErrorResponse(id, error) => out.errors.push((id, error)),
             Incoming::InitResponse(caps) => {
                 self.sync = SyncKind::from_capabilities(&caps);
+                self.folder_changes = folder_changes(&caps);
                 self.become_ready();
             }
             // The server refused `initialize`: it never becomes ready; the coordinator tells the user.
@@ -520,6 +547,56 @@ impl LspClient {
         self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
     }
 
+    /// The workspace folders announced to the server (`None` under the `RUSE_LSP_ROOT=cwd` kill-switch).
+    pub fn folders(&self) -> Option<&[Folder]> {
+        self.folders.as_deref()
+    }
+
+    /// Whether the server takes `didChangeWorkspaceFolders` (known once `initialize` is answered).
+    pub fn folder_changes(&self) -> bool {
+        self.folder_changes
+    }
+
+    /// Announce `folder` (RFC-0045 R1) unless a folder already announced, or held, equals it: sent as
+    /// `workspace/didChangeWorkspaceFolders` when the server takes it, held before `initialize` is
+    /// answered (ahead of the `didOpen` the caller queues next), nothing otherwise (no folder list: the
+    /// kill-switch; or no change support). Whether it was sent or held.
+    pub fn add_folder(&mut self, folder: Folder) -> bool {
+        let Some(list) = &self.folders else {
+            return false;
+        };
+        let held = self
+            .pending
+            .iter()
+            .any(|h| matches!(h, Held::Folder(f) if *f == folder));
+        if held || list.contains(&folder) || self.degraded {
+            return false;
+        }
+        if !self.ready {
+            self.pending.push(Held::Folder(folder));
+            return true;
+        }
+        self.send_folder(folder)
+    }
+
+    /// Send the add of `folder` and append it to the list, when the server takes folder changes and no
+    /// announced folder equals it. Whether it was sent.
+    fn send_folder(&mut self, folder: Folder) -> bool {
+        let fresh = self.folders.as_ref().is_some_and(|l| !l.contains(&folder));
+        if !fresh || !self.folder_changes {
+            return false;
+        }
+        let msg = json!({"jsonrpc":"2.0","method":"workspace/didChangeWorkspaceFolders",
+            "params": {"event": {"added": [folder.json()], "removed": []}}});
+        if !self.send(&msg) {
+            return false;
+        }
+        if let Some(l) = self.folders.as_mut() {
+            l.push(folder);
+        }
+        true
+    }
+
     fn become_ready(&mut self) {
         if self.ready {
             return;
@@ -532,6 +609,9 @@ impl LspClient {
                 break;
             }
             match held {
+                Held::Folder(f) => {
+                    self.send_folder(f);
+                }
                 Held::Text(d) if d.language.is_some() => {
                     let sent = self.writer.open(d);
                     self.refused(sent);
@@ -620,6 +700,8 @@ enum Incoming {
     ApplyEdit(Value, Value),
     /// Any OTHER server→client request; carries the id to null-reply (we advertise no dynamic config).
     ServerRequest(Value),
+    /// A `workspace/workspaceFolders` request: answered with the folder list (RFC-0045 R1).
+    WorkspaceFolders(Value),
     /// A `publishDiagnostics`: the caller moves its params out ([`Published::take`]).
     Diagnostics,
     /// A reply to one of our (non-initialize) requests: `(id, result)`.
@@ -640,6 +722,9 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
             msg.get("id").cloned().unwrap_or(Value::Null),
             msg.get("params").cloned().unwrap_or(Value::Null),
         ),
+        Some("workspace/workspaceFolders") if msg.get("id").is_some() => {
+            Incoming::WorkspaceFolders(msg.get("id").cloned().unwrap_or(Value::Null))
+        }
         Some(_) if msg.get("id").is_some() => {
             Incoming::ServerRequest(msg.get("id").cloned().unwrap_or(Value::Null))
         }
@@ -670,6 +755,23 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
             _ => Incoming::Other,
         },
     }
+}
+
+/// Whether an `initialize` result's `capabilities` declare workspace-folder change notifications
+/// (RFC-0045 R1): `workspace.workspaceFolders.supported` and `changeNotifications`, `true` or a
+/// registration id string.
+fn folder_changes(caps: &Value) -> bool {
+    let wf = caps.pointer("/workspace/workspaceFolders");
+    let supported = wf
+        .and_then(|w| w.get("supported"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let notifies = match wf.and_then(|w| w.get("changeNotifications")) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(_)) => true,
+        _ => false,
+    };
+    supported && notifies
 }
 
 /// How long after a server's exit was seen its requests wait for the reader thread to reach EOF before they
@@ -846,7 +948,7 @@ mod tests {
             ])
             .arg(&out);
             let (client, report) =
-                LspClient::spawn_with(cmd, "file:///", policy, outer(), Pump::detached());
+                LspClient::spawn_with(cmd, ("file:///", None), policy, outer(), Pump::detached());
             let client = client.expect("sh starts");
             let deadline = Instant::now() + Duration::from_secs(10);
             while !out.exists() && Instant::now() < deadline {
@@ -1026,7 +1128,11 @@ mod tests {
         let methods: Vec<(&str, i64)> = c
             .pending
             .iter()
-            .map(|Held::Text(d)| {
+            .filter_map(|h| match h {
+                Held::Text(d) => Some(d),
+                Held::Folder(_) => None,
+            })
+            .map(|d| {
                 let method = if d.language.is_some() {
                     "textDocument/didOpen"
                 } else {
@@ -1226,6 +1332,30 @@ mod tests {
         // A plain notification we don't handle → Other.
         let log = json!({"jsonrpc":"2.0","method":"window/logMessage","params":{}});
         assert!(matches!(classify(&log, 7), Incoming::Other));
+    }
+
+    /// RFC-0045 R1: `workspace/workspaceFolders` is answered by the client with its list; a server takes
+    /// folder changes only when it declares `supported` and `changeNotifications` (`true` or an id).
+    #[test]
+    fn workspace_folders_requests_and_change_support() {
+        let req = json!({"jsonrpc":"2.0","id":3,"method":"workspace/workspaceFolders"});
+        assert!(matches!(classify(&req, 7), Incoming::WorkspaceFolders(_)));
+        let caps = |wf: Value| json!({"workspace": {"workspaceFolders": wf}});
+        assert!(folder_changes(&caps(
+            json!({"supported": true, "changeNotifications": true})
+        )));
+        assert!(folder_changes(&caps(
+            json!({"supported": true, "changeNotifications": "reg"})
+        )));
+        assert!(!folder_changes(&caps(json!({"supported": true}))));
+        assert!(!folder_changes(&caps(
+            json!({"supported": true, "changeNotifications": false})
+        )));
+        assert!(!folder_changes(&caps(
+            json!({"supported": false, "changeNotifications": true})
+        )));
+        assert!(!folder_changes(&caps(json!({"changeNotifications": true}))));
+        assert!(!folder_changes(&json!({})));
     }
 
     /// A MOCK JSON-RPC contract test (no process): for every request kind, build the exact `{id, result}`

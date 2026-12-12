@@ -108,13 +108,20 @@ impl Converted {
 
 // --- outgoing param builders (the JSON-RPC envelope is added by the client) ---
 
-/// `initialize` params: announce the workspace root and the client capabilities.
-pub fn initialize_params(root_uri: &str) -> Value {
-    json!({
+/// `initialize` params: announce the workspace root and the client capabilities. With `folders` (RFC-0045
+/// R1) the client declares `workspace.workspaceFolders` and sends them; `None` (the `RUSE_LSP_ROOT=cwd`
+/// kill-switch) sends neither, as before.
+pub fn initialize_params(root_uri: &str, folders: Option<&[super::roots::Folder]>) -> Value {
+    let mut params = json!({
         "processId": std::process::id(),
         "rootUri": root_uri,
-        "capabilities": client_capabilities()
-    })
+        "capabilities": client_capabilities(folders.is_some())
+    });
+    if let Some(folders) = folders {
+        let list: Vec<Value> = folders.iter().map(super::roots::Folder::json).collect();
+        params["workspaceFolders"] = Value::Array(list);
+    }
+    params
 }
 
 /// The LSP 3.17 `ClientCapabilities` ruse sends (#1014): exactly what the client handles, nothing more.
@@ -122,9 +129,10 @@ pub fn initialize_params(root_uri: &str) -> Value {
 /// without them), and over-claiming makes a server send shapes ruse drops. Each entry is grounded in the
 /// code that handles it in the capability table of `docs/design/lsp.md` § "Client capabilities"; a feature
 /// PR that starts handling a capability flips it here and in that table, and the pinning test
-/// (`client_capabilities_are_pinned`) makes the change visible.
-pub fn client_capabilities() -> Value {
-    json!({
+/// (`client_capabilities_are_pinned`) makes the change visible. `folders`: whether
+/// `workspace.workspaceFolders` is declared (RFC-0045 R1; not under the `RUSE_LSP_ROOT=cwd` kill-switch).
+pub fn client_capabilities(folders: bool) -> Value {
+    let mut caps = json!({
         // Positions are UTF-16 code units throughout (`sync::lsp_pos`, `LineStarts::lsp_pos_to_byte`);
         // the server's `positionEncoding` reply is not read, so only UTF-16 is offered.
         "general": { "positionEncodings": ["utf-16"] },
@@ -196,7 +204,13 @@ pub fn client_capabilities() -> Value {
                 }
             }
         }
-    })
+    });
+    if folders {
+        // The folder list lives on the client: it answers `workspace/workspaceFolders` and sends
+        // `didChangeWorkspaceFolders` adds (RFC-0045 R1).
+        caps["workspace"]["workspaceFolders"] = Value::Bool(true);
+    }
+    caps
 }
 
 /// `textDocument/didOpen` params.
@@ -637,11 +651,22 @@ mod tests {
             }}}
           }
         }"#;
-        let pinned: Value = serde_json::from_str(pinned).unwrap();
-        assert_eq!(client_capabilities(), pinned);
-        let init = initialize_params("file:///w");
+        let mut pinned: Value = serde_json::from_str(pinned).unwrap();
+        assert_eq!(client_capabilities(false), pinned);
+        let init = initialize_params("file:///w", None);
         assert_eq!(init["capabilities"], pinned);
         assert_eq!(init["rootUri"], "file:///w");
+        assert!(init.get("workspaceFolders").is_none(), "{init}");
+        // RFC-0045 R1: with folders, the capability and the list.
+        pinned["workspace"]["workspaceFolders"] = json!(true);
+        assert_eq!(client_capabilities(true), pinned);
+        let w = super::super::roots::Folder::new(std::path::PathBuf::from("/w"));
+        let init = initialize_params("file:///w", Some(std::slice::from_ref(&w)));
+        assert_eq!(init["capabilities"], pinned);
+        assert_eq!(
+            init["workspaceFolders"],
+            json!([{"uri": super::super::path_to_uri(w.path()), "name": "w"}])
+        );
     }
 
     /// #1014: each property advertised in `completionItem.resolveSupport` is one `apply_resolve` merges and
@@ -650,7 +675,7 @@ mod tests {
     /// would stay empty until resolved). The insert text is left alone.
     #[test]
     fn completion_resolve_support_matches_apply_resolve() {
-        let caps = client_capabilities();
+        let caps = client_capabilities(true);
         let props: Vec<&str> = caps["textDocument"]["completion"]["completionItem"]
             ["resolveSupport"]["properties"]
             .as_array()
