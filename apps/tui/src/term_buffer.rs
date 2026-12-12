@@ -125,10 +125,10 @@ impl Output {
     /// Feed one slice of queued output to the parser: at most [`DRAIN_SLICE`] bytes and at most `max`, the
     /// rest of a chunk kept for the next call. A slice whose sequences write [`SLICE_CELLS`] cells ends
     /// early, before the next escape sequence ([`ChunkParser::advance_slice`], #2205). A disconnect shows
-    /// `[Process exited N]` once, as nvim's default `TermClose` handler does (#1818), an overlay on the line below the cursor, not grid text
-    /// (#1834), with `N` from `exit_code`, and sets `exited`; it is only seen after the backlog, so the last
-    /// output lands first. A child that closed its output but has not exited yet gets the notice on a later
-    /// call.
+    /// `[Process exited N]` once, as nvim's default `TermClose` handler does (#1818), an overlay on the line
+    /// below the cursor, not grid text (#1834), with `N` from `exit_code`, and sets `exited`; it is only seen
+    /// after the backlog, so the last output lands first. A child that closed its output but has not exited
+    /// yet gets the notice on a later call.
     fn feed_slice(
         &mut self,
         parser: &mut ChunkParser,
