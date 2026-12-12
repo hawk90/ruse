@@ -326,7 +326,7 @@ one CPU job (the journal hash). That justifies these numbers and no others:
 
 | # | Budget | Value | Evidence | Status |
 | --- | --- | --- | --- | --- |
-| B1 | Pass order | due timers → ingest completions and lanes within B2 → paint → wait for one key (or a paste) → handle it → next pass | today's order (`event_loop.rs:107-147`: idle checks, `pre_frame_for` which drains terminals and LSP, paint, `next_key`, `on_key`) with ingest made bounded and shared. **A recorded divergence from scheduler.md §6 step 1**, which drains all ready input before anything else: see below | settled (Q8 decided: one key per pass; draining typeahead is a v0.2.14 follow-up) |
+| B1 | Pass order | due timers → ingest completions and lanes within B2 → paint → wait for one key (or a paste) → handle it → next pass | today's order (`event_loop.rs:107-147`: idle checks, `pre_frame_for` which drains terminals and LSP, paint, `next_key`, `on_key`) with ingest made bounded and shared. **A recorded divergence from scheduler.md §6 step 1**, which drains all ready input before anything else: see below | settled (Q8 decided: one key per pass; since #2184 typed keys already waiting hold the paint up to 8 ms, [§ Amendments](#amendments)) |
 | B2 | Per-pass ingest budget and slice | **8 ms wall time, shared by all lanes**, checked between slices. A PTY slice stays 256 bytes (`DRAIN_SLICE`); an `LspIn` slice is one message. | see "The latency bound" below | settled; today the budget is per terminal |
 | B3 | Wake-up | event-driven; with no lane data and no timer due, the loop blocks (0 wake-ups) | removes `TERM_TICK_MS`/`LSP_TICK_MS` (`frame.rs:701-705`); idle-terminal row in §1 | settled |
 | B4 | Lane bounds | PTY out 64 × 4 KiB, `NeverDrop` (#770); PTY in 64 KiB, `RejectNewest` with the notice (#1805); LSP out 32 MiB, `CoalesceLatest` for full-text `didChange`, else degrade (`writer.rs`); **LSP in: 128 MiB of frame bytes (2 × `MAX_FRAME_BYTES`, counted from each frame's `Content-Length` as the reader queues it), `NeverDrop`** | the first three exist and are tested; the LSP-in bound is a choice, so one maximal frame always fits behind another. The queue holds parsed `serde_json::Value`s, whose heap is a multiple of the frame bytes **[inferred]**, so the real memory bound is that multiple of 128 MiB | settled (Q2 decided: 128 MiB of frame bytes) |
@@ -390,6 +390,10 @@ is recorded: under a flood, k keys already queued take k × (ingest + frame), �
 where nvim handles typeahead before it redraws. Without background data, ingest is ~0 and the cost is k
 frames, as today. Q8 is decided: one key per pass stays, and draining ready input first (capped, so output
 still paints) is a follow-up issue for v0.2.14.
+
+**Amended by #2184** ([§ Amendments](#amendments)): one key per pass stays, but a pass with a typed key
+already waiting holds its paint, for at most 8 ms after the last one, so a burst paints every 8 ms instead
+of once per key.
 
 ## Guide-level explanation
 
@@ -618,7 +622,8 @@ fallback if a worker-thread parse costs more in snapshot copies than it saves (d
 - B keeps two threads per terminal and per server where D would keep none. Accepted until a measurement
   shows thread count matters.
 - One key per pass costs typeahead under a flood k × (ingest + frame), since #2237 k × (snapshot + one step +
-  frame) for typed keys (Q8; draining is #2184).
+  frame) for typed keys (Q8). Since #2184 typed keys already waiting hold the paint up to 8 ms: k keys cost k
+  pre-frames and a frame per 8 ms.
 - Non-Unix targets keep the ticks.
 - The SIGWINCH waker is a borrowed mechanism. Accepted as interim; D-071 removes it.
 - One shared budget can delay a quiet terminal behind a noisy one by one pass. Round-robin bounds that delay
@@ -676,6 +681,7 @@ split `event_loop.rs`).
    v0.2.14.** *Evidence:* the loop paints and then reads one key (`event_loop.rs:217-233`), a replay already
    skips paints (`:517-525`), and the cost appears only under a flood (k keys ≈ k × 9 ms); changing paint
    timing is outside a scheduler RFC. Decided by the lead under the maintainer's delegation, 2026-12-09.
+   Amended by #2184 ([§ Amendments](#amendments)): typed keys already waiting hold the paint up to 8 ms.
 
 **Ordering with the sibling RFCs** (the lead's implementation order, 2026-12-09; RFC-0039 to RFC-0042 are accepted
 with this one, D-080 to D-083): slice 1 lands after RFC-0040's slice 2 (the buffer lifecycle drain) where possible, so the
@@ -910,6 +916,98 @@ waker and drop the rules, revert the implementing PR.
 
 **Not done.** The snapshot refresh runs every pass, once for each changed Terminal-Normal terminal: about
 2.5 ms with three terminals. It is the largest cost left in the bound and is filed separately (#2270).
+
+### #2184: typed keys already waiting hold the paint (2026-12-13)
+
+**Found.** Q8 kept one key per pass, and every pass painted, so a burst of typed keys (an unbracketed paste,
+a key repeat that outruns the frames, keys typed while a command ran) paid one frame each: 200 frames for 200
+keys, measured below.
+
+**nvim** (v0.12.7, the pin, `96097f57`) [cited, probed]:
+- The loop reads the next key without flushing while one is available: `state.c:59-60` (`vpeekc() != NUL
+  || typebuf.tb_len > 0` → `safe_vgetc()`). Only with no input does it `update_screen()` and `ui_flush()`
+  before blocking (`state.c:66-79`). `vpeekc` peeks with a zero wait (`getchar.c:2920-2929`), and `inchar`
+  flushes only before a blocking or long wait (`getchar.c:3034`, `:3094`).
+- A Normal-mode command still draws into the grid each time (`normal.c:1473` → `normal_redraw` →
+  `update_screen`, `:1374`), so the screen state a next key reads is current. The terminal is written only on
+  the `flush` event (`api/ui.c:900` `remote_ui_flush`; `tui/tui.c:1591` `tui_flush`). Insert mode skips even
+  the draw while a key waits (`edit.c:1390-1394` `ins_redraw`), and the autocompletion trigger too
+  (`edit.c:160`, `:537`, `:1257`).
+- **No bound.** No count and no time. `'lazyredraw'` skips the draw only for keys that were not typed
+  (`drawscreen.c:428-431`, `!KeyTyped`). The input buffer (~16 KiB, `os/input.c:34-38`) bounds the bytes
+  queued, not the drain. Deferred events (job output, LSP callbacks, the `:terminal` refresh) run only when no
+  key is available (`state.c:61`), so typeahead holds them for as long as it lasts.
+- Probed on an 80x24 PTY: 200 keys written at once are one frame; `:ls<CR><CR>x` written at once has the
+  hit-enter prompt take the `<CR>`, and `x` deletes on the line it was on; `50GztLx<C-f>HxMx` changes the
+  same lines written at once as typed one key at a time.
+
+**Rule now** (normative; the TUI loop, `event_loop.rs` `hold_for`, `Painter::due`):
+1. **A pass holds its paint for typeahead** when all of these hold:
+   - no macro replay is pending (a replay keeps its own hold, a paint every 100 ms);
+   - the status message is the one the last painted frame laid out;
+   - input is ready, as rule 1 of #2237 reads it: the split Alt chord's key half, an event the CTRL-C check
+     read ahead, or crossterm's zero-timeout `poll`;
+   - less than 8 ms (B2) has passed since the last paint.
+2. **A held pass still runs everything but the paint**: the timers, the pre-frame (snapshot, scroll, folds;
+   image blocks and conceal counted as for a painted frame), the post-render and the key. Only the paint
+   is skipped: the gather, the ingest that runs inside it (#2237's fact: only a pass that paints ingests),
+   the render and the terminal write.
+3. **Unchanged:** one key per pass (B1), #2237's two rules for painted passes, the replay hold, and bracketed
+   paste (one event, then a pass that holds only if more input waits).
+
+**Judged against nvim.** Draining is nvim's behaviour and is right on its merits: a burst's intermediate
+frames are never seen, and each costs a gather, a render and a write, plus under a flood a lane step and a
+Terminal-Normal snapshot. ruse deviates in three places:
+- **Bounded, where nvim is not:** a burst paints at least every 8 ms plus one pass. ruse feeds the lanes only
+  in painted passes, so an unbounded drain would stall terminal and LSP output for as long as input keeps
+  coming; with the bound a continuous burst still feeds them at least one step per paint. A burst that
+  follows a quiet moment paints its first key at once (the last paint is more than 8 ms old).
+- **A new message paints before the next key.** ruse decides the hit-enter and `-- More --` prompts while
+  painting (`Pager`), where nvim's `wait_return` asks synchronously. The next key answers that prompt in both
+  editors; ruse shows the prompt for one frame where nvim shows nothing.
+- **Normal mode does not draw per key.** A held pass lays the windows out (the pre-frame), which is what a
+  screen-reading key (`H`, `M`, `L`, `zt`, a scroll over wrapped lines) reads; the headless key path tests
+  already run keys with no paint between them. What a held pass skips (highlighting, the LSP sync, the
+  lanes) is caught up by the next paint, at most 8 ms later.
+
+The other keys the issue named need no paint between them in either editor: a key that opens the command
+line or a prompt (the line and the answer are session and engine state), Insert-mode completion (its
+request goes out per key; its reply arrives through the lanes), and a key that waits for a character (`f`,
+`r`, `m`: engine state).
+
+**Measured** (bench profile, `sched_latency/burst_*`: 200 keys written to the PTY at once in Insert mode,
+20 bursts per case; before and after built from the same tree and run minutes apart, macOS, load 205-240 on
+12 cores, so the spread between runs is wide). p50 to the last key's paint, one value per run, and frames per
+burst:
+
+| Case | Before | After |
+| --- | --- | --- |
+| burst_0_yes/50×200 | 47-139 ms (5 runs), 199-200 frames | 18-27 ms (4 runs), p50 3-4 frames, max 10 |
+| burst_1_yes/50×200 | 393-1,081 ms (3 runs), 200 frames | 48-52 ms (2 runs), p50 5-6 frames, max 22 |
+| burst_0_yes/100×400 | 182-364 ms (3 runs), 200 frames | 22-58 ms (3 runs), p50 3-5 frames, max 9 |
+| burst_1_yes/100×400 | 1,125-2,352 ms (3 runs), 200 frames | 96-155 ms (3 runs), p50 7-8 frames, max 30 |
+
+The pinned nvim paints such a burst in one frame (the 80x24 probe above).
+
+**Cost.** Keys typed one at a time find no input waiting, so their passes paint as before. What each pass adds
+is the readiness check: one zero-timeout `poll`. Single keys typed into the 50×200 Insert window as
+`sched_latency` types them (5-24 ms apart), first output chunk after each key, release builds alternated in
+blocks of 100 keys at load 210-240: p50 1.54 / 1.96 ms before, 2.12 / 2.33 ms after, and 1.68 / 2.41 ms for a
+build that polls but never holds (two runs of 400 and 500 keys). The after build matches the poll-only one,
+so the difference, if real, is that syscall on an oversubscribed machine; it is within the spread between
+runs. The `sched_latency` per-key cases, alternated the same way, were noisier still: one round put
+`0_yes/50×200` at p50 0.89 ms before and 6.4 ms after, where earlier runs of each spread over 0.6-2.2 and
+3.3-5.0 ms; re-measure on a quiet machine before reading a trend into them. A key that arrives while the pass
+before it runs can wait up to 8 ms more for its paint, as part of a burst.
+
+**Tests:** `session/event_loop.rs` `a_burst_of_ready_keys_paints_once_per_hold_and_its_last_key` (an injected
+clock: frames for N waiting keys, the 8 ms bound between paints), `only_a_held_pass_skips_its_paint`,
+`a_pass_holds_for_waiting_typed_keys_while_its_message_is_the_painted_one`; `tests/pty_sched.rs`
+`a_burst_of_typed_keys_paints_few_frames_in_order` (200 keys written at once paint 1-3 frames with the hold
+lifted by the debug build's `RUSE_DEBUG_TYPEAHEAD_PAINT_MS`, land in order, and a hit-enter prompt raised
+inside a burst takes its next key). The `sched_latency/burst_*` cases record the burst.
+
+**Rollback.** Revert the implementing PR; nothing else depends on it.
 
 ## D-record draft
 

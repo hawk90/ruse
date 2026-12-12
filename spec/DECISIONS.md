@@ -1477,6 +1477,19 @@ related:
   `min(text bytes, 1 MiB)`, past which one deferred full text (serialized by the writer thread) replaces them
   and takes later changes in place; a deferred text counts 0 while it backs the document's last-sent text
   and its bytes once orphaned, and a refusal past the 32 MiB bound degrades the client as before.
+- **Amended 2026-12-13 (#2184) — typeahead holds the paint (Q8's follow-up); the rest is unchanged.**
+  - **Rule:** in the TUI loop, a pass holds its paint while a typed key already waits (the Alt chord's key
+    half, the CTRL-C check's read-ahead, or a zero-timeout crossterm `poll`), no replay is pending, the
+    status message is the one the last painted frame laid out, and less than 8 ms (B2) has passed since the
+    last paint. A held pass runs the timers, the pre-frame (windows laid out as for a painted frame), the
+    post-render and its key, and skips the gather, its ingest, the render and the write.
+  - **Why:** nvim v0.12.7 reads every waiting key before it flushes (`state.c:59-79`), unbounded; a burst of
+    200 keys paid 200 frames here (p50 to the last key's paint 47-364 ms idle, 0.4-2.4 s beside a `yes`
+    terminal). The 8 ms bound exists because ruse feeds the lanes only in painted passes; the message guard
+    because ruse decides the hit-enter and `-- More --` prompts while painting.
+  - **Unchanged:** one key per pass (B1), #2237's rules for painted passes, the replay hold, bracketed paste.
+  - **Measured:** 200 frames → 3-8 per burst; p50 18-58 ms idle, 48-155 ms beside a `yes` terminal (bench
+    profile, load 205-240). RFC-0038 § Amendments.
 - Refs: [RFC-0038](../docs/rfc/accepted/RFC-0038-central-scheduler.md), D-002, D-018, D-019, D-034, D-039,
   INV-SCHED-1, INV-ASYNC-ORDER, INV-QUERY-SNAPSHOT, SCHED-001, SCHED-002, SCHED-003, MULTI-005, F-011, F-014,
   #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972, #2220, #2237, #2184, #2270,

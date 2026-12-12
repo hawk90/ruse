@@ -356,3 +356,47 @@ fn an_idle_session_has_two_threads_and_a_large_open_starts_the_worker() {
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
+
+/// How many frames `bytes` holds: each frame that writes cells hides the cursor first (`flush_diff`).
+fn frames(bytes: &str) -> usize {
+    bytes.matches("\u{1b}[?25l").count()
+}
+
+/// #2184 (RFC-0038 Q8): typed keys already waiting are handled before a paint, in order. A burst of 200
+/// keys written at once paints a few frames, not one per key; the debug build's
+/// `RUSE_DEBUG_TYPEAHEAD_PAINT_MS` lifts the hold past the test, so the count does not depend on how long
+/// a key takes on a loaded machine. A burst that raises a hit-enter prompt (`:ls`) still has that prompt
+/// answer its next key: the `<CR>` only dismisses it (else it would move the cursor to `one`), so the `x`
+/// after it deletes on the burst's own line.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "RUSE_DEBUG_TYPEAHEAD_PAINT_MS exists only in debug builds"
+)]
+fn a_burst_of_typed_keys_paints_few_frames_in_order() {
+    let dir = Scratch::new();
+    let file = dir.file("t.txt", b"one\ntwo\n");
+    let mut ed = Editor::start_env(&dir, &[&file], &["RUSE_DEBUG_TYPEAHEAD_PAINT_MS=600000"]);
+    ed.wait_for("one");
+    ed.keys_then_wait_for("O", "INSERT");
+    let burst: String = (0..200u8).map(|i| char::from(b'a' + i % 26)).collect();
+    let mark = ed.mark();
+    ed.send(burst.as_bytes());
+    // The last 20 keys land on the burst's third row (80 columns).
+    let out = ed.wait_for_after(mark, &burst[180..]);
+    let painted = frames(out.get(mark..).unwrap_or_default());
+    assert!(
+        (1..=3).contains(&painted),
+        "{painted} frames for 200 keys waiting"
+    );
+    ed.keys("\u{1b}");
+    ed.send(b":ls\r\rx:w\r");
+    let want = format!("{}\none\ntwo\n", &burst[..199]);
+    assert_eq!(
+        String::from_utf8_lossy(&support::wait_for_file(&file, want.as_bytes())),
+        want,
+        "the keys ran in order, and the hit-enter prompt took the <CR>"
+    );
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}

@@ -185,7 +185,8 @@ fn start_session(guard: &TermGuard, args: StartArgs) -> Started {
 }
 
 /// The frames until the session quits or a signal ends it: one pass per key, each a pre-frame, a paint
-/// when one is due, the post-render and the key read.
+/// when one is due (not on every pass of a macro replay or of typed keys already waiting, [`Hold`]), the
+/// post-render and the key read.
 fn run_frames(
     s: &mut Session,
     out: &mut io::Stdout,
@@ -221,8 +222,12 @@ fn run_frames(
         s.idle_disk_check();
         s.idle_auto_save_visited();
         s.expire_message();
-        let paints = painter.due(s.replaying());
-        let frame = s.pre_frame_for(cols, term_rows, paints);
+        let hold = hold_for(s, painter.painted_serial, crate::breakcheck::tty_ready);
+        let paints = painter.due(hold, std::time::Instant::now());
+        // A pass held for typeahead lays the windows out as a painted one does (image blocks and conceal
+        // counted), so a key that reads the screen (`H`, `M`, `L`, `zt`, a wrapped scroll) sees what it
+        // would have seen painted (#2184).
+        let frame = s.pre_frame_for(cols, term_rows, paints || hold == Hold::Typeahead);
         if paints {
             painter.paint(out, s, &frame)?;
         }
@@ -499,6 +504,10 @@ struct Painter {
     /// The image files read so far, cached per path while unchanged (#1920).
     image_files: crate::image_files::ImageFiles,
     last_paint: std::time::Instant,
+    /// The status message ([`crate::app::messages::Status::serial`]) the last painted frame laid out:
+    /// `None` before the first paint. A pass holds its paint for typeahead only while it is still the one
+    /// shown ([`hold_for`]).
+    painted_serial: Option<u64>,
 }
 
 impl Painter {
@@ -516,18 +525,16 @@ impl Painter {
             resident: graphics::Resident::default(),
             image_files: crate::image_files::ImageFiles::default(),
             last_paint: std::time::Instant::now(),
+            painted_serial: None,
         }
     }
 
-    /// Whether this pass paints. A macro replay repaints at most every `REPLAY_PAINT`, not once per
-    /// replayed key: nvim does not redraw while it executes typeahead, and a frame per key made a
-    /// 100,000-key replay take half a minute (#787). A typed key is always painted.
-    fn due(&mut self, replaying: bool) -> bool {
-        let paint = !replaying || self.last_paint.elapsed() >= REPLAY_PAINT;
-        if paint {
-            self.last_paint = std::time::Instant::now();
-        }
-        paint
+    /// Whether this pass paints, `now`. A macro replay repaints at most every `REPLAY_PAINT`, not once
+    /// per replayed key: nvim does not redraw while it executes typeahead, and a frame per key made a
+    /// 100,000-key replay take half a minute (#787). Typed keys already waiting ([`Hold::Typeahead`])
+    /// hold the paint for at most [`typeahead_paint`] after the last one (#2184). Else every pass paints.
+    fn due(&mut self, hold: Hold, now: std::time::Instant) -> bool {
+        paint_due(&mut self.last_paint, hold, typeahead_paint(), now)
     }
 
     /// Paint the frame: gather what it shows ([`Session::with_frame_input`]), then the render and, on a
@@ -558,6 +565,8 @@ impl Painter {
         let images = s.with_frame_input(frame, state, size, |input, pager| {
             render(out, input, pager, prev_frame, *sync_output)
         })?;
+        // Read after the gather, whose ingest may have set a message: the one this frame laid out.
+        self.painted_serial = Some(s.ed.status.serial());
         // A message shown with no prompt under `wait:` is cleared once its time is up (RFC-0027 §5).
         if let (Some(serial), Some(wait)) = (s.pager.waiting, s.ui_opts.message_wait()) {
             if s.message_until.is_none_or(|(shown, _)| shown != serial) {
@@ -727,11 +736,90 @@ fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, b
 /// How often the event loop repaints while a macro replay runs (see `run`).
 const REPLAY_PAINT: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// The longest typed keys already waiting hold the paint after the last one (#2184): B2's per-pass ingest
+/// budget (`sched::BUDGET`). A burst paints at least every 8 ms plus one key, and so feeds the lanes at
+/// least one step that often (the ingest runs inside the paint); a burst that comes after a quiet moment
+/// paints its first key at once.
+const TYPEAHEAD_PAINT: std::time::Duration = crate::sched::BUDGET;
+
+/// [`TYPEAHEAD_PAINT`]. A debug build reads `RUSE_DEBUG_TYPEAHEAD_PAINT_MS` instead when it is set, so an
+/// end-to-end test counts the frames a burst paints free of how long its keys take on a loaded machine.
+/// Not in a release build.
+fn typeahead_paint() -> std::time::Duration {
+    #[cfg(debug_assertions)]
+    {
+        static HOLD: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
+        let set = HOLD.get_or_init(|| {
+            let ms = std::env::var("RUSE_DEBUG_TYPEAHEAD_PAINT_MS")
+                .ok()?
+                .parse()
+                .ok()?;
+            Some(std::time::Duration::from_millis(ms))
+        });
+        if let Some(hold) = *set {
+            return hold;
+        }
+    }
+    TYPEAHEAD_PAINT
+}
+
+/// [`Painter::due`] with the time of the last paint (`last_paint`, moved to `now` when this pass paints) and
+/// the typeahead hold (`typeahead`) given, for a test.
+fn paint_due(
+    last_paint: &mut std::time::Instant,
+    hold: Hold,
+    typeahead: std::time::Duration,
+    now: std::time::Instant,
+) -> bool {
+    let since = now.saturating_duration_since(*last_paint);
+    let paint = match hold {
+        Hold::None => true,
+        Hold::Replay => since >= REPLAY_PAINT,
+        Hold::Typeahead => since >= typeahead,
+    };
+    if paint {
+        *last_paint = now;
+    }
+    paint
+}
+
+/// Why a pass may hold its paint ([`Painter::due`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    /// Every pass paints.
+    None,
+    /// A macro replay is pending: a paint every [`REPLAY_PAINT`].
+    Replay,
+    /// Typed input is already waiting (#2184, RFC-0038 Q8): a paint every [`typeahead_paint`].
+    Typeahead,
+}
+
+/// Whether this pass may hold its paint, and why (#2184). Typed input already waiting is drained before a
+/// paint, as nvim does: its main loop reads the next key without flushing the screen while one is
+/// available (`state_enter`'s `vpeekc()` before `ui_flush()`). Only while the message the last frame
+/// laid out is still the one to show: a new one may need the hit-enter or `-- More --` prompt that the
+/// paint decides ([`crate::ui::message::Pager`]) and the next key answers, so it paints first. Ready
+/// input is what ends an ingest (rule 1 of RFC-0038's #2237 amendment): the split Alt chord's key half,
+/// an event the CTRL-C check read ahead, or `tty` (crossterm's zero-timeout poll). `painted` is the
+/// message the last painted frame laid out ([`Painter::painted_serial`]).
+fn hold_for(s: &Session, painted: Option<u64>, tty: fn() -> bool) -> Hold {
+    if s.replaying() {
+        Hold::Replay
+    } else if painted == Some(s.ed.status.serial())
+        && (s.meta_tail.is_some() || crate::breakcheck::input_ready(tty))
+    {
+        Hold::Typeahead
+    } else {
+        Hold::None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sched::Cut;
     use crossterm::event::{KeyCode, KeyModifiers};
+    use std::time::Duration;
 
     fn session(dir: &crate::TestDir) -> Session {
         Session::new(SessionInit {
@@ -883,5 +971,112 @@ mod tests {
         // No input and no typed key: the pass feeds the rest.
         s.ingest_pass(&frame.doc, &[]);
         assert_eq!(fed(&s), CHUNK, "nothing cut this pass");
+    }
+
+    /// The passes that paint for a burst of `keys` typed keys already waiting, each pass `cost` after the
+    /// one before, with a typeahead hold of `hold`, after a quiet second: every pass but the last finds
+    /// the next key waiting. The times of the passes that paint, from the first.
+    fn burst_paints(keys: u32, cost: Duration, hold: Duration) -> Vec<Duration> {
+        let t0 = std::time::Instant::now() + Duration::from_secs(1);
+        let mut last_paint = t0 - Duration::from_secs(1);
+        (0..=keys)
+            .map(|k| t0 + cost * k)
+            .zip((0..=keys).map(|k| {
+                if k < keys {
+                    Hold::Typeahead
+                } else {
+                    Hold::None
+                }
+            }))
+            .filter(|&(now, h)| paint_due(&mut last_paint, h, hold, now))
+            .map(|(now, _)| now - t0)
+            .collect()
+    }
+
+    /// #2184: a burst of ready typed keys paints its first key at once, then at most once per hold, and
+    /// its last key always (the pass that finds no key waiting); counts, not times: the clock is given.
+    #[test]
+    fn a_burst_of_ready_keys_paints_once_per_hold_and_its_last_key() {
+        let hold = TYPEAHEAD_PAINT;
+        // 200 keys of 0.1 ms each: 20 ms of keys, so the first, two holds, and the last.
+        let at = burst_paints(200, Duration::from_micros(100), hold);
+        assert_eq!(
+            at,
+            [
+                Duration::ZERO,
+                Duration::from_millis(8),
+                Duration::from_millis(16),
+                Duration::from_millis(20)
+            ]
+        );
+        // Keys that cost nothing: the first and the last.
+        assert_eq!(burst_paints(200, Duration::ZERO, hold).len(), 2);
+        // The bound: no two paints further apart than the hold and one key.
+        for cost in [1, 7, 50, 300, 9_000] {
+            let cost = Duration::from_micros(cost);
+            let at = burst_paints(500, cost, hold);
+            assert!(
+                at.windows(2).all(|w| w[1] - w[0] <= hold + cost),
+                "{cost:?}"
+            );
+        }
+        // Keys slower than the hold paint each one, as before.
+        assert_eq!(burst_paints(10, Duration::from_millis(9), hold).len(), 11);
+    }
+
+    /// A pass with no hold always paints; a replay paints every `REPLAY_PAINT`.
+    #[test]
+    fn only_a_held_pass_skips_its_paint() {
+        let now = std::time::Instant::now();
+        let mut last = now;
+        assert!(paint_due(&mut last, Hold::None, TYPEAHEAD_PAINT, now));
+        assert!(!paint_due(
+            &mut last,
+            Hold::Replay,
+            TYPEAHEAD_PAINT,
+            now + Duration::from_millis(99)
+        ));
+        assert!(paint_due(
+            &mut last,
+            Hold::Replay,
+            TYPEAHEAD_PAINT,
+            now + REPLAY_PAINT
+        ));
+        assert_eq!(last, now + REPLAY_PAINT, "a paint moves the clock");
+    }
+
+    /// #2184: a pass holds its paint for typeahead only when a typed key is waiting and the message the last
+    /// frame laid out is still the one to show; a replay holds as before.
+    #[test]
+    fn a_pass_holds_for_waiting_typed_keys_while_its_message_is_the_painted_one() {
+        let dir = crate::TestDir::new("typeahead-hold");
+        let mut s = session(&dir);
+        while crate::breakcheck::pop().is_some() {}
+        let ready: fn() -> bool = || true;
+        let idle: fn() -> bool = || false;
+        let painted = Some(s.ed.status.serial());
+        assert_eq!(hold_for(&s, None, ready), Hold::None, "nothing painted yet");
+        assert_eq!(hold_for(&s, painted, idle), Hold::None, "no key waits");
+        assert_eq!(hold_for(&s, painted, ready), Hold::Typeahead);
+
+        // The split Alt chord's key half, and input the CTRL-C check read ahead, wait too.
+        s.meta_tail = Some(key('x', KeyEventKind::Press));
+        assert_eq!(hold_for(&s, painted, idle), Hold::Typeahead);
+        s.meta_tail = None;
+        crate::breakcheck::push(Event::Key(key('x', KeyEventKind::Press)));
+        assert_eq!(hold_for(&s, painted, idle), Hold::Typeahead);
+        assert!(crate::breakcheck::pop().is_some());
+
+        // A new message paints first: its prompt, if it needs one, is what the next key answers.
+        s.ed.status.info("new");
+        assert_eq!(hold_for(&s, painted, ready), Hold::None);
+
+        // A replay keeps its own hold.
+        let painted = Some(s.ed.status.serial());
+        for c in "qajq@a".chars() {
+            type_key(&mut s, c);
+        }
+        assert!(s.replaying());
+        assert_eq!(hold_for(&s, painted, idle), Hold::Replay);
     }
 }
