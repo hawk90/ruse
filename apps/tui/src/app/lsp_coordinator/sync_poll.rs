@@ -15,7 +15,7 @@ use ruse_core::{DocumentId, DocumentSnapshot, Revision, Stamped, Workspace};
 use serde_json::Value;
 
 use super::doc_sync::{LspDoc, SentText};
-use super::supervisor::Cause;
+use super::supervisor::{Cause, ServerState};
 use super::workspace_edit::{decline_file_ops, server_edit_reply, FILE_OPS_REASON};
 use super::{env_notice, GotoJump, LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
 use crate::app::dispatch::Files;
@@ -50,6 +50,8 @@ pub(super) struct Drained {
     /// that does not name the focused buffer.
     open_paths: Option<HashMap<PathBuf, Vec<DocumentId>>>,
     resolves: Vec<(i64, usize, Stamped<Value>)>,
+    /// The servers that answered `initialize` with an error (RFC-0046 R2 case 2), for `end_pass`.
+    pub(super) ended: Vec<(String, Cause)>,
 }
 
 impl Drained {
@@ -154,6 +156,10 @@ impl LspCoordinator {
         // #783: the unfocused documents whose text moved (a `:bufdo`, an edit applied elsewhere) first.
         self.sync_moved(ws, files, Some(id));
         self.note_documents(ws, id);
+        // RFC-0046 R6b: the kinds whose restart is due start again, and the documents of every kind with
+        // a new client are reopened to it, before the focused buffer's sync.
+        self.restart_due(ws, files, now, status, sched);
+        self.reopen_docs(ws, files, id);
         // A server is given a `Normal` buffer only, by its kind (RFC-0040 R4): never a terminal's lines or
         // a `nofile` buffer, whatever the registry says. The kind is the snapshot's, the one the synced text
         // was taken with (RFC-0039 slice 6).
@@ -343,6 +349,10 @@ impl LspCoordinator {
             .values()
             .filter_map(|p| p.deadline)
             .map(|d| d.saturating_duration_since(now));
+        // A restart already due runs on the next pass, at once (RFC-0046 R3).
+        if self.restart_wake(now).is_some_and(|d| d.is_zero()) {
+            return Some(0);
+        }
         let exits = self.lsp.values().filter_map(|c| c.exit_poll(now));
         let left = self
             .lsp
@@ -350,6 +360,7 @@ impl LspCoordinator {
             .filter_map(|c| c.grace_left(now))
             .chain(deadlines)
             .chain(exits)
+            .chain(self.restart_wake(now))
             .min()?;
         // Round up: a timer that fires before the grace or the deadline has run out finds nothing due
         // and costs another pass.
@@ -463,41 +474,45 @@ impl LspCoordinator {
         } else {
             None
         };
-        // Spawn the server once (track attempts so a missing binary is not retried each frame).
+        // Spawn the server once per the kind's state (RFC-0046 R7: a kind that failed is not retried each
+        // frame, one waiting out its backoff waits, a stopped one starts for a file loaded since).
         // Its reader and writer are the scheduler's lanes for it (RFC-0038 slice 2).
-        if !self.lsp.contains_key(key) && self.may_spawn(key) {
-            // The working directory, and the spawning file's root when it differs (as nvim sends the root
-            // in `initialize`), so the first file needs no add.
-            let folders = (!self.root_switch).then(|| {
-                let mut folders = vec![Folder::new(self.cwd_canon.clone())];
-                if let Some(d) = &detected {
-                    let root = Folder::of(&d.root);
-                    if !folders.contains(&root) {
-                        crate::log::lsp_folder_added(key, d.group, root.path());
-                        folders.push(root);
-                    }
-                }
-                folders
-            });
-            #[cfg(test)]
-            let cmd = self.fake_server.as_ref().map_or(cmd, |script| {
-                let mut fake = std::process::Command::new("sh");
-                fake.args(["-c", &script.replace("{key}", key)]);
-                fake
-            });
-            self.spawn_server(key, cmd, folders, status, sched);
+        if !self.lsp.contains_key(key) && self.may_spawn(key, bf.load) {
+            let recovering = matches!(
+                self.supervised.get(key).map(|s| s.state),
+                Some(ServerState::Recovering { .. })
+            );
+            if recovering {
+                // A restart that came due with no document of the kind to start it with (R6b).
+                self.restart(key, false, status, sched);
+            } else {
+                // The kind's folders when it ran before (R6c); else the working directory, and the
+                // spawning file's root when it differs (as nvim sends the root in `initialize`), so the
+                // first file needs no add.
+                let folders = self.restart_folders(key).unwrap_or_else(|| {
+                    (!self.root_switch).then(|| {
+                        let mut folders = vec![Folder::new(self.cwd_canon.clone())];
+                        if let Some(d) = &detected {
+                            let root = Folder::of(&d.root);
+                            if !folders.contains(&root) {
+                                crate::log::lsp_folder_added(key, d.group, root.path());
+                                folders.push(root);
+                            }
+                        }
+                        folders
+                    })
+                });
+                self.spawn_server(key, cmd, folders, status, sched);
+            }
         }
         let client = self.lsp.get_mut(key)?;
-        // The server sees the file's view: without `'endofline'` the buffer's final newline is not part of
-        // it (nvim's `_buf_get_full_text`, RFC-0024 §3).
-        let eol = bf.fmt.final_newline;
         let opened = self
             .lsp_docs
             .get(&id)
             .filter(|d| d.server == key && d.client_gen == client.generation())
             .map(|d| d.uri.clone());
         if let Some(uri) = opened {
-            self.sync_doc(id, doc, eol);
+            self.sync_doc(id, doc, bf.fmt.final_newline);
             return Some(uri);
         }
         // RFC-0044 5b: a client that cannot answer is given nothing, and no text is built for it.
@@ -511,6 +526,25 @@ impl LspCoordinator {
                 crate::log::lsp_folder_added(key, d.group, d.root.path());
             }
         }
+        self.open_doc(ws, id, key, lang, bf, doc)
+    }
+
+    /// `didOpen` document `id` (its file `bf`, its text `doc`) to kind `key`'s client as language `lang`,
+    /// recording what was sent for that client instance (RFC-0044). The URI the server knows it by;
+    /// `None` when there is no client that answers.
+    pub(super) fn open_doc(
+        &mut self,
+        ws: &Workspace,
+        id: DocumentId,
+        key: &'static str,
+        lang: &'static str,
+        bf: &crate::app::dispatch::BufferFile,
+        doc: &DocumentSnapshot,
+    ) -> Option<String> {
+        let client = self.lsp.get_mut(key).filter(|c| c.answers())?;
+        // The server sees the file's view: without `'endofline'` the buffer's final newline is not part of
+        // it (nvim's `_buf_get_full_text`, RFC-0024 §3).
+        let eol = bf.fmt.final_newline;
         let uri = doc_uri(&bf.path);
         let cr = CrFlag::unknown();
         #[cfg(test)]
@@ -606,17 +640,17 @@ impl LspCoordinator {
         drained: &mut Drained,
     ) {
         let (focused, focused_path) = focus;
-        // A server that refused `initialize` never becomes ready: say so once (it answers it once, #773).
+        // A server that refused `initialize` never becomes ready: a crash (RFC-0046 R2 case 2), which
+        // `end_pass` settles and reports.
         if let Some(error) = polled.init_error {
             let rpc_code = error.get("code").and_then(Value::as_i64);
             let message = error.get("message").and_then(Value::as_str).unwrap_or("");
-            let code = crate::codes::LSP_REQUEST_FAILED;
-            crate::log::lsp_request_failed(key, "lsp.initialize", rpc_code, Some(code));
-            status.give_logged(Msg::coded(
-                Kind::Error,
-                format!("language server {key} failed to initialize: {message}"),
-                code,
-            ));
+            if !drained.ended.iter().any(|(k, _)| k == key) {
+                let message = message.to_string();
+                drained
+                    .ended
+                    .push((key.to_string(), Cause::InitError { rpc_code, message }));
+            }
         }
         // A publish is kept for every buffer open to a server whose file it names, focused or not (#778):
         // matched by DECODED path, as a server may re-encode the URI it was sent.
@@ -915,11 +949,23 @@ impl LspCoordinator {
     pub(super) fn spawn_server(
         &mut self,
         key: &'static str,
-        mut cmd: std::process::Command,
+        cmd: std::process::Command,
         folders: Option<Vec<Folder>>,
         status: &mut Status,
         sched: &mut Scheduler,
     ) {
+        #[cfg(test)]
+        let cmd = self.fake_server.as_ref().map_or(cmd, |script| {
+            let mut fake = std::process::Command::new("sh");
+            fake.args(["-c", &script.replace("{key}", key)]);
+            fake
+        });
+        #[cfg(test)]
+        let cmd = self
+            .fake_program
+            .as_ref()
+            .map_or(cmd, std::process::Command::new);
+        let mut cmd = cmd;
         let program = Path::new(cmd.get_program())
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -935,7 +981,7 @@ impl LspCoordinator {
             pump.clone(),
         );
         let Some(c) = client else {
-            self.note_spawn(key, false);
+            self.note_spawn(key, false, &program);
             if self.spawn_failure_shown.insert(key.to_string()) {
                 status.give_logged(Msg::coded(
                     Kind::Warning,
@@ -948,7 +994,7 @@ impl LspCoordinator {
             }
             return;
         };
-        self.note_spawn(key, true);
+        self.note_spawn(key, true, &program);
         sched.register_lsp(key, &pump);
         self.note_env(key, report, status);
         self.lsp.insert(key.to_string(), c);

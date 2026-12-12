@@ -273,6 +273,9 @@ pub(crate) struct LspCoordinator {
     /// A `sh -c` script a test starts instead of every server's binary, `{key}` replaced by the server's.
     #[cfg(test)]
     fake_server: Option<String>,
+    /// A program a test starts instead of every server's binary (one it can remove, RFC-0046 test 10).
+    #[cfg(test)]
+    fake_program: Option<PathBuf>,
     /// The workspace-trust decision (INV-TRUST-1, D-058). Language servers execute workspace code (e.g.
     /// rust-analyzer runs `build.rs` + proc-macros), so NO server is spawned while this is false. Granted
     /// only by the user: `RUSE_TRUSTED_WORKSPACES` at startup or `:trust` (`grant_trust`).
@@ -385,6 +388,8 @@ impl LspCoordinator {
             walks: 0,
             #[cfg(test)]
             fake_server: None,
+            #[cfg(test)]
+            fake_program: None,
             trusted,
             trust_notice_shown: false,
             trusted_roots: Vec::new(),
@@ -618,6 +623,7 @@ impl LspCoordinator {
         self.diagnostics.remove(id);
         self.diag_jobs.forget(id);
         self.tasks.cancel_doc(id);
+        self.forget_reopen(id);
     }
 
     /// Send `didClose` for document `d`, just removed from `lsp_docs`, to the client instance it was opened
@@ -1697,6 +1703,7 @@ mod tests {
                 reloads: 0,
                 large: false,
                 swapfile: true,
+                load: crate::app::dispatch::next_load(),
             },
         );
         let bytes = ws.focused().doc.bytes().to_vec();
@@ -1773,6 +1780,7 @@ mod tests {
                 reloads: 0,
                 large: false,
                 swapfile: true,
+                load: crate::app::dispatch::next_load(),
             },
         );
         let snap = ws.focused().doc.snapshot();
@@ -1922,6 +1930,7 @@ mod tests {
                 reloads: 0,
                 large: false,
                 swapfile: true,
+                load: crate::app::dispatch::next_load(),
             },
         );
     }
@@ -3765,6 +3774,7 @@ mod tests {
                 reloads: 0,
                 large: false,
                 swapfile: true,
+                load: crate::app::dispatch::next_load(),
             },
         );
         let bytes = ws.focused().doc.bytes().to_vec();
@@ -3998,6 +4008,7 @@ mod tests {
                 reloads: 0,
                 large: false,
                 swapfile: true,
+                load: crate::app::dispatch::next_load(),
             },
         );
     }
@@ -4026,7 +4037,10 @@ mod tests {
             c.lsp.get_mut(key).unwrap().check_exit(Instant::now());
         }
         let mut status = Status::default();
-        wake_pass(&mut c, &mut ws, &mut sched, &mut status);
+        // Settled once its EOF is seen too (RFC-0046 R6a): the kind is then `Stopped`.
+        run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, _| {
+            c.lsp.is_empty()
+        });
         assert_eq!(status.text(), "", "a clean exit is not reported");
 
         for (ex, label) in [
@@ -4039,14 +4053,17 @@ mod tests {
             assert!(c.on_ex(&ex, &ws, &files, &bytes, &mut status));
             assert_eq!(
                 status.text(),
-                format!("{label} failed: language server exited")
+                format!("{label} failed: language server stopped; :lsp restart rust-analyzer")
             );
             assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_FAILED));
         }
         let k = KeyEvent::from(KeyCode::Char('K'));
         let mut status = Status::default();
         assert!(c.on_normal_key(k, true, &ws, &files, &bytes, &mut status));
-        assert_eq!(status.text(), "hover failed: language server exited");
+        assert_eq!(
+            status.text(),
+            "hover failed: language server stopped; :lsp restart rust-analyzer"
+        );
         assert!(c.pending.is_empty() && c.tasks().running().count() == 0);
     }
 
@@ -4091,9 +4108,9 @@ mod tests {
         assert!(
             matches!(
                 c.supervised["rust-analyzer"].state,
-                supervisor::ServerState::Failed { .. }
+                supervisor::ServerState::Recovering { attempt: 1, .. }
             ),
-            "not restarted"
+            "its restart waits for a document of its kind (RFC-0046 R6b)"
         );
     }
 
@@ -4127,8 +4144,8 @@ mod tests {
         assert!(c.lsp.is_empty() && sched.lanes().is_empty());
     }
 
-    /// #773: a server that answers `initialize` with an error never becomes ready; the user is told once,
-    /// with the server's message. The fake server ends on EOF on its stdin (#2311).
+    /// #773, RFC-0046 R2: a server that answers `initialize` with an error never becomes ready; it is retired
+    /// as a crash, and the user is told, with the server's message. The fake server ends on EOF on its stdin (#2311).
     #[cfg(unix)]
     #[test]
     fn an_initialize_error_is_reported() {
@@ -4158,6 +4175,10 @@ mod tests {
             "language server rust-analyzer failed to initialize: no workspace"
         );
         assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_FAILED));
-        assert!(!c.lsp["rust-analyzer"].ready());
+        assert!(c.lsp.is_empty(), "retired as a crash (RFC-0046 R2)");
+        assert!(matches!(
+            c.supervised["rust-analyzer"].state,
+            supervisor::ServerState::Recovering { attempt: 1, .. }
+        ));
     }
 }

@@ -6,12 +6,12 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use ruse_core::Workspace;
+use ruse_core::{DocumentId, Workspace};
 use serde_json::json;
 
 use super::super::tests::{fake_server, run_without_keys};
 use super::super::{LspCoordinator, LspKind, HANG_GUARD};
-use super::ServerState;
+use super::{Crash, ServerState, Supervised};
 use crate::app::dispatch::Files;
 use crate::app::messages::Status;
 use crate::sched::{LaneKey, Mode, Scheduler, Step};
@@ -185,7 +185,10 @@ fn an_exit_after_the_eof_is_seen_before_the_client_is_dropped() {
                 status.history().codes(),
                 [Some(crate::codes::LSP_SERVER_CRASHED)]
             );
-            assert!(matches!(c.supervised[RA].state, ServerState::Failed { .. }));
+            assert!(matches!(
+                c.supervised[RA].state,
+                ServerState::Recovering { attempt: 1, .. }
+            ));
         } else {
             assert!(shown.is_empty(), "{shown:?}");
             assert_eq!(c.supervised[RA].state, ServerState::Stopped);
@@ -244,4 +247,653 @@ fn a_server_that_closes_its_output_and_runs_on_is_ended_after_the_grace() {
         "language server rust-analyzer closed its output and did not exit"
     );
     assert_eq!(status.code(), Some(crate::codes::LSP_SERVER_CRASHED));
+}
+
+/// RFC-0046 test 1: the schedule. Each crash of a run is restarted after its backoff (the next pass, 1 s,
+/// 5 s, 15 s), the first starts the run, and the fifth fails the kind; a deadline due gives the loop a
+/// zero timer.
+#[test]
+fn the_schedule_restarts_after_its_backoff_and_fails_at_the_fifth() {
+    let t = Instant::now();
+    let mut s = Supervised::new(ServerState::Starting);
+    for (n, secs) in [0, 1, 5, 15].into_iter().enumerate() {
+        let crash = s.on_crash(t);
+        assert_eq!(
+            crash,
+            Crash {
+                first: n == 0,
+                failed: false
+            }
+        );
+        let attempt = u32::try_from(n).unwrap() + 1;
+        let due = Some(t + Duration::from_secs(secs));
+        assert_eq!(s.state, ServerState::Recovering { attempt, due });
+        if attempt == 2 {
+            assert!(!s.due(t + Duration::from_millis(999)));
+            assert!(s.due(t + Duration::from_secs(1)));
+        }
+    }
+    let crash = s.on_crash(t);
+    assert_eq!(
+        crash,
+        Crash {
+            first: false,
+            failed: true
+        }
+    );
+    assert_eq!(
+        s.state,
+        ServerState::Failed {
+            code: crate::codes::LSP_SERVER_DISABLED
+        }
+    );
+    assert_eq!((s.crashes, s.session_crashes), (5, 5));
+    assert_eq!(s.wake(t), None, "a failed kind wakes nothing");
+
+    // The coordinator's timer is zero for a restart due, and the backoff's for one waiting.
+    let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-schedule"), true);
+    let mut s = Supervised::new(ServerState::Starting);
+    s.on_crash(t);
+    c.supervised.insert(RA.to_string(), s);
+    assert_eq!(c.wake_ms(t), Some(0));
+    c.supervised.get_mut(RA).unwrap().on_crash(t);
+    assert_eq!(c.wake_ms(t), Some(1000));
+}
+
+/// RFC-0046 test 2: the count decays by one per full 3 minutes Ready, applied at the crash. A crash
+/// after a count decayed to 0 starts a new run (shown), and four quick crashes then 4 minutes Ready,
+/// repeated, fail the kind within the second cycle.
+#[test]
+fn the_crash_count_decays_while_ready() {
+    let t = Instant::now();
+    let min = |m: u64| Duration::from_secs(60 * m);
+    let mut s = Supervised::new(ServerState::Ready { since: t });
+    s.crashes = 3;
+    assert_eq!(s.crashes_at(t + min(7)), 1);
+    let crash = s.on_crash(t + min(7));
+    assert_eq!((s.crashes, crash.first), (2, false), "3 - 2 + 1");
+
+    let mut s = Supervised::new(ServerState::Ready { since: t });
+    s.crashes = 1;
+    assert!(s.on_crash(t + min(3)).first, "a new run");
+
+    let mut s = Supervised::new(ServerState::Starting);
+    let mut now = t;
+    let mut cycles = 0;
+    let failed = 'run: loop {
+        cycles += 1;
+        assert!(cycles <= 2, "not failed within the second cycle");
+        for _ in 0..4 {
+            if s.on_crash(now).failed {
+                break 'run cycles;
+            }
+            now += Duration::from_secs(1);
+        }
+        s.state = ServerState::Ready { since: now };
+        now += min(4);
+    };
+    assert_eq!(failed, 2);
+}
+
+/// RFC-0046 test 13: `:checkhealth`'s row for each state, against a fixed clock.
+#[test]
+fn the_checkhealth_row_names_each_state() {
+    let t = Instant::now();
+    let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-health"), true);
+    let mut put = |key: &str, state: ServerState, crashes: u32, session: u32| {
+        let mut s = Supervised::new(state);
+        s.crashes = crashes;
+        s.session_crashes = session;
+        s.program = "gopls".to_string();
+        c.supervised.insert(key.to_string(), s);
+    };
+    let disabled = crate::codes::LSP_SERVER_DISABLED;
+    let spawn = crate::codes::LSP_SPAWN_FAILED;
+    let in_1s = Some(t + Duration::from_secs(181));
+    put("a", ServerState::Starting, 0, 0);
+    put("b", ServerState::Ready { since: t }, 2, 7);
+    let c_state = ServerState::Recovering {
+        attempt: 2,
+        due: in_1s,
+    };
+    put("c", c_state, 2, 2);
+    let d_state = ServerState::Recovering {
+        attempt: 3,
+        due: None,
+    };
+    put("d", d_state, 3, 3);
+    put("e", ServerState::Stopped, 0, 0);
+    put("f", ServerState::Failed { code: disabled }, 5, 5);
+    put("g", ServerState::Failed { code: spawn }, 0, 0);
+    let rows: Vec<(String, String, bool)> = c
+        .server_health(t + Duration::from_secs(180))
+        .into_iter()
+        .map(|r| (r.server, r.detail, r.warn))
+        .collect();
+    let row = |k: &str, d: &str, w: bool| (k.to_string(), d.to_string(), w);
+    assert_eq!(
+        rows,
+        [
+            row("a", "starting", false),
+            row("b", "ready; crash count 1 (7 this session)", false),
+            row("c", "recovering: attempt 2, next start in 1.0 s", true),
+            row("d", "recovering: attempt 3, starting", true),
+            row("e", "stopped: exited cleanly; :lsp restart e", false),
+            row(
+                "f",
+                "failed: disabled after 5 crashes (lsp.server_disabled); :lsp restart f",
+                true
+            ),
+            row(
+                "g",
+                "failed: gopls is not installed, not on PATH, or not executable (lsp.spawn_failed)",
+                true
+            ),
+        ]
+    );
+}
+
+/// A coordinator in a trusted working directory whose servers are a `sh` script (`{d}` is the working
+/// directory), with its buffers' files and a woken scheduler.
+pub(super) struct Rig {
+    _dir: crate::TestDir,
+    pub(super) cwd: PathBuf,
+    pub(super) ws: Workspace,
+    pub(super) files: Files,
+    pub(super) c: LspCoordinator,
+    pub(super) sched: Scheduler,
+    pub(super) status: Status,
+}
+
+impl Rig {
+    pub(super) fn new(name: &str) -> Rig {
+        let dir = crate::TestDir::new(name);
+        let cwd = std::fs::canonicalize(&*dir).expect("canonical");
+        let mut c = LspCoordinator::new(cwd.clone(), true);
+        c.root_switch = false;
+        // The credential notice is not the subject.
+        c.env_acknowledged = true;
+        Rig {
+            _dir: dir,
+            cwd,
+            ws: Workspace::new(&b""[..]),
+            files: Files::new(),
+            c,
+            sched: Scheduler::new(Mode::Wake),
+            status: Status::default(),
+        }
+    }
+
+    /// Serve every kind with `script`, `{d}` replaced by the working directory.
+    pub(super) fn serve(&mut self, script: &str) {
+        let d = self.cwd.display().to_string();
+        self.c.fake_server = Some(script.replace("{d}", &d));
+    }
+
+    /// Create `rel` and open it in a new focused buffer, then run a pass.
+    pub(super) fn open(&mut self, rel: &str) -> DocumentId {
+        let path = self.cwd.join(rel);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(&path, "fn main() {}\n").expect("write");
+        let id = self.ws.add_buffer(&b"fn main() {}\n"[..], None);
+        self.files.insert(
+            id,
+            crate::app::dispatch::BufferFile {
+                path,
+                fmt: Default::default(),
+                read_only: false,
+                reloads: 0,
+                large: false,
+                swapfile: true,
+                load: crate::app::dispatch::next_load(),
+            },
+        );
+        self.ws.focus_buffer(id);
+        self.pass();
+        id
+    }
+
+    /// Read buffer `id`'s file again, as `:e` does (the load hook, RFC-0046 R6c).
+    pub(super) fn reload(&mut self, id: DocumentId) {
+        if let Some(bf) = self.files.get_mut(&id) {
+            bf.load = crate::app::dispatch::next_load();
+        }
+    }
+
+    pub(super) fn pass_at(&mut self, now: Instant) {
+        pass_at(
+            &mut self.c,
+            &mut self.ws,
+            &self.files,
+            &mut self.sched,
+            &mut self.status,
+            now,
+        );
+        self.c.settle_diagnostics(&mut self.ws, &mut self.sched);
+    }
+
+    pub(super) fn pass(&mut self) {
+        self.pass_at(Instant::now());
+    }
+
+    /// Passes on the real clock until `done`.
+    pub(super) fn until(&mut self, what: &str, done: impl Fn(&Rig) -> bool) {
+        let until = Instant::now() + HANG_GUARD;
+        loop {
+            self.pass();
+            if done(self) {
+                return;
+            }
+            assert!(Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Passes on a clock `step` ahead per pass (from `t`), until `done`; the clock reached.
+    pub(super) fn until_from(
+        &mut self,
+        mut t: Instant,
+        step: Duration,
+        what: &str,
+        done: impl Fn(&Rig) -> bool,
+    ) -> Instant {
+        let until = Instant::now() + HANG_GUARD;
+        loop {
+            self.pass_at(t);
+            if done(self) {
+                return t;
+            }
+            assert!(Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(2));
+            t += step;
+        }
+    }
+
+    /// How many times the script was started (it records its pid in `spawns`).
+    pub(super) fn spawns(&self) -> usize {
+        std::fs::read_to_string(self.cwd.join("spawns"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+
+    /// What the server that recorded to `name` read, in order.
+    pub(super) fn sent(&self, name: &str) -> Vec<serde_json::Value> {
+        let bytes = std::fs::read(self.cwd.join(name)).unwrap_or_default();
+        let mut cur = std::io::Cursor::new(bytes);
+        let mut out = Vec::new();
+        while let Ok(Some(v)) = crate::lsp::codec::read_frame(&mut cur) {
+            out.push(v);
+        }
+        out
+    }
+
+    /// The `didOpen`s in what `name` recorded: each document's URI and text.
+    pub(super) fn opened(&self, name: &str) -> Vec<(String, String)> {
+        self.sent(name)
+            .iter()
+            .filter(|m| m["method"] == "textDocument/didOpen")
+            .map(|m| {
+                let d = &m["params"]["textDocument"];
+                (
+                    d["uri"].as_str().unwrap_or_default().to_string(),
+                    d["text"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn touch(&self, name: &str) {
+        std::fs::write(self.cwd.join(name), b"").expect("touch");
+    }
+
+    /// The messages shown, oldest first.
+    pub(super) fn shown(&self) -> Vec<String> {
+        self.status
+            .history()
+            .last(None)
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Replace the focused buffer's text with `text`, as an edit.
+    pub(super) fn type_text(&mut self, text: &str) {
+        let len = self.ws.focused().doc.bytes().len();
+        let edits = vec![(
+            ruse_core::BytePos(0),
+            ruse_core::BytePos(len),
+            text.to_string(),
+        )];
+        let mut recorded = Vec::new();
+        assert!(super::super::apply_lsp_edits(
+            &mut self.ws,
+            &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+            edits
+        ));
+    }
+
+    /// `K` on the focused buffer: what it said.
+    pub(super) fn hover(&mut self) -> String {
+        let bytes = self.ws.focused().doc.bytes().to_vec();
+        let mut status = Status::default();
+        let k = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('K'));
+        assert!(self
+            .c
+            .on_normal_key(k, true, &self.ws, &self.files, &bytes, &mut status));
+        status.text().to_string()
+    }
+}
+
+/// A `sh` server that records its pid in `spawns`, answers `initialize` with `caps`, then runs `rest`.
+pub(super) fn server(caps: &str, rest: &str) -> String {
+    let reply = format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"capabilities":{caps}}}}}"#);
+    format!(
+        "echo $$ >> '{{d}}/spawns'; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'; {rest}",
+        reply.len()
+    )
+}
+
+/// A server that takes folder changes and full text.
+pub(super) const CHANGES: &str = r#"{"textDocumentSync":1,"workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}}"#;
+
+/// A `publishDiagnostics` for `uri` with one error, printed by `sh`.
+fn publish_for(uri: &str) -> String {
+    let body = json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
+        "uri":uri,"diagnostics":[{"range":{"start":{"line":0,"character":0},
+        "end":{"line":0,"character":2}},"severity":1,"message":"boom"}]}})
+    .to_string();
+    format!(
+        "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'",
+        body.len()
+    )
+}
+
+/// RFC-0046 tests 3 and 4: a server that crashes once is restarted on the next pass. Its in-flight request
+/// fails with one message; its process is reaped; its lanes are closed after the crash pass and
+/// registered again by the restart pass; its diagnostics are gone; and the new process gets `initialize`
+/// with the old folder list (one of them added after the start), then `didOpen` with the edited text of
+/// the focused document and then of the unfocused one. A request to the new client takes id 2, as the
+/// old hover did, with nothing left to collide with.
+#[test]
+fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
+    let mut r = Rig::new("lsp-restart");
+    let a_path = r.cwd.join("two/src/a.rs");
+    let b_path = r.cwd.join("one/src/b.rs");
+    // The first server publishes for `a.rs` on cue, then crashes on cue; the second records what it reads.
+    let rest = format!(
+        "if [ -e '{{d}}/crashed' ]; then cat > '{{d}}/second.log'; exit 0; fi; touch '{{d}}/crashed'; \
+         while [ ! -e '{{d}}/pub' ]; do sleep 0.01; done; {}; \
+         while [ ! -e '{{d}}/go' ]; do sleep 0.01; done; exit 3",
+        publish_for(&crate::lsp::path_to_uri(&a_path))
+    );
+    r.serve(&server(CHANGES, &rest));
+    for krate in ["one", "two"] {
+        std::fs::create_dir_all(r.cwd.join(krate)).unwrap();
+        std::fs::write(
+            r.cwd.join(krate).join("Cargo.toml"),
+            format!("[package]\nname = \"{krate}\"\n"),
+        )
+        .unwrap();
+    }
+    r.open("one/src/b.rs");
+    r.until("the first server never became ready", |r| {
+        r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)
+    });
+    r.type_text("fn b() {}\n");
+    r.pass();
+    let a = r.open("two/src/a.rs");
+    r.type_text("fn a() {}\n");
+    r.pass();
+    let folders = r.c.lsp[RA].folders().map(<[_]>::to_vec).expect("folders");
+    assert_eq!(folders.len(), 3, "{folders:?}");
+    r.touch("pub");
+    r.until("the publish was never stored", |r| {
+        !r.c.diagnostics_for(a).is_empty()
+    });
+    let hover =
+        r.c.send(RA, "textDocument/hover", json!({}), LspKind::Hover, a);
+    assert_eq!(hover, Some(2));
+    let old = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
+    r.touch("go");
+    r.until("the crash was never settled", |r| r.c.lsp.is_empty());
+    assert!(
+        r.sched.lanes().is_empty(),
+        "the old lanes closed in the crash pass"
+    );
+    assert!(r.c.pending.is_empty() && r.c.solicits.is_empty());
+    assert_eq!(r.c.tasks().running().count(), 0);
+    assert!(r.c.diagnostics_for(a).is_empty(), "its diagnostics went");
+    assert!(
+        crate::reap::peek(old).is_err(),
+        "the old process was reaped"
+    );
+    assert_eq!(
+        r.shown(),
+        [
+            "hover failed: language server exited",
+            "language server rust-analyzer quit with exit code 3 and signal 0"
+        ]
+    );
+    r.until("the server was never restarted", |r| {
+        r.opened("second.log").len() == 2
+    });
+    assert_eq!(r.spawns(), 2);
+    assert_eq!(r.sched.lanes().len(), 2, "the new client's lanes");
+    let sent = r.sent("second.log");
+    let methods: Vec<&str> = sent.iter().filter_map(|m| m["method"].as_str()).collect();
+    assert_eq!(
+        methods[..4],
+        [
+            "initialize",
+            "initialized",
+            "textDocument/didOpen",
+            "textDocument/didOpen"
+        ]
+    );
+    let announced: Vec<serde_json::Value> = sent[0]["params"]["workspaceFolders"]
+        .as_array()
+        .expect("folders")
+        .clone();
+    let want: Vec<serde_json::Value> = folders
+        .iter()
+        .map(crate::lsp::roots::Folder::json)
+        .collect();
+    assert_eq!(announced, want, "the old folder list");
+    assert_eq!(
+        r.opened("second.log"),
+        [
+            (crate::lsp::path_to_uri(&a_path), "fn a() {}\n".to_string()),
+            (crate::lsp::path_to_uri(&b_path), "fn b() {}\n".to_string()),
+        ],
+        "the focused document first, each with its current text"
+    );
+    let hover =
+        r.c.send(RA, "textDocument/hover", json!({}), LspKind::Hover, a);
+    assert_eq!(hover, Some(2), "the new client's ids start again");
+    assert_eq!(r.c.pending.len(), 1);
+}
+
+/// RFC-0046 test 6: a server that crashes on every start is spawned five times, on the backoff's clock,
+/// then fails: one `lsp.server_crashed` and one `lsp.server_disabled` are shown, nothing starts it an
+/// hour later, by focus or by a load, and a hover says how to restart it.
+#[test]
+fn a_server_that_always_crashes_fails_after_five_spawns() {
+    let mut r = Rig::new("lsp-always-crashes");
+    r.serve("echo $$ >> '{d}/spawns'; exit 3");
+    let a = r.open("a.rs");
+    let t = r.until_from(
+        Instant::now(),
+        Duration::from_secs(20),
+        "the kind never failed",
+        |r| matches!(r.c.supervised[RA].state, ServerState::Failed { .. }),
+    );
+    assert_eq!(r.spawns(), 5);
+    assert_eq!(
+        r.status.history().codes(),
+        [
+            Some(crate::codes::LSP_SERVER_CRASHED),
+            Some(crate::codes::LSP_SERVER_DISABLED)
+        ]
+    );
+    assert_eq!(
+        r.shown()[1],
+        "language server rust-analyzer disabled after 5 crashes; :lsp restart rust-analyzer to retry"
+    );
+    let later = t + Duration::from_secs(3600);
+    r.pass_at(later);
+    r.reload(a);
+    r.pass_at(later);
+    let b = r.open("b.rs");
+    r.ws.focus_buffer(a);
+    r.pass_at(later);
+    assert_eq!(r.spawns(), 5, "no sixth spawn, by focus or by a load");
+    let _ = b;
+    assert_eq!(
+        r.hover(),
+        "hover failed: language server disabled; :lsp restart rust-analyzer"
+    );
+}
+
+/// RFC-0046 test 7: an error reply to `initialize` is a crash: the client is retired (dropped), restarted,
+/// and the message is shown for the first crash of the run only.
+#[test]
+fn an_initialize_error_is_a_crash_shown_once_a_run() {
+    let mut r = Rig::new("lsp-init-error");
+    let body = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"no workspace"}}"#;
+    r.serve(&format!(
+        "echo $$ >> '{{d}}/spawns'; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; exec cat >/dev/null",
+        body.len()
+    ));
+    r.open("a.rs");
+    r.until_from(
+        Instant::now(),
+        Duration::from_secs(20),
+        "never crashed twice",
+        |r| r.c.supervised[RA].session_crashes >= 2,
+    );
+    assert!(r.spawns() >= 2);
+    let failed: Vec<String> = r
+        .shown()
+        .into_iter()
+        .filter(|m| m.contains("failed to initialize"))
+        .collect();
+    assert_eq!(
+        failed,
+        ["language server rust-analyzer failed to initialize: no workspace"]
+    );
+    assert_eq!(
+        r.status.history().codes()[0],
+        Some(crate::codes::LSP_REQUEST_FAILED)
+    );
+}
+
+/// RFC-0046 test 9: a server that exits cleanly is `Stopped`, logged only: nothing starts it an hour later
+/// or on a focus; reading one of its files again (`:e`) starts it once, and the kind's other document is
+/// reopened to it.
+#[test]
+fn a_cleanly_stopped_server_starts_again_on_a_load_only() {
+    let mut r = Rig::new("lsp-stopped");
+    r.serve(&server(
+        CHANGES,
+        "if [ -e '{d}/stopped' ]; then cat > '{d}/second.log'; exit 0; fi; touch '{d}/stopped'; \
+         while [ ! -e '{d}/go' ]; do sleep 0.01; done; exit 0",
+    ));
+    let a = r.open("a.rs");
+    let b = r.open("b.rs");
+    r.touch("go");
+    r.until("never stopped", |r| r.c.lsp.is_empty());
+    assert_eq!(r.c.supervised[RA].state, ServerState::Stopped);
+    assert!(r.shown().is_empty(), "{:?}", r.shown());
+    let later = Instant::now() + Duration::from_secs(3600);
+    r.pass_at(later);
+    r.ws.focus_buffer(a);
+    r.pass_at(later);
+    assert_eq!(r.spawns(), 1, "no restart by the clock or a focus");
+    assert_eq!(
+        r.hover(),
+        "hover failed: language server stopped; :lsp restart rust-analyzer"
+    );
+    r.reload(a);
+    r.until("the load never reopened both", |r| {
+        r.opened("second.log").len() == 2
+    });
+    assert_eq!(r.spawns(), 2);
+    let uris: Vec<String> = r.opened("second.log").into_iter().map(|(u, _)| u).collect();
+    let uri = |id: DocumentId| crate::lsp::path_to_uri(&r.files[&id].path);
+    assert_eq!(uris, [uri(a), uri(b)]);
+    assert_eq!(r.c.supervised[RA].crashes, 0);
+}
+
+/// RFC-0046 test 10: a server whose program is removed after a good start, then crashes: the restart's
+/// spawn fails, N9 is shown once (the good start did not set its guard), and the kind is
+/// `Failed { lsp.spawn_failed }`.
+#[test]
+fn a_binary_removed_after_a_good_start_fails_the_restart_with_n9() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut r = Rig::new("lsp-vanished");
+    let program = r.cwd.join("rust-analyzer");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\n{}\n",
+            server("{}", "while [ ! -e '{d}/go' ]; do sleep 0.01; done; exit 3")
+        )
+        .replace("{d}", &r.cwd.display().to_string()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    r.c.fake_program = Some(program.clone());
+    r.open("a.rs");
+    r.until("never started", |r| r.spawns() == 1);
+    std::fs::remove_file(&program).unwrap();
+    r.touch("go");
+    r.until("the restart never failed", |r| {
+        matches!(
+            r.c.supervised[RA].state,
+            ServerState::Failed { code } if code == crate::codes::LSP_SPAWN_FAILED
+        )
+    });
+    let n9: Vec<String> = r
+        .shown()
+        .into_iter()
+        .filter(|m| m.contains("failed to start"))
+        .collect();
+    assert_eq!(
+        n9,
+        ["language server rust-analyzer failed to start: rust-analyzer is not installed, not on PATH, or not executable"]
+    );
+    r.pass();
+    assert_eq!(
+        r.shown()
+            .iter()
+            .filter(|m| m.contains("failed to start"))
+            .count(),
+        1
+    );
+}
+
+/// RFC-0046 test 11: `:untrust` during a backoff cancels the restart: nothing spawns at the deadline, and
+/// the states and the command windows are gone. After `:trust`, the next focus spawns with a count of 0.
+#[test]
+fn untrust_during_a_backoff_cancels_the_restart() {
+    let mut r = Rig::new("lsp-untrust-backoff");
+    r.serve("echo $$ >> '{d}/spawns'; exit 3");
+    r.open("a.rs");
+    r.until("never crashed", |r| {
+        matches!(r.c.supervised[RA].state, ServerState::Recovering { .. })
+    });
+    r.c.revoke_trust(&mut r.sched);
+    assert!(r.c.supervised.is_empty() && r.c.solicits.is_empty());
+    let spawns = r.spawns();
+    r.pass_at(Instant::now() + Duration::from_secs(60));
+    assert_eq!(r.spawns(), spawns, "no spawn while untrusted");
+    let mut status = Status::default();
+    r.c.grant_trust(&mut status);
+    r.serve(&server("{}", "exec cat >/dev/null"));
+    r.until("the next focus never spawned", |r| r.spawns() == spawns + 1);
+    assert_eq!(r.c.supervised[RA].crashes, 0);
+    assert!(matches!(
+        r.c.supervised[RA].state,
+        ServerState::Starting | ServerState::Ready { .. }
+    ));
 }

@@ -1,60 +1,174 @@
 //! Language-server supervision per kind (RFC-0046, D-087): what the coordinator knows of each server kind
-//! across its clients, and the end of a client.
+//! across its clients, the end of a client, and the restart.
 //!
 //! A client's end is recorded by the pass only once its cause is known and everything it wrote is in its
 //! lane ([`LspClient::end`]): its exit was seen, or its stdout reached EOF and no exit followed within the
-//! exit grace. The pass's `end_pass` then retires it whole ([`LspCoordinator::settle_ends`]): its requests
-//! fail and their tasks are cancelled, so nothing keyed by its server outlives it; its lanes close before
-//! any later pass registers a new client's under the same key; it is dropped, which ends and reaps its
-//! process group; and the diagnostics of the documents open to it go, with their conversions in flight and
-//! the publishes the pass stashed. Then the kind's state is set.
+//! exit grace; or it answered `initialize` with an error. The pass's `end_pass` then retires it whole
+//! ([`LspCoordinator::settle_ends`]): its requests fail and their tasks are cancelled, so nothing keyed by
+//! its server outlives it; its lanes close before any later pass registers a new client's under the same
+//! key; it is dropped, which ends and reaps its process group; and the diagnostics of the documents open
+//! to it go, with their conversions in flight and the publishes the pass stashed. Then the kind's state is
+//! set: a crash is restarted on the next pass, then after 1 s, 5 s and 15 s ([`BACKOFF`]), and the fifth
+//! fails the kind for the session ([`FAIL_AT`]); the count decays by one per 3 minutes Ready ([`DECAY`]).
+//! A later pass's start restarts a kind whose deadline is due ([`LspCoordinator::restart_due`]), with the
+//! folders it had, and reopens the documents that were open to it ([`LspCoordinator::reopen_docs`]).
 
 use std::collections::HashMap;
 use std::process::ExitStatus;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use ruse_core::{DocumentId, ErrorCode, Workspace};
+use ruse_core::{BufferKind, DocumentId, ErrorCode, Workspace};
 
 use super::sync_poll::LspPass;
 use super::LspCoordinator;
+use crate::app::dispatch::Files;
 use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp::client::{exit_parts, is_crash, End};
-use crate::lsp::LspClient;
+use crate::lsp::roots::Folder;
+use crate::lsp::{self, LspClient};
 use crate::sched::Scheduler;
 
+/// The wait before each restart of a run, by the crash count after the crash (RFC-0046 R3): the next
+/// pass, then 1 s, 5 s and 15 s. Fixed, with no config key (Q1).
+pub(super) const BACKOFF: [Duration; 4] = [
+    Duration::ZERO,
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+];
+
+/// The crash count that fails a kind for the session (`lsp.server_disabled`).
+pub(super) const FAIL_AT: u32 = 5;
+
+/// The Ready time that takes one crash off the count (RFC-0046 R4).
+pub(super) const DECAY: Duration = Duration::from_secs(180);
+
 /// The state of one server kind (RFC-0046 R7), named after the stability design's `ServiceStatus`
-/// (§11.1).
+/// (§11.1; no `Degraded`: a degraded server is not supervised, and the crash edge goes from `Ready` to
+/// `Recovering`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ServerState {
-    /// Spawned; `initialize` not answered yet.
+    /// Spawned by first use (or a file load after a stop); `initialize` not answered yet.
     Starting,
     /// `initialize` was answered with a result, at `since`.
     Ready { since: Instant },
-    /// Exited cleanly or by SIGTERM: never restarted automatically.
+    /// Crashed, `attempt` crashes into its run: restarted at `due`; `None` once due (restarted and not
+    /// Ready yet, or waiting for a document of the kind to be synced).
+    Recovering { attempt: u32, due: Option<Instant> },
+    /// Exited cleanly or by SIGTERM: never restarted automatically; a file loaded after it starts it.
     Stopped,
-    /// Not started again this session: it crashed, or it could not be spawned (`lsp.spawn_failed`).
+    /// Not started again by a sync or a load this session: `lsp.server_disabled` after [`FAIL_AT`]
+    /// crashes, or `lsp.spawn_failed`.
     Failed { code: ErrorCode },
 }
 
-/// What the coordinator keeps of one server kind across its clients.
+/// What the coordinator keeps of one server kind across its clients (RFC-0046 R7).
 #[derive(Debug)]
 pub(super) struct Supervised {
     pub(super) state: ServerState,
+    /// The decaying crash count (R4), as of the last crash.
+    pub(super) crashes: u32,
+    /// Every crash of the kind this session (`:checkhealth`).
+    pub(super) session_crashes: u32,
+    /// The documents still to reopen to the kind's next client (R6b), from its last client's end until
+    /// each is opened to the new one.
+    pub(super) reopen: Vec<DocumentId>,
+    /// The last client's workspace folders, sent in the next `initialize` (D-086; `None` under the
+    /// `RUSE_LSP_ROOT=cwd` kill-switch or before a first end).
+    pub(super) folders: Option<Vec<Folder>>,
+    /// The load stamp when the kind stopped: a file loaded after it starts it again (R6c).
+    pub(super) stopped_at: u64,
+    /// The program a failed spawn named (`:checkhealth`).
+    pub(super) program: String,
 }
 
 impl Supervised {
     fn new(state: ServerState) -> Supervised {
-        Supervised { state }
+        Supervised {
+            state,
+            crashes: 0,
+            session_crashes: 0,
+            reopen: Vec::new(),
+            folders: None,
+            stopped_at: 0,
+            program: String::new(),
+        }
+    }
+
+    /// The crash count at `now` after decay (R4): one less per full [`DECAY`] the current client has been
+    /// Ready.
+    pub(super) fn crashes_at(&self, now: Instant) -> u32 {
+        match self.state {
+            ServerState::Ready { since } => {
+                let ready = now.saturating_duration_since(since).as_secs() / DECAY.as_secs();
+                self.crashes
+                    .saturating_sub(u32::try_from(ready).unwrap_or(u32::MAX))
+            }
+            _ => self.crashes,
+        }
+    }
+
+    /// A crash seen at `now` (R3, R4): the count decays, then counts it; the kind is restarted after its
+    /// [`BACKOFF`], or fails at [`FAIL_AT`].
+    pub(super) fn on_crash(&mut self, now: Instant) -> Crash {
+        let before = self.crashes_at(now);
+        self.crashes = before + 1;
+        self.session_crashes += 1;
+        let attempt = self.crashes;
+        let failed = attempt >= FAIL_AT;
+        let delay = BACKOFF
+            .get(attempt as usize - 1)
+            .copied()
+            .unwrap_or(Duration::ZERO);
+        self.state = if failed {
+            ServerState::Failed {
+                code: crate::codes::LSP_SERVER_DISABLED,
+            }
+        } else {
+            ServerState::Recovering {
+                attempt,
+                due: Some(now + delay),
+            }
+        };
+        Crash {
+            first: before == 0,
+            failed,
+        }
+    }
+
+    /// Whether a restart is due at `now`.
+    pub(super) fn due(&self, now: Instant) -> bool {
+        matches!(self.state, ServerState::Recovering { due: Some(d), .. } if d <= now)
+    }
+
+    /// How long until the restart is due (zero once it is), for the loop's timer.
+    pub(super) fn wake(&self, now: Instant) -> Option<Duration> {
+        match self.state {
+            ServerState::Recovering { due: Some(d), .. } => Some(d.saturating_duration_since(now)),
+            _ => None,
+        }
     }
 }
 
-/// Why a client ended (RFC-0046 R2), as the pass recorded it.
+/// What one crash decided (R5): whether it starts a run (the one shown) and whether it failed the kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Crash {
+    pub(super) first: bool,
+    pub(super) failed: bool,
+}
+
+/// Why a client ended (RFC-0046 R2), as the pass recorded it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Cause {
     /// Its process exited with this status: a crash or a clean exit, by [`is_crash`].
     Exit(ExitStatus),
     /// Its stdout reached EOF and no exit was seen within the exit grace.
     Silent,
+    /// It answered `initialize` with an error (its JSON-RPC code and message).
+    InitError {
+        rpc_code: Option<i64>,
+        message: String,
+    },
 }
 
 impl From<End> for Cause {
@@ -70,36 +184,87 @@ impl From<End> for Cause {
 pub(super) type States = HashMap<String, Supervised>;
 
 impl LspCoordinator {
-    /// Whether kind `key`, which has no client, may be spawned by a sync: only one never started this
-    /// session (RFC-0046 R7: the state map is the spawn gate).
-    pub(super) fn may_spawn(&self, key: &str) -> bool {
-        !self.supervised.contains_key(key)
+    /// Whether kind `key`, which has no client, may be spawned by the sync of its file `load` stamp
+    /// (RFC-0046 R7: the state map is the spawn gate): one never started this session; one whose restart
+    /// came due with no document of it left to start it with (R6b); and a stopped one, for a file loaded
+    /// after it stopped (R6c). Never a failed kind, nor one waiting out its backoff.
+    pub(super) fn may_spawn(&self, key: &str, load: u64) -> bool {
+        match self.supervised.get(key).map(|s| (s.state, s.stopped_at)) {
+            None | Some((ServerState::Recovering { due: None, .. }, _)) => true,
+            Some((ServerState::Stopped, at)) => load > at,
+            Some(_) => false,
+        }
     }
 
-    /// Kind `key` was spawned (`Starting`), or could not be (`Failed { lsp.spawn_failed }`).
-    pub(super) fn note_spawn(&mut self, key: &str, started: bool) {
-        let state = if started {
-            ServerState::Starting
-        } else {
-            ServerState::Failed {
+    /// The folders a new client of kind `key` is told about in `initialize` when the kind had a client
+    /// before (D-086: the list it had; the kill-switch's `None` stays `None`); `None` when it had none.
+    pub(super) fn restart_folders(&self, key: &str) -> Option<Option<Vec<Folder>>> {
+        let s = self.supervised.get(key)?;
+        s.folders
+            .as_ref()
+            .map(|f| (!self.root_switch).then(|| f.clone()))
+    }
+
+    /// Kind `key` was spawned, or could not be (`Failed { lsp.spawn_failed }`, naming `program`). A
+    /// restarted kind stays `Recovering` until it is Ready; a first start, or a stopped kind started by a
+    /// load, is `Starting` with a count of 0.
+    pub(super) fn note_spawn(&mut self, key: &str, started: bool, program: &str) {
+        let s = self
+            .supervised
+            .entry(key.to_string())
+            .or_insert_with(|| Supervised::new(ServerState::Starting));
+        if !started {
+            s.state = ServerState::Failed {
                 code: crate::codes::LSP_SPAWN_FAILED,
-            }
-        };
-        self.supervised
-            .insert(key.to_string(), Supervised::new(state));
+            };
+            s.program = program.to_string();
+            return;
+        }
+        if !matches!(s.state, ServerState::Recovering { .. }) {
+            s.state = ServerState::Starting;
+            s.crashes = 0;
+        }
     }
 
-    /// Kind `key`'s server answered `initialize` with a result (it was `Starting`).
+    /// Kind `key`'s server answered `initialize` with a result.
     pub(super) fn note_ready(&mut self, key: &str, now: Instant) {
         if let Some(s) = self.supervised.get_mut(key) {
-            if s.state == ServerState::Starting {
+            if matches!(
+                s.state,
+                ServerState::Starting | ServerState::Recovering { .. }
+            ) {
                 s.state = ServerState::Ready { since: now };
             }
         }
     }
 
+    /// Why a request to kind `key` that has no client to answer it was not sent (RFC-0046 R5): the reason
+    /// by the kind's state.
+    pub(super) fn unanswered(&self, key: &str) -> String {
+        match self.supervised.get(key).map(|s| s.state) {
+            Some(ServerState::Stopped) => format!("language server stopped; :lsp restart {key}"),
+            Some(ServerState::Failed { .. }) => {
+                format!("language server disabled; :lsp restart {key}")
+            }
+            _ => "language server exited".to_string(),
+        }
+    }
+
+    /// How long until the next restart is due, for `wake_ms` (zero once one is: the next pass runs at
+    /// once, R3).
+    pub(super) fn restart_wake(&self, now: Instant) -> Option<Duration> {
+        self.supervised.values().filter_map(|s| s.wake(now)).min()
+    }
+
+    /// Document `id` was wiped: it is no longer reopened to any kind.
+    pub(super) fn forget_reopen(&mut self, id: DocumentId) {
+        for s in self.supervised.values_mut() {
+            s.reopen.retain(|d| *d != id);
+        }
+    }
+
     /// The pass start's look at every client (RFC-0046 R6a): each whose end is known by `now` is recorded
-    /// in `pass`, for `end_pass` to settle.
+    /// in `ended`, for `end_pass` to settle.
     pub(super) fn note_ends(&self, now: Instant, ended: &mut Vec<(String, Cause)>) {
         for (key, client) in &self.lsp {
             if let Some(end) = client.end(now) {
@@ -125,6 +290,7 @@ impl LspCoordinator {
         // The ingest's polls may have seen an exit since the pass began: nothing would wake the loop for
         // it again (its EOF was taken, so neither the exit look nor the grace timer runs).
         let mut ended = std::mem::take(&mut pass.ended);
+        ended.append(&mut pass.drained.ended);
         self.note_ends(pass.now, &mut ended);
         for (key, cause) in ended {
             let Some(mut client) = self.lsp.remove(&key) else {
@@ -134,6 +300,7 @@ impl LspCoordinator {
             let polled = client.poll(pass.now);
             let focus = (pass.id, pass.focused_path.as_deref());
             self.ingest(ws, &key, polled, focus, status, &mut pass.drained);
+            pass.drained.ended.clear();
             self.lsp.insert(key.clone(), client);
             self.fail_requests(&key, "language server exited", status);
             self.tasks.cancel_server(&key);
@@ -150,6 +317,7 @@ impl LspCoordinator {
                 continue;
             };
             let docs = self.docs_of(&key, &client);
+            let folders = client.folders().map(<[Folder]>::to_vec);
             sched.close_lsp(&key);
             drop(client);
             for id in &docs {
@@ -157,7 +325,13 @@ impl LspCoordinator {
                 self.diag_jobs.forget(*id);
             }
             pass.drained.drop_publishes(&key);
-            self.settle_state(&key, cause, status);
+            let s = self
+                .supervised
+                .entry(key.clone())
+                .or_insert_with(|| Supervised::new(ServerState::Starting));
+            s.reopen = docs;
+            s.folders = Some(folders.unwrap_or_default());
+            self.settle_state(&key, cause, pass.now, status);
         }
     }
 
@@ -173,37 +347,279 @@ impl LspCoordinator {
         docs
     }
 
-    /// Log the end of kind `key`'s client, tell the user of a crash, and set the kind's state: a crash
-    /// fails it for the session; a clean exit (or SIGTERM) stops it.
-    fn settle_state(&mut self, key: &str, cause: Cause, status: &mut Status) {
-        let crashed = match cause {
-            Cause::Exit(exit) => is_crash(exit),
-            Cause::Silent => true,
+    /// Count the end of kind `key`'s client at `now`, set the kind's state, log the end once, and tell
+    /// the user what matters (RFC-0046 R5): the first crash of a run, and the crash that fails the kind.
+    /// A clean exit (or SIGTERM) stops the kind, logged only.
+    fn settle_state(&mut self, key: &str, cause: Cause, now: Instant, status: &mut Status) {
+        let s = self
+            .supervised
+            .get_mut(key)
+            .expect("settle_ends made the entry");
+        let crashed = match &cause {
+            Cause::Exit(exit) => is_crash(*exit),
+            Cause::Silent | Cause::InitError { .. } => true,
         };
-        let shown = crashed.then_some(crate::codes::LSP_SERVER_CRASHED);
-        let text = match cause {
+        let crash = if crashed {
+            Some(s.on_crash(now))
+        } else {
+            s.state = ServerState::Stopped;
+            s.stopped_at = crate::app::dispatch::last_load();
+            None
+        };
+        let first = crash.is_some_and(|c| c.first);
+        let failed = crash.is_some_and(|c| c.failed);
+        let shown_crash = match &cause {
+            Cause::InitError { .. } => crate::codes::LSP_REQUEST_FAILED,
+            Cause::Exit(_) | Cause::Silent => crate::codes::LSP_SERVER_CRASHED,
+        };
+        // The one record carries the code it was shown with (D-082): the failing crash's is the disable.
+        let record = if failed {
+            Some(crate::codes::LSP_SERVER_DISABLED)
+        } else {
+            first.then_some(shown_crash)
+        };
+        let (text, kind) = match &cause {
             Cause::Exit(exit) => {
-                crate::log::lsp_exited(key, exit, shown);
-                let (code, signal) = exit_parts(exit);
-                format!("language server {key} quit with exit code {code} and signal {signal}")
+                crate::log::lsp_exited(key, *exit, record);
+                let (code, signal) = exit_parts(*exit);
+                (
+                    format!("language server {key} quit with exit code {code} and signal {signal}"),
+                    Kind::Warning,
+                )
             }
             Cause::Silent => {
-                crate::log::lsp_exited_silent(key, shown);
-                format!("language server {key} closed its output and did not exit")
+                crate::log::lsp_exited_silent(key, record);
+                (
+                    format!("language server {key} closed its output and did not exit"),
+                    Kind::Warning,
+                )
+            }
+            Cause::InitError { rpc_code, message } => {
+                crate::log::lsp_request_failed(key, "lsp.initialize", *rpc_code, record);
+                (
+                    format!("language server {key} failed to initialize: {message}"),
+                    Kind::Error,
+                )
             }
         };
-        if let Some(code) = shown {
-            status.give_logged(Msg::coded(Kind::Warning, text, code));
+        if first {
+            status.give_logged(Msg::coded(kind, text, shown_crash));
         }
-        let state = if crashed {
-            ServerState::Failed {
-                code: crate::codes::LSP_SERVER_CRASHED,
+        if failed {
+            status.give_logged(Msg::coded(
+                Kind::Warning,
+                format!(
+                    "language server {key} disabled after {FAIL_AT} crashes; :lsp restart {key} to \
+                     retry"
+                ),
+                crate::codes::LSP_SERVER_DISABLED,
+            ));
+        }
+    }
+
+    /// The pass start's restarts (RFC-0046 R6b), before the focused buffer's sync: each kind whose
+    /// deadline is due at `now` is started again, while the workspace is trusted, when one of the
+    /// documents that were open to it still exists and passes the trust filter. Otherwise the kind waits,
+    /// due, for the next sync of a file of its kind ([`LspCoordinator::may_spawn`]).
+    pub(super) fn restart_due(
+        &mut self,
+        ws: &Workspace,
+        files: &Files,
+        now: Instant,
+        status: &mut Status,
+        sched: &mut Scheduler,
+    ) {
+        let mut due: Vec<String> = self
+            .supervised
+            .iter()
+            .filter(|(_, s)| s.due(now))
+            .map(|(k, _)| k.clone())
+            .collect();
+        due.sort_unstable();
+        for key in due {
+            let Some(s) = self.supervised.get_mut(&key) else {
+                continue;
+            };
+            if let ServerState::Recovering { attempt, .. } = s.state {
+                s.state = ServerState::Recovering { attempt, due: None };
             }
-        } else {
-            ServerState::Stopped
+            let reopen = s.reopen.clone();
+            let live = reopen
+                .iter()
+                .any(|id| self.trusted && self.reopenable(ws, files, *id, &key).is_some());
+            if live && !self.lsp.contains_key(&key) {
+                self.restart(&key, false, status, sched);
+            }
+        }
+    }
+
+    /// Start kind `key` again after its client ended, with the folders that client had, and log it
+    /// (`lsp.restarted`: the attempt, 0 for one the user asked for, the wait it served, and `manual`).
+    pub(super) fn restart(
+        &mut self,
+        key: &str,
+        manual: bool,
+        status: &mut Status,
+        sched: &mut Scheduler,
+    ) {
+        let Some((key, cmd)) = lsp::server_for_key(key) else {
+            return;
         };
-        self.supervised
-            .insert(key.to_string(), Supervised::new(state));
+        let attempt = match self.supervised.get(key).map(|s| s.state) {
+            Some(ServerState::Recovering { attempt, .. }) => attempt,
+            _ => 0,
+        };
+        let delay = attempt
+            .checked_sub(1)
+            .and_then(|i| BACKOFF.get(i as usize))
+            .copied()
+            .unwrap_or(Duration::ZERO);
+        crate::log::lsp_restarted(key, attempt, delay, manual);
+        let folders = self.restart_folders(key).unwrap_or_else(|| {
+            (!self.root_switch).then(|| vec![Folder::new(self.cwd_canon.clone())])
+        });
+        self.spawn_server(key, cmd, folders, status, sched);
+    }
+
+    /// Document `id` as it can be reopened to kind `key` now (RFC-0046 R6b): it exists, is `Normal`, its
+    /// file is still of that kind and inside a trusted root (INV-TRUST-1). Its language id.
+    fn reopenable(
+        &mut self,
+        ws: &Workspace,
+        files: &Files,
+        id: DocumentId,
+        key: &str,
+    ) -> Option<&'static str> {
+        let doc = ws.document(id)?;
+        let bf = files.get(&id)?;
+        let (k, _, lang) = bf
+            .path
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(lsp::server_for_ext)?;
+        let path = bf.path.clone();
+        (doc.kind() == BufferKind::Normal && k == key && self.file_trusted(id, &path))
+            .then_some(lang)
+    }
+
+    /// Open the documents each kind's last client had open to its new one (RFC-0046 R6b step 3): the
+    /// focused one first, then by id, each with its current text and a fresh record (RFC-0044: the
+    /// version and the last-sent text are per client). One no longer reopenable leaves the list. While
+    /// the new client's write queue is half full the rest wait on the list for a later pass, as an
+    /// unfocused sync's budget does (#783).
+    pub(super) fn reopen_docs(&mut self, ws: &Workspace, files: &Files, focused: DocumentId) {
+        if !self.trusted {
+            return;
+        }
+        let mut kinds: Vec<String> = self
+            .supervised
+            .iter()
+            .filter(|(k, s)| {
+                !s.reopen.is_empty() && self.lsp.get(*k).is_some_and(LspClient::answers)
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        kinds.sort_unstable();
+        for key in kinds {
+            let Some(mut list) = self
+                .supervised
+                .get_mut(&key)
+                .map(|s| std::mem::take(&mut s.reopen))
+            else {
+                continue;
+            };
+            if let Some(i) = list.iter().position(|d| *d == focused) {
+                let id = list.remove(i);
+                list.insert(0, id);
+            }
+            let mut rest = Vec::new();
+            for id in list {
+                let full = self
+                    .lsp
+                    .get(&key)
+                    .is_none_or(|c| c.queued().1 >= crate::lsp::writer::WRITE_QUEUE_BYTES / 2);
+                if full {
+                    rest.push(id);
+                    continue;
+                }
+                let Some(lang) = self.reopenable(ws, files, id, &key) else {
+                    continue;
+                };
+                let (Some(doc), Some(bf)) = (ws.document(id), files.get(&id)) else {
+                    continue;
+                };
+                let generation = self.lsp.get(&key).map(LspClient::generation);
+                let open = self
+                    .lsp_docs
+                    .get(&id)
+                    .is_some_and(|d| d.server == key && Some(d.client_gen) == generation);
+                if !open {
+                    let key = lsp::server_for_key(&key).map_or("", |(k, _)| k);
+                    self.open_doc(ws, id, key, lang, bf, &doc.snapshot());
+                }
+            }
+            if let Some(s) = self.supervised.get_mut(&key) {
+                s.reopen = rest;
+            }
+        }
+    }
+
+    /// `:checkhealth`'s server rows (RFC-0046 R9): per kind with state, its state against the clock
+    /// `now`, and whether it warns.
+    pub(crate) fn server_health(&self, now: Instant) -> Vec<crate::health::LspServer> {
+        let mut rows: Vec<crate::health::LspServer> = self
+            .supervised
+            .iter()
+            .map(|(key, s)| {
+                let (detail, warn) = match s.state {
+                    ServerState::Starting => ("starting".to_string(), false),
+                    ServerState::Ready { .. } => (
+                        format!(
+                            "ready; crash count {} ({} this session)",
+                            s.crashes_at(now),
+                            s.session_crashes
+                        ),
+                        false,
+                    ),
+                    ServerState::Recovering { attempt, due } => (
+                        match due {
+                            Some(d) => format!(
+                                "recovering: attempt {attempt}, next start in {:.1} s",
+                                d.saturating_duration_since(now).as_secs_f64()
+                            ),
+                            None => format!("recovering: attempt {attempt}, starting"),
+                        },
+                        true,
+                    ),
+                    ServerState::Stopped => (
+                        format!("stopped: exited cleanly; :lsp restart {key}"),
+                        false,
+                    ),
+                    ServerState::Failed { code } if code == crate::codes::LSP_SPAWN_FAILED => (
+                        format!(
+                            "failed: {} is not installed, not on PATH, or not executable \
+                             (lsp.spawn_failed)",
+                            s.program
+                        ),
+                        true,
+                    ),
+                    ServerState::Failed { code } => (
+                        format!(
+                            "failed: disabled after {FAIL_AT} crashes ({}); :lsp restart {key}",
+                            code.as_str()
+                        ),
+                        true,
+                    ),
+                };
+                crate::health::LspServer {
+                    server: key.clone(),
+                    detail,
+                    warn,
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| a.server.cmp(&b.server));
+        rows
     }
 }
 
