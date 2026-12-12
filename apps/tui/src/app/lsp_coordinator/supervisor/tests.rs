@@ -645,8 +645,10 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     let a_path = r.cwd.join("two/src/a.rs");
     let b_path = r.cwd.join("one/src/b.rs");
     // The first server publishes for `a.rs` on cue, then crashes on cue; the second records what it reads.
+    // The second dups stdin to fd 3 first: dash (Linux's `sh`) gives a background list /dev/null as its
+    // stdin before its own redirections, so `cat <&0 &` would read nothing there.
     let rest = format!(
-        "if [ -e '{{d}}/crashed' ]; then cat <&0 > '{{d}}/second.log' & \
+        "if [ -e '{{d}}/crashed' ]; then exec 3<&0; cat <&3 > '{{d}}/second.log' & \
          while [ ! -e '{{d}}/hovered' ]; do sleep 0.01; done; {}; wait; exit 0; fi; touch '{{d}}/crashed'; \
          while [ ! -e '{{d}}/pub' ]; do sleep 0.01; done; {}; \
          while [ ! -e '{{d}}/go' ]; do sleep 0.01; done; exit 3",
