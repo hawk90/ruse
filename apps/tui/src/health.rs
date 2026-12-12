@@ -57,6 +57,8 @@ pub struct HealthInputs {
     pub lsp_env: Vec<(String, crate::child_env::EnvReport)>,
     /// The user or machine config sets `lsp.env.drop` or `lsp.env.pass`.
     pub lsp_env_acknowledged: bool,
+    /// Per started language server, how its documents are synced (RFC-0044).
+    pub lsp_sync: Vec<LspSync>,
     /// Each cache by its fixed name, in inventory order (RFC-0039 R3, CACHE-006).
     pub caches: crate::cache::Report,
     /// Each language-server reply kind that had a reply, with how the freshness rule judged its replies
@@ -64,6 +66,62 @@ pub struct HealthInputs {
     pub freshness: Vec<(&'static str, ruse_core::FreshnessCounts)>,
     /// The central scheduler (RFC-0038): how it is woken, its lanes and its tasks.
     pub scheduler: Scheduling,
+}
+
+/// One language server's text sync (RFC-0044 § Observability): how it takes `didChange`, whether the
+/// `RUSE_LSP_SYNC=full` kill-switch is set, and the counters.
+pub struct LspSync {
+    pub server: String,
+    pub kind: crate::lsp::sync::SyncKind,
+    pub kill_switch: bool,
+    pub stats: crate::lsp::sync::SyncStats,
+    /// Full texts the writer thread built, and their bytes.
+    pub built: (u64, u64),
+    /// Bytes of queued full texts no document backs any more (counted against the lane bound).
+    pub pinned: usize,
+}
+
+/// One server's sync row: `WARN` while the kill-switch is set; while sync is incremental the row names the
+/// kill-switch, the way back to full text.
+fn lsp_sync_row(s: &LspSync) -> HealthRow {
+    use crate::lsp::sync::{Reason, SyncKind};
+    let (status, mode) = if s.kill_switch {
+        (
+            Status::Warn,
+            "RUSE_LSP_SYNC=full: every change sends the whole text".to_string(),
+        )
+    } else if s.kind == SyncKind::Incremental {
+        (
+            Status::Ok,
+            "incremental (RUSE_LSP_SYNC=full sends the whole text instead)".to_string(),
+        )
+    } else {
+        (
+            Status::Ok,
+            format!("whole text (the server announces {})", s.kind.name()),
+        )
+    };
+    let reasons: Vec<String> = Reason::ALL
+        .iter()
+        .filter(|r| s.stats.full[r.index()] > 0)
+        .map(|r| format!("{} {}", r.name(), s.stats.full[r.index()]))
+        .collect();
+    let full = if reasons.is_empty() {
+        "0 full".to_string()
+    } else {
+        format!("{} full ({})", s.stats.full_total(), reasons.join(", "))
+    };
+    row(
+        &format!("lsp sync: {}", s.server),
+        status,
+        format!(
+            "{mode}; {} ranged, {full}; {} full texts built off the loop; {} B sent; {} B pinned",
+            s.stats.ranged,
+            s.built.0,
+            s.stats.ranged_bytes + s.built.1,
+            s.pinned
+        ),
+    )
 }
 
 /// How the scheduler learns of lane output (RFC-0038, D-079).
@@ -344,6 +402,7 @@ pub fn report(i: &HealthInputs) -> Vec<HealthRow> {
             .iter()
             .map(|(server, r)| lsp_env_row(server, r, i.lsp_env_acknowledged)),
     )
+    .chain(i.lsp_sync.iter().map(lsp_sync_row))
     .chain(cache_rows(&i.caches))
     .chain(i.freshness.iter().map(|(kind, c)| freshness_row(kind, c)))
     .chain(scheduler_rows(&i.scheduler))
@@ -449,6 +508,7 @@ mod tests {
         HealthInputs {
             lsp_env: Vec::new(),
             lsp_env_acknowledged: false,
+            lsp_sync: Vec::new(),
             profile: "emacs",
             caret: "between-char",
             sgr_mouse: true,
@@ -732,5 +792,60 @@ mod tests {
         assert_eq!(t.detail, "none running; 0 done, 0 cancelled");
         let p = rows.iter().find(|r| r.label == "pool").unwrap();
         assert_eq!(p.detail, "1 worker, not started (no job yet)");
+    }
+
+    /// RFC-0044 § Observability: one row per server with its sync kind and counters; while sync is
+    /// incremental it names the kill-switch, and while the kill-switch is set it is `WARN`.
+    #[test]
+    fn lsp_sync_rows_name_the_kill_switch() {
+        use crate::lsp::sync::{Reason, SyncKind, SyncStats};
+        let mut stats = SyncStats {
+            ranged: 40,
+            ranged_bytes: 9000,
+            ..SyncStats::default()
+        };
+        stats.full[Reason::NoSent.index()] = 1;
+        stats.full[Reason::Heal.index()] = 2;
+        let mut i = sample();
+        i.lsp_sync = vec![LspSync {
+            server: "rust-analyzer".into(),
+            kind: SyncKind::Incremental,
+            kill_switch: false,
+            stats,
+            built: (3, 1000),
+            pinned: 0,
+        }];
+        let rows = report(&i);
+        let r = rows
+            .iter()
+            .find(|r| r.label == "lsp sync: rust-analyzer")
+            .unwrap();
+        assert_eq!(r.status, Status::Ok);
+        assert_eq!(
+            r.detail,
+            "incremental (RUSE_LSP_SYNC=full sends the whole text instead); 40 ranged, 3 full \
+             (no_sent 1, heal 2); 3 full texts built off the loop; 10000 B sent; 0 B pinned"
+        );
+        i.lsp_sync[0].kill_switch = true;
+        let rows = report(&i);
+        let r = rows
+            .iter()
+            .find(|r| r.label == "lsp sync: rust-analyzer")
+            .unwrap();
+        assert_eq!(r.status, Status::Warn);
+        assert!(r.detail.starts_with("RUSE_LSP_SYNC=full"), "{}", r.detail);
+        i.lsp_sync[0].kill_switch = false;
+        i.lsp_sync[0].kind = SyncKind::Full;
+        let rows = report(&i);
+        let r = rows
+            .iter()
+            .find(|r| r.label == "lsp sync: rust-analyzer")
+            .unwrap();
+        assert!(
+            r.detail
+                .starts_with("whole text (the server announces full)"),
+            "{}",
+            r.detail
+        );
     }
 }

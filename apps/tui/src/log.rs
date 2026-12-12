@@ -349,6 +349,20 @@ pub(crate) fn lsp_frame_error() {
     tracing::error!(event = "lsp.frame_error");
 }
 
+/// `lsp.sync_full`: a document's change went to server `server` as full text instead of a ranged change
+/// (RFC-0044), for a fixed `reason` (`kind`, `kill_switch`, `no_sent`, `wide_span`, `lone_cr`, `queued_cap`,
+/// `heal`); logged once per reason per document. Routine, so `debug`.
+pub(crate) fn lsp_sync_full(server: &str, reason: &str) {
+    tracing::debug!(event = "lsp.sync_full", server, reason);
+}
+
+/// `lsp.sync_mismatch`: a debug build's self-check found that a ranged change sent to server `server`
+/// does not reproduce the buffer's text (RFC-0044 R7): the server's copy diverged. No field carries text.
+#[cfg(debug_assertions)]
+pub(crate) fn lsp_sync_mismatch(server: &str) {
+    tracing::error!(event = "lsp.sync_mismatch", server);
+}
+
 /// `query.stale_dropped`: an async result was dropped by the freshness rule (D-080, RFC-0039 R2), logged
 /// where it is dropped. `consumer` is a fixed name (`lsp.definition`), `reason` a fixed word: `behind` (its
 /// document changed since), `gone` (the document was closed), `superseded` (a newer one was taken),

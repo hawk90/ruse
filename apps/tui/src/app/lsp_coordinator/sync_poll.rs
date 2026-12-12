@@ -14,10 +14,12 @@ use std::time::Instant;
 use ruse_core::{DocumentId, DocumentSnapshot, Revision, Stamped, Workspace};
 use serde_json::Value;
 
+use super::doc_sync::{LspDoc, SentText};
 use super::{env_notice, GotoJump, LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
 use crate::app::dispatch::Files;
 use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp::client::Polled;
+use crate::lsp::sync::CrFlag;
 use crate::lsp::{self, LspClient};
 use crate::sched::{Scheduler, Step};
 
@@ -102,13 +104,13 @@ impl LspCoordinator {
         status: &mut Status,
         sched: &mut Scheduler,
     ) -> LspPass {
-        let (revision, snapshot) = (doc.revision(), doc.bytes());
         let id = ws.focused_buffer();
+        self.note_documents(ws, id);
         // A server is given a `Normal` buffer only, by its kind (RFC-0040 R4): never a terminal's lines or
         // a `nofile` buffer, whatever the registry says. The kind is the snapshot's, the one the synced text
         // was taken with (RFC-0039 slice 6).
         let focused_uri = (doc.kind() == ruse_core::BufferKind::Normal)
-            .then(|| self.sync_focused(id, files, revision, snapshot, status, sched))
+            .then(|| self.sync_focused(ws, id, files, doc, status, sched))
             .flatten();
         // Diagnostics match by DECODED path, not URI string: servers may re-encode a URI differently (hex
         // case, which reserved chars they escape) than we sent it.
@@ -305,6 +307,23 @@ impl LspCoordinator {
         for key in &pass.closing {
             sched.close_lsp(key);
         }
+        // 2b-ii: a server that answered `initialize` during this pass gets the edits made while it started,
+        // now: after this pass the loop may block until the next key. Only a document already opened to it
+        // (so trusted at `didOpen`) is synced; nothing is spawned here.
+        let became: Vec<String> = self
+            .lsp
+            .iter_mut()
+            .filter_map(|(k, c)| c.take_became_ready().then(|| k.clone()))
+            .collect();
+        if doc.kind() == ruse_core::BufferKind::Normal && doc.id() == pass.id {
+            let ready = self
+                .lsp_docs
+                .get(&pass.id)
+                .is_some_and(|d| became.iter().any(|k| k == d.server));
+            if let (true, Some(bf)) = (ready, files.get(&pass.id)) {
+                self.sync_doc(pass.id, doc, bf.fmt.final_newline);
+            }
+        }
         let publishes = std::mem::take(&mut pass.drained.publishes);
         let discard = std::mem::take(&mut pass.drained.discard);
         self.submit_publishes(doc, publishes, discard, sched);
@@ -313,13 +332,14 @@ impl LspCoordinator {
     }
 
     /// The sync phase: spawn the focused buffer's server once (trust-gated), then didOpen the buffer once
-    /// or didChange it on a revision change. Returns the URI the server knows the buffer by, if any.
+    /// per client instance or sync it on a change ([`LspCoordinator::sync_doc`]). Returns the URI the
+    /// server knows the buffer by, if any.
     fn sync_focused(
         &mut self,
+        ws: &Workspace,
         id: DocumentId,
         files: &Files,
-        revision: Revision,
-        snapshot: &[u8],
+        doc: &DocumentSnapshot,
         status: &mut Status,
         sched: &mut Scheduler,
     ) -> Option<String> {
@@ -363,31 +383,50 @@ impl LspCoordinator {
             }
         }
         let client = self.lsp.get_mut(key)?;
-        // The server sees the file's text: without `'endofline'` the buffer's final newline is not part
-        // of it (nvim's `_buf_get_full_text`, RFC-0024 §3).
-        let file_text = match snapshot.strip_suffix(b"\n") {
-            Some(body) if !bf.fmt.final_newline => body,
-            _ => snapshot,
-        };
-        let text = String::from_utf8_lossy(file_text);
-        match self.lsp_docs.get_mut(&id) {
-            None => {
-                let uri = std::fs::canonicalize(&bf.path)
-                    .map(|p| lsp::path_to_uri(&p))
-                    .unwrap_or_else(|_| lsp::path_to_uri(&bf.path));
-                client.did_open(&uri, lang, 1, &text);
-                self.lsp_docs.insert(id, (uri.clone(), 1, revision));
-                Some(uri)
-            }
-            Some((uri, version, last_rev)) => {
-                if *last_rev != revision {
-                    *version += 1;
-                    *last_rev = revision;
-                    client.did_change(uri, *version, &text);
-                }
-                Some(uri.clone())
-            }
+        // The server sees the file's view: without `'endofline'` the buffer's final newline is not part of
+        // it (nvim's `_buf_get_full_text`, RFC-0024 §3).
+        let eol = bf.fmt.final_newline;
+        let opened = self
+            .lsp_docs
+            .get(&id)
+            .filter(|d| d.server == key && d.client_gen == client.generation())
+            .map(|d| d.uri.clone());
+        if let Some(uri) = opened {
+            self.sync_doc(id, doc, eol);
+            return Some(uri);
         }
+        // RFC-0044 5b: a client that cannot answer is given nothing, and no text is built for it.
+        if !client.answers() {
+            return self.lsp_docs.get(&id).map(|d| d.uri.clone());
+        }
+        let uri = std::fs::canonicalize(&bf.path)
+            .map(|p| lsp::path_to_uri(&p))
+            .unwrap_or_else(|_| lsp::path_to_uri(&bf.path));
+        let cr = CrFlag::unknown();
+        #[cfg(test)]
+        {
+            self.text_builds += 1;
+        }
+        let sent = client
+            .did_open(&uri, lang, 1, doc.clone(), eol, cr.share())
+            .then(|| SentText {
+                snap: doc.clone(),
+                eol,
+                lone_cr: cr,
+                ranged_since_full: 0,
+            });
+        let saves = ws.document(id).map_or(0, ruse_core::Document::saves);
+        let entry = LspDoc::new(
+            uri.clone(),
+            doc.revision(),
+            eol,
+            key,
+            client.generation(),
+            saves,
+            sent,
+        );
+        self.lsp_docs.insert(id, entry);
+        Some(uri)
     }
 
     /// The drain-everything ingest: poll every client and, per client in this order, stash its diagnostics
