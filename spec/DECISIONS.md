@@ -1807,7 +1807,7 @@ related:
   2,159,629-byte frame and 2.0-4.6 ms on 2 MiB, and a 103 MB frame and 107-354 ms on 100 MB (measured under
   load, RFC-0044 § Premise); `sample` showed it on every key of `pty_lsp_writes` (#2070). The server's
   `textDocumentSync` is not read. D-080 Q6 gave #1020 its own design and ruled out the journal's change log.
-- **Proposed (RFC-0044 revision 4, open):**
+- **Proposed (RFC-0044 revision 5, open):**
   - **Source:**
     - Keep the last-sent server view per (document, client): the frame's `DocumentSnapshot` (an `Arc`; the
       render pass already takes it) and its `'endofline'` flag.
@@ -1824,10 +1824,14 @@ related:
       `queued_cap` in practice.
     - Past that cap, every queued `didChange` of the generation collapses into one deferred full item: an `Arc`
       snapshot that the writer thread serializes when it takes the frame. The writer also scans that snapshot
-      for a lone `\r` before writing. Later changes replace its snapshot, and each replacement updates `sent`.
+      for a lone `\r` before writing. Later changes replace its snapshot, eol flag and version, and each
+      replacement updates `sent`. The enqueue, collapse or replace choice is made under the writer's queue
+      lock, with the new snapshot and eol flag that each ranged change carries. An empty tally takes one
+      ranged change of any size. `didOpen` is a deferred item too.
       `sent` always equals the item's snapshot, so the item counts 0 against the lane, bounded instead by
-      one pinned snapshot per document; it is recounted at the view size if `sent` is dropped while it is
-      queued. Its lone-`\r` flag resets to unknown on each replacement.
+      one pinned snapshot per document. If `sent` is dropped while it is queued, its bytes are reported as
+      pinned bytes outside the lane's refusal tally, so the client is never degraded for it. Its shared
+      tri-state lone-`\r` flag (the same type `sent` holds) resets to unknown on each replacement.
     - The main loop never builds a full `didChange`. A stalled-server probe built 0 full texts against
       today's 120.
     - Before `initialize` answers, no `didChange` is sent; `end_pass` re-syncs in the pass the reply
@@ -1849,12 +1853,24 @@ related:
       ends sends as today.
     - It is dropped when the revision moves while the document is unfocused, and the refocus sends full text.
   - **None or absent `textDocumentSync` (Q1, maintainer decision 2026-12-12):** ruse keeps sending
-    `didOpen`, full-text `didChange` and `didClose`. That works with servers that omit or misdeclare the
-    capability, which is common, and text a server does not use costs the user nothing visible. This is
+    `didOpen`, full-text `didChange` and `didClose`. No configured server is affected today
+    (rust-analyzer and clangd were probed and declare Incremental), so the rule is defensive: an unknown
+    server that omits or misdeclares the capability still gets the text, and text a server does not use
+    costs the user nothing visible. This is
     ruse's choice; the LSP spec's default and nvim (which send nothing) are evidence, not authority.
-  - **Kill-switch:** `RUSE_LSP_SYNC=full` for one release (Q3, maintainer decision 2026-12-12), a way back for
-    a user whose server mis-applies ranged changes, with no rebuild and no config change. `didOpen` stays full.
-  - **Evidence:** a proptest with an independent LSP position decoder; a scripted-server differential test,
+  - **Kill-switch:** `RUSE_LSP_SYNC=full` (Q3, maintainer decision 2026-12-12). It is a way back for a user
+    whose server mis-applies ranged changes, with no rebuild and no config change. `:checkhealth` names it
+    while sync is incremental. It is not removed after a release; it stays until a per-server config key
+    replaces it.
+  - **Runtime mitigations (maintainer decision 2026-12-12):** a diverged copy puts server edits (completion,
+    rename, format, code actions) at wrong positions in the user's buffer, and they pass `Exact`.
+    - A debug-build self-check applies each ranged change and compares the result.
+    - An in-session heal sends a full resync, built off the loop, at every `:w` and on refocus after 500
+      ranged changes (about 2 % of today's per-key bytes at 2 MiB).
+  - **Remote:** incremental sync is necessary but not sufficient for the 4 MiB client↔agent budget, since
+    `didOpen`, collapses, heals and full-sync servers still send full frames. C-AGENT must hold the text
+    agent-side or chunk frames. `didOpen` stays full.
+  - **Evidence:** a smoke run against at least rust-analyzer in slice 1's acceptance; a proptest with an independent LSP position decoder; a scripted-server differential test,
     once Incremental and once Full; a stalled-server test counting full sends by reason; a client-lifetime
     test.
 - **Decided questions:** Q1-Q4 are maintainer decisions of 2026-12-12: Q1 keep syncing None/absent servers;
