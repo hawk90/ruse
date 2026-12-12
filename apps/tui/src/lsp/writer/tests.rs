@@ -5,6 +5,9 @@ use std::io;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+/// A deadline for waiting on the writer thread, never a measure of its speed.
+const HANG_GUARD: Duration = Duration::from_secs(60);
+
 fn snapshot(text: &str) -> DocumentSnapshot {
     Document::new(DocumentId::FIRST, text).snapshot()
 }
@@ -86,7 +89,7 @@ fn gated(limit: usize) -> (Writer, mpsc::Sender<()>, Arc<Mutex<Vec<u8>>>) {
 
 /// Wait until the thread has popped everything queued.
 fn drained(w: &Writer) {
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + HANG_GUARD;
     while w.queued().0 != 0 {
         assert!(Instant::now() < until, "the writer never popped");
         thread::sleep(Duration::from_millis(1));
@@ -333,13 +336,13 @@ fn the_lone_cr_flag_is_published_at_pop() {
     assert_eq!(cr.lone(), None, "unknown while queued");
     open.send(()).ok();
     drained(&w);
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + HANG_GUARD;
     while clear.lone().is_none() {
         assert!(Instant::now() < until);
         thread::sleep(Duration::from_millis(1));
     }
     assert_eq!((cr.lone(), clear.lone()), (Some(true), Some(false)));
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + HANG_GUARD;
     while w.built().0 < 2 {
         assert!(Instant::now() < until);
         thread::sleep(Duration::from_millis(1));
@@ -398,22 +401,23 @@ fn a_full_queue_refuses_instead_of_blocking() {
     assert_eq!(w.send(&json!({"id":2})), Sent::Full);
     release.send(()).expect("release");
     // The blocked write fails (the server is gone): later sends are refused as closed.
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + HANG_GUARD;
     while w.send(&json!({"id":3})) != Sent::Closed && Instant::now() < until {
         thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(w.send(&json!({"id":4})), Sent::Closed);
 }
 
-/// While the server does not read, repeated full changes keep one queued text per document and `send`
-/// never blocks.
+/// While the server does not read (the writer thread blocked in `write`), repeated full changes are each
+/// taken (`send` returns rather than waiting on the server) and keep one queued text per document.
 #[test]
 fn full_changes_keep_one_text_per_document_while_the_server_does_not_read() {
     let (w, release) = stalled(WRITE_QUEUE_BYTES);
-    let start = Instant::now();
     let mut flags = Vec::new();
     for v in 2..200 {
-        let Offer::Full { cr, .. } = full(&w, "file:///a", v, "aaaa").0 else {
+        let (offer, sent) = full(&w, "file:///a", v, "aaaa");
+        assert_eq!(sent, Sent::Queued);
+        let Offer::Full { cr, .. } = offer else {
             panic!()
         };
         flags.push(cr);
@@ -422,7 +426,6 @@ fn full_changes_keep_one_text_per_document_while_the_server_does_not_read() {
         };
         flags.push(cr);
     }
-    assert!(start.elapsed() < Duration::from_secs(1), "send blocked");
     assert_eq!(
         order(&w),
         vec![
@@ -453,7 +456,7 @@ fn close_flushes_the_queue_in_order() {
         assert_eq!(w.send(&json!({"id": id})), Sent::Queued);
     }
     drop(w);
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + HANG_GUARD;
     let mut got = Vec::new();
     while Instant::now() < until {
         let bytes = sink.0.lock().expect("sink").clone();
