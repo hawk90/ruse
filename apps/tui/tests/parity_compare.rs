@@ -10,7 +10,7 @@
 //! captured by `tools/parity/oracle.py`. Run with `-- --nocapture` to see the tally.
 
 use ruse_core::{BytePos, Command, Mode, SelectKind};
-use ruse_tui::headless::{Headless, Profile};
+use ruse_tui::headless::{Headless, Profile, SetRefused};
 use serde_json::{json, Value};
 
 mod parity_ratchet;
@@ -60,15 +60,81 @@ fn drive_ruse(
         (None, None) => Headless::vim(&text),
     };
     let mut h = h.vanilla_search_case();
-    // A page fixture captured with `laststatus=0` has nvim's 23-row window: ruse's `'cmdheight'` 0 has the
-    // same rows (RFC-0027 §1.1), where its default 1 has nvim's default 22.
-    if setup.contains("laststatus=0") {
+    let setup = ruse_setup(setup).unwrap_or_else(|e| panic!("setup {setup:?}: {e}"));
+    if setup.no_status_line {
         h = h.with_cmdheight(0);
+    }
+    for args in &setup.set {
+        h.set_options(args)
+            .unwrap_or_else(|e| panic!("setup `set {args}`: {e}"));
     }
     h.keys(keys);
     // The keys ran to the end, and no observable reads the file again.
     drop(scratch);
     h
+}
+
+/// The setups a fixture runs in the oracle that are not options (`oracle.py`): each makes nvim start where
+/// ruse starts, so ruse has nothing to apply for it.
+const ORACLE_ONLY_SETUPS: [&str; 4] = [
+    // `UNDO_SETUP`: an undo break after the oracle's `nvim_buf_set_lines`; ruse's buffer opens with no undo.
+    "let &undolevels = &undolevels",
+    // Clears the undo entry `nvim_buf_set_lines` makes, so nvim has no history, as ruse has none (#1111).
+    r#"set ul=-1 | exe "normal! a \<BS>\<Esc>" | set ul=1000"#,
+    // Drops the line `nvim_buf_set_lines` saved for `U`; ruse's buffer opens with nothing for `U`.
+    "call append('$', '') | $d _ | call cursor(1, 1)",
+    // nvim's Python indent script reads syntax groups; ruse's tree-aware indent always reads the tree.
+    "syntax on",
+];
+
+/// What a fixture's `setup` asks of ruse ([`ruse_setup`]).
+#[derive(Debug, Default, PartialEq)]
+struct RuseSetup {
+    /// `laststatus=0`: nvim's 23-row window, which ruse's `'cmdheight'` 0 has (RFC-0027 §1.1), where its
+    /// default 1 has nvim's default 22. ruse has no `'laststatus'`.
+    no_status_line: bool,
+    /// The arguments of each `:set`, run through ruse's own `:set` before the keys.
+    set: Vec<String>,
+}
+
+/// The ruse side of a fixture's `setup`, the Ex line the oracle runs before the keys (#2165), so both sides
+/// run under the same options. Its `|`-separated commands are `:set` lines and [`ORACLE_ONLY_SETUPS`]; any
+/// other command is refused, and `Headless::set_options` refuses an option ruse does not apply, so a
+/// fixture never compares under options that differ between the sides.
+fn ruse_setup(setup: &str) -> Result<RuseSetup, String> {
+    let mut rest = setup.to_string();
+    for idiom in ORACLE_ONLY_SETUPS {
+        rest = rest.replace(idiom, "");
+    }
+    let mut out = RuseSetup::default();
+    for cmd in rest.split('|').map(str::trim).filter(|c| !c.is_empty()) {
+        let Some(args) = cmd.strip_prefix("set ") else {
+            return Err(format!(
+                "`{cmd}` is not a `:set` the harness applies to ruse"
+            ));
+        };
+        if args.contains('\\') {
+            return Err(format!(
+                "`{cmd}`: an escaped `:set` argument is not split here"
+            ));
+        }
+        let mut kept = Vec::new();
+        for arg in args.split_whitespace() {
+            match arg {
+                "laststatus=0" | "ls=0" => out.no_status_line = true,
+                _ if arg.starts_with("laststatus") || arg.starts_with("ls") => {
+                    return Err(format!(
+                        "`{arg}`: ruse has no 'laststatus'; only its 0 maps ('cmdheight' 0)"
+                    ));
+                }
+                _ => kept.push(arg),
+            }
+        }
+        if !kept.is_empty() {
+            out.set.push(kept.join(" "));
+        }
+    }
+    Ok(out)
 }
 
 /// `name` when it is a plain file name ([`is_plain_file_name`]); a fixture error otherwise.
@@ -612,6 +678,50 @@ fn a_disk_fixture_is_a_plain_file_in_a_scratch_directory() {
         "one\nwo\n",
         "`:e!` read the file, `u` took it back"
     );
+}
+
+/// #2165: a fixture's `setup` reaches ruse through its own `:set`; what the harness cannot apply is refused.
+#[test]
+fn a_fixture_setup_applies_or_is_refused() {
+    assert_eq!(
+        ruse_setup("set laststatus=0 scrolloff=3"),
+        Ok(RuseSetup {
+            no_status_line: true,
+            set: vec!["scrolloff=3".into()],
+        })
+    );
+    for idiom in ORACLE_ONLY_SETUPS {
+        assert_eq!(ruse_setup(idiom), Ok(RuseSetup::default()), "{idiom}");
+    }
+    assert_eq!(
+        ruse_setup("set sw=4 et | let &undolevels = &undolevels"),
+        Ok(RuseSetup {
+            no_status_line: false,
+            set: vec!["sw=4 et".into()],
+        })
+    );
+    for bad in ["set ls=2", "let g:x = 1", "set fo=t\\ q", "normal! x"] {
+        assert!(ruse_setup(bad).is_err(), "{bad:?} is refused");
+    }
+
+    // The options reach ruse: `>>` indents with a tab under `noexpandtab`, with spaces by default.
+    let lines = vec!["x".to_string()];
+    let spaces = drive_ruse(&lines, ">>", None, None, false, "");
+    let tab = drive_ruse(&lines, ">>", None, None, false, "set sw=8 ts=8 noexpandtab");
+    assert_eq!(
+        (spaces.text(), tab.text()),
+        ("    x\n".into(), "\tx\n".into())
+    );
+
+    // An option ruse does not implement is refused by name, as is an error.
+    let mut h = Headless::vim("x\n");
+    assert_eq!(
+        h.set_options("ts=4 spell"),
+        Err(SetRefused::Unimplemented("spell".into()))
+    );
+    let err = h.set_options("bogus").unwrap_err();
+    assert!(err.to_string().starts_with("E518"), "{err}");
+    assert_eq!(h.set_options("ts=4 et"), Ok(()));
 }
 
 /// Every entry of the committed list cites its open issue (#1583); checked apart from the corpus run so a
