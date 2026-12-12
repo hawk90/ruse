@@ -1472,6 +1472,11 @@ related:
     - Flood throughput while typing: about a quarter lower (12,086 → 8,962 slices/s at 50×200).
   - **Left open:** the Terminal-Normal snapshot that runs every pass (#2270) and the cost of cell-writing slices
     (#2205). RFC-0038 § Amendments.
+- **Amended 2026-12-12 (D-085, #1020) — the LSP out lane; the rest is unchanged.** "LSP out 32 MiB with
+  `didChange` coalescing" now reads: ranged `didChange` frames of a document generation queue to
+  `min(text bytes, 1 MiB)`, past which one deferred full text (serialized by the writer thread) replaces them
+  and takes later changes in place; a deferred text counts 0 while it backs the document's last-sent text
+  and its bytes once orphaned, and a refusal past the 32 MiB bound degrades the client as before.
 - **Amended 2026-12-13 (#2205) — the PTY slice; the rest is unchanged.** "A PTY slice stays 256 bytes" now
   reads: at most 256 bytes, and it ends early, before its next escape sequence, once the grid's bulk operations
   (erases, row blanks, ICH/DCH, RIS, the alternate screen; DECALN and REP weighted for their allocation) wrote
@@ -1481,11 +1486,6 @@ related:
   weighted 16), except ED 3, which frees the whole scrollback at once, bounded by `'scrollback'` (counted, so
   the rest of its slice ends; making it cheap is #2345). Where a slice ends changes no cell. RFC-0038
   § Amendments.
-- **Amended 2026-12-12 (D-085, #1020) — the LSP out lane; the rest is unchanged.** "LSP out 32 MiB with
-  `didChange` coalescing" now reads: ranged `didChange` frames of a document generation queue to
-  `min(text bytes, 1 MiB)`, past which one deferred full text (serialized by the writer thread) replaces them
-  and takes later changes in place; a deferred text counts 0 while it backs the document's last-sent text
-  and its bytes once orphaned, and a refusal past the 32 MiB bound degrades the client as before.
 - **Amended 2026-12-13 (#2184) — typeahead holds the paint (Q8's follow-up); the rest is unchanged.**
   - **Rule:** in the TUI loop, a pass holds its paint while a typed key already waits (the Alt chord's key
     half, the CTRL-C check's read-ahead, or a zero-timeout crossterm `poll`), no replay is pending, the
