@@ -54,13 +54,27 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   queued); `take_one()` takes one message off the reader's lane (one scheduler slice) and `poll()` all of
   them (the kill-switch), each via the pure `classify`, **replying to server→client requests** so the
   server never blocks, and returns diagnostics; `did_open`/`did_change`; `Drop` = queue shutdown/exit, end the server's process group (`process.rs`), and a
-  join of the reader thread bounded to 100 ms (detached after that).
-  Pending notifications coalesce: a full-text `didChange` replaces a pending one for the same document, so a
-  server that never answers `initialize` holds one copy per document (#1930).
+  join of the reader thread bounded to 100 ms (detached after that). It reads the server's `textDocumentSync`
+  kind from the `initialize` result (the number form or the object form's `change`; `None` or nothing
+  announced keeps full text, RFC-0044 Q1).
+  Pending notifications coalesce: a held full-text `didChange` takes a later change for the same document in
+  place, so a server that never answers `initialize` holds one copy per document (#1930); the coordinator
+  sends no `didChange` before then (RFC-0044 2b-ii).
+- **`sync.rs`** — incremental sync (RFC-0044, D-085): the server's *view* of a buffer (without the final `\n`
+  when `'endofline'` is off), the span between the last-sent view and the new one (4 KiB-chunk common prefix
+  and suffix, snapped in both views to unit boundaries, never splitting a `\r\n`, and whole lines where a
+  touched line holds an ill-formed subpart), its UTF-16 positions from the old snapshot's line index, the
+  lone-`\r` checks, and the debug self-check that replays each ranged change as a server would.
 - **`writer.rs`** — the outgoing side (#1930): every message is framed and queued for one writer thread per
   server, so the editor never blocks on a server that stops reading its stdin. The queue is bounded
-  (`WRITE_QUEUE_BYTES`, 32 MiB; an empty queue takes one message of any size) and coalesces full-text
-  `didChange` per document (the newer one moves to the back). A refused message marks the client degraded
+  (`WRITE_QUEUE_BYTES`, 32 MiB; an empty queue takes one message of any size). A document's whole text
+  (`didOpen`, a full `didChange`) is queued as a *deferred* item holding the snapshot and serialized by the
+  writer thread at pop, which also scans it for a lone `\r`. Ranged `didChange` frames of one open generation
+  (from a `didOpen` to its `didClose`) queue in order up to `min(text bytes, 1 MiB)`; the change past that cap
+  removes them and queues one deferred full text, which later changes replace in place (RFC-0044 § 2c). A
+  queued `didClose` drops its generation's `didChange` items; a queued `didOpen` is never replaced. A deferred
+  item counts 0 against the bound while it backs the document's last-sent text, and its text once that is
+  dropped (an orphan). A refused message marks the client degraded
   (logged once as `degrade` `component=lsp reason=write_queue_full`) and nothing more is sent to that server
   for the session: `LspClient::request` returns `None` (no pending entry, no task, #2248), and the requests
   already in flight are failed on the next pass as an error reply would fail them (a command the user ran
@@ -138,8 +152,16 @@ the user's files. OS sandboxing is researched in #2042.
 ## Session integration + render
 
 `LspCoordinator` (`apps/tui/src/app/lsp_coordinator.rs`) keeps the clients by server key, the per-document
-`(uri, version, rev)`, and the diagnostics. Each frame it syncs the **focused** file buffer (spawn once, `didOpen`
-once, `didChange` full-document on a revision change), then takes in the clients' messages and stores
+entry (uri, version, the revision last synced, the server key and client instance it was opened to, and the
+text last sent: `lsp_coordinator/doc_sync.rs`), and the diagnostics. Each frame it syncs the **focused** file
+buffer (spawn once, `didOpen` once per client instance, `didChange` on a change of revision or `'endofline'`):
+one ranged change against the last-sent text, or full text when the server did not announce incremental sync,
+`RUSE_LSP_SYNC=full` is set, there is no last-sent text (an unfocused document whose text moved drops it), the
+text holds a lone `\r` or the last full text is still queued, the in-session heal is due (a save after ranged
+changes, or 500 ranged changes: then also before the next request about the document), or the change inserts at
+least half the text (RFC-0044 R1, R7). Nothing is built for a client that cannot answer; nothing is sent before
+`initialize` is answered, and the pass that takes the reply syncs the edits made meanwhile. Then it takes in
+the clients' messages and stores
 diagnostics whose uri matches the focused buffer. Each server's reader and writer are scheduler lanes
 (RFC-0038 slice 2, D-079): the reader queues each parsed message in a lane bounded by 128 MiB of frame bytes
 (`NeverDrop`: a full lane holds the reader, so a flooding server waits on its own stdout and nothing is
@@ -199,7 +221,8 @@ version and is not checked, as in nvim.
 
 ## Slicing
 
-- **Slice 1 (landed):** local diagnostics for Rust; underline + status count; full-document `didChange`.
+- **Slice 1 (landed):** local diagnostics for Rust; underline + status count; full-document `didChange`
+  (incremental since RFC-0044 slice 1, #1020).
 - **Slice 2 (landed):** hover (`K`) + goto-definition (`<C-]>`) + the request-response infra.
 - **Slice 3 (landed):** format (`:fmt`) — `textDocument/formatting` → `TextEdit[]` → byte ranges →
   `Workspace::apply_edits` (core `EditorState::apply_edits`, one `TransactionOrigin::Lsp` undo group per F-005).
@@ -312,7 +335,7 @@ version and is not checked, as in nvim.
 - **Later:** snippet slice 2 (tabstop navigation);
   a docs side-panel; signature help; trigger-character auto-popup; a
   source-preview line in the references picker; a floating name-input prompt + resource-op renames; a jumplist
-  for `<C-o>` back-navigation; merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` (accepted: [RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085; slice 1 #1020); remote (C-AGENT); `C-SCHEDULER`.
+  for `<C-o>` back-navigation; merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` ([RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085: slice 1 shipped, #1020; next the core's change hint, #2307, and `utf-8` position negotiation, #2308); remote (C-AGENT); `C-SCHEDULER`.
 
 ## Verification
 

@@ -1444,6 +1444,11 @@ related:
   crossterm's edge-triggered tty registration did not report that key again until more input arrived: under a
   flood that drains dry every pass (macOS), keys starved. The race a real resize has always had remains, in
   narrow windows; ruse's own tty reader (RFC-0030) removes it. RFC-0038 § Amendments.
+- **Amended 2026-12-12 (D-085, #1020) — the LSP out lane; the rest is unchanged.** "LSP out 32 MiB with
+  `didChange` coalescing" now reads: ranged `didChange` frames of a document generation queue to
+  `min(text bytes, 1 MiB)`, past which one deferred full text (serialized by the writer thread) replaces them
+  and takes later changes in place; a deferred text counts 0 while it backs the document's last-sent text
+  and its bytes once orphaned, and a refusal past the 32 MiB bound degrades the client as before.
 - Refs: [RFC-0038](../docs/rfc/accepted/RFC-0038-central-scheduler.md), D-002, D-018, D-019, D-034, D-039,
   INV-SCHED-1, INV-ASYNC-ORDER, INV-QUERY-SNAPSHOT, SCHED-001, SCHED-002, SCHED-003, MULTI-005, F-011, F-014,
   #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972, #2220.
@@ -1890,7 +1895,7 @@ related:
   Q2 full text when the inserted bytes are at least half the new view (a deletion goes ranged); Q3 the
   environment variable; Q4 the fixed cap.
 - **Accepted by the maintainer 2026-12-12.**
-- **Rollout:** slice 1 #1020 (v0.2.14); slice 2 the 1D hint #2307 (v0.3.0); slice 3 `positionEncoding`
+- **Rollout:** slice 1 #1020 (v0.2.14, shipped); slice 2 the 1D hint #2307 (v0.3.0); slice 3 `positionEncoding`
   #2308 (v0.3.0). Filed alongside: #2309 (requests sent before `initialize` answers).
 - **Amends:** D-079's "LSP out 32 MiB with `didChange` coalescing": ranged changes queue to a per-document
   cap, past which one deferred full item replaces them; orphaned pinned bytes count in the refusal tally.
