@@ -740,7 +740,12 @@ mod tests {
         s.sched.set_budget(Duration::ZERO);
         let start = std::time::Instant::now();
         while s.poll_ms() != Some(0) && start.elapsed() < Duration::from_secs(5) {
-            super::super::frame_gather::ingest_lanes(&mut s.sched, &mut s.terminals, None);
+            super::super::frame_gather::ingest_lanes(
+                &mut s.sched,
+                &mut s.terminals,
+                None,
+                crate::sched::Cut::default(),
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(s.poll_ms(), Some(0), "a flood never outran one pass");
@@ -751,7 +756,12 @@ mod tests {
         while (s.terminals[&id].is_running() || s.poll_ms() == Some(0))
             && start.elapsed() < Duration::from_secs(60)
         {
-            super::super::frame_gather::ingest_lanes(&mut s.sched, &mut s.terminals, None);
+            super::super::frame_gather::ingest_lanes(
+                &mut s.sched,
+                &mut s.terminals,
+                None,
+                crate::sched::Cut::default(),
+            );
         }
         assert_ne!(s.poll_ms(), Some(0));
         assert_eq!(s.sched.wait_hint([]), None, "a dry lane blocks: no tick");

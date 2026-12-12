@@ -8,7 +8,7 @@
 //! **Waking (normative order, RFC-0038, amended by #2220).** A pump (1) sends into its lane, then (2) calls
 //! [`Pump::wake`], which sets the shared `pending` flag and then signals only if it takes the loop's
 //! `sleeping` flag (a swap to false that finds it true). The loop (a) clears `pending`, then (b) drains
-//! ([`Scheduler::ingest`]); before it waits for a key it (c) sets `sleeping`, then reads `pending`: if output
+//! ([`Scheduler::ingest_cut`]); before it waits for a key it (c) sets `sleeping`, then reads `pending`: if output
 //! is already pending it takes `sleeping` back and does not block ([`Scheduler::sleep`]); after the wait it
 //! (d) clears `sleeping` ([`Scheduler::woke`]). (2) and (c) are a store then a load on the two flags, all
 //! `SeqCst`, so at least one side sees the other's store: either the pump finds `sleeping` set and signals,
@@ -58,6 +58,27 @@ use ruse_core::{DocumentId, Revision};
 /// B2: the wall time one pass may spend feeding lane output to its consumers, shared by all lanes and
 /// checked between slices, so a pass overshoots it by at most one slice (RFC-0038 § The latency bound).
 pub(crate) const BUDGET: Duration = Duration::from_millis(8);
+
+/// Rule 1 of the #2237 amendment: the ingest asks whether input is ready at most once per this much of
+/// its time ([`Cut::on_input`]).
+pub(crate) const INPUT_CHECK: Duration = Duration::from_micros(250);
+
+/// Whether input is ready for the loop to read (rule 1's source, given by [`Scheduler::arm`]): true also
+/// when the check itself failed, so the loop meets the error at its own read.
+pub(crate) type InputReady = Box<dyn FnMut() -> bool + Send>;
+
+/// What, besides the budget, ends one pass's ingest early ([`Scheduler::ingest_cut`]; RFC-0038
+/// § Amendments, #2237). [`Mode::Wake`] only; the default cuts nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Cut {
+    /// Rule 2: the pass after a typed key ingests one step (one PTY slice or one LSP message), once
+    /// [`Scheduler::arm`] ran.
+    pub(crate) one_step: bool,
+    /// Rule 1: ready input ends the ingest after at least one step, checked at most every
+    /// [`INPUT_CHECK`], and only once [`Scheduler::arm`] gave the source. The caller clears it while a
+    /// replay is pending.
+    pub(crate) on_input: bool,
+}
 
 /// [`Mode::Tick`]'s poll interval while a terminal lane is open (≈30 passes a second): the terminal tick of
 /// before, kept for the kill-switch and for targets with no waker.
@@ -239,7 +260,7 @@ impl std::fmt::Display for LaneKey {
 /// Which way a lane's data flows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Dir {
-    /// Producer → loop: drained within [`BUDGET`] by [`Scheduler::ingest`].
+    /// Producer → loop: drained within [`BUDGET`] by [`Scheduler::ingest_cut`].
     Ingest,
     /// Loop → producer (keys for a child): queued by the loop, written by the pump; never drained here.
     Egress,
@@ -324,6 +345,9 @@ pub(crate) struct Scheduler {
     /// Which ingest lane goes first next pass (B5): it advances one lane per pass.
     cursor: usize,
     budget: Duration,
+    /// Rule 1's source of ready input, set by [`Scheduler::arm`]: `None` in a headless session, a bench or
+    /// a test that ingests directly, which so never poll the tty.
+    input: Option<InputReady>,
     /// The last pass stopped on its budget, or (in [`Mode::Tick`]) a terminal's own budget, with output
     /// still queued: the next wait is zero.
     backlog: bool,
@@ -358,6 +382,7 @@ impl Scheduler {
             lanes: Vec::new(),
             cursor: 0,
             budget: BUDGET,
+            input: None,
             backlog: false,
             tasks: Tasks::default(),
             jobs: BTreeMap::new(),
@@ -371,12 +396,20 @@ impl Scheduler {
     }
 
     /// The loop's event source exists (crossterm registered its `SIGWINCH` handler), so a wake can signal
-    /// it. Without this (a unit test, the headless session) a wake only sets the flag. A no-op in
+    /// it, and `input` says whether input is ready (rule 1 of #2237, [`Cut::on_input`]). Without this (a
+    /// unit test, the headless session) a wake only sets the flag and no ingest polls for input. A no-op in
     /// [`Mode::Tick`].
-    pub(crate) fn arm(&self) {
+    pub(crate) fn arm(&mut self, input: InputReady) {
         if self.mode == Mode::Wake {
+            self.input = Some(input);
             self.waker.0.armed.store(true, Ordering::Release);
         }
+    }
+
+    /// Give rule 1 a source without arming, so a test can show that an unarmed scheduler never asks it.
+    #[cfg(test)]
+    pub(crate) fn set_input_ready(&mut self, input: InputReady) {
+        self.input = Some(input);
     }
 
     /// A pump handle for a producer about to be spawned: the session's waker and a fresh cancel token.
@@ -562,13 +595,32 @@ impl Scheduler {
         &self.lanes
     }
 
-    /// One pass's ingest (B2, B5): clear the wake flag, then visit the ingest lanes round-robin from the
-    /// cursor, feeding each one slice at a time through `feed` until it runs dry or the shared budget is
-    /// spent. `elapsed` is the time since the pass began; it is checked between slices, and the first slice
-    /// of a pass is always fed, so a flood still progresses. A pass stopped by the budget leaves the flag
-    /// set until the next one clears it. Whether any slice was fed.
+    /// One pass's ingest (B2, B5) with nothing but the budget to end it: [`Scheduler::ingest_cut`] with the
+    /// default [`Cut`]. For tests that ingest directly: they never poll for input.
+    #[cfg(test)]
     pub(crate) fn ingest(
         &mut self,
+        elapsed: &mut dyn FnMut() -> Duration,
+        feed: &mut dyn FnMut(LaneKey) -> Step,
+    ) -> bool {
+        self.ingest_cut(Cut::default(), elapsed, feed)
+    }
+
+    /// One pass's ingest (B2, B5): clear the wake flag, then visit the ingest lanes round-robin from the
+    /// cursor, feeding each one slice at a time through `feed` until it runs dry or the pass is cut.
+    /// `elapsed` is the time since the pass began. Between slices, after the first (always fed, so a
+    /// flood still progresses), the pass ends when (RFC-0038 § Amendments, #2237):
+    /// - `cut.one_step` is set and the scheduler is [armed](Scheduler::arm): the pass after a typed key
+    ///   ingests one step (rule 2);
+    /// - the shared budget is spent;
+    /// - `cut.on_input` is set, the scheduler is [armed](Scheduler::arm), and its source reports ready
+    ///   input, asked at most once per [`INPUT_CHECK`] of ingest (rule 1).
+    ///
+    /// A pass cut short leaves the flag set until the next one clears it, so the next pass comes at once.
+    /// Whether any slice was fed.
+    pub(crate) fn ingest_cut(
+        &mut self,
+        cut: Cut,
         elapsed: &mut dyn FnMut() -> Duration,
         feed: &mut dyn FnMut(LaneKey) -> Step,
     ) -> bool {
@@ -586,10 +638,20 @@ impl Scheduler {
         }
         let start = self.cursor % n;
         self.cursor = (start + 1) % n;
+        let budget = self.budget;
+        // Both rules apply only once the loop armed the scheduler (RFC-0038 § Amendments, #2237).
+        let armed = self.waker.0.armed.load(Ordering::Acquire);
+        let one_step = cut.one_step && armed;
+        let mut input = if cut.on_input && armed {
+            self.input.as_mut()
+        } else {
+            None
+        };
+        let mut checked = Duration::ZERO;
         let mut fed = false;
         for key in keys[start..].iter().chain(&keys[..start]) {
             loop {
-                if fed && elapsed() >= self.budget {
+                if fed && (one_step || spent(elapsed(), budget, &mut checked, &mut input)) {
                     // The next pass comes at once (`wait_hint` is zero, and `sleep` sees the flag), so the
                     // loop does not sleep and no pump signals it.
                     self.backlog = true;
@@ -657,10 +719,36 @@ impl Scheduler {
         self.budget = budget;
     }
 
+    /// Whether an ingest may ask for ready input (rule 1): armed, with a source.
+    #[cfg(test)]
+    pub(crate) fn polls_input(&self) -> bool {
+        self.input.is_some() && self.waker.0.armed.load(Ordering::Acquire)
+    }
+
     /// Whether a pump woke the loop since the last ingest.
     #[cfg(test)]
     pub(crate) fn woken(&self) -> bool {
         self.waker.0.pending.load(Ordering::Acquire)
+    }
+}
+
+/// Whether an ingest `now` into its pass stops: the budget is spent, or (rule 1) the input source, asked
+/// when [`INPUT_CHECK`] has passed since it was `checked` last, reports ready input.
+fn spent(
+    now: Duration,
+    budget: Duration,
+    checked: &mut Duration,
+    input: &mut Option<&mut InputReady>,
+) -> bool {
+    if now >= budget {
+        return true;
+    }
+    match input {
+        Some(ready) if now.saturating_sub(*checked) >= INPUT_CHECK => {
+            *checked = now;
+            ready()
+        }
+        _ => false,
     }
 }
 

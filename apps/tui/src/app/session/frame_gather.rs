@@ -457,17 +457,19 @@ pub(super) struct LspIngest<'a> {
 /// One pass's ingest (RFC-0038 slices 1-2): the scheduler visits every ingest lane round-robin, a slice at
 /// a time (256 bytes of a terminal's output, one language server message), within one budget shared by all
 /// of them (B2, B5). Under the `RUSE_SCHED=tick` kill-switch (and on every non-Unix target) each terminal
-/// drains within its own budget and every server's queued messages are taken in at once, as before.
+/// drains within its own budget and every server's queued messages are taken in at once, as before. `cut`
+/// says what else ends the pass's ingest in wake mode (RFC-0038's #2237 amendment); tick mode ignores it.
 pub(super) fn ingest_lanes(
     sched: &mut crate::sched::Scheduler,
     #[cfg(unix)] terminals: &mut HashMap<DocumentId, term_buffer::Terminal>,
     mut lsp: Option<LspIngest<'_>>,
+    cut: crate::sched::Cut,
 ) {
     use crate::sched::{LaneKey, Mode, Step};
     match sched.mode() {
         Mode::Wake => {
             let start = std::time::Instant::now();
-            sched.ingest(&mut || start.elapsed(), &mut |key| match key {
+            sched.ingest_cut(cut, &mut || start.elapsed(), &mut |key| match key {
                 #[cfg(unix)]
                 LaneKey::Pty(id) => terminals
                     .get_mut(&id)
@@ -504,11 +506,12 @@ impl Session {
     /// pending PTY output into the VT grids and the servers' messages (diagnostics + response dispatch),
     /// within the shared budget, so they paint this frame; deferred edits/refs are applied after render.
     /// Last, the worker pool's results (slice 3), in `seq` order.
-    fn ingest_pass(&mut self, doc: &ruse_core::DocumentSnapshot, rects: &[Rect]) {
+    pub(super) fn ingest_pass(&mut self, doc: &ruse_core::DocumentSnapshot, rects: &[Rect]) {
         #[cfg(unix)]
         resize_terminals(&mut self.terminals, &self.ed.ws, rects);
         #[cfg(not(unix))]
         let _ = rects;
+        let cut = self.take_cut();
         let mut pass = self.lsp.begin_pass(
             &self.ed.ws,
             &self.ed.files,
@@ -523,9 +526,9 @@ impl Session {
             status: &mut self.ed.status,
         };
         #[cfg(unix)]
-        ingest_lanes(&mut self.sched, &mut self.terminals, Some(lsp));
+        ingest_lanes(&mut self.sched, &mut self.terminals, Some(lsp), cut);
         #[cfg(not(unix))]
-        ingest_lanes(&mut self.sched, Some(lsp));
+        ingest_lanes(&mut self.sched, Some(lsp), cut);
         self.lsp
             .end_pass(&self.ed.ws, &self.ed.files, doc, pass, &mut self.sched);
         // After the lanes: the wake flag was cleared before them, so a result queued since wakes the loop

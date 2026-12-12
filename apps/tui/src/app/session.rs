@@ -310,6 +310,11 @@ pub(crate) struct Session {
     /// C-SCHEDULER (D-079, RFC-0038): the lanes of the background producers (each terminal's PTY reader and
     /// writer), the loop's wake-up and the per-pass ingest budget they share.
     pub(crate) sched: crate::sched::Scheduler,
+    /// The next ingest follows a typed key, so it feeds one step (rule 2 of RFC-0038's #2237 amendment,
+    /// `sched::Cut::one_step`): set by the event loop's key read for a typed key that is not a Release and
+    /// for a bracketed paste ([`Session::mark_typed`]), cleared by a replay that starts and taken by the
+    /// next painted pass's ingest.
+    typed_pass: bool,
     /// F-014: all app-side LSP orchestration (clients, diagnostics, hover/completion, request dispatch,
     /// deferred edit-applies) lives behind the coordinator; the loop just drives it (CAP-LSP-COORD).
     pub(crate) lsp: LspCoordinator,
@@ -498,6 +503,7 @@ impl Session {
             #[cfg(unix)]
             terminals: HashMap::new(),
             sched: crate::sched::Scheduler::new(crate::sched::Mode::from_env()),
+            typed_pass: false,
             lsp: LspCoordinator::new(cwd, trusted),
             normal_depth: 0,
             key_typed: false,

@@ -550,8 +550,9 @@ items:
     source:
       - design-requirements.md §5 Background Scheduler & Resource Control
     notes: 'D-079 (RFC-0038) slice 1 (#2216) gives each terminal PTY reader and writer a scheduler lane with a shared budget
-      and a Unix waker; the key-to-paint bench and the unregistered-thread gate land in #2226. Not met yet: the bench measures
-      key-to-paint p99 at 18-20 ms under a PTY flood, past D-079''s 16 ms re-evaluation trigger (#2237); slice 2 (#968) gives each
+      and a Unix waker; the key-to-paint bench and the unregistered-thread gate land in #2226. The bench measured key-to-paint
+      p99 at 18-20 ms under a PTY flood, past D-079''s 16 ms re-evaluation trigger; #2237 (D-079 amended) ends the ingest on
+      ready input and ingests one step in the pass after a typed key, so a key waits about two frames plus two steps; slice 2 (#968) gives each
       language server''s reader and writer a lane in the same budget and wakes the loop for them; slice 3 (#968) adds the
       one-worker pool, whose first job is the journal base hash; #2246 moves the LSP diagnostics conversion to it, so one
       10,000-diagnostic message costs under 1 us on the loop (was ~7 ms, past RFC-0038''s ~2 ms slice bound).'

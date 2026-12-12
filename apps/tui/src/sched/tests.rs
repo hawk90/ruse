@@ -92,6 +92,113 @@ fn three_flooding_lanes_spend_one_budget_per_pass() {
     }
 }
 
+/// One flooded pass under `cut`, on a clock that charges `slice` per fed slice: how many slices it fed.
+fn cut_pass(s: &mut Scheduler, cut: Cut, slice: Duration) -> usize {
+    let now = std::cell::Cell::new(Duration::ZERO);
+    let mut fed = 0;
+    s.ingest_cut(cut, &mut || now.get(), &mut |_| {
+        fed += 1;
+        now.set(now.get() + slice);
+        Step::Fed
+    });
+    fed
+}
+
+/// An input source that counts the times it is asked and answers `ready`.
+fn source(ready: bool) -> (InputReady, Arc<std::sync::atomic::AtomicUsize>) {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    let input: InputReady = Box::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+        ready
+    });
+    (input, asked)
+}
+
+/// A pass with rule 1 on and no typed key before it.
+const ON_INPUT: Cut = Cut {
+    one_step: false,
+    on_input: true,
+};
+
+/// #2237 rule 1 (RFC-0038 § Amendments, Tests): with input ready, an armed ingest ends after its first
+/// step, leaves the backlog for the next pass, and asks at most once per [`INPUT_CHECK`].
+#[test]
+fn ready_input_ends_an_armed_ingest_after_its_first_step() {
+    let (mut s, _pumps) = with_lanes(Mode::Wake, 3);
+    let (input, asked) = source(true);
+    s.arm(input);
+    assert_eq!(
+        cut_pass(&mut s, ON_INPUT, INPUT_CHECK),
+        1,
+        "one step, then the check"
+    );
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    assert_eq!(s.wait_hint([]), Some(Duration::ZERO), "output still queued");
+    assert!(s.woken(), "the next pass comes at once");
+    // Slices shorter than the check interval: the first check falls after 250 us of ingest.
+    assert_eq!(cut_pass(&mut s, ON_INPUT, SLICE), 3);
+
+    // With no input the pass runs to its budget, asking at most once per interval.
+    let (mut s, _pumps) = with_lanes(Mode::Wake, 3);
+    let (input, asked) = source(false);
+    s.arm(input);
+    assert_eq!(
+        cut_pass(&mut s, ON_INPUT, SLICE),
+        80,
+        "the 8 ms budget at 100 us a slice"
+    );
+    let asked = asked.load(Ordering::Relaxed);
+    let most = usize::try_from(BUDGET.as_micros() / INPUT_CHECK.as_micros()).unwrap();
+    assert!(asked > 0 && asked <= most, "asked {asked} times");
+}
+
+/// #2237 rule 2: the pass after a typed key feeds exactly one step, and leaves the rest for the next pass.
+#[test]
+fn a_typed_key_pass_feeds_one_step() {
+    let (mut s, _pumps) = with_lanes(Mode::Wake, 3);
+    let cut = Cut {
+        one_step: true,
+        on_input: false,
+    };
+    assert_eq!(
+        cut_pass(&mut s, cut, SLICE),
+        80,
+        "unarmed (headless): the rule does not apply"
+    );
+    s.arm(source(false).0);
+    assert_eq!(cut_pass(&mut s, cut, Duration::ZERO), 1);
+    assert_eq!(s.wait_hint([]), Some(Duration::ZERO), "output still queued");
+    assert_eq!(
+        cut_pass(&mut s, Cut::default(), SLICE),
+        80,
+        "the next pass: a full budget"
+    );
+}
+
+/// #2237: an unarmed scheduler (the headless session's, a bench's) never asks for input, and an armed one
+/// does not either while the caller clears `on_input` (a replay's painted pass, which keeps its budget).
+#[test]
+fn an_unarmed_or_replaying_ingest_never_polls_and_keeps_the_budget() {
+    let (mut s, _pumps) = with_lanes(Mode::Wake, 2);
+    let (input, asked) = source(true);
+    s.set_input_ready(input);
+    assert!(!s.polls_input());
+    assert_eq!(cut_pass(&mut s, ON_INPUT, SLICE), 80);
+    assert_eq!(asked.load(Ordering::Relaxed), 0, "unarmed: never asked");
+
+    let (input, asked) = source(true);
+    s.arm(input);
+    assert!(s.polls_input());
+    assert_eq!(cut_pass(&mut s, Cut::default(), SLICE), 80);
+    assert_eq!(asked.load(Ordering::Relaxed), 0, "replaying: never asked");
+
+    // The kill-switch never arms.
+    let (mut t, _pumps) = with_lanes(Mode::Tick, 1);
+    t.arm(source(true).0);
+    assert!(!t.polls_input());
+}
+
 /// Lanes with a little output each are all drained in one pass, from the cursor on, and the egress lanes
 /// are never visited.
 #[test]

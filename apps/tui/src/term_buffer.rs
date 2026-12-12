@@ -307,6 +307,21 @@ impl Terminal {
         self.send(&bytes);
     }
 
+    /// Replace the PTY's output with a channel the test feeds (the child's own output is dropped), so a
+    /// test controls exactly what the lane holds.
+    #[cfg(test)]
+    pub(crate) fn feed_from_test(&mut self) -> std::sync::mpsc::SyncSender<Vec<u8>> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        self.out = Output::new(rx);
+        tx
+    }
+
+    /// How many bytes of the chunk being fed are fed: [`DRAIN_SLICE`] a step (tests).
+    #[cfg(test)]
+    pub(crate) fn fed_of_chunk(&self) -> usize {
+        self.out.at
+    }
+
     /// [`Terminal::spawn`] on a pump no scheduler reads (tests).
     #[cfg(test)]
     pub(crate) fn spawn_detached(argv: &[&str], rows: u16, cols: u16) -> std::io::Result<Terminal> {
