@@ -43,7 +43,7 @@ digest still lists as not yet shipped.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0044](proposed/RFC-0044-incremental-didchange.md) | Incremental didChange: diff the last-sent text, queue ranged changes to a cap, build any full text off the loop | D-085 | D-085 is open (revision 2: Q1 the None/absent sync-kind divergence, Q4 the 1 MiB cap; Q2/Q3 answered); slice 1 #1020 in v0.2.14 | [lsp](../design/lsp.md), [scheduler](../design/scheduler.md) |
+| [RFC-0044](proposed/RFC-0044-incremental-didchange.md) | Incremental didChange: diff the last-sent text, queue ranged changes to a cap, build any full text off the loop | D-085 | D-085 is open (revision 3: Q1 the None/absent sync-kind divergence; Q2-Q4 answered); slice 1 #1020 in v0.2.14 | [lsp](../design/lsp.md), [scheduler](../design/scheduler.md) |
 
 RFC-0030/0031 and D-071/072 are reserved by unmerged drafts: RFC-0030 / D-071 (own tty input reader, #1118) and
 RFC-0031 / D-072 (colour depth and dumb terminals, #1011), on the local branches `rfc/1118-own-tty-input-reader` and

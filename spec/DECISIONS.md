@@ -1807,7 +1807,7 @@ related:
   2,159,629-byte frame and 2.0-4.6 ms on 2 MiB, and a 103 MB frame and 107-354 ms on 100 MB (measured under
   load, RFC-0044 § Premise); `sample` showed it on every key of `pty_lsp_writes` (#2070). The server's
   `textDocumentSync` is not read. D-080 Q6 gave #1020 its own design and ruled out the journal's change log.
-- **Proposed (RFC-0044 revision 2, open):**
+- **Proposed (RFC-0044 revision 3, open):**
   - **Source:**
     - Keep the last-sent server view per (document, client): the frame's `DocumentSnapshot` (an `Arc`; the
       render pass already takes it) and its `'endofline'` flag.
@@ -1815,15 +1815,21 @@ related:
       compare (0.07-0.09 ms at 2 MiB, about 5 ms at 100 MB).
     - Slice 2 bounds the compare with a core dirty-span hint, about 1 µs. The hint is a bounded ring of
       per-revision `(lo, suf)` bounds, recorded in O(1) per edit; it records no edits and carries no
-      positions, so D-080's trigger does not fire.
+      positions. Proposed: D-080's trigger does not fire; the maintainer is to confirm.
   - **Writer (amends D-079's "LSP out 32 MiB with `didChange` coalescing"):**
-    - Ranged changes queue in order, up to `min(full view, 1 MiB)` per document.
-    - Past that cap, every queued `didChange` for the document collapses into one deferred full item: an `Arc`
-      snapshot that the writer thread serializes when it takes the frame. Later changes replace its snapshot.
+    - Ranged changes queue in order, up to `min(full view, 1 MiB)` per document open generation. A queued
+      `didClose` or `didOpen` ends merging into earlier items. The cap is fixed, not scaled with the 32 MiB
+      lane (Q4, maintainer): it bounds the replay work per document (about 4,000 single-key frames), and a
+      full text of 1 MiB or less costs about the same to send. Revisit only if the counters show
+      `queued_cap` in practice.
+    - Past that cap, every queued `didChange` of the generation collapses into one deferred full item: an `Arc`
+      snapshot that the writer thread serializes when it takes the frame. The writer also scans that snapshot
+      for a lone `\r` before writing. Later changes replace its snapshot, and each replacement updates `sent`.
+      The item counts against the lane at the bytes it alone pins.
     - The main loop never builds a full `didChange`. A stalled-server probe built 0 full texts against
       today's 120.
-    - Before `initialize` answers, no `didChange` is sent; the first sync after the reply diffs from the
-      `didOpen` text.
+    - Before `initialize` answers, no `didChange` is sent; `end_pass` re-syncs in the pass the reply
+      arrives, diffing from the `didOpen` text.
   - **Encoding:** UTF-16, as every LSP mapping today; `positionEncoding` negotiation is a follow-up.
   - **The server's view:**
     - Diff the `'endofline'`-stripped views, and key the sync on (revision, eol).
@@ -1832,8 +1838,9 @@ related:
     - Send full text while the document holds a lone `\r`, or when the inserted bytes are at least half of
       the new view (a deletion goes ranged).
   - **Lifetime:**
-    - `sent` belongs to one (document, client instance) pair; replacing or retiring a client drops its
-      entries, so the next contact is a `didOpen`.
+    - `sent` belongs to one (document, client instance) pair. Entries are dropped only when a client is
+      removed or replaced; a new spawn bumps `client_gen`, and a stale generation means a `didOpen`.
+    - The sync is a no-op while the client does not answer (degraded or ended), so nothing is built for it.
     - It updates only when a frame was queued or held; a refusal or `Closed` ends sends as today.
     - It is dropped when the revision moves while the document is unfocused, and the refocus sends full text.
   - **Divergence (Q1):** None or absent `textDocumentSync` keeps full text in slice 1, unlike the LSP default
@@ -1842,8 +1849,8 @@ related:
   - **Evidence:** a proptest with an independent LSP position decoder; a scripted-server differential test,
     once Incremental and once Full; a stalled-server test counting full sends by reason; a client-lifetime
     test.
-- **Open questions:** Q1 the None/absent divergence (proposed: keep it, file parity); Q4 the fixed 1 MiB cap.
-  Q2 (half, on the sent bytes) and Q3 (the environment variable) were answered by the maintainer.
+- **Open questions:** Q1 the None/absent divergence (proposed: keep it, file parity). Q2 (half, on the sent
+  bytes), Q3 (the environment variable) and Q4 (the fixed cap) were answered by the maintainer.
 - **Rollout:** slice 1 #1020 (v0.2.14); slice 2 the 1D hint; slice 3 `positionEncoding`; slice 4 sync-kind and
   `openClose` parity (issues filed at acceptance).
 - **Re-evaluate if:** D-083's blocks land (compare blocks by pointer) or its slice 6 gives an edit source;

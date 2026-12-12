@@ -15,8 +15,8 @@ summary: >
   (4) the server's view: the `'endofline'` strip, the lossy UTF-8 decode and line breaks, snapped in both the
   old and the new text;
   (5) the lifetime of the held text.
-  It also adds a kill-switch and a stalled-server and differential test. Revision 2, after an independent
-  review.
+  It also adds a kill-switch and a stalled-server and differential test. Revision 3, after two independent
+  reviews.
 audience: [maintainers, contributors, llm-agents]
 status: proposed
 related:
@@ -37,7 +37,7 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed; D-085 is open. Revision 2, after an independent review
+- **Status:** proposed; D-085 is open. Revision 3, after two independent reviews
   ([§ Changes since review](#changes-since-review)).
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-12
@@ -68,8 +68,10 @@ runs only inside the span (under 1 µs), and no whole-text compare remains on th
 the cap, every queued change for the document collapses into one *deferred* full text: an `Arc` snapshot that
 the writer thread serializes when it takes the frame. So the main loop never builds a full `didChange`.
 
-**Before `initialize` answers,** changes are not sent at all. The first sync after the reply diffs from the
-`didOpen` text.
+**Before `initialize` answers,** changes are not sent at all. `end_pass` syncs again in the pass the reply
+arrives, diffing from the `didOpen` text.
+
+**A degraded or ended client** gets no sync at all: no text is built for it.
 
 **Full text is still sent when:**
 - the server declares Full, None or nothing (a recorded divergence, see Q1);
@@ -216,8 +218,13 @@ the latest text.
   equal `Arc` blocks compare by pointer, so the diff becomes O(blocks).
 
 **1D. A dirty-span hint (recommended, slice 2, combined with A).**
-- *How it works:* the core records per revision bump two integers. `lo` is the first changed byte. `suf` is
-  the number of trailing bytes left unchanged, which is `len_before - (pos + del)` for each edit of the list.
+- *How it works:* the core records two integers per revision bump. For an `EditList` (sorted, disjoint,
+  positions in the text before it), `lo` is the first edit's `pos`, and `suf = len_before - (last.pos +
+  last.del)`: the bytes after the last edit's end, which stay unchanged at the end of the text.
+- *Every revision bump records:* a fresh transaction, undo, redo, chronological moves (`g-`/`g+`), `U` and
+  `Document::reapply`. `Document::replacing` (`:e!`, reload, terminal snapshots) records "unknown". A bump with
+  no record is a bug the proptest catches: it compares the hint against the unbounded diff after random
+  undo/redo/`U` sequences.
 - *Storage:* a bounded ring per Document, for example 64 entries of `(Revision, lo, suf)`.
 - *Folding:* a consumer folds the entries newer than its base revision: `lo = min(lo_i)`, `suf = min(suf_i)`.
   This is valid because the bytes before `lo` and the last `suf` bytes are unchanged through every step. A
@@ -227,7 +234,7 @@ the latest text.
     under 1 µs at both sizes.
   - Memory: about 1.5 KiB per Document.
 - *Reversible:* yes. It is a plain-data core API (D-039 allows it). A works without it.
-- *D-080:* its trigger does **not** fire. The trigger is about an edit history to "rebase through edits". The
+- *D-080 (proposed; maintainer to confirm):* its trigger does not fire. The trigger is about an edit history to "rebase through edits". The
   hint records no edits and cannot carry a position; it only bounds where text may have changed. It does give,
   in O(k), the same prefix/suffix span D-080's `Rebase` computes by diff, so a later `Rebase` consumer could
   read it. That is a reuse the maintainer should confirm, not a dependency.
@@ -271,12 +278,22 @@ recommendation, withdrawn).**
 - The effect sustains itself and depends on the platform's pipe size.
 
 **2c. Ranged changes queue up to a cap; past it, collapse into one deferred full text (recommended).**
+- *Scope:* merging and the cap tally are scoped to one *open generation* of a URI. The generation runs from
+  a `didOpen` to its `didClose`, and each `didOpen` starts a new one. A queued `didClose` or `didOpen` for the
+  URI ends merging into any item queued before it. So a queue of [deferred full, `didClose`, `didOpen`] for one
+  URI is never rewritten across the close, and the reopened document's changes start a new tally behind the
+  `didOpen`.
 - *Rules:*
-  - Ranged frames for a document queue in order while their total stays within
+  - Ranged frames for a document generation queue in order while their total stays within
     `cap = min(full view bytes, 1 MiB)`.
-  - The next change past the cap removes every queued `didChange` for the document and queues one deferred
+  - The next change past the cap removes every queued `didChange` of that generation and queues one deferred
     full item (1a): an `Arc` snapshot, the eol flag and the version, serialized by the writer thread at pop.
-  - While a deferred full item is queued, further changes only replace its snapshot and version.
+  - While a deferred full item of the generation is queued, further changes replace its snapshot and version in
+    place. Each replacement also updates `sent` (R1 step 4).
+  - *Lone `\r` with deferred text:* the writer scans the snapshot for a lone `\r` at pop, before it writes,
+    and publishes the result through the item's shared flag (unknown, clear or set). `sent.lone_cr` reads
+    that flag. While it is unknown, the main loop treats it as set and sends full text, which only replaces
+    the still-queued item, so no full text is built on the loop.
 - *Why it is sound:*
   - A full text supersedes all earlier changes, and versions still rise.
   - A frame already popped was written in order.
@@ -285,25 +302,38 @@ recommendation, withdrawn).**
   - Main loop: never a full serialization.
   - Server: receives at most `cap` of ranged frames before one full text.
   - Memory per document: at most `cap` plus one pinned snapshot.
-  - Stall probe: 0 full texts, 2.9-3.5 ms on the main loop in all, 2.2 MB sent (the `didOpen` plus 120 ranged
-    frames).
+  - Stall probe, 120 keys: 0 full texts, 2.9-5.8 ms on the main loop in all, 2.2 MB sent (the `didOpen` plus
+    120 ranged frames).
+  - Collapse path (cap lowered to 16 KiB, 5,000 keys at 1 ms, 400 ms stall): 191 keys chose full and only
+    replaced the queued item; 1 full text was built, on the writer, and 0 on the loop. The main loop spent
+    142.5 ms in all, 0.03 ms a key, at load average 247. The server received 5.5 MB in 4,744 messages.
   - A variant with 2b's trigger plus deferred full text built 1 full text on the writer and sent 4.3 MB.
-- *D-079:* its coalescing line is amended (D-085). The lane's 32 MiB bound counts a deferred item at its view
-  size.
-- *Nit (pre-existing, widened):* a full `didChange` moved to the back of the queue passes requests already
-  queued behind the frames it replaced. Replies are revision-guarded (D-080 `Exact`), so a reply computed
-  against the newer text is judged against the version it was sent with. 2c moves a full frame only past the
-  cap.
+- *D-079:* its coalescing line is amended (D-085). The lane's 32 MiB bound counts a deferred item at the bytes
+  it alone pins. That is 0 while `sent` or the Document holds the same snapshot, and the view size only for a
+  revision nothing else holds. Counting the view size always would refuse a collapse on a file over 32 MiB
+  whenever anything else is queued, and the client would degrade.
+- *Request order:* a full `didChange` collapsed to the back of the queue passes requests already queued
+  behind the frames it replaced, which was already true of today's coalescing. 2c's in-place replacement also
+  puts newer text ahead of requests queued after the item. Both are harmless for edits and positions: every
+  request carries the revision last synced when it was sent, and edit-producing replies are `Exact` (D-080),
+  so a reply computed on newer text is dropped. A hover (`Show`) may show a reply computed on the newer text;
+  that is its declared lag.
 
 **Before `initialize`.**
 - **2b-i: full text, as today.** The pending list holds `didOpen` plus at most one full `didChange`. Each key
   during the server's startup builds a full text on the main loop (2.0-4.6 ms at 2 MiB). For rust-analyzer
   startup takes seconds, so that is hundreds of keys.
 - **2b-ii: skip, then diff (recommended).** While `!ready`, `sync_focused` sends no `didChange` and leaves
-  `last_rev` alone. After the reply, the next pass finds `last_rev != revision` and diffs from the `didOpen`
-  text kept as `sent`. `become_ready` flushes the pending `didOpen` first (`client.rs:310-319`), so order
-  holds. This needs no deferred queue and saves every full build during startup. It pins the `didOpen` text
-  until the reply (§ R5).
+  `last_rev` alone. `become_ready` flushes the pending `didOpen` first (`client.rs:310-319`), so order holds.
+  This needs no deferred queue and saves every full build during startup. It pins the `didOpen` text until the
+  reply (§ R5).
+  - *The re-sync after the reply:* `become_ready` runs in the ingest (`client.rs:300`, through `take_one`),
+    after `sync_focused` in the same pass (`sync_poll.rs:109-110`). The loop then blocks with no timer
+    (`event_loop.rs:682-693`, `frame.rs:643-654`), so without help the server would stay on the `didOpen`
+    text until the next key or message.
+  - *Fix:* `end_pass` syncs the focused document again when a client became ready during the pass. It
+    already holds the frame's snapshot. The alternative, `wake_ms()` returning `Some(0)` while a ready client
+    has an unsynced focused document, costs one more pass.
 
 ### Decision 3: position encoding
 
@@ -363,11 +393,18 @@ yet"). Retiring one (`sync_poll.rs:147-172`) leaves the `lsp_docs` entries in pl
 would diff against a text the new server never saw. Rejected.
 
 **5b. `sent` belongs to one (document, client instance) pair (recommended).**
-- The entry records the server key and a per-spawn client generation.
-- Replacing or retiring a client drops every entry it owns, so the next contact is a `didOpen`.
+- The entry records the server key and the client generation it was opened with. Every spawn bumps
+  `client_gen`; an entry with a stale generation means `didOpen` to the new client.
+- Entries are dropped only when a client is removed from `lsp` or replaced. `retire` keeps the client in the
+  map (`sync_poll.rs:155-160`), and the ingest retires a client that cannot answer on every pass once its lane
+  is dry (`:207-229`). If retiring dropped the entries, `sync_focused` would rebuild a full `didOpen` on the
+  loop every pass, only for `send` to refuse it.
+- While `!client.answers()` (degraded or ended, `client.rs:210-212`), the sync is a no-op: no `didOpen`, no
+  `didChange`, no text built.
 - `forget_buffer` drops the document's entry (as today).
-- `sent` is updated only when the frame was queued (`Sent::Queued`) or held pending. A refusal (`Full`, the
-  degrade) or `Closed` ends sends to that client, as today, and leaves `sent` untouched.
+- `sent` is updated when the frame was queued (`Sent::Queued`), held pending, or merged into a queued
+  deferred item by a snapshot replacement. A refusal (`Full`, the degrade) or `Closed` leaves it untouched, and
+  `answers()` then turns false, so nothing more is sent.
 
 ## Summary table
 
@@ -417,7 +454,8 @@ The `lsp_docs` entry gains `server` (the key), `client_gen` and `sent: Option<Se
 toggling `'endofline'` alone sends nothing until the next edit; keying on both fixes that pre-existing gap.
 
 On a change:
-1. If `!client.ready()`, send nothing and keep `last_rev` (2b-ii).
+1. If `!client.answers()`, do nothing (Decision 5). If `!client.ready()`, send nothing and keep `last_rev`
+   (2b-ii); `end_pass` re-syncs once the client becomes ready.
 2. Choose full text if any of these holds:
    - the kind is not Incremental;
    - the kill-switch is set;
@@ -426,7 +464,8 @@ On a change:
 3. Otherwise compute the span (R2). Use full text if the span's **inserted bytes** (`new_end - a` in the new
    view) are at least half the new view's bytes. That is the single size metric; a pure deletion, including
    deleting everything, has zero inserted bytes and goes ranged.
-4. Hand the change to the client (R3). On `Queued` or held, set `sent` to the frame's snapshot.
+4. Hand the change to the client (R3). Set `sent` to the frame's snapshot when the change was queued, held
+   pending, or merged into a queued deferred item (a snapshot replacement); not on a refusal.
 
 ### R2. The span
 
@@ -453,7 +492,11 @@ sent in order, and within a frame trivially.
   recorded divergence).
 - `LspClient::did_change` takes `Change::{Full(snapshot, eol), Range { start, end, text }}` and returns whether
   it was queued. JSON is built in `protocol.rs`; a `Full` change is serialized by the writer thread.
-- Queue items carry their document URI and size. A per-document tally answers 2c's cap.
+- Queue items carry their document URI, its open generation and their size. A deferred item's size is the
+  bytes it alone pins (§ Decision 2c). A per-(URI, generation) tally answers 2c's cap. A queued `didClose` or
+  `didOpen` closes the generation for merging.
+- A deferred item carries a shared lone-`\r` flag (unknown, clear, set) that the writer sets at pop, before it
+  writes the frame.
 
 ### R4. Tests
 
@@ -476,8 +519,13 @@ sent in order, and within a frame trivially.
 - **Writer:**
   - ranged frames are kept in order up to the cap;
   - the change past the cap collapses to one deferred full item, built from the newest snapshot;
-  - a deferred item is replaced, not duplicated;
-  - other documents' frames are untouched.
+  - a deferred item is replaced, not duplicated, and each replacement updates `sent`;
+  - other documents' frames are untouched;
+  - a queue of [deferred full, `didClose`, `didOpen`] for one URI: a later change is queued after the
+    `didOpen` in a new tally and never rewrites the item before the close;
+  - a deferred item's lone-`\r` flag is published as set or clear at pop, before its bytes are written;
+  - a deferred item that only re-holds a pinned snapshot counts 0 bytes against the lane bound, so a
+    collapse on a file over 32 MiB is accepted while other frames are queued.
 - **Stalled server:** a fake server stops reading after the `didOpen` while keys arrive. Count full sends by
   reason (`queued_cap`) and assert none were built on the main loop and the server's copy matches once it reads
   again.
@@ -487,11 +535,14 @@ sent in order, and within a frame trivially.
     landed first;
   - it runs once announcing Incremental and once Full; the Full server must receive only full text.
 - **Client lifetime:**
-  - retiring a client (server exit) and spawning another for the same key (test-only, as #963 would) makes the
-    next contact a `didOpen`;
+  - a degraded client and an ended client: over several passes with edits, neither a `didOpen` nor a
+    `didChange` is built (count the text builds, not only the sends);
+  - replacing a client (test-only spawn of a new generation for the same key, as #963 would) makes the next
+    contact a `didOpen` to the new client;
   - a refused frame leaves `sent` unchanged.
-- **Startup:** while the reply is withheld, keys send no `didChange`. After the reply, one ranged change
-  arrives, relative to the `didOpen` text.
+- **Startup:** while the reply is withheld, keys send no `didChange`. The reply then arrives with no
+  further key or message, and one ranged change, relative to the `didOpen` text, must still reach the server
+  (the `end_pass` re-sync).
 - **Existing tests are unchanged.** `pty_lsp_writes` and `client.rs`' coalescing tests run against a server
   announcing `{}`, which keeps full text under Q1.
 
@@ -532,7 +583,7 @@ client-side, and the writer rule (2c) moves to the transport's outgoing queue un
 | A span bug | Server copy diverges silently | Proptest, differential test; kill-switch; any full send resynchronizes |
 | A server mis-applies ranged changes | Wrong diagnostics | `RUSE_LSP_SYNC=full`; a per-server key is a follow-up |
 | Server stops reading | Ranged frames up to the cap, then one deferred full item | It reads again; or the lane bound degrades as today (D-079) |
-| Client retired | Its entries are dropped | A later client (none today) starts with `didOpen` |
+| Client degraded or ended | The sync is a no-op; entries are kept while it stays in the map | A replacement (none today, #963) has a new generation and starts with `didOpen` |
 | Lone `\r` | Full sends while present | None needed |
 
 ## Security impact
@@ -618,10 +669,35 @@ complementary: a debounced sync diffs across several revisions and sends one cha
    against the new view). An empty insertion goes ranged.
 3. **Kill-switch.** Answered by the maintainer: the environment variable `RUSE_LSP_SYNC=full` for one release,
    as `RUSE_SCHED=tick`. A per-server config key is a follow-up if a server misbehaves.
-4. **2c's fixed cap** (1 MiB): about 4,000 single-key frames. Is it the right ceiling, or should it scale with
-   the lane bound?
+4. **2c's cap.** Answered by the maintainer: fixed at `min(full view, 1 MiB)`, not scaled with the 32 MiB lane
+   bound. The cap bounds the replay work per document (about 4,000 single-key frames), and a full text of
+   1 MiB or less costs about the same to send. Revisit only if the counters show `queued_cap` in practice.
 
 ## Changes since review
+
+Revision 3 answers the second review of revision 2 (`173a8f0d`), which confirmed the direction, the stall
+probe, the ordering, the versions and the snapshot claims.
+1. **Dead or degraded clients:** Decision 5 no longer drops entries on `retire`, which runs every pass for a
+   client that cannot answer. Entries go only when a client is removed or replaced (a new `client_gen`). The
+   sync is a no-op while `!client.answers()`. Added a test that neither `didOpen` nor `didChange` is built.
+2. **2c across a close:** merging and the cap tally are scoped to a URI's open generation, and a queued
+   `didClose` or `didOpen` ends merging into earlier items. Added a writer test for [deferred full,
+   `didClose`, `didOpen`].
+3. **Lone `\r` with deferred text:** the writer scans at pop, before writing, and publishes the flag through
+   the item; the loop reads "unknown" as set. `sent` also updates on each snapshot replacement (R1 step 4).
+4. **Startup re-sync:** `end_pass` syncs again when a client became ready during the pass, so the change
+   reaches the server with no further key. The Startup test asserts it.
+
+Nits taken:
+- The collapse path is measured (cap lowered to 16 KiB, 5,000 keys), and the probe now parses frames, so a
+  `Content-Length` header split across reads counts once.
+- The request-reordering note covers in-place replacement and hover's `Show`.
+- A deferred item counts against the lane at the bytes it alone pins.
+- 1D records on every revision-bumping path, with the fold formula.
+- D-080's trigger is "proposed; maintainer to confirm".
+- Q4 is answered.
+
+### Revision 2
 
 Revision 2 answers the independent review of revision 1 (`55babf62`). The review confirmed the premise, the
 diff equivalence and the lossy whole-line claim.
@@ -676,11 +752,15 @@ fn diff_chunked(old: &[u8], new: &[u8]) -> (usize, usize, usize) {
 // Text: `    fn frobnicate(&mut self, x: usize) -> Option<"str"> { self.map.get(&x).cloned() } // héllo 🦀`
 // repeated to 2 MiB and to 100 MB; one `x` inserted at the middle and 10 bytes from the end.
 //
-// Stall probe: a real `std::io::pipe`; the server thread sleeps 400 ms, then reads, pausing 4 ms per MiB.
-// The 2 MiB didOpen frame is queued first; then 120 keys at 16 ms. Per rule: the full texts chosen, built
-// on the main loop or on the writer, the main loop's total, and the bytes the server received.
-//   today: 120 full, 120 on the loop, 1,155.6 ms, 209.5 MB
-//   2b eager: 16 full, 16 on the loop, 80.0 ms, 4.3 MB
-//   2b + deferred full: 21 chosen, 0 on the loop, 1 on the writer, 2.9 ms, 4.3 MB
-//   2c (cap min(full, 1 MiB)) + deferred full: 0 full, 3.5 ms, 2.2 MB
+// Stall probe: a real `std::io::pipe`; the server thread sleeps 400 ms, then reads, pausing 4 ms per MiB,
+// and parses Content-Length frames (a header split across reads counts once). The 2 MiB didOpen frame is
+// queued first; then 120 keys at 16 ms. Per rule: the full texts chosen, built on the main loop or on the
+// writer, the main loop's total, the bytes and messages the server received. Two runs, rev 2 / rev 3:
+//   today: 120 full, 120 on the loop, 1,155.6 / 667.5 ms, 209.5 / 226.8 MB (105 messages)
+//   2b eager: 16 / 17 full, all on the loop, 80.0 / 78.1 ms, 4.3 MB
+//   2b + deferred full: 21 / 20 chosen, 0 on the loop, 1 on the writer, 2.9 / 3.2 ms, 4.3 MB
+//   2c (cap min(full, 1 MiB)) + deferred full: 0 full, 3.5 / 5.8 ms, 2.2 MB in 121 messages
+//   2c collapse path (cap 16 KiB, 5,000 keys at 1 ms): 191 chosen full (each only replaced the queued item),
+//     1 built on the writer, 0 on the loop; 142.5 ms on the loop in all (load average 247); 5.5 MB in 4,744
+//     messages
 ```
