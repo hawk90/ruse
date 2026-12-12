@@ -334,8 +334,8 @@ fn replay(args: &[String]) -> ExitCode {
                 let _ = io::stdout().write_all(&image);
                 ExitCode::SUCCESS
             }
-            Err(e) => {
-                eprintln!("ruse: {e}");
+            Err(u) => {
+                eprintln!("ruse: {}", crate::persist::fenc::e513(u));
                 ExitCode::FAILURE
             }
         },

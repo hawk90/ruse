@@ -9,15 +9,14 @@ use crate::persist;
 /// The bytes a write of `buffer` puts on disk for a file read as `fmt`: the final newline a buffer with
 /// `'endofline'` (or `:set fixeol`) always gets (#1107), then the file's BOM and line endings (F-008 #2).
 /// `ruse --replay` prints the same image of the replayed buffer, so it equals what `:w` wrote (#690). A
-/// character the file's encoding cannot hold is `E513` (RFC-0025 §4.1).
+/// character the file's encoding cannot hold is the [`persist::codec::Unencodable`] that `E513` reports
+/// (RFC-0025 §4.1).
 pub(crate) fn disk_image(
     fmt: persist::encoding::FileFormat,
     buffer: &[u8],
     w: &crate::app::write_opts::WriteOptions,
-) -> Result<Vec<u8>, String> {
-    w.encode(buffer, fmt)
-        .map(|e| e.disk)
-        .map_err(persist::fenc::e513)
+) -> Result<Vec<u8>, persist::codec::Unencodable> {
+    w.encode(buffer, fmt).map(|e| e.disk)
 }
 
 /// Returns whether the focused buffer reached disk.
