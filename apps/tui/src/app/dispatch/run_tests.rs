@@ -293,6 +293,39 @@ fn ex_substitute_count_only_reports_without_mutating() {
     );
 }
 
+/// #2156: a `:s///n` that counts a match sets `'[`/`']` to the starts of the range's first and last
+/// lines, as nvim's `do_sub` does for a count (nvim v0.13.0: `:2,3s/a//n` on `a a\na\na` gives 2/3,
+/// `:1,4s/a//n` puts `']` on line 4 though it has no match). The cursor stays; a count that finds
+/// nothing leaves the marks.
+#[test]
+fn ex_substitute_count_only_sets_change_marks() {
+    let src = "a a\n  a\na\nb\n";
+    let mut ws = Workspace::new(src.as_bytes().to_vec());
+    let marks = |ws: &Workspace| {
+        let v = &ws.focused().view;
+        (
+            v.change_mark_start().map(|p| p.0),
+            v.change_mark_end().map(|p| p.0),
+        )
+    };
+    ws.place_focused_cursor(BytePos(10)); // line 4
+    let (status, _) = ex_run(&mut ws, "2,3s/a//n");
+    assert_eq!(status, "2 matches on 2 lines");
+    assert_eq!(marks(&ws), (Some(4), Some(8)), "'[ 2,0 and '] 3,0");
+    assert_eq!(ws.focused().view.cursor().0, 10, "the cursor stays");
+
+    let (status, _) = ex_run(&mut ws, "1,4s/a//n");
+    assert_eq!(status, "3 matches on 3 lines");
+    assert_eq!(marks(&ws), (Some(0), Some(10)), "'] on line 4, unmatched");
+
+    ex_run(&mut ws, "2s/a//n");
+    assert_eq!(marks(&ws), (Some(4), Some(4)), "one line: both on it");
+
+    let (status, _) = ex_run(&mut ws, "1,3s/z//n");
+    assert_eq!(status, "E486: Pattern not found: z");
+    assert_eq!(marks(&ws), (Some(4), Some(4)), "no match keeps the marks");
+}
+
 /// Whether `program` resolves on PATH — skip a shell-dependent filter test when the tool is absent.
 #[cfg(unix)]
 fn has_program(program: &str) -> bool {
