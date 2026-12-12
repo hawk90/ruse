@@ -1801,38 +1801,54 @@ related:
   D-080, D-082, RFC-0038, RFC-0039, RFC-0003, F-008, F-017, DEP-WATCH, CAP-WATCHER, XPLAT-005, PERSIST-001, INV-SCHED-1,
   INV-FAIL-BOUNDED, INV-CAP-DEGRADE, ID-003, #1012, #1496, #668, #2204, #2217, #2219, #2220, #2225.
 
-## D-085 — Incremental didChange: diff the last-sent text, ranged only when nothing is queued, full text on any doubt · open
+## D-085 — Incremental didChange: diff the last-sent text, queue ranged changes to a cap, build any full text off the loop · open
 - **Context:** #1020. Each revision of the focused buffer goes to its server as the whole text, built and
   serialized on the main loop (`sync_poll.rs:323`, `protocol.rs:133`). A one-character edit costs a
   2,159,629-byte frame and 2.0-4.6 ms on 2 MiB, and a 103 MB frame and 107-354 ms on 100 MB (measured under
   load, RFC-0044 § Premise); `sample` showed it on every key of `pty_lsp_writes` (#2070). The server's
   `textDocumentSync` is not read. D-080 Q6 gave #1020 its own design and ruled out the journal's change log.
-- **Proposed (RFC-0044, open):**
-  - **Source:** the coordinator keeps, per open document, the last-sent server view: the `DocumentSnapshot`
-    (an `Arc`, no copy) and its `'endofline'` flag. It sends the single common-prefix/suffix span between that
-    view and the current one, found by a 4 KiB-chunk compare (0.07-0.09 ms at 2 MiB, about 5 ms at 100 MB),
-    as one ranged change. The same span function serves the tree-sitter cache's `input_edit`. No core edit
-    history is added (D-080's trigger does not fire), and there is no core API, persisted state or crate.
-  - **Writer (amends D-079's "LSP out 32 MiB with `didChange` coalescing"):** a ranged change is sent only
-    when no `didChange` for its document is queued (in the writer or before `initialize`); otherwise full text
-    is sent, and a full-text `didChange` removes every queued `didChange` for its document. Full text before
-    `initialize` answers. The 32 MiB bound and one full copy per document are unchanged.
-  - **Encoding:** UTF-16, as every LSP mapping today; `positionEncoding` negotiation is a follow-up issue.
-  - **The server's view:** diff the `'endofline'`-stripped views. Snap the span to UTF-8 boundaries and out
-    of `\r\n`, and widen it to whole lines around an ill-formed sequence (lossy-stable). Send full text while
-    the document holds a lone `\r`, when the span is at least half the text, when the server declares Full,
-    absent or None (unchanged, Q1), and under the `RUSE_LSP_SYNC=full` kill-switch (one release).
-    `didOpen` stays full.
-  - **Evidence:** a proptest that applies each change with an independent LSP position decoder, and a
-    scripted-server differential test, once Incremental and once Full.
-- **Open questions:** Q1 absent or `None` sync kind (keep full text, or send nothing as nvim and the LSP default
-  do); Q2 the size threshold; Q3 the kill-switch (an environment variable or a config key).
-- **Rollout:** slice 1 #1020 (v0.2.14); slice 2 `positionEncoding` negotiation (a follow-up issue, next
-  milestone).
-- **Re-evaluate if:** D-083's blocks land (compare blocks by pointer) or its slice 6 gives an edit source
-  (switch to edits); the diff passes ~1 ms a frame on a normal file, or a large-file goal is set; D-080
-  adopts rebase-through-edits (share that history); a server misbehaves under ranged sync; #1021's debounce
-  or a remote LSP changes where changes are built.
+- **Proposed (RFC-0044 revision 2, open):**
+  - **Source:**
+    - Keep the last-sent server view per (document, client): the frame's `DocumentSnapshot` (an `Arc`; the
+      render pass already takes it) and its `'endofline'` flag.
+    - Send the single common-prefix/suffix span between that view and the current one, found by a 4 KiB-chunk
+      compare (0.07-0.09 ms at 2 MiB, about 5 ms at 100 MB).
+    - Slice 2 bounds the compare with a core dirty-span hint, about 1 µs. The hint is a bounded ring of
+      per-revision `(lo, suf)` bounds, recorded in O(1) per edit; it records no edits and carries no
+      positions, so D-080's trigger does not fire.
+  - **Writer (amends D-079's "LSP out 32 MiB with `didChange` coalescing"):**
+    - Ranged changes queue in order, up to `min(full view, 1 MiB)` per document.
+    - Past that cap, every queued `didChange` for the document collapses into one deferred full item: an `Arc`
+      snapshot that the writer thread serializes when it takes the frame. Later changes replace its snapshot.
+    - The main loop never builds a full `didChange`. A stalled-server probe built 0 full texts against
+      today's 120.
+    - Before `initialize` answers, no `didChange` is sent; the first sync after the reply diffs from the
+      `didOpen` text.
+  - **Encoding:** UTF-16, as every LSP mapping today; `positionEncoding` negotiation is a follow-up.
+  - **The server's view:**
+    - Diff the `'endofline'`-stripped views, and key the sync on (revision, eol).
+    - Snap the span in both the old and the new view to `utf8_chunks` units and out of `\r\n` pairs.
+    - Widen it to whole lines where either view has an ill-formed subpart.
+    - Send full text while the document holds a lone `\r`, or when the inserted bytes are at least half of
+      the new view (a deletion goes ranged).
+  - **Lifetime:**
+    - `sent` belongs to one (document, client instance) pair; replacing or retiring a client drops its
+      entries, so the next contact is a `didOpen`.
+    - It updates only when a frame was queued or held; a refusal or `Closed` ends sends as today.
+    - It is dropped when the revision moves while the document is unfocused, and the refocus sends full text.
+  - **Divergence (Q1):** None or absent `textDocumentSync` keeps full text in slice 1, unlike the LSP default
+    and nvim (no `didChange`; `openClose` gates `didOpen`/`didClose`). A parity follow-up covers both.
+  - **Kill-switch:** `RUSE_LSP_SYNC=full` for one release. `didOpen` stays full.
+  - **Evidence:** a proptest with an independent LSP position decoder; a scripted-server differential test,
+    once Incremental and once Full; a stalled-server test counting full sends by reason; a client-lifetime
+    test.
+- **Open questions:** Q1 the None/absent divergence (proposed: keep it, file parity); Q4 the fixed 1 MiB cap.
+  Q2 (half, on the sent bytes) and Q3 (the environment variable) were answered by the maintainer.
+- **Rollout:** slice 1 #1020 (v0.2.14); slice 2 the 1D hint; slice 3 `positionEncoding`; slice 4 sync-kind and
+  `openClose` parity (issues filed at acceptance).
+- **Re-evaluate if:** D-083's blocks land (compare blocks by pointer) or its slice 6 gives an edit source;
+  D-080 adopts rebase-through-edits; a server misbehaves under ranged sync; #1021's debounce, #963's restart
+  or a remote LSP changes where or for which client changes are built.
 - Refs: [RFC-0044](../docs/rfc/proposed/RFC-0044-incremental-didchange.md), D-079, D-080, D-083, D-039,
   D-058, RFC-0038, RFC-0039, RFC-0042, F-014, INV-FAIL-BOUNDED, INV-QUERY-SNAPSHOT, INV-TRUST-1, #1020, #783,
-  #1015, #1021, #911, #2070.
+  #1015, #1021, #911, #963, #2070.
