@@ -777,6 +777,7 @@ mod tests {
     /// #773: after a server's EOF with its exit unseen, the loop looks again at [`EXIT_POLL`] first, then
     /// as far off as the time since the EOF, and not at all once [`EXIT_GRACE`] has passed or the exit
     /// was seen. The EOF time is set, never waited for. The server ends on EOF on its stdin (#2311).
+    #[cfg(unix)]
     #[test]
     fn the_exit_poll_backs_off_and_ends_with_the_grace() {
         let mut cat = Command::new("sh");
