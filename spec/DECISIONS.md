@@ -1969,14 +1969,14 @@ related:
   D-058, RFC-0038, RFC-0039, RFC-0042, F-014, INV-FAIL-BOUNDED, INV-QUERY-SNAPSHOT, INV-TRUST-1, #1020, #783,
   #1015, #1021, #911, #963, #2070, #2307, #2308, #2309.
 
-## D-086 — One language server per kind; each opened file's project root is added to it as a workspace folder · open
+## D-086 — One language server per kind; each opened file's project root is added to it as a workspace folder · decided (design)
 - **Context:** #2006, #2313. Every server is keyed by its kind and started with the working directory as
   `rootUri` (`lsp_coordinator.rs:350`, `sync_poll.rs:789`, `protocol.rs:104-116`), with no workspace folders.
   Measured against rust-analyzer stable (RFC-0045 § Evidence), a crate two levels below the working directory
   with no `Cargo.toml` above it gets no diagnostics, hover or definition. The subdirectory and one-level
   layouts work, and a registry file works on the wire but is refused by ruse's own trust filter (#1933). The
   same server serves the deep crate fully once `didChangeWorkspaceFolders` adds its root.
-- **Proposed (RFC-0045 revision 4, open):**
+- **Decision (RFC-0045 revision 4):**
   - **One server per kind, as today.** Revision 2's server per (kind, root) (`ServerId`, slots, cap, notice) is
     dropped: no measured case needs a second process, which costs about 0.5 GiB for rust-analyzer (measured).
   - **Folders:** `initialize` sends `rootUri` from the canonical working directory (closing #2313 there),
@@ -2005,15 +2005,15 @@ related:
   - **Divergence from nvim, recorded:** lspconfig's per-root `root_dir` starts a client per root, and nvim adds
     folders only on an explicit `add_workspace_folder`. ruse adds them automatically to one server.
   - **#963:** its restart state stays per kind; this decision does not block it.
-- **Open questions:** Q1 whether a library file may pass the #1933 trust filter (recommended: yes, to the
-  running server only); Q2 whether a file under another trusted root gets its root added (recommended: yes;
-  rejecting it limits adds to files under the working directory).
+- **Decided by the maintainer (2026-12-13):** Q1 yes: a library file passes the #1933 trust filter, to the
+  kind's running server only. Q2 yes: a file under another trusted root gets its root added as a folder.
+  RFC-0045 accepted.
 - **Rollout:** slice 1 folders, the walk, rust-analyzer adds, the moved-document check and the kill-switch,
-  #2006 (v0.2.14; #2006 stays open for the other kinds); slice 2 library routing (an issue filed at
-  acceptance, v0.2.14).
+  #2006 (v0.2.14; #2006 stays open for the other kinds); slice 2 library routing, #2329
+  (v0.2.14).
 - **Re-evaluate if:** #1010 lands per-root trust and revoke (a per-root server may be needed); a server
   mishandles folder adds, or folder lists grow large (add removal or a per-server key); the config-driven
   server registry lands; C-AGENT brings remote LSP.
-- Refs: [RFC-0045](../docs/rfc/proposed/RFC-0045-language-server-workspace-folders.md), D-058, D-039, D-085,
+- Refs: [RFC-0045](../docs/rfc/accepted/RFC-0045-language-server-workspace-folders.md), D-058, D-039, D-085,
   D-034, RFC-0044, F-014, INV-TRUST-1, INV-FAIL-BOUNDED, INV-REMOTE-FIRST, XPLAT-002, TRUST-002, DEP-TOML,
   #2006, #2313, #963, #1010, #1933, #2005.

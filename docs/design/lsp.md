@@ -158,7 +158,7 @@ buffer is handed to a server (spawn, `didOpen`, `didChange`), its canonical path
 root — the working directory, or one of the user's `workspace.trusted_roots` / `RUSE_TRUSTED_WORKSPACES`
 roots (`trust::file_in_roots`; a file not created yet is placed by its parent directory, and a symbolic link
 that cannot be resolved is in no root). The working
-directory must still be trusted as well, since every server is started with it as `rootUri` (RFC-0045, proposed,
+directory must still be trusted as well, since every server is started with it as `rootUri` (RFC-0045, accepted,
 adds each opened file's project root to that server as a workspace folder, #2006). A file outside
 every trusted root gets a one-time "file outside the trusted workspace" notice per buffer, LSP commands on it
 say the same, and no server sees it until its root is listed. The check is cached per buffer and path and

@@ -18,9 +18,9 @@ summary: >
   (5) `RUSE_LSP_ROOT=cwd` returns to today's behaviour except three fixes that stay (canonical `rootUri`,
   reopen on a URI change, process cwd).
   Revision 3 drops revision 2's server per (kind, root), whose ServerId, slots and cap no measured case needs.
-  Open until the maintainer decides Q1-Q2 (D-086).
+  Accepted 2026-12-13 by the maintainer, Q1 and Q2 decided yes (D-086).
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../design/lsp.md
   - ../../design/view-window-workspace.md
@@ -37,9 +37,9 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed, revision 4. Revision 3 narrowed the scope to the cases the maintainer measured;
+- **Status:** accepted 2026-12-13 by the maintainer (Q1: yes, Q2: yes), revision 4. Revision 3 narrowed the scope to the cases the maintainer measured;
   revision 4 answers its review ([§ Changes since review](#changes-since-review)).
-  D-086 is open until the maintainer decides Q1-Q2.
+  D-086 is decided.
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-13
 - **Decision link:** [D-086](../../../spec/DECISIONS.md) (open).
@@ -458,7 +458,7 @@ blocks #963; #963's own comment about request-id collisions across a restart is 
 | # | Issue | Milestone | Content | Acceptance and tests | Spec, doc and DR updates |
 | --- | --- | --- | --- | --- | --- |
 | 1 | #2006 | v0.2.14 | R1, R2, R4: canonical `rootUri`; `workspaceFolders` in `initialize` (the working directory, plus the spawning file's root for rust-analyzer); the capability declared and the server's read; the folder list on `LspClient` and `workspace/workspaceFolders` answered by `take_one`; process cwd = `LspCoordinator.cwd`; the walk with its probe, marker table and Cargo step; **folder adds for rust-analyzer only**, before `didOpen`, with `Held::Folder` before `initialize`; the (kind, URI) check with `didClose`/`didOpen` on a changed URI; the kill-switch | **Walk unit tests on a fake probe:** each kind's groups and order; nearest within a group; `.git` as a directory and a file; a marker above the bound ignored; fallback to the bound; Cargo: a member gets its workspace root, the first non-excluding ancestor wins, `members` unchecked, `exclude` as a path prefix, a literal member overriding it, an implicit member, `package.workspace`, a bad or oversized manifest. **Coordinator tests with a fake server:** `initialize` carries the canonical `rootUri` and folder under a symlinked working directory (#2313); a spawn triggered by a case-A file puts its root in `initialize`; a later case-A file sends one `didChangeWorkspaceFolders` before its `didOpen`; a second file of the same project sends none; a file whose root is the working directory sends none; a pyright or clangd server with change support gets no add; a server without `changeNotifications` gets no add; an add before `initialize` answers is held as `Held::Folder`, survives a `didClose` of another document, and is sent in order; `workspace/workspaceFolders` returns the list (and `null` under the kill-switch); `:saveas` sends `didClose` then `didOpen` with the new URI, adding a new root first; `:cd` sends nothing; `:untrust`/`:trust` resets the list; `RUSE_LSP_ROOT=cwd` sends no folders. **Smoke** (ignored, like `live_lsp_pipeline`): rust-analyzer on case A (diagnostics, hover, definition), and on A0, where the needless add must cause no workspace reload and no diagnostics flicker (no new `$/progress` reload cycle, and no publish that clears the file's diagnostics after they first arrive), not only the right end state | PRD F-014; `lsp.md`; `health-check.md`; `spec/dependencies.yaml:40` (DEP-TOML); D-086 rollout. DR: XPLAT-002 (canonical comparison of roots and folders) |
-| 2 | filed at acceptance | v0.2.14 | R3: library locations per kind; routing to the running server; the trust-filter rule per Q1 | A registry, toolchain and GOMODCACHE file reaches the running server and starts none; with no server running, it is not served; a library file is not walked and adds no folder; under `RUSE_LSP_ROOT=cwd` it is refused as today | `lsp.md` (trust gate); `config-schema.yaml` `workspace.trusted_roots` description if Q1 is accepted. DR: TRUST-002 notes |
+| 2 | #2329 | v0.2.14 | R3: library locations per kind; routing to the running server; the trust-filter rule per Q1 | A registry, toolchain and GOMODCACHE file reaches the running server and starts none; with no server running, it is not served; a library file is not walked and adds no folder; under `RUSE_LSP_ROOT=cwd` it is refused as today | `lsp.md` (trust gate); `config-schema.yaml` `workspace.trusted_roots` description if Q1 is accepted. DR: TRUST-002 notes |
 
 ## Open questions
 

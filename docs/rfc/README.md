@@ -43,7 +43,6 @@ digest still lists as not yet shipped.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0045](proposed/RFC-0045-language-server-workspace-folders.md) | Language-server workspace folders: one server per kind, each opened file's project root added as a folder | D-086 | D-086 is open (Q1 library files and the trust filter, Q2 folders for other trusted roots); slices 1 (#2006, rust-analyzer adds only) and 2 in v0.2.14 | [lsp](../design/lsp.md) |
 
 RFC-0030/0031 and D-071/072 are reserved by unmerged drafts: RFC-0030 / D-071 (own tty input reader, #1118) and
 RFC-0031 / D-072 (colour depth and dumb terminals, #1011), on the local branches `rfc/1118-own-tty-input-reader` and
@@ -94,6 +93,7 @@ RFC-0031 / D-072 (colour depth and dumb terminals, #1011), on the local branches
 | [RFC-0042](accepted/RFC-0042-buffer-storage.md) | Buffer storage for large files: scans off the keystroke path first, then line-aligned blocks | D-083 | approved 2026-12-09, open questions decided by the lead under delegation (Q2 differently: blocks are the design, but only slice 1 with #2172 and a shared `Session.initial` is scheduled, in v0.2.13; slices 2-6 wait for RFC-0026's trigger) | [anchor-store](../design/anchor-store.md), [persistence-and-recovery](../design/persistence-and-recovery.md) |
 | [RFC-0043](accepted/RFC-0043-open-file-watcher.md) | Watching open files: own native backends (FSEvents, inotify) behind a FileWatcher trait, the polling sweep as their fallback | D-084 | approved 2026-12-11 by the lead under the maintainer's delegation, open questions decided as recommended; slices 1a (the reload bug fix, first), 1b, 2 (FSEvents) and 3 (inotify) in v0.2.19; BSD (kqueue) unscheduled; RFC-0038's row 6 moved to v0.2.19 | [persistence-and-recovery §5](../design/persistence-and-recovery.md), [scheduler](../design/scheduler.md) |
 | [RFC-0044](accepted/RFC-0044-incremental-didchange.md) | Incremental didChange: diff the last-sent text, queue ranged changes to a cap, build any full text off the loop | D-085 | accepted 2026-12-12 by the maintainer, Q1-Q4 decided by the maintainer; slice 1 #1020 in v0.2.14; slices 2 (#2307, the 1D hint) and 3 (#2308, `positionEncoding`) in v0.3.0 | [lsp](../design/lsp.md), [scheduler](../design/scheduler.md) |
+| [RFC-0045](accepted/RFC-0045-language-server-workspace-folders.md) | Language-server workspace folders: one server per kind, each opened file's project root added as a folder | D-086 | accepted 2026-12-13 by the maintainer, Q1-Q2 decided by the maintainer; slices 1 (#2006, rust-analyzer adds only) and 2 (#2329) in v0.2.14 | [lsp](../design/lsp.md) |
 
 ## Rejected (do-not-relitigate)
 
