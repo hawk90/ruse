@@ -292,30 +292,30 @@ fn paste_start_cut_after_its_esc_is_not_a_paste_yet() {
     );
 }
 
-/// In a `:terminal` (the child is `/bin/sh`), run `cmd` writing `out.txt`, paste `body`, end the input with
-/// `CTRL-D CTRL-D`, and return what the child wrote.
-fn terminal_paste(cmd: &str, body: &[u8]) -> Vec<u8> {
+/// In a `:terminal` (the child is `/bin/sh`), run `setup` on the screen, then `cmd` writing `out.txt`; paste
+/// `body`, end the input with `CTRL-D CTRL-D`, and return what the child wrote.
+fn terminal_paste(setup: &str, cmd: &str, body: &[u8]) -> Vec<u8> {
     let dir = Scratch::new();
     let out = dir.path("out.txt");
+    let done = dir.path("done");
     let mut ed = Editor::start(&dir, &[]);
-    // A live terminal never goes quiet, so each settle runs to the harness's limit: two, not three.
-    ed.keys(&format!(":terminal\r{cmd} > out.txt\r"));
+    // `RE""ADY` prints `READY` only when it runs, so the echoed command line does not match. Once it is on
+    // the screen the editor has read everything `setup` wrote before it (mode 2004), so the paste cannot
+    // overtake it (#2285). `done` appears when `cmd` has exited, so `out.txt` is complete.
+    ed.keys(&format!(
+        ":terminal\r{setup}echo RE\"\"ADY; {cmd} > out.txt; : > done\r"
+    ));
+    ed.wait_for_row("READY");
     ed.raw_chunks(&[&paste(body), b"\x04\x04"]);
-    let start = std::time::Instant::now();
-    loop {
-        let got = std::fs::read(&out).unwrap_or_default();
-        if !got.is_empty() || start.elapsed() > std::time::Duration::from_secs(10) {
-            return got;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    support::wait_until(support::HANG_GUARD, || done.exists());
+    std::fs::read(&out).unwrap_or_default()
 }
 
 #[test]
 fn terminal_mode_paste_goes_to_the_child_without_escapes() {
     // nvim's `terminal_paste`: ESC is dropped, lines end in `\n`, and no bracket unless the child asked.
     assert_eq!(
-        terminal_paste("cat", b"one\x1b[31mX\r\ntwo\n"),
+        terminal_paste("", "cat", b"one\x1b[31mX\r\ntwo\n"),
         b"one[31mX\ntwo\n"
     );
 }
@@ -324,7 +324,7 @@ fn terminal_mode_paste_goes_to_the_child_without_escapes() {
 fn terminal_paste_is_bracketed_when_the_child_enabled_it() {
     // The child turns on mode 2004 first; the paste then arrives wrapped (the wrapper is the only ESC).
     assert_eq!(
-        terminal_paste("printf '\\033[?2004h'; cat", b"a\x1b[2Jb\n"),
+        terminal_paste("printf '\\033[?2004h'; ", "cat", b"a\x1b[2Jb\n"),
         b"\x1b[200~a[2Jb\n\x1b[201~"
     );
 }
