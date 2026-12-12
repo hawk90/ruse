@@ -10,7 +10,9 @@ summary: >
   (1) identity: a never-reused `ServerId` per server process replaces the string key everywhere, including
   `LaneKey::Lsp`, with a slot per (kind, root) holding what outlives a process;
   (2) roots: per-kind markers found by a walk that never climbs above the innermost trusted root holding the
-  file, with a Cargo workspace step so a member crate gets its workspace's root;
+  file, compared by canonical path, with a Cargo workspace step that follows Cargo's own rule so a member
+  crate gets its workspace's root (Q6 proposes letting that step climb to the outermost trusted root), and
+  library files that never start a server;
   (3) spawn failures: a missing binary is remembered per kind, a failed start per (kind, root);
   (4) `:untrust` stays "stop all" until #1010;
   (5) #963's supervision state lives on the (kind, root) slot, not on the process id.
@@ -39,7 +41,8 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed. D-086 is open until the maintainer decides Q1-Q6
+- **Status:** proposed, revision 2 (after one independent review). D-086 is open until the maintainer decides
+  Q1-Q6
   ([§ Open questions](#open-questions)).
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-13
@@ -102,8 +105,9 @@ Each line below was read in the code on that commit.
 
   That is about 70 non-comment lines across the coordinator, `sched.rs` and `sched/tasks.rs`.
 - **Client instances already have a never-reused number.** `LspClient::generation()` comes from a global
-  `AtomicU64` (`lsp/client.rs:72`, `:174`). RFC-0044 keys a document's last-sent text by it, but nothing else
-  uses it. Request ids restart at 1 per client (`client.rs:170`).
+  `AtomicU64` (`lsp/client.rs:72`, `:174`). RFC-0044 keys a document's last-sent text by it, and `close_doc`
+  and the `didClose` gating check it (`lsp_coordinator.rs:565-569`, `:674`). Request ids restart at 1 per
+  client (`client.rs:170`).
 - **Trusted roots only filter.** `file_trusted` (`lsp_coordinator.rs:531-541`) admits a file under the working
   directory or a listed root (`trust::file_in_roots`), but the server it is handed to is the one rooted at the
   working directory. Every server still needs the session grant (`self.trusted`, D-058), which belongs to the
@@ -134,23 +138,26 @@ is the LSP half of that sentence, without #1010's per-root trust.
 
 ### 3. What other editors do [read in source]
 
-- **nvim** (local runtime `NVIM v0.13.0`, `/opt/homebrew/share/nvim/runtime/lua/vim/`):
-  - `vim.lsp.start` computes `root_dir` from `root_markers` with `vim.fs.root` (`lsp.lua:756-761`).
-  - `reuse_client_default` (`lsp.lua:123-150`) reuses a client only if the name matches and every workspace
-    folder of the new config is among the client's. So the default is one client per (name, root).
-  - `initialize` sends `rootUri`, `rootPath` and `workspaceFolders = [root]` (`lsp/client.lua:564-600`), and
-    the client declares `workspace.workspaceFolders = true` (`lsp/protocol.lua:620`).
-  - The server process runs with `cwd = config.cmd_cwd or config.root_dir` (`lsp/client.lua:513`).
+- **nvim**, the pinned v0.12.7 (`spec/parity/upstreams.yaml:82-83`), under `runtime/lua/vim/`. The local
+  v0.13.0 runtime was read first and agrees in substance; the line numbers below are the pinned tag's.
+  - `reuse_client_default` (`lsp.lua:119`) reuses a client only if the name matches and every workspace folder
+    of the new config is among the client's. So the default is one client per (name, root).
+  - `vim.lsp.start` computes `root_dir` from `root_markers` with `vim.fs.root` (`lsp.lua:749`).
+  - The server process runs with `cwd = config.cmd_cwd or config.root_dir` (`lsp/client.lua:489`).
+  - `initialize` sends `rootUri`, `rootPath` and `workspaceFolders = [root]` (`lsp/client.lua:562`), and the
+    client declares `workspace.workspaceFolders = true` (`lsp/protocol.lua:598`).
   - `didChangeWorkspaceFolders` is sent only on an explicit `add_workspace_folder` / `remove_workspace_folder`
-    (`lsp/client.lua:1576-1610`).
-  - `vim.fs.root` climbs to the filesystem root with no upper bound. Each marker item is tried against all
-    ancestors before the next item, and a nested list gives equal priority (`fs.lua:625-692`).
+    (`lsp/client.lua:1365`).
   - A client is not stopped when its last buffer detaches: `_on_detach` sends `didClose` and keeps the client
-    (`lsp/client.lua:1459-1490`).
+    (`lsp/client.lua:1480`, `:1502`).
+  - `vim.fs.root` (`fs.lua:475`) climbs to the filesystem root with no upper bound. Each marker item is tried
+    against all ancestors before the next item, and a nested list gives equal priority.
 - **nvim-lspconfig** (`~/.local/share/nvim/lazy/nvim-lspconfig/lsp/`), the configs most nvim users run:
   - `rust_analyzer.lua` takes the nearest `Cargo.toml` and then runs
     `cargo metadata --no-deps --manifest-path <crate>/Cargo.toml` to get `workspace_root`. It falls back to
-    `rust-project.json`, then `.git`. A library file (registry, toolchain) reuses an existing client's root.
+    `rust-project.json`, then `.git`. A library file (registry, toolchain, sysroot) reuses the most recent
+    client's root and never starts one (`rust_analyzer.lua:70-86`); `gopls.lua:88-101` does the same for the
+    module cache and GOROOT.
   - `ts_ls.lua` uses lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`,
     `bun.lock`), then `.git`, then cwd. A lockfile marks a monorepo's root, where a `package.json` would split
     it into one server per package.
@@ -231,11 +238,12 @@ the `toml` crate it already has (DEP-TOML, `apps/tui/Cargo.toml:50`). The reason
 - **Cargo runs workspace-chosen programs.** `cargo` goes through the rustup proxy, which honours the workspace's
   `rust-toolchain.toml`. That file may install a toolchain or name a local toolchain `path`, which is code the
   workspace chose.
-- **Cost.** A subprocess costs tens of milliseconds and would have to run off the loop, delaying the first
-  spawn.
-- **The walk covers the common case.** Where it cannot decide (a member reached only as a path dependency, a
-  glob it does not parse), it falls back to the crate directory. That is still correct, because rust-analyzer
-  runs `cargo metadata` from there and loads the workspace itself. It only loses the deduplication.
+- **Cost.** A subprocess would have to run off the loop and delay the first spawn. Its cost (inferred, not
+  measured here: a rustup proxy plus a Cargo start) is milliseconds to tens of milliseconds.
+- **Cargo's rule is small enough to follow exactly** (R2's Cargo step, probed against `cargo metadata` by the
+  review): no glob matching is needed, so no new crate is needed either (D-034). Where a manifest cannot be
+  read, the walk falls back to the crate directory. That is still correct, because rust-analyzer runs
+  `cargo metadata` from there and loads the workspace itself; it only loses the deduplication.
 
 ## Measurements
 
@@ -287,8 +295,9 @@ rooted at `~/work/api`, which also receives `~/work/web/src/lib.rs`. After slice
 - The third concurrent server of one kind shows a one-time notice that each root runs its own server and that
   `:checkhealth` lists them. Past 8 servers of a kind, a new root is not served, and the file's LSP commands
   say why.
-- `RUSE_LSP_ROOT=cwd` restores today's behaviour (one server per kind, rooted at the working directory).
-  `:checkhealth` names it while it is set.
+- `RUSE_LSP_ROOT=cwd` maps every file to the slot (kind, working directory): today's behaviour, #2006
+  included. The server process then runs in the working directory. `:checkhealth` names the switch while it is
+  set.
 
 Nothing changes for a single-project session: a file under the working directory with no marker between it
 and the working directory is rooted at the working directory, as today.
@@ -297,9 +306,13 @@ and the working directory is rooted at the working directory, as today.
 
 ### R1. Identity (slice 1)
 
+"The working directory" in this RFC is `LspCoordinator.cwd`, fixed at startup. A later `:cd` does not move
+it, and no server is re-rooted by `:cd`.
+
 ```rust
 /// One language-server process for this session (RFC-0045 R1). Minted by the coordinator, never reused;
 /// a restart (#963) mints a new one. Process-local: never on the LSP wire, never persisted (ID-003).
+/// Defined in `sched` (or a small ids module beside it), so `sched.rs` does not import from the coordinator.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub(crate) struct ServerId(NonZeroU64);
 
@@ -313,52 +326,99 @@ struct Slot {
 }
 ```
 
-- **Live processes are keyed by `ServerId`.** That covers the client map (`HashMap<ServerId, LspClient>`),
-  `LspDoc.server` (replacing both `server: &'static str` and `client_gen`), `pending` and `solicits`
-  (`(ServerId, i64)`), `ServerEdit`, `env_reports`, the sync counters, `sched::Tasks`
-  (`TaskKind::LspRequest { server: ServerId, .. }`) and `LaneKey::Lsp(ServerId)`.
+- **Live processes are keyed by `ServerId`.** That covers:
+  - the client map (`HashMap<ServerId, LspClient>`; the sync counters stay on `LspClient`, so they follow it);
+  - `LspDoc.server`, replacing both `server: &'static str` and `client_gen`, with every use in `doc_sync.rs`,
+    `close_doc` and the `didClose` gating (`lsp_coordinator.rs:565-569`, `:674`);
+  - `pending` and `solicits` (`(ServerId, i64)`), `ServerEdit` and `env_reports`;
+  - `sched::Tasks` (`TaskKind::LspRequest { server: ServerId, .. }`);
+  - `LaneKey::Lsp(ServerId)`, including its matches outside `sched.rs`: `app/session/frame_gather.rs:479` and
+    `app/session/ex_exec/listings.rs:231`.
 - **`ServerId` subsumes the client generation.** The coordinator mints it and `LspClient::generation` goes, so
   `lsp/` never names the type. The `no_process_ids` scan (`apps/tui/tests/no_process_ids.rs`, ID-003) adds
   `ServerId` to `PROCESS_IDS`.
 - **Request ids cannot collide across a restart.** The restarted process has a new `ServerId`, and pending
   entries are keyed by `(ServerId, request id)`. This closes #963's comment about `next_id` restarting at 1.
 - **Slots are keyed by `(kind, LspRoot)`** in `HashMap<(&'static str, LspRoot), Slot>`. In slice 1 the root is
-  always the working directory, so there is one slot per kind and behaviour is unchanged.
-- **The scheduler keeps a label per LSP lane** (`register_lsp(id, label, pump)`), so `sched.lane.*` events and
-  `:checkhealth` lane rows still read `lsp rust-analyzer in`. With more than one root of a kind they read
-  `lsp rust-analyzer (~/work/web) in`.
+  always the working directory, so there is one slot per kind. Slice 1 keeps today's `rootUri` byte for byte:
+  the working directory's URI as given, not canonicalized. So nothing changes in slice 1 for a symlinked
+  working directory either; slice 2 switches to the canonical root (R2).
+- **The scheduler keeps a label per LSP lane** (`register_lsp(id, label, pump)`), so `:checkhealth` lane rows
+  still read `lsp rust-analyzer in`. With more than one root of a kind they read
+  `lsp rust-analyzer (~/work/web) in`. The label is display-only, and it may contain a path, so the
+  `sched.lane.*` log events keep logging only `LaneKey::kind()`.
+- **`:checkhealth` stays byte-identical in slice 1.** Server rows (env, sync, lanes) are sorted by (kind, root),
+  and a kind with one slot is labelled by its kind alone, as today.
 - **Display, in one place:**
   - **`:checkhealth`, the status line and messages** show the kind and the root. The root is shown relative to
     the working directory when it lies under it (`.` for the working directory itself), and otherwise as an
     absolute path with `~` for the home directory. Messages omit the root when it is the working directory, so
     the single-root wording is today's.
   - **Logs** (`lsp.spawned`, `lsp.exited`, `lsp.spawn_failed`, `lsp.stopped`, `lsp.sync_full`, ...) carry
-    `server` (the kind, as today), `server_id` (the number) and `root` as `log::path_id(root)`, never a path
-    (`log.rs` policy: paths are logged as a 16-hex hash).
+    `server` (the kind), `server_id` (the number) and `root` as `log::path_id(root)`, never a path
+    (`log.rs` policy: paths are logged as a 16-hex hash). The coordinator passes these values in. Today some
+    of these events log the program's file name, taken inside `lsp/client.rs`; they switch to the
+    coordinator's values.
   - **The `ServerId` number** appears in logs and in the debug form (`rust-analyzer#3`). The user is shown the
     root, not the id.
 
 ### R2. Roots (slice 2)
 
 ```rust
-/// A language server's project root (RFC-0045 R2): built only by `detect_root`, compared by identity.
-pub(crate) struct LspRoot { path: PathBuf /* canonical */, #[cfg(unix)] dev_ino: (u64, u64) }
+/// A language server's project root (RFC-0045 R2): built only by `detect_root`, compared by canonical path.
+pub(crate) struct LspRoot { path: PathBuf /* canonical */ }
 ```
 
-**Typed root.** `LspRoot` has private fields, so only the detector can build one. It is turned into a URI only
-at the protocol boundary (`initialize`). On Unix two roots are equal when their directory's `(dev, ino)`
-matches, which handles a case-insensitive APFS volume, firmlinks and bind mounts (XPLAT-002). Elsewhere two
-roots are equal when their canonical paths match.
+**Typed root.** `LspRoot` has private fields, so only the detector can build one. Two roots are equal when
+their canonical paths are equal, on every platform.
+
+- **Not `(dev, ino)`.** Comparing `(dev, ino)` was considered and dropped. It would join two different
+  canonical spellings of one directory under one server, which would then see URIs in a form other than its
+  root's. That is #2313's failure: a symlinked root with canonical file paths gets no diagnostics from
+  rust-analyzer.
+- **Closes #2313 for detected roots.** `rootUri` and `workspaceFolders` are built from the canonical root,
+  the same form as the canonical file URIs ruse already sends. The root becomes a URI only at the protocol
+  boundary (`initialize`).
+- **Non-Unix is not claimed.** ruse has no Windows CI, and `std::fs::canonicalize` there returns a verbatim
+  `\\?\` path, which `path_to_uri` would turn into a broken URI. A Windows root needs that prefix stripped
+  before it reaches a URI, with a test, once Windows CI exists (XPLAT-002).
 
 INV-REMOTE-FIRST is deferred (D-039), but the type keeps its seam. A remote root, when C-AGENT lands, is a
 further variant with a host. It never equals a local root, so no local path can stand for a remote one. The
-detector is written over a two-method probe (`is_file(dir, name)`, `read_small(path, cap)`), so the agent can
-run the same walk where the files are.
+detector is written over a three-method probe, so the agent can run the same walk where the files are:
 
-**Bound.** The walk starts at the file's directory and stops at the bound: the **innermost** trusted root that
-holds the file, with the working directory counting as a trusted root while the session is trusted. It never
-looks above the bound (INV-TRUST-1). The innermost root is chosen over the outermost so that a user who trusts
-`~` does not get a `~/.git` dotfiles repository as the root of a file in a project without markers.
+- `exists(dir, name)`, not `is_file`: `.git` is a directory, or a file in worktrees and submodules;
+- `read_small(path, cap)`;
+- `canonicalize(path)`.
+
+**Bound.** The marker walk starts at the file's directory and stops at the bound: the **innermost** trusted
+root that holds the file. The working directory counts as a trusted root while the session is trusted. The
+walk never looks above the bound (INV-TRUST-1). The innermost root is chosen so that a user who trusts `~`
+does not get a `~/.git` dotfiles repository as the root of a file in a project without markers. `.git` and
+the fallback stop there.
+
+**The Cargo exception (Q6).** The Cargo workspace search (step 4 of the Cargo step below) is the one exception
+proposed for the maintainer: it may climb to the **outermost** trusted root that holds the file. Every
+directory it climbs through is inside a trusted root, so INV-TRUST-1 holds.
+
+Example: `RUSE_TRUSTED_WORKSPACES=~/code`, with the working directory at `~/code/proj/crates/a`.
+
+- The innermost root is `~/code/proj/crates/a`, but the workspace manifest `~/code/proj/Cargo.toml` lies
+  within the trusted `~/code`.
+- With the outermost bound for this step, the crate gets the workspace root `~/code/proj`, and a later file in
+  `~/code/proj/crates/b` shares that server.
+- With the innermost bound, the two member crates would each get a rust-analyzer loading the whole
+  workspace.
+
+**Library files.** A file under a toolchain or package cache never starts a server for its own root:
+
+- for rust-analyzer, `CARGO_HOME/registry`, `CARGO_HOME/git`, `RUSTUP_HOME/toolchains` and the sysroot source;
+- for gopls, `GOMODCACHE` and `GOROOT`.
+
+Such a file (reached by goto, for example) is served by the kind's most recently used live slot, or by none if
+there is none. lspconfig does the same (`rust_analyzer.lua:70-86`, `gopls.lua:88-101`). The file is still
+subject to the trust filter (#1933). Today such a file lies outside every trusted root and is not served at
+all, and that stays so unless the user lists the cache as a trusted root.
 
 **Markers.** Each kind has ordered groups. Within a group the nearest directory with any of its markers wins
 (nvim's "equal priority" nested list). The first group with a hit decides.
@@ -377,34 +437,40 @@ each marker against every ancestor in turn, and ruse makes a kind's project mark
 so the nearest project wins. A user's config can override a kind's groups when the config-driven server
 registry lands.
 
-**The Cargo step.** These steps run once, from the file's directory:
+**The Cargo step.** It follows Cargo's own rule, which the review probed with `cargo metadata`. These steps
+run once, from the file's directory:
 
-1. Find the nearest `Cargo.toml` between the file and the bound, inclusive. Its directory is the crate, `C`. If there is none, go on
-   to the next group.
+1. Find the nearest `Cargo.toml` between the file and the bound, inclusive. Its directory is the crate, `C`.
+   If there is none, go on to the next group.
 2. If `C/Cargo.toml` has a `[workspace]` table, the root is `C`.
-3. If it sets `package.workspace = "<path>"`, the candidate is `C/<path>`, accepted if it lies within the bound
-   and has a `[workspace]` table.
-4. Otherwise walk up from `C`'s parent to the bound. The first `Cargo.toml` with a `[workspace]` table is the
-   candidate `W`, as in Cargo's own search.
-5. Accept `W` when `C`'s path relative to `W` matches a `members` glob and no `exclude` entry. The globs are
-   `*`, `?` and `[...]` within a path component, as Cargo's `glob` patterns.
-6. Otherwise, or when a manifest does not parse, is larger than 1 MiB or cannot be read, the root is `C`.
+3. If it sets `package.workspace = "<path>"`, the candidate is `C/<path>`. It is accepted if it lies within
+   the bound and has a `[workspace]` table.
+4. Otherwise walk up from `C`'s parent to the bound (Q6), skipping each `[workspace]` whose `exclude` covers
+   `C`. The first one that does not is the root, `W`. `members` is not checked, because Cargo does not check it
+   to find the workspace.
+5. `exclude` entries are path prefixes relative to the manifest, not globs. A literal `members` entry naming
+   `C` overrides an `exclude` that covers it.
+6. Implicit members need no extra step. They are the path dependencies of a root package under a `[workspace]`
+   with no `members`, and step 4 reaches that `[workspace]` from them.
+7. When a manifest does not parse, is larger than 1 MiB or cannot be read, the root is `C`.
+
+No glob matching is needed, so no crate is added (D-034).
 
 A worked example, with the working directory at `repo/` and `repo/Cargo.toml` containing
 `[workspace] members = ["crates/*"]`:
 
 - `repo/crates/a/src/lib.rs`: the crate is `repo/crates/a`, which has no `[workspace]` and no
-  `package.workspace`. `repo/crates/` has no manifest. `repo/Cargo.toml` has `[workspace]`, and the crate's
-  path relative to `repo/` matches the glob `crates/*`, so the root is `repo/`.
+  `package.workspace`. `repo/crates/` has no manifest. `repo/Cargo.toml` has `[workspace]` and no `exclude`
+  covering the crate, so the root is `repo/`.
 - `repo/crates/b/src/lib.rs` gets the same root, so both files share one server.
 
   Rooting at the members instead would start two rust-analyzers, each loading the whole workspace (Cargo
   returns the full workspace from a member, § 3): about 1 GiB, and `cargo check` run twice.
-- With the working directory at `repo/crates/a` and only it trusted (`:trust`), the bound is
-  `repo/crates/a`. The walk cannot see `repo/Cargo.toml`, so the root is the crate, which is today's root.
-  rust-analyzer still loads the workspace through `cargo metadata`; that is its own behaviour today
-  (§ Security impact).
-- A crate under `repo/` that is excluded, or matched by no glob, is rooted at itself.
+- With the working directory at `repo/crates/a` and only it trusted (`:trust`), the only trusted root holding
+  the file is `repo/crates/a`. The walk cannot see `repo/Cargo.toml`, so the root is the crate, which is
+  today's root. rust-analyzer still loads the workspace through `cargo metadata`; that is its own behaviour
+  today (§ Security impact).
+- A crate under `repo/` that `exclude` covers is rooted at itself, unless `members` names it literally.
 
 **Fallback.** With no marker, the root is the bound. For a file under the working directory, when the working
 directory is the innermost trusted root, that is the working directory: today's root.
@@ -417,12 +483,21 @@ there. The result is cached in the buffer's `file_trust` entry, beside the trust
 after the first detection is not seen until the buffer's path changes or the session's trust changes; the
 re-evaluation conditions say when to revisit this.
 
-**A buffer that changes root** (for example after `:saveas` into another project) is sent `didClose` on its
-old server and `didOpen` on the new one, the same path #783 uses for a wiped buffer.
+**A buffer whose server or URI changes.** This is new work: today's sync does not do it.
+
+- **The check.** On each sync, the coordinator compares the `LspDoc`'s (`ServerId`, URI) with the pair the
+  buffer maps to now. If either differs, it sends `didClose` to the old server and then `didOpen` to the new
+  one, by the path #783 uses for a wiped buffer.
+- **What it fixes.** This covers `:saveas` into another project. It also fixes `:saveas` within one root, where
+  today the server keeps the old URI.
+- **`:cd` causes no churn.** `:cd` rewrites buffer paths to relative ones (`app/ex_more.rs:179-210`).
+  Re-detection from the new spelling canonicalizes to the same `LspRoot` and the same URI, so a `:cd` causes
+  no close and reopen. Slice 2 tests this.
 
 **Spawn.**
 
-- The process runs with `current_dir(root)`, nvim's `cmd_cwd` default.
+- The process runs with `current_dir(root)`, nvim's `cmd_cwd` default. A relative `PATH` entry is then
+  resolved against the root, not against ruse's working directory, when the server itself starts programs.
 - `initialize` carries `rootUri` and `workspaceFolders: [{uri, name}]` for the one root, and the client
   declares `workspace.workspaceFolders: true`.
 - A `workspace/workspaceFolders` request is answered with that one folder. Today every server request is
@@ -460,23 +535,34 @@ file under another listed root. #1010 separates these.
     of the old id are retired as for a server that ended (#2213).
   - **What #963 designs itself:** dropping and reaping the ended client, and waking on exit (SIGCHLD, kqueue
     `EVFILT_PROC`, pidfd), as noted on #963.
+  - **A cost #963 must weigh:** a binary that crashes on every root (a broken install) crash-loops five times
+    per root, 5 × N starts, before every slot is disabled. #963 may add a per-kind circuit breaker on top.
+  - **Status (slice 3):** the per-component status of `stability-and-observability.md` §11.2 becomes per
+    slot.
 
 ### R5. Cost and bounds (slice 2)
 
 - **Per-kind cap: 8 live servers.** Today the number of servers is bounded by the seven kinds. Per-root
-  servers would be bounded only by the number of projects the user opens files in, and each costs a process,
-  two threads, up to 160 MiB of lane bounds and, for rust-analyzer, about 0.5 GiB resident. A cap of 8 per kind
-  keeps the total bounded (INV-FAIL-BOUNDED, SCHED-004): at most 56 processes. Past the cap, a new root's file
-  is not served. Its LSP commands say `language servers: 8 rust-analyzer servers are running (one per project
-  root); :checkhealth lists them`. Serving it from another root's server would be the bug this RFC fixes.
-- **Notice at 3.** The first time a kind's third concurrent server starts, the user is told once a session,
-  naming the per-root cost. Two roots are the case #2006 asks for. A third usually means a directory of
-  separate projects, where the notice explains the memory.
+  servers would be bounded only by the number of projects the user opens files in. Each costs a process, two
+  threads, up to 160 MiB of lane bounds and, for rust-analyzer, about 0.5 GiB resident. A cap of 8 per kind
+  keeps the total bounded at 56 processes (INV-FAIL-BOUNDED; SCHED-004, whose first per-service budget this
+  is).
+  - **What counts:** slots of the kind whose process has not ended.
+  - **Past the cap:** a new root's file is not served. The buffer gets a one-time notice, like
+    `notice_outside_root` (`lsp_coordinator.rs:80`): `language servers: 8 rust-analyzer servers are running
+    (one per project root); :checkhealth lists them`. Its LSP commands say the same. Serving the file from
+    another root's server would be the bug this RFC fixes.
+  - **Not a failure:** the refusal is re-checked on every sync and is not recorded on the slot, so the file is
+    served once a slot frees. In slice 2 only `:untrust` frees slots; #963 may free ended ones.
+- **Notice at 3.** The first time a kind's third concurrent server starts, the user is told, once a session
+  per kind, with the per-root cost named. Two roots are the case #2006 asks for. A third usually means a
+  directory of separate projects, where the notice explains the memory.
 - **No idle stop.** A server is not stopped when its last document closes, matching nvim, because a restart
   re-indexes. #963 may add idle stop with supervision.
-- **Kill-switch:** `RUSE_LSP_ROOT=cwd` makes the detector return the working directory for every file under it,
-  and the bound for others, so there is one slot per kind as today. This follows `RUSE_LSP_SYNC=full`
-  (D-085), and `:checkhealth` names it while it is set.
+- **Kill-switch:** `RUSE_LSP_ROOT=cwd` maps every file to the slot (kind, working directory): today's
+  behaviour, #2006 included. The server process runs in the working directory, as today. There is one slot per
+  kind, so the cap and the notice never fire. This follows `RUSE_LSP_SYNC=full` (D-085), and `:checkhealth`
+  names it while it is set.
 
 ## Reference Invariants
 
@@ -495,10 +581,10 @@ file under another listed root. #1010 separates these.
 | Failure | Effect | Recovery |
 | --- | --- | --- |
 | Wrong root detected (a marker the table misses) | The file is served with a project model that may not contain it, as today for every file outside the working directory | The fallback is no worse than today's; a config override of the markers later; `RUSE_LSP_ROOT=cwd` |
-| Cargo step cannot decide (path-dependency member, unparsed glob, bad manifest) | Rooted at the crate; rust-analyzer finds the workspace itself; possibly a duplicate server | None needed for correctness; the cost is visible in `:checkhealth` |
+| Cargo step cannot decide (a manifest that does not parse, is too large or cannot be read) | Rooted at the crate; rust-analyzer finds the workspace itself; possibly a duplicate server | None needed for correctness; the cost is visible in `:checkhealth` |
 | Missing binary | That kind is unavailable for the session, with one warning | Install it and `:untrust`/`:trust`, or restart |
 | One root's server fails to start or crashes | That slot stops serving; other roots are unaffected | #963 (restart, backoff, disable); until then, as today |
-| Cap reached | The new root is not served; its commands say why | Close projects, or raise the cap (Q1) |
+| Cap reached | The new root is not served; its commands say why | `:untrust` then `:trust` frees the slots in slice 2; #963 may free ended ones; or raise the cap (Q1) |
 | Root changes under a buffer | `didClose` on the old server, `didOpen` on the new | Built in |
 
 ## Security impact
@@ -537,13 +623,16 @@ The change narrows what a server is given:
   - A working directory holding several separate projects (say `~/code` with independent crates) gets a
     server per project it opens files in, where today one server rooted at `~/code` serves them all. This is
     the case the notice and the cap (R5) are for.
-  - `RUSE_LSP_ROOT=cwd` restores the old behaviour.
+  - `RUSE_LSP_ROOT=cwd` maps every file to the slot (kind, working directory): today's behaviour, #2006
+    included, with the server process in the working directory.
 - **Text updates in slice 2:**
   - `spec/PRD.yaml` F-014: "one process per server" becomes "one process per (server, project root)".
   - `docs/design/lsp.md`: the trust-gate paragraph ("every server is started with it as `rootUri`"), and a new
     "Server identity and roots" section.
   - `spec/config-schema.yaml` `workspace.trusted_roots`: its description.
   - `docs/design/health-check.md`: the server rows.
+  - `spec/dependencies.yaml:40` DEP-TOML: its `purpose` and `exit_strategy` widen from the config files to
+    `Cargo.toml` parsing for the root walk.
 - **D-058's text is unchanged.**
 
 ## Observability
@@ -561,9 +650,9 @@ The change narrows what a server is given:
 | Trace and replay | None. LSP I/O is outside the determinism boundary (`lsp/mod.rs:4-6`), and `--replay` ignores it. No `ServerId` enters a trace, and the ID-003 scan enforces this |
 | Remote (F-017, C-AGENT) | No remote LSP exists. The agent will run the same detector over its probe, and a remote `LspRoot` never equals a local one. `:untrust` must reach the agent (already noted in `lsp.md`) |
 | Plugins (RFC-0003, deferred) | A future plugin API names a server by (kind, root), not by `ServerId`, which is process-local. GOV-005 (service sharing) sits on top of slots |
-| Design requirements | ID-001 (a new session-scoped id; its scope is declared in its doc comment), ID-003 (scan), SCHED-004 (the cap is a per-service budget), TRUST-002 (unchanged gate), XPLAT-002 (roots compared by `(dev, ino)` on Unix), MULTI-005 (each server keeps its bounded lanes) |
+| Design requirements | ID-001 (a new session-scoped id; its scope is declared in its doc comment), ID-003 (scan), SCHED-004 (the cap is the first per-service budget), TRUST-002 (unchanged gate), XPLAT-002 (roots compared by canonical path; Windows not claimed), MULTI-005 (each server keeps its bounded lanes). The `spec/design-requirements.yaml` edits are listed per slice in § Slices |
 | Profiles | Identical under the vim and emacs profiles. Roots come from paths, not from the input profile |
-| macOS and Linux | `current_dir`, `canonicalize` and `(dev, ino)` behave the same on both. macOS needs the case-insensitive test (R6), and `/private/tmp` vs `/tmp` is already handled by canonical paths. Process spawn is a `rust-macos`-sensitive path, so slice 2 waits for that job |
+| macOS and Linux | `current_dir` and `canonicalize` behave the same on both. On macOS `/private/tmp` vs `/tmp` is handled by canonical paths; a case-variant spelling on a case-insensitive volume canonicalizes as `realpath` returns it, and slice 2 tests what it does. Process spawn is a `rust-macos`-sensitive path, so slice 2 waits for that job. Windows has no CI and is not claimed (R2) |
 
 ## Rollback
 
@@ -578,7 +667,10 @@ The change narrows what a server is given:
   conditions.
 - **(c) The status quo plus a notice:** rejected.
 - **`cargo metadata` or `cargo locate-project` for the Rust root:** rejected (§ Root detection).
-- **Outermost trusted root as the bound:** rejected. A trusted `~` would root markerless files at `~/.git`.
+- **Outermost trusted root as the bound for every marker:** rejected. A trusted `~` would root markerless files
+  at `~/.git`. The Cargo workspace search alone may use it (Q6).
+- **Roots compared by `(dev, ino)`:** rejected (R2). It joins different canonical spellings and recreates
+  #2313.
 - **Hard cap without a notice, or a notice without a cap:** a notice alone leaves the total unbounded, and a
   cap alone surprises the user at the 9th root without warning (Q1).
 
@@ -593,8 +685,8 @@ The change narrows what a server is given:
 
 - **Memory against correctness and isolation:** about 0.5 GiB per extra rust-analyzer root, which (b) would
   save, in exchange for exact per-root revoke, per-root supervision and nvim parity.
-- **A file walk against Cargo:** no program runs and the walk is cheap, but a rare layout falls back to the
-  crate directory and may start a duplicate server.
+- **A file walk against Cargo:** no program runs and the walk is cheap, but an unreadable manifest falls back
+  to the crate directory and may start a duplicate server.
 - **A cap:** the total is bounded, and the 9th project of one kind goes unserved.
 
 ## Risks
@@ -619,9 +711,9 @@ The change narrows what a server is given:
 
 | # | Issue | Milestone | Content | Acceptance and tests | Spec and doc updates |
 | --- | --- | --- | --- | --- | --- |
-| 1 | filed at acceptance | v0.2.14 | R1: `ServerId`, slots keyed by (kind, cwd root), every server key replaced, including `LaneKey::Lsp`, `Tasks`, `pending`/`solicits`, `env_reports`, `LspDoc`; lane labels; logs add `server_id` and `root` | **No behaviour change:** every existing test passes unmodified except for type changes, and `:checkhealth` output is byte-identical for one root. New tests: a respawn after `:untrust`/`:trust` gets a new `ServerId`, and a reply carrying the old (id, request) is dropped; two instances both numbering requests from 1 do not collide in `pending` or `solicits`; `no_process_ids` scans `ServerId` | `lsp.md` (identity), ID-001 note |
-| 2 | #2006 | v0.2.14 | R2, R3, R5: `LspRoot`, the detector with its probe, the per-kind marker table and Cargo step, per-root spawn with `current_dir`, `workspaceFolders` in `initialize` and the request answered, a root change moving a buffer, missing per kind and failed per slot, cap and notice, `RUSE_LSP_ROOT=cwd` | **Detector unit tests on a fake probe:** each kind's groups and their order; the nearest marker within a group; a marker above the bound ignored; fallback to the bound; a Cargo member gets the workspace root; an excluded or unmatched member gets its crate; `package.workspace`; a workspace above the bound; a bad or oversized manifest; globs. **Coordinator tests with fake servers:** two trusted roots give two spawns, each `initialize` carrying its own `rootUri` and `workspaceFolders`, with the process working directory at the root; two files in one root give one spawn; a markerless file under the working directory gets the working directory, as today; a missing binary is not retried for a second root; a failed start in root A does not stop root B; `:untrust` stops both and returns 2; `:saveas` into another root sends `didClose` and then `didOpen`; the 9th root is refused with its message, and the 3rd shows the notice once; `RUSE_LSP_ROOT=cwd` gives one server per kind. **macOS:** a case-variant path to the same root shares one slot. **Smoke** (ignored, like `live_lsp_pipeline`): rust-analyzer on a two-member workspace plus a second trusted root | PRD F-014, `lsp.md`, `config-schema.yaml` `workspace.trusted_roots`, `health-check.md`; D-086 rollout |
-| 3 | #963 | v0.2.14 | R4: restart, backoff and disable on the slot; a new `ServerId` per restart; documents reopened; the ended client reaped; exit wake-up | A crash-looping fake server in root A is disabled after the threshold while root B's server of the same kind keeps serving; the restart count survives restarts; replies from the dead instance are dropped; `:checkhealth` shows each slot's state | `stability-and-observability.md` §9, D-040 trigger recorded |
+| 1 | filed at acceptance | v0.2.14 | R1: `ServerId` (defined in `sched` or an ids module), slots keyed by (kind, working directory), every server key replaced: the client map, `LspDoc` and its uses in `doc_sync.rs`, `close_doc` and the `didClose` gating, `pending`/`solicits`, `ServerEdit`, `env_reports`, `Tasks`, and `LaneKey::Lsp` with its matches in `frame_gather.rs:479` and `listings.rs:231`; display-only lane labels; logs add `server_id` and `root` from the coordinator; today's uncanonicalized working-directory URI kept | **No behaviour change**, including for a symlinked working directory: every existing test passes unmodified except for type changes, and `:checkhealth` output is byte-identical for one root (rows sorted by (kind, root), labelled by kind while a kind has one slot). New tests: a respawn after `:untrust`/`:trust` gets a new `ServerId`, and a reply carrying the old (id, request) is dropped; two instances both numbering requests from 1 do not collide in `pending` or `solicits`; `no_process_ids` scans `ServerId` | `lsp.md` (identity). `spec/design-requirements.yaml`: ID-003 (`ServerId` in the scan's list), ID-001 (`ServerId`'s scope: session, process-local) |
+| 2 | #2006 | v0.2.14 | R2, R3, R5: `LspRoot` by canonical path, the detector with its probe (`exists`, `read_small`, `canonicalize`), the per-kind marker table and Cargo step, the library-file rule, per-root spawn with `current_dir`, `workspaceFolders` in `initialize` and the request answered, the (`ServerId`, URI) check on each sync, missing per kind and failed per slot, cap and notice, `RUSE_LSP_ROOT=cwd` | **Detector unit tests on a fake probe:** each kind's groups and their order; the nearest marker within a group; `.git` as a directory and as a file; a marker above the bound ignored; fallback to the bound; a Cargo member gets the workspace root; Cargo's rule: the first non-excluding ancestor wins, `members` unchecked, `exclude` as a path prefix, a literal member overriding `exclude`, an implicit path-dependency member; `package.workspace`; the Cargo search above the innermost root and within an outer trusted root (if Q6 is accepted); a bad or oversized manifest; a library file (registry, toolchain, sysroot, GOMODCACHE, GOROOT) starts no server and goes to the most recently used live slot or none. **Coordinator tests with fake servers:** two trusted roots give two spawns, each `initialize` carrying its own canonical `rootUri` and `workspaceFolders`, with the process working directory at the root; a symlinked root gets the canonical URI (#2313); two files in one root give one spawn; a markerless file under the working directory gets the working directory, as today; a missing binary is not retried for a second root; a failed start in root A does not stop root B; `:untrust` stops both and returns 2; `:saveas` into another root, and within one root, sends `didClose` and then `didOpen`; `:cd` causes no close and reopen; the 9th root is refused with a once-per-buffer notice and served after `:untrust`/`:trust` frees slots; the 3rd root's notice shows once per kind; `RUSE_LSP_ROOT=cwd` gives one server per kind in the working directory. **macOS:** a case-variant path to the same root. **Smoke** (ignored, like `live_lsp_pipeline`): rust-analyzer on a two-member workspace plus a second trusted root | PRD F-014, `lsp.md`, `config-schema.yaml` `workspace.trusted_roots`, `health-check.md`, `spec/dependencies.yaml:40` (DEP-TOML purpose and exit_strategy); D-086 rollout. `spec/design-requirements.yaml`: XPLAT-002 (root comparison by canonical path, Windows not claimed), SCHED-004 (the per-kind cap is the first per-service budget) |
+| 3 | #963 | v0.2.14 | R4: restart, backoff and disable on the slot; a new `ServerId` per restart; documents reopened; the ended client reaped; exit wake-up | A crash-looping fake server in root A is disabled after the threshold while root B's server of the same kind keeps serving; the restart count survives restarts; replies from the dead instance are dropped; `:checkhealth` shows each slot's state | `stability-and-observability.md` §9, and §11.2's per-component status becomes per slot; D-040 trigger recorded. `spec/design-requirements.yaml`: the status/supervision rows that §11.2 backs name the slot |
 
 Slices 1 and 2 may land as one PR if the reviewer prefers, but slice 1 alone is a pure refactor and is easier to
 review.
@@ -629,23 +721,62 @@ review.
 ## Open questions
 
 1. **Cap and notice.** A cap of 8 servers per kind and a notice at the third? Or no hard cap (nvim parity),
-   relying on the notice? *Recommendation:* 8 and 3, for INV-FAIL-BOUNDED, given about 0.5 GiB per
-   rust-analyzer.
-2. **Kill-switch.** `RUSE_LSP_ROOT=cwd`, as `RUSE_LSP_SYNC=full` set the precedent, or none?
-   *Recommendation:* the environment variable, until a per-server config key replaces it.
+   relying on the notice?
+   *Recommendation:* 8 and 3, for INV-FAIL-BOUNDED, given about 0.5 GiB per rust-analyzer, with R5's
+   definitions:
+   - only slots whose process has not ended count;
+   - a refused file gets a once-per-buffer notice, and the refusal is re-checked on every sync;
+   - only `:untrust` frees slots in slice 2;
+   - the notice at 3 shows once a session per kind.
+2. **Kill-switch.** `RUSE_LSP_ROOT=cwd`, following the `RUSE_LSP_SYNC=full` precedent, or none?
+   *Recommendation:* an environment variable, per D-085's convention. It maps every file to the slot (kind,
+   working directory), which is today's behaviour, #2006 included, with the process in the working directory.
+   It stays until a per-server config key replaces it.
 3. **`workspaceFolders`.** Send `workspaceFolders: [root]`, declare the capability and answer the request, as
-   nvim does, or `rootUri` only? *Recommendation:* send them. Some servers (pyright, gopls) read the folders
-   first, and answering `null` tells a server that no folder is open.
+   nvim does, or `rootUri` only?
+   *Recommendation:* send `workspaceFolders: [root]`, declare `workspace.workspaceFolders` and answer
+   `workspace/workspaceFolders`. Some servers (pyright, gopls) read the folders first, and today's `null`
+   reply tells a server that no folder is open.
 4. **Process working directory.** Use the root (nvim's default), or keep ruse's working directory?
-   *Recommendation:* the root. Servers resolve relative configuration against it.
-5. **The session grant.** Confirm that every server still needs the working directory's session grant (D-058),
-   even for a file under another listed root, until #1010.
-6. **The bound.** Confirm the innermost trusted root holding the file. The cost: a working directory that is a
-   member crate, trusted alone, cannot see its workspace root, which is today's behaviour.
+   *Recommendation:* the root. Servers resolve relative configuration against it. A relative `PATH` entry then
+   resolves against the root too.
+5. **The session grant.** Does every server still need the working directory's session grant (D-058), even
+   for a file under another listed root?
+   *Recommendation:* yes, it stays required until #1010 brings per-root trust.
+6. **The bound.** Should every marker walk stop at the innermost trusted root holding the file, or should the
+   Cargo workspace search climb to the outermost?
+   *Recommendation:* the Cargo workspace search may climb to the outermost trusted root holding the file;
+   `.git` and the fallback stop at the innermost. Every directory the search climbs through is trusted, so
+   INV-TRUST-1 holds. Example: with `RUSE_TRUSTED_WORKSPACES=~/code` and the working directory at
+   `~/code/proj/crates/a`, the crate gets `~/code/proj` as its root, and its sibling member shares that server. With
+   the innermost bound, each member would get its own rust-analyzer, each loading the whole workspace.
 
 ## Changes since review
 
-None yet. This is revision 1, which has not been reviewed.
+### Revision 2 (independent review: NOT READY, 12 required changes)
+
+The review found the design sound and asked for these changes to the text:
+
+1. **The kill-switch is defined once:** it maps every file to (kind, working directory), and the process runs
+   there.
+2. **Library files** (toolchain and package caches) never spawn a root.
+3. **The Cargo step follows Cargo's actual rule:** first non-excluding ancestor, `exclude` as a path prefix,
+   a literal member overriding it, implicit members. No glob matching remains.
+4. **The DEP-TOML amendment** is listed for slice 2.
+5. **Roots compare by canonical path;** `(dev, ino)` is dropped (#2313). Slice 1 keeps today's URI, and Windows
+   is not claimed.
+6. **Q6** now presents the outermost bound for the Cargo search, and recommends it.
+7. **The (`ServerId`, URI) check on each sync is new work.** `:saveas` within a root is fixed, `:cd` causes no
+   churn, and "working directory" is defined.
+8. **The cap's semantics are defined.**
+9. **Slice 1's byte-identical `:checkhealth`** is defined, and the missed sites are listed.
+10. **The DR edits** are listed per slice.
+11. **The probe** uses `exists` and `canonicalize`.
+12. **nvim is cited at the pinned v0.12.7.**
+
+Nits taken: the generation's other uses, `server_id` logged from the coordinator, display-only lane labels,
+`ServerId` defined in `sched`, the `cargo` cost marked as inferred, the sync counters on `LspClient`, relative
+`PATH` entries, #963's 5 × N crash-loop cost, and a recommendation on every open question.
 
 ## D-record draft
 

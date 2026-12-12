@@ -1975,17 +1975,29 @@ related:
   `protocol.rs:104-116`). Since #1933 a file under another trusted root is handed to that cwd-rooted server, so
   its project model does not contain the file. #963's restart has no identity: a new client would reuse the
   key, and its request ids, which start at 1, would collide in `pending` and `solicits`.
-- **Proposed (RFC-0045 revision 1, open):**
+- **Proposed (RFC-0045 revision 2, open):**
   - **Identity:** a `ServerId` per server process, minted by the coordinator and never reused, replaces the
     string key everywhere: the client map, `LspDoc` (subsuming `client_gen`), `pending` and `solicits`,
-    `ServerEdit`, `env_reports`, `sched::Tasks` and `LaneKey::Lsp`. A slot keyed by (kind, `LspRoot`) holds
-    what outlives a process. `ServerId` is process-local and joins the ID-003 scan. `:checkhealth` and
-    messages show the kind and the root; logs add `server_id` and the root's `path_id`.
-  - **Roots:** per-kind marker groups (nvim-lspconfig's lists), with a Cargo workspace step parsed from
-    `Cargo.toml` (no `cargo` subprocess), so a member crate gets its workspace's root. The walk never climbs
-    above the innermost trusted root holding the file (INV-TRUST-1), and falls back to that root, which is the
-    working directory for files under it. `LspRoot` is opaque, compared by `(dev, ino)` on Unix, and built
-    over a probe a remote agent can run.
+    `ServerEdit`, `env_reports`, `sched::Tasks` and `LaneKey::Lsp`. `ServerId` is defined in `sched`. A slot
+    keyed by (kind, `LspRoot`) holds what outlives a process. `ServerId` is process-local and joins the ID-003
+    scan. `:checkhealth` and messages show the kind and the root; logs add `server_id` and the root's `path_id`.
+    Lane labels are display-only. Slice 1 changes no behaviour and keeps today's working-directory URI.
+  - **Roots:**
+    - **Markers:** per-kind groups (nvim-lspconfig's lists). The walk never climbs above the innermost trusted
+      root holding the file (INV-TRUST-1), and falls back to that root, which is the working directory
+      (`LspCoordinator.cwd` at startup) for files under it.
+    - **Cargo step:** a workspace search parsed from `Cargo.toml` with no `cargo` subprocess, following Cargo's
+      rule: the first ancestor `[workspace]` whose `exclude` (a path prefix) does not cover the crate, with a
+      literal member overriding `exclude`, and `members` not checked. So a member crate gets its workspace's
+      root, and no glob crate is needed (DEP-TOML's purpose widens).
+    - **Q6:** whether this search may climb to the outermost trusted root holding the file.
+    - **Library files** (Cargo, rustup and Go caches, the sysroot, GOROOT) never start a server; they go to
+      the kind's most recently used live slot, or none.
+    - **`LspRoot`** is opaque, compared by canonical path (not `(dev, ino)`), and built over a probe a remote
+      agent can run (`exists`, `read_small`, `canonicalize`). `rootUri` uses the canonical root, closing
+      #2313 for detected roots. Windows is not claimed.
+    - **On each sync**, a changed (`ServerId`, URI) sends `didClose` and then `didOpen`. This covers
+      `:saveas`, and a `:cd` causes no churn.
   - **Spawn:** the process working directory is the root, and `initialize` sends `rootUri` plus
     `workspaceFolders: [root]` with the capability. `workspace/workspaceFolders` is answered;
     `didChangeWorkspaceFolders` is never sent.
@@ -1995,15 +2007,21 @@ related:
     root.
   - **#963:** restart count, backoff and disabled live on the slot, not on the `ServerId`: a restart mints a new
     id, so a counter on the id would reset every crash.
-  - **Bounds:** at most 8 live servers per kind, past which a new root is not served and says why; a one-time
-    notice at a kind's third server; `RUSE_LSP_ROOT=cwd` restores one cwd-rooted server per kind.
+  - **Bounds:**
+    - At most 8 live servers per kind, counting slots whose process has not ended.
+    - Past the cap, a new root is not served: a once-per-buffer notice, re-checked each sync, not recorded as
+      a failure; in slice 2 only `:untrust` frees slots.
+    - A notice once a session per kind at its third server.
+    - `RUSE_LSP_ROOT=cwd` maps every file to the slot (kind, working directory), which is today's behaviour,
+      #2006 included, with the process in the working directory.
   - **Measured:** rust-analyzer 1.99.0 held 528.0 and 536.5 MiB as two processes on tiny crates, and 534.6 MiB
     as one process with both as `workspaceFolders`. A second root costs about 0.5 GiB.
   - **Alternatives:** one server per kind with `workspaceFolders` is deferred (it saves the 0.5 GiB, but a
     removed folder does not stop the code the server runs for it, support varies by server, and one crash
     takes every root down). The status quo plus a notice is rejected (#2006 stays).
 - **Open questions:** Q1 the cap and notice numbers; Q2 the kill-switch; Q3 `workspaceFolders`; Q4 the process
-  working directory; Q5 the session-grant prerequisite until #1010; Q6 the innermost-root bound.
+  working directory; Q5 the session-grant prerequisite until #1010; Q6 the outermost bound for the Cargo
+  search. RFC-0045 recommends an answer to each.
 - **Rollout:** slice 1 the `ServerId` refactor, no behaviour change (v0.2.14); slice 2 roots and per-root
   spawn, #2006 (v0.2.14); slice 3 supervision, #963 (v0.2.14).
 - **Re-evaluate if:** users hit the cap or the notice, or memory reports name a kind (map several slots to one
@@ -2011,4 +2029,5 @@ related:
   registry lands; C-AGENT brings remote LSP; a marker created mid-session must be honoured.
 - Refs: [RFC-0045](../docs/rfc/proposed/RFC-0045-language-server-identity-and-roots.md), D-058, D-040, D-039,
   D-079, D-081, D-085, RFC-0038, RFC-0040, RFC-0044, F-014, INV-TRUST-1, INV-FAIL-BOUNDED, INV-SCHED-1,
-  INV-REMOTE-FIRST, ID-001, ID-003, SCHED-004, XPLAT-002, #2006, #963, #1010, #1933, #2005, #773.
+  INV-REMOTE-FIRST, ID-001, ID-003, SCHED-004, XPLAT-002, DEP-TOML, #2006, #963, #1010, #1933, #2005, #773,
+  #2313.
