@@ -875,7 +875,7 @@ mod tests {
         s.ingest_pass(&frame.doc, &[]);
         let cut = fed(&s);
         assert!(
-            cut >= DRAIN_SLICE && cut < CHUNK,
+            (DRAIN_SLICE..CHUNK).contains(&cut),
             "ready input cut the pass at {cut}"
         );
         assert!(crate::breakcheck::pop().is_some());
