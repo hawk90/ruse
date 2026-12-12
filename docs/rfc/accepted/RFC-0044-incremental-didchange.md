@@ -798,12 +798,14 @@ complementary: a debounced sync diffs across several revisions and sends one cha
 - Until slice 2, a whole-text compare (memcmp-speed) stays on the per-revision path.
 - Two distant edits within one frame become one wider change, capped by the size rule.
 - A slow server receives up to `cap` of small frames before a full text.
-- The unfocused-drop rule sends full text on refocus after an unfocused edit until #783 lands.
+- The unfocused-drop rule sent full text on refocus after an unfocused edit until #783 landed; since then an
+  unfocused edit is synced at once, and the drop applies only when that sync cannot go (D-085 amendment).
 
 ## Risks
 
-- **Generation scoping is untested in practice until #783 lands.** Today nothing sends `didClose`, so the
-  (URI, generation) scoping of 2c is exercised only by its writer test until #783's close/re-open path exists.
+- **Generation scoping was untested in practice until #783 landed.** Before it nothing sent `didClose`, so the
+  (URI, generation) scoping of 2c was exercised only by its writer test; #783's close and reopen path now
+  exercises it (`doc_sync` tests).
 - **The memory claims depend on today's flat store.** D-083 slice 4 (blocks) needs the diff and the deferred
   serialization redone over blocks: the diff compares block pointers, and the writer serializes from blocks.
 - **Main-loop cost until slice 2.** About 5 ms and about 200 MB of memory traffic per key on a 100 MB file,

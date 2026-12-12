@@ -134,6 +134,9 @@ pub enum Opt {
     /// `'undolevels'`: how many undo levels every buffer keeps, with the `editor.undo_max_bytes` budget
     /// (RFC-0026 §1, #1290). Negative: no undo; 0: Vi's `u` that undoes itself.
     UndoLevels,
+    /// `'undoreload'` (#2187): `:e!` keeps the re-read as an undo step when the buffer has at most this
+    /// many lines (negative: always; 0: never).
+    UndoReload,
     /// `'shell'` and `'shellcmdflag'` (#628): what the shell-outs and `:terminal` run. The default
     /// `'shell'` is `$SHELL`, so the table's is a placeholder (`set_exec::default_of`).
     Shell,
@@ -1567,6 +1570,19 @@ pub const OPTIONS: &[OptDef] = &[
         },
         OptVal::Num(1000),
         OptVal::Num(1000),
+        Locality::Global,
+    ),
+    // #2187: how long a buffer `:e!` keeps undoable. Global, as nvim's.
+    def(
+        Opt::UndoReload,
+        "undoreload",
+        "ur",
+        OptKind::Num {
+            min: INT_MIN,
+            max: INT_MAX,
+        },
+        OptVal::Num(10000),
+        OptVal::Num(10000),
         Locality::Global,
     ),
     def(

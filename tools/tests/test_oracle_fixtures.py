@@ -48,6 +48,16 @@ class OracleFixturesTest(unittest.TestCase):
         with self.assertRaisesRegex(oracle.OracleError, r"i7\.jsonl:2"):
             oracle.load_fixtures(d)
 
+    def test_disk_is_a_plain_file_name_without_bytes_or_file(self):
+        base = {"name": "d", "lines": ["a"], "keys": "x"}
+        ok = self._dir({"i1.jsonl": json.dumps({**base, "disk": "f.txt"}) + "\n"})
+        self.assertEqual(oracle.load_fixtures(ok)[0]["disk"], "f.txt")
+        for bad in ({"disk": "../f.txt"}, {"disk": "a/b"}, {"disk": ".."}, {"disk": ""},
+                    {"disk": "f.txt", "bytes": True}, {"disk": "f.txt", "file": "g.py"}):
+            d = self._dir({"i1.jsonl": json.dumps({**base, **bad}) + "\n"})
+            with self.assertRaisesRegex(oracle.OracleError, r"i1\.jsonl:1"):
+                oracle.load_fixtures(d)
+
     def test_committed_fixtures_load_with_unique_names(self):
         names = [f["name"] for f in oracle.FIXTURES]
         self.assertGreater(len(names), 5000)

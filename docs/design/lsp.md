@@ -180,7 +180,7 @@ entry (uri, version, the revision last synced, the server key and client instanc
 text last sent: `lsp_coordinator/doc_sync.rs`), and the diagnostics. Each frame it syncs the **focused** file
 buffer (spawn once, `didOpen` once per client instance, `didChange` on a change of revision or `'endofline'`):
 one ranged change against the last-sent text, or full text when the server did not announce incremental sync,
-`RUSE_LSP_SYNC=full` is set, there is no last-sent text (an unfocused document whose text moved drops it), the
+`RUSE_LSP_SYNC=full` is set, there is no last-sent text (an unfocused document whose sync could not go drops it), the
 text holds a lone `\r` or the last full text is still queued unscanned (`pending_scan`: it is replaced in
 place), the in-session heal is due (a save after ranged
 changes, or 500 ranged changes: then also before the next request about the document), or the change inserts at
@@ -188,8 +188,42 @@ least half the text (RFC-0044 R1, R7). Implementation refinement of RFC-0044 § 
 replaced, so a full text could only queue behind it; when the next change finds the `didOpen`'s lone-`\r` flag
 unknown, the loop scans that text once (one byte pass, about 0.05-0.2 ms at 2 MiB) and publishes the flag,
 which the writer then does not scan again, and the change goes ranged behind the `didOpen`. Nothing is built for a client that cannot answer; nothing is sent before
-`initialize` is answered, and the pass that takes the reply syncs the edits made meanwhile. Then it takes in
-the clients' messages and stores
+`initialize` is answered, and the pass that takes the reply syncs the edits made meanwhile (to every document
+open to that server).
+
+**Unfocused documents (#783).** A document open to a server but not focused whose `(revision, 'endofline')`
+moved is synced too (`sync_moved`), by the same rules as the focused one (ranged against its last-sent text,
+or full text): at the start of each pass (a `:bufdo`, an edit applied in another way), and right after a
+multi-file `WorkspaceEdit` is applied (a rename, a code action's inline edit, a server `workspace/applyEdit`),
+then for every document it changed, the focused one included, before the `applyEdit` reply or the action's
+command goes. The server so never holds half of a multi-file edit and computes its next diagnostics and
+requests against the text the user sees, as nvim (whose `on_lines` sends every attached buffer's change,
+debounced) does. The bounds of D-085 (as amended by #783) hold:
+- A document whose text did not move costs one revision compare per pass; one whose client cannot take a
+  change now (not ready, cannot answer, another instance) one lookup more, and nothing is built for it. It is
+  left to the R5 drop rule: its last-sent text is dropped, so the unfocused edit pins nothing, and its next
+  sync sends full text (for a server that becomes ready, in the pass that takes its reply).
+- One `sync_moved` call builds at most `RANGED_CAP` (1 MiB) of ranged frames in total, and none once the
+  client's write queue holds half its 32 MiB bound. Past either, the remaining documents go as deferred full
+  text (reason `burst`), which the writer thread builds and which counts 0 against the lane while it backs the
+  last-sent text. A `:bufdo` over a thousand buffers or a rename across hundreds of files so neither spends the
+  loop on spans nor fills the lane and degrades the client.
+- Only a document still `Normal`, still mapped by its extension to the server it was opened to, and still
+  inside a trusted root is synced.
+- A save of an unfocused document only marks its heal due, which its next sync consumes: the unfocused sync
+  never queues a heal's full text without a revision change, so it adds nothing to #2318.
+
+**Closing (#783, RFC-0040 D1).** When the session drains a `BufferWiped` event (`:bw`, `:bd`, an exited
+terminal; `Session::drain_lifecycle`), `forget_buffer` drops the document's entry and sends `didClose` to the
+client instance it was opened to (when that client can still answer, and no other buffer holds the same URI
+open to it). The writer then drops the document's queued `didChange` items of that generation (RFC-0044 § 2c).
+A file opened again is a new buffer, so it gets one `didOpen` after the `didClose`. A buffer wiped before its
+server answered `initialize` was never seen open: its held `didOpen` and change are dropped and no `didClose`
+goes. `:untrust` closes every document before the servers are shut down. Hiding a buffer closes nothing, as in
+nvim (D1). `:e!` (`Replaced { Reload }`) is not a close and reopen: the document keeps its id, and the new
+text reaches the server as a ranged or full `didChange` (D-081, D-085 amendments).
+
+**Ingest.** After the sync phase, the coordinator takes in the clients' messages and stores
 diagnostics whose uri matches the focused buffer. Each server's reader and writer are scheduler lanes
 (RFC-0038 slice 2, D-079): the reader queues each parsed message in a lane bounded by 128 MiB of frame bytes
 (`NeverDrop`: a full lane holds the reader, so a flooding server waits on its own stdout and nothing is
@@ -223,7 +257,17 @@ Value)] }`; the session keys a pending map by `(serverKey, id)` to dispatch each
 sends the cursor position; `parse_hover`/`parse_definition` normalize the cross-shape results. Hover renders in
 the bottom **overlay-rows panel** (dismissed on the next key); goto jumps the cursor (same file → move; other
 file → `open_file_into_buffer` then move), **deferred until after render** because opening a buffer mutates
-`highlighters` which the frame's live `spans` borrow forbids.
+`highlighters` which the frame's live `spans` borrow forbids. Goto is a jump (#948), as nvim's
+`vim.lsp.buf.definition` is (its `:cfirst` sets the pcmark; an ad-hoc probe of nvim 0.13.0, the pinned
+oracle being v0.12.7): the cursor it leaves goes on the requesting View's jumplist through the core's
+`push_jump`, so `<C-o>` returns and `<C-i>` goes forward again, and the wanted column is set where it lands
+(`j` keeps it). It runs as `ExCmd::Jump` (trace verb `ex_jump`), which always records the entry, as Vim's
+`m'` does (an entry equal to the last is skipped; one on the cursor's line is folded when the list is
+walked), and honours `:keepjumps`; to another file a jump to the cursor itself records the entry on the
+requesting View before the open moves the focus, so a trace replays it.
+Jumplist entries name no buffer yet, so `<C-o>` from the target does not cross back to the requesting file
+(nvim's does); the way back is `<C-^>`, whose View then walks back with `<C-o>`. Cross-buffer entries are
+#946.
 
 **Reply freshness (#1927, D-080).** Each pending request records the buffer it was sent for and that
 buffer's revision as last synced to the server (completion and resolve: the revision the request read its
@@ -239,8 +283,10 @@ it is picked. A formatting reply applies only to the focused buffer it was compu
 it was requested from to be live, focused and with its cursor at the requested byte (#948's freshness half):
 a cursor motion or a window or buffer switch with no edit drops it, where nvim and Helix jump anyway
 (positions-history.md); the user repeats it. A dropped formatting, rename, references or code-action reply
-shows a "… discarded: the buffer changed since the request" status; a dropped goto, hover or completion is
-silent. Every outcome is counted per kind (`FreshnessCounts`), and each drop is logged as
+shows a "… discarded: the buffer changed since the request" status, and so does a goto dropped because its
+buffer changed while its View still waits at the requested cursor (#948: the user is still waiting for the
+jump); a goto dropped because the user moved on, a hover or a completion is silent. A dropped goto pushes no
+jumplist entry. Every outcome is counted per kind (`FreshnessCounts`), and each drop is logged as
 `query.stale_dropped` (debug). Within a `WorkspaceEdit`
 (rename, code action, server `workspace/applyEdit`), a `documentChanges` entry whose
 `textDocument.version` differs from the version last sent for that document (or whose buffer changed after
@@ -399,8 +445,9 @@ version and is not checked, as in nvim.
   user never reviewed.
 - **Later:** snippet slice 2 (tabstop navigation);
   a docs side-panel; signature help; trigger-character auto-popup; a
-  source-preview line in the references picker; a floating name-input prompt + resource-op renames; a jumplist
-  for `<C-o>` back-navigation; merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` ([RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085: slice 1 shipped, #1020; next the core's change hint, #2307, and `utf-8` position negotiation, #2308); remote (C-AGENT); `C-SCHEDULER`.
+  source-preview line in the references picker; a floating name-input prompt + resource-op renames; `<C-o>`
+  back across files after a cross-file goto (jumplist entries that name a buffer, #946); picker jumps
+  (references, lines, diagnostics, marks, positions) that push the jumplist as a goto does (#2322); merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` ([RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085: slice 1 shipped, #1020; next the core's change hint, #2307, and `utf-8` position negotiation, #2308); remote (C-AGENT); `C-SCHEDULER`.
 
 ## Verification
 

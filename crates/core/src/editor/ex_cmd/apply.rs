@@ -36,6 +36,7 @@ impl EditorState {
             } => self.apply_ex_mark(*line, *name, *nonblank),
             ExCmd::Set(_)
             | ExCmd::Place(_)
+            | ExCmd::Jump(_)
             | ExCmd::Want(_)
             | ExCmd::UndoSync
             | ExCmd::KeepJumps(_)
@@ -198,6 +199,13 @@ impl EditorState {
                 let b = self.doc.bytes();
                 let at = crate::motion::snap(b, at.0.min(b.len()));
                 self.view.set_cursor(BytePos(at));
+            }
+            ExCmd::Jump(at) => {
+                let b = self.doc.bytes();
+                let at = crate::motion::snap(b, at.0.min(b.len()));
+                self.view.push_jump(self.view.cursor);
+                self.view.set_cursor(BytePos(at));
+                self.view.curswant = self.wanted_col();
             }
             ExCmd::Want(col) => self.view.curswant = super::super::Want::col(*col),
             ExCmd::UndoSync => self.doc.sync_undo(),

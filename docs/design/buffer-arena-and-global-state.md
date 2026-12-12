@@ -226,7 +226,8 @@ impl Workspace { fn take_lifecycle(&mut self) -> Vec<Lifecycle>; }
   `Files` key with no live buffer.
 - `remove_buffer` repoints each window through `view_for_buffer`, so a `:bd` reuses the replacement's hidden
   View instead of leaving one behind (RFC-0040 P16).
-- LSP `didClose` on `BufferWiped` (and close-and-reopen on `Replaced { Reload }`) lands in v0.2.14.
+- LSP `didClose` on `BufferWiped` landed in v0.2.14 (#783). `Replaced { Reload }` (`:e!`) reaches the server as
+  a ranged or full `didChange` of the new text, not as close and reopen (D-081, D-085 amendments).
 
 ### The unblocked features (consumer sketches)
 

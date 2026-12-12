@@ -414,6 +414,14 @@ pub const SCHEMA: &[KeyDef] = &[
         Merge::Replace,
         false,
     ),
+    // `:e!` as an undo step (#2187).
+    key(
+        "editor.undoreload",
+        int(-2_147_483_648, 2_147_483_647),
+        Scope::User,
+        Merge::Replace,
+        false,
+    ),
     key(
         "editor.undo_max_bytes",
         int(0, i64::MAX),

@@ -86,11 +86,13 @@ impl Workspace {
         self.set_buffer_name(id, name);
     }
 
-    /// Replace the focused buffer's contents with `bytes` (Vim `:e!` reload from disk): a fresh, saved
-    /// Document under the SAME id, so unsaved changes and undo history are discarded. The focused cursor
-    /// resets to the top. Splits of this buffer see the new content (shared Document). Recorded as
+    /// Replace the focused buffer's contents with `bytes` (Vim `:e!` reload from disk past `'undoreload'`): a
+    /// fresh, saved Document under the SAME id, so unsaved changes and undo history are discarded. The
+    /// focused cursor keeps its line and column, clamped into the new text (nvim's `do_ecmd` under
+    /// `'nostartofline'`, #2187). Splits of this buffer see the new content (shared Document). Recorded as
     /// [`Lifecycle::Replaced`] with [`Replace::Reload`].
     pub fn reload_focused(&mut self, bytes: impl Into<Vec<u8>>) {
+        let place = self.focused_place();
         let id = self.focused_buffer();
         // The focused buffer is live (`assert_invariants`: every window shows a live buffer).
         let prev = self.docs.take(id).expect("the focused buffer is live");
@@ -111,7 +113,61 @@ impl Workspace {
             doc: id,
             reason: Replace::Reload,
         });
-        self.place_focused_cursor(BytePos(0));
+        self.restore_focused_place(place);
+    }
+
+    /// [`Workspace::reload_focused`] under `'undoreload'` (#2187): the re-read is ONE undo step that `u`
+    /// takes back, as nvim saves the buffer for undo before it reads (the frontend decides when, from the
+    /// line count). The undo history stays, the result is marked saved, and every anchor is retired as on a
+    /// replace (D-081). Recorded as [`Lifecycle::Replaced`] with [`Replace::Reload`], like the replace, so
+    /// the frontend drops the shown windows' folds the same way. Returns whether a step was recorded.
+    pub fn reload_focused_undoable(&mut self, bytes: impl Into<Vec<u8>>) -> bool {
+        let place = self.focused_place();
+        let id = self.focused_buffer();
+        let cursor = self.focused().view.cursor();
+        let bytes = bytes.into();
+        let ok =
+            self.with_focused(|st| st.with_tracked(|d, t| d.reread_undoable(bytes, cursor, t)));
+        if let Some(doc) = self.docs.get(id) {
+            for v in self.views.values_mut().filter(|v| v.doc() == id) {
+                let c = crate::motion::snap(doc.bytes(), v.cursor().0);
+                v.set_cursor(BytePos(c));
+                v.snap_offsets(doc.bytes());
+            }
+        }
+        self.lifecycle.push(Lifecycle::Replaced {
+            doc: id,
+            reason: Replace::Reload,
+        });
+        self.restore_focused_place(place);
+        ok
+    }
+
+    /// The focused cursor's 0-based line and byte column.
+    fn focused_place(&self) -> (usize, usize) {
+        let st = self.focused();
+        let at = st.view.cursor();
+        let line = st.doc.line_of(at);
+        (line, at.0 - st.doc.nth_line_start(line).0)
+    }
+
+    /// Put the focused cursor at `(line, col)`, clamped into the text: past the last line onto it, past the
+    /// line's last char onto that char (Normal mode), as nvim's `check_cursor` after a re-read.
+    fn restore_focused_place(&mut self, (line, col): (usize, usize)) {
+        let doc = self
+            .docs
+            .get(self.focused_buffer())
+            .expect("focused doc live");
+        let b = doc.bytes();
+        let line = line.min(line_count(b).saturating_sub(1));
+        let start = doc.nth_line_start(line).0;
+        let end = b[start..]
+            .iter()
+            .position(|&c| c == b'\n')
+            .map_or(b.len(), |i| start + i);
+        let pos = (start + col).min(end.saturating_sub(1).max(start));
+        let pos = BytePos(crate::motion::snap(b, pos));
+        self.place_focused_cursor(pos);
     }
 
     /// Replace buffer `id`'s text with `bytes` as a snapshot of what it shows, not an edit: a fresh saved

@@ -68,7 +68,17 @@ local function out(s) if input.hex then return hex(s) end return s end
 if input.hex then
   for i, l in ipairs(input.lines) do input.lines[i] = unhex(l) end
 end
-vim.api.nvim_buf_set_lines(0, 0, -1, false, input.lines)
+if input.disk ~= nil and input.disk ~= '' then
+  -- A `disk` fixture (#2187) edits a file that holds its lines, in a scratch directory nvim removes on exit,
+  -- so a command that reads the file again (`:e!`, `:b N` after `:bd`) finds it.
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, 'p')
+  vim.cmd('silent cd ' .. vim.fn.fnameescape(dir))
+  vim.fn.writefile(input.lines, input.disk)
+  vim.cmd('silent edit ' .. vim.fn.fnameescape(input.disk))
+else
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, input.lines)
+end
 vim.api.nvim_win_set_cursor(0, {1, 0})
 -- A fixture about a file type (#1142) names the buffer's file: its type and indent script then apply, as
 -- for an opened file. Nothing is read or written.
@@ -298,6 +308,7 @@ def run_neovim(
     file: str = "",
     raw: bool = False,
     undo: bool = False,
+    disk: str = "",
 ) -> dict:
     """Run the pinned Neovim on `lines`, feed `keys` in Normal mode, and return the settled state.
 
@@ -308,6 +319,8 @@ def run_neovim(
     config that matches ruse's defaults instead of nvim's factory defaults (see the shift_right_line
     fixture). `file` optionally names the buffer's file (`fixture.py`), so its file type and indent
     script apply (`filetype indent on`); the comparator opens ruse's buffer under the same name (#1142).
+    `disk` names a file in a scratch directory that holds the lines and is edited instead (#2187), so a
+    command that reads the file again (`:e!`, `:b N` after `:bd`) has one; the comparator does the same.
 
     The keys are fed AS TYPED, so the keys after a failed command still run, as they do for a user.
     Two error observables (#901) record WHETHER something failed, never the message text: `emsg` is the
@@ -320,7 +333,7 @@ def run_neovim(
     (in Visual mode, `[mode, [line, col0]]` of the end the cursor is not on) and, when `undo` is asked
     for, `undo`: the text after each `:undo` back to where the keys started.
     """
-    payload = {"lines": lines, "keys": keys, "setup": setup, "file": file, "undo": undo}
+    payload = {"lines": lines, "keys": keys, "setup": setup, "file": file, "undo": undo, "disk": disk}
     if raw:
         # `raw`: the lines are Latin-1 spellings of bytes (a `bytes` fixture, #1232); they travel as hex.
         payload = {**payload, "lines": _latin1_lines(lines), "hex": True}
@@ -369,7 +382,7 @@ def run_neovim(
 #
 # WHERE FIXTURES LIVE (#1590): not in this script but in FIXTURE_DIR, as JSON Lines. Each line is blank, a
 # `#` comment, or one fixture as a JSON object on one line (`name`, `lines`, `keys`, and optionally `setup`,
-# `file`, `observe`, `folds`, `topline`, `bytes`). JSON strings carry tabs, ESC, CTRL chars, trailing spaces
+# `file`, `disk`, `observe`, `folds`, `topline`, `bytes`). JSON strings carry tabs, ESC, CTRL chars, trailing spaces
 # and the Latin-1 chars of a `bytes` fixture exactly; write control and invisible chars as `\uXXXX` escapes.
 #
 # THE APPEND RULE: add new fixtures to `i<issue>.jsonl` (e.g. `i1590.jsonl`) for the issue they belong to,
@@ -423,8 +436,24 @@ def load_fixtures(directory: Path = FIXTURE_DIR) -> list[dict]:
                 raise OracleError(f"{path}:{n}: {exc}") from exc
             if not isinstance(spec, dict) or not all(k in spec for k in ("name", "lines", "keys")):
                 raise OracleError(f"{path}:{n}: a fixture is an object with name, lines and keys")
+            if problem := disk_problem(spec):
+                raise OracleError(f"{path}:{n}: {problem}")
             fixtures.append(spec)
     return fixtures
+
+
+def disk_problem(spec: dict) -> str | None:
+    """Why `spec`'s `disk` cannot be used, or None (#2187): it is a plain file name, written in the run's
+    scratch directory, and it goes with neither `bytes` (the file holds the lines as text) nor `file` (it
+    names the buffer itself). The comparator (tests/parity_compare.rs) refuses the same."""
+    disk = spec.get("disk")
+    if disk is None:
+        return None
+    if not isinstance(disk, str) or disk in ("", ".", "..") or "/" in disk or "\\" in disk:
+        return f"`disk` {disk!r} is not a plain file name"
+    if spec.get("bytes") or spec.get("file"):
+        return "a `disk` fixture takes neither `bytes` nor `file`"
+    return None
 
 
 FIXTURES: list[dict] = load_fixtures()
@@ -471,7 +500,8 @@ def generate(path: Path) -> int:
         file = spec.get("file", "")
         raw = bool(spec.get("bytes"))
         observe = _observes(spec)
-        state = run_neovim(spec["lines"], spec["keys"], setup, file, raw, "undo" in observe)
+        disk = spec.get("disk", "")
+        state = run_neovim(spec["lines"], spec["keys"], setup, file, raw, "undo" in observe, disk)
         entry = {
             "name": spec["name"],
             "lines": spec["lines"],
@@ -487,6 +517,9 @@ def generate(path: Path) -> int:
         # Likewise `file`: the buffer's file name, which picks its type (and indent) on both sides.
         if file:
             entry["file"] = file
+        # And `disk`: the file in a scratch directory that holds the lines and is edited (#2187).
+        if disk:
+            entry["disk"] = disk
         fixtures.append(
             {
                 **entry,

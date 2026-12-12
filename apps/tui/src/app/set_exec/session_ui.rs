@@ -23,6 +23,7 @@ impl OptionHost<'_> {
             Opt::WildChar => OptVal::Num(self.engine.wild_options().chr),
             Opt::WildCharM => OptVal::Num(self.engine.wild_options().chrm),
             Opt::UndoLevels => OptVal::Num(self.ui.undolevels),
+            Opt::UndoReload => OptVal::Num(self.files.undoreload.0),
             Opt::History => {
                 OptVal::Num(i64::try_from(self.engine.history_len()).unwrap_or(i64::MAX))
             }
@@ -71,6 +72,7 @@ impl OptionHost<'_> {
                 self.ui.undolevels = n;
                 self.ws.set_undo_limits(self.ui.undo_limits());
             }
+            (Opt::UndoReload, OptVal::Num(n)) => self.files.undoreload.0 = n,
             (Opt::History, OptVal::Num(n)) => {
                 self.engine.set_history_len(usize::try_from(n).unwrap_or(0));
             }

@@ -743,6 +743,10 @@ features:
     # `:x[!]`, `:sav[!] {file}`, `:wa`/`:wqa`/`:xa`, `:e[!] [++ff] [+cmd] [file]` (a missing file opens as
     # a new buffer), and `%`/`#`/`#n` with the `:p :~ :. :h :t :r :e` modifiers. Replacing writes keep the
     # atomic save and its non-regular-file refusal; E13/E17/E139/E140/E141/E172/E212/E502 as nvim.
+    # #2187: `:e!` of a buffer with at most 'undoreload' lines (editor.undoreload, 10000 as nvim; negative
+    # always, 0 never; :set ur) re-reads as one undo step that `u` takes back, unsaved, as nvim's do_ecmd
+    # saves the buffer before it reads (a step even when the text read is the same); past it the history
+    # goes. Either way the cursor keeps its line and column, and anchors are retired (D-081).
     # v0.1.8 (#864/#865/#868/#935/#936): every fsync counts (E667 keeps the buffer modified), unique temp
     # names, in-place write for hard links / unreproducible owner or xattrs / non-writable directory (nvim's
     # backupcopy=auto; E514 on a partial write), E505 for a read-only file without `!`.
@@ -1126,7 +1130,12 @@ features:
     # the core's one rule (`Stamped`, `freshness`, a `Lag` per reply kind); references and goto apply only
     # while their buffer is unchanged since the request, and goto only while the window it was asked from is
     # focused with its cursor where it was — a deliberate divergence from nvim, which jumps anyway; hover
-    # (position-free) shows even when behind.
+    # (position-free) shows even when behind. #948: a goto is a jump, as nvim's vim.lsp.buf.definition is —
+    # it pushes the cursor it leaves on the requesting window's jumplist (core push_jump; ExCmd::Jump, trace
+    # verb ex_jump; before a cross-file open, a jump to the cursor itself), so <C-o> returns and <C-i> goes
+    # forward again, and it sets the wanted column where it lands, as nvim's does; a dropped goto pushes
+    # nothing and, when its buffer changed while the window still waits where it asked, says so ("definition
+    # discarded: ..."). <C-o> back across files after a cross-file goto waits on buffer-naming entries (#946).
     # #968 (RFC-0038 slice 2, D-079): each server's reader and writer
     # are C-SCHEDULER lanes; the reader's lane holds at most 128 MiB of frames (NeverDrop: a flooding
     # server waits, nothing is dropped; it was unbounded) and wakes the loop, which takes one message per
@@ -1152,6 +1161,7 @@ features:
       - A file outside the trusted working directory and every user-trusted root is not given to a language server (no spawn, no didOpen) (INV-TRUST-1, #1933).
       - A server workspace/applyEdit applies only while the window of a user-triggered executeCommand is open on that server (else it is declined with applied:false), and no WorkspaceEdit (applyEdit, rename, code action) edits a file outside the trusted roots (#1937). The window opens when the command is sent and outlives its reply across passes while the server's queued messages are read, closing once the reply has come and an edit was taken in, on an error reply, when the server is retired, at the first pass start after a reply with no edit that finds the server's lane empty, or at the deadline (#2249). A command unanswered after 120 s (counted once its server's queued messages are read) is retired and reported as timed out (code lsp.request_timeout), and an applyEdit after that is declined (#2010). A solicited edit's entries that name no version are judged each by its own file against the version the server had when the command was sent; when one no longer matches the edit is declined whole (D-080 Exact): applied:false with a failureReason, and a warning with code lsp.edit_stale (#2256).
       - A language server's environment follows lsp.env.drop / lsp.env.pass (PATH always kept), and :checkhealth names the credential-shaped variables each server received, never their values (D-077).
+      - A buffer open to a language server is closed on it (didClose) when the buffer is wiped, so the file opened again is one didOpen after it; a buffer that is not focused and whose text moved (a rename, code action or server applyEdit across files, :bufdo) is synced to its server at once, without waiting for its next focus (RFC-0040 D1, #783).
 
   F-015:
     title: Tree-sitter highlighting
@@ -1392,7 +1402,7 @@ features:
       - Same initial document + same command trace → byte-identical final state (determinism is the contract).
       - "`:trace save` writes the session's command list; `ruse --replay <trace> <file>` reproduces the edits."
       - "Ex edits (`:s` and its repeats `&`/`g&`/`:&&`, `:s///c` with its answers, `:g`, `:normal`, `:sort`, `:m`, `:t`, `:d`, `:r`, `:{range}!`) are recorded as resolved commands (D-061); replay reproduces them without reading a file or running a command."
-      - "Core state the session writes outside a command is recorded too (RFC-0020 R6): a language server's edits as the resolved edit list (`ex_edits`), the `:keepjumps` switch (`ex_keepjumps`), and register values no recorded command produced (`ex_register`: the read-only `\"/ \": \". \"% \"#`, clipboard reads, a macro's keys, and the registers filled when the trace began); `:trace save` says registers and clipboard text are included."
+      - "Core state the session writes outside a command is recorded too (RFC-0020 R6): a language server's edits as the resolved edit list (`ex_edits`), the `:keepjumps` switch (`ex_keepjumps`), a language server's goto as the jump it is (`ex_jump`, #948; to another file, the entry before the switch), and register values no recorded command produced (`ex_register`: the read-only `\"/ \": \". \"% \"#`, clipboard reads, a macro's keys, and the registers filled when the trace began); `:trace save` says registers and clipboard text are included."
       - "`:trace save` writes a trace only if it replays to the buffer it follows (#690): it replays the trace first, and a session it cannot follow (the file re-read by `:e!`, commands run in another buffer, the start buffer closed) is refused with the reason and nothing is written. A switch to another window on the buffer records that window's cursor and wanted column (`ex_place`, `ex_want`, #1272)."
       - "`ruse --replay <trace> <file>` reads the file as the editor opens it (BOM dropped, CRLF as LF) and prints the result as `:w` writes it back (BOM, line endings, final newline), so a trace saved on a CRLF or BOM file replays onto that file and prints the bytes the session wrote."
       - A trace round-trips through its text form (to_text/from_text) without changing what it replays to.

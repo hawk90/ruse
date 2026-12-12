@@ -548,6 +548,7 @@ bu 2
 buffer 0
 buffer 5
 buffers
+bun
 bwipeout!
 bx
 ca
@@ -1729,6 +1730,14 @@ set ul=7
 set ul=99999999999
 set ul?
 set undolevels?
+set undoreload?
+set ur=-1
+set ur=0
+set ur=1
+set ur=2
+set ur=5
+set ur={ur}
+set ur?
 set vbs=2
 set vbs?
 set verbose?

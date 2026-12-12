@@ -141,6 +141,26 @@ pub(crate) struct Files {
     pub(crate) scrollback: crate::app::set_exec::Scrollback,
     /// `'shortmess'` (RFC-0027 §2): how the file messages are worded and whether they are given.
     pub(crate) shortmess: crate::app::shortmess::Shortmess,
+    /// `'undoreload'` (#2187): how many lines a buffer `:e!` keeps undoable may have.
+    pub(crate) undoreload: UndoReload,
+}
+
+/// `'undoreload'` (#2187): `:e!` of a buffer with at most this many lines keeps the re-read as an undo
+/// step, as nvim's `do_ecmd`; negative always does, 0 never. 10000 as nvim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct UndoReload(pub(crate) i64);
+
+impl Default for UndoReload {
+    fn default() -> UndoReload {
+        UndoReload(10_000)
+    }
+}
+
+impl UndoReload {
+    /// Whether `:e!` of a buffer of `lines` lines is an undo step.
+    pub(crate) fn applies(self, lines: usize) -> bool {
+        self.0 < 0 || i64::try_from(lines).is_ok_and(|n| n <= self.0)
+    }
 }
 
 impl Files {

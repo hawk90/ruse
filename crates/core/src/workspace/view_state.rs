@@ -31,14 +31,6 @@ impl Workspace {
         }
     }
 
-    /// Record `from` on the FOCUSED view's jumplist (Vim's `setpcmark`), for a jump the frontend runs: a
-    /// `:s` that found a match (#940).
-    pub fn push_focused_jump(&mut self, from: BytePos) {
-        if let Some(v) = self.window_view_mut(self.focus) {
-            v.push_jump(from.0);
-        }
-    }
-
     /// Select the caret gravity for every live View (D-050 / RFC-0015): the frontend calls this once at
     /// startup with `BetweenChar` when the Emacs profile is active, so its edits rest on Emacs point rather
     /// than being Vim-clamped. Splits clone the focused View, so a later `:split` inherits the gravity.
