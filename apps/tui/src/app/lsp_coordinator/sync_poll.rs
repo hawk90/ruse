@@ -169,13 +169,20 @@ impl LspCoordinator {
     /// timed out (code `lsp.request_timeout`, D-082), oldest first. From then on a server
     /// `workspace/applyEdit` no longer answers it and is declined, and a late reply finds no pending entry
     /// and is dropped. The server is not told (`$/cancelRequest` is RFC-0038 slice 4, #1021). `now` is the
-    /// caller's, so a test drives the deadline without waiting. A command already replied to whose window
-    /// is still open (no edit yet, #2249) closes at the same deadline, silently.
+    /// caller's, so a test drives the deadline without waiting.
     ///
     /// A request of a server whose ingest lane still holds messages is not retired yet: its reply, or the
     /// edit it caused, may be queued there, having arrived in time but not been read (the shared ingest
     /// budget left it, or the loop was blocked or stopped). It expires in the first pass that finds the
     /// lane empty.
+    ///
+    /// Also closes the windows of server edits (#2249), by the same lane rule: a command's window closes
+    /// at its deadline, and a command replied to without an edit closes at once, whatever the time. Run
+    /// at a pass's start, before its ingest, so a reply taken in during a pass keeps its window for the
+    /// rest of that pass and for every later pass whose start finds the lane holding messages: an edit the
+    /// server wrote right behind its reply is queued behind it and still answers the user. An edit the
+    /// server writes later, in a write of its own, finds the window closed once a pass started with the
+    /// lane empty in between, and is declined.
     pub(super) fn expire(&mut self, now: Instant, status: &mut Status) {
         let queued = |key: &str| self.lsp.get(key).is_some_and(|c| c.queued().0 > 0);
         let lanes: HashMap<String, bool> = self
@@ -183,8 +190,10 @@ impl LspCoordinator {
             .keys()
             .map(|(k, _)| (k.clone(), queued(k)))
             .collect();
-        self.solicits
-            .retain(|(k, _), s| !(s.deadline.is_some_and(|d| d <= now) && !lanes[k]));
+        self.solicits.retain(|(k, _), s| {
+            let done = s.replied && !s.edited || s.deadline.is_some_and(|d| d <= now);
+            !done || lanes[k]
+        });
         let mut due: Vec<(u64, String, i64, LspKind)> = self
             .pending
             .iter()
@@ -209,6 +218,9 @@ impl LspCoordinator {
     /// Fail every request pending on server `key` with `reason`, as an error reply with that message
     /// would ([`LspCoordinator::on_error`]), oldest first, and cancel their tasks.
     fn fail_requests(&mut self, key: &str, reason: &str, status: &mut Status) {
+        // Nothing more comes from it: its commands' windows close (#2249), a replied one with no pending
+        // request included.
+        self.solicits.retain(|(k, _), _| k != key);
         if !self.pending.keys().any(|(k, _)| k == key) {
             return;
         }
@@ -224,8 +236,6 @@ impl LspCoordinator {
             self.on_error(key, rid, &error, status);
         }
         self.tasks.cancel_server(key);
-        // Nothing more comes from it: its commands' windows close (#2249).
-        self.solicits.retain(|(k, _), _| k != key);
     }
 
     /// One scheduler slice of server `server`'s lane (RFC-0038 B2): take one message and dispatch it
@@ -470,7 +480,8 @@ impl LspCoordinator {
             }
         }
         // A command's reply marks its window (#2249): the window outlives the reply, so an edit the server
-        // sends after its reply, in this poll or a later pass, still answers the user's action (#1937).
+        // sends right after its reply, in this poll or a later pass whose start finds it still queued
+        // (`expire`), still answers the user's action (#1937).
         for (rid, result) in polled.responses {
             self.end_task(key, rid);
             self.note_command_reply(key, rid, false);
@@ -482,18 +493,18 @@ impl LspCoordinator {
             self.on_error(key, rid, &error, status);
         }
         // Server `workspace/applyEdit` requests: stash them to apply (or decline) + reply after render
-        // (applying needs `&mut ws`), stamped with the command they answer (#2256).
+        // (applying needs `&mut ws`), with the versions the command they answer was sent against (#2256).
         for (reply_id, params) in polled.apply_edits {
             let edit = params
                 .get("edit")
                 .map(lsp::protocol::parse_workspace_edit)
                 .unwrap_or_default();
-            let origin = self.solicit_edit(key);
+            let sent = self.solicit_edit(key);
             self.pending_server_edits.push(ServerEdit {
                 key: key.to_string(),
                 reply_id,
                 edit,
-                origin,
+                sent,
             });
         }
         // A window closes only after the poll that answered it: in one poll (the drain-all ingest) the

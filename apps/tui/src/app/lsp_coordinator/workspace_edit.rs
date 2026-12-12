@@ -37,21 +37,46 @@ pub(super) const UNSOLICITED_EDIT: &str = "declined a server edit: no command yo
 /// The `failureReason` of a server `workspace/applyEdit` declined as unsolicited (#1937).
 pub(super) const UNSOLICITED_REASON: &str = "no user-triggered command is pending";
 
-/// Status shown when a solicited server `workspace/applyEdit` names no document version and the buffer
-/// its command was run in changed since (D-080 `Exact`, #2256), with code `lsp.edit_stale`.
+/// Status shown when a solicited server `workspace/applyEdit` has an entry that names no document version
+/// for a buffer that changed since its command was sent (D-080 `Exact`, #2256), with code
+/// `lsp.edit_stale`.
 pub(super) const STALE_SERVER_EDIT: &str =
     "declined a server edit: the buffer changed since the command was run; run it again";
 
 /// The `failureReason` of a server `workspace/applyEdit` declined as stale (#2256).
-pub(super) const STALE_REASON: &str =
-    "the document changed since the command was sent, and the edit names no version";
+pub(super) const STALE_REASON: &str = "an entry names no version, and its document changed since the revision the server had when the command was sent";
 
-/// Whether a `WorkspaceEdit` has an entry that names no document version (the `changes` map, a null
-/// version, or one below 1, which `version_matches` leaves unchecked): such an entry has no check of its
-/// own against the text it was computed for (#2256).
-pub(super) fn names_no_version(edit: &[lsp::protocol::FileEdit]) -> bool {
-    edit.iter()
-        .any(|(doc, _)| doc.version.is_none_or(|v| v < 1))
+/// Judge the entries of a solicited `WorkspaceEdit` that name no document version (the `changes` map, a
+/// null version, or one below 1) each by its own file (#2256): an entry for a document open to the
+/// server when the command was sent is given the version it had then (`sent`), and must still match
+/// (`version_matches`: that version is still the one last sent, and the buffer unchanged since). `None`
+/// when no entry was judged: every entry names a version (checked per entry when applied), or is for a
+/// file the server did not have open (unchecked, as nvim leaves an unversioned entry); else whether
+/// every judged entry matches.
+pub(super) fn unversioned_fresh(
+    edit: &[lsp::protocol::FileEdit],
+    sent: &[(PathBuf, i64)],
+    scope: &EditScope<'_>,
+    ws: &Workspace,
+) -> Option<bool> {
+    let mut judged = false;
+    for (doc, _) in edit {
+        if doc.version.is_some_and(|v| v >= 1) {
+            continue;
+        }
+        let Some(path) = lsp::uri_to_path(&doc.uri) else {
+            continue;
+        };
+        let target = std::fs::canonicalize(&path).unwrap_or(path);
+        let Some((_, version)) = sent.iter().find(|(p, _)| *p == target) else {
+            continue;
+        };
+        if !version_matches(scope.lsp_docs, ws, &target, *version) {
+            return Some(false);
+        }
+        judged = true;
+    }
+    judged.then_some(true)
 }
 
 /// What [`apply_workspace_edit`] did: files edited and edits applied, and the files skipped for each

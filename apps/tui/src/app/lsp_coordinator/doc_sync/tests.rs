@@ -734,10 +734,11 @@ fn an_edit_behind_a_queued_did_open_goes_ranged() {
     );
 }
 
-/// #2256: a code action with an inline edit and a command sends the edit's `didChange` before the
-/// `workspace/executeCommand` (as nvim flushes its changes before a request), and stamps the command with
-/// the revision after the edit: the server computes the command's edit against the text the user sees, so
-/// judging that edit under `Exact` does not decline it for the action's own edit.
+/// #2256: a code action with an inline edit and a command sends the edit's `didChange`s, for every file it
+/// changed that is open to the server (focused or not), before the `workspace/executeCommand` (as nvim
+/// flushes its changes before a request), and the command's window records the versions after the edit:
+/// the server computes the command's edit against the text the user sees, so judging that edit under
+/// `Exact` does not decline it for the action's own edit.
 #[test]
 fn a_code_action_syncs_its_inline_edit_before_its_command() {
     let script = Script {
@@ -748,14 +749,25 @@ fn a_code_action_syncs_its_inline_edit_before_its_command() {
     r.pass();
     r.ready();
     let a = r.a;
-    let uri = r.entry(a).uri.clone();
-    let target = crate::lsp::protocol::EditTarget {
-        uri: uri.clone(),
-        version: None,
+    // A second file open to the server, then unfocused.
+    let b = r.ws.add_buffer(&b"fn b() {}\n"[..], None);
+    r.file(b, "b.rs");
+    r.ws.focus_buffer(b);
+    r.pass();
+    r.settle(b);
+    r.ws.focus_buffer(a);
+    r.pass();
+    let (uri_a, uri_b) = (r.entry(a).uri.clone(), r.entry(b).uri.clone());
+    let insert = |uri: &str| {
+        let target = crate::lsp::protocol::EditTarget {
+            uri: uri.to_string(),
+            version: None,
+        };
+        (target, vec![((0, 0), (0, 0), "// a\n".to_string())])
     };
     let action = crate::lsp::protocol::CodeAction {
         title: "fix".to_string(),
-        edit: vec![(target, vec![((0, 0), (0, 0), "// a\n".to_string())])],
+        edit: vec![insert(&uri_a), insert(&uri_b)],
         command: Some(("x.fix".to_string(), Vec::new())),
     };
     let mut highlighters = crate::app::dispatch::Highlighters::new();
@@ -770,14 +782,25 @@ fn a_code_action_syncs_its_inline_edit_before_its_command() {
         &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
     );
     assert_eq!(r.ws.document(a).unwrap().bytes(), b"// a\nfn main() {}\n");
-    let rev = r.ws.document(a).unwrap().revision();
-    let command: Vec<_> =
-        r.c.pending
-            .values()
-            .filter(|p| matches!(p.kind, crate::app::lsp_coordinator::LspKind::ExecuteCommand))
-            .map(|p| (p.doc, p.base))
-            .collect();
-    assert_eq!(command, [(a, rev)], "stamped after the inline edit");
+    assert_eq!(r.ws.document(b).unwrap().bytes(), b"// a\nfn b() {}\n");
+    for id in [a, b] {
+        let rev = r.ws.document(id).unwrap().revision();
+        assert_eq!(r.entry(id).rev, rev, "synced before the command");
+    }
+    let mut sent: Vec<(std::path::PathBuf, i64)> =
+        r.c.solicits.values().next().expect("a window").sent.clone();
+    sent.sort();
+    let mut want: Vec<_> = [a, b]
+        .iter()
+        .map(|id| {
+            (
+                crate::lsp::uri_to_path(&r.entry(*id).uri).unwrap(),
+                r.entry(*id).version,
+            )
+        })
+        .collect();
+    want.sort();
+    assert_eq!(sent, want, "the window records the versions after the edit");
     let until = Instant::now() + HANG_GUARD;
     let msgs = loop {
         let msgs = received(&r.dir.join("log"));
@@ -790,14 +813,22 @@ fn a_code_action_syncs_its_inline_edit_before_its_command() {
         );
         std::thread::sleep(Duration::from_millis(1));
     };
-    let order: Vec<&str> = msgs
+    let command = msgs
         .iter()
-        .map(method)
-        .filter(|m| *m == "textDocument/didChange" || *m == "workspace/executeCommand")
-        .collect();
-    assert_eq!(
-        order,
-        ["textDocument/didChange", "workspace/executeCommand"]
-    );
-    assert_eq!(copy(&msgs, &uri), Some(r.expected(a)));
+        .position(|m| method(m) == "workspace/executeCommand")
+        .unwrap();
+    for uri in [&uri_a, &uri_b] {
+        let change = msgs.iter().rposition(|m| {
+            method(m) == "textDocument/didChange"
+                && m.pointer("/params/textDocument/uri")
+                    .and_then(Value::as_str)
+                    == Some(uri)
+        });
+        assert!(
+            change.is_some_and(|i| i < command),
+            "{uri}: didChange first"
+        );
+    }
+    assert_eq!(copy(&msgs, &uri_a), Some(r.expected(a)));
+    assert_eq!(copy(&msgs, &uri_b), Some(r.expected(b)));
 }
