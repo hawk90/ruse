@@ -8,8 +8,13 @@ use serde_json::Value;
 
 use super::{apply_lsp_edits, LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{is_ctrl, Files};
-use crate::app::messages::Status;
+use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp;
+
+/// Status shown when the batch apply refuses an accepted item's edits whole (#774), with code
+/// `lsp.edit_refused`.
+const COMPLETION_REFUSED: &str =
+    "completion refused: its edits could not be applied (overlapping, out of range or too large)";
 
 /// The open completion popup menu (pum): the parsed candidates and the highlighted index (F-014 #5). The
 /// typed prefix an accepted item replaces is recomputed at accept time, not stored (#1932).
@@ -203,8 +208,11 @@ impl LspCoordinator {
             // The resolved `additionalTextEdits` (e.g. an auto-import), converted to byte edits against the
             // CURRENT bytes and combined with the main insert into ONE Lsp-origin transaction. Cross-file
             // edits (uri != focused) are dropped this slice. The caret is shifted by imports landing before it.
+            // The main edit goes LAST: inserts at one position land in array order (#774), so an import at
+            // the completed word's start lands before the word, as nvim's separate apply after the word
+            // puts it (`lsp/completion.lua`), and the shift below (`e <= start`) counts it.
             let lines = lsp::model::LineStarts::new(&snap);
-            let mut edits = vec![(BytePos(start), BytePos(cursor), text)];
+            let mut edits = Vec::new();
             let mut shift: isize = 0;
             for (uri, ledits) in &item.additional {
                 if !uri.is_empty() {
@@ -219,7 +227,15 @@ impl LspCoordinator {
                     edits.push((BytePos(s), BytePos(e), t.clone()));
                 }
             }
-            apply_lsp_edits(ws, rec, edits);
+            edits.push((BytePos(start), BytePos(cursor), text));
+            if !apply_lsp_edits(ws, rec, edits) {
+                status.give(Msg::coded(
+                    Kind::Warning,
+                    COMPLETION_REFUSED,
+                    crate::codes::LSP_EDIT_REFUSED,
+                ));
+                return true;
+            }
             let caret_pos = (start as isize + caret as isize + shift).max(0) as usize;
             rec(ws, ExCmd::Place(BytePos(caret_pos)));
             status.echo(format!("completed: {}", item.label));

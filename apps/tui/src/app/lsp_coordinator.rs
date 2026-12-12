@@ -895,14 +895,14 @@ mod tests {
             "; skipped 3 file(s) not on the local file system; \
              skipped 4 file(s) changed since the edit was computed; \
              skipped 5 file(s) outside the trusted workspace; \
-             refused the edits to 6 file(s): overlapping or out of range"
+             could not apply the edits to 6 file(s) (overlapping, out of range or too large)"
         );
         assert_eq!(
             all.failure_reason().as_deref(),
             Some(
                 "3 edited file(s) not local; 4 document(s) changed since the edit was computed; \
                  5 outside the trusted workspace; \
-                 the edits to 6 file(s) overlap or are out of range; none of them was applied"
+                 the edits to 6 file(s) could not be applied (overlapping, out of range or too large)"
             )
         );
         let clean = EditOutcome {
@@ -986,7 +986,9 @@ mod tests {
         assert_eq!(reply["applied"], json!(false), "{reply}");
         assert_eq!(
             reply["failureReason"],
-            json!("the edits to 2 file(s) overlap or are out of range; none of them was applied")
+            json!(
+                "the edits to 2 file(s) could not be applied (overlapping, out of range or too large)"
+            )
         );
         let after: Vec<Vec<u8>> = ws
             .buffers()
@@ -999,8 +1001,8 @@ mod tests {
         assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
         assert_eq!(
             status.text(),
-            "applied: 0 edit(s) across 0 file(s); refused the edits to 2 file(s): overlapping or out \
-             of range"
+            "applied: 0 edit(s) across 0 file(s); could not apply the edits to 2 file(s) \
+             (overlapping, out of range or too large)"
         );
     }
 
@@ -1302,6 +1304,56 @@ mod tests {
         let (mut ws, mut c) = open_menu("éwi");
         type_edit(&mut ws, 3, 4, "");
         assert_eq!(accept(&mut ws, &mut c), "éwidth");
+    }
+
+    /// #774: an auto-import inserted where the completed word starts lands before the word, the caret after
+    /// the word (nvim applies `additionalTextEdits` after inserting the word, `lsp/completion.lua`); an
+    /// item whose edits the batch apply refuses warns (code `lsp.edit_refused`) and changes nothing.
+    #[test]
+    fn an_import_at_the_word_start_lands_before_it_and_a_refused_item_warns() {
+        let accept_with = |text: &str, at: usize, extra: lsp::protocol::LspTextEdit| {
+            let mut ws = Workspace::new(text.as_bytes());
+            ws.apply(&ruse_core::Command::EnterInsert);
+            ws.place_focused_cursor(BytePos(at));
+            let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+            let mut hash = item("Hash");
+            hash.additional = vec![(String::new(), vec![extra])];
+            c.completion = Some(CompletionMenu {
+                items: vec![hash],
+                selected: 0,
+                top: std::cell::Cell::new(0),
+            });
+            let (mut recorded, mut status) = (Vec::new(), Status::default());
+            let enter = KeyEvent::from(KeyCode::Enter);
+            assert!(
+                c.on_completion_key(enter, &mut ws, &mut status, &mut |ws, ex| {
+                    run_ex(ex, ws, &mut recorded)
+                })
+            );
+            let text = String::from_utf8(ws.focused().doc.bytes().to_vec()).unwrap();
+            (text, ws.focused().view.cursor().0, status)
+        };
+        let import = ((0, 0), (0, 0), "use x;\n".to_string());
+
+        // An empty prefix at the start of the file: both edits insert at byte 0.
+        let (text, caret, status) = accept_with("\n", 0, import.clone());
+        assert_eq!(text, "use x;\nHash\n");
+        assert_eq!(caret, "use x;\nHash".len());
+        assert_eq!(status.text(), "completed: Hash");
+        // A typed prefix the word replaces: the import still lands before it.
+        let (text, caret, _) = accept_with("Ha\n", 2, import);
+        assert_eq!(text, "use x;\nHash\n");
+        assert_eq!(caret, "use x;\nHash".len());
+
+        // An additional edit inside the replaced prefix overlaps it: refused whole, and said so.
+        let (text, _, status) = accept_with("Ha\n", 2, ((0, 1), (0, 2), "Y".to_string()));
+        assert_eq!(text, "Ha\n");
+        assert_eq!(
+            status.code(),
+            Some(crate::codes::LSP_EDIT_REFUSED),
+            "{status}"
+        );
+        assert!(status.text().starts_with("completion refused"), "{status}");
     }
 
     proptest::proptest! {

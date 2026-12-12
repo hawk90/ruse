@@ -117,7 +117,7 @@ impl EditOutcome {
         }
         if self.refused > 0 {
             note += &format!(
-                "; refused the edits to {} file(s): overlapping or out of range",
+                "; could not apply the edits to {} file(s) (overlapping, out of range or too large)",
                 self.refused
             );
         }
@@ -142,7 +142,7 @@ impl EditOutcome {
         }
         if self.refused > 0 {
             reasons.push(format!(
-                "the edits to {} file(s) overlap or are out of range; none of them was applied",
+                "the edits to {} file(s) could not be applied (overlapping, out of range or too large)",
                 self.refused
             ));
         }

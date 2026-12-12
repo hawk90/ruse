@@ -15,8 +15,9 @@ impl EditorState {
     /// as an LSP client does, converts at its side of this boundary). Edits that share a start are joined
     /// first ([`join_same_start`], #774): inserts there are valid and land in the order given (LSP 3.17
     /// § TextEdit). The batch is atomic (#716): if any edit is reversed, out of range, splits a UTF-8
-    /// character or overlaps another, NOTHING is applied and this returns `false`. The cursor is carried through the edits as a byte anchor that follows the text after
-    /// it, so an edit above it moves it with its text. A batch of more than [`MAX_APPLY_EDITS`] edits or
+    /// character or overlaps another, NOTHING is applied and this returns `false`. The cursor is carried
+    /// through the edits as a byte anchor that follows the text after it, so an edit above it moves it with
+    /// its text. A batch of more than [`MAX_APPLY_EDITS`] edits or
     /// [`MAX_APPLY_EDIT_BYTES`] of replacement text is refused too, so a trace's `ex_edits` record has the
     /// same bound live and in replay (RFC-0020 R6).
     pub fn apply_edits(
@@ -88,8 +89,9 @@ impl EditorState {
 /// remove text from one start overlap: `None`. Edits at distinct starts are left for [`EditList::new`] to
 /// check.
 fn join_same_start(mut edits: Vec<Edit>) -> Option<Vec<Edit>> {
-    edits.sort_by_key(|e| e.pos.0); // stable: edits at one start keep the order given
-                                    // Each joined edit, with the length of its replacement's text (the tail of its `ins`).
+    // Stable: edits at one start keep the order given.
+    edits.sort_by_key(|e| e.pos.0);
+    // Each joined edit, with the length of its replacement's text (the tail of its `ins`).
     let mut out: Vec<(Edit, usize)> = Vec::with_capacity(edits.len());
     for e in edits {
         let Some((last, tail)) = out.last_mut().filter(|(l, _)| l.pos == e.pos) else {
@@ -194,19 +196,34 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// Any number of inserts at any positions applies, each position's texts in array order: the
-        /// result equals inserting them one at a time, back to front.
+        /// Any number of inserts at any positions, with at most one replacement of a byte per start placed
+        /// anywhere in the array, applies: at each position its inserts in array order, then the
+        /// replacement's text in place of the byte.
         #[test]
         fn inserts_anywhere_apply_in_array_order(
             ins in proptest::collection::vec((0usize..6, "[a-z]{1,3}"), 1..8),
+            reps in proptest::collection::vec(
+                proptest::option::of(("[A-Z]{0,2}", 0usize..16)),
+                5,
+            ),
         ) {
+            // The final newline is never edited around: the buffer stays line-terminated.
             let base = "abcde\n";
-            let edits: Vec<_> = ins.iter().map(|(p, t)| (*p, *p, t.as_str())).collect();
-            let mut want = base.to_string();
-            let mut order: Vec<usize> = (0..ins.len()).collect();
-            order.sort_by_key(|&i| std::cmp::Reverse((ins[i].0, i)));
-            for i in order {
-                want.insert_str(ins[i].0, &ins[i].1);
+            let mut edits: Vec<_> = ins.iter().map(|(p, t)| (*p, *p, t.as_str())).collect();
+            for (p, rep) in reps.iter().enumerate() {
+                if let Some((t, at)) = rep {
+                    edits.insert(at % (edits.len() + 1), (p, p + 1, t.as_str()));
+                }
+            }
+            let mut want = String::new();
+            for p in 0..base.len() {
+                for (_, t) in ins.iter().filter(|(q, _)| *q == p) {
+                    want.push_str(t);
+                }
+                match reps.get(p) {
+                    Some(Some((t, _))) => want.push_str(t),
+                    _ => want.push_str(&base[p..=p]),
+                }
             }
             proptest::prop_assert_eq!(batch(base, &edits), Some(want));
         }

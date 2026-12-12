@@ -18,7 +18,7 @@ use crate::lsp;
 /// Status shown when a reply is dropped because its buffer changed since the request (#1927).
 const STALE_FORMAT: &str = "formatting discarded: the buffer changed since the request";
 /// Status shown when the batch apply refuses a server's formatting edits whole (#774).
-const REFUSED_FORMAT: &str = "formatting refused: the server's edits overlap or are out of range";
+const REFUSED_FORMAT: &str = "formatting refused: the server's edits could not be applied (overlapping, out of range or too large)";
 const STALE_RENAME: &str = "rename discarded: the buffer changed since the request";
 /// Status shown when a goto is dropped because its buffer changed while its View waited at the requested
 /// cursor (#948); a goto dropped because the user moved on is dropped silently.
