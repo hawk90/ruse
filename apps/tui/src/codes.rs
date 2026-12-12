@@ -121,6 +121,7 @@ codes! {
     CONFIG_MIGRATED = "config.migrated" Config,
     CONFIG_UNKNOWN_KEY = "config.unknown_key" Config,
     CONFIG_WORKSPACE_INERT = "config.workspace_inert" Config,
+    LSP_EDIT_STALE = "lsp.edit_stale" Lsp,
     LSP_REQUEST_TIMEOUT = "lsp.request_timeout" Lsp,
 }
 
@@ -175,7 +176,7 @@ mod tests {
         };
         assert_eq!(
             (count('E'), count('W'), count('c'), count('l')),
-            (126, 3, 6, 1)
+            (126, 3, 6, 2)
         );
     }
 

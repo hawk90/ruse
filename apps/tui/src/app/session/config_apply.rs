@@ -74,12 +74,19 @@ impl Session {
 
     /// `:trust` (`grant`) / `:untrust`: write or delete the user-side trust record of the workspace root
     /// (its `.ruse/` content hash, D-062), then reload the config so the workspace layer comes in or goes.
-    /// `:untrust` also takes back the session's language-server grant (servers already running keep
-    /// running until they exit).
+    /// `:untrust` also takes back the session's language-server grant and shuts down the servers already
+    /// running (#2005); the message says how many.
     pub(super) fn change_config_trust(&mut self, grant: bool) {
-        if !grant {
-            self.lsp.revoke_trust();
-        }
+        let stopped = if grant {
+            0
+        } else {
+            self.lsp.revoke_trust(&mut self.sched)
+        };
+        let servers = match stopped {
+            0 => String::new(),
+            1 => "; 1 language server stopped".to_string(),
+            n => format!("; {n} language servers stopped"),
+        };
         let paths = self.config_paths.clone();
         let target = paths.as_ref().and_then(|p| {
             Some((
@@ -89,7 +96,9 @@ impl Session {
         });
         let Some((root, store)) = target else {
             if !grant {
-                self.ed.status.info("workspace untrusted for this session");
+                self.ed
+                    .status
+                    .info(format!("workspace untrusted for this session{servers}"));
             }
             return;
         };
@@ -119,7 +128,7 @@ impl Session {
                 let shown = format!("{}; {n}", self.ed.status);
                 self.ed.status.amend(shown);
             }
-            Some(n) => self.ed.status.info(n),
+            Some(n) => self.ed.status.info(format!("{n}{servers}")),
             None if workspace_loaded => {
                 let shown = format!("{}; workspace config loaded", self.ed.status);
                 self.ed.status.amend(shown);

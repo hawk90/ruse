@@ -145,15 +145,18 @@ impl Session {
     }
 
     /// F-014: `K` = hover, `<C-]>` = goto-definition (when the focused buffer has a live server; else both
-    /// fall through, unbound in the grammar). The coordinator sends the request.
+    /// fall through, unbound in the grammar, unless the trust gate refused the server, which the status
+    /// says). The coordinator sends the request.
     fn lsp_chord_owns(&mut self, key: KeyEvent, at: KeyCtx, frame: &FrameCtx) -> bool {
         let Session {
-            ed: Editing { ws, files, .. },
+            ed: Editing {
+                ws, files, status, ..
+            },
             engine,
             lsp,
             ..
         } = self;
-        if !lsp.on_normal_key(key, at.chord, ws, files, frame.doc.bytes()) {
+        if !lsp.on_normal_key(key, at.chord, ws, files, frame.doc.bytes(), status) {
             return false;
         }
         engine.take_count();

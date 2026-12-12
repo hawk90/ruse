@@ -34,6 +34,51 @@ pub(super) fn to_byte_edits(
 /// Status shown when a server `workspace/applyEdit` arrives with no user-triggered command pending (#1937).
 pub(super) const UNSOLICITED_EDIT: &str = "declined a server edit: no command you ran is pending";
 
+/// The `failureReason` of a server `workspace/applyEdit` declined as unsolicited (#1937).
+pub(super) const UNSOLICITED_REASON: &str = "no user-triggered command is pending";
+
+/// Status shown when a solicited server `workspace/applyEdit` has an entry that names no document version
+/// for a buffer that changed since its command was sent (D-080 `Exact`, #2256), with code
+/// `lsp.edit_stale`.
+pub(super) const STALE_SERVER_EDIT: &str =
+    "declined a server edit: the buffer changed since the command was run; run it again";
+
+/// The `failureReason` of a server `workspace/applyEdit` declined as stale (#2256).
+pub(super) const STALE_REASON: &str = "an entry names no version, and its document changed since the revision the server had when the command was sent";
+
+/// Judge the entries of a solicited `WorkspaceEdit` that name no document version (the `changes` map, a
+/// null version, or one below 1) each by its own file (#2256): an entry for a document open to the
+/// server when the command was sent is given the version it had then (`sent`), and must still match
+/// (`version_matches`: that version is still the one last sent, and the buffer unchanged since). `None`
+/// when no entry was judged: every entry names a version (checked per entry when applied), or is for a
+/// file the server did not have open (unchecked, as nvim leaves an unversioned entry); else whether
+/// every judged entry matches.
+pub(super) fn unversioned_fresh(
+    edit: &[lsp::protocol::FileEdit],
+    sent: &[(PathBuf, i64)],
+    scope: &EditScope<'_>,
+    ws: &Workspace,
+) -> Option<bool> {
+    let mut judged = false;
+    for (doc, _) in edit {
+        if doc.version.is_some_and(|v| v >= 1) {
+            continue;
+        }
+        let Some(path) = lsp::uri_to_path(&doc.uri) else {
+            continue;
+        };
+        let target = std::fs::canonicalize(&path).unwrap_or(path);
+        let Some((_, version)) = sent.iter().find(|(p, _)| *p == target) else {
+            continue;
+        };
+        if !version_matches(scope.lsp_docs, ws, &target, *version) {
+            return Some(false);
+        }
+        judged = true;
+    }
+    judged.then_some(true)
+}
+
 /// What [`apply_workspace_edit`] did: files edited and edits applied, and the files skipped for each
 /// cause — a URI that does not name a local file (#1936), a versioned entry whose document changed since
 /// the edit was computed (#1927), or a file outside every trusted root (#1937).
@@ -108,12 +153,13 @@ pub(super) fn report_workspace_edit(verb: &str, done: &EditOutcome, status: &mut
     }
 }
 
-/// The reply to a server `workspace/applyEdit`: `None` for one declined as unsolicited, else what applying
-/// it did. `applied` is true only when no entry was skipped; otherwise `failureReason` says why.
-pub(super) fn server_edit_reply(done: Option<&EditOutcome>) -> Value {
+/// The reply to a server `workspace/applyEdit`: `Err(reason)` for one declined whole (unsolicited, or
+/// stale), else what applying it did. `applied` is true only when no entry was skipped; otherwise
+/// `failureReason` says why.
+pub(super) fn server_edit_reply(done: Result<&EditOutcome, &str>) -> Value {
     let reason = match done {
-        None => Some("no user-triggered command is pending".to_string()),
-        Some(d) => d.failure_reason(),
+        Err(reason) => Some(reason.to_string()),
+        Ok(d) => d.failure_reason(),
     };
     match reason {
         None => serde_json::json!({ "applied": true }),

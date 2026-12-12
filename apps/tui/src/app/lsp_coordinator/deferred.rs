@@ -6,12 +6,13 @@ use ruse_core::{BytePos, ExCmd, Freshness, Stamped, Workspace};
 
 use super::navigation::not_local_file;
 use super::workspace_edit::{
-    apply_workspace_edit, report_workspace_edit, server_edit_reply, to_byte_edits, EditOutcome,
-    UNSOLICITED_EDIT,
+    apply_workspace_edit, report_workspace_edit, server_edit_reply, to_byte_edits,
+    unversioned_fresh, EditOutcome, STALE_REASON, STALE_SERVER_EDIT, UNSOLICITED_EDIT,
+    UNSOLICITED_REASON,
 };
 use super::{apply_lsp_edits, GotoJump, LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters};
-use crate::app::messages::Status;
+use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp;
 
 /// Status shown when a reply is dropped because its buffer changed since the request (#1927).
@@ -102,25 +103,68 @@ impl LspCoordinator {
         // edits apply as one Lsp-origin transaction per file (resource ops are already dropped by
         // parse_workspace_edit), then the reply `{applied}` goes to the (blocked) server request. An entry
         // naming a file that is not local, for a document that changed since, or for a file outside the
-        // trusted roots, is skipped, and the reply says it was not fully applied.
+        // trusted roots, is skipped, and the reply says it was not fully applied. An entry that names no
+        // version is judged by its own file against the version the server had when the command was sent
+        // (`Exact`, D-080, RFC-0039 R2, #2256): when one fails, the edit is declined whole and the user told.
         for se in std::mem::take(&mut self.pending_server_edits) {
-            let done = if !se.solicited {
-                status.warn(UNSOLICITED_EDIT);
-                None
-            } else if se.edit.is_empty() {
-                Some(EditOutcome::default())
-            } else {
-                let done =
-                    apply_workspace_edit(se.edit, &self.edit_scope(), ws, files, highlighters, rec);
-                if done.failure_reason().is_some() {
-                    report_workspace_edit("applied server edit", &done, status);
-                } else {
-                    status.info("applied server edit");
+            let done = match &se.sent {
+                None => {
+                    status.warn(UNSOLICITED_EDIT);
+                    Err(UNSOLICITED_REASON)
                 }
-                Some(done)
+                Some(sent) if !self.admit_unversioned(&se.edit, sent, ws) => {
+                    status.give(Msg::coded(
+                        Kind::Warning,
+                        STALE_SERVER_EDIT,
+                        crate::codes::LSP_EDIT_STALE,
+                    ));
+                    Err(STALE_REASON)
+                }
+                Some(_) if se.edit.is_empty() => Ok(EditOutcome::default()),
+                Some(_) => {
+                    let done = apply_workspace_edit(
+                        se.edit,
+                        &self.edit_scope(),
+                        ws,
+                        files,
+                        highlighters,
+                        rec,
+                    );
+                    if done.failure_reason().is_some() {
+                        report_workspace_edit("applied server edit", &done, status);
+                    } else {
+                        status.info("applied server edit");
+                    }
+                    Ok(done)
+                }
             };
             if let Some(client) = self.lsp.get_mut(&se.key) {
-                client.respond(se.reply_id, server_edit_reply(done.as_ref()));
+                client.respond(
+                    se.reply_id,
+                    server_edit_reply(done.as_ref().map_err(|r| *r)),
+                );
+            }
+        }
+    }
+
+    /// Whether a solicited server edit's entries that name no version still match their documents
+    /// ([`unversioned_fresh`]), counted under the `lsp.execute_command` consumer when any was judged
+    /// (`Exact`: a changed document drops the edit).
+    fn admit_unversioned(
+        &mut self,
+        edit: &[lsp::protocol::FileEdit],
+        sent: &[(std::path::PathBuf, i64)],
+        ws: &Workspace,
+    ) -> bool {
+        match unversioned_fresh(edit, sent, &self.edit_scope(), ws) {
+            None => true,
+            Some(fresh) => {
+                let freshness = if fresh {
+                    Freshness::Current
+                } else {
+                    Freshness::Behind
+                };
+                self.admit(LspKind::ExecuteCommand, freshness)
             }
         }
     }
@@ -156,7 +200,7 @@ impl LspCoordinator {
             || self
                 .pending_server_edits
                 .iter()
-                .any(|se| se.solicited && !se.edit.is_empty())
+                .any(|se| se.sent.is_some() && !se.edit.is_empty())
     }
 
     /// Queue format edits for the focused buffer at its current revision, as a server's formatting

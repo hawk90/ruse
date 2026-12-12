@@ -12,14 +12,11 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::app::dispatch::{BufferFile, Files};
+use crate::app::lsp_coordinator::HANG_GUARD;
 use crate::app::messages::Status;
 use crate::lsp::LspClient;
 
 const KEY: &str = "rust-analyzer";
-
-/// How long a test waits for the server or the writer thread before it calls the wait a hang. Only a
-/// deadline: no assertion depends on how fast either is.
-const HANG_GUARD: Duration = Duration::from_secs(60);
 
 /// `head` followed by 56 KiB of comment lines. The cap on a document's queued ranged frames is its own
 /// size (§ 2c), so a tiny buffer's second queued change already goes as full text; a test of ranged
@@ -610,6 +607,48 @@ fn a_client_that_cannot_answer_is_given_nothing_and_a_new_one_is_opened() {
     );
 }
 
+/// #2005: `:untrust` stops the server and forgets what it was sent; after `:trust`, the next server is
+/// opened with the buffer's text as it is now, edits made before and while untrusted included.
+#[test]
+fn a_server_after_untrust_and_trust_is_opened_with_the_current_text() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-untrust", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    r.edit(a, 0, 0, "// one\n");
+    r.pass();
+
+    let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
+    assert_eq!(r.c.revoke_trust(&mut sched), 1);
+    assert!(r.c.lsp_docs.is_empty());
+    r.edit(a, 0, 0, "// two\n");
+    r.pass();
+    assert!(r.c.lsp.is_empty(), "nothing starts while untrusted");
+    let mut status = Status::default();
+    r.c.grant_trust(&mut status);
+
+    // The fake stands in for the server `sync_focused` would start for the key.
+    r.c.lsp.insert(KEY.into(), server(&r.dir, "log2", script));
+    r.pass();
+    r.until_ready();
+    let msgs = r.converges("log2", a);
+    let opened = doc_msgs(&msgs, &r.entry(a).uri)
+        .next()
+        .expect("a message about the buffer");
+    assert_eq!(method(opened), "textDocument/didOpen");
+    assert_eq!(
+        opened
+            .pointer("/params/textDocument/text")
+            .and_then(Value::as_str),
+        Some("// two\n// one\nfn main() {}\n"),
+        "the didOpen carries the edited text"
+    );
+}
+
 /// R5: an unfocused document whose text moved since it was sent drops that text; the next focus sends
 /// full text (`no_sent`).
 #[test]
@@ -732,4 +771,103 @@ fn an_edit_behind_a_queued_did_open_goes_ranged() {
             ("textDocument/didChange", true)
         ]
     );
+}
+
+/// #2256: a code action with an inline edit and a command sends the edit's `didChange`s, for every file it
+/// changed that is open to the server (focused or not), before the `workspace/executeCommand` (as nvim
+/// flushes its changes before a request), and the command's window records the versions after the edit:
+/// the server computes the command's edit against the text the user sees, so judging that edit under
+/// `Exact` does not decline it for the action's own edit.
+#[test]
+fn a_code_action_syncs_its_inline_edit_before_its_command() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-2256-action", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    // A second file open to the server, then unfocused.
+    let b = r.ws.add_buffer(&b"fn b() {}\n"[..], None);
+    r.file(b, "b.rs");
+    r.ws.focus_buffer(b);
+    r.pass();
+    r.settle(b);
+    r.ws.focus_buffer(a);
+    r.pass();
+    let (uri_a, uri_b) = (r.entry(a).uri.clone(), r.entry(b).uri.clone());
+    let insert = |uri: &str| {
+        let target = crate::lsp::protocol::EditTarget {
+            uri: uri.to_string(),
+            version: None,
+        };
+        (target, vec![((0, 0), (0, 0), "// a\n".to_string())])
+    };
+    let action = crate::lsp::protocol::CodeAction {
+        title: "fix".to_string(),
+        edit: vec![insert(&uri_a), insert(&uri_b)],
+        command: Some(("x.fix".to_string(), Vec::new())),
+    };
+    let mut highlighters = crate::app::dispatch::Highlighters::new();
+    let mut status = Status::default();
+    let mut recorded = Vec::new();
+    r.c.apply_code_action(
+        &action,
+        &mut r.ws,
+        &mut r.files,
+        &mut highlighters,
+        &mut status,
+        &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+    );
+    assert_eq!(r.ws.document(a).unwrap().bytes(), b"// a\nfn main() {}\n");
+    assert_eq!(r.ws.document(b).unwrap().bytes(), b"// a\nfn b() {}\n");
+    for id in [a, b] {
+        let rev = r.ws.document(id).unwrap().revision();
+        assert_eq!(r.entry(id).rev, rev, "synced before the command");
+    }
+    let mut sent: Vec<(std::path::PathBuf, i64)> =
+        r.c.solicits.values().next().expect("a window").sent.clone();
+    sent.sort();
+    let mut want: Vec<_> = [a, b]
+        .iter()
+        .map(|id| {
+            (
+                crate::lsp::uri_to_path(&r.entry(*id).uri).unwrap(),
+                r.entry(*id).version,
+            )
+        })
+        .collect();
+    want.sort();
+    assert_eq!(sent, want, "the window records the versions after the edit");
+    let until = Instant::now() + HANG_GUARD;
+    let msgs = loop {
+        let msgs = received(&r.dir.join("log"));
+        if msgs.iter().any(|m| method(m) == "workspace/executeCommand") {
+            break msgs;
+        }
+        assert!(
+            Instant::now() < until,
+            "the command never reached the server"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    let command = msgs
+        .iter()
+        .position(|m| method(m) == "workspace/executeCommand")
+        .unwrap();
+    for uri in [&uri_a, &uri_b] {
+        let change = msgs.iter().rposition(|m| {
+            method(m) == "textDocument/didChange"
+                && m.pointer("/params/textDocument/uri")
+                    .and_then(Value::as_str)
+                    == Some(uri)
+        });
+        assert!(
+            change.is_some_and(|i| i < command),
+            "{uri}: didChange first"
+        );
+    }
+    assert_eq!(copy(&msgs, &uri_a), Some(r.expected(a)));
+    assert_eq!(copy(&msgs, &uri_b), Some(r.expected(b)));
 }

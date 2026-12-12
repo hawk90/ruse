@@ -63,7 +63,7 @@ pub(crate) type CompletionView<'a> = (
 
 /// Status shown when a language server is held back because the workspace is not trusted (D-058).
 const UNTRUSTED_NOTICE: &str =
-    "language server not started: workspace untrusted (:trust to allow, or RUSE_TRUSTED_WORKSPACES)";
+    "no language server: workspace untrusted (:trust to allow, or RUSE_TRUSTED_WORKSPACES)";
 
 /// Status shown once a session when a language server starts with credential-shaped variables and the
 /// user has not set `lsp.env.drop` / `lsp.env.pass` (D-077). Counts only; `:checkhealth` lists the names.
@@ -77,8 +77,7 @@ fn env_notice(server: &str, received: usize) -> String {
 
 /// Status shown when a buffer's file lies outside every trusted root, so no language server is given it
 /// (INV-TRUST-1, #1933).
-const OUTSIDE_ROOT_NOTICE: &str =
-    "language server not started: file outside the trusted workspace \
+const OUTSIDE_ROOT_NOTICE: &str = "no language server: file outside the trusted workspace \
      (add its root to RUSE_TRUSTED_WORKSPACES or workspace.trusted_roots)";
 
 /// What a pending LSP request was for, so its response (correlated by id) is dispatched correctly.
@@ -103,18 +102,20 @@ enum LspKind {
     /// A `completionItem/resolve` for the pum item at this index (F-014).
     Resolve(usize),
     /// A `workspace/executeCommand` (a command-only code action) — its result is ignored; the effect
-    /// returns as a server `workspace/applyEdit` (F-014).
+    /// returns as a server `workspace/applyEdit` (F-014), judged by this kind's freshness (#2256).
     ExecuteCommand,
 }
 
 impl LspKind {
     /// What a reply of this kind does once its document moved past the request (D-080, RFC-0039 R2),
     /// declared once here for every kind (no wildcard, so a new kind must declare one). Goto is `Exact`
-    /// and also guarded by its View and cursor (`goto_still_wanted`).
+    /// and also guarded by its View and cursor (`goto_still_wanted`). A command's reply is ignored; its
+    /// lag judges the server edit it causes (RFC-0039's solicited `applyEdit` row, #2256).
     fn lag(self) -> Lag {
         match self {
-            LspKind::Hover | LspKind::ExecuteCommand => Lag::Show,
-            LspKind::Goto { .. }
+            LspKind::Hover => Lag::Show,
+            LspKind::ExecuteCommand
+            | LspKind::Goto { .. }
             | LspKind::Format
             | LspKind::Rename
             | LspKind::Completion
@@ -126,8 +127,8 @@ impl LspKind {
 
     /// How long a request of this kind may stay pending before it is retired and reported
     /// (`lsp.request_timeout`, #2010), declared for every kind (no wildcard). Only a command the user ran
-    /// has one: while it is pending a server `workspace/applyEdit` is accepted (#1937), so a server that
-    /// never replies must not keep that window open. The other kinds' replies are only shown or applied
+    /// has one: while its window is open a server `workspace/applyEdit` is accepted (#1937, #2249), so a
+    /// server that never replies must not keep that window open. The other kinds' replies are only shown or applied
     /// by their own freshness checks, and a newer request supersedes them.
     fn deadline(self) -> Option<Duration> {
         match self {
@@ -198,9 +199,36 @@ struct ServerEdit {
     key: String,
     reply_id: Value,
     edit: Vec<lsp::protocol::FileEdit>,
-    /// It answers a user action: an `executeCommand` the user triggered was pending on that server when
-    /// it arrived (#1937). An unsolicited edit is declined.
-    solicited: bool,
+    /// The versions of its documents the server had when the command it answers was sent: `Some` when a
+    /// command the user ran had its window open on that server when the edit arrived (#1937, #2249).
+    /// An unsolicited edit (`None`) is declined; a solicited one's entries that name no version are
+    /// judged by these, each by its own file (D-080 `Exact`, #2256).
+    sent: Option<SentVersions>,
+}
+
+/// The documents open to a server when a command was sent to it (#2256): per document, the path its URI
+/// decodes to and the version last sent, the text the server computed the command's edit against.
+type SentVersions = Vec<(PathBuf, i64)>;
+
+/// A command the user ran (`workspace/executeCommand`), as the window in which a server
+/// `workspace/applyEdit` answers it (#1937). Opened when the command is sent, it outlives the pass and
+/// the command's reply (#2249): a server may send the edit after its reply, and the ingest budget may
+/// split the two across passes. It closes after the poll in which its reply came and an edit was taken
+/// in, after an error reply (a failed command solicits nothing more), when its server is retired, at the
+/// first pass start after its reply that finds its server's lane empty (`expire`), or, never replied, at
+/// the command's deadline (#2010).
+struct Solicit {
+    /// The versions the server had when the command was sent.
+    sent: SentVersions,
+    /// The order it was sent in (`solicit_edit`).
+    seq: u64,
+    deadline: Option<Instant>,
+    /// Its reply (a result) was taken in.
+    replied: bool,
+    /// Its reply was an error: it closes after this poll.
+    failed: bool,
+    /// An edit was taken in as its answer.
+    edited: bool,
 }
 
 /// Owns the app-side LSP state and drives one [`LspClient`] per language server.
@@ -249,6 +277,8 @@ pub(crate) struct LspCoordinator {
     diag_jobs: diagnostics::DiagJobs,
     /// Pending requests keyed by (server command, request id).
     pending: HashMap<(String, i64), Pending>,
+    /// The windows of the commands the user ran, keyed as `pending` (#2249).
+    solicits: HashMap<(String, i64), Solicit>,
     /// The transient hover panel (shown in the overlay slot; cleared on the next key).
     hover_panel: Option<Vec<String>>,
     /// The open completion pum (persists across frames until dismissed).
@@ -312,6 +342,7 @@ impl LspCoordinator {
             diagnostics_counts: crate::cache::Counters::default(),
             diag_jobs: diagnostics::DiagJobs::default(),
             pending: HashMap::new(),
+            solicits: HashMap::new(),
             hover_panel: None,
             completion: None,
             completion_req: None,
@@ -347,12 +378,68 @@ impl LspCoordinator {
         });
     }
 
-    /// `:untrust` — take back the session's trust: no language server starts from now on (one already
-    /// running keeps running until it exits).
-    pub(crate) fn revoke_trust(&mut self) {
+    /// `:untrust` — take back the session's trust (#2005): no language server starts from now on, and
+    /// every running one is shut down, as each was started for the working directory whose trust went (a
+    /// server runs workspace code on its own, so refusing its requests alone would not stop it). Its lanes
+    /// on `sched` close, its requests in flight are dropped (their tasks cancelled), and what the
+    /// coordinator holds for it goes: the documents opened to it, its diagnostics, the completion pum, the
+    /// code actions, the replies not yet applied (goto, format, rename, references), its stashed server
+    /// edits and its `:checkhealth` environment report. `:trust` starts the servers again. How many servers
+    /// were stopped.
+    pub(crate) fn revoke_trust(&mut self, sched: &mut crate::sched::Scheduler) -> usize {
         self.trusted = false;
         self.trust_notice_shown = false;
+        let docs: Vec<DocumentId> = self.buffer_ids().collect();
+        for id in docs {
+            self.forget_buffer(id);
+        }
         self.file_trust.clear();
+        self.pending.clear();
+        self.pending_server_edits.clear();
+        self.pending_actions = None;
+        self.actions_origin = None;
+        self.goto_jump = None;
+        self.pending_format = None;
+        self.pending_rename = None;
+        self.pending_refs = None;
+        self.hover_panel = None;
+        self.close_completion();
+        let keys: Vec<String> = self.lsp.keys().cloned().collect();
+        for key in &keys {
+            self.tasks.cancel_server(key);
+            sched.close_lsp(key);
+            self.env_reports.remove(key);
+        }
+        // Each client's `Drop` queues `shutdown`/`exit`, ends the server's process group and reaps it.
+        self.lsp.clear();
+        self.lsp_tried.clear();
+        keys.len()
+    }
+
+    /// Why an LSP command on the focused buffer cannot run, and whether the reason is the trust gate
+    /// (INV-TRUST-1): the workspace is not trusted (for a buffer a server would take), the file lies
+    /// outside every trusted root, or the buffer has no language server. A key that otherwise falls through
+    /// still says why when the gate refused it (#2005).
+    fn refusal(&self, ws: &Workspace, files: &Files) -> (&'static str, bool) {
+        let bid = ws.focused_buffer();
+        let has_server = files.get(&bid).is_some_and(|bf| {
+            bf.path
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(lsp::server_for_ext)
+                .is_some()
+        });
+        let outside = files
+            .get(&bid)
+            .and_then(|bf| self.file_trust.get(&bid).map(|t| (bf, t)))
+            .is_some_and(|(bf, (p, ok, _))| *p == bf.path && !ok);
+        if !self.trusted {
+            (UNTRUSTED_NOTICE, has_server)
+        } else if outside {
+            (OUTSIDE_ROOT_NOTICE, true)
+        } else {
+            ("no language server for this buffer", false)
+        }
     }
 
     /// Install the language-server environment policy (`lsp.env.*`, read at startup; both keys are locked,
@@ -457,7 +544,11 @@ impl LspCoordinator {
     }
 
     /// The `(server key, uri)` for the FOCUSED buffer, if it is backed by a spawned+opened language server.
+    /// `None` while the workspace is untrusted, whatever is still recorded (INV-TRUST-1, #2005).
     fn focused_server(&self, ws: &Workspace, files: &Files) -> Option<(&'static str, String)> {
+        if !self.trusted {
+            return None;
+        }
         let bid = ws.focused_buffer();
         let key = files
             .get(&bid)?
@@ -503,6 +594,7 @@ impl LspCoordinator {
         let rid = client.request(method, params)?;
         self.seq += 1;
         let seq = self.seq;
+        let deadline = kind.deadline().map(|d| Instant::now() + d);
         self.pending.insert(
             (key.to_string(), rid),
             Pending {
@@ -510,11 +602,67 @@ impl LspCoordinator {
                 doc,
                 base,
                 seq,
-                deadline: kind.deadline().map(|d| Instant::now() + d),
+                deadline,
             },
         );
+        if matches!(kind, LspKind::ExecuteCommand) {
+            self.open_solicit(key, rid, seq, deadline);
+        }
         self.open_task(key, rid, method, doc, base);
         Some(rid)
+    }
+
+    /// Open the window of command `rid` sent to server `key` (#2249), recording the version of each
+    /// document open to that client instance (#2256).
+    fn open_solicit(&mut self, key: &str, rid: i64, seq: u64, deadline: Option<Instant>) {
+        let generation = self.lsp.get(key).map(LspClient::generation);
+        let sent = self
+            .lsp_docs
+            .values()
+            .filter(|d| d.server == key && generation.is_none_or(|g| g == d.client_gen))
+            .filter_map(|d| Some((lsp::uri_to_path(&d.uri)?, d.version)))
+            .collect();
+        let solicit = Solicit {
+            sent,
+            seq,
+            deadline,
+            replied: false,
+            failed: false,
+            edited: false,
+        };
+        self.solicits.insert((key.to_string(), rid), solicit);
+    }
+
+    /// Command `rid` of server `key` was answered: a result marks its window replied, an error fails it
+    /// (both close it at the end of the poll that took them in when they are due, `close_solicits`).
+    fn note_command_reply(&mut self, key: &str, rid: i64, failed: bool) {
+        if let Some(s) = self.solicits.get_mut(&(key.to_string(), rid)) {
+            s.replied = true;
+            s.failed |= failed;
+        }
+    }
+
+    /// The command a server `workspace/applyEdit` from `key` answers, marked as answered, and the versions
+    /// it was sent against; `None` when no window is open (the edit is unsolicited). The oldest command
+    /// not yet replied to, as servers send a command's edit before its reply; else the oldest replied to
+    /// without an edit yet (an edit sent after its reply, #2249).
+    fn solicit_edit(&mut self, key: &str) -> Option<SentVersions> {
+        let s = self
+            .solicits
+            .iter_mut()
+            .filter(|((k, _), _)| k == key)
+            .min_by_key(|(_, s)| (s.replied, s.seq))
+            .map(|(_, s)| s)?;
+        s.edited = true;
+        Some(s.sent.clone())
+    }
+
+    /// Close server `key`'s windows that are done after a poll: a failed command, and a command whose
+    /// reply came and whose edit was taken in (#2249). A command replied without an edit yet stays open
+    /// for one that follows its reply, until the next pass start that finds the lane empty (`expire`).
+    fn close_solicits(&mut self, key: &str) {
+        self.solicits
+            .retain(|(k, _), s| k != key || !(s.failed || s.replied && s.edited));
     }
 
     /// The one freshness rule (D-080) for a reply of `kind` at `freshness`: the kind's [`Lag`] decides
@@ -605,6 +753,11 @@ impl LspCoordinator {
         &self.cwd
     }
 }
+
+/// How long a test waits for a server, its writer thread or a file it writes before it calls the wait a
+/// hang. Only a deadline: no assertion depends on how fast any of them is.
+#[cfg(test)]
+const HANG_GUARD: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 mod tests {
@@ -1413,16 +1566,17 @@ mod tests {
         let uri_a = lsp::path_to_uri(&path_a);
         let uri_out = lsp::path_to_uri(&other.join("o.rs"));
         let mut c = LspCoordinator::new(cwd.clone(), true);
-        let server_edit = |edit, solicited| ServerEdit {
+        let command = Some(Vec::new());
+        let server_edit = |edit, sent| ServerEdit {
             key: "fake".into(),
             reply_id: json!(1),
             edit,
-            solicited,
+            sent,
         };
 
         // Unsolicited: declined, nothing changes.
         c.pending_server_edits
-            .push(server_edit(vec![rename_x_in(&uri_a)], false));
+            .push(server_edit(vec![rename_x_in(&uri_a)], None));
         assert!(!c.has_edit_batch(), "a declined edit is no edit batch");
         let status = apply(&mut c, &mut ws, &mut files);
         assert!(status.contains("declined a server edit"), "{status}");
@@ -1431,7 +1585,7 @@ mod tests {
         // Solicited: the in-root entry applies, the out-of-root one is skipped and never opened.
         c.pending_server_edits.push(server_edit(
             vec![rename_x_in(&uri_a), rename_x_in(&uri_out)],
-            true,
+            command,
         ));
         let status = apply(&mut c, &mut ws, &mut files);
         assert!(status.contains("applied server edit"), "{status}");
@@ -1445,7 +1599,7 @@ mod tests {
 
         // The replies.
         assert_eq!(
-            server_edit_reply(None),
+            server_edit_reply(Err(workspace_edit::UNSOLICITED_REASON)),
             json!({"applied": false, "failureReason": "no user-triggered command is pending"})
         );
         let all = EditOutcome {
@@ -1453,9 +1607,9 @@ mod tests {
             edits: 1,
             ..EditOutcome::default()
         };
-        assert_eq!(server_edit_reply(Some(&all)), json!({"applied": true}));
+        assert_eq!(server_edit_reply(Ok(&all)), json!({"applied": true}));
         let partial = EditOutcome { outside: 1, ..all };
-        let reply = server_edit_reply(Some(&partial));
+        let reply = server_edit_reply(Ok(&partial));
         assert_eq!(reply["applied"], json!(false));
         assert!(reply["failureReason"]
             .as_str()
@@ -1501,10 +1655,10 @@ mod tests {
     }
 
     /// #1937: a server may reply to the user's `executeCommand` in the same poll as the
-    /// `workspace/applyEdit` it caused (here the reply comes first). Whether a command was pending is taken
-    /// before the replies are dispatched, so that edit still counts as answering the user. Once the reply
-    /// (a result or an error) is dispatched the command is retired: an applyEdit in a later poll is
-    /// unsolicited, and so is one with no command pending at all.
+    /// `workspace/applyEdit` it caused (here the reply comes first). The command's window closes only after
+    /// the poll, so that edit still counts as answering the user. A window that was replied to and
+    /// answered by an edit, or failed by an error reply, is closed: an applyEdit in a later poll is
+    /// unsolicited, and so is one with no command pending at all (#2249).
     #[test]
     fn an_edit_answers_the_user_only_while_its_command_is_pending() {
         let ws = Workspace::new(&b"let x = 1;\n"[..]);
@@ -1518,7 +1672,7 @@ mod tests {
                 .pending_server_edits
                 .pop()
                 .expect("the applyEdit is stashed");
-            (se.solicited, status)
+            (se.sent.is_some(), status)
         };
         let command_pending = |c: &mut LspCoordinator| {
             let origin = origin_of(&ws, ws.focused_buffer());
@@ -1533,6 +1687,7 @@ mod tests {
                     deadline: None,
                 },
             );
+            c.open_solicit("fake", 99, 0, None);
         };
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
 
@@ -1579,7 +1734,7 @@ mod tests {
             key: "fake".into(),
             reply_id: json!("s2"),
             edit: Vec::new(),
-            solicited: later,
+            sent: None,
         });
         let mut ws = ws;
         let status = apply(&mut c, &mut ws, &mut Files::new());
@@ -1611,7 +1766,8 @@ mod tests {
             c.pending_server_edits
                 .pop()
                 .expect("the applyEdit is stashed")
-                .solicited
+                .sent
+                .is_some()
         };
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
         pend(&mut c, &ws, 7, LspKind::ExecuteCommand, doc);
@@ -1652,7 +1808,7 @@ mod tests {
             key: "fake".into(),
             reply_id: json!("s2"),
             edit: Vec::new(),
-            solicited: later,
+            sent: None,
         });
         let mut ws2 = Workspace::new(&b"let x = 1;\n"[..]);
         let status = apply(&mut c, &mut ws2, &mut Files::new());
@@ -1738,7 +1894,11 @@ mod tests {
         let mut pass = c.begin_pass(&ws, &files, &snap, &mut status, &mut sched);
         while c.take_one(&ws, "rust-analyzer", &mut pass, &mut status) == crate::sched::Step::Fed {}
         c.end_pass(&ws, &files, &snap, pass, &mut sched);
-        let solicited: Vec<bool> = c.pending_server_edits.iter().map(|e| e.solicited).collect();
+        let solicited: Vec<bool> = c
+            .pending_server_edits
+            .iter()
+            .map(|e| e.sent.is_some())
+            .collect();
         assert_eq!(
             solicited,
             [true],
@@ -1751,6 +1911,391 @@ mod tests {
         c.expire(past, &mut status);
         assert!(c.pending.is_empty());
         assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_TIMEOUT));
+    }
+
+    /// #2249: a command's window outlives its reply for the rest of the pass. An edit the server sends
+    /// after its reply in the same pass (a later poll) still answers the user, as does one sent before the
+    /// reply; the window closes once the reply has come and an edit was taken in, so a further edit is
+    /// unsolicited. An error reply closes it. A reply with no edit keeps it only until the next pass start
+    /// that finds the lane empty (`expire`, any time: no server here, so the lane is empty), silently.
+    #[test]
+    fn a_command_window_outlives_its_reply_for_its_pass() {
+        let ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let focus = (doc, None);
+        let poll = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
+            let mut status = Status::default();
+            let mut drained = sync_poll::Drained::default();
+            c.ingest(&ws, "fake", polled, focus, &mut status, &mut drained);
+            status
+        };
+        let replied = |rid| crate::lsp::client::Polled {
+            responses: vec![(rid, Value::Null)],
+            ..Default::default()
+        };
+        let solicited = |c: &mut LspCoordinator| {
+            let polled = crate::lsp::client::Polled {
+                apply_edits: vec![(json!("s"), json!({"edit": {"changes": {}}}))],
+                ..Default::default()
+            };
+            poll(c, polled);
+            let se = c
+                .pending_server_edits
+                .pop()
+                .expect("the applyEdit is stashed");
+            se.sent.is_some()
+        };
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+
+        // The reply in one poll, the edit in a later one: the edit answers the command.
+        pend(&mut c, &ws, 7, LspKind::ExecuteCommand, doc);
+        poll(&mut c, replied(7));
+        assert!(c.pending.is_empty(), "the reply retired the request");
+        assert_eq!(c.solicits.len(), 1, "its window stays open for the edit");
+        assert!(solicited(&mut c));
+        assert!(c.solicits.is_empty(), "replied and answered: closed");
+        assert!(!solicited(&mut c), "a further edit is unsolicited");
+
+        // The other order: the edit first (the window stays for the reply), then the reply closes it.
+        pend(&mut c, &ws, 8, LspKind::ExecuteCommand, doc);
+        assert!(solicited(&mut c));
+        assert_eq!(c.solicits.len(), 1, "no reply yet: open");
+        assert!(solicited(&mut c), "a second edit before the reply");
+        poll(&mut c, replied(8));
+        assert!(c.solicits.is_empty(), "the reply after an edit closes it");
+        assert!(!solicited(&mut c));
+
+        // An error reply closes the window: a later edit is unsolicited.
+        pend(&mut c, &ws, 9, LspKind::ExecuteCommand, doc);
+        let polled = crate::lsp::client::Polled {
+            errors: vec![(9, json!({"code": -32603, "message": "no such command"}))],
+            ..Default::default()
+        };
+        assert!(poll(&mut c, polled).text().contains("command failed"));
+        assert!(
+            c.solicits.is_empty(),
+            "a failed command solicits nothing more"
+        );
+        assert!(!solicited(&mut c));
+
+        // A reply with no edit: closed at the next pass start that finds the lane empty, long before the
+        // deadline, without a report.
+        pend(&mut c, &ws, 10, LspKind::ExecuteCommand, doc);
+        poll(&mut c, replied(10));
+        assert_eq!(c.solicits.len(), 1, "open for the rest of the pass");
+        let mut status = Status::default();
+        c.expire(Instant::now(), &mut status);
+        assert!(c.solicits.is_empty(), "the next pass start closed it");
+        assert_eq!(status.text(), "", "nothing is reported");
+        assert!(!solicited(&mut c), "a later edit is unsolicited");
+
+        // A command never replied to keeps its window until its deadline.
+        pend(&mut c, &ws, 11, LspKind::ExecuteCommand, doc);
+        let deadline = c.pending[&("fake".to_string(), 11)]
+            .deadline
+            .expect("a command has a deadline");
+        c.expire(deadline - Duration::from_millis(1), &mut status);
+        assert_eq!(c.solicits.len(), 1, "unreplied, before the deadline: open");
+        c.expire(deadline, &mut status);
+        assert!(c.solicits.is_empty(), "the deadline closed it");
+    }
+
+    /// #2249, #2256: with two commands open on one server, an edit answers the oldest one not yet replied
+    /// to: command A was replied to with no edit, command B sends its edit before its reply, and that
+    /// edit carries the versions B was sent against, not A's. A's window closes at the next pass start.
+    #[test]
+    fn an_edit_answers_the_unreplied_command_before_a_replied_one() {
+        let ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let key = "rust-analyzer";
+        let path = PathBuf::from("/nonexistent-ruse-2249/a.rs");
+        let rev = ws.focused().doc.revision();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-2249"), true);
+        let mut d = doc_sync::LspDoc::opened(&lsp::path_to_uri(&path), 1, rev);
+        d.server = key;
+        c.lsp_docs.insert(doc, d);
+        c.open_solicit(key, 1, 1, None);
+        c.lsp_docs.get_mut(&doc).unwrap().version = 2;
+        c.open_solicit(key, 2, 2, None);
+        let poll = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
+            let mut status = Status::default();
+            let mut drained = sync_poll::Drained::default();
+            c.ingest(&ws, key, polled, (doc, None), &mut status, &mut drained);
+        };
+        // A's reply, then B's edit, in one pass.
+        let polled = crate::lsp::client::Polled {
+            responses: vec![(1, Value::Null)],
+            ..Default::default()
+        };
+        poll(&mut c, polled);
+        let polled = crate::lsp::client::Polled {
+            apply_edits: vec![(json!("s"), json!({"edit": {"changes": {}}}))],
+            ..Default::default()
+        };
+        poll(&mut c, polled);
+        let se = c.pending_server_edits.pop().expect("stashed");
+        assert_eq!(se.sent, Some(vec![(path.clone(), 2)]), "B's versions");
+        let polled = crate::lsp::client::Polled {
+            responses: vec![(2, Value::Null)],
+            ..Default::default()
+        };
+        poll(&mut c, polled);
+        let open: Vec<i64> = c.solicits.keys().map(|(_, rid)| *rid).collect();
+        assert_eq!(open, [1], "B is closed; A waits for the pass start");
+        c.expire(Instant::now(), &mut Status::default());
+        assert!(c.solicits.is_empty());
+    }
+
+    /// #2249: a retired server's windows close, even one with no request pending (`fail_requests` used
+    /// to return before it closed them), so a later edit from the degraded server is unsolicited.
+    #[cfg(unix)]
+    #[test]
+    fn a_retired_server_leaves_no_window() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-2249"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        fake_server(
+            &mut c,
+            &mut sched,
+            "exec 3>&1; exec cat >/dev/null",
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let key = "rust-analyzer";
+        // A window with no pending request and no deadline: only the retire can close it.
+        c.open_solicit(key, 50, 1, None);
+        assert!(c.pending.is_empty());
+        c.lsp.get_mut(key).unwrap().degrade_for_test();
+        let mut status = Status::default();
+        pass(&mut c, &ws, &mut sched, &mut status);
+        assert!(c.solicits.is_empty(), "the retire closed the window");
+        let polled = crate::lsp::client::Polled {
+            apply_edits: vec![(json!("s"), json!({"edit": {"changes": {}}}))],
+            ..Default::default()
+        };
+        let mut drained = sync_poll::Drained::default();
+        c.ingest(&ws, key, polled, (doc, None), &mut status, &mut drained);
+        let se = c.pending_server_edits.pop().expect("stashed");
+        assert_eq!(se.sent, None, "unsolicited");
+    }
+
+    /// #2256: a solicited edit's entries are judged each by its own file. A versioned entry at the
+    /// version last sent applies on a buffer that moved (and was synced) after the command; an entry that
+    /// names no version for that buffer is given the version the server had when the command was sent,
+    /// which no longer matches, so the edit is declined whole; an unversioned entry for a file the server
+    /// did not have open is not judged.
+    #[test]
+    fn each_unversioned_entry_is_judged_by_its_own_file() {
+        let base = crate::TestDir::new("lsp-2256-per-file");
+        let cwd = base.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let path = cwd.join("a.rs");
+        let uri = lsp::path_to_uri(&path);
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        file_at(&mut files, a, &path.display().to_string());
+        let key = "rust-analyzer";
+        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut d = doc_sync::LspDoc::opened(&uri, 1, ws.document(a).unwrap().revision());
+        d.server = key;
+        c.lsp_docs.insert(a, d);
+        c.open_solicit(key, 1, 1, None);
+        let sent = c.solicits[&(key.to_string(), 1)].sent.clone();
+        assert_eq!(sent, [(path.clone(), 1)]);
+        // The user types after the command; the change is synced as version 2.
+        age(&mut ws, a, Freshness::Behind);
+        let now = ws.document(a).unwrap().revision();
+        let doc = c.lsp_docs.get_mut(&a).unwrap();
+        (doc.version, doc.rev) = (2, now);
+        let entry = |version| {
+            let (mut target, edits) = rename_x_in(&uri);
+            target.version = version;
+            (target, edits)
+        };
+        let other = rename_x_in(&lsp::path_to_uri(&cwd.join("b.rs")));
+        let judged = |c: &LspCoordinator, ws: &Workspace, edit: &[lsp::protocol::FileEdit]| {
+            workspace_edit::unversioned_fresh(edit, &sent, &c.edit_scope(), ws)
+        };
+        assert_eq!(judged(&c, &ws, &[entry(Some(2))]), None, "versioned");
+        assert_eq!(
+            judged(&c, &ws, std::slice::from_ref(&other)),
+            None,
+            "not open: unjudged"
+        );
+        assert_eq!(judged(&c, &ws, &[entry(None)]), Some(false));
+        assert_eq!(judged(&c, &ws, &[entry(Some(0))]), Some(false));
+        assert_eq!(judged(&c, &ws, &[entry(Some(2)), entry(None)]), Some(false));
+
+        let server_edit = |edit| ServerEdit {
+            key: key.into(),
+            reply_id: json!(1),
+            edit,
+            sent: Some(sent.clone()),
+        };
+        // Unversioned on the moved buffer: declined whole, coded.
+        c.pending_server_edits.push(server_edit(vec![entry(None)]));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(
+            status.code(),
+            Some(crate::codes::LSP_EDIT_STALE),
+            "{status}"
+        );
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let x = 1;\n// x\n");
+        // Versioned at the version last sent: applies, though the buffer moved after the command.
+        c.pending_server_edits
+            .push(server_edit(vec![entry(Some(2))]));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(status.text(), "applied server edit");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let y = 1;\n// x\n");
+        assert_eq!(
+            c.counts("lsp.execute_command"),
+            FreshnessCounts {
+                stale_dropped: 1,
+                ..FreshnessCounts::default()
+            }
+        );
+    }
+
+    /// #2249, #2256, end to end with a fake server that sends the command's reply and THEN an unversioned
+    /// `workspace/applyEdit`: the first pass takes only the reply (as the ingest budget may end a pass
+    /// there), the second the edit, which still answers the command. On a buffer unchanged since the
+    /// command was sent it applies and the server is told `applied: true`; on one the user edited since,
+    /// it is declined whole (D-080 `Exact`), the user is told (code `lsp.edit_stale`) and the server gets
+    /// `applied: false` with a `failureReason`. The fake server logs what it reads; the test waits on that
+    /// log's content, bounded only by the hang guard.
+    #[cfg(unix)]
+    #[test]
+    fn a_split_unversioned_edit_applies_only_on_the_unchanged_buffer() {
+        for edited in [false, true] {
+            let (status, bytes, log) = split_reply_and_edit(edited);
+            if edited {
+                assert_eq!(
+                    status.code(),
+                    Some(crate::codes::LSP_EDIT_STALE),
+                    "{status}"
+                );
+                assert!(
+                    status.text().contains("changed since the command"),
+                    "{status}"
+                );
+                assert_eq!(bytes, b"let x = 1;\n// x\n", "the edit was not applied");
+                assert!(
+                    log.contains(r#""id":"s1","jsonrpc":"2.0","result":{"applied":false,"failureReason":"an entry names no version"#),
+                    "{log}"
+                );
+            } else {
+                assert_eq!(status.text(), "applied server edit");
+                assert_eq!(bytes, b"let y = 1;\n");
+                assert!(
+                    log.contains(r#""id":"s1","jsonrpc":"2.0","result":{"applied":true}"#),
+                    "{log}"
+                );
+            }
+        }
+    }
+
+    /// Run a case of `a_split_unversioned_edit_applies_only_on_the_unchanged_buffer`: the status
+    /// `apply_pending` left, the buffer's bytes, and what the fake server read.
+    #[cfg(unix)]
+    fn split_reply_and_edit(edited: bool) -> (Status, Vec<u8>, String) {
+        const HANG_GUARD: Duration = Duration::from_secs(60);
+        let dir = crate::TestDir::new("lsp-2249-split");
+        let cwd = dir.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        // The file is never written: the edit finds its buffer by path (#848).
+        let path = cwd.join("a.rs");
+        let uri = lsp::path_to_uri(&path);
+        let log = dir.join("in.log");
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut files = Files::new();
+        file_at(&mut files, doc, &path.display().to_string());
+        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        // `initialize` is request 1, the command 2: its reply, then the edit it caused.
+        let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
+        let range = r#"{"start":{"line":0,"character":4},"end":{"line":0,"character":5}}"#;
+        let edit = format!(
+            r#"{{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{{"edit":{{"changes":{{"{uri}":[{{"range":{range},"newText":"y"}}]}}}}}}}}"#
+        );
+        // dash's `printf` (Linux CI) and macOS's both take `%s` arguments verbatim.
+        let script = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{reply}' '{edit}'; \
+             exec 3>&1; exec cat >'{}'",
+            reply.len(),
+            edit.len(),
+            log.display()
+        );
+        fake_server(
+            &mut c,
+            &mut sched,
+            &script,
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let generation = c.lsp["rust-analyzer"].generation();
+        let entry = c.lsp_docs.get_mut(&doc).unwrap();
+        (entry.uri, entry.client_gen) = (uri, generation);
+        let key = "rust-analyzer";
+        let command = c.send(
+            key,
+            "workspace/executeCommand",
+            json!({}),
+            LspKind::ExecuteCommand,
+            doc,
+        );
+        assert_eq!(command, Some(2));
+        if edited {
+            // The user types after running the command; the server computed its edit before that.
+            age(&mut ws, doc, Freshness::Behind);
+        }
+        // Both frames in the lane (the reader thread's event), none read yet.
+        let both = reply.len() + edit.len();
+        let begun = Instant::now();
+        while c.queued(key).map(|q| q.0) != Some(both) {
+            assert!(begun.elapsed() < HANG_GUARD, "the frames never queued");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut status = Status::default();
+        let none = Files::new();
+        let snap = ws.focused().doc.snapshot();
+        // The first pass ends after the reply.
+        let mut pass = c.begin_pass(&ws, &none, &snap, &mut status, &mut sched);
+        let step = c.take_one(&ws, key, &mut pass, &mut status);
+        assert_eq!(step, crate::sched::Step::Fed);
+        c.end_pass(&ws, &none, &snap, pass, &mut sched);
+        assert!(c.pending.is_empty(), "the reply retired the command");
+        assert!(
+            c.pending_server_edits.is_empty(),
+            "the edit is still queued"
+        );
+        // The next pass takes the edit.
+        let mut pass = c.begin_pass(&ws, &none, &snap, &mut status, &mut sched);
+        while c.take_one(&ws, key, &mut pass, &mut status) == crate::sched::Step::Fed {}
+        c.end_pass(&ws, &none, &snap, pass, &mut sched);
+        assert_eq!(c.pending_server_edits.len(), 1);
+        assert!(
+            c.pending_server_edits[0].sent.is_some(),
+            "it answers the command"
+        );
+        assert!(c.solicits.is_empty(), "replied and answered: closed");
+        let status = apply(&mut c, &mut ws, &mut files);
+        // The reply to the edit reaches the server's log.
+        let begun = Instant::now();
+        let read = loop {
+            let read = std::fs::read_to_string(&log).unwrap_or_default();
+            if read.contains(r#""id":"s1""#) {
+                break read;
+            }
+            assert!(
+                begun.elapsed() < HANG_GUARD,
+                "the reply never reached the server"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        (status, ws.document(doc).unwrap().bytes().to_vec(), read)
     }
 
     /// #2010: the pass expires a command due before it takes the commands that solicit an edit, and the
@@ -1835,14 +2380,18 @@ mod tests {
     fn pend(c: &mut LspCoordinator, ws: &Workspace, rid: i64, kind: LspKind, doc: DocumentId) {
         c.seq += 1;
         let (base, seq) = (ws.document(doc).unwrap().revision(), c.seq);
+        let deadline = kind.deadline().map(|d| Instant::now() + d);
         let pending = Pending {
             kind,
             doc,
             base,
             seq,
-            deadline: kind.deadline().map(|d| Instant::now() + d),
+            deadline,
         };
         c.pending.insert(("fake".to_string(), rid), pending);
+        if matches!(kind, LspKind::ExecuteCommand) {
+            c.open_solicit("fake", rid, seq, deadline);
+        }
     }
 
     /// Take in `result` as the fake server's reply to request `rid`, as one poll; the status it left.
@@ -2404,5 +2953,141 @@ mod tests {
             2,
             "a degraded server's lanes stay open"
         );
+    }
+
+    /// #2005: `:untrust` shuts down the servers already running (each was started for the working
+    /// directory whose trust went): their process is ended and reaped, their lanes close, their requests
+    /// in flight and the documents opened to them are dropped. After it, hover (`K`), goto (`<C-]>`),
+    /// `:rename`, `:codeaction`, `:fmt`, `:references` and a code action listed before it (its edit and
+    /// its command) do nothing, and each says why. `:trust` lets the server start again.
+    #[cfg(unix)]
+    #[test]
+    fn untrust_stops_the_servers_and_every_request_says_why() {
+        let dir = crate::TestDir::new("lsp-untrust");
+        let cwd = std::fs::canonicalize(&*dir).expect("canonical");
+        let seen = cwd.join("seen");
+        let path = cwd.join("main.rs");
+        std::fs::write(&path, b"fn main() {}\n").expect("write");
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let rev = ws.focused().doc.revision();
+        let mut files = Files::new();
+        files.insert(
+            doc,
+            crate::app::dispatch::BufferFile {
+                path: path.clone(),
+                fmt: Default::default(),
+                read_only: false,
+                reloads: 0,
+                large: false,
+                swapfile: true,
+            },
+        );
+        let bytes = ws.focused().doc.bytes().to_vec();
+        let mut c = LspCoordinator::new(cwd.clone(), true);
+        // A code action's edit: `// ` at the start of the buffer's file.
+        let comment = || {
+            let target = lsp::protocol::EditTarget {
+                uri: lsp::path_to_uri(&path),
+                version: None,
+            };
+            vec![(target, vec![((0, 0), (0, 0), "// ".to_string())])]
+        };
+        let mut recorded = Vec::new();
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
+        // The server records what it is sent; it ends at EOF on its stdin, so it cannot outlive the
+        // test process (#2311).
+        let script = format!("exec cat >'{}'", seen.display());
+        fake_server(&mut c, &mut sched, &script, doc, rev);
+        let pid = libc::pid_t::try_from(c.lsp["rust-analyzer"].pid()).expect("a pid");
+        let read = || std::fs::read_to_string(&seen).unwrap_or_default();
+
+        // While trusted, `K` reaches the server (the recording works).
+        let k = KeyEvent::from(KeyCode::Char('K'));
+        let mut status = Status::default();
+        assert!(c.on_normal_key(k, true, &ws, &files, &bytes, &mut status));
+        assert_eq!(c.pending.len(), 1);
+        let until = Instant::now() + HANG_GUARD;
+        while !read().contains("textDocument/hover") {
+            assert!(Instant::now() < until, "the hover never reached the server");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // And a picked code action's edit applies.
+        let action = lsp::protocol::CodeAction {
+            title: "Comment".into(),
+            edit: comment(),
+            command: None,
+        };
+        let mut status = Status::default();
+        c.apply_code_action(
+            &action,
+            &mut ws,
+            &mut files,
+            &mut Highlighters::new(),
+            &mut status,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+        );
+        let applied: &[u8] = b"// fn main() {}\n";
+        assert_eq!(ws.document(doc).unwrap().bytes(), applied, "{status}");
+
+        // `:untrust`: the server is shut down and reaped, its lanes and its request go.
+        assert_eq!(c.revoke_trust(&mut sched), 1);
+        assert!(c.lsp.is_empty() && c.lsp_tried.is_empty() && c.lsp_docs.is_empty());
+        assert!(!crate::lsp::process::is_live(pid), "the server was ended");
+        assert!(crate::reap::peek(pid).is_err(), "the server was reaped");
+        assert!(sched.lanes().is_empty(), "its lanes closed");
+        assert!(c.pending.is_empty());
+        assert_eq!(c.tasks().running().count(), 0);
+
+        // Every LSP command is refused with the reason, and opens no request.
+        let ctrl_bracket =
+            KeyEvent::new(KeyCode::Char(']'), crossterm::event::KeyModifiers::CONTROL);
+        for key in [k, ctrl_bracket] {
+            let mut status = Status::default();
+            assert!(
+                c.on_normal_key(key, true, &ws, &files, &bytes, &mut status),
+                "the key is taken, not passed on"
+            );
+            assert!(status.contains("untrusted"), "{status}");
+        }
+        for ex in [
+            Ex::Rename("y".into()),
+            Ex::CodeAction,
+            Ex::Format,
+            Ex::References,
+        ] {
+            let mut status = Status::default();
+            assert!(c.on_ex(&ex, &ws, &files, &bytes, &mut status));
+            assert!(status.contains("untrusted"), "{ex:?}: {status}");
+        }
+        // A code action listed before `:untrust` and picked after it runs neither its edit nor its
+        // command.
+        let action = lsp::protocol::CodeAction {
+            title: "Fix".into(),
+            edit: comment(),
+            command: Some(("fix.it".into(), Vec::new())),
+        };
+        let mut status = Status::default();
+        c.apply_code_action(
+            &action,
+            &mut ws,
+            &mut files,
+            &mut Highlighters::new(),
+            &mut status,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+        );
+        assert!(status.contains("untrusted"), "{status}");
+        assert_eq!(
+            ws.document(doc).unwrap().bytes(),
+            applied,
+            "the edit was not applied"
+        );
+        // No request was made: none is pending, no task is open, and no client is left to take one.
+        assert!(c.pending.is_empty() && c.tasks().running().count() == 0 && c.lsp.is_empty());
+
+        // `:trust` lets the server start again (its key is no longer marked as tried).
+        let mut status = Status::default();
+        c.grant_trust(&mut status);
+        assert!(c.trusted && c.lsp_tried.is_empty());
     }
 }

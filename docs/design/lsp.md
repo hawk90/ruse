@@ -125,6 +125,30 @@ say the same, and no server sees it until its root is listed. The check is cache
 cleared when the trust decision changes. `:trust` still trusts the working directory only; trusting another
 root from inside the session is the per-root trust of #1010.
 
+Revoking trust stops the servers (#2005). `:untrust` takes back the session grant and shuts down every running
+server: each was started with the working directory as `rootUri`, so each lost its trust with it. The client's
+`Drop` runs the normal teardown (queue `shutdown`/`exit`, end the process group, reap; see `process.rs` below),
+the server's scheduler lanes close, its requests in flight are dropped and their tasks cancelled, and what the
+coordinator kept for it goes: the documents opened to it, its diagnostics, the completion pum, the listed code
+actions, the replies not yet applied (goto, format, rename, references), stashed server
+`workspace/applyEdit`s and its `:checkhealth` environment report. The status says how many servers stopped.
+From then on no request reaches a server: `K`, `<C-]>`, `<C-x><C-o>`, `:fmt`, `:rename`, `:references` and
+`:codeaction` each show the untrusted notice and send nothing (`focused_server` is `None` while untrusted),
+and a code action picked from a list made before `:untrust` is refused whole, its edit as well as its
+command. `K` and `<C-]>` otherwise fall through when a buffer has no
+server; under the trust gate (an untrusted workspace, or a file outside the trusted roots) they are taken and
+say why. `:trust` starts the servers again on the next focus of a code buffer, each with a fresh `didOpen`.
+
+Shutting down was chosen over gating each request. A language server runs workspace code on its own, without
+being asked (rust-analyzer re-runs `build.rs` and proc-macros when files change), so refusing requests would
+leave that code running under a revoked grant; stopping the server is the only state equal to never having
+trusted the workspace, the reading of INV-TRUST-1 adopted here. With no client left, a request path added
+later has no server to reach, whether or not it checks the gate. The cost is that the servers' state
+(indexes, caches) is lost and rebuilt on `:trust`; trust changes are rare and user-initiated. The teardown is
+synchronous and bounded as at quit (at most about 300 ms per server that ignores `exit`: the exit, `SIGTERM`
+and reader graces). A remote language server (F-017, through the agent) will need the revocation carried to
+the agent, which must stop the servers it started for the root.
+
 This gate is root-bound. The workspace *config* layer is additionally content-bound (D-062): the user-side
 trust record also holds a hash of the workspace's `.ruse/` contents, and if they change after the grant the
 workspace config is stale and not loaded until the user re-confirms
@@ -209,8 +233,9 @@ hover is `Show` (position-free text, applied while behind, dropped once its buff
 reply is `Exact`, applied only while its buffer is unchanged since the request. Per reply kind, a reply older
 than one already taken (a lower base, or an earlier request) is dropped (`Latest`). Where each kind is
 judged: hover and references on arrival; completion and resolve after the drain (with their latest-request
-gate); formatting, rename and goto in `apply_pending`, at the moment of application; a code action when it is
-picked. A formatting reply applies only to the focused buffer it was computed for. Goto also needs the View
+gate); formatting, rename, goto and a solicited server `workspace/applyEdit` (its entries that name no
+version, each by its own file, #2256) in `apply_pending`, at the moment of application; a code action when
+it is picked. A formatting reply applies only to the focused buffer it was computed for. Goto also needs the View
 it was requested from to be live, focused and with its cursor at the requested byte (#948's freshness half):
 a cursor motion or a window or buffer switch with no edit drops it, where nvim and Helix jump anyway
 (positions-history.md); the user repeats it. A dropped formatting, rename, references or code-action reply
@@ -304,20 +329,56 @@ version and is not checked, as in nvim.
   fired ONLY for a user-selected action (never auto). The edit scope is below.
 - **Server edit scope (#1937):** the client advertises `workspace.applyEdit: true` and applies a server
   `workspace/applyEdit` only when it answers a user action: an `executeCommand` the user triggered (a
-  selected code action) is still pending on that server. Whether one is pending is taken per client BEFORE
-  that poll's responses are dispatched, so an edit arriving in the same poll as the command's reply still
-  counts; once the command's reply — a result or an error (`Polled.errors`, which retires the request and
-  reports a failed command) — is dispatched, an applyEdit in a later poll no longer counts. **Deadline
-  (#2010):** a pending `executeCommand` is also retired, unanswered, 120 s after it was sent
+  selected code action) has its window open on that server. **The window (#2249)** is per command and
+  per client, kept on the coordinator across passes (`LspCoordinator::solicits`): it opens when the command
+  is sent and outlives the command's reply, because a server may send the edit after its reply and the
+  ingest budget (8 ms a pass, RFC-0038) may end a pass between the two. An edit answers the oldest open
+  window of its server not yet replied to (servers send a command's edit before its reply), else the
+  oldest replied to without an edit. A window closes after the poll (one message under the scheduler, every
+  queued message under the `RUSE_SCHED=tick` drain-all ingest) in which both its reply (a result) has come
+  and an edit has been taken in, in either order; after the poll that took an error reply (`Polled.errors`,
+  which retires the request and reports a failed command: a failed command solicits nothing more); when
+  its server is retired (`fail_requests`, a window with no request pending included); and, replied to
+  without an edit, at the first pass start that finds its server's ingest lane empty
+  (`LspCoordinator::expire`, run before the ingest, whatever the time). Closing after the poll keeps an
+  edit that arrives in the same poll as an error reply (the drain-all ingest loses their order) answering
+  the user. So a reply taken in during a pass keeps its window for the rest of that pass and for every
+  later pass whose start finds the lane still holding messages: an edit the server wrote right behind its
+  reply is queued behind it and still answers the user. **Remaining race:** a server that writes the edit
+  in a later write of its own, after a pass start found its lane empty, has it declined as unsolicited.
+  **Deadline (#2010):** a pending `executeCommand` is also retired, unanswered, 120 s after it was sent
   (`EXECUTE_COMMAND_DEADLINE`, unmeasured, RFC-0038's budget table; `LspKind::deadline` declares it per
-  kind, and only this kind has one): each pass, before it takes the commands that solicit an edit, retires
+  kind, and only this kind has one): each pass, before its ingest, retires
   the due ones (`LspCoordinator::expire`, `sync_poll.rs`), cancels their tasks (`sched.task.cancelled`,
-  reason `deadline`) and shows `command timed out: no reply from <server> in 120 s; a later edit from it is
-  declined` as an error with code `lsp.request_timeout` (D-082, RFC-0041). A command of a server whose
+  reason `deadline`), closes their windows, and shows `command timed out: no reply from <server> in 120 s;
+  a later edit from it is declined` as an error with code `lsp.request_timeout` (D-082, RFC-0041). The
+  deadline applies only to a command never replied to. A command of a server whose
   ingest lane still holds messages is not retired: its reply or edit may be queued there, arrived in time
   but unread (the shared ingest budget, a blocked or stopped loop); it expires in the first pass that finds
   the lane empty. An applyEdit taken in after that is unsolicited and declined; a late reply finds no
-  pending entry and is dropped. The deadline lives on `Pending`, read from `Instant::now()` (passed in, so
+  pending entry and is dropped. **Freshness (#2256, D-080):** a command's window records, per document
+  open to that server's client instance when the command was sent, the path its URI decodes to and the
+  version last sent (`Solicit::sent`); a solicited edit carries the versions of the command it answers. An
+  entry that names no version (the `changes` map, a null version, or one below 1) is judged by its own
+  file (`workspace_edit::unversioned_fresh`): an entry for a document the server had open is given the
+  version recorded for it and must still match, as a versioned entry must (`version_matches`: still the
+  version last sent, and the buffer unchanged since), under `Exact` (RFC-0039's solicited `applyEdit` row;
+  counted under the consumer `lsp.execute_command`). When any judged entry fails, the edit is declined
+  whole (RFC-0039 OQ-3): the server is replied `{applied: false, failureReason: "an entry names no
+  version, and its document changed since the revision the server had when the command was sent"}`, and
+  the user is shown `declined a server edit: the buffer changed since the command was run; run it again`
+  as a warning with code `lsp.edit_stale`. An unversioned entry for a file the server did not have open
+  (not open in ruse, or opened after the command) is not judged, as nvim leaves it. A versioned entry is
+  judged per entry by its version (#1927), so an edit the server computed after the user's later changes
+  still applies. A code action with an inline edit and a command syncs every document open to that server
+  whose text moved (each file the inline edit changed, focused or not) before it sends the command (as
+  nvim's `Client:request` flushes pending changes), so the command is computed against, and its window
+  records, the text the user sees. **Divergence from nvim v0.12.7 (the pinned oracle,
+  `spec/parity/upstreams.yaml`) and Helix:** both apply an unversioned server edit to the buffer as it is
+  when it arrives (nvim `runtime/lua/vim/lsp/util.lua:540-542`, `apply_text_document_edit`, checks only a
+  non-null version; Helix's `apply_text_edits` checks only `Some(version)`), so an edit computed against
+  older text lands at stale positions; ruse declines it and
+  the user reruns the action. The deadline lives on `Pending`, read from `Instant::now()` (passed in, so
   tests give the time), not on the task record with an injected clock as `scheduler.md` sketches. The loop's timer (`wake_ms`) includes the nearest
   deadline, so the report shows while the editor is idle. The server is not told (`$/cancelRequest` comes
   with RFC-0038 slice 4, #1021); the other kinds' deadlines stay open

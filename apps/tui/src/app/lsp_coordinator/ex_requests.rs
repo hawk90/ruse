@@ -1,11 +1,11 @@
 //! The LSP ex commands (F-014): `:fmt`, `:rename {new}`, `:references`, `:codeaction` send their
 //! requests; the code actions resolved for the picker, and running the one the user selects.
 
-use ruse_core::Workspace;
+use ruse_core::{DocumentId, Workspace};
 use serde_json::Value;
 
 use super::workspace_edit::{apply_workspace_edit, report_workspace_edit};
-use super::{LspCoordinator, LspKind, Record, OUTSIDE_ROOT_NOTICE, UNTRUSTED_NOTICE};
+use super::{LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{Files, Highlighters};
 use crate::app::messages::Status;
 use crate::input::Ex;
@@ -32,20 +32,7 @@ impl LspCoordinator {
             return false;
         }
         let Some((key_s, uri)) = self.focused_server(ws, files) else {
-            let outside = files
-                .get(&ws.focused_buffer())
-                .and_then(|bf| self.file_trust.get(&ws.focused_buffer()).map(|t| (bf, t)))
-                .is_some_and(|(bf, (p, ok, _))| *p == bf.path && !ok);
-            status.warn(
-                if !self.trusted {
-                    UNTRUSTED_NOTICE
-                } else if outside {
-                    OUTSIDE_ROOT_NOTICE
-                } else {
-                    "no language server for this buffer"
-                }
-                .to_string(),
-            );
+            status.warn(self.refusal(ws, files).0.to_string());
             return true;
         };
         match ex {
@@ -140,6 +127,12 @@ impl LspCoordinator {
         status: &mut Status,
         rec: Record<'_>,
     ) {
+        // Trust was taken back after the actions were listed (#2005): the action is a server's, so neither
+        // its edit nor its command runs.
+        if !self.trusted {
+            status.warn(self.refusal(ws, files).0.to_string());
+            return;
+        }
         // The actions were computed against the buffer at request time; one picked after that buffer
         // changed (or closed) would edit at stale positions, so it is dropped whole.
         if let Some(origin) = self.actions_origin.take() {
@@ -161,6 +154,29 @@ impl LspCoordinator {
         }
         if let Some((command, arguments)) = &action.command {
             if let Some((key_s, _uri)) = self.focused_server(ws, files) {
+                // The server is sent the action's inline edit before the command (nvim flushes its
+                // pending changes before every request): every document open to it that the edit
+                // changed, in any file, so the command and the edit it causes are computed against the
+                // text the user sees, and the command's window records those versions (#2256).
+                if !action.edit.is_empty() {
+                    let moved: Vec<DocumentId> = self
+                        .lsp_docs
+                        .iter()
+                        .filter(|(id, d)| {
+                            d.server == key_s
+                                && ws.document(**id).is_some_and(|doc| doc.revision() != d.rev)
+                        })
+                        .map(|(id, _)| *id)
+                        .collect();
+                    for id in moved {
+                        if let Some(doc) = ws.document(id) {
+                            if let Some(bf) = files.get(&id) {
+                                let eol = bf.fmt.final_newline;
+                                self.sync_doc(id, &doc.snapshot(), eol);
+                            }
+                        }
+                    }
+                }
                 self.send(
                     key_s,
                     "workspace/executeCommand",
@@ -169,6 +185,9 @@ impl LspCoordinator {
                     ws.focused_buffer(),
                 );
                 status.echo(format!("running: {}", action.title));
+            } else {
+                // The server is gone since the actions were listed: say so rather than nothing.
+                status.warn(self.refusal(ws, files).0.to_string());
             }
         }
     }

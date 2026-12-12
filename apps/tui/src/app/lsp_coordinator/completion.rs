@@ -259,7 +259,11 @@ impl LspCoordinator {
             return false;
         }
         if self.focused_server(ws, files).is_none() {
-            status.error("E764: Option 'omnifunc' is not set");
+            // The trust gate says why rather than nvim's message for a buffer with no completion (#2005).
+            match self.refusal(ws, files) {
+                (why, true) => status.warn(why.to_string()),
+                _ => status.error("E764: Option 'omnifunc' is not set"),
+            }
             return false;
         }
         self.request_completion(ws, files, snapshot, revision);
