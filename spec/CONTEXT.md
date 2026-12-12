@@ -147,6 +147,8 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   Slices not yet shipped: all. v0.2.19: 1a (the reload bug fix, first), 1b, 2 (after RFC-0038 slices 1-2), 3; BSD unscheduled.
 - Incremental `didChange`: the coordinator keeps the last-sent server view per (document, client) and sends the single prefix/suffix span as one UTF-16 ranged change, snapped in both views, to servers that declare Incremental; ranged changes queue to `min(full, 1 MiB)` per document generation, past which one deferred full item (serialized by the writer thread) replaces them; full text otherwise, before requests after 500 ranged changes and at the next sync after a save; `RUSE_LSP_SYNC=full` kill-switch. (D-085)
   Shipped: slice 1 (the span, the writer's cap and deferred full texts, the heal, the kill-switch, the `:checkhealth` sync rows; #1020). Not yet shipped: v0.3.0: 2 (#2307, the core dirty-span hint), 3 (#2308, `positionEncoding`).
+- Language servers: one per kind; `initialize` declares `workspaceFolders` with the canonical working directory, and each opened file's project root (a per-kind marker walk with a Cargo step that follows Cargo's rule, bounded by the innermost trusted root) is added as a folder, rust-analyzer only until another kind is probed; library files (Cargo, rustup, Go caches) go to the running server; `RUSE_LSP_ROOT=cwd` turns it off. (D-086)
+  Slices not yet shipped: all. v0.2.14: 1 (#2006), 2 (#2329).
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)
