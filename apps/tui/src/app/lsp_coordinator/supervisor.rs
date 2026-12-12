@@ -301,42 +301,73 @@ impl LspCoordinator {
             let focus = (pass.id, pass.focused_path.as_deref());
             self.ingest(ws, &key, polled, focus, status, &mut pass.drained);
             pass.drained.ended.clear();
+            // A silent end is logged as `lsp.exited` by `settle_state`, not again by the drop.
+            if cause == Cause::Silent {
+                client.note_end_logged();
+            }
             self.lsp.insert(key.clone(), client);
-            self.fail_requests(&key, "language server exited", status);
-            self.tasks.cancel_server(&key);
-            debug_assert!(
-                !self.pending.keys().any(|(k, _)| *k == key)
-                    && !self.solicits.keys().any(|(k, _)| *k == key)
-                    && !self.tasks.running().any(|t| matches!(
-                        &t.kind,
-                        crate::sched::TaskKind::LspRequest { server, .. } if *server == key
-                    )),
-                "nothing of an ended client survives it (RFC-0046 R6a step 2)"
-            );
-            let Some(client) = self.lsp.remove(&key) else {
-                continue;
-            };
-            let docs = self.docs_of(&key, &client);
-            let folders = client.folders().map(<[Folder]>::to_vec);
-            sched.close_lsp(&key);
-            drop(client);
-            for id in &docs {
-                self.diagnostics.remove(*id);
-                self.diag_jobs.forget(*id);
-            }
+            self.retire_client(&key, "language server exited", true, status, sched);
             pass.drained.drop_publishes(&key);
-            let s = self
-                .supervised
-                .entry(key.clone())
-                .or_insert_with(|| Supervised::new(ServerState::Starting));
-            // With the documents a client that ended before they were reopened to it still owes.
-            for id in docs {
-                if !s.reopen.contains(&id) {
-                    s.reopen.push(id);
-                }
-            }
-            s.folders = Some(folders.unwrap_or_default());
             self.settle_state(&key, cause, pass.now, status);
+        }
+    }
+
+    /// R6a steps 1-5 for kind `key`'s client, shared by a settled end and a restart the user asked for
+    /// (R8): fail its requests with `reason` (one message when `show`, else logged only) and cancel their
+    /// tasks; drop the edits it asked for that wait to be applied, as nothing could answer them; close its
+    /// lanes before any later pass registers a new client's under the same key; drop it, which ends and
+    /// reaps its process group; keep its folders and the documents open to it for the restart; and clear
+    /// the diagnostics, with their conversions in flight, of every document the kind may have published
+    /// for (any of its `lsp_docs` entries, whichever client opened it, and its reopen list).
+    pub(super) fn retire_client(
+        &mut self,
+        key: &str,
+        reason: &str,
+        show: bool,
+        status: &mut Status,
+        sched: &mut Scheduler,
+    ) {
+        self.fail_requests_as(key, reason, show, status);
+        self.tasks.cancel_server(key);
+        self.pending_server_edits.retain(|se| se.key != key);
+        debug_assert!(
+            !self.pending.keys().any(|(k, _)| k == key)
+                && !self.solicits.keys().any(|(k, _)| k == key)
+                && !self.pending_server_edits.iter().any(|se| se.key == key)
+                && !self.tasks.running().any(|t| matches!(
+                    &t.kind,
+                    crate::sched::TaskKind::LspRequest { server, .. } if *server == key
+                )),
+            "nothing of an ended client survives it (RFC-0046 R6a step 2)"
+        );
+        let Some(client) = self.lsp.remove(key) else {
+            return;
+        };
+        let docs = self.docs_of(key, &client);
+        let folders = client.folders().map(<[Folder]>::to_vec);
+        sched.close_lsp(key);
+        drop(client);
+        let s = self
+            .supervised
+            .entry(key.to_string())
+            .or_insert_with(|| Supervised::new(ServerState::Starting));
+        // With the documents a client that ended before they were reopened to it still owes.
+        for id in docs {
+            if !s.reopen.contains(&id) {
+                s.reopen.push(id);
+            }
+        }
+        s.folders = Some(folders.unwrap_or_default());
+        let mut clear = s.reopen.clone();
+        clear.extend(
+            self.lsp_docs
+                .iter()
+                .filter(|(_, d)| d.server == key)
+                .map(|(id, _)| *id),
+        );
+        for id in clear {
+            self.diagnostics.remove(id);
+            self.diag_jobs.forget(id);
         }
     }
 
@@ -475,11 +506,14 @@ impl LspCoordinator {
             .and_then(|i| BACKOFF.get(i as usize))
             .copied()
             .unwrap_or(Duration::ZERO);
-        crate::log::lsp_restarted(key, attempt, delay, manual);
         let folders = self.restart_folders(key).unwrap_or_else(|| {
             (!self.root_switch).then(|| vec![Folder::new(self.cwd_canon.clone())])
         });
         self.spawn_server(key, cmd, folders, status, sched);
+        // Logged once it started: a spawn that failed is `lsp.spawn_failed` and `Failed`.
+        if self.lsp.contains_key(key) {
+            crate::log::lsp_restarted(key, attempt, delay, manual);
+        }
     }
 
     /// Document `id` as it can be reopened to kind `key` now (RFC-0046 R6b): it exists, is `Normal`, its
@@ -686,27 +720,7 @@ impl LspCoordinator {
         sched: &mut Scheduler,
     ) {
         if self.lsp.contains_key(key) {
-            self.fail_requests_as(key, "language server restarted", false, status);
-            self.tasks.cancel_server(key);
-            if let Some(client) = self.lsp.remove(key) {
-                let docs = self.docs_of(key, &client);
-                let folders = client.folders().map(<[Folder]>::to_vec);
-                sched.close_lsp(key);
-                drop(client);
-                for id in &docs {
-                    self.diagnostics.remove(*id);
-                    self.diag_jobs.forget(*id);
-                }
-                if let Some(s) = self.supervised.get_mut(key) {
-                    // With the documents a client that ended before they were reopened to it still owes.
-                    for id in docs {
-                        if !s.reopen.contains(&id) {
-                            s.reopen.push(id);
-                        }
-                    }
-                    s.folders = Some(folders.unwrap_or_default());
-                }
-            }
+            self.retire_client(key, "language server restarted", false, status, sched);
         }
         self.spawn_failure_shown.remove(key);
         if let Some(s) = self.supervised.get_mut(key) {

@@ -26,6 +26,9 @@ pub struct LspClient {
     server: String,
     /// The server ended on its own (#966); the coordinator logs it once the end is recorded (RFC-0046 R5).
     exited: bool,
+    /// The coordinator logged this client's end itself (`lsp.exited` for a silent end, RFC-0046 R5), so
+    /// the drop that ends its process is not logged again as `lsp.stopped`.
+    end_logged: bool,
     /// When [`LspClient::check_exit`] first saw the exit ([`EXIT_GRACE`]), on the caller's clock.
     exited_at: Option<Instant>,
     /// The exit status [`LspClient::check_exit`] saw, for the coordinator's crash rule ([`is_crash`],
@@ -174,6 +177,7 @@ impl LspClient {
             child,
             server,
             exited: false,
+            end_logged: false,
             exited_at: None,
             status: None,
             eof_at: None,
@@ -232,6 +236,11 @@ impl LspClient {
     /// then is in the ingest lane.
     pub fn ended(&self) -> bool {
         self.exited || self.eof()
+    }
+
+    /// The coordinator logged this client's end (a silent end's `lsp.exited`): its drop logs nothing more.
+    pub fn note_end_logged(&mut self) {
+        self.end_logged = true;
     }
 
     /// Everything the ended server wrote is in the ingest lane, so its requests can be retired after one
@@ -843,7 +852,7 @@ impl Drop for LspClient {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
-        if !self.exited {
+        if !self.exited && !self.end_logged {
             crate::log::lsp_stopped(&self.server);
         }
         // A reader blocked on a full ingest lane waits on the lane, not on the pipe, so ending the server
