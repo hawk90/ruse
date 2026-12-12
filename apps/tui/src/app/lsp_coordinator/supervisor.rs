@@ -329,7 +329,12 @@ impl LspCoordinator {
                 .supervised
                 .entry(key.clone())
                 .or_insert_with(|| Supervised::new(ServerState::Starting));
-            s.reopen = docs;
+            // With the documents a client that ended before they were reopened to it still owes.
+            for id in docs {
+                if !s.reopen.contains(&id) {
+                    s.reopen.push(id);
+                }
+            }
             s.folders = Some(folders.unwrap_or_default());
             self.settle_state(&key, cause, pass.now, status);
         }
@@ -448,20 +453,14 @@ impl LspCoordinator {
                 .iter()
                 .any(|id| self.trusted && self.reopenable(ws, files, *id, &key).is_some());
             if live && !self.lsp.contains_key(&key) {
-                self.restart(&key, false, status, sched);
+                self.restart(&key, status, sched);
             }
         }
     }
 
     /// Start kind `key` again after its client ended, with the folders that client had, and log it
     /// (`lsp.restarted`: the attempt, 0 for one the user asked for, the wait it served, and `manual`).
-    pub(super) fn restart(
-        &mut self,
-        key: &str,
-        manual: bool,
-        status: &mut Status,
-        sched: &mut Scheduler,
-    ) {
+    pub(super) fn restart(&mut self, key: &str, status: &mut Status, sched: &mut Scheduler) {
         let Some((key, cmd)) = lsp::server_for_key(key) else {
             return;
         };
@@ -469,6 +468,8 @@ impl LspCoordinator {
             Some(ServerState::Recovering { attempt, .. }) => attempt,
             _ => 0,
         };
+        // Attempt 0 is the restart the user asked for (R8).
+        let manual = attempt == 0;
         let delay = attempt
             .checked_sub(1)
             .and_then(|i| BACKOFF.get(i as usize))
@@ -620,6 +621,108 @@ impl LspCoordinator {
             .collect();
         rows.sort_by(|a, b| a.server.cmp(&b.server));
         rows
+    }
+}
+
+/// `:lsp restart [key]` and `M-x eglot-reconnect` (RFC-0046 R8).
+impl LspCoordinator {
+    /// `:lsp {sub}` with a subcommand other than `restart`: nvim v0.12.7's text (R8).
+    pub(crate) fn bad_subcommand(sub: &str, status: &mut Status) {
+        status.give(Msg::coded(
+            Kind::Error,
+            format!("Invalid subcommand '{sub}'"),
+            crate::codes::LSP_BAD_SUBCOMMAND,
+        ));
+    }
+
+    /// Restart kind `key`, or the focused buffer's kind, now: its count goes to 0 and it is spawned on the
+    /// next pass (R6b), a live client first retired with its requests failed quietly. Accepted in every
+    /// state, as restarting a stopped or failed kind is the purpose. Untrusted, the untrusted notice; a
+    /// kind with no state, nvim's "no client" texts (`lsp.no_client`).
+    pub(crate) fn restart_cmd(
+        &mut self,
+        key: Option<&str>,
+        ws: &Workspace,
+        files: &Files,
+        status: &mut Status,
+        sched: &mut Scheduler,
+    ) {
+        if !self.trusted {
+            status.warn(self.refusal(ws, files).0.to_string());
+            return;
+        }
+        let (target, missing) = match key {
+            Some(k) => (k.to_string(), format!("No active clients named '{k}'")),
+            None => {
+                let focused = files
+                    .get(&ws.focused_buffer())
+                    .and_then(|bf| bf.path.extension())
+                    .and_then(|e| e.to_str())
+                    .and_then(lsp::server_for_ext)
+                    .map_or_else(String::new, |(k, _, _)| k.to_string());
+                (focused, "No clients attached to current buffer".to_string())
+            }
+        };
+        if !self.supervised.contains_key(&target) {
+            status.give(Msg::coded(
+                Kind::Error,
+                missing,
+                crate::codes::LSP_NO_CLIENT,
+            ));
+            return;
+        }
+        self.restart_manual(&target, Instant::now(), status, sched);
+    }
+
+    /// R8's effect on kind `key` at `now`: a live client is retired as R6a steps 1-5 do, its requests
+    /// failed quietly (`language server restarted`, logged, not shown); then the kind is `Recovering` at
+    /// attempt 0, due now, with a count of 0, so the next pass starts it (`lsp.restarted` with
+    /// `manual = true`). A pending deadline is replaced. A spawn that fails shows N9 again.
+    pub(super) fn restart_manual(
+        &mut self,
+        key: &str,
+        now: Instant,
+        status: &mut Status,
+        sched: &mut Scheduler,
+    ) {
+        if self.lsp.contains_key(key) {
+            self.fail_requests_as(key, "language server restarted", false, status);
+            self.tasks.cancel_server(key);
+            if let Some(client) = self.lsp.remove(key) {
+                let docs = self.docs_of(key, &client);
+                let folders = client.folders().map(<[Folder]>::to_vec);
+                sched.close_lsp(key);
+                drop(client);
+                for id in &docs {
+                    self.diagnostics.remove(*id);
+                    self.diag_jobs.forget(*id);
+                }
+                if let Some(s) = self.supervised.get_mut(key) {
+                    // With the documents a client that ended before they were reopened to it still owes.
+                    for id in docs {
+                        if !s.reopen.contains(&id) {
+                            s.reopen.push(id);
+                        }
+                    }
+                    s.folders = Some(folders.unwrap_or_default());
+                }
+            }
+        }
+        self.spawn_failure_shown.remove(key);
+        if let Some(s) = self.supervised.get_mut(key) {
+            s.crashes = 0;
+            s.state = ServerState::Recovering {
+                attempt: 0,
+                due: Some(now),
+            };
+        }
+    }
+
+    /// The kinds with state, sorted: what `:lsp restart ` completes (R8).
+    pub(crate) fn server_keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.supervised.keys().cloned().collect();
+        keys.sort_unstable();
+        keys
     }
 }
 

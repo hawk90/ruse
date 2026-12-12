@@ -540,6 +540,7 @@ impl Session {
             engine,
             alt_file,
             buffer_used,
+            lsp,
             ..
         } = self;
         match fed {
@@ -580,6 +581,7 @@ impl Session {
                     alt_file,
                     buffer_used,
                     wild: &wild,
+                    lsp_servers: lsp.server_keys(),
                 };
                 engine.cmdline_complete(key, &ctx);
             }

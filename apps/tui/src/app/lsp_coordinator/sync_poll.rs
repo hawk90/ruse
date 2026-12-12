@@ -275,6 +275,18 @@ impl LspCoordinator {
     /// Fail every request pending on server `key` with `reason`, as an error reply with that message
     /// would ([`LspCoordinator::on_error`]), oldest first, and cancel their tasks.
     pub(super) fn fail_requests(&mut self, key: &str, reason: &str, status: &mut Status) {
+        self.fail_requests_as(key, reason, true, status);
+    }
+
+    /// [`LspCoordinator::fail_requests`], with nothing shown unless `show` (a restart the user asked for,
+    /// RFC-0046 R8: logged only).
+    pub(super) fn fail_requests_as(
+        &mut self,
+        key: &str,
+        reason: &str,
+        show: bool,
+        status: &mut Status,
+    ) {
         // Nothing more comes from it: its commands' windows close (#2249), a replied one with no pending
         // request included.
         self.solicits.retain(|(k, _), _| k != key);
@@ -297,7 +309,7 @@ impl LspCoordinator {
         });
         let error = serde_json::json!({ "message": reason });
         for rid in rids {
-            self.on_error(key, rid, &error, Some(rid) == shown, status);
+            self.on_error(key, rid, &error, show && Some(rid) == shown, status);
         }
         self.tasks.cancel_server(key);
     }
@@ -484,7 +496,7 @@ impl LspCoordinator {
             );
             if recovering {
                 // A restart that came due with no document of the kind to start it with (R6b).
-                self.restart(key, false, status, sched);
+                self.restart(key, status, sched);
             } else {
                 // The kind's folders when it ran before (R6c); else the working directory, and the
                 // spawning file's root when it differs (as nvim sends the root in `initialize`), so the

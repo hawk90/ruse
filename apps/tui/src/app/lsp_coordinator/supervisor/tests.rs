@@ -761,7 +761,7 @@ fn an_initialize_error_is_a_crash_shown_once_a_run() {
     let mut r = Rig::new("lsp-init-error");
     let body = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"no workspace"}}"#;
     r.serve(&format!(
-        "echo $$ >> '{{d}}/spawns'; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; exec cat >/dev/null",
+        "echo $$ >> '{{d}}/spawns'; printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; cat >/dev/null",
         body.len()
     ));
     r.open("a.rs");
@@ -889,11 +889,146 @@ fn untrust_during_a_backoff_cancels_the_restart() {
     assert_eq!(r.spawns(), spawns, "no spawn while untrusted");
     let mut status = Status::default();
     r.c.grant_trust(&mut status);
-    r.serve(&server("{}", "exec cat >/dev/null"));
+    r.serve(&server("{}", "cat >/dev/null"));
     r.until("the next focus never spawned", |r| r.spawns() == spawns + 1);
     assert_eq!(r.c.supervised[RA].crashes, 0);
     assert!(matches!(
         r.c.supervised[RA].state,
         ServerState::Starting | ServerState::Ready { .. }
     ));
+}
+
+/// RFC-0046 test 12, a failed kind: `:lsp restart <key>` re-enables it with one spawn and a count of 0.
+#[test]
+fn lsp_restart_re_enables_a_failed_kind() {
+    let mut r = Rig::new("lsp-restart-failed");
+    r.serve("echo $$ >> '{d}/spawns'; exit 3");
+    let a = r.open("a.rs");
+    let t = r.until_from(
+        Instant::now(),
+        Duration::from_secs(20),
+        "the kind never failed",
+        |r| matches!(r.c.supervised[RA].state, ServerState::Failed { .. }),
+    );
+    assert_eq!(r.spawns(), 5);
+    r.serve(&server("{}", "cat >/dev/null"));
+    let mut status = Status::default();
+    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    assert_eq!(
+        status.text(),
+        "",
+        "a restart the user asked for shows nothing"
+    );
+    assert_eq!(r.c.supervised[RA].crashes, 0);
+    assert_eq!(r.c.wake_ms(t), Some(0), "it starts on the next pass");
+    r.pass_at(t);
+    let pid = r.c.lsp[RA].pid();
+    r.until("the restart never ran", |r| r.spawns() == 6);
+    r.pass_at(t + Duration::from_secs(60));
+    assert_eq!(r.c.lsp[RA].pid(), pid, "one spawn");
+    assert!(r.c.lsp.contains_key(RA));
+    let _ = a;
+}
+
+/// RFC-0046 test 12, a live server: `:lsp restart` (the focused buffer's kind) retires it now, its in-flight
+/// request failing quietly (logged, not shown), reaps its process, and the next pass starts a new one with
+/// the document reopened.
+#[test]
+fn lsp_restart_replaces_a_live_server_quietly() {
+    let mut r = Rig::new("lsp-restart-live");
+    r.serve(&server(
+        CHANGES,
+        "if [ -e '{d}/first' ]; then cat > '{d}/second.log'; exit 0; fi; touch '{d}/first'; \
+         cat >/dev/null",
+    ));
+    let a = r.open("a.rs");
+    r.until("never ready", |r| {
+        r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)
+    });
+    let hover =
+        r.c.send(RA, "textDocument/hover", json!({}), LspKind::Hover, a);
+    assert_eq!(hover, Some(2));
+    let old = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
+    let mut status = Status::default();
+    r.c.restart_cmd(None, &r.ws, &r.files, &mut status, &mut r.sched);
+    assert_eq!(status.text(), "", "nothing shown: {:?}", status.text());
+    assert!(r.c.lsp.is_empty() && r.c.pending.is_empty());
+    assert!(r.sched.lanes().is_empty());
+    assert!(
+        crate::reap::peek(old).is_err(),
+        "the old process was reaped"
+    );
+    r.until("the restart never reopened the document", |r| {
+        r.opened("second.log").len() == 1
+    });
+    assert_eq!(r.spawns(), 2);
+    assert!(r.shown().is_empty(), "{:?}", r.shown());
+}
+
+/// RFC-0046 test 12, during a backoff: the restart spawns on the next pass with a count of 0, and the old
+/// deadline never fires a second spawn.
+#[test]
+fn lsp_restart_during_a_backoff_spawns_once() {
+    let mut r = Rig::new("lsp-restart-backoff");
+    r.serve("echo $$ >> '{d}/spawns'; exit 3");
+    r.open("a.rs");
+    let t = Instant::now();
+    // Two crashes: the next start waits 1 s past the second.
+    let t = r.until_from(t, Duration::ZERO, "never waited", |r| {
+        matches!(
+            r.c.supervised[RA].state,
+            ServerState::Recovering { attempt: 2, .. }
+        )
+    });
+    assert_eq!(r.spawns(), 2);
+    r.serve(&server("{}", "cat >/dev/null"));
+    let mut status = Status::default();
+    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    assert_eq!(r.c.supervised[RA].crashes, 0);
+    let now = Instant::now();
+    r.pass_at(now);
+    let pid = r.c.lsp[RA].pid();
+    r.until("the restart never ran", |r| r.spawns() == 3);
+    let _ = t;
+    r.pass_at(now + Duration::from_secs(1));
+    r.pass_at(now + Duration::from_secs(60));
+    assert_eq!(r.c.lsp[RA].pid(), pid, "the old deadline fired nothing");
+    assert_eq!(r.spawns(), 3);
+}
+
+/// RFC-0046 test 12, the errors: an unknown key, no server for the focused buffer, another subcommand,
+/// each with its code; untrusted, the untrusted notice.
+#[test]
+fn lsp_restart_errors_give_their_codes() {
+    let mut r = Rig::new("lsp-restart-errors");
+    r.serve(&server("{}", "cat >/dev/null"));
+    r.open("a.rs");
+    let mut status = Status::default();
+    r.c.restart_cmd(Some("gopls"), &r.ws, &r.files, &mut status, &mut r.sched);
+    assert_eq!(status.text(), "No active clients named 'gopls'");
+    assert_eq!(status.code(), Some(crate::codes::LSP_NO_CLIENT));
+    let txt = r.ws.add_buffer(&b"x\n"[..], None);
+    let bf = crate::app::dispatch::BufferFile {
+        path: r.cwd.join("notes.txt"),
+        fmt: Default::default(),
+        read_only: false,
+        reloads: 0,
+        large: false,
+        swapfile: true,
+        load: crate::app::dispatch::next_load(),
+    };
+    r.files.insert(txt, bf);
+    r.ws.focus_buffer(txt);
+    let mut status = Status::default();
+    r.c.restart_cmd(None, &r.ws, &r.files, &mut status, &mut r.sched);
+    assert_eq!(status.text(), "No clients attached to current buffer");
+    assert_eq!(status.code(), Some(crate::codes::LSP_NO_CLIENT));
+    let mut status = Status::default();
+    LspCoordinator::bad_subcommand("stop", &mut status);
+    assert_eq!(status.text(), "Invalid subcommand 'stop'");
+    assert_eq!(status.code(), Some(crate::codes::LSP_BAD_SUBCOMMAND));
+    r.c.revoke_trust(&mut r.sched);
+    let mut status = Status::default();
+    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    assert_eq!(status.text(), super::super::UNTRUSTED_NOTICE);
 }

@@ -285,6 +285,7 @@ mod legacy {
         cmd("edit", 1, "edit"),
         cmd("enew", 3, "enew"),
         cmd("ls", 2, "ls"),
+        cmd("lsp", 3, "lsp"),
         cmd("buffers", 7, "buffers"),
         cmd("files", 5, "files"),
         cmd("bnext", 2, "bnext"),

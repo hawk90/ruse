@@ -554,6 +554,19 @@ backoff and the decay without waiting. `:untrust` clears the states, the reopen 
 (`solicits`) with the servers, so nothing restarts while untrusted. A framing error (`lsp.frame_error`) is
 still logged only (#2326).
 
+**`:lsp restart [key]` (RFC-0046 R8).** `restart` is the one subcommand: `:lsp` alone is E471, and any other
+(nvim's `stop`, `enable` and `disable` among them, a follow-up) is `Invalid subcommand '<sub>'`, an error with
+code `lsp.bad_subcommand` (nvim v0.12.7's text). With a key it restarts that kind, with none the focused
+buffer's; untrusted, the untrusted notice. A key with no state this session is `No active clients named
+'<key>'`, and no key with no server for the focused buffer `No clients attached to current buffer`, both
+errors with code `lsp.no_client` (nvim's texts). Unlike nvim, a recovering, stopped or failed kind is
+accepted, as restarting it is the purpose. The count goes to 0; a live client is retired at once as the
+settle above does, its requests failing quietly (`language server restarted`, logged, not shown); a pending
+deadline is replaced; and the next pass starts the kind and reopens its documents (`lsp.restarted` with
+`attempt = 0`, `manual = true`). A spawn that fails shows N9 again. `:lsp ` completes `restart`, and `:lsp
+restart ` the kinds with state. The Emacs profile reaches it as `M-x eglot-reconnect` (Eglot's name) for the
+focused buffer's kind, the first of the `eglot-*` names (#2339).
+
 ## Slicing
 
 - **Slice 1 (landed):** local diagnostics for Rust; underline + status count; full-document `didChange`

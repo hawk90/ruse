@@ -165,6 +165,10 @@ impl Session {
             EmacsAction::FindSiblingFile => self.find_sibling_file(),
             // The event loop suspends once this key is handled (#988).
             EmacsAction::SuspendFrame => self.suspend = true,
+            EmacsAction::EglotReconnect => {
+                let crate::app::session::Session { ed, lsp, sched, .. } = self;
+                lsp.restart_cmd(None, &ed.ws, &ed.files, &mut ed.status, sched);
+            }
             EmacsAction::WriteFile => {
                 let prompt = EmacsPrompt::ReadFile {
                     prompt: "Write file: ".into(),

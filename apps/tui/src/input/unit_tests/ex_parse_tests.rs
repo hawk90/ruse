@@ -525,6 +525,15 @@ fn insert_mode_and_ex() {
     assert_eq!(parse_ex("diagnostics"), Ex::Diagnostics);
     assert_eq!(parse_ex("diags"), Ex::Diagnostics);
     assert_eq!(parse_ex("diag"), Ex::Diagnostics);
+    // `:lsp restart [key]` (RFC-0046 R8): no argument is E471, another subcommand is kept for its error.
+    assert_eq!(parse_ex("lsp"), Ex::Fail("E471: Argument required".into()));
+    assert_eq!(parse_ex("lsp restart"), Ex::LspRestart(None));
+    assert_eq!(
+        parse_ex("lsp  restart  gopls "),
+        Ex::LspRestart(Some("gopls".into()))
+    );
+    assert_eq!(parse_ex("lsp stop"), Ex::LspInvalid("stop".into()));
+    assert!(matches!(parse_ex("lspx"), Ex::Unknown(_)));
     assert_eq!(parse_ex("trust"), Ex::Trust);
     assert_eq!(parse_ex("untrust"), Ex::Untrust);
     assert_eq!(parse_ex("trust ++remove"), Ex::Untrust);

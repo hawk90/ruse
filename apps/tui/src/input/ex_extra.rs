@@ -99,6 +99,29 @@ pub(super) fn parse(line: &str) -> Option<Ex> {
         .or_else(|| parse_directory(line))
         .or_else(|| parse_file(line))
         .or_else(|| parse_fold(line))
+        .or_else(|| parse_lsp(line))
+}
+
+/// `:lsp {sub} [args]` (RFC-0046 R8): `restart [key]` is the one subcommand; no argument is E471, as in
+/// nvim, and another subcommand is kept for its `Invalid subcommand` error (nvim's `stop`, `enable` and
+/// `disable` among them, a follow-up).
+fn parse_lsp(line: &str) -> Option<Ex> {
+    let (range_str, rest) = split_range(line);
+    let (verb, rest) = word(rest);
+    if verb != "lsp" || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+        return None;
+    }
+    if !range_str.is_empty() {
+        return Some(Ex::Fail("E481: No range allowed".into()));
+    }
+    let rest = rest.trim();
+    let (sub, arg) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
+    let arg = arg.trim();
+    Some(match sub {
+        "" => Ex::Fail("E471: Argument required".into()),
+        "restart" => Ex::LspRestart((!arg.is_empty()).then(|| arg.to_string())),
+        sub => Ex::LspInvalid(sub.to_string()),
+    })
 }
 
 /// `:[range]fo[ld]`, `:[range]foldo[pen][!]`, `:[range]foldc[lose][!]` and `:[range]foldd[oopen]
