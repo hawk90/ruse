@@ -43,6 +43,8 @@ pub(crate) mod scroll;
 pub mod shell;
 
 pub(crate) mod app;
+// The anchor namespaces this frontend allocates (RFC-0040 R5, #942).
+pub(crate) mod anchor_ns;
 // CTRL-C during a long command: the terminal side of `ruse_core::interrupt` (#682, #898).
 pub(crate) mod breakcheck;
 // The environment every spawned child starts with, by child class, built in one place (#1934).

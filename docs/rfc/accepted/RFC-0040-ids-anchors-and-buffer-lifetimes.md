@@ -501,6 +501,9 @@ allocate one. The leak check: for each namespace, the store's count equals what 
 walker already lists fold anchors, `frame.rs:507-512`). `:checkhealth` shows the counts. The anchor-store
 doc's "Observability" section is amended to say this, and that the resolve trace is deferred.
 
+*Amendment (slice 6, #942):* `Document::anchor_count()` stays the total over every namespace (an existing
+caller reads it); the per-namespace count is `anchor_count_in(ns)`. `clear_anchors` is `O(slots)`.
+
 ### R6. Cause and frame (#949)
 
 ```rust
@@ -606,9 +609,9 @@ reason for K-A.
 | ruse's `:e!` discards undo | code reading (`buffers.rs:82-104`); **not run** |
 | ruse's `:b N` after `:bd N` gives E86 | code reading (`ex_line.rs:762-769`); **not run** |
 | nvim has no idle undo-group break | cited (callers of `u_sync`); not probed |
-| a namespace `u16` beside the generation is free | measured L1 on a field-for-field copy of the structs, not on the real type |
+| a namespace `u16` beside the generation is free | measured L1 on a field-for-field copy of the structs; on the real type, `Slot` is 24 B with the namespace (`the_namespace_costs_no_memory`, `anchor.rs`, 64-bit targets) |
 | one code action is one transaction, so LSP grouping by correlation is not needed today | **inferred**, not checked against every LSP edit path |
-| the per-namespace count is O(1) | design; to be measured in slice 6 |
+| the per-namespace count is O(1) | by construction in slice 6: a counter per namespace in a vector indexed by its number, updated on insert, remove and clear (`AnchorStore::count`); the `anchor_apply` bench shows no change on the edit path |
 | the live-only arena makes `lend` cost proportional to live Views | **measured** in slice 5 (#2186): a motion after 10,000 split/close cycles 0.79-0.84 µs (7.6-8.1 before), 0.80-0.82 at N = 0 either way; peak RSS 3.0 MB at N = 10,000 (54.0 before) |
 | `'bufhidden'` hide/unload/delete/wipe give listed+loaded / listed+unloaded / unlisted+unloaded / gone | probed B5 with file buffers (p4). A first probe with `:enew` buffers (p1) showed `unload` as unlisted; it is discarded, since `:enew` buffers are not the case `:help 'bufhidden'` describes |
 
@@ -756,6 +759,8 @@ this one, D-079 to D-083): slice 1 (#2074) goes first, in parallel with RFC-0039
 lands before RFC-0038's slice 1 where possible, so its lanes are cancelled from the drain and not from today's
 wipe path; slice 3 lands with RFC-0039's slice 6; RFC-0039's slice 4 (diagnostics as anchors, v0.2.14) lands
 after slices 1 and 6 here, so diagnostics are born in their own namespace rather than migrated.
+*As landed:* RFC-0039's slice 4 (#778) landed before slice 6, an inversion by the lead's decision; its anchors
+sit in namespace 0 until the #963 work moves them into the diagnostics namespace slice 6 allocated (#942).
 
 ## Texts amended
 

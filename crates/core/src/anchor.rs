@@ -67,6 +67,31 @@ pub struct AnchorId {
     gen: u32,
 }
 
+/// An anchor namespace: which owner an anchor belongs to (RFC-0040 R5, nvim's `nvim_create_namespace`).
+/// The frontend allocates them (the core never learns what a fold or a diagnostic is); the store keeps a
+/// count per namespace and clears one in a call. [`AnchorNs::UNOWNED`] (namespace 0) is where an anchor
+/// made without one goes. **Session scope**; never persisted or sent (ID-003, the `no_process_ids` scan).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub struct AnchorNs(u16);
+
+impl AnchorNs {
+    /// Namespace 0: the anchors made by [`AnchorStore::insert`] and the other calls that name none.
+    pub const UNOWNED: AnchorNs = AnchorNs(0);
+
+    /// Namespace `n`. The frontend hands each owner its own number. Keep the numbers small and dense:
+    /// the store's per-namespace counts are a vector indexed by the number, grown to `n + 1`.
+    #[must_use]
+    pub const fn new(n: u16) -> AnchorNs {
+        AnchorNs(n)
+    }
+
+    /// The number this namespace was made with.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
 /// An anchor resolved to a concrete byte position at some revision (anchor-store §5).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Resolved {
@@ -92,6 +117,9 @@ const UNRANKED: u32 = u32::MAX;
 
 struct Slot {
     gen: u32,
+    /// The namespace of the anchor in the slot (meaningless while it is empty). Beside `gen` it fills the
+    /// slot's padding: `Slot` stays 24 bytes (RFC-0040 L1; `the_namespace_costs_no_memory`).
+    ns: u16,
     anchor: Option<Anchor>,
 }
 
@@ -144,6 +172,8 @@ pub struct AnchorStore {
     shift: Shifts,
     /// An anchor was inserted or removed since the order was last built.
     stale: bool,
+    /// The live anchors in each namespace, indexed by its number (grown on first use).
+    counts: Vec<u32>,
 }
 
 /// The single-edit rule (anchor-store §3) for one anchor at `a`, in the frame the edit `[pos, pos+del)
@@ -212,18 +242,47 @@ impl AnchorStore {
         }
     }
 
-    /// Create a byte anchor at `offset` (bytes) with the given bias and span-delete policy.
+    /// Create a byte anchor at `offset` (bytes) with the given bias and span-delete policy, in
+    /// [`AnchorNs::UNOWNED`].
     pub fn insert(&mut self, offset: BytePos, bias: Bias, policy: AnchorPolicy) -> AnchorId {
-        self.insert_tracked(offset.0, Track::Byte(bias), policy)
+        self.insert_in(AnchorNs::UNOWNED, offset, bias, policy)
     }
 
-    /// Create a LINE anchor at `offset` (anchor-store §3.1): it follows line inserts and deletes, keeps
-    /// its column through an edit inside its line, and does `gravity` when its line is deleted.
+    /// [`AnchorStore::insert`] in the namespace `ns`.
+    pub fn insert_in(
+        &mut self,
+        ns: AnchorNs,
+        offset: BytePos,
+        bias: Bias,
+        policy: AnchorPolicy,
+    ) -> AnchorId {
+        self.insert_tracked(ns, offset.0, Track::Byte(bias), policy)
+    }
+
+    /// Create a LINE anchor at `offset` (anchor-store §3.1), in [`AnchorNs::UNOWNED`]: it follows line
+    /// inserts and deletes, keeps its column through an edit inside its line, and does `gravity` when its
+    /// line is deleted.
     pub fn insert_line(&mut self, offset: BytePos, gravity: LineGravity) -> AnchorId {
-        self.insert_tracked(offset.0, Track::Line(gravity), AnchorPolicy::Clamp)
+        self.insert_line_in(AnchorNs::UNOWNED, offset, gravity)
     }
 
-    fn insert_tracked(&mut self, offset: usize, track: Track, policy: AnchorPolicy) -> AnchorId {
+    /// [`AnchorStore::insert_line`] in the namespace `ns`.
+    pub fn insert_line_in(
+        &mut self,
+        ns: AnchorNs,
+        offset: BytePos,
+        gravity: LineGravity,
+    ) -> AnchorId {
+        self.insert_tracked(ns, offset.0, Track::Line(gravity), AnchorPolicy::Clamp)
+    }
+
+    fn insert_tracked(
+        &mut self,
+        ns: AnchorNs,
+        offset: usize,
+        track: Track,
+        policy: AnchorPolicy,
+    ) -> AnchorId {
         let anchor = Anchor {
             offset,
             track,
@@ -232,14 +291,21 @@ impl AnchorStore {
             rank: UNRANKED,
         };
         self.stale = true;
+        let n = usize::from(ns.0);
+        if self.counts.len() <= n {
+            self.counts.resize(n + 1, 0);
+        }
+        self.counts[n] += 1;
         if let Some(slot) = self.free.pop() {
             let s = &mut self.slots[slot as usize];
             s.anchor = Some(anchor);
+            s.ns = ns.0;
             AnchorId { slot, gen: s.gen }
         } else {
             let slot = self.slots.len() as u32;
             self.slots.push(Slot {
                 gen: 0,
+                ns: ns.0,
                 anchor: Some(anchor),
             });
             AnchorId { slot, gen: 0 }
@@ -253,11 +319,49 @@ impl AnchorStore {
             Some(s) if s.gen == id.gen && s.anchor.is_some() => {
                 s.anchor = None;
                 s.gen = s.gen.wrapping_add(1);
+                self.counts[usize::from(s.ns)] -= 1;
                 self.free.push(id.slot);
                 self.stale = true;
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Remove every anchor in `ns` (`nvim_buf_clear_namespace`), freeing their slots as
+    /// [`AnchorStore::remove`] does. Returns how many there were. `O(slots)`, a scan of every slot, live
+    /// or free, whatever the namespace's size; `O(1)` when `ns` is empty.
+    pub fn clear(&mut self, ns: AnchorNs) -> usize {
+        let n = self.count(ns);
+        if n == 0 {
+            return 0;
+        }
+        for (i, s) in self.slots.iter_mut().enumerate() {
+            if s.ns == ns.0 && s.anchor.is_some() {
+                s.anchor = None;
+                s.gen = s.gen.wrapping_add(1);
+                self.free.push(i as u32);
+            }
+        }
+        self.counts[usize::from(ns.0)] = 0;
+        self.stale = true;
+        n
+    }
+
+    /// The number of live anchors in `ns`. `O(1)`.
+    #[must_use]
+    pub fn count(&self, ns: AnchorNs) -> usize {
+        self.counts
+            .get(usize::from(ns.0))
+            .map_or(0, |&c| c as usize)
+    }
+
+    /// The namespace of the live anchor `id`, or `None` if it is not live.
+    #[must_use]
+    pub fn namespace(&self, id: AnchorId) -> Option<AnchorNs> {
+        match self.slots.get(id.slot as usize) {
+            Some(s) if s.gen == id.gen && s.anchor.is_some() => Some(AnchorNs(s.ns)),
+            _ => None,
         }
     }
 
@@ -366,6 +470,14 @@ impl AnchorStore {
             free.len(),
             "an empty slot is missing from the free list"
         );
+        let mut counts = vec![0u32; self.counts.len()];
+        for s in self.slots.iter().filter(|s| s.anchor.is_some()) {
+            let c = counts
+                .get_mut(usize::from(s.ns))
+                .expect("a live anchor's namespace is counted");
+            *c += 1;
+        }
+        assert_eq!(counts, self.counts, "the per-namespace counts drifted");
         for (i, s) in self.slots.iter().enumerate() {
             if let Some(a) = &s.anchor {
                 let o = self.offset_of(a);
@@ -1184,6 +1296,48 @@ mod tests {
             "freed id must not resolve (INV-HANDLE)"
         );
         assert!(!store.contains(id));
+    }
+
+    /// RFC-0040 L1: the namespace sits in the slot's padding beside the generation, so a slot is no
+    /// bigger than before namespaces.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn the_namespace_costs_no_memory() {
+        assert_eq!(std::mem::size_of::<Slot>(), 24);
+    }
+
+    #[test]
+    fn namespaces_count_and_clear_their_own_anchors() {
+        let (folds, global) = (AnchorNs::new(1), AnchorNs::new(3));
+        let mut store = AnchorStore::new();
+        let plain = store.insert(BytePos(0), Bias::After, AnchorPolicy::Clamp);
+        let f: Vec<_> = (0..3)
+            .map(|i| store.insert_line_in(folds, BytePos(i), LineGravity::Drop))
+            .collect();
+        let g = store.insert_in(global, BytePos(2), Bias::Before, AnchorPolicy::Clamp);
+        assert_eq!(store.count(AnchorNs::UNOWNED), 1);
+        assert_eq!(store.count(folds), 3);
+        assert_eq!(store.count(global), 1);
+        assert_eq!(store.count(AnchorNs::new(2)), 0, "never used");
+        assert_eq!(store.count(AnchorNs::new(900)), 0, "past every used one");
+        assert_eq!(store.namespace(g), Some(global));
+        assert!(store.remove(f[0]));
+        assert_eq!(store.count(folds), 2);
+        assert_eq!(store.namespace(f[0]), None, "a freed id has no namespace");
+        assert_eq!(store.clear(folds), 2);
+        assert_eq!(store.clear(folds), 0, "already empty");
+        assert!(f.iter().all(|&id| !store.contains(id)));
+        assert!(store.contains(plain) && store.contains(g));
+        assert_eq!(store.len(), 2);
+        // A cleared slot is reused with a fresh generation, in the namespace of its new anchor.
+        let again = store.insert_in(global, BytePos(1), Bias::After, AnchorPolicy::Clamp);
+        assert!(!f.contains(&again));
+        assert_eq!(store.count(global), 2);
+        store.apply_edits(
+            &EditList::new(vec![Edit::insert(BytePos(0), b"ab".to_vec())]).expect("valid"),
+        );
+        assert_eq!(at(&store, g), 4);
+        store.assert_invariants(5);
     }
 
     #[test]

@@ -70,6 +70,9 @@ pub struct HealthInputs {
     pub freshness: Vec<(&'static str, ruse_core::FreshnessCounts)>,
     /// The central scheduler (RFC-0038): how it is woken, its lanes and its tasks.
     pub scheduler: Scheduling,
+    /// The focused buffer's name and its live anchors per namespace, by name (RFC-0040 R5); `None`
+    /// for no row.
+    pub anchors: Option<(String, Vec<(&'static str, usize)>)>,
 }
 
 /// One language server's text sync (RFC-0044 § Observability): how it takes `didChange`, whether the
@@ -449,7 +452,15 @@ pub fn report(i: &HealthInputs) -> Vec<HealthRow> {
     .chain(cache_rows(&i.caches))
     .chain(i.freshness.iter().map(|(kind, c)| freshness_row(kind, c)))
     .chain(scheduler_rows(&i.scheduler))
+    .chain(i.anchors.as_ref().map(|(buf, c)| anchors_row(buf, c)))
     .collect()
+}
+
+/// The focused buffer's anchors by owner (RFC-0040 R5, anchor-store.md Observability): informational,
+/// so `OK`; a count that keeps growing with no fold, `:g` or diagnostic behind it is a leak.
+fn anchors_row(buffer: &str, counts: &[(&str, usize)]) -> HealthRow {
+    let parts: Vec<String> = counts.iter().map(|(ns, n)| format!("{ns} {n}")).collect();
+    row(&format!("anchors: {buffer}"), Status::Ok, parts.join(", "))
 }
 
 /// The cache section (RFC-0039 R3): one row per cache, its entries and bytes, then its hits, misses and
@@ -569,6 +580,7 @@ mod tests {
             caches: Vec::new(),
             freshness: Vec::new(),
             scheduler: Scheduling::default(),
+            anchors: None,
         }
     }
 
@@ -615,6 +627,19 @@ mod tests {
             // The 12 of `sample` (its scheduler, pool and tasks rows included), the 2 caches and 1 reply kind.
             "checkhealth: 15 ok, 1 issue(s) — recovery journal n/a"
         );
+    }
+
+    /// RFC-0040 R5: one `OK` row with the focused buffer's anchors per namespace.
+    #[test]
+    fn the_anchor_row_counts_each_namespace() {
+        let mut i = sample();
+        i.anchors = Some((
+            "src/a.rs".into(),
+            vec![("unowned", 2), ("folds", 6), ("global", 0)],
+        ));
+        let l = lines(&report(&i));
+        let want = "OK   anchors: src/a.rs: unowned 2, folds 6, global 0".to_string();
+        assert!(l.contains(&want), "{want} in {l:?}");
     }
 
     #[test]

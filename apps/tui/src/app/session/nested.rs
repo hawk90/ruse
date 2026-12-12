@@ -395,12 +395,15 @@ impl Session {
             let spans: Vec<(usize, usize)> =
                 marks.iter().map(|&l| (start(l - 1), start(l))).collect();
             // One index rebuild for all of them, not one per anchor.
-            let ids = doc.create_anchors(spans.iter().flat_map(|&(s, e)| {
-                [
-                    (BytePos(s), Bias::After, AnchorPolicy::Clamp),
-                    (BytePos(e), Bias::Before, AnchorPolicy::Clamp),
-                ]
-            }));
+            let ids = doc.create_anchors_in(
+                crate::anchor_ns::GLOBAL,
+                spans.iter().flat_map(|&(s, e)| {
+                    [
+                        (BytePos(s), Bias::After, AnchorPolicy::Clamp),
+                        (BytePos(e), Bias::Before, AnchorPolicy::Clamp),
+                    ]
+                }),
+            );
             spans
                 .iter()
                 .zip(ids.as_chunks::<2>().0)

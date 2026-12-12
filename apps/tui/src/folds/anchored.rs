@@ -95,7 +95,11 @@ impl Anchored {
         self.rev = Some(doc.revision());
         for f in folds {
             let mut at = |l: usize, g: LineGravity| {
-                doc.create_line_anchor(ruse_core::BytePos(line_start(l)), g)
+                doc.create_line_anchor_in(
+                    crate::anchor_ns::FOLDS,
+                    ruse_core::BytePos(line_start(l)),
+                    g,
+                )
             };
             let ids = [
                 at(f.start, LineGravity::Drop),
