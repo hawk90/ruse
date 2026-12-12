@@ -865,6 +865,11 @@ lmap ab cd
 lmapx
 longest
 ls
+lsp
+lsp  restart  gopls 
+lsp restart
+lsp stop
+lspx
 lunmap a
 lunmapx
 m
