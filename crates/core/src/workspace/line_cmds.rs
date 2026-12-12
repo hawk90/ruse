@@ -36,7 +36,7 @@ impl Workspace {
     }
 
     /// Count — WITHOUT editing — the matches `:[range]s/pat//n` (the `n` report-only flag) would act on
-    /// the focused window (F-009 #2). Read-only (swap-trick like [`Workspace::substitute_preview`]): the
+    /// the focused window (F-009 #2). It edits nothing (swap-trick like [`Workspace::substitute_preview`]): the
     /// buffer is unchanged and no undo entry is created. Returns the count or a [`RegexError`]. A count
     /// that found a match sets `'[`/`']` to the range's first and last lines, as nvim's `do_sub` does
     /// (#2156); one that found none leaves them.

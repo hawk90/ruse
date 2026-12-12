@@ -3,10 +3,14 @@
 # on line 4 of `:1,4s/a//n` though line 4 has no `a`). The cursor and `'.` stay. A count that finds nothing
 # (E486) leaves the marks. Probed with nvim v0.13.0 (not the pin, #2208): '[ / '] as [line, col0]
 # 2,3s 2,0/3,0; 2s 2,0/2,0; 1,4s 1,0/4,0; %s///gn 1,0/4,0; 4Gyy then a 2,3s with no match 4,0/4,MAXCOL;
-# 4Gyy then 2,3s 2,0/3,0 with the cursor kept on line 4.
+# 4Gyy then 2,3s 2,0/3,0 with the cursor kept on line 4. Count form `:s/a//n 2` 1,0/2,0; `:g/a/s//x/n` 3,0/3,0
+# (each line's run sets them, the last wins); a stored-`n` repeat `:1,2&&` 1,0/2,0.
 {"name": "i2156_count_marks_range", "lines": ["a a", "a", "a"], "keys": ":2,3s/a//n<CR>", "observe": ["marks"]}
 {"name": "i2156_count_marks_one_line", "lines": ["a a", "a", "a"], "keys": ":2s/a//n<CR>", "observe": ["marks"]}
 {"name": "i2156_count_marks_range_not_matches", "lines": ["a a", "a", "a", "b"], "keys": ":1,4s/a//n<CR>", "observe": ["marks"]}
 {"name": "i2156_count_marks_whole_file_g", "lines": ["a a", "a", "a", "b"], "keys": ":%s/a//gn<CR>", "observe": ["marks"]}
 {"name": "i2156_count_no_match_keeps_marks", "lines": ["a a", "a", "a", "b"], "keys": "4Gyy:2,3s/z//n<CR>", "observe": ["marks"]}
 {"name": "i2156_count_marks_keep_cursor", "lines": ["a a", "  a", "a", "b"], "keys": "4Gyy:2,3s/a//n<CR>", "observe": ["marks"]}
+{"name": "i2156_count_marks_count_form", "lines": ["a a", "a", "a"], "keys": ":s/a//n 2<CR>", "observe": ["marks"]}
+{"name": "i2156_count_marks_global", "lines": ["a a", "a", "a"], "keys": ":g/a/s//x/n<CR>", "observe": ["marks"]}
+{"name": "i2156_count_marks_repeat_amp_amp", "lines": ["a a", "a", "a"], "keys": ":3s/a//n<CR>:1,2&&<CR>", "observe": ["marks"]}
