@@ -525,6 +525,7 @@ impl Session {
                 "the folds of retired View {vid:?} were kept"
             );
         }
+        let mut held: std::collections::HashMap<DocumentId, usize> = Default::default();
         for (vid, (id, a)) in &self.fold_anchors {
             if let Some(doc) = self.ed.ws.document(*id) {
                 for anchor in a.anchor_ids() {
@@ -532,7 +533,25 @@ impl Session {
                         doc.resolve_anchor(anchor).is_some(),
                         "a fold anchor of View {vid:?} on buffer {id:?} is not live"
                     );
+                    *held.entry(*id).or_default() += 1;
                 }
+            }
+        }
+        // The leak check (RFC-0040 R5): each buffer's fold namespace holds exactly the anchors the Views'
+        // folds hold, and no `:g` anchor outlives its `:g`.
+        for id in self.ed.ws.buffers().into_iter().map(|b| b.id) {
+            let doc = self.ed.ws.document(id).expect("a listed buffer is live");
+            assert_eq!(
+                doc.anchor_count_in(crate::anchor_ns::FOLDS),
+                held.get(&id).copied().unwrap_or(0),
+                "buffer {id:?} holds fold anchors no View's folds hold"
+            );
+            if !self.global_busy {
+                assert_eq!(
+                    doc.anchor_count_in(crate::anchor_ns::GLOBAL),
+                    0,
+                    "buffer {id:?} holds `:g` anchors after its `:g`"
+                );
             }
         }
     }

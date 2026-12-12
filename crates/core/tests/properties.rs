@@ -8,9 +8,9 @@
 
 use proptest::prelude::*;
 use ruse_core::{
-    anchor::map_byte, apply_command, AnchorId, AnchorPolicy, Bias, BytePos, Command, Document,
-    DocumentId, Edit, EditList, EditorState, GroupHint, LineGravity, LineMap, Mode, Motion,
-    Revision, SelectKind, Trace, Track, Transaction, TransactionOrigin, UndoLimits,
+    anchor::map_byte, apply_command, AnchorId, AnchorNs, AnchorPolicy, Bias, BytePos, Command,
+    Document, DocumentId, Edit, EditList, EditorState, GroupHint, LineGravity, LineMap, Mode,
+    Motion, Revision, SelectKind, Trace, Track, Transaction, TransactionOrigin, UndoLimits,
 };
 
 /// `n` cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920), with the reject budget
@@ -385,6 +385,28 @@ fn lined_edit() -> impl Strategy<Value = Edit> {
     (0usize..42, 0usize..6, ins).prop_map(|(p, d, b)| Edit::replace(ruse_core::BytePos(p), d, b))
 }
 
+/// The namespaces [`NsOp`] draws from (0 is [`AnchorNs::UNOWNED`]).
+const NAMESPACES: u16 = 4;
+
+/// One step of the namespace property: create an anchor in a namespace, remove one, clear a namespace,
+/// or edit.
+#[derive(Debug, Clone)]
+enum NsOp {
+    Create(u16, usize, Track),
+    Remove(usize),
+    Clear(u16),
+    Edit(Vec<Edit>),
+}
+
+fn ns_op() -> impl Strategy<Value = NsOp> {
+    prop_oneof![
+        4 => (0..NAMESPACES, 0usize..45, track()).prop_map(|(n, o, t)| NsOp::Create(n, o, t)),
+        1 => any::<usize>().prop_map(NsOp::Remove),
+        1 => (0..NAMESPACES).prop_map(NsOp::Clear),
+        2 => prop::collection::vec(lined_edit(), 0..4).prop_map(NsOp::Edit),
+    ]
+}
+
 /// The five ways an anchor can follow an edit.
 fn track() -> impl Strategy<Value = Track> {
     prop_oneof![
@@ -448,6 +470,66 @@ proptest! {
                     prop_assert_eq!(r.invalidated, gone);
                 }
             }
+        }
+    }
+
+    /// RFC-0040 R5 (#942): after any mix of creations, removals, clears and edits, each namespace counts
+    /// exactly its live anchors, every anchor stays in the namespace it was made in, and a clear frees
+    /// exactly its own namespace's anchors.
+    #[test]
+    fn namespaces_count_and_clear_exactly_their_anchors(
+        init in lined(),
+        ops in prop::collection::vec(ns_op(), 1..40),
+    ) {
+        let mut doc = Document::new(DocumentId::FIRST, init);
+        let mut live: Vec<(AnchorId, AnchorNs)> = Vec::new();
+        let mut gone: Vec<AnchorId> = Vec::new();
+        for op in ops {
+            match op {
+                NsOp::Create(ns, off, t) => {
+                    let ns = AnchorNs::new(ns);
+                    let at = BytePos(off.min(doc.len()));
+                    let id = match t {
+                        Track::Byte(b) => doc.create_anchor_in(ns, at, b, AnchorPolicy::Invalidate),
+                        Track::Line(g) => doc.create_line_anchor_in(ns, at, g),
+                    };
+                    live.push((id, ns));
+                }
+                NsOp::Remove(i) => {
+                    if !live.is_empty() {
+                        let (id, _) = live.swap_remove(i % live.len());
+                        prop_assert!(doc.remove_anchor(id));
+                        gone.push(id);
+                    }
+                }
+                NsOp::Clear(ns) => {
+                    let ns = AnchorNs::new(ns);
+                    let (cleared, kept): (Vec<_>, Vec<_>) = live.iter().partition(|(_, n)| *n == ns);
+                    prop_assert_eq!(doc.clear_anchors(ns), cleared.len());
+                    gone.extend(cleared.iter().map(|(id, _)| *id));
+                    live = kept;
+                }
+                NsOp::Edit(raw) => {
+                    let Ok(list) = EditList::new(raw) else { continue };
+                    if list.check_bounds(doc.len()).is_ok() {
+                        doc.apply(Transaction::new(doc.revision(), list, TransactionOrigin::UserInput))
+                            .expect("in range");
+                    }
+                }
+            }
+            for n in 0..NAMESPACES {
+                let ns = AnchorNs::new(n);
+                let want = live.iter().filter(|(_, m)| *m == ns).count();
+                prop_assert_eq!(doc.anchor_count_in(ns), want, "namespace {}", n);
+            }
+            prop_assert_eq!(doc.anchor_count(), live.len());
+            for &(id, _) in &live {
+                prop_assert!(doc.resolve_anchor(id).is_some());
+            }
+            for &id in &gone {
+                prop_assert!(doc.resolve_anchor(id).is_none(), "a removed or cleared id resolves");
+            }
+            doc.assert_invariants();
         }
     }
 

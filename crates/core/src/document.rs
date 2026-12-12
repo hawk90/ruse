@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::collections::HashMap;
 
 use crate::anchor::{
-    AnchorId, AnchorPolicy, AnchorStore, Bias, LineGravity, LineMap, Resolved, Tracked,
+    AnchorId, AnchorNs, AnchorPolicy, AnchorStore, Bias, LineGravity, LineMap, Resolved, Tracked,
 };
 use crate::change_log::{ChangeDrain, ChangeEntry, ChangeKind, ChangeLog, ChangeLogCap};
 use crate::edit::{Edit, EditError, EditList};
@@ -317,29 +317,60 @@ impl Document {
     }
 
     /// Create a LINE anchor at `offset` that follows line inserts and deletes as a Vim mark does
-    /// (anchor-store §3.1).
+    /// (anchor-store §3.1), in [`AnchorNs::UNOWNED`].
     pub fn create_line_anchor(&mut self, offset: BytePos, gravity: LineGravity) -> AnchorId {
-        let id = self.anchors.insert_line(offset, gravity);
+        self.create_line_anchor_in(AnchorNs::UNOWNED, offset, gravity)
+    }
+
+    /// [`Document::create_line_anchor`] in the namespace `ns` (RFC-0040 R5).
+    pub fn create_line_anchor_in(
+        &mut self,
+        ns: AnchorNs,
+        offset: BytePos,
+        gravity: LineGravity,
+    ) -> AnchorId {
+        let id = self.anchors.insert_line_in(ns, offset, gravity);
         self.rebuild_index();
         id
     }
 
-    /// Create a long-lived anchor at `offset` with the given [`Bias`] and span-delete [`AnchorPolicy`].
+    /// Create a long-lived anchor at `offset` with the given [`Bias`] and span-delete [`AnchorPolicy`],
+    /// in [`AnchorNs::UNOWNED`].
     pub fn create_anchor(&mut self, offset: BytePos, bias: Bias, policy: AnchorPolicy) -> AnchorId {
-        let id = self.anchors.insert(offset, bias, policy);
+        self.create_anchor_in(AnchorNs::UNOWNED, offset, bias, policy)
+    }
+
+    /// [`Document::create_anchor`] in the namespace `ns` (RFC-0040 R5).
+    pub fn create_anchor_in(
+        &mut self,
+        ns: AnchorNs,
+        offset: BytePos,
+        bias: Bias,
+        policy: AnchorPolicy,
+    ) -> AnchorId {
+        let id = self.anchors.insert_in(ns, offset, bias, policy);
         self.rebuild_index();
         id
     }
 
     /// Create many anchors at once, rebuilding the anchor index once instead of once per anchor (a `:g`
-    /// over many lines marks two per line; one by one that was quadratic).
+    /// over many lines marks two per line; one by one that was quadratic), in [`AnchorNs::UNOWNED`].
     pub fn create_anchors(
         &mut self,
         specs: impl IntoIterator<Item = (BytePos, Bias, AnchorPolicy)>,
     ) -> Vec<AnchorId> {
+        self.create_anchors_in(AnchorNs::UNOWNED, specs)
+    }
+
+    /// [`Document::create_anchors`] in the namespace `ns` (RFC-0040 R5).
+    pub fn create_anchors_in(
+        &mut self,
+        ns: AnchorNs,
+        specs: impl IntoIterator<Item = (BytePos, Bias, AnchorPolicy)>,
+    ) -> Vec<AnchorId> {
         let ids = specs
             .into_iter()
-            .map(|(offset, bias, policy)| self.anchors.insert(offset, bias, policy))
+            .map(|(offset, bias, policy)| self.anchors.insert_in(ns, offset, bias, policy))
             .collect();
         self.rebuild_index();
         ids
@@ -366,16 +397,33 @@ impl Document {
         removed
     }
 
+    /// Remove every anchor in `ns` in one call (`nvim_buf_clear_namespace`, RFC-0040 R5). Returns how
+    /// many there were.
+    pub fn clear_anchors(&mut self, ns: AnchorNs) -> usize {
+        let removed = self.anchors.clear(ns);
+        if removed > 0 {
+            self.rebuild_index();
+        }
+        removed
+    }
+
     /// Resolve an anchor to its current position, or `None` if it is not live.
     #[must_use]
     pub fn resolve_anchor(&self, id: AnchorId) -> Option<Resolved> {
         self.anchors.try_resolve(id)
     }
 
-    /// Number of live anchors.
+    /// Number of live anchors, in every namespace.
     #[must_use]
     pub fn anchor_count(&self) -> usize {
         self.anchors.len()
+    }
+
+    /// Number of live anchors in `ns` (RFC-0040 R5): what the leak check compares with what the
+    /// namespace's owner holds. `O(1)`.
+    #[must_use]
+    pub fn anchor_count_in(&self, ns: AnchorNs) -> usize {
+        self.anchors.count(ns)
     }
 
     /// Apply a transaction. Fails (leaving the document untouched) if `base_revision` is stale or an

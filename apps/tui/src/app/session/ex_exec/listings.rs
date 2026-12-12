@@ -78,6 +78,10 @@ impl Session {
             caches,
             freshness: lsp.freshness_report(),
             scheduler,
+            anchors: crate::anchor_ns::ALL
+                .iter()
+                .map(|&(name, ns)| (name, ws.focused().doc.anchor_count_in(ns)))
+                .collect(),
         };
         // Every check's line in the listing, the summary on the status line (RFC-0023 §8).
         status.output(health::lines(&health::report(&inputs)));

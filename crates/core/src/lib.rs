@@ -86,7 +86,8 @@ pub(crate) fn test_cases(n: u32) -> proptest::prelude::ProptestConfig {
 }
 
 pub use anchor::{
-    AnchorId, AnchorPolicy, AnchorStore, Bias, LineGravity, LineMap, Resolved, Track, Tracked,
+    AnchorId, AnchorNs, AnchorPolicy, AnchorStore, Bias, LineGravity, LineMap, Resolved, Track,
+    Tracked,
 };
 pub use change_log::{ChangeDrain, ChangeEntry, ChangeKind, ChangeLogCap, CheckpointReason};
 pub use clipboard::{Clipboard, MemClipboard, NoClipboard};

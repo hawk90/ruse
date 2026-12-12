@@ -91,7 +91,8 @@ TEXT-4/5/6, PERF-6.
 AnchorId   = { slot: u32, gen: u32 }        // INV-HANDLE: freed-slot reuse ⇒ gen mismatch ⇒ assert
 Anchor     = { offset: Offset,              // canonical-unit gap position
                bias:   Before | After,      // boundary behavior (§Bias)
-               policy: Clamp | Invalidate }  // span-delete behavior (§Update rule)
+               policy: Clamp | Invalidate,  // span-delete behavior (§Update rule)
+               ns:     AnchorNs }           // its owner (§Observability); in the slot beside `gen`
 ```
 
 An anchor is **not** a coordinate you read directly; it is a handle into the store. You `resolve(id, rev)`
@@ -261,7 +262,12 @@ fingerprint, never sent to a plugin/remote peer as recoverable text (ENG-TRUST-0
 
 ## Performance impact
 
-Governed by PERF-6 / G4: `O(A + E)` per transaction, `O(log A)` per resolve/insert/remove, `O(A)` memory.
+Governed by PERF-6 / G4: since #1122, `O(R log² A + touched)` per transaction (§4), `O(log A)` per
+resolve, `O(1)` per insert/remove plus one `O(A log A)` re-sort at the next edit, `O(A)` memory. Measured on
+2026-12-13 (release, `anchor_apply`, a loaded machine): one edit into a store of 1,000 / 100,000 / 400,000
+anchors 0.19 / 0.40 / 0.48 µs; `Document::apply` with two anchors per line on 1,000 / 100,000 lines 64 /
+144 µs, mostly the buffer copy; the re-sort after an insert or remove 15 µs / 0.8 ms / 6 ms at 1,000 /
+20,000 / 200,000 anchors.
 The store is the hot path of every keystroke (cursor + visible decorations update per edit); the batched
 sweep, not per-anchor fix-up, is what makes large decoration/diagnostic sets viable. Concrete p95/p99
 budgets are set with the scheduler budgets (D-018/D-019), not fixed here.
@@ -274,9 +280,18 @@ protocol contract). Bias/policy are exposed to decoration APIs as the extmark-st
 
 ## Observability
 
-Each anchor carries its owner tag (correlation, ENG-OBS-001). The store exposes counts by owner and a debug
-resolve-trace (which edit moved an anchor, and how) so an "off-by-one after edit" bug is inspected, not
-guessed (mirrors the offline `render-diff`/inspector tooling).
+Each anchor carries its owner as a **namespace** (`AnchorNs(u16)`, RFC-0040 R5, D-081; correlation,
+ENG-OBS-001), as an nvim extmark does. The frontend allocates the namespaces (`apps/tui/src/anchor_ns.rs`);
+the core never learns what a fold or a diagnostic is, and an anchor made without one is in namespace 0
+(unowned). The namespace sits in the slot's padding beside the generation, so a slot stays 24 bytes. The
+store keeps a count per namespace (`count(ns)`, `O(1)`) and clears one in a call (`clear(ns)`,
+`nvim_buf_clear_namespace`, `O(slots)`). The TUI's invariant walker checks each owner against its count (a
+buffer's fold namespace holds exactly the anchors its Views' folds hold; no `:g` anchor outlives its `:g`),
+and `:checkhealth` shows the focused buffer's counts by namespace.
+
+The **resolve trace** (which edit moved an anchor, and how) is deferred (RFC-0040 Q9): it has no consumer and
+no open bug that needs it. A `cfg(debug_assertions)` hook can be added when one does; until then an
+"off-by-one after edit" is reproduced through the property tests' one-anchor model (`map_byte`, `LineMap`).
 
 ## Alternatives
 
