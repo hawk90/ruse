@@ -492,23 +492,41 @@ server is #2326). nvim shows an error reply as `<client>: <code>: <message>`
 code in the log.
 
 **A server that cannot start (#773, RFC-0041 N9).** A server whose program cannot be started (most often:
-not installed) is reported once a session per server key (`lsp_tried`): `language server <key> failed to
+not installed) is reported once a session per server key (`spawn_failure_shown`, the N9 guard: "shown for
+this key", not "a spawn was tried", RFC-0046 R2): `language server <key> failed to
 start: <program> is not installed, not on PATH, or not executable` (nvim's N9 wording; the program's name,
 never its path), a warning with code `lsp.spawn_failed`, which its `lsp.spawn_failed` event carries as
 `error_code`. As the servers are a built-in map, not a list the user configured, this is a warning, and a
 user without a language's server sees it once, the first time a file of that language is focused.
 
-**A crashed server (#773).** A server that exits on its own with a non-zero code, or by a signal other
-than `SIGTERM`, is reported once, when its exit is first seen: `language server <key> quit with exit code
-<n> and signal <s>`, a warning with code `lsp.server_crashed`, which the `lsp.exited` event carries as
-`error_code` and stays the one log record. That is nvim's rule (`runtime/lua/vim/lsp/client.lua`, RFC-0041
-N10): a clean exit or `SIGTERM` (someone stopped it on purpose) is logged only, and a request in flight to
-it still reports `… failed: language server exited`. The reader usually sees the server's EOF a moment
-before the exit can be seen, so after an EOF the loop's timer (`wake_ms`, `LspClient::exit_poll`) looks
-for the exit, 20 ms first and then as far off as the time since the EOF (about 8 looks), for up to the 2 s
-exit grace, once per server, and the report shows with no key typed. The server is not restarted
-(supervision with restart and backoff is #963); its features stay off for the session. A framing error
-(`lsp.frame_error`) is still logged only (#2326).
+**A crashed server (#773, RFC-0046).** A server that exits on its own with a non-zero code, or by a signal
+other than `SIGTERM`, is reported: `language server <key> quit with exit code <n> and signal <s>`, a warning
+with code `lsp.server_crashed`, which the `lsp.exited` event carries as `error_code` and stays the one log
+record. That is nvim's rule (`runtime/lua/vim/lsp/client.lua`, RFC-0041 N10): a clean exit or `SIGTERM`
+(someone stopped it on purpose) is logged only, and a request in flight to it still reports `… failed:
+language server exited`. A server whose stdout reached EOF and that did not exit within the 2 s exit grace
+is a crash too: `language server <key> closed its output and did not exit`, same code, and `lsp.exited`
+with `crashed = true` and no status. The reader usually sees the server's EOF a moment before the exit can
+be seen, so after an EOF the loop's timer (`wake_ms`, `LspClient::exit_poll`) looks for the exit, 20 ms
+first and then as far off as the time since the EOF (about 8 looks), the last at the end of the grace,
+once per server, and the report shows with no key typed. The clock is the pass's (`check_exit(now)`), so a
+test drives the grace without waiting.
+
+The end of a client is recorded only once its cause is known and everything it wrote is in its lane: its
+exit was seen and its reader reached EOF (or the exit grace ran out), or the grace ran out after the EOF
+with no exit. At the EOF alone the client is only retired, as #2213 does; dropping it then would end its
+process and lose the exit status. The coordinator, not `check_exit`, decides what is shown and writes the
+`lsp.exited` record. The pass's `end_pass` then settles the client (RFC-0046 R6a): it takes in what is left
+in the lane, fails the requests with one message and cancels their tasks, so no `pending`, `solicits` or
+`LspRequest` task entry of the server survives (debug-asserted; a new client's request ids start at 1
+against empty maps); it closes the server's lanes before any later pass registers a new client's under the
+same `LaneKey`; it drops the client, which ends and reaps its process group; and it clears the diagnostics
+of every document that was open to it, with their conversions in flight on the pool and the publishes the
+pass stashed from it (nvim and Eglot clear them too). The kind's state (`Starting`, `Ready`, `Stopped`,
+`Failed { code }`, after the stability design's §11.1) is also the spawn gate: a crashed kind is `Failed`
+and a cleanly stopped one `Stopped`; neither is started again by a sync. `:untrust` clears the states and
+the command windows (`solicits`) with the servers. A framing error (`lsp.frame_error`) is still logged only
+(#2326).
 
 ## Slicing
 
