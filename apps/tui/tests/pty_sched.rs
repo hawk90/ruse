@@ -385,6 +385,8 @@ fn a_burst_of_typed_keys_paints_few_frames_in_order() {
     // The last 20 keys land on the burst's third row (80 columns).
     let out = ed.wait_for_after(mark, &burst[180..]);
     let painted = frames(out.get(mark..).unwrap_or_default());
+    // With the hold lifted, one frame: the last key's. The PTY may hand the burst over in more than one
+    // read, and a read that lands while the loop waits for its next key ends a drain, so allow two more.
     assert!(
         (1..=3).contains(&painted),
         "{painted} frames for 200 keys waiting"
@@ -396,6 +398,69 @@ fn a_burst_of_typed_keys_paints_few_frames_in_order() {
         String::from_utf8_lossy(&support::wait_for_file(&file, want.as_bytes())),
         want,
         "the keys ran in order, and the hit-enter prompt took the <CR>"
+    );
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// Start ruse on `file` with the typeahead hold lifted past the test (`RUSE_DEBUG_TYPEAHEAD_PAINT_MS`), so
+/// every key of a burst written at once is drained before a paint unless something else forces one.
+fn held(dir: &Scratch, file: &Path) -> Editor {
+    Editor::start_env(dir, &[file], &["RUSE_DEBUG_TYPEAHEAD_PAINT_MS=600000"])
+}
+
+/// #2184: the `-- More --` prompt takes every key of a burst written at once while it stays up. A paging
+/// key (`<Space>`) keeps it up and changes no message, so only the prompt the painted frame laid out stops
+/// the hold: else the second `<Space>` would move the cursor and the `q` start a recording.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "RUSE_DEBUG_TYPEAHEAD_PAINT_MS exists only in debug builds"
+)]
+fn a_more_prompt_takes_each_key_of_a_burst() {
+    let dir = Scratch::new();
+    let numbers: String = (1..=100).map(|n| format!("{n}\n")).collect();
+    let file = dir.file("n.txt", numbers.as_bytes());
+    let mut ed = held(&dir, &file);
+    ed.wait_for("n.txt");
+    // A listing taller than the screen starts at its top, at `-- More --`; it leaves the cursor on line 100.
+    ed.keys_then_wait_for(":%p\r", "-- More --");
+    let mark = ed.mark();
+    ed.send(b"  q");
+    ed.wait_for_after(mark, "100");
+    ed.keys("ix\u{1b}");
+    ed.keys(":w\r");
+    let want = numbers.replace("\n100\n", "\nx100\n");
+    assert_eq!(
+        String::from_utf8_lossy(&support::wait_for_file(&file, want.as_bytes())),
+        want,
+        "the prompt took `<Space><Space>q`: the cursor stayed and no recording started"
+    );
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// #2184: a held pass reparses the focused buffer's syntax tree, as the paint does, so the tree-aware
+/// indent of a line typed in the same burst as the block that opens it sees that block.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "RUSE_DEBUG_TYPEAHEAD_PAINT_MS exists only in debug builds"
+)]
+fn a_burst_indents_by_the_tree_it_typed() {
+    let dir = Scratch::new();
+    let file = dir.file("t.rs", b"");
+    let mut ed = held(&dir, &file);
+    ed.keys_then_wait_for("i", "INSERT");
+    let mark = ed.mark();
+    ed.send(b"fn f() {\rx");
+    ed.wait_for_after(mark, "x");
+    ed.keys("\u{1b}");
+    ed.keys(":w\r");
+    let want = b"fn f() {\n    x\n";
+    assert_eq!(
+        String::from_utf8_lossy(&support::wait_for_file(&file, want)),
+        String::from_utf8_lossy(want),
     );
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);

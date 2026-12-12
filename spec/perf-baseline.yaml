@@ -303,9 +303,10 @@ benches:
                                     # 25-55 (p99s too noisy to record): p50 1_yes_hidden 1.4-1.7 ->
                                     # 0.57 / 3.0-3.5 -> 1.03 ms, 3_yes_hidden 1.55 -> 0.62 / 2.7-3.2
                                     # -> 1.07 ms (50x200 / 100x400).
-                                    # burst_* (#2184): 200 keys written at once, the P50 over 20 bursts of the
-                                    # time to the last key's paint. Bench profile, 2026-12-13, load 205-240
-                                    # (12 cores), so these are loose: the highest p50 of 2-4 runs. Before
+                                    # burst_* (#2184): PROVISIONAL, to be re-measured idle under #2346. 200
+                                    # keys written at once, the P50 over 20 bursts of the time to the last
+                                    # key's paint. Bench profile, 2026-12-13, load 205-240 (12 cores), so
+                                    # these are loose: the highest p50 of 2-4 runs. Before
                                     # #2184 each burst painted 200 frames and took 47-364 ms idle, 0.4-2.4 s
                                     # beside one `yes`; after, p50 3-8 frames.
     sched_latency/burst_0_yes/50x200: "26.7 ms"

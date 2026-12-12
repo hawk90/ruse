@@ -408,7 +408,7 @@ mod unix {
     /// bursts `<Esc>S@@` empties the line again, untimed.
     fn burst_case(name: &str, rows: u16, cols: u16, terms: usize) {
         let mut s = Session::start(rows, cols, false);
-        set_up(&mut s, terms);
+        set_up(&mut s, terms, false);
         let mut burst = vec![b'x'; BURST - 1];
         burst.push(b'Z');
         let (mut took, mut painted) = (Vec::with_capacity(BURSTS), Vec::with_capacity(BURSTS));

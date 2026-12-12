@@ -945,14 +945,23 @@ keys, measured below.
 1. **A pass holds its paint for typeahead** when all of these hold:
    - no macro replay is pending (a replay keeps its own hold, a paint every 100 ms);
    - the status message is the one the last painted frame laid out;
+   - the last painted frame laid out no hit-enter or `-- More --` prompt: the next key answers it, and a
+     paging key (`<Space>`, `j`, `b`) keeps it up without a new message, so the key after it needs it too;
    - input is ready, as rule 1 of #2237 reads it: the split Alt chord's key half, an event the CTRL-C check
      read ahead, or crossterm's zero-timeout `poll`;
-   - less than 8 ms (B2) has passed since the last paint.
-2. **A held pass still runs everything but the paint**: the timers, the pre-frame (snapshot, scroll, folds;
-   image blocks and conceal counted as for a painted frame), the post-render and the key. Only the paint
-   is skipped: the gather, the ingest that runs inside it (#2237's fact: only a pass that paints ingests),
-   the render and the terminal write.
-3. **Unchanged:** one key per pass (B1), #2237's two rules for painted passes, the replay hold, and bracketed
+   - less than 8 ms (B2) has passed since the last paint. This is checked first: a pass past it paints
+     anyway, so it does not poll, and keys typed one at a time pay no poll.
+2. **What a held pass keeps:** the timers, the pre-frame (snapshot, scroll, folds; image blocks and conceal
+   counted as for a painted frame), the reparse of the focused buffer's syntax tree that the paint would do
+   (the tree-aware indent reads it; the headless key path does the same), the post-render and the key.
+   **What it skips:** the rest of the gather (the other highlights, the LSP sync phase), the ingest that runs
+   inside it (#2237's fact: only a pass that paints ingests), the render and the terminal write.
+3. **A request syncs first.** A language-server request (hover, goto, completion, `:fmt`, `:rename`,
+   `:references`, `:codeaction` and its command) sends the focused buffer's change first when the server's
+   copy lags it (`LspCoordinator::request_target`), as nvim flushes its pending changes before every
+   request. Without it a request from a held key would go ahead of the `didChange` for the keys before it,
+   at a position in text the server has not seen. The same held for a macro replay's unpainted passes.
+4. **Unchanged:** one key per pass (B1), #2237's two rules for painted passes, the replay hold, and bracketed
    paste (one event, then a pass that holds only if more input waits).
 
 **Judged against nvim.** Draining is nvim's behaviour and is right on its merits: a burst's intermediate
@@ -962,13 +971,15 @@ Terminal-Normal snapshot. ruse deviates in three places:
   in painted passes, so an unbounded drain would stall terminal and LSP output for as long as input keeps
   coming; with the bound a continuous burst still feeds them at least one step per paint. A burst that
   follows a quiet moment paints its first key at once (the last paint is more than 8 ms old).
-- **A new message paints before the next key.** ruse decides the hit-enter and `-- More --` prompts while
-  painting (`Pager`), where nvim's `wait_return` asks synchronously. The next key answers that prompt in both
-  editors; ruse shows the prompt for one frame where nvim shows nothing.
+- **A new message, or a prompt on screen, paints before the next key.** ruse decides the hit-enter and
+  `-- More --` prompts while painting (`Pager`), where nvim's `wait_return` asks synchronously. The next key
+  answers that prompt in both editors; ruse shows the prompt for one frame where nvim shows nothing, and
+  paints once per paging key while `-- More --` is up.
 - **Normal mode does not draw per key.** A held pass lays the windows out (the pre-frame), which is what a
-  screen-reading key (`H`, `M`, `L`, `zt`, a scroll over wrapped lines) reads; the headless key path tests
-  already run keys with no paint between them. What a held pass skips (highlighting, the LSP sync, the
-  lanes) is caught up by the next paint, at most 8 ms later.
+  screen-reading key (`H`, `M`, `L`, `zt`, a scroll over wrapped lines) reads, and reparses the focused
+  buffer's tree, which the indent reads; the headless key path tests run keys the same way. What a held
+  pass skips (the other highlights, the LSP sync phase, the lanes) is caught up by the next paint, at most
+  8 ms later, except that a request syncs its document itself (rule 3).
 
 The other keys the issue named need no paint between them in either editor: a key that opens the command
 line or a prompt (the line and the answer are session and engine state), Insert-mode completion (its
@@ -989,8 +1000,10 @@ burst:
 
 The pinned nvim paints such a burst in one frame (the 80x24 probe above).
 
-**Cost.** Keys typed one at a time find no input waiting, so their passes paint as before. What each pass adds
-is the readiness check: one zero-timeout `poll`. Single keys typed into the 50×200 Insert window as
+**Cost.** Keys typed one at a time find no input waiting, so their passes paint as before. What a pass within
+8 ms of the last paint adds is the readiness check: one zero-timeout `poll` (a pass past it no longer polls;
+the measurement below predates that). The cost is unsettled and to be re-measured on an idle machine
+(#2346); the burst numbers above are provisional with it. Single keys typed into the 50×200 Insert window as
 `sched_latency` types them (5-24 ms apart), first output chunk after each key, release builds alternated in
 blocks of 100 keys at load 210-240: p50 1.54 / 1.96 ms before, 2.12 / 2.33 ms after, and 1.68 / 2.41 ms for a
 build that polls but never holds (two runs of 400 and 500 keys). The after build matches the poll-only one,
@@ -1002,10 +1015,14 @@ before it runs can wait up to 8 ms more for its paint, as part of a burst.
 
 **Tests:** `session/event_loop.rs` `a_burst_of_ready_keys_paints_once_per_hold_and_its_last_key` (an injected
 clock: frames for N waiting keys, the 8 ms bound between paints), `only_a_held_pass_skips_its_paint`,
-`a_pass_holds_for_waiting_typed_keys_while_its_message_is_the_painted_one`; `tests/pty_sched.rs`
+`a_pass_holds_for_waiting_typed_keys_while_the_painted_frame_stands`; `tests/pty_sched.rs`
 `a_burst_of_typed_keys_paints_few_frames_in_order` (200 keys written at once paint 1-3 frames with the hold
 lifted by the debug build's `RUSE_DEBUG_TYPEAHEAD_PAINT_MS`, land in order, and a hit-enter prompt raised
-inside a burst takes its next key). The `sched_latency/burst_*` cases record the burst.
+inside a burst takes its next key), `a_more_prompt_takes_each_key_of_a_burst` (`<Space><Space>q` written at
+`-- More --`), `a_burst_indents_by_the_tree_it_typed` (`fn f() {<CR>x` written at once indents `x`);
+`lsp_coordinator/doc_sync/tests.rs` `a_request_goes_after_the_changes_no_pass_synced` (an edit, then `K`
+with no pass between: the recording server reads `didChange` before hover). The `sched_latency/burst_*`
+cases record the burst (provisional, #2346).
 
 **Rollback.** Revert the implementing PR; nothing else depends on it.
 

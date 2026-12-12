@@ -222,14 +222,25 @@ fn run_frames(
         s.idle_disk_check();
         s.idle_auto_save_visited();
         s.expire_message();
-        let hold = hold_for(s, painter.painted_serial, crate::breakcheck::tty_ready);
-        let paints = painter.due(hold, std::time::Instant::now());
+        let now = std::time::Instant::now();
+        let hold = hold_for(
+            s,
+            painter.painted,
+            now.saturating_duration_since(painter.last_paint),
+            typeahead_paint(),
+            crate::breakcheck::tty_ready,
+        );
+        let paints = painter.due(hold, now);
         // A pass held for typeahead lays the windows out as a painted one does (image blocks and conceal
         // counted), so a key that reads the screen (`H`, `M`, `L`, `zt`, a wrapped scroll) sees what it
         // would have seen painted (#2184).
         let frame = s.pre_frame_for(cols, term_rows, paints || hold == Hold::Typeahead);
         if paints {
             painter.paint(out, s, &frame)?;
+        } else if hold == Hold::Typeahead {
+            // The paint is what reparses the focused buffer's syntax tree, which the tree-aware indent
+            // reads (#1142): a held pass reparses it here, as the headless key path does (#2184).
+            s.refresh_focused_syntax(&frame);
         }
         s.post_render(&frame);
         // The first frame is drawn: the config booted, so this start is no crash (`config::boot`).
@@ -504,10 +515,19 @@ struct Painter {
     /// The image files read so far, cached per path while unchanged (#1920).
     image_files: crate::image_files::ImageFiles,
     last_paint: std::time::Instant,
-    /// The status message ([`crate::app::messages::Status::serial`]) the last painted frame laid out:
-    /// `None` before the first paint. A pass holds its paint for typeahead only while it is still the one
-    /// shown ([`hold_for`]).
-    painted_serial: Option<u64>,
+    /// What the last painted frame laid out, for [`hold_for`]: `None` before the first paint.
+    painted: Option<Painted>,
+}
+
+/// What a painted frame laid out that a held pass must not leave behind ([`hold_for`], #2184).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Painted {
+    /// The status message ([`crate::app::messages::Status::serial`]) the frame showed.
+    serial: u64,
+    /// The frame showed the hit-enter or `-- More --` prompt ([`crate::ui::message::Pager::prompt`]): a
+    /// key that keeps it up (`<Space>`, `j`, `b` at `-- More --`) changes no message, and the next key must
+    /// still find the prompt.
+    prompt: bool,
 }
 
 impl Painter {
@@ -525,7 +545,7 @@ impl Painter {
             resident: graphics::Resident::default(),
             image_files: crate::image_files::ImageFiles::default(),
             last_paint: std::time::Instant::now(),
-            painted_serial: None,
+            painted: None,
         }
     }
 
@@ -566,7 +586,10 @@ impl Painter {
             render(out, input, pager, prev_frame, *sync_output)
         })?;
         // Read after the gather, whose ingest may have set a message: the one this frame laid out.
-        self.painted_serial = Some(s.ed.status.serial());
+        self.painted = Some(Painted {
+            serial: s.ed.status.serial(),
+            prompt: s.pager.prompt != crate::ui::message::Prompt::None,
+        });
         // A message shown with no prompt under `wait:` is cleared once its time is up (RFC-0027 §5).
         if let (Some(serial), Some(wait)) = (s.pager.waiting, s.ui_opts.message_wait()) {
             if s.message_until.is_none_or(|(shown, _)| shown != serial) {
@@ -796,18 +819,27 @@ enum Hold {
 
 /// Whether this pass may hold its paint, and why (#2184). Typed input already waiting is drained before a
 /// paint, as nvim does: its main loop reads the next key without flushing the screen while one is
-/// available (`state_enter`'s `vpeekc()` before `ui_flush()`). Only while the message the last frame
-/// laid out is still the one to show: a new one may need the hit-enter or `-- More --` prompt that the
-/// paint decides ([`crate::ui::message::Pager`]) and the next key answers, so it paints first. Ready
-/// input is what ends an ingest (rule 1 of RFC-0038's #2237 amendment): the split Alt chord's key half,
-/// an event the CTRL-C check read ahead, or `tty` (crossterm's zero-timeout poll). `painted` is the
-/// message the last painted frame laid out ([`Painter::painted_serial`]).
-fn hold_for(s: &Session, painted: Option<u64>, tty: fn() -> bool) -> Hold {
+/// available (`state_enter`'s `vpeekc()` before `ui_flush()`). `since` is the time since the last paint
+/// and `hold` the longest a pass may hold it ([`typeahead_paint`]): past it the pass paints anyway, so input
+/// is not even asked for, and keys typed one at a time pay no poll. Else a pass holds only while the last
+/// painted frame (`painted`) still stands for what the next key reads: its message is still the one to
+/// show (a new one may need the hit-enter or `-- More --` prompt that the paint decides,
+/// [`crate::ui::message::Pager`], and the next key answers), and it laid out no prompt (a key that keeps
+/// the prompt up changes no message). Ready input is what ends an ingest (rule 1 of RFC-0038's #2237
+/// amendment): the split Alt chord's key half, an event the CTRL-C check read ahead, or `tty` (crossterm's
+/// zero-timeout poll).
+fn hold_for(
+    s: &Session,
+    painted: Option<Painted>,
+    since: std::time::Duration,
+    hold: std::time::Duration,
+    tty: fn() -> bool,
+) -> Hold {
     if s.replaying() {
-        Hold::Replay
-    } else if painted == Some(s.ed.status.serial())
-        && (s.meta_tail.is_some() || crate::breakcheck::input_ready(tty))
-    {
+        return Hold::Replay;
+    }
+    let current = painted.is_some_and(|p| p.serial == s.ed.status.serial() && !p.prompt);
+    if since < hold && current && (s.meta_tail.is_some() || crate::breakcheck::input_ready(tty)) {
         Hold::Typeahead
     } else {
         Hold::None
@@ -1045,38 +1077,62 @@ mod tests {
         assert_eq!(last, now + REPLAY_PAINT, "a paint moves the clock");
     }
 
-    /// #2184: a pass holds its paint for typeahead only when a typed key is waiting and the message the last
-    /// frame laid out is still the one to show; a replay holds as before.
+    /// #2184: a pass holds its paint for typeahead only when a typed key is waiting, the last paint is less
+    /// than the hold ago, and the last painted frame's message is still the one to show with no prompt
+    /// laid out; a replay holds as before.
     #[test]
-    fn a_pass_holds_for_waiting_typed_keys_while_its_message_is_the_painted_one() {
+    fn a_pass_holds_for_waiting_typed_keys_while_the_painted_frame_stands() {
         let dir = crate::TestDir::new("typeahead-hold");
         let mut s = session(&dir);
         while crate::breakcheck::pop().is_some() {}
         let ready: fn() -> bool = || true;
         let idle: fn() -> bool = || false;
-        let painted = Some(s.ed.status.serial());
-        assert_eq!(hold_for(&s, None, ready), Hold::None, "nothing painted yet");
-        assert_eq!(hold_for(&s, painted, idle), Hold::None, "no key waits");
-        assert_eq!(hold_for(&s, painted, ready), Hold::Typeahead);
+        // A tty that must not be asked: past the hold the pass paints anyway.
+        let unasked: fn() -> bool = || panic!("asked for input past the hold");
+        let (soon, late, hold) = (Duration::ZERO, TYPEAHEAD_PAINT, TYPEAHEAD_PAINT);
+        let painted = |s: &Session, prompt| {
+            Some(Painted {
+                serial: s.ed.status.serial(),
+                prompt,
+            })
+        };
+        let shown = painted(&s, false);
+        assert_eq!(
+            hold_for(&s, None, soon, hold, ready),
+            Hold::None,
+            "nothing painted yet"
+        );
+        assert_eq!(
+            hold_for(&s, shown, soon, hold, idle),
+            Hold::None,
+            "no key waits"
+        );
+        assert_eq!(hold_for(&s, shown, soon, hold, ready), Hold::Typeahead);
+        assert_eq!(hold_for(&s, shown, late, hold, unasked), Hold::None);
+
+        // The frame laid out a hit-enter or `-- More --` prompt: the next key answers it, and one that
+        // keeps it up (`<Space>` at `-- More --`) changes no message, so the key after it needs it too.
+        let prompted = painted(&s, true);
+        assert_eq!(hold_for(&s, prompted, soon, hold, ready), Hold::None);
 
         // The split Alt chord's key half, and input the CTRL-C check read ahead, wait too.
         s.meta_tail = Some(key('x', KeyEventKind::Press));
-        assert_eq!(hold_for(&s, painted, idle), Hold::Typeahead);
+        assert_eq!(hold_for(&s, shown, soon, hold, idle), Hold::Typeahead);
         s.meta_tail = None;
         crate::breakcheck::push(Event::Key(key('x', KeyEventKind::Press)));
-        assert_eq!(hold_for(&s, painted, idle), Hold::Typeahead);
+        assert_eq!(hold_for(&s, shown, soon, hold, idle), Hold::Typeahead);
         assert!(crate::breakcheck::pop().is_some());
 
         // A new message paints first: its prompt, if it needs one, is what the next key answers.
         s.ed.status.info("new");
-        assert_eq!(hold_for(&s, painted, ready), Hold::None);
+        assert_eq!(hold_for(&s, shown, soon, hold, ready), Hold::None);
 
         // A replay keeps its own hold.
-        let painted = Some(s.ed.status.serial());
+        let shown = painted(&s, false);
         for c in "qajq@a".chars() {
             type_key(&mut s, c);
         }
         assert!(s.replaying());
-        assert_eq!(hold_for(&s, painted, idle), Hold::Replay);
+        assert_eq!(hold_for(&s, shown, soon, hold, idle), Hold::Replay);
     }
 }

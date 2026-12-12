@@ -1480,16 +1480,21 @@ related:
 - **Amended 2026-12-13 (#2184) — typeahead holds the paint (Q8's follow-up); the rest is unchanged.**
   - **Rule:** in the TUI loop, a pass holds its paint while a typed key already waits (the Alt chord's key
     half, the CTRL-C check's read-ahead, or a zero-timeout crossterm `poll`), no replay is pending, the
-    status message is the one the last painted frame laid out, and less than 8 ms (B2) has passed since the
-    last paint. A held pass runs the timers, the pre-frame (windows laid out as for a painted frame), the
-    post-render and its key, and skips the gather, its ingest, the render and the write.
+    status message is the one the last painted frame laid out and that frame laid out no hit-enter or
+    `-- More --` prompt, and less than 8 ms (B2) has passed since the last paint (checked first, so a pass
+    past it does not poll). A held pass runs the timers, the pre-frame (windows laid out as for a painted
+    frame), the focused buffer's syntax refresh (the tree-aware indent reads it), the post-render and its
+    key, and skips the gather, its ingest, the render and the write. A language-server request syncs its
+    document first when the server's copy lags, as nvim flushes changes before every request.
   - **Why:** nvim v0.12.7 reads every waiting key before it flushes (`state.c:59-79`), unbounded; a burst of
     200 keys paid 200 frames here (p50 to the last key's paint 47-364 ms idle, 0.4-2.4 s beside a `yes`
     terminal). The 8 ms bound exists because ruse feeds the lanes only in painted passes; the message guard
     because ruse decides the hit-enter and `-- More --` prompts while painting.
   - **Unchanged:** one key per pass (B1), #2237's rules for painted passes, the replay hold, bracketed paste.
   - **Measured:** 200 frames → 3-8 per burst; p50 18-58 ms idle, 48-155 ms beside a `yes` terminal (bench
-    profile, load 205-240). RFC-0038 § Amendments.
+    profile, load 205-240, provisional). RFC-0038 § Amendments.
+  - **Unsettled:** the cost to keys typed one at a time (one zero-timeout `poll` per pass within 8 ms of a
+    paint) could not be told from noise at that load; it is to be re-measured on an idle machine (#2346).
 - Refs: [RFC-0038](../docs/rfc/accepted/RFC-0038-central-scheduler.md), D-002, D-018, D-019, D-034, D-039,
   INV-SCHED-1, INV-ASYNC-ORDER, INV-QUERY-SNAPSHOT, SCHED-001, SCHED-002, SCHED-003, MULTI-005, F-011, F-014,
   #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972, #2220, #2237, #2184, #2270,

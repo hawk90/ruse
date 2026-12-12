@@ -28,7 +28,7 @@ impl LspCoordinator {
         if !(normal && (k || is_ctrl(key, ']'))) {
             return false;
         }
-        if let Some((key_s, uri)) = self.focused_server(ws, files) {
+        if let Some((key_s, uri)) = self.request_target(ws, files) {
             let cursor = ws.focused().view.cursor();
             let (line, ch) = lsp::model::byte_to_lsp_pos(snapshot, cursor.0);
             let (method, kind) = if k {
