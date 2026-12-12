@@ -148,9 +148,12 @@ pub fn client_capabilities() -> Value {
                 "completionItem": {
                     // `snippet::expand` renders a 3.17 snippet body (#785).
                     "snippetSupport": true,
-                    // `apply_resolve` merges exactly these; a resolved `command` is not run.
+                    // Only what may arrive late without harm. Resolve is lazy (on selection) and accept
+                    // does not wait for it, so `additionalTextEdits` (an auto-import) must come with the
+                    // item, and `detail` fills the pum's type column before any resolve; accept-time
+                    // resolve and auto-import are #1018. A resolved `command` is not run.
                     "resolveSupport": {
-                        "properties": ["detail", "documentation", "additionalTextEdits"]
+                        "properties": ["documentation"]
                     },
                     // Documentation is shown as text, not rendered Markdown.
                     "documentationFormat": ["plaintext"]
@@ -306,11 +309,17 @@ pub type FileEdit = (EditTarget, Vec<LspTextEdit>);
 /// Parse a `WorkspaceEdit` (a rename response) into per-file edits. Handles both the
 /// `changes: { uri: TextEdit[] }` map and the `documentChanges: [{ textDocument: { uri, version }, edits }]`
 /// array forms, keeping each entry's version so the caller can skip one computed against a document state
-/// it no longer has. Resource operations (rename/create/delete files, which lack an `edits` array) are
-/// skipped — this slice only rewrites text. Empty / null → no edits.
-pub fn parse_workspace_edit(result: &Value) -> Vec<FileEdit> {
+/// it no longer has. Empty / null → no edits.
+///
+/// A `documentChanges` entry with a `kind` (a create, rename or delete file operation) is not applied, so
+/// the whole edit is [`FileOps`] (#1014): applying only its text would leave the server's intended state
+/// half done (an edit into a file it meant to create), and the caller declines it and says so.
+pub fn parse_workspace_edit(result: &Value) -> Result<Vec<FileEdit>, FileOps> {
     if let Some(dcs) = result.get("documentChanges").and_then(Value::as_array) {
-        return dcs
+        if dcs.iter().any(|dc| dc.get("kind").is_some()) {
+            return Err(FileOps);
+        }
+        return Ok(dcs
             .iter()
             .filter_map(|dc| {
                 let doc = dc.get("textDocument")?;
@@ -319,10 +328,10 @@ pub fn parse_workspace_edit(result: &Value) -> Vec<FileEdit> {
                 let edits = parse_edit_array(dc.get("edits")?.as_array()?);
                 (!edits.is_empty()).then_some((EditTarget { uri, version }, edits))
             })
-            .collect();
+            .collect());
     }
     if let Some(map) = result.get("changes").and_then(Value::as_object) {
-        return map
+        return Ok(map
             .iter()
             .filter_map(|(uri, edits)| {
                 let edits = parse_edit_array(edits.as_array()?);
@@ -332,10 +341,15 @@ pub fn parse_workspace_edit(result: &Value) -> Vec<FileEdit> {
                 };
                 (!edits.is_empty()).then_some((target, edits))
             })
-            .collect();
+            .collect());
     }
-    Vec::new()
+    Ok(Vec::new())
 }
+
+/// A `WorkspaceEdit` that creates, renames or deletes files, which ruse does not apply (#1014): the
+/// caller declines the whole edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileOps;
 
 /// `textDocument/completion` params (the `{ textDocument, position }` shape; context is optional and omitted).
 pub fn completion_params(uri: &str, line: u32, character: u32) -> Value {
@@ -365,6 +379,9 @@ pub struct CodeAction {
     pub edit: Vec<FileEdit>,
     /// `(command id, arguments)` when the action runs a server command; `None` for a pure edit.
     pub command: Option<(String, Vec<Value>)>,
+    /// Its edit creates, renames or deletes files ([`FileOps`]): picking it declines it whole (its
+    /// command included) and says so, rather than applying only the text (#1014).
+    pub file_ops: bool,
 }
 
 /// Parse a `textDocument/codeAction` response (a `(Command | CodeAction)[]`) into actionable actions — those
@@ -377,7 +394,11 @@ pub fn parse_code_actions(result: &Value) -> Vec<CodeAction> {
     arr.iter()
         .filter_map(|a| {
             let title = a.get("title")?.as_str()?.to_string();
-            let edit = a.get("edit").map(parse_workspace_edit).unwrap_or_default();
+            let (edit, file_ops) = match a.get("edit").map(parse_workspace_edit) {
+                Some(Err(FileOps)) => (Vec::new(), true),
+                Some(Ok(edit)) => (edit, false),
+                None => (Vec::new(), false),
+            };
             // A CodeAction's `command` is an object; a bare `Command` action IS that object.
             let cmd_obj = a.get("command").filter(|c| c.is_object()).unwrap_or(a);
             let command = cmd_obj.get("command").and_then(Value::as_str).map(|id| {
@@ -388,10 +409,12 @@ pub fn parse_code_actions(result: &Value) -> Vec<CodeAction> {
                     .unwrap_or_default();
                 (id.to_string(), args)
             });
-            (!edit.is_empty() || command.is_some()).then_some(CodeAction {
+            // A file-operation action stays listed, so picking it says why nothing happens.
+            (!edit.is_empty() || command.is_some() || file_ops).then_some(CodeAction {
                 title,
                 edit,
                 command,
+                file_ops,
             })
         })
         .collect()
@@ -419,9 +442,10 @@ pub struct CompletionItem {
 }
 
 /// Parse a completion response into [`CompletionItem`]s. Accepts both a `CompletionList` (`{ items: [...] }`)
-/// and a bare `CompletionItem[]`. Per item, the inserted text is `textEdit.newText` → `insertText` → `label`,
-/// EXCEPT snippet items (`insertTextFormat == 2`) fall back to `label` so raw `${1:…}` never lands in the
-/// buffer (snippet expansion is a later slice). Null / empty → no items.
+/// and a bare `CompletionItem[]`. Per item, the inserted text is `textEdit.newText` → `insertText` → `label`
+/// (the edit's range is not used: accept replaces the typed identifier). For a snippet item
+/// (`insertTextFormat == 2`) that text is the raw snippet body, flagged `snippet`, which the accept path
+/// expands ([`super::snippet::expand`]). Null / empty → no items.
 pub fn parse_completion(result: &Value) -> Vec<CompletionItem> {
     let arr = if let Some(items) = result.get("items").and_then(Value::as_array) {
         items
@@ -592,7 +616,7 @@ mod tests {
             "publishDiagnostics": {"relatedInformation": false},
             "completion": {"dynamicRegistration": false, "completionItem": {
               "snippetSupport": true,
-              "resolveSupport": {"properties": ["detail", "documentation", "additionalTextEdits"]},
+              "resolveSupport": {"properties": ["documentation"]},
               "documentationFormat": ["plaintext"]
             }},
             "hover": {"dynamicRegistration": false, "contentFormat": ["plaintext"]},
@@ -613,8 +637,10 @@ mod tests {
         assert_eq!(init["rootUri"], "file:///w");
     }
 
-    /// #1014: each property advertised in `completionItem.resolveSupport` is one `apply_resolve` merges, and
-    /// the item's insert text (not lazily resolvable) is left alone.
+    /// #1014: each property advertised in `completionItem.resolveSupport` is one `apply_resolve` merges and
+    /// one that may arrive late: never `additionalTextEdits` (accept does not wait for a resolve, so a
+    /// lazily resolved auto-import would be lost on a fast accept) nor `detail` (the pum's type column
+    /// would stay empty until resolved). The insert text is left alone.
     #[test]
     fn completion_resolve_support_matches_apply_resolve() {
         let caps = client_capabilities();
@@ -625,18 +651,14 @@ mod tests {
             .iter()
             .map(|p| p.as_str().unwrap())
             .collect();
+        assert!(!props.contains(&"additionalTextEdits") && !props.contains(&"detail"));
         let mut item = parse_completion(&json!([{"label": "HashMap", "data": 1}]))
             .pop()
             .unwrap();
-        let te = json!({"range": {"start": {"line": 0, "character": 0},
-                                   "end": {"line": 0, "character": 0}},
-                        "newText": "use std::collections::HashMap;\n"});
         let mut resolved = serde_json::Map::new();
         for p in &props {
             let v = match *p {
-                "detail" => json!("struct HashMap"),
                 "documentation" => json!({"kind": "plaintext", "value": "A hash map."}),
-                "additionalTextEdits" => json!([te]),
                 other => {
                     panic!("advertised resolve property {other} is not merged by apply_resolve")
                 }
@@ -644,10 +666,32 @@ mod tests {
             resolved.insert((*p).to_string(), v);
         }
         apply_resolve(&mut item, &Value::Object(resolved));
-        assert_eq!(item.detail.as_deref(), Some("struct HashMap"));
         assert_eq!(item.documentation.as_deref(), Some("A hash map."));
-        assert_eq!(item.additional.len(), 1);
         assert_eq!(item.insert, "HashMap");
+    }
+
+    /// #1014: a `WorkspaceEdit` with a create, rename or delete entry is reported as [`FileOps`], not
+    /// applied in part; a code action carrying one stays listed, flagged, with no edit.
+    #[test]
+    fn workspace_edit_with_file_ops_is_reported() {
+        let te = json!({"range": {"start": {"line": 0, "character": 0},
+                                   "end": {"line": 0, "character": 0}}, "newText": "mod m;\n"});
+        let mixed = json!({"documentChanges": [
+            {"kind": "create", "uri": "file:///m.rs"},
+            {"textDocument": {"uri": "file:///a.rs", "version": 1}, "edits": [te]}
+        ]});
+        assert_eq!(parse_workspace_edit(&mixed), Err(FileOps));
+        for kind in ["rename", "delete"] {
+            let op = json!({"documentChanges": [{"kind": kind, "uri": "file:///m.rs"}]});
+            assert_eq!(parse_workspace_edit(&op), Err(FileOps), "{kind}");
+        }
+        let actions = parse_code_actions(&json!([
+            {"title": "Create module", "edit": mixed},
+            {"title": "Fix", "edit": {"changes": {"file:///a.rs": [te]}}}
+        ]));
+        assert_eq!(actions.len(), 2);
+        assert!(actions[0].file_ops && actions[0].edit.is_empty());
+        assert!(!actions[1].file_ops && actions[1].edit.len() == 1);
     }
 
     #[test]
@@ -708,7 +752,7 @@ mod tests {
         let te = |c1, c2, t: &str| json!({"range":{"start":{"line":0,"character":c1},"end":{"line":0,"character":c2}},"newText":t});
         // `changes` map form.
         let changes = json!({"changes": {"file:///a.rs": [te(4, 7, "bar")], "file:///b.rs": [te(0, 3, "bar")]}});
-        let mut parsed = parse_workspace_edit(&changes);
+        let mut parsed = parse_workspace_edit(&changes).unwrap();
         parsed.sort_by(|a, b| a.0.uri.cmp(&b.0.uri));
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].0.uri, "file:///a.rs");
@@ -722,7 +766,7 @@ mod tests {
         let docs = json!({"documentChanges": [
             {"textDocument": {"uri": "file:///a.rs", "version": 1}, "edits": [te(4, 7, "baz")]}
         ]});
-        let parsed = parse_workspace_edit(&docs);
+        let parsed = parse_workspace_edit(&docs).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].0.uri, "file:///a.rs");
         assert_eq!(parsed[0].0.version, Some(1), "the document version is kept");
@@ -731,11 +775,14 @@ mod tests {
         let unversioned = json!({"documentChanges": [
             {"textDocument": {"uri": "file:///a.rs", "version": null}, "edits": [te(4, 7, "baz")]}
         ]});
-        assert_eq!(parse_workspace_edit(&unversioned)[0].0.version, None);
-        // A resource operation (no `edits`) is skipped; null → empty.
+        assert_eq!(
+            parse_workspace_edit(&unversioned).unwrap()[0].0.version,
+            None
+        );
+        // A resource operation declines the edit (#1014); null → empty.
         let rename_op = json!({"documentChanges": [{"kind": "rename", "oldUri": "file:///a.rs", "newUri": "file:///c.rs"}]});
-        assert!(parse_workspace_edit(&rename_op).is_empty());
-        assert!(parse_workspace_edit(&Value::Null).is_empty());
+        assert_eq!(parse_workspace_edit(&rename_op), Err(FileOps));
+        assert_eq!(parse_workspace_edit(&Value::Null), Ok(Vec::new()));
     }
 
     #[test]

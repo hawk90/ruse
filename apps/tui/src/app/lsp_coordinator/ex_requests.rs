@@ -4,7 +4,7 @@
 use ruse_core::Workspace;
 use serde_json::Value;
 
-use super::workspace_edit::{apply_workspace_edit, report_workspace_edit};
+use super::workspace_edit::{apply_workspace_edit, decline_file_ops, report_workspace_edit};
 use super::{LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{Files, Highlighters};
 use crate::app::messages::Status;
@@ -155,6 +155,11 @@ impl LspCoordinator {
                 status.warn(STALE_CODE_ACTION);
                 return;
             }
+        }
+        // Its edit creates, renames or deletes files: declined whole, its command included (#1014).
+        if action.file_ops {
+            decline_file_ops(status);
+            return;
         }
         if !action.edit.is_empty() {
             let done = apply_workspace_edit(

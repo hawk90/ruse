@@ -122,8 +122,8 @@ impl LspCoordinator {
         }
         // Server-initiated `workspace/applyEdit`: applied only when it answers a user action (an
         // executeCommand the user triggered was pending, #1937); an unsolicited one is declined. The TEXT
-        // edits apply as one Lsp-origin transaction per file (resource ops are already dropped by
-        // parse_workspace_edit), then the reply `{applied}` goes to the (blocked) server request. An entry
+        // edits apply as one Lsp-origin transaction per file (one with file operations was
+        // declined at ingest, #1014), then the reply `{applied}` goes to the (blocked) server request. An entry
         // naming a file that is not local, for a document that changed since, or for a file outside the
         // trusted roots, is skipped, and the reply says it was not fully applied. An entry that names no
         // version is judged by its own file against the version the server had when the command was sent

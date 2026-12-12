@@ -15,6 +15,7 @@ use ruse_core::{DocumentId, DocumentSnapshot, Revision, Stamped, Workspace};
 use serde_json::Value;
 
 use super::doc_sync::{LspDoc, SentText};
+use super::workspace_edit::{decline_file_ops, server_edit_reply, FILE_OPS_REASON};
 use super::{env_notice, GotoJump, LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
 use crate::app::dispatch::Files;
 use crate::app::messages::{Kind, Msg, Status};
@@ -516,11 +517,19 @@ impl LspCoordinator {
         }
         // Server `workspace/applyEdit` requests: stash them to apply (or decline) + reply after render
         // (applying needs `&mut ws`), with the versions the command they answer was sent against (#2256).
+        // One that creates, renames or deletes files is declined whole now (#1014).
         for (reply_id, params) in polled.apply_edits {
-            let edit = params
-                .get("edit")
-                .map(lsp::protocol::parse_workspace_edit)
-                .unwrap_or_default();
+            let edit = match params.get("edit").map(lsp::protocol::parse_workspace_edit) {
+                Some(Err(lsp::protocol::FileOps)) => {
+                    decline_file_ops(status);
+                    if let Some(client) = self.lsp.get_mut(key) {
+                        client.respond(reply_id, server_edit_reply(Err(FILE_OPS_REASON)));
+                    }
+                    continue;
+                }
+                Some(Ok(edit)) => edit,
+                None => Vec::new(),
+            };
             let sent = self.solicit_edit(key);
             self.pending_server_edits.push(ServerEdit {
                 key: key.to_string(),
@@ -662,13 +671,11 @@ impl LspCoordinator {
             }
             // A WorkspaceEdit spans files; keep the raw per-file UTF-16 edits and convert each against
             // its own bytes when applied after render (offsets are per-document).
-            LspKind::Rename => {
-                self.pending_rename = Some(Stamped::new(
-                    doc,
-                    base,
-                    lsp::protocol::parse_workspace_edit(&result),
-                ));
-            }
+            // One that creates, renames or deletes files is declined whole (#1014).
+            LspKind::Rename => match lsp::protocol::parse_workspace_edit(&result) {
+                Ok(edit) => self.pending_rename = Some(Stamped::new(doc, base, edit)),
+                Err(lsp::protocol::FileOps) => decline_file_ops(status),
+            },
             // Completion: stash for after the drain (ingested against the post-drain cursor).
             LspKind::Completion => drained
                 .completions

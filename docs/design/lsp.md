@@ -119,14 +119,14 @@ a capability flips it in the code, this table and the pin together.
 | `general.positionEncodings` | `["utf-16"]` | positions are UTF-16 everywhere (`sync::lsp_pos`, `model::LineStarts::lsp_pos_to_byte`); the reply's `positionEncoding` is not read |
 | `workspace.applyEdit` | `true` | `client::classify` surfaces it; `deferred.rs` applies it when it answers a command the user ran (#1937) |
 | `workspace.workspaceEdit.documentChanges` | `true` | `protocol::parse_workspace_edit` reads the versioned form; `workspace_edit.rs` checks the version (#1927) |
-| `workspace.workspaceEdit.resourceOperations` | absent | create/rename/delete entries are dropped by `parse_workspace_edit` |
+| `workspace.workspaceEdit.resourceOperations` | absent | ruse does not create, rename or delete files: an edit with such an entry is declined whole (`parse_workspace_edit` → `FileOps`), the user is warned (`lsp.edit_refused`) and a server `applyEdit` is replied `applied: false` with a `failureReason` |
 | `workspace.workspaceEdit.failureHandling` | absent | a skipped file does not stop the others (`apply_workspace_edit`), which is none of `abort`/`transactional`/`undo`/`textOnlyTransactional` |
 | `workspace.executeCommand` | `{}` (static) | `ex_requests.rs` sends it for a command-bearing code action |
 | `workspace.configuration`, `workDoneProgress`, `showMessage` | absent | `client::classify` answers other server requests with `null`, which is not a configuration result |
 | `textDocument.synchronization` | `willSave`, `willSaveWaitUntil`, `didSave`: `false` | only `didOpen`/`didChange`/`didClose` are sent (`client.rs`, `writer.rs`); ranged `didChange` follows the server's `textDocumentSync` (`sync::SyncKind`, RFC-0044) |
 | `textDocument.publishDiagnostics` | `relatedInformation: false` | `protocol::Converted` keeps range, severity and message; tags, `versionSupport`, `codeDescription`, `data` are not read |
 | `completion.completionItem.snippetSupport` | `true` | `snippet::expand` renders a 3.17 snippet body (#785) |
-| `completion.completionItem.resolveSupport.properties` | `detail`, `documentation`, `additionalTextEdits` | `protocol::apply_resolve` merges exactly these (`completion_resolve_support_matches_apply_resolve`); a resolved `command` is not run |
+| `completion.completionItem.resolveSupport.properties` | `documentation` | only what may arrive late: resolve is lazy (sent on selection) and accept does not wait for it. `additionalTextEdits` would let a server (rust-analyzer's flyimport) hold an item's auto-import back for resolve, lost on a fast accept; `detail` would leave the pum's type column empty until resolved. `apply_resolve` merges all three when a server sends them anyway (`completion_resolve_support_matches_apply_resolve`); a resolved `command` is not run. Accept-time resolve and auto-import land with #1018, which re-advertises `additionalTextEdits` |
 | `completion.completionItem.documentationFormat` | `["plaintext"]` | documentation is kept as text (`documentation_text`), not rendered |
 | `completion` `insertReplaceSupport`, `contextSupport`, `completionList.itemDefaults`, `labelDetailsSupport` | absent | the accept path replaces the typed identifier, not the item's range; no `context` is sent; item defaults are not merged |
 | `hover.contentFormat` | `["plaintext"]` | the hover panel shows the text as is (`protocol::parse_hover`) |
@@ -137,6 +137,11 @@ a capability flips it in the code, this table and the pin together.
 | `codeAction` `resolveSupport`, `dataSupport`, `disabledSupport`, `isPreferredSupport` | absent | no `codeAction/resolve` is sent; a disabled action would be offered as live |
 
 Every `dynamicRegistration` is `false`: a `client/registerCapability` request gets the `null` reply.
+
+Without `resourceOperations`, rust-analyzer fails a `codeAction` request whose answer needs a file
+operation (for example "Create module" on an unresolved `mod m;`) with JSON-RPC error -32803
+(`RequestFailed`); ruse shows it as a failed request (`code actions failed: …`, `lsp.request_failed`,
+#773) rather than an empty list.
 
 ## Workspace trust gate (D-058)
 
@@ -401,7 +406,7 @@ exit grace, once per server, and the report shows with no key typed. The server 
   Verified end-to-end against real rust-analyzer (diagnostics + hover + formatting) in the `#[ignore]` smoke.
 - **Slice 4 (landed):** rename (`:rename {new}` / `:rn {new}`) — `textDocument/rename` at the cursor →
   a `WorkspaceEdit` (`parse_workspace_edit` reads both the `changes` map and the `documentChanges` array;
-  resource ops are skipped — this slice only rewrites text) whose per-file edits are applied across **every**
+  an edit with a create, rename or delete operation is declined whole, #1014) whose per-file edits are applied across **every**
   affected buffer. Each file is focused in turn (an already-open buffer is reused, else opened — deferred
   after render, like goto, since opening mutates `highlighters`), its UTF-16 edits are mapped to byte offsets
   against **its own** bytes, and applied as one `TransactionOrigin::Lsp` undo group (per-file undo). Focus is
@@ -484,7 +489,7 @@ exit grace, once per server, and the report shows with no key typed. The server 
   returns as a server→client `workspace/applyEdit` request, which the client now SURFACES (`Incoming::ApplyEdit`)
   instead of null-replying: the coordinator stashes it, applies the TEXT edits (`apply_workspace_edit`, one
   `Lsp` transaction per file) in `apply_pending`, then `respond`s `{applied}`. **Trust posture:** apply text
-  edits only (resource ops already dropped by `parse_workspace_edit`), NO process execution, `executeCommand`
+  edits only (an edit with file operations is declined whole, #1014), NO process execution, `executeCommand`
   fired ONLY for a user-selected action (never auto). The edit scope is below.
 - **Server edit scope (#1937):** the client advertises `workspace.applyEdit: true` and applies a server
   `workspace/applyEdit` only when it answers a user action: an `executeCommand` the user triggered (a

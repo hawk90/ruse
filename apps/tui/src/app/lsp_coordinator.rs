@@ -1356,6 +1356,37 @@ mod tests {
         assert!(status.text().starts_with("completion refused"), "{status}");
     }
 
+    /// #1014: the shape rust-analyzer's postfix items take once `snippetSupport` is advertised (`x.if`):
+    /// a snippet body plus an additional edit deleting the receiver `x.`, ending where the typed prefix
+    /// starts. Both apply as one batch, and the caret lands at `$0`, inside the block.
+    #[test]
+    fn a_postfix_snippet_deletes_its_receiver_and_places_the_caret_inside() {
+        let text = "x.if\n";
+        let mut ws = Workspace::new(text.as_bytes());
+        ws.apply(&ruse_core::Command::EnterInsert);
+        ws.place_focused_cursor(BytePos(4));
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let mut postfix = item("if");
+        postfix.insert = "if x {\n    $0\n}".to_string();
+        postfix.snippet = true;
+        postfix.additional = vec![(String::new(), vec![((0, 0), (0, 2), String::new())])];
+        c.completion = Some(CompletionMenu {
+            items: vec![postfix],
+            selected: 0,
+            top: std::cell::Cell::new(0),
+        });
+        let (mut recorded, mut status) = (Vec::new(), Status::default());
+        let enter = KeyEvent::from(KeyCode::Enter);
+        assert!(
+            c.on_completion_key(enter, &mut ws, &mut status, &mut |ws, ex| {
+                run_ex(ex, ws, &mut recorded)
+            })
+        );
+        let got = String::from_utf8(ws.focused().doc.bytes().to_vec()).unwrap();
+        assert_eq!(got, "if x {\n    \n}\n", "{status}");
+        assert_eq!(ws.focused().view.cursor().0, "if x {\n    ".len());
+    }
+
     proptest::proptest! {
         /// Whatever the text and the char boundary the cursor sits on, accepting never splits a UTF-8
         /// sequence: the result is the text with the ASCII identifier run before the cursor replaced.
@@ -1781,6 +1812,7 @@ mod tests {
             title: "Rename".into(),
             edit: vec![(target(&uri_a, 3), rename_x(4))],
             command: None,
+            file_ops: false,
         };
         let mut highlighters = Highlighters::new();
         let mut status = Status::default();
@@ -1796,6 +1828,103 @@ mod tests {
         assert!(status.contains("code action discarded"), "{status}");
         assert_eq!(ws.document(a).unwrap().bytes(), b"// \nlet y = 1;\n");
     }
+
+    /// #1014: a code action whose edit creates, renames or deletes files is declined whole when picked:
+    /// a coded warning, no text edit, and its command is not run.
+    #[test]
+    fn a_file_operation_code_action_is_declined_whole() {
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut files = Files::new();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-1014"), true);
+        let action = lsp::protocol::CodeAction {
+            title: "Create module".into(),
+            edit: Vec::new(),
+            command: Some(("create.it".into(), Vec::new())),
+            file_ops: true,
+        };
+        let mut status = Status::default();
+        let mut recorded = Vec::new();
+        c.apply_code_action(
+            &action,
+            &mut ws,
+            &mut files,
+            &mut Highlighters::new(),
+            &mut status,
+            &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+        );
+        assert!(
+            status.contains("declined a server edit: it creates, renames or deletes files"),
+            "{status}"
+        );
+        assert_eq!(
+            status.code(),
+            Some(crate::codes::LSP_EDIT_REFUSED),
+            "{status}"
+        );
+        assert_eq!(ws.document(doc).unwrap().bytes(), b"let x = 1;\n");
+        assert!(c.pending.is_empty() && c.tasks().running().count() == 0);
+    }
+    /// #1014: a server `workspace/applyEdit` that creates, renames or deletes files is declined at ingest,
+    /// whole: nothing is stashed to apply, the user is told (coded `lsp.edit_refused`), and the reply is
+    /// `applied: false` with a reason. A rename reply with one is declined the same way.
+    #[test]
+    fn a_file_operation_edit_is_declined_whole() {
+        let ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let focus = (ws.focused_buffer(), None);
+        let ops = json!({"documentChanges": [
+            {"kind": "create", "uri": "file:///m.rs"},
+            {"textDocument": {"uri": "file:///a.rs", "version": 1}, "edits": [
+                {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                 "newText": "mod m;\n"}
+            ]}
+        ]});
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        let polled = crate::lsp::client::Polled {
+            apply_edits: vec![(json!("s1"), json!({ "edit": ops.clone() }))],
+            ..Default::default()
+        };
+        let mut status = Status::default();
+        let mut drained = sync_poll::Drained::default();
+        c.ingest(&ws, "fake", polled, focus, &mut status, &mut drained);
+        assert!(c.pending_server_edits.is_empty(), "nothing to apply");
+        assert!(
+            status.contains("creates, renames or deletes files"),
+            "{status}"
+        );
+        assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
+        assert_eq!(
+            server_edit_reply(Err(workspace_edit::FILE_OPS_REASON)),
+            json!({"applied": false,
+                   "failureReason": "the edit creates, renames or deletes files, which this client does not apply"})
+        );
+
+        // A rename reply with a file operation is not stashed either.
+        let origin = origin_of(&ws, ws.focused_buffer());
+        c.pending.insert(
+            ("fake".to_string(), 5),
+            Pending {
+                kind: LspKind::Rename,
+                doc: origin.doc,
+                base: origin.base,
+                seq: 0,
+                deadline: None,
+            },
+        );
+        let polled = crate::lsp::client::Polled {
+            responses: vec![(5, ops)],
+            ..Default::default()
+        };
+        let mut status = Status::default();
+        c.ingest(&ws, "fake", polled, focus, &mut status, &mut drained);
+        assert!(c.pending_rename.is_none(), "the rename is not applied");
+        assert_eq!(
+            status.code(),
+            Some(crate::codes::LSP_EDIT_REFUSED),
+            "{status}"
+        );
+    }
+
     /// A `documentChanges` edit renaming `x` (column 4) to `y` in the file at `uri`, at no version.
     fn rename_x_in(uri: &str) -> lsp::protocol::FileEdit {
         let target = lsp::protocol::EditTarget {
@@ -2766,6 +2895,7 @@ mod tests {
             title: "Rename".into(),
             edit: vec![rename_x_in("file:///a.rs")],
             command: None,
+            file_ops: false,
         };
         let mut status = Status::default();
         let mut recorded = Vec::new();
@@ -3409,6 +3539,7 @@ mod tests {
             title: "Comment".into(),
             edit: comment(),
             command: None,
+            file_ops: false,
         };
         let mut status = Status::default();
         c.apply_code_action(
@@ -3458,6 +3589,7 @@ mod tests {
             title: "Fix".into(),
             edit: comment(),
             command: Some(("fix.it".into(), Vec::new())),
+            file_ops: false,
         };
         let mut status = Status::default();
         c.apply_code_action(

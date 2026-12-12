@@ -31,6 +31,24 @@ pub(super) fn to_byte_edits(
         .collect()
 }
 
+/// Status shown when a `WorkspaceEdit` (rename, code action, server `workspace/applyEdit`) creates, renames
+/// or deletes files (`lsp::protocol::FileOps`, #1014), with code `lsp.edit_refused`.
+pub(super) const FILE_OPS_EDIT: &str =
+    "declined a server edit: it creates, renames or deletes files";
+
+/// The `failureReason` of a server `workspace/applyEdit` declined for its file operations (#1014).
+pub(super) const FILE_OPS_REASON: &str =
+    "the edit creates, renames or deletes files, which this client does not apply";
+
+/// Tell the user a `WorkspaceEdit` with file operations was declined whole (#1014).
+pub(super) fn decline_file_ops(status: &mut Status) {
+    status.give(Msg::coded(
+        Kind::Warning,
+        FILE_OPS_EDIT,
+        crate::codes::LSP_EDIT_REFUSED,
+    ));
+}
+
 /// Status shown when a server `workspace/applyEdit` arrives with no user-triggered command pending (#1937).
 pub(super) const UNSOLICITED_EDIT: &str = "declined a server edit: no command you ran is pending";
 
