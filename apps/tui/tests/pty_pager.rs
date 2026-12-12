@@ -8,7 +8,6 @@
 mod support;
 
 use std::path::Path;
-use std::time::Duration;
 
 use support::{Editor, Scratch};
 
@@ -25,7 +24,7 @@ fn start(dir: &Scratch, file: &str) -> Editor {
 
 /// Wait until the screen's rows from 1-based row `first` read `want`; panic with the screen when not.
 fn wait_rows(ed: &mut Editor, first: usize, want: &[&str]) {
-    let ok = support::wait_until(Duration::from_secs(10), || {
+    let ok = support::wait_until(support::HANG_GUARD, || {
         let rows = ed.rows();
         want.iter()
             .enumerate()

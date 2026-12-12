@@ -172,7 +172,7 @@ fn journal_append_failure_is_visible() {
     let mut ed = Editor::start(&dir, &[Path::new("ro/f.txt")]);
     ed.keys(&burst);
     let journal = dir.journals().path_for(&file);
-    let journaled = support::wait_until(Duration::from_secs(5), || journal.exists());
+    let journaled = support::wait_until(support::HANG_GUARD, || journal.exists());
     let shown = ed.screen_bytes();
     drop(ed);
     chmod(&locked, 0o755);
@@ -227,7 +227,7 @@ fn a_failing_journal_shows_journal_bang_until_a_sync_works() {
     drop(unlock);
     let before = ed.mark();
     ed.keys(":!true\r");
-    assert!(support::wait_until(Duration::from_secs(10), || journal.exists()));
+    assert!(support::wait_until(support::HANG_GUARD, || journal.exists()));
     ed.wait_for_after(before, ":!true");
     ed.keys(":checkhealth\r");
     let after = ed.wait_for_after(before, "OK   journal: f.txt: ")[before..].to_string();

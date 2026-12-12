@@ -537,15 +537,33 @@ mod tests {
         },
     ];
 
+    /// A liveness bound: generous enough that no load makes a healthy run reach it, so reaching it means
+    /// "never", not "slow" (#2290). It is never scaled by load.
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    /// [`QUICK`] with a [`HANG_GUARD`]-long SIGTERM grace, for a test whose point is that a trap runs
+    /// within the grace: a short grace is a race the trap loses under load, while a trap that never runs
+    /// still ends in a SIGKILL that the test sees (#2290).
+    const PATIENT: &Escalation = &[
+        Step {
+            signal: libc::SIGTERM,
+            grace: HANG_GUARD,
+        },
+        Step {
+            signal: libc::SIGKILL,
+            grace: KILL_GRACE,
+        },
+    ];
+
     /// Spawn `sh -c script` leading its own group, and wait until it prints `READY` (its traps are set).
     fn spawn_ready(script: &str) -> (Child, libc::pid_t) {
-        let (child, pid, line) = spawn_line(script);
-        assert_eq!(line.trim(), "READY");
+        let (child, pid, lines) = spawn_lines(script, 1);
+        assert_eq!(lines[0].trim(), "READY");
         (child, pid)
     }
 
-    /// Spawn `sh -c script` leading its own group, and return the first line it prints.
-    fn spawn_line(script: &str) -> (Child, libc::pid_t, String) {
+    /// Spawn `sh -c script` leading its own group, and return the first `n` lines it prints.
+    fn spawn_lines(script: &str, n: usize) -> (Child, libc::pid_t, Vec<String>) {
         let mut child = Command::new("sh")
             .arg("-c")
             .arg(script)
@@ -555,11 +573,16 @@ mod tests {
             .process_group(0)
             .spawn()
             .expect("sh spawns");
-        let mut line = String::new();
-        let stdout = child.stdout.take().expect("piped stdout");
-        BufReader::new(stdout).read_line(&mut line).expect("a line");
+        let mut out = BufReader::new(child.stdout.take().expect("piped stdout"));
+        let lines = (0..n)
+            .map(|_| {
+                let mut line = String::new();
+                out.read_line(&mut line).expect("a line");
+                line
+            })
+            .collect();
         let pid = libc::pid_t::try_from(child.id()).expect("pid fits");
-        (child, pid, line)
+        (child, pid, lines)
     }
 
     /// Spawn `sleep 30` in process group `group` (0: a new group it leads).
@@ -602,39 +625,42 @@ mod tests {
     fn a_child_that_traps_sigterm_cleans_up_and_exits_in_the_grace() {
         let (_child, pid) =
             spawn_ready("trap 'exit 7' TERM; echo READY; while :; do sleep 0.05; done");
-        let status = end(pid, QUICK).expect("reaped");
-        assert_eq!(status.code(), Some(7), "{status:?}");
+        let status = end(pid, PATIENT).expect("reaped");
+        assert_eq!(
+            status.code(),
+            Some(7),
+            "the trap did not end it: {status:?}"
+        );
         assert!(gone(pid));
     }
 
     /// #1774: a child that ignores SIGTERM is SIGKILLed once the grace runs out, and reaped.
     #[test]
     fn a_child_that_ignores_sigterm_is_killed_after_the_grace() {
-        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; sleep 30");
+        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; sleep 300");
         let t0 = Instant::now();
         let status = end(pid, QUICK).expect("reaped");
         let took = t0.elapsed();
         assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
-        assert!(
-            took >= Duration::from_millis(250),
-            "killed before the grace: {took:?}"
-        );
-        assert!(took < Duration::from_secs(3), "took {took:?}");
+        // The grace is the contract: load can only lengthen it, so the lower bound is strict. The upper
+        // bound is only a hang guard (load stretches the kill and the reap); the child sleeps past it.
+        assert!(took >= QUICK[0].grace, "killed before the grace: {took:?}");
+        assert!(took < HANG_GUARD, "never killed: {took:?}");
         assert!(gone(pid));
     }
 
     /// #1774: a child that never exits is ended when the wait times out, within the timeout and the grace.
     #[test]
     fn a_child_that_never_exits_is_ended_at_the_timeout() {
-        let (_child, pid) = spawn_ready("echo READY; sleep 30");
+        let (_child, pid) = spawn_ready("echo READY; sleep 300");
+        let timeout = Duration::from_millis(100);
         let t0 = Instant::now();
-        let got = wait_or_end(pid, Duration::from_millis(100), QUICK);
+        let got = wait_or_end(pid, timeout, QUICK);
+        let took = t0.elapsed();
         assert!(got.is_none(), "{got:?}");
-        assert!(
-            t0.elapsed() < Duration::from_secs(1),
-            "took {:?}",
-            t0.elapsed()
-        );
+        // As above: the timeout is a strict lower bound, the upper bound a hang guard (#2290).
+        assert!(took >= timeout, "ended before the timeout: {took:?}");
+        assert!(took < HANG_GUARD, "never ended: {took:?}");
         assert!(gone(pid));
     }
 
@@ -649,34 +675,53 @@ mod tests {
     /// #1787: ending a group returns once its leader exits, with the leader's own status; a member that
     /// ignores SIGTERM keeps running through the grace and is SIGKILLed when it runs out; the leader is
     /// reaped after that.
+    ///
+    /// #2290: the member says `READY` once its trap is set, and the leader keeps SIGTERM's default action,
+    /// so the kernel ends it without it having to be scheduled (a trap of its own could miss the grace
+    /// under load). What the clock used to judge is judged by the trace's events: the cancel returned
+    /// before the group's SIGKILL, and that SIGKILL came no sooner than the grace after the SIGTERM. The
+    /// grace is the product's own ([`SHELL`], 2 s), so the test thread has that long to see the leader exit.
     #[test]
     fn ending_a_group_kills_a_member_that_ignores_sigterm_after_the_grace() {
-        let (_child, pid, line) = spawn_line(
-            "trap 'exit 7' TERM; (trap '' TERM; exec sleep 30) & echo $!; while :; do sleep 0.05; done",
+        let (_child, pid, lines) = spawn_lines(
+            "(trap '' TERM; echo READY; exec sleep 300) & echo $!; wait",
+            2,
         );
-        let member: libc::pid_t = line.trim().parse().expect("the member's pid");
-        std::thread::sleep(Duration::from_millis(100)); // let the subshell set its trap
-        let t0 = Instant::now();
-        let status = end_group(pid, QUICK).expect("the leader exited");
-        assert_eq!(status.code(), Some(7), "{status:?}");
-        assert!(
-            t0.elapsed() < Duration::from_millis(250),
-            "waited out the grace"
-        );
-        assert!(
-            !gone(member),
-            "the member was killed before the grace ran out"
-        );
-        let until = Instant::now() + Duration::from_secs(5);
-        while !(gone(member) && gone(pid)) && Instant::now() < until {
+        // The member's pid and its READY come in either order.
+        assert!(lines.iter().any(|l| l.trim() == "READY"), "{lines:?}");
+        let member: libc::pid_t = lines
+            .iter()
+            .find(|l| l.trim() != "READY")
+            .and_then(|l| l.trim().parse().ok())
+            .unwrap_or_else(|| panic!("the member's pid: {lines:?}"));
+        let since = Instant::now();
+        let status = end_group(pid, SHELL).expect("the leader exited");
+        let returned = Instant::now();
+        let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
+        // Killed, the member is a zombie until its new parent (init) reaps it.
+        let until = Instant::now() + HANG_GUARD;
+        while !gone(member) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(gone(member), "the member that ignores SIGTERM survived");
-        assert!(gone(pid), "the leader was never reaped");
-        assert!(
-            t0.elapsed() >= Duration::from_millis(250),
-            "killed before the grace"
+        let alive = !gone(member);
+        if alive {
+            // SAFETY: `member` is the test's own grandchild; do not leak it past a failure.
+            unsafe { libc::kill(member, libc::SIGKILL) };
+        }
+        // The leader's own status (its SIGTERM), not the group's SIGKILL.
+        assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?}");
+        assert!(end.is_some(), "the leader was never reaped: {events:?}");
+        let (term, kill) = (
+            signal_at(&events, libc::SIGTERM),
+            signal_at(&events, libc::SIGKILL),
         );
+        assert!(returned < since + kill, "waited out the grace: {events:?}");
+        // The grace is the contract: load can only lengthen it, so the lower bound is strict.
+        assert!(
+            kill - term >= SHELL[0].grace,
+            "killed before the grace ran out: {events:?}"
+        );
+        assert!(!alive, "the member that ignores SIGTERM survived");
     }
 
     /// #1787: a leader that ignores SIGTERM is SIGKILLed with its group, and its status says so.
@@ -712,22 +757,37 @@ mod tests {
     /// #1775: a background end returns at once and the reaper still runs the escalation to the end.
     #[test]
     fn a_background_end_returns_at_once_and_the_reaper_kills() {
-        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; sleep 30");
-        let t0 = Instant::now();
+        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; sleep 300");
+        let since = Instant::now();
         end_in_background(pid, QUICK);
+        let returned = Instant::now();
+        // #2290: judged by the trace's events, not a clock load stretches: the call returned before the
+        // SIGKILL that ends the grace, so it did not wait for the child.
+        let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
         assert!(
-            t0.elapsed() < Duration::from_millis(50),
-            "blocked {:?}",
-            t0.elapsed()
+            matches!(end, Some((_, trace::Event::Reaped(Some(s)))) if s.signal() == Some(libc::SIGKILL)),
+            "the reaper never killed and reaped the child: {events:?}"
         );
-        let until = Instant::now() + Duration::from_secs(5);
-        while !gone(pid) && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let (term, kill) = (
+            signal_at(&events, libc::SIGTERM),
+            signal_at(&events, libc::SIGKILL),
+        );
+        assert!(returned < since + kill, "blocked on the child: {events:?}");
+        // The grace is the contract: load can only lengthen it, so the lower bound is strict.
+        assert!(
+            kill - term >= QUICK[0].grace,
+            "killed before the grace: {events:?}"
+        );
         assert!(gone(pid), "the reaper never ended the child");
-        assert!(
-            t0.elapsed() >= Duration::from_millis(250),
-            "killed before the grace"
-        );
+    }
+
+    /// When the trace's first sent `sig` came, after its wait's `since`.
+    fn signal_at(events: &trace::Trace, sig: libc::c_int) -> Duration {
+        events
+            .iter()
+            .find_map(|&(at, e)| {
+                matches!(e, trace::Event::Signal { sig: s, sent: true } if s == sig).then_some(at)
+            })
+            .unwrap_or_else(|| panic!("no signal {sig}: {events:?}"))
     }
 }

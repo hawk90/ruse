@@ -162,7 +162,7 @@ fn first_session(dir: &Scratch) -> (Editor, PathBuf) {
     let mut a = Editor::start(dir, &[f_txt()]);
     a.keys(&format!("iA {ESC}:!true\r\r"));
     assert!(
-        wait_until(Duration::from_secs(5), || journal.exists()),
+        wait_until(support::HANG_GUARD, || journal.exists()),
         "A journals its edit"
     );
     (a, file)
@@ -200,7 +200,7 @@ fn a_second_live_session_gets_the_in_use_prompt() {
     // Its edit is journaled beside A's (`:!` syncs first), and `:q!` drops that journal, not A's.
     b.keys(":!true\r\r");
     let beside = || dir.journals().candidates(&file).len();
-    assert!(wait_until(Duration::from_secs(5), || beside() == 2));
+    assert!(wait_until(support::HANG_GUARD, || beside() == 2));
     b.keys(":q!\r");
     assert_eq!(b.exit_status(), 0);
     assert_eq!(beside(), 1, "B's own journal is gone");
@@ -321,7 +321,7 @@ fn recovers_undoably(disk: &[u8], rec: &[u8]) {
     assert!(ed.is_running());
     ed.keys(":trace save t.trace\r");
     let trace = dir.path("t.trace");
-    assert!(wait_until(Duration::from_secs(5), || trace.exists()));
+    assert!(wait_until(support::HANG_GUARD, || trace.exists()));
     let out = support::run_detached(
         &["--replay", trace.to_str().unwrap(), file.to_str().unwrap()],
         std::process::Stdio::null(),
