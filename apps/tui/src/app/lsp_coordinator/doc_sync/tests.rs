@@ -12,14 +12,11 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::app::dispatch::{BufferFile, Files};
+use crate::app::lsp_coordinator::HANG_GUARD;
 use crate::app::messages::Status;
 use crate::lsp::LspClient;
 
 const KEY: &str = "rust-analyzer";
-
-/// How long a test waits for the server or the writer thread before it calls the wait a hang. Only a
-/// deadline: no assertion depends on how fast either is.
-const HANG_GUARD: Duration = Duration::from_secs(60);
 
 /// `head` followed by 56 KiB of comment lines. The cap on a document's queued ranged frames is its own
 /// size (§ 2c), so a tiny buffer's second queued change already goes as full text; a test of ranged
@@ -607,6 +604,48 @@ fn a_client_that_cannot_answer_is_given_nothing_and_a_new_one_is_opened() {
     assert_eq!(
         method(doc_msgs(&msgs, &r.entry(a).uri).next().unwrap()),
         "textDocument/didOpen"
+    );
+}
+
+/// #2005: `:untrust` stops the server and forgets what it was sent; after `:trust`, the next server is
+/// opened with the buffer's text as it is now, edits made before and while untrusted included.
+#[test]
+fn a_server_after_untrust_and_trust_is_opened_with_the_current_text() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-untrust", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    r.edit(a, 0, 0, "// one\n");
+    r.pass();
+
+    let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
+    assert_eq!(r.c.revoke_trust(&mut sched), 1);
+    assert!(r.c.lsp_docs.is_empty());
+    r.edit(a, 0, 0, "// two\n");
+    r.pass();
+    assert!(r.c.lsp.is_empty(), "nothing starts while untrusted");
+    let mut status = Status::default();
+    r.c.grant_trust(&mut status);
+
+    // The fake stands in for the server `sync_focused` would start for the key.
+    r.c.lsp.insert(KEY.into(), server(&r.dir, "log2", script));
+    r.pass();
+    r.until_ready();
+    let msgs = r.converges("log2", a);
+    let opened = doc_msgs(&msgs, &r.entry(a).uri)
+        .next()
+        .expect("a message about the buffer");
+    assert_eq!(method(opened), "textDocument/didOpen");
+    assert_eq!(
+        opened
+            .pointer("/params/textDocument/text")
+            .and_then(Value::as_str),
+        Some("// two\n// one\nfn main() {}\n"),
+        "the didOpen carries the edited text"
     );
 }
 

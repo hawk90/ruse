@@ -63,7 +63,7 @@ pub(crate) type CompletionView<'a> = (
 
 /// Status shown when a language server is held back because the workspace is not trusted (D-058).
 const UNTRUSTED_NOTICE: &str =
-    "language server not started: workspace untrusted (:trust to allow, or RUSE_TRUSTED_WORKSPACES)";
+    "no language server: workspace untrusted (:trust to allow, or RUSE_TRUSTED_WORKSPACES)";
 
 /// Status shown once a session when a language server starts with credential-shaped variables and the
 /// user has not set `lsp.env.drop` / `lsp.env.pass` (D-077). Counts only; `:checkhealth` lists the names.
@@ -77,8 +77,7 @@ fn env_notice(server: &str, received: usize) -> String {
 
 /// Status shown when a buffer's file lies outside every trusted root, so no language server is given it
 /// (INV-TRUST-1, #1933).
-const OUTSIDE_ROOT_NOTICE: &str =
-    "language server not started: file outside the trusted workspace \
+const OUTSIDE_ROOT_NOTICE: &str = "no language server: file outside the trusted workspace \
      (add its root to RUSE_TRUSTED_WORKSPACES or workspace.trusted_roots)";
 
 /// What a pending LSP request was for, so its response (correlated by id) is dispatched correctly.
@@ -384,8 +383,9 @@ impl LspCoordinator {
     /// server runs workspace code on its own, so refusing its requests alone would not stop it). Its lanes
     /// on `sched` close, its requests in flight are dropped (their tasks cancelled), and what the
     /// coordinator holds for it goes: the documents opened to it, its diagnostics, the completion pum, the
-    /// code actions and its stashed server edits. `:trust` starts the servers again. How many servers were
-    /// stopped.
+    /// code actions, the replies not yet applied (goto, format, rename, references), its stashed server
+    /// edits and its `:checkhealth` environment report. `:trust` starts the servers again. How many servers
+    /// were stopped.
     pub(crate) fn revoke_trust(&mut self, sched: &mut crate::sched::Scheduler) -> usize {
         self.trusted = false;
         self.trust_notice_shown = false;
@@ -398,12 +398,17 @@ impl LspCoordinator {
         self.pending_server_edits.clear();
         self.pending_actions = None;
         self.actions_origin = None;
+        self.goto_jump = None;
+        self.pending_format = None;
+        self.pending_rename = None;
+        self.pending_refs = None;
         self.hover_panel = None;
         self.close_completion();
         let keys: Vec<String> = self.lsp.keys().cloned().collect();
         for key in &keys {
             self.tasks.cancel_server(key);
             sched.close_lsp(key);
+            self.env_reports.remove(key);
         }
         // Each client's `Drop` queues `shutdown`/`exit`, ends the server's process group and reaps it.
         self.lsp.clear();
@@ -748,6 +753,11 @@ impl LspCoordinator {
         &self.cwd
     }
 }
+
+/// How long a test waits for a server, its writer thread or a file it writes before it calls the wait a
+/// hang. Only a deadline: no assertion depends on how fast any of them is.
+#[cfg(test)]
+const HANG_GUARD: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 mod tests {
@@ -2948,13 +2958,16 @@ mod tests {
     /// #2005: `:untrust` shuts down the servers already running (each was started for the working
     /// directory whose trust went): their process is ended and reaped, their lanes close, their requests
     /// in flight and the documents opened to them are dropped. After it, hover (`K`), goto (`<C-]>`),
-    /// `:rename`, `:codeaction` and a listed code action's command send nothing to any server, and each
-    /// says why. `:trust` lets the server start again.
+    /// `:rename`, `:codeaction`, `:fmt`, `:references` and a code action listed before it (its edit and
+    /// its command) do nothing, and each says why. `:trust` lets the server start again.
     #[cfg(unix)]
     #[test]
     fn untrust_stops_the_servers_and_every_request_says_why() {
         let dir = crate::TestDir::new("lsp-untrust");
-        let seen = dir.join("seen");
+        let cwd = std::fs::canonicalize(&*dir).expect("canonical");
+        let seen = cwd.join("seen");
+        let path = cwd.join("main.rs");
+        std::fs::write(&path, b"fn main() {}\n").expect("write");
         let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let rev = ws.focused().doc.revision();
@@ -2962,7 +2975,7 @@ mod tests {
         files.insert(
             doc,
             crate::app::dispatch::BufferFile {
-                path: PathBuf::from("/nonexistent-ruse-untrust/src/main.rs"),
+                path: path.clone(),
                 fmt: Default::default(),
                 read_only: false,
                 reloads: 0,
@@ -2971,7 +2984,16 @@ mod tests {
             },
         );
         let bytes = ws.focused().doc.bytes().to_vec();
-        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-untrust"), true);
+        let mut c = LspCoordinator::new(cwd.clone(), true);
+        // A code action's edit: `// ` at the start of the buffer's file.
+        let comment = || {
+            let target = lsp::protocol::EditTarget {
+                uri: lsp::path_to_uri(&path),
+                version: None,
+            };
+            vec![(target, vec![((0, 0), (0, 0), "// ".to_string())])]
+        };
+        let mut recorded = Vec::new();
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
         // The server records what it is sent; it ends at EOF on its stdin, so it cannot outlive the
         // test process (#2311).
@@ -2985,14 +3007,28 @@ mod tests {
         let mut status = Status::default();
         assert!(c.on_normal_key(k, true, &ws, &files, &bytes, &mut status));
         assert_eq!(c.pending.len(), 1);
-        let begun = std::time::Instant::now();
+        let until = Instant::now() + HANG_GUARD;
         while !read().contains("textDocument/hover") {
-            assert!(
-                begun.elapsed() < std::time::Duration::from_secs(30),
-                "the hover never reached the server"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            assert!(Instant::now() < until, "the hover never reached the server");
+            std::thread::sleep(Duration::from_millis(2));
         }
+        // And a picked code action's edit applies.
+        let action = lsp::protocol::CodeAction {
+            title: "Comment".into(),
+            edit: comment(),
+            command: None,
+        };
+        let mut status = Status::default();
+        c.apply_code_action(
+            &action,
+            &mut ws,
+            &mut files,
+            &mut Highlighters::new(),
+            &mut status,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+        );
+        let applied: &[u8] = b"// fn main() {}\n";
+        assert_eq!(ws.document(doc).unwrap().bytes(), applied, "{status}");
 
         // `:untrust`: the server is shut down and reaped, its lanes and its request go.
         assert_eq!(c.revoke_trust(&mut sched), 1);
@@ -3024,14 +3060,14 @@ mod tests {
             assert!(c.on_ex(&ex, &ws, &files, &bytes, &mut status));
             assert!(status.contains("untrusted"), "{ex:?}: {status}");
         }
-        // A code action listed before `:untrust` and picked after it runs no server command.
+        // A code action listed before `:untrust` and picked after it runs neither its edit nor its
+        // command.
         let action = lsp::protocol::CodeAction {
             title: "Fix".into(),
-            edit: Vec::new(),
+            edit: comment(),
             command: Some(("fix.it".into(), Vec::new())),
         };
         let mut status = Status::default();
-        let mut recorded = Vec::new();
         c.apply_code_action(
             &action,
             &mut ws,
@@ -3041,18 +3077,13 @@ mod tests {
             &mut |ws, ex| run_ex(ex, ws, &mut recorded),
         );
         assert!(status.contains("untrusted"), "{status}");
-        assert!(c.pending.is_empty() && c.tasks().running().count() == 0);
-        let sent = read();
-        for method in [
-            "textDocument/definition",
-            "textDocument/rename",
-            "textDocument/codeAction",
-            "textDocument/formatting",
-            "textDocument/references",
-            "workspace/executeCommand",
-        ] {
-            assert!(!sent.contains(method), "{method} reached the server");
-        }
+        assert_eq!(
+            ws.document(doc).unwrap().bytes(),
+            applied,
+            "the edit was not applied"
+        );
+        // No request was made: none is pending, no task is open, and no client is left to take one.
+        assert!(c.pending.is_empty() && c.tasks().running().count() == 0 && c.lsp.is_empty());
 
         // `:trust` lets the server start again (its key is no longer marked as tried).
         let mut status = Status::default();

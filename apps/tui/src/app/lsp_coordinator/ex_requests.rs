@@ -127,6 +127,12 @@ impl LspCoordinator {
         status: &mut Status,
         rec: Record<'_>,
     ) {
+        // Trust was taken back after the actions were listed (#2005): the action is a server's, so neither
+        // its edit nor its command runs.
+        if !self.trusted {
+            status.warn(self.refusal(ws, files).0.to_string());
+            return;
+        }
         // The actions were computed against the buffer at request time; one picked after that buffer
         // changed (or closed) would edit at stale positions, so it is dropped whole.
         if let Some(origin) = self.actions_origin.take() {
@@ -180,7 +186,7 @@ impl LspCoordinator {
                 );
                 status.echo(format!("running: {}", action.title));
             } else {
-                // Trust was taken back (or the server is gone) after the actions were listed (#2005).
+                // The server is gone since the actions were listed: say so rather than nothing.
                 status.warn(self.refusal(ws, files).0.to_string());
             }
         }
