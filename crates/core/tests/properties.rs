@@ -523,14 +523,27 @@ proptest! {
                 prop_assert_eq!(doc.anchor_count_in(ns), want, "namespace {}", n);
             }
             prop_assert_eq!(doc.anchor_count(), live.len());
-            for &(id, _) in &live {
+            for &(id, ns) in &live {
                 prop_assert!(doc.resolve_anchor(id).is_some());
+                prop_assert_eq!(doc.anchor_namespace(id), Some(ns), "an anchor left its namespace");
             }
             for &id in &gone {
                 prop_assert!(doc.resolve_anchor(id).is_none(), "a removed or cleared id resolves");
+                prop_assert_eq!(doc.anchor_namespace(id), None);
             }
             doc.assert_invariants();
         }
+        // A replacement (`:e!`, a terminal snapshot; RFC-0040 R2) starts with every namespace empty, and
+        // no id from before resolves or names a namespace.
+        let doc = Document::replacing(doc, b"ab\nab".to_vec());
+        for n in 0..NAMESPACES {
+            prop_assert_eq!(doc.anchor_count_in(AnchorNs::new(n)), 0, "namespace {} after replacing", n);
+        }
+        for &(id, _) in &live {
+            prop_assert!(doc.resolve_anchor(id).is_none());
+            prop_assert_eq!(doc.anchor_namespace(id), None);
+        }
+        doc.assert_invariants();
     }
 
     /// The byte rule keeps the order of anchors of one bias, and at one offset `Before` never lands

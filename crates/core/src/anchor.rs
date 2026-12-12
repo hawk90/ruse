@@ -78,7 +78,8 @@ impl AnchorNs {
     /// Namespace 0: the anchors made by [`AnchorStore::insert`] and the other calls that name none.
     pub const UNOWNED: AnchorNs = AnchorNs(0);
 
-    /// Namespace `n`. The frontend hands each owner its own number.
+    /// Namespace `n`. The frontend hands each owner its own number. Keep the numbers small and dense:
+    /// the store's per-namespace counts are a vector indexed by the number, grown to `n + 1`.
     #[must_use]
     pub const fn new(n: u16) -> AnchorNs {
         AnchorNs(n)
@@ -328,7 +329,8 @@ impl AnchorStore {
     }
 
     /// Remove every anchor in `ns` (`nvim_buf_clear_namespace`), freeing their slots as
-    /// [`AnchorStore::remove`] does. Returns how many there were. `O(slots)`; `O(1)` when `ns` is empty.
+    /// [`AnchorStore::remove`] does. Returns how many there were. `O(slots)`, a scan of every slot, live
+    /// or free, whatever the namespace's size; `O(1)` when `ns` is empty.
     pub fn clear(&mut self, ns: AnchorNs) -> usize {
         let n = self.count(ns);
         if n == 0 {
@@ -1299,6 +1301,7 @@ mod tests {
     /// RFC-0040 L1: the namespace sits in the slot's padding beside the generation, so a slot is no
     /// bigger than before namespaces.
     #[test]
+    #[cfg(target_pointer_width = "64")]
     fn the_namespace_costs_no_memory() {
         assert_eq!(std::mem::size_of::<Slot>(), 24);
     }

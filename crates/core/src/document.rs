@@ -419,6 +419,12 @@ impl Document {
         self.anchors.len()
     }
 
+    /// The namespace the live anchor `id` was made in, or `None` if it is not live (RFC-0040 R5).
+    #[must_use]
+    pub fn anchor_namespace(&self, id: AnchorId) -> Option<AnchorNs> {
+        self.anchors.namespace(id)
+    }
+
     /// Number of live anchors in `ns` (RFC-0040 R5): what the leak check compares with what the
     /// namespace's owner holds. `O(1)`.
     #[must_use]

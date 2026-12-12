@@ -263,11 +263,15 @@ fingerprint, never sent to a plugin/remote peer as recoverable text (ENG-TRUST-0
 ## Performance impact
 
 Governed by PERF-6 / G4: since #1122, `O(R log² A + touched)` per transaction (§4), `O(log A)` per
-resolve, `O(1)` per insert/remove plus one `O(A log A)` re-sort at the next edit, `O(A)` memory. Measured on
-2026-12-13 (release, `anchor_apply`, a loaded machine): one edit into a store of 1,000 / 100,000 / 400,000
-anchors 0.19 / 0.40 / 0.48 µs; `Document::apply` with two anchors per line on 1,000 / 100,000 lines 64 /
-144 µs, mostly the buffer copy; the re-sort after an insert or remove 15 µs / 0.8 ms / 6 ms at 1,000 /
-20,000 / 200,000 anchors.
+resolve, `O(1)` per insert/remove plus one `O(A log A)` re-sort at the next edit, `O(A)` memory.
+
+Measured 2026-12-13 for #942 with `cargo bench -p ruse-core --bench anchor_apply -- --measurement-time 3`
+(the `crates/core/benches/anchor_apply.rs` bench, release profile), on a shared machine under load (load
+average 20-57), so these are upper bounds: one edit into a store of 1,000 / 100,000 / 400,000 anchors
+(`anchor_apply/store`) 0.19 / 0.40 / 0.48 µs; `Document::apply` with two anchors per line on 1,000 / 100,000
+lines (`anchor_apply/g_normal`) 64 / 144 µs, mostly the buffer copy. The re-sort after an insert or remove
+was measured with a temporary case of the same bench (one insert, one edit, one remove per iteration; not
+committed): 15 µs / 0.8 ms / 6 ms at 1,000 / 20,000 / 200,000 anchors.
 The store is the hot path of every keystroke (cursor + visible decorations update per edit); the batched
 sweep, not per-anchor fix-up, is what makes large decoration/diagnostic sets viable. Concrete p95/p99
 budgets are set with the scheduler budgets (D-018/D-019), not fixed here.

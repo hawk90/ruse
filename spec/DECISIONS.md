@@ -1594,7 +1594,8 @@ related:
   drained list, not an `Effect`; Q8 `Cause` is not persisted in RJ01; Q9 the resolve trace is deferred; Q10
   `:bd`/`:bunload`/`'bufhidden'` parity is a next-milestone follow-up issue. Order: RFC-0039's slice 4 (D-080)
   lands after slices 1 and 6 here; slice 3 lands with RFC-0039's slice 6; slice 2 before RFC-0038's slice 1
-  (D-079) where possible.
+  (D-079) where possible. As landed, RFC-0039's slice 4 (#778) came before slice 6, an inversion: diagnostic
+  anchors sit in namespace 0 until the #963 work moves them into their namespace (#942).
 - **Rollout:** v0.2.13: slice 1 anchor generations across a reload and the `:e!` fold rule (#2074,
   ships alone); slice 2 lifecycle events, one prune pass, the `:bd` View leak (#945); slice 3 `BufferKind` (#945);
   slice 4 id scopes and privacy (closes #973; its `WindowId` part moves to #2079); slice 5 live-only arenas (#2186). v0.2.14: slice 6 anchor
