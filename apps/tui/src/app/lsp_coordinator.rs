@@ -158,11 +158,11 @@ impl LspKind {
     }
 }
 
-/// How long a `workspace/executeCommand` the user ran waits for its reply (#2010): the same bound as a
-/// remote agent call (`remote::client::DEFAULT_CALL_TIMEOUT`). nvim and VS Code set none; a command that
-/// edits through `workspace/applyEdit` usually replies within a second, and one that does real work
-/// (a project-wide organize-imports) within a few.
-const EXECUTE_COMMAND_DEADLINE: Duration = Duration::from_secs(30);
+/// How long a `workspace/executeCommand` the user ran waits for its reply (#2010). Unmeasured: nvim and
+/// VS Code have neither the edit gate (#1937) nor a timeout, and a slow `go mod`, a cold tsserver or a
+/// jdtls import can take tens of seconds; any finite bound ends the window that never closed. Revisit on
+/// the first report (RFC-0038's budget table).
+const EXECUTE_COMMAND_DEADLINE: Duration = Duration::from_secs(120);
 
 /// A sent request awaiting its response: what it was for, the document state it was computed against (the
 /// buffer and its revision), its place in the order requests were sent, and when it is retired unanswered
@@ -1607,11 +1607,9 @@ mod tests {
         pend(&mut c, &ws, 7, LspKind::ExecuteCommand, doc);
         let base = ws.document(doc).unwrap().revision();
         c.open_task("fake", 7, "workspace/executeCommand", doc, base);
-        let deadline = Instant::now() + LspKind::ExecuteCommand.deadline().unwrap();
-        c.pending
-            .get_mut(&("fake".to_string(), 7))
-            .unwrap()
-            .deadline = Some(deadline);
+        let deadline = c.pending[&("fake".to_string(), 7)]
+            .deadline
+            .expect("a command has a deadline");
 
         // Within the window: nothing expires, and the edit answers the user.
         let mut status = Status::default();
@@ -1627,7 +1625,7 @@ mod tests {
         assert_eq!(c.tasks.ended(), (0, 1), "cancelled, not finished");
         assert_eq!(
             status.text(),
-            "command timed out: no reply from fake in 30 s"
+            "command timed out: no reply from fake in 120 s; a later edit from it is declined"
         );
         assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_TIMEOUT));
         assert_eq!(
@@ -1665,6 +1663,86 @@ mod tests {
         assert_eq!(c.tasks.ended(), (0, 1));
     }
 
+    /// #2010: a reply and the edit it caused that reached the server's lane in time are not lost to the
+    /// deadline when they are read after it (the ingest budget left them queued, or the loop was blocked):
+    /// a command of a server whose lane holds messages is not expired; the edit answers the user. A
+    /// command left unanswered expires in the first pass that finds the lane empty. The lane is waited for
+    /// by its state (the frames queued), the deadline is given.
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_queued_in_time_is_not_expired_unread() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let rev = ws.focused().doc.revision();
+        let files = Files::new();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-deadline"), true);
+        // `initialize` is request 1; the commands below are 2 (answered, after its edit) and 3 (never).
+        let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
+        let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
+        let script = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{edit}' '{reply}'; \
+             exec 3>&1; exec cat >/dev/null",
+            edit.len(),
+            reply.len()
+        );
+        let mut fake = std::process::Command::new("sh");
+        fake.args(["-c", &script]);
+        let client = LspClient::spawn(fake, "file:///").expect("sh starts");
+        c.lsp.insert("rust-analyzer".to_string(), client);
+        c.lsp_docs.insert(
+            doc,
+            ("file:///nonexistent-ruse-deadline/a.rs".into(), 1, rev),
+        );
+        let run = |c: &mut LspCoordinator| {
+            c.send(
+                "rust-analyzer",
+                "workspace/executeCommand",
+                json!({}),
+                LspKind::ExecuteCommand,
+                doc,
+            )
+        };
+        assert_eq!(run(&mut c), Some(2));
+        assert_eq!(run(&mut c), Some(3));
+        let key = |rid| ("rust-analyzer".to_string(), rid);
+        let deadline = c.pending[&key(3)].deadline.expect("`send` sets a deadline");
+        let past = deadline + Duration::from_secs(1);
+
+        // Both frames queued (the reader thread's event), none read yet.
+        let both = edit.len() + reply.len();
+        let until = Instant::now() + Duration::from_secs(10);
+        while c.queued("rust-analyzer").map(|q| q.0) != Some(both) {
+            assert!(Instant::now() < until, "the frames never queued");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Past the deadline with the lane holding messages: nothing expires.
+        let mut status = Status::default();
+        c.expire(past, &mut status);
+        assert_eq!(c.pending.len(), 2, "{status}");
+        assert_eq!(status.text(), "");
+
+        // The pass reads them: the edit answers the user, the reply retires command 2.
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let snap = ws.focused().doc.snapshot();
+        let mut pass = c.begin_pass(&ws, &files, &snap, &mut status, &mut sched);
+        while c.take_one(&ws, "rust-analyzer", &mut pass, &mut status) == crate::sched::Step::Fed {}
+        c.end_pass(&ws, &files, &snap, pass, &mut sched);
+        let solicited: Vec<bool> = c.pending_server_edits.iter().map(|e| e.solicited).collect();
+        assert_eq!(
+            solicited,
+            [true],
+            "the edit read after the deadline still counts"
+        );
+        assert!(!c.pending.contains_key(&key(2)), "its reply retired it");
+        assert_eq!(status.text(), "");
+
+        // The lane is empty now: the unanswered command expires.
+        c.expire(past, &mut status);
+        assert!(c.pending.is_empty());
+        assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_TIMEOUT));
+    }
+
     /// #2010: the pass expires a command due before it takes the commands that solicit an edit, and the
     /// loop's timer wakes it for the deadline while nothing else would.
     #[test]
@@ -1675,13 +1753,8 @@ mod tests {
         assert_eq!(c.wake_ms(), None, "nothing pending, no server: no timer");
 
         pend(&mut c, &ws, 7, LspKind::ExecuteCommand, doc);
-        let deadline = Instant::now() + LspKind::ExecuteCommand.deadline().unwrap();
-        c.pending
-            .get_mut(&("fake".to_string(), 7))
-            .unwrap()
-            .deadline = Some(deadline);
         let ms = c.wake_ms().expect("a timer for the deadline");
-        assert!((1..=30_000).contains(&ms), "{ms}");
+        assert!((1..=120_000).contains(&ms), "{ms}");
         // A request kind with no deadline sets no timer.
         pend(&mut c, &ws, 8, LspKind::Hover, doc);
         assert_eq!(c.pending[&("fake".to_string(), 8)].deadline, None);
@@ -1757,7 +1830,7 @@ mod tests {
             doc,
             base,
             seq,
-            deadline: None,
+            deadline: kind.deadline().map(|d| Instant::now() + d),
         };
         c.pending.insert(("fake".to_string(), rid), pending);
     }
