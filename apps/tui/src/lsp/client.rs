@@ -1307,9 +1307,9 @@ mod tests {
     #[ignore = "spawns a real rust-analyzer; run with --ignored; quarantined in tests/quarantine.yaml (#911)"]
     fn live_lsp_pipeline() {
         use crate::lsp::protocol::{
-            code_action_params, completion_params, formatting_params, parse_completion,
-            parse_hover, parse_locations, parse_text_edits, parse_workspace_edit, position_params,
-            references_params, rename_params,
+            code_action_params, completion_params, formatting_params, parse_code_actions,
+            parse_completion, parse_hover, parse_locations, parse_text_edits, parse_workspace_edit,
+            position_params, references_params, rename_params,
         };
         use serde_json::Value;
         use std::process::Command as PCommand;
@@ -1376,15 +1376,16 @@ mod tests {
                         got_rename = true;
                     }
                 }
-                if Some(*id) == completion_id && !parse_completion(result).is_empty() {
+                // #1014: with `snippetSupport` advertised, the reply carries snippet items.
+                if Some(*id) == completion_id && parse_completion(result).iter().any(|i| i.snippet)
+                {
                     got_completion = true;
                 }
                 if Some(*id) == refs_id && !parse_locations(result).is_empty() {
                     got_refs = true;
                 }
-                // Code actions: RA's edit-bearing action availability at a spot is version-dependent, so
-                // assert the request/response WIRE round-trips (the id comes back), not non-empty content.
-                if Some(*id) == action_id {
+                // #1014: with `codeActionLiteralSupport` advertised, RA offers actionable code actions here.
+                if Some(*id) == action_id && !parse_code_actions(result).is_empty() {
                     got_actions = true;
                 }
             }
@@ -1422,7 +1423,7 @@ mod tests {
                 );
                 last_refs = Instant::now();
             }
-            // Code action at the type-error line (empty diagnostics context — we assert the wire, not content).
+            // Code action at the type-error line (empty diagnostics context: RA's cursor-position assists).
             if got_diag && !got_actions && last_action.elapsed() > Duration::from_secs(2) {
                 action_id = client.request(
                     "textDocument/codeAction",
@@ -1452,12 +1453,12 @@ mod tests {
         );
         assert!(
             got_completion,
-            "no completion items arrived from rust-analyzer"
+            "no snippet completion item arrived from rust-analyzer"
         );
         assert!(got_refs, "no references arrived from rust-analyzer");
         assert!(
             got_actions,
-            "no codeAction response arrived from rust-analyzer"
+            "no actionable code action arrived from rust-analyzer"
         );
     }
 }

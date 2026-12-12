@@ -104,6 +104,40 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   "not a local file", the references picker leaves it out, and a rename, code action or server
   `workspace/applyEdit` skips that file and says so on the status line (`applyEdit` replies `applied: false`).
 
+## Client capabilities (#1014)
+
+`initialize` advertises exactly what the client handles, per LSP 3.17 `ClientCapabilities`
+(`protocol::client_capabilities`). Servers gate features on these: without `codeActionLiteralSupport`
+rust-analyzer offers no code actions, and without `snippetSupport` no snippet items. Over-claiming is as
+wrong as under-claiming: the server then sends shapes the client drops. nvim's
+`vim.lsp.protocol.make_client_capabilities()` is the reference for the shape, not for the values. The
+JSON is pinned by `client_capabilities_are_pinned` (`lsp/protocol.rs`); a feature PR that starts handling
+a capability flips it in the code, this table and the pin together.
+
+| Capability | Sent | Grounded in |
+|---|---|---|
+| `general.positionEncodings` | `["utf-16"]` | positions are UTF-16 everywhere (`sync::lsp_pos`, `model::LineStarts::lsp_pos_to_byte`); the reply's `positionEncoding` is not read |
+| `workspace.applyEdit` | `true` | `client::classify` surfaces it; `deferred.rs` applies it when it answers a command the user ran (#1937) |
+| `workspace.workspaceEdit.documentChanges` | `true` | `protocol::parse_workspace_edit` reads the versioned form; `workspace_edit.rs` checks the version (#1927) |
+| `workspace.workspaceEdit.resourceOperations` | absent | create/rename/delete entries are dropped by `parse_workspace_edit` |
+| `workspace.workspaceEdit.failureHandling` | absent | a skipped file does not stop the others (`apply_workspace_edit`), which is none of `abort`/`transactional`/`undo`/`textOnlyTransactional` |
+| `workspace.executeCommand` | `{}` (static) | `ex_requests.rs` sends it for a command-bearing code action |
+| `workspace.configuration`, `workDoneProgress`, `showMessage` | absent | `client::classify` answers other server requests with `null`, which is not a configuration result |
+| `textDocument.synchronization` | `willSave`, `willSaveWaitUntil`, `didSave`: `false` | only `didOpen`/`didChange`/`didClose` are sent (`client.rs`, `writer.rs`); ranged `didChange` follows the server's `textDocumentSync` (`sync::SyncKind`, RFC-0044) |
+| `textDocument.publishDiagnostics` | `relatedInformation: false` | `protocol::Converted` keeps range, severity and message; tags, `versionSupport`, `codeDescription`, `data` are not read |
+| `completion.completionItem.snippetSupport` | `true` | `snippet::expand` renders a 3.17 snippet body (#785) |
+| `completion.completionItem.resolveSupport.properties` | `detail`, `documentation`, `additionalTextEdits` | `protocol::apply_resolve` merges exactly these (`completion_resolve_support_matches_apply_resolve`); a resolved `command` is not run |
+| `completion.completionItem.documentationFormat` | `["plaintext"]` | documentation is kept as text (`documentation_text`), not rendered |
+| `completion` `insertReplaceSupport`, `contextSupport`, `completionList.itemDefaults`, `labelDetailsSupport` | absent | the accept path replaces the typed identifier, not the item's range; no `context` is sent; item defaults are not merged |
+| `hover.contentFormat` | `["plaintext"]` | the hover panel shows the text as is (`protocol::parse_hover`) |
+| `definition.linkSupport` | `true` | `protocol::parse_location` reads `LocationLink` (`targetUri`, `targetSelectionRange`) |
+| `references`, `formatting` | `{}` (static) | `ex_requests.rs` |
+| `rename.prepareSupport` | `false` | no `textDocument/prepareRename` is sent |
+| `codeAction.codeActionLiteralSupport` | every 3.17 base kind | `protocol::parse_code_actions` takes a literal of any kind with an inline edit and/or a command |
+| `codeAction` `resolveSupport`, `dataSupport`, `disabledSupport`, `isPreferredSupport` | absent | no `codeAction/resolve` is sent; a disabled action would be offered as live |
+
+Every `dynamicRegistration` is `false`: a `client/registerCapability` request gets the `null` reply.
+
 ## Workspace trust gate (D-058)
 
 Language servers execute workspace code (rust-analyzer runs `build.rs` + proc-macros), so the coordinator

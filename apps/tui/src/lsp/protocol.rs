@@ -101,17 +101,89 @@ impl Converted {
 
 // --- outgoing param builders (the JSON-RPC envelope is added by the client) ---
 
-/// `initialize` params: announce the workspace root and the (minimal) client capabilities. The client
-/// handles `workspace/applyEdit` (applied when it answers a command the user ran, #1937), so it says so.
+/// `initialize` params: announce the workspace root and the client capabilities.
 pub fn initialize_params(root_uri: &str) -> Value {
     json!({
         "processId": std::process::id(),
         "rootUri": root_uri,
-        "capabilities": {
-            "workspace": { "applyEdit": true },
-            "textDocument": {
-                "publishDiagnostics": { "relatedInformation": false },
-                "synchronization": { "didSave": false }
+        "capabilities": client_capabilities()
+    })
+}
+
+/// The LSP 3.17 `ClientCapabilities` ruse sends (#1014): exactly what the client handles, nothing more.
+/// Servers gate features on these (rust-analyzer offers no code-action literals and no snippet items
+/// without them), and over-claiming makes a server send shapes ruse drops. Each entry is grounded in the
+/// code that handles it in the capability table of `docs/design/lsp.md` § "Client capabilities"; a feature
+/// PR that starts handling a capability flips it here and in that table, and the pinning test
+/// (`client_capabilities_are_pinned`) makes the change visible.
+pub fn client_capabilities() -> Value {
+    json!({
+        // Positions are UTF-16 code units throughout (`sync::lsp_pos`, `LineStarts::lsp_pos_to_byte`);
+        // the server's `positionEncoding` reply is not read, so only UTF-16 is offered.
+        "general": { "positionEncodings": ["utf-16"] },
+        "workspace": {
+            // A server `workspace/applyEdit` is applied when it answers a command the user ran (#1937).
+            "applyEdit": true,
+            "workspaceEdit": {
+                // `parse_workspace_edit` reads the versioned `documentChanges` form (#1927). Resource
+                // operations (create/rename/delete) are dropped, so `resourceOperations` is not claimed; a
+                // skipped file does not stop the others, which matches no `failureHandling` kind.
+                "documentChanges": true
+            },
+            "executeCommand": { "dynamicRegistration": false }
+        },
+        "textDocument": {
+            // didOpen/didChange (ranged, RFC-0044)/didClose; no willSave, willSaveWaitUntil or didSave.
+            "synchronization": {
+                "dynamicRegistration": false,
+                "willSave": false,
+                "willSaveWaitUntil": false,
+                "didSave": false
+            },
+            // Diagnostics keep range, severity and message; related information, tags, the document
+            // version and `data` are not read.
+            "publishDiagnostics": { "relatedInformation": false },
+            "completion": {
+                "dynamicRegistration": false,
+                "completionItem": {
+                    // `snippet::expand` renders a 3.17 snippet body (#785).
+                    "snippetSupport": true,
+                    // `apply_resolve` merges exactly these; a resolved `command` is not run.
+                    "resolveSupport": {
+                        "properties": ["detail", "documentation", "additionalTextEdits"]
+                    },
+                    // Documentation is shown as text, not rendered Markdown.
+                    "documentationFormat": ["plaintext"]
+                }
+            },
+            // The hover panel shows the text as is.
+            "hover": { "dynamicRegistration": false, "contentFormat": ["plaintext"] },
+            // `parse_location` reads `LocationLink` (`targetUri`, `targetSelectionRange`).
+            "definition": { "dynamicRegistration": false, "linkSupport": true },
+            "references": { "dynamicRegistration": false },
+            "formatting": { "dynamicRegistration": false },
+            // No `textDocument/prepareRename` is sent.
+            "rename": { "dynamicRegistration": false, "prepareSupport": false },
+            // `parse_code_actions` takes `CodeAction` literals of any kind, with an inline edit and/or a
+            // command. No `codeAction/resolve` is sent, so no `resolveSupport`/`dataSupport`; disabled
+            // actions would be offered as live, so no `disabledSupport`.
+            "codeAction": {
+                "dynamicRegistration": false,
+                "codeActionLiteralSupport": {
+                    "codeActionKind": {
+                        "valueSet": [
+                            "",
+                            "quickfix",
+                            "refactor",
+                            "refactor.extract",
+                            "refactor.inline",
+                            "refactor.rewrite",
+                            "source",
+                            "source.organizeImports",
+                            "source.fixAll"
+                        ]
+                    }
+                }
             }
         }
     })
@@ -502,6 +574,81 @@ pub fn references_params(uri: &str, line: u32, character: u32, include_declarati
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1014: the advertised `ClientCapabilities`, pinned whole. A change here is a claim about what the
+    /// client handles: update the table in `docs/design/lsp.md` § "Client capabilities" with it.
+    #[test]
+    fn client_capabilities_are_pinned() {
+        let pinned = r#"{
+          "general": {"positionEncodings": ["utf-16"]},
+          "workspace": {
+            "applyEdit": true,
+            "workspaceEdit": {"documentChanges": true},
+            "executeCommand": {"dynamicRegistration": false}
+          },
+          "textDocument": {
+            "synchronization": {"dynamicRegistration": false, "willSave": false,
+                                "willSaveWaitUntil": false, "didSave": false},
+            "publishDiagnostics": {"relatedInformation": false},
+            "completion": {"dynamicRegistration": false, "completionItem": {
+              "snippetSupport": true,
+              "resolveSupport": {"properties": ["detail", "documentation", "additionalTextEdits"]},
+              "documentationFormat": ["plaintext"]
+            }},
+            "hover": {"dynamicRegistration": false, "contentFormat": ["plaintext"]},
+            "definition": {"dynamicRegistration": false, "linkSupport": true},
+            "references": {"dynamicRegistration": false},
+            "formatting": {"dynamicRegistration": false},
+            "rename": {"dynamicRegistration": false, "prepareSupport": false},
+            "codeAction": {"dynamicRegistration": false, "codeActionLiteralSupport": {"codeActionKind": {
+              "valueSet": ["", "quickfix", "refactor", "refactor.extract", "refactor.inline",
+                           "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"]
+            }}}
+          }
+        }"#;
+        let pinned: Value = serde_json::from_str(pinned).unwrap();
+        assert_eq!(client_capabilities(), pinned);
+        let init = initialize_params("file:///w");
+        assert_eq!(init["capabilities"], pinned);
+        assert_eq!(init["rootUri"], "file:///w");
+    }
+
+    /// #1014: each property advertised in `completionItem.resolveSupport` is one `apply_resolve` merges, and
+    /// the item's insert text (not lazily resolvable) is left alone.
+    #[test]
+    fn completion_resolve_support_matches_apply_resolve() {
+        let caps = client_capabilities();
+        let props: Vec<&str> = caps["textDocument"]["completion"]["completionItem"]
+            ["resolveSupport"]["properties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap())
+            .collect();
+        let mut item = parse_completion(&json!([{"label": "HashMap", "data": 1}]))
+            .pop()
+            .unwrap();
+        let te = json!({"range": {"start": {"line": 0, "character": 0},
+                                   "end": {"line": 0, "character": 0}},
+                        "newText": "use std::collections::HashMap;\n"});
+        let mut resolved = serde_json::Map::new();
+        for p in &props {
+            let v = match *p {
+                "detail" => json!("struct HashMap"),
+                "documentation" => json!({"kind": "plaintext", "value": "A hash map."}),
+                "additionalTextEdits" => json!([te]),
+                other => {
+                    panic!("advertised resolve property {other} is not merged by apply_resolve")
+                }
+            };
+            resolved.insert((*p).to_string(), v);
+        }
+        apply_resolve(&mut item, &Value::Object(resolved));
+        assert_eq!(item.detail.as_deref(), Some("struct HashMap"));
+        assert_eq!(item.documentation.as_deref(), Some("A hash map."));
+        assert_eq!(item.additional.len(), 1);
+        assert_eq!(item.insert, "HashMap");
+    }
 
     #[test]
     fn parses_publish_diagnostics_into_byte_ranges() {

@@ -1125,6 +1125,10 @@ features:
     # #2005: `:untrust` shuts down every running server (process ended and reaped, lanes closed, its requests
     # and opened documents dropped); K, <C-]>, <C-x><C-o> and the LSP ex commands then say the workspace is
     # untrusted and send nothing. nvim has no workspace trust gate for servers.
+    # CLIENT CAPABILITIES (#1014): `initialize` advertises exactly what the client handles (snippet items,
+    # completion resolve of detail/documentation/additionalTextEdits, code-action literals, versioned
+    # documentChanges, applyEdit, UTF-16, plaintext hover); before, servers that gate on them (rust-analyzer)
+    # sent no code actions and no snippet items. Pinned by a test; the table is docs/design/lsp.md.
     # ENVIRONMENT (D-077, RFC-0035): a server inherits the editor's environment (nvim parity); ruse reports
     # the credential-shaped names each received (:checkhealth, a once-per-session notice, `lsp.env` counts)
     # and opt-in lsp.env.drop / lsp.env.pass (user/machine only) hold names back. The report and notice are
