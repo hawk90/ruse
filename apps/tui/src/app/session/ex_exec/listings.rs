@@ -74,6 +74,7 @@ impl Session {
             lsp_env_acknowledged,
             lsp_sync: lsp.sync_health(),
             lsp_folders: lsp.folder_health(),
+            lsp_servers: lsp.server_health(std::time::Instant::now()),
             lsp_root_switch: lsp.root_switch(),
             caches,
             freshness: lsp.freshness_report(),

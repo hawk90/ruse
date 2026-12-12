@@ -251,6 +251,7 @@ pub(crate) fn attach_file(
             reloads: 0,
             large: false,
             swapfile,
+            load: super::next_load(),
         },
     );
 }

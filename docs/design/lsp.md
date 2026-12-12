@@ -485,9 +485,10 @@ not show an error) and `ServerCancelled` (-32802), as nvim hides them (`runtime/
 `error_code`; a shown message gives no second `message` event (`Status::give_logged`). A request the user
 did not make by itself (completion's re-requests, `completionItem/resolve`) shows nothing when it fails,
 and each such kind is logged the first time only (`quiet_failures`), so a failing server cannot flood the
-message line or the log. A server that answers `initialize` with an error never becomes ready; the user is
-told once, `language server <key> failed to initialize: <message>`, with the same code (retiring such a
-server is #2326). nvim shows an error reply as `<client>: <code>: <message>`
+message line or the log. A server that answers `initialize` with an error never becomes ready: it is a crash
+(RFC-0046 R2), retired and restarted as one, and the user is told for the first crash of a run only,
+`language server <key> failed to initialize: <message>`, with the same code. nvim shows an error reply as
+`<client>: <code>: <message>`
 (`runtime/lua/vim/lsp/handlers.lua`); ruse names the feature instead of the server and keeps the JSON-RPC
 code in the log.
 
@@ -522,11 +523,36 @@ in the lane, fails the requests with one message and cancels their tasks, so no 
 against empty maps); it closes the server's lanes before any later pass registers a new client's under the
 same `LaneKey`; it drops the client, which ends and reaps its process group; and it clears the diagnostics
 of every document that was open to it, with their conversions in flight on the pool and the publishes the
-pass stashed from it (nvim and Eglot clear them too). The kind's state (`Starting`, `Ready`, `Stopped`,
-`Failed { code }`, after the stability design's §11.1) is also the spawn gate: a crashed kind is `Failed`
-and a cleanly stopped one `Stopped`; neither is started again by a sync. `:untrust` clears the states and
-the command windows (`solicits`) with the servers. A framing error (`lsp.frame_error`) is still logged only
-(#2326).
+pass stashed from it (nvim and Eglot clear them too). It keeps the client's folder list and the documents
+that were open to it for the restart.
+
+**Supervision (RFC-0046, D-087).** Each kind has a state (`supervisor.rs`, after the stability design's
+§11.1): `Starting`, `Ready { since }`, `Recovering { attempt, due }`, `Stopped`, `Failed { code }`; it is
+also the spawn gate. A crash sets `Recovering` with a restart deadline from the backoff `[0, 1 s, 5 s,
+15 s]`, by the count of crashes in the run: the first restarts on the next pass, and the fifth crash fails
+the kind (`Failed { lsp.server_disabled }`, `language server <key> disabled after 5 crashes; :lsp restart
+<key> to retry`, a warning). The count decays by one per full 3 minutes the kind was `Ready` (only the
+current client's), applied when a crash is counted; a crash with the count at 0 starts a new run, and only
+the first crash of a run is shown (`lsp.server_crashed` or the `initialize` error); the later ones of the run
+are logged. The loop's timer (`wake_ms`) includes the next deadline, so no key is needed. `begin_pass`, before
+the focused buffer's sync, starts each kind whose deadline is due again (`lsp.restarted` with `attempt`,
+`delay_ms` and `manual`), when a document that was open to it still exists and passes the trust filter;
+otherwise the kind waits, due, for the next sync of a file of its kind. The new client gets `initialize`
+with the old client's folder list (RFC-0045's restart order), then `didOpen` with the current text of every
+document that was open to it, the focused one first and the rest by id; a later sync sends only what moved
+since. A request with no client says why from the state: `language server exited` (recovering), `language
+server stopped; :lsp restart <key>` (stopped), `language server disabled; :lsp restart <key>` (failed). A
+clean exit or `SIGTERM` sets `Stopped`, logged only: no focus or deadline starts it again, but a file of its
+kind read since it stopped (`:e`, `:e!`, a disk reload, an Emacs revert; `BufferFile::load`, stamped at each
+read) does, with the old folders; `Failed` is never started by a load. A program that cannot be started sets
+`Failed { lsp.spawn_failed }` (N9 shown once a session). `:checkhealth` has a `lsp server: <key>` row per kind
+with state: `starting`; `ready; crash count <n> (<m> this session)`; `recovering: attempt <a>, next start in
+<t>` or `recovering: attempt <a>, starting` (warn); `stopped: exited cleanly; :lsp restart <key>`; `failed:
+disabled after 5 crashes (lsp.server_disabled); :lsp restart <key>` or `failed: <program> is not installed,
+not on PATH, or not executable (lsp.spawn_failed)` (warn). The clock is the pass's, so tests drive the
+backoff and the decay without waiting. `:untrust` clears the states, the reopen lists and the command windows
+(`solicits`) with the servers, so nothing restarts while untrusted. A framing error (`lsp.frame_error`) is
+still logged only (#2326).
 
 ## Slicing
 

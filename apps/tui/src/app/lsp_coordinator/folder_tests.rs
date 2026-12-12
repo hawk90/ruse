@@ -111,6 +111,7 @@ impl Rig {
                 reloads: 0,
                 large: false,
                 swapfile: true,
+                load: crate::app::dispatch::next_load(),
             },
         );
         self.ws.focus_buffer(id);

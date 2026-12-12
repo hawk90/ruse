@@ -126,6 +126,7 @@ codes! {
     LSP_REQUEST_FAILED = "lsp.request_failed" Lsp,
     LSP_REQUEST_TIMEOUT = "lsp.request_timeout" Lsp,
     LSP_SERVER_CRASHED = "lsp.server_crashed" Lsp,
+    LSP_SERVER_DISABLED = "lsp.server_disabled" Lsp,
     LSP_SPAWN_FAILED = "lsp.spawn_failed" Lsp,
 }
 
@@ -180,7 +181,7 @@ mod tests {
         };
         assert_eq!(
             (count('E'), count('W'), count('c'), count('l')),
-            (126, 3, 6, 6)
+            (126, 3, 6, 7)
         );
     }
 

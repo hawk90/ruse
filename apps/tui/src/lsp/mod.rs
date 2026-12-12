@@ -55,6 +55,21 @@ pub fn server_for_ext(ext: &str) -> Option<(&'static str, Command, &'static str)
     Some((key, cmd, lang))
 }
 
+/// The launch command of the server kind `key` (a key [`server_for_ext`] returns), and the key as the
+/// table spells it; `None` for any other string. A restart starts a kind by its key (RFC-0046 R6b).
+pub fn server_for_key(key: &str) -> Option<(&'static str, Command)> {
+    let ext = match key {
+        "rust-analyzer" => "rs",
+        "pyright" => "py",
+        "typescript-language-server" => "ts",
+        "gopls" => "go",
+        "clangd" => "c",
+        "lua-language-server" => "lua",
+        _ => return None,
+    };
+    server_for_ext(ext).map(|(k, cmd, _)| (k, cmd))
+}
+
 /// Bytes a `file://` URI path must percent-encode (RFC 3986 §3.3): everything except `unreserved`
 /// (ALPHA / DIGIT / `-._~`), `sub-delims` (`!$&'()*+,;=`), `:`, `@`, and the `/` segment separator. So
 /// space, `%`, `#`, `?`, `[`, `]`, controls and every non-ASCII byte (UTF-8, byte-wise) are encoded.
@@ -137,7 +152,7 @@ pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{path_to_uri, server_for_ext, uri_to_path};
+    use super::{path_to_uri, server_for_ext, server_for_key, uri_to_path};
     use std::path::Path;
 
     /// Regression: `path_to_uri` percent-encodes per RFC 3986 (previously it pasted the raw path, so a
@@ -254,5 +269,17 @@ mod tests {
         assert_eq!(key_lang("hpp"), Some(("clangd", "cpp")));
         assert_eq!(key_lang("txt"), None);
         assert_eq!(key_lang(""), None);
+    }
+
+    /// Every kind the extension table names is started by its key (RFC-0046 R6b), with the same program.
+    #[test]
+    fn every_kind_is_found_by_its_key() {
+        for ext in ["rs", "py", "ts", "js", "go", "c", "cpp", "lua"] {
+            let (key, cmd, _) = server_for_ext(ext).expect("a kind");
+            let (k, c) = server_for_key(key).expect("found by its key");
+            assert_eq!(k, key);
+            assert_eq!(c.get_program(), cmd.get_program(), "{ext}");
+        }
+        assert!(server_for_key("sh").is_none());
     }
 }

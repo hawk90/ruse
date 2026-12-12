@@ -377,6 +377,14 @@ pub(crate) fn lsp_exited_silent(server: &str, shown: Option<ruse_core::ErrorCode
     tracing::error!(event = "lsp.exited", server, crashed = true, error_code);
 }
 
+/// `lsp.restarted`: the language server kind `server` was started again after its client ended (RFC-0046
+/// R5): `attempt` is the crash count of its run (1-4), 0 for a restart the user asked for (`manual`), and
+/// `delay_ms` the wait it served. An event, not an error code; nothing is shown.
+pub(crate) fn lsp_restarted(server: &str, attempt: u32, delay: std::time::Duration, manual: bool) {
+    let delay_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(event = "lsp.restarted", server, attempt, delay_ms, manual);
+}
+
 /// `lsp.request_failed`: a request of `kind` (its consumer name, `lsp.formatting`) to language server
 /// `server` failed: an error reply (`rpc_code` is its JSON-RPC code), or the server can no longer answer
 /// (`rpc_code` is `None`). `shown` is the code of the report the user is given (`lsp.request_failed`), so

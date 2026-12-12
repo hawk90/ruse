@@ -113,11 +113,12 @@ impl LspCoordinator {
         if self.send(key, method, params, kind, doc).is_some() {
             return true;
         }
-        let reason = self
-            .lsp
-            .get(key)
-            .map_or("language server exited", LspClient::silent_reason);
-        self.report_failure(key, kind, None, reason, true, status);
+        // With no client, the reason is the kind's state (RFC-0046 R5).
+        let reason = self.lsp.get(key).map_or_else(
+            || self.unanswered(key),
+            |c| LspClient::silent_reason(c).to_string(),
+        );
+        self.report_failure(key, kind, None, &reason, true, status);
         false
     }
 
