@@ -115,7 +115,7 @@ impl Rig {
         let snap = self.ws.focused().doc.snapshot();
         let mut status = Status::default();
         self.c
-            .sync_and_poll(&self.ws, &self.files, &snap, &mut status);
+            .sync_and_poll(&mut self.ws, &self.files, &snap, &mut status);
     }
 
     /// Passes until the server answered `initialize`.

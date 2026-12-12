@@ -1,9 +1,10 @@
 //! A `publishDiagnostics` is converted on the worker pool, not on the loop (#2246, RFC-0038 § The latency
 //! bound: one 10,000-diagnostic message cost ~7 ms on the loop, past the ~2 ms a slice may take). The loop
-//! matches the message's URI to the focused buffer and hands its raw params, with the buffer's snapshot,
-//! to the pool ([`LspCoordinator::submit_publishes`]); the worker reads the params into typed values and
+//! matches the message's URI to a buffer open to a server, focused or not (#778), and hands its raw params,
+//! with the buffer's snapshot, to the pool ([`LspCoordinator::submit_publishes`]); the worker reads the params into typed values and
 //! maps every range to bytes of that snapshot, and the loop stores the result when it drains the
-//! completion queue ([`LspCoordinator::apply_diagnostics`]).
+//! completion queue ([`LspCoordinator::apply_diagnostics`]), anchored so the set follows later edits
+//! (`diag_store.rs`).
 //!
 //! **Freshness (D-080).** Diagnostics are `Exact` at ingest: a conversion is stored only while its document
 //! is still at the revision it was mapped against (`Current`). One whose document moved on (`Behind`) is
@@ -104,37 +105,52 @@ impl DiagJobs {
 }
 
 impl LspCoordinator {
-    /// The pass's publishes, handed to the pool (#2246): `publishes`, in arrival order, are the focused
-    /// buffer `doc`'s; `discard` are those for other files. Only the last of `publishes` is converted, against
-    /// `doc`; the others are older, and go with `discard` for the worker to free, so a message the pass let
-    /// go is not freed on the loop either. With nothing to convert, the messages to free are a job of their
-    /// own.
+    /// The pass's publishes, handed to the pool (#2246): `publishes`, in arrival order, each with the buffer
+    /// its URI names (the focused one or another open to a server, #778); `discard` are those for files no
+    /// buffer holds. Per buffer only the last of its publishes is converted, against the buffer's text as
+    /// it is now; the others are older, and go with `discard` for the worker to free, so a message the pass
+    /// let go is not freed on the loop either. A publish whose buffer is gone or not `Normal` is freed too.
+    /// With nothing to convert, the messages to free are a job of their own.
     pub(crate) fn submit_publishes(
         &mut self,
-        doc: &DocumentSnapshot,
-        mut publishes: Vec<Value>,
+        ws: &mut Workspace,
+        publishes: Vec<(DocumentId, Value)>,
         mut discard: Vec<Value>,
         sched: &mut Scheduler,
     ) {
-        let newest = publishes.pop();
-        discard.append(&mut publishes);
-        match newest {
-            Some(params) => {
-                self.diag_jobs.next += 1;
-                let number = self.diag_jobs.next;
-                self.diag_jobs.latest.insert(doc.id(), number);
-                self.submit_diag(
-                    doc.clone(),
-                    Some(number),
-                    Some(DiagInput::Raw(params)),
-                    discard,
-                    sched,
-                );
+        // The newest publish per buffer, in the order the buffers were first named.
+        let mut newest: Vec<(DocumentId, Value)> = Vec::new();
+        for (id, params) in publishes {
+            match newest.iter_mut().find(|(d, _)| *d == id) {
+                Some((_, kept)) => discard.push(std::mem::replace(kept, params)),
+                None => newest.push((id, params)),
             }
-            None if !discard.is_empty() => {
-                self.submit_diag(doc.clone(), None, None, discard, sched);
-            }
-            None => {}
+        }
+        let mut first = true;
+        for (id, params) in newest {
+            let snap = ws
+                .document(id)
+                .map(ruse_core::Document::snapshot)
+                .filter(|s| s.kind() == ruse_core::BufferKind::Normal);
+            let Some(snap) = snap else {
+                discard.push(params);
+                continue;
+            };
+            self.diag_jobs.next += 1;
+            let number = self.diag_jobs.next;
+            self.diag_jobs.latest.insert(id, number);
+            let freed = if first {
+                std::mem::take(&mut discard)
+            } else {
+                Vec::new()
+            };
+            first = false;
+            let input = Some(DiagInput::Raw(params));
+            self.submit_diag(ws, snap, Some(number), input, freed, sched);
+        }
+        if !discard.is_empty() {
+            let snap = ws.focused().doc.snapshot();
+            self.submit_diag(ws, snap, None, None, discard, sched);
         }
     }
 
@@ -142,6 +158,7 @@ impl LspCoordinator {
     /// to free. A job the pool refuses runs here at once.
     fn submit_diag(
         &mut self,
+        ws: &mut Workspace,
         snap: DocumentSnapshot,
         number: Option<u64>,
         input: Option<DiagInput>,
@@ -181,7 +198,7 @@ impl LspCoordinator {
             None => {
                 if let (Some(number), Some(input)) = (number, take(&slot)) {
                     let conv = input.convert(&here);
-                    self.store(doc, number, conv, Freshness::Current);
+                    self.store(ws, doc, number, conv, Freshness::Current);
                 }
             }
         }
@@ -194,7 +211,7 @@ impl LspCoordinator {
     pub(crate) fn apply_diagnostics(
         &mut self,
         done: Vec<Completion>,
-        ws: &Workspace,
+        ws: &mut Workspace,
         sched: &mut Scheduler,
     ) {
         for c in done {
@@ -206,7 +223,7 @@ impl LspCoordinator {
                 continue; // it only freed messages
             };
             let stamp = Stamped::new(job.doc, job.base, ());
-            let freshness = stamp.freshness(ws);
+            let freshness = stamp.freshness(&*ws);
             if self.diag_jobs.latest.get(&job.doc) != Some(&number) {
                 self.diag_dropped(freshness, "superseded");
                 continue;
@@ -226,13 +243,14 @@ impl LspCoordinator {
                 },
             };
             match freshness {
-                Freshness::Current => self.store(job.doc, number, conv, freshness),
+                Freshness::Current => self.store(ws, job.doc, number, conv, freshness),
                 Freshness::Behind => {
                     self.diag_dropped(freshness, "behind");
                     match (conv, ws.document(job.doc)) {
                         (Some(conv), Some(d)) => {
                             let input = Some(DiagInput::Mapped(conv));
-                            self.submit_diag(d.snapshot(), Some(number), input, Vec::new(), sched);
+                            let snap = d.snapshot();
+                            self.submit_diag(ws, snap, Some(number), input, Vec::new(), sched);
                         }
                         _ => {
                             self.diag_jobs.latest.remove(&job.doc);
@@ -247,10 +265,12 @@ impl LspCoordinator {
         }
     }
 
-    /// Store publish `number`'s conversion as `doc`'s diagnostics (`None`: its params did not parse, so the
-    /// buffer keeps the ones it has, as before #2246).
+    /// Store publish `number`'s conversion as `doc`'s diagnostics, anchored in its text so they follow the
+    /// edits made after (#778, `diag_store.rs`; `None`: its params did not parse, so the buffer keeps the
+    /// ones it has, as before #2246).
     fn store(
         &mut self,
+        ws: &mut Workspace,
         doc: DocumentId,
         number: u64,
         conv: Option<Converted>,
@@ -267,8 +287,14 @@ impl LspCoordinator {
             .or_default()
             .counts
             .record(freshness, Verdict::Apply);
-        self.diagnostics.insert(doc, conv.into_diags());
+        self.diagnostics.set(ws, doc, conv.into_diags());
         self.diagnostics_counts.rebuild();
+    }
+
+    /// Carry every buffer's stored diagnostics through the edits made since they were last read (#778):
+    /// before a frame reads them (`Session::ingest_pass`) and before `:diagnostics` lists them.
+    pub(crate) fn follow_diagnostics(&mut self, ws: &mut Workspace) {
+        self.diagnostics.follow(ws);
     }
 
     /// Count and log a conversion that was not stored.
@@ -313,9 +339,10 @@ mod tests {
     }
 
     /// Take publishes in for the focused buffer, as one pass's `end_pass` does.
-    fn pass(c: &mut LspCoordinator, ws: &Workspace, sched: &mut Scheduler, p: Vec<Value>) {
-        let snap = ws.focused().doc.snapshot();
-        c.submit_publishes(&snap, p, Vec::new(), sched);
+    fn pass(c: &mut LspCoordinator, ws: &mut Workspace, sched: &mut Scheduler, p: Vec<Value>) {
+        let id = ws.focused_buffer();
+        let p = p.into_iter().map(|v| (id, v)).collect();
+        c.submit_publishes(ws, p, Vec::new(), sched);
     }
 
     /// The stored diagnostics of the focused buffer as `(start, end, message)`.
@@ -368,13 +395,13 @@ mod tests {
     /// buffer is still at its text is stored as it is (`Current`).
     #[test]
     fn a_publish_is_converted_on_the_pool_and_stored_when_drained() {
-        let (ws, mut c, mut s) = setup();
-        pass(&mut c, &ws, &mut s, vec![publish(&[(1, "b")])]);
+        let (mut ws, mut c, mut s) = setup();
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "b")])]);
         assert!(stored(&c, &ws).is_empty(), "not stored on the loop");
         assert_eq!(c.diag_jobs.in_flight(), 1);
         let running: Vec<String> = s.tasks().running().map(|t| t.kind.label()).collect();
         assert_eq!(running, ["lsp diagnostics"]);
-        c.settle_diagnostics(&ws, &mut s);
+        c.settle_diagnostics(&mut ws, &mut s);
         assert_eq!(stored(&c, &ws), [diag(3, "b")]);
         assert_eq!(c.diag_jobs.in_flight(), 0);
         assert_eq!(c.counts(CONSUMER).current, 1);
@@ -391,11 +418,11 @@ mod tests {
     #[test]
     fn an_edit_during_the_conversion_maps_it_again() {
         let (mut ws, mut c, mut s) = setup();
-        pass(&mut c, &ws, &mut s, vec![publish(&[(1, "b")])]);
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "b")])]);
         let edit = [(BytePos(0), BytePos(0), "// x\n".to_string())];
         assert!(ws.apply_edits(&edit, TransactionOrigin::UserInput));
         let done = s.wait(oldest(&s));
-        c.apply_diagnostics(done, &ws, &mut s);
+        c.apply_diagnostics(done, &mut ws, &mut s);
         assert!(
             stored(&c, &ws).is_empty(),
             "the stale conversion is not stored"
@@ -403,7 +430,7 @@ mod tests {
         assert_eq!(c.counts(CONSUMER).stale_dropped, 1);
         // The remap is a job of its own, against the current text, where line 1 is "aa".
         assert_eq!(c.diag_jobs.in_flight(), 1);
-        c.settle_diagnostics(&ws, &mut s);
+        c.settle_diagnostics(&mut ws, &mut s);
         assert_eq!(stored(&c, &ws), [diag(5, "b")]);
         assert_eq!(c.counts(CONSUMER).current, 1);
     }
@@ -412,18 +439,18 @@ mod tests {
     /// (here the earlier one's result is applied after the later one's).
     #[test]
     fn a_later_publish_wins_over_an_earlier_one_finishing_late() {
-        let (ws, mut c, mut s) = setup();
-        pass(&mut c, &ws, &mut s, vec![publish(&[(0, "first")])]);
+        let (mut ws, mut c, mut s) = setup();
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(0, "first")])]);
         let early = s.wait(oldest(&s));
         pass(
             &mut c,
-            &ws,
+            &mut ws,
             &mut s,
             vec![publish(&[(1, "second"), (2, "second")])],
         );
         let late = s.wait(oldest(&s));
-        c.apply_diagnostics(late, &ws, &mut s);
-        c.apply_diagnostics(early, &ws, &mut s);
+        c.apply_diagnostics(late, &mut ws, &mut s);
+        c.apply_diagnostics(early, &mut ws, &mut s);
         assert_eq!(stored(&c, &ws), [diag(3, "second"), diag(6, "second")]);
         assert_eq!(
             c.counts(CONSUMER).stale_dropped,
@@ -433,21 +460,21 @@ mod tests {
 
         // In one pass only the newest publish is converted; the older one is freed on the worker.
         let two = vec![publish(&[(0, "old")]), publish(&[(2, "new")])];
-        pass(&mut c, &ws, &mut s, two);
+        pass(&mut c, &mut ws, &mut s, two);
         assert_eq!(c.diag_jobs.in_flight(), 1);
-        c.settle_diagnostics(&ws, &mut s);
+        c.settle_diagnostics(&mut ws, &mut s);
         assert_eq!(stored(&c, &ws), [diag(6, "new")]);
 
         // An older publish still queued when a newer one comes is cancelled: the worker skips it.
         let (doc, rev) = (ws.focused_buffer(), ws.focused().doc.revision());
         let (open, block) = gated(false);
         let blocker = s.submit(TaskKind::JournalHash, doc, rev, block).unwrap();
-        pass(&mut c, &ws, &mut s, vec![publish(&[(0, "queued")])]);
-        pass(&mut c, &ws, &mut s, vec![publish(&[(1, "newest")])]);
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(0, "queued")])]);
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "newest")])]);
         open.send(()).unwrap();
         let rest = s.wait(blocker).split_off(1);
-        c.apply_diagnostics(rest, &ws, &mut s);
-        c.settle_diagnostics(&ws, &mut s);
+        c.apply_diagnostics(rest, &mut ws, &mut s);
+        c.settle_diagnostics(&mut ws, &mut s);
         assert_eq!(stored(&c, &ws), [diag(3, "newest")]);
     }
 
@@ -455,7 +482,7 @@ mod tests {
     /// because its worker died on an earlier job is converted inline from the input it left.
     #[test]
     fn a_refused_or_orphaned_conversion_runs_inline() {
-        let (ws, mut c, mut s) = setup();
+        let (mut ws, mut c, mut s) = setup();
         let (doc, rev) = (ws.focused_buffer(), ws.focused().doc.revision());
         let (open, started, block) = gated_started();
         let blocker = s.submit(TaskKind::JournalHash, doc, rev, block).unwrap();
@@ -465,7 +492,7 @@ mod tests {
             .submit(TaskKind::JournalHash, doc, rev, filler())
             .is_some()
         {}
-        pass(&mut c, &ws, &mut s, vec![publish(&[(2, "inline")])]);
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(2, "inline")])]);
         assert_eq!(stored(&c, &ws), [diag(6, "inline")], "stored at once");
         assert_eq!(c.diag_jobs.in_flight(), 0, "no job left behind");
         open.send(()).unwrap();
@@ -479,11 +506,124 @@ mod tests {
         // The worker dies on a job ahead of the conversion: it comes back empty and runs inline.
         let (open, boom) = gated(true);
         s.submit(TaskKind::JournalHash, doc, rev, boom).unwrap();
-        pass(&mut c, &ws, &mut s, vec![publish(&[(0, "orphan")])]);
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(0, "orphan")])]);
         open.send(()).unwrap();
-        c.settle_diagnostics(&ws, &mut s);
+        c.settle_diagnostics(&mut ws, &mut s);
         assert_eq!(stored(&c, &ws), [diag(0, "orphan")]);
         assert_eq!(c.diag_jobs.in_flight(), 0);
         assert_eq!(s.pool_stats().0, 1, "converted inline: no new worker");
+    }
+
+    /// The anchors in the focused buffer's document (each stored diagnostic holds two).
+    fn anchors(ws: &Workspace) -> usize {
+        ws.focused().doc.anchor_count()
+    }
+
+    /// Insert `text` at `at` of the focused buffer, and carry the stored diagnostics through it as a frame
+    /// does.
+    fn type_at(c: &mut LspCoordinator, ws: &mut Workspace, at: usize, text: &str) {
+        let edit = [(BytePos(at), BytePos(at), text.to_string())];
+        assert!(ws.apply_edits(&edit, TransactionOrigin::UserInput));
+        c.follow_diagnostics(ws);
+    }
+
+    /// #778: a stored set follows the edits made after it was stored, by anchors (RFC-0039 slice 4): text
+    /// typed above or at a diagnostic's start moves it, text typed at its end does not widen it, and a
+    /// diagnostic whose text is deleted goes with it (its anchors released). A replaced document (`:e!`)
+    /// takes every anchor with its text, and the set with them.
+    #[test]
+    fn stored_diagnostics_follow_edits_and_go_with_their_text() {
+        let (mut ws, mut c, mut s) = setup();
+        pass(
+            &mut c,
+            &mut ws,
+            &mut s,
+            vec![publish(&[(1, "b"), (2, "c")])],
+        );
+        c.settle_diagnostics(&mut ws, &mut s);
+        assert_eq!(stored(&c, &ws), [diag(3, "b"), diag(6, "c")]);
+        assert_eq!(anchors(&ws), 4, "two anchors per diagnostic");
+
+        // A line typed above: both move down with their text, as nvim's extmarks do.
+        type_at(&mut c, &mut ws, 0, "// x\n");
+        assert_eq!(ws.focused().doc.bytes(), b"// x\naa\nbb\ncc\n");
+        assert_eq!(stored(&c, &ws), [diag(8, "b"), diag(11, "c")]);
+        // Typed at the start of "bb": before it. Typed at its end: not part of it.
+        type_at(&mut c, &mut ws, 8, "Z");
+        type_at(&mut c, &mut ws, 11, "Y");
+        assert_eq!(ws.focused().doc.bytes(), b"// x\naa\nZbbY\ncc\n");
+        assert_eq!(stored(&c, &ws), [diag(9, "b"), diag(13, "c")]);
+
+        // "bb" deleted: its diagnostic goes, and so do its anchors.
+        let del = [(BytePos(9), BytePos(11), String::new())];
+        assert!(ws.apply_edits(&del, TransactionOrigin::UserInput));
+        c.follow_diagnostics(&mut ws);
+        assert_eq!(stored(&c, &ws), [diag(11, "c")]);
+        assert_eq!(anchors(&ws), 2);
+
+        // A replaced document retires every anchor: the set goes until the server publishes again.
+        ws.reload_focused(&b"aa\nbb\ncc\n"[..]);
+        c.follow_diagnostics(&mut ws);
+        assert!(stored(&c, &ws).is_empty());
+
+        // A new publish replaces the set and releases the old anchors.
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(0, "a")])]);
+        c.settle_diagnostics(&mut ws, &mut s);
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(2, "c")])]);
+        c.settle_diagnostics(&mut ws, &mut s);
+        assert_eq!(stored(&c, &ws), [diag(6, "c")]);
+        assert_eq!(anchors(&ws), 2, "the replaced set's anchors are released");
+
+        // Dropped while its buffer lives (`:untrust`): the anchors go at the next follow.
+        c.forget_buffer(ws.focused_buffer());
+        c.follow_diagnostics(&mut ws);
+        assert_eq!(anchors(&ws), 0);
+    }
+
+    /// #778: a publish for a buffer open to a server but not focused is stored for that buffer, and follows
+    /// its edits; one for a file no such buffer holds is freed.
+    #[test]
+    fn a_publish_for_an_unfocused_buffer_is_kept() {
+        use crate::lsp::client::{Polled, Published};
+        let (mut ws, mut c, mut s) = setup();
+        let a = ws.focused_buffer();
+        let b = ws.add_buffer(&b"xx\nyy\n"[..], Some("b.rs".to_string()));
+        assert_eq!(ws.focused_buffer(), a, "b is not focused");
+        for (id, uri) in [(a, "file:///w/a.rs"), (b, "file:///w/b.rs")] {
+            let rev = ws.document(id).unwrap().revision();
+            let doc = super::super::doc_sync::LspDoc::opened(uri, 1, rev);
+            c.lsp_docs.insert(id, doc);
+        }
+        let published = |uri: &str| Published {
+            uri: uri.to_string(),
+            params: publish(&[(1, "y")]),
+        };
+        let polled = Polled {
+            diagnostics: vec![published("file:///w/b.rs"), published("file:///w/c.rs")],
+            ..Default::default()
+        };
+        let mut status = crate::app::messages::Status::default();
+        let mut drained = super::super::sync_poll::Drained::default();
+        let focus = (a, Some(std::path::Path::new("/w/a.rs")));
+        c.ingest(&ws, "fake", polled, focus, &mut status, &mut drained);
+        c.submit_drained(&mut ws, &mut drained, &mut s);
+        c.settle_diagnostics(&mut ws, &mut s);
+        let of = |c: &LspCoordinator, id| -> Vec<(usize, usize, String)> {
+            c.diagnostics_for(id)
+                .iter()
+                .map(|d| (d.start, d.end, d.message.clone()))
+                .collect()
+        };
+        assert_eq!(of(&c, b), [diag(3, "y")], "kept for the unfocused buffer");
+        assert!(of(&c, a).is_empty());
+        assert_eq!(c.counts(CONSUMER).current, 1, "the other file's is freed");
+
+        // Edited while unfocused (`:bufdo`): the set follows.
+        assert!(ws.focus_buffer(b));
+        let edit = [(BytePos(0), BytePos(0), "//\n".to_string())];
+        assert!(ws.apply_edits(&edit, TransactionOrigin::UserInput));
+        assert!(ws.focus_buffer(a));
+        c.follow_diagnostics(&mut ws);
+        assert_eq!(of(&c, b), [diag(6, "y")]);
     }
 }

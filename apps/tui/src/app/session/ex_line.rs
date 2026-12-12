@@ -584,7 +584,7 @@ impl Session {
         match ex {
             Ex::NoHighlight => *search_hl = None, // `:noh` clears the search highlight (F-009 #1)
             Ex::InspectConfig(key) => self.ex_inspect_config(key),
-            Ex::Diagnostics => self.ex_diagnostics(frame),
+            Ex::Diagnostics => self.ex_diagnostics(),
             Ex::Registers => self.ex_registers(),
             // `:ascii`/`:as` — the ex synonym of `ga`: print the char-under-cursor's value.
             Ex::Ascii => {

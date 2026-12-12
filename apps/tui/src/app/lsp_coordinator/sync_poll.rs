@@ -39,10 +39,14 @@ const STALE_REFERENCES: &str = "references discarded: the buffer changed since t
 #[derive(Default)]
 pub(super) struct Drained {
     completions: Vec<(i64, Stamped<Value>)>,
-    /// The focused buffer's publishes, in arrival order (#2246).
-    publishes: Vec<Value>,
-    /// The publishes for other files: not converted, freed on the worker.
+    /// The publishes for the buffers open to a server (the focused one and the others, #778), in arrival
+    /// order, each with the buffer its URI names (#2246).
+    publishes: Vec<(DocumentId, Value)>,
+    /// The publishes for files no such buffer holds: not converted, freed on the worker.
     discard: Vec<Value>,
+    /// The buffers open to a server by the decoded path of their URI, built for the pass's first publish
+    /// that does not name the focused buffer.
+    open_paths: Option<HashMap<PathBuf, Vec<DocumentId>>>,
     resolves: Vec<(i64, usize, Stamped<Value>)>,
 }
 
@@ -65,11 +69,12 @@ impl LspCoordinator {
     #[cfg(test)]
     pub(crate) fn sync_and_poll(
         &mut self,
-        ws: &Workspace,
+        ws: &mut Workspace,
         files: &Files,
         doc: &DocumentSnapshot,
         status: &mut Status,
     ) {
+        self.follow_diagnostics(ws);
         let mut sched = Scheduler::new(crate::sched::Mode::Tick);
         let mut pass = self.begin_pass(ws, files, doc, status, &mut sched);
         self.take_all(ws, &mut pass, status);
@@ -78,9 +83,22 @@ impl LspCoordinator {
         self.settle_diagnostics(ws, &mut sched);
     }
 
+    /// Hand what an ingest stashed in `drained` to the pool, as `end_pass` does (a test without a pass).
+    #[cfg(test)]
+    pub(super) fn submit_drained(
+        &mut self,
+        ws: &mut Workspace,
+        drained: &mut Drained,
+        sched: &mut Scheduler,
+    ) {
+        let publishes = std::mem::take(&mut drained.publishes);
+        let discard = std::mem::take(&mut drained.discard);
+        self.submit_publishes(ws, publishes, discard, sched);
+    }
+
     /// Wait for every diagnostics conversion on `sched`'s pool and apply it (a test's pass).
     #[cfg(test)]
-    pub(crate) fn settle_diagnostics(&mut self, ws: &Workspace, sched: &mut Scheduler) {
+    pub(crate) fn settle_diagnostics(&mut self, ws: &mut Workspace, sched: &mut Scheduler) {
         loop {
             let Some(task) = sched
                 .tasks()
@@ -325,7 +343,7 @@ impl LspCoordinator {
     /// when it drains the completion queue ([`LspCoordinator::apply_diagnostics`]).
     pub(crate) fn end_pass(
         &mut self,
-        ws: &Workspace,
+        ws: &mut Workspace,
         files: &Files,
         doc: &DocumentSnapshot,
         mut pass: LspPass,
@@ -357,7 +375,7 @@ impl LspCoordinator {
         }
         let publishes = std::mem::take(&mut pass.drained.publishes);
         let discard = std::mem::take(&mut pass.drained.discard);
-        self.submit_publishes(doc, publishes, discard, sched);
+        self.submit_publishes(ws, publishes, discard, sched);
         let (revision, snapshot) = (doc.revision(), doc.bytes());
         self.apply_drained(ws, files, revision, snapshot, pass.drained);
     }
@@ -482,7 +500,7 @@ impl LspCoordinator {
         status: &mut Status,
         drained: &mut Drained,
     ) {
-        let (_, focused_path) = focus;
+        let (focused, focused_path) = focus;
         // A server that refused `initialize` never becomes ready: say so once (it answers it once, #773).
         if let Some(error) = polled.init_error {
             let rpc_code = error.get("code").and_then(Value::as_i64);
@@ -495,11 +513,33 @@ impl LspCoordinator {
                 code,
             ));
         }
+        // A publish is kept for every buffer open to a server whose file it names, focused or not (#778):
+        // matched by DECODED path, as a server may re-encode the URI it was sent.
         for p in polled.diagnostics {
-            if focused_path.is_some() && lsp::uri_to_path(&p.uri).as_deref() == focused_path {
-                drained.publishes.push(p.params);
-            } else {
-                drained.discard.push(p.params);
+            let path = lsp::uri_to_path(&p.uri);
+            if path.is_some() && path.as_deref() == focused_path {
+                drained.publishes.push((focused, p.params));
+                continue;
+            }
+            let docs = &self.lsp_docs;
+            let open = drained.open_paths.get_or_insert_with(|| {
+                let mut m: HashMap<PathBuf, Vec<DocumentId>> = HashMap::new();
+                for (id, d) in docs {
+                    if let Some(p) = lsp::uri_to_path(&d.uri) {
+                        m.entry(p).or_default().push(*id);
+                    }
+                }
+                m
+            });
+            match path.as_ref().and_then(|p| open.get(p)) {
+                Some(ids) => {
+                    let (last, rest) = ids.split_last().expect("a path maps to a buffer");
+                    for id in rest {
+                        drained.publishes.push((*id, p.params.clone()));
+                    }
+                    drained.publishes.push((*last, p.params));
+                }
+                None => drained.discard.push(p.params),
             }
         }
         // A command's reply marks its window (#2249): the window outlives the reply, so an edit the server

@@ -20,10 +20,11 @@ use serde_json::Value;
 
 use crate::app::dispatch::Files;
 use crate::app::messages::Status;
-use crate::lsp::{self, Diag, LspClient};
+use crate::lsp::{self, LspClient};
 
 mod completion;
 mod deferred;
+mod diag_store;
 mod diagnostics;
 mod doc_sync;
 mod ex_requests;
@@ -291,7 +292,8 @@ pub(crate) struct LspCoordinator {
     #[cfg(test)]
     closes: u64,
     lsp_tried: HashSet<String>,
-    diagnostics: HashMap<DocumentId, Vec<Diag>>,
+    /// The diagnostics by buffer, anchored so they follow edits (#778).
+    diagnostics: diag_store::DiagStore,
     /// The publishes that replaced a buffer's diagnostics (inventory row C6: nothing looks them up, each
     /// publish rebuilds the set).
     diagnostics_counts: crate::cache::Counters,
@@ -366,7 +368,7 @@ impl LspCoordinator {
             #[cfg(test)]
             closes: 0,
             lsp_tried: HashSet::new(),
-            diagnostics: HashMap::new(),
+            diagnostics: diag_store::DiagStore::default(),
             diagnostics_counts: crate::cache::Counters::default(),
             diag_jobs: diagnostics::DiagJobs::default(),
             pending: HashMap::new(),
@@ -550,7 +552,7 @@ impl LspCoordinator {
         if let Some(d) = self.lsp_docs.remove(&id) {
             self.close_doc(&d);
         }
-        self.diagnostics.remove(&id);
+        self.diagnostics.remove(id);
         self.diag_jobs.forget(id);
         self.tasks.cancel_doc(id);
     }
@@ -1165,7 +1167,7 @@ mod tests {
         // Insert mode in the requesting buffer: the reply opens the pum.
         ws.apply(&ruse_core::Command::EnterInsert);
         arm(&mut c);
-        c.sync_and_poll(&ws, &files, &snap, &mut status);
+        c.sync_and_poll(&mut ws, &files, &snap, &mut status);
         assert!(
             c.completion_req.is_some(),
             "still in Insert: the request stays in flight"
@@ -1184,7 +1186,7 @@ mod tests {
         c.close_completion();
         arm(&mut c);
         ws.apply(&ruse_core::Command::EnterNormal);
-        c.sync_and_poll(&ws, &files, &snap, &mut status);
+        c.sync_and_poll(&mut ws, &files, &snap, &mut status);
         assert!(
             c.completion_req.is_none(),
             "leaving Insert drops the request"
@@ -1220,7 +1222,7 @@ mod tests {
         assert!(ws.focus_buffer(other));
         ws.apply(&ruse_core::Command::EnterInsert);
         assert_eq!(LspCoordinator::insert_doc(&ws), Some(other));
-        c.sync_and_poll(&ws, &files, &snap, &mut status);
+        c.sync_and_poll(&mut ws, &files, &snap, &mut status);
         assert!(
             c.completion_req.is_none(),
             "a buffer switch drops the request"
@@ -1519,7 +1521,7 @@ mod tests {
     /// project's build scripts. The user sees why (once), LSP commands report it, and `:trust` lifts the gate.
     #[test]
     fn untrusted_workspace_never_spawns_a_language_server() {
-        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let mut files = Files::new();
         files.insert(
             ws.focused_buffer(),
@@ -1537,7 +1539,7 @@ mod tests {
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-trust"), false);
 
         let mut status = Status::default();
-        c.sync_and_poll(&ws, &files, &snap, &mut status);
+        c.sync_and_poll(&mut ws, &files, &snap, &mut status);
         assert!(
             c.lsp.is_empty() && c.lsp_tried.is_empty(),
             "no spawn attempted"
@@ -1548,7 +1550,7 @@ mod tests {
         // The notice is shown once, not re-asserted every frame over other status messages.
         let mut status = Status::default();
         status.echo("other");
-        c.sync_and_poll(&ws, &files, &snap, &mut status);
+        c.sync_and_poll(&mut ws, &files, &snap, &mut status);
         assert_eq!(status, "other");
         assert!(c.lsp_tried.is_empty());
 
@@ -1595,22 +1597,23 @@ mod tests {
         fake.args(["-c", "cat >/dev/null"]);
         let client = LspClient::spawn(fake, "file:///").expect("sh starts");
         c.lsp.insert("rust-analyzer".to_string(), client);
-        let sync = |c: &mut LspCoordinator, ws: &Workspace| {
+        let sync = |c: &mut LspCoordinator, ws: &mut Workspace| {
             let mut status = Status::default();
-            c.sync_and_poll(ws, &files, &ws.focused().doc.snapshot(), &mut status);
+            let snap = ws.focused().doc.snapshot();
+            c.sync_and_poll(ws, &files, &snap, &mut status);
             status
         };
 
         // Under the trusted working directory: opened to the server.
-        sync(&mut c, &ws);
+        sync(&mut c, &mut ws);
         assert!(c.lsp_docs.contains_key(&inside), "didOpen under the cwd");
 
         // Outside it and outside every trusted root: not opened, and the user is told once.
         ws.focus_buffer(outside);
-        let status = sync(&mut c, &ws);
+        let status = sync(&mut c, &mut ws);
         assert!(!c.lsp_docs.contains_key(&outside), "no didOpen outside");
         assert!(status.contains("outside the trusted workspace"), "{status}");
-        assert_eq!(sync(&mut c, &ws), "", "the notice is shown once");
+        assert_eq!(sync(&mut c, &mut ws), "", "the notice is shown once");
         let mut status = Status::default();
         let bytes = ws.focused().doc.bytes().to_vec();
         assert!(c.on_ex(&Ex::Format, &ws, &files, &bytes, &mut status));
@@ -1618,7 +1621,7 @@ mod tests {
 
         // Its root among the user's trusted roots: opened.
         c.set_trusted_roots(vec![other.clone()]);
-        sync(&mut c, &ws);
+        sync(&mut c, &mut ws);
         assert!(
             c.lsp_docs.contains_key(&outside),
             "didOpen once its root is trusted"
@@ -1651,15 +1654,16 @@ mod tests {
         fake.args(["-c", "cat >/dev/null"]);
         let client = LspClient::spawn(fake, "file:///").expect("sh starts");
         c.lsp.insert("rust-analyzer".to_string(), client);
-        let sync = |c: &mut LspCoordinator, ws: &Workspace| {
+        let sync = |c: &mut LspCoordinator, ws: &mut Workspace| {
             let mut status = Status::default();
-            c.sync_and_poll(ws, &files, &ws.focused().doc.snapshot(), &mut status);
+            let snap = ws.focused().doc.snapshot();
+            c.sync_and_poll(ws, &files, &snap, &mut status);
         };
         ws.focus_buffer(term);
-        sync(&mut c, &ws);
+        sync(&mut c, &mut ws);
         assert!(!c.lsp_docs.contains_key(&term), "no didOpen for a terminal");
         ws.focus_buffer(normal);
-        sync(&mut c, &ws);
+        sync(&mut c, &mut ws);
         assert!(
             c.lsp_docs.contains_key(&normal),
             "didOpen for a Normal buffer"
@@ -2223,7 +2227,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_reply_queued_in_time_is_not_expired_unread() {
-        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let rev = ws.focused().doc.revision();
         let files = Files::new();
@@ -2279,7 +2283,7 @@ mod tests {
         let snap = ws.focused().doc.snapshot();
         let mut pass = c.begin_pass(&ws, &files, &snap, &mut status, &mut sched);
         while c.take_one(&ws, "rust-analyzer", &mut pass, &mut status) == crate::sched::Step::Fed {}
-        c.end_pass(&ws, &files, &snap, pass, &mut sched);
+        c.end_pass(&mut ws, &files, &snap, pass, &mut sched);
         let solicited: Vec<bool> = c
             .pending_server_edits
             .iter()
@@ -2437,7 +2441,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_retired_server_leaves_no_window() {
-        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-2249"), true);
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
@@ -2454,7 +2458,7 @@ mod tests {
         assert!(c.pending.is_empty());
         c.lsp.get_mut(key).unwrap().degrade_for_test();
         let mut status = Status::default();
-        pass(&mut c, &ws, &mut sched, &mut status);
+        pass(&mut c, &mut ws, &mut sched, &mut status);
         assert!(c.solicits.is_empty(), "the retire closed the window");
         let polled = crate::lsp::client::Polled {
             apply_edits: vec![(json!("s"), json!({"edit": {"changes": {}}}))],
@@ -2651,7 +2655,7 @@ mod tests {
         let mut pass = c.begin_pass(&ws, &none, &snap, &mut status, &mut sched);
         let step = c.take_one(&ws, key, &mut pass, &mut status);
         assert_eq!(step, crate::sched::Step::Fed);
-        c.end_pass(&ws, &none, &snap, pass, &mut sched);
+        c.end_pass(&mut ws, &none, &snap, pass, &mut sched);
         assert!(c.pending.is_empty(), "the reply retired the command");
         assert!(
             c.pending_server_edits.is_empty(),
@@ -2660,7 +2664,7 @@ mod tests {
         // The next pass takes the edit.
         let mut pass = c.begin_pass(&ws, &none, &snap, &mut status, &mut sched);
         while c.take_one(&ws, key, &mut pass, &mut status) == crate::sched::Step::Fed {}
-        c.end_pass(&ws, &none, &snap, pass, &mut sched);
+        c.end_pass(&mut ws, &none, &snap, pass, &mut sched);
         assert_eq!(c.pending_server_edits.len(), 1);
         assert!(
             c.pending_server_edits[0].sent.is_some(),
@@ -2688,7 +2692,7 @@ mod tests {
     /// loop's timer wakes it for the deadline while nothing else would.
     #[test]
     fn the_pass_expires_a_due_command_and_the_loop_wakes_for_it() {
-        let ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
         let doc = ws.focused_buffer();
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
         assert_eq!(c.wake_ms(), None, "nothing pending, no server: no timer");
@@ -2707,7 +2711,7 @@ mod tests {
             .deadline = Some(Instant::now());
         let mut status = Status::default();
         let snap = ws.focused().doc.snapshot();
-        c.sync_and_poll(&ws, &Files::new(), &snap, &mut status);
+        c.sync_and_poll(&mut ws, &Files::new(), &snap, &mut status);
         assert!(!c.pending.contains_key(&("fake".to_string(), 7)));
         assert!(
             c.pending.contains_key(&("fake".to_string(), 8)),
@@ -3102,7 +3106,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_request_is_a_task_until_its_reply_or_its_buffer_goes() {
-        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let rev = ws.focused().doc.revision();
         let files = Files::new();
@@ -3148,7 +3152,7 @@ mod tests {
             assert!(std::time::Instant::now() < until, "the reply never came");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        c.end_pass(&ws, &files, &snap, pass, &mut sched);
+        c.end_pass(&mut ws, &files, &snap, pass, &mut sched);
         assert!(c.hover_panel.is_some(), "the reply was dispatched");
         assert_eq!(c.tasks().running().count(), 0);
         assert_eq!(c.tasks().ended(), (1, 0));
@@ -3199,7 +3203,7 @@ mod tests {
     #[cfg(unix)]
     fn pass(
         c: &mut LspCoordinator,
-        ws: &Workspace,
+        ws: &mut Workspace,
         sched: &mut crate::sched::Scheduler,
         status: &mut Status,
     ) {
@@ -3215,7 +3219,7 @@ mod tests {
     #[cfg(unix)]
     fn wake_pass(
         c: &mut LspCoordinator,
-        ws: &Workspace,
+        ws: &mut Workspace,
         sched: &mut crate::sched::Scheduler,
         status: &mut Status,
     ) {
@@ -3236,7 +3240,7 @@ mod tests {
     #[cfg(unix)]
     fn run_without_keys(
         c: &mut LspCoordinator,
-        ws: &Workspace,
+        ws: &mut Workspace,
         sched: &mut crate::sched::Scheduler,
         status: &mut Status,
         done: impl Fn(&LspCoordinator, &crate::sched::Scheduler) -> bool,
@@ -3269,7 +3273,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_killed_server_leaves_no_lane_task_or_pending_request() {
-        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
@@ -3293,7 +3297,7 @@ mod tests {
         );
         assert_eq!((hover, command), (Some(2), Some(3)));
         let mut status = Status::default();
-        pass(&mut c, &ws, &mut sched, &mut status);
+        pass(&mut c, &mut ws, &mut sched, &mut status);
         assert_eq!(
             c.tasks().running().count(),
             2,
@@ -3305,7 +3309,7 @@ mod tests {
         let pid = libc::pid_t::try_from(c.lsp[key].pid()).expect("a pid");
         // SAFETY: SIGKILL to the fake server this test started.
         assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
-        run_without_keys(&mut c, &ws, &mut sched, &mut status, |c, sched| {
+        run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, sched| {
             c.pending.is_empty() && sched.lanes().is_empty()
         });
         assert_eq!(c.tasks().running().count(), 0, "no task is left");
@@ -3326,7 +3330,7 @@ mod tests {
         // A request to the dead server is not sent: no task, no pending entry.
         let hover = c.send(key, "textDocument/hover", json!({}), LspKind::Hover, doc);
         assert_eq!(hover, None);
-        pass(&mut c, &ws, &mut sched, &mut status);
+        pass(&mut c, &mut ws, &mut sched, &mut status);
         assert_eq!(c.tasks().running().count(), 0);
         assert!(c.pending.is_empty());
         assert_eq!(c.tasks().ended(), (0, 2));
@@ -3339,7 +3343,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_reply_written_before_the_exit_is_read_is_delivered() {
-        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let dir = crate::TestDir::new("lsp-last-reply");
         let go = dir.join("go");
@@ -3366,7 +3370,7 @@ mod tests {
         assert_eq!(hover, Some(2));
         std::fs::write(&go, b"").unwrap();
         let mut status = Status::default();
-        run_without_keys(&mut c, &ws, &mut sched, &mut status, |c, sched| {
+        run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, sched| {
             c.pending.is_empty() && sched.lanes().is_empty()
         });
         assert!(c.hover_panel.is_some(), "the last reply was delivered");
@@ -3379,7 +3383,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_server_whose_stdout_stays_open_is_retired_after_the_exit_grace() {
-        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let dir = crate::TestDir::new("lsp-exit-grace");
         let go = dir.join("go");
@@ -3405,7 +3409,7 @@ mod tests {
             c.lsp.get_mut(key).unwrap().check_exit();
         }
         let mut status = Status::default();
-        wake_pass(&mut c, &ws, &mut sched, &mut status);
+        wake_pass(&mut c, &mut ws, &mut sched, &mut status);
         assert_eq!(
             c.pending.len(),
             1,
@@ -3416,7 +3420,7 @@ mod tests {
             "{:?}",
             c.wake_ms()
         );
-        run_without_keys(&mut c, &ws, &mut sched, &mut status, |c, sched| {
+        run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, sched| {
             c.pending.is_empty() && sched.lanes().is_empty()
         });
         assert_eq!(c.tasks().running().count(), 0);
@@ -3430,7 +3434,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_degraded_server_leaves_no_task_or_pending_request() {
-        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
@@ -3466,7 +3470,7 @@ mod tests {
         );
         assert_eq!(c.pending.len(), sent);
         let mut status = Status::default();
-        pass(&mut c, &ws, &mut sched, &mut status);
+        pass(&mut c, &mut ws, &mut sched, &mut status);
         assert_eq!(c.tasks().running().count(), 0);
         assert_eq!(c.tasks().ended(), (0, sent as u64));
         assert!(c.pending.is_empty());
@@ -3738,7 +3742,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_request_to_an_exited_server_says_why_instead_of_its_progress() {
-        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let bytes = ws.focused().doc.bytes().to_vec();
         let mut files = Files::new();
@@ -3755,7 +3759,7 @@ mod tests {
             c.lsp.get_mut(key).unwrap().check_exit();
         }
         let mut status = Status::default();
-        wake_pass(&mut c, &ws, &mut sched, &mut status);
+        wake_pass(&mut c, &mut ws, &mut sched, &mut status);
         assert_eq!(status.text(), "", "a clean exit is not reported");
 
         for (ex, label) in [
@@ -3786,7 +3790,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_crashed_server_is_reported_once_with_its_exit_status() {
-        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-crash"), true);
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
@@ -3794,11 +3798,11 @@ mod tests {
         let mut status = Status::default();
         let lines = crate::log::tests::Capture::run(|| {
             fake_server(&mut c, &mut sched, "exit 3", doc, rev);
-            run_without_keys(&mut c, &ws, &mut sched, &mut status, |c, _| {
+            run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, _| {
                 c.lsp["rust-analyzer"].exit_seen()
             });
             for _ in 0..3 {
-                wake_pass(&mut c, &ws, &mut sched, &mut status);
+                wake_pass(&mut c, &mut ws, &mut sched, &mut status);
             }
         });
         let want = "language server rust-analyzer quit with exit code 3 and signal 0";
@@ -3855,7 +3859,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_initialize_error_is_reported() {
-        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-init"), true);
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
@@ -3874,7 +3878,7 @@ mod tests {
                 "the initialize error was never taken in"
             );
             std::thread::sleep(Duration::from_millis(2));
-            wake_pass(&mut c, &ws, &mut sched, &mut status);
+            wake_pass(&mut c, &mut ws, &mut sched, &mut status);
         }
         assert_eq!(
             status.text(),

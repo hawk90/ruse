@@ -1151,6 +1151,9 @@ features:
     # slice within the 8 ms per-pass budget it shares with the terminals; on Unix the 100 ms LSP tick is
     # gone (kept off Unix and under RUSE_SCHED=tick). Requests in flight are task records (cancelled when
     # their buffer is wiped; $/cancelRequest is slice 4), listed by :checkhealth.
+    # #778 (RFC-0039 slice 4, part): a publishDiagnostics for any buffer open to a server is kept for that
+    # buffer, focused or not; a stored set is anchored in the document's anchor store and follows edits.
+    # Still to come: versionSupport and the version-stamped drop of a Behind publish (#2253, #1014).
     status: planned
     depends_on: [C-LSPHOST, C-WORKSPACE, C-SCHEDULER, C-RENDER]
     summary: >
@@ -1175,6 +1178,7 @@ features:
       - A language server that exits on its own with a non-zero code or a signal other than SIGTERM is reported once with its exit code and signal (code lsp.server_crashed), with no key typed; a clean exit is logged only, and the server is not restarted (#773, RFC-0041 N10).
       - A language server that cannot be started (not installed, not on PATH, not executable) is reported once a session per server (code lsp.spawn_failed) (#773, RFC-0041 N9).
       - TextEdits that insert at one position apply in array order (LSP 3.17 TextEdit), an insert where a replaced range starts landing before the replacement; overlapping ranges refuse that file's whole batch, which is never reported as success. A WorkspaceEdit (rename, code action, applyEdit), format or completion says so in a warning with code lsp.edit_refused, and a server applyEdit is replied applied:false with a failureReason. A completion's auto-import at the completed word's start lands before the word (#774).
+      - Diagnostics a server publishes for a buffer open to it are kept for that buffer whether or not it is focused. Stored diagnostics follow later edits: text inserted above a diagnostic or at its start moves it, text inserted at its end does not widen it, and a diagnostic whose whole range is deleted or replaced is no longer shown. Until the server publishes again, a buffer re-read by :e! shows none (#778).
 
   F-015:
     title: Tree-sitter highlighting

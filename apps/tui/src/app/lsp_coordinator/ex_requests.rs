@@ -67,10 +67,9 @@ impl LspCoordinator {
                 let (line, ch) = lsp::model::byte_to_lsp_pos(snapshot, cursor);
                 // Reconstruct the LSP diagnostics overlapping the cursor so the server offers their
                 // quickfixes (alongside cursor-position assists/refactors).
-                let diags = self.diagnostics.get(&ws.focused_buffer());
+                let diags = self.diagnostics.get(ws.focused_buffer());
                 let ctx: Vec<Value> = diags
-                    .into_iter()
-                    .flatten()
+                    .iter()
                     .filter(|d| d.start <= cursor && cursor <= d.end)
                     .map(|d| {
                         let (sl, sc) = lsp::model::byte_to_lsp_pos(snapshot, d.start);

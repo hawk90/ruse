@@ -74,13 +74,13 @@ impl LspCoordinator {
 
     /// The focused buffer's diagnostics (for the underline + `[E:n W:n]` status count).
     pub(crate) fn diagnostics_for(&self, id: DocumentId) -> &[Diag] {
-        self.diagnostics.get(&id).map_or(&[][..], Vec::as_slice)
+        self.diagnostics.get(id)
     }
 
     /// Set `id`'s diagnostics as a server would publish them (the render tests).
     #[cfg(test)]
     pub(crate) fn set_diagnostics(&mut self, id: DocumentId, diags: Vec<Diag>) {
-        self.diagnostics.insert(id, diags);
+        self.diagnostics.set_fixed(id, diags);
     }
 }
 

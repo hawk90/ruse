@@ -98,7 +98,7 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   reported once a session and nothing else happens (#773). This hard-coded map is the seam a config-driven `language-servers` registry replaces later.
   `path_to_uri` / `uri_to_path` convert between paths and RFC 3986 `file://` URIs (percent-encoded via
   `DEP-PERCENT-ENCODING`; spaces, `%`, `#`, non-ASCII round-trip). Every server-supplied URI is decoded
-  through `uri_to_path`, and diagnostics match the focused buffer by decoded path, not URI string.
+  through `uri_to_path`, and diagnostics match a buffer open to a server by decoded path, not URI string.
   `uri_to_path` accepts only a local file (#1936): the `file` scheme, an empty or exactly `localhost`
   authority, then an absolute path. Any other URI is rejected: a goto or references jump to it reports
   "not a local file", the references picker leaves it out, and a rename, code action or server
@@ -262,25 +262,65 @@ goes. `:untrust` closes every document before the servers are shut down. Hiding 
 nvim (D1). `:e!` (`Replaced { Reload }`) is not a close and reopen: the document keeps its id, and the new
 text reaches the server as a ranged or full `didChange` (D-081, D-085 amendments).
 
-**Ingest.** After the sync phase, the coordinator takes in the clients' messages and stores
-diagnostics whose uri matches the focused buffer. Each server's reader and writer are scheduler lanes
+**Ingest.** After the sync phase, the coordinator takes in the clients' messages and stores the
+diagnostics whose uri matches a buffer open to a server, focused or not (#778). Each server's reader and writer are scheduler lanes
 (RFC-0038 slice 2, D-079): the reader queues each parsed message in a lane bounded by 128 MiB of frame bytes
 (`NeverDrop`: a full lane holds the reader, so a flooding server waits on its own stdout and nothing is
 dropped) and wakes the loop; the pass takes one message per slice within the 8 ms ingest budget it shares
 with the terminals, so async diagnostics render without a keypress and an idle server costs no passes. The
 `RUSE_SCHED=tick` kill-switch and non-Unix targets keep the 100 ms tick and take every queued message in one
 pass. A `publishDiagnostics` is converted on the scheduler's worker pool (#2246, RFC-0038 § The latency
-bound): the slice only matches its URI to the focused buffer and moves its params out; after the ingest the
-pass's newest publish for the buffer is mapped against the buffer's snapshot on the worker, and the loop
+bound): the slice only matches its URI to a buffer and moves its params out; after the ingest the
+pass's newest publish for each buffer is mapped against that buffer's snapshot on the worker, and the loop
 stores the result when it drains the completion queue, only while the buffer is still at that revision
 (D-080 `Exact`; one that moved on is mapped again against the current text, a wiped buffer drops it), and
-only if no newer publish for the buffer came meanwhile. A publish for another file is freed on the worker
-too. The new set therefore paints on the worker's wake, one wake after the pass that read it (up to the
+only if no newer publish for the buffer came meanwhile. A publish for a file that no buffer open to a server
+holds is freed on the worker too. The new set therefore paints on the worker's wake, one wake after the pass that read it (up to the
 33 ms tick on non-Unix targets and under `RUSE_SCHED=tick`), where the inline conversion painted it in the same
 frame. Each request in flight is a scheduler task record (id, method, document, base revision, cancel token),
 ended by its reply and cancelled when its buffer is wiped; `$/cancelRequest` comes with slice 4.
 `:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.
+
+**Stored diagnostics follow edits (#778, RFC-0039 slice 4).** A set is stored when it is `Current`. At that
+point each diagnostic gets two anchors in its document's anchor store (`lsp_coordinator/diag_store.rs`), as
+manual folds do:
+- its start, with `Bias::After`: text typed at the start goes before the diagnostic;
+- its end, with `Bias::Before`: text typed at the end does not widen it.
+
+The next publish for the buffer releases the old set's anchors. The anchor sweep carries the set through
+every later edit at `O(A + E)` (INV-ANCHOR). Before a frame reads the sets, `follow_diagnostics` re-reads
+the range of every set whose document moved: at the start of `ingest_pass`, and before `:diagnostics`
+lists them. A set whose document did not move costs one revision compare. So the underline, the count,
+`:diagnostics` and a code action's `context.diagnostics` name the text the server meant. They do not
+name the bytes that now stand where that text was.
+
+Three rules decide what is dropped:
+- **Text deleted.** A diagnostic whose non-empty range is now empty (its text was deleted or replaced)
+  is dropped, and its anchors are released.
+- **Text replaced.** A diagnostic whose anchors are gone is dropped. `:e!` replaces the anchor store
+  (RFC-0040 R2), so a re-read buffer shows no diagnostics until the server publishes again after the
+  `didChange` ruse sends.
+- **Set dropped while its buffer lives** (`:untrust`). Its anchors are released at the next follow.
+
+The anchoring is checked against nvim 0.13.0, whose diagnostics carry `invalidate = true` extmarks
+(`vim/diagnostic/_store.lua`, `set_position_extmarks`). A headless probe gave the same positions for each
+case above: a line above, text at the start, text at the end, and the range deleted (nvim: the extmark is
+`invalid`, not shown).
+
+Recorded deviations:
+- **Undo.** nvim restores an invalidated extmark when the deletion is undone, so the diagnostic shows
+  again. ruse has released its anchors, so it stays dropped until the next publish. The server publishes
+  for the undone text anyway.
+- **Files no buffer has open.** nvim keeps a publish for a file no buffer holds; `vim.uri_to_bufnr`
+  creates an unloaded buffer for it. ruse keeps diagnostics only for a buffer open to a server. Such a
+  buffer is the one whose text the server is known to hold, synced as #783 describes. A publish for any
+  other file is freed. The workspace-wide list stays on the remaining list (F-014).
+
+Still to come for slice 4:
+- advertising `publishDiagnostics.versionSupport`;
+- dropping a publish whose `version` is behind, which replaces the `Behind` remap above (#2253; the
+  `initialize` capabilities belong with #1014).
 
 ## Determinism boundary (F-022)
 
