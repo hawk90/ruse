@@ -71,7 +71,7 @@ impl Converted {
                     start,
                     end,
                     severity: Severity::from_lsp(d.severity),
-                    message: d.message,
+                    message: d.message.into(),
                 };
                 (diag, range)
             })
@@ -86,6 +86,13 @@ impl Converted {
             d.start = lines.lsp_pos_to_byte(sl, sc);
             d.end = lines.lsp_pos_to_byte(el, ec).max(d.start);
         }
+    }
+
+    /// The heap bytes this holds: its diagnostics, their messages and the published ranges.
+    pub fn heap_bytes(&self) -> usize {
+        self.diags.capacity() * std::mem::size_of::<Diag>()
+            + self.diags.iter().map(|d| d.message.len()).sum::<usize>()
+            + self.ranges.capacity() * std::mem::size_of::<[u32; 4]>()
     }
 
     /// The diagnostics.
@@ -710,7 +717,7 @@ mod tests {
         let diags = conv.diags();
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].severity, Severity::Error);
-        assert_eq!(diags[0].message, "expected `;`");
+        assert_eq!(&*diags[0].message, "expected `;`");
         // line 1 col 13 = end of "    let x = 1" (13 chars) → the byte just past the '1'.
         let line1 = bytes.iter().position(|&c| c == b'\n').unwrap() + 1;
         assert_eq!(diags[0].start, line1 + 13);

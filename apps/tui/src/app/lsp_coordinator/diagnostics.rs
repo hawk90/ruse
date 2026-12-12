@@ -360,7 +360,7 @@ mod tests {
     fn stored(c: &LspCoordinator, ws: &Workspace) -> Vec<(usize, usize, String)> {
         c.diagnostics_for(ws.focused_buffer())
             .iter()
-            .map(|d| (d.start, d.end, d.message.clone()))
+            .map(|d| (d.start, d.end, d.message.to_string()))
             .collect()
     }
 
@@ -618,40 +618,72 @@ mod tests {
         json!({"uri": "file:///a.rs", "diagnostics": diags})
     }
 
-    /// #778: a point diagnostic (an empty range) stays a point and follows edits beside it, and goes when
-    /// the text around it is deleted, as nvim's `invalidate` extmark (widened to one column) does: the
-    /// character it stands before deleted, or its line deleted (`dd`), also at the line's end.
+    /// The focused buffer of a workspace on `text`, with the points `at` published and stored.
+    fn with_points(text: &str, at: &[(u32, u32)]) -> (Workspace, LspCoordinator, Scheduler) {
+        let (_, mut c, mut s) = setup();
+        let mut ws = Workspace::new(text.as_bytes());
+        pass(&mut c, &mut ws, &mut s, vec![points(at)]);
+        c.settle_diagnostics(&mut ws, &mut s);
+        (ws, c, s)
+    }
+
+    /// Delete `from..to` of the focused buffer and follow, as a frame does.
+    fn delete(c: &mut LspCoordinator, ws: &mut Workspace, from: usize, to: usize) {
+        let del = [(BytePos(from), BytePos(to), String::new())];
+        assert!(ws.apply_edits(&del, TransactionOrigin::UserInput));
+        c.follow_diagnostics(ws);
+    }
+
+    fn pt(at: usize) -> (usize, usize, String) {
+        (at, at, "p".to_string())
+    }
+
+    /// #778: a point diagnostic (an empty range) stays a point, is anchored over one character as nvim's
+    /// (widened to one column, the column clamped to the line's last character: `set_position_extmarks`),
+    /// and goes with that character: mid-line the one it stands before, at a non-empty line's end the
+    /// line's last one (where `A` and typing leave it), on an empty line the line break (`dd`).
     #[test]
     fn a_point_diagnostic_goes_with_the_text_around_it() {
-        let (mut ws, mut c, mut s) = setup(); // "aa\nbb\ncc\n"
-                                              // Before "b" (3), at the end of "bb" (5), before "c" (6).
-        pass(
-            &mut c,
-            &mut ws,
-            &mut s,
-            vec![points(&[(1, 0), (1, 2), (2, 0)])],
-        );
-        c.settle_diagnostics(&mut ws, &mut s);
-        let pt = |at: usize| (at, at, "p".to_string());
+        // Before "b" (3), at the end of "bb" (5: over the last "b"), before "c" (6).
+        let (mut ws, mut c, _s) = with_points("aa\nbb\ncc\n", &[(1, 0), (1, 2), (2, 0)]);
         assert_eq!(stored(&c, &ws), [pt(3), pt(5), pt(6)]);
-
-        // Typed beside them: they move with their text and stay points.
-        type_at(&mut c, &mut ws, 3, "x"); // "aa\nxbb\ncc\n"
-        type_at(&mut c, &mut ws, 6, "y"); // "aa\nxbby\ncc\n"
-        assert_eq!(stored(&c, &ws), [pt(4), pt(7), pt(8)]);
         assert_eq!(anchors(&ws), 6);
-
-        // `dd` on "xbby": both points on it go (one before a character, one at the line's end).
-        let dd = [(BytePos(3), BytePos(8), String::new())];
-        assert!(ws.apply_edits(&dd, TransactionOrigin::UserInput));
-        c.follow_diagnostics(&mut ws);
-        assert_eq!(stored(&c, &ws), [pt(3)], "only the one before \"c\" stays");
+        // Typed before the first: it moves with its "b"; so do the others.
+        type_at(&mut c, &mut ws, 3, "x"); // "aa\nxbb\ncc\n"
+        assert_eq!(stored(&c, &ws), [pt(4), pt(6), pt(7)]);
+        // `A` and typing at the line's end: the end point stays over the last "b" (nvim).
+        type_at(&mut c, &mut ws, 6, "y"); // "aa\nxbby\ncc\n"
+        assert_eq!(stored(&c, &ws), [pt(4), pt(6), pt(8)]);
+        // `dd` on "xbby": both points on it go; the one before "c" stays.
+        delete(&mut c, &mut ws, 3, 8); // "aa\ncc\n"
+        assert_eq!(stored(&c, &ws), [pt(3)]);
         assert_eq!(anchors(&ws), 2);
+        // `x` on the "c" it stands before: it goes.
+        delete(&mut c, &mut ws, 3, 4);
+        assert!(stored(&c, &ws).is_empty());
+        assert_eq!(anchors(&ws), 0);
 
-        // `x` on the "c" it stands before: it goes too.
-        let x = [(BytePos(3), BytePos(4), String::new())];
-        assert!(ws.apply_edits(&x, TransactionOrigin::UserInput));
-        c.follow_diagnostics(&mut ws);
+        // `x` on a line's last character drops the point at the line's end.
+        let (mut ws, mut c, _s) = with_points("ab\n", &[(0, 2)]);
+        assert_eq!(stored(&c, &ws), [pt(2)]);
+        delete(&mut c, &mut ws, 1, 2);
+        assert!(stored(&c, &ws).is_empty());
+
+        // A point on an empty line goes with `dd` on it (its line break), not onto the next line.
+        let (mut ws, mut c, _s) = with_points("aa\n\ncc\n", &[(1, 0)]);
+        assert_eq!(stored(&c, &ws), [pt(3)]);
+        delete(&mut c, &mut ws, 3, 4);
+        assert!(stored(&c, &ws).is_empty());
+        // ...also in a `\r\n` text.
+        let (mut ws, mut c, _s) = with_points("aa\r\n\r\ncc\r\n", &[(1, 0)]);
+        assert_eq!(stored(&c, &ws), [pt(4)]);
+        delete(&mut c, &mut ws, 4, 6);
+        assert!(stored(&c, &ws).is_empty());
+
+        // `dd` on a last line with no line break after it: the point at its end goes.
+        let (mut ws, mut c, _s) = with_points("aa\nbb", &[(1, 2)]);
+        assert_eq!(stored(&c, &ws), [pt(5)]);
+        delete(&mut c, &mut ws, 2, 5);
         assert!(stored(&c, &ws).is_empty());
         assert_eq!(anchors(&ws), 0);
     }
@@ -687,7 +719,7 @@ mod tests {
         let of = |c: &LspCoordinator, id| -> Vec<(usize, usize, String)> {
             c.diagnostics_for(id)
                 .iter()
-                .map(|d| (d.start, d.end, d.message.clone()))
+                .map(|d| (d.start, d.end, d.message.to_string()))
                 .collect()
         };
         assert_eq!(of(&c, b), [diag(3, "y")], "kept for the unfocused buffer");

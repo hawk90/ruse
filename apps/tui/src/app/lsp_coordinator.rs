@@ -485,15 +485,10 @@ impl LspCoordinator {
     }
 
     /// The stored diagnostics, for `:checkhealth`'s cache rows (inventory row C6): an entry per buffer, the
-    /// bytes of its diagnostics and their messages, and a rebuild per publish taken in.
+    /// bytes of its diagnostics, their anchors, the publish they came from (ranges) and their messages (shared
+    /// by both, counted once), and a rebuild per publish taken in.
     pub(crate) fn diagnostics_stats(&self) -> crate::cache::CacheStats {
-        let bytes = self
-            .diagnostics
-            .values()
-            .map(|d| {
-                crate::cache::vec_bytes(d) + d.iter().map(|x| x.message.capacity()).sum::<usize>()
-            })
-            .sum();
+        let bytes = self.diagnostics.bytes();
         crate::cache::CacheStats {
             entries: self.diagnostics.len(),
             bytes,

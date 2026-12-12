@@ -10,10 +10,11 @@
 //!
 //! **Dropped.** A diagnostic whose whole (non-empty) range was deleted or replaced is dropped: the text it
 //! described is gone, and the server's next publish says what holds for the new text. A point (an empty
-//! range) is anchored over the character it stands before, as nvim widens it to one column
-//! (`vim/diagnostic/_store.lua`, `set_position_extmarks`), so deleting that character drops it; one at a
-//! line's end has no character, and its anchors are [`AnchorPolicy::Invalidate`]: deleted text around it
-//! (`dd` on its line) drops it, as nvim's `invalidate` extmark is.
+//! range) is anchored over one character, as nvim widens it to one column and clamps the column to the
+//! line's last character (`vim/diagnostic/_store.lua`, `set_position_extmarks`): mid-line, over the character
+//! it stands before; at a non-empty line's end, over the line's last character (shown at its end); on an
+//! empty line, over the line break. Deleting that character (`x`, `dd`) drops it. Only a point at the end
+//! of the text after a line break has nothing to cover: its anchors are [`AnchorPolicy::Invalidate`].
 //!
 //! **Re-read.** `:e!` replaces the anchor store (RFC-0040 R2, D-081): no anchor survives it. As nvim's
 //! `BufRead` handler does, the set is then converted again from the positions the server published, against
@@ -28,13 +29,24 @@ use ruse_core::{
 use crate::lsp::protocol::Converted;
 use crate::lsp::Diag;
 
-/// One stored diagnostic's anchors: its start and end (for a point, the end of the character it stands
-/// before, when there is one: `wide`).
+/// How a stored diagnostic reads back from its anchors.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// A range: dropped when it is empty.
+    Range,
+    /// A point anchored over one character, shown at the start (`at_end`: at the end) of what remains of
+    /// it; dropped when that character is gone.
+    Point { at_end: bool },
+    /// A point with no character to cover (the end of the text after a line break): dropped when deleted
+    /// text surrounds it.
+    Bare,
+}
+
+/// One stored diagnostic's anchors: its start and end.
 #[derive(Clone, Copy)]
 struct Live {
     ids: [AnchorId; 2],
-    point: bool,
-    wide: bool,
+    shape: Shape,
 }
 
 /// One buffer's diagnostics, their anchors and the publish they came from (`source`: `None` for a set a
@@ -68,31 +80,77 @@ fn char_end(bytes: &[u8], at: usize) -> Option<usize> {
     Some(end)
 }
 
+/// The span a point at `at` is anchored over (see the module doc) and its shape.
+fn point_span(bytes: &[u8], at: usize) -> (usize, usize, Shape) {
+    if let Some(end) = char_end(bytes, at) {
+        return (at, end, Shape::Point { at_end: false });
+    }
+    // At a line break or the end of the text: where the line's text ends (before a `\r\n`).
+    let brk = if bytes.get(at) == Some(&b'\n') && at > 0 && bytes[at - 1] == b'\r' {
+        at - 1
+    } else {
+        at
+    };
+    let line_start = bytes[..brk]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1);
+    if brk > line_start {
+        // A non-empty line: its last character.
+        let mut last = brk - 1;
+        while last > line_start && bytes[last] & 0xC0 == 0x80 {
+            last -= 1;
+        }
+        return (last, brk, Shape::Point { at_end: true });
+    }
+    match bytes.get(brk) {
+        // An empty line: its line break.
+        Some(&b) => {
+            let n = if b == b'\r' && bytes.get(brk + 1) == Some(&b'\n') {
+                2
+            } else {
+                1
+            };
+            (brk, brk + n, Shape::Point { at_end: false })
+        }
+        None => (brk, brk, Shape::Bare),
+    }
+}
+
 /// Anchor `diags` (ranges in `doc`'s current text) in `doc`: the diagnostics clamped into the text, and
-/// their anchors.
+/// their anchors. A message is shared, not copied.
 fn anchor(doc: &mut Document, diags: &[Diag]) -> (Vec<Diag>, Vec<Live>) {
     let bytes = doc.bytes();
     let len = bytes.len();
     let mut out = Vec::with_capacity(diags.len());
-    let mut live = Vec::with_capacity(diags.len());
+    let mut shapes = Vec::with_capacity(diags.len());
     let mut specs = Vec::with_capacity(diags.len() * 2);
     for d in diags {
         let start = d.start.min(len);
         let end = d.end.clamp(start, len);
-        let point = start == end;
-        let (anchor_end, policy) = match (point, point.then(|| char_end(bytes, start)).flatten()) {
-            (false, _) => (end, AnchorPolicy::Clamp),
-            (true, Some(e)) => (e, AnchorPolicy::Invalidate),
-            (true, None) => (start, AnchorPolicy::Invalidate),
+        let (a, b, shape) = if start == end {
+            point_span(bytes, start)
+        } else {
+            (start, end, Shape::Range)
         };
-        specs.push((BytePos(start), Bias::After, policy));
-        specs.push((BytePos(anchor_end), Bias::Before, policy));
-        live.push((point, point && anchor_end > start));
+        let policy = if shape == Shape::Bare {
+            AnchorPolicy::Invalidate
+        } else {
+            AnchorPolicy::Clamp
+        };
+        specs.push((BytePos(a), Bias::After, policy));
+        specs.push((BytePos(b), Bias::Before, policy));
+        shapes.push(shape);
+        let shown = match shape {
+            Shape::Point { at_end: true } => b,
+            Shape::Point { at_end: false } | Shape::Bare => a,
+            Shape::Range => start,
+        };
         out.push(Diag {
-            start,
-            end,
+            start: shown,
+            end: if shape == Shape::Range { end } else { shown },
             severity: d.severity,
-            message: d.message.clone(),
+            message: std::sync::Arc::clone(&d.message),
         });
     }
     let ids = doc.create_anchors(specs);
@@ -100,12 +158,8 @@ fn anchor(doc: &mut Document, diags: &[Diag]) -> (Vec<Diag>, Vec<Live>) {
         .as_chunks::<2>()
         .0
         .iter()
-        .zip(live)
-        .map(|(ids, (point, wide))| Live {
-            ids: *ids,
-            point,
-            wide,
-        })
+        .zip(shapes)
+        .map(|(ids, shape)| Live { ids: *ids, shape })
         .collect();
     (out, live)
 }
@@ -147,17 +201,19 @@ impl Set {
             .zip(resolved)
         {
             let (s_at, e_at) = (s.offset.0, e.offset.0);
-            let dropped = if l.point {
-                s.invalidated || e.invalidated || (l.wide && e_at <= s_at)
-            } else {
-                e_at <= s_at
+            let dropped = match l.shape {
+                Shape::Bare => s.invalidated || e.invalidated,
+                Shape::Range | Shape::Point { .. } => e_at <= s_at,
             };
             if dropped {
                 gone.extend(l.ids);
                 continue;
             }
-            d.start = s_at;
-            d.end = if l.point { s_at } else { e_at };
+            (d.start, d.end) = match l.shape {
+                Shape::Range => (s_at, e_at),
+                Shape::Point { at_end: true } => (e_at, e_at),
+                Shape::Point { at_end: false } | Shape::Bare => (s_at, s_at),
+            };
             diags.push(d);
             live.push(l);
         }
@@ -252,9 +308,20 @@ impl DiagStore {
         self.sets.keys()
     }
 
-    /// Every stored set (`:checkhealth`'s cache rows).
-    pub(super) fn values(&self) -> impl Iterator<Item = &Vec<Diag>> + '_ {
-        self.sets.values().map(|s| &s.diags)
+    /// The heap bytes the sets hold: per set its live diagnostics and anchors, and the publish it came from
+    /// (ranges and messages, which the live list shares: counted once).
+    pub(super) fn bytes(&self) -> usize {
+        self.sets
+            .values()
+            .map(|s| {
+                let own = s.diags.capacity() * std::mem::size_of::<Diag>()
+                    + s.live.capacity() * std::mem::size_of::<Live>();
+                own + match &s.source {
+                    Some(c) => c.heap_bytes(),
+                    None => s.diags.iter().map(|d| d.message.len()).sum(),
+                }
+            })
+            .sum()
     }
 
     /// How many buffers hold a set.

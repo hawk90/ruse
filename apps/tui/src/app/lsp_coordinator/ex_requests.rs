@@ -80,7 +80,7 @@ impl LspCoordinator {
                                 "end": {"line": el, "character": ec}
                             },
                             "severity": d.severity.to_lsp(),
-                            "message": d.message,
+                            "message": &*d.message,
                         })
                     })
                     .collect();

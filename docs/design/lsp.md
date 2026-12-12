@@ -295,14 +295,22 @@ lists them, and before `:codeaction` builds its `context.diagnostics`. A set who
 `:diagnostics` and a code action's `context.diagnostics` name the text the server meant. They do not
 name the bytes that now stand where that text was.
 
-A point (an empty range) stays a point. It is anchored over the character it stands before, as nvim widens
-an empty range to one column (`set_position_extmarks`). At a line's end there is no such character; there
-both anchors use `AnchorPolicy::Invalidate`, as nvim's extmarks carry `invalidate = true`.
+A point (an empty range) stays a point. nvim widens an empty range to one column and clamps the column to
+the line's last character (`set_position_extmarks`). ruse anchors a point the same way, over one
+character:
+- **mid-line:** the character it stands before, shown at its start;
+- **at a non-empty line's end:** the line's last character, shown at its end. `A` and typing leave the
+  point over that character, as in nvim;
+- **on an empty line:** the line break (`\n` or `\r\n`);
+- **at the end of the text after a line break:** nothing to cover. Only here do both anchors use
+  `AnchorPolicy::Invalidate`, as nvim's extmarks carry `invalidate = true`.
 
 These rules decide what is dropped:
 - **Text deleted.** A diagnostic whose non-empty range is now empty (its text was deleted or replaced)
-  is dropped, and its anchors are released. A point goes when the character it stands before is deleted,
-  or when deleted text surrounds it (`dd` on its line, also at the line's end).
+  is dropped, and its anchors are released. A point goes when the character it is anchored over is
+  deleted:
+  - `x` on it, or on a line's last character for a point at the line's end;
+  - `dd` on its line, an empty line included, and a last line with no line break after it.
 - **Set dropped while its buffer lives** (`:untrust`). Its anchors are released at the next follow.
 
 **Re-read (`:e!`).** A re-read replaces the anchor store (RFC-0040 R2, D-081), so no anchor survives it.

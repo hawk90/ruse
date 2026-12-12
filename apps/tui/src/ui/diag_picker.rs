@@ -52,7 +52,7 @@ mod diag_picker_tests {
             start,
             end,
             severity,
-            message: message.to_string(),
+            message: message.into(),
         }
     }
 
