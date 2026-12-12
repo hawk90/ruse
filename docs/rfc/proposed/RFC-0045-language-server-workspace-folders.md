@@ -12,9 +12,10 @@ summary: >
   `workspace/workspaceFolders`;
   (2) when a file is opened under a trusted root, its project root is found by a per-kind marker walk (a Cargo
   step that follows Cargo's rule) bounded by the innermost trusted root, and added as a folder when the server
-  supports folder change notifications;
-  (3) library files (Cargo, rustup and Go caches) go to the kind's running server, never start one;
-  (4) `RUSE_LSP_ROOT=cwd` turns both off.
+  supports folder change notifications; in slice 1 only for rust-analyzer, the one kind measured;
+  (3) a document whose URI changes (`:saveas`) is closed and reopened;
+  (4) library files (Cargo, rustup and Go caches) go to the kind's running server, never start one;
+  (5) `RUSE_LSP_ROOT=cwd` returns to today's behaviour except the canonical `rootUri`.
   Revision 3 drops revision 2's server per (kind, root), whose ServerId, slots and cap no measured case needs.
   Open until the maintainer decides Q1-Q2 (D-086).
 audience: [maintainers, contributors, llm-agents]
@@ -35,15 +36,15 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed, revision 3. Revision 2 passed one independent review's design check. Revision 3
-  narrows the scope to the cases the maintainer measured ([§ Changes since review](#changes-since-review)).
+- **Status:** proposed, revision 4. Revision 3 narrowed the scope to the cases the maintainer measured;
+  revision 4 answers its review ([§ Changes since review](#changes-since-review)).
   D-086 is open until the maintainer decides Q1-Q2.
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-13
 - **Decision link:** [D-086](../../../spec/DECISIONS.md) (open).
 - **Issues:**
-  - Closes #2006 for servers that support folder changes (slice 1). The per-root server and the per-root
-    revoke stay with #1010.
+  - Fixes #2006's case for rust-analyzer (slice 1), the one kind measured. #2006 stays open for the other
+    kinds until a probe enables their adds (R1); the per-root server and the per-root revoke stay with #1010.
   - Closes #2313 for the working directory and detected roots (slice 1).
   - Unblocks nothing and blocks nothing in #963: restart state stays keyed per kind.
 
@@ -64,10 +65,11 @@ So this RFC keeps one server per kind and teaches it the project roots of the fi
   by the innermost trusted root holding the file, and its Cargo step follows Cargo's own rule. If no announced
   folder equals that root, and the server declared `workspace.workspaceFolders.supported` and
   `changeNotifications`, the root is added with `didChangeWorkspaceFolders`. Folders are never removed during
-  the session.
+  the session. In slice 1 the adds are on for rust-analyzer only, the one kind measured; every kind gets the
+  declaration and the first folder.
 - A library file (Cargo registry and git caches, rustup toolchains and the sysroot, GOMODCACHE, GOROOT) goes to
   the kind's running server without a walk and never starts a server.
-- `RUSE_LSP_ROOT=cwd` turns the folder adds and the library routing off.
+- `RUSE_LSP_ROOT=cwd` returns to today's behaviour except the canonical `rootUri` (#2313's fix stays); with no folder capability declared, `workspace/workspaceFolders` is answered `null` as today.
 
 This diverges from nvim on purpose. nvim-lspconfig's per-root `root_dir` starts a new client per root, and
 nvim adds workspace folders only on an explicit `add_workspace_folder`. ruse adds them automatically to one
@@ -84,8 +86,11 @@ dependencies twice.
   (`lsp/protocol.rs:104-116`). No `workspaceFolders` are sent and the capability is not declared.
 - **One server per kind.** `server_for_ext` (`lsp/mod.rs:29-50`) returns the kind key; `lsp_tried` tries each
   kind once a session (`sync_poll.rs:400`).
-- **Server requests get `null`.** `LspClient::poll` answers every server request it does not handle with a
-  `null` result (`lsp/client.rs:494`). For `workspace/workspaceFolders`, `null` means "no folder is open".
+- **Server requests get `null`.** `LspClient::take_one` answers every server request it does not handle with
+  a `null` result (`lsp/client.rs:494`). In LSP 3.17, `null` for `workspace/workspaceFolders` means a single
+  file is open (no workspace); `[]` means a workspace is open with no folders.
+- **An open document never moves.** `sync_focused` returns early once the buffer's `LspDoc` is open to the
+  client (`sync_poll.rs:407-414`), so after `:saveas` the server keeps the old URI.
 - **The server's capabilities are read once.** `InitResponse` sets the sync kind from them
   (`lsp/client.rs:502-505`); nothing else is kept.
 - **Document URIs are canonical.** `sync_focused` builds the `didOpen` URI from `std::fs::canonicalize`
@@ -128,9 +133,9 @@ goto gets nothing. Both are fixable without a second process.
 ### The maintainer's probe (2026-12-13)
 
 rust-analyzer stable (`rust-analyzer 1.99.0`, the stable toolchain), one server, `rootUri` = the working
-directory, `checkOnSave`, build scripts and proc-macros off, URIs from `realpath`. Scripts:
-`/private/tmp/claude-501/s/666585413793/scratchpad/ra-probe/probe.py` (plain) and `probeW.py` (with folders);
-the test crates are deleted.
+directory, `checkOnSave`, build scripts and proc-macros off, URIs from `realpath`. The probe scripts
+(`probe.py`, plain; `probeW.py`, with folders) were ephemeral, run from a session scratch directory, and are
+not kept; the test crates are deleted. § Appendix describes what they did.
 
 | Case | Layout and setup | Diagnostics | Hover | Definition |
 | --- | --- | --- | --- | --- |
@@ -176,8 +181,10 @@ revoke (§ Re-evaluation conditions).
 
 ### (b) One server per kind, project roots added as folders (recommended)
 
-Fixes A with no new process. A0 and B are unchanged in effect: their root either equals the working directory
-or is a folder rust-analyzer already finds. A server that does not support folder changes is unchanged.
+Fixes A with no new process. B is unchanged (its root is the working directory). A0 gets a needless add for a
+crate rust-analyzer already loaded; slice 1's smoke run must show it causes no reload or flicker (criterion 2).
+A server that does not support folder changes, and every kind other than rust-analyzer in slice 1, is
+unchanged apart from the declaration and the first folder.
 
 ### (c) The status quo plus a notice (rejected)
 
@@ -200,7 +207,7 @@ Adopt (b) with R1-R4. Drop (a) to #1010's design space; reject (c).
   and definition. Behind the scenes, ruse told rust-analyzer about `services/api` as a workspace folder.
 - A goto into a dependency (`~/.cargo/registry/...`) opens a buffer that hover and definition work in (Q1).
 - `:checkhealth` lists each server's workspace folders. A server that does not support folder changes says so.
-- `RUSE_LSP_ROOT=cwd` returns to today's behaviour.
+- `RUSE_LSP_ROOT=cwd` returns to today's behaviour except the canonical `rootUri` (#2313's fix stays); with no folder capability declared, `workspace/workspaceFolders` is answered `null` as today.
 
 ## Reference-level explanation
 
@@ -208,27 +215,40 @@ Adopt (b) with R1-R4. Drop (a) to #1010's design space; reject (c).
 
 ### R1. Folders on the one server (slice 1)
 
-- **`initialize`:** `rootUri` and `workspaceFolders: [{uri, name}]` are both built from the **canonical**
-  working directory, the form document URIs already use. The client declares
-  `workspace.workspaceFolders: true`. This closes #2313 for the working directory: a symlinked one no longer
-  splits the root from its files.
+- **`initialize`:** `rootUri` is built from the **canonical** working directory, the form document URIs
+  already use; this closes #2313 for the working directory. `workspaceFolders` holds that folder and, for a
+  kind with adds on, the project root of the file that triggers the spawn when it differs (as nvim sends the
+  root in `initialize`), so the first file needs no held add. The client declares
+  `workspace.workspaceFolders: true`. The process runs with `current_dir(LspCoordinator.cwd)`, not whatever
+  the process directory is after a `:cd`.
+- **The folder list lives on `LspClient`.** It is per kind, so it belongs to the client; the coordinator only
+  appends to it. It is deduplicated and ordered, compared by canonical path, and nothing is removed during the
+  session (removal when a folder's last buffer closes is a later change).
 - **Capability:** the client keeps whether the server declared `workspace.workspaceFolders.supported` and
-  `changeNotifications` (`true` or a registration id string) from the `initialize` result, beside the sync kind.
-- **The folder list** lives on the coordinator per kind: a deduplicated, ordered list of canonical roots,
-  starting with the working directory. Folders compare by canonical path. Nothing is removed during the
-  session; removal when a folder's last buffer closes is a later change.
-- **Adding a folder:** when a buffer is first handed to the server (`sync_focused`, after the trust check) and
-  the server supports changes, R2 finds its root. If no folder in the list equals it, the root is appended and
-  `workspace/didChangeWorkspaceFolders` (`added: [root]`, `removed: []`) is sent **before** the buffer's
-  `didOpen`, the order measured in A + folder. Before `initialize` answers, the add is held in the client's
-  held queue ahead of the `didOpen` it precedes, and flushed in order when the capability is known; a server
-  that turns out not to support changes gets nothing (the held add is dropped).
-- **`workspace/workspaceFolders`** is answered with the current list, not `null`.
-- **`:untrust`** stops every server as today (#2005) and clears the lists; `:trust` starts with the working
-  directory again, and folders are re-added as buffers are handed over.
-- **A buffer already open when its root changes** (a `:saveas` elsewhere) gets its new root added on its next
-  hand-over; R1 does not move or close documents. `:cd` rewrites buffer paths to relative ones
-  (`app/ex_more.rs:179-210`), and R2 canonicalizes, so `:cd` adds nothing.
+  `changeNotifications` (`true` or a registration id string) in its `initialize` result, beside the sync kind.
+  A later dynamic `client/registerCapability` for `workspace/didChangeWorkspaceFolders` is not honoured: such
+  a server gets no adds (the client registers nothing today).
+- **Adds, rust-analyzer only in slice 1.** For the other kinds R2 is not run and nothing is added. A kind's
+  adds are enabled only after a probe shows its failing case and shows the add fixes it. The review named two
+  risks for the others: a pyright repository with `scripts/requirements.txt` would announce `scripts/` with
+  settings unlike the repository's, and a nested `.git` or `.clang-format` would announce a directory that is
+  not a project.
+- **Adding a folder:** when a buffer is handed to a server with adds on and change support, R2 finds its root.
+  If no folder in the list equals it, the root is appended and `workspace/didChangeWorkspaceFolders`
+  (`added: [root]`, `removed: []`) is sent **before** the buffer's `didOpen`, the order measured in A + folder.
+  A later file opened before `initialize` answers has its add held as its own `Held::Folder` item, ahead of
+  the `didOpen` it precedes, and flushed in order when the capability is known; a server without change
+  support gets nothing (the held add is dropped). Its own variant keeps `did_close`'s `retain` over
+  `Held::Text` (`lsp/client.rs:373`) from dropping it.
+- **`workspace/workspaceFolders`** is answered by the client, in `take_one`, with its list, not `null`.
+- **A buffer whose URI changes.** On each sync the coordinator compares the `LspDoc`'s (kind, URI) with the
+  pair the buffer maps to now, before the early return at `sync_poll.rs:407-414`. If the URI changed (a
+  `:saveas`), it sends `didClose` for the old URI and then `didOpen` for the new one, and runs R2 for the new
+  path first, so a new root is added before the `didOpen`. This fixes `:saveas` for every kind, within one
+  project as well. `:cd` rewrites buffer paths to relative ones (`app/ex_more.rs:179-210`); R2 and the URI
+  canonicalize, so `:cd` changes neither and sends nothing.
+- **`:untrust`** stops every server as today (#2005), and its list goes with it; `:trust` starts with the
+  working directory again, and folders are re-added as buffers are handed over.
 - **Logs:** `lsp.folder_added` (debug) with the kind, the marker group that matched, and the root as
   `log::path_id`, never a path.
 
@@ -250,6 +270,11 @@ same walk where the files are (INV-REMOTE-FIRST's seam, D-039):
 holds the file (the working directory counts while the session is trusted), so no folder is announced outside
 what the user trusted (INV-TRUST-1). With no marker, the root is that bound; for a file under the working
 directory that is the working directory, already a folder, so nothing is sent.
+
+Edge case: a trusted root listed inside the working directory that is itself a Cargo workspace member (say
+`repo/crates/a` listed, with `repo` the working directory) bounds the walk there, so the member is announced
+as its own folder although rust-analyzer already loaded it from `repo`. That is the A0 case; the smoke run
+covers it.
 
 **Markers.** Ordered groups per kind; within a group the nearest directory wins; the first group with a hit
 decides. The lists are nvim-lspconfig's; ruse makes a kind's project markers one equal-priority group.
@@ -286,7 +311,7 @@ manifest, so the root is the working directory and nothing is sent; rust-analyze
 
 **Cost.** A walk is a few `stat`s per ancestor (at most depth × markers, about 80 for a ten-deep path) and one
 or two small manifest reads, once per buffer, cached beside the buffer's `file_trust` entry and cleared with it.
-It runs only for a server that supports folder changes.
+It runs only for a kind with adds on (rust-analyzer in slice 1) whose server supports folder changes.
 
 ### R3. Library files (slice 2)
 
@@ -298,13 +323,15 @@ running server, if there is one; otherwise it is not served.
 | rust-analyzer | `$CARGO_HOME/registry`, `$CARGO_HOME/git` (default `~/.cargo`); `$RUSTUP_HOME/toolchains` (default `~/.rustup`), which holds the sysroot sources |
 | gopls | `$GOMODCACHE` (default `$GOPATH/pkg/mod`, `$GOPATH` default `~/go`); `$GOROOT` when set |
 
-Today such a file lies outside every trusted root, unless one holds the cache (a trusted `~`, for example), and is refused by #1933's filter. Whether a library file may
-pass that filter is Q1.
+The locations are read from ruse's own environment at startup and canonicalized; a file matches by its
+canonical path having one as a prefix. Today such a file lies outside every trusted root, unless one holds the
+cache (a trusted `~`, for example), and is refused by #1933's filter. Whether a library file may pass that
+filter is Q1.
 
 ### R4. Kill-switch (slice 1)
 
-`RUSE_LSP_ROOT=cwd` sends `initialize` as today apart from the canonical `rootUri` (no `workspaceFolders`, no
-capability), adds no folders and routes no library files. It follows `RUSE_LSP_SYNC=full` (D-085), and
+`RUSE_LSP_ROOT=cwd` returns to today's behaviour except the canonical `rootUri` (#2313's fix stays); with no folder capability declared, `workspace/workspaceFolders` is answered `null` as today. It sends no `workspaceFolders`, adds no folders and routes no library
+files; the (kind, URI) check and the process working directory are not affected. It follows `RUSE_LSP_SYNC=full` (D-085), and
 `:checkhealth` names it while it is set. It stays until a per-server config key replaces it.
 
 ### #963
@@ -353,7 +380,7 @@ blocks #963; #963's own comment about request-id collisions across a restart is 
 
 - No persisted state; `workspaceFolders` and `didChangeWorkspaceFolders` are standard LSP.
 - Behaviour changes in slice 1: the canonical `rootUri` (a fix for a symlinked working directory, #2313); the
-  folder capability and the first folder; folder adds for nested or outside project roots.
+  folder capability and the first folder; folder adds for nested or outside project roots (rust-analyzer only); the close and reopen of a document whose URI changed; the server process directory pinned to `LspCoordinator.cwd`.
 - Text updates: `spec/PRD.yaml` F-014 (one process per server, plus project folders); `docs/design/lsp.md`
   (a "Workspace folders" section, the trust-gate paragraph); `docs/design/health-check.md` (folder rows);
   `spec/dependencies.yaml:40` DEP-TOML (`purpose` and `exit_strategy` widen to `Cargo.toml` parsing). D-058 is
@@ -404,7 +431,9 @@ blocks #963; #963's own comment about request-id collisions across a restart is 
 
 ## Risks
 
-- A folder naming a crate the server already found (A0) is inferred harmless; the smoke run checks it.
+- A folder naming a crate the server already found (A0) is inferred harmless; the smoke run checks that it
+  causes no reload or flicker, not only the end state. If it does, slice 1 adds only roots rust-analyzer
+  would not discover (two or more levels below a folder) and says so.
 - Servers other than rust-analyzer were not probed for folder support; for those without it nothing changes.
 
 ## Re-evaluation conditions
@@ -419,7 +448,7 @@ blocks #963; #963's own comment about request-id collisions across a restart is 
 
 | # | Issue | Milestone | Content | Acceptance and tests | Spec, doc and DR updates |
 | --- | --- | --- | --- | --- | --- |
-| 1 | #2006 | v0.2.14 | R1, R2, R4: canonical `rootUri` and first folder, the capability declared and the server's read, `workspace/workspaceFolders` answered, the walk with its probe, marker table and Cargo step, folder adds before `didOpen` (held before `initialize`), the kill-switch | **Walk unit tests on a fake probe:** each kind's groups and order; nearest within a group; `.git` as a directory and a file; a marker above the bound ignored; fallback to the bound; Cargo: a member gets its workspace root, the first non-excluding ancestor wins, `members` unchecked, `exclude` as a path prefix, a literal member overriding it, an implicit member, `package.workspace`, a bad or oversized manifest. **Coordinator tests with a fake server:** `initialize` carries the canonical `rootUri` and folder under a symlinked working directory (#2313); a file in a nested project (case A) sends one `didChangeWorkspaceFolders` before its `didOpen`; a second file of the same project sends none; a file whose root is the working directory sends none; a server without `changeNotifications` gets no add; an add before `initialize` answers is held and sent in order; `workspace/workspaceFolders` returns the list; `:cd` sends nothing; `:untrust`/`:trust` resets the list; `RUSE_LSP_ROOT=cwd` sends no folders. **Smoke** (ignored, like `live_lsp_pipeline`): rust-analyzer on cases A and A0 | PRD F-014; `lsp.md`; `health-check.md`; `spec/dependencies.yaml:40` (DEP-TOML); D-086 rollout. DR: XPLAT-002 (canonical comparison of roots and folders) |
+| 1 | #2006 | v0.2.14 | R1, R2, R4: canonical `rootUri`; `workspaceFolders` in `initialize` (the working directory, plus the spawning file's root for rust-analyzer); the capability declared and the server's read; the folder list on `LspClient` and `workspace/workspaceFolders` answered by `take_one`; process cwd = `LspCoordinator.cwd`; the walk with its probe, marker table and Cargo step; **folder adds for rust-analyzer only**, before `didOpen`, with `Held::Folder` before `initialize`; the (kind, URI) check with `didClose`/`didOpen` on a changed URI; the kill-switch | **Walk unit tests on a fake probe:** each kind's groups and order; nearest within a group; `.git` as a directory and a file; a marker above the bound ignored; fallback to the bound; Cargo: a member gets its workspace root, the first non-excluding ancestor wins, `members` unchecked, `exclude` as a path prefix, a literal member overriding it, an implicit member, `package.workspace`, a bad or oversized manifest. **Coordinator tests with a fake server:** `initialize` carries the canonical `rootUri` and folder under a symlinked working directory (#2313); a spawn triggered by a case-A file puts its root in `initialize`; a later case-A file sends one `didChangeWorkspaceFolders` before its `didOpen`; a second file of the same project sends none; a file whose root is the working directory sends none; a pyright or clangd server with change support gets no add; a server without `changeNotifications` gets no add; an add before `initialize` answers is held as `Held::Folder`, survives a `didClose` of another document, and is sent in order; `workspace/workspaceFolders` returns the list (and `null` under the kill-switch); `:saveas` sends `didClose` then `didOpen` with the new URI, adding a new root first; `:cd` sends nothing; `:untrust`/`:trust` resets the list; `RUSE_LSP_ROOT=cwd` sends no folders. **Smoke** (ignored, like `live_lsp_pipeline`): rust-analyzer on case A (diagnostics, hover, definition), and on A0, where the needless add must cause no workspace reload and no diagnostics flicker (no new `$/progress` reload cycle, and no publish that clears the file's diagnostics after they first arrive), not only the right end state | PRD F-014; `lsp.md`; `health-check.md`; `spec/dependencies.yaml:40` (DEP-TOML); D-086 rollout. DR: XPLAT-002 (canonical comparison of roots and folders) |
 | 2 | filed at acceptance | v0.2.14 | R3: library locations per kind; routing to the running server; the trust-filter rule per Q1 | A registry, toolchain and GOMODCACHE file reaches the running server and starts none; with no server running, it is not served; a library file is not walked and adds no folder; under `RUSE_LSP_ROOT=cwd` it is refused as today | `lsp.md` (trust gate); `config-schema.yaml` `workspace.trusted_roots` description if Q1 is accepted. DR: TRUST-002 notes |
 
 ## Open questions
@@ -437,9 +466,27 @@ Each was checked against the code as a case users hit.
    the cwd-rooted server (`file_trusted`, `lsp_coordinator.rs:531-541`) with the wrong project model.
    *Recommendation:* yes, the same rule as inside the working directory. The root is trusted, and the server
    already receives the file. The cost is that #1010's per-root revoke cannot take one folder's running code
-   back without stopping the server; until #1010, `:untrust` stops everything anyway.
+   back without stopping the server; until #1010, `:untrust` stops everything anyway. Rejecting it means adds
+   happen only for files under the working directory, and #2006 stays as reported.
 
 ## Changes since review
+
+### Revision 4 (review of revision 3: NOT READY, 4 required changes; design confirmed)
+
+1. **Adds for rust-analyzer only in slice 1.** Every kind gets the declaration and the first folder; another
+   kind's adds wait for a probe of its failing case (the pyright `scripts/requirements.txt` and nested
+   `.git`/`.clang-format` risks). The A0 smoke check covers reload and flicker.
+2. **`:saveas`:** revision 3's text was wrong against `sync_poll.rs:407-414`. The (kind, URI) check on each
+   sync is back, closing and reopening on a changed URI and walking the new path.
+3. **The folder list lives on `LspClient`,** answered in `take_one` (`client.rs:494`); LSP 3.17's `null` and
+   `[]` are stated; the held add has its own `Held::Folder` variant, which `did_close`'s `retain`
+   (`client.rs:373`) does not drop.
+4. **One kill-switch wording** everywhere.
+
+Recommended changes, all taken: the first file's root goes in `initialize.workspaceFolders`; process cwd is
+`LspCoordinator.cwd`; dynamic registration for folder changes is not honoured; the probe scripts are said to be
+ephemeral; #2006 stays open for the other kinds; the nested-trusted-root member edge case; the Q2 rejection
+consequence; Q1's locations from ruse's environment, compared as canonical prefixes.
 
 ### Revision 3 (maintainer measurements; scope narrowed)
 
@@ -476,7 +523,7 @@ See D-086 in `spec/DECISIONS.md`; it is open until accepted.
 
 ## Appendix: the probes
 
-- **Revision 3 (the maintainer's):** `probe.py` starts rust-analyzer in the given root with `checkOnSave`,
+- **Revision 3 (the maintainer's; ephemeral, not kept):** `probe.py` starts rust-analyzer in the given root with `checkOnSave`,
   build scripts and proc-macros off, sends `initialize`, `initialized` and `didOpen` (URIs from `realpath`),
   answers server requests with `null`, waits for progress to end, and records diagnostics, hover and
   definition. `probeW.py` adds `workspaceFolders=[root]` and the client capability to `initialize`, and sends
