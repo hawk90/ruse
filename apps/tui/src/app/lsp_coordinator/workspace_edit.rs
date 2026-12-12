@@ -34,6 +34,26 @@ pub(super) fn to_byte_edits(
 /// Status shown when a server `workspace/applyEdit` arrives with no user-triggered command pending (#1937).
 pub(super) const UNSOLICITED_EDIT: &str = "declined a server edit: no command you ran is pending";
 
+/// The `failureReason` of a server `workspace/applyEdit` declined as unsolicited (#1937).
+pub(super) const UNSOLICITED_REASON: &str = "no user-triggered command is pending";
+
+/// Status shown when a solicited server `workspace/applyEdit` names no document version and the buffer
+/// its command was run in changed since (D-080 `Exact`, #2256), with code `lsp.edit_stale`.
+pub(super) const STALE_SERVER_EDIT: &str =
+    "declined a server edit: the buffer changed since the command was run; run it again";
+
+/// The `failureReason` of a server `workspace/applyEdit` declined as stale (#2256).
+pub(super) const STALE_REASON: &str =
+    "the document changed since the command was sent, and the edit names no version";
+
+/// Whether a `WorkspaceEdit` has an entry that names no document version (the `changes` map, a null
+/// version, or one below 1, which `version_matches` leaves unchecked): such an entry has no check of its
+/// own against the text it was computed for (#2256).
+pub(super) fn names_no_version(edit: &[lsp::protocol::FileEdit]) -> bool {
+    edit.iter()
+        .any(|(doc, _)| doc.version.is_none_or(|v| v < 1))
+}
+
 /// What [`apply_workspace_edit`] did: files edited and edits applied, and the files skipped for each
 /// cause — a URI that does not name a local file (#1936), a versioned entry whose document changed since
 /// the edit was computed (#1927), or a file outside every trusted root (#1937).
@@ -108,12 +128,13 @@ pub(super) fn report_workspace_edit(verb: &str, done: &EditOutcome, status: &mut
     }
 }
 
-/// The reply to a server `workspace/applyEdit`: `None` for one declined as unsolicited, else what applying
-/// it did. `applied` is true only when no entry was skipped; otherwise `failureReason` says why.
-pub(super) fn server_edit_reply(done: Option<&EditOutcome>) -> Value {
+/// The reply to a server `workspace/applyEdit`: `Err(reason)` for one declined whole (unsolicited, or
+/// stale), else what applying it did. `applied` is true only when no entry was skipped; otherwise
+/// `failureReason` says why.
+pub(super) fn server_edit_reply(done: Result<&EditOutcome, &str>) -> Value {
     let reason = match done {
-        None => Some("no user-triggered command is pending".to_string()),
-        Some(d) => d.failure_reason(),
+        Err(reason) => Some(reason.to_string()),
+        Ok(d) => d.failure_reason(),
     };
     match reason {
         None => serde_json::json!({ "applied": true }),

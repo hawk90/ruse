@@ -304,20 +304,42 @@ version and is not checked, as in nvim.
   fired ONLY for a user-selected action (never auto). The edit scope is below.
 - **Server edit scope (#1937):** the client advertises `workspace.applyEdit: true` and applies a server
   `workspace/applyEdit` only when it answers a user action: an `executeCommand` the user triggered (a
-  selected code action) is still pending on that server. Whether one is pending is taken per client BEFORE
-  that poll's responses are dispatched, so an edit arriving in the same poll as the command's reply still
-  counts; once the command's reply — a result or an error (`Polled.errors`, which retires the request and
-  reports a failed command) — is dispatched, an applyEdit in a later poll no longer counts. **Deadline
+  selected code action) has its window open on that server. **The window (#2249)** is per command and
+  per client, kept on the coordinator across passes (`LspCoordinator::solicits`): it opens when the command
+  is sent and outlives the command's reply, because a server may send the edit after its reply and the
+  ingest budget (8 ms a pass, RFC-0038) may end a pass between the two. An edit answers the oldest open
+  window of its server. A window closes after the poll in which both its reply (a result) has come and an
+  edit has been taken in, in either order; after the poll that took an error reply (`Polled.errors`, which
+  retires the request and reports a failed command: a failed command solicits nothing more); when its
+  server is retired; or at the command's deadline. Closing after the poll keeps an edit that arrives in the
+  same poll as an error reply (the drain-all ingest loses their order) answering the user. A command
+  answered with no edit therefore keeps its window, for one edit, until its deadline. **Deadline
   (#2010):** a pending `executeCommand` is also retired, unanswered, 120 s after it was sent
   (`EXECUTE_COMMAND_DEADLINE`, unmeasured, RFC-0038's budget table; `LspKind::deadline` declares it per
-  kind, and only this kind has one): each pass, before it takes the commands that solicit an edit, retires
+  kind, and only this kind has one): each pass, before its ingest, retires
   the due ones (`LspCoordinator::expire`, `sync_poll.rs`), cancels their tasks (`sched.task.cancelled`,
   reason `deadline`) and shows `command timed out: no reply from <server> in 120 s; a later edit from it is
-  declined` as an error with code `lsp.request_timeout` (D-082, RFC-0041). A command of a server whose
+  declined` as an error with code `lsp.request_timeout` (D-082, RFC-0041); a window whose command was
+  answered closes at the same deadline, silently. A command of a server whose
   ingest lane still holds messages is not retired: its reply or edit may be queued there, arrived in time
   but unread (the shared ingest budget, a blocked or stopped loop); it expires in the first pass that finds
   the lane empty. An applyEdit taken in after that is unsolicited and declined; a late reply finds no
-  pending entry and is dropped. The deadline lives on `Pending`, read from `Instant::now()` (passed in, so
+  pending entry and is dropped. **Freshness (#2256, D-080):** a solicited edit is stamped with its
+  command's origin — the document the command was run in and the revision its server had then — and an
+  edit with any entry that names no version (the `changes` map, a null version, or one below 1) is judged
+  whole by that stamp under `Exact` (RFC-0039's solicited `applyEdit` row; the consumer
+  `lsp.execute_command`): once that buffer changed (or was wiped) the edit is declined whole, the server
+  is replied `{applied: false, failureReason: "the document changed since the command was sent, and the
+  edit names no version"}`, and the user is shown `declined a server edit: the buffer changed since the
+  command was run; run it again` as a warning with code `lsp.edit_stale`. An edit whose entries are all
+  versioned is judged per entry by its version (#1927), so an edit the server computed after the user's
+  later changes still applies. A code action with an inline edit and a command syncs the inline edit to
+  the server before it sends the command (as nvim's `Client:request` flushes pending changes), so the
+  command is computed against, and stamped with, the text the user sees. **Divergence from nvim 0.13.0 and
+  Helix:** both apply an unversioned server edit to the buffer as it is when it arrives (nvim
+  `util.apply_text_document_edit` checks only a non-null version; Helix's `apply_text_edits` checks only
+  `Some(version)`), so an edit computed against older text lands at stale positions; ruse declines it and
+  the user reruns the action. The deadline lives on `Pending`, read from `Instant::now()` (passed in, so
   tests give the time), not on the task record with an injected clock as `scheduler.md` sketches. The loop's timer (`wake_ms`) includes the nearest
   deadline, so the report shows while the editor is idle. The server is not told (`$/cancelRequest` comes
   with RFC-0038 slice 4, #1021); the other kinds' deadlines stay open

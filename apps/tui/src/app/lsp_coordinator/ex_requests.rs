@@ -161,6 +161,14 @@ impl LspCoordinator {
         }
         if let Some((command, arguments)) = &action.command {
             if let Some((key_s, _uri)) = self.focused_server(ws, files) {
+                // The server is sent the action's inline edit before the command (nvim flushes its
+                // pending changes before every request), so the command and the edit it causes are
+                // computed against the text the user sees, and the command is stamped with it (#2256).
+                let id = ws.focused_buffer();
+                if let (false, Some(bf)) = (action.edit.is_empty(), files.get(&id)) {
+                    let eol = bf.fmt.final_newline;
+                    self.sync_doc(id, &ws.focused().doc.snapshot(), eol);
+                }
                 self.send(
                     key_s,
                     "workspace/executeCommand",
