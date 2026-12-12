@@ -286,25 +286,25 @@ benches:
                                     # 1_yes_tick 18.0-39.1 / 19.6-19.8 ms, 3_yes_tick 53-66 / 58-75 ms
                                     # (50x200 / 100x400). The p99 past 16 ms was the pass
                                     # structure (a key waited the rest of a pass plus a whole pass), not #2205's.
-                                    # ALL VALUES BELOW ARE PRE-#2237 (waker p99 18.0-19.8 ms). #2237 (D-079
-                                    # amended: ready input ends the ingest; one step after a typed key) is
-                                    # implemented but NOT re-measured here: the machine's load was 25-220
-                                    # throughout. The re-measure with both rules is pending under #2237, which
-                                    # stays open until it lands (the prototype measured p99 2.5-10 ms, RFC-0038
-                                    # § Amendments). `ruse bench --check` warns only on a case slower than these.
+                                    # With #2237 (D-079 amended: ready input ends the ingest; one step after
+                                    # a typed key), bench profile, 2026-12-12, on d161ad96, 3 runs (load 7-22, no other ruse
+                                    # work running). Each value below is the highest p99 of the 3 runs; p99 spread: 0_yes 1.7-2.6 /
+                                    # 2.3-2.7 ms, 1_yes 2.3-2.5 / 4.1-4.4 ms, 3_yes 2.4-2.5 / 4.2-4.4 ms (50x200 / 100x400); max
+                                    # over every waker case 11.8 ms. Before #2237 the waker p99 was 18.0-19.8 ms. `ruse bench
+                                    # --check` warns only on a case slower than these.
                                     # `_tick` is the RUSE_SCHED=tick kill-switch. The terminals were left
                                     # through Terminal-Normal, so each frame also refreshes their 10,000-line
                                     # snapshot: with 'scrollback' 1, 1_yes_tick/50x200 p99 was 16.6 ms, not 48.
-    sched_latency/0_yes/50x200: "1.09 ms"
-    sched_latency/1_yes/50x200: "18.0 ms"
-    sched_latency/3_yes/50x200: "18.1 ms"
-    sched_latency/1_yes_tick/50x200: "57.4 ms"
-    sched_latency/3_yes_tick/50x200: "173 ms"
-    sched_latency/0_yes/100x400: "7.68 ms"
-    sched_latency/1_yes/100x400: "19.7 ms"
-    sched_latency/3_yes/100x400: "19.8 ms"
-    sched_latency/1_yes_tick/100x400: "86.6 ms"
-    sched_latency/3_yes_tick/100x400: "135 ms"
+    sched_latency/0_yes/50x200: "2.61 ms"
+    sched_latency/1_yes/50x200: "2.50 ms"
+    sched_latency/3_yes/50x200: "2.46 ms"
+    sched_latency/1_yes_tick/50x200: "18.3 ms"
+    sched_latency/3_yes_tick/50x200: "53.9 ms"
+    sched_latency/0_yes/100x400: "2.72 ms"
+    sched_latency/1_yes/100x400: "4.35 ms"
+    sched_latency/3_yes/100x400: "4.39 ms"
+    sched_latency/1_yes_tick/100x400: "20.2 ms"
+    sched_latency/3_yes_tick/100x400: "53.1 ms"
   large_edit:                       # #2183 (RFC-0042 slice 1) one edit key on a large buffer through the
                                     # headless key path (frame work before every key): 80-byte lines, cursor
                                     # mid-file, 100x30, `.txt`. x_u = `x` then `u`; type_bs = an Insert-mode
