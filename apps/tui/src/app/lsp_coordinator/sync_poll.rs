@@ -9,13 +9,14 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use ruse_core::{DocumentId, DocumentSnapshot, Revision, Stamped, Workspace};
 use serde_json::Value;
 
 use super::{env_notice, GotoJump, LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
 use crate::app::dispatch::Files;
-use crate::app::messages::Status;
+use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp::client::Polled;
 use crate::lsp::{self, LspClient};
 use crate::sched::{Scheduler, Step};
@@ -115,6 +116,8 @@ impl LspCoordinator {
         for client in self.lsp.values_mut() {
             client.check_exit();
         }
+        // Before the commands are taken: a command past its deadline no longer solicits an edit (#2010).
+        self.expire(Instant::now(), status);
         let commands = self
             .pending
             .iter()
@@ -169,6 +172,40 @@ impl LspCoordinator {
             "language server stopped reading its input"
         };
         self.fail_requests(key, reason, status);
+    }
+
+    /// Retire every request whose deadline ([`LspKind::deadline`]) is not after `now`, unanswered (#2010):
+    /// its pending entry goes, its task is cancelled (reason `deadline`), and the user is told the command
+    /// timed out (code `lsp.request_timeout`, D-082), oldest first. From then on a server
+    /// `workspace/applyEdit` no longer answers it and is declined, and a late reply finds no pending entry
+    /// and is dropped. The server is not told (`$/cancelRequest` is RFC-0038 slice 4, #1021). `now` is the
+    /// caller's, so a test drives the deadline without waiting.
+    ///
+    /// A request of a server whose ingest lane still holds messages is not retired yet: its reply, or the
+    /// edit it caused, may be queued there, having arrived in time but not been read (the shared ingest
+    /// budget left it, or the loop was blocked or stopped). It expires in the first pass that finds the
+    /// lane empty.
+    pub(super) fn expire(&mut self, now: Instant, status: &mut Status) {
+        let queued = |key: &str| self.lsp.get(key).is_some_and(|c| c.queued().0 > 0);
+        let mut due: Vec<(u64, String, i64, LspKind)> = self
+            .pending
+            .iter()
+            .filter(|((k, _), p)| p.deadline.is_some_and(|d| d <= now) && !queued(k))
+            .map(|((k, rid), p)| (p.seq, k.clone(), *rid, p.kind))
+            .collect();
+        due.sort_unstable_by_key(|(seq, ..)| *seq);
+        for (_, key, rid, kind) in due {
+            self.pending.remove(&(key.clone(), rid));
+            self.tasks.cancel_request(&key, rid);
+            let secs = kind.deadline().map_or(0, |d| d.as_secs());
+            status.give(Msg::coded(
+                Kind::Error,
+                format!(
+                    "command timed out: no reply from {key} in {secs} s; a later edit from it is declined"
+                ),
+                crate::codes::LSP_REQUEST_TIMEOUT,
+            ));
+        }
     }
 
     /// Fail every request pending on server `key` with `reason`, as an error reply with that message
@@ -229,11 +266,23 @@ impl LspCoordinator {
     }
 
     /// How long the loop may wait before an exited server whose stdout is still open must be retired
-    /// anyway, in ms (`LspClient::grace_left`): `Session::poll_ms`'s timer for it (#2213).
+    /// anyway (`LspClient::grace_left`, #2213), or a pending request reaches its deadline (#2010), in ms:
+    /// `Session::poll_ms`'s timer for them.
     pub(crate) fn wake_ms(&self) -> Option<u64> {
-        let left = self.lsp.values().filter_map(LspClient::grace_left).min()?;
-        // Round up: a timer that fires before the grace has run out finds the server unsettled and
-        // costs another pass.
+        let now = Instant::now();
+        let deadlines = self
+            .pending
+            .values()
+            .filter_map(|p| p.deadline)
+            .map(|d| d.saturating_duration_since(now));
+        let left = self
+            .lsp
+            .values()
+            .filter_map(LspClient::grace_left)
+            .chain(deadlines)
+            .min()?;
+        // Round up: a timer that fires before the grace or the deadline has run out finds nothing due
+        // and costs another pass.
         Some(
             u64::try_from(left.as_micros().div_ceil(1000))
                 .unwrap_or(u64::MAX)
@@ -447,6 +496,7 @@ impl LspCoordinator {
             doc,
             base,
             seq,
+            ..
         }) = self.pending.remove(&(key.to_string(), rid))
         else {
             return;

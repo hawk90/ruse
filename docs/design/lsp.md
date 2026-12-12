@@ -280,7 +280,21 @@ version and is not checked, as in nvim.
   selected code action) is still pending on that server. Whether one is pending is taken per client BEFORE
   that poll's responses are dispatched, so an edit arriving in the same poll as the command's reply still
   counts; once the command's reply — a result or an error (`Polled.errors`, which retires the request and
-  reports a failed command) — is dispatched, an applyEdit in a later poll no longer counts. An unsolicited edit (nothing user-triggered pending) is declined — reply `{applied: false,
+  reports a failed command) — is dispatched, an applyEdit in a later poll no longer counts. **Deadline
+  (#2010):** a pending `executeCommand` is also retired, unanswered, 120 s after it was sent
+  (`EXECUTE_COMMAND_DEADLINE`, unmeasured, RFC-0038's budget table; `LspKind::deadline` declares it per
+  kind, and only this kind has one): each pass, before it takes the commands that solicit an edit, retires
+  the due ones (`LspCoordinator::expire`, `sync_poll.rs`), cancels their tasks (`sched.task.cancelled`,
+  reason `deadline`) and shows `command timed out: no reply from <server> in 120 s; a later edit from it is
+  declined` as an error with code `lsp.request_timeout` (D-082, RFC-0041). A command of a server whose
+  ingest lane still holds messages is not retired: its reply or edit may be queued there, arrived in time
+  but unread (the shared ingest budget, a blocked or stopped loop); it expires in the first pass that finds
+  the lane empty. An applyEdit taken in after that is unsolicited and declined; a late reply finds no
+  pending entry and is dropped. The deadline lives on `Pending`, read from `Instant::now()` (passed in, so
+  tests give the time), not on the task record with an injected clock as `scheduler.md` sketches. The loop's timer (`wake_ms`) includes the nearest
+  deadline, so the report shows while the editor is idle. The server is not told (`$/cancelRequest` comes
+  with RFC-0038 slice 4, #1021); the other kinds' deadlines stay open
+  there. An unsolicited edit (nothing user-triggered pending) is declined — reply `{applied: false,
   failureReason}` and a one-line status notice — and nothing is opened. There is no confirm prompt yet
   (a follow-up). Every `WorkspaceEdit` (server applyEdit, rename, code action) also has a root check: an
   entry for a file outside the working directory and the user's trusted roots (`trust::file_in_roots`, the
