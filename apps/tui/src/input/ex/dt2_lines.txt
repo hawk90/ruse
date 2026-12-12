@@ -1487,6 +1487,7 @@ set si
 set si noai
 set siso=3
 set smd?
+set smoothscroll {setup}
 set sms?
 set so=-2
 set so=0
