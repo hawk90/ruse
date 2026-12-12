@@ -2,7 +2,7 @@
 """ruse — the single command-line entry point for the change workflow.
 
 Contributors only need to remember this one command; everything else is an implementation
-detail behind it (tools/change, tools/verify, tools/ai, tools/rusekit). Policy lives in
+detail behind it (tools/rusekit/{change,verify,ai,gov}/ and the rest of tools/rusekit). Policy lives in
 spec/ (change-kinds.yaml, PRD/POLICY/...), never in a Makefile or here.
 
   change start     scaffold the Change Contract (git-path ruse/work/<id>/)
@@ -17,7 +17,7 @@ spec/ (change-kinds.yaml, PRD/POLICY/...), never in a Makefile or here.
   spec generate    (P1) regenerate derived spec artifacts
   docs check       anchor / frontmatter / normative-leak hygiene, module-layout counts (--write)
   arch deps        crate dependency contract (architecture.yaml) + cycles (ARCH-LAYER-001)
-  gov check        run every governance checker (auto-discovered tools/gov/*.py)
+  gov check        run every governance checker (auto-discovered tools/rusekit/gov/*.py)
   gov <checker>    one governance checker (e.g. gov waivers)
   phase sync       reconcile GitHub milestones from spec/phases.yaml (dry-run; --apply to mutate)
   pr render        generate the PR body from the contract + evidence
@@ -236,7 +236,7 @@ def main() -> int:
         return phase_sync.main(rest[1:])
 
     if cmd == "gov":
-        # Auto-discover tools/gov/*.py checkers — adding one needs NO edit here.
+        # Auto-discover tools/rusekit/gov/*.py checkers — adding one needs NO edit here.
         import glob
         import importlib
         names = sorted(os.path.splitext(os.path.basename(p))[0]
