@@ -157,9 +157,13 @@ text last sent: `lsp_coordinator/doc_sync.rs`), and the diagnostics. Each frame 
 buffer (spawn once, `didOpen` once per client instance, `didChange` on a change of revision or `'endofline'`):
 one ranged change against the last-sent text, or full text when the server did not announce incremental sync,
 `RUSE_LSP_SYNC=full` is set, there is no last-sent text (an unfocused document whose text moved drops it), the
-text holds a lone `\r` or the last full text is still queued, the in-session heal is due (a save after ranged
+text holds a lone `\r` or the last full text is still queued unscanned (`pending_scan`: it is replaced in
+place), the in-session heal is due (a save after ranged
 changes, or 500 ranged changes: then also before the next request about the document), or the change inserts at
-least half the text (RFC-0044 R1, R7). Nothing is built for a client that cannot answer; nothing is sent before
+least half the text (RFC-0044 R1, R7). Implementation refinement of RFC-0044 § 2c: a `didOpen` still queued is never
+replaced, so a full text could only queue behind it; when the next change finds the `didOpen`'s lone-`\r` flag
+unknown, the loop scans that text once (one byte pass, about 0.05-0.2 ms at 2 MiB) and publishes the flag,
+which the writer then does not scan again, and the change goes ranged behind the `didOpen`. Nothing is built for a client that cannot answer; nothing is sent before
 `initialize` is answered, and the pass that takes the reply syncs the edits made meanwhile. Then it takes in
 the clients' messages and stores
 diagnostics whose uri matches the focused buffer. Each server's reader and writer are scheduler lanes

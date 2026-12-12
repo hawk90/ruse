@@ -69,10 +69,13 @@ impl Deferred {
         }
     }
 
-    /// Scan for a lone `\r`, publish it, and frame the message.
+    /// Scan for a lone `\r` and publish it (unless the loop already did, for a queued `didOpen`), then
+    /// frame the message.
     fn build(&self) -> Option<Vec<u8>> {
         let text = view(self.snap.bytes(), self.eol);
-        self.cr.publish(has_lone_cr(text));
+        if self.cr.lone().is_none() {
+            self.cr.publish(has_lone_cr(text));
+        }
         let text = String::from_utf8_lossy(text);
         let (method, params) = match self.language {
             Some(lang) => (
@@ -433,8 +436,9 @@ impl Writer {
         )
     }
 
+    /// The items queued and their frame bytes (a test).
     #[cfg(test)]
-    fn queued(&self) -> (usize, usize) {
+    pub(crate) fn queued(&self) -> (usize, usize) {
         let q = self.out.lock();
         (q.items.len(), q.bytes)
     }

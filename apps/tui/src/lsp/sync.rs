@@ -154,21 +154,24 @@ pub enum Reason {
     WideSpan,
     /// The text holds a lone `\r`.
     LoneCr,
-    /// The ranged frames queued for the document reached their cap, or the full text last sent was still
-    /// queued (its lone-`\r` flag not known yet), which this one replaces.
+    /// The ranged frames queued for the document reached their cap, or a full text of it was still queued.
     QueuedCap,
+    /// The full text last sent is still queued, not yet scanned for a lone `\r` (the writer scans it at
+    /// pop); this one replaces it in place. A queued `didOpen` is scanned on the loop instead, once.
+    PendingScan,
     /// The in-session heal (a save, or 500 ranged changes; R7).
     Heal,
 }
 
 impl Reason {
-    pub const ALL: [Reason; 7] = [
+    pub const ALL: [Reason; 8] = [
         Reason::Kind,
         Reason::KillSwitch,
         Reason::NoSent,
         Reason::WideSpan,
         Reason::LoneCr,
         Reason::QueuedCap,
+        Reason::PendingScan,
         Reason::Heal,
     ];
 
@@ -181,6 +184,7 @@ impl Reason {
             Reason::WideSpan => "wide_span",
             Reason::LoneCr => "lone_cr",
             Reason::QueuedCap => "queued_cap",
+            Reason::PendingScan => "pending_scan",
             Reason::Heal => "heal",
         }
     }
@@ -196,7 +200,7 @@ pub struct SyncStats {
     /// Ranged changes queued.
     pub ranged: u64,
     /// Full sends by [`Reason`] (indexed by [`Reason::index`]).
-    pub full: [u64; 7],
+    pub full: [u64; 8],
     /// The bytes of the ranged frames (the full texts' bytes are the writer's).
     pub ranged_bytes: u64,
 }
@@ -239,10 +243,10 @@ const CHUNK: usize = 4096;
 
 /// The span between two views, snapped (Decision 4b); `None` when they are equal.
 pub fn span(old: &[u8], new: &[u8]) -> Option<Span> {
-    if old == new {
+    let p = common_prefix(old, new);
+    if p == old.len() && p == new.len() {
         return None;
     }
-    let p = common_prefix(old, new);
     let room = old.len().min(new.len()) - p;
     let s = common_suffix(&old[old.len() - room..], &new[new.len() - room..]);
     Some(snap(

@@ -17,6 +17,10 @@ use crate::lsp::LspClient;
 
 const KEY: &str = "rust-analyzer";
 
+/// How long a test waits for the server or the writer thread before it calls the wait a hang. Only a
+/// deadline: no assertion depends on how fast either is.
+const HANG_GUARD: Duration = Duration::from_secs(60);
+
 /// `head` followed by 56 KiB of comment lines. The cap on a document's queued ranged frames is its own
 /// size (§ 2c), so a tiny buffer's second queued change already goes as full text; a test of ranged
 /// changes gives its buffer room.
@@ -119,7 +123,7 @@ impl Rig {
 
     /// Passes until the server answered `initialize`.
     fn until_ready(&mut self) {
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + HANG_GUARD;
         while !self.c.lsp[KEY].ready() {
             assert!(Instant::now() < until, "initialize never answered");
             self.pass();
@@ -136,7 +140,7 @@ impl Rig {
 
     /// Wait until the last text sent for `id` has its lone-`\r` flag known (the writer popped it).
     fn settle(&self, id: DocumentId) {
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + HANG_GUARD;
         while self
             .entry(id)
             .sent
@@ -144,6 +148,16 @@ impl Rig {
             .is_some_and(|s| s.lone_cr.lone().is_none())
         {
             assert!(Instant::now() < until, "the writer never popped the text");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Wait until the writer thread has taken everything queued, so the next change is not measured
+    /// against frames a busy machine left in the queue (the cap is per queued bytes).
+    fn drain(&self) {
+        let until = Instant::now() + HANG_GUARD;
+        while !self.c.lsp[KEY].writer_idle() {
+            assert!(Instant::now() < until, "the writer never drained");
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -180,7 +194,7 @@ impl Rig {
     fn converges(&self, log: &str, id: DocumentId) -> Vec<Value> {
         let uri = self.entry(id).uri.clone();
         let want = (Some(self.expected(id)), self.entry(id).version);
-        let until = Instant::now() + Duration::from_secs(30);
+        let until = Instant::now() + HANG_GUARD;
         loop {
             let msgs = received(&self.dir.join(log));
             let got = (copy(&msgs, &uri), last_version(&msgs, &uri));
@@ -309,6 +323,7 @@ fn a_server_copy_matches_the_buffer_under_each_sync_kind() {
         for (at, del, text) in steps {
             r.edit(a, at, del, text);
             r.pass();
+            r.drain();
         }
         // An `'endofline'` flip alone, then undo.
         r.files.get_mut(&a).unwrap().fmt.final_newline = false;
@@ -340,7 +355,7 @@ fn a_server_copy_matches_the_buffer_under_each_sync_kind() {
 }
 
 /// R4 stalled server: it stops reading after the `didOpen` while keys arrive. The ranged frames queue to
-/// the cap, then collapse into one deferred full text that later keys replace (`queued_cap`); every full
+/// the cap, then collapse into one deferred full text (`queued_cap`) that later keys replace (`pending_scan`); every full
 /// text is built by the writer thread, at most one per collapse, and once the server reads again its copy
 /// matches the buffer.
 #[test]
@@ -370,7 +385,12 @@ fn a_stalled_server_gets_ranged_changes_to_the_cap_then_one_full_text() {
     let stats = r.stats();
     assert!(stats.ranged > 0, "{stats:?}");
     assert!(stats.full[Reason::QueuedCap.index()] > 0, "{stats:?}");
-    assert_eq!(stats.full_total(), stats.full[Reason::QueuedCap.index()]);
+    // The collapse is `queued_cap`; each later key, which finds that text still queued and unscanned,
+    // replaces it (`pending_scan`).
+    assert_eq!(
+        stats.full_total(),
+        stats.full[Reason::QueuedCap.index()] + stats.full[Reason::PendingScan.index()]
+    );
     std::fs::write(r.dir.join("read.go"), b"").unwrap();
     let msgs = r.converges("log", a);
     let (built, _, _) = r.c.lsp[KEY].writer_stats();
@@ -491,6 +511,7 @@ fn five_hundred_ranged_changes_heal_before_a_request_or_with_the_next_edit() {
     for _ in 0..HEAL_EVERY {
         r.edit(a, 11, 0, "x");
         r.pass();
+        r.drain();
     }
     assert_eq!(r.stats().ranged, u64::from(HEAL_EVERY));
     assert_eq!(r.stats().full_total(), 0);
@@ -526,6 +547,7 @@ fn five_hundred_ranged_changes_heal_before_a_request_or_with_the_next_edit() {
     for _ in 0..HEAL_EVERY {
         r.edit(a, 11, 0, "x");
         r.pass();
+        r.drain();
     }
     assert_eq!(r.stats().full[Reason::Heal.index()], 1);
     r.edit(a, 11, 0, "x");
@@ -563,7 +585,7 @@ fn a_client_that_cannot_answer_is_given_nothing_and_a_new_one_is_opened() {
     ended.args(["-c", "exit 0"]);
     r.c.lsp
         .insert(KEY.into(), LspClient::spawn(ended, "file:///").unwrap());
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + HANG_GUARD;
     while r.c.lsp[KEY].answers() {
         assert!(Instant::now() < until, "the server never ended");
         r.c.lsp.get_mut(KEY).unwrap().check_exit();
@@ -654,4 +676,60 @@ fn orphaned_texts_count_against_the_lane_and_degrade_past_it() {
         }
     }
     assert!(cycles >= 2, "one orphan fits under the bound: {cycles}");
+}
+
+/// An edit made while the `didOpen` is still queued (the writer is blocked behind a large request to a
+/// server that does not read) goes ranged: the loop scans the queued `didOpen`'s text once for a lone
+/// `\r`, since a full text could only queue behind it. Once the server reads, its copy matches.
+#[test]
+fn an_edit_behind_a_queued_did_open_goes_ranged() {
+    let script = Script {
+        sync: "2",
+        stall: true,
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-open-queued", &padded("fn main() {}\n"), script);
+    let until = Instant::now() + HANG_GUARD;
+    while !r.c.lsp[KEY].ready() {
+        assert!(Instant::now() < until, "initialize never answered");
+        r.c.lsp.get_mut(KEY).unwrap().poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // A request far larger than a pipe buffer: the writer thread blocks writing it.
+    let pad = "p".repeat(1024 * 1024);
+    r.c.lsp
+        .get_mut(KEY)
+        .unwrap()
+        .request("textDocument/hover", json!({ "pad": pad }))
+        .expect("queued");
+    let until = Instant::now() + HANG_GUARD;
+    while !r.c.lsp[KEY].writer_idle() {
+        assert!(Instant::now() < until, "the writer never took the request");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    r.pass();
+    let a = r.a;
+    assert_eq!(r.entry(a).version, 1);
+    assert_eq!(
+        r.entry(a).sent.as_ref().map(|s| s.lone_cr.lone()),
+        Some(None),
+        "the didOpen is queued, not scanned"
+    );
+    r.edit(a, 11, 0, "x");
+    r.pass();
+    assert_eq!(r.stats().ranged, 1, "{:?}", r.stats());
+    assert_eq!(r.stats().full_total(), 0);
+    std::fs::write(r.dir.join("read.go"), b"").unwrap();
+    let msgs = r.converges("log", a);
+    let uri = r.entry(a).uri.clone();
+    let order: Vec<(&str, bool)> = doc_msgs(&msgs, &uri)
+        .map(|m| (method(m), ranged(m)))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("textDocument/didOpen", false),
+            ("textDocument/didChange", true)
+        ]
+    );
 }

@@ -265,6 +265,12 @@ impl LspClient {
         std::mem::take(&mut self.became_ready)
     }
 
+    /// Whether the writer thread has taken every queued item (a test waits for it rather than racing it).
+    #[cfg(test)]
+    pub(crate) fn writer_idle(&self) -> bool {
+        self.writer.queued().0 == 0
+    }
+
     /// The writer thread's deferred texts serialized and their bytes, and the pinned bytes of orphaned
     /// ones (`:checkhealth`).
     pub(crate) fn writer_stats(&self) -> (u64, u64, usize) {

@@ -414,6 +414,7 @@ impl LspCoordinator {
                 eol,
                 lone_cr: cr,
                 ranged_since_full: 0,
+                opened: true,
             });
         let saves = ws.document(id).map_or(0, ruse_core::Document::saves);
         let entry = LspDoc::new(

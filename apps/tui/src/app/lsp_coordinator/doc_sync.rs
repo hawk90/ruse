@@ -20,6 +20,9 @@ pub(super) struct SentText {
     pub(super) eol: bool,
     pub(super) lone_cr: CrFlag,
     pub(super) ranged_since_full: u32,
+    /// The text went as a `didOpen`, which is never replaced in the queue: while its flag is unknown, the
+    /// loop scans it once rather than send full text behind it.
+    pub(super) opened: bool,
 }
 
 /// One document opened to a server.
@@ -129,6 +132,19 @@ impl LspCoordinator {
             return;
         }
         let moved = (d.rev, d.eol) != (snap.revision(), eol);
+        // A `didOpen` still queued (not yet scanned by the writer) is never replaced, so a full text would
+        // only queue behind it: scan its text here, once, so the change can go ranged (a refinement of
+        // RFC-0044 § 2c; one byte pass).
+        if moved {
+            if let Some(sent) = d
+                .sent
+                .as_ref()
+                .filter(|s| s.opened && s.lone_cr.lone().is_none())
+            {
+                sent.lone_cr
+                    .publish(sync::has_lone_cr(sync::view(sent.snap.bytes(), sent.eol)));
+            }
+        }
         let ranged = d.sent.as_ref().map_or(0, |s| s.ranged_since_full);
         let heal = (d.heal_due && ranged > 0) || (moved && ranged >= HEAL_EVERY);
         d.heal_due = false;
@@ -152,7 +168,7 @@ impl LspCoordinator {
             Some(if lone.is_some() {
                 Reason::LoneCr
             } else {
-                Reason::QueuedCap
+                Reason::PendingScan
             })
         } else if heal {
             Some(Reason::Heal)
@@ -215,10 +231,13 @@ impl LspCoordinator {
         {
             self.text_builds += 1;
         }
-        d.version += 1;
-        d.rev = snap.revision();
-        d.eol = eol;
-        let offer = client.did_change(&d.uri, d.version, change);
+        let offer = client.did_change(&d.uri, d.version + 1, change);
+        // A refusal leaves the entry as it was: nothing was sent (5b).
+        if !matches!(offer, Offer::Refused) {
+            d.version += 1;
+            d.rev = snap.revision();
+            d.eol = eol;
+        }
         let stats = &mut client.stats;
         match offer {
             Offer::Refused => {}
@@ -229,6 +248,7 @@ impl LspCoordinator {
                     eol,
                     lone_cr: CrFlag::known(false),
                     ranged_since_full: since + 1,
+                    opened: false,
                 });
             }
             Offer::Full { cr, collapsed } => {
@@ -248,6 +268,7 @@ impl LspCoordinator {
                     eol,
                     lone_cr: cr,
                     ranged_since_full: 0,
+                    opened: false,
                 });
             }
         }
@@ -275,15 +296,16 @@ impl LspCoordinator {
         if !client.answers() || !client.ready() || client.generation() != d.client_gen {
             return;
         }
-        d.version += 1;
         let change = Change::Full {
             snap: sent.snap.clone(),
             eol: sent.eol,
         };
-        if let Offer::Full { cr, .. } = client.did_change(&d.uri, d.version, change) {
+        if let Offer::Full { cr, .. } = client.did_change(&d.uri, d.version + 1, change) {
+            d.version += 1;
             client.stats.full[Reason::Heal.index()] += 1;
             sent.lone_cr = cr;
             sent.ranged_since_full = 0;
+            sent.opened = false;
         }
     }
 
