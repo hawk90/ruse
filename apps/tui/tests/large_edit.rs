@@ -21,9 +21,14 @@ fn text() -> String {
 
 /// `keys` from the middle of the buffer, after `setup`: the whole-text work each key of `keys` did.
 fn tally(setup: &str, keys: &[&str]) -> Vec<(String, scan_meter::Tally)> {
+    tally_from(LINES / 2, setup, keys)
+}
+
+/// `keys` from 1-based `line`, after `setup`: the whole-text work each key of `keys` did.
+fn tally_from(line: usize, setup: &str, keys: &[&str]) -> Vec<(String, scan_meter::Tally)> {
     let text = text();
     let mut h = Headless::vim_named_sized(&text, "big.txt", 100, 30);
-    h.keys(&format!("{}G", LINES / 2));
+    h.keys(&format!("{line}G"));
     h.keys(setup);
     let _ = scan_meter::take();
     keys.iter()
@@ -81,5 +86,30 @@ fn several_changes_before_a_frame_carry_the_line_index() {
             "`{k}` counted newlines over {} bytes: {t:?}",
             t.scanned
         );
+    }
+}
+
+/// A search key near the end of the buffer reads no newlines from byte 0 (#2177). Before RFC-0042 slice 1,
+/// the 'foldopen' check after every search key counted the newlines before the cursor (`pos::line_of`
+/// over the buffer): about 2 MB here at the last lines, 15 ms per `?` on 100 MB, while the search itself
+/// read only the lines it stepped over.
+#[test]
+fn search_keys_near_the_end_read_no_whole_buffer() {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let back = format!("?{:08}<CR>", LINES - 10);
+    let keys = [back.as_str(), "n", "N", "#", "*", "?<CR>", "/kilo<CR>"];
+    for (k, t) in tally_from(LINES - 5, "", &keys) {
+        assert_eq!(
+            t.line_lists, 0,
+            "`{k}` built a line list from scratch: {t:?}"
+        );
+        assert!(
+            t.scanned <= SCANNED_MAX,
+            "`{k}` counted newlines over {} bytes: {t:?}",
+            t.scanned
+        );
+        assert_eq!(t.texts, 0, "`{k}` built {} texts: {t:?}", t.texts);
     }
 }
