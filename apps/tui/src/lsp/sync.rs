@@ -161,10 +161,13 @@ pub enum Reason {
     PendingScan,
     /// The in-session heal (a save, or 500 ranged changes; R7).
     Heal,
+    /// One unfocused sync (#783) already built its budget of ranged bytes, or the writer's queue is half
+    /// full: the remaining documents go as deferred full text, built off the loop.
+    Burst,
 }
 
 impl Reason {
-    pub const ALL: [Reason; 8] = [
+    pub const ALL: [Reason; 9] = [
         Reason::Kind,
         Reason::KillSwitch,
         Reason::NoSent,
@@ -173,6 +176,7 @@ impl Reason {
         Reason::QueuedCap,
         Reason::PendingScan,
         Reason::Heal,
+        Reason::Burst,
     ];
 
     /// The fixed word logged and shown.
@@ -186,6 +190,7 @@ impl Reason {
             Reason::QueuedCap => "queued_cap",
             Reason::PendingScan => "pending_scan",
             Reason::Heal => "heal",
+            Reason::Burst => "burst",
         }
     }
 
@@ -200,7 +205,7 @@ pub struct SyncStats {
     /// Ranged changes queued.
     pub ranged: u64,
     /// Full sends by [`Reason`] (indexed by [`Reason::index`]).
-    pub full: [u64; 8],
+    pub full: [u64; 9],
     /// The bytes of the ranged frames (the full texts' bytes are the writer's).
     pub ranged_bytes: u64,
 }

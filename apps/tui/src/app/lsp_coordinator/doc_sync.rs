@@ -44,7 +44,7 @@ pub(super) struct LspDoc {
     pub(super) heal_due: bool,
     pub(super) sent: Option<SentText>,
     /// The reasons already logged as `lsp.sync_full` for this document.
-    logged: u8,
+    logged: u16,
 }
 
 impl LspDoc {
@@ -90,6 +90,10 @@ enum Plan {
     Range(Change),
 }
 
+/// The ranged bytes one [`LspCoordinator::sync_moved`] call may build (#783): the writer's per-document
+/// cap on queued ranged frames (`RANGED_CAP`, 1 MiB), for the whole call.
+pub(super) const MOVED_RANGED_BUDGET: u64 = crate::lsp::writer::RANGED_CAP as u64;
+
 /// Whether `RUSE_LSP_SYNC=full` is set (read once, at startup).
 pub(super) fn kill_switch_from_env() -> bool {
     std::env::var_os("RUSE_LSP_SYNC").is_some_and(|v| v == "full")
@@ -120,19 +124,29 @@ impl LspCoordinator {
     }
 
     /// Sync every document open to a server whose `(revision, 'endofline')` moved since it was last synced,
-    /// `skip` (the focused buffer, which `sync_focused` syncs with the frame's snapshot) aside (#783). An
-    /// unfocused buffer a workspace edit (rename, code action, server `applyEdit`) or `:bufdo` changed so
-    /// reaches the server at once, ranged against its last-sent text, and the server never holds a
-    /// half-applied multi-file edit. A document whose text did not move costs one revision compare; only a
-    /// document still `Normal`, still mapped by its extension to the server it was opened to, and still in
-    /// a trusted root is synced. A save alone does not heal here: that waits for the next sync of the
-    /// document, so no full text is queued behind requests already queued (#2318). A sync that cannot go
-    /// (the client not ready or cannot answer) leaves the entry for [`LspCoordinator::note_documents`]'s
-    /// drop.
+    /// `skip` aside (#783): the focused buffer at a pass start, which `sync_focused` syncs with the frame's
+    /// snapshot; `None` after a multi-file edit, so the server holds the whole edit before anything else
+    /// goes. A buffer a workspace edit (rename, code action, server `applyEdit`) or `:bufdo` changed so
+    /// reaches the server at once.
+    ///
+    /// The bounds (D-085 as amended by #783):
+    /// - A document whose text did not move costs one revision compare; one whose client cannot take a
+    ///   change now (not ready, cannot answer, another instance) costs one lookup more and is left to
+    ///   [`LspCoordinator::note_documents`]'s drop.
+    /// - One call builds at most [`MOVED_RANGED_BUDGET`] bytes of ranged frames (`moved_budget`), and none
+    ///   once the client's write queue is half full: past that, the remaining documents go as deferred full
+    ///   text (`burst`), which is built off the loop and counts nothing against the lane while it backs the
+    ///   last-sent text. A `:bufdo` over a thousand buffers so neither stalls the loop on spans nor fills
+    ///   the 32 MiB lane.
+    /// - Only a document still `Normal`, still mapped by its extension to the server it was opened to, and
+    ///   still in a trusted root is synced.
+    /// - A save alone does not heal here: that waits for the next sync of the document, so no full text
+    ///   is queued without a revision change behind requests already queued (#2318).
     pub(super) fn sync_moved(&mut self, ws: &Workspace, files: &Files, skip: Option<DocumentId>) {
         if !self.trusted {
             return;
         }
+        let clients = &self.lsp;
         let moved: Vec<DocumentId> = self
             .lsp_docs
             .iter()
@@ -142,11 +156,18 @@ impl LspCoordinator {
                         let eol = files.get(id).map_or(d.eol, |bf| bf.fmt.final_newline);
                         (doc.revision(), eol) != (d.rev, d.eol)
                     })
+                    && clients
+                        .get(d.server)
+                        .is_some_and(|c| c.answers() && c.ready() && c.generation() == d.client_gen)
             })
             .map(|(id, _)| *id)
             .collect();
+        let mut spent: u64 = 0;
         for id in moved {
             let (Some(doc), Some(bf)) = (ws.document(id), files.get(&id)) else {
+                continue;
+            };
+            let Some(server) = self.lsp_docs.get(&id).map(|d| d.server) else {
                 continue;
             };
             let key = bf
@@ -156,12 +177,24 @@ impl LspCoordinator {
                 .and_then(lsp::server_for_ext)
                 .map(|(k, _, _)| k);
             if doc.kind() != BufferKind::Normal
-                || key != self.lsp_docs.get(&id).map(|d| d.server)
+                || key != Some(server)
                 || !self.file_trusted(id, &bf.path)
             {
                 continue;
             }
-            self.sync_doc(id, &doc.snapshot(), bf.fmt.final_newline);
+            let Some(client) = self.lsp.get(server) else {
+                continue;
+            };
+            let before = client.stats.ranged_bytes;
+            let force = (spent >= self.moved_budget
+                || client.queued().1 >= crate::lsp::writer::WRITE_QUEUE_BYTES / 2)
+                .then_some(Reason::Burst);
+            self.sync_doc_as(id, &doc.snapshot(), bf.fmt.final_newline, force);
+            let after = self
+                .lsp
+                .get(server)
+                .map_or(before, |c| c.stats.ranged_bytes);
+            spent += after.saturating_sub(before);
         }
     }
 
@@ -170,6 +203,18 @@ impl LspCoordinator {
     /// to; nothing is sent before `initialize` is answered (2b-ii: `rev` stays, so the change goes once it
     /// is); otherwise a change of `(revision, eol)`, or a due heal, is sent.
     pub(super) fn sync_doc(&mut self, id: DocumentId, snap: &DocumentSnapshot, eol: bool) {
+        self.sync_doc_as(id, snap, eol, None);
+    }
+
+    /// [`LspCoordinator::sync_doc`], sending full text for `force` when the change would otherwise go
+    /// ranged (decided before any span is computed).
+    fn sync_doc_as(
+        &mut self,
+        id: DocumentId,
+        snap: &DocumentSnapshot,
+        eol: bool,
+        force: Option<Reason>,
+    ) {
         let kill_switch = self.sync_full;
         let Some(d) = self.lsp_docs.get_mut(&id) else {
             return;
@@ -222,7 +267,7 @@ impl LspCoordinator {
         } else if heal {
             Some(Reason::Heal)
         } else {
-            None
+            force
         };
         let plan = match (full, &d.sent) {
             (None, Some(sent)) => {
@@ -307,7 +352,7 @@ impl LspCoordinator {
                     reason.unwrap_or(Reason::NoSent)
                 };
                 stats.full[reason.index()] += 1;
-                let bit = 1u8 << reason.index();
+                let bit = 1u16 << reason.index();
                 if d.logged & bit == 0 {
                     d.logged |= bit;
                     crate::log::lsp_sync_full(d.server, reason.name());

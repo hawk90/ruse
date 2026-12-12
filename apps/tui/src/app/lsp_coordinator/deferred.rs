@@ -105,8 +105,8 @@ impl LspCoordinator {
             } else if !edit.is_empty() {
                 let done =
                     apply_workspace_edit(edit, &self.edit_scope(), ws, files, highlighters, rec);
-                // #783: every unfocused file the rename changed reaches its server now.
-                self.sync_moved(ws, files, Some(ws.focused_buffer()));
+                // #783: every file the rename changed, the focused one included, reaches its server now.
+                self.sync_moved(ws, files, None);
                 report_workspace_edit("renamed", &done, status);
             }
         }
@@ -142,8 +142,9 @@ impl LspCoordinator {
                         highlighters,
                         rec,
                     );
-                    // #783: the unfocused files it changed reach the server before the reply.
-                    self.sync_moved(ws, files, Some(ws.focused_buffer()));
+                    // #783: every file it changed, the focused one included, reaches the server before the
+                    // reply.
+                    self.sync_moved(ws, files, None);
                     if done.failure_reason().is_some() {
                         report_workspace_edit("applied server edit", &done, status);
                     } else {

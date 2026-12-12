@@ -1608,6 +1608,9 @@ related:
 - **Re-evaluate if:** an id must cross a process boundary (then a persistent `ResourceId`, RFC-0008); live Views
   or buffers reach thousands; an anchor owner needs positions kept across a reload; persistent undo or an audit
   trail is designed; an LSP edit spans several transactions in one document.
+- **Amended 2026-12-12 (#783) — the LSP side of `Replaced { Reload }`; the rest is unchanged.** `BufferWiped`
+  sends LSP `didClose` as decided. `:e!` does not close and reopen the document on its server: it reaches the
+  server as a ranged or full `didChange` of the new text (D-085's #783 amendment).
 - Refs: [RFC-0040](../docs/rfc/accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md), D-001, D-002, D-003,
   D-023, D-039, D-040, D-057, D-063, D-064, D-075, D-078, RFC-0008, RFC-0018, RFC-0034, RFC-0037, INV-HANDLE,
   INV-ANCHOR, INV-BUFFER-KIND, INV-DOC-VIEW, INV-ASYNC-ORDER, INV-ORIGIN, ID-001, ID-002, ID-003, CORE-14, #973,
@@ -1889,8 +1892,7 @@ related:
     - It updates when a frame is queued, held, or merged (a snapshot replacement); a refusal or `Closed`
       ends sends as today.
     - It is dropped when the revision moves while the document is unfocused, and the refocus sends full text.
-      #783 (as RFC-0044 foresaw) narrows this: an unfocused document whose revision moved is synced at once,
-      ranged, and `sent` is dropped only when that sync cannot go (`docs/design/lsp.md`, Unfocused documents).
+      (Narrowed by the #783 amendment below.)
   - **None or absent `textDocumentSync` (Q1, maintainer decision 2026-12-12):** ruse keeps sending
     `didOpen`, full-text `didChange` and `didClose`. The two probed servers (rust-analyzer, clangd) declare
     Incremental; pyright, typescript-language-server, gopls and lua-language-server are expected to, to be
@@ -1923,6 +1925,25 @@ related:
   Q2 full text when the inserted bytes are at least half the new view (a deletion goes ranged); Q3 the
   environment variable; Q4 the fixed cap.
 - **Accepted by the maintainer 2026-12-12.**
+- **Amended 2026-12-12 (#783) — the unfocused drop rule; the rest is unchanged.** Prior acceptance: RFC-0044
+  R5 (§ Memory, "#783's unfocused sync, when it lands, replaces this with a ranged send") and the slice table
+  row of #1020 ("touches #783 … its unfocused sync replaces the drop").
+  - **Rule:** a document open to a server and not focused whose `(revision, 'endofline')` moved is synced by
+    the focused document's rules (ranged against `sent`, or full text): at each pass start, and right after a
+    multi-file `WorkspaceEdit` is applied (rename, code action, server `applyEdit`, the focused document
+    included, before the `applyEdit` reply or the action's command). `sent` is dropped only when that sync
+    cannot go (the client not ready, cannot answer, or another instance); such a document costs one lookup
+    per pass and nothing more.
+  - **Budget:** one such sync builds at most `RANGED_CAP` (1 MiB) of ranged frames in total, and none once the
+    client's write queue holds `WRITE_QUEUE_BYTES / 2`; past either, the remaining documents go as deferred
+    full text (reason `burst`), built off the loop and counted 0 against the lane while it backs `sent`. A
+    `:bufdo` over a thousand buffers so cannot fill the 32 MiB lane and degrade the client.
+  - **Heal:** a save alone does not heal an unfocused document; its next sync does. The unfocused sync never
+    queues a full text without a revision change (#2318).
+  - **Close:** a wiped buffer (`BufferWiped`) is sent `didClose` (D-081); a file opened again is one
+    `didOpen` after it. `:e!` (`Replaced { Reload }`) reaches the server as a ranged or full `didChange` of
+    the new text, not as close and reopen: the document keeps its id and its server's generation, and the
+    new revision is synced as any other change.
 - **Rollout:** slice 1 #1020 (v0.2.14, shipped); slice 2 the 1D hint #2307 (v0.3.0); slice 3 `positionEncoding`
   #2308 (v0.3.0). Filed alongside: #2309 (requests sent before `initialize` answers).
 - **Amends:** D-079's "LSP out 32 MiB with `didChange` coalescing": ranged changes queue to a per-document

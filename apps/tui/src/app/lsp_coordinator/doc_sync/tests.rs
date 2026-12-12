@@ -531,7 +531,9 @@ fn five_hundred_ranged_changes_heal_before_a_request_or_with_the_next_edit() {
     assert_eq!(r.entry(a).version, version + 1);
     assert_eq!(r.entry(a).rev, rev);
     assert_eq!(r.stats().full[Reason::Heal.index()], 1);
-    let msgs = r.converges("log", a);
+    r.converges("log", a);
+    // The request is written after the heal: wait for it too before reading the order.
+    let msgs = r.until_logged("textDocument/formatting");
     let heal = msgs
         .iter()
         .rposition(|m| method(m) == "textDocument/didChange")
@@ -1008,9 +1010,9 @@ fn a_buffer_wiped_before_the_server_is_ready_is_never_opened() {
     );
 }
 
-/// #783: a rename's edit to a buffer that is not focused reaches the server as it is applied, ranged
-/// against the text last sent, without the buffer being focused again; the focused buffer's change goes
-/// with the next pass, as any focused edit.
+/// #783: a rename's edits reach the server as they are applied, ranged against the text last sent: the
+/// buffer that is not focused without being focused again, and the focused one with it, so the server
+/// never holds half of the edit.
 #[test]
 fn a_rename_syncs_the_unfocused_buffers_it_changed_at_once() {
     let script = Script {
@@ -1062,23 +1064,159 @@ fn a_rename_syncs_the_unfocused_buffers_it_changed_at_once() {
         .unwrap()
         .bytes()
         .starts_with(b"fn renamed_b()"));
-    let rev_b = r.ws.document(b).unwrap().revision();
-    assert_eq!(
-        r.entry(b).rev,
-        rev_b,
-        "the unfocused buffer synced at the apply"
-    );
+    for id in [a, b] {
+        let rev = r.ws.document(id).unwrap().revision();
+        assert_eq!(r.entry(id).rev, rev, "synced at the apply");
+    }
     assert!(
         r.entry(b).sent.is_some(),
         "its last-sent text is the new one"
     );
-    assert_eq!(r.stats().ranged, 1, "{:?}", r.stats());
+    assert_eq!(r.stats().ranged, 2, "{:?}", r.stats());
     assert_eq!(r.stats().full_total(), 0);
     r.converges("log", b);
-    // The focused buffer goes with the pass, as before.
-    r.pass();
     r.converges("log", a);
-    assert_eq!(r.stats().ranged, 2, "{:?}", r.stats());
+    // The next pass has nothing left to send.
+    let version = r.entry(a).version;
+    r.pass();
+    assert_eq!(r.entry(a).version, version);
     let msgs = received(&r.dir.join("log"));
+    assert_eq!(copy(&msgs, &uri_a), Some(r.expected(a)));
     assert_eq!(copy(&msgs, &uri_b), Some(r.expected(b)));
+}
+
+/// #783 budget: one unfocused sync builds ranged frames up to its budget; the documents past it go as
+/// deferred full text (`burst`), and the client is not degraded. The budget is lowered to one byte, so
+/// the first document goes ranged and every later one full.
+#[test]
+fn an_unfocused_sync_past_its_budget_sends_full_text() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-783-budget", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    let mut docs = Vec::new();
+    for i in 0..4 {
+        let id =
+            r.ws.add_buffer(padded(&format!("fn f{i}() {{}}\n")).as_bytes(), None);
+        r.file(id, &format!("f{i}.rs"));
+        r.ws.focus_buffer(id);
+        r.pass();
+        r.settle(id);
+        docs.push(id);
+    }
+    r.ws.focus_buffer(a);
+    r.pass();
+    r.drain();
+    r.c.moved_budget = 1;
+    let before = r.stats();
+    for &id in &docs {
+        r.edit(id, 0, 0, "// bufdo\n");
+    }
+    r.pass();
+    let after = r.stats();
+    assert_eq!(after.ranged - before.ranged, 1, "{after:?}");
+    assert_eq!(
+        after.full[Reason::Burst.index()] - before.full[Reason::Burst.index()],
+        3,
+        "{after:?}"
+    );
+    assert!(r.c.lsp[KEY].answers(), "not degraded");
+    for &id in &docs {
+        assert_eq!(r.entry(id).rev, r.ws.document(id).unwrap().revision());
+        r.converges("log", id);
+    }
+}
+
+/// #783: a document edited while not focused before its server answered `initialize` reaches the server
+/// in the pass that takes the reply (`end_pass`), not at its next focus.
+#[test]
+fn an_unfocused_edit_made_while_the_server_starts_goes_with_its_reply() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-783-ready", "fn main() {}\n", script);
+    let mut status = Status::default();
+    let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
+    // The sync phase alone: the client has taken nothing in, so `a`'s didOpen is held.
+    let snap = r.ws.focused().doc.snapshot();
+    drop(r.c.begin_pass(&r.ws, &r.files, &snap, &mut status, &mut sched));
+    let a = r.a;
+    let b = r.ws.add_buffer(&b"fn b() {}\n"[..], None);
+    r.file(b, "b.rs");
+    r.ws.focus_buffer(b);
+    r.edit(a, 0, 0, "// edited\n");
+    // The `initialize` reply is in the ingest lane before the pass that takes it.
+    let until = Instant::now() + HANG_GUARD;
+    while r.c.lsp[KEY].queued().0 == 0 {
+        assert!(Instant::now() < until, "initialize never answered");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!r.c.lsp[KEY].ready());
+    r.pass();
+    assert!(r.c.lsp[KEY].ready());
+    assert_eq!(
+        r.entry(a).rev,
+        r.ws.document(a).unwrap().revision(),
+        "synced in the pass that took the reply"
+    );
+    r.converges("log", a);
+}
+
+/// #783: `:untrust` closes every document on its server before the server is shut down.
+#[test]
+fn untrust_closes_every_document() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-783-untrust", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let b = r.ws.add_buffer(&b"fn b() {}\n"[..], None);
+    r.file(b, "b.rs");
+    r.ws.focus_buffer(b);
+    r.pass();
+    assert_eq!(r.c.lsp_docs.len(), 2);
+    let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
+    assert_eq!(r.c.revoke_trust(&mut sched), 1, "one server stopped");
+    // The server is ended right after, so the count is read rather than its log.
+    assert_eq!(r.c.closes, 2);
+    assert!(r.c.lsp_docs.is_empty());
+}
+
+/// #783: while two buffers hold the same file's URI open to one server, wiping one sends no `didClose`;
+/// wiping the last one does.
+#[test]
+fn a_shared_uri_is_closed_with_its_last_buffer() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-783-shared", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    let twin = r.ws.add_buffer(&b"fn main() {}\n"[..], None);
+    r.file(twin, "a.rs");
+    r.ws.focus_buffer(twin);
+    r.pass();
+    assert_eq!(r.entry(twin).uri, r.entry(a).uri);
+    let other = r.ws.add_buffer(&b"x\n"[..], None);
+    r.ws.focus_buffer(other);
+    r.wipe(twin);
+    assert_eq!(r.c.closes, 0, "a still holds it open");
+    r.wipe(a);
+    assert_eq!(r.c.closes, 1);
+    let msgs = r.until_logged("textDocument/didClose");
+    assert_eq!(
+        msgs.iter()
+            .filter(|m| method(m) == "textDocument/didClose")
+            .count(),
+        1
+    );
 }

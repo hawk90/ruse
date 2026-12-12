@@ -264,10 +264,16 @@ pub(crate) struct LspCoordinator {
     lsp_docs: HashMap<DocumentId, doc_sync::LspDoc>,
     /// `RUSE_LSP_SYNC=full`, read at startup: every `didChange` carries the whole text (RFC-0044).
     sync_full: bool,
+    /// The ranged bytes one unfocused sync may build ([`doc_sync::MOVED_RANGED_BUDGET`]; a test lowers it).
+    moved_budget: u64,
     /// The `didOpen` items and `didChange`s made (a test counts that nothing is built for a client that
     /// cannot answer).
     #[cfg(test)]
     text_builds: u64,
+    /// The `didClose`s handed to a client (a test counts them where the wire cannot be read: `:untrust`
+    /// ends the server right after).
+    #[cfg(test)]
+    closes: u64,
     lsp_tried: HashSet<String>,
     diagnostics: HashMap<DocumentId, Vec<Diag>>,
     /// The publishes that replaced a buffer's diagnostics (inventory row C6: nothing looks them up, each
@@ -335,8 +341,11 @@ impl LspCoordinator {
             lsp: HashMap::new(),
             lsp_docs: HashMap::new(),
             sync_full: doc_sync::kill_switch_from_env(),
+            moved_budget: doc_sync::MOVED_RANGED_BUDGET,
             #[cfg(test)]
             text_builds: 0,
+            #[cfg(test)]
+            closes: 0,
             lsp_tried: HashSet::new(),
             diagnostics: HashMap::new(),
             diagnostics_counts: crate::cache::Counters::default(),
@@ -539,6 +548,10 @@ impl LspCoordinator {
         };
         if !shared && client.answers() && client.generation() == d.client_gen {
             client.did_close(&d.uri);
+            #[cfg(test)]
+            {
+                self.closes += 1;
+            }
         }
     }
 
