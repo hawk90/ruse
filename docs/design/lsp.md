@@ -293,7 +293,7 @@ version and is not checked, as in nvim.
   pending entry and is dropped. The deadline lives on `Pending`, read from `Instant::now()` (passed in, so
   tests give the time), not on the task record with an injected clock as `scheduler.md` sketches. The loop's timer (`wake_ms`) includes the nearest
   deadline, so the report shows while the editor is idle. The server is not told (`$/cancelRequest` comes
-  with RFC-0038 slice 4, #1021); the other kinds' deadlines and the value against a real server stay open
+  with RFC-0038 slice 4, #1021); the other kinds' deadlines stay open
   there. An unsolicited edit (nothing user-triggered pending) is declined — reply `{applied: false,
   failureReason}` and a one-line status notice — and nothing is opened. There is no confirm prompt yet
   (a follow-up). Every `WorkspaceEdit` (server applyEdit, rename, code action) also has a root check: an
