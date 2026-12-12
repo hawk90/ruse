@@ -11,7 +11,8 @@
 //! choice      ::= '${' int '|' text (',' text)* '|}'
 //! variable    ::= '$' var | '${' var '}' | '${' var ':' any '}' | '${' var transform '}'
 //! transform   ::= '/' regex '/' (format | text)+ '/' options
-//! format      ::= '$' int | '${' int '}' | '${' int ':' ('/upcase' | '+if' | '?if:else' | '-else' | 'else') '}'
+//! format      ::= '$' int | '${' int '}' | '${' int ':' (modifier | '+if' | '?if:else' | '-else' | 'else') '}'
+//! modifier    ::= '/upcase' | '/downcase' | '/capitalize' | '/camelcase' | '/pascalcase'
 //! var         ::= [_a-zA-Z] [_a-zA-Z0-9]*
 //! ```
 //!
@@ -29,8 +30,13 @@
 //!
 //! A construct that does not match the grammar (`${}`, `${1x}`, an unterminated transform or choice) renders
 //! as literal text from its `$`, the way VS Code's parser backtracks; a missing final `}` of a placeholder or
-//! variable default is tolerated (the body runs to the end). The scans a failure backtracks over stop at the
-//! next `/`, `$` or `}`, so parsing stays linear in the body. It never panics.
+//! variable default is tolerated (the body runs to the end). Parsing stays linear in the body: a transform's
+//! regex scan stops only at an unescaped `/`, and its format scan at the next `/`, `$` or `}`, so each scan
+//! is tied to its own `/`s and the next construct's `$`; a choice scan stops at the next `$`, `}` or `|`; and
+//! a failure never re-parses a nested body. It never panics.
+//!
+//! The text is capped at [`MAX_EXPANSION`] bytes (a variable such as `$TM_CURRENT_LINE` repeated over a
+//! long line multiplies the size); past it, the raw body is inserted instead.
 //!
 //! Nesting is bounded: a `${` opened more than [`MAX_NESTING`] levels deep is kept as literal text, the way
 //! other malformed syntax is, so the recursive parser's depth (and stack use) stays fixed whatever the body.
@@ -40,6 +46,9 @@ use std::path::Path;
 /// The deepest `${...}` nesting expanded; a `${` deeper than this renders literally (#1925). Far above any
 /// real snippet, and low enough that the recursion fits any thread stack.
 pub const MAX_NESTING: usize = 64;
+
+/// The largest expanded text, in bytes; a body that would expand past it inserts its raw text instead.
+pub const MAX_EXPANSION: usize = 1 << 20;
 
 /// The result of expanding a snippet: the plain `text` to insert and the `cursor` BYTE offset within it (the
 /// first tabstop, else `$0`, else the end).
@@ -59,15 +68,15 @@ pub struct Env<'a> {
     pub line: &'a str,
     /// The zero-based cursor line (`TM_LINE_INDEX`).
     pub line_index: usize,
-    /// The word at the cursor (`TM_CURRENT_WORD`).
+    /// The word at the cursor, nvim's `<cword>` (`TM_CURRENT_WORD`).
     pub word: &'a str,
 }
 
 impl Env<'_> {
     /// The value of the variable `name`, or `None` when it is unknown. The known set is nvim's
     /// `vim.snippet` one; `TM_SELECTED_TEXT` is always empty (snippets expand in Insert mode, as in nvim).
-    /// `TM_DIRECTORY` is the full directory, as the spec and VS Code define it (nvim gives its last
-    /// component only).
+    /// `TM_DIRECTORY` is the full directory, as the spec and VS Code define it (nvim 0.13 does too; nvim
+    /// 0.12, the pinned oracle, gives the last component only).
     pub fn resolve(&self, name: &str) -> Option<String> {
         let file = |f: fn(&Path) -> Option<&std::ffi::OsStr>| {
             self.path
@@ -98,10 +107,17 @@ pub fn expand(body: &str, env: &Env<'_>) -> Expansion {
         i: 0,
         out: String::new(),
         tabs: Vec::new(),
+        max_tab: 0,
         depth: 0,
         env,
     };
     p.parse(false);
+    if p.out.len() > MAX_EXPANSION {
+        return Expansion {
+            text: body.to_string(),
+            cursor: body.len(),
+        };
+    }
     let cursor = pick_cursor(&p.tabs, p.out.len());
     Expansion {
         text: p.out,
@@ -115,6 +131,8 @@ struct Parser<'e> {
     out: String,
     /// `(tabstop number, byte offset in `out` at the tabstop's start)`.
     tabs: Vec<(u32, usize)>,
+    /// The highest number in `tabs` (0 when empty), kept so an unknown variable's number is O(1) (#785).
+    max_tab: u32,
     /// How many `${...}` bodies enclose the current position.
     depth: usize,
     env: &'e Env<'e>,
@@ -125,6 +143,22 @@ fn is_var_start(c: char) -> bool {
 }
 
 impl Parser<'_> {
+    /// Record tabstop `n` at byte `at` of the output.
+    fn push_tab(&mut self, n: u32, at: usize) {
+        self.tabs.push((n, at));
+        self.max_tab = self.max_tab.max(n);
+    }
+
+    /// The tabstop state to roll back to with [`Self::tabs_reset`].
+    fn tabs_mark(&self) -> (usize, u32) {
+        (self.tabs.len(), self.max_tab)
+    }
+
+    fn tabs_reset(&mut self, (len, max): (usize, u32)) {
+        self.tabs.truncate(len);
+        self.max_tab = max;
+    }
+
     fn peek(&self) -> Option<char> {
         self.chars.get(self.i).copied()
     }
@@ -142,6 +176,9 @@ impl Parser<'_> {
     /// Append rendered text until end (or, when `nested`, an unescaped `}` — which the caller consumes).
     fn parse(&mut self, nested: bool) {
         while let Some(c) = self.peek() {
+            if self.out.len() > MAX_EXPANSION {
+                return; // `expand` falls back to the raw body
+            }
             match c {
                 '}' if nested => return,
                 '\\' => {
@@ -161,12 +198,12 @@ impl Parser<'_> {
                     }
                 }
                 '$' => {
-                    let (at, out, tabs) = (self.i, self.out.len(), self.tabs.len());
+                    let (at, out, tabs) = (self.i, self.out.len(), self.tabs_mark());
                     if !self.parse_dollar() {
                         // Not a construct: the `$` is literal and the text after it is parsed as text.
                         self.i = at + 1;
                         self.out.truncate(out);
-                        self.tabs.truncate(tabs);
+                        self.tabs_reset(tabs);
                         self.out.push('$');
                     }
                 }
@@ -190,7 +227,7 @@ impl Parser<'_> {
             }
             Some(c) if c.is_ascii_digit() => {
                 let n = self.read_number().unwrap_or(0);
-                self.tabs.push((n, self.out.len())); // zero-width tabstop
+                self.push_tab(n, self.out.len()); // zero-width tabstop
                 true
             }
             Some(c) if is_var_start(c) => {
@@ -216,11 +253,11 @@ impl Parser<'_> {
             match self.peek() {
                 Some('}') => {
                     self.i += 1;
-                    self.tabs.push((n, at));
+                    self.push_tab(n, at);
                 }
                 Some(':') => {
                     self.i += 1;
-                    self.tabs.push((n, at)); // cursor at the default's start
+                    self.push_tab(n, at); // cursor at the default's start
                     self.parse_nested(); // the default may itself contain tabstops/text
                     self.consume('}');
                 }
@@ -229,11 +266,11 @@ impl Parser<'_> {
                     let Some(first) = self.read_choice() else {
                         return false;
                     };
-                    self.tabs.push((n, at));
+                    self.push_tab(n, at);
                     self.out.push_str(&first);
                 }
                 // A tabstop transform mirrors the tabstop while typing (#1017); slice 1 drops it.
-                Some('/') if self.skip_transform() => self.tabs.push((n, at)),
+                Some('/') if self.skip_transform() => self.push_tab(n, at),
                 _ => return false,
             }
             return true;
@@ -249,13 +286,13 @@ impl Parser<'_> {
             }
             Some(':') => {
                 self.i += 1;
-                let (out, tabs) = (self.out.len(), self.tabs.len());
+                let (out, tabs) = (self.out.len(), self.tabs_mark());
                 self.parse_nested();
                 self.consume('}');
                 // A non-empty value replaces the default; otherwise (empty or unknown) the default stays.
                 if let Some(v) = self.env.resolve(&name).filter(|v| !v.is_empty()) {
                     self.out.truncate(out);
-                    self.tabs.truncate(tabs);
+                    self.tabs_reset(tabs);
                     self.out.push_str(&v);
                 }
             }
@@ -272,8 +309,7 @@ impl Parser<'_> {
         match self.env.resolve(name) {
             Some(v) => self.out.push_str(&v),
             None => {
-                let n = self.tabs.iter().map(|t| t.0).max().unwrap_or(0);
-                self.tabs.push((n.saturating_add(1), self.out.len()));
+                self.push_tab(self.max_tab.saturating_add(1), self.out.len());
                 self.out.push_str(name);
             }
         }
@@ -528,11 +564,11 @@ mod tests {
         assert_eq!(expand(&vars, &Env::default()).text, "${V:x}");
     }
 
-    /// #1925: a body nesting `${1:` half a million times parses on a small stack (no overflow) and
-    /// renders the over-deep part as text.
+    /// #1925: a body nesting `${1:` 250,000 times parses on a small stack (no overflow) and renders the
+    /// over-deep part as text (about 1 MB, under `MAX_EXPANSION`).
     #[test]
     fn very_deep_nesting_parses_on_a_small_stack() {
-        let body = format!("{}x", "${1:".repeat(500_000));
+        let body = format!("{}x", "${1:".repeat(250_000));
         let text = std::thread::Builder::new()
             .stack_size(256 * 1024)
             .spawn(move || expand(&body, &Env::default()).text)
@@ -540,7 +576,7 @@ mod tests {
             .join()
             .expect("no stack overflow");
         assert!(text.ends_with("${1:x"), "the over-deep part is literal");
-        assert_eq!(text.len(), (500_000 - MAX_NESTING) * 4 + 1);
+        assert_eq!(text.len(), (250_000 - MAX_NESTING) * 4 + 1);
     }
 
     #[test]
@@ -670,12 +706,50 @@ mod tests {
     /// stop at the next `/`, `$` or `}`) and give the literal text back.
     #[test]
     fn failing_constructs_do_not_rescan_the_body() {
+        let started = thread_cpu();
         for unit in ["${1/", "${A/", "${1|a", "${1/${1/"] {
             let body = unit.repeat(20_000);
             assert_eq!(ex(&body).0, body, "{unit:?}");
         }
         let body = format!("${{1/${{1/{}", "a".repeat(200_000));
         assert_eq!(ex(&body).0, body);
+        // Unknown variables, each numbered one past the highest tabstop so far: O(1) each, not a rescan of
+        // the tabstops (#785 review: 200k of them took 4 s in release when each scanned).
+        let (text, cursor) = ex(&"$U".repeat(200_000));
+        assert_eq!((text.len(), cursor), (200_000, 0));
+        // Linear work is milliseconds even unoptimized; a quadratic pass is tens of seconds.
+        let cost = thread_cpu() - started;
+        assert!(cost < std::time::Duration::from_secs(5), "{cost:?} CPU");
+    }
+
+    /// This thread's CPU time (immune to a loaded machine, unlike wall time).
+    fn thread_cpu() -> std::time::Duration {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `ts` is a valid, writable timespec.
+        let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+        assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
+        let secs = u64::try_from(ts.tv_sec).unwrap_or(0);
+        let nanos = u32::try_from(ts.tv_nsec).unwrap_or(0);
+        std::time::Duration::new(secs, nanos)
+    }
+
+    /// A body expanding past `MAX_EXPANSION` (a line variable repeated over a long line) inserts its raw
+    /// text; one just inside the cap expands.
+    #[test]
+    fn expansion_past_the_cap_inserts_the_raw_body() {
+        let line = "x".repeat(64 * 1024);
+        let env = Env {
+            line: &line,
+            ..Env::default()
+        };
+        let over = "$TM_CURRENT_LINE".repeat(MAX_EXPANSION / line.len() + 1);
+        assert_eq!(expand(&over, &env).text, over);
+        assert_eq!(expand(&over, &env).cursor, over.len());
+        let within = "$TM_CURRENT_LINE".repeat(MAX_EXPANSION / line.len());
+        assert_eq!(expand(&within, &env).text.len(), MAX_EXPANSION);
     }
 
     proptest::proptest! {

@@ -423,15 +423,19 @@ exit grace, once per server, and the report shows with no key typed. The server 
   choice inserts its first option. A transform (`${N/re/fmt/opts}`, `${VAR/re/fmt/opts}`) is parsed and dropped
   (#785): a tabstop transform renders as its bare tabstop, a variable transform as the untransformed value
   (applying one needs a JavaScript-regex engine; nvim's `vim.snippet` drops variable transforms too, and
-  tabstop transforms mirror while typing, which is slice 2). Variables read `env` (nvim's known set:
-  `TM_SELECTED_TEXT` (always empty in Insert), `TM_CURRENT_LINE`/`TM_CURRENT_WORD` with the replaced prefix
-  removed, `TM_LINE_INDEX`/`TM_LINE_NUMBER`, `TM_FILENAME`/`TM_FILENAME_BASE`/`TM_FILEPATH`, and
-  `TM_DIRECTORY` as the full directory per the spec, where nvim gives its last component); an empty value
-  falls back to the default. An unknown variable renders its default if it has one, else its NAME as a
-  placeholder tabstop numbered one past the highest tabstop so far (the spec's rule, nvim's numbering; nvim
-  also ignores a default there). Text that does not match the grammar (`${}`, `${1x}`, an unterminated
-  transform or choice) renders literally from its `$`, as VS Code's parser backtracks; the scans a failure
-  retries stop at the next `/`, `$` or `}`, so parsing stays linear and never panics (proptest-covered). Multi-tabstop `<Tab>`/`<S-Tab>` navigation +
+  tabstop transforms mirror while typing, which is slice 2). Variables read `env`, nvim's known set:
+  `TM_SELECTED_TEXT` (always empty in Insert), `TM_CURRENT_LINE` with the replaced prefix removed,
+  `TM_CURRENT_WORD` as nvim's `<cword>` (the word at the cursor, else the next word on the line, else the next
+  non-blank run), `TM_LINE_INDEX`/`TM_LINE_NUMBER`, `TM_FILENAME`/`TM_FILENAME_BASE`/`TM_FILEPATH`, and
+  `TM_DIRECTORY` as the full directory (the spec and nvim 0.13; nvim 0.12, the pinned oracle, gives the last
+  component). An empty value falls back to the default. An unknown variable renders its default if it has
+  one, else its NAME as a placeholder tabstop numbered one past the highest tabstop so far (the spec's rule,
+  nvim's numbering; nvim also ignores a default there). Text that does not match the grammar (`${}`, `${1x}`,
+  an unterminated transform or choice) renders literally from its `$`, as VS Code's parser backtracks.
+  Parsing stays linear and never panics (proptest-covered): a transform's regex scan stops only at an
+  unescaped `/` and its format scan at the next `/`, `$` or `}`, so each scan is tied to its own `/`s; a
+  failure never re-parses a nested body. Text expanding past `MAX_EXPANSION` (1 MiB, e.g. `$TM_CURRENT_LINE`
+  repeated over a minified line) inserts the raw body instead. Multi-tabstop `<Tab>`/`<S-Tab>` navigation +
   placeholder selection is slice 2 (a snippet session over core `AnchorStore`) — not built.
 - **Completion resolve (landed):** `completionItem/resolve` fills the extras servers omit for latency. The
   SELECTED pum item is lazily resolved (gated on it carrying a `data` field — the capability signal; no `data`
