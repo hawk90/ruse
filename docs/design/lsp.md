@@ -417,9 +417,21 @@ exit grace, once per server, and the report shows with no key typed. The server 
   (we re-request on every input change). Non-word keys still dismiss.
 - **Completion snippets (landed, slice 1):** a snippet completion item (`insertTextFormat == 2`) keeps its
   raw body (`parse_completion` sets `CompletionItem.snippet`); accepting it runs the pure `lsp/snippet.rs`
-  `expand(body) -> {text, cursor}` (handles `$N`/`${N:default}`/`$0`/choices/escapes/`$var`; a `${` nested
-  more than `MAX_NESTING` = 64 levels deep is kept as literal text, so parser depth is bounded, #1925), inserts the
-  plain `text`, and lands the cursor at the FIRST tabstop. Multi-tabstop `<Tab>`/`<S-Tab>` navigation +
+  `expand(body, env) -> {text, cursor}` over the LSP 3.17 snippet grammar (`$N`/`${N:default}`/`$0`/choices/
+  escapes/variables/transforms; a `${` nested more than `MAX_NESTING` = 64 levels deep is kept as literal text,
+  so parser depth is bounded, #1925), inserts the plain `text`, and lands the cursor at the FIRST tabstop. A
+  choice inserts its first option. A transform (`${N/re/fmt/opts}`, `${VAR/re/fmt/opts}`) is parsed and dropped
+  (#785): a tabstop transform renders as its bare tabstop, a variable transform as the untransformed value
+  (applying one needs a JavaScript-regex engine; nvim's `vim.snippet` drops variable transforms too, and
+  tabstop transforms mirror while typing, which is slice 2). Variables read `env` (nvim's known set:
+  `TM_SELECTED_TEXT` (always empty in Insert), `TM_CURRENT_LINE`/`TM_CURRENT_WORD` with the replaced prefix
+  removed, `TM_LINE_INDEX`/`TM_LINE_NUMBER`, `TM_FILENAME`/`TM_FILENAME_BASE`/`TM_FILEPATH`, and
+  `TM_DIRECTORY` as the full directory per the spec, where nvim gives its last component); an empty value
+  falls back to the default. An unknown variable renders its default if it has one, else its NAME as a
+  placeholder tabstop numbered one past the highest tabstop so far (the spec's rule, nvim's numbering; nvim
+  also ignores a default there). Text that does not match the grammar (`${}`, `${1x}`, an unterminated
+  transform or choice) renders literally from its `$`, as VS Code's parser backtracks; the scans a failure
+  retries stop at the next `/`, `$` or `}`, so parsing stays linear and never panics (proptest-covered). Multi-tabstop `<Tab>`/`<S-Tab>` navigation +
   placeholder selection is slice 2 (a snippet session over core `AnchorStore`) — not built.
 - **Completion resolve (landed):** `completionItem/resolve` fills the extras servers omit for latency. The
   SELECTED pum item is lazily resolved (gated on it carrying a `data` field — the capability signal; no `data`

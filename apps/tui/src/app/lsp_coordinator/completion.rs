@@ -200,7 +200,18 @@ impl LspCoordinator {
             // A snippet item's `insert` is a snippet body → expand to plain text + the first-tabstop cursor;
             // a plain item inserts literally (cursor after it).
             let (text, caret) = if item.snippet {
-                let e = lsp::snippet::expand(&item.insert);
+                let path = self
+                    .lsp_docs
+                    .get(&ws.focused_buffer())
+                    .and_then(|d| lsp::uri_to_path(&d.uri));
+                let (line, line_index, word) = snippet_line(snap.bytes(), start, cursor);
+                let env = lsp::snippet::Env {
+                    path: path.as_deref(),
+                    line: &line,
+                    line_index,
+                    word: &word,
+                };
+                let e = lsp::snippet::expand(&item.insert, &env);
                 (e.text, e.cursor)
             } else {
                 (item.insert.clone(), item.insert.len())
@@ -306,4 +317,50 @@ pub(super) fn identifier_prefix_len(snapshot: &[u8], cur: usize) -> usize {
         .rev()
         .take_while(|&&b| b.is_ascii_alphanumeric() || b == b'_')
         .count()
+}
+
+/// The cursor line a snippet's variables read once the typed prefix `start..cursor` is replaced: the line's
+/// text without the prefix, its zero-based index, and the identifier run after the cursor (the word the
+/// cursor then sits on, since the byte before `start` is not an identifier byte).
+fn snippet_line(snapshot: &[u8], start: usize, cursor: usize) -> (String, usize, String) {
+    let line_start = snapshot[..start]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1);
+    let line_end = snapshot[cursor..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(snapshot.len(), |i| cursor + i);
+    let mut line = snapshot[line_start..start].to_vec();
+    line.extend_from_slice(&snapshot[cursor..line_end]);
+    let index = snapshot[..start].iter().filter(|&&b| b == b'\n').count();
+    let word_len = snapshot[cursor..line_end]
+        .iter()
+        .take_while(|&&b| b.is_ascii_alphanumeric() || b == b'_')
+        .count();
+    let word = String::from_utf8_lossy(&snapshot[cursor..cursor + word_len]).into_owned();
+    (String::from_utf8_lossy(&line).into_owned(), index, word)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::snippet_line;
+
+    /// #785: snippet variables see the cursor line with the replaced prefix gone, its zero-based index,
+    /// and the identifier the cursor then sits on.
+    #[test]
+    fn snippet_line_drops_the_replaced_prefix() {
+        let text = b"fn a() {}\n    let x = pri;\nend";
+        assert_eq!(&text[22..25], b"pri");
+        assert_eq!(
+            snippet_line(text, 22, 25),
+            ("    let x = ;".to_string(), 1, String::new())
+        );
+        // An identifier after the cursor is the current word; the first line has index 0.
+        assert_eq!(
+            snippet_line(b"ab cd", 0, 1),
+            ("b cd".to_string(), 0, "b".to_string())
+        );
+        assert_eq!(snippet_line(b"", 0, 0), (String::new(), 0, String::new()));
+    }
 }
