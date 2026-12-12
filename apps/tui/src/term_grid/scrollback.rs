@@ -84,8 +84,11 @@ impl Grid {
         self.dropped
     }
 
-    /// `CSI 3 J`, xterm's "erase saved lines": the scrollback goes, the screen stays (#781).
+    /// `CSI 3 J`, xterm's "erase saved lines": the scrollback goes, the screen stays (#781). It counts a
+    /// screen-width row per dropped row in [`Grid::written`], so the rest of its slice ends (#2205); its own
+    /// cost is bounded by `'scrollback'`, not by a screen (making it cheap is #2345).
     pub(super) fn erase_scrollback(&mut self) {
+        self.wrote(self.scrollback.len() * usize::from(self.cols));
         self.dropped += self.scrollback.len() as u64;
         self.scrollback.clear();
     }

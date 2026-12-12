@@ -50,6 +50,7 @@ impl Grid {
                 break; // at the right margin: REP does not wrap
             }
             self.write_glyph(&text, w);
+            self.wrote(usize::from(w) * super::TEXT_CELL);
             self.advance_past(col, w);
             if self.cx == col {
                 break; // DECAWM reset: the cursor stays on the last column, so further copies change nothing
