@@ -30,7 +30,9 @@ mod parity_ratchet;
 /// that are not UTF-8 ([`latin1_bytes`]); its text and registers are read back the same way.
 ///
 /// A `disk` fixture (#2187) visits a file that holds its lines, in a scratch directory of its own, so `:e!`
-/// and `:b N` after `:bd` read it again, as the oracle's run does; the directory goes after the keys.
+/// and `:b N` after `:bd` read it again, as the oracle's run does; the directory goes after the keys. A
+/// `disk` name that is not a plain file name, or `disk` with `bytes` or `file`, is refused, as `oracle.py`
+/// refuses it (`disk_problem`).
 fn drive_ruse(
     lines: &[String],
     keys: &str,
@@ -42,14 +44,18 @@ fn drive_ruse(
     let text = ruse_input(lines);
     let mut scratch = None;
     let h = match (file, disk) {
-        _ if raw => Headless::vim_bytes(&latin1_bytes(&text)),
         (_, Some(disk)) => {
-            let dir = scratch_dir();
-            let path = dir.join(disk);
+            assert!(
+                !raw && file.is_none(),
+                "a `disk` fixture takes neither `bytes` nor `file`"
+            );
+            let dir = Scratch::new();
+            let path = dir.0.join(plain_file_name(disk));
             std::fs::write(&path, &text).expect("the fixture's file");
             scratch = Some(dir);
             Headless::visiting(Profile::Vim, &path)
         }
+        _ if raw => Headless::vim_bytes(&latin1_bytes(&text)),
         (Some(file), None) => Headless::vim_named(&text, file),
         (None, None) => Headless::vim(&text),
     };
@@ -61,20 +67,42 @@ fn drive_ruse(
     }
     h.keys(keys);
     // The keys ran to the end, and no observable reads the file again.
-    if let Some(dir) = scratch {
-        let _ = std::fs::remove_dir_all(dir);
-    }
+    drop(scratch);
     h
 }
 
-/// A new scratch directory under the system's temporary one, for a `disk` fixture's file: each run makes
-/// its own, so concurrent runs never share a file.
-fn scratch_dir() -> std::path::PathBuf {
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("ruse-parity-{}-{n}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a scratch directory");
-    dir
+/// `name` when it is a plain file name ([`is_plain_file_name`]); a fixture error otherwise.
+fn plain_file_name(name: &str) -> &str {
+    assert!(
+        is_plain_file_name(name),
+        "`disk` {name:?} is not a plain file name"
+    );
+    name
+}
+
+/// Whether `name` is a plain file name: no directory part, not `.` or `..`.
+fn is_plain_file_name(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\\'])
+}
+
+/// A `disk` fixture's scratch directory under the system's temporary one, removed when dropped (also when
+/// the run panics): each run makes its own, so concurrent runs never share a file.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new() -> Scratch {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("ruse-parity-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Whether the fixture opens as a terminated buffer (see [`drive_ruse`]): every fixture with a line does.
@@ -567,6 +595,27 @@ fn comparator_detects_a_planted_mismatch() {
 
 /// Every entry of the committed list cites its open issue (#1583); checked apart from the corpus run so a
 /// missing cite fails fast.
+/// #2187: a `disk` fixture's name is a plain file name, and its scratch directory goes with the run.
+#[test]
+fn a_disk_fixture_is_a_plain_file_in_a_scratch_directory() {
+    assert_eq!(plain_file_name("f.txt"), "f.txt");
+    for bad in ["", ".", "..", "../f.txt", "a/b", "a\\b"] {
+        assert!(!is_plain_file_name(bad), "{bad:?} is refused");
+    }
+    let dir = Scratch::new();
+    let path = dir.0.clone();
+    assert!(path.is_dir());
+    drop(dir);
+    assert!(!path.exists(), "dropped with the run");
+    let lines = vec!["one".to_string(), "two".to_string()];
+    let h = drive_ruse(&lines, "jx:e!<CR>u", None, Some("f.txt"), false, "");
+    assert_eq!(
+        h.text(),
+        "one\nwo\n",
+        "`:e!` read the file, `u` took it back"
+    );
+}
+
 #[test]
 fn every_known_divergence_names_an_issue() {
     let body = include_str!("../../../tests/parity/vim/known-divergences.txt");

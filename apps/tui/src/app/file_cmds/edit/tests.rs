@@ -52,7 +52,63 @@ fn u_after_e_bang_brings_back_the_discarded_text() {
         "the edits before"
     );
     h.keys("u");
-    assert_eq!(state(&h).0, lines(&["one", "two", "three"]));
+    assert_eq!(state(&h), (lines(&["one", "two", "three"]), (2, 0)));
+    assert!(
+        h.workspace().focused().doc.is_modified(),
+        "the text first read, but not the re-read's saved state (nvim's u_unchanged)"
+    );
+}
+
+/// The `'[`, `']` and `'.` marks as nvim's `[line, col]`, the unset ones `None`.
+fn marks(h: &Headless) -> [Option<(usize, usize)>; 3] {
+    let ws = h.workspace();
+    let (b, view) = (ws.focused().doc.bytes(), &ws.focused().view);
+    let at = |p: usize| {
+        let p = p.min(b.len());
+        let start = b[..p]
+            .iter()
+            .rposition(|&c| c == b'\n')
+            .map_or(0, |i| i + 1);
+        (
+            b[..p].iter().filter(|&&c| c == b'\n').count() + 1,
+            p - start,
+        )
+    };
+    let [s, e] = view.change_marks_raw().map(|m| m.map(|(p, _)| at(p.0)));
+    [s, e, view.last_change().map(|p| at(p.0))]
+}
+
+/// Where `u` and `CTRL-R` put the cursor over the re-read is nvim's `u_find_first_changed` (`undo.c:2782`):
+/// the first line, of the new text's lines but its last, that differs, at column 0; else the line after the
+/// shorter text when the line count changed; else where the cursor stood at `:e!`.
+#[test]
+fn u_and_ctrl_r_go_where_u_find_first_changed_says() {
+    for (keys, text, cursor) in [
+        ("jllx:e!<CR>u", &["one", "tw", "three"][..], (2, 0)),
+        ("jjllxgg:e!<CR>u", &["one", "two", "thee"], (1, 2)),
+        ("x:w<CR>jjll:e!<CR>u", &["ne", "two", "three"], (3, 2)),
+        ("jx:w<CR>:e!<CR>u", &["one", "wo", "three"], (2, 0)),
+        ("jjllx:e!<CR>u<C-r>", &["one", "two", "three"], (3, 2)),
+        ("jllxgg:e!<CR>u<C-r>", &["one", "two", "three"], (2, 0)),
+    ] {
+        let (_d, mut h) = visiting(F);
+        h.keys(keys);
+        assert_eq!(state(&h), (lines(text), cursor), "{keys}");
+    }
+}
+
+/// The re-read is one entry over the whole buffer: `u` brackets every line with `'[`/`']`, `'.` on line 1.
+#[test]
+fn u_after_e_bang_marks_the_whole_buffer() {
+    for (keys, end) in [("jddx:e!<CR>u", 2), ("jjllx:e!<CR>u", 3)] {
+        let (_d, mut h) = visiting(F);
+        h.keys(keys);
+        assert_eq!(
+            marks(&h),
+            [Some((1, 0)), Some((end, 0)), Some((1, 0))],
+            "{keys}"
+        );
+    }
 }
 
 #[test]

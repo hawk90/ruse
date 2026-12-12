@@ -436,8 +436,24 @@ def load_fixtures(directory: Path = FIXTURE_DIR) -> list[dict]:
                 raise OracleError(f"{path}:{n}: {exc}") from exc
             if not isinstance(spec, dict) or not all(k in spec for k in ("name", "lines", "keys")):
                 raise OracleError(f"{path}:{n}: a fixture is an object with name, lines and keys")
+            if problem := disk_problem(spec):
+                raise OracleError(f"{path}:{n}: {problem}")
             fixtures.append(spec)
     return fixtures
+
+
+def disk_problem(spec: dict) -> str | None:
+    """Why `spec`'s `disk` cannot be used, or None (#2187): it is a plain file name, written in the run's
+    scratch directory, and it goes with neither `bytes` (the file holds the lines as text) nor `file` (it
+    names the buffer itself). The comparator (tests/parity_compare.rs) refuses the same."""
+    disk = spec.get("disk")
+    if disk is None:
+        return None
+    if not isinstance(disk, str) or disk in ("", ".", "..") or "/" in disk or "\\" in disk:
+        return f"`disk` {disk!r} is not a plain file name"
+    if spec.get("bytes") or spec.get("file"):
+        return "a `disk` fixture takes neither `bytes` nor `file`"
+    return None
 
 
 FIXTURES: list[dict] = load_fixtures()
