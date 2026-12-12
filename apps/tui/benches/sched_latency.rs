@@ -20,8 +20,11 @@
 //!
 //! **Cases.** `sched_latency/<n>_yes/<rows>x<cols>` runs the default scheduler (the waker);
 //! `sched_latency/<n>_yes_tick/<rows>x<cols>` the `RUSE_SCHED=tick` kill-switch, for comparison while it
-//! exists. A key not painted within [`STARVED`] counts as starved; after [`STARVED_KEYS`] of them the case
-//! stops early and says so, and its numbers are those of the keys timed so far.
+//! exists. `sched_latency/<n>_yes_hidden/<rows>x<cols>` floods the same terminals from buffers no window
+//! shows (each left through Terminal-Normal, then `:enew`): a hidden terminal's lines are re-snapshotted
+//! only when it is shown again (#2270), so its flood costs the ingest alone. A key not painted within
+//! [`STARVED`] counts as starved; after [`STARVED_KEYS`] of them the case stops early and says so, and its
+//! numbers are those of the keys timed so far.
 //!
 //! **Output.** Not criterion: criterion reports a central estimate, and the budget is a p99. Each case
 //! prints one line in criterion's shape, `<case> time: [p50 p99 max]`, so `ruse bench` reads the **p99**
@@ -273,9 +276,22 @@ mod unix {
     }
 
     /// `terms` `:terminal` windows side by side, an empty buffer split above them, and the caret in it in
-    /// Insert mode after a marker, then the flood: the cell the next typed character lands on.
-    fn set_up(s: &mut Session, terms: usize) -> (u16, u16) {
+    /// Insert mode after a marker, then the flood: the cell the next typed character lands on. `hidden`:
+    /// one window, each terminal left for a new empty buffer (`:enew`), so none is shown.
+    fn set_up(s: &mut Session, terms: usize, hidden: bool) -> (u16, u16) {
         s.until("a first frame", |g| find(g, "~").is_some());
+        if hidden {
+            for _ in 0..terms {
+                s.keys(FLOOD);
+                s.keys(b"\x1c\x0e:enew\r");
+            }
+            s.keys(b"i@@");
+            s.until("the marker", |g| find(g, "@@").is_some());
+            let (r, c) = find(&s.grid, "@@").expect("marker");
+            // No window shows the flood: wait out its delay, then its steady state.
+            std::thread::sleep(Duration::from_millis(3500));
+            return (r, c + 2);
+        }
         for i in 0..terms {
             if i > 0 {
                 s.keys(b":vsplit\r");
@@ -309,9 +325,9 @@ mod unix {
         format!("{:.3} ms", d.as_secs_f64() * 1e3)
     }
 
-    fn case(name: &str, rows: u16, cols: u16, terms: usize, tick: bool) {
+    fn case(name: &str, rows: u16, cols: u16, terms: usize, tick: bool, hidden: bool) {
         let mut s = Session::start(rows, cols, tick);
-        let (r, c) = set_up(&mut s, terms);
+        let (r, c) = set_up(&mut s, terms, hidden);
         let mut lat = Vec::with_capacity(SAMPLES);
         let mut starved = 0;
         // A fixed pseudo-random gap of 5-24 ms between keys, so keys do not lock to the frame rhythm.
@@ -381,13 +397,25 @@ mod unix {
             .iter()
             .find(|a| !a.starts_with('-') && a.parse::<f64>().is_err());
         for (rows, cols) in [(50, 200), (100, 400)] {
-            for (terms, tick) in [(0, false), (1, false), (3, false), (1, true), (3, true)] {
-                let mode = if tick { "_tick" } else { "" };
+            for (terms, tick, hidden) in [
+                (0, false, false),
+                (1, false, false),
+                (3, false, false),
+                (1, true, false),
+                (3, true, false),
+                (1, false, true),
+                (3, false, true),
+            ] {
+                let mode = match (tick, hidden) {
+                    (true, _) => "_tick",
+                    (false, true) => "_hidden",
+                    (false, false) => "",
+                };
                 let name = format!("sched_latency/{terms}_yes{mode}/{rows}x{cols}");
                 if filter.is_some_and(|f| !name.contains(f.as_str())) {
                     continue;
                 }
-                case(&name, rows, cols, terms, tick);
+                case(&name, rows, cols, terms, tick, hidden);
             }
         }
     }

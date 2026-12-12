@@ -1,6 +1,7 @@
 //! Terminal-Normal over a terminal's lines (#1007 slice 1): entering it fills the terminal's read-only
 //! document with the grid's scrollback and screen ([`crate::term_buffer::snapshot`]), so motions, counts,
-//! yanks and `/` run over them as in nvim 0.12.6. New output keeps arriving into it, and Terminal mode
+//! yanks and `/` run over them as in nvim 0.12.6. New output keeps arriving into it while a window shows
+//! it (a hidden terminal takes it in one snapshot when it is shown again, #2270), and Terminal mode
 //! empties it again: the grid paints while the document is empty or the view is in Terminal mode.
 
 use ruse_core::{BytePos, DocumentId, Mode};
@@ -24,30 +25,38 @@ impl Session {
         self.ed.ws.set_top(focus, snap.top);
     }
 
-    /// Before a frame: keep each terminal's lines in step with its grid. A terminal focused in Terminal
-    /// mode drops them (Terminal mode paints the grid, and the next Terminal-Normal takes them afresh); a
-    /// focused terminal in another mode with none yet takes them (a window switched to it); one that has
-    /// them takes the output that arrived since, a cursor on the last line following it, as nvim's does.
+    /// Before a frame: keep each shown terminal's lines in step with its grid. A terminal focused in
+    /// Terminal mode drops them (Terminal mode paints the grid, and the next Terminal-Normal takes them
+    /// afresh); a focused terminal in another mode with none yet takes them (a window switched to it); one
+    /// that has them and that a window shows takes the output that arrived since, a cursor on the last line
+    /// following it, as nvim's does. A terminal no window shows keeps its last snapshot while output
+    /// arrives (#2270): the pass that shows it again (a window switch, `:b`, a split) takes the output of
+    /// every pass it skipped in one snapshot, before that frame paints, its views moved up by every line
+    /// the scrollback dropped meanwhile.
     pub(super) fn refresh_terminal_lines(&mut self) {
         let focused = self.ed.ws.focused_buffer();
         let focused_mode = self.ed.ws.focused().view.mode();
+        let displayed = self.ed.ws.window_buffers();
         let ids: Vec<DocumentId> = self.terminals.keys().copied().collect();
         for id in ids {
-            let shown = self.ed.ws.document(id).is_some_and(|d| !d.is_empty());
+            let has_lines = self.ed.ws.document(id).is_some_and(|d| !d.is_empty());
             if id == focused && focused_mode == Mode::Terminal {
-                if shown {
+                if has_lines {
                     self.replace_terminal_lines(id, Vec::new(), false, 0);
                 }
                 continue;
             }
-            if id == focused && !shown {
+            if id == focused && !has_lines {
                 self.enter_terminal_lines();
+                continue;
+            }
+            if !displayed.contains(&id) {
                 continue;
             }
             let Some(t) = self.terminals.get_mut(&id) else {
                 continue;
             };
-            if shown && t.changed_since_snapshot() {
+            if has_lines && t.changed_since_snapshot() {
                 // Lines a full scrollback dropped since the last snapshot move the views up (#1847).
                 let dropped = t.dropped_since_snapshot();
                 let snap = t.take_snapshot();
@@ -203,5 +212,166 @@ mod snapshot_fold_tests {
         s.pre_frame(80, 24);
         s.assert_fold_invariants();
         assert_eq!(ranges(&s, w1), []);
+    }
+}
+
+/// #2270: a terminal no window shows takes no snapshot while its output arrives; the pass that shows it
+/// again takes exactly one, before that frame paints, so the window never shows stale lines. Counted, not
+/// timed: the only clock is [`HANG_GUARD`] on the child's output.
+#[cfg(all(test, unix))]
+mod hidden_snapshot_tests {
+    use std::time::{Duration, Instant};
+
+    use ruse_core::{BytePos, DocumentId, SplitDir};
+
+    use super::super::{Session, SessionInit, TermInfo};
+    use crate::term_buffer::Terminal;
+
+    /// The longest the child may take to print what a step waits for.
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    /// A session on `x`, with `/bin/sh` running in a terminal buffer no window shows yet: the session,
+    /// its scratch dir, the editing buffer and the terminal's. `None` without a PTY (sandbox).
+    fn session(name: &str) -> Option<(Session, crate::TestDir, DocumentId, DocumentId)> {
+        let dir = crate::TestDir::new(name);
+        let mut s = Session::new(SessionInit {
+            path: None,
+            fmt: crate::persist::encoding::FileFormat::default(),
+            initial: b"x\n".to_vec(),
+            status: String::new(),
+            profile: "vim",
+            term: TermInfo::default(),
+            cwd: dir.to_path_buf(),
+            trusted: false,
+            rescue: false,
+        });
+        let term = Terminal::spawn_detached(&["/bin/sh"], 24, 80).ok()?;
+        let edit = s.ed.ws.focused_buffer();
+        let id = s.ed.ws.add_buffer(Vec::new(), Some("term".into()));
+        s.terminals.insert(id, term);
+        Some((s, dir, edit, id))
+    }
+
+    /// Run `script` in the terminal's shell and drain its output into the grid until a line reads
+    /// `mark` (the typed command echoes `mark` with quotes in it, so only the output matches).
+    fn run(s: &mut Session, id: DocumentId, script: &str, mark: &str) {
+        let t = s.terminals.get_mut(&id).expect("terminal");
+        t.send(format!("{script}; echo {}''{}\n", &mark[..1], &mark[1..]).as_bytes());
+        let start = Instant::now();
+        while !grid_has_line(t.grid(), mark) {
+            assert!(start.elapsed() < HANG_GUARD, "no {mark} in the grid");
+            t.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(t.changed_since_snapshot());
+    }
+
+    fn grid_has_line(grid: &crate::term_grid::Grid, line: &str) -> bool {
+        let (rows, cols) = grid.size();
+        (0..rows).any(|r| {
+            let text: String = (0..cols)
+                .filter_map(|c| grid.cell(r, c))
+                .map(|(t, _)| if t.is_empty() { " " } else { t })
+                .collect();
+            text.trim_end() == line
+        })
+    }
+
+    fn snapshots(s: &Session, id: DocumentId) -> u64 {
+        s.terminals[&id].snapshots_taken()
+    }
+
+    fn has(s: &Session, id: DocumentId, text: &str) -> bool {
+        let bytes = s.ed.ws.document(id).expect("live").bytes();
+        String::from_utf8_lossy(bytes).lines().any(|l| l == text)
+    }
+
+    /// The focused window's cursor line and its buffer's line count.
+    fn cursor_line(s: &Session) -> (usize, usize) {
+        let p = s.ed.ws.focused();
+        (p.doc.line_of(p.view.cursor()), p.doc.buffer_lines())
+    }
+
+    #[test]
+    fn a_hidden_terminal_snapshots_once_when_shown_again() {
+        let Some((mut s, _dir, edit, id)) = session("i2270-hidden") else {
+            return; // no PTY available (sandbox)
+        };
+        // Shown in Terminal-Normal (a window switched to it): its lines are taken once.
+        assert!(s.ed.ws.focus_buffer(id));
+        s.pre_frame(80, 24);
+        assert_eq!(snapshots(&s, id), 1);
+        // `:b` away: hidden. Its output arrives and many passes run: no snapshot, the old lines stay.
+        assert!(s.ed.ws.focus_buffer(edit));
+        s.pre_frame(80, 24);
+        run(&mut s, id, "echo one", "ONE");
+        for _ in 0..5 {
+            s.pre_frame(80, 24);
+        }
+        assert_eq!(snapshots(&s, id), 1, "a hidden terminal took a snapshot");
+        assert!(!has(&s, id, "ONE"));
+        // `:b` back: the first pass, before its frame paints, takes the output in one snapshot.
+        assert!(s.ed.ws.focus_buffer(id));
+        s.pre_frame(80, 24);
+        assert_eq!(snapshots(&s, id), 2);
+        assert!(has(&s, id, "ONE"), "the shown terminal kept stale lines");
+        s.pre_frame(80, 24);
+        assert_eq!(snapshots(&s, id), 2, "an unchanged grid is not taken again");
+
+        // Shown again in a window that is not focused (a split): it follows its output on every pass.
+        assert!(s.ed.ws.focus_buffer(edit));
+        run(&mut s, id, "echo two", "TWO");
+        s.pre_frame(80, 24);
+        assert_eq!(snapshots(&s, id), 2);
+        s.ed.ws.split(SplitDir::Horizontal);
+        assert!(s.ed.ws.focus_buffer(id));
+        s.ed.ws.focus_next();
+        assert_eq!(s.ed.ws.focused_buffer(), edit);
+        s.pre_frame(80, 24);
+        assert_eq!(snapshots(&s, id), 3);
+        assert!(has(&s, id, "TWO"));
+        run(&mut s, id, "echo three", "THREE");
+        s.pre_frame(80, 24);
+        assert_eq!(snapshots(&s, id), 4);
+        assert!(has(&s, id, "THREE"));
+    }
+
+    /// The one snapshot of a re-shown terminal places its view as the skipped ones would have: a cursor
+    /// on the last line follows the output to the new last line, as nvim 0.12.7 shows a terminal buffer
+    /// `:b` returns to (its lines were appended while hidden); a cursor on the first line stays there.
+    #[test]
+    fn a_reshown_terminal_places_its_cursor_as_nvim() {
+        for at_end in [true, false] {
+            let Some((mut s, _dir, edit, id)) = session("i2270-cursor") else {
+                return; // no PTY available (sandbox)
+            };
+            assert!(s.ed.ws.focus_buffer(id));
+            s.pre_frame(80, 24);
+            let (_, lines) = cursor_line(&s);
+            let to = if at_end {
+                s.ed.ws.focused().doc.nth_line_start(lines - 1)
+            } else {
+                BytePos(0)
+            };
+            s.ed.ws.set_focused_cursor(to);
+            assert!(s.ed.ws.focus_buffer(edit));
+            s.pre_frame(80, 24);
+            // More lines than the screen holds, so the scrollback grows while it is hidden.
+            run(
+                &mut s,
+                id,
+                "i=0; while [ $i -lt 40 ]; do echo L$i; i=$((i+1)); done",
+                "DONE",
+            );
+            s.pre_frame(80, 24);
+            assert_eq!(snapshots(&s, id), 1);
+            assert!(s.ed.ws.focus_buffer(id));
+            s.pre_frame(80, 24);
+            assert_eq!(snapshots(&s, id), 2);
+            let (line, now) = cursor_line(&s);
+            assert!(now > lines, "the scrollback did not grow: {now} lines");
+            let want = if at_end { now - 1 } else { 0 };
+            assert_eq!(line, want, "at_end {at_end}");
+        }
     }
 }

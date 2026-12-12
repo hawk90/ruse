@@ -206,9 +206,9 @@ benches:
     term_slice/dl_region/100x400: "8.37 ms"
     term_slice/su/100x400: "9.83 ms"
     term_slice/sd/100x400: "7.27 ms"
-  term_snapshot:                    # #1898 Terminal-Normal under output: every frame in which the grid
-                                    # changed takes a full snapshot of scrollback + screen and replaces the
-                                    # read-only document with it. 24x80 grid behind 1,000 and 10,000 (the
+  term_snapshot:                    # #1898 Terminal-Normal under output: every frame in which a shown
+                                    # terminal's grid changed (#2270) takes a full snapshot of scrollback +
+                                    # screen and replaces the read-only document with it. 24x80 grid behind 1,000 and 10,000 (the
                                     # default 'scrollback') styled lines. Bench profile, 2026-12-09.
                                     # refresh = snapshot + Workspace::replace_snapshot (document, line
                                     # index, views); the replace adds ~8%, the snapshot is the cost.
@@ -295,6 +295,12 @@ benches:
                                     # `_tick` is the RUSE_SCHED=tick kill-switch. The terminals were left
                                     # through Terminal-Normal, so each frame also refreshes their 10,000-line
                                     # snapshot: with 'scrollback' 1, 1_yes_tick/50x200 p99 was 16.6 ms, not 48.
+                                    # `_hidden` (#2270): the same floods from buffers no window shows. Before
+                                    # #2270 each hidden terminal was re-snapshotted on every pass with output
+                                    # (~1,300 snapshots a case, 0.9-2.7 ms each); since, none until shown.
+                                    # Bench profile, 2026-12-13, load 25-55 (p99s too noisy to record): p50
+                                    # 1_yes_hidden 1.4-1.7 -> 0.57 / 3.0-3.5 -> 1.03 ms, 3_yes_hidden 1.55 ->
+                                    # 0.62 / 2.7-3.2 -> 1.07 ms (50x200 / 100x400).
     sched_latency/0_yes/50x200: "2.61 ms"
     sched_latency/1_yes/50x200: "2.50 ms"
     sched_latency/3_yes/50x200: "2.46 ms"
