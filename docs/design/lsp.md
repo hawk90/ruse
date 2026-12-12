@@ -434,7 +434,9 @@ exit grace, once per server, and the report shows with no key typed. The server 
   `Severity::to_lsp` + `byte_to_lsp_pos`, so the server offers their quickfixes alongside assists) →
   `parse_code_actions` (see Command code actions) → an **action picker** (`ui/action_picker.rs`, a `Picker<CodeAction>`) listing titles;
   Enter applies the selected action's `WorkspaceEdit` via the shared multi-file `apply_workspace_edit` (the
-  same path as rename). The live smoke asserts the request/response wire round-trips.
+  same path as rename). An action whose edit creates, renames or deletes files stays in the picker (flagged
+  `file_ops`, its edit emptied): picking it runs neither its edit nor its command and warns `lsp.edit_refused`,
+  so the user learns why nothing happens (#1014). The live smoke asserts an actionable code action comes back.
 - **Coordinator (2026-08-20, #306):** all app-side LSP orchestration now lives in `app/lsp_coordinator.rs`
   (`LspCoordinator`) — the session loop just calls its methods. `lsp/` stays the pure client. Future LSP work
   goes in the coordinator.
