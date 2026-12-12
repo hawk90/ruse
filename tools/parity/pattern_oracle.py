@@ -311,7 +311,7 @@ CASES: list[str | tuple[str, str | list[str], str, str]] = [
     (r"[A-Z]", "a", "ic", ""),
     # Vim never case-folds a class atom or a recognised class spelling, so no Unicode fold sneaks in
     # (U+212A KELVIN SIGN folds to k, U+017F LONG S to s); other collections fold like literals. nvim 0.13
-    # folds the two into the ranges marked known(2332), as `k`/`[k]` already did; ruse adopts that (D-087).
+    # folds the two into the ranges marked known(2332), as `k`/`[k]` already did; ruse adopts that (D-088).
     (r"\a", "K", "ic", ""),
     (r"\w", "ſ", "ic", ""),
     (r"\W", "K", "ic", ""),

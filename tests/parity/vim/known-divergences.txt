@@ -70,7 +70,7 @@ i609_iput_expr_escaped_bar # #609: :iput is not implemented yet (RFC-0033 slice 
 i2187_bd_then_b # #2320: `:bd` wipes the buffer in ruse, so `:b1` fails with E86 and the text is the empty buffer; nvim unloads it, keeps buffer 1 and `:b1` reads the file again
 i2187_bunload_then_b # #2320: ruse has no `:bunload` (E492); nvim unloads the buffer and `:b1` reads the file again
 
-# #2332: the nvim v0.13.0 repin (D-087). Each changed behaviour was judged and adopted; these fixtures
+# #2332: the nvim v0.13.0 repin (D-088). Each changed behaviour was judged and adopted; these fixtures
 # changed expectation with it and ruse follows them in #2332's per-group work. Grouped as in #2332.
 # Undo restores the cursor to where it was (52).
 V_bang_filter_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did

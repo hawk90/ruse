@@ -783,7 +783,7 @@ fn an_image_in_a_paragraph_two_windows_share_has_one_block() {
 /// itself recentres for 'scrolloff' (`scroll_cursor_bot` falls back to `scroll_cursor_halfway`) and
 /// ruse's frame pass scrolls instead; and nosmoothscroll `11Gzz`, where v0.13.0 (9) keeps the
 /// above/below counts across `scroll_cursor_halfway`'s loop and v0.12.7 (10, as ruse) does not (adopted
-/// by D-087, to fix under #2332).
+/// by D-088, to fix under #2332).
 const SMS_RECENTER: &[(&str, &str, usize, usize)] = &[
     ("so=0", "10Gzz", 9, 0),
     ("so=0", "11Gzz", 9, 20),

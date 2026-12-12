@@ -392,23 +392,33 @@ The Neovim half is live and is the primary way the Vim input engine is now built
 generalize to any oracle:
 
 - **Oracle = pinned binary, black-box.** `tools/parity/oracle.py` runs the pinned `nvim` (`--headless -u NONE
-  -i NONE`); that `nvim` must equal the census pin (`version_label` in
+  -i NONE -n -V1`, the probe run from `-c` and its answer written to a file of its own; not `-l`, whose
+  `silent_mode` makes nvim 0.13 fail a backwards range with E493 instead of asking to swap it, #2332); that `nvim` must equal the census pin (`version_label` in
   [spec/parity/upstreams.yaml](../../spec/parity/upstreams.yaml)) and its version is recorded in every run.
   The oracle tools (`oracle.py`, `extract_neovim.py`, `case_tables.py`, `char_classes.py`,
   `pattern_oracle.py`, `gov parity_oracle`) run the nvim that `oracle.nvim_binary()` picks: `RUSE_NVIM` when
   set, else the pinned release installed side by side, else `nvim` from PATH.
-- **When the machine's nvim moves past the pin** (a Homebrew upgrade, #2208), install the pinned release
-  beside it instead of repinning: `python3 tools/parity/install_pin.py neovim --install` downloads the
-  release tarball for the platform (`install_url[_macos_arm64|_macos_x86_64]` in `upstreams.yaml`), checks its
-  sha256, and unpacks it into `${XDG_CACHE_HOME:-~/.cache}/ruse-dev/parity/nvim-<version_label>/`, shared by
-  every worktree. `oracle.py --selftest` then names the pinned version. A repin is a separate decision: it
-  regenerates the corpus, and every changed expectation must be reviewed. The 0.13.0 repin was not adopted
-  because 0.13 changes Vim semantics (visual-repeat, ins-repeat, undo cursor); see #2208 and #2332. One build
-  difference: the release binary links its own utf8proc, while Homebrew's links the system one (2.12,
-  Unicode 17). The corpus and `pattern_oracle.py` agree across the two, but `case_tables.py` and
-  `char_classes.py` do not: run through the release binary, their `--check` reports the committed tables,
-  generated from the Homebrew build at #2069, as stale. Do not regenerate them from the side-by-side
-  install as part of an unrelated change; #2333 decides which build they follow.
+- **The pin follows the latest nvim release (D-088).** When the machine's nvim differs from the pin (a
+  Homebrew upgrade ahead of a repin, #2208, or a PATH nvim behind it), install the pinned release beside it:
+  `python3 tools/parity/install_pin.py neovim --install` downloads the release tarball for the platform
+  (`install_url[_macos_arm64|_macos_x86_64]` in `upstreams.yaml`), checks its sha256, and unpacks it into
+  `${XDG_CACHE_HOME:-~/.cache}/ruse-dev/parity/nvim-<version_label>/`, shared by every worktree.
+  `oracle.py --selftest` then names the pinned version. The case and character-class tables
+  (`case_tables.py`, `char_classes.py`) are generated from that release binary (#2333): it bundles its own
+  utf8proc, where Homebrew's build links the system one, and the two answer differently for some code points.
+- **Repin procedure** (one reviewed change per nvim release, D-088). nvim is evidence, not authority: every
+  behaviour group the new release changes is judged and either adopted, each changed fixture then a known
+  divergence citing the judging issue until ruse is fixed, or recorded as a deviation.
+  1. In `upstreams.yaml`, set `revision` to the tag's peeled `^{}` commit, `version_label`, and every
+     `install_url*` / `install_sha256*` from the release's published digests
+     (`gh api repos/neovim/neovim/releases/tags/<tag>`).
+  2. `install_pin.py neovim --install`, then `fetch.py`, `extract_neovim.py` (and `gen_ex_table.py`),
+     `oracle.py --generate` and `--selftest`, `coverage.py`, `pattern_oracle.py`, `case_tables.py` and
+     `char_classes.py`. Discard the regeneration noise of the pins that did not move (Vim, Emacs, Helix).
+  3. Diff the corpus against the previous one; account for every changed expectation in
+     `tests/parity/vim/known-divergences.txt` (or the pattern oracle's `known(n)`), classify any new census
+     item so `gov parity_discovery` passes, and record the judgment in a D-record or the judging issue.
+  The 0.13.0 repin (#2332) changed 168 of 5774 expectations; its judgment table is in D-088.
   **Non-corruption is the load-bearing property** (three prior harnesses corrupted their own first
   observation): feed keys with `nvim_feedkeys(...,'xt')` then read state via the API AFTER — never through a
   call that itself mutates. The `t` feeds the keys **as typed** (#901): untyped keys are flushed after a

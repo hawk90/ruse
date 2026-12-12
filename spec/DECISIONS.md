@@ -2089,3 +2089,53 @@ related:
 - Refs: [RFC-0046](../docs/rfc/accepted/RFC-0046-language-server-supervision.md), RFC-0010, RFC-0041, RFC-0044,
   RFC-0045, D-040, D-082, D-086, D-077, D-058, F-014, INV-FAIL-BOUNDED, INV-TRUST-1, INV-STATUS, INV-ERR-CLASS,
   #963, #773, #2326, #2010, #2213, #2248, #2249.
+
+## D-088 — The nvim oracle tracks the latest nvim release; behaviour changes are judged per change (#2332) · decided
+- **Context:** #2208, #2332, #2333. The oracle was pinned to nvim v0.12.7 while the machines that run it moved
+  to v0.13.0 (Homebrew), so the pinned release now runs side by side (`install_pin.py neovim --install`,
+  #2208). A probe repin to v0.13.0 changed 168 of 5774 corpus expectations, nearly all by deliberate 0.13
+  changes listed in its `news.txt`: undo restores the cursor where the change began, Visual-repeat is
+  semantic, Insert-repeat replays the whole Insert session, `"#` is no longer a yank target, `'wildmode'`
+  gains `noinsert`, `'<` `'>` survive operators that make a Visual area, `gQ` stops being Ex mode, `zz`
+  counts wrapped rows, and 'ignorecase' folds K (U+212A) and ſ into ASCII ranges. One more change was the
+  harness's, not nvim's: under `-l` 0.13 sets `silent_mode` (`ex_docmd.c:2213`), so a backwards range failed
+  with E493 instead of prompting; the oracle now runs its probe from `-c` and writes its answer to a file,
+  and reproduces the v0.12.7 corpus byte-identically that way. At v0.13.0, 148 of 5808 expectations change
+  (the probe's 168 less the 20 backwards-range fixtures); `parity_compare` goes from 5772/5808 verified (36
+  divergent) to 5644/5808 (164 divergent): 131 new known divergences, and 3 listed entries now verify.
+- **Decision:**
+  - **The pin follows the latest nvim release.** Each new release is a repin: one reviewed change that moves
+    `spec/parity/upstreams.yaml` (peeled tag commit, version label, every release URL and published sha256),
+    regenerates the census, corpus, pattern oracle, Ex table and the case and char-class tables from the
+    pinned release binary (#2333), and accounts for every changed expectation. The Vim, Emacs and Helix pins
+    are not moved by it.
+  - **nvim is evidence, not authority.** On each repin every changed behaviour group is judged: what nvim
+    now does, what Vim did, and which ruse adopts and why (user benefit, consistency within ruse, cost and
+    risk). An adopted group's changed fixtures become known divergences citing the judging issue until ruse
+    is fixed; a group ruse declines is recorded as a deviation, not a divergence to fix.
+  - **Maintainer decision of 2026-12-13 for v0.13.0: adopt every 0.13 change** (judgments on #2332):
+
+    | Group | Fixtures | Judgment |
+    | --- | --- | --- |
+    | Undo restores the cursor to where it was | 53 | adopt (improvement) |
+    | Visual-repeat is semantic, not fixed-size | 48 | adopt (improvement) |
+    | Insert-repeat replays the whole Insert session, cursor moves included | 6 | adopt (improvement) |
+    | `"#` cannot be yanked or deleted into (E353 / E488) | 8 | adopt (improvement) |
+    | `'wildmode'` gains `noinsert`; `list:full` completion changed | 7 | adopt (improvement) |
+    | `'<` `'>` unchanged by operators that make a Visual area (`cgn`, forced blockwise) | 4 | adopt (improvement); 3 of the 4 (`vb_forced_d_undo`, `vb_forced_d_redo`, `i1613_ygn_wide`) now verify, as ruse already behaves |
+    | More specific `'vts'` errors (E487 / E475) | 2 | adopt (improvement) |
+    | `gQ` no longer Ex mode; Ex mode is `1q:` / `:exmode` | 2 | adopt: Ex mode moves to `:exmode` and `1q:`, `gQ` a no-op until multicursor lands (reserves the key) |
+    | `zz` top line (`scroll_cursor_halfway`) | 2 | adopt: on a 23-row window `20Gzz` leaves 11 rows above and 11 below, exactly centred, where 0.12 left 14 and 8 |
+    | `']` after a filter that empties its range | 3 | adopt: 0.12 left `']` before `'[`, past the buffer, or unset; 0.13 sets valid marks (a bug fix) |
+    | 'ignorecase' folds K and ſ into ASCII ranges | 5 pattern rows | adopt: 0.12.7 already matched `/k` against K but not `[a-z]`; 0.13 makes ranges agree with single characters |
+    | Census: `[count]q:`, `<C-RightMouse>`, `<S-RightMouse>`, `al`/`il` | 5 items | classified `deferred`, `unsupported`, `unsupported` and `deferred` (`al`/`il` are not implemented yet; targeted when they land) |
+
+- **Reason:** a pin that lags the nvim users run makes the oracle unrunnable on their machines and keeps ruse
+  measuring against behaviour nvim has dropped; a pin that moves without judgment would let nvim decide
+  ruse's semantics. Judging per group keeps both the evidence current and the decision ruse's.
+- **Re-evaluate if:** a release changes so much that one repin cannot account for it in one reviewed change
+  (stage it); nvim's direction diverges from Vim's editing language enough that most groups are declined
+  (pin to the last adopted release instead); the side-by-side install stops being available for a platform.
+- Refs: D-043, D-074, D-056, #2208, #2332, #2333,
+  [testing-and-benchmarks.md](../docs/operations/testing-and-benchmarks.md) (repin procedure),
+  [parity/upstreams.yaml](parity/upstreams.yaml).

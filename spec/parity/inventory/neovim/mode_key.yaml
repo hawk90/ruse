@@ -2669,7 +2669,7 @@ items:
   - D
   tag: v_al
   status: deferred
-  note: new in nvim 0.13 (D-087); not implemented in ruse yet, to be targeted when it lands (#2332)
+  note: new in nvim 0.13 (D-088); not implemented in ruse yet, to be targeted when it lands (#2332)
 - id: nvim.key.text_object.ap
   surface: mode_key.text_object
   key: ap
@@ -2831,7 +2831,7 @@ items:
   - D
   tag: v_il
   status: deferred
-  note: new in nvim 0.13 (D-087); not implemented in ruse yet, to be targeted when it lands (#2332)
+  note: new in nvim 0.13 (D-088); not implemented in ruse yet, to be targeted when it lands (#2332)
 - id: nvim.key.text_object.ip
   surface: mode_key.text_object
   key: ip
