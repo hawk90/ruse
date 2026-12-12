@@ -283,13 +283,15 @@ mod unix {
         if hidden {
             for _ in 0..terms {
                 s.keys(FLOOD);
+                // The flood started (else the case would time an idle editor), then hide it.
+                s.until("the flood", |g| ys(g) >= 10);
                 s.keys(b"\x1c\x0e:enew\r");
             }
             s.keys(b"i@@");
             s.until("the marker", |g| find(g, "@@").is_some());
             let (r, c) = find(&s.grid, "@@").expect("marker");
-            // No window shows the flood: wait out its delay, then its steady state.
-            std::thread::sleep(Duration::from_millis(3500));
+            // Let the flood reach its steady state before timing.
+            std::thread::sleep(Duration::from_millis(500));
             return (r, c + 2);
         }
         for i in 0..terms {

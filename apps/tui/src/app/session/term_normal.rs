@@ -30,38 +30,69 @@ impl Session {
     /// afresh); a focused terminal in another mode with none yet takes them (a window switched to it); one
     /// that has them and that a window shows takes the output that arrived since, a cursor on the last line
     /// following it, as nvim's does. A terminal no window shows keeps its last snapshot while output
-    /// arrives (#2270): the pass that shows it again (a window switch, `:b`, a split) takes the output of
-    /// every pass it skipped in one snapshot, before that frame paints, its views moved up by every line
-    /// the scrollback dropped meanwhile.
+    /// arrives and is marked stale (#2270): the pass that shows it again (a window switch, `:b`, a split)
+    /// takes the output of every pass it skipped in one snapshot, before that frame paints, and a command
+    /// that focuses it mid-pass takes it then ([`Session::refresh_focused_terminal`]).
     pub(super) fn refresh_terminal_lines(&mut self) {
         let focused = self.ed.ws.focused_buffer();
         let focused_mode = self.ed.ws.focused().view.mode();
         let displayed = self.ed.ws.window_buffers();
         let ids: Vec<DocumentId> = self.terminals.keys().copied().collect();
+        let terminals = &self.terminals;
+        self.terminals_stale.retain(|id| terminals.contains_key(id));
         for id in ids {
             let has_lines = self.ed.ws.document(id).is_some_and(|d| !d.is_empty());
             if id == focused && focused_mode == Mode::Terminal {
+                self.terminals_stale.remove(&id);
                 if has_lines {
                     self.replace_terminal_lines(id, Vec::new(), false, 0);
                 }
                 continue;
             }
             if id == focused && !has_lines {
+                self.terminals_stale.remove(&id);
                 self.enter_terminal_lines();
                 continue;
             }
             if !displayed.contains(&id) {
+                if has_lines && self.terminals[&id].changed_since_snapshot() {
+                    self.terminals_stale.insert(id);
+                }
                 continue;
             }
-            let Some(t) = self.terminals.get_mut(&id) else {
-                continue;
-            };
-            if has_lines && t.changed_since_snapshot() {
-                // Lines a full scrollback dropped since the last snapshot move the views up (#1847).
-                let dropped = t.dropped_since_snapshot();
-                let snap = t.take_snapshot();
-                self.replace_terminal_lines(id, snap.text, true, dropped);
-            }
+            self.follow_terminal_output(id);
+        }
+    }
+
+    /// Mid-pass, before a command reads the focused buffer (each command of a `:`-line, each key of a
+    /// `:normal`): a stale terminal ([`Session::refresh_terminal_lines`]) that a command just focused takes
+    /// the output it skipped, so `:b term | %y` yanks its current lines, not those of when it was hidden
+    /// (#2270). A terminal that is not stale takes nothing here.
+    pub(super) fn refresh_focused_terminal(&mut self) {
+        if self.terminals_stale.is_empty() {
+            return;
+        }
+        let id = self.ed.ws.focused_buffer();
+        if self.ed.ws.focused().view.mode() == Mode::Terminal || !self.terminals_stale.contains(&id)
+        {
+            return;
+        }
+        self.follow_terminal_output(id);
+    }
+
+    /// Terminal `id`, which has lines: take the output that arrived since its last snapshot, if any, a
+    /// cursor on the last line following it, every other moved up by the lines the scrollback dropped
+    /// meanwhile (#1847), however many passes that spans. It is no longer stale.
+    fn follow_terminal_output(&mut self, id: DocumentId) {
+        self.terminals_stale.remove(&id);
+        let has_lines = self.ed.ws.document(id).is_some_and(|d| !d.is_empty());
+        let Some(t) = self.terminals.get_mut(&id) else {
+            return;
+        };
+        if has_lines && t.changed_since_snapshot() {
+            let dropped = t.dropped_since_snapshot();
+            let snap = t.take_snapshot();
+            self.replace_terminal_lines(id, snap.text, true, dropped);
         }
     }
 
@@ -373,5 +404,115 @@ mod hidden_snapshot_tests {
             let want = if at_end { now - 1 } else { 0 };
             assert_eq!(line, want, "at_end {at_end}");
         }
+    }
+
+    /// A full `'scrollback'` drops lines while the terminal is hidden: the one snapshot that shows it again
+    /// moves a cursor on a middle line up by every line dropped meanwhile, as the skipped ones would have.
+    #[test]
+    fn a_reshown_terminal_moves_its_cursor_by_every_dropped_line() {
+        let Some((mut s, _dir, edit, id)) = session("i2270-dropped") else {
+            return; // no PTY available (sandbox)
+        };
+        s.terminals
+            .get_mut(&id)
+            .expect("terminal")
+            .set_scrollback(5);
+        assert!(s.ed.ws.focus_buffer(id));
+        s.pre_frame(80, 24);
+        // Fill the scrollback, so the next lines drop the oldest, and take them while shown.
+        run(
+            &mut s,
+            id,
+            "i=0; while [ $i -lt 40 ]; do echo L$i; i=$((i+1)); done",
+            "FULL",
+        );
+        s.pre_frame(80, 24);
+        let (_, lines) = cursor_line(&s);
+        assert_eq!(lines, 5 + 24, "a full scrollback and a screen");
+        let at = s.ed.ws.focused().doc.nth_line_start(20);
+        s.ed.ws.set_focused_cursor(at);
+        assert!(s.ed.ws.focus_buffer(edit));
+        s.pre_frame(80, 24);
+        run(&mut s, id, "echo a; echo b", "MORE");
+        s.pre_frame(80, 24);
+        let dropped = s.terminals[&id].dropped_since_snapshot();
+        assert!((1..20).contains(&dropped), "dropped {dropped}");
+        let before = snapshots(&s, id);
+        assert!(s.ed.ws.focus_buffer(id));
+        s.pre_frame(80, 24);
+        assert_eq!(snapshots(&s, id), before + 1);
+        assert_eq!(cursor_line(&s).0, 20 - dropped);
+    }
+
+    /// The unnamed register's text.
+    fn yanked(s: &Session) -> String {
+        String::from_utf8_lossy(s.ed.ws.registers().get(None).text()).into_owned()
+    }
+
+    /// `:b term | %y` in one key: the second command reads the terminal the first one focused, so it takes
+    /// its snapshot mid-pass and yanks the output that arrived while it was hidden. A terminal a window
+    /// shows takes no extra snapshot mid-pass: the pre-frame one already followed it.
+    #[test]
+    fn a_command_after_b_reads_the_current_lines() {
+        let Some((mut s, _dir, edit, id)) = session("i2270-ex-chain") else {
+            return; // no PTY available (sandbox)
+        };
+        assert!(s.ed.ws.focus_buffer(id));
+        s.pre_frame(80, 24);
+        assert!(s.ed.ws.focus_buffer(edit));
+        s.pre_frame(80, 24);
+        run(&mut s, id, "echo one", "ONE");
+        let frame = s.pre_frame(80, 24);
+        assert_eq!(snapshots(&s, id), 1);
+        s.execute_ex(format!("b {} | %y", id.number()), &frame);
+        assert_eq!(s.ed.ws.focused_buffer(), id);
+        assert_eq!(snapshots(&s, id), 2);
+        assert!(yanked(&s).lines().any(|l| l == "ONE"), "{}", yanked(&s));
+        s.pre_frame(80, 24);
+        assert_eq!(snapshots(&s, id), 2, "the pre-frame refresh took it again");
+
+        // Shown in a split, not focused: its output is the pre-frame refresh's, never a mid-pass one.
+        assert!(s.ed.ws.focus_buffer(edit));
+        s.ed.ws.split(SplitDir::Horizontal);
+        assert!(s.ed.ws.focus_buffer(id));
+        s.ed.ws.focus_next();
+        let frame = s.pre_frame(80, 24);
+        let shown = snapshots(&s, id);
+        run(&mut s, id, "echo two", "TWO");
+        s.execute_ex(format!("b {} | %y", id.number()), &frame);
+        assert_eq!(
+            snapshots(&s, id),
+            shown,
+            "a shown terminal took a mid-pass snapshot"
+        );
+        s.pre_frame(80, 24);
+        assert_eq!(snapshots(&s, id), shown + 1);
+    }
+
+    /// `:normal :b term^MG`: the `G` after the buffer switch lands on the last line of the current lines,
+    /// not of those of when the terminal was hidden.
+    #[test]
+    fn a_normal_key_after_a_switch_reads_the_current_lines() {
+        let Some((mut s, _dir, edit, id)) = session("i2270-normal") else {
+            return; // no PTY available (sandbox)
+        };
+        assert!(s.ed.ws.focus_buffer(id));
+        s.pre_frame(80, 24);
+        assert!(s.ed.ws.focus_buffer(edit));
+        let lines = s.ed.ws.document(id).expect("live").buffer_lines();
+        run(
+            &mut s,
+            id,
+            "i=0; while [ $i -lt 40 ]; do echo L$i; i=$((i+1)); done",
+            "DONE",
+        );
+        let frame = s.pre_frame(80, 24);
+        assert_eq!(snapshots(&s, id), 1);
+        s.execute_ex(format!("normal :b {}\rG", id.number()), &frame);
+        assert_eq!(s.ed.ws.focused_buffer(), id);
+        assert_eq!(snapshots(&s, id), 2);
+        let (line, now) = cursor_line(&s);
+        assert!(now > lines, "stale lines: {now}");
+        assert_eq!(line, now - 1);
     }
 }

@@ -79,6 +79,9 @@ impl Session {
     pub(super) fn run_ex_line(&mut self, line: String, frame: &FrameCtx) {
         let mut next = Some(line);
         while let Some(text) = next.take() {
+            // A terminal the previous command focused shows its current lines to this one (#2270).
+            #[cfg(unix)]
+            self.refresh_focused_terminal();
             let (cmd, rest) = crate::input::next_command(&text);
             next = rest;
             self.ed.status.clear();

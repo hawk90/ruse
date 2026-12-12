@@ -804,7 +804,6 @@ mod tests {
             changed: false,
             snapshot_spans: Vec::new(),
             snapshot_dropped: 0,
-            #[cfg(test)]
             snapshots: 0,
         };
         let deadline = Instant::now() + Duration::from_secs(10);

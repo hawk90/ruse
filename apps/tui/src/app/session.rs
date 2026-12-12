@@ -307,6 +307,10 @@ pub(crate) struct Session {
     /// tracks a `CTRL-\` awaiting `CTRL-N` (the Terminal → Terminal-Normal escape).
     #[cfg(unix)]
     pub(crate) terminals: HashMap<DocumentId, term_buffer::Terminal>,
+    /// The terminals whose grid changed while no window showed them, so the pre-frame refresh left their
+    /// Terminal-Normal lines behind it (#2270): one focused mid-pass takes its snapshot then.
+    #[cfg(unix)]
+    pub(crate) terminals_stale: HashSet<DocumentId>,
     /// C-SCHEDULER (D-079, RFC-0038): the lanes of the background producers (each terminal's PTY reader and
     /// writer), the loop's wake-up and the per-pass ingest budget they share.
     pub(crate) sched: crate::sched::Scheduler,
@@ -502,6 +506,8 @@ impl Session {
             overlay: None,
             #[cfg(unix)]
             terminals: HashMap::new(),
+            #[cfg(unix)]
+            terminals_stale: HashSet::new(),
             sched: crate::sched::Scheduler::new(crate::sched::Mode::from_env()),
             typed_pass: false,
             lsp: LspCoordinator::new(cwd, trusted),
