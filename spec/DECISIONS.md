@@ -435,6 +435,9 @@ related:
   re-scoped by D-082: every message-line error and warning carries a stable code (the Vim number where nvim gives
   one, else a dotted ruse name), and a TUI `ErrorReport` carries context chains. The supervisor, health registry,
   diagnostic bundle and trace propagation stay deferred here.
+- **Amended 2026-12-13 (RFC-0046 accepted, D-087).** The supervisor is decided for language servers only: per-kind
+  restart with backoff, failure after five crashes, `:lsp restart`. The Health Registry, `SystemHealth` and a
+  supervisor for any other component stay deferred here.
 - Refs: [../docs/design/stability-and-observability.md](../docs/design/stability-and-observability.md), RFC-0012, D-039, INV-ERR-CLASS, INV-FAIL-BOUNDED, INV-STATUS.
 
 ## D-041 — The assert/error/log discipline is a merge gate, not a review convention · decided
@@ -2017,3 +2020,71 @@ related:
 - Refs: [RFC-0045](../docs/rfc/accepted/RFC-0045-language-server-workspace-folders.md), D-058, D-039, D-085,
   D-034, RFC-0044, F-014, INV-TRUST-1, INV-FAIL-BOUNDED, INV-REMOTE-FIRST, XPLAT-002, TRUST-002, DEP-TOML,
   #2006, #2313, #963, #1010, #1933, #2005.
+
+## D-087 — Language servers are supervised per kind: restart with backoff, fail after five crashes, `:lsp restart` · decided
+- **Context:** #963. A crashed language server stays dead for the session: `lsp_tried` blocks a respawn and the
+  ended client is retired but never dropped or reaped. RFC-0010 §6 promises a supervisor (restart policy, backoff,
+  crash count, disable threshold); D-040 deferred it to the LSP slice, and its 2026-12-09 amendment re-scoped only
+  `ErrorCode`. The stability design's §9 schedule is an example with the fourth step missing. RFC-0045 fixed a
+  restart order and D-086 the per-kind key. nvim v0.12.7 restarts nothing on a crash, but its `vim.lsp.enable`
+  FileType autocmd (`lsp.lua:520-568`, `:646`) starts a new server on the next file load of the filetype, for that
+  buffer only, with no limit; `:lsp restart` restarts a running client. Eglot (emacs-31.1) reconnects after any
+  unrequested shutdown if the server lasted more than 3 s (`eglot-autoreconnect`).
+- **Proposal (RFC-0046 revision 3; policy and Q1-Q5 set by the lead 2026-12-13):**
+  - **Scope:** the LSP supervisor only; the Health Registry, `SystemHealth`, the diagnostic bundle and trace
+    propagation stay deferred (D-040); INV-STATUS stays not enforced.
+  - **Crash:** #773's rule (non-zero code or a signal other than SIGTERM), including before `initialize` is
+    answered; an error reply to `initialize` (the server is retired: that part of #2326 moves to v0.2.14); stdout
+    at EOF with no exit within the 2 s exit grace (the group is ended). A clean exit or SIGTERM is `Stopped`:
+    never restarted automatically, started again by the next user file load of its kind (nvim's FileType rule),
+    not by focus. A spawn failure is never retried (`Failed { lsp.spawn_failed }`); N9's guard is "shown for this
+    key", not "spawn tried".
+  - **Schedule, per kind:** restart on the next pass, then after 1 s, 5 s, 15 s; the fifth crash is
+    `Failed { lsp.server_disabled }` for the session, not restarted by a load. Fixed constants, no config key.
+    Deadlines feed `wake_ms` (0 when due); the clock is injected.
+  - **Decay:** the count drops by one per full 3 minutes Ready (`initialize` answered), applied when a crash is
+    seen. Bound: at most 4 + Ready time / 3 min crashes before failing; a crash every 4 minutes still restarts for
+    the session, each reported as a new run. No hard session cap.
+  - **User and log:** `lsp.server_crashed` (and the `initialize` error) shown for the first crash of a run only;
+    restarts logged as `lsp.restarted {attempt}`; a new Warning `lsp.server_disabled`, "language server <key>
+    disabled after <n> crashes; :lsp restart <key> to retry", carried as `error_code` by the failing crash's
+    event; these logs move from `check_exit` to the coordinator. A request with no answering client reports
+    `lsp.request_failed` with a reason by state: "language server exited" (backoff), "language server stopped;
+    :lsp restart <key>", "language server disabled; :lsp restart <key>".
+  - **Restart mechanics:** the pass records the end (`begin_pass` after `check_exit`, or the ingest for an `initialize` error) only once its cause is known (exit seen, the EOF grace run
+    out, or an `initialize` error; EOF alone only retires, as #2213), with an injected clock in `check_exit` and
+    `exit_poll`; `end_pass` fails the requests, cancels the tasks, closes
+    the lanes and only then drops and reaps the client, so no `pending`, `solicits` or task entry of the kind
+    survives (debug-asserted; no generation keys) and the old lanes close before the new ones register under the
+    same `LaneKey`. Diagnostics, in-flight diagnostics jobs and the pass's stashed publishes of the kind are
+    cleared (as nvim, `client.lua:1398`). The new server gets `initialize` with the copied folder list (amending
+    RFC-0045 § #963), then `didOpen` with the current text of every document that was open to it, unfocused ones
+    included. `revoke_trust` also clears `solicits`.
+  - **`:lsp restart [key]`:** the named kind or the focused buffer's; zeroes the count and restarts a running,
+    recovering, stopped or failed kind (unlike nvim, which cannot restart an exited client); in-flight requests
+    fail quietly ("language server restarted"). Errors in nvim v0.12.7's texts with codes `lsp.no_client` (nvim
+    0.13's E5805 and E5806) and `lsp.bad_subcommand` (E5800); E471 with no argument. `:lsp stop`/`enable`/
+    `disable` answer "Invalid subcommand" until their follow-up (a temporary divergence).
+  - **State:** per kind `Starting | Ready | Recovering { attempt } | Stopped | Failed { code }`, named after the
+    stability design §11.1 (no `Degraded`; the crash edge goes Ready to Recovering), one `:checkhealth` row per
+    kind (with the session's crash total). `:untrust` clears it and cancels every deadline; re-trust starts fresh.
+  - **Divergence from nvim, recorded:** an automatic restart of every buffer's server after a crash, bounded by
+    backoff and a threshold, for the user: in nvim a crashed server returns only for a file the user loads again,
+    other buffers of its kind stay without one until reloaded, and a crash loop is unbounded.
+- **Decided by the maintainer (2026-12-13):** RFC-0046 accepted as proposed, except Q4: the Emacs profile gets
+  `M-x eglot-reconnect` for R8 in slice 3, the first of the `eglot-*` family (#2339 adds the rest).
+- **Rollout:** slice 1 retire, drop and reap in `end_pass`, the no-survivor invariant, cleared diagnostics, the
+  state gate and N9 guard, crash logs in the coordinator; slice 2 the schedule, decay, the restart and reopen,
+  the load rule, codes and `:checkhealth`; slice 3 `:lsp restart` (all #963, v0.2.14). Follow-ups in the next
+  milestone: wake on a child's exit (SIGCHLD, `EVFILT_PROC`, pidfd); `:lsp stop`/`enable`/`disable`; the rest of
+  the Emacs profile's `eglot-*` commands (#2339).
+- **Amends:** D-040's deferral of the supervisor, for language servers only (an amendment line on
+  D-040); RFC-0045's restart order (folders in `initialize`); D-082's 2026-12-12 amendment and RFC-0041's slice-2
+  row (the `initialize`-error retirement moves from #2326 to #963). Code table: three `lsp.*` codes under D-082.
+- **Re-evaluate if:** a user needs another schedule; a hang detector is needed; C-AGENT runs servers remotely; a
+  second supervised component appears (lift the state into the Health Registry). The nvim pin moves to 0.13 in
+  v0.2.14 (#2332): if it lands before slice 3, slice 3 uses nvim's E5800/E5805/E5806 in place of
+  `lsp.bad_subcommand`/`lsp.no_client` (D-082's rule: the Vim number where nvim gives one).
+- Refs: [RFC-0046](../docs/rfc/accepted/RFC-0046-language-server-supervision.md), RFC-0010, RFC-0041, RFC-0044,
+  RFC-0045, D-040, D-082, D-086, D-077, D-058, F-014, INV-FAIL-BOUNDED, INV-TRUST-1, INV-STATUS, INV-ERR-CLASS,
+  #963, #773, #2326, #2010, #2213, #2248, #2249.
