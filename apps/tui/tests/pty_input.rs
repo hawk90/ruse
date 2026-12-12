@@ -280,7 +280,16 @@ fn paste_start_cut_after_its_esc_is_not_a_paste_yet() {
     // puts an empty register). nvim waits `ttimeoutlen` (50 ms) for the rest and inserts `PP`. Terminals
     // write the start code in one write, so this takes a slow link cutting right after the ESC. When the
     // key timeout lands this becomes `aPPbc\n`.
-    assert_eq!(vim(b"abc\n", &[b"\x1b", b"[200~PP\x1b[201~"]), b"Abc\n");
+    //
+    // The harness can only space the two writes by `CHUNK_GAP`; on a loaded machine the editor may first
+    // read after both landed, and then one read holds the whole paste and the result is already nvim's
+    // `aPPbc\n` (#2285). Either outcome is allowed; anything else is a bug.
+    let got = vim(b"abc\n", &[b"\x1b", b"[200~PP\x1b[201~"]);
+    assert!(
+        got == b"Abc\n" || got == b"aPPbc\n",
+        "a cut paste start gives the known gap or nvim's result, got {:?}",
+        String::from_utf8_lossy(&got)
+    );
 }
 
 /// In a `:terminal` (the child is `/bin/sh`), run `cmd` writing `out.txt`, paste `body`, end the input with
