@@ -867,12 +867,15 @@ mod tests {
         s.ingest_pass(&frame.doc, &[]);
         assert_eq!(fed(&s), DRAIN_SLICE, "one step after a typed key");
 
-        // Input the CTRL-C check read ahead ends the next pass after a step, long before the chunk ends.
+        // Input the CTRL-C check read ahead ends the next pass after at least one step, long before the chunk
+        // ends. The first check comes 250 µs into the pass (real time here), so a descheduled first step may
+        // already be past it: at least one step, not more than one. The 250 µs spacing is pinned with an
+        // injected clock in `sched/tests.rs`.
         crate::breakcheck::push(Event::Key(key('x', KeyEventKind::Press)));
         s.ingest_pass(&frame.doc, &[]);
         let cut = fed(&s);
         assert!(
-            cut > DRAIN_SLICE && cut < CHUNK,
+            cut >= DRAIN_SLICE && cut < CHUNK,
             "ready input cut the pass at {cut}"
         );
         assert!(crate::breakcheck::pop().is_some());
