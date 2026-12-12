@@ -181,6 +181,25 @@ fn process_cpu(_: libc::pid_t) -> Option<Duration> {
     None
 }
 
+/// The CPU time (user + system) the calling thread has used so far: for in-process work (a [`Headless`]
+/// session runs on the test's own thread), where the process total would count the tests running beside
+/// it. Like [`Editor::cpu_time`] it barely grows with the machine's load, so a test can bound the work a
+/// step costs without failing on a busy machine (#2297).
+///
+/// [`Headless`]: ruse_tui::headless::Headless
+pub fn thread_cpu() -> Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable timespec.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
+    let secs = u64::try_from(ts.tv_sec).unwrap_or(0);
+    let nanos = u32::try_from(ts.tv_nsec).unwrap_or(0);
+    Duration::new(secs, nanos)
+}
+
 /// A `timeval` from `rusage` as a [`Duration`] (the field types differ between macOS and Linux).
 fn timeval(t: libc::timeval) -> Duration {
     let secs = u64::try_from(t.tv_sec).unwrap_or(0);

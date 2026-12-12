@@ -129,7 +129,7 @@ fn a_focus_gain_notices_a_change() {
     let start = Instant::now();
     while !ed.rows().iter().any(|r| r.contains(W11)) {
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            start.elapsed() < support::HANG_GUARD,
             "{}",
             ed.report("no W11 after a focus gain", start)
         );

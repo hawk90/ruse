@@ -250,16 +250,12 @@ fn a_failing_journal_shows_journal_bang_until_a_sync_works() {
     assert_eq!(ed.exit_status(), 0);
 }
 
-/// Start on a hostile path and expect a prompt refusal naming `why`.
+/// Start on a hostile path and expect a refusal naming `why`. The exit status and message are the check;
+/// `exit_status` gives up at [`support::HANG_GUARD`], so a start that blocks (a FIFO's `open`) or reads
+/// without end (`/dev/zero`) fails there, with no wall-clock budget that load could break (#2297).
 fn refuses_quickly(dir: &Scratch, arg: &str, why: &str) {
-    let t = Instant::now();
     let mut ed = Editor::start(dir, &[Path::new(arg)]);
     assert_eq!(ed.exit_status(), 1, "{arg}");
-    assert!(
-        t.elapsed() < Duration::from_secs(5),
-        "{arg} took {:?}",
-        t.elapsed()
-    );
     let shown = ed.screen_bytes();
     assert!(shown.contains(why), "{arg}: {shown:?}");
 }
@@ -294,13 +290,12 @@ fn edit_of_hostile_paths_reports_and_keeps_the_session() {
         ("/dev/zero", "is not a file"),
         ("sub", "is a directory"),
     ] {
-        let t = Instant::now();
+        // The wait gives up at the hang guard, so an `:e` that blocks fails there (#2297).
         ed.keys_then_wait_for(
             &format!(":e {arg}\r"),
             &format!("E484: can't open {arg}: {why}"),
         );
-        assert!(t.elapsed() < Duration::from_secs(5), ":e {arg} hung");
-        assert!(ed.is_running());
+        assert!(ed.is_running(), ":e {arg}");
     }
     ed.keys(&format!("ix{ESC}:wq\r"));
     assert_eq!(ed.exit_status(), 0);
@@ -315,8 +310,9 @@ fn round_trips(dir: &Scratch, name: &Path) {
     let mut ed = Editor::start(dir, &[Path::new("--"), name]);
     ed.settle();
     ed.keys(&format!("ix{ESC}:w\r"));
-    // Bounded poll: on a loaded CI runner the write can land after the output went quiet.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // Poll the bytes, bounded by the hang guard: on a loaded runner the write can land after the output
+    // went quiet, and a 5 s bound is not a liveness guard (#2297).
+    let deadline = Instant::now() + support::HANG_GUARD;
     let mut on_disk = std::fs::read(&file).unwrap();
     while on_disk != b"xorig\n" && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));

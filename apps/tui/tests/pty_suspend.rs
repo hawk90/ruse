@@ -16,7 +16,9 @@ use support::{Editor, Scratch};
 const LEAVE_ALT: &str = "\u{1b}[?1049l";
 const ENTER_ALT: &str = "\u{1b}[?1049h";
 const SHOW_CURSOR: &str = "\u{1b}[?25h";
-const REPORT_WAIT: Duration = Duration::from_secs(10);
+/// How long a job report may take: every wait here expects one, so the bound is a liveness guard
+/// ([`support::HANG_GUARD`]), not a latency check (#2297).
+const REPORT_WAIT: Duration = support::HANG_GUARD;
 
 /// The DEC private modes `out` sets (`CSI ? n h`), other than the alternate screen and the cursor: what the
 /// guard pushed from its capability ledger.

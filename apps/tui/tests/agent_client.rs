@@ -2,6 +2,8 @@
 //! subprocess (no SSH) — spawn it, handshake (version + capability negotiation with degradation), and read a
 //! file THROUGH the agent (execution on the agent side, driven by the local client).
 
+mod support;
+
 use ruse_tui::remote::client::AgentClient;
 use std::process::Command;
 
@@ -86,20 +88,23 @@ fn client_writes_stats_and_lists_through_the_agent() {
 
 /// A transport that starts but never runs the agent (here `sleep`, standing in for an `ssh` session whose
 /// remote command never answers) fails the handshake with `TimedOut` within the deadline instead of blocking.
+/// The `TimedOut` kind is the correctness check; the elapsed time is only a liveness bound
+/// ([`support::HANG_GUARD`]), and the peer sleeps past it, so a client that blocks until the peer exits
+/// fails instead of waiting the sleep out (#2297).
 #[cfg(unix)]
 #[test]
 fn a_peer_that_never_replies_fails_the_handshake_with_timed_out() {
     use std::time::{Duration, Instant};
     let mut cmd = Command::new("sleep");
-    cmd.arg("30");
+    cmd.arg((support::HANG_GUARD * 5).as_secs().to_string());
     let t = Instant::now();
     let err = AgentClient::spawn_with_timeout(cmd, &["fs.readFile"], Duration::from_millis(200))
         .err()
         .expect("a silent peer must not connect");
     assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
     assert!(
-        t.elapsed() < Duration::from_secs(10),
-        "returned promptly: {:?}",
+        t.elapsed() < support::HANG_GUARD,
+        "returned before the peer exited: {:?}",
         t.elapsed()
     );
 }

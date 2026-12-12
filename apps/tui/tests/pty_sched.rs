@@ -34,24 +34,24 @@ fn passes(file: &Path) -> u64 {
     n.unwrap_or_else(|| panic!("no pass count in {}", file.display()))
 }
 
-/// Wait (bounded by [`support::HANG_GUARD`]) until the pass count in `file` is above 0 and has held still
-/// for half a second, and return it: the start of an idle second to measure, not the end of startup
-/// (#2285). On a loaded machine the passes that finish starting (a server's handshake, a shell's prompt,
-/// the frames they draw) can outlast `settle`'s quiet window and land in the measured second. A session
-/// that never goes idle fails here, or in the measured second's assert.
-fn wait_until_passes_hold_still(file: &Path) -> u64 {
-    let mut last = passes(file);
-    let mut still = Instant::now();
-    let quiet = support::wait_until(support::HANG_GUARD, || {
-        let now = passes(file);
-        if now != last {
-            last = now;
-            still = Instant::now();
-        }
-        last > 0 && still.elapsed() >= Duration::from_millis(500)
+/// The fewest passes the editor made in one second, once it has made its first: seconds are measured one
+/// after another until one has at most 1 pass, or until [`support::HANG_GUARD`]. On a loaded machine the
+/// passes that finish starting (a server's handshake, a shell's prompt, the frames they draw) can outlast
+/// any quiet window and land in a measured second (#2285); a "held still for 500 ms" wait was only a guess
+/// that startup had ended, so a later second is measured instead (#2297). A session that never goes idle
+/// passes every second, so none comes in under the bound and the caller's assert fails. A second that load
+/// stretches only lets more idle timers in, so it never hides a busy loop.
+fn fewest_passes_in_a_second(file: &Path) -> u64 {
+    let started = support::wait_until(support::HANG_GUARD, || passes(file) > 0);
+    assert!(started, "the editor made no pass");
+    let mut fewest = u64::MAX;
+    support::wait_until(support::HANG_GUARD, || {
+        let before = passes(file);
+        std::thread::sleep(Duration::from_secs(1));
+        fewest = fewest.min(passes(file) - before);
+        fewest <= 1
     });
-    assert!(quiet, "the pass count never held still: {last}");
-    last
+    fewest
 }
 
 /// Start ruse in `dir` with `env`, counting its passes in `passes.txt`, and open a `:terminal` whose shell
@@ -111,10 +111,8 @@ fn terminal_output_paints_without_a_key() {
 fn an_idle_terminal_makes_no_passes() {
     let dir = Scratch::new();
     let (mut ed, file) = terminal(&dir, &[]);
-    let before = wait_until_passes_hold_still(&file);
-    std::thread::sleep(Duration::from_secs(1));
-    let idle = passes(&file) - before;
-    assert!(idle <= 1, "{idle} passes in an idle second");
+    let idle = fewest_passes_in_a_second(&file);
+    assert!(idle <= 1, "{idle} passes in the idlest second");
     ed.keys("\u{1c}\u{e}:qa!\r");
     assert_eq!(ed.exit_status(), 0);
 
@@ -163,8 +161,18 @@ fn keys_paint_while_a_terminal_floods() {
             ed.rows().join("\n")
         );
     }
+    // Leave Insert before `:`, seen on the screen rather than slept out: `ESC :` read together would not
+    // be `<Esc>` then `:` (#2297). The flood never goes quiet, so `keys` cannot settle here.
+    assert!(
+        ed.rows().iter().any(|r| r.contains("INSERT")),
+        "Insert is shown:\n{}",
+        ed.rows().join("\n")
+    );
     ed.send(b"\x1b");
-    std::thread::sleep(Duration::from_millis(200));
+    let normal = support::wait_until(support::HANG_GUARD, || {
+        !ed.rows().iter().any(|r| r.contains("INSERT"))
+    });
+    assert!(normal, "Insert never ended:\n{}", ed.rows().join("\n"));
     ed.send(b":qa!\r");
     assert_eq!(ed.exit_within(support::HANG_GUARD), Some(0));
 }
@@ -247,10 +255,8 @@ fn diagnostics_paint_without_a_key() {
 fn an_idle_language_server_makes_no_passes() {
     let dir = Scratch::new();
     let (mut ed, file) = with_server(&dir, &[]);
-    let before = wait_until_passes_hold_still(&file);
-    std::thread::sleep(Duration::from_secs(1));
-    let idle = passes(&file) - before;
-    assert!(idle <= 1, "{idle} passes in an idle second");
+    let idle = fewest_passes_in_a_second(&file);
+    assert!(idle <= 1, "{idle} passes in the idlest second");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 

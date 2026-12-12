@@ -3,6 +3,8 @@
 //! are nvim v0.12.6's, captured with `nvim_paste(data, true, -1)` (what its TUI calls) over the buffer
 //! `abc def / xyz / "  ind"`. Divergences are marked where they occur.
 
+mod support;
+
 use ruse_core::Mode;
 use ruse_tui::headless::Headless;
 
@@ -264,17 +266,18 @@ fn emacs_paste_yanks_at_point() {
 
 #[test]
 fn a_large_paste_is_linear() {
-    // 4 MiB in 64 Ki lines: one edit, not one per char or line.
+    // 4 MiB in 64 Ki lines: one edit, not one per char or line. The cost is the CPU this thread spends
+    // (the session runs on it), not wall time, which load stretches (#2297).
     let line = "x".repeat(63) + "\n";
     let data = line.repeat(64 * 1024);
-    let started = std::time::Instant::now();
+    let started = support::thread_cpu();
     let mut h = at(0, "i");
     h.paste(&data);
     h.keys("<Esc>");
+    let cost = support::thread_cpu() - started;
     assert_eq!(h.text().len(), TEXT.len() + data.len());
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(20),
-        "took {:?}",
-        started.elapsed()
+        cost < std::time::Duration::from_secs(20),
+        "took {cost:?} of CPU"
     );
 }
