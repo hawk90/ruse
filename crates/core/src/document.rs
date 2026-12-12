@@ -887,6 +887,54 @@ impl Document {
         ok
     }
 
+    /// Re-read the text as `bytes` for `:e!` under `'undoreload'` (#2187): ONE undo step of its own (the
+    /// changed lines only), carrying `tracked` through it, then mark the result saved and retire every
+    /// anchor, as [`Document::replacing`] does (RFC-0040 R2, D-081: no anchor outlives a re-read). nvim's
+    /// `do_ecmd` saves the whole buffer for undo before it reads, so the step is recorded even when the text
+    /// read is the same: `u` then brings back the same text, unsaved. `cursor` is where the cursor stands;
+    /// `u` puts it back there when it is on the first line the re-read changed, else at that line's start
+    /// (nvim's `u_undoredo` over the reload's entry). Returns whether a step was recorded (an empty text
+    /// re-read as empty records none).
+    pub fn reread_undoable(
+        &mut self,
+        bytes: Vec<u8>,
+        cursor: BytePos,
+        tracked: &mut [Tracked],
+    ) -> bool {
+        let old = self.bytes();
+        let mut edit = Edit::lines_changed(old, bytes);
+        if edit.del == 0 && edit.ins.is_empty() {
+            // The same text: its first line replaced by itself is the step nvim records.
+            let end = old
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(old.len(), |i| i + 1);
+            edit = Edit::replace(BytePos(0), end, old[..end].to_vec());
+        }
+        let first = self.line_of(edit.pos);
+        let uh = if self.line_of(cursor) == first {
+            BytePos(cursor.0.min(old.len()))
+        } else {
+            self.nth_line_start(first)
+        };
+        let ok = match EditList::new(vec![edit]) {
+            Ok(edits) if !edits.is_empty() => {
+                let txn = Transaction::new(self.revision, edits, TransactionOrigin::Reload)
+                    .with_cursor(uh);
+                self.sync_undo();
+                let ok = self.apply_tracked(txn, tracked).is_ok();
+                self.sync_undo();
+                ok
+            }
+            _ => false,
+        };
+        self.mark_saved();
+        let anchors = std::mem::replace(&mut self.anchors, AnchorStore::new());
+        self.anchors = anchors.successor();
+        self.rebuild_index();
+        ok
+    }
+
     /// Vim's `'modifiable'`: whether commands may change the text.
     #[must_use]
     pub fn is_modifiable(&self) -> bool {

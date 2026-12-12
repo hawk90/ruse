@@ -18,6 +18,91 @@ fn reload_focused_replaces_and_marks_saved() {
     );
 }
 
+/// #2187: `:e!` under 'undoreload' is one undo step that `u` takes back to the discarded text, unsaved, and
+/// CTRL-R redoes to the saved re-read; the cursor keeps its line and column; the re-read is recorded as a
+/// `Replaced { Reload }` like the replace.
+#[test]
+fn an_undoable_reload_is_one_step_back_to_the_discarded_text() {
+    use crate::{Lifecycle, Replace};
+    let mut w = Workspace::new(b"one\ntwo\nthree\n".to_vec());
+    w.focused_doc_mut().mark_saved();
+    w.apply(&Command::Move(2, Motion::Down));
+    w.apply(&Command::Move(2, Motion::Right));
+    w.apply(&Command::EnterInsert);
+    w.apply(&Command::InsertChar('X'));
+    w.apply(&Command::EnterNormal);
+    assert_eq!(w.focused().doc.bytes(), b"one\ntwo\nthXree\n");
+    let _ = w.take_lifecycle();
+    w.place_focused_cursor(BytePos(10));
+    assert!(w.reload_focused_undoable(b"one\ntwo\nthree\n".to_vec()));
+    let id = w.focused_buffer();
+    assert_eq!(
+        w.take_lifecycle(),
+        [Lifecycle::Replaced {
+            doc: id,
+            reason: Replace::Reload
+        }]
+    );
+    assert_eq!(w.focused().doc.bytes(), b"one\ntwo\nthree\n");
+    assert!(!w.focused().doc.is_modified(), "the re-read is saved");
+    assert_eq!(
+        w.focused().view.cursor(),
+        BytePos(10),
+        "line 3, column 2 kept"
+    );
+    w.apply(&Command::Undo);
+    assert_eq!(w.focused().doc.bytes(), b"one\ntwo\nthXree\n");
+    assert!(
+        w.focused().doc.is_modified(),
+        "the discarded text is unsaved"
+    );
+    assert_eq!(
+        w.focused().view.cursor(),
+        BytePos(10),
+        "back where it stood, on the changed line"
+    );
+    w.apply(&Command::Redo);
+    assert_eq!(w.focused().doc.bytes(), b"one\ntwo\nthree\n");
+    assert!(!w.focused().doc.is_modified());
+    w.assert_invariants();
+}
+
+/// #2187: a re-read of the same text is still a step (nvim saves the buffer before it reads): `u` gives the
+/// same text back, unsaved, with the cursor on the first line; the edit before it is the next `u`.
+#[test]
+fn an_undoable_reload_of_the_same_text_is_still_a_step() {
+    let mut w = Workspace::new(b"one\ntwo\n".to_vec());
+    w.focused_doc_mut().mark_saved();
+    w.apply(&Command::Move(1, Motion::Down));
+    w.apply(&Command::DeleteUnder(1));
+    w.focused_doc_mut().mark_saved();
+    let text = w.focused().doc.bytes().to_vec();
+    assert_eq!(text, b"one\nwo\n");
+    assert!(w.reload_focused_undoable(text.clone()));
+    w.apply(&Command::Undo);
+    assert_eq!(w.focused().doc.bytes(), text.as_slice());
+    assert!(w.focused().doc.is_modified());
+    assert_eq!(w.focused().view.cursor(), BytePos(0), "the first line");
+    w.apply(&Command::Undo);
+    assert_eq!(w.focused().doc.bytes(), b"one\ntwo\n");
+}
+
+/// #2187: a reload that drops the history keeps the cursor's line and column too, clamped into the new text.
+#[test]
+fn a_reload_keeps_the_cursor_line_and_column() {
+    let mut w = Workspace::new(b"one\ntwo\nthree\n".to_vec());
+    w.place_focused_cursor(BytePos(12));
+    w.reload_focused(b"one\ntwo\nthree\n".to_vec());
+    assert_eq!(w.focused().view.cursor(), BytePos(12), "line 3, column 4");
+    w.reload_focused(b"one\nto\n".to_vec());
+    assert_eq!(
+        w.focused().view.cursor(),
+        BytePos(5),
+        "the last line's last char"
+    );
+    assert!(!w.focused().doc.can_undo(), "no history");
+}
+
 /// #687: a reload continues the buffer's revisions (never `Revision(0)` again under one id), and the
 /// other views of the buffer are clamped into the new text.
 #[test]
@@ -213,7 +298,15 @@ fn an_anchor_id_from_before_a_replace_never_resolves_after_it() {
     let snapshot: Replace = |w, id| {
         assert!(w.replace_snapshot(id, b"0123456789abcdefghij\n".to_vec(), false, 0));
     };
-    for (how, replace) in [("reload_focused", reload), ("replace_snapshot", snapshot)] {
+    // #2187: `:e!` under 'undoreload' keeps the Document and its history, and retires the anchors too.
+    let undoable: Replace = |w, _| {
+        assert!(w.reload_focused_undoable(b"0123456789abcdefghij\n".to_vec()));
+    };
+    for (how, replace) in [
+        ("reload_focused", reload),
+        ("replace_snapshot", snapshot),
+        ("reload_focused_undoable", undoable),
+    ] {
         let mut w = Workspace::new(b"abc\ndef\n".to_vec());
         let id = w.focused_buffer();
         let doc = w.document_mut(id).expect("live");
@@ -250,6 +343,8 @@ enum AnchorOp {
     Remove(usize),
     Reload(usize),
     Snapshot(usize),
+    /// `:e!` under 'undoreload' (#2187).
+    Reread(usize),
 }
 
 use proptest::strategy::Strategy as _;
@@ -266,6 +361,7 @@ proptest::proptest! {
                 2 => (0usize..64).prop_map(AnchorOp::Remove),
                 1 => (0usize..40).prop_map(AnchorOp::Reload),
                 1 => (0usize..40).prop_map(AnchorOp::Snapshot),
+                1 => (0usize..40).prop_map(AnchorOp::Reread),
             ],
             0..60,
         ),
@@ -288,12 +384,14 @@ proptest::proptest! {
                     dead.push(a);
                 }
                 AnchorOp::Remove(_) => {}
-                AnchorOp::Reload(n) | AnchorOp::Snapshot(n) => {
+                AnchorOp::Reload(n) | AnchorOp::Snapshot(n) | AnchorOp::Reread(n) => {
                     let text: Vec<u8> = (0..n).map(|i| if i % 4 == 3 { b'\n' } else { b'x' }).collect();
-                    if matches!(op, AnchorOp::Reload(_)) {
-                        w.reload_focused(text);
-                    } else {
-                        proptest::prop_assert!(w.replace_snapshot(id, text, false, 0));
+                    match op {
+                        AnchorOp::Reload(_) => w.reload_focused(text),
+                        AnchorOp::Reread(_) => {
+                            w.reload_focused_undoable(text);
+                        }
+                        _ => proptest::prop_assert!(w.replace_snapshot(id, text, false, 0)),
                     }
                     dead.append(&mut live);
                 }
