@@ -228,8 +228,8 @@ impl LspCoordinator {
         let moved = (d.rev, d.eol) != (snap.revision(), eol);
         // A `didOpen` still queued (not yet scanned by the writer) is never replaced, so a full text would
         // only queue behind it: scan its text here, once, so the change can go ranged (a refinement of
-        // RFC-0044 § 2c; one byte pass).
-        if moved {
+        // RFC-0044 § 2c; one byte pass). A forced full text (a burst) needs no scan.
+        if moved && force.is_none() {
             if let Some(sent) = d
                 .sent
                 .as_ref()
