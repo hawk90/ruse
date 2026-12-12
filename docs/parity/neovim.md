@@ -56,6 +56,7 @@ Source: `lsp.txt`.
 | Behaviour | nvim v0.12.7 | ruse | Reason | Where |
 | --- | --- | --- | --- | --- |
 | Backspace with the completion menu open (#1998) | ends completion on a Backspace into the text typed before `<C-x><C-o>` (`ins_compl_bs`): `wid<C-x><C-o><BS><CR>` gives `wi` and a new line | keeps the menu and re-filters while the cursor stays at or after the completion's start (the identifier before it, which an item replaces), so `<CR>` accepts `width`; closes, deleting as typed, on a Backspace that would go before that start, as nvim does there | the items still have a word to replace, as filter-as-you-type completion UIs do; past the start they would replace text that is no longer that word | [design/lsp.md](../design/lsp.md) (Backspace and the completion start) |
+| Backspace during keyword completion (#2336) | keeps `i_CTRL-N` completion going after a Backspace inside the completed word and re-filters: on `foo fob` / `fo`, `A<C-n><BS><C-n>` gives `fob` | ends the cycle on the Backspace; the next `<C-n>` starts a new cycle and gives `foo` | not intended: the keyword cycle has no live filter yet; the text a Backspace leaves matches (fixtures `i1998_ctrl_n_bs*`) | [design/lsp.md](../design/lsp.md) (Backspace and the completion start) |
 
 Design note: the value is that the client is **in-core so plugins compose rather than replace it**. ruse
 exposes LSP through the stable plugin API (architecture §4.2), never as a per-plugin reimplementation

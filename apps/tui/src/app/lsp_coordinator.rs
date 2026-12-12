@@ -1489,6 +1489,24 @@ mod tests {
             "<CR> after the close goes on to the editor"
         );
 
+        // With the pum closed a Backspace is the editor's alone: no live-filter re-request is armed.
+        let bs = KeyEvent::from(KeyCode::Backspace);
+        assert!(
+            !c.on_completion_key(bs, &mut ws, &mut status, &mut |ws, ex| {
+                run_ex(ex, ws, &mut recorded)
+            })
+        );
+        assert!(!c.refilter, "a closed pum sends no refilter");
+
+        // Multi-byte text before the start: the pum stays at the start, then the Backspace before it
+        // closes the pum and deletes the `é` whole.
+        let (mut ws, mut c) = open_menu("éwid");
+        assert!(backspace(&mut ws, &mut c));
+        assert!(backspace(&mut ws, &mut c));
+        assert!(backspace(&mut ws, &mut c), "at the start: the pum stays");
+        assert!(!backspace(&mut ws, &mut c), "before the start: closed");
+        assert_eq!(ws.focused().doc.bytes(), b"", "the `é` is deleted whole");
+
         // A non-ASCII letter is not part of the identifier the pum replaces: it ends completion.
         let (mut ws, mut c) = open_menu("wi");
         let (mut recorded, mut status) = (Vec::new(), Status::default());
