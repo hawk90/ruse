@@ -7,6 +7,7 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 use support::{wait_until, Editor, Scratch, HANG_GUARD};
 
 /// A fake `rust-analyzer`: records its pid, answers `initialize` (id 1, the client's first request), then
@@ -46,11 +47,21 @@ fn a_server_that_stops_reading_does_not_block_editing_or_quit() {
     // A writer blocked on the full pipe would hang the editor for good, so a hang guard is the check. How
     // fast it gets there is not this test's contract: under load each key's full 2 MiB didChange (#1020)
     // made the exit 0.6-16 s late without ever hanging (#2070).
-    assert_eq!(
-        ed.exit_within(HANG_GUARD),
-        Some(0),
-        ":q! exits (no hang behind the server)"
-    );
+    //
+    // A typed key can also sit unread until the next byte arrives (#2288, a lost tty wake with its own
+    // test). An Esc every 2 s wakes such a reader and does nothing once `:q!` has run, so only a writer
+    // blocked behind the server can still reach the guard.
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = ed.exit_within(Duration::from_secs(2)) {
+            break Some(status);
+        }
+        if start.elapsed() >= HANG_GUARD {
+            break None;
+        }
+        ed.send(b"\x1b");
+    };
+    assert_eq!(status, Some(0), ":q! exits (no hang behind the server)");
 
     let pid: libc::pid_t = std::fs::read_to_string(dir.path("server.pid"))
         .expect("server.pid")
