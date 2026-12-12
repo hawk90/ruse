@@ -15,7 +15,7 @@ summary: >
   (4) the server's view: the `'endofline'` strip, the lossy UTF-8 decode and line breaks, snapped in both the
   old and the new text;
   (5) the lifetime of the held text.
-  It also adds a kill-switch and a stalled-server and differential test. Revision 6, after four independent
+  It also adds a kill-switch and a stalled-server and differential test. Revision 7, after five independent
   reviews.
 audience: [maintainers, contributors, llm-agents]
 status: proposed
@@ -37,8 +37,8 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed; D-085 is open, with Q1-Q4 decided by the maintainer (2026-12-12). Revision 6, after
-  four independent reviews and the maintainer's user-first direction
+- **Status:** proposed; D-085 is open, with Q1-Q4 decided by the maintainer (2026-12-12). Revision 7, after
+  five independent reviews and the maintainer's user-first direction
   ([§ Changes since review](#changes-since-review)).
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-12
@@ -80,8 +80,9 @@ arrives, diffing from the `didOpen` text.
 - the inserted bytes are at least half the new text's bytes;
 - the document holds a lone `\r`;
 - no last-sent text is held;
-- the in-session heal is due: after a save, or on the next idle pass after 500 ranged changes, and only if
-  something was sent ranged since the last full text (R7);
+- the in-session heal is due, and something was sent ranged since the last full text (R7). It is due after
+  a save. It is also due once 500 ranged changes have been sent, and then fires at the next sync or before
+  the next request to that server for that document, whichever comes first;
 - the kill-switch `RUSE_LSP_SYNC=full` is set.
 
 `didOpen` stays full. Like every full text, it is built off the loop. No persisted state and no crate are
@@ -348,6 +349,9 @@ recommendation, withdrawn).**
     drop, R5, or `forget_buffer`), its bytes are added to the lane's refusal tally as *pinned bytes*, shown in
     `:checkhealth`. The recount itself never refuses anything, but later sends are refused past the 32 MiB
     bound, and D-079's degrade applies.
+  - *Leaving the tally:* a replacement that makes an orphaned item back `sent` again removes its pinned bytes
+    from the refusal tally, and so does the pop that takes it to be written. Without both, the tally would
+    leak and degrade a healthy client.
   - *Why both rules:* without them, a stalled server plus repeated `:bw` and `:e` grows memory by one file
     size per cycle and never degrades, which breaks D-079 and INV-FAIL-BOUNDED. A queued `didClose` also
     drops the generation's queued `didChange` items, as above.
@@ -521,7 +525,11 @@ On a change:
    - `sent.lone_cr` is set or unknown (unknown only replaces the still-queued item, so nothing is built on
      the loop);
    - the in-session heal is due (`heal_due`, or `ranged_since_full` has reached 500; R7). It is consumed by
-     this send.
+     this send. When the count reaches 500 with no further change, the heal is sent before the next request
+     to that server for that document instead (R7).
+
+Every full send resets `ranged_since_full` to 0. That covers the collapse past the cap, a wide span, a lone
+`\r`, `sent = None`, the heal and the kill-switch.
 3. Otherwise compute the span (R2). Use full text if the span's **inserted bytes** (`new_end - a` in the new
    view) are at least half the new view's bytes. That is the single size metric; a pure deletion, including
    deleting everything, has zero inserted bytes and goes ranged.
@@ -619,13 +627,16 @@ sent in order, and within a frame trivially.
   - a save with no edit sends nothing;
   - a save after ranged changes sends exactly one full text, with no new revision;
   - a save of an unfocused document heals at its next sync;
-  - on an idle pass after 500 ranged changes, one full text is sent with no key.
+  - after the 500th ranged change, a format request: one full text reaches the server before the request;
+  - after the 500th ranged change, the next edit sends full text.
 - **Deferred `didOpen`:** queued before `initialize` answers, flushed first from the pending list by
   `become_ready`, and never replaced by a later change.
 - **Lane accounting:**
   - an orphaned deferred item (its `sent` dropped) counts in the refusal tally, and a later send past the
     bound degrades;
   - repeated `:bw` and `:e` against a stalled server keeps memory bounded;
+  - an orphaned item that backs `sent` again after a replacement, and an orphaned item that is popped, both
+    leave the refusal tally where it was before the orphaning; a healthy client never degrades from it;
   - a queued `didClose` drops the generation's queued `didChange` items.
 - **Writer Full cases:** a Full change with ranged items queued enqueues one deferred item with the next
   version. A Full change with a deferred `didChange` queued replaces it. Versions stay monotonic.
@@ -687,8 +698,14 @@ because the revision matches. Tests are the first line of defence; two runtime o
     unfocused document heals when it is next synced.
   - *When it fires:* only when `ranged_since_full > 0`. A save with nothing ranged since the last full send
     sends nothing, so an idle autosave of a 100 MB file does not resend 103 MB.
-  - *Count trigger:* the heal also fires on the next idle pass after `ranged_since_full` reaches N = 500, not
-    only on refocus.
+  - *Count trigger (maintainer decision, 2026-12-12; no timer):* once `ranged_since_full` reaches N = 500,
+    the heal fires at the next sync of the document or before the next request is sent to that server for
+    that document, whichever comes first. In both cases the full text is built off the loop.
+    - *Why this point:* a diverged copy harms the user only through a server reply: completion, format,
+      rename, code action or diagnostics. Every such request now goes out after the heal, through the same
+      lock and generation rules, so its positions are computed on healed text.
+    - ruse has no idle pass: after a key's pass the loop blocks with no timer, and `wake_ms` covers only the
+      exit grace. Adding a timer would buy nothing the request trigger does not.
   - *Why N = 500:* one full send per 500 ranged ones adds about 4.3 KiB per key at 2 MiB. That is about 0.2 %
     of today's 2,159,629 bytes per key. It costs no main-loop time, because the frame is built at pop. 500 is
     a heuristic: no divergence rate was measured. It is revisited if the self-check or the heal ever find a
@@ -851,6 +868,16 @@ Filed at acceptance besides the slices: requests sent before `initialize` answer
 All four are decided; D-085 waits only on acceptance.
 
 ## Changes since review
+
+Revision 7 answers the double check of revision 6 (`a7e9708b`).
+- **The N heal is redefined (maintainer decision).** ruse has no idle pass, so the heal fires at the next
+  sync or before the next request to that server for that document, whichever comes first, with no timer.
+  The summary, R1, R7, the tests and D-085 agree.
+- **Every full send resets `ranged_since_full`.**
+- **Pinned bytes leave the refusal tally** when a replacement makes an orphaned item back `sent` again, and
+  when the item is popped. A test covers both.
+
+### Revision 6
 
 Revision 6 answers the double check of revision 5 (`d52a2819`):
 1. **The heal has a trigger.** A save sets `heal_due`, and the next sync consumes it even with no new

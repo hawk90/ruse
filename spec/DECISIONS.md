@@ -1807,7 +1807,7 @@ related:
   2,159,629-byte frame and 2.0-4.6 ms on 2 MiB, and a 103 MB frame and 107-354 ms on 100 MB (measured under
   load, RFC-0044 § Premise); `sample` showed it on every key of `pty_lsp_writes` (#2070). The server's
   `textDocumentSync` is not read. D-080 Q6 gave #1020 its own design and ruled out the journal's change log.
-- **Proposed (RFC-0044 revision 6, open):**
+- **Proposed (RFC-0044 revision 7, open):**
   - **Source:**
     - Keep the last-sent server view per (document, client): the frame's `DocumentSnapshot` (an `Arc`; the
       render pass already takes it) and its `'endofline'` flag.
@@ -1831,7 +1831,8 @@ related:
       `sent` always equals the item's snapshot, so the item counts 0 against the lane, bounded instead by
       one pinned snapshot per document. If `sent` is dropped while it is queued, its bytes count in the
       lane's refusal tally as pinned bytes (maintainer decision 2026-12-12); the recount refuses nothing
-      itself, but later sends past the bound degrade as D-079 says. A queued `didClose` drops the queued
+      itself, but later sends past the bound degrade as D-079 says. The pinned bytes leave the tally when a
+      replacement makes the item back `sent` again, or when the item is popped. A queued `didClose` drops the queued
       `didChange` items of the generation it ends.
     - A Full change (heal, no `sent`, wide span, lone `\r`, kill-switch) under the same lock replaces a queued
       deferred `didChange` item, or removes the generation's ranged items and enqueues one deferred item with
@@ -1872,8 +1873,11 @@ related:
     - A debug-build self-check applies each ranged change and compares the result.
     - An in-session heal sends a full resync, built off the loop. It runs at the next sync after a save
       (`:w`, `:wa`, `'autowriteall'`, unfocused saves), where a save sets `heal_due` and the sync consumes it
-      even with no new revision. It also runs on the next idle pass after 500 ranged changes. It fires only
-      if something was sent ranged since the last full text.
+      even with no new revision. Once 500 ranged changes have been sent, it also runs at the next sync or
+      before the next request to that server for that document, whichever comes first (maintainer decision
+      2026-12-12, no timer). A diverged copy harms the user only through a reply, and every request then
+      goes out after the heal. It fires only if something was sent ranged since the last full text, and
+      every full send resets the count.
     - The bound is the next save or 500 ranged changes, whichever comes first. 500 adds about 0.2 % of
       today's per-key bytes at 2 MiB and is a heuristic; no divergence rate was measured.
   - **Remote:** incremental sync is necessary but not sufficient for the 4 MiB client↔agent budget, since
