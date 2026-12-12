@@ -337,14 +337,16 @@ So:
 
 - **Retire as today.** At EOF the client is retired as today: its requests fail and its lanes close in
   `end_pass` (#2213). It stays in `self.lsp`, and `exit_poll` keeps waking the loop to look for the exit.
-- **Record the end only once its cause is known.** The ingest records `pass.crashed.push((key, cause))` only when
-  one of these holds:
+- **Record the end only once its cause is known.** The pass records `pass.crashed.push((key, cause))` only when
+  one of these holds. Cases 1 and 2 are recorded by `begin_pass` after its `check_exit(now)` loop
+  (`sync_poll.rs:142`), which `exit_poll` wakes: after the EOF retirement K has no lanes, so the ingest never
+  visits it again. Case 3 is recorded by the ingest.
   1. `check_exit(now)` saw the exit: a crash or a clean exit, by `is_crash`;
-  2. `eof_at + EXIT_GRACE <= now` with no exit seen (case 3);
-  3. an `initialize` error was taken in (case 2).
+  2. `eof_at + EXIT_GRACE <= now` with no exit seen (failure case 3);
+  3. an `initialize` error was taken in (failure case 2).
 - **A clean exit takes the same path,** with the cause `Clean`, and ends in `Stopped`.
-- **Act in `end_pass`.** The ingest runs with `self.lsp` swapped out (`sync_poll.rs:557`), so it only records the
-  cause. Everything below happens in `end_pass`, after the swap is restored:
+- **Act in `end_pass`.** The ingest runs with `self.lsp` swapped out (`sync_poll.rs:557`), so neither recorder
+  acts on the cause itself. Everything below happens in `end_pass`, after the swap is restored:
 
 1. **Fail and cancel.** `fail_requests(key, reason)` drops *K*'s `solicits`, fails its `pending` entries with one
    message (#773), and cancels their tasks. Then `tasks.cancel_server(key)` cancels any remaining `LspRequest`

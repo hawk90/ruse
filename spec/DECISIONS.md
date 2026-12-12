@@ -2048,7 +2048,7 @@ related:
     event; these logs move from `check_exit` to the coordinator. A request with no answering client reports
     `lsp.request_failed` with a reason by state: "language server exited" (backoff), "language server stopped;
     :lsp restart <key>", "language server disabled; :lsp restart <key>".
-  - **Restart mechanics:** the ingest records the end only once its cause is known (exit seen, the EOF grace run
+  - **Restart mechanics:** the pass records the end (`begin_pass` after `check_exit`, or the ingest for an `initialize` error) only once its cause is known (exit seen, the EOF grace run
     out, or an `initialize` error; EOF alone only retires, as #2213), with an injected clock in `check_exit` and
     `exit_poll`; `end_pass` fails the requests, cancels the tasks, closes
     the lanes and only then drops and reaps the client, so no `pending`, `solicits` or task entry of the kind
