@@ -300,6 +300,18 @@ pub(crate) fn lsp_spawned(server: &str, pid: u32) {
     tracing::info!(event = "lsp.spawned", server, pid);
 }
 
+/// `lsp.folder_added`: language server `server` was told about a workspace folder (RFC-0045 R1), found by
+/// the marker `group` (`Cargo.toml`, `.git`, ... or `bound`); the root only as a `path_id`. Once per
+/// project root a session, so `debug`.
+pub(crate) fn lsp_folder_added(server: &str, group: &str, root: &Path) {
+    tracing::debug!(
+        event = "lsp.folder_added",
+        server,
+        group,
+        root = path_id(root)
+    );
+}
+
 /// `lsp.env`: the environment language server `server` is started with (D-077): how many received names
 /// look like credentials and how many `lsp.env.drop` held back. Counts only: no field carries a variable's
 /// name or value (`:checkhealth` shows the names on screen).
@@ -661,6 +673,7 @@ pub(crate) mod tests {
             lsp_spawn_failed("rust-analyzer", &io::Error::from(io::ErrorKind::NotFound));
             lsp_stopped("rust-analyzer");
             lsp_frame_dropped(10, 5);
+            lsp_folder_added("rust-analyzer", "Cargo.toml", doc);
             degrade("syntax", "parse_failed", "rs");
             config_diagnostic("config.unknown_key");
             cache_stats(
@@ -686,6 +699,7 @@ pub(crate) mod tests {
             "lsp.spawn_failed",
             "lsp.stopped",
             "lsp.frame_dropped",
+            "lsp.folder_added",
             "degrade",
             "config.diagnostic",
             "cache.stats",
@@ -708,6 +722,10 @@ pub(crate) mod tests {
         assert!(line(&lines, "save").contains(&format!("doc=\"{}\"", path_id(doc))));
         assert!(line(&lines, "save").contains("ext=\"rs\""));
         assert!(line(&lines, "open.failed").contains("error_kind=\"PermissionDenied\""));
+        assert!(line(&lines, "lsp.folder_added").contains(&format!(
+            "server=\"rust-analyzer\" group=\"Cargo.toml\" root=\"{}\"",
+            path_id(doc)
+        )));
         assert!(
             line(&lines, "cache.stats").contains("cache=\"highlight\" entries=1 bytes=64 hits=0")
         );

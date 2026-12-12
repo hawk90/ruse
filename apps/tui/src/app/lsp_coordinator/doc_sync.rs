@@ -30,6 +30,9 @@ pub(super) struct SentText {
 /// One document opened to a server.
 pub(super) struct LspDoc {
     pub(super) uri: String,
+    /// The buffer's path the URI was made from: a sync whose path differs makes the URI again, and a
+    /// changed URI or server reopens the document (RFC-0045 R1).
+    pub(super) path: std::path::PathBuf,
     /// The version last sent.
     pub(super) version: i64,
     /// The revision last synced: a request's reply is stamped with it (D-080).
@@ -59,6 +62,7 @@ impl LspDoc {
     ) -> LspDoc {
         LspDoc {
             uri,
+            path: std::path::PathBuf::new(),
             version: 1,
             rev,
             eol,

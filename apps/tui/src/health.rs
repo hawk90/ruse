@@ -59,6 +59,10 @@ pub struct HealthInputs {
     pub lsp_env_acknowledged: bool,
     /// Per started language server, how its documents are synced (RFC-0044).
     pub lsp_sync: Vec<LspSync>,
+    /// Per started language server, its workspace folders (RFC-0045).
+    pub lsp_folders: Vec<LspFolders>,
+    /// The `RUSE_LSP_ROOT=cwd` kill-switch is set (RFC-0045 R4).
+    pub lsp_root_switch: bool,
     /// Each cache by its fixed name, in inventory order (RFC-0039 R3, CACHE-006).
     pub caches: crate::cache::Report,
     /// Each language-server reply kind that had a reply, with how the freshness rule judged its replies
@@ -79,6 +83,43 @@ pub struct LspSync {
     pub built: (u64, u64),
     /// Bytes of queued full texts no document backs any more (counted against the lane bound).
     pub pinned: usize,
+}
+
+/// One language server's workspace folders (RFC-0045 § Observability): each relative to the working
+/// directory (`.` for it) or `~`-abbreviated, and whether the server takes folder changes.
+pub struct LspFolders {
+    pub server: String,
+    pub folders: Vec<String>,
+    /// The server declared `workspace.workspaceFolders` change notifications; `None` until it answered
+    /// `initialize`.
+    pub changes: Option<bool>,
+}
+
+/// One server's folder row. Informational (`OK`): a server without folder changes works as before.
+fn lsp_folders_row(f: &LspFolders) -> HealthRow {
+    let support = match f.changes {
+        Some(true) => "takes folder changes",
+        Some(false) => "does not take folder changes: no project folder is added",
+        None => "folder support not known yet",
+    };
+    row(
+        &format!("lsp folders: {}", f.server),
+        Status::Ok,
+        format!("{}; {support}", f.folders.join(", ")),
+    )
+}
+
+/// The `RUSE_LSP_ROOT=cwd` row, only while it is set (`WARN`, as the sync kill-switch).
+fn lsp_root_switch_row(set: bool) -> Option<HealthRow> {
+    set.then(|| {
+        row(
+            "lsp root",
+            Status::Warn,
+            "RUSE_LSP_ROOT=cwd: every server has the working directory as its root and no workspace \
+             folders"
+                .to_string(),
+        )
+    })
 }
 
 /// One server's sync row: `WARN` while the kill-switch is set; while sync is incremental the row names the
@@ -403,6 +444,8 @@ pub fn report(i: &HealthInputs) -> Vec<HealthRow> {
             .map(|(server, r)| lsp_env_row(server, r, i.lsp_env_acknowledged)),
     )
     .chain(i.lsp_sync.iter().map(lsp_sync_row))
+    .chain(lsp_root_switch_row(i.lsp_root_switch))
+    .chain(i.lsp_folders.iter().map(lsp_folders_row))
     .chain(cache_rows(&i.caches))
     .chain(i.freshness.iter().map(|(kind, c)| freshness_row(kind, c)))
     .chain(scheduler_rows(&i.scheduler))
@@ -509,6 +552,8 @@ mod tests {
             lsp_env: Vec::new(),
             lsp_env_acknowledged: false,
             lsp_sync: Vec::new(),
+            lsp_folders: Vec::new(),
+            lsp_root_switch: false,
             profile: "emacs",
             caret: "between-char",
             sgr_mouse: true,
@@ -795,6 +840,41 @@ mod tests {
     }
 
     /// RFC-0044 § Observability: one row per server with its sync kind and counters; while sync is
+    /// RFC-0045: a folder row per server, and the `RUSE_LSP_ROOT=cwd` row (WARN) only while it is set.
+    #[test]
+    fn lsp_folder_rows_and_the_root_kill_switch() {
+        let mut i = sample();
+        i.lsp_folders = vec![LspFolders {
+            server: "rust-analyzer".into(),
+            folders: vec![".".into(), "services/api".into(), "~/lib".into()],
+            changes: Some(true),
+        }];
+        let rows = report(&i);
+        let r = rows
+            .iter()
+            .find(|r| r.label == "lsp folders: rust-analyzer")
+            .expect("a folder row");
+        assert_eq!(r.status, Status::Ok);
+        assert_eq!(r.detail, "., services/api, ~/lib; takes folder changes");
+        assert!(
+            rows.iter().all(|r| r.label != "lsp root"),
+            "not set: no row"
+        );
+        i.lsp_folders[0].changes = Some(false);
+        i.lsp_root_switch = true;
+        let rows = report(&i);
+        let r = rows.iter().find(|r| r.label == "lsp root").expect("named");
+        assert_eq!(r.status, Status::Warn);
+        assert!(r.detail.starts_with("RUSE_LSP_ROOT=cwd"), "{}", r.detail);
+        let r = rows
+            .iter()
+            .find(|r| r.label == "lsp folders: rust-analyzer")
+            .expect("a folder row");
+        assert!(r
+            .detail
+            .ends_with("does not take folder changes: no project folder is added"));
+    }
+
     /// incremental it names the kill-switch, and while the kill-switch is set it is `WARN`.
     #[test]
     fn lsp_sync_rows_name_the_kill_switch() {

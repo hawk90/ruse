@@ -122,6 +122,7 @@ a capability flips it in the code, this table and the pin together.
 | `workspace.workspaceEdit.resourceOperations` | absent | ruse does not create, rename or delete files: an edit with such an entry is declined whole (`parse_workspace_edit` → `FileOps`), the user is warned (`lsp.edit_refused`) and a server `applyEdit` is replied `applied: false` with a `failureReason` |
 | `workspace.workspaceEdit.failureHandling` | absent | a skipped file does not stop the others (`apply_workspace_edit`), which is none of `abort`/`transactional`/`undo`/`textOnlyTransactional` |
 | `workspace.executeCommand` | `{}` (static) | `ex_requests.rs` sends it for a command-bearing code action |
+| `workspace.workspaceFolders` | `true` (absent under `RUSE_LSP_ROOT=cwd`) | `client::take_one` answers `workspace/workspaceFolders` with the client's folder list; `LspClient::add_folder` sends `didChangeWorkspaceFolders` adds (RFC-0045, § Workspace folders) |
 | `workspace.configuration`, `workDoneProgress`, `showMessage` | absent | `client::classify` answers other server requests with `null`, which is not a configuration result |
 | `textDocument.synchronization` | `willSave`, `willSaveWaitUntil`, `didSave`: `false` | only `didOpen`/`didChange`/`didClose` are sent (`client.rs`, `writer.rs`); ranged `didChange` follows the server's `textDocumentSync` (`sync::SyncKind`, RFC-0044) |
 | `textDocument.publishDiagnostics` | `relatedInformation: false` | `protocol::Converted` keeps range, severity and message; tags, `versionSupport`, `codeDescription`, `data` are not read |
@@ -158,8 +159,9 @@ buffer is handed to a server (spawn, `didOpen`, `didChange`), its canonical path
 root — the working directory, or one of the user's `workspace.trusted_roots` / `RUSE_TRUSTED_WORKSPACES`
 roots (`trust::file_in_roots`; a file not created yet is placed by its parent directory, and a symbolic link
 that cannot be resolved is in no root). The working
-directory must still be trusted as well, since every server is started with it as `rootUri` (RFC-0045, accepted,
-adds each opened file's project root to that server as a workspace folder, #2006). A file outside
+directory must still be trusted as well, since every server is started with it as `rootUri`. A project root
+announced as a workspace folder (§ Workspace folders) is found by a walk that never looks above the innermost
+trusted root holding the file, so no folder lies outside what the user trusted. A file outside
 every trusted root gets a one-time "file outside the trusted workspace" notice per buffer, LSP commands on it
 say the same, and no server sees it until its root is listed. The check is cached per buffer and path and
 cleared when the trust decision changes. `:trust` still trusts the working directory only; trusting another
@@ -193,6 +195,64 @@ This gate is root-bound. The workspace *config* layer is additionally content-bo
 trust record also holds a hash of the workspace's `.ruse/` contents, and if they change after the grant the
 workspace config is stale and not loaded until the user re-confirms
 ([config-model](config-model.md#workspace-trust--user-owned-and-content-bound-d-058-d-062)).
+
+## Workspace folders (RFC-0045, D-086)
+
+One process serves each server kind, as before; what changed is what it is told about the workspace
+(slice 1, #2006).
+
+- **`initialize`** sends `rootUri` from the **canonical** working directory (`LspCoordinator.cwd`, fixed at
+  startup; `:cd` does not move it), the form document URIs take (#2313: with a symbolically linked working
+  directory rust-analyzer published nothing). It declares `workspace.workspaceFolders` and sends the working
+  directory as the first folder; for rust-analyzer, the project root of the file that starts the server
+  follows when it differs, as nvim sends the root in `initialize`. The server process runs in
+  `LspCoordinator.cwd`, not wherever `:cd` went.
+- **The folder list lives on `LspClient`**: deduplicated and compared by canonical path, appended to and
+  never removed during the session. `take_one` answers `workspace/workspaceFolders` with it (LSP 3.17: `null`
+  means a single file, `[]` a workspace without folders). The client keeps whether the server declared
+  `workspace.workspaceFolders.supported` and `changeNotifications` (`true` or a registration id) in its
+  `initialize` result; a later dynamic registration is not honoured.
+- **Adds, rust-analyzer only** (the one kind measured; another kind's adds wait for a probe of its failing
+  case). When a buffer is handed to the server, the walk finds its project root; when no announced folder
+  equals it and the server takes folder changes, `workspace/didChangeWorkspaceFolders` adds it before the
+  buffer's `didOpen`. Before `initialize` is answered the add is held as its own `Held::Folder` item ahead of
+  the `didOpen`, kept by a `didClose` of another document, and sent in order once the server's support is
+  known (dropped when it has none). The adding rule is "no folder equals it", not "outside every folder": the
+  failing case's crate lies inside the working directory's folder. Each add logs `lsp.folder_added` (debug:
+  the server, the marker group, the root as a `path_id`).
+- **The walk** (`lsp/roots.rs`) runs over a probe of three operations (`exists`, `read_small`,
+  `canonicalize`), so a test fakes the tree and a remote agent can run it where the files are. It starts at
+  the file's directory and never looks above the innermost trusted root holding the file (the working
+  directory or a `workspace.trusted_roots` root); with no marker the root is that bound. Marker groups are
+  ordered per kind (nvim-lspconfig's lists); within a group the nearest directory wins and the first group
+  with a hit decides. rust-analyzer's first group is the Cargo step, which follows Cargo's rule with no
+  `cargo` process: the nearest `Cargo.toml` is the crate; its own `[workspace]` makes it the root; a
+  `package.workspace` path names the root when it lies within the bound and has `[workspace]`; otherwise the
+  first ancestor `[workspace]` up to the bound whose `exclude` (path prefixes, not globs; a literal `members`
+  entry naming the crate overrides them) does not cover the crate; `members` is not checked otherwise. A
+  manifest that cannot be read, is over 1 MiB or does not parse (DEP-TOML) gives the crate directory. The
+  result is cached per buffer and path beside the file-trust check and cleared with it.
+- **A document whose file changes** (`:saveas`): each sync compares the document's server and URI with the
+  ones its buffer maps to now (made again only when the buffer's path changed), and on a difference sends
+  `didClose` for the old URI, runs the walk for the new path, then `didOpen`s the new one. `:cd` rewrites a
+  buffer's path but not its canonical URI, so it sends nothing.
+- **`:untrust`** stops every server and its list goes with it; after `:trust` the new server starts from the
+  working directory and folders are added again as buffers are handed over.
+- **Kill-switch `RUSE_LSP_ROOT=cwd`** (read at startup) returns to the behaviour before RFC-0045 except three
+  fixes that stay: the canonical `rootUri`, the close and reopen of a document whose URI changed, and the
+  server process in `LspCoordinator.cwd`. No folder capability is declared, no `workspaceFolders` are sent,
+  no folder is added, and `workspace/workspaceFolders` is answered `null`. `:checkhealth` names it (WARN)
+  while it is set.
+
+This diverges from nvim on purpose: nvim-lspconfig starts a client per `root_dir`, and nvim adds folders only
+on an explicit `add_workspace_folder`. ruse adds them automatically to one server, which saves a process
+(about 0.5 GiB for rust-analyzer, measured) and indexing shared dependencies twice. Library files (Cargo,
+rustup and Go caches) reaching the running server is slice 2 (#2329).
+
+The smoke check of slice 1 against a real rust-analyzer is manual (the unit and coordinator tests use
+recording `sh` servers): case A (a crate two levels below the working directory, no `Cargo.toml` above it)
+gets diagnostics, hover and definition; case A0 (one level below), whose needless add must cause no
+workspace reload and no diagnostics flicker.
 
 ## Server environment (D-077)
 

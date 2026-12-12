@@ -28,11 +28,11 @@ re-measured by `python3 tools/ruse.py docs check` (see [Re-measuring](#re-measur
 
 | # | Rule | Evidence |
 | --- | --- | --- |
-| L1 | A module with child files is `x.rs` + `x/`. Do not create a new `x/mod.rs`. | 51 of 67 non-test module directories; every directory added since v0.2.2 |
+| L1 | A module with child files is `x.rs` + `x/`. Do not create a new `x/mod.rs`. | 52 of 68 non-test module directories; every directory added since v0.2.2 |
 | L2 | Leave the existing `x/mod.rs` directories as they are. Move one only as part of a split of that module that you are making anyway. | 16 directories, listed below |
 | T1 | A small test module stays inline: `#[cfg(test)] mod tests { ... }` at the end of the file. | 129 files |
-| T2 | An out-of-line test file of module `x` is `x/tests.rs`, declared by `#[cfg(test)] mod tests;`. | 29 files (2 of them T3 hubs) |
-| T3 | Several topic suites for one module are `<topic>_tests.rs`, each declared by that module with `#[cfg(test)] mod <topic>_tests;`. | 30 files beside the module, 36 under a test directory |
+| T2 | An out-of-line test file of module `x` is `x/tests.rs`, declared by `#[cfg(test)] mod tests;`. | 30 files (2 of them T3 hubs) |
+| T3 | Several topic suites for one module are `<topic>_tests.rs`, each declared by that module with `#[cfg(test)] mod <topic>_tests;`. | 31 files beside the module, 36 under a test directory |
 | T4 | Every out-of-line unit-test file name is `tests.rs` or ends in `_tests.rs`. | all but 3 helper files |
 | T5 | An integration test is one file per target in `<crate>/tests/`, named for the behavior it covers; shared helpers are `tests/<name>/mod.rs`. | one target per file in each crate |
 
@@ -48,8 +48,8 @@ Measured module directories (a directory under `src/` holding `.rs` files):
 | Crate | `x.rs` + `x/` (non-test) | `x.rs` + `x/` (test-only) | `x/mod.rs` |
 | --- | --- | --- | --- |
 | `crates/core` | 12 | 2 (`editor/tests`, `workspace/tests`) | 8 |
-| `apps/tui` | 39 | 1 (`input/unit_tests`) | 8 |
-| Total | 51 | 3 | 16 |
+| `apps/tui` | 40 | 1 (`input/unit_tests`) | 8 |
+| Total | 52 | 3 | 16 |
 
 - All 15 module directories added in v0.2.2 use `x.rs` + `x/` (v0.2.2 review, RA-STRUCT-026). v0.2.3 added
   none; v0.2.4 added 2 (`editor/substitute`, `persist/codec`), both `x.rs` + `x/`.
@@ -93,8 +93,8 @@ When one module's tests split by topic, each topic is a child module `<topic>_te
 module under test. Two shapes are in use:
 
 - **Beside the module's other children**: `ui/render.rs` declares `caret_tests`, `window_tests`, ... in
-  `ui/render/`. All in `apps/tui` (`app/dispatch/`, `app/session/`, `highlight/`, `input/`,
-  `input/ex/`, `input/ex_cmd/`, `input/set_cmd/`, `persist/rj01/`, `pty/`, `ui/render/`). A module may also keep a `tests.rs` next to them
+  `ui/render/`. All in `apps/tui` (`app/dispatch/`, `app/lsp_coordinator/`, `app/session/`, `highlight/`,
+  `input/`, `input/ex/`, `input/ex_cmd/`, `input/set_cmd/`, `persist/rj01/`, `pty/`, `ui/render/`). A module may also keep a `tests.rs` next to them
   (`app/dispatch/`).
 - **Under a test hub**: a hub module file declares one `<topic>_tests` per topic in its own directory.
   Used when a module has many topic suites.

@@ -20,6 +20,7 @@ use super::{env_notice, GotoJump, LspCoordinator, LspKind, Pending, ServerEdit, 
 use crate::app::dispatch::Files;
 use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp::client::Polled;
+use crate::lsp::roots::Folder;
 use crate::lsp::sync::CrFlag;
 use crate::lsp::{self, LspClient};
 use crate::sched::{Scheduler, Step};
@@ -414,10 +415,55 @@ impl LspCoordinator {
             self.notice_outside_root(id, status);
             return None;
         }
+        // RFC-0045 R1: a document whose server or URI changed (`:saveas`) is closed, then opened again
+        // below. The URI is made again only when the buffer's path changed; `:cd`, which rewrites the path
+        // but not the file, leaves the canonical URI as it was and sends nothing.
+        if let Some(d) = self.lsp_docs.get_mut(&id) {
+            if d.path != bf.path {
+                let uri = doc_uri(&bf.path);
+                if d.server == key && d.uri == uri {
+                    d.path.clone_from(&bf.path);
+                } else if let Some(old) = self.lsp_docs.remove(&id) {
+                    self.close_doc(&old);
+                }
+            }
+        }
+        // RFC-0045 R2: the project root, for a kind with folder adds, while the server may take them (its
+        // support is unknown until `initialize` is answered).
+        let adds = lsp::roots::adds_folders(key) && !self.root_switch;
+        let client = self.lsp.get(key);
+        let open_here = self.lsp_docs.get(&id).is_some_and(|d| {
+            d.server == key && client.is_some_and(|c| c.generation() == d.client_gen)
+        });
+        let walk = adds && !open_here && client.is_none_or(|c| !c.ready() || c.folder_changes());
+        let detected = if walk {
+            self.project_root(id, &bf.path, key)
+        } else {
+            None
+        };
         // Spawn the server once (track attempts so a missing binary is not retried each frame).
         // Its reader and writer are the scheduler's lanes for it (RFC-0038 slice 2).
         if !self.lsp.contains_key(key) && self.lsp_tried.insert(key.to_string()) {
-            self.spawn_server(key, cmd, status, sched);
+            // The working directory, and the spawning file's root when it differs (as nvim sends the root
+            // in `initialize`), so the first file needs no add.
+            let folders = (!self.root_switch).then(|| {
+                let mut folders = vec![Folder::new(self.cwd_canon.clone())];
+                if let Some(d) = &detected {
+                    let root = Folder::of(&d.root);
+                    if !folders.contains(&root) {
+                        crate::log::lsp_folder_added(key, d.group, root.path());
+                        folders.push(root);
+                    }
+                }
+                folders
+            });
+            #[cfg(test)]
+            let cmd = self.fake_server.as_ref().map_or(cmd, |script| {
+                let mut fake = std::process::Command::new("sh");
+                fake.args(["-c", &script.replace("{key}", key)]);
+                fake
+            });
+            self.spawn_server(key, cmd, folders, status, sched);
         }
         let client = self.lsp.get_mut(key)?;
         // The server sees the file's view: without `'endofline'` the buffer's final newline is not part of
@@ -436,9 +482,14 @@ impl LspCoordinator {
         if !client.answers() {
             return self.lsp_docs.get(&id).map(|d| d.uri.clone());
         }
-        let uri = std::fs::canonicalize(&bf.path)
-            .map(|p| lsp::path_to_uri(&p))
-            .unwrap_or_else(|_| lsp::path_to_uri(&bf.path));
+        // RFC-0045 R1: a root no announced folder equals is added before the `didOpen` (held, in order,
+        // before `initialize` is answered).
+        if let Some(d) = &detected {
+            if client.add_folder(Folder::of(&d.root)) {
+                crate::log::lsp_folder_added(key, d.group, d.root.path());
+            }
+        }
+        let uri = doc_uri(&bf.path);
         let cr = CrFlag::unknown();
         #[cfg(test)]
         {
@@ -454,7 +505,7 @@ impl LspCoordinator {
                 opened: true,
             });
         let saves = ws.document(id).map_or(0, ruse_core::Document::saves);
-        let entry = LspDoc::new(
+        let mut entry = LspDoc::new(
             uri.clone(),
             doc.revision(),
             eol,
@@ -463,6 +514,7 @@ impl LspCoordinator {
             saves,
             sent,
         );
+        entry.path.clone_from(&bf.path);
         self.lsp_docs.insert(id, entry);
         Some(uri)
     }
@@ -816,24 +868,29 @@ impl LspCoordinator {
 }
 
 impl LspCoordinator {
-    /// Start server `key` as `cmd`, its reader and writer on lanes registered with `sched`. A server that
+    /// Start server `key` as `cmd` in the working directory, announcing `folders` (`None` under the
+    /// `RUSE_LSP_ROOT=cwd` kill-switch), its reader and writer on lanes registered with `sched`. A server that
     /// cannot be started (most often: not installed) is reported, as a warning with code
     /// `lsp.spawn_failed` (#773, RFC-0041 N9); its `lsp.spawn_failed` event carries the code and stays the
     /// one log record. The caller tries each key once a session (`lsp_tried`), so it is said once.
     pub(super) fn spawn_server(
         &mut self,
         key: &'static str,
-        cmd: std::process::Command,
+        mut cmd: std::process::Command,
+        folders: Option<Vec<Folder>>,
         status: &mut Status,
         sched: &mut Scheduler,
     ) {
         let program = Path::new(cmd.get_program())
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        // The server runs in the working directory the session started in, not wherever `:cd` went
+        // (RFC-0045 R1).
+        cmd.current_dir(&self.cwd);
         let pump = sched.pump();
         let (client, report) = LspClient::spawn_with(
             cmd,
-            &self.root_uri,
+            (&self.root_uri, folders),
             &self.env_policy,
             std::env::vars_os(),
             pump.clone(),
@@ -868,4 +925,12 @@ impl LspCoordinator {
         }
         self.env_reports.insert(key.to_string(), report);
     }
+}
+
+/// The URI a server knows the file at `path` by: its canonical path's (#2313), or the path's own when it
+/// cannot be resolved.
+fn doc_uri(path: &Path) -> String {
+    std::fs::canonicalize(path)
+        .map(|p| lsp::path_to_uri(&p))
+        .unwrap_or_else(|_| lsp::path_to_uri(path))
 }

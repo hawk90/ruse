@@ -1328,11 +1328,17 @@ items:
       - Symlink/junction/UNC/WSL paths modeled separately
     evidence:
       - docs/design/persistence-and-recovery.md
+      - docs/design/lsp.md
     legacy_ids:
       - DR-XPLAT-2
     source:
       - design-requirements.md §13 Cross-Platform Semantics
-    notes: Designed. Code uses raw PathBuf; buffer dedup canonicalizes in places; save does not resolve symlinks.
+    notes: >-
+      Designed. Code uses raw PathBuf; buffer dedup canonicalizes in places; save does not resolve symlinks.
+      Language servers (RFC-0045, D-086): the rootUri, workspace folders and project roots are compared and
+      sent by canonical path, the form document URIs take, so a symbolically linked working directory (#2313)
+      yields one form; Windows is not claimed (no CI, and canonicalize's verbatim `\\?\` prefix would break
+      path_to_uri).
   - id: XPLAT-003
     title: Executable bit / permission / ACL per platform; process signal semantics abstracted
     area: xplat
