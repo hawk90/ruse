@@ -2,7 +2,8 @@
 # keeps the stored ones; `g`, `c`, `e` toggle; `n`, `p`, `#`, `l` add; `i`/`I` set the case; `r` takes the
 # last search pattern) and a count. Only `:s` followed directly by `c`, `g`, `i`, `I` or `r` is `:s` (`:se`,
 # `:sn`, `:sp` are other commands); `:s n` is E146. The `n` (count-only) cases leave the marks out: nvim sets
-# `[`/`]` on the range even when it only counts, ruse's `:s///n` does not (any `:s///n`, a separate issue).
+# `[`/`]` on the range even when it only counts; ruse does too since #2156 (see i2156), and these cases can
+# observe them once the pinned oracle can re-capture (#2208).
 {"name": "i1941_amp_amp_g", "lines": ["a a","a a","a a"], "keys": ":s/a/X/<CR>j:&&g<CR>", "observe": ["marks"]}
 {"name": "i1941_amp_amp_g_toggles_off", "lines": ["a a","a a","a a"], "keys": ":s/a/X/g<CR>j:&&g<CR>", "observe": ["marks"]}
 {"name": "i1941_amp_amp_c", "lines": ["a a","a a","a a"], "keys": ":s/a/X/<CR>j:&&c<CR>y", "observe": ["marks"]}

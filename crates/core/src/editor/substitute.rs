@@ -580,6 +580,17 @@ impl EditorState {
         })
     }
 
+    /// The `'[`/`']` marks a `:[range]s///n` that counted a match leaves (#2156): `'[` at the start of
+    /// the range's first line and `']` at the start of its last, as nvim's `do_sub` sets them from
+    /// `line1`/`line2` for a count too (v0.12.x: `:1,4s/a//n` with no match on line 4 still puts `']`
+    /// there). Nothing else moves: no `'.`, no cursor, no change-list entry.
+    pub(crate) fn set_count_marks(&mut self, range: SubRange) {
+        let cursor_line = crate::pos::raw::line_of(self.doc.bytes(), self.view.cursor);
+        let (first, last) = resolve_lines(range, line_count(&self.doc), cursor_line);
+        self.view.change_start = Some(super::Mark::at(line_span(&self.doc, first).0));
+        self.view.change_end = Some(super::Mark::at(line_span(&self.doc, last).0));
+    }
+
     /// Apply a set of pending [`Substitution`]s as ONE undo group (a single [`Transaction`]) and move the
     /// cursor to the start of the last changed line (Vim). The subs must be disjoint and in document
     /// order (as [`EditorState::substitute_preview`] returns them, or an accepted subset of it).
