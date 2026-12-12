@@ -32,15 +32,9 @@ impl Probe for LocalProbe {
         std::fs::symlink_metadata(dir.join(name)).is_ok()
     }
 
+    /// A regular file only, opened without blocking on a FIFO (#1920's reader).
     fn read_small(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
-        use std::io::Read;
-        let file = std::fs::File::open(path).ok()?;
-        if !file.metadata().ok()?.is_file() {
-            return None;
-        }
-        let mut bytes = Vec::new();
-        file.take(cap + 1).read_to_end(&mut bytes).ok()?;
-        (bytes.len() as u64 <= cap).then_some(bytes)
+        crate::image_files::read_regular(path, cap).ok()
     }
 
     fn canonicalize(&self, path: &Path) -> Option<PathBuf> {
@@ -136,7 +130,9 @@ pub(crate) fn adds_folders(kind: &str) -> bool {
 }
 
 /// The canonical form of `file`: itself, or for a file not created yet its canonical parent joined with
-/// its name.
+/// its name. The coordinator runs the walk only for a file `trust::file_in_roots` placed inside a trusted
+/// root (`file_trusted` runs first), which also refuses a dangling link; this placement agrees with it
+/// for every file it admits.
 fn canonical_file(file: &Path, probe: &dyn Probe) -> Option<PathBuf> {
     probe.canonicalize(file).or_else(|| {
         let dir = probe.canonicalize(file.parent()?)?;
@@ -198,9 +194,13 @@ pub(crate) fn detect_root(
     Some(found(&bound, "bound"))
 }
 
-/// A parsed `Cargo.toml`, or `None` when it cannot be read, is over [`MANIFEST_CAP`] or does not parse.
-fn manifest(dir: &Path, probe: &dyn Probe) -> Option<toml::Table> {
-    let bytes = probe.read_small(&dir.join("Cargo.toml"), MANIFEST_CAP)?;
+/// The parsed `Cargo.toml` in `dir`, or `None` when it resolves outside `bound` (a link pointing out of
+/// the trusted root is never read), cannot be read, is over [`MANIFEST_CAP`] or does not parse.
+fn manifest(dir: &Path, bound: &Path, probe: &dyn Probe) -> Option<toml::Table> {
+    let path = probe
+        .canonicalize(&dir.join("Cargo.toml"))
+        .filter(|p| p.starts_with(bound))?;
+    let bytes = probe.read_small(&path, MANIFEST_CAP)?;
     let text = std::str::from_utf8(&bytes).ok()?;
     toml::from_str(text).ok()
 }
@@ -230,11 +230,15 @@ fn lexical(path: &Path) -> PathBuf {
     for c in path.components() {
         match c {
             Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push("..");
+            // `..` takes back a name; above the root it stays the root; with nothing to take back (an
+            // empty or all-`..` relative path) it is kept.
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
                 }
-            }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => out.push(".."),
+            },
             other => out.push(other),
         }
     }
@@ -246,15 +250,18 @@ fn lexical(path: &Path) -> PathBuf {
 /// 2. `C/Cargo.toml` with `[workspace]`: `C`;
 /// 3. `package.workspace = "<path>"`: `C/<path>` when it lies within the bound and has `[workspace]`,
 ///    else `C`;
-/// 4. otherwise the first ancestor `[workspace]` up to the bound whose `exclude` does not cover `C`
-///    (`exclude` entries are path prefixes relative to the manifest, not globs; a literal `members` entry
-///    naming `C` overrides them; `members` is not checked otherwise), or `C` when none;
-/// 6. a manifest that cannot be read, is over 1 MiB or does not parse gives `C`.
+/// 4. otherwise the first ancestor `[workspace]` up to the bound whose `exclude` does not cover `C`, or
+///    `C` when none. As in Cargo's `is_excluded`, `exclude` and `members` entries are path prefixes
+///    relative to the manifest, not globs: an `exclude` entry covers `C` when `C` lies under it, unless a
+///    `members` entry also has `C` under it (the RFC's "literal member naming `C`" is the exact case of
+///    that rule); `members` is not checked otherwise;
+/// 6. a manifest that cannot be read, is over 1 MiB, does not parse or resolves outside the bound gives
+///    `C`.
 fn cargo_root(dirs: &[&Path], probe: &dyn Probe) -> Option<PathBuf> {
     let at = dirs.iter().position(|d| probe.exists(d, "Cargo.toml"))?;
     let crate_dir = dirs[at];
     let bound = dirs.last().copied().unwrap_or(crate_dir);
-    let Some(own) = manifest(crate_dir, probe) else {
+    let Some(own) = manifest(crate_dir, bound, probe) else {
         return Some(crate_dir.to_path_buf());
     };
     if workspace(&own).is_some() {
@@ -266,24 +273,30 @@ fn cargo_root(dirs: &[&Path], probe: &dyn Probe) -> Option<PathBuf> {
         .and_then(|p| p.get("workspace"))
         .and_then(toml::Value::as_str);
     if let Some(rel) = pointed {
+        // Within the bound lexically before anything is resolved, then canonically.
         let target = lexical(&crate_dir.join(rel));
-        let root = probe.canonicalize(&target).filter(|t| {
-            t.starts_with(bound) && manifest(t, probe).is_some_and(|m| workspace(&m).is_some())
-        });
+        let root = target
+            .starts_with(bound)
+            .then(|| probe.canonicalize(&target))
+            .flatten()
+            .filter(|t| {
+                t.starts_with(bound)
+                    && manifest(t, bound, probe).is_some_and(|m| workspace(&m).is_some())
+            });
         return Some(root.unwrap_or_else(|| crate_dir.to_path_buf()));
     }
     for dir in &dirs[at + 1..] {
         if !probe.exists(dir, "Cargo.toml") {
             continue;
         }
-        let Some(m) = manifest(dir, probe) else {
+        let Some(m) = manifest(dir, bound, probe) else {
             return Some(crate_dir.to_path_buf());
         };
         let Some(ws) = workspace(&m) else {
             continue;
         };
         let rel = crate_dir.strip_prefix(dir).unwrap_or(crate_dir);
-        let member = entries(ws, "members").iter().any(|e| e == rel);
+        let member = entries(ws, "members").iter().any(|e| rel.starts_with(e));
         let excluded = entries(ws, "exclude").iter().any(|e| rel.starts_with(e));
         if member || !excluded {
             return Some(dir.to_path_buf());

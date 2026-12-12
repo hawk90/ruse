@@ -228,14 +228,22 @@ One process serves each server kind, as before; what changed is what it is told 
   with a hit decides. rust-analyzer's first group is the Cargo step, which follows Cargo's rule with no
   `cargo` process: the nearest `Cargo.toml` is the crate; its own `[workspace]` makes it the root; a
   `package.workspace` path names the root when it lies within the bound and has `[workspace]`; otherwise the
-  first ancestor `[workspace]` up to the bound whose `exclude` (path prefixes, not globs; a literal `members`
-  entry naming the crate overrides them) does not cover the crate; `members` is not checked otherwise. A
-  manifest that cannot be read, is over 1 MiB or does not parse (DEP-TOML) gives the crate directory. The
+  first ancestor `[workspace]` up to the bound whose `exclude` does not cover the crate. As in Cargo's
+  `is_excluded`, `exclude` and `members` entries are path prefixes, not globs: a `members` entry the crate
+  lies under overrides `exclude` (the RFC's "literal member naming the crate" is its exact case), and
+  `members` is not checked otherwise. A manifest that cannot be read (only a regular file is opened, never
+  blocking on a FIFO), is over 1 MiB, does not parse (DEP-TOML) or resolves outside the bound gives the
+  crate directory; a `package.workspace` path is checked against the bound before it is resolved. The
   result is cached per buffer and path beside the file-trust check and cleared with it.
-- **A document whose file changes** (`:saveas`): each sync compares the document's server and URI with the
-  ones its buffer maps to now (made again only when the buffer's path changed), and on a difference sends
-  `didClose` for the old URI, runs the walk for the new path, then `didOpen`s the new one. `:cd` rewrites a
-  buffer's path but not its canonical URI, so it sends nothing.
+- **A document whose file changes** (`:saveas`): each sync first checks the buffer's open document, before
+  any other gate. It stays open only while the session is trusted, the file's kind is still the server's,
+  the file lies inside a trusted root and its canonical URI is the one sent (made again only when the
+  buffer's path changed). Otherwise `didClose` goes for the old URI and its diagnostics are dropped; the
+  normal open path then walks the new path and `didOpen`s it where it qualifies (another kind's server for
+  `.rs` → `.py`; nothing for a `.txt` or a file outside the trusted roots). `focused_server` also routes a
+  request only for a buffer whose current file was found inside a trusted root and is open to its kind's
+  server, so a request never names a URI the buffer left. `:cd` rewrites a buffer's path but not its
+  canonical URI, so it sends nothing.
 - **`:untrust`** stops every server and its list goes with it; after `:trust` the new server starts from the
   working directory and folders are added again as buffers are handed over.
 - **Kill-switch `RUSE_LSP_ROOT=cwd`** (read at startup) returns to the behaviour before RFC-0045 except three

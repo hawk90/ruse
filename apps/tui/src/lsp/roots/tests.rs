@@ -317,6 +317,32 @@ fn cargo_exclude_is_a_path_prefix() {
     }
 }
 
+/// Cargo: a `members` entry the crate lies under overrides `exclude`, as a path prefix like Cargo's
+/// `is_excluded` (`manifest_path.starts_with(root.join(member))`), not a glob.
+#[test]
+fn cargo_a_member_prefix_overrides_exclude() {
+    for (members, want) in [
+        ("[\"vendor\"]", "/ws"),
+        ("[\"./vendor/\"]", "/ws"),
+        ("[\"vend\"]", "/ws/vendor/x"),
+        ("[\"vendor/*\"]", "/ws/vendor/x"),
+        ("[\"other\"]", "/ws/vendor/x"),
+    ] {
+        let t = Tree::default()
+            .file(
+                "/ws/Cargo.toml",
+                &format!("[workspace]\nmembers = {members}\nexclude = [\"vendor/x\"]\n"),
+            )
+            .file("/ws/vendor/x/Cargo.toml", PKG)
+            .file("/ws/vendor/x/src/lib.rs", "");
+        assert_eq!(
+            root(&t, "rust-analyzer", "/ws/vendor/x/src/lib.rs", &["/ws"]),
+            at(want, "Cargo.toml"),
+            "members = {members}"
+        );
+    }
+}
+
 /// Cargo: a literal `members` entry naming the crate overrides `exclude`.
 #[test]
 fn cargo_a_literal_member_overrides_exclude() {
@@ -410,6 +436,73 @@ fn cargo_a_bad_or_oversized_manifest_gives_the_crate() {
     assert_eq!(
         root(&t, "rust-analyzer", "/ws/c/src/lib.rs", &["/ws"]),
         at("/ws/c", "Cargo.toml")
+    );
+}
+
+/// A manifest that is a link resolving outside the bound is never read: the crate is its own root.
+#[test]
+fn cargo_a_manifest_linked_outside_the_bound_is_not_read() {
+    let t = Tree::default()
+        .file("/out/Cargo.toml", "[workspace]\n")
+        .file("/ws/Cargo.toml", WS)
+        .file("/ws/c/src/lib.rs", "")
+        .link("/ws/c/Cargo.toml", "/out/Cargo.toml");
+    assert_eq!(
+        root(&t, "rust-analyzer", "/ws/c/src/lib.rs", &["/ws"]),
+        at("/ws/c", "Cargo.toml")
+    );
+    assert_eq!(t.reads.get(), 0, "the outside manifest was not read");
+}
+
+/// `package.workspace` climbing out of the bound lexically is refused before anything is resolved.
+#[test]
+fn cargo_package_workspace_out_of_the_bound_is_not_resolved() {
+    let t = Tree::default()
+        .file("/top/Cargo.toml", "[workspace]\n")
+        .file(
+            "/r/a/Cargo.toml",
+            "[package]\nname = \"x\"\nworkspace = \"../../top\"\n",
+        )
+        .file("/r/a/src/lib.rs", "");
+    assert_eq!(
+        root(&t, "rust-analyzer", "/r/a/src/lib.rs", &["/r"]),
+        at("/r/a", "Cargo.toml")
+    );
+    assert_eq!(t.reads.get(), 1, "only the crate's own manifest was read");
+}
+
+/// `lexical` drops `.` and takes `..` back without touching the filesystem; a `..` past the start stays.
+#[test]
+fn lexical_takes_dot_dot_back() {
+    assert_eq!(lexical(Path::new("/a/b/../c/./d")), Path::new("/a/c/d"));
+    assert_eq!(lexical(Path::new("a/../../b")), Path::new("../b"));
+    assert_eq!(lexical(Path::new("./vendor/")), Path::new("vendor"));
+    assert_eq!(lexical(Path::new("/a/b/../../..")), Path::new("/"));
+    assert_eq!(lexical(Path::new("a/../../../b")), Path::new("../../b"));
+}
+
+/// The local probe never blocks on a FIFO named `Cargo.toml`: the open does not wait for a writer and the
+/// type is checked on the descriptor (#1920's reader).
+#[cfg(unix)]
+#[test]
+fn the_local_probe_never_reads_a_fifo() {
+    let dir = crate::TestDir::new("lsp-roots-fifo");
+    let fifo = dir.join("Cargo.toml");
+    let c = std::ffi::CString::new(fifo.to_str().expect("utf-8 path")).expect("no NUL");
+    // SAFETY: a valid NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    assert!(LocalProbe.exists(&dir, "Cargo.toml"));
+    assert_eq!(LocalProbe.read_small(&fifo, MANIFEST_CAP), None);
+    let file = dir.join("src/lib.rs");
+    std::fs::create_dir_all(file.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(&file, "").expect("write");
+    let found =
+        detect_root("rust-analyzer", &file, &[dir.to_path_buf()], &LocalProbe).expect("a root");
+    let canon = std::fs::canonicalize(&*dir).expect("canonical");
+    assert_eq!(
+        found.root.path(),
+        canon,
+        "an unreadable manifest gives the crate"
     );
 }
 

@@ -96,6 +96,11 @@ impl Rig {
     /// Open `rel` (created) in a new focused buffer and run one pass.
     fn open(&mut self, rel: &str) -> DocumentId {
         let path = self.put(rel, "fn main() {}\n");
+        self.open_path(path)
+    }
+
+    /// Open the existing file at `path` in a new focused buffer and run one pass.
+    fn open_path(&mut self, path: PathBuf) -> DocumentId {
         let id = self.ws.add_buffer(&b"fn main() {}\n"[..], None);
         self.files.insert(
             id,
@@ -387,6 +392,165 @@ fn saveas_reopens_with_the_new_uri_adding_its_root_first() {
         ]
     );
     assert_eq!(r.c.lsp_docs[&id].uri, api);
+}
+
+/// Move buffer `id` to the file at `path` (created), as `:saveas` does, and run one pass.
+fn save_as(r: &mut Rig, id: DocumentId, path: &Path) {
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+    std::fs::write(path, "fn main() {}\n").expect("write");
+    r.files.get_mut(&id).expect("a file").path = path.to_path_buf();
+    r.pass();
+}
+
+/// `:saveas` to a file outside every trusted root: only the `didClose` of the old URI goes, the document
+/// is forgotten, and no request is routed for the buffer (`focused_server` is `None`), so a rename can
+/// never edit the file the buffer left.
+#[test]
+fn saveas_outside_the_roots_only_closes() {
+    let mut r = Rig::new("lsp-folders-saveas-out", CHANGES, false);
+    let id = r.open("top.rs");
+    let top = r.uri("top.rs");
+    r.opened(RA, &top);
+    let out = r.dir.join("outside/x.rs");
+    save_as(&mut r, id, &out);
+    assert!(!r.c.lsp_docs.contains_key(&id));
+    assert_eq!(r.c.focused_server(&r.ws, &r.files), None);
+    let sent = r.until(RA, |s| s.iter().any(|m| method(m) == CLOSE));
+    assert_eq!(
+        trail(&sent, &[ADD, OPEN, CLOSE]),
+        vec![(OPEN.into(), json!(top)), (CLOSE.into(), json!(top))]
+    );
+    // A request on the buffer now refuses instead of going to the old URI.
+    let mut status = Status::default();
+    let bytes = r.ws.focused().doc.bytes().to_vec();
+    assert!(r.c.on_ex(
+        &crate::input::Ex::Rename("y".into()),
+        &r.ws,
+        &r.files,
+        &bytes,
+        &mut status
+    ));
+    assert!(status.contains("outside the trusted workspace"), "{status}");
+}
+
+/// `:saveas` to a file no server takes (`.txt`) closes the document; to another kind (`.py`) closes it
+/// on rust-analyzer and opens it on pyright.
+#[test]
+fn saveas_to_another_kind_closes_and_reopens_there() {
+    let mut r = Rig::new("lsp-folders-saveas-kind", CHANGES, false);
+    let id = r.open("top.rs");
+    let top = r.uri("top.rs");
+    r.opened(RA, &top);
+    let txt = r.cwd.join("notes.txt");
+    save_as(&mut r, id, &txt);
+    assert!(!r.c.lsp_docs.contains_key(&id));
+    assert_eq!(r.c.focused_server(&r.ws, &r.files), None);
+    r.until(RA, |s| s.iter().any(|m| method(m) == CLOSE));
+
+    let id = r.open("b.rs");
+    let b = r.uri("b.rs");
+    r.opened(RA, &b);
+    let py = r.cwd.join("b.py");
+    save_as(&mut r, id, &py);
+    let py_uri = r.uri("b.py");
+    let sent = r.until(RA, |s| {
+        s.iter()
+            .any(|m| method(m) == CLOSE && m["params"]["textDocument"]["uri"] == b)
+    });
+    assert_eq!(
+        trail(&sent, &[OPEN, CLOSE]),
+        vec![
+            (OPEN.into(), json!(top)),
+            (CLOSE.into(), json!(top)),
+            (OPEN.into(), json!(b)),
+            (CLOSE.into(), json!(b)),
+        ]
+    );
+    r.opened("pyright", &py_uri);
+    assert_eq!(r.c.lsp_docs[&id].server, "pyright");
+    assert_eq!(
+        r.c.focused_server(&r.ws, &r.files),
+        Some(("pyright", py_uri))
+    );
+}
+
+/// #2006: a file under another trusted root (outside the working directory) gets its project root added.
+#[test]
+fn a_crate_under_another_trusted_root_is_added() {
+    let mut r = Rig::new("lsp-folders-other-root", CHANGES, false);
+    let other = r.dir.join("other");
+    std::fs::create_dir_all(other.join("crate/src")).expect("mkdir");
+    std::fs::write(other.join("crate/Cargo.toml"), PKG).expect("write");
+    let file = other.join("crate/src/x.rs");
+    std::fs::write(&file, "fn main() {}\n").expect("write");
+    r.c.set_trusted_roots(vec![other.clone()]);
+    r.open("top.rs");
+    let top = r.uri("top.rs");
+    r.opened(RA, &top);
+    r.open_path(file.clone());
+    let x = lsp::path_to_uri(&std::fs::canonicalize(&file).expect("canonical"));
+    let sent = r.opened(RA, &x);
+    let krate = folder(&std::fs::canonicalize(other.join("crate")).expect("canonical"));
+    assert_eq!(
+        trail(&sent, &[ADD, OPEN]),
+        vec![
+            (OPEN.into(), json!(top)),
+            (ADD.into(), json!([krate])),
+            (OPEN.into(), json!(x)),
+        ]
+    );
+}
+
+/// The walk runs once per (buffer, path), and not at all for a server that answered `initialize`
+/// without folder changes.
+#[test]
+fn the_walk_runs_once_per_buffer_and_only_while_adds_can_go() {
+    let mut r = Rig::new("lsp-folders-walks", CHANGES, false);
+    r.put("services/api/Cargo.toml", PKG);
+    r.open("top.rs");
+    let top = r.uri("top.rs");
+    r.opened(RA, &top);
+    for _ in 0..3 {
+        r.pass();
+    }
+    assert_eq!(r.c.walks, 1, "once for the open buffer");
+    r.open("services/api/src/main.rs");
+    let api = r.uri("services/api/src/main.rs");
+    r.opened(RA, &api);
+    for _ in 0..3 {
+        r.pass();
+    }
+    assert_eq!(r.c.walks, 2, "once more for the second buffer");
+
+    let mut r = Rig::new("lsp-folders-walks-none", NO_CHANGES, false);
+    r.put("services/api/Cargo.toml", PKG);
+    r.open("top.rs");
+    let top = r.uri("top.rs");
+    r.opened(RA, &top);
+    assert!(r.c.lsp[RA].ready());
+    assert_eq!(
+        r.c.walks, 1,
+        "the spawning file, before the support was known"
+    );
+    r.open("services/api/src/main.rs");
+    let api = r.uri("services/api/src/main.rs");
+    r.opened(RA, &api);
+    assert_eq!(r.c.walks, 1, "no walk for a server without folder changes");
+}
+
+/// An add held before `initialize` is dropped when the server turns out not to take folder changes.
+#[test]
+fn a_held_add_is_dropped_without_change_support() {
+    let mut r = Rig::new("lsp-folders-held-none", NO_CHANGES, true);
+    r.put("services/api/Cargo.toml", PKG);
+    r.open("top.rs");
+    r.open("services/api/src/main.rs");
+    assert!(!r.c.lsp[RA].ready(), "initialize is held");
+    std::fs::write(r.dir.join("init.go"), "").expect("write");
+    let api = r.uri("services/api/src/main.rs");
+    let sent = r.opened(RA, &api);
+    assert_eq!(adds(&sent), 0);
+    assert_eq!(r.c.folder_health()[0].folders, ["."]);
 }
 
 /// `:cd` rewrites a buffer's path but not its file: the canonical URI is unchanged, so nothing is closed,

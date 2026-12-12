@@ -266,6 +266,9 @@ pub(crate) struct LspCoordinator {
     /// Per buffer, the project root the walk found for its file (RFC-0045 R2), cached by the path it was
     /// made for beside `file_trust` and cleared with it.
     doc_roots: HashMap<DocumentId, (PathBuf, Option<lsp::roots::Detected>)>,
+    /// The walks run (a test counts that the cache and the gate hold).
+    #[cfg(test)]
+    walks: u64,
     /// A `sh -c` script a test starts instead of every server's binary, `{key}` replaced by the server's.
     #[cfg(test)]
     fake_server: Option<String>,
@@ -372,6 +375,8 @@ impl LspCoordinator {
             cwd_canon,
             root_switch: lsp::roots::kill_switch_from_env(),
             doc_roots: HashMap::new(),
+            #[cfg(test)]
+            walks: 0,
             #[cfg(test)]
             fake_server: None,
             trusted,
@@ -580,6 +585,10 @@ impl LspCoordinator {
         let roots: Vec<PathBuf> = std::iter::once(self.cwd.clone())
             .chain(self.trusted_roots.iter().cloned())
             .collect();
+        #[cfg(test)]
+        {
+            self.walks += 1;
+        }
         let found = lsp::roots::detect_root(kind, path, &roots, &lsp::roots::LocalProbe);
         self.doc_roots
             .insert(id, (path.to_path_buf(), found.clone()));
@@ -644,20 +653,34 @@ impl LspCoordinator {
     }
 
     /// The `(server key, uri)` for the FOCUSED buffer, if it is backed by a spawned+opened language server.
-    /// `None` while the workspace is untrusted, whatever is still recorded (INV-TRUST-1, #2005).
+    /// `None` while the workspace is untrusted, whatever is still recorded (INV-TRUST-1, #2005); and unless
+    /// the buffer's current file was found inside a trusted root and its document is open to that file's
+    /// server, so a request never goes for a URI the buffer has left (`:saveas` before the next sync,
+    /// RFC-0045 R1).
     fn focused_server(&self, ws: &Workspace, files: &Files) -> Option<(&'static str, String)> {
         if !self.trusted {
             return None;
         }
         let bid = ws.focused_buffer();
-        let key = files
-            .get(&bid)?
+        let bf = files.get(&bid)?;
+        let inside = self
+            .file_trust
+            .get(&bid)
+            .is_some_and(|(p, ok, _)| *p == bf.path && *ok);
+        if !inside {
+            return None;
+        }
+        let key = bf
             .path
             .extension()
             .and_then(|e| e.to_str())
             .and_then(lsp::server_for_ext)
             .map(|(k, _, _)| k)?;
-        let uri = self.lsp_docs.get(&bid).map(|d| d.uri.clone())?;
+        let uri = self
+            .lsp_docs
+            .get(&bid)
+            .filter(|d| d.server == key)
+            .map(|d| d.uri.clone())?;
         Some((key, uri))
     }
 
@@ -1570,6 +1593,7 @@ mod tests {
             ws.focused_buffer(),
             doc_sync::LspDoc::opened("file:///nonexistent-ruse-omni/src/main.rs", 1, rev),
         );
+        inside(&mut c, ws.focused_buffer(), &files);
         assert!(
             !omni(&mut c, ctrl('x'), false, false),
             "CTRL-X still the engine's"
@@ -3609,6 +3633,7 @@ mod tests {
         // test process (#2311).
         let script = format!("exec cat >'{}'", seen.display());
         fake_server(&mut c, &mut sched, &script, doc, rev);
+        inside(&mut c, doc, &files);
         let pid = libc::pid_t::try_from(c.lsp["rust-analyzer"].pid()).expect("a pid");
         let read = || std::fs::read_to_string(&seen).unwrap_or_default();
 
@@ -3806,6 +3831,13 @@ mod tests {
     }
 
     /// A buffer of `path` in `files`, as a file the user opened.
+    /// Record buffer `doc`'s file as checked inside a trusted root, as a sync would (a test that stands a
+    /// document up as opened without one).
+    fn inside(c: &mut LspCoordinator, doc: DocumentId, files: &Files) {
+        let path = files[&doc].path.clone();
+        c.file_trust.insert(doc, (path, true, false));
+    }
+
     fn opened_file(files: &mut Files, doc: DocumentId, path: &str) {
         files.insert(
             doc,
@@ -3835,6 +3867,7 @@ mod tests {
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let rev = ws.focused().doc.revision();
         fake_server(&mut c, &mut sched, "exit 0", doc, rev);
+        inside(&mut c, doc, &files);
         let key = "rust-analyzer";
         let until = Instant::now() + HANG_GUARD;
         while !c.lsp[key].exit_seen() {

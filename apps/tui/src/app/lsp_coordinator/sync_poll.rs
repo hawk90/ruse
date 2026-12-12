@@ -394,11 +394,18 @@ impl LspCoordinator {
         sched: &mut Scheduler,
     ) -> Option<String> {
         let bf = files.get(&id)?;
-        let (key, cmd, lang) = bf
+        let server = bf
             .path
             .extension()
             .and_then(|e| e.to_str())
-            .and_then(lsp::server_for_ext)?;
+            .and_then(lsp::server_for_ext);
+        // RFC-0045 R1: a document opened to a server stays open only while the session is trusted, its
+        // file's kind is still that server's, the file lies inside a trusted root and its URI is the one
+        // the server knows (made again only when the buffer's path changed, so `:cd`, which rewrites the
+        // path but not the file, sends nothing). Otherwise (`:saveas` to another file, kind or root) it
+        // is closed and its diagnostics go; the open path below opens it again where it now qualifies.
+        self.check_moved(id, &bf.path, server.as_ref().map(|(k, _, _)| *k));
+        let (key, cmd, lang) = server?;
         // INV-TRUST-1 / D-058: never spawn a server (which runs workspace code) in an untrusted
         // workspace. Say why once, instead of failing silently.
         if !self.trusted {
@@ -414,19 +421,6 @@ impl LspCoordinator {
         if !self.file_trusted(id, &bf.path) {
             self.notice_outside_root(id, status);
             return None;
-        }
-        // RFC-0045 R1: a document whose server or URI changed (`:saveas`) is closed, then opened again
-        // below. The URI is made again only when the buffer's path changed; `:cd`, which rewrites the path
-        // but not the file, leaves the canonical URI as it was and sends nothing.
-        if let Some(d) = self.lsp_docs.get_mut(&id) {
-            if d.path != bf.path {
-                let uri = doc_uri(&bf.path);
-                if d.server == key && d.uri == uri {
-                    d.path.clone_from(&bf.path);
-                } else if let Some(old) = self.lsp_docs.remove(&id) {
-                    self.close_doc(&old);
-                }
-            }
         }
         // RFC-0045 R2: the project root, for a kind with folder adds, while the server may take them (its
         // support is unknown until `initialize` is answered).
@@ -517,6 +511,36 @@ impl LspCoordinator {
         entry.path.clone_from(&bf.path);
         self.lsp_docs.insert(id, entry);
         Some(uri)
+    }
+
+    /// The moved-document check of buffer `id` (RFC-0045 R1), whose file is now at `path`, of server kind
+    /// `kind`: its open document is kept only while the session is trusted, `kind` is the server it was
+    /// opened to, the file lies inside a trusted root and its canonical URI is the one sent; otherwise it
+    /// is closed (`didClose` to its server) and its diagnostics are dropped.
+    fn check_moved(&mut self, id: DocumentId, path: &Path, kind: Option<&'static str>) {
+        let Some((server, same_path)) = self.lsp_docs.get(&id).map(|d| (d.server, d.path == path))
+        else {
+            return;
+        };
+        let keep = self.trusted
+            && kind == Some(server)
+            && self.file_trusted(id, path)
+            && (same_path
+                || self
+                    .lsp_docs
+                    .get(&id)
+                    .is_some_and(|d| d.uri == doc_uri(path)));
+        if keep {
+            if let Some(d) = self.lsp_docs.get_mut(&id) {
+                if !same_path {
+                    d.path = path.to_path_buf();
+                }
+            }
+        } else if let Some(old) = self.lsp_docs.remove(&id) {
+            self.close_doc(&old);
+            self.diagnostics.remove(id);
+            self.diag_jobs.forget(id);
+        }
     }
 
     /// The drain-everything ingest: poll every client and, per client in this order, stash its diagnostics

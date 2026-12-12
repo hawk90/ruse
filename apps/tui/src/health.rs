@@ -99,7 +99,7 @@ pub struct LspFolders {
 fn lsp_folders_row(f: &LspFolders) -> HealthRow {
     let support = match f.changes {
         Some(true) => "takes folder changes",
-        Some(false) => "does not take folder changes: no project folder is added",
+        Some(false) => "does not take folder changes: no folder is added after start",
         None => "folder support not known yet",
     };
     row(
@@ -839,7 +839,6 @@ mod tests {
         assert_eq!(p.detail, "1 worker, not started (no job yet)");
     }
 
-    /// RFC-0044 § Observability: one row per server with its sync kind and counters; while sync is
     /// RFC-0045: a folder row per server, and the `RUSE_LSP_ROOT=cwd` row (WARN) only while it is set.
     #[test]
     fn lsp_folder_rows_and_the_root_kill_switch() {
@@ -872,9 +871,10 @@ mod tests {
             .expect("a folder row");
         assert!(r
             .detail
-            .ends_with("does not take folder changes: no project folder is added"));
+            .ends_with("does not take folder changes: no folder is added after start"));
     }
 
+    /// RFC-0044 § Observability: one row per server with its sync kind and counters; while sync is
     /// incremental it names the kill-switch, and while the kill-switch is set it is `WARN`.
     #[test]
     fn lsp_sync_rows_name_the_kill_switch() {
