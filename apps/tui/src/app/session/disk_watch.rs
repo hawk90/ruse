@@ -147,6 +147,10 @@ impl Session {
             && self.last_input.elapsed() >= idle
             && self.disk_checked.elapsed() >= idle
         {
+            // A re-read under `'autoread'` is this look's change, not the last key's (RFC-0040 R6): the
+            // changes made before it are logged under their own causes first.
+            self.log_changes();
+            self.begin_input("disk");
             self.check_disk(true);
         }
     }

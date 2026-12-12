@@ -344,6 +344,9 @@ pub(crate) struct Session {
     /// A suspend asked for (`:suspend`, `:stop`, CTRL-Z, Emacs `suspend-frame`; #988), which the event loop
     /// carries out once the key is handled: the terminal guard owns the terminal, not the session.
     pub(crate) suspend: bool,
+    /// The cause chain for the diagnostic log (RFC-0040 R6, #949): the input counter, the painted frames
+    /// counted, and the change metadata drained each pass ([`chain`]).
+    chain: chain::Chain,
 }
 
 /// The start workspace over `initial`, with its file registry and highlighters, and the start buffer's id
@@ -520,6 +523,7 @@ impl Session {
             ex_filter: None,
             pending_insert: None,
             suspend: false,
+            chain: chain::Chain::default(),
         }
     }
 
@@ -533,6 +537,7 @@ impl Session {
     }
 }
 
+mod chain;
 mod cmdline_ctx;
 mod commands;
 mod config_apply;

@@ -77,7 +77,11 @@ all now would be exactly the "pattern names first" over-design warned against ab
   `lsp.frame_dropped` / `lsp.frame_error`, `lsp.folder_added` (debug: a language server was told a workspace folder, by server, the marker group that found it, and the root as a `path_id`, RFC-0045) / `lsp.sync_full` (debug: a change sent as full text instead of ranged, by server and a fixed reason (`kind`, `kill_switch`, `no_sent`, `wide_span`, `lone_cr`, `queued_cap`, `pending_scan`, `heal`, `burst`), once per reason per document, RFC-0044) / `lsp.sync_mismatch` (debug builds: the self-check found a ranged change that does not reproduce the buffer), `query.stale_dropped` (debug: an async result the freshness rule dropped, by consumer and a fixed reason, D-080), `cache.stats` (debug: one cache's entries, bytes, hits, misses and rebuilds by its fixed name, every cache at most once a minute after a paint, RFC-0039 R3), `degrade` (`component` `syntax`, `terminal`, `lsp` or `config` for safe mode, a fixed `reason`),
   `config.diagnostic`, and the scheduler's `sched.lane.opened` / `sched.lane.closed` (producer kind,
   direction, policy or reason), `sched.task.cancelled` (task kind, reason; debug) and `sched.completion.stale`
-  (reason `cancelled` or `superseded`; debug) (RFC-0038). `tracing` has no `fatal` level: a fatal event is `error` with `severity="fatal"`.
+  (reason `cancelled` or `superseded`; debug) (RFC-0038), and the cause chain (debug, RFC-0040 R6, #949): `input`
+  (cause, a fixed kind: `key`, `replayed_key`, `paste`, `pass`, `disk`; never the key; a `pass` only before its first
+  change), `change` (cause, `doc`, base and result revision, origin or `replace`), `change.dropped` (`doc`, count
+  past the record's bound) and `frame` (frame number, newest cause, the `doc:revision` pairs shown; only after a
+  change) (§5): an idle or streaming loop logs none of them. `tracing` has no `fatal` level: a fatal event is `error` with `severity="fatal"`.
   **Privacy (§10's default):** no field carries buffer text, a message's text (only its `E486`-style code),
   an environment variable or a path; a file is a stable 16-hex-digit hash of its path (`doc`, `journal`) and
   its extension, and an error is its `io::ErrorKind` and OS error number. A panic is logged by its
@@ -90,8 +94,11 @@ all now would be exactly the "pattern names first" over-design warned against ab
 **Deferred (returns with its boundary — RFC-0012 re-boundary triggers):**
 - §2.1's ecosystem half only: exporting the code table as a contract (`spec/contracts/`, additive-only) waits
   for a plugin API (D-082 slice 5). The codes themselves are decided by D-082, on D-040's LSP trigger.
-- §5 full transaction/correlation-ID *trace propagation* (a `Transaction` carries base revision, edits, origin
-  and group hint; no id, correlation, command or timestamp).
+- §5's full `TransactionMetadata` (a `Transaction` carries base revision, edits, origin and group hint; no id,
+  correlation, command or timestamp). v0 ships §5 narrowed (D-081, RFC-0040 R6, #949): the transaction id is
+  `(DocumentId, result Revision)`, a session-local `Cause` numbers each input, and the log's `debug` events
+  `input` → `change` → `frame` link them; `command_id` waits for #951, and the timestamp stays the journal
+  writer's.
 - §6 isolation boundaries, §9 the **supervisor**, §11 the full **Health Registry** (per-component state
   machine + `SystemHealth` aggregate), §10 the **diagnostic bundle** — none is built, including for the LSP clients and terminals that exist today.
   `:checkhealth` ([health-check.md](health-check.md)) is a point-in-time report, not this registry.
@@ -302,6 +309,26 @@ Input event (correlation_id=42)
 ```
 
 So "why was this character deleted?" is answerable by back-tracing.
+
+**v0 (D-081, RFC-0040 R6, #949) — the chain as built.** No `TransactionId`, `CorrelationId` or `CommandId`
+type exists; the sketch below is the target. The transaction id is `(DocumentId, result Revision)`: revisions
+strictly increase per document, across a reload too. The session numbers each input it handles (a key, a paste,
+one event-loop pass, the idle disk look) with a `Cause(NonZeroU64)` and sets it on the workspace, which stamps it
+on every buffer's changes. Three `debug` events in `apps/tui/src/log.rs` carry the chain:
+
+```
+event="input"  cause=42 kind="key"                                  (never the key)
+event="change" cause=42 doc=<path id> base=120 result=121 origin="user_input"
+event="frame"  frame=837 cause=42 shown="<path id>:121,unnamed:7"
+```
+
+The `change` events come from each Document's change-metadata record (`ChangeMeta`), on only while the log
+wants `debug` (a change otherwise costs one branch) and bounded between drains (`change.dropped` counts the
+rest), not from the journal's change log, which records only journaled buffers; a terminal's buffer records
+none. A key, a paste and a disk look log their `input` at once; a pass logs its `input` only before its first
+change, and a `frame` is logged only after a change, so an idle or streaming loop adds no lines. A `Cause` is session-local:
+logged, never persisted (RJ01 does not write it) and never sent (`no-process-ids`). The command step waits for
+#951 (namespaced command ids); the core reads no clock (D-002), and the journal writer stamps wall time per record.
 
 ```rust
 pub struct TransactionMetadata {

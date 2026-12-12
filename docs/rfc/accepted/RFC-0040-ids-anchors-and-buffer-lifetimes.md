@@ -518,6 +518,27 @@ path id, base and result revision, origin) and `frame` (frame number, the newest
 persistence §2 are amended: the v0 chain is cause → `(doc, revision)` → frame. `command_id` waits for #951,
 and the timestamp stays the journal writer's.
 
+*Amendment (slice 7, #949; D-081's #949 amendment):* the `change` event does not come from `ChangeEntry`. The
+change log records only while a journal writer has turned it on (`record_changes`, off by default), so only
+journaled buffers have entries: not the unnamed or a scratch buffer, not under `'noswapfile'` or
+`'updatecount'` 0, not without a state directory or in a session without rescue. A chain read from it would stop
+there silently. Instead each `Document` keeps a change-metadata record of its own, `ChangeMeta { cause,
+base_revision, result_revision, origin }` with no edits, one per revision bump; `origin` is `None` for a
+`Document::replacing` (a re-read or a terminal snapshot, which is no transaction). It is off by default (a change
+pays one branch), switched on for every buffer but a terminal's by `Workspace::record_change_meta` while the log
+wants `debug` events (a terminal's lines are no edit, and a streaming one would flood the log), and bounded at `CHANGE_META_CAP` (1024) entries between drains, past which changes are counted and
+logged as `change.dropped`. The session drains it once per pass and again before each painted frame
+(`apps/tui/src/app/session/chain.rs`); a buffer wiped before the drain hands its record to the workspace, so a
+change made by the input that wipes it is still logged. `ChangeEntry.cause` is still stamped, as above, and RJ01 still does not
+write it. The workspace keeps the cause and stamps it on every buffer (`set_cause`), including one made later.
+The inputs numbered are a key (`key`, `replayed_key`), a paste, one event-loop pass (`pass`: the lanes' PTY and
+server output, the LSP edits applied after the paint, timers) and the idle disk look (`disk`); a language
+server's messages are numbered per pass, not per message. The disk look is numbered on the idle timer and on
+focus gain. A key, a paste and a disk look log their `input` at once; a pass logs its `input` only just before
+its first `change`, and a `frame` is logged only when a change was logged since the last logged frame, so an idle
+or streaming loop (`RUSE_SCHED=tick`, a terminal's output) adds no lines. The frame is counted where the paint
+gathers its input (`with_frame_input`), not in the event loop; its number counts every painted frame.
+
 ## Slices
 
 | Slice | Issue | Milestone | Content | Ships alone? | Size [inferred] |
@@ -528,7 +549,7 @@ and the timestamp stays the journal writer's.
 | 4 | #973 (closes it) | v0.2.13 | R1: private id fields, `number()`/`buffer(n)`, scope doc comments, INV-HANDLE marker (its wording changed at acceptance), ID-001/002/003 evidence, the `no-process-ids` scan | yes | S-M |
 | 5 | #2186 (split from #973) | v0.2.13 or v0.2.14 | R1 arenas: live-only `Vec<(Id, T)>`; MEM and M1s re-measured | yes | M |
 | 6 | #942 | v0.2.14 | R5: namespaces, counts, `clear_anchors`, the leak walker, `:checkhealth`; folds and `:g` migrate; diagnostics (RFC-0039 slice 4, which lands after this slice and slice 1) start in their own namespace | yes | S-M |
-| 7 | #949 | v0.2.14 | R6: `Cause`, `ChangeEntry.cause`, the three log events, doc amendments (stability §5, persistence §2 and §6) | yes | S |
+| 7 | #949 | v0.2.14 | R6: `Cause`, `ChangeEntry.cause`, the three log events, doc amendments (stability §5, persistence §2 and §6). *As landed:* the `change` events come from a `ChangeMeta` record on with the log, not from the journal's change log (R6 amendment) | yes | S |
 
 **#973** closes with slice 4. Its acceptance ("generation-checked `DocumentId`, `ViewId`, `WindowId`") is
 restated as "never reused or generation-checked", and its `WindowId` part moves to #2079 (the acceptance PR

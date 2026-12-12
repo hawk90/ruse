@@ -914,6 +914,7 @@ mod tests {
                 node: MonotonicSeq(base + 1),
                 parent: MonotonicSeq(base),
             },
+            cause: None,
         }
     }
 
@@ -946,6 +947,25 @@ mod tests {
         encode_marker(&mut j, 5000).unwrap();
         ends.push(j.len());
         (j, ends)
+    }
+
+    /// A change's cause (RFC-0040 R6) is session-local and never persisted (D-081): an edit record is the
+    /// same bytes whatever cause the entry carries, so the RJ01 format is unchanged by #949.
+    #[test]
+    fn an_edit_record_does_not_carry_the_cause() {
+        let plain = entry(1, vec![Edit::insert(BytePos(0), "x")], b"abc\n");
+        let mut caused = plain.clone();
+        let mut seq = ruse_core::CauseSeq::new();
+        let _ = seq.next_cause();
+        caused.cause = Some(seq.next_cause());
+        let meta = EditMeta {
+            seq: 1,
+            timestamp_ms: 1001,
+        };
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        encode_edit(&mut a, meta, &plain).unwrap();
+        encode_edit(&mut b, meta, &caused).unwrap();
+        assert_eq!(a, b);
     }
 
     /// The gap buffer applies edit lists exactly as `EditList::apply_to` does.

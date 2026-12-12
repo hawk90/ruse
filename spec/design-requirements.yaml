@@ -726,6 +726,8 @@ items:
       - crates/core/src/anchor.rs::AnchorId
       - crates/core/src/pos.rs::Revision
       - crates/core/src/undo.rs::MonotonicSeq
+      - crates/core/src/anchor.rs::AnchorNs
+      - crates/core/src/cause.rs::Cause
       - docs/rfc/accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md
     legacy_ids:
       - DR-ID-1
@@ -733,8 +735,9 @@ items:
       - design-requirements.md §7 IDs, Generations, Time
     notes: 'The core id types declare their scope in their doc comments (RFC-0040 R1 scope table, D-081 slice 4, #973):
       DocumentId and ViewId session, AnchorId one document''s store, Revision one DocumentId, MonotonicSeq one
-      history. Partial: the frontend''s own ids (LSP request ids, journal record seq, remote ids) are not audited,
-      WindowId does not exist yet (#2079), and AnchorNs and Cause come with RFC-0040 slices 6 and 7.'
+      history, AnchorNs and Cause session (Cause logged, never persisted; #942, #949). Partial: the frontend''s own
+      ids (LSP request ids, journal record seq, remote ids) are not audited, and WindowId does not exist yet
+      (#2079).'
   - id: ID-002
     title: Reusable slot IDs carry a generation
     area: id

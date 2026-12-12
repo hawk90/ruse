@@ -740,6 +740,7 @@ fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, b
                 // on FocusGained. The guard asks for focus reports (mode 1004, #1220) where the
                 // capability ledger has them.
                 Event::FocusGained => {
+                    s.begin_input("disk");
                     s.check_disk(true);
                     return Ok(None);
                 }
