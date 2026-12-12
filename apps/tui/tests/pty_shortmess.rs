@@ -8,7 +8,6 @@
 mod support;
 
 use std::path::Path;
-use std::time::Duration;
 
 use support::{Editor, Scratch};
 
@@ -23,7 +22,7 @@ fn start(dir: &Scratch) -> Editor {
 
 /// Wait until the message row (row 24) reads `want`; panic with the screen when it does not.
 fn wait_message(ed: &mut Editor, want: &str) {
-    let ok = support::wait_until(Duration::from_secs(10), || ed.rows()[23] == want);
+    let ok = support::wait_until(support::HANG_GUARD, || ed.rows()[23] == want);
     assert!(ok, "message row is not {want:?}:\n{}", ed.rows().join("\n"));
 }
 

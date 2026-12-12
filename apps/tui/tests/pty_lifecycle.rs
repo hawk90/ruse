@@ -13,8 +13,6 @@ mod support;
 
 use std::path::Path;
 
-use std::time::Duration;
-
 use support::{Editor, Scratch};
 
 const ESC: &str = "\u{1b}";
@@ -133,7 +131,7 @@ fn sigkill_after_an_idle_sync_recovers_the_synced_edits() {
     ed.keys(&format!("iabc{ESC}"));
     assert!(!journal.exists(), "nothing is synced at once");
     assert!(
-        support::wait_until(Duration::from_secs(10), || journals
+        support::wait_until(support::HANG_GUARD, || journals
             .replay(Some(&file))
             .as_deref()
             == Some(&b"abcorig\n"[..])),
@@ -311,7 +309,7 @@ fn unreadable_journal_is_reported_and_kept() {
     let bytes_mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     ed.keys(&format!("iNEW {ESC}:!true\r\r"));
     let beside = || dir.journals().candidates(&file).len();
-    assert!(support::wait_until(Duration::from_secs(5), || beside() == 2));
+    assert!(support::wait_until(support::HANG_GUARD, || beside() == 2));
     assert_eq!(bytes_mode(&journal), 0o000, "its mode is unchanged");
     ed.keys(":q!\r");
     let status = ed.exit_status();
@@ -370,7 +368,7 @@ fn a_normal_exit_leaves_no_journal_to_offer() {
         type_synced_changes(&mut ed);
         let journal = dir.journals().path_for(&file);
         assert!(
-            support::wait_until(Duration::from_secs(5), || journal.exists()),
+            support::wait_until(support::HANG_GUARD, || journal.exists()),
             "{quit:?}: the edits are journaled"
         );
         ed.keys(quit);
@@ -393,7 +391,7 @@ fn undo_back_to_the_saved_text_drops_the_journal() {
     let mut ed = Editor::start(&dir, &[f_txt()]);
     type_synced_changes(&mut ed);
     let journal = dir.journals().path_for(&file);
-    assert!(support::wait_until(Duration::from_secs(5), || journal.exists()));
+    assert!(support::wait_until(support::HANG_GUARD, || journal.exists()));
     ed.keys("u");
     ed.sync();
     assert!(!journal.exists());
@@ -424,7 +422,7 @@ fn a_recovered_buffer_is_modified_and_traces_from_the_disk_text() {
     assert!(journal.exists());
     ed.keys(":trace save t.trace\r");
     let trace = dir.path("t.trace");
-    assert!(support::wait_until(Duration::from_secs(5), || trace.exists()));
+    assert!(support::wait_until(support::HANG_GUARD, || trace.exists()));
     let out = support::run_detached(
         &["--replay", trace.to_str().unwrap(), file.to_str().unwrap()],
         std::process::Stdio::null(),

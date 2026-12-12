@@ -13,7 +13,6 @@
 mod support;
 
 use std::path::Path;
-use std::time::Duration;
 
 use support::{Editor, Scratch};
 
@@ -128,7 +127,7 @@ fn messages_shows_the_history_and_clear_empties_it() {
     // Nothing to show: the typed `:messages` stays on the message row, as nvim v0.12.6 leaves it (#1678).
     ed.keys(":messages\r");
     assert!(
-        support::wait_until(Duration::from_secs(10), || ed.rows()[23] == ":messages"),
+        support::wait_until(support::HANG_GUARD, || ed.rows()[23] == ":messages"),
         "{:#?}",
         ed.rows()
     );
@@ -279,7 +278,7 @@ fn the_command_line_opens_on_the_first_message_row() {
     ed.keys_then_wait_for(":set ch=2\r:set ch?\r", "  cmdheight=2");
     ed.keys(":");
     assert!(
-        support::wait_until(Duration::from_secs(10), || ed.rows()[22] == ":"),
+        support::wait_until(support::HANG_GUARD, || ed.rows()[22] == ":"),
         "{:#?}",
         ed.rows()
     );

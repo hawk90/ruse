@@ -9,7 +9,6 @@
 mod support;
 
 use std::path::Path;
-use std::time::Duration;
 
 use support::{Editor, Scratch};
 
@@ -26,7 +25,7 @@ fn start(dir: &Scratch) -> Editor {
 
 /// Wait until the command line (the last row) reads `want`; panic with the screen when it does not.
 fn wait_line(ed: &mut Editor, want: &str) -> Vec<String> {
-    let ok = support::wait_until(Duration::from_secs(10), || ed.rows()[23].trim_end() == want);
+    let ok = support::wait_until(support::HANG_GUARD, || ed.rows()[23].trim_end() == want);
     let rows = ed.rows();
     assert!(ok, "the line is not {want:?}:\n{}", rows.join("\n"));
     rows

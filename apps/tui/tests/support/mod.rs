@@ -19,10 +19,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const QUIET: Duration = Duration::from_millis(200);
-const MAX_WAIT: Duration = Duration::from_secs(10);
+/// How long a screen, exit or input wait goes before the harness calls the run hung: [`HANG_GUARD`]. Every
+/// such wait is for something that must happen, so its bound is a liveness guard, not a latency check; a
+/// 10 s bound failed whole PTY files at load ~235 (#2285).
+const MAX_WAIT: Duration = HANG_GUARD;
 /// The first frame waits longer than a redraw: a debug binary starting while other suites build or run
 /// is slow to load, and a wait that ends early only turns "slow" into a false failure.
-const FIRST_FRAME_WAIT: Duration = Duration::from_secs(20);
+const FIRST_FRAME_WAIT: Duration = HANG_GUARD;
 
 /// Whether `hay` holds `needle`.
 pub fn contains(hay: &[u8], needle: &[u8]) -> bool {
@@ -208,7 +211,7 @@ impl Drop for Scratch {
 /// Read `path` until it holds `want` or a bounded deadline passes, then return what it holds. On a loaded CI
 /// runner a write can land after the editor's output went quiet, so a single read right after `:w` races.
 pub fn wait_for_file(path: &Path, want: &[u8]) -> Vec<u8> {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + HANG_GUARD;
     loop {
         let on_disk = std::fs::read(path).unwrap_or_default();
         if on_disk == want || Instant::now() >= deadline {
@@ -552,8 +555,7 @@ impl Editor {
     /// everything the child wrote is in `output`.
     fn drain_after_exit(&mut self) {
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(1)
-            && self.reader.as_ref().is_some_and(|r| !r.is_finished())
+        while start.elapsed() < HANG_GUARD && self.reader.as_ref().is_some_and(|r| !r.is_finished())
         {
             std::thread::sleep(Duration::from_millis(10));
         }

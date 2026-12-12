@@ -19,7 +19,7 @@ use support::{Editor, Scratch};
 /// its write; such a read is retried rather than taken as 0.
 fn passes(file: &Path) -> u64 {
     let mut n = None;
-    support::wait_until(Duration::from_secs(5), || {
+    support::wait_until(support::HANG_GUARD, || {
         match std::fs::read_to_string(file) {
             Ok(s) => {
                 n = s.trim().parse().ok();
