@@ -1,0 +1,735 @@
+//! RFC-0044 R4 against a recording server: a `sh` script that answers `initialize` announcing a sync kind
+//! and writes every message it reads to a log. The test replays the log as a server would (each ranged
+//! change applied by an LSP decoder written apart from the code under test) and compares the copy with the
+//! buffer.
+#![cfg(unix)]
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use ruse_core::{BytePos, Edit, EditList, Transaction, TransactionOrigin, Workspace};
+use serde_json::{json, Value};
+
+use super::*;
+use crate::app::dispatch::{BufferFile, Files};
+use crate::app::messages::Status;
+use crate::lsp::LspClient;
+
+const KEY: &str = "rust-analyzer";
+
+/// How long a test waits for the server or the writer thread before it calls the wait a hang. Only a
+/// deadline: no assertion depends on how fast either is.
+const HANG_GUARD: Duration = Duration::from_secs(60);
+
+/// `head` followed by 56 KiB of comment lines. The cap on a document's queued ranged frames is its own
+/// size (§ 2c), so a tiny buffer's second queued change already goes as full text; a test of ranged
+/// changes gives its buffer room.
+fn padded(head: &str) -> String {
+    format!("{head}{}", "// pad\n".repeat(8192))
+}
+
+/// How the recording server behaves.
+#[derive(Clone, Copy, Default)]
+struct Script {
+    /// The `textDocumentSync` it announces (JSON).
+    sync: &'static str,
+    /// It answers `initialize` only once `init.go` exists in its directory.
+    hold_init: bool,
+    /// It reads nothing after answering until `read.go` exists.
+    stall: bool,
+}
+
+/// Start the recording server in `dir`, logging to `log` there. `cat` is not `exec`'d: the shell keeps the
+/// server's stdout open, so the client does not see it end.
+fn server(dir: &Path, log: &str, s: Script) -> LspClient {
+    let reply = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"result":{{"capabilities":{{"textDocumentSync":{}}}}}}}"#,
+        s.sync
+    );
+    let wait = |file: &str| format!("while [ ! -e {file} ]; do sleep 0.01; done; ");
+    let script = format!(
+        "cd \"$1\" || exit; {hold}printf 'Content-Length: %s\\r\\n\\r\\n%s' {len} '{reply}'; \
+         {stall}cat > {log}",
+        hold = if s.hold_init {
+            wait("init.go")
+        } else {
+            String::new()
+        },
+        stall = if s.stall {
+            wait("read.go")
+        } else {
+            String::new()
+        },
+        len = reply.len(),
+    );
+    let mut cmd = std::process::Command::new("sh");
+    cmd.args(["-c", &script, "sh"]).arg(dir);
+    LspClient::spawn(cmd, "file:///").expect("sh starts")
+}
+
+/// A coordinator with the recording server as `rust-analyzer`, and a workspace whose focused buffer is
+/// `a.rs` in `dir` holding `text`.
+struct Rig {
+    dir: crate::TestDir,
+    ws: Workspace,
+    files: Files,
+    c: LspCoordinator,
+    a: DocumentId,
+}
+
+impl Rig {
+    fn new(name: &str, text: &str, s: Script) -> Rig {
+        let dir = crate::TestDir::new(name);
+        let ws = Workspace::new(text.as_bytes());
+        let a = ws.focused_buffer();
+        let mut c = LspCoordinator::new(dir.to_path_buf(), true);
+        c.sync_full = false;
+        c.lsp.insert(KEY.to_string(), server(&dir, "log", s));
+        let mut rig = Rig {
+            dir,
+            ws,
+            files: Files::new(),
+            c,
+            a,
+        };
+        rig.file(a, "a.rs");
+        rig
+    }
+
+    /// Register buffer `id` as the file `name` in the rig's directory.
+    fn file(&mut self, id: DocumentId, name: &str) {
+        let path = self.dir.join(name);
+        std::fs::write(&path, b"").expect("write");
+        self.files.insert(
+            id,
+            BufferFile {
+                path,
+                fmt: Default::default(),
+                read_only: false,
+                reloads: 0,
+                large: false,
+                swapfile: true,
+            },
+        );
+    }
+
+    /// One pass of the loop on the focused buffer.
+    fn pass(&mut self) {
+        let snap = self.ws.focused().doc.snapshot();
+        let mut status = Status::default();
+        self.c
+            .sync_and_poll(&self.ws, &self.files, &snap, &mut status);
+    }
+
+    /// Passes until the server answered `initialize`.
+    fn until_ready(&mut self) {
+        let until = Instant::now() + HANG_GUARD;
+        while !self.c.lsp[KEY].ready() {
+            assert!(Instant::now() < until, "initialize never answered");
+            self.pass();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Passes until the server answered `initialize`, then until the writer scanned the `didOpen` text
+    /// (its lone-`\r` flag known, so the next change may go ranged).
+    fn ready(&mut self) {
+        self.until_ready();
+        self.settle(self.a);
+    }
+
+    /// Wait until the last text sent for `id` has its lone-`\r` flag known (the writer popped it).
+    fn settle(&self, id: DocumentId) {
+        let until = Instant::now() + HANG_GUARD;
+        while self
+            .entry(id)
+            .sent
+            .as_ref()
+            .is_some_and(|s| s.lone_cr.lone().is_none())
+        {
+            assert!(Instant::now() < until, "the writer never popped the text");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Wait until the writer thread has taken everything queued, so the next change is not measured
+    /// against frames a busy machine left in the queue (the cap is per queued bytes).
+    fn drain(&self) {
+        let until = Instant::now() + HANG_GUARD;
+        while !self.c.lsp[KEY].writer_idle() {
+            assert!(Instant::now() < until, "the writer never drained");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Replace `del` bytes at `at` of buffer `id` with `text`, as one user edit.
+    fn edit(&mut self, id: DocumentId, at: usize, del: usize, text: &str) {
+        let doc = self.ws.document_mut(id).expect("buffer");
+        let edits = EditList::new(vec![Edit::replace(BytePos(at), del, text)]).expect("edit");
+        doc.apply(Transaction::new(
+            doc.revision(),
+            edits,
+            TransactionOrigin::UserInput,
+        ))
+        .expect("applies");
+    }
+
+    /// The focused buffer's text as its server should hold it.
+    fn expected(&self, id: DocumentId) -> String {
+        let eol = self.files[&id].fmt.final_newline;
+        let bytes = self.ws.document(id).expect("buffer").bytes();
+        String::from_utf8_lossy(crate::lsp::sync::view(bytes, eol)).into_owned()
+    }
+
+    fn entry(&self, id: DocumentId) -> &LspDoc {
+        &self.c.lsp_docs[&id]
+    }
+
+    fn stats(&self) -> crate::lsp::sync::SyncStats {
+        self.c.lsp[KEY].stats
+    }
+
+    /// Wait until the server received the version last sent for `id` and its copy of the file (as
+    /// replayed from `log`) equals the buffer.
+    fn converges(&self, log: &str, id: DocumentId) -> Vec<Value> {
+        let uri = self.entry(id).uri.clone();
+        let want = (Some(self.expected(id)), self.entry(id).version);
+        let until = Instant::now() + HANG_GUARD;
+        loop {
+            let msgs = received(&self.dir.join(log));
+            let got = (copy(&msgs, &uri), last_version(&msgs, &uri));
+            if got == want {
+                return msgs;
+            }
+            assert!(
+                Instant::now() < until,
+                "the server's copy never matched: {got:?} != {want:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// Every message in the recording server's log (a partial last frame is left out).
+fn received(log: &Path) -> Vec<Value> {
+    let bytes = std::fs::read(log).unwrap_or_default();
+    let mut cur = std::io::Cursor::new(bytes);
+    let mut out = Vec::new();
+    while let Ok(Some(v)) = crate::lsp::codec::read_frame(&mut cur) {
+        out.push(v);
+    }
+    out
+}
+
+/// The document `uri`'s messages: `(method, version, ranged)`.
+fn doc_msgs<'a>(msgs: &'a [Value], uri: &'a str) -> impl Iterator<Item = &'a Value> + 'a {
+    msgs.iter().filter(move |m| {
+        m.pointer("/params/textDocument/uri")
+            .and_then(Value::as_str)
+            == Some(uri)
+    })
+}
+
+fn method(m: &Value) -> &str {
+    m["method"].as_str().unwrap_or_default()
+}
+
+fn ranged(m: &Value) -> bool {
+    m["params"]["contentChanges"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(|c| c.get("range").is_some()))
+}
+
+/// The version of the last logged message about `uri`.
+fn last_version(msgs: &[Value], uri: &str) -> i64 {
+    doc_msgs(msgs, uri)
+        .filter_map(|m| m.pointer("/params/textDocument/version")?.as_i64())
+        .last()
+        .unwrap_or(0)
+}
+
+/// The server's copy of `uri` after the logged messages, as a server applies them.
+fn copy(msgs: &[Value], uri: &str) -> Option<String> {
+    let mut text: Option<String> = None;
+    let mut version = 0;
+    for m in doc_msgs(msgs, uri) {
+        let v = m
+            .pointer("/params/textDocument/version")
+            .and_then(Value::as_i64);
+        match method(m) {
+            "textDocument/didOpen" => {
+                text = Some(m["params"]["textDocument"]["text"].as_str()?.to_string());
+            }
+            "textDocument/didChange" => {
+                let held = text.as_mut()?;
+                for c in m["params"]["contentChanges"].as_array()? {
+                    let new = c["text"].as_str()?;
+                    *held = match c.get("range") {
+                        None => new.to_string(),
+                        Some(r) => {
+                            let pos = |p: &Value| {
+                                (
+                                    p["line"].as_u64().unwrap() as u32,
+                                    p["character"].as_u64().unwrap() as u32,
+                                )
+                            };
+                            crate::lsp::sync::tests::apply_to(
+                                held,
+                                pos(&r["start"]),
+                                pos(&r["end"]),
+                                new,
+                            )
+                        }
+                    };
+                }
+            }
+            _ => continue,
+        }
+        let v = v.unwrap_or(0);
+        assert!(v > version, "versions rise: {v} after {version}");
+        version = v;
+    }
+    text
+}
+
+/// R4 differential: the recording server applies every change it receives; its copy equals the buffer
+/// after edits of every kind. Announcing incremental sync, the edits go ranged; announcing full sync, the
+/// server receives only full text (and so under the kill-switch).
+#[test]
+fn a_server_copy_matches_the_buffer_under_each_sync_kind() {
+    for (sync, kill, want_ranged) in [
+        ("2", false, true),
+        (r#"{"change":1}"#, false, false),
+        ("2", true, false),
+    ] {
+        let script = Script {
+            sync,
+            ..Script::default()
+        };
+        let text = padded("fn main() {\n    let x = 1;\n}\n");
+        let mut r = Rig::new("lsp-sync-diff", &text, script);
+        r.c.sync_full = kill;
+        r.pass();
+        r.ready();
+        let a = r.a;
+        let steps: [(usize, usize, &str); 6] = [
+            (16, 0, "é🦀"),
+            (3, 4, "start"),
+            (0, 0, "// head\r\n"),
+            (10, 1, ""),
+            (0, 3, "\u{2028}"),
+            (12, 0, "\n\n"),
+        ];
+        for (at, del, text) in steps {
+            r.edit(a, at, del, text);
+            r.pass();
+            r.drain();
+        }
+        // An `'endofline'` flip alone, then undo.
+        r.files.get_mut(&a).unwrap().fmt.final_newline = false;
+        r.pass();
+        r.ws.document_mut(a).unwrap().undo();
+        r.pass();
+        let msgs = r.converges("log", a);
+        let uri = r.entry(a).uri.clone();
+        let changes: Vec<&Value> = doc_msgs(&msgs, &uri)
+            .filter(|m| method(m) == "textDocument/didChange")
+            .collect();
+        if want_ranged {
+            assert_eq!(changes.len(), 8);
+            assert!(changes.iter().all(|m| ranged(m)), "every change ranged");
+            assert_eq!(r.stats().ranged, 8);
+        } else {
+            // A full text still queued takes the next one in place, so fewer may arrive.
+            assert!(!changes.is_empty());
+            assert!(!changes.iter().any(|m| ranged(m)), "only full text");
+            let reason = if kill {
+                Reason::KillSwitch
+            } else {
+                Reason::Kind
+            };
+            assert_eq!(r.stats().full[reason.index()], 8);
+            assert_eq!(r.stats().ranged, 0);
+        }
+    }
+}
+
+/// R4 stalled server: it stops reading after the `didOpen` while keys arrive. The ranged frames queue to
+/// the cap, then collapse into one deferred full text (`queued_cap`) that later keys replace (`pending_scan`); every full
+/// text is built by the writer thread, at most one per collapse, and once the server reads again its copy
+/// matches the buffer.
+#[test]
+fn a_stalled_server_gets_ranged_changes_to_the_cap_then_one_full_text() {
+    let line = "// the quick brown fox jumps over the lazy dog\n";
+    let text = line.repeat(200 * 1024 / line.len());
+    let script = Script {
+        sync: "2",
+        stall: true,
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-stall", &text, script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    // Each key overwrites 4 KiB, so the text (and the cap) keeps its size while ranged frames queue.
+    for i in 0..200u8 {
+        let paste = char::from(b'a' + i % 26).to_string().repeat(4 * 1024);
+        r.edit(
+            a,
+            (usize::from(i) * 997) % (100 * 1024),
+            paste.len(),
+            &paste,
+        );
+        r.pass();
+    }
+    let stats = r.stats();
+    assert!(stats.ranged > 0, "{stats:?}");
+    assert!(stats.full[Reason::QueuedCap.index()] > 0, "{stats:?}");
+    // The collapse is `queued_cap`; each later key, which finds that text still queued and unscanned,
+    // replaces it (`pending_scan`).
+    assert_eq!(
+        stats.full_total(),
+        stats.full[Reason::QueuedCap.index()] + stats.full[Reason::PendingScan.index()]
+    );
+    std::fs::write(r.dir.join("read.go"), b"").unwrap();
+    let msgs = r.converges("log", a);
+    let (built, _, _) = r.c.lsp[KEY].writer_stats();
+    let fulls = msgs
+        .iter()
+        .filter(|m| method(m) == "textDocument/didChange" && !ranged(m))
+        .count() as u64;
+    // The didOpen and each full didChange: built on the writer thread, never on the loop.
+    assert_eq!(built, fulls + 1, "every full text built by the writer");
+    assert!(
+        fulls < stats.full_total(),
+        "replacements, not one text per key: {fulls}"
+    );
+}
+
+/// R4 startup (2b-ii): while `initialize` is unanswered, keys send no `didChange` (the held `didOpen` is
+/// the only text made). Once the reply arrives with no further key, the pass that takes it syncs the
+/// edits made meanwhile, and the server's copy matches.
+#[test]
+fn the_edits_made_while_the_server_starts_arrive_with_its_reply() {
+    let script = Script {
+        sync: "2",
+        hold_init: true,
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-start", "fn main() {}\n", script);
+    r.pass();
+    let a = r.a;
+    for i in 0..5 {
+        r.edit(a, 11 + i, 0, "x");
+        r.pass();
+    }
+    assert_eq!(r.c.text_builds, 1, "only the didOpen");
+    assert_eq!(r.entry(a).version, 1);
+    std::fs::write(r.dir.join("init.go"), b"").unwrap();
+    // No key: passes take the reply; the one that does syncs.
+    r.until_ready();
+    assert_eq!(r.entry(a).version, 2, "the re-sync of end_pass");
+    assert_eq!(r.c.text_builds, 2);
+    let msgs = r.converges("log", a);
+    let uri = r.entry(a).uri.clone();
+    let order: Vec<&str> = doc_msgs(&msgs, &uri).map(method).collect();
+    assert_eq!(order, ["textDocument/didOpen", "textDocument/didChange"]);
+    let init = msgs.iter().position(|m| method(m) == "initialized");
+    let open = msgs
+        .iter()
+        .position(|m| method(m) == "textDocument/didOpen");
+    assert!(init < open, "the held didOpen follows initialized");
+}
+
+/// R4 heal: a save with no edit sends nothing; a save after ranged changes sends exactly one full text
+/// with no new revision; an unfocused document saved heals at its next sync.
+#[test]
+fn a_save_after_ranged_changes_heals_with_one_full_text() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-heal", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    r.ws.document_mut(a).unwrap().mark_saved();
+    r.pass();
+    assert_eq!(
+        r.entry(a).version,
+        1,
+        "a save with nothing ranged sends nothing"
+    );
+
+    r.edit(a, 11, 0, "x");
+    r.pass();
+    assert_eq!(r.stats().ranged, 1);
+    let rev = r.entry(a).rev;
+    r.ws.document_mut(a).unwrap().mark_saved();
+    r.pass();
+    assert_eq!(r.entry(a).version, 3);
+    assert_eq!(r.entry(a).rev, rev, "no new revision");
+    assert_eq!(r.stats().full[Reason::Heal.index()], 1);
+    r.pass();
+    assert_eq!(r.entry(a).version, 3, "consumed");
+    let msgs = r.converges("log", a);
+    let uri = r.entry(a).uri.clone();
+    let last = doc_msgs(&msgs, &uri).last().unwrap();
+    assert!(!ranged(last), "the heal is full text");
+    r.settle(a);
+
+    // Unfocused: edit A (ranged), focus B, save A, then back to A.
+    r.edit(a, 0, 0, "y");
+    r.pass();
+    let b = r.ws.add_buffer(&b"fn b() {}\n"[..], None);
+    r.file(b, "b.rs");
+    r.ws.focus_buffer(b);
+    r.pass();
+    r.ws.document_mut(a).unwrap().mark_saved();
+    r.pass();
+    let healed = r.stats().full[Reason::Heal.index()];
+    assert_eq!(healed, 1, "not while unfocused");
+    r.ws.focus_buffer(a);
+    r.pass();
+    assert_eq!(r.stats().full[Reason::Heal.index()], 2, "at its next sync");
+    r.converges("log", a);
+}
+
+/// R4 heal by count: after the 500th ranged change, a request about the document is preceded by one full
+/// text (the text already sent, at the next version, the request's revision unchanged); and the next edit
+/// after the 500th goes as full text.
+#[test]
+fn five_hundred_ranged_changes_heal_before_a_request_or_with_the_next_edit() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-count", &padded("fn main() {}\n"), script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    for _ in 0..HEAL_EVERY {
+        r.edit(a, 11, 0, "x");
+        r.pass();
+        r.drain();
+    }
+    assert_eq!(r.stats().ranged, u64::from(HEAL_EVERY));
+    assert_eq!(r.stats().full_total(), 0);
+    let (rev, version) = (r.entry(a).rev, r.entry(a).version);
+    let params = json!({"textDocument": {"uri": r.entry(a).uri}});
+    r.c.send(
+        KEY,
+        "textDocument/formatting",
+        params,
+        super::super::LspKind::Format,
+        a,
+    )
+    .expect("sent");
+    assert_eq!(r.entry(a).version, version + 1);
+    assert_eq!(r.entry(a).rev, rev);
+    assert_eq!(r.stats().full[Reason::Heal.index()], 1);
+    let msgs = r.converges("log", a);
+    let heal = msgs
+        .iter()
+        .rposition(|m| method(m) == "textDocument/didChange")
+        .unwrap();
+    let request = msgs
+        .iter()
+        .position(|m| method(m) == "textDocument/formatting");
+    assert!(!ranged(&msgs[heal]));
+    assert!(
+        request.is_some_and(|q| heal < q),
+        "the heal precedes the request"
+    );
+    r.settle(a);
+
+    // Again to 500; this time the next edit heals.
+    for _ in 0..HEAL_EVERY {
+        r.edit(a, 11, 0, "x");
+        r.pass();
+        r.drain();
+    }
+    assert_eq!(r.stats().full[Reason::Heal.index()], 1);
+    r.edit(a, 11, 0, "x");
+    r.pass();
+    assert_eq!(r.stats().full[Reason::Heal.index()], 2);
+    r.converges("log", a);
+}
+
+/// R4 client lifetime: a client that cannot answer (ended, or degraded) is given nothing over several
+/// passes with edits, and no text is built for it; a replacement client (a new instance under the same
+/// key) is sent `didOpen`.
+#[test]
+fn a_client_that_cannot_answer_is_given_nothing_and_a_new_one_is_opened() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-life", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    r.c.lsp.get_mut(KEY).unwrap().degrade_for_test();
+    let builds = r.c.text_builds;
+    for _ in 0..3 {
+        r.edit(a, 0, 0, "x");
+        r.pass();
+    }
+    assert_eq!(
+        r.c.text_builds, builds,
+        "nothing built for a degraded client"
+    );
+
+    // An ended client, never opened to: no didOpen is built either.
+    let mut ended = std::process::Command::new("sh");
+    ended.args(["-c", "exit 0"]);
+    r.c.lsp
+        .insert(KEY.into(), LspClient::spawn(ended, "file:///").unwrap());
+    let until = Instant::now() + HANG_GUARD;
+    while r.c.lsp[KEY].answers() {
+        assert!(Instant::now() < until, "the server never ended");
+        r.c.lsp.get_mut(KEY).unwrap().check_exit();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for _ in 0..3 {
+        r.edit(a, 0, 0, "x");
+        r.pass();
+    }
+    assert_eq!(r.c.text_builds, builds, "nothing built for an ended client");
+
+    // A new instance: didOpen to it, with the buffer's text.
+    r.c.lsp.insert(KEY.into(), server(&r.dir, "log2", script));
+    r.pass();
+    assert_eq!(r.c.text_builds, builds + 1);
+    assert_eq!(r.entry(a).client_gen, r.c.lsp[KEY].generation());
+    r.until_ready();
+    let msgs = r.converges("log2", a);
+    assert_eq!(
+        method(doc_msgs(&msgs, &r.entry(a).uri).next().unwrap()),
+        "textDocument/didOpen"
+    );
+}
+
+/// R5: an unfocused document whose text moved since it was sent drops that text; the next focus sends
+/// full text (`no_sent`).
+#[test]
+fn an_unfocused_edit_drops_the_last_sent_text() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-unfocused", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    let b = r.ws.add_buffer(&b"fn b() {}\n"[..], None);
+    r.file(b, "b.rs");
+    r.ws.focus_buffer(b);
+    r.pass();
+    assert!(r.entry(a).sent.is_some(), "unchanged: kept");
+    r.edit(a, 0, 0, "// renamed\n");
+    r.pass();
+    assert!(r.entry(a).sent.is_none(), "moved while unfocused: dropped");
+    r.ws.focus_buffer(a);
+    r.pass();
+    assert_eq!(r.stats().full[Reason::NoSent.index()], 1);
+    r.converges("log", a);
+}
+
+/// R4 lane accounting: a deferred text whose record is dropped (`:bw`) counts its bytes against the lane
+/// bound; past it the next change is refused, which leaves that document's last-sent text unchanged and
+/// degrades the client (D-079). Repeated `:bw` and `:e` against a stalled server so stay bounded.
+#[test]
+fn orphaned_texts_count_against_the_lane_and_degrade_past_it() {
+    let script = Script {
+        sync: "2",
+        stall: true,
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-orphan", "fn main() {}\n", script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    r.edit(a, 0, 0, "x");
+    r.pass();
+    let big = "y".repeat(12 * 1024 * 1024);
+    let mut cycles = 0;
+    // Each cycle opens a 12 MiB file (its didOpen queued behind the blocked writer) and wipes it.
+    while r.c.lsp[KEY].answers() {
+        cycles += 1;
+        assert!(cycles <= 5, "never degraded");
+        let id = r.ws.add_buffer(big.as_bytes(), None);
+        r.file(id, &format!("big{cycles}.rs"));
+        r.ws.focus_buffer(id);
+        r.pass();
+        r.ws.focus_buffer(a);
+        r.c.forget_buffer(id);
+        let sent = r.entry(a).sent.as_ref().map(|s| s.snap.revision());
+        r.edit(a, 0, 0, "x");
+        r.pass();
+        if !r.c.lsp[KEY].answers() {
+            assert_eq!(
+                r.entry(a).sent.as_ref().map(|s| s.snap.revision()),
+                sent,
+                "a refused change leaves the last-sent text"
+            );
+        }
+    }
+    assert!(cycles >= 2, "one orphan fits under the bound: {cycles}");
+}
+
+/// An edit made while the `didOpen` is still queued (the writer is blocked behind a large request to a
+/// server that does not read) goes ranged: the loop scans the queued `didOpen`'s text once for a lone
+/// `\r`, since a full text could only queue behind it. Once the server reads, its copy matches.
+#[test]
+fn an_edit_behind_a_queued_did_open_goes_ranged() {
+    let script = Script {
+        sync: "2",
+        stall: true,
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-open-queued", &padded("fn main() {}\n"), script);
+    let until = Instant::now() + HANG_GUARD;
+    while !r.c.lsp[KEY].ready() {
+        assert!(Instant::now() < until, "initialize never answered");
+        r.c.lsp.get_mut(KEY).unwrap().poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // A request far larger than a pipe buffer: the writer thread blocks writing it.
+    let pad = "p".repeat(1024 * 1024);
+    r.c.lsp
+        .get_mut(KEY)
+        .unwrap()
+        .request("textDocument/hover", json!({ "pad": pad }))
+        .expect("queued");
+    let until = Instant::now() + HANG_GUARD;
+    while !r.c.lsp[KEY].writer_idle() {
+        assert!(Instant::now() < until, "the writer never took the request");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    r.pass();
+    let a = r.a;
+    assert_eq!(r.entry(a).version, 1);
+    assert_eq!(
+        r.entry(a).sent.as_ref().map(|s| s.lone_cr.lone()),
+        Some(None),
+        "the didOpen is queued, not scanned"
+    );
+    r.edit(a, 11, 0, "x");
+    r.pass();
+    assert_eq!(r.stats().ranged, 1, "{:?}", r.stats());
+    assert_eq!(r.stats().full_total(), 0);
+    std::fs::write(r.dir.join("read.go"), b"").unwrap();
+    let msgs = r.converges("log", a);
+    let uri = r.entry(a).uri.clone();
+    let order: Vec<(&str, bool)> = doc_msgs(&msgs, &uri)
+        .map(|m| (method(m), ranged(m)))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("textDocument/didOpen", false),
+            ("textDocument/didChange", true)
+        ]
+    );
+}

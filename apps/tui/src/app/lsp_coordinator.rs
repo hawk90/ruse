@@ -25,6 +25,7 @@ use crate::lsp::{self, Diag, LspClient};
 mod completion;
 mod deferred;
 mod diagnostics;
+mod doc_sync;
 mod ex_requests;
 mod navigation;
 mod sync_poll;
@@ -231,7 +232,14 @@ pub(crate) struct LspCoordinator {
     /// One client per server (keyed by server command); the buffers opened into them; the servers already
     /// tried to spawn (so a missing binary is not retried each frame); the normalized diagnostics.
     lsp: HashMap<String, LspClient>,
-    lsp_docs: HashMap<DocumentId, (String, i64, Revision)>, // id → (uri, version, rev)
+    /// The documents opened to a server, with the text each server holds (RFC-0044).
+    lsp_docs: HashMap<DocumentId, doc_sync::LspDoc>,
+    /// `RUSE_LSP_SYNC=full`, read at startup: every `didChange` carries the whole text (RFC-0044).
+    sync_full: bool,
+    /// The `didOpen` items and `didChange`s made (a test counts that nothing is built for a client that
+    /// cannot answer).
+    #[cfg(test)]
+    text_builds: u64,
     lsp_tried: HashSet<String>,
     diagnostics: HashMap<DocumentId, Vec<Diag>>,
     /// The publishes that replaced a buffer's diagnostics (inventory row C6: nothing looks them up, each
@@ -296,6 +304,9 @@ impl LspCoordinator {
             env_reports: std::collections::BTreeMap::new(),
             lsp: HashMap::new(),
             lsp_docs: HashMap::new(),
+            sync_full: doc_sync::kill_switch_from_env(),
+            #[cfg(test)]
+            text_builds: 0,
             lsp_tried: HashSet::new(),
             diagnostics: HashMap::new(),
             diagnostics_counts: crate::cache::Counters::default(),
@@ -455,7 +466,7 @@ impl LspCoordinator {
             .and_then(|e| e.to_str())
             .and_then(lsp::server_for_ext)
             .map(|(k, _, _)| k)?;
-        let uri = self.lsp_docs.get(&bid).map(|(u, _, _)| u.clone())?;
+        let uri = self.lsp_docs.get(&bid).map(|d| d.uri.clone())?;
         Some((key, uri))
     }
 
@@ -470,10 +481,7 @@ impl LspCoordinator {
         kind: LspKind,
         doc: DocumentId,
     ) -> Option<i64> {
-        let base = self
-            .lsp_docs
-            .get(&doc)
-            .map_or(Revision::ZERO, |(_, _, rev)| *rev);
+        let base = self.lsp_docs.get(&doc).map_or(Revision::ZERO, |d| d.rev);
         self.send_at(key, method, params, kind, doc, base)
     }
 
@@ -488,6 +496,8 @@ impl LspCoordinator {
         doc: DocumentId,
         base: Revision,
     ) -> Option<i64> {
+        // R7: past 500 ranged changes, the server's copy is healed before a request about the document.
+        self.heal_before_request(key, doc);
         let client = self.lsp.get_mut(key)?;
         // A request the client did not send gets no reply: it is neither pending nor a task (#2248).
         let rid = client.request(method, params)?;
@@ -1036,11 +1046,7 @@ mod tests {
         c.lsp.insert("rust-analyzer".to_string(), client);
         c.lsp_docs.insert(
             ws.focused_buffer(),
-            (
-                "file:///nonexistent-ruse-omni/src/main.rs".to_string(),
-                1,
-                rev,
-            ),
+            doc_sync::LspDoc::opened("file:///nonexistent-ruse-omni/src/main.rs", 1, rev),
         );
         assert!(
             !omni(&mut c, ctrl('x'), false, false),
@@ -1321,10 +1327,14 @@ mod tests {
         let uri_b = lsp::path_to_uri(&path_b);
         let mut c = LspCoordinator::new(root.to_path_buf(), true);
         // The versions last sent: A at 3, B at 2, each at the buffer's current revision.
-        c.lsp_docs
-            .insert(a, (uri_a.clone(), 3, ws.document(a).unwrap().revision()));
-        c.lsp_docs
-            .insert(b, (uri_b.clone(), 2, ws.document(b).unwrap().revision()));
+        c.lsp_docs.insert(
+            a,
+            doc_sync::LspDoc::opened(&uri_a, 3, ws.document(a).unwrap().revision()),
+        );
+        c.lsp_docs.insert(
+            b,
+            doc_sync::LspDoc::opened(&uri_b, 2, ws.document(b).unwrap().revision()),
+        );
         let target = |uri: &str, version| lsp::protocol::EditTarget {
             uri: uri.to_string(),
             version: Some(version),
@@ -1691,7 +1701,7 @@ mod tests {
         c.lsp.insert("rust-analyzer".to_string(), client);
         c.lsp_docs.insert(
             doc,
-            ("file:///nonexistent-ruse-deadline/a.rs".into(), 1, rev),
+            doc_sync::LspDoc::opened("file:///nonexistent-ruse-deadline/a.rs", 1, rev),
         );
         let run = |c: &mut LspCoordinator| {
             c.send(
@@ -2048,8 +2058,10 @@ mod tests {
         fake.args(["-c", &script]);
         let client = LspClient::spawn(fake, "file:///").expect("sh starts");
         c.lsp.insert("rust-analyzer".to_string(), client);
-        c.lsp_docs
-            .insert(doc, ("file:///nonexistent-ruse-tasks/a.rs".into(), 1, rev));
+        c.lsp_docs.insert(
+            doc,
+            doc_sync::LspDoc::opened("file:///nonexistent-ruse-tasks/a.rs", 1, rev),
+        );
 
         let rid = c.send(
             "rust-analyzer",
@@ -2117,8 +2129,10 @@ mod tests {
         sched.register_lsp("rust-analyzer", &pump);
         c.lsp
             .insert("rust-analyzer".to_string(), client.expect("sh starts"));
-        c.lsp_docs
-            .insert(doc, ("file:///nonexistent-ruse-exit/a.rs".into(), 1, rev));
+        c.lsp_docs.insert(
+            doc,
+            doc_sync::LspDoc::opened("file:///nonexistent-ruse-exit/a.rs", 1, rev),
+        );
     }
 
     /// One pass's sync and ingest phases, as the session runs them under the kill-switch (`take_all`).

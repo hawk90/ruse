@@ -11,6 +11,7 @@ pub mod model;
 pub(crate) mod process;
 pub mod protocol;
 pub mod snippet;
+pub mod sync;
 pub(crate) mod writer;
 
 pub use client::LspClient;

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use ruse_core::{BytePos, DocumentId, Revision, TransactionOrigin, Workspace};
+use ruse_core::{BytePos, DocumentId, TransactionOrigin, Workspace};
 use serde_json::Value;
 
 use super::{apply_lsp_edits, LspCoordinator, Record};
@@ -124,7 +124,7 @@ pub(super) fn server_edit_reply(done: Option<&EditOutcome>) -> Value {
 /// What a `WorkspaceEdit` may touch: the versions last sent per document (for the version check) and the
 /// trusted roots its files must lie in — the working directory and the user's trusted roots (#1937).
 pub(super) struct EditScope<'a> {
-    lsp_docs: &'a HashMap<DocumentId, (String, i64, Revision)>,
+    lsp_docs: &'a HashMap<DocumentId, super::doc_sync::LspDoc>,
     roots: Vec<PathBuf>,
 }
 
@@ -145,7 +145,7 @@ impl LspCoordinator {
 /// unchanged since that send. A file never opened to the server has no sent version to compare, and a
 /// version below 1 names none (the versions sent start at 1; nvim also leaves such a version unchecked).
 fn version_matches(
-    lsp_docs: &HashMap<DocumentId, (String, i64, Revision)>,
+    lsp_docs: &HashMap<DocumentId, super::doc_sync::LspDoc>,
     ws: &Workspace,
     target: &std::path::Path,
     version: i64,
@@ -153,13 +153,13 @@ fn version_matches(
     if version < 1 {
         return true;
     }
-    let Some((id, (_, sent, rev))) = lsp_docs
+    let Some((id, d)) = lsp_docs
         .iter()
-        .find(|(_, (uri, _, _))| lsp::uri_to_path(uri).as_deref() == Some(target))
+        .find(|(_, d)| lsp::uri_to_path(&d.uri).as_deref() == Some(target))
     else {
         return true;
     };
-    *sent == version && ruse_core::freshness(ws, *id, *rev) == ruse_core::Freshness::Current
+    d.version == version && ruse_core::freshness(ws, *id, d.rev) == ruse_core::Freshness::Current
 }
 
 /// Apply a `WorkspaceEdit` (per-file UTF-16 `TextEdit`s) across every affected file. Each file is focused

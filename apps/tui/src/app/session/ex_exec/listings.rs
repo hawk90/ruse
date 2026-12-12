@@ -72,6 +72,7 @@ impl Session {
             config: crate::config::health_issue(config),
             lsp_env,
             lsp_env_acknowledged,
+            lsp_sync: lsp.sync_health(),
             caches,
             freshness: lsp.freshness_report(),
             scheduler,

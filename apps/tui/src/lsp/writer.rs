@@ -4,22 +4,33 @@
 //! [`WRITE_QUEUE_BYTES`], and past that [`Writer::send`] refuses instead of blocking. Mirrors the PTY's
 //! outgoing queue (#1805).
 //!
-//! Full-text `didChange` notifications for one document are coalesced: a newer one replaces a queued older
-//! one (moved to the back, so it still follows every message queued before it). With full-document sync each
-//! carries the whole text, so only the latest matters, and typing into a large file while the server is
-//! slow keeps one copy queued per document instead of one per keystroke.
+//! A document's whole text is never serialized on the editor's thread (RFC-0044 § 2c, D-085): a `didOpen` or
+//! a full `didChange` is queued as a *deferred* item holding the snapshot, and the writer thread builds its
+//! frame when it pops it. Ranged `didChange` frames for one open generation of a document (from a `didOpen`
+//! to its `didClose`) queue in order up to a cap of `min(text bytes, 1 MiB)`; the next change past it removes
+//! them and queues one deferred full text instead. While that item is queued, later changes replace its
+//! snapshot in place, so a stalled server holds at most the cap plus one snapshot per document. All of it is
+//! decided under the queue lock.
 
 use std::collections::VecDeque;
 use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use serde_json::Value;
+use ruse_core::DocumentSnapshot;
+use serde_json::{json, Value};
+
+use super::sync::{has_lone_cr, view, CrFlag, Offer};
 
 /// The queue's bound: bytes of framed messages waiting for the server to read them. A message that would
 /// take the queue past it is refused, unless the queue is empty, so one message of any size (a `didOpen` of a
 /// large file) still goes through.
 pub(crate) const WRITE_QUEUE_BYTES: usize = 32 * 1024 * 1024;
+
+/// The most bytes of ranged `didChange` frames queued for one document generation (RFC-0044 § 2c), and
+/// never more than the document's text.
+pub(crate) const RANGED_CAP: usize = 1024 * 1024;
 
 /// What became of a message handed to [`Writer::send`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,16 +43,101 @@ pub(crate) enum Sent {
     Closed,
 }
 
-/// One queued frame, with the document it replaces older copies of (a full-text `didChange`'s URI).
+/// A document's whole text, serialized by the writer thread when it pops it: a `didOpen` (`language` set)
+/// or a full `didChange`.
+pub(crate) struct Deferred {
+    pub(crate) uri: String,
+    pub(crate) version: i64,
+    /// The `languageId` of a `didOpen`; `None` for a `didChange`.
+    pub(crate) language: Option<&'static str>,
+    pub(crate) snap: DocumentSnapshot,
+    /// `'endofline'`: the view keeps the final `\n`.
+    pub(crate) eol: bool,
+    /// Published at pop, before the frame is written; shared with the last-sent record while the item
+    /// backs it.
+    pub(crate) cr: CrFlag,
+}
+
+impl Deferred {
+    /// The bytes it pins that nothing else holds: none while it backs the last-sent record (whose snapshot
+    /// it is), its text once that record dropped it (an orphan, § 2c).
+    fn pinned(&self) -> usize {
+        if self.cr.held_elsewhere() {
+            0
+        } else {
+            view(self.snap.bytes(), self.eol).len()
+        }
+    }
+
+    /// Scan for a lone `\r` and publish it (unless the loop already did, for a queued `didOpen`), then
+    /// frame the message.
+    fn build(&self) -> Option<Vec<u8>> {
+        let text = view(self.snap.bytes(), self.eol);
+        if self.cr.lone().is_none() {
+            self.cr.publish(has_lone_cr(text));
+        }
+        let text = String::from_utf8_lossy(text);
+        let (method, params) = match self.language {
+            Some(lang) => (
+                "textDocument/didOpen",
+                super::protocol::did_open_params(&self.uri, lang, self.version, &text),
+            ),
+            None => (
+                "textDocument/didChange",
+                super::protocol::did_change_params(&self.uri, self.version, &text),
+            ),
+        };
+        let msg = json!({"jsonrpc":"2.0","method":method,"params":params});
+        let mut frame = Vec::new();
+        super::codec::write_message(&mut frame, &msg).ok()?;
+        Some(frame)
+    }
+}
+
+/// What a queued item is to the document rules of § 2c.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// Not about a document's text (a request, a reply, `initialized`).
+    Other,
+    /// A `didOpen`: starts a generation; never replaced or merged into.
+    Open,
+    /// A `didClose`: ends a generation.
+    Close,
+    /// A ranged `didChange` frame.
+    Ranged,
+    /// A deferred full `didChange`: replaced in place by later changes of its generation.
+    Change,
+}
+
+enum Body {
+    Frame(Vec<u8>),
+    Text(Box<Deferred>),
+}
+
+/// One queued item: its body, the document it is about and what it is to that document.
 struct Queued {
-    coalesce: Option<String>,
-    frame: Vec<u8>,
+    doc: Option<String>,
+    kind: Kind,
+    body: Body,
+}
+
+impl Queued {
+    fn frame_len(&self) -> usize {
+        match &self.body {
+            Body::Frame(f) => f.len(),
+            Body::Text(_) => 0,
+        }
+    }
+
+    fn is(&self, uri: &str, kind: Kind) -> bool {
+        self.kind == kind && self.doc.as_deref() == Some(uri)
+    }
 }
 
 #[derive(Default)]
 struct OutQueue {
     items: VecDeque<Queued>,
-    /// The sum of the queued frames' lengths.
+    /// The sum of the queued frames' lengths (a deferred item counts in [`OutQueue::load`] only).
     bytes: usize,
     /// Set by [`Writer::close`]: the thread writes what is queued, then exits (closing the server's stdin).
     closed: bool,
@@ -50,32 +146,60 @@ struct OutQueue {
 }
 
 impl OutQueue {
-    /// Queue `item`, first dropping a queued frame with the same coalescing key. `false` (nothing queued)
-    /// when the queue is non-empty and `item` would take it past `limit`.
-    fn push(&mut self, item: Queued, limit: usize) -> bool {
-        if let Some(key) = &item.coalesce {
-            if let Some(i) = self
-                .items
-                .iter()
-                .position(|q| q.coalesce.as_ref() == Some(key))
-            {
-                if let Some(old) = self.items.remove(i) {
-                    self.bytes -= old.frame.len();
-                }
-            }
-        }
-        if !self.items.is_empty() && self.bytes + item.frame.len() > limit {
-            return false;
-        }
-        self.bytes += item.frame.len();
-        self.items.push_back(item);
-        true
+    /// The bytes of the deferred items that no longer back a last-sent record (§ 2c).
+    fn pinned(&self) -> usize {
+        self.items
+            .iter()
+            .map(|q| match &q.body {
+                Body::Text(d) => d.pinned(),
+                Body::Frame(_) => 0,
+            })
+            .sum()
     }
 
-    fn pop(&mut self) -> Option<Vec<u8>> {
+    /// The refusal tally: the queued frames plus the pinned bytes of orphaned deferred items.
+    fn load(&self) -> usize {
+        self.bytes + self.pinned()
+    }
+
+    /// Whether an item of `add` bytes fits once `drop` of the queued items (holding `freed` frame bytes)
+    /// are removed: an empty queue takes one item of any size.
+    fn fits(&self, add: usize, drop: usize, freed: usize, limit: usize) -> bool {
+        self.items.len() == drop || self.load() - freed + add <= limit
+    }
+
+    /// Where `uri`'s current generation starts: just after the last queued `didOpen` or `didClose` for it.
+    /// Nothing before it is merged into or replaced.
+    fn generation(&self, uri: &str) -> usize {
+        self.items
+            .iter()
+            .rposition(|q| q.is(uri, Kind::Open) || q.is(uri, Kind::Close))
+            .map_or(0, |i| i + 1)
+    }
+
+    /// Remove `uri`'s queued `didChange` items (ranged frames and deferred full texts) from `from` on.
+    fn remove_changes(&mut self, uri: &str, from: usize) {
+        let mut i = from;
+        while i < self.items.len() {
+            if self.items[i].is(uri, Kind::Ranged) || self.items[i].is(uri, Kind::Change) {
+                if let Some(q) = self.items.remove(i) {
+                    self.bytes -= q.frame_len();
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn push(&mut self, item: Queued) {
+        self.bytes += item.frame_len();
+        self.items.push_back(item);
+    }
+
+    fn pop(&mut self) -> Option<Body> {
         let item = self.items.pop_front()?;
-        self.bytes -= item.frame.len();
-        Some(item.frame)
+        self.bytes -= item.frame_len();
+        Some(item.body)
     }
 }
 
@@ -84,6 +208,9 @@ struct Outgoing {
     queue: Mutex<OutQueue>,
     /// Signalled when a frame is queued or the queue is closed.
     ready: Condvar,
+    /// Deferred texts the writer thread serialized, and their frames' bytes.
+    built: AtomicU64,
+    built_bytes: AtomicU64,
 }
 
 impl Outgoing {
@@ -110,7 +237,18 @@ impl Writer {
         let out = Arc::new(Outgoing::default());
         let shared = Arc::clone(&out);
         thread::spawn(move || {
-            while let Some(frame) = next_frame(&shared) {
+            while let Some(body) = next_body(&shared) {
+                let frame = match body {
+                    Body::Frame(f) => f,
+                    Body::Text(d) => {
+                        let Some(f) = d.build() else { continue };
+                        shared.built.fetch_add(1, Ordering::Relaxed);
+                        shared
+                            .built_bytes
+                            .fetch_add(f.len() as u64, Ordering::Relaxed);
+                        f
+                    }
+                };
                 if w.write_all(&frame).and_then(|()| w.flush()).is_err() {
                     let mut q = shared.lock();
                     q.broken = true;
@@ -123,27 +261,154 @@ impl Writer {
         Writer { out, limit }
     }
 
-    /// Frame `msg` and queue it without blocking. A full-text `didChange` replaces a queued one for the same
-    /// document.
+    /// Frame `msg` and queue it without blocking. A `didOpen` or `didClose` (sent framed: a test's, or a
+    /// later slice's close) ends its document's generation; a `didClose` also drops the generation's queued
+    /// `didChange` items, whose text the server is about to drop.
     pub(crate) fn send(&self, msg: &Value) -> Sent {
         let mut frame = Vec::new();
         if super::codec::write_message(&mut frame, msg).is_err() {
             return Sent::Closed; // not serializable: nothing a server could read
         }
+        let doc = msg
+            .pointer("/params/textDocument/uri")
+            .and_then(Value::as_str)
+            .map(String::from);
+        let kind = match msg.get("method").and_then(Value::as_str) {
+            Some("textDocument/didOpen") if doc.is_some() => Kind::Open,
+            Some("textDocument/didClose") if doc.is_some() => Kind::Close,
+            _ => Kind::Other,
+        };
+        let mut q = self.out.lock();
+        if q.broken || q.closed {
+            return Sent::Closed;
+        }
+        if kind == Kind::Close {
+            if let Some(uri) = doc.as_deref() {
+                let from = q.generation(uri);
+                q.remove_changes(uri, from);
+            }
+        }
+        if !q.fits(frame.len(), 0, 0, self.limit) {
+            return Sent::Full;
+        }
+        q.push(Queued {
+            doc,
+            kind,
+            body: Body::Frame(frame),
+        });
+        drop(q);
+        self.out.ready.notify_one();
+        Sent::Queued
+    }
+
+    /// Queue a deferred `didOpen` (`d.language` set): it starts a new generation and is never replaced.
+    pub(crate) fn open(&self, d: Deferred) -> Sent {
         let mut q = self.out.lock();
         if q.broken || q.closed {
             return Sent::Closed;
         }
         let item = Queued {
-            coalesce: coalesce_key(msg),
-            frame,
+            doc: Some(d.uri.clone()),
+            kind: Kind::Open,
+            body: Body::Text(Box::new(d)),
         };
-        if !q.push(item, self.limit) {
+        // It backs the last-sent record, so it adds nothing to the tally.
+        if !q.fits(0, 0, 0, self.limit) {
             return Sent::Full;
         }
+        q.push(item);
         drop(q);
         self.out.ready.notify_one();
         Sent::Queued
+    }
+
+    /// Offer a `didChange` of `uri` at `version` (§ 2c): `frame` is a ranged change's framed message, `None`
+    /// for full text. `snap` and `eol` are the text after it, and `cr` the flag a new deferred item takes.
+    ///
+    /// - A deferred `didChange` of the generation still queued takes the new text in place (a range is
+    ///   discarded: it was computed against an older text than that item's).
+    /// - A range is queued while the generation's queued ranged bytes stay within the cap (an empty tally
+    ///   takes one of any size); past it, or for full text, the generation's queued `didChange` items are
+    ///   removed and one deferred item is queued.
+    pub(crate) fn change(
+        &self,
+        uri: &str,
+        version: i64,
+        frame: Option<Vec<u8>>,
+        snap: DocumentSnapshot,
+        eol: bool,
+        cr: CrFlag,
+    ) -> (Offer, Sent) {
+        let mut q = self.out.lock();
+        if q.broken || q.closed {
+            return (Offer::Refused, Sent::Closed);
+        }
+        let from = q.generation(uri);
+        let ranged = frame.is_some();
+        if let Some(item) = q.items.range_mut(from..).find(|i| i.is(uri, Kind::Change)) {
+            if let Body::Text(d) = &mut item.body {
+                d.snap = snap;
+                d.eol = eol;
+                d.version = version;
+                d.cr.reset();
+                let cr = d.cr.share();
+                return (
+                    Offer::Full {
+                        cr,
+                        collapsed: ranged,
+                    },
+                    Sent::Queued,
+                );
+            }
+        }
+        let (count, tally) = q
+            .items
+            .range(from..)
+            .filter(|i| i.is(uri, Kind::Ranged))
+            .fold((0, 0), |(n, b), i| (n + 1, b + i.frame_len()));
+        if let Some(frame) = frame {
+            let cap = view(snap.bytes(), eol).len().min(RANGED_CAP);
+            if tally == 0 || tally + frame.len() <= cap {
+                if !q.fits(frame.len(), 0, 0, self.limit) {
+                    return (Offer::Refused, Sent::Full);
+                }
+                q.push(Queued {
+                    doc: Some(uri.to_string()),
+                    kind: Kind::Ranged,
+                    body: Body::Frame(frame),
+                });
+                drop(q);
+                self.out.ready.notify_one();
+                return (Offer::Ranged, Sent::Queued);
+            }
+        }
+        // The deferred item backs the last-sent record: it adds nothing to the tally.
+        if !q.fits(0, count, tally, self.limit) {
+            return (Offer::Refused, Sent::Full);
+        }
+        q.remove_changes(uri, from);
+        let held = cr.share();
+        q.push(Queued {
+            doc: Some(uri.to_string()),
+            kind: Kind::Change,
+            body: Body::Text(Box::new(Deferred {
+                uri: uri.to_string(),
+                version,
+                language: None,
+                snap,
+                eol,
+                cr,
+            })),
+        });
+        drop(q);
+        self.out.ready.notify_one();
+        (
+            Offer::Full {
+                cr: held,
+                collapsed: ranged,
+            },
+            Sent::Queued,
+        )
     }
 
     /// Close the queue: the thread writes what is already queued, then exits.
@@ -152,13 +417,28 @@ impl Writer {
         self.out.ready.notify_one();
     }
 
-    /// The bytes of frames waiting for the server to read them (`:checkhealth`).
+    /// The refusal tally: the bytes of frames waiting for the server to read them plus the pinned bytes of
+    /// orphaned deferred items (`:checkhealth`).
     pub(crate) fn queued_bytes(&self) -> usize {
-        self.out.lock().bytes
+        self.out.lock().load()
     }
 
+    /// The pinned bytes of orphaned deferred items (`:checkhealth`).
+    pub(crate) fn pinned_bytes(&self) -> usize {
+        self.out.lock().pinned()
+    }
+
+    /// The deferred texts serialized by the writer thread, and their frames' bytes.
+    pub(crate) fn built(&self) -> (u64, u64) {
+        (
+            self.out.built.load(Ordering::Relaxed),
+            self.out.built_bytes.load(Ordering::Relaxed),
+        )
+    }
+
+    /// The items queued and their frame bytes (a test).
     #[cfg(test)]
-    fn queued(&self) -> (usize, usize) {
+    pub(crate) fn queued(&self) -> (usize, usize) {
         let q = self.out.lock();
         (q.items.len(), q.bytes)
     }
@@ -170,16 +450,16 @@ impl Drop for Writer {
     }
 }
 
-/// The writer thread's next frame: waits while the queue is empty and open; `None` once it is closed and
+/// The writer thread's next item: waits while the queue is empty and open; `None` once it is closed and
 /// drained (or broken).
-fn next_frame(out: &Outgoing) -> Option<Vec<u8>> {
+fn next_body(out: &Outgoing) -> Option<Body> {
     let mut q = out.lock();
     loop {
         if q.broken {
             return None;
         }
-        if let Some(frame) = q.pop() {
-            return Some(frame);
+        if let Some(body) = q.pop() {
+            return Some(body);
         }
         if q.closed {
             return None;
@@ -188,171 +468,5 @@ fn next_frame(out: &Outgoing) -> Option<Vec<u8>> {
     }
 }
 
-/// The coalescing key of a message: a full-text `textDocument/didChange`'s document URI, else `None`. Only
-/// a change whose every content change is a whole-text replacement (no `range`) qualifies.
-pub(crate) fn coalesce_key(msg: &Value) -> Option<String> {
-    if msg.get("method").and_then(Value::as_str) != Some("textDocument/didChange") {
-        return None;
-    }
-    let params = msg.get("params")?;
-    let full = params
-        .get("contentChanges")
-        .and_then(Value::as_array)
-        .is_some_and(|c| c.iter().all(|c| c.get("range").is_none()));
-    if !full {
-        return None;
-    }
-    params
-        .get("textDocument")
-        .and_then(|d| d.get("uri"))
-        .and_then(Value::as_str)
-        .map(String::from)
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use std::io;
-    use std::sync::mpsc;
-    use std::time::{Duration, Instant};
-
-    fn change(uri: &str, version: i64, text: &str) -> Value {
-        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":
-            super::super::protocol::did_change_params(uri, version, text)})
-    }
-
-    /// A writer whose `write` blocks until the test releases it: a server that has stopped reading.
-    struct Stalled(Mutex<mpsc::Receiver<()>>);
-
-    impl Write for Stalled {
-        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-            let _ = self.0.lock().expect("stalled").recv();
-            Err(io::Error::from(io::ErrorKind::BrokenPipe))
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn coalesce_key_is_a_full_text_did_change_uri_only() {
-        assert_eq!(
-            coalesce_key(&change("file:///a", 2, "x")).as_deref(),
-            Some("file:///a")
-        );
-        let ranged = json!({"method":"textDocument/didChange","params":{
-            "textDocument":{"uri":"file:///a","version":2},
-            "contentChanges":[{"range":{},"text":"x"}]}});
-        assert_eq!(coalesce_key(&ranged), None);
-        assert_eq!(
-            coalesce_key(&json!({"method":"textDocument/didOpen","params":{}})),
-            None
-        );
-        assert_eq!(coalesce_key(&json!({"id":1,"result":{}})), None);
-    }
-
-    /// While the server does not read, repeated changes to one document keep one queued copy (the latest,
-    /// behind everything queued before it), and `send` never blocks.
-    #[test]
-    fn changes_coalesce_while_the_server_does_not_read() {
-        let (release, stalled) = mpsc::channel();
-        let w = Writer::spawn(Stalled(Mutex::new(stalled)));
-        // The first frame is taken by the thread, which then blocks in `write`.
-        assert_eq!(
-            w.send(&json!({"jsonrpc":"2.0","id":1,"method":"a"})),
-            Sent::Queued
-        );
-        let until = Instant::now() + Duration::from_secs(5);
-        while w.queued().0 != 0 && Instant::now() < until {
-            thread::sleep(Duration::from_millis(1));
-        }
-        let start = Instant::now();
-        for v in 0..200 {
-            assert_eq!(w.send(&change("file:///a", v, "aaaa")), Sent::Queued);
-            assert_eq!(w.send(&change("file:///b", v, "bb")), Sent::Queued);
-        }
-        assert_eq!(
-            w.send(&json!({"jsonrpc":"2.0","id":2,"method":"hover"})),
-            Sent::Queued
-        );
-        assert_eq!(w.send(&change("file:///a", 999, "last")), Sent::Queued);
-        assert!(start.elapsed() < Duration::from_secs(1), "send blocked");
-        let q = w.out.lock();
-        let order: Vec<String> = q
-            .items
-            .iter()
-            .map(|i| String::from_utf8_lossy(&i.frame).into_owned())
-            .collect();
-        drop(q);
-        assert_eq!(order.len(), 3, "{order:#?}");
-        assert!(order[0].contains("file:///b") && order[0].contains("\"version\":199"));
-        assert!(order[1].contains("hover"));
-        assert!(order[2].contains("\"text\":\"last\""));
-        release.send(()).expect("release");
-    }
-
-    /// Past the bound a message is refused (`Full`) rather than queued or blocked on; a message of any size
-    /// is accepted into an empty queue.
-    #[test]
-    fn a_full_queue_refuses_instead_of_blocking() {
-        let (release, stalled) = mpsc::channel();
-        let w = Writer::with_limit(Stalled(Mutex::new(stalled)), 1024);
-        assert_eq!(w.send(&json!({"id":0})), Sent::Queued);
-        let until = Instant::now() + Duration::from_secs(5);
-        while w.queued().0 != 0 && Instant::now() < until {
-            thread::sleep(Duration::from_millis(1));
-        }
-        let big = "x".repeat(4096);
-        assert_eq!(
-            w.send(&json!({"id":1,"big":big})),
-            Sent::Queued,
-            "empty queue takes any size"
-        );
-        assert_eq!(w.send(&json!({"id":2})), Sent::Full);
-        release.send(()).expect("release");
-        // The blocked write fails (the server is gone): later sends are refused as closed.
-        let until = Instant::now() + Duration::from_secs(5);
-        while w.send(&json!({"id":3})) != Sent::Closed && Instant::now() < until {
-            thread::sleep(Duration::from_millis(1));
-        }
-        assert_eq!(w.send(&json!({"id":4})), Sent::Closed);
-    }
-
-    /// Closing writes what is queued, in order, then ends the thread (dropping the server's stdin).
-    #[test]
-    fn close_flushes_the_queue_in_order() {
-        #[derive(Clone, Default)]
-        struct Sink(Arc<Mutex<Vec<u8>>>);
-        impl Write for Sink {
-            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-                self.0.lock().expect("sink").extend_from_slice(buf);
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-        let sink = Sink::default();
-        let w = Writer::spawn(sink.clone());
-        for id in 0..3 {
-            assert_eq!(w.send(&json!({"id": id})), Sent::Queued);
-        }
-        drop(w);
-        let until = Instant::now() + Duration::from_secs(5);
-        let mut got = Vec::new();
-        while Instant::now() < until {
-            let bytes = sink.0.lock().expect("sink").clone();
-            let mut cur = io::Cursor::new(bytes);
-            got.clear();
-            while let Ok(Some(v)) = super::super::codec::read_frame(&mut cur) {
-                got.push(v["id"].clone());
-            }
-            if got.len() == 3 {
-                break;
-            }
-            thread::sleep(Duration::from_millis(1));
-        }
-        assert_eq!(got, vec![json!(0), json!(1), json!(2)]);
-    }
-}
+mod tests;

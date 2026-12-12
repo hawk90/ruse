@@ -1076,7 +1076,9 @@ features:
     priority: should
     # progress (slice 1, #294): local DIAGNOSTICS are in. `apps/tui/src/lsp/` = a cross-platform LSP client
     # (stdio pipes + reader thread + mpsc, reusing the terminal async seam), a serde JSON-RPC codec
-    # (DEP-SERDE), the initialize/initialized/didOpen handshake + full-document didChange, and a NORMALIZED
+    # (DEP-SERDE), the initialize/initialized/didOpen handshake + didChange (full-document until #1020, then
+    # incremental for a server announcing it: one ranged change per sync, any full text built off the loop,
+    # RFC-0044/D-085; RUSE_LSP_SYNC=full restores full text), and a NORMALIZED
     # model (byte-range Diag; UTF-16 position mapping) the UI reads — raw protocol never leaves lsp/
     # (acceptance). Diagnostics underline the range + an [E:n W:n] status count; the poll-gate extends to keep
     # the loop responsive while a server is live. Rust only (rust-analyzer), one process per server. Slice 2

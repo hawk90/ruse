@@ -137,6 +137,27 @@ pub fn did_change_params(uri: &str, version: i64, text: &str) -> Value {
     })
 }
 
+/// `textDocument/didChange` params with one ranged change (RFC-0044): `start..end` (UTF-16 positions in the
+/// text the server holds) replaced by `text`.
+pub fn did_change_range_params(
+    uri: &str,
+    version: i64,
+    start: (u32, u32),
+    end: (u32, u32),
+    text: &str,
+) -> Value {
+    json!({
+        "textDocument": { "uri": uri, "version": version },
+        "contentChanges": [ {
+            "range": {
+                "start": { "line": start.0, "character": start.1 },
+                "end": { "line": end.0, "character": end.1 }
+            },
+            "text": text
+        } ]
+    })
+}
+
 /// `textDocument/hover` and `textDocument/definition` share the `{ textDocument, position }` shape.
 pub fn position_params(uri: &str, line: u32, character: u32) -> Value {
     json!({

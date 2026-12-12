@@ -108,6 +108,8 @@ pub struct Document {
     /// snapshot still holding them does not block the carry: it reads them, it does not take them.
     line_starts_before: Option<(Arc<Vec<usize>>, Vec<EditList>)>,
     saved_node: Option<MonotonicSeq>,
+    /// How many times [`Document::mark_saved`] ran: a reader notices a save by its change (RFC-0044 R7).
+    saves: u64,
     /// The line Vim's `U` restores ([`Document::line_undo`]).
     line_undo: LineUndo,
     /// Which text-entry changes make an undo entry of their own (#1631).
@@ -176,6 +178,7 @@ impl Document {
             line_starts: std::sync::OnceLock::new(),
             line_starts_before: None,
             saved_node: None,
+            saves: 0,
             line_undo: LineUndo::default(),
             insert_save: undo_cursor::InsertSave::default(),
             undo_block: None,
@@ -856,7 +859,16 @@ impl Document {
     /// back on the saved state (#766).
     pub fn mark_saved(&mut self) {
         self.saved_node = Some(self.undo.current_seq());
+        self.saves += 1;
         self.undo.sync();
+    }
+
+    /// How many times the buffer was marked saved ([`Document::mark_saved`]): it changes on every save, also
+    /// of an unmodified buffer, so a reader that remembers it notices a save (the LSP sync's heal, RFC-0044
+    /// R7).
+    #[must_use]
+    pub fn saves(&self) -> u64 {
+        self.saves
     }
 
     /// Re-read the text as `bytes` in ONE undo step of its own (the changed lines only), carrying `tracked`
