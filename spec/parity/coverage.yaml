@@ -173,8 +173,8 @@ upstreams:
       meaning: every surface in census_scope.include was enumerated, or declared non-enumerable with its upstream
         prose recorded. This is NOT a claim about 100% of the editor — it is 100% of the declared scope.
   neovim:
-    revision: 96097f57c767ade032da024a1be55686e8c4badd
-    version_label: v0.12.7
+    revision: 16d7f0183c8213197910de9c444f7e918d30cf30
+    version_label: v0.13.0
     role: primary
     denominator_method: static tables (options.lua/ex_cmds.lua/auevents.lua) + index.txt sections, cross-checked
       against a headless `nvim -u NONE` introspection run
@@ -190,20 +190,22 @@ upstreams:
     surfaces:
       event:
         source_of_record: 'S: src/nvim/auevents.lua'
-        discovered: 141
+        discovered: 147
         by_status:
-          unclassified: 141
+          unclassified: 147
         classified: 0
-        unclassified: 141
+        unclassified: 147
         verified: 0
+        upstream_gone:
+        - nvim.event.bufmodifiedset
       ex_command:
         source_of_record: 'S: src/nvim/ex_cmds.lua'
-        discovered: 557
+        discovered: 564
         by_status:
-          unclassified: 528
+          unclassified: 535
           intentionally-different: 29
         classified: 29
-        unclassified: 528
+        unclassified: 535
         verified: 0
       key_encoding:
         source_of_record: 'S: src/nvim/tui/input.h'
@@ -223,24 +225,55 @@ upstreams:
         verified: 0
       mode_key:
         source_of_record: 'D: runtime/doc/index.txt'
-        discovered: 708
+        discovered: 738
         by_status:
-          unclassified: 469
+          unclassified: 494
           targeted: 100
-          deferred: 110
-          unsupported: 29
-        classified: 239
-        unclassified: 469
+          deferred: 113
+          unsupported: 31
+        classified: 244
+        unclassified: 494
         verified: 0
         non_enumerable:
         - nvim.key.terminal.__surface__
+        upstream_gone:
+        - nvim.key.cmdline.c_O
+        - nvim.key.cmdline.c_S
+        - nvim.key.cmdline.c_X
+        - nvim.key.cmdline.c_Z
+        - nvim.key.cmdline.c_x40
+        - nvim.key.cmdline.c_x5cx20ax20-x20d
+        - nvim.key.cmdline.c_x5cx20ex20x7bexprx7dx20replacex20thex20command
+        - nvim.key.cmdline.c_x5cx20fx20-x20z
+        - nvim.key.cmdline.c_x5cx20others
+        - nvim.key.insert.Metax20charactersx20x280x80x20tox200xffx2cx20128
+        - nvim.key.insert.Spacex20tox20x27x7ex27
+        - nvim.key.insert.c_F
+        - nvim.key.insert.c_L
+        - nvim.key.insert.c_S
+        - nvim.key.insert.c_x5cx20ax20-x20z
+        - nvim.key.insert.c_x5cx20others
+        - nvim.key.insert.other
+        - nvim.key.normal.c_K
+        - nvim.key.normal.c_Q
+        - nvim.key.normal.c_S
+        - nvim.key.normal.c__
+        - nvim.key.normal.c_x40
+        - nvim.key.normal.c_x5bx20Esc
+        - nvim.key.normal.c_x5cx20ax20-x20z
+        - nvim.key.normal.c_x5cx20others
+        - nvim.key.normal.g.gMiddleMouse
+        - nvim.key.normal.g.gQ
+        - nvim.key.normal.qx3a
+        - nvim.key.normal.window.c_Wx20c_G
+        - nvim.key.normal.x5c
       option:
         source_of_record: 'R: nvim_get_all_options_info() (S: src/nvim/options.lua)'
-        discovered: 374
+        discovered: 379
         by_status:
-          unclassified: 374
+          unclassified: 379
         classified: 0
-        unclassified: 374
+        unclassified: 379
         verified: 0
       term_mode:
         source_of_record: 'S: src/nvim/tui/tui_defs.h'
@@ -253,11 +286,11 @@ upstreams:
         unclassified: 0
         verified: 0
     totals:
-      discovered: 1800
-      classified: 288
-      unclassified: 1512
+      discovered: 1848
+      classified: 293
+      unclassified: 1555
       verified: 0
-      classification_pct: 16.0
+      classification_pct: 15.9
       verification_pct: 0.0
     discovery:
       scope_enumerated: complete
@@ -293,7 +326,7 @@ oracles:
     status: usable-with-hazard
     hazards: 2
 behavioral:
-  fixtures: 5625
+  fixtures: 5808
   verified_items: 0
   note: 'Differential fixtures live at tests/parity/vim/fixtures/ against the nvim oracle (tools/parity/oracle.py;
     `--selftest` gates the corpus — three prior harnesses corrupted their own first observation). verified/divergent

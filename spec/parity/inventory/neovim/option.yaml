@@ -7,8 +7,8 @@ version: 1
 generated: true
 generator: tools/parity/extract_neovim.py
 upstream: neovim
-revision: 96097f57c767ade032da024a1be55686e8c4badd
-version_label: v0.12.7
+revision: 16d7f0183c8213197910de9c444f7e918d30cf30
+version_label: v0.13.0
 surface: option
 source_of_record: 'R: nvim_get_all_options_info() (S: src/nvim/options.lua)'
 items:
@@ -500,7 +500,7 @@ items:
   surface: option
   option: cmdheight
   type: number
-  scope: global
+  scope: tab
   abbreviation: ch
   default: 1
   attestation:
@@ -1271,6 +1271,17 @@ items:
   - R
   - S
   status: unclassified
+- id: nvim.opt.follow
+  surface: option
+  option: follow
+  type: boolean
+  scope: buf
+  abbreviation: null
+  default: false
+  attestation:
+  - R
+  - S
+  status: unclassified
 - id: nvim.opt.formatexpr
   surface: option
   option: formatexpr
@@ -1431,7 +1442,7 @@ items:
   type: string
   scope: global
   abbreviation: hf
-  default: /opt/homebrew/Cellar/neovim/0.12.7/share/nvim/runtime/doc/help.txt
+  default: /Users/hawk/.cache/ruse-dev/parity/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime/doc/help.txt
   attestation:
   - R
   - S
@@ -2338,13 +2349,24 @@ items:
   - R
   - S
   status: unclassified
+- id: nvim.opt.packlockfile
+  surface: option
+  option: packlockfile
+  type: string
+  scope: global
+  abbreviation: plf
+  default: /Users/hawk/.config/nvim/nvim-pack-lock.json
+  attestation:
+  - R
+  - S
+  status: unclassified
 - id: nvim.opt.packpath
   surface: option
   option: packpath
   type: string
   scope: global
   abbreviation: pp
-  default: /Users/hawk/.config/nvim,/opt/homebrew/etc/xdg/nvim,/etc/xdg/nvim,/Users/hawk/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site,/opt/homebrew/Cellar/neovim/0.12.7/share/nvim/runtime,/opt/homebrew/Cellar/neovim/0.12.7/lib/nvim,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site/after,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,/Users/hawk/.local/share/nvim/site/after,/etc/xdg/nvim/after,/opt/homebrew/etc/xdg/nvim/after,/Users/hawk/.config/nvim/after
+  default: /Users/hawk/.config/nvim,/etc/xdg/nvim,/Users/hawk/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site,/Users/hawk/.cache/ruse-dev/parity/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime,/Users/hawk/.cache/ruse-dev/parity/nvim-v0.13.0/nvim-macos-arm64/lib/nvim,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site/after,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,/Users/hawk/.local/share/nvim/site/after,/etc/xdg/nvim/after,/Users/hawk/.config/nvim/after
   attestation:
   - R
   - S
@@ -2433,6 +2455,17 @@ items:
   scope: global
   abbreviation: pvh
   default: 12
+  attestation:
+  - R
+  - S
+  status: unclassified
+- id: nvim.opt.previewpopup
+  surface: option
+  option: previewpopup
+  type: string
+  scope: global
+  abbreviation: pvp
+  default: ''
   attestation:
   - R
   - S
@@ -2674,7 +2707,7 @@ items:
   type: string
   scope: global
   abbreviation: ruf
-  default: ''
+  default: '%18(%l,%c%V%= %P%)%<'
   attestation:
   - R
   - S
@@ -2685,7 +2718,7 @@ items:
   type: string
   scope: global
   abbreviation: rtp
-  default: /Users/hawk/.config/nvim,/opt/homebrew/etc/xdg/nvim,/etc/xdg/nvim,/Users/hawk/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site,/opt/homebrew/Cellar/neovim/0.12.7/share/nvim/runtime,/opt/homebrew/Cellar/neovim/0.12.7/lib/nvim,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site/after,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,/Users/hawk/.local/share/nvim/site/after,/etc/xdg/nvim/after,/opt/homebrew/etc/xdg/nvim/after,/Users/hawk/.config/nvim/after
+  default: /Users/hawk/.config/nvim,/etc/xdg/nvim,/Users/hawk/.local/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site,/Users/hawk/.cache/ruse-dev/parity/nvim-v0.13.0/nvim-macos-arm64/share/nvim/runtime,/Users/hawk/.cache/ruse-dev/parity/nvim-v0.13.0/nvim-macos-arm64/lib/nvim,/Applications/Ghostty.app/Contents/Resources/ghostty/../nvim/site/after,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,/Users/hawk/.local/share/nvim/site/after,/etc/xdg/nvim/after,/Users/hawk/.config/nvim/after
   attestation:
   - R
   - S
@@ -2740,6 +2773,17 @@ items:
   type: number
   scope: win
   abbreviation: so
+  default: 0
+  attestation:
+  - R
+  - S
+  status: unclassified
+- id: nvim.opt.scrolloffpad
+  surface: option
+  option: scrolloffpad
+  type: number
+  scope: win
+  abbreviation: sop
   default: 0
   attestation:
   - R
@@ -3257,12 +3301,11 @@ items:
   type: string
   scope: win
   abbreviation: stl
-  default: '%<%f %h%w%m%r %{% v:lua.require(''vim._core.util'').term_exitcode() %}%=%{% luaeval(''(package.loaded[''''vim.ui'''']
-    and vim.api.nvim_get_current_win() == tonumber(vim.g.actual_curwin or -1) and vim.ui.progress_status()) or '''''''' '')%}%{%
-    &showcmdloc == ''statusline'' ? ''%-10.S '' : '''' %}%{% exists(''b:keymap_name'') ? ''<''..b:keymap_name..''> '' : ''''
-    %}%{% &busy > 0 ? ''◐ '' : '''' %}%{% luaeval(''(package.loaded[''''vim.diagnostic''''] and next(vim.diagnostic.count())
-    and vim.diagnostic.status() .. '''' '''') or '''''''' '') %}%{% &ruler ? ( &rulerformat == '''' ? ''%-14.(%l,%c%V%) %P''
-    : &rulerformat ) : '''' %}'
+  default: '%(%#(%#StatusLineRemote# @%.30(%{ v:lua.require(''vim._core.util'').remote_host() }%<%) %#) %)%<%f%( %h%w%m%r%{
+    v:lua.require(''vim._core.util'').term_exitcode() }%)%= %(%-10S %)%{ &busy > 0 ? ''◐ '' : '''' }%(%{ luaeval(''(package.loaded[''''vim.ui'''']
+    and vim.api.nvim_get_current_win() == tonumber(vim.g.actual_curwin or -1) and vim.ui.progress_status()) or '''''''' '')}
+    %)%{% luaeval(''(package.loaded[''''vim.diagnostic''''] and next(vim.diagnostic.count(0)) and vim.diagnostic.status()
+    .. '''' '''') or '''''''' '') %}%(%k %)%{% &ruler ? &rulerformat : '''' %}'
   attestation:
   - R
   - S
@@ -3493,7 +3536,7 @@ items:
   type: string
   scope: global
   abbreviation: tpf
-  default: BS,HT,ESC,DEL
+  default: BS,ESC,DEL
   attestation:
   - R
   - S
@@ -4044,6 +4087,17 @@ items:
   scope: global
   abbreviation: wmw
   default: 1
+  attestation:
+  - R
+  - S
+  status: unclassified
+- id: nvim.opt.winpinned
+  surface: option
+  option: winpinned
+  type: boolean
+  scope: win
+  abbreviation: wp
+  default: false
   attestation:
   - R
   - S

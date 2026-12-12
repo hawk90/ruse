@@ -3217,7 +3217,7 @@ mod tests {
     }
 
     /// #948: a goto is a jump, as nvim's `vim.lsp.buf.definition` is (its `:cfirst` sets the pcmark; an
-    /// ad-hoc probe of nvim 0.13.0, the pinned oracle being v0.12.7: from `a.txt:1:1` to `a.txt:3:2`,
+    /// ad-hoc probe of nvim 0.13.0, now the pinned oracle: from `a.txt:1:1` to `a.txt:3:2`,
     /// `CTRL-O` returns and `CTRL-I` goes forward again). In the same file the cursor it leaves goes on the
     /// jumplist and the trace records the jump; to another file the entry goes on the requesting View's
     /// jumplist, recorded as a jump to the cursor itself, so the way back is `CTRL-^` then `CTRL-O`

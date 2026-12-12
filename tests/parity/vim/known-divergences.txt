@@ -35,8 +35,6 @@ cm_insert_typed_run # #1622: oracle typeahead batching (interactive nvim puts '.
 # #1618: a confirmed `:s///c`. The text and the change marks verify; the cursor differs. nvim's do_sub leaves the
 # cursor at column 0 of the line of the last match it prompted for (where `q` was typed, or the last match in the
 # range); ruse puts it on the first non-blank of the last ACCEPTED substitution's line, as for a plain `:s`.
-vb_forced_d_undo # #1632: a forced-blockwise operator (d<C-v>j) leaves '< '> on the block and visualmode() empty in nvim (do_pending_operator's temporary Visual sets b_visual); ruse leaves '< '> unset. Not an undo difference: '. after u/CTRL-R matches
-vb_forced_d_redo # #1632: a forced-blockwise operator (d<C-v>j) leaves '< '> on the block and visualmode() empty in nvim (do_pending_operator's temporary Visual sets b_visual); ruse leaves '< '> unset. Not an undo difference: '. after u/CTRL-R matches
 
 # #1269: display-width leftovers ruse does not match yet (split out of #1269).
 i1269_block_A_cut_invalid # #1641: blockwise A whose edge cuts <ff>: nvim's op_insert copies the cut byte with the typed text into the rows below; ruse copies only the typed text (as for a split char, #1149)
@@ -56,14 +54,13 @@ i1631_o_undo # #1658: nvim's `o` saves the gap below its line (u_save(lnum, lnum
 i1631_o_redo # #1658: nvim's `o` saves the gap below its line (u_save(lnum, lnum + 1), an entry of no lines), so '[ (and '. after u) are on the opened line; ruse's `o` inserts its newline at the end of the line above and makes the entry over that line. The <CR> part verifies (i1631_O_cr_redo, i1631_A_cr_redo)
 i1631_o_cr_undo # #1658: nvim's `o` saves the gap below its line (u_save(lnum, lnum + 1), an entry of no lines), so '[ (and '. after u) are on the opened line; ruse's `o` inserts its newline at the end of the line above and makes the entry over that line. The <CR> part verifies (i1631_O_cr_redo, i1631_A_cr_redo)
 i1631_o_cr_redo # #1658: nvim's `o` saves the gap below its line (u_save(lnum, lnum + 1), an entry of no lines), so '[ (and '. after u) are on the opened line; ruse's `o` inserts its newline at the end of the line above and makes the entry over that line. The <CR> part verifies (i1631_O_cr_redo, i1631_A_cr_redo)
-i1631_A_cr_bs_redo # #1659: '] after CTRL-R of an Insert whose <BS> joined the line its <CR> opened: nvim leaves it on line 1, ruse on line 2 (not yet traced); the same keys after `li` (i1631_cr_bs_redo) verify, and '. and the cursor verify
+i1631_A_cr_bs_redo # #1659: '] after CTRL-R of an Insert whose <BS> joined the line its <CR> opened: nvim leaves it on line 1, ruse on line 2 (not yet traced); the same keys after `li` (i1631_cr_bs_redo) verify, and '. verifies; since nvim 0.13 the cursor after the redo differs too (#2332, undo restores the cursor)
 
 # #1614: a Visual put's '< '> verify; the change marks after its undo differ.
 v_put_marks_line_line_undo # #1654: '] after undoing a linewise Visual put of a line over a line: nvim puts it on the line below the restored one ([3,0]), as its delete and put are separate undo entries; ruse's one replacing edit trims the unchanged line ends, so its undo marks only the restored line ([2,0]); '< '> verify
 
 # #1613: fixtures for '] on a multibyte char that observe other marks; '[ '] verify.
 i1613_gp_char_wide # #1665: '. after a charwise gp at a line's end: nvim leaves it at the put's start (col 8), ruse on the cursor gp left past the line's end (col 11)
-i1613_ygn_wide # #1665: '< '> and visualmode() after ygn: nvim's gn selects the match in Visual mode, so the yank leaves the Visual marks; ruse's gn yank sets none
 
 # #609 slice 1b: a :s///c loop started by :g ends the :g and drops the line's rest (parent behaviour kept).
 i609_global_confirm_rest_yy # #1978: nvim prompts for every :g match and runs the payload's rest after each (bx b); ruse's :g stops at the first confirm loop and keeps no rest (bx b ax z)
@@ -72,3 +69,147 @@ i609_iput_expr_escaped_bar # #609: :iput is not implemented yet (RFC-0033 slice 
 # #2187: `:bd`/`:bunload` then `:b1`; nvim keeps the buffer number and reloads the file, ruse has no unloaded state yet.
 i2187_bd_then_b # #2320: `:bd` wipes the buffer in ruse, so `:b1` fails with E86 and the text is the empty buffer; nvim unloads it, keeps buffer 1 and `:b1` reads the file again
 i2187_bunload_then_b # #2320: ruse has no `:bunload` (E492); nvim unloads the buffer and `:b1` reads the file again
+
+# #2332: the nvim v0.13.0 repin (D-087). Each changed behaviour was judged and adopted; these fixtures
+# changed expectation with it and ruse follows them in #2332's per-group work. Grouped as in #2332.
+# Undo restores the cursor to where it was (52).
+V_bang_filter_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+bang_filter_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+bang_filter_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+bang_filter_undo_col # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+bang_filter_undo_mid # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+ex_filter_all_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+ex_filter_all_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+ex_filter_range_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+g_normal_one_undo_step # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+gex_reverse_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+i1303_d_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+i1595_dollar_gUgk_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+i1631_A_count_cr_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+i1631_A_cr_first_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+i1631_A_cr_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+i1631_A_cr_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+i1631_A_dot_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+i1631_A_two_cr_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+i726_cw_first_key_then_text_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+normal_range_undo_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+redo_cursor_db # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+redo_follows_visited_branch_twice # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_V_U_from_below # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_V_d_anchor_column # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_V_d_from_below # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_V_shift # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_V_shift_from_below # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_X # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_append_eol # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_block_d # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_d0 # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_d_brace # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_db # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_dk # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_dk_last_line # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_ex_delete # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_ex_delete_first # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_ex_delete_keeps_column # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_ex_substitute_far # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_ex_substitute_range # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_multiline_append_far # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+undo_cursor_shift_up # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+utm_g_m0 # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+utm_g_m0_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+utm_g_m_end # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+utm_g_t_end # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+utm_t0_third # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+utm_t_col # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+utm_t_count # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+utm_t_end # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+utm_t_range_end # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+vb_A_redo_three # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+# Visual-repeat is semantic, not fixed-size (48).
+block_I_dot_count_ignored # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+block_I_dot_eof_clamp # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+cm_shift_visual_line_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+dot_visual_count_ignored # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+dot_visual_line_count_ignored # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+gn_visual_dot_after_d # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1304_dot_block # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1304_dot_gv # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1304_dot_x_lines # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_VP_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_Vjp_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_Vp_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_char_reg_line_sel_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_ctrlv_P_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_ctrlv_p_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_dot_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_line_reg_char_sel_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_named_reg_P_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_named_reg_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_v3p_count_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_v3p_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_vP_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_viwp_w_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_vlp_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+i1573_vp_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+v_D_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+v_J_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+v_put_marks_char_char_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+v_shift_dot_same_lines # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vb_I_cr_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vb_mk_I_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vb_mk_c_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vb_shift_left_noop_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vb_shift_right_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vb_shift_right_dot_count # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vput_char_sel_dot_repeats_the_delete # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vput_emptied_char_sel_undo_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vput_empty_last_line_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vput_empty_mid_line_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vput_gp_block_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vput_gp_char_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vput_gp_line_dot # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vrep_tab_block # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vrep_tab_block_r # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vrep_tab_charwise # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vrep_wide_block # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vrep_wide_block_U # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+vrep_wide_charwise # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
+# Insert-repeat replays the whole Insert session, cursor moves included (6).
+i_ctrl_g_U_down_still_jumps # #2332: nvim 0.13 `.` replays the cursor moves typed in Insert mode (<Left>, <Right>, <S-Right>, CTRL-G j/U); ruse repeats only the text after the last move, as 0.12
+i_ctrl_g_U_only_next # #2332: nvim 0.13 `.` replays the cursor moves typed in Insert mode (<Left>, <Right>, <S-Right>, CTRL-G j/U); ruse repeats only the text after the last move, as 0.12
+i_ctrl_g_j_dot # #2332: nvim 0.13 `.` replays the cursor moves typed in Insert mode (<Left>, <Right>, <S-Right>, CTRL-G j/U); ruse repeats only the text after the last move, as 0.12
+i_right_dot_repeats_tail # #2332: nvim 0.13 `.` replays the cursor moves typed in Insert mode (<Left>, <Right>, <S-Right>, CTRL-G j/U); ruse repeats only the text after the last move, as 0.12
+i_s_right_dot # #2332: nvim 0.13 `.` replays the cursor moves typed in Insert mode (<Left>, <Right>, <S-Right>, CTRL-G j/U); ruse repeats only the text after the last move, as 0.12
+r727_left_dot # #2332: nvim 0.13 `.` replays the cursor moves typed in Insert mode (<Left>, <Right>, <S-Right>, CTRL-G j/U); ruse repeats only the text after the last move, as 0.12
+# "# cannot be yanked or deleted into (E353 / E488) (8).
+exa_register_hash_count # #2332: nvim 0.13 refuses `"#` (and `:d #`, `:y #`) as a yank/delete target; ruse still writes the register as 0.12
+exa_register_hash_d # #2332: nvim 0.13 refuses `"#` (and `:d #`, `:y #`) as a yank/delete target; ruse still writes the register as 0.12
+exa_register_hash_replaces_0 # #2332: nvim 0.13 refuses `"#` (and `:d #`, `:y #`) as a yank/delete target; ruse still writes the register as 0.12
+exa_register_hash_y # #2332: nvim 0.13 refuses `"#` (and `:d #`, `:y #`) as a yank/delete target; ruse still writes the register as 0.12
+exa_register_hash_y_count # #2332: nvim 0.13 refuses `"#` (and `:d #`, `:y #`) as a yank/delete target; ruse still writes the register as 0.12
+gex_d_hash # #2332: nvim 0.13 refuses `"#` (and `:d #`, `:y #`) as a yank/delete target; ruse still writes the register as 0.12
+rg_hash_dd # #2332: nvim 0.13 refuses `"#` (and `:d #`, `:y #`) as a yank/delete target; ruse still writes the register as 0.12
+rg_hash_yy_writes_reg0 # #2332: nvim 0.13 refuses `"#` (and `:d #`, `:y #`) as a yank/delete target; ruse still writes the register as 0.12
+# 'wildmode' gains noinsert; list:full completion changed (7).
+wim_613_list_full_right # #2332: nvim 0.13's 'wildmode' values (noinsert) and list:full completion; ruse completes as 0.12
+wim_613_list_full_tab1 # #2332: nvim 0.13's 'wildmode' values (noinsert) and list:full completion; ruse completes as 0.12
+wim_613_list_full_tab2 # #2332: nvim 0.13's 'wildmode' values (noinsert) and list:full completion; ruse completes as 0.12
+wim_613_list_full_unique # #2332: nvim 0.13's 'wildmode' values (noinsert) and list:full completion; ruse completes as 0.12
+wim_613_values # #2332: nvim 0.13's 'wildmode' values (noinsert) and list:full completion; ruse completes as 0.12
+wim_613_values_add # #2332: nvim 0.13's 'wildmode' values (noinsert) and list:full completion; ruse completes as 0.12
+wim_613_values_current_first # #2332: nvim 0.13's 'wildmode' values (noinsert) and list:full completion; ruse completes as 0.12
+# '< and '> are unchanged by operators that make a Visual area (cgn, forced blockwise) (1).
+filter_gn # #2332: nvim 0.13 leaves '< '> unset after gn, so `!gn` fails with E20; ruse sets them as 0.12
+# More specific 'vts' option errors (E487 / E475) (2).
+vts_bad_trailing # #2332: nvim 0.13 reports a bad 'vartabstop' with a more specific error; ruse gives 0.12's
+vts_bad_zero # #2332: nvim 0.13 reports a bad 'vartabstop' with a more specific error; ruse gives 0.12's
+# gQ is no longer Ex mode; Ex mode is 1q: or :exmode (2).
+gQ_from_insert_ctrl_o # #2332: nvim 0.13's gQ does not enter Ex mode (adopted: a no-op until multicursor); ruse still enters Ex mode
+gQ_normal_runs_in_normal_mode # #2332: nvim 0.13's gQ does not enter Ex mode (adopted: a no-op until multicursor); ruse still enters Ex mode
+# zz top line (scroll_cursor_halfway) (2).
+i2113_zz_below_wrapped_lines # #2332: nvim 0.13's zz counts wrapped rows and centres the cursor line exactly; ruse keeps 0.12's top line
+i2113_zz_counts_wrapped_rows # #2332: nvim 0.13's zz counts wrapped rows and centres the cursor line exactly; ruse keeps 0.12's top line
+# '] after a filter that empties its range (3).
+i1303_filter_empty # #2332: nvim 0.13 sets valid '[ = '] after a filter that empties its range; ruse keeps 0.12's marks
+i1303_filter_empty_tail # #2332: nvim 0.13 sets valid '[ = '] after a filter that empties its range; ruse keeps 0.12's marks
+i1303_filter_empty_top # #2332: nvim 0.13 sets valid '[ = '] after a filter that empties its range; ruse keeps 0.12's marks

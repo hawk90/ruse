@@ -71,7 +71,7 @@ pub(crate) mod flag {
     pub(crate) const BUFUNL: u32 = 0x10000;
     pub(crate) const ARGOPT: u32 = 0x20000;
     pub(crate) const SBOXOK: u32 = 0x40000;
-    pub(crate) const CMDWIN: u32 = 0x80000;
+    pub(crate) const BUFLOCK_OK: u32 = 0x80000;
     pub(crate) const MODIFY: u32 = 0x100000;
     pub(crate) const FLAGS: u32 = 0x200000;
     pub(crate) const LOCK_OK: u32 = 0x1000000;
@@ -140,11 +140,15 @@ pub(crate) fn resolve(word: &str) -> Option<(CmdId, usize)> {
     } else {
         return None;
     };
-    EX_TABLE[start..]
+    let id = EX_TABLE[start..]
         .iter()
         .position(|d| d.name.starts_with(name))
-        .and_then(|i| u16::try_from(start + i).ok())
-        .map(|i| (CmdId(i), len))
+        .and_then(|i| u16::try_from(start + i).ok())?;
+    // nvim v0.13.0 forces `:ho` unknown: the `:horizontal` modifier needs 3 chars (`ex_docmd.c:3179`).
+    if len == 2 && EX_TABLE[usize::from(id)].name == "horizontal" {
+        return None;
+    }
+    Some((CmdId(id), len))
 }
 
 /// nvim's `one_letter_cmd` for `s`: `s` followed by `c`, `g`, `i`, `I` or `r` is `:substitute` with flags,
@@ -229,6 +233,8 @@ mod tests {
             ("deletep", Some("delete")),
             ("X", None),
             ("def", None),
+            ("ho", None),
+            ("hor", Some("horizontal")),
             ("fmt", None),
             ("writex", None),
         ] {
