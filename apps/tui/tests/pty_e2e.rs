@@ -461,7 +461,13 @@ fn a_failed_wait_reports_time_bytes_status_and_screen() {
     let err = std::thread::spawn(move || ed.wait_for("never drawn"))
         .join()
         .expect_err("the text never appears");
-    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    // A wait on a live child that never draws the text gives up only at the hang guard; half of it
+    // separates "failed at once" from "waited it out" at any load (#2297).
+    assert!(
+        started.elapsed() < support::HANG_GUARD / 2,
+        "the wait on an exited child took {:?}",
+        started.elapsed()
+    );
     let msg = err.downcast_ref::<String>().expect("a formatted message");
     assert!(
         msg.contains("no \"never drawn\" on screen: after "),
@@ -493,7 +499,8 @@ fn no_color_keeps_the_visual_selection_reversed() {
     let selected = |row1: &str| {
         row1.chars().take(12).all(|c| c == 'R') && !row1.chars().skip(12).any(|c| c == 'R')
     };
-    support::wait_until(std::time::Duration::from_secs(10), || {
+    // Bounded by the hang guard: a 10 s bound expired under load with nothing yet drawn (#2297).
+    support::wait_until(support::HANG_GUARD, || {
         selected(&reverse_on_row1(&ed.screen_bytes()[mark..]))
     });
     let all = ed.screen_bytes();

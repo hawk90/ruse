@@ -9,16 +9,10 @@ mod support;
 
 use std::path::Path;
 use std::time::{Duration, Instant};
-use support::{Editor, Scratch};
+use support::{Editor, Scratch, HANG_GUARD};
 
 /// `CTRL-\ CTRL-N` in the legacy key encoding (0x1c 0x0e).
 const TO_NORMAL: &str = "\u{1c}\u{e}";
-
-/// How long a wait in this file runs before it calls the run hung (#2136). A liveness bound, not a latency
-/// check: what each wait asserts is a screen state, a reply or a file's bytes, and none of them is met by
-/// time passing, so the bound only has to be long enough that no load reaches it. The harness's own 10 s
-/// and 5 s bounds failed runs at load 130-270 on 12 CPUs (a shell that had not drawn its prompt yet).
-const HANG_GUARD: Duration = Duration::from_secs(60);
 
 /// Wait (up to [`HANG_GUARD`]) until the screen ([`Editor::rows`]) satisfies `ok`, and return it; fail with
 /// `what` and the screen.
@@ -307,6 +301,8 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     // The window follows the cursor, so `102` is never drawn: ask `:.=` until the drop has moved the
     // cursor up 3 lines, rather than sleeping past the shell's `sleep 2`.
     let want = (found - 3).to_string();
+    // The 500 ms is only how long one ask waits before asking again, not a gate: a late answer is
+    // re-asked, and only the hang guard fails the test (#2297).
     let moved = support::wait_until(HANG_GUARD, || {
         ed.send(b":.=\r");
         support::wait_until(Duration::from_millis(500), || {
