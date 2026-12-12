@@ -1801,13 +1801,13 @@ related:
   D-080, D-082, RFC-0038, RFC-0039, RFC-0003, F-008, F-017, DEP-WATCH, CAP-WATCHER, XPLAT-005, PERSIST-001, INV-SCHED-1,
   INV-FAIL-BOUNDED, INV-CAP-DEGRADE, ID-003, #1012, #1496, #668, #2204, #2217, #2219, #2220, #2225.
 
-## D-085 — Incremental didChange: diff the last-sent text, queue ranged changes to a cap, build any full text off the loop · open
+## D-085 — Incremental didChange: diff the last-sent text, queue ranged changes to a cap, build any full text off the loop · decided (design)
 - **Context:** #1020. Each revision of the focused buffer goes to its server as the whole text, built and
   serialized on the main loop (`sync_poll.rs:323`, `protocol.rs:133`). A one-character edit costs a
   2,159,629-byte frame and 2.0-4.6 ms on 2 MiB, and a 103 MB frame and 107-354 ms on 100 MB (measured under
   load, RFC-0044 § Premise); `sample` showed it on every key of `pty_lsp_writes` (#2070). The server's
   `textDocumentSync` is not read. D-080 Q6 gave #1020 its own design and ruled out the journal's change log.
-- **Proposed (RFC-0044 revision 7, open):**
+- **Decision (RFC-0044 revision 7):**
   - **Source:**
     - Keep the last-sent server view per (document, client): the frame's `DocumentSnapshot` (an `Arc`; the
       render pass already takes it) and its `'endofline'` flag.
@@ -1815,7 +1815,7 @@ related:
       compare (0.07-0.09 ms at 2 MiB, about 5 ms at 100 MB).
     - Slice 2 bounds the compare with a core dirty-span hint, about 1 µs. The hint is a bounded ring of
       per-revision `(lo, suf)` bounds, recorded in O(1) per edit; it records no edits and carries no
-      positions. Proposed: D-080's trigger does not fire; the maintainer is to confirm.
+      positions. D-080's trigger does not fire (confirmed by the maintainer at acceptance).
   - **Writer (amends D-079's "LSP out 32 MiB with `didChange` coalescing"):**
     - Ranged changes queue in order, up to `min(full view, 1 MiB)` per document open generation. A queued
       `didClose` or `didOpen` ends merging into earlier items. The cap is fixed, not scaled with the 32 MiB
@@ -1888,13 +1888,16 @@ related:
     test.
 - **Decided questions:** Q1-Q4 are maintainer decisions of 2026-12-12: Q1 keep syncing None/absent servers;
   Q2 full text when the inserted bytes are at least half the new view (a deletion goes ranged); Q3 the
-  environment variable; Q4 the fixed cap. D-085 waits only on acceptance.
-- **Rollout:** slice 1 #1020 (v0.2.14); slice 2 the 1D hint; slice 3 `positionEncoding` (issues filed at
-  acceptance).
+  environment variable; Q4 the fixed cap.
+- **Accepted by the maintainer 2026-12-12.**
+- **Rollout:** slice 1 #1020 (v0.2.14); slice 2 the 1D hint #2307 (v0.3.0); slice 3 `positionEncoding`
+  #2308 (v0.3.0). Filed alongside: #2309 (requests sent before `initialize` answers).
+- **Amends:** D-079's "LSP out 32 MiB with `didChange` coalescing": ranged changes queue to a per-document
+  cap, past which one deferred full item replaces them; orphaned pinned bytes count in the refusal tally.
 - **Re-evaluate if:** D-083's blocks land (compare blocks by pointer) or its slice 6 gives an edit source;
   D-080 adopts rebase-through-edits; a server misbehaves under ranged sync; #1021's debounce, #963's restart
   or a remote LSP changes where or for which client changes are built; a real server misbehaves because ruse
   syncs a document it declared None or absent for (errors shown to the user, wasted CPU on huge files).
-- Refs: [RFC-0044](../docs/rfc/proposed/RFC-0044-incremental-didchange.md), D-079, D-080, D-083, D-039,
+- Refs: [RFC-0044](../docs/rfc/accepted/RFC-0044-incremental-didchange.md), D-079, D-080, D-083, D-039,
   D-058, RFC-0038, RFC-0039, RFC-0042, F-014, INV-FAIL-BOUNDED, INV-QUERY-SNAPSHOT, INV-TRUST-1, #1020, #783,
-  #1015, #1021, #911, #963, #2070.
+  #1015, #1021, #911, #963, #2070, #2307, #2308, #2309.

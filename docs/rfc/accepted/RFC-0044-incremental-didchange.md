@@ -16,9 +16,9 @@ summary: >
   old and the new text;
   (5) the lifetime of the held text.
   It also adds a kill-switch and a stalled-server and differential test. Revision 7, after five independent
-  reviews.
+  reviews. Accepted 2026-12-12 by the maintainer (D-085).
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../design/lsp.md
   - ../../design/scheduler.md
@@ -37,18 +37,19 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed; D-085 is open, with Q1-Q4 decided by the maintainer (2026-12-12). Revision 7, after
-  five independent reviews and the maintainer's user-first direction
+- **Status:** accepted: D-085 decided (design). Accepted 2026-12-12 by the maintainer, with Q1-Q4 decided by
+  the maintainer. Revision 7, after five independent reviews and the maintainer's user-first direction
   ([§ Changes since review](#changes-since-review)).
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-12
-- **Decision link:** [D-085](../../../spec/DECISIONS.md) (open). It amends D-079's "LSP out 32 MiB with
+- **Decision link:** [D-085](../../../spec/DECISIONS.md) (decided (design)). It amends D-079's "LSP out 32 MiB with
   `didChange` coalescing" line. It answers D-080 Q6 ("#1020 gets its own design") without firing D-080's
   "#1020's own design adds an edit history" trigger (§ Options 1D argues why).
 - **Issues:**
   - Closes #1020.
   - Touches #783, #1021, #1015, #911 and #963.
-  - Files two follow-ups at acceptance: the 1D hint and `positionEncoding` negotiation.
+  - Follow-ups filed at acceptance: #2307 (slice 2, the 1D hint), #2308 (slice 3, `positionEncoding`
+    negotiation) and #2309 (requests sent before `initialize` answers).
 
 ## Summary
 
@@ -244,7 +245,7 @@ the latest text.
     under 1 µs at both sizes.
   - Memory: about 1.5 KiB per Document.
 - *Reversible:* yes. It is a plain-data core API (D-039 allows it). A works without it.
-- *D-080 (proposed; maintainer to confirm):* its trigger does not fire. The trigger is about an edit history to "rebase through edits". The
+- *D-080 (confirmed by the maintainer at acceptance, 2026-12-12):* its trigger does not fire. The trigger is about an edit history to "rebase through edits". The
   hint records no edits and cannot carry a position; it only bounds where text may have changed. It does give,
   in O(k), the same prefix/suffix span D-080's `Rebase` computes by diff, so a later `Rebase` consumer could
   read it. That is a reuse the maintainer should confirm, not a dependency.
@@ -701,9 +702,15 @@ because the revision matches. Tests are the first line of defence; two runtime o
   - *Count trigger (maintainer decision, 2026-12-12; no timer):* once `ranged_since_full` reaches N = 500,
     the heal fires at the next sync of the document or before the next request is sent to that server for
     that document, whichever comes first. In both cases the full text is built off the loop.
-    - *Why this point:* a diverged copy harms the user only through a server reply: completion, format,
-      rename, code action or diagnostics. Every such request now goes out after the heal, through the same
-      lock and generation rules, so its positions are computed on healed text.
+    - *What the pre-request heal sends:* `sent.snap` again, as full text at the next version. That is the text
+      the server already should hold, so `last_rev`, the request's base revision, stays correct. `lsp_docs`'
+      version bumps, because `version_matches` reads it.
+    - *The gate:* the pre-request heal obeys R1 step 1. Nothing is sent while the client is not ready or not
+      answering.
+    - *Why this point:* a diverged copy harms the user through replies to requests (completion, format,
+      rename, code action) and through pushed `publishDiagnostics`. Every request now goes out after the
+      heal, through the same lock and generation rules, so its positions are computed on healed text.
+      Diagnostics are not requested; they heal at the next sync, which is the next edit.
     - ruse has no idle pass: after a key's pass the loop blocks with no timer, and `wake_ms` covers only the
       exit grace. Adding a timer would buy nothing the request trigger does not.
   - *Why N = 500:* one full send per 500 ranged ones adds about 4.3 KiB per key at 2 MiB. That is about 0.2 %
@@ -833,12 +840,12 @@ complementary: a debounced sync diffs across several revisions and sends one cha
 | # | Issue | Milestone | Content | Spec and doc updates | Closes / touches |
 | --- | --- | --- | --- | --- | --- |
 | 1 | #1020 | v0.2.14 | R1-R5 and R7: sync kind read; `sent` per (document, client) with the unfocused drop; sync keyed on (revision, eol); A with 4b snapping; writer 2c with deferred full items (including `didOpen`); 2b-ii; the debug self-check and the in-session heal; kill-switch; counters; all R4 tests; acceptance includes a smoke run against at least rust-analyzer | `spec/PRD.yaml:1079` (F-014 "full-document didChange"); `lsp.md:58-63` (coalescing), `:142` (session sync), `:202` (slice list), `:301` (Later); `health-check.md` (counters, kill-switch WARN); `scheduler.md` (the LSP out-lane rule); D-079 amendment line | closes #1020; touches #783 (its `didClose` drops `sent`, its unfocused sync replaces the drop), #1015, #911, #963 (a restart drops the client's entries) |
-| 2 | to file at acceptance | v0.2.14 or next | 1D: the core's per-revision bounds ring and fold API, read by R2 | `query-and-snapshot.md` (the hint), D-085 rollout | — |
-| 3 | to file at acceptance | next milestone | `general.positionEncodings` negotiation; every mapping parameterized; both encodings under test | `lsp.md`, F-014 | — |
+| 2 | #2307 | v0.3.0 | 1D: the core's per-revision bounds ring and fold API, read by R2 | `query-and-snapshot.md` (the hint), D-085 rollout | — |
+| 3 | #2308 | v0.3.0 | `general.positionEncodings` negotiation; every mapping parameterized; both encodings under test | `lsp.md`, F-014 | — |
 
 #1021 (debounce) is independent. Whichever of #1021 and slice 1 lands second adapts to the held `sent`.
-Filed at acceptance besides the slices: requests sent before `initialize` answers bypass the pending list
-(`client.rs:173`), a pre-existing protocol violation.
+Filed at acceptance besides the slices: #2309, requests sent before `initialize` answers bypass the pending
+list (`client.rs:173`), a pre-existing protocol violation.
 
 ## Open questions
 
@@ -865,7 +872,7 @@ Filed at acceptance besides the slices: requests sent before `initialize` answer
    text of 1 MiB or less costs about the same to send. Revisit only if the counters show `queued_cap` in
    practice.
 
-All four are decided; D-085 waits only on acceptance.
+All four are decided; D-085 was accepted on 2026-12-12.
 
 ## Changes since review
 

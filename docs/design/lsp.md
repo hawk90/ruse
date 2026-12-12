@@ -312,7 +312,7 @@ version and is not checked, as in nvim.
 - **Later:** snippet slice 2 (tabstop navigation);
   a docs side-panel; signature help; trigger-character auto-popup; a
   source-preview line in the references picker; a floating name-input prompt + resource-op renames; a jumplist
-  for `<C-o>` back-navigation; merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` (proposed: [RFC-0044](../rfc/proposed/RFC-0044-incremental-didchange.md), D-085); remote (C-AGENT); `C-SCHEDULER`.
+  for `<C-o>` back-navigation; merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` (accepted: [RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085; slice 1 #1020); remote (C-AGENT); `C-SCHEDULER`.
 
 ## Verification
 
