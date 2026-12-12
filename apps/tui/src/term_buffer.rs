@@ -124,8 +124,8 @@ impl Output {
 
     /// Feed one slice of queued output to the parser: at most [`DRAIN_SLICE`] bytes and at most `max`, the
     /// rest of a chunk kept for the next call. A slice whose sequences write [`SLICE_CELLS`] cells ends
-    /// early, before the next escape sequence ([`ChunkParser::advance_slice`], #2205). A disconnect shows `[Process exited N]` once, as nvim's
-    /// default `TermClose` handler does (#1818), an overlay on the line below the cursor, not grid text
+    /// early, before the next escape sequence ([`ChunkParser::advance_slice`], #2205). A disconnect shows
+    /// `[Process exited N]` once, as nvim's default `TermClose` handler does (#1818), an overlay on the line below the cursor, not grid text
     /// (#1834), with `N` from `exit_code`, and sets `exited`; it is only seen after the backlog, so the last
     /// output lands first. A child that closed its output but has not exited yet gets the notice on a later
     /// call.
@@ -629,16 +629,16 @@ mod tests {
     fn piece() -> impl proptest::strategy::Strategy<Value = &'static [u8]> {
         proptest::sample::select(vec![
             &b"ab"[..],
-            b"[J",
-            b"[1J",
-            b"[4X",
-            b"[3@",
-            b"[2P",
-            b"[3b",
-            b"#8",
-            b"c",
-            b"[?1049h",
-            b"[?1049l",
+            b"\x1b[J",
+            b"\x1b[1J",
+            b"\x1b[4X",
+            b"\x1b[3@",
+            b"\x1b[2P",
+            b"\x1b[3b",
+            b"\x1b#8",
+            b"\x1bc",
+            b"\x1b[?1049h",
+            b"\x1b[?1049l",
             b"y\r\n",
             b"\n",
             "\u{e9}\u{4e00}".as_bytes(),

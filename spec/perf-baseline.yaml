@@ -182,7 +182,10 @@ benches:
     term_scroll/full_screen_10k_lines: "8.31 ms"
     term_scroll/region_10k_lines: "5.27 ms"
     term_scroll/reverse_index_10k: "6.27 ms"
-  term_slice:                       # #1870 (RFC-0038 slice 1) the worst 256-byte PTY slices: one slice of
+  term_slice:                       # PROVISIONAL (#2346): every value below was recorded at load average
+                                    # 200-250 on 12 cores, so `ruse bench --check`'s 2x warn would not see a
+                                    # revert of #2205; re-record them on an idle machine.
+                                    # #1870 (RFC-0038 slice 1) the worst 256-byte PTY slices: one slice of
                                     # one sequence repeated, fed to a full screen of text. The scheduler
                                     # checks its 8 ms per-pass budget between slices, so a pass overshoots
                                     # it by at most one slice. Since #2205 a slice also ends once its
@@ -194,7 +197,7 @@ benches:
                                     # scroll 0.98/1.19 ms, ed_all 3.18/44.0, el_line 0.27/0.40, il_region
                                     # 6.69/22.1, dl_region 7.38/15.6, su 4.44/50.2, sd 2.31/40.0, decaln
                                     # 101/495, rep 0.53/1.03, ris 16.6/35.4, alt_screen 1.29/8.74 ms,
-                                    # sgr_text 43/18 us: a cell-writing slice was 20-42x a scroll slice at
+                                    # sgr_text 43/18 us: a cell-writing slice was 13-42x a scroll slice at
                                     # 100x400, DECALN ~400x. After, each is 0.1-3.5x that run's scroll
                                     # slice. sgr_text (an ESC every 4 bytes, so a piece per 4 bytes) back to
                                     # back at load ~200: after 22/12 us, before 42/23 us, so no cost shows.

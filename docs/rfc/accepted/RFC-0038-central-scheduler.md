@@ -327,7 +327,7 @@ one CPU job (the journal hash). That justifies these numbers and no others:
 | # | Budget | Value | Evidence | Status |
 | --- | --- | --- | --- | --- |
 | B1 | Pass order | due timers → ingest completions and lanes within B2 → paint → wait for one key (or a paste) → handle it → next pass | today's order (`event_loop.rs:107-147`: idle checks, `pre_frame_for` which drains terminals and LSP, paint, `next_key`, `on_key`) with ingest made bounded and shared. **A recorded divergence from scheduler.md §6 step 1**, which drains all ready input before anything else: see below | settled (Q8 decided: one key per pass; since #2184 typed keys already waiting hold the paint up to 8 ms, [§ Amendments](#amendments)) |
-| B2 | Per-pass ingest budget and slice | **8 ms wall time, shared by all lanes**, checked between slices. A PTY slice stays 256 bytes (`DRAIN_SLICE`); an `LspIn` slice is one message. | see "The latency bound" below | settled; today the budget is per terminal |
+| B2 | Per-pass ingest budget and slice | **8 ms wall time, shared by all lanes**, checked between slices. A PTY slice stays 256 bytes (`DRAIN_SLICE`); an `LspIn` slice is one message. Since #2205 a PTY slice also ends on the cells it writes ([§ Amendments](#amendments)). | see "The latency bound" below | settled; today the budget is per terminal |
 | B3 | Wake-up | event-driven; with no lane data and no timer due, the loop blocks (0 wake-ups) | removes `TERM_TICK_MS`/`LSP_TICK_MS` (`frame.rs:701-705`); idle-terminal row in §1 | settled |
 | B4 | Lane bounds | PTY out 64 × 4 KiB, `NeverDrop` (#770); PTY in 64 KiB, `RejectNewest` with the notice (#1805); LSP out 32 MiB, `CoalesceLatest` for full-text `didChange`, else degrade (`writer.rs`); **LSP in: 128 MiB of frame bytes (2 × `MAX_FRAME_BYTES`, counted from each frame's `Content-Length` as the reader queues it), `NeverDrop`** | the first three exist and are tested; the LSP-in bound is a choice, so one maximal frame always fits behind another. The queue holds parsed `serde_json::Value`s, whose heap is a multiple of the frame bytes **[inferred]**, so the real memory bound is that multiple of 128 MiB | settled (Q2 decided: 128 MiB of frame bytes) |
 | B5 | Lane order | round-robin from a cursor that advances one lane per pass; FIFO within a lane | fairness between terminals; determinism (K5) | settled |
@@ -931,10 +931,14 @@ region or SU/SD cost 6-9 times a scroll slice at 50×200 and 13-42 times at 100�
 The grid counts the cells it erases, blanks (a scroll's or IL/DL's row), shifts (ICH/DCH), switches (RIS, the
 alternate screen) or fills with text (DECALN and REP, 16 each, for the allocation); a printable counts nothing,
 since it costs a byte of its own. The slice is fed in pieces that each start at an ESC and checked between
-pieces, so it overshoots by at most one sequence (a screen of cells) plus the C0 controls in that piece. The
-first piece is always fed, so a slice always progresses. 64 Ki cells is one scroll slice at 100×400 (128 rows
-of 400 blanks), so scrolling slices at today's sizes are not cut; this is not revision 2's cut by scrolled
-cells.
+pieces, so it overshoots by at most one sequence plus the C0 controls in that piece. One sequence is at most
+a screen of cells, a floor that grows with the grid (one ED at 200×800 is 160k cells); DECALN writes a screen
+of text cells, counted 16 times each. **The exception is ED 3** (`CSI 3 J`), which frees the whole scrollback
+in one sequence: it counts a screen-width row per scrollback row, so the rest of its slice ends, but its own
+cost is bounded by `'scrollback'`, not by a screen; making it cheap is #2345. The first piece is always fed,
+so a slice always progresses. 64 Ki cells is about one scroll slice at 100×400 (128 rows of 400 blanks,
+51,200 cells), and plain text with its line feeds is never cut (a piece runs from ESC to ESC); this is not
+revision 2's cut by scrolled cells.
 
 **What it guarantees.** VT behaviour is unchanged: where a slice ends changes no cell (the slicing property
 test now also ends slices on a cell bound of 1-300, and a grid test checks ED/EL/IL/DL/SU/SD with wide glyphs

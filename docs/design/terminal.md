@@ -115,7 +115,10 @@ source and the loop multiplexing that renders it. The feature is intentionally s
   slice ends early, before its next escape sequence, once its sequences wrote 64 Ki cells (`SLICE_CELLS`,
   #2205): a scroll writes a row of blanks, but one 4-byte `CSI 2 J` writes the whole screen, so 256 bytes of
   erases, IL/DL, SU/SD, DECALN or RIS cost 13-42 times a scroll slice on a 100×400 grid. The grid counts
-  the cells its bulk operations write; where a slice ends changes no cell (the slicing property). The
+  the cells its bulk operations write (DECALN's and REP's text cells 16 each); where a slice ends changes no
+  cell (the slicing property). A slice overshoots by at most one sequence, a screen of cells (a floor that
+  grows with the grid), except ED 3, which frees the whole scrollback at once: counted, so the rest of its
+  slice ends, but bounded by `'scrollback'` (#2345). The
   scheduler calls it within its shared per-pass budget (below); under the `RUSE_SCHED=tick` kill-switch,
   `drain()` feeds slices within the old per-terminal `DRAIN_BUDGET` (64 KiB or 8 ms a tick) instead.
   The `[Process exited N]` notice (nvim's text, #1818: `N` is the exit code, or 128 plus the signal that

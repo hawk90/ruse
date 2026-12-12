@@ -1475,8 +1475,12 @@ related:
 - **Amended 2026-12-13 (#2205) — the PTY slice; the rest is unchanged.** "A PTY slice stays 256 bytes" now
   reads: at most 256 bytes, and it ends early, before its next escape sequence, once the grid's bulk operations
   (erases, row blanks, ICH/DCH, RIS, the alternate screen; DECALN and REP weighted for their allocation) wrote
-  64 Ki cells (`SLICE_CELLS`). A cell-writing slice cost 6-42 times a scroll slice (bench `term_slice`) and a
-  key waits for up to two slices (#2237). Where a slice ends changes no cell. RFC-0038 § Amendments.
+  64 Ki cells (`SLICE_CELLS`). A cell-writing slice cost 13-42 times a scroll slice at 100×400 (bench
+  `term_slice`, RFC-0038 § Amendments) and a key waits for up to two slices (#2237). A slice overshoots by at
+  most one sequence: a screen of cells, a floor that grows with the grid (DECALN a screen of text cells,
+  weighted 16), except ED 3, which frees the whole scrollback at once, bounded by `'scrollback'` (counted, so
+  the rest of its slice ends; making it cheap is #2345). Where a slice ends changes no cell. RFC-0038
+  § Amendments.
 - **Amended 2026-12-12 (D-085, #1020) — the LSP out lane; the rest is unchanged.** "LSP out 32 MiB with
   `didChange` coalescing" now reads: ranged `didChange` frames of a document generation queue to
   `min(text bytes, 1 MiB)`, past which one deferred full text (serialized by the writer thread) replaces them

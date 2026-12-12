@@ -176,10 +176,10 @@ pub struct Grid {
     /// The `[Process exited N]` notice and the line it overlays, counted from the first row ever kept (the
     /// dropped rows included, so it stays on its line as rows drop off the top) (#1834).
     exit_notice: Option<(u64, String)>,
-    /// Cells the bulk operations wrote, cleared or dropped since the grid began (wrapping): the erases, row
-    /// blanks of a scroll or IL/DL, ICH/DCH, REP, DECALN, RIS and the alternate screen's switches; a cell
-    /// given text (REP, DECALN) counts [`TEXT_CELL`]. A printable is not counted, since it costs a byte of
-    /// its own. [`ChunkParser::advance_slice`] ends a slice on it
+    /// Cells the bulk operations wrote, cleared or dropped since the grid began (wrapping): the erases (ED 3
+    /// a screen-width row per scrollback row), row blanks of a scroll or IL/DL, ICH/DCH, REP, DECALN, RIS and
+    /// the alternate screen's switches; a cell given text (REP, DECALN) counts [`TEXT_CELL`]. A printable is
+    /// not counted, since it costs a byte of its own. [`ChunkParser::advance_slice`] ends a slice on it
     /// (#2205).
     written: usize,
 }
@@ -1492,6 +1492,61 @@ mod tests {
         let mut g = Grid::new(2, 4);
         feed(&mut g, b"ab\x1b[41m\x1b[2J");
         assert_eq!(g.cell(1, 3).map(|(_, s)| s.bg), Some(Color::AnsiValue(1)));
+    }
+
+    /// #2205: what each bulk operation adds to [`Grid::written`] on a 4x6 screen of text (24 cells): the
+    /// cells it erases, blanks, shifts or drops, a text cell (REP, DECALN) counted [`TEXT_CELL`] times, ED 3
+    /// a screen-width row per scrollback row. `setup` is fed first and not counted.
+    #[test]
+    fn each_bulk_operation_counts_the_cells_it_writes() {
+        const TEXT: &[u8] = b"\x1b[1;1Haaaaaa\x1b[2;1Hbbbbbb\x1b[3;1Hcccccc\x1b[4;1Hdddddd";
+        let t = TEXT_CELL;
+        let cases: [(&str, &[u8], &[u8], usize); 20] = [
+            ("ed0", b"\x1b[2;3H", b"\x1b[J", 4 + 2 * 6),
+            ("ed1", b"\x1b[2;3H", b"\x1b[1J", 6 + 3),
+            ("ed2", b"", b"\x1b[2J", 24),
+            // Two rows scrolled off by the two extra lines.
+            ("ed3", b"\x1b[4;1H\n\n", b"\x1b[3J", 2 * 6),
+            ("el0", b"\x1b[1;3H", b"\x1b[K", 4),
+            ("el1", b"\x1b[1;3H", b"\x1b[1K", 3),
+            ("el2", b"\x1b[1;3H", b"\x1b[2K", 6),
+            ("ech", b"\x1b[1;2H", b"\x1b[3X", 3),
+            ("ech_clamped", b"\x1b[1;5H", b"\x1b[99X", 2),
+            ("il", b"\x1b[2;1H", b"\x1b[2L", 2 * 6),
+            ("dl", b"\x1b[2;1H", b"\x1b[M", 6),
+            ("su", b"", b"\x1b[2S", 2 * 6),
+            ("sd", b"", b"\x1b[T", 6),
+            ("ich", b"\x1b[1;3H", b"\x1b[@", 4),
+            ("dch", b"\x1b[1;3H", b"\x1b[2P", 4),
+            ("rep", b"\x1b[1;1Hy", b"\x1b[3b", 3 * t),
+            ("decaln", b"", b"\x1b#8", 24 * t),
+            ("ris", b"", b"\x1bc", 24),
+            ("ris_in_alt", b"\x1b[?1049h", b"\x1bc", 2 * 24),
+            ("alt_enter_leave", b"", b"\x1b[?1049h\x1b[?1049l", 2 * 24),
+        ];
+        for (name, setup, op, want) in cases {
+            let (mut parser, mut g) = (ChunkParser::new(), Grid::new(4, 6));
+            parser.advance(&mut g, TEXT);
+            parser.advance(&mut g, setup);
+            let before = g.cells_written();
+            parser.advance(&mut g, op);
+            assert_eq!(g.cells_written() - before, want, "{name}");
+        }
+        // Printables count nothing.
+        let mut g = Grid::new(4, 6);
+        ChunkParser::new().advance(&mut g, TEXT);
+        assert_eq!(g.cells_written(), 0);
+    }
+
+    /// #2205: a slice ends once `max_cells` or more were written: exactly the bound ends it.
+    #[test]
+    fn a_slice_ends_when_its_cells_reach_the_bound() {
+        let bytes = b"\x1b[2K\x1b[2K\x1b[2K"; // 6 cells each on a 6-column row
+        for (max, fed) in [(12, 8), (13, 12), (6, 4), (1, 4)] {
+            let mut g = Grid::new(4, 6);
+            let n = ChunkParser::new().advance_slice(&mut g, bytes, max);
+            assert_eq!(n, fed, "bound {max}");
+        }
     }
 
     /// #781: `CSI 3 J` erases the scrollback only; `CSI 2 J` erases the screen only.
