@@ -403,13 +403,14 @@ pub(crate) fn sched_lane_opened(kind: &str, dir: &str, policy: &str) {
     tracing::info!(event = "sched.lane.opened", kind, dir, policy);
 }
 
-/// The scheduler dropped a lane and tripped its token, for `reason` (`owner_gone`: its buffer was wiped).
+/// The scheduler dropped a lane and tripped its token, for `reason` (`owner_gone`: its buffer was wiped;
+/// `server_gone`: its language server ended).
 pub(crate) fn sched_lane_closed(kind: &str, dir: &str, reason: &str) {
     tracing::info!(event = "sched.lane.closed", kind, dir, reason);
 }
 
 /// A task in flight was cancelled (RFC-0038): its kind (`lsp textDocument/hover`) and `reason`
-/// (`owner_gone`: its document was wiped).
+/// (`owner_gone`: its document was wiped; `server_gone`: its language server can no longer answer).
 pub(crate) fn sched_task_cancelled(kind: &str, reason: &str) {
     tracing::debug!(event = "sched.task.cancelled", kind, reason);
 }
