@@ -70,61 +70,63 @@ i609_iput_expr_escaped_bar # #609: :iput is not implemented yet (RFC-0033 slice 
 i2187_bd_then_b # #2320: `:bd` wipes the buffer in ruse, so `:b1` fails with E86 and the text is the empty buffer; nvim unloads it, keeps buffer 1 and `:b1` reads the file again
 i2187_bunload_then_b # #2320: ruse has no `:bunload` (E492); nvim unloads the buffer and `:b1` reads the file again
 
-# #2332: the nvim v0.13.0 repin (D-088). Each changed behaviour was judged and adopted; these fixtures
-# changed expectation with it and ruse follows them in #2332's per-group work. Grouped as in #2332.
-# Undo restores the cursor to where it was (52).
-V_bang_filter_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-bang_filter_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-bang_filter_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-bang_filter_undo_col # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-bang_filter_undo_mid # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-ex_filter_all_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-ex_filter_all_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-ex_filter_range_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-g_normal_one_undo_step # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-gex_reverse_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-i1303_d_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-i1595_dollar_gUgk_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-i1631_A_count_cr_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-i1631_A_cr_first_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-i1631_A_cr_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-i1631_A_cr_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-i1631_A_dot_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-i1631_A_two_cr_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-i726_cw_first_key_then_text_undo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-normal_range_undo_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-redo_cursor_db # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-redo_follows_visited_branch_twice # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_V_U_from_below # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_V_d_anchor_column # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_V_d_from_below # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_V_shift # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_V_shift_from_below # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_X # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_append_eol # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_block_d # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_d0 # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_d_brace # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_db # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_dk # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_dk_last_line # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_ex_delete # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_ex_delete_first # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_ex_delete_keeps_column # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_ex_substitute_far # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_ex_substitute_range # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_multiline_append_far # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-undo_cursor_shift_up # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-utm_g_m0 # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-utm_g_m0_redo # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-utm_g_m_end # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-utm_g_t_end # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-utm_t0_third # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-utm_t_col # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-utm_t_count # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-utm_t_end # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-utm_t_range_end # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
-vb_A_redo_three # #2332: nvim 0.13 undo/redo puts the cursor where the change began; ruse still places it as 0.12 did
+# #2332: the nvim v0.13.0 repin (D-088). Each changed behaviour was judged; the adopted ones changed these
+# fixtures' expectations, and ruse follows them in #2332's per-group work. Grouped as in #2332. One entry,
+# filter_gn, is a recorded deviation instead (see its line).
+# Undo restores the cursor to where it was before the change (52 here; D-088 counts 53 because the
+# already-listed i1631_A_cr_bs_redo, #1659, changed too and its line was amended instead).
+V_bang_filter_undo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+bang_filter_redo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+bang_filter_undo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+bang_filter_undo_col # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+bang_filter_undo_mid # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+ex_filter_all_redo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+ex_filter_all_undo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+ex_filter_range_undo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+g_normal_one_undo_step # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+gex_reverse_undo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+i1303_d_undo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+i1595_dollar_gUgk_undo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+i1631_A_count_cr_redo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+i1631_A_cr_first_redo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+i1631_A_cr_redo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+i1631_A_cr_undo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+i1631_A_dot_redo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+i1631_A_two_cr_redo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+i726_cw_first_key_then_text_undo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+normal_range_undo_redo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+redo_cursor_db # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+redo_follows_visited_branch_twice # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_V_U_from_below # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_V_d_anchor_column # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_V_d_from_below # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_V_shift # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_V_shift_from_below # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_X # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_append_eol # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_block_d # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_d0 # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_d_brace # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_db # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_dk # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_dk_last_line # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_ex_delete # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_ex_delete_first # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_ex_delete_keeps_column # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_ex_substitute_far # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_ex_substitute_range # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_multiline_append_far # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+undo_cursor_shift_up # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+utm_g_m0 # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+utm_g_m0_redo # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+utm_g_m_end # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+utm_g_t_end # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+utm_t0_third # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+utm_t_col # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+utm_t_count # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+utm_t_end # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+utm_t_range_end # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
+vb_A_redo_three # #2332: nvim 0.13 undo/redo puts the cursor back where it was before the change; ruse, as 0.12, puts it at the start of the change
 # Visual-repeat is semantic, not fixed-size (48).
 block_I_dot_count_ignored # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
 block_I_dot_eof_clamp # #2332: nvim 0.13 `.` after a Visual operator repeats it over the same kind of area re-made at the cursor (its own extent, count, '< '>); ruse repeats 0.12's fixed-size area
@@ -198,8 +200,9 @@ wim_613_list_full_unique # #2332: nvim 0.13's 'wildmode' values (noinsert) and l
 wim_613_values # #2332: nvim 0.13's 'wildmode' values (noinsert) and list:full completion; ruse completes as 0.12
 wim_613_values_add # #2332: nvim 0.13's 'wildmode' values (noinsert) and list:full completion; ruse completes as 0.12
 wim_613_values_current_first # #2332: nvim 0.13's 'wildmode' values (noinsert) and list:full completion; ruse completes as 0.12
-# '< and '> are unchanged by operators that make a Visual area (cgn, forced blockwise) (1).
-filter_gn # #2332: nvim 0.13 leaves '< '> unset after gn, so `!gn` fails with E20; ruse sets them as 0.12
+# '< and '> are unchanged by operators that make a Visual area (cgn, forced blockwise): adopted, and the other
+# 3 fixtures of the group already verify. filter_gn is NOT adopted: an intentional deviation (D-088), kept listed.
+filter_gn # #2332: intentional deviation (D-088): nvim 0.13's gn no longer sets '< '>, yet `!gn` still builds `:'<,'>!`, so it filters the previous Visual area (E20 here, where there is none; `ggVj<Esc>/baz<CR>gg!gntr a-z A-Z<CR>` on foo/bar/baz/foo uppercases foo and bar, not baz); ruse keeps `!gn` filtering the gn match, as 0.12.7 did, since filtering text the user never selected risks data loss
 # More specific 'vts' option errors (E487 / E475) (2).
 vts_bad_trailing # #2332: nvim 0.13 reports a bad 'vartabstop' with a more specific error; ruse gives 0.12's
 vts_bad_zero # #2332: nvim 0.13 reports a bad 'vartabstop' with a more specific error; ruse gives 0.12's

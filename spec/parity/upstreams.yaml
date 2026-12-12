@@ -250,7 +250,7 @@ upstreams:
 oracles:
   neovim:
     binary: nvim
-    invoke: "nvim --headless -u NONE -i NONE -n -V1 -c 'lua dofile(<script>)' -c 'qa!'"   # not -l (#2332)
+    invoke: "RUSE_ORACLE_PROBE=<script> nvim --headless -u NONE -i NONE -n -V1 -c \"lua dofile(os.getenv('RUSE_ORACLE_PROBE'))\" -c 'qa!'"   # not -l (#2332)
     # The binary the scheduled recapture installs (.github/workflows/oracle.yml, #904): the official release
     # tarball of version_label, checked against this sha256 (the release's own published digest) before use.
     install_url: https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-linux-x86_64.tar.gz

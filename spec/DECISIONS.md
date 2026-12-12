@@ -2094,7 +2094,7 @@ related:
 - **Context:** #2208, #2332, #2333. The oracle was pinned to nvim v0.12.7 while the machines that run it moved
   to v0.13.0 (Homebrew), so the pinned release now runs side by side (`install_pin.py neovim --install`,
   #2208). A probe repin to v0.13.0 changed 168 of 5774 corpus expectations, nearly all by deliberate 0.13
-  changes listed in its `news.txt`: undo restores the cursor where the change began, Visual-repeat is
+  changes listed in its `news.txt`: undo restores the cursor to where it was before the change, Visual-repeat is
   semantic, Insert-repeat replays the whole Insert session, `"#` is no longer a yank target, `'wildmode'`
   gains `noinsert`, `'<` `'>` survive operators that make a Visual area, `gQ` stops being Ex mode, `zz`
   counts wrapped rows, and 'ignorecase' folds K (U+212A) and ſ into ASCII ranges. One more change was the
@@ -2113,22 +2113,31 @@ related:
     now does, what Vim did, and which ruse adopts and why (user benefit, consistency within ruse, cost and
     risk). An adopted group's changed fixtures become known divergences citing the judging issue until ruse
     is fixed; a group ruse declines is recorded as a deviation, not a divergence to fix.
-  - **Maintainer decision of 2026-12-13 for v0.13.0: adopt every 0.13 change** (judgments on #2332):
+  - **Maintainer decision of 2026-12-13 for v0.13.0: adopt every 0.13 change** (judgments on #2332), with
+    one consequence the repin's review found and recorded as a deviation (below):
 
     | Group | Fixtures | Judgment |
     | --- | --- | --- |
-    | Undo restores the cursor to where it was | 53 | adopt (improvement) |
+    | Undo restores the cursor to where it was before the change (0.12 and ruse: the start of the change) | 53 | adopt (improvement); 52 new known divergences plus the already-listed `i1631_A_cr_bs_redo`, whose line was amended |
     | Visual-repeat is semantic, not fixed-size | 48 | adopt (improvement) |
     | Insert-repeat replays the whole Insert session, cursor moves included | 6 | adopt (improvement) |
     | `"#` cannot be yanked or deleted into (E353 / E488) | 8 | adopt (improvement) |
     | `'wildmode'` gains `noinsert`; `list:full` completion changed | 7 | adopt (improvement) |
-    | `'<` `'>` unchanged by operators that make a Visual area (`cgn`, forced blockwise) | 4 | adopt (improvement); 3 of the 4 (`vb_forced_d_undo`, `vb_forced_d_redo`, `i1613_ygn_wide`) now verify, as ruse already behaves |
+    | `'<` `'>` unchanged by operators that make a Visual area (`cgn`, forced blockwise) | 3 | adopt (improvement); all 3 (`vb_forced_d_undo`, `vb_forced_d_redo`, `i1613_ygn_wide`) now verify, as ruse already behaves (closes #1632); the group's fourth fixture, `filter_gn`, is a deviation, below |
     | More specific `'vts'` errors (E487 / E475) | 2 | adopt (improvement) |
     | `gQ` no longer Ex mode; Ex mode is `1q:` / `:exmode` | 2 | adopt: Ex mode moves to `:exmode` and `1q:`, `gQ` a no-op until multicursor lands (reserves the key) |
     | `zz` top line (`scroll_cursor_halfway`) | 2 | adopt: on a 23-row window `20Gzz` leaves 11 rows above and 11 below, exactly centred, where 0.12 left 14 and 8 |
     | `']` after a filter that empties its range | 3 | adopt: 0.12 left `']` before `'[`, past the buffer, or unset; 0.13 sets valid marks (a bug fix) |
     | 'ignorecase' folds K and ſ into ASCII ranges | 5 pattern rows | adopt: 0.12.7 already matched `/k` against K but not `[a-z]`; 0.13 makes ranges agree with single characters |
     | Census: `[count]q:`, `<C-RightMouse>`, `<S-RightMouse>`, `al`/`il` | 5 items | classified `deferred`, `unsupported`, `unsupported` and `deferred` (`al`/`il` are not implemented yet; targeted when they land) |
+
+  - **Recorded deviations (v0.13.0):**
+    - **`!gn` filters the gn match, not the previous Visual area** (`filter_gn`, listed as an intentional
+      deviation in `tests/parity/vim/known-divergences.txt`; `docs/parity/neovim.md`). In 0.13 `gn` no longer
+      sets `'<` `'>`, but `!gn` still builds `:'<,'>!`, so the filter runs over whatever Visual area came
+      before. Probe: lines `foo bar baz foo`, keys `ggVj<Esc>/baz<CR>gg!gntr a-z A-Z<CR>`: 0.12.7 gives
+      `foo bar BAZ foo`, 0.13.0 gives `FOO BAR baz foo` (and E20 when there was no Visual area). ruse keeps
+      0.12.7's behaviour: filtering text the user never selected is a data-loss risk.
 
 - **Reason:** a pin that lags the nvim users run makes the oracle unrunnable on their machines and keeps ruse
   measuring against behaviour nvim has dropped; a pin that moves without judgment would let nvim decide

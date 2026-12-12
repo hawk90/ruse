@@ -160,6 +160,13 @@ evidence in the design docs):
 | `'autowriteall'` on an external `SIGTSTP` (#1908) | the server writes the changed buffers when `'autowriteall'` is set (measured: `kill -TSTP` to `nvim --embed` wrote under `awa`, not under `aw`; to the TUI, nothing) | writes nothing under any option, as Vim 9.1 (`ex_stop` with `forceit`, measured under `aw` and `awa`); `:sus` / `:st` / CTRL-Z without `!` follow nvim's `autowrite_all` exactly (`aw` or `awa`; `!` skips; a failed write reports E505 / E212 and still suspends) | ruse suspends on the signal as Vim does, so it takes Vim's whole rule: the signal is `:stop!` | [design/render-and-frontends.md](../design/render-and-frontends.md#4-compatibility-path-vs-enhanced-path-pinned-per-client-view) (Suspend and resume) |
 | A hidden terminal's lines (#2270) | the buffer keeps growing while no window shows it (measured on v0.12.7: `:b` back shows the new lines, a cursor on the last line on the new last line, one on line 1 still there) | the Terminal-Normal lines freeze until the buffer is shown or focused, then take one snapshot of every change since, the cursor and top placed as nvim's | perf: a snapshot of 10,000 lines costs 1-3 ms a pass, paid for nothing while no window shows it (#2270) | [design/terminal.md](../design/terminal.md) |
 
+**Deliberate divergences from nvim v0.13.0, the editing language** (Intentionally-different; judged at the
+v0.13.0 repin, D-088, #2332):
+
+| Behaviour | nvim v0.13.0 | ruse | Reason | Where |
+| --- | --- | --- | --- | --- |
+| `!gn` (filter the next match) | `gn` no longer sets `'<` `'>`, but `!gn` still builds `:'<,'>!`, so it filters the previous Visual area: on `foo bar baz foo`, `ggVj<Esc>/baz<CR>gg!gntr a-z A-Z<CR>` gives `FOO BAR baz foo` (E20 when there was none) | filters the gn match, as v0.12.7: `foo bar BAZ foo` | filtering text the user never selected is a data-loss risk | [spec/DECISIONS.md](../../spec/DECISIONS.md) D-088; `filter_gn` in `tests/parity/vim/known-divergences.txt` |
+
 ## NVIM-AU — Autocommands (Lua API + new events)
 Source: `autocmd.txt`. `nvim_create_autocmd` with structured event objects; Neovim-notable events:
 `TextYankPost`, `RecordingEnter/Leave`, `DirChanged`, `ModeChanged`, `Term*`, `UIEnter/Leave`, `Chan*`,

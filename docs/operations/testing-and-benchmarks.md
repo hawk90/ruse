@@ -392,8 +392,9 @@ The Neovim half is live and is the primary way the Vim input engine is now built
 generalize to any oracle:
 
 - **Oracle = pinned binary, black-box.** `tools/parity/oracle.py` runs the pinned `nvim` (`--headless -u NONE
-  -i NONE -n -V1`, the probe run from `-c` and its answer written to a file of its own; not `-l`, whose
-  `silent_mode` makes nvim 0.13 fail a backwards range with E493 instead of asking to swap it, #2332); that `nvim` must equal the census pin (`version_label` in
+  -i NONE -n -V1`, the probe run from `-c` with its path in `RUSE_ORACLE_PROBE` and its answer written to a
+  file of its own; not `-l`, whose `silent_mode` makes nvim 0.13 fail a backwards range with E493 instead of
+  asking to swap it, #2332); that `nvim` must equal the census pin (`version_label` in
   [spec/parity/upstreams.yaml](../../spec/parity/upstreams.yaml)) and its version is recorded in every run.
   The oracle tools (`oracle.py`, `extract_neovim.py`, `case_tables.py`, `char_classes.py`,
   `pattern_oracle.py`, `gov parity_oracle`) run the nvim that `oracle.nvim_binary()` picks: `RUSE_NVIM` when
@@ -418,7 +419,8 @@ generalize to any oracle:
   3. Diff the corpus against the previous one; account for every changed expectation in
      `tests/parity/vim/known-divergences.txt` (or the pattern oracle's `known(n)`), classify any new census
      item so `gov parity_discovery` passes, and record the judgment in a D-record or the judging issue.
-  The 0.13.0 repin (#2332) changed 168 of 5774 expectations; its judgment table is in D-088.
+  The 0.13.0 repin (#2332) changed 148 of 5808 expectations (the earlier `-l` probe: 168 of
+  5774); its judgment table and its one recorded deviation are in D-088.
   **Non-corruption is the load-bearing property** (three prior harnesses corrupted their own first
   observation): feed keys with `nvim_feedkeys(...,'xt')` then read state via the API AFTER — never through a
   call that itself mutates. The `t` feeds the keys **as typed** (#901): untyped keys are flushed after a

@@ -56,7 +56,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 UPSTREAMS = REPO_ROOT / "spec" / "parity" / "upstreams.yaml"
 DEFAULT_CORPUS = REPO_ROOT / "tests" / "parity" / "vim" / "fixtures" / "corpus.yaml"
 
-INVOKE = "nvim --headless -u NONE -i NONE -n -V1 -c 'lua dofile(<script>)' -c 'qa!'"
+INVOKE = (
+    "RUSE_ORACLE_PROBE=<script> nvim --headless -u NONE -i NONE -n -V1 "
+    "-c \"lua dofile(os.getenv('RUSE_ORACLE_PROBE'))\" -c 'qa!'"
+)
 
 # The Lua probe. It sets the buffer, homes the cursor, applies the fixture's optional `setup` ex command,
 # feeds the keys SYNCHRONOUSLY, then reads state. Every line after feedkeys is a pure read — this ordering
