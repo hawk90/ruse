@@ -41,7 +41,7 @@ artifacts:
 
 # allow_paths / forbid_paths — the blast radius the implementer (human or agent) may touch.
 # `pr check` flags a diff that strays outside allow_paths.
-allow_paths: []               # e.g. ["crates/core/", "docs/design/document-model.md"]
+allow_paths: []               # e.g. ["crates/core/", "docs/design/anchor-store.md"]
 forbid_paths: []              # e.g. ["spec/DECISIONS.md"]
 
 # evidence — verify steps that must be green to close (see change-kinds.yaml defaults).

@@ -37,7 +37,7 @@ and this page is the bug. Status words: **yes** / **no** = observed in the code 
 | Cursor, mode, scroll (`top`, `leftcol`, `skipcol`), window-local options | `View` | per window | `crates/core/src/editor/mod.rs` (`View`) | D-003, INV-DOC-VIEW |
 | Marks `a`-`z`, `A`-`Z`, `0`-`9`, jumplist, change list | `View` | per window (uppercase marks kept with their buffer) | `crates/core/src/editor/mod.rs` (`named_marks`, `jumps`, `changes`) | D-027, D-057 (cross-buffer global marks: F-032, not done) |
 | Command-line and search history rings | input engine | session | `apps/tui/src/input/history.rs` | — |
-| Folds | frontend | per window | `apps/tui/src/folds.rs`, `apps/tui/src/app/fold_cmds.rs` | AGENTS.md "Folds are frontend-only state" |
+| Folds | frontend | per window | `apps/tui/src/folds.rs`, `apps/tui/src/app/fold_cmds.rs` | D-078 (fold ranges and open/closed bits are frontend-only; RFC-0037) |
 | Terminal (PTY) grid | frontend `Terminal` | per terminal | `apps/tui/src/term_buffer.rs`, `apps/tui/src/term_grid.rs` | INV-BUFFER-KIND |
 | File shape (`FileFormat`: line ending, `'bomb'`, `'endofline'`, `'endoffile'`, `'binary'`, encoding) | frontend `Files` registry (`BufferFile.fmt`; `WriteOptions.nofile_fmt` for a buffer without a file); `Document` holds only the decoded text | per buffer | `apps/tui/src/persist/encoding.rs` (`FileFormat`), `apps/tui/src/app/dispatch/files.rs` (`BufferFile`), `apps/tui/src/app/write_opts.rs` (`nofile_fmt`) | F-008, D-066 |
 | Encoding codecs and name table (`FileEncoding`); the only user of `encoding_rs` | frontend persist boundary; always the default (UTF-8, invalid bytes kept) until `'fileencoding'` lands | read / write / journal | `apps/tui/src/persist/codec.rs` | D-066, RFC-0025, `DEP-ENCODING` |

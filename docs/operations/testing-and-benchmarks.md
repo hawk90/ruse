@@ -207,20 +207,21 @@ harness is for — it caught a measurement defect the eye missed.
 
 The layer *scopes* and *run-on* schedule are defined in [ci-cd-and-release.md §2](ci-cd-and-release.md)
 (L1 Unit, L2 Property, L3 Compatibility, L4 Platform, L5 End-to-end). This section adds the missing half:
-the **on-disk format** each kind takes, so a fixture author has one shape to follow.
+the **on-disk format** each kind takes, so a fixture author has one shape to follow. A directory marked
+*(planned)* does not exist yet; the "Lives in" cell then says where those tests are today.
 
 | Kind | ci-cd layer | Lives in | Format |
 | --- | --- | --- | --- |
 | Unit | L1 | in-crate `#[test]`, `crates/core/tests/`, `apps/tui/tests/` | Rust test functions; table-driven where inputs enumerate |
-| Property | L2 | `crates/core/tests/properties.rs` | `proptest` generators + shrink; invariants below |
+| Property | L2 | `crates/core/tests/properties.rs`, `reference_model.rs`; `apps/tui/tests/session_fuzz.rs` and others; shrunk failures in the `*.proptest-regressions` beside them | `proptest` generators + shrink; invariants below |
 | Differential parity | L3 | `tests/parity/<profile>/fixtures/corpus.yaml` | Declarative YAML fixture (§1.3), optional stock-editor oracle |
-| Plugin-compat | L3 | `tests/plugin-compat/<api>-<fixture>/` | WASM built with a **previous** SDK + expectation manifest |
-| Protocol fixtures | L3 | `tests/protocol-fixtures/<version>/`, `.../malformed/` | Versioned golden payloads + malformed/unknown-variant cases |
-| Platform matrix | L4 | `tests/terminal-matrix/`, `tests/remote-scenarios/` | Scenario scripts run under each PTY/host driver |
-| TUI golden / visual-regression | L4 (subset L3) | `tests/parity/*` render assertions + `tests/terminal-matrix/golden/` | Cell-grid snapshot (§1.7) |
-| Fault-injection | nightly | `tests/fault-injection/` | Scenario + injected fault + expected graceful outcome |
-| End-to-end / dogfood | L5 | `tests/e2e/`, dogfood corpus | Launch→edit→save→restart→recover scripts |
-| Deterministic replay | cross-cutting | `tests/replay/` (+ saved fuzz failures) | Semantic-event log → expected final document state |
+| Plugin-compat | L3 | `tests/plugin-compat/<api>-<fixture>/` *(planned; no plugin API yet, F-016)* | WASM built with a **previous** SDK + expectation manifest |
+| Protocol fixtures | L3 | `tests/protocol-fixtures/<version>/`, `.../malformed/` *(planned)*; today the LSP frame decoder is fuzzed (`fuzz/fuzz_targets/lsp_frames.rs`) | Versioned golden payloads + malformed/unknown-variant cases |
+| Platform matrix | L4 | `tests/terminal-matrix/` (goldens only); `tests/remote-scenarios/` *(planned)*; today the `apps/tui/tests/pty_*.rs` PTY tests and `agent_client.rs` / `agent_ssh.rs` | Scenario scripts run under each PTY/host driver |
+| TUI golden / visual-regression | L4 (subset L3) | `tests/terminal-matrix/golden/`, checked by `apps/tui/tests/render_goldens.rs` | Cell-grid snapshot (§1.7) |
+| Fault-injection | nightly | `tests/fault-injection/` *(planned)*; today `apps/tui/tests/fs_faults.rs`, `journal_torn_write.rs`, `resource_bounds.rs` | Scenario + injected fault + expected graceful outcome |
+| End-to-end / dogfood | L5 | `tests/e2e/` *(planned)*; today `apps/tui/tests/pty_e2e.rs`, `scenarios.rs` and the other `pty_*.rs` | Launch→edit→save→restart→recover scripts |
+| Deterministic replay | cross-cutting | `tests/replay/` *(planned)*; today `apps/tui/tests/system_replay.rs`, `trace_replay_ex.rs`, `pty_trace_replay.rs`; saved failures in `*.proptest-regressions` and `fuzz/corpus/` | Semantic-event log → expected final document state |
 
 ### 1.1 Unit (L1)
 
@@ -551,7 +552,11 @@ deliberate change with `RUSE_UPDATE_GOLDENS=1 cargo test -p ruse-tui --test rend
 diff. The redraw-equals-repaint property (`ui/render/flush_tests.rs`) checks the flush against the VT
 emulator. Not yet: per-profile snapshots and a pinned-nvim screen oracle (`screenstring()`/`screenattr()`).
 
-### 1.8 Fault-injection — `tests/fault-injection/`
+### 1.8 Fault-injection — `tests/fault-injection/` (planned)
+
+The directory does not exist yet. Today the fault cases are crate tests: `apps/tui/tests/fs_faults.rs`
+(filesystem failures and hostile paths; a full disk is not simulated), `journal_torn_write.rs` (a journal cut
+mid-write) and `resource_bounds.rs`.
 
 Inject a failure and assert **graceful, bounded** behavior ([ci-cd-and-release.md §12](ci-cd-and-release.md);
 validates [stability-and-observability.md §6-7,§13](../design/stability-and-observability.md); guards
@@ -626,7 +631,11 @@ The TERM/COLORTERM capability matrix is a pure unit test of the detection order
 (`terminal/capabilities.rs`, env passed as a function). CI also `cargo install`s the binary and runs
 `--version` from the install prefix. Still manual: the rendered screen itself (§1.7 TUI golden).
 
-### 1.10 Deterministic replay — `tests/replay/`
+### 1.10 Deterministic replay — `tests/replay/` (planned)
+
+The directory does not exist yet. Today the replay tests are `apps/tui/tests/system_replay.rs`,
+`trace_replay_ex.rs` and `pty_trace_replay.rs`; shrunk property failures are committed as
+`*.proptest-regressions` beside their tests, and the fuzz seeds live in `fuzz/corpus/`.
 
 The replay log is a **semantic-event log** (commands + origins), *not* the raw keyboard byte stream and *not*
 the debug log ([stability-and-observability.md §5](../design/stability-and-observability.md); guards DET-1,
@@ -651,8 +660,11 @@ the failure mode this contract exists to forbid. Fuzz-counterexample-as-fixture 
 
 ## 2. `tests/` directory layout & traceability
 
-`tests/` holds only `tests/parity/{vim,emacs}/fixtures/corpus.yaml` today; other tests live next to the code
-(table above). The tree below is the target layout. A `planned` feature's `trace.verify` in `spec/PRD.yaml`
+`tests/` holds today: `tests/parity/{vim,emacs}/` (the oracle corpora `fixtures/corpus.yaml` and the
+`known-divergences.txt` lists), `tests/terminal-matrix/golden/` (render goldens for `render_goldens.rs`),
+`tests/unicode/` (the Unicode `GraphemeBreakTest` data for `grapheme_conformance.rs`) and `tests/quarantine.yaml`
+(the `#[ignore]` register, #1320). Other tests live next to the code (table above). The tree below is the target
+layout. A `planned` feature's `trace.verify` in `spec/PRD.yaml`
 may point into it; a `status: done` feature's `trace.verify` names the real test files that prove it (crate
 tests, inline test modules, the parity corpus), and `spec-validate` fails when one does not resolve (#886).
 

@@ -25,7 +25,7 @@ Closes #
 
 ## Validation
 - [ ] `python3 tools/spec-validate.py`
-- [ ] `cargo fmt --all --check && cargo clippy && cargo test --workspace` (if `crates/` touched)
+- [ ] The required checks in CONTRIBUTING.md § Required checks (`python3 tools/ruse.py verify --full` runs them)
 - [ ] Unit / integration / fault-injection / manual
 - [ ] Spec updated (PRD / POLICY / DECISIONS / capabilities / dependencies)
 
