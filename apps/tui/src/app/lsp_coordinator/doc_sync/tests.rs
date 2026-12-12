@@ -593,7 +593,7 @@ fn a_client_that_cannot_answer_is_given_nothing_and_a_new_one_is_opened() {
     let until = Instant::now() + HANG_GUARD;
     while r.c.lsp[KEY].answers() {
         assert!(Instant::now() < until, "the server never ended");
-        r.c.lsp.get_mut(KEY).unwrap().check_exit();
+        r.c.lsp.get_mut(KEY).unwrap().check_exit(Instant::now());
         std::thread::sleep(Duration::from_millis(5));
     }
     for _ in 0..3 {
@@ -766,7 +766,7 @@ fn an_edit_behind_a_queued_did_open_goes_ranged() {
     let until = Instant::now() + HANG_GUARD;
     while !r.c.lsp[KEY].ready() {
         assert!(Instant::now() < until, "initialize never answered");
-        r.c.lsp.get_mut(KEY).unwrap().poll();
+        r.c.lsp.get_mut(KEY).unwrap().poll(Instant::now());
         std::thread::sleep(Duration::from_millis(2));
     }
     // A request far larger than a pipe buffer: the writer thread blocks writing it.
@@ -990,8 +990,14 @@ fn a_buffer_wiped_before_the_server_is_ready_is_never_opened() {
     let snap = r.ws.focused().doc.snapshot();
     let mut status = Status::default();
     let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
-    let pass =
-        r.c.begin_pass(&r.ws, &r.files, &snap, &mut status, &mut sched);
+    let pass = r.c.begin_pass(
+        &r.ws,
+        &r.files,
+        &snap,
+        Instant::now(),
+        &mut status,
+        &mut sched,
+    );
     drop(pass);
     assert!(!r.c.lsp[KEY].ready());
     let a = r.a;
@@ -1145,7 +1151,14 @@ fn an_unfocused_edit_made_while_the_server_starts_goes_with_its_reply() {
     let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
     // The sync phase alone: the client has taken nothing in, so `a`'s didOpen is held.
     let snap = r.ws.focused().doc.snapshot();
-    drop(r.c.begin_pass(&r.ws, &r.files, &snap, &mut status, &mut sched));
+    drop(r.c.begin_pass(
+        &r.ws,
+        &r.files,
+        &snap,
+        Instant::now(),
+        &mut status,
+        &mut sched,
+    ));
     let a = r.a;
     let b = r.ws.add_buffer(&b"fn b() {}\n"[..], None);
     r.file(b, "b.rs");

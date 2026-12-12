@@ -518,6 +518,7 @@ impl Session {
             &self.ed.ws,
             &self.ed.files,
             doc,
+            std::time::Instant::now(),
             &mut self.ed.status,
             &mut self.sched,
         );
@@ -531,8 +532,14 @@ impl Session {
         ingest_lanes(&mut self.sched, &mut self.terminals, Some(lsp), cut);
         #[cfg(not(unix))]
         ingest_lanes(&mut self.sched, Some(lsp), cut);
-        self.lsp
-            .end_pass(&mut self.ed.ws, &self.ed.files, doc, pass, &mut self.sched);
+        self.lsp.end_pass(
+            &mut self.ed.ws,
+            &self.ed.files,
+            doc,
+            pass,
+            &mut self.ed.status,
+            &mut self.sched,
+        );
         // After the lanes: the wake flag was cleared before them, so a result queued since wakes the loop
         // again.
         self.apply_pool_results();
