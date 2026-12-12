@@ -173,7 +173,9 @@ fn keys_paint_while_a_terminal_floods() {
 /// client's first request, id 1), then once the file `go` exists publishes one error for `main.rs` in its
 /// working directory (the editor's), and stays idle.
 const FAKE_SERVER: &str = r#"#!/bin/sh
-cat <&0 >stdin.log &
+# fd 3: dash gives an asynchronous command /dev/null as stdin, before its own redirections.
+exec 3<&0
+cat <&3 >stdin.log &
 send() { printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"; }
 send '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'
 while [ ! -f go ]; do sleep 0.05; done
