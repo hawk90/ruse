@@ -26,6 +26,7 @@ use ruse_core::{
     AnchorId, AnchorPolicy, Bias, BytePos, Document, DocumentId, Resolved, Revision, Workspace,
 };
 
+use crate::anchor_ns::DIAGNOSTICS;
 use crate::lsp::protocol::Converted;
 use crate::lsp::Diag;
 
@@ -59,12 +60,22 @@ struct Set {
     source: Option<Converted>,
 }
 
-/// The diagnostics by buffer, and the anchors of the sets dropped where the documents could not be
-/// reached, released at the next [`DiagStore::follow`].
+/// The diagnostics by buffer, and the buffers whose sets were dropped where their documents could not be
+/// reached, whose anchors (namespace [`DIAGNOSTICS`]) are cleared at the next [`DiagStore::follow`].
 #[derive(Default)]
 pub(super) struct DiagStore {
     sets: HashMap<DocumentId, Set>,
-    released: Vec<(DocumentId, Vec<AnchorId>)>,
+    released: Vec<DocumentId>,
+}
+
+/// Every anchor in `doc`'s namespace [`DIAGNOSTICS`] is one of `set`'s, and the other way round (#942):
+/// the store holds a document's whole set, so a full republish or a drop clears the namespace.
+fn check_count(doc: &Document, set: Option<&Set>) {
+    debug_assert_eq!(
+        set.map_or(0, |s| s.anchor_ids().len()),
+        doc.anchor_count_in(DIAGNOSTICS),
+        "the diagnostics namespace holds exactly the store's anchors"
+    );
 }
 
 /// The end of the character at `at`, if one stands there on its line (not a line break, not the end).
@@ -153,7 +164,7 @@ fn anchor(doc: &mut Document, diags: &[Diag]) -> (Vec<Diag>, Vec<Live>) {
             message: std::sync::Arc::clone(&d.message),
         });
     }
-    let ids = doc.create_anchors(specs);
+    let ids = doc.create_anchors_in(DIAGNOSTICS, specs);
     let live = ids
         .as_chunks::<2>()
         .0
@@ -186,7 +197,7 @@ impl Set {
             .collect();
         let Some(resolved) = resolved else {
             // Re-read: no anchor of the old text survives (D-081); new ones from the published positions.
-            doc.remove_anchors(self.anchor_ids());
+            doc.clear_anchors(DIAGNOSTICS);
             let mut conv = source.clone();
             conv.remap(&doc.snapshot());
             (self.diags, self.live) = anchor(doc, conv.diags());
@@ -232,14 +243,16 @@ impl DiagStore {
     /// Replace buffer `id`'s diagnostics with publish `conv`, converted against its current text, anchored
     /// in its document (the old set's anchors released). Nothing is stored for a document that is gone.
     pub(super) fn set(&mut self, ws: &mut Workspace, id: DocumentId, conv: Converted) {
-        let old = self.sets.remove(&id).map(|s| s.anchor_ids());
+        let old = self.sets.remove(&id);
         let Some(doc) = ws.document_mut(id) else {
-            self.released.extend(old.map(|ids| (id, ids)));
+            if old.is_some() && !self.released.contains(&id) {
+                self.released.push(id);
+            }
             return;
         };
-        if let Some(ids) = old {
-            doc.remove_anchors(ids);
-        }
+        // The whole set is replaced: the namespace goes, a drop still pending release included.
+        self.released.retain(|r| *r != id);
+        doc.clear_anchors(DIAGNOSTICS);
         let (diags, live) = anchor(doc, conv.diags());
         let set = Set {
             rev: Some(doc.revision()),
@@ -247,6 +260,7 @@ impl DiagStore {
             live,
             source: Some(conv),
         };
+        check_count(doc, Some(&set));
         self.sets.insert(id, set);
     }
 
@@ -265,17 +279,18 @@ impl DiagStore {
     /// Drop buffer `id`'s diagnostics; their anchors go at the next [`DiagStore::follow`] (a wiped buffer
     /// takes them with its document).
     pub(super) fn remove(&mut self, id: DocumentId) {
-        if let Some(s) = self.sets.remove(&id) {
-            self.released.push((id, s.anchor_ids()));
+        if self.sets.remove(&id).is_some() && !self.released.contains(&id) {
+            self.released.push(id);
         }
     }
 
     /// Release the anchors of the sets dropped since, and read every set whose document moved back from
     /// its anchors ([`Set::follow`]). Costs one revision compare per set whose document did not move.
     pub(super) fn follow(&mut self, ws: &mut Workspace) {
-        for (id, ids) in self.released.drain(..) {
+        for id in self.released.drain(..) {
             if let Some(doc) = ws.document_mut(id) {
-                doc.remove_anchors(ids);
+                doc.clear_anchors(DIAGNOSTICS);
+                check_count(doc, None);
             }
         }
         for (id, set) in &mut self.sets {
@@ -300,6 +315,7 @@ impl DiagStore {
         };
         if doc.revision() != rev {
             set.follow(doc);
+            check_count(doc, Some(set));
         }
     }
 

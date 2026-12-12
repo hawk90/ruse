@@ -409,11 +409,13 @@ Recorded deviations:
 Still to come for slice 4:
 - advertising `publishDiagnostics.versionSupport`;
 - dropping a publish whose `version` is behind, which replaces the `Behind` remap above (#2253; the
-  `initialize` capabilities belong with #1014);
-- moving the diagnostic anchors into their own `AnchorNs` when RFC-0040 slice 6 lands (#942). RFC-0039
-  and RFC-0040 order slice 4 after slice 6. This slice landed first, by the lead's decision: the change can
-  be reversed, and diagnostics that follow edits now serve the user. Until #942, the anchors sit in
-  namespace 0 with every other anchor.
+  `initialize` capabilities belong with #1014).
+
+The diagnostic anchors sit in their own namespace, `anchor_ns::DIAGNOSTICS` (RFC-0040 slice 6, #942, with
+#963): a full republish, a dropped set and a re-read clear the namespace in one call
+(`Document::clear_anchors`), a diagnostic whose text is deleted still releases its own two, and the store's
+anchors and the namespace's count are debug-asserted equal. RFC-0039 and RFC-0040 ordered slice 4 after
+slice 6; slice 4 landed first, by the lead's decision, with its anchors in namespace 0 until then.
 
 ## Determinism boundary (F-022)
 
