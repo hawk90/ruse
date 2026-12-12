@@ -51,6 +51,12 @@ Source: `lsp.txt`.
 | NVIM-LSP-4 | Composable autocmds: `LspAttach/Detach/Progress/Request/TokenUpdate` | L1 | Equivalent | med |
 | NVIM-LSP-5 | Diagnostics via publishDiagnostics → diagnostics framework | L1 | Equivalent | high |
 
+**Deliberate divergences from nvim v0.12.7** (Intentionally-different; details and evidence in the design docs):
+
+| Behaviour | nvim v0.12.7 | ruse | Reason | Where |
+| --- | --- | --- | --- | --- |
+| Backspace with the completion menu open (#1998) | ends completion on a Backspace into the text typed before `<C-x><C-o>` (`ins_compl_bs`): `wid<C-x><C-o><BS><CR>` gives `wi` and a new line | keeps the menu and re-filters while the cursor stays at or after the completion's start (the identifier before it, which an item replaces), so `<CR>` accepts `width`; closes, deleting as typed, on a Backspace that would go before that start, as nvim does there | the items still have a word to replace, as filter-as-you-type completion UIs do; past the start they would replace text that is no longer that word | [design/lsp.md](../design/lsp.md) (Backspace and the completion start) |
+
 Design note: the value is that the client is **in-core so plugins compose rather than replace it**. ruse
 exposes LSP through the stable plugin API (architecture §4.2), never as a per-plugin reimplementation
 (guards PERF-16, "duplicate per-plugin LSP processes").

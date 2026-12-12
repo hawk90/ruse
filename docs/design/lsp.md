@@ -583,8 +583,25 @@ exit grace, once per server, and the report shows with no key typed. The server 
   AND keeps the pum open — the coordinator re-requests completion once the edit syncs (`refilter` flag →
   `request_completion` in `sync_and_poll`). A response is applied only when it is the LATEST request
   (`completion_req` id) at the CURRENT revision (`LspKind::Completion(Revision)`) — stale/out-of-order
-  responses are discarded; the pum refreshes preserving the selected item by label; an empty prefix / no
-  matches closes it. A response also opens the pum only while the buffer it was requested for
+  responses are discarded; the pum refreshes preserving the selected item by label; no matches closes it,
+  and so does an empty prefix at the trigger.
+- **Backspace and the completion start (#1998, intentional divergence from nvim):** the completion's start
+  is the start of the identifier (ASCII `[A-Za-z0-9_]` run) before the cursor, the span an accepted item
+  replaces (recomputed from the bytes, #1932; `textEdit.range` is not used). `<Backspace>` live-filters
+  while the cursor stays at or after that start: at the start itself the pum lists every item. A
+  `<Backspace>` with the cursor AT the start would go before it, so the pum closes first and the key
+  deletes as typed; past that point the items would replace text that is no longer the word they were
+  requested for (`foo.wid` Backspaced to `foo` would otherwise offer to replace `foo`). nvim v0.12.7
+  (`ins_compl_bs`) ends completion earlier, on any Backspace into the text typed before the trigger:
+  `wid<C-x><C-o><BS><CR>` gives `wi` and a new line in nvim and `width` in ruse. ruse keeps filtering
+  there because the items still have a word to replace, as completion UIs that filter as you type do;
+  past the start both end completion. A non-ASCII letter is not part of that identifier, so it dismisses
+  like any other non-identifier key. Insert keyword completion (`i_CTRL-N`/`i_CTRL-P`, `<C-x><C-n>`,
+  `<C-x><C-l>`) has no live filter: it is a cycle the engine ends on any key that is not a cycle key,
+  Backspace included, so it never outlives a Backspace before the start, and the text a Backspace leaves
+  matches nvim (fixtures `i1998_ctrl_n_bs*`). Within the completed word nvim keeps that completion going
+  and re-filters (on `foo fob` / `fo`, `A<C-n><BS><C-n>` gives `fob` in nvim v0.12.7, `foo` in ruse, whose
+  `<C-n>` starts a new cycle); bringing the live filter to the keyword cycle is separate work. A response also opens the pum only while the buffer it was requested for
   (`completion_doc`) is focused and in Insert mode; leaving Insert (`<Esc>` before the reply) or focusing
   another buffer drops the in-flight request on the next tick (#1921, as nvim's `vim.lsp.completion` drops a
   reply outside Insert). `ingest_completion` is the pure core (mock-tested, no server); `isIncomplete` is moot

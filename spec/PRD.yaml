@@ -1104,7 +1104,9 @@ features:
     # diagnostics LIST — :diagnostics opens a picker over the focused buffer's diagnostics, Enter jumps.
     # #310: completion LIVE-FILTER — typing while the pum is open re-requests + refreshes; responses gated by
     # request-id + revision (stale discard), selection preserved, empty-prefix closes (ingest_completion is
-    # mock-tested). #311: completion SNIPPETS slice 1 — snippet items expand (lsp/snippet.rs, pure+tested) on
+    # mock-tested). #1998: <BS> live-filters while the cursor stays at or after the completion's start (the
+    # identifier an item replaces) and closes the pum before it — nvim ends completion on a <BS> into the
+    # typed text, an intentional divergence (design/lsp.md, parity/neovim.md). #311: completion SNIPPETS slice 1 — snippet items expand (lsp/snippet.rs, pure+tested) on
     # accept, cursor at the first tabstop; #785: full LSP 3.17 grammar — transforms parsed and dropped (never
     # leak), TM_* variables resolved, an unknown one inserts its name as a placeholder. #312: completion
     # RESOLVE — lazily resolve the selected pum item (gated on `data`), merge detail/documentation + apply

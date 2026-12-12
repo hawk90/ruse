@@ -71,7 +71,8 @@ impl LspCoordinator {
     /// `insert_doc` (the focused buffer, when it is in Insert mode) is the buffer the request was sent for
     /// (#1921). Recomputes the typed identifier prefix from the CURRENT cursor,
     /// filters items by it, and refreshes the pum — preserving the selected item by label when it survives.
-    /// An empty prefix or no surviving items closes the pum.
+    /// No surviving items closes the pum; an empty prefix closes it only at the trigger (with the pum open it
+    /// lists every item: live filtering Backspaced to the completion's start, #1998).
     pub(super) fn ingest_completion(
         &mut self,
         rid: i64,
@@ -93,8 +94,9 @@ impl LspCoordinator {
             return;
         }
         let prefix_len = identifier_prefix_len(snapshot, cur);
-        if prefix_len == 0 {
-            self.completion = None; // empty prefix → close rather than list the whole world
+        if prefix_len == 0 && self.completion.is_none() {
+            // An empty prefix at the trigger: close rather than list the whole world. With the pum open it
+            // means live-filtering Backspaced to the completion's start, where the menu stays (#1998).
             self.completion_req = None;
             return;
         }
@@ -161,8 +163,10 @@ impl LspCoordinator {
     }
 
     /// The completion pum owns the keystream while open: `<C-n>`/`↓` and `<C-p>`/`↑` move (wrapping),
-    /// `<CR>`/`<Tab>` accept (replace the typed prefix, stay in Insert), `<Esc>` closes; any OTHER key
-    /// closes the menu and returns `false` so the keypress still types. Returns whether the key was consumed.
+    /// `<CR>`/`<Tab>` accept (replace the typed prefix, stay in Insert), `<Esc>` closes; an identifier char
+    /// or a Backspace at or after the completion's start live-filters (#1998); any OTHER key, and a
+    /// Backspace that would go before the start, closes the menu and returns `false` so the keypress still
+    /// types. Returns whether the key was consumed.
     pub(crate) fn on_completion_key(
         &mut self,
         key: KeyEvent,
@@ -252,10 +256,26 @@ impl LspCoordinator {
             status.echo(format!("completed: {}", item.label));
             return true;
         }
-        // Live-filter: a word char or backspace edits the buffer AND keeps the pum open — the edit falls
-        // through to be typed, and `refilter` triggers a fresh request (at the new revision) in sync_and_poll.
-        let word_char = matches!(key.code, KeyCode::Char(c) if c.is_alphanumeric() || c == '_');
-        if word_char || key.code == KeyCode::Backspace {
+        // Live-filter: an identifier char or a Backspace that stays at or after the completion's start (the
+        // start of the identifier before the cursor, which an accepted item replaces) edits the buffer AND
+        // keeps the pum open — the edit falls through to be typed, and `refilter` triggers a fresh request
+        // (at the new revision) in sync_and_poll. A Backspace with the cursor AT that start would go before
+        // it: the items no longer have a word to replace, so the pum closes and the Backspace deletes as
+        // typed (nvim ends completion there too; it also ends it on a Backspace into the text typed before
+        // the trigger, where ruse keeps filtering — an intentional divergence, #1998). The identifier char is
+        // ASCII, as `identifier_prefix_len` counts it, so the start stays `cursor - prefix` while the pum is open.
+        let word_char =
+            matches!(key.code, KeyCode::Char(c) if c.is_ascii_alphanumeric() || c == '_');
+        let backspace = key.code == KeyCode::Backspace;
+        if backspace {
+            let snap = ws.focused().doc.snapshot();
+            let cursor = ws.focused().view.cursor().0.min(snap.len());
+            if identifier_prefix_len(snap.bytes(), cursor) == 0 {
+                self.close_completion(); // Backspace before the start: end completion, then delete
+                return false;
+            }
+        }
+        if word_char || backspace {
             self.refilter = true;
             return false; // do NOT consume — let the key edit the buffer
         }

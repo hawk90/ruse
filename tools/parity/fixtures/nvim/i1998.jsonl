@@ -1,0 +1,6 @@
+# #1998: Backspace during i_CTRL-N keyword completion. ruse ends the cycle on any key that is not a cycle
+# key, keeping the text as it stands; a Backspace inside the completed word, or past the start of the text
+# completed, leaves the same text as nvim and the next typed char goes in after it.
+{"name": "i1998_ctrl_n_bs", "lines": ["foo fob", "f"], "keys": "jA<C-n><BS><Esc>"}
+{"name": "i1998_ctrl_n_bs_typed", "lines": ["foo fob", "f"], "keys": "jA<C-n><BS>x<Esc>"}
+{"name": "i1998_ctrl_n_bs_past_start", "lines": ["foo fob", "x f"], "keys": "jA<C-n><BS><BS><BS>y<Esc>"}
