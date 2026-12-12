@@ -8,8 +8,13 @@ use serde_json::Value;
 
 use super::{apply_lsp_edits, LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{is_ctrl, Files};
-use crate::app::messages::Status;
+use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp;
+
+/// Status shown when the batch apply refuses an accepted item's edits whole (#774), with code
+/// `lsp.edit_refused`.
+const COMPLETION_REFUSED: &str =
+    "completion refused: its edits could not be applied (overlapping, out of range or too large)";
 
 /// The open completion popup menu (pum): the parsed candidates and the highlighted index (F-014 #5). The
 /// typed prefix an accepted item replaces is recomputed at accept time, not stored (#1932).
@@ -195,7 +200,18 @@ impl LspCoordinator {
             // A snippet item's `insert` is a snippet body → expand to plain text + the first-tabstop cursor;
             // a plain item inserts literally (cursor after it).
             let (text, caret) = if item.snippet {
-                let e = lsp::snippet::expand(&item.insert);
+                let path = self
+                    .lsp_docs
+                    .get(&ws.focused_buffer())
+                    .and_then(|d| lsp::uri_to_path(&d.uri));
+                let (line, line_index, word) = snippet_line(snap.bytes(), start, cursor);
+                let env = lsp::snippet::Env {
+                    path: path.as_deref(),
+                    line: &line,
+                    line_index,
+                    word: &word,
+                };
+                let e = lsp::snippet::expand(&item.insert, &env);
                 (e.text, e.cursor)
             } else {
                 (item.insert.clone(), item.insert.len())
@@ -203,8 +219,11 @@ impl LspCoordinator {
             // The resolved `additionalTextEdits` (e.g. an auto-import), converted to byte edits against the
             // CURRENT bytes and combined with the main insert into ONE Lsp-origin transaction. Cross-file
             // edits (uri != focused) are dropped this slice. The caret is shifted by imports landing before it.
+            // The main edit goes LAST: inserts at one position land in array order (#774), so an import at
+            // the completed word's start lands before the word, as nvim's separate apply after the word
+            // puts it (`lsp/completion.lua`), and the shift below (`e <= start`) counts it.
             let lines = lsp::model::LineStarts::new(&snap);
-            let mut edits = vec![(BytePos(start), BytePos(cursor), text)];
+            let mut edits = Vec::new();
             let mut shift: isize = 0;
             for (uri, ledits) in &item.additional {
                 if !uri.is_empty() {
@@ -219,7 +238,15 @@ impl LspCoordinator {
                     edits.push((BytePos(s), BytePos(e), t.clone()));
                 }
             }
-            apply_lsp_edits(ws, rec, edits);
+            edits.push((BytePos(start), BytePos(cursor), text));
+            if !apply_lsp_edits(ws, rec, edits) {
+                status.give(Msg::coded(
+                    Kind::Warning,
+                    COMPLETION_REFUSED,
+                    crate::codes::LSP_EDIT_REFUSED,
+                ));
+                return true;
+            }
             let caret_pos = (start as isize + caret as isize + shift).max(0) as usize;
             rec(ws, ExCmd::Place(BytePos(caret_pos)));
             status.echo(format!("completed: {}", item.label));
@@ -290,4 +317,90 @@ pub(super) fn identifier_prefix_len(snapshot: &[u8], cur: usize) -> usize {
         .rev()
         .take_while(|&&b| b.is_ascii_alphanumeric() || b == b'_')
         .count()
+}
+
+/// The cursor line a snippet's variables read once the typed prefix `start..cursor` is replaced: the line's
+/// text without the prefix, its zero-based index, and the word at the cursor ([`cword`]).
+fn snippet_line(snapshot: &[u8], start: usize, cursor: usize) -> (String, usize, String) {
+    let line_start = snapshot[..start]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1);
+    let line_end = snapshot[cursor..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(snapshot.len(), |i| cursor + i);
+    let mut line = snapshot[line_start..start].to_vec();
+    line.extend_from_slice(&snapshot[cursor..line_end]);
+    let index = snapshot[..start].iter().filter(|&&b| b == b'\n').count();
+    let line = String::from_utf8_lossy(&line).into_owned();
+    let word = cword(&line, start - line_start);
+    (line, index, word)
+}
+
+/// nvim's `<cword>` at byte `col` of `line`: the word (Unicode alphanumerics and `_`) under the cursor, else
+/// the next word on the line, else the non-blank run under or after the cursor, else empty.
+fn cword(line: &str, col: usize) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let at = line
+        .char_indices()
+        .position(|(i, _)| i >= col)
+        .unwrap_or(chars.len());
+    let run = |is: fn(char) -> bool| -> Option<String> {
+        let first = (at..chars.len()).find(|&k| is(chars[k]))?;
+        let start = (0..first)
+            .rev()
+            .take_while(|&k| is(chars[k]))
+            .last()
+            .unwrap_or(first);
+        let end = (first..chars.len())
+            .find(|&k| !is(chars[k]))
+            .unwrap_or(chars.len());
+        Some(chars[start..end].iter().collect())
+    };
+    run(|c| c.is_alphanumeric() || c == '_')
+        .or_else(|| run(|c| !c.is_whitespace()))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cword, snippet_line};
+
+    /// #785: snippet variables see the cursor line with the replaced prefix gone, its zero-based index,
+    /// and the word at the cursor.
+    #[test]
+    fn snippet_line_drops_the_replaced_prefix() {
+        let text = b"fn a() {}\n    let x = pri;\nend";
+        assert_eq!(&text[22..25], b"pri");
+        assert_eq!(
+            snippet_line(text, 22, 25),
+            ("    let x = ;".to_string(), 1, ";".to_string())
+        );
+        assert_eq!(
+            snippet_line(b"ab cd", 0, 1),
+            ("b cd".to_string(), 0, "b".to_string())
+        );
+        assert_eq!(snippet_line(b"", 0, 0), (String::new(), 0, String::new()));
+    }
+
+    /// `TM_CURRENT_WORD` is nvim's `<cword>`. Ground truth, nvim 0.13 (`nvim --clean --headless`, `setline`,
+    /// `cursor(1, col)`, `expand('<cword>')`): `let x = ;`@9 gives `;`, `a = ;b`@5 `b`, `x ;; y`@3 `y`,
+    /// `foo bar`@4 `bar`, `héllo wörld`@1 `héllo`, `  `@1 empty, `ab.cd`@3 `cd`.
+    #[test]
+    fn cword_matches_nvim() {
+        for (line, col, want) in [
+            ("let x = ;", 8, ";"),
+            ("a = ;b", 4, "b"),
+            ("x ;; y", 2, "y"),
+            ("foo bar", 3, "bar"),
+            ("héllo wörld", 0, "héllo"),
+            ("  ", 0, ""),
+            ("ab.cd", 2, "cd"),
+            ("foo_bar", 4, "foo_bar"),
+            ("wörld", 3, "wörld"),
+        ] {
+            assert_eq!(cword(line, col), want, "{line:?} @{col}");
+        }
+    }
 }

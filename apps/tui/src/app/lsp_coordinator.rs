@@ -158,6 +158,22 @@ impl LspKind {
             LspKind::ExecuteCommand => "lsp.execute_command",
         }
     }
+
+    /// What the user calls a request of this kind in a failure report (`formatting failed: …`, #773), or
+    /// `None` for one the user did not ask for by itself (completion's re-requests and resolves): its
+    /// failure is logged once per kind and not shown. Declared for every kind (no wildcard).
+    fn label(self) -> Option<&'static str> {
+        match self {
+            LspKind::Hover => Some("hover"),
+            LspKind::Goto { .. } => Some("definition"),
+            LspKind::Format => Some("formatting"),
+            LspKind::Rename => Some("rename"),
+            LspKind::References => Some("references"),
+            LspKind::CodeAction => Some("code actions"),
+            LspKind::ExecuteCommand => Some("command"),
+            LspKind::Completion | LspKind::Resolve(_) => None,
+        }
+    }
 }
 
 /// How long a `workspace/executeCommand` the user ran waits for its reply (#2010). Unmeasured: nvim and
@@ -323,6 +339,9 @@ pub(crate) struct LspCoordinator {
     /// The requests in flight as scheduler tasks (RFC-0038 slice 2): opened when sent, ended by their
     /// reply, cancelled when their buffer is wiped or their server can no longer answer (#2213).
     tasks: crate::sched::Tasks,
+    /// The kinds ([`LspKind::consumer`]) of the unshown requests whose failure was logged (#773): once per
+    /// kind a session.
+    quiet_failures: HashSet<&'static str>,
 }
 
 impl LspCoordinator {
@@ -369,6 +388,7 @@ impl LspCoordinator {
             seq: 0,
             consumers: HashMap::new(),
             tasks: crate::sched::Tasks::default(),
+            quiet_failures: HashSet::new(),
         }
     }
 
@@ -868,18 +888,21 @@ mod tests {
             not_local: 3,
             stale: 4,
             outside: 5,
+            refused: 6,
         };
         assert_eq!(
             all.skipped_note(),
             "; skipped 3 file(s) not on the local file system; \
              skipped 4 file(s) changed since the edit was computed; \
-             skipped 5 file(s) outside the trusted workspace"
+             skipped 5 file(s) outside the trusted workspace; \
+             could not apply the edits to 6 file(s) (overlapping, out of range or too large)"
         );
         assert_eq!(
             all.failure_reason().as_deref(),
             Some(
                 "3 edited file(s) not local; 4 document(s) changed since the edit was computed; \
-                 5 outside the trusted workspace"
+                 5 outside the trusted workspace; \
+                 the edits to 6 file(s) could not be applied (overlapping, out of range or too large)"
             )
         );
         let clean = EditOutcome {
@@ -889,6 +912,158 @@ mod tests {
         };
         assert_eq!(clean.skipped_note(), "");
         assert_eq!(clean.failure_reason(), None);
+    }
+
+    /// #774: inserts at one position are valid LSP and apply in array order, through every path a
+    /// `WorkspaceEdit` takes (the focused buffer through the trace, another file directly); a batch the
+    /// core refuses (overlapping ranges) is counted as refused, not edited, and the server's
+    /// `workspace/applyEdit` reply is `applied: false` with a `failureReason`.
+    #[test]
+    fn same_position_inserts_apply_and_a_refused_batch_is_not_success() {
+        let base = crate::TestDir::new("lsp-774-same-position");
+        let cwd = base.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let (path_a, path_b) = (cwd.join("a.rs"), cwd.join("b.rs"));
+        std::fs::write(&path_b, "y\n").unwrap();
+        let mut ws = Workspace::new(&b"x\n"[..]);
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        file_at(&mut files, a, &path_a.display().to_string());
+        let c = LspCoordinator::new(cwd.clone(), true);
+        let mut highlighters = Highlighters::new();
+        let mut recorded = Vec::new();
+        let entry = |path: &std::path::Path, edits: &[lsp::protocol::LspTextEdit]| {
+            let target = lsp::protocol::EditTarget {
+                uri: lsp::path_to_uri(path),
+                version: None,
+            };
+            (target, edits.to_vec())
+        };
+        let edit = |s, e, t: &str| (s, e, t.to_string());
+        let inserts = [edit((0, 0), (0, 0), "A"), edit((0, 0), (0, 0), "B")];
+        let overlap = [edit((0, 0), (0, 2), "X"), edit((0, 1), (0, 2), "Y")];
+
+        let done = workspace_edit::apply_workspace_edit(
+            vec![entry(&path_a, &inserts), entry(&path_b, &inserts)],
+            &c.edit_scope(),
+            &mut ws,
+            &mut files,
+            &mut highlighters,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+        );
+        assert_eq!(
+            done,
+            EditOutcome {
+                files: 2,
+                edits: 4,
+                ..EditOutcome::default()
+            }
+        );
+        assert_eq!(server_edit_reply(Ok(&done)), json!({"applied": true}));
+        let docs: Vec<Vec<u8>> = ws
+            .buffers()
+            .iter()
+            .map(|b| ws.document(b.id).unwrap().bytes().to_vec())
+            .collect();
+        assert_eq!(docs, [b"ABx\n".to_vec(), b"ABy\n".to_vec()]);
+
+        let done = workspace_edit::apply_workspace_edit(
+            vec![entry(&path_a, &overlap), entry(&path_b, &overlap)],
+            &c.edit_scope(),
+            &mut ws,
+            &mut files,
+            &mut highlighters,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+        );
+        assert_eq!(
+            done,
+            EditOutcome {
+                refused: 2,
+                ..EditOutcome::default()
+            }
+        );
+        let reply = server_edit_reply(Ok(&done));
+        assert_eq!(reply["applied"], json!(false), "{reply}");
+        assert_eq!(
+            reply["failureReason"],
+            json!(
+                "the edits to 2 file(s) could not be applied (overlapping, out of range or too large)"
+            )
+        );
+        let after: Vec<Vec<u8>> = ws
+            .buffers()
+            .iter()
+            .map(|b| ws.document(b.id).unwrap().bytes().to_vec())
+            .collect();
+        assert_eq!(after, docs, "a refused batch changes nothing");
+        let mut status = Status::default();
+        workspace_edit::report_workspace_edit("applied", &done, &mut status);
+        assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
+        assert_eq!(
+            status.text(),
+            "applied: 0 edit(s) across 0 file(s); could not apply the edits to 2 file(s) \
+             (overlapping, out of range or too large)"
+        );
+    }
+
+    /// #774: a solicited server `workspace/applyEdit`, a rename and a formatting reply whose batch the core
+    /// refuses each tell the user (code `lsp.edit_refused`) instead of reporting success.
+    #[test]
+    fn a_refused_server_batch_is_reported_with_its_code() {
+        let base = crate::TestDir::new("lsp-774-refused");
+        let cwd = base.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let path = cwd.join("a.rs");
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        file_at(&mut files, a, &path.display().to_string());
+        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let overlap = vec![
+            ((0, 0), (0, 5), "X".to_string()),
+            ((0, 4), (0, 5), "Y".to_string()),
+        ];
+        let target = lsp::protocol::EditTarget {
+            uri: lsp::path_to_uri(&path),
+            version: None,
+        };
+        let edit = vec![(target, overlap.clone())];
+
+        c.pending_server_edits.push(ServerEdit {
+            key: "fake".into(),
+            reply_id: json!(1),
+            edit: edit.clone(),
+            sent: Some(Vec::new()),
+        });
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(
+            status.code(),
+            Some(crate::codes::LSP_EDIT_REFUSED),
+            "{status}"
+        );
+        assert!(
+            status.text().starts_with("applied server edit: 0 edit(s)"),
+            "{status}"
+        );
+
+        c.pending_rename = Some(stamped(&ws, a, edit));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(
+            status.code(),
+            Some(crate::codes::LSP_EDIT_REFUSED),
+            "{status}"
+        );
+        assert!(status.text().starts_with("renamed: 0 edit(s)"), "{status}");
+
+        c.pending_format = Some(stamped(&ws, a, overlap));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(
+            status.code(),
+            Some(crate::codes::LSP_EDIT_REFUSED),
+            "{status}"
+        );
+        assert!(status.text().starts_with("formatting refused"), "{status}");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let x = 1;\n");
     }
 
     fn item(label: &str) -> lsp::protocol::CompletionItem {
@@ -1129,6 +1304,56 @@ mod tests {
         let (mut ws, mut c) = open_menu("éwi");
         type_edit(&mut ws, 3, 4, "");
         assert_eq!(accept(&mut ws, &mut c), "éwidth");
+    }
+
+    /// #774: an auto-import inserted where the completed word starts lands before the word, the caret after
+    /// the word (nvim applies `additionalTextEdits` after inserting the word, `lsp/completion.lua`); an
+    /// item whose edits the batch apply refuses warns (code `lsp.edit_refused`) and changes nothing.
+    #[test]
+    fn an_import_at_the_word_start_lands_before_it_and_a_refused_item_warns() {
+        let accept_with = |text: &str, at: usize, extra: lsp::protocol::LspTextEdit| {
+            let mut ws = Workspace::new(text.as_bytes());
+            ws.apply(&ruse_core::Command::EnterInsert);
+            ws.place_focused_cursor(BytePos(at));
+            let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+            let mut hash = item("Hash");
+            hash.additional = vec![(String::new(), vec![extra])];
+            c.completion = Some(CompletionMenu {
+                items: vec![hash],
+                selected: 0,
+                top: std::cell::Cell::new(0),
+            });
+            let (mut recorded, mut status) = (Vec::new(), Status::default());
+            let enter = KeyEvent::from(KeyCode::Enter);
+            assert!(
+                c.on_completion_key(enter, &mut ws, &mut status, &mut |ws, ex| {
+                    run_ex(ex, ws, &mut recorded)
+                })
+            );
+            let text = String::from_utf8(ws.focused().doc.bytes().to_vec()).unwrap();
+            (text, ws.focused().view.cursor().0, status)
+        };
+        let import = ((0, 0), (0, 0), "use x;\n".to_string());
+
+        // An empty prefix at the start of the file: both edits insert at byte 0.
+        let (text, caret, status) = accept_with("\n", 0, import.clone());
+        assert_eq!(text, "use x;\nHash\n");
+        assert_eq!(caret, "use x;\nHash".len());
+        assert_eq!(status.text(), "completed: Hash");
+        // A typed prefix the word replaces: the import still lands before it.
+        let (text, caret, _) = accept_with("Ha\n", 2, import);
+        assert_eq!(text, "use x;\nHash\n");
+        assert_eq!(caret, "use x;\nHash".len());
+
+        // An additional edit inside the replaced prefix overlaps it: refused whole, and said so.
+        let (text, _, status) = accept_with("Ha\n", 2, ((0, 1), (0, 2), "Y".to_string()));
+        assert_eq!(text, "Ha\n");
+        assert_eq!(
+            status.code(),
+            Some(crate::codes::LSP_EDIT_REFUSED),
+            "{status}"
+        );
+        assert!(status.text().starts_with("completion refused"), "{status}");
     }
 
     proptest::proptest! {
@@ -2955,7 +3180,18 @@ mod tests {
         });
         assert_eq!(c.tasks().running().count(), 0, "no task is left");
         assert_eq!(c.tasks().ended(), (0, 2), "both were cancelled");
-        assert_eq!(status.text(), "command failed: language server exited");
+        // One message for the requests that failed together (#773): the newest the user made (the
+        // command) says why; the hover is logged only. The crash report (`lsp.server_crashed`, tested
+        // below) may be the last message.
+        let shown: Vec<&str> = status.history().last(None).collect();
+        assert!(
+            shown.contains(&"command failed: language server exited"),
+            "{shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|m| m.starts_with("hover failed")),
+            "{shown:?}"
+        );
 
         // A request to the dead server is not sent: no task, no pending entry.
         let hover = c.send(key, "textDocument/hover", json!({}), LspKind::Hover, doc);
@@ -3245,5 +3481,274 @@ mod tests {
         let mut status = Status::default();
         c.grant_trust(&mut status);
         assert!(c.trusted && c.lsp_tried.is_empty());
+    }
+
+    /// #773: an error reply to a request the user made is shown as `{label} failed: {message}`, an error
+    /// with code `lsp.request_failed`, and logged once, as `lsp.request_failed` carrying the JSON-RPC
+    /// code (no second `message` event). A request the user did not make by itself (completion, resolve)
+    /// shows nothing, and its kind is logged the first time only.
+    #[test]
+    fn an_error_reply_is_shown_for_a_request_the_user_made_and_logged_once_for_others() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-errors"), true);
+        let take = |c: &mut LspCoordinator, rid: i64, error: Value| {
+            let mut status = Status::default();
+            let mut drained = sync_poll::Drained::default();
+            let polled = crate::lsp::client::Polled {
+                errors: vec![(rid, error)],
+                ..Default::default()
+            };
+            c.ingest(&ws, "fake", polled, (doc, None), &mut status, &mut drained);
+            status
+        };
+        let goto = LspKind::Goto {
+            view: ws.focused_view(),
+            cursor: ws.focused().view.cursor(),
+        };
+        let shown = [
+            (LspKind::Hover, "hover"),
+            (goto, "definition"),
+            (LspKind::Format, "formatting"),
+            (LspKind::Rename, "rename"),
+            (LspKind::References, "references"),
+            (LspKind::CodeAction, "code actions"),
+            (LspKind::ExecuteCommand, "command"),
+        ];
+        let lines = crate::log::tests::Capture::run(|| {
+            for (rid, (kind, label)) in (1..).zip(shown) {
+                pend(&mut c, &ws, rid, kind, doc);
+                let status = take(&mut c, rid, json!({"code": -32603, "message": "boom"}));
+                assert_eq!(status.text(), format!("{label} failed: boom"));
+                assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_FAILED));
+                assert!(status.is_error());
+                assert!(c.pending.is_empty(), "the error reply retired {label}");
+            }
+            // No message in the reply: its code says what failed.
+            pend(&mut c, &ws, 20, LspKind::Format, doc);
+            let status = take(&mut c, 20, json!({"code": -32601}));
+            assert_eq!(status.text(), "formatting failed: error -32601");
+            // A benign cancel or race (`x` then `K` while the server re-analyses: ContentModified) is
+            // logged, never shown, as the LSP spec asks and nvim does.
+            for (rid, rpc) in (40..).zip([-32800, -32801, -32802]) {
+                pend(&mut c, &ws, rid, LspKind::Hover, doc);
+                let status = take(
+                    &mut c,
+                    rid,
+                    json!({"code": rpc, "message": "content modified"}),
+                );
+                assert_eq!(status.text(), "", "{rpc}");
+                assert!(c.pending.is_empty());
+            }
+            // Completion and resolve: nothing shown, however often they fail.
+            for rid in 30..33 {
+                for kind in [LspKind::Completion, LspKind::Resolve(0)] {
+                    pend(&mut c, &ws, rid, kind, doc);
+                    let status = take(&mut c, rid, json!({"code": -32603, "message": "x"}));
+                    assert_eq!(status.text(), "");
+                    assert!(c.pending.is_empty());
+                }
+            }
+        });
+        let failed: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.contains("event=\"lsp.request_failed\""))
+            .collect();
+        assert_eq!(failed.len(), shown.len() + 1 + 3 + 2, "{failed:#?}");
+        let benign: Vec<_> = failed
+            .iter()
+            .filter(|l| l.contains("rpc_code=-3280"))
+            .collect();
+        assert_eq!(benign.len(), 3, "{benign:#?}");
+        assert!(
+            benign.iter().all(|l| !l.contains("error_code")),
+            "{benign:#?}"
+        );
+        assert!(
+            failed[0].contains("kind=\"lsp.hover\"")
+                && failed[0].contains("rpc_code=-32603")
+                && failed[0].contains("error_code=\"lsp.request_failed\""),
+            "{}",
+            failed[0]
+        );
+        for quiet in ["lsp.completion", "lsp.resolve"] {
+            let of: Vec<_> = failed
+                .iter()
+                .filter(|l| l.contains(&format!("kind=\"{quiet}\"")))
+                .collect();
+            assert_eq!(of.len(), 1, "{quiet} is logged once: {of:#?}");
+            assert!(!of[0].contains("error_code"), "{}", of[0]);
+        }
+        assert!(
+            !lines.iter().any(|l| l.contains("event=\"message\"")),
+            "a shown failure is logged once: {lines:#?}"
+        );
+    }
+
+    /// A buffer of `path` in `files`, as a file the user opened.
+    fn opened_file(files: &mut Files, doc: DocumentId, path: &str) {
+        files.insert(
+            doc,
+            crate::app::dispatch::BufferFile {
+                path: PathBuf::from(path),
+                fmt: Default::default(),
+                read_only: false,
+                reloads: 0,
+                large: false,
+                swapfile: true,
+            },
+        );
+    }
+
+    /// #773: a request the user makes to a server that exited is not sent and says so, instead of its
+    /// progress text (`formatting…`) that nothing would ever replace; `K` says so too. A clean exit is
+    /// not reported by itself (nvim's rule, RFC-0041 N10).
+    #[cfg(unix)]
+    #[test]
+    fn a_request_to_an_exited_server_says_why_instead_of_its_progress() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let bytes = ws.focused().doc.bytes().to_vec();
+        let mut files = Files::new();
+        opened_file(&mut files, doc, "/nonexistent-ruse-dead/a.rs");
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-dead"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let rev = ws.focused().doc.revision();
+        fake_server(&mut c, &mut sched, "exit 0", doc, rev);
+        let key = "rust-analyzer";
+        let until = Instant::now() + HANG_GUARD;
+        while !c.lsp[key].exit_seen() {
+            assert!(Instant::now() < until, "the exit was never seen");
+            std::thread::sleep(Duration::from_millis(2));
+            c.lsp.get_mut(key).unwrap().check_exit();
+        }
+        let mut status = Status::default();
+        wake_pass(&mut c, &ws, &mut sched, &mut status);
+        assert_eq!(status.text(), "", "a clean exit is not reported");
+
+        for (ex, label) in [
+            (Ex::Format, "formatting"),
+            (Ex::Rename("x".into()), "rename"),
+            (Ex::References, "references"),
+            (Ex::CodeAction, "code actions"),
+        ] {
+            let mut status = Status::default();
+            assert!(c.on_ex(&ex, &ws, &files, &bytes, &mut status));
+            assert_eq!(
+                status.text(),
+                format!("{label} failed: language server exited")
+            );
+            assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_FAILED));
+        }
+        let k = KeyEvent::from(KeyCode::Char('K'));
+        let mut status = Status::default();
+        assert!(c.on_normal_key(k, true, &ws, &files, &bytes, &mut status));
+        assert_eq!(status.text(), "hover failed: language server exited");
+        assert!(c.pending.is_empty() && c.tasks().running().count() == 0);
+    }
+
+    /// #773: a server that crashes (here: exit code 3) is reported once, with its exit status, as a
+    /// warning with code `lsp.server_crashed`, with no key typed: the passes its EOF and the
+    /// coordinator's timer bring see the exit. Its `lsp.exited` event carries the code and stays the one
+    /// log record. Later passes say nothing more, and nothing restarts it (#963).
+    #[cfg(unix)]
+    #[test]
+    fn a_crashed_server_is_reported_once_with_its_exit_status() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-crash"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let rev = ws.focused().doc.revision();
+        let mut status = Status::default();
+        let lines = crate::log::tests::Capture::run(|| {
+            fake_server(&mut c, &mut sched, "exit 3", doc, rev);
+            run_without_keys(&mut c, &ws, &mut sched, &mut status, |c, _| {
+                c.lsp["rust-analyzer"].exit_seen()
+            });
+            for _ in 0..3 {
+                wake_pass(&mut c, &ws, &mut sched, &mut status);
+            }
+        });
+        let want = "language server rust-analyzer quit with exit code 3 and signal 0";
+        let shown: Vec<&str> = status.history().last(None).collect();
+        assert_eq!(shown, [want], "reported once");
+        assert_eq!(
+            status.history().codes(),
+            [Some(crate::codes::LSP_SERVER_CRASHED)]
+        );
+        let exited = crate::log::tests::line(&lines, "lsp.exited");
+        assert!(
+            exited.contains("code=3") && exited.contains("error_code=\"lsp.server_crashed\""),
+            "{exited}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains("event=\"message\"")),
+            "{lines:#?}"
+        );
+        assert_eq!(c.lsp.len(), 1, "not restarted");
+    }
+
+    /// #773 (RFC-0041 N9): a server that cannot be started (its program does not exist) is reported, a
+    /// warning with code `lsp.spawn_failed` naming the program, never its path; its `lsp.spawn_failed`
+    /// event carries the code and is the one log record. No client or lane is left.
+    #[test]
+    fn a_server_that_cannot_start_is_reported() {
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-spawn"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let mut status = Status::default();
+        let lines = crate::log::tests::Capture::run(|| {
+            let missing = std::process::Command::new("/nonexistent/ruse-no-such-server");
+            c.spawn_server("rust-analyzer", missing, &mut status, &mut sched);
+        });
+        assert_eq!(
+            status.text(),
+            "language server rust-analyzer failed to start: ruse-no-such-server is not installed, \
+             not on PATH, or not executable"
+        );
+        assert_eq!(status.code(), Some(crate::codes::LSP_SPAWN_FAILED));
+        let failed = crate::log::tests::line(&lines, "lsp.spawn_failed");
+        assert!(
+            failed.contains("error_code=\"lsp.spawn_failed\""),
+            "{failed}"
+        );
+        assert!(
+            !lines.iter().any(|l| l.contains("event=\"message\"")),
+            "{lines:#?}"
+        );
+        assert!(c.lsp.is_empty() && sched.lanes().is_empty());
+    }
+
+    /// #773: a server that answers `initialize` with an error never becomes ready; the user is told once,
+    /// with the server's message. The fake server ends on EOF on its stdin (#2311).
+    #[cfg(unix)]
+    #[test]
+    fn an_initialize_error_is_reported() {
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-init"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let rev = ws.focused().doc.revision();
+        let body = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"no workspace"}}"#;
+        let script = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; exec cat >/dev/null",
+            body.len()
+        );
+        fake_server(&mut c, &mut sched, &script, doc, rev);
+        let mut status = Status::default();
+        let until = Instant::now() + HANG_GUARD;
+        while status.text().is_empty() {
+            assert!(
+                Instant::now() < until,
+                "the initialize error was never taken in"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+            wake_pass(&mut c, &ws, &mut sched, &mut status);
+        }
+        assert_eq!(
+            status.text(),
+            "language server rust-analyzer failed to initialize: no workspace"
+        );
+        assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_FAILED));
+        assert!(!c.lsp["rust-analyzer"].ready());
     }
 }

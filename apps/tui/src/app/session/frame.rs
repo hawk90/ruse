@@ -639,8 +639,10 @@ impl Session {
     /// every `sched::TICK` with a terminal, `sched::LSP_TICK` with only a language server). The timers: a
     /// journal sync that falls due while no key arrives (RFC-0023 §4's idle trigger), the idle look at the
     /// files on disk (§8), `'autowriteall'`'s idle save, the `'messagesopt'` `wait:` expiry, the exit
-    /// grace of a language server whose stdout is still open (#2213), and a pending LSP request's deadline
-    /// (#2010).
+    /// grace of a language server whose stdout is still open (#2213), a pending LSP request's deadline
+    /// (#2010), and the look for the exit of a language server whose stdout reached EOF while its exit is
+    /// unseen, so a crash is reported with no key typed: 20 ms first, then backing off, for up to 2 s after
+    /// that EOF, once per server (#773).
     pub(crate) fn poll_ms(&self) -> Option<u64> {
         let timers = [
             self.journal_wake_ms(),

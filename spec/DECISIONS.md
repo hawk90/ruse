@@ -1661,6 +1661,19 @@ related:
 - **Re-evaluate if:** a plugin API or the remote protocol exposes codes (aliases, additive-only); Vim reuses a
   number; more than about 10 error types need `source()` or `thiserror` enters the tree; the Emacs profile needs
   codes users see.
+- **Amended 2026-12-12 (#773) — slice 2's LSP part, as shipped; the rest is unchanged.** `lsp.request_failed`,
+  `lsp.server_crashed` and `lsp.spawn_failed` are shown (`lsp.request_timeout` shipped with #2010). Departures
+  from the text above and RFC-0041: (1) an owner's event carries the shown code in a field named `error_code`,
+  not `code`, because `lsp.exited` already uses `code` for the exit code; (2) `lsp.request_failed` names the
+  request by `kind` (its consumer name, `lsp.formatting`), not `method`, the name the freshness counters and
+  tasks already use; (3) a single-link message is given by `Status::give_logged` (shown and kept, no `message`
+  event) in place of `ErrorReport` / `report_logged` for now; (4) the N10 text ships as `language server <key>
+  quit with exit code <n> and signal <s>` (the server key, not nvim's `Client <name>`, and no log-file hint),
+  an error reply as `<feature> failed: <message>` (the shape of ruse's other LSP reports, the JSON-RPC code
+  logged as `rpc_code`), and N9 as `language server <key> failed to start: <program> is not installed, not on
+  PATH, or not executable`, a warning; `RequestCancelled`, `ContentModified` and `ServerCancelled` are logged,
+  never shown, as nvim does. `ErrorReport`, `lsp.frame_error` and retiring a server after an `initialize`
+  error remain, as #2326 (v0.2.15).
 - Refs: [RFC-0041](../docs/rfc/accepted/RFC-0041-error-codes-and-reports.md), D-016, D-017, D-034, D-039, D-040,
   D-041, D-006, RFC-0027, INV-ERR-CLASS, INV-STATUS, INV-ADDITIVE, STAB-002, ENG-ERR-001, F-014, #964, #773, #963,
   #2010, #949, #911, #2162, #2163.

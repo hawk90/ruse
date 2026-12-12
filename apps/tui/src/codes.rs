@@ -121,8 +121,12 @@ codes! {
     CONFIG_MIGRATED = "config.migrated" Config,
     CONFIG_UNKNOWN_KEY = "config.unknown_key" Config,
     CONFIG_WORKSPACE_INERT = "config.workspace_inert" Config,
+    LSP_EDIT_REFUSED = "lsp.edit_refused" Lsp,
     LSP_EDIT_STALE = "lsp.edit_stale" Lsp,
+    LSP_REQUEST_FAILED = "lsp.request_failed" Lsp,
     LSP_REQUEST_TIMEOUT = "lsp.request_timeout" Lsp,
+    LSP_SERVER_CRASHED = "lsp.server_crashed" Lsp,
+    LSP_SPAWN_FAILED = "lsp.spawn_failed" Lsp,
 }
 
 /// The code spelled `s`, from either table.
@@ -176,7 +180,7 @@ mod tests {
         };
         assert_eq!(
             (count('E'), count('W'), count('c'), count('l')),
-            (126, 3, 6, 2)
+            (126, 3, 6, 6)
         );
     }
 

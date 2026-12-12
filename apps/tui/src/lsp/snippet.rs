@@ -1,17 +1,54 @@
-//! LSP snippet expansion (F-014, completion follow-up). A pure text transform — no editor state — so it is
-//! exhaustively unit-tested. Slice 1 expands an LSP snippet body into plain text and reports ONE cursor
-//! position (the first tabstop); multi-tabstop `<Tab>` navigation + placeholder selection is slice 2.
+//! LSP snippet expansion (F-014, completion follow-up). A pure text transform over a snapshot of editor state
+//! ([`Env`]), so it is exhaustively unit-tested. Slice 1 expands an LSP snippet body into plain text and reports
+//! ONE cursor position (the first tabstop); multi-tabstop `<Tab>` navigation + placeholder selection is slice 2.
 //!
-//! Grammar (LSP): `$N` / `${N}` (tabstop, empty), `${N:default}` (tabstop with default text), `$0` / `${0}`
-//! (final position), `${N|a,b,c|}` (choice — first choice is the default here), `$var` / `${var}` /
-//! `${var:default}` (variable — unresolved, so its default text or empty), escapes `\$` `\}` `\\`.
+//! Grammar (LSP 3.17 "Snippet Syntax", the TextMate-derived one):
+//!
+//! ```text
+//! any         ::= tabstop | placeholder | choice | variable | text
+//! tabstop     ::= '$' int | '${' int '}' | '${' int transform '}'
+//! placeholder ::= '${' int ':' any '}'
+//! choice      ::= '${' int '|' text (',' text)* '|}'
+//! variable    ::= '$' var | '${' var '}' | '${' var ':' any '}' | '${' var transform '}'
+//! transform   ::= '/' regex '/' (format | text)+ '/' options
+//! format      ::= '$' int | '${' int '}' | '${' int ':' (modifier | '+if' | '?if:else' | '-else' | 'else') '}'
+//! modifier    ::= '/upcase' | '/downcase' | '/capitalize' | '/camelcase' | '/pascalcase'
+//! var         ::= [_a-zA-Z] [_a-zA-Z0-9]*
+//! ```
+//!
+//! Rendering:
+//! - a tabstop renders nothing; a placeholder renders its body (which may nest); a choice renders its first
+//!   option.
+//! - a transform is parsed and DROPPED (#785): `${1/re/fmt/}` is a plain tabstop, `${VAR/re/fmt/}` the
+//!   variable's untransformed value. Applying one needs a JavaScript-regex engine (the spec's dialect, not
+//!   ruse's Vim-dialect C-REGEX), and nvim's `vim.snippet` drops variable transforms the same way; tabstop
+//!   transforms mirror while typing, which belongs to tabstop navigation (#1017).
+//! - a variable nvim's `vim.snippet` knows (the `TM_*` set, see [`Env::resolve`]) renders its value, or its
+//!   default when the value is empty. An unknown variable renders its default when it has one, else its NAME
+//!   as a placeholder tabstop (the spec's rule; nvim numbers it one past the highest tabstop seen so far).
+//! - escapes: `\$` `\}` `\\` everywhere, plus `\,` `\|` in a choice; any other `\x` stays literal.
+//!
+//! A construct that does not match the grammar (`${}`, `${1x}`, an unterminated transform or choice) renders
+//! as literal text from its `$`, the way VS Code's parser backtracks; a missing final `}` of a placeholder or
+//! variable default is tolerated (the body runs to the end). Parsing stays linear in the body: a transform's
+//! regex scan stops only at an unescaped `/`, and its format scan at the next `/`, `$` or `}`, so each scan
+//! is tied to its own `/`s and the next construct's `$`; a choice scan stops at the next `$`, `}` or `|`; and
+//! a failure never re-parses a nested body. It never panics.
+//!
+//! The text is capped at [`MAX_EXPANSION`] bytes (a variable such as `$TM_CURRENT_LINE` repeated over a
+//! long line multiplies the size); past it, the raw body is inserted instead.
 //!
 //! Nesting is bounded: a `${` opened more than [`MAX_NESTING`] levels deep is kept as literal text, the way
 //! other malformed syntax is, so the recursive parser's depth (and stack use) stays fixed whatever the body.
 
+use std::path::Path;
+
 /// The deepest `${...}` nesting expanded; a `${` deeper than this renders literally (#1925). Far above any
 /// real snippet, and low enough that the recursion fits any thread stack.
 pub const MAX_NESTING: usize = 64;
+
+/// The largest expanded text, in bytes; a body that would expand past it inserts its raw text instead.
+pub const MAX_EXPANSION: usize = 1 << 20;
 
 /// The result of expanding a snippet: the plain `text` to insert and the `cursor` BYTE offset within it (the
 /// first tabstop, else `$0`, else the end).
@@ -21,16 +58,66 @@ pub struct Expansion {
     pub cursor: usize,
 }
 
-/// Expand an LSP snippet `body` into plain text + the first-tabstop cursor offset (see the module docs).
-pub fn expand(body: &str) -> Expansion {
+/// The editor state snippet variables read, taken when the item is accepted (with the replaced prefix
+/// already removed). `Default` is an unnamed buffer on an empty first line.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Env<'a> {
+    /// The buffer's file, if it has a local one.
+    pub path: Option<&'a Path>,
+    /// The cursor line's text (`TM_CURRENT_LINE`).
+    pub line: &'a str,
+    /// The zero-based cursor line (`TM_LINE_INDEX`).
+    pub line_index: usize,
+    /// The word at the cursor, nvim's `<cword>` (`TM_CURRENT_WORD`).
+    pub word: &'a str,
+}
+
+impl Env<'_> {
+    /// The value of the variable `name`, or `None` when it is unknown. The known set is nvim's
+    /// `vim.snippet` one; `TM_SELECTED_TEXT` is always empty (snippets expand in Insert mode, as in nvim).
+    /// `TM_DIRECTORY` is the full directory, as the spec and VS Code define it (nvim 0.13 does too; nvim
+    /// 0.12, the pinned oracle, gives the last component only).
+    pub fn resolve(&self, name: &str) -> Option<String> {
+        let file = |f: fn(&Path) -> Option<&std::ffi::OsStr>| {
+            self.path
+                .and_then(f)
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        Some(match name {
+            "TM_SELECTED_TEXT" => String::new(),
+            "TM_CURRENT_LINE" => self.line.to_string(),
+            "TM_CURRENT_WORD" => self.word.to_string(),
+            "TM_LINE_INDEX" => self.line_index.to_string(),
+            "TM_LINE_NUMBER" => (self.line_index + 1).to_string(),
+            "TM_FILENAME" => file(Path::file_name),
+            "TM_FILENAME_BASE" => file(Path::file_stem),
+            "TM_DIRECTORY" => file(|p| p.parent().map(Path::as_os_str)),
+            "TM_FILEPATH" => file(|p| Some(p.as_os_str())),
+            _ => return None,
+        })
+    }
+}
+
+/// Expand an LSP snippet `body` into plain text + the first-tabstop cursor offset, reading variables from
+/// `env` (see the module docs).
+pub fn expand(body: &str, env: &Env<'_>) -> Expansion {
     let mut p = Parser {
         chars: body.chars().collect(),
         i: 0,
         out: String::new(),
         tabs: Vec::new(),
+        max_tab: 0,
         depth: 0,
+        env,
     };
     p.parse(false);
+    if p.out.len() > MAX_EXPANSION {
+        return Expansion {
+            text: body.to_string(),
+            cursor: body.len(),
+        };
+    }
     let cursor = pick_cursor(&p.tabs, p.out.len());
     Expansion {
         text: p.out,
@@ -38,24 +125,60 @@ pub fn expand(body: &str) -> Expansion {
     }
 }
 
-struct Parser {
+struct Parser<'e> {
     chars: Vec<char>,
     i: usize,
     out: String,
     /// `(tabstop number, byte offset in `out` at the tabstop's start)`.
     tabs: Vec<(u32, usize)>,
+    /// The highest number in `tabs` (0 when empty), kept so an unknown variable's number is O(1) (#785).
+    max_tab: u32,
     /// How many `${...}` bodies enclose the current position.
     depth: usize,
+    env: &'e Env<'e>,
 }
 
-impl Parser {
+fn is_var_start(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_'
+}
+
+impl Parser<'_> {
+    /// Record tabstop `n` at byte `at` of the output.
+    fn push_tab(&mut self, n: u32, at: usize) {
+        self.tabs.push((n, at));
+        self.max_tab = self.max_tab.max(n);
+    }
+
+    /// The tabstop state to roll back to with [`Self::tabs_reset`].
+    fn tabs_mark(&self) -> (usize, u32) {
+        (self.tabs.len(), self.max_tab)
+    }
+
+    fn tabs_reset(&mut self, (len, max): (usize, u32)) {
+        self.tabs.truncate(len);
+        self.max_tab = max;
+    }
+
     fn peek(&self) -> Option<char> {
         self.chars.get(self.i).copied()
+    }
+
+    /// Step past an escaping `\` and the character after it; `false` at the end of the body.
+    fn skip_escape(&mut self) -> bool {
+        self.i += 1;
+        if self.peek().is_none() {
+            return false;
+        }
+        self.i += 1;
+        true
     }
 
     /// Append rendered text until end (or, when `nested`, an unescaped `}` — which the caller consumes).
     fn parse(&mut self, nested: bool) {
         while let Some(c) = self.peek() {
+            if self.out.len() > MAX_EXPANSION {
+                return; // `expand` falls back to the raw body
+            }
             match c {
                 '}' if nested => return,
                 '\\' => {
@@ -74,7 +197,16 @@ impl Parser {
                         None => self.out.push('\\'),
                     }
                 }
-                '$' => self.parse_dollar(),
+                '$' => {
+                    let (at, out, tabs) = (self.i, self.out.len(), self.tabs_mark());
+                    if !self.parse_dollar() {
+                        // Not a construct: the `$` is literal and the text after it is parsed as text.
+                        self.i = at + 1;
+                        self.out.truncate(out);
+                        self.tabs_reset(tabs);
+                        self.out.push('$');
+                    }
+                }
                 _ => {
                     self.out.push(c);
                     self.i += 1;
@@ -83,23 +215,27 @@ impl Parser {
         }
     }
 
-    fn parse_dollar(&mut self) {
+    /// One `$...` construct; `false` (the caller rolls back) when the text there is not one.
+    fn parse_dollar(&mut self) -> bool {
         self.i += 1; // past '$'
         match self.peek() {
             // Too deep: keep the `$` literally; the `{` and the rest follow as text (#1925).
-            Some('{') if self.depth >= MAX_NESTING => self.out.push('$'),
-            Some('{') => self.parse_braced(),
+            Some('{') if self.depth >= MAX_NESTING => false,
+            Some('{') => {
+                self.i += 1;
+                self.parse_braced()
+            }
             Some(c) if c.is_ascii_digit() => {
-                let n = self.read_number();
-                self.tabs.push((n, self.out.len())); // zero-width tabstop
+                let n = self.read_number().unwrap_or(0);
+                self.push_tab(n, self.out.len()); // zero-width tabstop
+                true
             }
-            Some(c) if c.is_alphabetic() || c == '_' => {
-                // `$variable` — unresolved, renders nothing; consume the identifier.
-                while matches!(self.peek(), Some(d) if d.is_alphanumeric() || d == '_') {
-                    self.i += 1;
-                }
+            Some(c) if is_var_start(c) => {
+                let name = self.read_var();
+                self.variable(&name);
+                true
             }
-            _ => self.out.push('$'), // a lone '$'
+            _ => false,
         }
     }
 
@@ -110,92 +246,220 @@ impl Parser {
         self.depth -= 1;
     }
 
-    fn parse_braced(&mut self) {
-        self.i += 1; // past '{'
-        let n = self.read_number();
-        if n != u32::MAX {
-            // `${N...}` — a numbered tabstop (read_number returns the sentinel when no digits were present).
+    /// The rest of a `${...}`, past the `{`.
+    fn parse_braced(&mut self) -> bool {
+        if let Some(n) = self.read_number() {
+            let at = self.out.len();
             match self.peek() {
+                Some('}') => {
+                    self.i += 1;
+                    self.push_tab(n, at);
+                }
                 Some(':') => {
                     self.i += 1;
-                    self.tabs.push((n, self.out.len())); // cursor at the default's start
+                    self.push_tab(n, at); // cursor at the default's start
                     self.parse_nested(); // the default may itself contain tabstops/text
                     self.consume('}');
                 }
                 Some('|') => {
                     self.i += 1;
-                    self.tabs.push((n, self.out.len()));
-                    let first = self.read_choice_first();
+                    let Some(first) = self.read_choice() else {
+                        return false;
+                    };
+                    self.push_tab(n, at);
                     self.out.push_str(&first);
-                    self.skip_to_choice_end();
-                    self.consume('}');
                 }
-                _ => {
-                    // `${N}` (or malformed) — zero-width tabstop.
-                    self.tabs.push((n, self.out.len()));
-                    self.consume('}');
-                }
+                // A tabstop transform mirrors the tabstop while typing (#1017); slice 1 drops it.
+                Some('/') if self.skip_transform() => self.push_tab(n, at),
+                _ => return false,
             }
-        } else {
-            // `${variable}` / `${variable:default}` — unresolved variable: render its default (or empty).
-            while matches!(self.peek(), Some(d) if d != '}' && d != ':') {
+            return true;
+        }
+        if !matches!(self.peek(), Some(c) if is_var_start(c)) {
+            return false;
+        }
+        let name = self.read_var();
+        match self.peek() {
+            Some('}') => {
                 self.i += 1;
+                self.variable(&name);
             }
-            match self.peek() {
-                Some(':') => {
-                    self.i += 1;
-                    self.parse_nested();
-                    self.consume('}');
+            Some(':') => {
+                self.i += 1;
+                let (out, tabs) = (self.out.len(), self.tabs_mark());
+                self.parse_nested();
+                self.consume('}');
+                // A non-empty value replaces the default; otherwise (empty or unknown) the default stays.
+                if let Some(v) = self.env.resolve(&name).filter(|v| !v.is_empty()) {
+                    self.out.truncate(out);
+                    self.tabs_reset(tabs);
+                    self.out.push_str(&v);
                 }
-                _ => self.consume('}'),
+            }
+            // The value untransformed (see the module docs).
+            Some('/') if self.skip_transform() => self.variable(&name),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Render a variable without a default: its value, or for an unknown one its name as a placeholder
+    /// numbered one past the highest tabstop so far (nvim's `vim.snippet` numbering).
+    fn variable(&mut self, name: &str) {
+        match self.env.resolve(name) {
+            Some(v) => self.out.push_str(&v),
+            None => {
+                self.push_tab(self.max_tab.saturating_add(1), self.out.len());
+                self.out.push_str(name);
             }
         }
     }
 
-    fn read_number(&mut self) -> u32 {
-        let mut n: u32 = 0;
-        let mut any = false;
+    fn read_number(&mut self) -> Option<u32> {
+        let mut n: Option<u32> = None;
         while let Some(d) = self.peek().and_then(|c| c.to_digit(10)) {
-            n = n.saturating_mul(10).saturating_add(d);
-            any = true;
+            n = Some(n.unwrap_or(0).saturating_mul(10).saturating_add(d));
             self.i += 1;
         }
-        if !any {
-            u32::MAX // sentinel: not a number (so the "was digit" check below is false)
-        } else {
-            n
-        }
+        n
     }
 
-    /// The first choice of a `${N|a,b,c|}`, honoring `\,`/`\|` escapes; leaves `i` at the first `,` or `|`.
-    fn read_choice_first(&mut self) -> String {
+    /// A variable name; the caller checked [`is_var_start`] at `i`.
+    fn read_var(&mut self) -> String {
         let mut s = String::new();
-        while let Some(c) = self.peek() {
-            match c {
-                ',' | '|' => break,
-                '\\' => {
-                    self.i += 1;
-                    if let Some(e) = self.peek() {
-                        s.push(e);
-                        self.i += 1;
-                    }
-                }
-                _ => {
-                    s.push(c);
-                    self.i += 1;
-                }
-            }
+        while let Some(c) = self
+            .peek()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        {
+            s.push(c);
+            self.i += 1;
         }
         s
     }
 
-    /// Skip the remaining choices up to and including the closing `|`.
-    fn skip_to_choice_end(&mut self) {
-        while let Some(c) = self.peek() {
-            self.i += 1;
-            if c == '|' {
-                break;
+    /// The rest of a choice past its first `|`, through the closing `|}`; returns the first option, or
+    /// `None` when the choice is malformed (an unescaped `$` or `}` in an option, or the body ends).
+    fn read_choice(&mut self) -> Option<String> {
+        let mut first: Option<String> = None;
+        let mut cur = String::new();
+        loop {
+            match self.peek()? {
+                '\\' => {
+                    self.i += 1;
+                    let e = self.peek()?;
+                    if !matches!(e, '$' | '}' | '\\' | ',' | '|') {
+                        cur.push('\\');
+                    }
+                    cur.push(e);
+                    self.i += 1;
+                }
+                ',' => {
+                    self.i += 1;
+                    let option = std::mem::take(&mut cur);
+                    first.get_or_insert(option);
+                }
+                '|' => {
+                    self.i += 1;
+                    if self.peek() != Some('}') {
+                        return None;
+                    }
+                    self.i += 1;
+                    return Some(first.unwrap_or(cur));
+                }
+                '$' | '}' => return None,
+                c => {
+                    cur.push(c);
+                    self.i += 1;
+                }
             }
+        }
+    }
+
+    /// Skip a transform `/regex/format/options}` starting at its first `/`; `false` when it is malformed.
+    fn skip_transform(&mut self) -> bool {
+        self.i += 1; // past the first '/'
+                     // The regex runs to the next unescaped `/`.
+        loop {
+            match self.peek() {
+                None => return false,
+                Some('\\') => {
+                    if !self.skip_escape() {
+                        return false;
+                    }
+                }
+                Some('/') => break,
+                Some(_) => self.i += 1,
+            }
+        }
+        self.i += 1;
+        // The format: text and `$`-format elements up to the next unescaped `/`.
+        loop {
+            match self.peek() {
+                None | Some('}') => return false,
+                Some('\\') => {
+                    if !self.skip_escape() {
+                        return false;
+                    }
+                }
+                Some('$') => {
+                    if !self.skip_format_element() {
+                        return false;
+                    }
+                }
+                Some('/') => break,
+                Some(_) => self.i += 1,
+            }
+        }
+        self.i += 1;
+        // The JavaScript regex flags, then the construct's closing `}`.
+        while matches!(
+            self.peek(),
+            Some('d' | 'g' | 'i' | 'm' | 's' | 'u' | 'v' | 'y')
+        ) {
+            self.i += 1;
+        }
+        if self.peek() != Some('}') {
+            return false;
+        }
+        self.i += 1;
+        true
+    }
+
+    /// Skip one format element at a `$`: `$N`, `${N}`, or `${N:...}` (the `/upcase`, `+if`, `?if:else`,
+    /// `-else` and `else` forms, whose text stops at an unescaped `}` and may not hold a `$`).
+    fn skip_format_element(&mut self) -> bool {
+        self.i += 1; // past '$'
+        if self.peek() != Some('{') {
+            return self.read_number().is_some();
+        }
+        self.i += 1;
+        if self.read_number().is_none() {
+            return false;
+        }
+        match self.peek() {
+            Some('}') => {
+                self.i += 1;
+                true
+            }
+            Some(':') => {
+                self.i += 1;
+                loop {
+                    match self.peek() {
+                        None | Some('$') => return false,
+                        Some('\\') => {
+                            if !self.skip_escape() {
+                                return false;
+                            }
+                        }
+                        Some('}') => {
+                            self.i += 1;
+                            return true;
+                        }
+                        Some(_) => self.i += 1,
+                    }
+                }
+            }
+            _ => false,
         }
     }
 
@@ -209,7 +473,7 @@ impl Parser {
 /// The cursor: the lowest positive tabstop's offset, else `$0`, else the end of the text.
 fn pick_cursor(tabs: &[(u32, usize)], end: usize) -> usize {
     tabs.iter()
-        .filter(|(n, _)| *n >= 1 && *n != u32::MAX)
+        .filter(|(n, _)| *n >= 1)
         .min_by_key(|(n, _)| *n)
         .or_else(|| tabs.iter().find(|(n, _)| *n == 0))
         .map_or(end, |(_, off)| *off)
@@ -220,7 +484,7 @@ mod tests {
     use super::*;
 
     fn ex(body: &str) -> (String, usize) {
-        let e = expand(body);
+        let e = expand(body, &Env::default());
         (e.text, e.cursor)
     }
 
@@ -277,7 +541,7 @@ mod tests {
     /// rest of the innermost body as literal text, while the enclosing levels still expand.
     #[test]
     fn nesting_at_the_limit_expands_and_past_it_is_literal() {
-        let at = expand(&nested(MAX_NESTING));
+        let at = expand(&nested(MAX_NESTING), &Env::default());
         assert_eq!(
             at,
             Expansion {
@@ -286,7 +550,7 @@ mod tests {
             }
         );
 
-        let past = expand(&nested(MAX_NESTING + 1));
+        let past = expand(&nested(MAX_NESTING + 1), &Env::default());
         let deepest = MAX_NESTING + 1;
         assert_eq!(past.text, format!("${{{deepest}:x}}"));
         assert_eq!(past.cursor, 0, "$1 still expands, at the start");
@@ -297,27 +561,223 @@ mod tests {
             "${V:".repeat(MAX_NESTING + 1),
             "}".repeat(MAX_NESTING + 1)
         );
-        assert_eq!(expand(&vars).text, "${V:x}");
+        assert_eq!(expand(&vars, &Env::default()).text, "${V:x}");
     }
 
-    /// #1925: a body nesting `${1:` half a million times parses on a small stack (no overflow) and
-    /// renders the over-deep part as text.
+    /// #1925: a body nesting `${1:` 250,000 times parses on a small stack (no overflow) and renders the
+    /// over-deep part as text (about 1 MB, under `MAX_EXPANSION`).
     #[test]
     fn very_deep_nesting_parses_on_a_small_stack() {
-        let body = format!("{}x", "${1:".repeat(500_000));
+        let body = format!("{}x", "${1:".repeat(250_000));
         let text = std::thread::Builder::new()
             .stack_size(256 * 1024)
-            .spawn(move || expand(&body).text)
+            .spawn(move || expand(&body, &Env::default()).text)
             .expect("spawn")
             .join()
             .expect("no stack overflow");
         assert!(text.ends_with("${1:x"), "the over-deep part is literal");
-        assert_eq!(text.len(), (500_000 - MAX_NESTING) * 4 + 1);
+        assert_eq!(text.len(), (250_000 - MAX_NESTING) * 4 + 1);
     }
 
     #[test]
     fn unresolved_variable_renders_default_or_empty() {
         assert_eq!(ex("$TM_FILENAME/x"), ("/x".to_string(), 2));
         assert_eq!(ex("${TM_SELECTED_TEXT:def}"), ("def".to_string(), 3));
+    }
+
+    fn ex_in(body: &str, env: &Env<'_>) -> (String, usize) {
+        let e = expand(body, env);
+        (e.text, e.cursor)
+    }
+
+    /// #785: a tabstop transform renders as its tabstop (nothing); none of its syntax reaches the text.
+    #[test]
+    fn tabstop_transform_is_dropped() {
+        assert_eq!(ex("${1/(.*)/${1:/upcase}/}x"), ("x".to_string(), 0));
+        assert_eq!(ex("a${2:b} ${2/b/c/g}!"), ("ab !".to_string(), 1));
+        // Every format element form, escaped slashes in the regex and format, and the flags.
+        let forms = r"${1/^(\w+)\/(.*)$/${1:+yes}${1:?a:b}${1:-no}${2:else}$1${1}\/\$/gim}z";
+        assert_eq!(ex(forms), ("z".to_string(), 0));
+        // A placeholder body holding a transform.
+        assert_eq!(ex("${1:a${2/x/y/}b}"), ("ab".to_string(), 0));
+    }
+
+    /// #785: a variable transform renders the untransformed value (a JavaScript regex is not applied).
+    #[test]
+    fn variable_transform_renders_the_value() {
+        let path = std::path::Path::new("/src/lib.rs");
+        let env = Env {
+            path: Some(path),
+            ..Env::default()
+        };
+        assert_eq!(
+            ex_in(r"mod ${TM_FILENAME/(.*)\..+$/$1/};", &env),
+            ("mod lib.rs;".to_string(), 11)
+        );
+        // No file: the known variable is empty.
+        assert_eq!(ex(r"<${TM_FILENAME/(.*)/$1/}>"), ("<>".to_string(), 2));
+    }
+
+    #[test]
+    fn choice_escapes_and_first_option() {
+        assert_eq!(ex(r"${1|a\,b,c|}"), ("a,b".to_string(), 0));
+        assert_eq!(ex(r"${1|\|x\$\}\q,y|}"), (r"|x$}\q".to_string(), 0));
+        assert_eq!(ex("${1|only|}"), ("only".to_string(), 0));
+    }
+
+    #[test]
+    fn nested_placeholders_render_every_level() {
+        assert_eq!(
+            ex("f(${1:a, ${2:b, ${3:c}}})$0"),
+            ("f(a, b, c)".to_string(), 2)
+        );
+        assert_eq!(ex(r"${1:x\}y} \$5"), ("x}y $5".to_string(), 0));
+    }
+
+    /// The spec's rule (and nvim's): an unknown variable without a default renders its name as a
+    /// placeholder, numbered one past the highest tabstop so far; with a default it renders the default.
+    #[test]
+    fn unknown_variable_renders_its_name_as_a_placeholder() {
+        assert_eq!(ex("x $UNKNOWN y"), ("x UNKNOWN y".to_string(), 2));
+        assert_eq!(ex("${FOO_1} $0"), ("FOO_1 ".to_string(), 0));
+        // `$3` is seen first, so the name is tabstop 4 and `$1` still wins.
+        assert_eq!(ex("$3 $NAME $1."), (" NAME .".to_string(), 6));
+        // A later `$5` is higher than the name's tabstop 1.
+        assert_eq!(ex("$NAME $5"), ("NAME ".to_string(), 0));
+        assert_eq!(ex("${CLIPBOARD:paste}!"), ("paste!".to_string(), 6));
+        assert_eq!(ex("${UNK/a/b/}"), ("UNK".to_string(), 0));
+    }
+
+    #[test]
+    fn known_variables_read_the_env() {
+        let path = std::path::Path::new("/home/u/proj/main.rs");
+        let env = Env {
+            path: Some(path),
+            line: "let x = ",
+            line_index: 41,
+            word: "foo",
+        };
+        let r = |name| env.resolve(name);
+        assert_eq!(r("TM_FILENAME").as_deref(), Some("main.rs"));
+        assert_eq!(r("TM_FILENAME_BASE").as_deref(), Some("main"));
+        assert_eq!(r("TM_DIRECTORY").as_deref(), Some("/home/u/proj"));
+        assert_eq!(r("TM_FILEPATH").as_deref(), Some("/home/u/proj/main.rs"));
+        assert_eq!(r("TM_LINE_INDEX").as_deref(), Some("41"));
+        assert_eq!(r("TM_LINE_NUMBER").as_deref(), Some("42"));
+        assert_eq!(r("TM_CURRENT_LINE").as_deref(), Some("let x = "));
+        assert_eq!(r("TM_CURRENT_WORD").as_deref(), Some("foo"));
+        assert_eq!(r("TM_SELECTED_TEXT").as_deref(), Some(""));
+        assert_eq!(r("CURRENT_YEAR"), None);
+        // A non-empty value replaces the default; an empty one keeps it.
+        assert_eq!(
+            ex_in("${TM_FILENAME:x} ${TM_SELECTED_TEXT:sel}", &env),
+            ("main.rs sel".to_string(), 11)
+        );
+        assert_eq!(ex_in("$TM_LINE_NUMBER", &env), ("42".to_string(), 2));
+    }
+
+    /// Text that is not a construct renders literally from its `$`.
+    #[test]
+    fn malformed_constructs_render_literally() {
+        for body in [
+            "${}",
+            "${-}",
+            "${1x}",
+            "${1|a,b}",
+            "${1|a}b|}",
+            "${1/a}",
+            "${1/a/b}",
+            "${1/a/b/q}",
+            "${V/a}",
+            "${V!}",
+            "$",
+            "$é",
+            "${1|a\\",
+        ] {
+            assert_eq!(ex(body).0, body, "{body:?}");
+        }
+        // A literal `$` before a real construct does not disturb it.
+        assert_eq!(ex("${1/a} $2 ok"), ("${1/a}  ok".to_string(), 7));
+        // An unterminated placeholder runs to the end, as before.
+        assert_eq!(ex("${1:abc"), ("abc".to_string(), 0));
+    }
+
+    /// Bodies built to make a backtracking parser rescan: each must finish (the scans a failure retries
+    /// stop at the next `/`, `$` or `}`) and give the literal text back.
+    #[test]
+    fn failing_constructs_do_not_rescan_the_body() {
+        let started = thread_cpu();
+        for unit in ["${1/", "${A/", "${1|a", "${1/${1/"] {
+            let body = unit.repeat(20_000);
+            assert_eq!(ex(&body).0, body, "{unit:?}");
+        }
+        let body = format!("${{1/${{1/{}", "a".repeat(200_000));
+        assert_eq!(ex(&body).0, body);
+        // Unknown variables, each numbered one past the highest tabstop so far: O(1) each, not a rescan of
+        // the tabstops (#785 review: 200k of them took 4 s in release when each scanned).
+        let (text, cursor) = ex(&"$U".repeat(200_000));
+        assert_eq!((text.len(), cursor), (200_000, 0));
+        // Linear work is milliseconds even unoptimized; a quadratic pass is tens of seconds.
+        let cost = thread_cpu() - started;
+        assert!(cost < std::time::Duration::from_secs(5), "{cost:?} CPU");
+    }
+
+    /// This thread's CPU time (immune to a loaded machine, unlike wall time).
+    fn thread_cpu() -> std::time::Duration {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `ts` is a valid, writable timespec.
+        let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+        assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
+        let secs = u64::try_from(ts.tv_sec).unwrap_or(0);
+        let nanos = u32::try_from(ts.tv_nsec).unwrap_or(0);
+        std::time::Duration::new(secs, nanos)
+    }
+
+    /// A body expanding past `MAX_EXPANSION` (a line variable repeated over a long line) inserts its raw
+    /// text; one just inside the cap expands.
+    #[test]
+    fn expansion_past_the_cap_inserts_the_raw_body() {
+        let line = "x".repeat(64 * 1024);
+        let env = Env {
+            line: &line,
+            ..Env::default()
+        };
+        let over = "$TM_CURRENT_LINE".repeat(MAX_EXPANSION / line.len() + 1);
+        assert_eq!(expand(&over, &env).text, over);
+        assert_eq!(expand(&over, &env).cursor, over.len());
+        let within = "$TM_CURRENT_LINE".repeat(MAX_EXPANSION / line.len());
+        assert_eq!(expand(&within, &env).text.len(), MAX_EXPANSION);
+    }
+
+    proptest::proptest! {
+        #![proptest_config(crate::test_cases(512))]
+
+        /// Any body over the grammar's alphabet expands without panicking, the cursor lands on a char
+        /// boundary inside the text, and no transform syntax leaks: the text holds no more `/` than the body.
+        #[test]
+        fn expand_never_panics_and_the_cursor_is_in_range(
+            body in "[${}:|,/\\\\a1_ ]{0,48}",
+        ) {
+            let e = expand(&body, &Env::default());
+            proptest::prop_assert!(e.cursor <= e.text.len());
+            proptest::prop_assert!(e.text.is_char_boundary(e.cursor));
+            proptest::prop_assert!(e.text.matches('/').count() <= body.matches('/').count());
+        }
+
+        /// A well-formed transform renders exactly what the same body renders with the bare tabstop.
+        #[test]
+        fn a_transform_renders_like_its_bare_tabstop(
+            pre in "[a-z ]{0,8}",
+            post in "[a-z ]{0,8}",
+            regex in "[a-z.*()^$]{0,8}",
+            format in "[a-z]{0,6}",
+        ) {
+            let with = format!("{pre}${{1/{regex}/{format}${{1:/upcase}}/g}}{post}");
+            let bare = format!("{pre}${{1}}{post}");
+            proptest::prop_assert_eq!(expand(&with, &Env::default()), expand(&bare, &Env::default()));
+        }
     }
 }

@@ -49,8 +49,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   and logs `lsp.frame_error` rather than misreading later frames (#1929).
 - **`protocol.rs`** — the minimal serde types we consume/produce; `to_diags(bytes, params)` converts an LSP
   `publishDiagnostics` into normalized byte-range diagnostics. Raw protocol never leaves `lsp/`.
-- **`client.rs`** — `LspClient`: one server process; `spawn` (→ `None` if the binary is missing, so a missing
-  server is a silent no-op); the `initialize`→`initialized`→`didOpen` handshake (notifications before ready are
+- **`client.rs`** — `LspClient`: one server process; `spawn` (→ `None` if the binary is missing; the coordinator
+  reports it once, `lsp.spawn_failed`, #773); the `initialize`→`initialized`→`didOpen` handshake (notifications before ready are
   queued); `take_one()` takes one message off the reader's lane (one scheduler slice) and `poll()` all of
   them (the kill-switch), each via the pure `classify`, **replying to server→client requests** so the
   server never blocks, and returns diagnostics; `did_open`/`did_change`; `Drop` = queue shutdown/exit, end the server's process group (`process.rs`), and a
@@ -77,8 +77,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   dropped (an orphan). A refused message marks the client degraded
   (logged once as `degrade` `component=lsp reason=write_queue_full`) and nothing more is sent to that server
   for the session: `LspClient::request` returns `None` (no pending entry, no task, #2248), and the requests
-  already in flight are failed on the next pass as an error reply would fail them (a command the user ran
-  reports `command failed`, #2213). `Drop` only queues `shutdown`/`exit` and closes the queue (the thread
+  already in flight are failed on the next pass as an error reply would fail them (a request the user made
+  reports `… failed: language server stopped reading its input`, #2213, #773). `Drop` only queues `shutdown`/`exit` and closes the queue (the thread
   closes the server's stdin once they are written); ending the server fails any write still blocked; the
   writer thread is never joined.
 - **`process.rs`** — the server's process group (#1923). On Unix each server leads its own group
@@ -94,8 +94,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   are UTF-16 line/character — an emoji is 2 units; this walks a line's UTF-16 units to a byte offset).
 - **`mod.rs`** — `server_for_ext` maps an extension to `(server key, launch Command, languageId)`, one
   process per server key (rust→rust-analyzer, py→pyright, ts/js→typescript-language-server, go→gopls,
-  c/cpp/h→clangd, lua→lua-language-server; ts+js share one key, c+cpp share `clangd`). A missing binary is a
-  silent no-op. This hard-coded map is the seam a config-driven `language-servers` registry replaces later.
+  c/cpp/h→clangd, lua→lua-language-server; ts+js share one key, c+cpp share `clangd`). A missing binary is
+  reported once a session and nothing else happens (#773). This hard-coded map is the seam a config-driven `language-servers` registry replaces later.
   `path_to_uri` / `uri_to_path` convert between paths and RFC 3986 `file://` URIs (percent-encoded via
   `DEP-PERCENT-ENCODING`; spaces, `%`, `#`, non-ASCII round-trip). Every server-supplied URI is decoded
   through `uri_to_path`, and diagnostics match the focused buffer by decoded path, not URI string.
@@ -294,6 +294,50 @@ that send) is skipped and counted in the status; a server `workspace/applyEdit` 
 `{applied: false, failureReason}`. A null or non-positive version (or the `changes` map form) names no
 version and is not checked, as in nvim.
 
+**Failures the user is told about (#773, part of RFC-0041 slice 2's LSP codes).** A request the user made
+(hover, goto, `:fmt`, `:rename`, `:references`, `:codeaction`, a picked action's command; `LspKind::label`)
+that fails is reported as `<label> failed: <message>` (`hover`, `definition`, `formatting`, `rename`,
+`references`, `code actions`, `command`), an error with code `lsp.request_failed`, in the same shape as
+the `… discarded` and `command timed out` reports. It fails three ways: the server's error reply (its
+`message`, or `error <code>` when it has none); the server exited or stopped reading its input while the
+request was in flight (`language server exited` / `language server stopped reading its input`, the pass
+that retires the server's requests, #2213, #2248); or the request was not sent, because its server had
+already exited or stopped reading (`LspCoordinator::send_or_report`): the progress text (`formatting…`)
+is then not shown, so nothing is left on the line that no reply will replace. When several requests in
+flight fail together because their server went, one message is shown, for the newest the user made; every
+one is logged. A benign cancel or race is logged and never shown: `RequestCancelled` (-32800),
+`ContentModified` (-32801; the LSP spec says not to show it: `x` then `K` while the server re-analyses must
+not show an error) and `ServerCancelled` (-32802), as nvim hides them (`runtime/lua/vim/lsp/handlers.lua`,
+`rpc.lua`). A failure is logged once, as `lsp.request_failed` with the request's kind (its consumer name,
+`lsp.formatting`), its JSON-RPC `rpc_code` (none when the server cannot answer) and, when it was shown,
+`error_code`; a shown message gives no second `message` event (`Status::give_logged`). A request the user
+did not make by itself (completion's re-requests, `completionItem/resolve`) shows nothing when it fails,
+and each such kind is logged the first time only (`quiet_failures`), so a failing server cannot flood the
+message line or the log. A server that answers `initialize` with an error never becomes ready; the user is
+told once, `language server <key> failed to initialize: <message>`, with the same code (retiring such a
+server is #2326). nvim shows an error reply as `<client>: <code>: <message>`
+(`runtime/lua/vim/lsp/handlers.lua`); ruse names the feature instead of the server and keeps the JSON-RPC
+code in the log.
+
+**A server that cannot start (#773, RFC-0041 N9).** A server whose program cannot be started (most often:
+not installed) is reported once a session per server key (`lsp_tried`): `language server <key> failed to
+start: <program> is not installed, not on PATH, or not executable` (nvim's N9 wording; the program's name,
+never its path), a warning with code `lsp.spawn_failed`, which its `lsp.spawn_failed` event carries as
+`error_code`. As the servers are a built-in map, not a list the user configured, this is a warning, and a
+user without a language's server sees it once, the first time a file of that language is focused.
+
+**A crashed server (#773).** A server that exits on its own with a non-zero code, or by a signal other
+than `SIGTERM`, is reported once, when its exit is first seen: `language server <key> quit with exit code
+<n> and signal <s>`, a warning with code `lsp.server_crashed`, which the `lsp.exited` event carries as
+`error_code` and stays the one log record. That is nvim's rule (`runtime/lua/vim/lsp/client.lua`, RFC-0041
+N10): a clean exit or `SIGTERM` (someone stopped it on purpose) is logged only, and a request in flight to
+it still reports `… failed: language server exited`. The reader usually sees the server's EOF a moment
+before the exit can be seen, so after an EOF the loop's timer (`wake_ms`, `LspClient::exit_poll`) looks
+for the exit, 20 ms first and then as far off as the time since the EOF (about 8 looks), for up to the 2 s
+exit grace, once per server, and the report shows with no key typed. The server is not restarted
+(supervision with restart and backoff is #963); its features stay off for the session. A framing error
+(`lsp.frame_error`) is still logged only (#2326).
+
 ## Slicing
 
 - **Slice 1 (landed):** local diagnostics for Rust; underline + status count; full-document `didChange`
@@ -301,6 +345,25 @@ version and is not checked, as in nvim.
 - **Slice 2 (landed):** hover (`K`) + goto-definition (`<C-]>`) + the request-response infra.
 - **Slice 3 (landed):** format (`:fmt`) — `textDocument/formatting` → `TextEdit[]` → byte ranges →
   `Workspace::apply_edits` (core `EditorState::apply_edits`, one `TransactionOrigin::Lsp` undo group per F-005).
+  **Edit order and refusal (#774):** LSP 3.17 § TextEdit: ranges never overlap, "However, it is possible
+  that multiple edits have the same start position: multiple inserts, or any number of inserts followed by
+  a single remove or replace edit. If multiple inserts have the same position, the order in the array
+  defines the order in which the inserted strings appear in the resulting text." `apply_edits` joins the
+  edits that share a start before the core's `EditList` (whose edits keep distinct starts, INV-TXN): the
+  inserts there in array order, then the one edit that removes or replaces text from that start. nvim's
+  `apply_text_edits` gives the same order (it sorts by start, ties by array index, and applies back to
+  front). A replacement listed BEFORE an insert at its start is out of spec; ruse accepts it on purpose and
+  still puts the insert first (an insert sits in the gap before the replaced bytes), where nvim applies the
+  insert and then replaces bytes of it, corrupting the text. A completion lists its `additionalTextEdits`
+  before the completed word, so an auto-import at the word's start lands before the word, as nvim's
+  separate apply after inserting the word puts it. Two edits that remove text from one start, or any other
+  overlap, refuse the file's whole batch (atomic, #716) — an explicit refusal, never an implied order
+  (anti-patterns #15). A refusal (also out of range, a split UTF-8 character, or past the `MAX_APPLY_*`
+  bounds) is not reported as success: a `WorkspaceEdit` (rename, code action, server `workspace/applyEdit`)
+  counts the file as refused and names it in a warning with code `lsp.edit_refused` (`could not apply the
+  edits to N file(s) (overlapping, out of range or too large)`), a server `workspace/applyEdit` is replied
+  `{applied: false, failureReason}`, and a refused format or completion says `formatting refused` /
+  `completion refused` with the same code.
   Verified end-to-end against real rust-analyzer (diagnostics + hover + formatting) in the `#[ignore]` smoke.
 - **Slice 4 (landed):** rename (`:rename {new}` / `:rn {new}`) — `textDocument/rename` at the cursor →
   a `WorkspaceEdit` (`parse_workspace_edit` reads both the `changes` map and the `documentChanges` array;
@@ -354,9 +417,25 @@ version and is not checked, as in nvim.
   (we re-request on every input change). Non-word keys still dismiss.
 - **Completion snippets (landed, slice 1):** a snippet completion item (`insertTextFormat == 2`) keeps its
   raw body (`parse_completion` sets `CompletionItem.snippet`); accepting it runs the pure `lsp/snippet.rs`
-  `expand(body) -> {text, cursor}` (handles `$N`/`${N:default}`/`$0`/choices/escapes/`$var`; a `${` nested
-  more than `MAX_NESTING` = 64 levels deep is kept as literal text, so parser depth is bounded, #1925), inserts the
-  plain `text`, and lands the cursor at the FIRST tabstop. Multi-tabstop `<Tab>`/`<S-Tab>` navigation +
+  `expand(body, env) -> {text, cursor}` over the LSP 3.17 snippet grammar (`$N`/`${N:default}`/`$0`/choices/
+  escapes/variables/transforms; a `${` nested more than `MAX_NESTING` = 64 levels deep is kept as literal text,
+  so parser depth is bounded, #1925), inserts the plain `text`, and lands the cursor at the FIRST tabstop. A
+  choice inserts its first option. A transform (`${N/re/fmt/opts}`, `${VAR/re/fmt/opts}`) is parsed and dropped
+  (#785): a tabstop transform renders as its bare tabstop, a variable transform as the untransformed value
+  (applying one needs a JavaScript-regex engine; nvim's `vim.snippet` drops variable transforms too, and
+  tabstop transforms mirror while typing, which is slice 2). Variables read `env`, nvim's known set:
+  `TM_SELECTED_TEXT` (always empty in Insert), `TM_CURRENT_LINE` with the replaced prefix removed,
+  `TM_CURRENT_WORD` as nvim's `<cword>` (the word at the cursor, else the next word on the line, else the next
+  non-blank run), `TM_LINE_INDEX`/`TM_LINE_NUMBER`, `TM_FILENAME`/`TM_FILENAME_BASE`/`TM_FILEPATH`, and
+  `TM_DIRECTORY` as the full directory (the spec and nvim 0.13; nvim 0.12, the pinned oracle, gives the last
+  component). An empty value falls back to the default. An unknown variable renders its default if it has
+  one, else its NAME as a placeholder tabstop numbered one past the highest tabstop so far (the spec's rule,
+  nvim's numbering; nvim also ignores a default there). Text that does not match the grammar (`${}`, `${1x}`,
+  an unterminated transform or choice) renders literally from its `$`, as VS Code's parser backtracks.
+  Parsing stays linear and never panics (proptest-covered): a transform's regex scan stops only at an
+  unescaped `/` and its format scan at the next `/`, `$` or `}`, so each scan is tied to its own `/`s; a
+  failure never re-parses a nested body. Text expanding past `MAX_EXPANSION` (1 MiB, e.g. `$TM_CURRENT_LINE`
+  repeated over a minified line) inserts the raw body instead. Multi-tabstop `<Tab>`/`<S-Tab>` navigation +
   placeholder selection is slice 2 (a snippet session over core `AnchorStore`) — not built.
 - **Completion resolve (landed):** `completionItem/resolve` fills the extras servers omit for latency. The
   SELECTED pum item is lazily resolved (gated on it carrying a `data` field — the capability signal; no `data`

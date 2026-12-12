@@ -308,28 +308,73 @@ pub(crate) fn lsp_env(server: &str, received: usize, held_back: usize) {
 }
 
 /// `lsp.spawn_failed`: the language server `server` could not be started (most often: not installed).
+/// The editor reports every such failure to the user (`LspCoordinator::spawn_server`, #773), so the event
+/// carries that report's code as `error_code` and stays the one record.
 pub(crate) fn lsp_spawn_failed(server: &str, e: &io::Error) {
     tracing::warn!(
         event = "lsp.spawn_failed",
         server,
         error_kind = error_kind(e),
-        os_error = os_error(e)
+        os_error = os_error(e),
+        error_code = crate::codes::LSP_SPAWN_FAILED.as_str()
     );
 }
 
 /// `lsp.exited`: the language server `server` ended on its own while the editor ran. A crash (a signal or a
 /// non-zero status) is an `error`, a clean exit a `warn`; either way its features stop for the session.
-pub(crate) fn lsp_exited(server: &str, status: std::process::ExitStatus) {
+/// `shown` is the code of the report the user is given for it (`lsp.server_crashed`, RFC-0041 slice 2), in
+/// the field `error_code` (`code` is the exit status's): this event stays the one record of the failure.
+pub(crate) fn lsp_exited(
+    server: &str,
+    status: std::process::ExitStatus,
+    shown: Option<ruse_core::ErrorCode>,
+) {
     #[cfg(unix)]
     let signal = std::os::unix::process::ExitStatusExt::signal(&status).unwrap_or(0);
     #[cfg(not(unix))]
     let signal = 0;
     let code = status.code().unwrap_or(-1);
+    let error_code = shown.map(ruse_core::ErrorCode::as_str);
     if status.success() {
-        tracing::warn!(event = "lsp.exited", server, crashed = false, code, signal);
+        tracing::warn!(
+            event = "lsp.exited",
+            server,
+            crashed = false,
+            code,
+            signal,
+            error_code
+        );
     } else {
-        tracing::error!(event = "lsp.exited", server, crashed = true, code, signal);
+        tracing::error!(
+            event = "lsp.exited",
+            server,
+            crashed = true,
+            code,
+            signal,
+            error_code
+        );
     }
+}
+
+/// `lsp.request_failed`: a request of `kind` (its consumer name, `lsp.formatting`) to language server
+/// `server` failed: an error reply (`rpc_code` is its JSON-RPC code), or the server can no longer answer
+/// (`rpc_code` is `None`). `shown` is the code of the report the user is given (`lsp.request_failed`), so
+/// this event stays the one record; a request the user did not make is logged once per kind, unshown. No
+/// field carries the server's message.
+pub(crate) fn lsp_request_failed(
+    server: &str,
+    kind: &'static str,
+    rpc_code: Option<i64>,
+    shown: Option<ruse_core::ErrorCode>,
+) {
+    let error_code = shown.map(ruse_core::ErrorCode::as_str);
+    tracing::warn!(
+        event = "lsp.request_failed",
+        server,
+        kind,
+        rpc_code,
+        error_code
+    );
 }
 
 /// `lsp.stopped`: the editor shut the language server `server` down.
@@ -727,8 +772,12 @@ pub(crate) mod tests {
     fn a_crashed_server_is_an_error_and_a_clean_exit_a_warning() {
         use std::os::unix::process::ExitStatusExt;
         let lines = Capture::run(|| {
-            lsp_exited("gopls", std::process::ExitStatus::from_raw(libc::SIGSEGV));
-            lsp_exited("clangd", std::process::ExitStatus::from_raw(0));
+            lsp_exited(
+                "gopls",
+                std::process::ExitStatus::from_raw(libc::SIGSEGV),
+                Some(crate::codes::LSP_SERVER_CRASHED),
+            );
+            lsp_exited("clangd", std::process::ExitStatus::from_raw(0), None);
         });
         let crash = lines.iter().find(|l| l.contains("gopls")).expect("gopls");
         assert!(
@@ -739,9 +788,16 @@ pub(crate) mod tests {
             crash.contains(&format!("signal={}", libc::SIGSEGV)),
             "{crash}"
         );
+        // The report's code is logged with the crash it was shown for (#773), never with a clean exit.
+        assert!(
+            crash.contains("error_code=\"lsp.server_crashed\""),
+            "{crash}"
+        );
         let clean = lines.iter().find(|l| l.contains("clangd")).expect("clangd");
         assert!(
-            clean.contains("WARN") && clean.contains("crashed=false"),
+            clean.contains("WARN")
+                && clean.contains("crashed=false")
+                && !clean.contains("error_code"),
             "{clean}"
         );
     }

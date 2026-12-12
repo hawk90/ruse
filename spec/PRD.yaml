@@ -1105,11 +1105,13 @@ features:
     # #310: completion LIVE-FILTER — typing while the pum is open re-requests + refreshes; responses gated by
     # request-id + revision (stale discard), selection preserved, empty-prefix closes (ingest_completion is
     # mock-tested). #311: completion SNIPPETS slice 1 — snippet items expand (lsp/snippet.rs, pure+tested) on
-    # accept, cursor at the first tabstop. #312: completion RESOLVE — lazily resolve the selected pum item
-    # (gated on `data`), merge detail/documentation + apply additionalTextEdits (auto-import) on accept; pure
-    # apply_resolve/ingest_resolve mock-tested. REMAINING: snippet slice 2 (tabstop <Tab> nav over AnchorStore),
-    # completion docs panel + cross-file additionalTextEdits, workspace-wide diagnostics list (needs per-buffer
-    # bytes) + multi-SOURCE merge by namespace, more languages, remote (C-AGENT), C-SCHEDULER. #313: command
+    # accept, cursor at the first tabstop; #785: full LSP 3.17 grammar — transforms parsed and dropped (never
+    # leak), TM_* variables resolved, an unknown one inserts its name as a placeholder. #312: completion
+    # RESOLVE — lazily resolve the selected pum item (gated on `data`), merge detail/documentation + apply
+    # additionalTextEdits (auto-import) on accept; pure apply_resolve/ingest_resolve mock-tested. REMAINING:
+    # snippet slice 2 (tabstop <Tab> nav over AnchorStore), completion docs panel + cross-file
+    # additionalTextEdits, workspace-wide diagnostics list (needs per-buffer bytes) + multi-SOURCE merge by
+    # namespace, more languages, remote (C-AGENT), C-SCHEDULER. #313: command
     # code actions — executeCommand + the server workspace/applyEdit is now surfaced+applied (Lsp origin,
     # text-only, user-selected only; no command allowlist, #1937: an applyEdit applies only while a
     # user-triggered executeCommand is pending, and every WorkspaceEdit skips files outside the trusted
@@ -1162,6 +1164,10 @@ features:
       - A server workspace/applyEdit applies only while the window of a user-triggered executeCommand is open on that server (else it is declined with applied:false), and no WorkspaceEdit (applyEdit, rename, code action) edits a file outside the trusted roots (#1937). The window opens when the command is sent and outlives its reply across passes while the server's queued messages are read, closing once the reply has come and an edit was taken in, on an error reply, when the server is retired, at the first pass start after a reply with no edit that finds the server's lane empty, or at the deadline (#2249). A command unanswered after 120 s (counted once its server's queued messages are read) is retired and reported as timed out (code lsp.request_timeout), and an applyEdit after that is declined (#2010). A solicited edit's entries that name no version are judged each by its own file against the version the server had when the command was sent; when one no longer matches the edit is declined whole (D-080 Exact): applied:false with a failureReason, and a warning with code lsp.edit_stale (#2256).
       - A language server's environment follows lsp.env.drop / lsp.env.pass (PATH always kept), and :checkhealth names the credential-shaped variables each server received, never their values (D-077).
       - A buffer open to a language server is closed on it (didClose) when the buffer is wiped, so the file opened again is one didOpen after it; a buffer that is not focused and whose text moved (a rename, code action or server applyEdit across files, :bufdo) is synced to its server at once, without waiting for its next focus (RFC-0040 D1, #783).
+      - A request the user made (hover, goto, :fmt, :rename, :references, :codeaction, a picked action's command) that fails, by an error reply, by its server exiting or no longer reading while it is in flight, or by not being sent to such a server, is reported as "<feature> failed: <reason>" (code lsp.request_failed) instead of leaving its progress text; requests that fail together because their server went show one message; a benign cancel or race (RequestCancelled, ContentModified, ServerCancelled) is logged and never shown; a failed completion or resolve request is not shown and is logged once per kind; an initialize error is reported once (#773).
+      - A language server that exits on its own with a non-zero code or a signal other than SIGTERM is reported once with its exit code and signal (code lsp.server_crashed), with no key typed; a clean exit is logged only, and the server is not restarted (#773, RFC-0041 N10).
+      - A language server that cannot be started (not installed, not on PATH, not executable) is reported once a session per server (code lsp.spawn_failed) (#773, RFC-0041 N9).
+      - TextEdits that insert at one position apply in array order (LSP 3.17 TextEdit), an insert where a replaced range starts landing before the replacement; overlapping ranges refuse that file's whole batch, which is never reported as success. A WorkspaceEdit (rename, code action, applyEdit), format or completion says so in a warning with code lsp.edit_refused, and a server applyEdit is replied applied:false with a failureReason. A completion's auto-import at the completed word's start lands before the word (#774).
 
   F-015:
     title: Tree-sitter highlighting
