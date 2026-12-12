@@ -312,8 +312,12 @@ motions, counts, yanks, `/` and Visual run over the scrollback. The cursor start
 line's last char when it sits past the text) and the window on the screen rows, so nothing jumps. The document
 is `'nomodifiable'` (a change is E21) and the snapshot is `Workspace::replace_snapshot`, a fresh saved
 `Document` under the same id with no undo step, never a transaction. Output keeps arriving: before each frame
-a grid that changed re-snapshots, every view keeps its line and column, and one on the last line follows the
-new last line, as nvim's does. Terminal mode drops the lines again (the grid paints there, and the next
+the grid of a terminal some window shows re-snapshots when it changed, every view keeps its line and column,
+and one on the last line follows the new last line, as nvim's does. A terminal no window shows keeps its last
+snapshot (#2270): it takes one when a window shows it again (before that frame paints) or when a command
+focuses it mid-pass (each command of a `:`-line, each key of a `:normal`), with the total of the lines dropped
+meanwhile, so its views land where the skipped snapshots would have put them. This diverges from nvim, whose
+hidden terminal buffer keeps growing ([parity/neovim.md](../parity/neovim.md#nvim-term--terminal)). Terminal mode drops the lines again (the grid paints there, and the next
 Terminal-Normal snapshots afresh). A window paints the grid in Terminal mode or while the document is empty,
 else the document, styled with the cells' colours (`Terminal::snapshot_spans`). Once the scrollback is full,
 each re-snapshot passes `replace_snapshot` the lines dropped since the last one

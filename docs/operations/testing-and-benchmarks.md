@@ -790,10 +790,10 @@ input-to-render p99, startup p95 vs baseline, idle CPU). Any per-stage split int
 
 **The end-to-end number is measured, not summed** (`apps/tui/benches/sched_latency.rs`, RFC-0038, #2204): the
 bench-profile `ruse` on a PTY of 50x200 and 100x400 cells, idle and with 1 or 3 `:terminal` windows flooding
-with `yes`, types one key at a time into an editing window and stamps the key's write and the arrival of the
-first output after which the screen (parsed by ruse's own VT grid) shows it. Each case prints its p50/p99/max
-in criterion's line shape, so `ruse bench` reads the p99 and `ruse bench --check` compares it to
-`spec/perf-baseline.yaml`. It is a **recorded baseline with the nightly trend + warn**, not a hard PR gate:
+with `yes` (shown, or `_hidden`: no window shows them, #2270), types one key at a time into an editing window
+and stamps the key's write and the arrival of the first output after which the screen (parsed by ruse's own VT
+grid) shows it. Each case prints its p50/p99/max in criterion's line shape, so `ruse bench` reads the p99 and
+`ruse bench --check` compares it to `spec/perf-baseline.yaml`. It is a **recorded baseline with the nightly trend + warn**, not a hard PR gate:
 the numbers are machine-relative and D-019 gates only on a fixed machine (§3.4), which does not exist yet; a
 p99 past 16 ms prints a warning line.
 

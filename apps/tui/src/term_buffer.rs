@@ -189,6 +189,9 @@ pub struct Terminal {
     snapshot_spans: Vec<crate::highlight::Span>,
     /// The grid's dropped-row count at the last snapshot (#1847).
     snapshot_dropped: u64,
+    /// Snapshots taken so far ([`Terminal::snapshots_taken`]).
+    #[cfg(test)]
+    snapshots: u64,
 }
 
 impl Terminal {
@@ -211,6 +214,8 @@ impl Terminal {
             changed: false,
             snapshot_spans: Vec::new(),
             snapshot_dropped: 0,
+            #[cfg(test)]
+            snapshots: 0,
         })
     }
 
@@ -218,6 +223,10 @@ impl Terminal {
     /// [`Terminal::snapshot_spans`].
     pub fn take_snapshot(&mut self) -> Snapshot {
         self.changed = false;
+        #[cfg(test)]
+        {
+            self.snapshots += 1;
+        }
         let snap = snapshot::snapshot(&self.grid);
         self.snapshot_spans.clone_from(&snap.spans);
         self.snapshot_dropped = snap.dropped;
@@ -242,6 +251,13 @@ impl Terminal {
         if self.grid.dropped_rows() != before {
             self.changed = true;
         }
+    }
+
+    /// How many [`Terminal::take_snapshot`]s this terminal has taken: a hidden terminal takes none while
+    /// output arrives (#2270).
+    #[cfg(test)]
+    pub(crate) fn snapshots_taken(&self) -> u64 {
+        self.snapshots
     }
 
     /// Whether the grid changed since the last [`Terminal::take_snapshot`].
@@ -788,6 +804,7 @@ mod tests {
             changed: false,
             snapshot_spans: Vec::new(),
             snapshot_dropped: 0,
+            snapshots: 0,
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         while term.is_running() && Instant::now() < deadline {

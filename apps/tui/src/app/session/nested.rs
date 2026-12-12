@@ -176,6 +176,9 @@ impl Session {
             if self.ed.quit {
                 return;
             }
+            // A terminal the previous key focused shows its current lines to this one (#2270).
+            #[cfg(unix)]
+            self.refresh_focused_terminal();
             if self.nested_key(ev, frame) {
                 break;
             }
