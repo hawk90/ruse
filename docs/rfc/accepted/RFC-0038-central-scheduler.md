@@ -377,10 +377,16 @@ Worst case for a key under a PTY flood on a 50×200 grid: 8 ms + ≈ 0.1 ms (one
 frame) ≈ 8.5-9 ms **[inferred]**, plus one LSP message when an `LspIn` lane is active; inside D-019's 16 ms
 with ~7 ms left for handling the key. The latency gate (Tests) checks it.
 
+**Corrected by #2237** ([§ Amendments](#amendments)): this bound counts one ingest, but a key typed during a
+pass is read only after that pass paints, and the next pass ingests a full budget before it paints the key.
+Measured, the wait is the rest of the current pass plus one more pass, p99 18-20 ms. The amendment ends the
+ingest when input is ready and gives the pass after a key one step.
+
 **One key per pass (B1) and typeahead.** scheduler.md §6 step 1 drains *all* ready input before ingest and
 paint. ruse reads one key per pass today (`next_key`, `event_loop.rs:574-608`), and B1 keeps that: changing
 it changes when the screen is painted during typeahead and macro replay, which is out of scope here. The cost
-is recorded: under a flood, k keys already queued take k × (ingest + frame), ≈ k × 9 ms by the bound above,
+is recorded: under a flood, k keys already queued take k × (ingest + frame), ≈ k × 9 ms by the bound above
+(since #2237, k × (snapshot + one step + frame) for typed keys, [§ Amendments](#amendments)),
 where nvim handles typeahead before it redraws. Without background data, ingest is ~0 and the cost is k
 frames, as today. Q8 is decided: one key per pass stays, and draining ready input first (capped, so output
 still paints) is a follow-up issue for v0.2.14.
@@ -603,7 +609,8 @@ fallback if a worker-thread parse costs more in snapshot copies than it saves (d
 
 - B keeps two threads per terminal and per server where D would keep none. Accepted until a measurement
   shows thread count matters.
-- One key per pass costs typeahead under a flood k × (ingest + frame) (Q8; draining is a v0.2.14 follow-up).
+- One key per pass costs typeahead under a flood k × (ingest + frame), since #2237 k × (snapshot + one step +
+  frame) for typed keys (Q8; draining is #2184).
 - Non-Unix targets keep the ticks.
 - The SIGWINCH waker is a borrowed mechanism. Accepted as interim; D-071 removes it.
 - One shared budget can delay a quiet terminal behind a noisy one by one pass. Round-robin bounds that delay
@@ -683,7 +690,7 @@ tokio size gap attributed to the test `main`s):
   RFC-0030 and D-071 are cited as an unmerged branch throughout.
 - **M3, the latency bound**: § The latency bound re-derives K1 from the `term_scroll` bench: since #1807 a
   256-byte PTY slice is about 0.1 ms, so the slice stays 256 bytes; an LSP slice is one message, measured in
-  slice 2. Worst case ≈ 8.5-9 ms plus one LSP message. (Revision 2 cut slices by scrolled cells, from the
+  slice 2. Worst case ≈ 8.5-9 ms plus one LSP message (corrected by #2237). (Revision 2 cut slices by scrolled cells, from the
   stale `term_buffer.rs` comment; the re-review found it, and revision 3 drops the cut.)
 - **M4, tokio cost**: re-measured with the features ruse would use (`AsyncFd`, no `process`): +121-138 KiB,
   2-3 crates, no SIGCHLD listener; the blocking pool is configurable. The rejection rests on the park point,
@@ -737,6 +744,164 @@ the resize in crossterm's queue, it was unread in the tty. A self-pipe beside th
 crossterm's poll, and a level-triggered `poll(2)` of ruse's own on the tty and a pipe would need its own
 `SIGWINCH` handler chained ahead of crossterm's (a new direct dependency or raw `sigaction` chaining):
 larger than this fix, and RFC-0030 replaces both. The 8 ms budget and one key per pass are unchanged.
+
+### #2237: ready input ends the ingest; the pass after a typed key ingests one step (2026-12-11)
+
+**Found** by D-079's own trigger. The latency harness (#2204) records key-to-paint p99 of 18.0-19.8 ms under a
+`yes` flood, and up to 38.4 ms on the busiest run (`spec/perf-baseline.yaml` `sched_latency`), above 16 ms.
+#2205 blamed cell-writing slices, but a `yes` flood only scrolls.
+
+**Measured** (#2237, bench profile, macOS, load 4-7). Each pass phase and each key carried timestamps on one
+clock. The harness sends keys in legacy encoding, since a PTY harness answers no capability probe, so these
+numbers say nothing about Release events (see Rule 2).
+- One pass under a flood, at 50×200 / 100×400:
+  - ingest: 8.04 / 8.06 ms (about 109 slices of 0.074 ms / about 55 of 0.14 ms). That is scroll cost, as
+    [§ The latency bound](#the-latency-bound-k1-d-019) assumed.
+  - the Terminal-Normal snapshot (`refresh_terminal_lines`, one terminal): 0.79 / 1.43 ms.
+  - the frame: 0.10 / 0.28 ms.
+  - the whole pass: about 9.0 / 9.95 ms.
+- Per key at 100×400, p50 / p99:
+  - waiting for the current pass to end: 4.1 / 9.9 ms.
+  - the next pass: snapshot 1.43 / 1.60, ingest 8.07 / 8.14, frame 0.28 / 0.35 ms.
+  - total: 14.0 / 19.8 ms.
+
+**Cause.** The wait is `U(0, P) + P` for a pass of length `P`, not one budget:
+- The loop reads a key only after the pass paints (`event_loop.rs`: `pre_frame_for`, then `paint`, then
+  `post_render`, then `next_key`).
+- The ingest stops only on the budget (`sched.rs`, `Scheduler::ingest`).
+- The pass that paints the key first ingests a full budget (`frame_gather.rs`: `ingest_pass` inside the paint).
+
+The p99 is about two passes. (The p50 wait is a little under `P/2`, because a macOS flood can let the loop
+sleep between passes.) Cheaper slices would raise throughput without moving it, so #2205 is a cost per slice,
+not this latency.
+
+Two facts bound where the rules below act:
+- Only a pass that paints ingests, because the ingest runs inside the paint. During a macro replay, `Painter::due`
+  paints once per `REPLAY_PAINT` (100 ms), and passes that do not paint ingest nothing.
+- `:normal` runs all its keys inside one `on_key` (`nested.rs`, `normal_pass_keys`), so it adds no passes.
+
+**Rule now.** These rules apply in wake mode, and only once `Scheduler::arm` has run. Headless sessions, the
+benches and tests that call the ingest directly never poll the tty. `RUSE_SCHED=tick` and the non-Unix ticks
+are unchanged. Normative:
+
+1. **Ready input ends the ingest.** Between steps, at most once per 250 µs of ingest, the loop asks whether
+   input is ready: an event already read ahead by the CTRL-C check (`breakcheck`), or crossterm's `poll` with
+   a zero timeout.
+   - When input is ready, the ingest ends, after at least one step, as it does when the budget runs out.
+   - Not while a replay is pending (`Session::replaying`): `next_key` takes the queued key first, so the ready
+     input could not be read sooner, and the CTRL-C check's read-ahead holds every event typed during the
+     replay until it ends.
+   - A `poll` error also ends it; a persistent error recurs at `next_key`'s poll, which handles it as today.
+   - **Liveness:** every painted pass ingests at least one step, so continuous input (a held key, an
+     unbracketed paste, mouse motion) lowers the ingest to one step per pass, never to zero. At 100×400 a pass
+     is about 2 ms of fixed cost, so the floor is about 500 slices/s **[inferred]**; producers block on the
+     `NeverDrop` lanes meanwhile.
+   - crossterm keeps an event it has parsed in its own queue for the next `read`, so the check does not lose,
+     reorder or duplicate events.
+   - What ends an ingest early:
+     - Any event counts, including mouse motion (where any-motion tracking is on), focus reports and resizes.
+       Those cost throughput only, because the loop then ignores them.
+     - A scheduler wake counts too. Since #2220 that is rare: the narrow window that amendment leaves, and the
+       `SIGWINCH` that the fatal-signal and stop-signal handlers send.
+   - Polling every 250 µs instead of once per pass narrows #2220's window, where a signal and a key come out of
+     one poll; it opens no new one.
+2. **The pass after a typed key ingests one step**: one PTY slice or one LSP message, from the rotating start.
+   - A typed key is marked by the session when `next_key` yields a key with `from_replay` false whose kind is
+     not Release. That covers terminal input, input the CTRL-C check read ahead, a prompt answer and the
+     second half of a split Alt chord. The session also marks one when `next_key` handles a bracketed paste
+     (`Event::Paste`).
+   - A key Release (the kitty protocol's event types, flags 3) and a key with `from_replay` true (macro
+     replay) set no mark. A replay that starts clears the mark, so a typed `@q` does not cut the replay's
+     first painted pass to one step.
+   - The next ingest in wake mode reads and clears it. Tick mode clears it without reading it.
+   - Output still queued keeps the backlog flag set, so the next pass follows at once with the full budget.
+   - A replay's painted passes keep the full budget, since neither rule applies while a replay is pending, so
+     a long macro under a flood does not starve the lanes even with input typed meanwhile.
+3. **Unchanged:** one key per pass (B1, Q8), and the 8 ms budget for every other pass. Draining all ready
+   typeahead stays with #2184; under these rules, k queued typed keys cost k × (snapshot + one step + frame).
+
+**Bound now.** A typed key waits, at most, for:
+- the rest of the current pass outside its ingest: a key typed during `pre_frame` waits for it, and a key typed
+  after the ingest waits for that pass's gather, frame and `post_render`;
+- or, within the ingest, up to 250 µs to the next check plus the step in flight;
+- then the key itself;
+- then the next pass's snapshot of each changed Terminal-Normal terminal, one step and a frame.
+
+So it is two frames and two snapshot refreshes, plus at most two steps and 250 µs. Measured with the
+prototype, which implements both rules (p50 / p99 / max):
+
+| Case | Load | p50 / p99 / max | Note |
+| --- | --- | --- | --- |
+| 1_yes/50×200 | 4.3 | 1.41 / 2.47 / – ms | max not recorded |
+| 3_yes/50×200 | 4.3 | – / 2.3 / – ms | p50 and max not recorded |
+| 1_yes/100×400 | 4.3 → 24.8 | 5.06 / 62.4 / 143 ms | 36 keys over 16 ms; snapshot max 125 ms |
+| 3_yes/100×400 | 4.3 → 24.8 | 4.58 / 42.2 / 68 ms | |
+| 1_yes/100×400 | 10-12, steady | 2.6-2.7 / 4.5-7.3 / 7.7-47 ms | re-run, 3 runs of 400 keys (2026-12-12) |
+| 3_yes/100×400 | 10-12, steady | 2.7-2.8 / 4.4-10.3 / 6.3-28.6 ms | re-run, 3 runs of 400 keys (2026-12-12) |
+
+The prototype marks every key that reaches `on_key` and does not check the CTRL-C read-ahead; for the bench
+(legacy keys, no replay, no prompts, no paste) that is the same as the rules above.
+
+The load rose from 4.3 to 24.8 during the first 100×400 block. Every other run's snapshot maximum was about
+3 ms, against 125 ms there. The re-run at a steady load of 10-12 (12 cores) gives p99 4.4-10.3 ms
+over three runs, inside D-019's 16 ms **[measured]**. One key in 1,200 per case went over 16 ms
+**[measured]**. So the first block's 42-62 ms p99 is attributed to the rising load, not to the rules
+**[inferred]**. Each slow key was still painted by the second pass **[measured]**. The pass logs put the 47 ms
+key in one 48 ms frame (normally 0.3 ms), and the 28.6 ms key in a 16 ms snapshot (normally 1.5 ms) plus a
+10 ms frame **[measured]**: phases stretched by CPU contention, not slice cost **[inferred]**. The bound above
+counts CPU time; a descheduled loop exceeds it.
+
+For a cell-writing flood the bound is two of #2205's slices, two 1.5 ms snapshots and two frames. #2205's
+idle estimate of about 4 ms a slice at 100×400 puts that near 12 ms **[inferred]**. That is inside D-019's
+16 ms on an idle machine, but not under load, so #2205 stays open.
+
+**Each half alone.** Each rule removes one of the two passes. Prototyped, measured at load 4.0-4.4, p99:
+
+| | 50×200 | 100×400 |
+| --- | --- | --- |
+| Rule 1 alone | 10.2 ms | 11.8 ms |
+| Rule 2 alone | 10.1 ms | 11.9 ms |
+
+**Cost.**
+- **Throughput.** The budget is not a rate cap: a pass that stops early leaves the backlog flag set, and the
+  next pass starts at once. A key costs about one extra pass of fixed overhead (snapshot, gather, frame;
+  about 1-2 ms at 100×400), not a budget. Measured at 50×200:
+  - baseline, at 32 keys/s: 12,086 slices/s, with 89% of the loop spent ingesting;
+  - prototype, at 55 keys/s: 8,962 slices/s, with 81% spent ingesting.
+  - That is about a quarter less flood throughput while typing. Shorter passes run the snapshot more often,
+    so #2270 reduces this cost too.
+- **Polling.** A zero-timeout `poll` is one syscall per check, at most four per millisecond of ingest.
+- **Back-pressure** holds: the PTY out lane is `NeverDrop`, and a producer blocks.
+
+**Alternatives.**
+- **A smaller budget**, for example 2 ms: about 1.8 ms of fixed overhead per pass at 100×400 would leave the
+  ingest about half of each pass, and a key would still wait two passes.
+- **Painting the key before the next ingest**, without rule 1: that is rule 2 alone, about 10-12 ms p99.
+- **ruse's own tty reader** (RFC-0030): rule 1's check would become a read of its channel, and crossterm's
+  `poll` would go. The rules stay; only the source of "ready" changes, and so does that of any later input
+  source (a remote session's input, a plugin host).
+
+**Tests** (added to § Tests by the implementing PR):
+- With an injected "input ready", the ingest ends after its first step.
+- A typed-key pass feeds exactly one step.
+- A key Release and a replayed key set no typed-key mark.
+- A replay's painted pass keeps the full budget, with input read ahead by the CTRL-C check pending.
+- An unarmed (headless) session never polls.
+- The latency gate covers 1 and 3 terminals at 50×200 and 100×400, p99 under 16 ms.
+
+**Rollback.** `RUSE_SCHED=tick` goes back to the ticks, not to wake mode without these rules. To keep the
+waker and drop the rules, revert the implementing PR.
+
+**Left to the implementing PR.** It updates the text that describes the pass:
+- `docs/design/scheduler.md` (the "Ingest budget" row);
+- `spec/CONTEXT.md` (the D-079 line: "an 8 ms per-pass ingest budget … one key per pass");
+- `docs/design/terminal.md` (the flood and latency lines);
+- SCHED-002's notes in `spec/design-requirements.yaml`;
+- the `Scheduler::ingest` doc comment;
+- the `sched_latency` baseline.
+
+**Not done.** The snapshot refresh runs every pass, once for each changed Terminal-Normal terminal: about
+2.5 ms with three terminals. It is the largest cost left in the bound and is filed separately (#2270).
 
 ## D-record draft
 

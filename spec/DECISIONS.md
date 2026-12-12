@@ -142,7 +142,7 @@ related:
 - **Open:** exact field list and retention windows.
 - **Re-evaluate:** before any telemetry/diagnostic-export ships.
 
-## D-018 — Background scheduler owns all background work · decided (principle) / open (budgets)
+## D-018 — Background scheduler owns all background work · decided (principle) / open (budgets) · budgets SETTLED by D-079
 - **Decision (principle, locked):** all background work goes through one central scheduler; input + render
   always outrank background; duplicate per-document index/parse is coalesced and superseded work cancelled.
 - **Open (do not lock yet):** per-task priority/deadline/cost/budget *specifics* — no MVP feature exercises
@@ -150,6 +150,9 @@ related:
 - **Reason:** the ownership principle prevents the Neovim "plugins accumulate → slow" failure; the numbers
   can't be validated pre-workload.
 - **Re-evaluate:** set budgets when F-011/F-014 provide real load.
+- **Settled by D-079 (2026-12-09):** the trigger fired (F-011 and F-014 shipped); D-079 sets the v0 budgets (pass
+  order, one per-pass ingest budget shared by all lanes, lane bounds). Per-owner budgets, fairness and aging stay
+  open there, not here.
 - Refs: INV-SCHED-1, ENG-ASYNC-001. (V-12, V-16)
 
 ## D-019 — Performance latency budgets exist and gate CI · decided
@@ -1444,9 +1447,32 @@ related:
   crossterm's edge-triggered tty registration did not report that key again until more input arrived: under a
   flood that drains dry every pass (macOS), keys starved. The race a real resize has always had remains, in
   narrow windows; ruse's own tty reader (RFC-0030) removes it. RFC-0038 § Amendments.
+- **Amended 2026-12-12 (#2237) — the budget rule, wake mode only; the rest is unchanged.** Accepted under the
+  maintainer's delegation 2026-12-12, after an independent review to READY.
+  - **Why:** the trigger "key-to-paint p99 above 16 ms under a flood" fired (18-20 ms). A key typed during a
+    pass waits for the rest of that pass, and then for a whole next pass that ingests a full 8 ms budget
+    before painting it. The ≈ 8.5-9 ms above counted one ingest; the measured wait is about two passes.
+  - **Rule 1:** in wake mode, once the scheduler is armed, ready input ends a pass's ingest after at least
+    one step. Ready input is the CTRL-C check's read-ahead or a zero-timeout crossterm `poll`, checked at most
+    every 250 µs. Any event counts. Not while a replay is pending. Every painted pass still ingests at least
+    one step, so continuous input lowers the ingest to one step per pass, never to zero.
+  - **Rule 2:** the pass after a typed key ingests one step. A typed key is a key with `from_replay` false
+    that is not a Release (terminal input, the read-ahead, a prompt answer, an Alt chord's tail), or a
+    bracketed paste; a replay that starts clears the mark. Queued output keeps the next pass immediate, and a
+    replay's painted passes keep the full budget.
+  - **Unchanged:** one key per pass; the 8 ms budget for every other pass; tick mode.
+  - **Measured** (prototype, `yes` flood):
+    - 50×200 at load ~4: p99 2.47 ms.
+    - 100×400 at a steady load of 10-12, three runs: p99 4.4-10.3 ms; max 6-47 ms, the max from CPU
+      contention stretching one phase (a 48 ms frame), not a third pass.
+    - Either rule alone: p99 ~10-12 ms.
+    - Flood throughput while typing: about a quarter lower (12,086 → 8,962 slices/s at 50×200).
+  - **Left open:** the Terminal-Normal snapshot that runs every pass (#2270) and the cost of cell-writing slices
+    (#2205). RFC-0038 § Amendments.
 - Refs: [RFC-0038](../docs/rfc/accepted/RFC-0038-central-scheduler.md), D-002, D-018, D-019, D-034, D-039,
   INV-SCHED-1, INV-ASYNC-ORDER, INV-QUERY-SNAPSHOT, SCHED-001, SCHED-002, SCHED-003, MULTI-005, F-011, F-014,
-  #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972, #2220.
+  #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972, #2220, #2237, #2184, #2270,
+  #2205, #2204.
 
 ## D-080 — The query layer for v0: the core snapshot carries the line index, one freshness rule stamps every async result, caches are inventoried; the Query engine waits for a boundary · decided (design)
 - **Context:** #970, #971, #972, #975. query-and-snapshot.md promises a `Query` trait with a six-entry
