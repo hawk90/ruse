@@ -1701,7 +1701,7 @@ mod tests {
         c.lsp.insert("rust-analyzer".to_string(), client);
         c.lsp_docs.insert(
             doc,
-            ("file:///nonexistent-ruse-deadline/a.rs".into(), 1, rev),
+            doc_sync::LspDoc::opened("file:///nonexistent-ruse-deadline/a.rs", 1, rev),
         );
         let run = |c: &mut LspCoordinator| {
             c.send(
