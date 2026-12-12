@@ -43,6 +43,7 @@ digest still lists as not yet shipped.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
+| [RFC-0045](proposed/RFC-0045-language-server-identity-and-roots.md) | Language-server identity and roots: one server per (kind, project root), behind a never-reused ServerId | D-086 | D-086 is open (Q1 cap and notice, Q2 kill-switch, Q3 `workspaceFolders`, Q4 process cwd, Q5 session grant, Q6 the bound); slices 1, 2 (#2006) and 3 (#963) in v0.2.14 | [lsp](../design/lsp.md), [view-window-workspace](../design/view-window-workspace.md) |
 
 RFC-0030/0031 and D-071/072 are reserved by unmerged drafts: RFC-0030 / D-071 (own tty input reader, #1118) and
 RFC-0031 / D-072 (colour depth and dumb terminals, #1011), on the local branches `rfc/1118-own-tty-input-reader` and
