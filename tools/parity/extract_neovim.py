@@ -45,6 +45,7 @@ from rusekit import render, repo  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fetch import cache_dir, load_upstreams  # noqa: E402
+from oracle import nvim_binary  # noqa: E402
 
 EDITOR = "neovim"
 OUT_DIR = "spec/parity/inventory/neovim"
@@ -466,7 +467,7 @@ def nvim_probe() -> dict | None:
         "events=vim.fn.getcompletion('', 'event')}))"
     )
     try:
-        p = subprocess.run(["nvim", "--headless", "-u", "NONE", "-i", "NONE",
+        p = subprocess.run([nvim_binary(), "--headless", "-u", "NONE", "-i", "NONE",
                             "--cmd", f"lua {lua}", "--cmd", "qa!"],
                            capture_output=True, text=True, timeout=60)
     except (FileNotFoundError, subprocess.SubprocessError):

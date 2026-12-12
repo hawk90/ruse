@@ -75,7 +75,7 @@ def run_nvim() -> dict:
         script = Path(tmp) / "probe.lua"
         script.write_text(_NVIM_LUA, encoding="utf-8")
         proc = subprocess.run(
-            ["nvim", "--headless", "-u", "NONE", "-i", "NONE", "-l", str(script)],
+            [oracle.nvim_binary(), "--headless", "-u", "NONE", "-i", "NONE", "-l", str(script)],
             capture_output=True,
             text=True,
             timeout=600,

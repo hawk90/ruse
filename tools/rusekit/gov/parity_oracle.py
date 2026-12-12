@@ -24,7 +24,8 @@ Two tiers per axis, because CI has no editor binaries and this gate must stay gr
       generated against, matching that editor's pin in upstreams.yaml. FAILS on a fixture with no expect,
       or a recorded version/revision != pin. Checkable with nothing installed, so it runs everywhere.
 
-  SELFTEST (only when the editor binary is on PATH AND == the pin)
+  SELFTEST (only when the editor binary is present AND == the pin; for nvim, the binary the oracle runs:
+  `RUSE_NVIM`, else the side-by-side pinned install, else PATH, #2208)
       Runs `<oracle> --selftest` — the harness's own non-corruption proof. FAILS if the selftest fails (a
       harness that corrupts observation invalidates every fixture recorded through it). When the binary is
       absent or is not the pinned version, the selftest is SKIPPED with a WARN and the axis PASSES: the
@@ -36,6 +37,7 @@ Auto-discovered into `ruse gov check`.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -60,7 +62,7 @@ AXES = [
         "corpus": "tests/parity/vim/fixtures/corpus.yaml",
         "oracle": "tools/parity/oracle.py",
         "binary": "nvim",
-        "version_argv": ["nvim", "--version"],
+        "version_argv": lambda: [_oracle_nvim(), "--version"],
         "oracle_version_field": "nvim_version",
         "expect_keys": ["cursor", "reg_unnamed"],
         "dict_keys": ["reg_unnamed"],  # keys whose value must be a dict (a captured {text,type})
@@ -72,7 +74,7 @@ AXES = [
         "corpus": "tests/parity/emacs/fixtures/corpus.yaml",
         "oracle": "tools/parity/emacs_oracle.py",
         "binary": "emacs",
-        "version_argv": ["emacs", "--version"],
+        "version_argv": lambda: ["emacs", "--version"],
         "oracle_version_field": "emacs_version",
         # point/mark/kill are the compared observables; mark/kill are legitimately null (key present,
         # value None) so only key-presence is required here, not a non-null value.
@@ -81,6 +83,15 @@ AXES = [
         "match_token": lambda label: re.sub(r"^emacs-", "", label or ""),
     },
 ]
+
+
+def _oracle_nvim() -> str:
+    """The nvim the oracle itself runs (`oracle.nvim_binary()`: `RUSE_NVIM`, else the side-by-side pinned
+    install, else PATH; #2208), so the selftest tier sees the binary the corpus is captured through."""
+    spec = importlib.util.spec_from_file_location("ruse_parity_oracle", repo.path("tools/parity/oracle.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.nvim_binary()
 
 
 def load_pin(pin_key: str) -> dict:
@@ -185,7 +196,7 @@ def check_axis(axis: dict) -> dict:
         return {"axis": axis, "pin": pin, "absent": True}
 
     integrity = check_integrity(corpus, pin, axis)
-    version_line = local_version(axis["version_argv"])
+    version_line = local_version(axis["version_argv"]())
     token = axis["match_token"](pin["version_label"])
     binary_ok = version_line is not None and _version_matches(version_line, token)
     selftest_status = "skipped"
