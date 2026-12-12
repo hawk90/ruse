@@ -888,18 +888,21 @@ mod tests {
             not_local: 3,
             stale: 4,
             outside: 5,
+            refused: 6,
         };
         assert_eq!(
             all.skipped_note(),
             "; skipped 3 file(s) not on the local file system; \
              skipped 4 file(s) changed since the edit was computed; \
-             skipped 5 file(s) outside the trusted workspace"
+             skipped 5 file(s) outside the trusted workspace; \
+             refused the edits to 6 file(s): overlapping or out of range"
         );
         assert_eq!(
             all.failure_reason().as_deref(),
             Some(
                 "3 edited file(s) not local; 4 document(s) changed since the edit was computed; \
-                 5 outside the trusted workspace"
+                 5 outside the trusted workspace; \
+                 the edits to 6 file(s) overlap or are out of range; none of them was applied"
             )
         );
         let clean = EditOutcome {
@@ -909,6 +912,156 @@ mod tests {
         };
         assert_eq!(clean.skipped_note(), "");
         assert_eq!(clean.failure_reason(), None);
+    }
+
+    /// #774: inserts at one position are valid LSP and apply in array order, through every path a
+    /// `WorkspaceEdit` takes (the focused buffer through the trace, another file directly); a batch the
+    /// core refuses (overlapping ranges) is counted as refused, not edited, and the server's
+    /// `workspace/applyEdit` reply is `applied: false` with a `failureReason`.
+    #[test]
+    fn same_position_inserts_apply_and_a_refused_batch_is_not_success() {
+        let base = crate::TestDir::new("lsp-774-same-position");
+        let cwd = base.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let (path_a, path_b) = (cwd.join("a.rs"), cwd.join("b.rs"));
+        std::fs::write(&path_b, "y\n").unwrap();
+        let mut ws = Workspace::new(&b"x\n"[..]);
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        file_at(&mut files, a, &path_a.display().to_string());
+        let c = LspCoordinator::new(cwd.clone(), true);
+        let mut highlighters = Highlighters::new();
+        let mut recorded = Vec::new();
+        let entry = |path: &std::path::Path, edits: &[lsp::protocol::LspTextEdit]| {
+            let target = lsp::protocol::EditTarget {
+                uri: lsp::path_to_uri(path),
+                version: None,
+            };
+            (target, edits.to_vec())
+        };
+        let edit = |s, e, t: &str| (s, e, t.to_string());
+        let inserts = [edit((0, 0), (0, 0), "A"), edit((0, 0), (0, 0), "B")];
+        let overlap = [edit((0, 0), (0, 2), "X"), edit((0, 1), (0, 2), "Y")];
+
+        let done = workspace_edit::apply_workspace_edit(
+            vec![entry(&path_a, &inserts), entry(&path_b, &inserts)],
+            &c.edit_scope(),
+            &mut ws,
+            &mut files,
+            &mut highlighters,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+        );
+        assert_eq!(
+            done,
+            EditOutcome {
+                files: 2,
+                edits: 4,
+                ..EditOutcome::default()
+            }
+        );
+        assert_eq!(server_edit_reply(Ok(&done)), json!({"applied": true}));
+        let docs: Vec<Vec<u8>> = ws
+            .buffers()
+            .iter()
+            .map(|b| ws.document(b.id).unwrap().bytes().to_vec())
+            .collect();
+        assert_eq!(docs, [b"ABx\n".to_vec(), b"ABy\n".to_vec()]);
+
+        let done = workspace_edit::apply_workspace_edit(
+            vec![entry(&path_a, &overlap), entry(&path_b, &overlap)],
+            &c.edit_scope(),
+            &mut ws,
+            &mut files,
+            &mut highlighters,
+            &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+        );
+        assert_eq!(
+            done,
+            EditOutcome {
+                refused: 2,
+                ..EditOutcome::default()
+            }
+        );
+        let reply = server_edit_reply(Ok(&done));
+        assert_eq!(reply["applied"], json!(false), "{reply}");
+        assert_eq!(
+            reply["failureReason"],
+            json!("the edits to 2 file(s) overlap or are out of range; none of them was applied")
+        );
+        let after: Vec<Vec<u8>> = ws
+            .buffers()
+            .iter()
+            .map(|b| ws.document(b.id).unwrap().bytes().to_vec())
+            .collect();
+        assert_eq!(after, docs, "a refused batch changes nothing");
+        let mut status = Status::default();
+        workspace_edit::report_workspace_edit("applied", &done, &mut status);
+        assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
+        assert_eq!(
+            status.text(),
+            "applied: 0 edit(s) across 0 file(s); refused the edits to 2 file(s): overlapping or out \
+             of range"
+        );
+    }
+
+    /// #774: a solicited server `workspace/applyEdit`, a rename and a formatting reply whose batch the core
+    /// refuses each tell the user (code `lsp.edit_refused`) instead of reporting success.
+    #[test]
+    fn a_refused_server_batch_is_reported_with_its_code() {
+        let base = crate::TestDir::new("lsp-774-refused");
+        let cwd = base.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let path = cwd.join("a.rs");
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        file_at(&mut files, a, &path.display().to_string());
+        let mut c = LspCoordinator::new(cwd.clone(), true);
+        let overlap = vec![
+            ((0, 0), (0, 5), "X".to_string()),
+            ((0, 4), (0, 5), "Y".to_string()),
+        ];
+        let target = lsp::protocol::EditTarget {
+            uri: lsp::path_to_uri(&path),
+            version: None,
+        };
+        let edit = vec![(target, overlap.clone())];
+
+        c.pending_server_edits.push(ServerEdit {
+            key: "fake".into(),
+            reply_id: json!(1),
+            edit: edit.clone(),
+            sent: Some(Vec::new()),
+        });
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(
+            status.code(),
+            Some(crate::codes::LSP_EDIT_REFUSED),
+            "{status}"
+        );
+        assert!(
+            status.text().starts_with("applied server edit: 0 edit(s)"),
+            "{status}"
+        );
+
+        c.pending_rename = Some(stamped(&ws, a, edit));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(
+            status.code(),
+            Some(crate::codes::LSP_EDIT_REFUSED),
+            "{status}"
+        );
+        assert!(status.text().starts_with("renamed: 0 edit(s)"), "{status}");
+
+        c.pending_format = Some(stamped(&ws, a, overlap));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(
+            status.code(),
+            Some(crate::codes::LSP_EDIT_REFUSED),
+            "{status}"
+        );
+        assert!(status.text().starts_with("formatting refused"), "{status}");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let x = 1;\n");
     }
 
     fn item(label: &str) -> lsp::protocol::CompletionItem {

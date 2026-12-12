@@ -345,6 +345,19 @@ exit grace, once per server, and the report shows with no key typed. The server 
 - **Slice 2 (landed):** hover (`K`) + goto-definition (`<C-]>`) + the request-response infra.
 - **Slice 3 (landed):** format (`:fmt`) — `textDocument/formatting` → `TextEdit[]` → byte ranges →
   `Workspace::apply_edits` (core `EditorState::apply_edits`, one `TransactionOrigin::Lsp` undo group per F-005).
+  **Edit order and refusal (#774):** LSP 3.17 § TextEdit allows several inserts at one position, "the order
+  in the array defines the order in which the inserted strings appear". `apply_edits` joins the edits that
+  share a start before the core's `EditList` (whose edits keep distinct starts, INV-TXN): the inserts there
+  in array order, then the one edit that replaces text from that start (an insert sits in the gap before
+  the replaced bytes, so a completion's auto-import at the top of the file lands before the completed
+  word). nvim's `apply_text_edits` gives the same order for inserts (it sorts by start, ties by array
+  index, and applies back to front); for a replacement listed before an insert at its start it applies the
+  insert first and then replaces bytes of it. Two edits that remove text from one start, or any other
+  overlap, refuse the file's whole batch (atomic, #716) — an explicit refusal, never an implied order
+  (anti-patterns #15). A refusal is not reported as success: a `WorkspaceEdit` (rename, code action, server
+  `workspace/applyEdit`) counts the file as refused and names it in a warning with code `lsp.edit_refused`
+  (`refused the edits to N file(s): overlapping or out of range`), a server `workspace/applyEdit` is replied
+  `{applied: false, failureReason}`, and a refused format says `formatting refused` with the same code.
   Verified end-to-end against real rust-analyzer (diagnostics + hover + formatting) in the `#[ignore]` smoke.
 - **Slice 4 (landed):** rename (`:rename {new}` / `:rn {new}`) — `textDocument/rename` at the cursor →
   a `WorkspaceEdit` (`parse_workspace_edit` reads both the `changes` map and the `documentChanges` array;

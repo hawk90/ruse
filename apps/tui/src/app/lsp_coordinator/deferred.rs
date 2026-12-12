@@ -17,6 +17,8 @@ use crate::lsp;
 
 /// Status shown when a reply is dropped because its buffer changed since the request (#1927).
 const STALE_FORMAT: &str = "formatting discarded: the buffer changed since the request";
+/// Status shown when the batch apply refuses a server's formatting edits whole (#774).
+const REFUSED_FORMAT: &str = "formatting refused: the server's edits overlap or are out of range";
 const STALE_RENAME: &str = "rename discarded: the buffer changed since the request";
 /// Status shown when a goto is dropped because its buffer changed while its View waited at the requested
 /// cursor (#948); a goto dropped because the user moved on is dropped silently.
@@ -91,8 +93,16 @@ impl LspCoordinator {
                 status.warn(STALE_FORMAT);
             } else if !ledits.is_empty() {
                 let edits = to_byte_edits(&ws.focused().doc.snapshot(), ledits);
-                apply_lsp_edits(ws, rec, edits);
-                status.info("formatted");
+                if apply_lsp_edits(ws, rec, edits) {
+                    status.info("formatted");
+                } else {
+                    // A batch refused whole is not reported as formatted (#774).
+                    status.give(Msg::coded(
+                        Kind::Warning,
+                        REFUSED_FORMAT,
+                        crate::codes::LSP_EDIT_REFUSED,
+                    ));
+                }
             }
         }
         // Rename across every affected file (the multi-file WorkspaceEdit apply, shared with code actions),

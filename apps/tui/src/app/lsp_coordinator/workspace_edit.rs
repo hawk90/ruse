@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::{apply_lsp_edits, LspCoordinator, Record};
 use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters};
-use crate::app::messages::Status;
+use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp;
 
 /// Map UTF-16 `TextEdit`s to byte edits against `snap` (the document they apply to).
@@ -81,7 +81,8 @@ pub(super) fn unversioned_fresh(
 
 /// What [`apply_workspace_edit`] did: files edited and edits applied, and the files skipped for each
 /// cause — a URI that does not name a local file (#1936), a versioned entry whose document changed since
-/// the edit was computed (#1927), or a file outside every trusted root (#1937).
+/// the edit was computed (#1927), a file outside every trusted root (#1937), or a file whose edits the
+/// batch apply refused whole (overlapping, out of range or splitting a character, #774).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct EditOutcome {
     pub(super) files: usize,
@@ -89,6 +90,7 @@ pub(super) struct EditOutcome {
     pub(super) not_local: usize,
     pub(super) stale: usize,
     pub(super) outside: usize,
+    pub(super) refused: usize,
 }
 
 impl EditOutcome {
@@ -113,6 +115,12 @@ impl EditOutcome {
                 self.outside
             );
         }
+        if self.refused > 0 {
+            note += &format!(
+                "; refused the edits to {} file(s): overlapping or out of range",
+                self.refused
+            );
+        }
         note
     }
 
@@ -132,13 +140,19 @@ impl EditOutcome {
         if self.outside > 0 {
             reasons.push(format!("{} outside the trusted workspace", self.outside));
         }
+        if self.refused > 0 {
+            reasons.push(format!(
+                "the edits to {} file(s) overlap or are out of range; none of them was applied",
+                self.refused
+            ));
+        }
         (!reasons.is_empty()).then(|| reasons.join("; "))
     }
 }
 
 /// Report a [`apply_workspace_edit`] result on the status line as `<verb>: N edit(s) across M file(s)`,
 /// followed by a note for each cause of skipped files; a warning when any URI was not a local file
-/// (#1936).
+/// (#1936), coded `lsp.edit_refused` when a file's edits were refused (#774).
 pub(super) fn report_workspace_edit(verb: &str, done: &EditOutcome, status: &mut Status) {
     let msg = format!(
         "{verb}: {} edit(s) across {} file(s){}",
@@ -146,7 +160,13 @@ pub(super) fn report_workspace_edit(verb: &str, done: &EditOutcome, status: &mut
         done.files,
         done.skipped_note()
     );
-    if done.not_local > 0 {
+    if done.refused > 0 {
+        status.give(Msg::coded(
+            Kind::Warning,
+            msg,
+            crate::codes::LSP_EDIT_REFUSED,
+        ));
+    } else if done.not_local > 0 {
         status.warn(msg);
     } else {
         status.info(msg);
@@ -212,7 +232,8 @@ fn version_matches(
 /// in turn (reuse an open buffer, else open it), its edits are mapped to byte offsets against ITS OWN bytes,
 /// and applied as one `Lsp`-origin undo group; then the original buffer is refocused. An entry whose URI
 /// does not name a local file is skipped and counted, as is an entry for a file outside every trusted root of `scope` is skipped and counted (it is never opened), as is a versioned
-/// entry whose version no longer matches the document (`version_matches`). Opened files
+/// entry whose version no longer matches the document (`version_matches`), and a file whose edits the batch
+/// apply refused whole is counted as refused, not edited (#774). Opened files
 /// are modified buffers the user saves. Shared by rename and code-action apply. Must run AFTER render
 /// (opening a buffer mutates `highlighters`). The edits to the buffer that was focused go through `rec`
 /// (the trace, RFC-0020 R6); a trace follows one document, so the edits to other files are applied without
@@ -256,13 +277,21 @@ pub(super) fn apply_workspace_edit(
             continue;
         }
         let byte_edits = to_byte_edits(&ws.focused().doc.snapshot(), ledits);
-        done.edits += byte_edits.len();
-        if ws.focused_buffer() == orig {
-            apply_lsp_edits(ws, rec, byte_edits);
-        } else {
-            ws.apply_edits(&byte_edits, TransactionOrigin::Lsp);
+        let n = byte_edits.len();
+        if n == 0 {
+            continue;
         }
-        done.files += 1;
+        let applied = if ws.focused_buffer() == orig {
+            apply_lsp_edits(ws, rec, byte_edits)
+        } else {
+            ws.apply_edits(&byte_edits, TransactionOrigin::Lsp)
+        };
+        if applied {
+            done.edits += n;
+            done.files += 1;
+        } else {
+            done.refused += 1;
+        }
     }
     ws.focus_buffer(orig);
     done

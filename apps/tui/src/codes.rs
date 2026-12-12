@@ -121,6 +121,7 @@ codes! {
     CONFIG_MIGRATED = "config.migrated" Config,
     CONFIG_UNKNOWN_KEY = "config.unknown_key" Config,
     CONFIG_WORKSPACE_INERT = "config.workspace_inert" Config,
+    LSP_EDIT_REFUSED = "lsp.edit_refused" Lsp,
     LSP_EDIT_STALE = "lsp.edit_stale" Lsp,
     LSP_REQUEST_FAILED = "lsp.request_failed" Lsp,
     LSP_REQUEST_TIMEOUT = "lsp.request_timeout" Lsp,
