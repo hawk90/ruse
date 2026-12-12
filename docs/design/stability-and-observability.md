@@ -78,9 +78,10 @@ all now would be exactly the "pattern names first" over-design warned against ab
   `config.diagnostic`, and the scheduler's `sched.lane.opened` / `sched.lane.closed` (producer kind,
   direction, policy or reason), `sched.task.cancelled` (task kind, reason; debug) and `sched.completion.stale`
   (reason `cancelled` or `superseded`; debug) (RFC-0038), and the cause chain (debug, RFC-0040 R6, #949): `input`
-  (cause, a fixed kind: `key`, `replayed_key`, `paste`, `pass`, `disk`; never the key), `change` (cause, `doc`, base
-  and result revision, origin or `replace`), `change.dropped` (`doc`, count past the record's bound) and `frame`
-  (frame number, newest cause, the `doc:revision` pairs shown) (§5). `tracing` has no `fatal` level: a fatal event is `error` with `severity="fatal"`.
+  (cause, a fixed kind: `key`, `replayed_key`, `paste`, `pass`, `disk`; never the key; a `pass` only before its first
+  change), `change` (cause, `doc`, base and result revision, origin or `replace`), `change.dropped` (`doc`, count
+  past the record's bound) and `frame` (frame number, newest cause, the `doc:revision` pairs shown; only after a
+  change) (§5): an idle or streaming loop logs none of them. `tracing` has no `fatal` level: a fatal event is `error` with `severity="fatal"`.
   **Privacy (§10's default):** no field carries buffer text, a message's text (only its `E486`-style code),
   an environment variable or a path; a file is a stable 16-hex-digit hash of its path (`doc`, `journal`) and
   its extension, and an error is its `io::ErrorKind` and OS error number. A panic is logged by its
@@ -323,7 +324,9 @@ event="frame"  frame=837 cause=42 shown="<path id>:121,unnamed:7"
 
 The `change` events come from each Document's change-metadata record (`ChangeMeta`), on only while the log
 wants `debug` (a change otherwise costs one branch) and bounded between drains (`change.dropped` counts the
-rest), not from the journal's change log, which records only journaled buffers. A `Cause` is session-local:
+rest), not from the journal's change log, which records only journaled buffers; a terminal's buffer records
+none. A key, a paste and a disk look log their `input` at once; a pass logs its `input` only before its first
+change, and a `frame` is logged only after a change, so an idle or streaming loop adds no lines. A `Cause` is session-local:
 logged, never persisted (RJ01 does not write it) and never sent (`no-process-ids`). The command step waits for
 #951 (namespaced command ids); the core reads no clock (D-002), and the journal writer stamps wall time per record.
 

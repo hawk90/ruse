@@ -297,7 +297,7 @@ impl Workspace {
         // A buffer made during an input is stamped with it, and recorded for the log as the others are
         // (RFC-0040 R6).
         doc.set_cause(self.cause);
-        doc.record_change_meta(self.record_meta && kind == crate::BufferKind::Normal);
+        doc.record_change_meta(self.record_meta && kind != crate::BufferKind::Terminal);
         self.docs.insert(id, doc);
         if let Some(name) = name {
             self.names.insert(id, name);
@@ -458,7 +458,16 @@ impl Workspace {
             self.retire_view(v);
         }
         self.lifecycle.push(Lifecycle::BufferWiped(id));
-        self.docs.remove(id);
+        if let Some(mut doc) = self.docs.remove(id) {
+            // Its changes since the last drain still reach the log (RFC-0040 R6).
+            if doc.is_recording_change_meta() {
+                let mut metas = Vec::new();
+                let dropped = doc.drain_change_meta(&mut metas);
+                if !metas.is_empty() || dropped > 0 {
+                    self.wiped_meta.push((id, metas, dropped));
+                }
+            }
+        }
         self.names.remove(id);
         self.buffer_order.retain(|&b| b != id);
         if self.alt == Some(id) {

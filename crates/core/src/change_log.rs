@@ -49,8 +49,10 @@ pub struct ChangeEntry {
     pub forward: EditList,
     pub inverse: EditList,
     pub kind: ChangeKind,
-    /// The input that made the change ([`crate::Document::set_cause`], RFC-0040 R6): session scope, for
-    /// the diagnostic log; the journal does not write it (D-081: never persisted).
+    /// The input that made the change ([`crate::Document::set_cause`], RFC-0040 R6): session scope; the
+    /// journal does not write it (D-081: never persisted). Stamped because R6 asks for it; no production
+    /// code reads it yet: the log reads the [`crate::ChangeMeta`] record, which exists for every buffer,
+    /// while this log exists only for journaled ones.
     pub cause: Option<Cause>,
 }
 

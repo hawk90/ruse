@@ -471,7 +471,7 @@ fn cause_no(cause: Option<ruse_core::Cause>) -> u64 {
 /// typed key; `replayed_key`, a key of a macro replay; `paste`; `pass`, one pass of the event loop (the
 /// lanes' output: a PTY chunk, a language server's messages and the edits they bring, a timer); `disk`,
 /// the idle look at the files on disk. Never the key or the pasted text. Routine, so `debug`.
-pub(crate) fn input(cause: ruse_core::Cause, kind: &str) {
+pub(crate) fn input(cause: ruse_core::Cause, kind: &'static str) {
     tracing::debug!(event = "input", cause = cause.get(), kind);
 }
 

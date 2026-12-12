@@ -33,7 +33,7 @@ impl Cause {
 
 /// The session's cause counter: each [`CauseSeq::next_cause`] is greater than every earlier one, so a cause is
 /// never reused within the session. Lives on the session, not in a static (INV-NO-GLOBAL-STATE).
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct CauseSeq {
     last: u64,
 }

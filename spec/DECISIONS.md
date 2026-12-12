@@ -1646,9 +1646,11 @@ related:
   change log records only for journaled buffers (a journal writer turns it on), so a chain read from it would
   stop silently at the unnamed buffer, `'noswapfile'` and every session without a journal. Each `Document`
   instead keeps a change-metadata record (`ChangeMeta`: cause, base and result revision, origin; no edits, so
-  nothing is cloned), off by default at one branch per change, on for `Normal` buffers while the log wants
-  `debug`, bounded at 1024 entries between drains with a dropped count. The session drains it each pass and
-  logs `change`; the frame is counted where the paint gathers its input. `ChangeEntry.cause` is still stamped and
+  nothing is cloned), off by default at one branch per change, on for every buffer but a terminal's while the
+  log wants `debug`, bounded at 1024 entries between drains with a dropped count; a wiped buffer hands its
+  record on. The session drains it each pass and logs `change`; a pass's `input` is logged only before its
+  first change and a `frame` only after a change, so an idle or streaming loop logs nothing. The frame is
+  counted where the paint gathers its input. `ChangeEntry.cause` is still stamped and
   still not written by RJ01; the `Cause` stays session-local, logged and never persisted. RFC-0040 R6's
   amendment has the detail.
 - Refs: [RFC-0040](../docs/rfc/accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md), D-001, D-002, D-003,

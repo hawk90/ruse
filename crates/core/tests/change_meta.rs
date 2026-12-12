@@ -231,7 +231,7 @@ fn the_record_is_bounded_and_counts_what_it_drops() {
 }
 
 /// The workspace stamps its cause on every buffer, a buffer made later included, and records the
-/// metadata of `Normal` buffers only (a terminal's lines are no edit, INV-BUFFER-KIND).
+/// metadata of every buffer but a terminal's (a terminal's lines are no edit, INV-BUFFER-KIND).
 #[test]
 fn the_workspace_stamps_every_buffer_and_records_normal_ones() {
     let mut ws = Workspace::new("a\n");
@@ -262,4 +262,29 @@ fn the_workspace_stamps_every_buffer_and_records_normal_ones() {
     }
     ws.record_change_meta(false);
     assert!(!ws.document(first).unwrap().is_recording_change_meta());
+}
+
+/// A buffer wiped before the drain still hands over what it recorded, first.
+#[test]
+fn a_wiped_buffer_hands_its_record_to_the_next_drain() {
+    let mut ws = Workspace::new("a\n");
+    ws.record_change_meta(true);
+    let mut seq = CauseSeq::new();
+    let c = seq.next_cause();
+    ws.set_cause(c);
+    let other = ws.add_buffer("b\n", None);
+    let doc = ws.document_mut(other).unwrap();
+    doc.apply(txn(doc, Edit::insert(BytePos(0), b"x".to_vec())))
+        .unwrap();
+    assert!(ws.remove_buffer(other));
+    let mut scratch = Vec::new();
+    let mut seen = Vec::new();
+    ws.drain_change_meta(&mut scratch, |id, metas, dropped| {
+        seen.push((id, metas.to_vec(), dropped));
+    });
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, other);
+    assert_eq!(seen[0].1.len(), 1);
+    assert_eq!(seen[0].1[0].cause, Some(c));
+    ws.drain_change_meta(&mut scratch, |_, _, _| panic!("drained once"));
 }

@@ -186,6 +186,9 @@ pub struct Workspace {
     cause: Option<crate::Cause>,
     /// Whether the buffers record their change metadata for the log ([`Workspace::record_change_meta`]).
     record_meta: bool,
+    /// What the buffers wiped since the last [`Workspace::drain_change_meta`] had recorded, so a change
+    /// made in the input that wipes its buffer (`:s/x/y/|bw!`) is still logged.
+    wiped_meta: Vec<(DocumentId, Vec<crate::ChangeMeta>, u64)>,
 }
 
 mod arena;
@@ -238,6 +241,7 @@ impl Workspace {
             lifecycle: Vec::new(),
             cause: None,
             record_meta: false,
+            wiped_meta: Vec::new(),
         }
     }
 
@@ -283,13 +287,17 @@ impl Workspace {
         self.cause
     }
 
-    /// Turn the change-metadata record ([`Document::record_change_meta`]) on or off for every `Normal`
-    /// buffer, and for each one made later (RFC-0040 R6): on while the diagnostic log wants `change`
-    /// events. Off turns it off everywhere.
+    /// Turn the change-metadata record ([`Document::record_change_meta`]) on or off for every buffer but a
+    /// terminal's, and for each one made later (RFC-0040 R6): on while the diagnostic log wants `change`
+    /// events. A terminal's lines are no edit (INV-BUFFER-KIND), and a streaming one would flood the log.
+    /// Off turns it off everywhere and drops what wiped buffers left.
     pub fn record_change_meta(&mut self, on: bool) {
         self.record_meta = on;
         for d in self.docs.values_mut() {
-            d.record_change_meta(on && d.kind() == crate::BufferKind::Normal);
+            d.record_change_meta(on && d.kind() != crate::BufferKind::Terminal);
+        }
+        if !on {
+            self.wiped_meta = Vec::new();
         }
     }
 
@@ -302,15 +310,19 @@ impl Workspace {
     /// Drain every buffer's change-metadata record (RFC-0040 R6): `f(id, entries, dropped)` for each buffer
     /// that recorded a change or dropped one past the bound, in id order, each buffer's entries oldest
     /// first. `scratch` carries the entries and is left empty, so a caller that keeps it allocates once. A
-    /// buffer that is no longer `Normal` stops recording here.
+    /// buffer that became a terminal's stops recording here. The buffers wiped since the last drain come
+    /// first, with what they recorded before the wipe ([`Workspace::remove_buffer`]).
     pub fn drain_change_meta(
         &mut self,
         scratch: &mut Vec<crate::ChangeMeta>,
         mut f: impl FnMut(DocumentId, &[crate::ChangeMeta], u64),
     ) {
+        for (id, metas, dropped) in self.wiped_meta.drain(..) {
+            f(id, &metas, dropped);
+        }
         for d in self.docs.values_mut() {
             let id = d.id();
-            if d.kind() != crate::BufferKind::Normal && d.is_recording_change_meta() {
+            if d.kind() == crate::BufferKind::Terminal && d.is_recording_change_meta() {
                 d.record_change_meta(false);
             }
             scratch.clear();

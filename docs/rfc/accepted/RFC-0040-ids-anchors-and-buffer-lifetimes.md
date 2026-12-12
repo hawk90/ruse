@@ -525,15 +525,19 @@ journaled buffers have entries: not the unnamed or a scratch buffer, not under `
 there silently. Instead each `Document` keeps a change-metadata record of its own, `ChangeMeta { cause,
 base_revision, result_revision, origin }` with no edits, one per revision bump; `origin` is `None` for a
 `Document::replacing` (a re-read or a terminal snapshot, which is no transaction). It is off by default (a change
-pays one branch), switched on per `Normal` buffer by `Workspace::record_change_meta` while the log wants `debug`
-events, and bounded at `CHANGE_META_CAP` (1024) entries between drains, past which changes are counted and
+pays one branch), switched on for every buffer but a terminal's by `Workspace::record_change_meta` while the log
+wants `debug` events (a terminal's lines are no edit, and a streaming one would flood the log), and bounded at `CHANGE_META_CAP` (1024) entries between drains, past which changes are counted and
 logged as `change.dropped`. The session drains it once per pass and again before each painted frame
-(`apps/tui/src/app/session/chain.rs`). `ChangeEntry.cause` is still stamped, as above, and RJ01 still does not
+(`apps/tui/src/app/session/chain.rs`); a buffer wiped before the drain hands its record to the workspace, so a
+change made by the input that wipes it is still logged. `ChangeEntry.cause` is still stamped, as above, and RJ01 still does not
 write it. The workspace keeps the cause and stamps it on every buffer (`set_cause`), including one made later.
 The inputs numbered are a key (`key`, `replayed_key`), a paste, one event-loop pass (`pass`: the lanes' PTY and
 server output, the LSP edits applied after the paint, timers) and the idle disk look (`disk`); a language
-server's messages are numbered per pass, not per message. The frame is counted where the paint gathers its
-input (`with_frame_input`), not in the event loop.
+server's messages are numbered per pass, not per message. The disk look is numbered on the idle timer and on
+focus gain. A key, a paste and a disk look log their `input` at once; a pass logs its `input` only just before
+its first `change`, and a `frame` is logged only when a change was logged since the last logged frame, so an idle
+or streaming loop (`RUSE_SCHED=tick`, a terminal's output) adds no lines. The frame is counted where the paint
+gathers its input (`with_frame_input`), not in the event loop; its number counts every painted frame.
 
 ## Slices
 
