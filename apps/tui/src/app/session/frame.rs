@@ -567,6 +567,11 @@ impl Session {
     /// replay paints every `REPLAY_PAINT`) does not ask the highlighter for image blocks, so its scroll
     /// counts none (#820); the next painted frame does.
     pub(crate) fn pre_frame_for(&mut self, cols: u16, term_rows: u16, paints: bool) -> FrameCtx {
+        // The cause chain (RFC-0040 R6): the changes of the inputs before this pass are logged, then the
+        // pass is an input of its own: what the lanes bring (PTY output, a server's messages and the edits
+        // they defer to `post_render`) and the frame's own upkeep.
+        self.log_changes();
+        self.begin_input("pass");
         // A plain `:terminal` whose shell exited 0 closes before the frame is laid out (#1818).
         #[cfg(unix)]
         self.close_exited_terminals();

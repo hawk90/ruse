@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use crate::cause::Cause;
 use crate::edit::EditList;
 use crate::pos::Revision;
 use crate::transaction::{GroupHint, TransactionOrigin};
@@ -48,6 +49,9 @@ pub struct ChangeEntry {
     pub forward: EditList,
     pub inverse: EditList,
     pub kind: ChangeKind,
+    /// The input that made the change ([`crate::Document::set_cause`], RFC-0040 R6): session scope, for
+    /// the diagnostic log; the journal does not write it (D-081: never persisted).
+    pub cause: Option<Cause>,
 }
 
 impl ChangeEntry {

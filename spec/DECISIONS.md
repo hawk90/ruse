@@ -1626,7 +1626,7 @@ related:
 - **Rollout:** v0.2.13: slice 1 anchor generations across a reload and the `:e!` fold rule (#2074,
   ships alone); slice 2 lifecycle events, one prune pass, the `:bd` View leak (#945); slice 3 `BufferKind` (#945);
   slice 4 id scopes and privacy (closes #973; its `WindowId` part moves to #2079); slice 5 live-only arenas (#2186). v0.2.14: slice 6 anchor
-  namespaces (#942); slice 7 `Cause` and the log chain (#949). Follow-ups: `:e!` undoable under `'undoreload'`;
+  namespaces (#942); slice 7 `Cause` and the log chain (#949; shipped, from a `ChangeMeta` record, below). Follow-ups: `:e!` undoable under `'undoreload'`;
   `:bdelete`/`:bunload` keep the number and unload.
 - **Amends:** D-075's wording (`Scratch` → `NoFile`; the retirement `Effect` → a drained list); INV-HANDLE; and
   the texts that call `DocumentId`/`ViewId`/`WindowId` generation-checked, listed in RFC-0040 § Texts amended:
@@ -1642,6 +1642,15 @@ related:
 - **Amended 2026-12-12 (#783) — the LSP side of `Replaced { Reload }`; the rest is unchanged.** `BufferWiped`
   sends LSP `didClose` as decided. `:e!` does not close and reopen the document on its server: it reaches the
   server as a ranged or full `didChange` of the new text (D-085's #783 amendment).
+- **Amended 2026-12-13 (#949) — where the `change` events come from; the rest is unchanged.** The journal's
+  change log records only for journaled buffers (a journal writer turns it on), so a chain read from it would
+  stop silently at the unnamed buffer, `'noswapfile'` and every session without a journal. Each `Document`
+  instead keeps a change-metadata record (`ChangeMeta`: cause, base and result revision, origin; no edits, so
+  nothing is cloned), off by default at one branch per change, on for `Normal` buffers while the log wants
+  `debug`, bounded at 1024 entries between drains with a dropped count. The session drains it each pass and
+  logs `change`; the frame is counted where the paint gathers its input. `ChangeEntry.cause` is still stamped and
+  still not written by RJ01; the `Cause` stays session-local, logged and never persisted. RFC-0040 R6's
+  amendment has the detail.
 - Refs: [RFC-0040](../docs/rfc/accepted/RFC-0040-ids-anchors-and-buffer-lifetimes.md), D-001, D-002, D-003,
   D-023, D-039, D-040, D-057, D-063, D-064, D-075, D-078, RFC-0008, RFC-0018, RFC-0034, RFC-0037, INV-HANDLE,
   INV-ANCHOR, INV-BUFFER-KIND, INV-DOC-VIEW, INV-ASYNC-ORDER, INV-ORIGIN, ID-001, ID-002, ID-003, CORE-14, #973,

@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use crate::anchor::{
     AnchorId, AnchorNs, AnchorPolicy, AnchorStore, Bias, LineGravity, LineMap, Resolved, Tracked,
 };
+use crate::cause::{Cause, ChangeMeta, ChangeMetaLog};
 use crate::change_log::{ChangeDrain, ChangeEntry, ChangeKind, ChangeLog, ChangeLogCap};
 use crate::edit::{Edit, EditError, EditList};
 use crate::line_undo::LineUndo;
@@ -134,6 +135,12 @@ pub struct Document {
     modifiable: bool,
     /// The buffer's kind ([`BufferKind`]); a replace keeps it.
     kind: BufferKind,
+    /// The input the next changes are stamped with ([`Document::set_cause`], RFC-0040 R6); a replace
+    /// keeps it.
+    cause: Option<Cause>,
+    /// The change-metadata record the diagnostic log drains ([`Document::drain_change_meta`]); a replace
+    /// keeps it, with what it holds.
+    meta: ChangeMetaLog,
 }
 
 /// nvim's message for a change to a buffer with `'nomodifiable'`.
@@ -155,9 +162,19 @@ impl Document {
     /// [`BufferKind`]: a terminal's snapshot is still a terminal.
     pub fn replacing(prev: Document, initial: impl Into<Vec<u8>>) -> Document {
         let revision = prev.revision.next();
-        let kind = prev.kind;
+        let (kind, cause, base) = (prev.kind, prev.cause, prev.revision);
+        let mut meta = prev.meta;
         let mut d = Document::starting_at(prev.id, initial, revision, prev.anchors.successor());
         d.kind = kind;
+        d.cause = cause;
+        // The replace is a change the log names too, with no origin: it is no transaction.
+        meta.push(ChangeMeta {
+            cause,
+            base_revision: base,
+            result_revision: revision,
+            origin: None,
+        });
+        d.meta = meta;
         d
     }
 
@@ -188,6 +205,8 @@ impl Document {
             changes: ChangeLog::default(),
             modifiable: true,
             kind: BufferKind::Normal,
+            cause: None,
+            meta: ChangeMetaLog::default(),
         };
         d.rebuild_index();
         d
@@ -512,6 +531,7 @@ impl Document {
         if txn.edits.is_empty() && txn.undo_entry != undo_cursor::UndoEntry::Whole {
             let base = self.revision;
             self.revision = self.revision.next();
+            self.note_change(base, Some(txn.origin));
             if self.changes.wants() {
                 self.changes.push(ChangeEntry {
                     base_revision: base,
@@ -523,6 +543,7 @@ impl Document {
                     kind: ChangeKind::Navigate {
                         to_node: self.undo.current_seq(),
                     },
+                    cause: self.cause,
                 });
             }
             return Ok(self.revision);
@@ -582,6 +603,7 @@ impl Document {
         let node = self
             .undo
             .record(txn.edits, inverse, origin, hint, self.revision, cursor);
+        self.note_change(prev, Some(origin));
         let new_group = self.undo.current_group() != group_before;
         let shape = self.insert_save.shape(joins, new_group, txn.undo_entry);
         self.undo.set_undo_entry(node, shape);
@@ -597,6 +619,7 @@ impl Document {
                     node: self.undo.current_seq(),
                     parent,
                 },
+                cause: self.cause,
             });
         }
         let group = self.undo.current_group();
@@ -1055,6 +1078,52 @@ impl Document {
         self.changes.set_cap(cap);
     }
 
+    /// Stamp the changes made from now on with `cause` (RFC-0040 R6): on the journal's
+    /// [`ChangeEntry::cause`] and the [`ChangeMeta`] record. Pure data; the workspace sets it on every
+    /// buffer ([`crate::Workspace::set_cause`]).
+    pub fn set_cause(&mut self, cause: Option<Cause>) {
+        self.cause = cause;
+    }
+
+    /// The cause the next change is stamped with ([`Document::set_cause`]).
+    #[must_use]
+    pub fn cause(&self) -> Option<Cause> {
+        self.cause
+    }
+
+    /// Turn the change-metadata record on or off (RFC-0040 R6, D-081's #949 amendment): one
+    /// [`ChangeMeta`] per revision bump, for the diagnostic log. Off by default, when a change costs one
+    /// branch; off drops what it held. Bounded by [`crate::CHANGE_META_CAP`] between drains.
+    pub fn record_change_meta(&mut self, on: bool) {
+        self.meta.set(on);
+    }
+
+    /// Whether the change-metadata record is on ([`Document::record_change_meta`]).
+    #[must_use]
+    pub fn is_recording_change_meta(&self) -> bool {
+        self.meta.is_on()
+    }
+
+    /// Move every [`ChangeMeta`] recorded since the last drain onto `out`, oldest first; each one's
+    /// `base_revision` is the previous one's `result_revision` unless changes were dropped past the cap.
+    /// Returns how many were dropped.
+    pub fn drain_change_meta(&mut self, out: &mut Vec<ChangeMeta>) -> u64 {
+        self.meta.drain_into(out)
+    }
+
+    /// Record the change from `base` to the current revision in the metadata record (one branch when off).
+    #[inline]
+    fn note_change(&mut self, base: Revision, origin: Option<TransactionOrigin>) {
+        if self.meta.is_on() {
+            self.meta.push(ChangeMeta {
+                cause: self.cause,
+                base_revision: base,
+                result_revision: self.revision,
+                origin,
+            });
+        }
+    }
+
     /// Hand the journal writer every change applied since the last drain, and clear the log: one
     /// [`ChangeEntry`] per revision bump, oldest first. When the log is off, was just turned on, or
     /// overflowed its cap since the last drain, the answer is [`ChangeDrain::Checkpoint`] with the current
@@ -1121,11 +1190,14 @@ impl Document {
                 forward: edits.clone(),
                 inverse: edits.inverse(&self.text),
                 kind: ChangeKind::Navigate { to_node },
+                cause: self.cause,
             });
         }
         let old = std::mem::replace(&mut self.text, Arc::new(new_text));
         self.carry_line_starts(edits);
+        let base = self.revision;
         self.revision = self.revision.next();
+        self.note_change(base, Some(origin.unwrap_or(TransactionOrigin::UserInput)));
         self.anchors.apply_change(&old, &self.text, edits);
         self.track_change(&old, edits, tracked);
         self.rebuild_index();

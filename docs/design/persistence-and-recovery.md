@@ -249,6 +249,13 @@ struct TransactionMetadata {
 }
 ```
 
+**v0 (D-081, RFC-0040 R6, #949).** The sketch above is the target, not RJ01 schema 1.2. An Edit record holds
+`seq`, the base and result revisions, the origin, the group hint, the writer's wall-clock `timestamp_ms`, the
+undo-tree move, and the forward and inverse edits. There is no `TransactionId`, `CorrelationId` or `CommandId`:
+the transaction id is `(DocumentId, result Revision)` in memory, and the journal names the document by its path.
+The session-local `Cause` stamped on each `ChangeEntry` is logged, never persisted; RJ01 does not write it
+until persistent undo or an audit trail asks for it (RFC-0040 Q8).
+
 A **Checkpoint** record is a periodic full-document (or, for large files, a compacted incremental base) snapshot
 that lets recovery skip replaying the entire history and lets the journal be truncated ahead of it. A **Meta**
 record carries save-point advances (`saved_revision` moved to R), external-reload events, and encoding/EOL
@@ -643,7 +650,7 @@ Divergences:
 ### 6. Undo grouping boundaries (resolves the open D-005 part)
 
 Undo is recorded by **logical unit, not per keystroke** (INV-UNDO, [architecture §3.3](../architecture/architecture.md)). The
-grouping rule keys off `TransactionOrigin` (INV-ORIGIN) plus an idle/gesture boundary:
+grouping rule keys off `TransactionOrigin` (INV-ORIGIN) plus a gesture boundary (no idle break, D-081):
 
 **Default grouping policy:**
 
@@ -651,8 +658,8 @@ grouping rule keys off `TransactionOrigin` (INV-ORIGIN) plus an idle/gesture bou
 | --- | --- |
 | One insert session (`i … <Esc>`) | **one** undo group — all keystrokes between entering and leaving Insert coalesce (Vim semantics). |
 | A single operator (`dw`, `>}`, `ciw…<Esc>`) | one group (the whole change, including inserted text — [VIM-REPEAT-DOT](../parity/vim.md)). |
-| Consecutive same-origin `UserInput` edits with no intervening cursor-gesture/idle break | may coalesce within the session; a **mode change, cursor jump, or idle timeout closes the group**. Under the Vim profile every TYPED command outside text entry (and every `i_CTRL-O` command, and the text typed after one) closes it first (Vim's `u_sync`, `Document::sync_undo`), so `xx` is two groups; a save closes it too. |
-| Formatter / `Lsp` edits (format-on-save, code action, rename) | grouped **separately** by their `correlation` — one code action = one undo group, distinct from surrounding typing, even if applied mid-session. |
+| Consecutive same-origin `UserInput` edits with no intervening cursor-gesture break | may coalesce within the session; a **mode change or cursor jump closes the group**. No idle timeout closes it: nvim has none (D-081, RFC-0040). Under the Vim profile every TYPED command outside text entry (and every `i_CTRL-O` command, and the text typed after one) closes it first (Vim's `u_sync`, `Document::sync_undo`), so `xx` is two groups; a save closes it too. |
+| Formatter / `Lsp` edits (format-on-save, code action, rename) | grouped **separately** — one code action = one undo group, distinct from surrounding typing, even if applied mid-session. In v0 one code action is one transaction, and a typed key between two syncs the group (`Document::sync_undo`), so no `correlation` key is needed; it is reconsidered when a server edit spans several transactions in one document (D-081). |
 | `AiAgent` edits | always a **separate** group per proposal (INV-TRUST-1: reviewed before apply); never merged into user typing. |
 | `Macro` playback | the whole macro invocation is **one** group (so a single `u` undoes one `@a`), matching Vim. |
 | `Plugin` / `RemotePeer` | one group per `correlation` by default; a plugin may request finer/coarser via the transaction API but cannot merge across origins. |

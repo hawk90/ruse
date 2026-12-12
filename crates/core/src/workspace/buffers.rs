@@ -294,6 +294,10 @@ impl Workspace {
         doc.set_kind(kind);
         doc.set_undo_limits(self.undo_limits);
         doc.mark_saved();
+        // A buffer made during an input is stamped with it, and recorded for the log as the others are
+        // (RFC-0040 R6).
+        doc.set_cause(self.cause);
+        doc.record_change_meta(self.record_meta && kind == crate::BufferKind::Normal);
         self.docs.insert(id, doc);
         if let Some(name) = name {
             self.names.insert(id, name);
