@@ -491,20 +491,66 @@ mod tests {
         );
     }
 
-    /// #1906: parse time grows linearly with the trace. Eight times the lines take about eight times as
-    /// long, where a quadratic parse would take 64×; the bound is 32×, a 4× margin either way. Each size's
-    /// time is the best of five runs, taken in turns so a busy moment hits both, and a measurement past
-    /// the bound is taken again (three tries) before it fails: a noisy runner cannot fail it, while a
-    /// quadratic parse fails every try.
+    /// The CPU time this thread has used: `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`, declared here because
+    /// the kernel crate takes no `libc` dependency (the symbol is in the C library std already links).
+    /// Unlike wall time it does not grow while the thread waits for a CPU, so machine load barely moves it.
+    /// The layout is the 64-bit macOS/Linux one: `clockid_t` is an `int`, `timespec` two 64-bit fields.
+    #[cfg(all(
+        any(target_os = "macos", target_os = "linux"),
+        target_pointer_width = "64"
+    ))]
+    fn thread_cpu() -> std::time::Duration {
+        #[repr(C)]
+        struct Timespec {
+            tv_sec: i64,
+            tv_nsec: i64,
+        }
+        extern "C" {
+            fn clock_gettime(clock: i32, tp: *mut Timespec) -> i32;
+        }
+        #[cfg(target_os = "macos")]
+        const CLOCK_THREAD_CPUTIME_ID: i32 = 16;
+        #[cfg(target_os = "linux")]
+        const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
+        let mut t = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `t` is a valid, writable `struct timespec` for this target, and the clock id is the
+        // platform's CLOCK_THREAD_CPUTIME_ID.
+        let rc = unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &raw mut t) };
+        assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
+        std::time::Duration::new(
+            u64::try_from(t.tv_sec).unwrap(),
+            u32::try_from(t.tv_nsec).unwrap(),
+        )
+    }
+
+    /// #1906, #2195: parse cost grows linearly with the trace. Eight times the lines cost about eight times
+    /// the CPU (7.9-8.3× measured, idle and at load ~150), where a quadratic parse costs 64×; the bound is
+    /// 16×, 2× over linear and 4× under quadratic.
+    ///
+    /// It measures the thread's CPU time, not wall time: under load the wall ratio of the same parse
+    /// reached 40-130× (the large parse spans scheduler quanta the small one fits inside), so a wall bound
+    /// failed healthy runs (#2195). A work counter was considered and rejected: `from_text` would have to
+    /// bump it, so it would count only the work the current code already does, and the regressions this
+    /// guards (a rescan of the text or of `commands` per line, a front insert, string rebuilding) add work
+    /// no counter placed today would see. CPU time sees any of them. Each size is the best of five runs, in
+    /// turns, and a ratio past the bound is measured again (three tries) before it fails: a quadratic parse
+    /// fails every try.
+    #[cfg(all(
+        any(target_os = "macos", target_os = "linux"),
+        target_pointer_width = "64"
+    ))]
     #[test]
     fn parse_time_grows_linearly_with_the_trace() {
         let text = String::from_utf8_lossy(INDENT_GROWTH);
         let (header, body) = text.split_once('\n').unwrap();
         let sized = |n: usize| format!("{header}\n{}", format!("{body}\n").repeat(n));
         let time = |t: &str| {
-            let started = std::time::Instant::now();
+            let started = thread_cpu();
             let trace = Trace::from_text(t).unwrap();
-            let took = started.elapsed();
+            let took = thread_cpu() - started;
             assert!(!trace.commands.is_empty());
             took
         };
@@ -516,7 +562,7 @@ mod tests {
                 ts = ts.min(time(&small));
                 tl = tl.min(time(&large));
             }
-            if tl < ts * 32 {
+            if tl < ts * 16 {
                 return;
             }
             tries.push((ts, tl));
