@@ -640,8 +640,9 @@ impl Session {
 
     /// The per-frame work after the render: apply the LSP coordinator's deferred results (opening a buffer
     /// mutates `highlighters`, which the frame's highlight spans borrowed until render ended), then open the
-    /// references / code-action pickers it collected.
-    pub(crate) fn post_render(&mut self, frame: &FrameCtx) {
+    /// references / code-action pickers it collected. Whether an accept held for its item's resolve
+    /// finished (#1018): the buffer changed after the paint, so the loop runs a fresh pass before a key.
+    pub(crate) fn post_render(&mut self, frame: &FrameCtx) -> bool {
         // An LSP edit batch (format, rename, a server's `workspace/applyEdit`) is a risky operation: the
         // typing before it reaches the journal first (RFC-0023 §4, #1202).
         if self.lsp.has_edit_batch() {
@@ -656,6 +657,21 @@ impl Session {
             &mut self.ed.status,
             &mut |ws, ex| run_ex(ex, ws, recorded),
         );
+        // An accept that waited for its item's resolve goes ahead once it came, or its wait ran out (#1018).
+        let recorded = &mut self.ed.recorded;
+        let now = std::time::Instant::now();
+        let accepted = self.lsp.finish_held_accept(
+            now,
+            false,
+            &mut self.ed.ws,
+            &mut self.ed.status,
+            &mut |ws, ex| run_ex(ex, ws, recorded),
+        );
+        if accepted {
+            if let Some(snippet) = self.lsp.take_accepted_snippet() {
+                self.start_snippet(snippet);
+            }
+        }
         if let Some(locs) = self.lsp.take_refs() {
             // A row's source line comes from the buffer holding its file, when one is open (#1019): only
             // the lines asked for are taken from its bytes, which are not copied.
@@ -674,6 +690,7 @@ impl Session {
         if let Some(actions) = self.lsp.take_actions() {
             self.overlay = Some(Overlay::Actions(action_picker::open(actions)));
         }
+        accepted
     }
 
     /// How long the loop may wait for a key, in ms (`None`: block). Async output must render without a

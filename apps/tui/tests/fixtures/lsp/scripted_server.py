@@ -34,6 +34,12 @@ Faults for the hang and crash tests (#1316), each timed by the client's own mess
 - `--full-sync`: take full-text `didChange`s (`textDocumentSync: 1`), so every edit sends the whole document
   and a server that stops reading fills its stdin pipe with the first edit's text.
 
+With `--auto` (#1018), the server declares the trigger character `.` and a resolve provider; `width`
+carries the documentation `DOC_WIDTH` and resolve `data`, and its `completionItem/resolve` is answered
+after `RESOLVE_DELAY` seconds (`--resolve-delay=S` sets another) with the auto-import `IMPORT` as an
+additional text edit (the client is expected to wait for it at accept). Every completion request is then answered at once, and each one's
+`context` is recorded: a hover answers with them all (`contexts: [...]`) instead of `HOVERMARK`.
+
 Standard library only. Exits when stdin closes or on `exit`.
 """
 
@@ -47,6 +53,16 @@ OVERSIZED = 64 * 1024 * 1024 + 1
 CHUNK = 1024 * 1024
 
 ITEMS = {"isIncomplete": False, "items": [{"label": "width"}, {"label": "window"}]}
+DOC_WIDTH = "DOCMARK: the width in cells"
+IMPORT = "use crate::width;\n"
+RESOLVE_DELAY = 2.0
+AUTO_ITEMS = {
+    "isIncomplete": False,
+    "items": [
+        {"label": "width", "documentation": DOC_WIDTH, "data": 1},
+        {"label": "window"},
+    ],
+}
 SNIPPET_BODY = "wrap(${1:alpha}, ${2:beta})$0"
 SNIPPET_ITEMS = {
     "isIncomplete": False,
@@ -154,6 +170,11 @@ def hang():
 
 def main():
     defer_first = "--defer-first" in sys.argv[1:]
+    auto = "--auto" in sys.argv[1:]
+    delay = RESOLVE_DELAY
+    for arg in sys.argv[1:]:
+        if arg.startswith("--resolve-delay="):
+            delay = float(arg.split("=", 1)[1])
     items = SNIPPET_ITEMS if "--snippet" in sys.argv[1:] else ITEMS
     ready_file = option("--ready-file")
     fault = option("--fault")
@@ -162,8 +183,13 @@ def main():
     full_sync = "--full-sync" in sys.argv[1:]
     if "--hang-at-initialize" in sys.argv[1:]:
         hang()
+    provider = {}
+    if auto:
+        items = AUTO_ITEMS
+        provider = {"triggerCharacters": ["."], "resolveProvider": True}
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     completions = 0
+    contexts = []
     held = []
     opened = {}
     while True:
@@ -174,7 +200,7 @@ def main():
         rid = message.get("id")
         if method == "initialize":
             capabilities = {
-                "completionProvider": {},
+                "completionProvider": provider,
                 "hoverProvider": True,
                 "referencesProvider": True,
                 "renameProvider": True,
@@ -184,7 +210,8 @@ def main():
             reply(stdout, rid, {"capabilities": capabilities})
         elif method == "textDocument/completion":
             completions += 1
-            if completions == 1 and not defer_first:
+            contexts.append(message.get("params", {}).get("context"))
+            if auto or (completions == 1 and not defer_first):
                 reply(stdout, rid, items)
             else:
                 held.append(rid)
@@ -193,6 +220,18 @@ def main():
             opened[doc["uri"]] = doc["text"]
             if ready_file:
                 open(ready_file, "w").close()
+        elif method == "completionItem/resolve":
+            time.sleep(delay)
+            edit = {
+                "range": {
+                    "start": {"line": 0, "character": 0},
+                    "end": {"line": 0, "character": 0},
+                },
+                "newText": IMPORT,
+            }
+            resolved = dict(message.get("params") or {})
+            resolved["additionalTextEdits"] = [edit]
+            reply(stdout, rid, resolved)
         elif method == "textDocument/hover":
             if fault:
                 answer = write_fault(stdout, fault)
@@ -204,7 +243,8 @@ def main():
             for completion_id in held:
                 reply(stdout, completion_id, items)
             held = []
-            reply(stdout, rid, {"contents": "HOVERMARK"})
+            text = "contexts: " + json.dumps(contexts) if auto else "HOVERMARK"
+            reply(stdout, rid, {"contents": text})
             if hang_after_hover:
                 hang()
         elif method == "textDocument/references":

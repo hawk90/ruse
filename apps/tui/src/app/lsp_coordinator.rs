@@ -410,6 +410,8 @@ pub(crate) struct LspCoordinator {
     /// The pum index whose item to (lazily) resolve — set when the pum opens / selection moves, sent in
     /// `sync_and_poll` (gated on the item having `data` and being unresolved).
     pending_resolve: Option<usize>,
+    /// Trigger characters and the accept that waits for a resolve (#1018).
+    auto: completion::AutoState,
     // Deferred results — set while polling (inside the frame's `spans` borrow) and drained AFTER render.
     goto_jump: Option<Stamped<GotoJump>>,
     /// A formatting reply's edits (UTF-16 positions), mapped to bytes when applied after render.
@@ -501,6 +503,7 @@ impl LspCoordinator {
             refilter: false,
             resolve_req: None,
             pending_resolve: None,
+            auto: completion::AutoState::default(),
             goto_jump: None,
             pending_format: None,
             pending_rename: None,
@@ -1755,7 +1758,7 @@ mod tests {
             ws.place_focused_cursor(BytePos(at));
             let mut c = LspCoordinator::new(PathBuf::from("/"), true);
             let mut hash = item("Hash");
-            hash.additional = vec![(String::new(), vec![extra])];
+            hash.additional = vec![extra];
             c.completion = Some(CompletionMenu {
                 items: vec![hash],
                 selected: 0,
@@ -1807,7 +1810,7 @@ mod tests {
         let mut postfix = item("if");
         postfix.insert = "if x {\n    $0\n}".to_string();
         postfix.snippet = true;
-        postfix.additional = vec![(String::new(), vec![((0, 0), (0, 2), String::new())])];
+        postfix.additional = vec![((0, 0), (0, 2), String::new())];
         c.completion = Some(CompletionMenu {
             items: vec![postfix],
             selected: 0,

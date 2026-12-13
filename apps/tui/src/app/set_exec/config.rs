@@ -216,6 +216,13 @@ pub(crate) fn apply_config_keys(
             Some(crate::config::Value::Bool(false))
         );
     }
+    // `lsp.completion.autotrigger` is no `:set` option (#1018): the config's value, else off.
+    if only.is_none_or(|keys| keys.contains(&"lsp.completion.autotrigger")) {
+        host.ui.autotrigger = matches!(
+            cfg.get("lsp.completion.autotrigger").map(|e| &e.value),
+            Some(crate::config::Value::Bool(true))
+        );
+    }
     // `editor.undo_max_bytes` is no `:set` option (ruse's own, RFC-0026 §1): the config's value, else
     // the schema default. A value below 0 is no byte bound, as 0 is.
     if only.is_none_or(|keys| keys.contains(&"editor.undo_max_bytes")) {

@@ -1114,9 +1114,15 @@ features:
     # additionalTextEdits (auto-import) on accept; pure apply_resolve/ingest_resolve mock-tested. #1017:
     # snippet slice 2 — <Tab>/<S-Tab> move over an accepted snippet's tabstops (anchors in their own
     # namespace), a placeholder is selected in Select mode, the session ends at $0 or on leaving, as nvim
-    # 0.13's vim.snippet (mirrors, tabstop highlights and the choice menu not yet). REMAINING:
-    # completion docs panel + cross-file
-    # additionalTextEdits, workspace-wide diagnostics list (needs per-buffer bytes) + multi-SOURCE merge by
+    # 0.13's vim.snippet (mirrors, tabstop highlights and the choice menu not yet). #1018: the selected
+    # item's documentation shows in a panel beside the pum (right, else left, as nvim's completeopt popup
+    # info window); lsp.completion.autotrigger (off, as nvim's autotrigger) opens completion on a typed
+    # server trigger character (triggerKind 2), and an empty prefix after one lists every item; an accept
+    # waits up to 500 ms for the selected item's resolve in flight (typed keys held, then replayed), so
+    # resolveSupport advertises additionalTextEdits again and an auto-import lands with the word as one
+    # undo step (nvim applies it later, after any keys typed). additionalTextEdits are same-file by LSP
+    # 3.17; a completion item's command (the only cross-file route) is not run. REMAINING:
+    # workspace-wide diagnostics list (needs per-buffer bytes) + multi-SOURCE merge by
     # namespace, more languages, remote (C-AGENT), C-SCHEDULER. #313: command
     # code actions — executeCommand + the server workspace/applyEdit is now surfaced+applied (Lsp origin,
     # text-only, user-selected only; no command allowlist, #1937: an applyEdit applies only while a
@@ -1134,8 +1140,8 @@ features:
     # CLIENT CAPABILITIES (#1014): `initialize` advertises exactly what the client handles (snippet items,
     # completion resolve of documentation only, code-action literals, versioned documentChanges, applyEdit,
     # UTF-16, plaintext hover); before, servers that gate on them (rust-analyzer) sent no code actions and no
-    # snippet items. Resolve stays off for additionalTextEdits and detail: accept does not wait for a lazy
-    # resolve, so a deferred auto-import would be lost (accept-time resolve is #1018). A WorkspaceEdit that
+    # snippet items. Resolve stays off for detail (the pum's type column); additionalTextEdits came back
+    # with accept-time resolve (#1018), and completion context with trigger characters. A WorkspaceEdit that
     # creates, renames or deletes files is declined whole and said so (lsp.edit_refused; applyEdit replies
     # applied:false). Pinned by a test; the table is docs/design/lsp.md.
     # ENVIRONMENT (D-077, RFC-0035): a server inherits the editor's environment (nvim parity); ruse reports

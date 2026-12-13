@@ -70,6 +70,9 @@ pub struct LspClient {
     /// registration id) in its `initialize` result: it takes `didChangeWorkspaceFolders`. A later dynamic
     /// registration is not honoured.
     folder_changes: bool,
+    /// The server's `completionProvider.triggerCharacters` from its `initialize` result (#1018); a later
+    /// dynamic registration is not honoured.
+    triggers: Vec<String>,
     /// The server answered `initialize` since the coordinator last asked ([`LspClient::take_became_ready`]).
     became_ready: bool,
     /// The sync counters (`:checkhealth`).
@@ -196,6 +199,7 @@ impl LspClient {
             sync: SyncKind::None,
             folders,
             folder_changes: false,
+            triggers: Vec::new(),
             became_ready: false,
             stats: SyncStats::default(),
         };
@@ -342,6 +346,11 @@ impl LspClient {
     /// How the server takes `didChange` ([`SyncKind::None`] until `initialize` is answered).
     pub fn sync_kind(&self) -> SyncKind {
         self.sync
+    }
+
+    /// The server's completion trigger characters (none until `initialize` is answered, #1018).
+    pub fn trigger_chars(&self) -> &[String] {
+        &self.triggers
     }
 
     /// This client instance (RFC-0044 5b).
@@ -554,6 +563,7 @@ impl LspClient {
             Incoming::InitResponse(caps) => {
                 self.sync = SyncKind::from_capabilities(&caps);
                 self.folder_changes = folder_changes(&caps);
+                self.triggers = trigger_characters(&caps);
                 self.become_ready();
             }
             // The server refused `initialize`: it never becomes ready; the coordinator tells the user.
@@ -821,6 +831,21 @@ fn folder_changes(caps: &Value) -> bool {
         _ => false,
     };
     supported && notifies
+}
+
+/// An `initialize` result's `completionProvider.triggerCharacters` (#1018): the non-empty strings among
+/// them, as nvim keys its `autotrigger` on them (`vim/lsp/completion.lua`).
+fn trigger_characters(caps: &Value) -> Vec<String> {
+    caps.pointer("/completionProvider/triggerCharacters")
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |chars| {
+            chars
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|c| !c.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
 }
 
 /// How long after a server's exit was seen its requests wait for the reader thread to reach EOF before they
@@ -1454,6 +1479,15 @@ mod tests {
         assert!(!folder_changes(&json!({})));
     }
 
+    /// #1018: the trigger characters a server declares; an empty or non-string entry is skipped.
+    #[test]
+    fn trigger_characters_are_read_from_the_completion_provider() {
+        let caps = json!({"completionProvider": {"triggerCharacters": [".", "::", "", 3]}});
+        assert_eq!(trigger_characters(&caps), [".", "::"]);
+        assert!(trigger_characters(&json!({"completionProvider": {}})).is_empty());
+        assert!(trigger_characters(&json!({})).is_empty());
+    }
+
     /// A MOCK JSON-RPC contract test (no process): for every request kind, build the exact `{id, result}`
     /// envelope a server sends, run it through `classify` (→ `Response`), then the matching parser, and
     /// assert the normalized output. This pins the protocol round-trip fast + RA-version-independently —
@@ -1639,7 +1673,7 @@ mod tests {
             if got_diag && !got_completion && last_completion.elapsed() > Duration::from_secs(2) {
                 completion_id = client.request(
                     "textDocument/completion",
-                    completion_params(&file_uri, 2, 6),
+                    completion_params(&file_uri, 2, 6, None),
                 );
                 last_completion = Instant::now();
             }

@@ -381,6 +381,7 @@ impl LspCoordinator {
             .chain(deadlines)
             .chain(exits)
             .chain(self.restart_wake(now))
+            .chain(self.held_wake(now))
             .min()?;
         // Round up: a timer that fires before the grace or the deadline has run out finds nothing due
         // and costs another pass.
@@ -938,9 +939,11 @@ impl LspCoordinator {
         if self.refilter {
             self.refilter = false;
             if self.completion.is_some() {
-                self.request_completion(ws, files, snapshot, revision);
+                self.request_completion(ws, files, snapshot, revision, None);
             }
         }
+        // A typed trigger character (#1018), now synced: request at the cursor after it.
+        self.send_typed_trigger(ws, files, snapshot, revision);
         // Merge resolve responses (detail/documentation/additionalTextEdits) into the pum item.
         for (rid, idx, reply) in drained.resolves {
             let fresh = reply.freshness(ws);

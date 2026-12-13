@@ -127,9 +127,10 @@ a capability flips it in the code, this table and the pin together.
 | `textDocument.synchronization` | `willSave`, `willSaveWaitUntil`, `didSave`: `false` | only `didOpen`/`didChange`/`didClose` are sent (`client.rs`, `writer.rs`); ranged `didChange` follows the server's `textDocumentSync` (`sync::SyncKind`, RFC-0044) |
 | `textDocument.publishDiagnostics` | `relatedInformation: false` | `protocol::Converted` keeps range, severity and message; tags, `versionSupport`, `codeDescription`, `data` are not read |
 | `completion.completionItem.snippetSupport` | `true` | `snippet::expand` renders a 3.17 snippet body (#785); `<Tab>`/`<S-Tab>` move over its tabstops (`app/snippet_session.rs`, #1017) |
-| `completion.completionItem.resolveSupport.properties` | `documentation` | only what may arrive late: resolve is lazy (sent on selection) and accept does not wait for it. `additionalTextEdits` would let a server (rust-analyzer's flyimport) hold an item's auto-import back for resolve, lost on a fast accept; `detail` would leave the pum's type column empty until resolved. `apply_resolve` merges all three when a server sends them anyway (`completion_resolve_support_matches_apply_resolve`); a resolved `command` is not run. Accept-time resolve and auto-import land with #1018, which re-advertises `additionalTextEdits` |
-| `completion.completionItem.documentationFormat` | `["plaintext"]` | documentation is kept as text (`documentation_text`), not rendered |
-| `completion` `insertReplaceSupport`, `contextSupport`, `completionList.itemDefaults`, `labelDetailsSupport` | absent | the accept path replaces the typed identifier, not the item's range; no `context` is sent; item defaults are not merged |
+| `completion.completionItem.resolveSupport.properties` | `documentation`, `additionalTextEdits` | only what may arrive late: resolve is lazy (sent on selection), and an accept waits a bounded time for the selected item's resolve in flight (#1018, § Completion docs, triggers and accept-time resolve), so a server (rust-analyzer's flyimport) may hold an item's auto-import back for resolve. `detail` would leave the pum's type column empty until resolved. `apply_resolve` merges all three when a server sends them anyway (`completion_resolve_support_matches_apply_resolve`); a resolved `command` is not run |
+| `completion.completionItem.documentationFormat` | `["plaintext"]` | documentation is kept as text (`documentation_text`) and shown as is in the docs panel beside the pum (#1018), not rendered as Markdown |
+| `completion.contextSupport` | `true` | `completion_params` sends `context`: `triggerKind` 2 with the `triggerCharacter` for a typed trigger character, else 1 (#1018) |
+| `completion` `insertReplaceSupport`, `completionList.itemDefaults`, `labelDetailsSupport` | absent | the accept path replaces the typed identifier, not the item's range; item defaults are not merged |
 | `hover.contentFormat` | `["plaintext"]` | the hover panel shows the text as is (`protocol::parse_hover`) |
 | `definition.linkSupport` | `true` | `protocol::parse_location` reads `LocationLink` (`targetUri`, `targetSelectionRange`) |
 | `references`, `formatting` | `{}` (static) | `ex_requests.rs` |
@@ -776,7 +777,7 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   `request_completion` in `sync_and_poll`). A response is applied only when it is the LATEST request
   (`completion_req` id) at the CURRENT revision (`LspKind::Completion(Revision)`) — stale/out-of-order
   responses are discarded; the pum refreshes preserving the selected item by label; no matches closes it,
-  and so does an empty prefix at the trigger. A response also opens the pum only while the buffer it was
+  and so does an empty prefix at the trigger unless it follows a server trigger character (#1018). A response also opens the pum only while the buffer it was
   requested for (`completion_doc`) is focused and in Insert mode; leaving Insert (`<Esc>` before the reply)
   or focusing another buffer drops the in-flight request on the next tick (#1921, as nvim's
   `vim.lsp.completion` drops a reply outside Insert). `ingest_completion` is the pure core (mock-tested, no
@@ -868,11 +869,64 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
 - **Completion resolve (landed):** `completionItem/resolve` fills the extras servers omit for latency. The
   SELECTED pum item is lazily resolved (gated on it carrying a `data` field — the capability signal; no `data`
   ⇒ used as-is) when the pum opens / selection moves; the response (guarded by `resolve_req` id + revision +
-  a still-valid index) merges `detail` + `documentation` (stored; a docs panel is a follow-up) +
+  a still-valid index) merges `detail` + `documentation` +
   `additionalTextEdits` via the pure `apply_resolve` — which NEVER touches `insert`/`snippet` (no duplicate
-  insert). On accept the item's same-file `additionalTextEdits` (auto-import) are applied WITH the insert as
-  one `Lsp` transaction, the caret shift-corrected for imports landing above it. `apply_resolve` +
-  `ingest_resolve` are mock-tested. Cross-file additionalTextEdits + a docs panel are deferred.
+  insert). On accept the item's `additionalTextEdits` (auto-import) are applied WITH the insert as
+  one `Lsp` transaction (one undo step), the caret shift-corrected for imports landing above it.
+  `apply_resolve` + `ingest_resolve` are mock-tested. LSP 3.17 scopes `additionalTextEdits` to the completed
+  document (a `TextEdit[]` with no URI), so there are no cross-file ones to apply: an edit elsewhere can
+  only come from the item's `command` through a server `workspace/applyEdit`, and a completion item's
+  `command` is not run (below).
+- **Completion docs, triggers and accept-time resolve (landed, #1018).** Judged against nvim 0.13.0's
+  `vim.lsp.completion` (`runtime/lua/vim/lsp/completion.lua`) and its `'completeopt'` `popup` info window
+  (probed in tmux).
+  - **Docs panel.** The selected item's `documentation` (with the item, or merged by its resolve) shows in a
+    bordered box beside the pum (`chrome::paint_docs`), its top border on the pum's, as nvim's info window
+    sits beside its menu: to the right when the text fits there or the right is the wider side, else to the
+    left; wrapped by cell at the room left (nvim wraps its info window the same way) and cut at the text
+    rows' bottom. Plain text, as advertised (`documentationFormat: plaintext`); a server's Markdown shows
+    as its source text. Deviation: nvim's info is the `detail` (as a code block) above the documentation
+    and its menu shows no `detail`; ruse's pum row already shows `detail`, so the panel holds the
+    documentation alone, and an item with `detail` but no documentation shows no panel.
+  - **Trigger characters.** `LspClient` keeps the server's `completionProvider.triggerCharacters` from its
+    `initialize` reply. With `lsp.completion.autotrigger` (off by default, as nvim's `autotrigger`), a
+    trigger character typed in the Vim profile's Insert mode arms a request (`note_typed_key`), sent by the
+    next pass once the character is synced and only if the text before the cursor still ends with it
+    (`send_typed_trigger`), with `context.triggerKind` 2. nvim waits 25 ms and keeps the latest of a burst;
+    ruse's pass is the debounce. `<C-x><C-o>` sends `triggerKind` 1. An empty prefix right after any of the
+    server's trigger characters lists every item, `<C-x><C-o>` included (`foo.<C-x><C-o>`, the #1998
+    review); elsewhere an empty prefix at the trigger still closes. Deviation: nvim does not autotrigger
+    while its pum shows a complete list (`on_insert_char_pre` returns), so `a.b<pum open>.` stays closed there; ruse
+    closes the pum on the `.` as before and requests anew, so a member chain completes at each dot.
+    Emacs profile: not affected (no completion entry point there).
+  - **Accept waits for resolve.** nvim resolves at `CompleteDone` when the item carries no
+    `additionalTextEdits` and applies the reply's edits whenever it arrives, as a separate change after
+    any keys typed meanwhile, with no freshness check. ruse instead holds the accept. `<CR>`/`<Tab>` on
+    an item that carries `data` and is unresolved first makes sure a resolve is out at the current
+    revision: one in flight from an older revision (a key was typed after it went out) would fail the
+    `Exact` check, so, like one never sent or one that failed, it is asked again (`pending_resolve`, sent
+    by the next pass at the revision the hold freezes), as nvim resolves at accept. While that resolve is
+    in flight or about to be sent (`resolve_due`), the accept sets `AutoState::held` to now + 500 ms
+    (`RESOLVE_WAIT`; a debug build reads `RUSE_DEBUG_RESOLVE_WAIT_MS`), cancels a refilter request in
+    flight (#1021) and sends none. While held, the event loop queues each event it reads (a resize
+    aside) as read-ahead input (`breakcheck::push`), the one FIFO the CTRL-C check, the recovery prompt
+    and the ingest's input check (#2237) already share, instead of handling it, and runs a pass per
+    event. `post_render` finishes the accept (`finish_held_accept`) once the item is resolved (an
+    `Exact`-fresh reply, the buffer unchanged since the keys are held), its resolve can no longer come
+    (error, dropped, server gone), or the wait ran out, which accepts the item as it stands; if what ran
+    before it in that pass (a goto, a server edit) left Insert mode or the buffer, the pum closes
+    instead. A finished accept makes the loop run another pass before it reads a key, so the accept is
+    painted at once and the queued input runs against a fresh frame (#1018 review), then goes in, in
+    order. The word and the resolved edits are one transaction, so one undo step. A key that reaches the
+    pum while held (a headless run, which feeds keys without the event loop) finishes the accept first.
+  - **Replace mode.** nvim's `autotrigger` runs on `InsertCharPre`, which Replace mode fires too; ruse
+    arms a trigger in Insert mode only, since its pum lives in Insert mode alone (a reply outside Insert
+    is dropped, #1921). A deviation, not yet worth a Replace-mode pum.
+  - **Not done here** (proposals): running a completion item's `command` (nvim's `exec_cmd` after the
+    edits, the only route to a cross-file edit, which would then follow the server edit scope below; it
+    needs `executeCommandProvider.commands` checked, rust-analyzer's are client-side
+    `triggerParameterHints`); replacing from the item's `textEdit.range.start` (nvim's
+    `adjust_start_col`); rendering Markdown documentation.
 - **Command code actions (landed):** an action with a `command` (not just an inline edit) is now kept by
   `parse_code_actions`; accepting it applies any inline edit AND fires `workspace/executeCommand`. Its effect
   returns as a server→client `workspace/applyEdit` request, which the client now SURFACES (`Incoming::ApplyEdit`)

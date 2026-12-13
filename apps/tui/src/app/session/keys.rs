@@ -175,10 +175,22 @@ impl Session {
             emacs_profile,
             engine,
             lsp,
+            ui_opts,
             ..
         } = self;
         let revision = frame.doc.revision();
         let snapshot = frame.doc.bytes();
+        // An accept waiting for its item's resolve (#1018) holds the keys typed meanwhile; one that gets
+        // here anyway (a headless run feeds keys without the hold) finishes it first.
+        let now = std::time::Instant::now();
+        if lsp.finish_held_accept(now, true, ws, status, &mut |ws, ex| {
+            run_ex(ex, ws, recorded)
+        }) {
+            if let Some(accepted) = lsp.take_accepted_snippet() {
+                self.start_snippet(accepted);
+            }
+            return self.popup_owns(key, frame);
+        }
         // F-014 #5: the completion pum owns the keystream while open (nav / accept / dismiss); `<C-x><C-o>`
         // in Vim/Native Insert opens it. Each returns whether it consumed the key (so the loop `continue`s).
         if lsp.on_completion_key(key, ws, status, &mut |ws, ex| run_ex(ex, ws, recorded)) {
@@ -203,6 +215,8 @@ impl Session {
             engine.end_insert_ctrl_x();
             return true;
         }
+        // A server trigger character typed in Insert mode requests completion once it is in (#1018).
+        lsp.note_typed_key(key, ws, files, ui_opts.autotrigger, *emacs_profile);
         false
     }
 

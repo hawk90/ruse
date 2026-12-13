@@ -1,8 +1,12 @@
 //! Completion (F-014): the `<C-x><C-o>` omni trigger and its request, the reply ingest under the
 //! live-filter contract (latest request id + revision + Insert-mode buffer), `completionItem/resolve`
-//! merges, the pum's key handling and accept, and the pum view the renderer reads.
+//! merges, the pum's key handling and accept, and the pum view the renderer reads. #1018: a typed server
+//! trigger character requests completion (`lsp.completion.autotrigger`), and an accept waits a bounded
+//! time for the selected item's resolve in flight, so its `additionalTextEdits` apply with it.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use std::time::{Duration, Instant};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruse_core::{BytePos, DocumentId, ExCmd, Freshness, Mode, Revision, Workspace};
 use serde_json::Value;
 
@@ -24,6 +28,38 @@ pub(super) struct CompletionMenu {
     /// The first item the popup showed (nvim's `pum_first`): the renderer keeps the window there while
     /// the selection moves inside it, and writes back the one it shows (#2059).
     pub(super) top: std::cell::Cell<usize>,
+}
+
+/// How long an accept waits for the selected item's `completionItem/resolve` in flight (#1018). The keys
+/// typed meanwhile are held, not lost, and go in after the accept. nvim does not wait: it resolves at
+/// accept and applies the reply's edits whenever it comes, after any keys typed since.
+const RESOLVE_WAIT: Duration = Duration::from_millis(500);
+
+/// [`RESOLVE_WAIT`]. A debug build reads `RUSE_DEBUG_RESOLVE_WAIT_MS` instead when it is set, so an
+/// end-to-end test holds the accept on its server's reply free of how loaded the machine is. Not in a
+/// release build.
+fn resolve_wait() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("RUSE_DEBUG_RESOLVE_WAIT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    RESOLVE_WAIT
+}
+
+/// Completion's trigger-character and accept-wait state (#1018).
+#[derive(Default)]
+pub(super) struct AutoState {
+    /// A server trigger character typed in Insert mode, whose request the next pass sends once the
+    /// character is synced.
+    pub(super) typed: Option<String>,
+    /// The trigger characters of the server the latest completion request went to: an empty prefix
+    /// right after one lists every item.
+    pub(super) triggers: Vec<String>,
+    /// An accept waiting for the selected item's resolve, until this time at the latest.
+    pub(super) held: Option<Instant>,
 }
 
 /// A snippet item an accept inserted (#1017): its buffer, where its text starts and how long it is, and
@@ -52,21 +88,27 @@ impl LspCoordinator {
     }
 
     /// Send a `textDocument/completion` at the cursor and mark it the latest completion request (its id
-    /// gates which response is applied). Shared by the `<C-x><C-o>` trigger and the live-filter re-request.
+    /// gates which response is applied). Shared by the `<C-x><C-o>` trigger, the live-filter re-request and
+    /// a typed server `trigger` character (#1018), which the request's `context` names.
     pub(super) fn request_completion(
         &mut self,
         ws: &Workspace,
         files: &Files,
         snapshot: &[u8],
         revision: Revision,
+        trigger: Option<&str>,
     ) {
         if let Some((key_s, uri)) = self.request_target(ws, files) {
             let cur = ws.focused().view.cursor().0.min(snapshot.len());
             let (line, ch) = lsp::model::byte_to_lsp_pos(snapshot, cur);
+            self.auto.triggers = self
+                .lsp
+                .get(key_s)
+                .map_or_else(Vec::new, |c| c.trigger_chars().to_vec());
             self.completion_req = self.send_at(
                 key_s,
                 "textDocument/completion",
-                lsp::protocol::completion_params(&uri, line, ch),
+                lsp::protocol::completion_params(&uri, line, ch, trigger),
                 LspKind::Completion,
                 ws.focused_buffer(),
                 revision,
@@ -96,7 +138,8 @@ impl LspCoordinator {
     /// (#1921). Recomputes the typed identifier prefix from the CURRENT cursor,
     /// filters items by it, and refreshes the pum — preserving the selected item by label when it survives.
     /// No surviving items closes the pum; an empty prefix closes it only at the trigger (with the pum open it
-    /// lists every item: live filtering Backspaced to the completion's start, #1998).
+    /// lists every item: live filtering Backspaced to the completion's start, #1998), unless it follows
+    /// one of the server's trigger characters (`foo.`), where every item is listed as nvim does (#1018).
     pub(super) fn ingest_completion(
         &mut self,
         rid: i64,
@@ -119,7 +162,14 @@ impl LspCoordinator {
             return;
         }
         let prefix_len = identifier_prefix_len(snapshot, cur);
-        if prefix_len == 0 && self.completion.is_none() {
+        let after_trigger = || {
+            let before = &snapshot[..cur.min(snapshot.len())];
+            self.auto
+                .triggers
+                .iter()
+                .any(|t| before.ends_with(t.as_bytes()))
+        };
+        if prefix_len == 0 && self.completion.is_none() && !after_trigger() {
             // An empty prefix at the trigger: close rather than list the whole world. With the pum open it
             // means live-filtering Backspaced to the completion's start, where the menu stays (#1998).
             self.completion_req = None;
@@ -190,6 +240,7 @@ impl LspCoordinator {
         self.completion_doc = None;
         self.resolve_req = None;
         self.pending_resolve = None;
+        self.auto.held = None;
     }
 
     /// The completion pum owns the keystream while open: `<C-n>`/`↓` and `<C-p>`/`↑` move (wrapping),
@@ -223,78 +274,25 @@ impl LspCoordinator {
             return true;
         }
         if matches!(key.code, KeyCode::Enter | KeyCode::Tab) {
-            let item = menu.items[menu.selected].clone();
-            self.close_completion();
-            // The replaced span is the identifier typed before the cursor NOW, recomputed from the current
-            // bytes: keys typed since the last reply (live-filter) changed it (#1932). The run is ASCII, so
-            // `start` is never inside a UTF-8 sequence.
-            let snap = ws.focused().doc.snapshot();
-            let cursor = ws.focused().view.cursor().0.min(snap.len());
-            let start = cursor - identifier_prefix_len(snap.bytes(), cursor);
-            // A snippet item's `insert` is a snippet body → expand to plain text + the first-tabstop cursor;
-            // a plain item inserts literally (cursor after it).
-            let (text, caret, tabstops) = if item.snippet {
-                let path = self
-                    .lsp_docs
-                    .get(&ws.focused_buffer())
-                    .and_then(|d| lsp::uri_to_path(&d.uri));
-                let (line, line_index, word) = snippet_line(snap.bytes(), start, cursor);
-                let env = lsp::snippet::Env {
-                    path: path.as_deref(),
-                    line: &line,
-                    line_index,
-                    word: &word,
-                };
-                let e = lsp::snippet::expand(&item.insert, &env);
-                (e.text, e.cursor, e.tabstops)
-            } else {
-                (item.insert.clone(), item.insert.len(), Vec::new())
-            };
-            let len = text.len();
-            // The resolved `additionalTextEdits` (e.g. an auto-import), converted to byte edits against the
-            // CURRENT bytes and combined with the main insert into ONE Lsp-origin transaction. Cross-file
-            // edits (uri != focused) are dropped this slice. The caret is shifted by imports landing before it.
-            // The main edit goes LAST: inserts at one position land in array order (#774), so an import at
-            // the completed word's start lands before the word, as nvim's separate apply after the word
-            // puts it (`lsp/completion.lua`), and the shift below (`e <= start`) counts it.
-            let lines = lsp::model::LineStarts::new(&snap);
-            let mut edits = Vec::new();
-            let mut shift: isize = 0;
-            for (uri, ledits) in &item.additional {
-                if !uri.is_empty() {
-                    continue; // additionalTextEdits target the completed (focused) doc; others deferred
-                }
-                for &((sl, sc), (el, ec), ref t) in ledits {
-                    let s = lines.lsp_pos_to_byte(sl, sc);
-                    let e = lines.lsp_pos_to_byte(el, ec);
-                    if e <= start {
-                        shift += t.len() as isize - (e as isize - s as isize);
-                    }
-                    edits.push((BytePos(s), BytePos(e), t.clone()));
-                }
+            let sel = menu.selected;
+            let rev = ws.focused().doc.revision();
+            if self.unresolved(sel) && !self.resolve_in_flight(sel, Some(rev)) {
+                // Its resolve was never sent, failed, or was sent at an older revision, so its reply would
+                // not be taken: resolve it at the revision the accept is held at, as nvim resolves at
+                // accept (`on_complete_done`).
+                self.pending_resolve = Some(sel);
             }
-            edits.push((BytePos(start), BytePos(cursor), text));
-            if !apply_lsp_edits(ws, rec, edits) {
-                status.give(Msg::coded(
-                    Kind::Warning,
-                    COMPLETION_REFUSED,
-                    crate::codes::LSP_EDIT_REFUSED,
-                ));
+            if self.resolve_due() {
+                // Its resolve may carry `additionalTextEdits` (an auto-import): wait for it, a bounded
+                // time, with a refilter in flight cancelled (#1021) and none sent. The session holds the
+                // keys typed meanwhile and finishes the accept (`finish_held_accept`).
+                self.auto.held = Some(Instant::now() + resolve_wait());
+                self.cancel_kind(LspKind::Completion, "superseded");
+                self.completion_req = None;
+                self.refilter = false;
                 return true;
             }
-            let base = (start as isize + shift).max(0) as usize;
-            let caret_pos = base + caret;
-            rec(ws, ExCmd::Place(BytePos(caret_pos)));
-            // A snippet with tabstops: the session selects the first and runs `<Tab>` over the rest.
-            if !tabstops.is_empty() {
-                self.accepted_snippet = Some(AcceptedSnippet {
-                    doc: ws.focused_buffer(),
-                    base,
-                    len,
-                    tabstops,
-                });
-            }
-            status.echo(format!("completed: {}", item.label));
+            self.accept_selected(ws, status, rec);
             return true;
         }
         // Live-filter: an identifier char or a Backspace that stays at or after the completion's start (the
@@ -322,6 +320,217 @@ impl LspCoordinator {
         }
         self.close_completion(); // any other key (space, punctuation, …): dismiss, then type it
         false
+    }
+
+    /// Whether accepting the selected item must wait for its resolve (#1018): it is resolvable (carries
+    /// `data`) and not resolved yet, and its resolve is in flight or about to be sent this pass.
+    fn resolve_due(&self) -> bool {
+        let Some(sel) = self.completion.as_ref().map(|m| m.selected) else {
+            return false;
+        };
+        self.unresolved(sel)
+            && (self.pending_resolve == Some(sel) || self.resolve_in_flight(sel, None))
+    }
+
+    /// Whether pum item `idx` is resolvable (carries `data`) and not resolved yet.
+    fn unresolved(&self, idx: usize) -> bool {
+        self.completion
+            .as_ref()
+            .and_then(|m| m.items.get(idx))
+            .is_some_and(|it| !it.resolved && lsp::protocol::has_resolve_data(it))
+    }
+
+    /// Whether the latest resolve request, for pum item `idx`, still awaits its reply; with `at`, only one
+    /// sent at that revision, whose reply the freshness rule takes while the buffer stays there.
+    fn resolve_in_flight(&self, idx: usize, at: Option<Revision>) -> bool {
+        self.resolve_req.is_some_and(|rid| {
+            self.pending.iter().any(|((_, r), p)| {
+                *r == rid
+                    && matches!(p.kind, LspKind::Resolve(i) if i == idx)
+                    && at.is_none_or(|rev| p.base == rev)
+            })
+        })
+    }
+
+    /// Whether an accept waits for its item's resolve (#1018): the session holds the keys typed meanwhile.
+    pub(crate) fn accept_held(&self) -> bool {
+        self.auto.held.is_some()
+    }
+
+    /// The time left until a held accept goes ahead without its resolve, for the loop's wait.
+    pub(super) fn held_wake(&self, now: Instant) -> Option<Duration> {
+        self.auto.held.map(|d| d.saturating_duration_since(now))
+    }
+
+    /// Finish a held accept once its item is resolved, its resolve can no longer come (failed, dropped,
+    /// its server gone), its wait ran out at `now`, or `force` (a key arrived anyway: a headless run).
+    /// Whether it finished; an accepted snippet is then taken with [`LspCoordinator::take_accepted_snippet`].
+    pub(crate) fn finish_held_accept(
+        &mut self,
+        now: Instant,
+        force: bool,
+        ws: &mut Workspace,
+        status: &mut Status,
+        rec: Record<'_>,
+    ) -> bool {
+        let Some(deadline) = self.auto.held else {
+            return false;
+        };
+        if !(force || now >= deadline || !self.resolve_due()) {
+            return false;
+        }
+        // What ran before it this pass (a goto, a server edit) left Insert mode or the buffer: the item
+        // has nothing to replace there.
+        if Self::insert_doc(ws) != self.completion_doc {
+            self.close_completion();
+            return true;
+        }
+        self.accept_selected(ws, status, rec);
+        true
+    }
+
+    /// Accept the pum's selected item: replace the typed prefix with its text, apply its
+    /// `additionalTextEdits` in the same undo step, and close the pum.
+    fn accept_selected(&mut self, ws: &mut Workspace, status: &mut Status, rec: Record<'_>) {
+        let Some(item) = self.completion.take().and_then(|mut m| {
+            (m.selected < m.items.len()).then(|| m.items.swap_remove(m.selected))
+        }) else {
+            self.close_completion();
+            return;
+        };
+        self.close_completion();
+        // The replaced span is the identifier typed before the cursor NOW, recomputed from the current
+        // bytes: keys typed since the last reply (live-filter) changed it (#1932). The run is ASCII, so
+        // `start` is never inside a UTF-8 sequence.
+        let snap = ws.focused().doc.snapshot();
+        let cursor = ws.focused().view.cursor().0.min(snap.len());
+        let start = cursor - identifier_prefix_len(snap.bytes(), cursor);
+        // A snippet item's `insert` is a snippet body → expand to plain text + the first-tabstop cursor;
+        // a plain item inserts literally (cursor after it).
+        let (text, caret, tabstops) = if item.snippet {
+            let path = self
+                .lsp_docs
+                .get(&ws.focused_buffer())
+                .and_then(|d| lsp::uri_to_path(&d.uri));
+            let (line, line_index, word) = snippet_line(snap.bytes(), start, cursor);
+            let env = lsp::snippet::Env {
+                path: path.as_deref(),
+                line: &line,
+                line_index,
+                word: &word,
+            };
+            let e = lsp::snippet::expand(&item.insert, &env);
+            (e.text, e.cursor, e.tabstops)
+        } else {
+            (item.insert.clone(), item.insert.len(), Vec::new())
+        };
+        let len = text.len();
+        // The `additionalTextEdits` (e.g. an auto-import), with the item or from its resolve, converted
+        // to byte edits against the CURRENT bytes and combined with the main insert into ONE Lsp-origin
+        // transaction: one undo step. The caret is shifted by imports landing before it.
+        // The main edit goes LAST: inserts at one position land in array order (#774), so an import at
+        // the completed word's start lands before the word, as nvim's separate apply after the word
+        // puts it (`lsp/completion.lua`), and the shift below (`e <= start`) counts it.
+        let lines = lsp::model::LineStarts::new(&snap);
+        let mut edits = Vec::new();
+        let mut shift: isize = 0;
+        for &((sl, sc), (el, ec), ref t) in &item.additional {
+            let s = lines.lsp_pos_to_byte(sl, sc);
+            let e = lines.lsp_pos_to_byte(el, ec);
+            if e <= start {
+                shift += t.len() as isize - (e as isize - s as isize);
+            }
+            edits.push((BytePos(s), BytePos(e), t.clone()));
+        }
+        edits.push((BytePos(start), BytePos(cursor), text));
+        if !apply_lsp_edits(ws, rec, edits) {
+            status.give(Msg::coded(
+                Kind::Warning,
+                COMPLETION_REFUSED,
+                crate::codes::LSP_EDIT_REFUSED,
+            ));
+            return;
+        }
+        let base = (start as isize + shift).max(0) as usize;
+        let caret_pos = base + caret;
+        rec(ws, ExCmd::Place(BytePos(caret_pos)));
+        // A snippet with tabstops: the session selects the first and runs `<Tab>` over the rest.
+        if !tabstops.is_empty() {
+            self.accepted_snippet = Some(AcceptedSnippet {
+                doc: ws.focused_buffer(),
+                base,
+                len,
+                tabstops,
+            });
+        }
+        status.echo(format!("completed: {}", item.label));
+    }
+
+    /// A key Insert mode typed that the pum did not take (#1018): with `enabled`
+    /// (`lsp.completion.autotrigger`), in the Vim profile's Insert mode, one of the focused server's
+    /// trigger characters arms a completion request, which the next pass sends once the character is in
+    /// the buffer (`send_typed_trigger`).
+    pub(crate) fn note_typed_key(
+        &mut self,
+        key: KeyEvent,
+        ws: &Workspace,
+        files: &Files,
+        enabled: bool,
+        emacs_profile: bool,
+    ) {
+        let KeyCode::Char(c) = key.code else {
+            return;
+        };
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if !(enabled && plain && !emacs_profile && matches!(ws.focused().view.mode(), Mode::Insert))
+        {
+            return;
+        }
+        let Some((key_s, _)) = self.focused_server(ws, files) else {
+            return;
+        };
+        let mut buf = [0u8; 4];
+        let typed: &str = c.encode_utf8(&mut buf);
+        let is_trigger = self
+            .lsp
+            .get(key_s)
+            .is_some_and(|cl| cl.trigger_chars().iter().any(|t| t.ends_with(typed)));
+        if is_trigger {
+            self.auto.typed = Some(typed.to_string());
+        }
+    }
+
+    /// Send the completion request a typed trigger character armed (`note_typed_key`), now that it is in
+    /// the buffer: only while the buffer is in Insert mode and the text before the cursor still ends with
+    /// one of the server's trigger characters ending in it (a later key moved on: none is sent).
+    pub(super) fn send_typed_trigger(
+        &mut self,
+        ws: &Workspace,
+        files: &Files,
+        snapshot: &[u8],
+        revision: Revision,
+    ) {
+        let Some(typed) = self.auto.typed.take() else {
+            return;
+        };
+        if Self::insert_doc(ws).is_none() || self.completion.is_some() {
+            return;
+        }
+        let Some((key_s, _)) = self.focused_server(ws, files) else {
+            return;
+        };
+        let cur = ws.focused().view.cursor().0.min(snapshot.len());
+        let trigger = self.lsp.get(key_s).and_then(|cl| {
+            cl.trigger_chars()
+                .iter()
+                .find(|t| t.ends_with(&typed) && snapshot[..cur].ends_with(t.as_bytes()))
+                .cloned()
+        });
+        if let Some(t) = trigger {
+            self.request_completion(ws, files, snapshot, revision, Some(&t));
+        }
     }
 
     /// `<C-x><C-o>` in Vim/Native Insert opens the omni-completion pum (F-014). The Vim insert engine owns
@@ -354,7 +563,7 @@ impl LspCoordinator {
             }
             return false;
         }
-        self.request_completion(ws, files, snapshot, revision);
+        self.request_completion(ws, files, snapshot, revision, None);
         if self.completion_req.is_some() {
             status.echo("completing…");
         }
@@ -426,7 +635,210 @@ fn cword(line: &str, col: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{cword, snippet_line};
+    use super::{cword, snippet_line, CompletionMenu, LspCoordinator, LspKind};
+    use crate::app::dispatch::run_ex;
+    use crate::app::lsp_coordinator::Pending;
+    use crate::app::messages::Status;
+    use crossterm::event::{KeyCode, KeyEvent};
+    use ruse_core::{BytePos, Freshness, Workspace};
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    /// A coordinator and an Insert-mode buffer holding `text`, the cursor at its end.
+    fn insert_at_end(text: &str) -> (Workspace, LspCoordinator) {
+        let mut ws = Workspace::new(text.as_bytes());
+        ws.apply(&ruse_core::Command::EnterInsert);
+        ws.place_focused_cursor(BytePos(text.len()));
+        let c = LspCoordinator::new(PathBuf::from("/"), true);
+        (ws, c)
+    }
+
+    /// #1018 (the #1998 review): an empty prefix right after one of the server's trigger characters
+    /// (`foo.<C-x><C-o>`) lists every item, as nvim's omnifunc does; elsewhere an empty prefix at the
+    /// trigger still closes.
+    #[test]
+    fn an_empty_prefix_after_a_trigger_character_lists_every_item() {
+        let reply = json!({"items": [{"label": "width"}, {"label": "window"}]});
+        for (text, triggers, open) in [
+            ("foo.", vec!["."], true),
+            ("a::", vec![".", "::"], true),
+            ("foo.", vec![], false),
+            ("foo ", vec!["."], false),
+        ] {
+            let (ws, mut c) = insert_at_end(text);
+            c.auto.triggers = triggers.iter().map(|t| (*t).to_string()).collect();
+            c.completion_req = Some(1);
+            c.completion_doc = Some(ws.focused_buffer());
+            let ins = LspCoordinator::insert_doc(&ws);
+            let (cur, bytes) = (text.len(), text.as_bytes());
+            c.ingest_completion(1, Freshness::Current, reply.clone(), cur, bytes, ins);
+            let shown = c.completion.as_ref().map_or(0, |m| m.items.len());
+            assert_eq!(shown, if open { 2 } else { 0 }, "{text:?} {triggers:?}");
+        }
+    }
+
+    /// An open pum on one resolvable (`data`) item `Hash`, whose resolve `rid` is in flight.
+    fn resolvable(c: &mut LspCoordinator, ws: &Workspace, rid: i64) {
+        let mut item = lsp_item("Hash");
+        item.raw = json!({"label": "Hash", "data": 1});
+        c.completion = Some(CompletionMenu {
+            items: vec![item],
+            selected: 0,
+            top: std::cell::Cell::new(0),
+        });
+        c.completion_doc = Some(ws.focused_buffer());
+        in_flight(c, ws, rid);
+    }
+
+    /// A resolve `rid` for pum item 0, sent at the buffer's current revision, awaiting its reply.
+    fn in_flight(c: &mut LspCoordinator, ws: &Workspace, rid: i64) {
+        c.resolve_req = Some(rid);
+        let pending = Pending {
+            kind: LspKind::Resolve(0),
+            doc: ws.focused_buffer(),
+            base: ws.focused().doc.revision(),
+            seq: 1,
+            deadline: None,
+        };
+        c.pending.insert(("rust".to_string(), rid), pending);
+    }
+
+    fn lsp_item(label: &str) -> crate::lsp::protocol::CompletionItem {
+        crate::lsp::protocol::parse_completion(json!([{ "label": label }]))
+            .pop()
+            .expect("one item")
+    }
+
+    /// The focused buffer's text.
+    fn text(ws: &Workspace) -> String {
+        String::from_utf8(ws.focused().doc.bytes().to_vec()).expect("UTF-8")
+    }
+
+    /// #1018: `<CR>` on an item whose resolve is in flight waits for it: the buffer is untouched until
+    /// the reply, then the word and the reply's `additionalTextEdits` (an auto-import) apply as one undo
+    /// step. A wait that runs out accepts the item as it stands; one whose resolve fails or was never
+    /// sent goes ahead at once.
+    #[test]
+    fn an_accept_waits_for_the_resolve_in_flight_and_applies_its_import() {
+        let import = json!({"additionalTextEdits": [{"newText": "use x::Hash;\n",
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}}]});
+        let enter = KeyEvent::from(KeyCode::Enter);
+        let (mut recorded, mut status) = (Vec::new(), Status::default());
+
+        // The reply comes within the wait.
+        let (mut ws, mut c) = insert_at_end("Ha");
+        resolvable(&mut c, &ws, 7);
+        let mut rec = |ws: &mut Workspace, ex| run_ex(ex, ws, &mut recorded);
+        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.accept_held(), "the accept waits");
+        assert_eq!(text(&ws), "Ha", "nothing is inserted yet");
+        let now = Instant::now();
+        assert!(!c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
+        c.pending.clear(); // the reply took the request off the pending map
+        c.ingest_resolve(7, Freshness::Current, 0, &import);
+        assert!(c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
+        assert_eq!(text(&ws), "use x::Hash;\nHash");
+        assert_eq!(ws.focused().view.cursor().0, "use x::Hash;\nHash".len());
+        assert!(!c.accept_held() && c.completion.is_none());
+        ws.apply(&ruse_core::Command::Undo);
+        assert_eq!(text(&ws), "Ha", "the word and its import are one undo step");
+
+        // The wait runs out: the item goes in as it stands.
+        let (mut ws, mut c) = insert_at_end("Ha");
+        resolvable(&mut c, &ws, 7);
+        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        let late = Instant::now() + Duration::from_secs(60);
+        assert!(c.finish_held_accept(late, false, &mut ws, &mut status, &mut rec));
+        assert_eq!(text(&ws), "Hash");
+
+        // The resolve failed (its pending entry went): it is asked again at accept; one that cannot be
+        // sent (the pass takes `pending_resolve` and sends nothing) lets the accept go ahead at once.
+        let (mut ws, mut c) = insert_at_end("Ha");
+        resolvable(&mut c, &ws, 7);
+        c.pending.clear();
+        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.accept_held() && c.pending_resolve == Some(0));
+        c.pending_resolve = None;
+        assert!(c.finish_held_accept(Instant::now(), false, &mut ws, &mut status, &mut rec));
+        assert_eq!(text(&ws), "Hash");
+
+        // Insert mode left before the accept finishes (a goto or server edit ran first this pass).
+        let (mut ws, mut c) = insert_at_end("Ha");
+        resolvable(&mut c, &ws, 7);
+        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        ws.apply(&ruse_core::Command::EnterNormal);
+        assert!(c.finish_held_accept(Instant::now(), true, &mut ws, &mut status, &mut rec));
+        assert_eq!(
+            text(&ws),
+            "Ha",
+            "left Insert meanwhile: the pum closes, nothing is accepted"
+        );
+
+        // A resolve about to be sent this pass (the selection just moved) is waited for too; a key that
+        // arrives anyway (a headless run) finishes the accept first.
+        let (mut ws, mut c) = insert_at_end("Ha");
+        resolvable(&mut c, &ws, 7);
+        c.pending.clear();
+        c.pending_resolve = Some(0);
+        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.accept_held());
+        assert!(c.finish_held_accept(Instant::now(), true, &mut ws, &mut status, &mut rec));
+        assert_eq!(text(&ws), "Hash");
+    }
+
+    /// #1018 (review): a key typed after the selected item's resolve went out moves the buffer past that
+    /// resolve's revision, so its reply will not be taken; `<CR>` resolves it again at the revision the
+    /// accept is held at, and the import of that reply lands with the word.
+    #[test]
+    fn an_accept_after_a_typed_key_resolves_again_and_keeps_the_import() {
+        let import = json!({"additionalTextEdits": [{"newText": "use x::Hash;\n",
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}}]});
+        let (mut ws, mut c) = insert_at_end("H");
+        resolvable(&mut c, &ws, 7); // sent at R
+        let (mut recorded, mut status) = (Vec::new(), Status::default());
+        let mut rec = |ws: &mut Workspace, ex| run_ex(ex, ws, &mut recorded);
+        let edit = vec![(BytePos(1), BytePos(1), "a".to_string())];
+        assert!(super::apply_lsp_edits(&mut ws, &mut rec, edit)); // a key: R+1
+        ws.place_focused_cursor(BytePos(2));
+        let enter = KeyEvent::from(KeyCode::Enter);
+        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.accept_held());
+        assert_eq!(c.pending_resolve, Some(0), "resolved again at R+1");
+        // The pass sends it (at R+1); the old reply, at R, would be Behind and is superseded anyway.
+        c.pending_resolve = None;
+        c.pending.clear();
+        in_flight(&mut c, &ws, 8);
+        c.ingest_resolve(7, Freshness::Behind, 0, &import);
+        let now = Instant::now();
+        assert!(!c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
+        c.pending.clear();
+        c.ingest_resolve(8, Freshness::Current, 0, &import);
+        assert!(c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
+        assert_eq!(text(&ws), "use x::Hash;\nHash");
+    }
+
+    /// #1018: a refilter reply that arrives while an accept waits is discarded, so the item accepted is
+    /// the one selected at `<CR>`.
+    #[test]
+    fn a_refilter_reply_during_the_wait_is_discarded() {
+        let (mut ws, mut c) = insert_at_end("Ha");
+        resolvable(&mut c, &ws, 7);
+        c.completion_req = Some(3);
+        c.completion_doc = Some(ws.focused_buffer());
+        c.refilter = true; // a key typed just before `<CR>`, its refilter not sent yet
+        let (mut recorded, mut status) = (Vec::new(), Status::default());
+        let mut rec = |ws: &mut Workspace, ex| run_ex(ex, ws, &mut recorded);
+        let enter = KeyEvent::from(KeyCode::Enter);
+        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(!c.refilter, "no refilter is sent while the accept waits");
+        let ins = LspCoordinator::insert_doc(&ws);
+        let other = json!({"items": [{"label": "Hat"}]});
+        c.ingest_completion(3, Freshness::Current, other, 2, b"Ha", ins);
+        let late = Instant::now() + Duration::from_secs(60);
+        assert!(c.finish_held_accept(late, false, &mut ws, &mut status, &mut rec));
+        assert_eq!(text(&ws), "Hash");
+    }
 
     /// #785: snippet variables see the cursor line with the replaced prefix gone, its zero-based index,
     /// and the word at the cursor.

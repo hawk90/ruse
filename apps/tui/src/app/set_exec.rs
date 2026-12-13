@@ -110,6 +110,10 @@ pub(crate) struct UiOptions {
     pub undo_max_bytes: i64,
     /// `'hidden'`, `'confirm'`, `'autowrite'`, `'autowriteall'`, `'autoread'` (#619).
     pub buffers: crate::app::abandon::BufferOptions,
+    /// `lsp.completion.autotrigger` (#1018): a server trigger character typed in Insert mode requests
+    /// completion. A config key with no `:set` option: nvim's is `vim.lsp.completion.enable`'s
+    /// `autotrigger`, off by default.
+    pub autotrigger: bool,
 }
 
 /// `editor.undo_max_bytes`'s default (spec/config-schema.yaml): 256 MiB.
@@ -149,6 +153,7 @@ impl Default for UiOptions {
             undolevels: i64::from(ruse_core::UndoLimits::DEFAULT_LEVELS),
             undo_max_bytes: UNDO_MAX_BYTES_DEFAULT,
             buffers: crate::app::abandon::BufferOptions::default(),
+            autotrigger: false,
         }
     }
 }

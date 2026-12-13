@@ -925,6 +925,14 @@ pub const SCHEMA: &[KeyDef] = &[
         list_item: Some(crate::child_env::pattern_rule),
         ..key("lsp.env.pass", Ty::List, Scope::User, Merge::Replace, true)
     },
+    // #1018: a typed server trigger character requests completion.
+    key(
+        "lsp.completion.autotrigger",
+        Ty::Bool,
+        Scope::User,
+        Merge::Replace,
+        false,
+    ),
     key(
         "plugins.allow_unsigned",
         Ty::Bool,
