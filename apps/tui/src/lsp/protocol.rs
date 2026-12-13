@@ -44,6 +44,11 @@ fn map_range(lines: &LineStarts<'_>, r: &LspRange) -> (usize, usize) {
     (start, end)
 }
 
+/// A position's fixed cost in [`Converted::remap_cost`], in scanned bytes it takes as long as: the
+/// `lsp_dispatch` bench read ~8.4 ns per position (`remap/100k_diags_on_short_lines`) and ~0.91 ns per
+/// line byte (`remap/16_diags_on_1mib_line`), 2026-12-13 at load average 27-42 (PROVISIONAL, #2346).
+pub const POSITION_COST: usize = 8;
+
 /// One `publishDiagnostics` converted against one snapshot: the worker pool's job (#2246, RFC-0038 § The
 /// latency bound). It keeps the LSP range each diagnostic came from, so the set can be mapped again against
 /// a later text when the buffer moved on while it was converted ([`Converted::remap`]).
@@ -86,6 +91,24 @@ impl Converted {
             d.start = lines.lsp_pos_to_byte(sl, sc);
             d.end = lines.lsp_pos_to_byte(el, ec).max(d.start);
         }
+    }
+
+    /// The cost of [`Converted::remap`] against `snap`, in bytes read, from its line starts in `O(N)`
+    /// (#2253): each range's start and end line, whole (a position's line is scanned to its end), plus
+    /// [`POSITION_COST`] per position. The `lsp_dispatch` bench's `remap/*` cases measure both terms.
+    pub fn remap_cost(&self, snap: &ruse_core::DocumentSnapshot) -> usize {
+        let line_len = |line: u32| {
+            let line = line as usize;
+            if line < snap.line_count() {
+                snap.nth_line_start(line + 1).0 - snap.nth_line_start(line).0
+            } else {
+                0
+            }
+        };
+        self.ranges
+            .iter()
+            .map(|&[sl, _, el, _]| line_len(sl) + line_len(el) + 2 * POSITION_COST)
+            .sum()
     }
 
     /// The heap bytes this holds: its diagnostics, their messages and the published ranges.

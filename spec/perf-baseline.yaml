@@ -272,6 +272,15 @@ benches:
     lsp_dispatch/dispatch/10k_completion: "775 ns"
     lsp_dispatch/parse/10k_completion: "3.97 ms"
     lsp_dispatch/drop/10k_completion: "6.19 ms"
+    lsp_dispatch/remap/10k_diags_on_10k_lines: "606 us"   # #2253 PROVISIONAL (#2346): the remap/* cases
+                                    # were recorded 2026-12-13 at `uptime` load average 27-42 on 12 cores;
+                                    # re-record them idle. A set's remap against a later text: on the pool,
+                                    # and on the loop within LOOP_REMAP_BYTES (1 MiB of `remap_cost`) per
+                                    # drain for a remap that came back `Behind` twice. Its cost is the bytes
+                                    # of each position's line (~0.91 ns each, 16_diags_on_1mib_line: 32 MiB)
+                                    # plus a fixed cost per position (~8.4 ns, 100k_diags_on_short_lines).
+    lsp_dispatch/remap/16_diags_on_1mib_line: "30.6 ms"
+    lsp_dispatch/remap/100k_diags_on_short_lines: "1.67 ms"
   fold_index:                       # #841 a frame's fold questions: 20,000 lines, ~5,000 nested indent
                                     # folds all closed (zM), every line asked hidden/closed-start, index
                                     # built per frame. Bench profile, 2026-12-07. Before (a walk over the
