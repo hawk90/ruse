@@ -150,7 +150,7 @@ Zed's agent terminal. The deprecation is real but has been "deprecated, still lo
 - **Nesting fails.** Under an outer `(allow default)` an inner `(allow default)` applies (rc 0), but any
   non-trivial inner profile (`(deny network*)`, or v4) fails: `sandbox-exec: sandbox_apply: Operation not
   permitted`, **rc 71** (measured; `sandbox.h` says a sandboxed process cannot apply another profile; Bazel
-  falls back to its process wrapper for the same reason). So when ruse itself runs under any Seatbelt sandbox
+  reportedly falls back to its process wrapper for the same reason, unverified). So when ruse itself runs under any Seatbelt sandbox
   (started from Claude Code, Codex or srt), a real server profile cannot be applied. rc 71, like rc 65 (profile
   error), is a spawn failure, and what ruse does then (run unsandboxed with a notice, or refuse) is a required
   RFC decision.
@@ -263,7 +263,7 @@ or trusted later **outside** the sandbox:
 
 | Path written by a build script | Runs later, unsandboxed, when |
 | --- | --- |
-| `.git/hooks/*`, `.git/config` (`core.fsmonitor`, `core.hooksPath`, aliases) | the user runs git, or ruse's own git integration does |
+| `.git/hooks/*`, `.git/config` (`core.fsmonitor`, `core.hooksPath`, aliases) | the user runs git, or a future ruse git integration does |
 | `.cargo/config.toml` in the workspace (`runner`, `build.rustc-wrapper`, `target.*.linker`) | the user runs `cargo run`/`build` in `:terminal` |
 | `.ruse/` (its content hash is the trust record) | the workspace config is loaded; a changed hash re-prompts, but a planted file is a social-engineering lever |
 | `.envrc`, `.vscode/`, `.idea/`, other tools' project configs | direnv or another editor opens the directory |
