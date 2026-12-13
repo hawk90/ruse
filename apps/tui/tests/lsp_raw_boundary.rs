@@ -1,8 +1,12 @@
 //! F-014 acceptance 2's gate (docs/design/lsp.md § The layers, #1015): raw protocol never leaves `lsp/`. The
 //! production sources of `apps/tui` outside `apps/tui/src/lsp/` do not name `serde_json`, so they neither
-//! build nor read LSP JSON: requests' params are built by `lsp::protocol`, replies are parsed there, and what
-//! crosses unread is a `lsp::Opaque`, which only `lsp/` can open. [`ALLOWED`] names the files that speak
-//! other JSON, with why.
+//! build nor read LSP JSON: requests' params are built by `lsp::protocol`, replies are parsed there.
+//!
+//! The check is by name: it finds the crate path `serde_json` (an import or a qualified path), not a
+//! `Value` reached another way. The type boundary itself is held by visibility, not by this test: what
+//! crosses `lsp/` unread is a `lsp::Opaque`, whose field only `lsp/` can see, and the `lsp/` functions that
+//! take or return a raw `Value` are `pub(in crate::lsp)`. [`ALLOWED`] names the files that speak other
+//! JSON, with why.
 //!
 //! Test code is not scanned (tests script a server's replies as JSON): files named `tests.rs` or
 //! `*_tests.rs`, and the item after a `#[cfg(test)]`. Comments and string literals are blanked first.
@@ -19,8 +23,16 @@ const LSP: &str = "apps/tui/src/lsp/";
 /// Files and trees outside `lsp/` allowed to name `serde_json`, and why: none of them is LSP.
 const ALLOWED: &[(&str, &str)] = &[
     (
-        "apps/tui/src/remote/",
-        "the remote agent's own JSON-RPC protocol (`ruse ssh`), not LSP",
+        "apps/tui/src/remote/protocol.rs",
+        "the remote agent's own wire protocol (F-017, RFC-0006): its framing and messages, not LSP",
+    ),
+    (
+        "apps/tui/src/remote/client.rs",
+        "the remote agent's client (`ruse ssh`): calls and reads the agent's `fs/*` methods, not LSP",
+    ),
+    (
+        "apps/tui/src/remote/agent.rs",
+        "the remote agent itself: answers the client's `fs/*` methods, not LSP",
     ),
     (
         "apps/tui/src/trust.rs",
@@ -115,6 +127,7 @@ mod tests {
     assert!(violations(&[file("apps/tui/src/lsp/protocol.rs")]).is_empty());
     assert!(violations(&[file("apps/tui/src/app/new_tests.rs")]).is_empty());
     assert!(violations(&[file("apps/tui/src/remote/agent.rs")]).is_empty());
+    assert_eq!(violations(&[file("apps/tui/src/remote/new.rs")]).len(), 2);
     assert!(violations(&[file("apps/tui/src/trust.rs")]).is_empty());
     assert_eq!(violations(&[file("apps/tui/src/trust/other.rs")]).len(), 2);
 }

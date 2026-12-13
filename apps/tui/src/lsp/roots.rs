@@ -328,7 +328,7 @@ impl Folder {
     }
 
     /// The LSP `WorkspaceFolder`: its URI and its directory's name.
-    pub(crate) fn json(&self) -> Value {
+    pub(in crate::lsp) fn json(&self) -> Value {
         let name = self
             .path
             .file_name()

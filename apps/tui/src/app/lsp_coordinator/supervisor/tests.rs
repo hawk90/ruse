@@ -730,13 +730,15 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
             "textDocument/didOpen"
         ]
     );
-    let announced: Vec<serde_json::Value> = sent[0]["params"]["workspaceFolders"]
+    let announced: Vec<&str> = sent[0]["params"]["workspaceFolders"]
         .as_array()
         .expect("folders")
-        .clone();
-    let want: Vec<serde_json::Value> = folders
         .iter()
-        .map(crate::lsp::roots::Folder::json)
+        .filter_map(|f| f["uri"].as_str())
+        .collect();
+    let want: Vec<String> = folders
+        .iter()
+        .map(|f| crate::lsp::path_to_uri(f.path()))
         .collect();
     assert_eq!(announced, want, "the old folder list");
     assert_eq!(

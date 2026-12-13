@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::sched::LaneTx;
 
 /// Frame and write one JSON-RPC message.
-pub fn write_message<W: Write>(w: &mut W, msg: &Value) -> io::Result<()> {
+pub(in crate::lsp) fn write_message<W: Write>(w: &mut W, msg: &Value) -> io::Result<()> {
     let body = serde_json::to_vec(msg)?;
     write!(w, "Content-Length: {}\r\n\r\n", body.len())?;
     w.write_all(&body)?;

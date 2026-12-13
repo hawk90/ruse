@@ -269,7 +269,7 @@ impl Writer {
     /// Frame `msg` and queue it without blocking. A `didOpen` or `didClose` (sent framed: a test's, or the
     /// close of a wiped buffer, #783) ends its document's generation; a `didClose` also drops the generation's queued
     /// `didChange` items, whose text the server is about to drop.
-    pub(crate) fn send(&self, msg: &Value) -> Sent {
+    pub(in crate::lsp) fn send(&self, msg: &Value) -> Sent {
         let mut frame = Vec::new();
         if super::codec::write_message(&mut frame, msg).is_err() {
             return Sent::Closed; // not serializable: nothing a server could read

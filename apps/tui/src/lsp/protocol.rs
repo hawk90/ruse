@@ -15,13 +15,6 @@ use super::model::{Diag, LineStarts, Severity};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opaque(pub(in crate::lsp) Value);
 
-impl Opaque {
-    /// The JSON `null`.
-    pub fn null() -> Opaque {
-        Opaque(Value::Null)
-    }
-}
-
 /// Tests outside `lsp/` script a server's replies as JSON.
 #[cfg(test)]
 impl From<Value> for Opaque {
@@ -203,7 +196,10 @@ impl Converted {
 /// `initialize` params: announce the workspace root and the client capabilities. With `folders` (RFC-0045
 /// R1) the client declares `workspace.workspaceFolders` and sends them; `None` (the `RUSE_LSP_ROOT=cwd`
 /// kill-switch) sends neither, as before.
-pub fn initialize_params(root_uri: &str, folders: Option<&[super::roots::Folder]>) -> Value {
+pub(in crate::lsp) fn initialize_params(
+    root_uri: &str,
+    folders: Option<&[super::roots::Folder]>,
+) -> Value {
     let mut params = json!({
         "processId": std::process::id(),
         "rootUri": root_uri,
@@ -223,7 +219,7 @@ pub fn initialize_params(root_uri: &str, folders: Option<&[super::roots::Folder]
 /// PR that starts handling a capability flips it here and in that table, and the pinning test
 /// (`client_capabilities_are_pinned`) makes the change visible. `folders`: whether
 /// `workspace.workspaceFolders` is declared (RFC-0045 R1; not under the `RUSE_LSP_ROOT=cwd` kill-switch).
-pub fn client_capabilities(folders: bool) -> Value {
+pub(in crate::lsp) fn client_capabilities(folders: bool) -> Value {
     let mut caps = json!({
         // Positions are UTF-16 code units throughout (`sync::lsp_pos`, `LineStarts::lsp_pos_to_byte`);
         // the server's `positionEncoding` reply is not read, so only UTF-16 is offered.
@@ -308,7 +304,12 @@ pub fn client_capabilities(folders: bool) -> Value {
 }
 
 /// `textDocument/didOpen` params.
-pub fn did_open_params(uri: &str, language_id: &str, version: i64, text: &str) -> Value {
+pub(in crate::lsp) fn did_open_params(
+    uri: &str,
+    language_id: &str,
+    version: i64,
+    text: &str,
+) -> Value {
     json!({
         "textDocument": {
             "uri": uri,
@@ -320,7 +321,7 @@ pub fn did_open_params(uri: &str, language_id: &str, version: i64, text: &str) -
 }
 
 /// `textDocument/didChange` params — full-document sync (the whole new text as one change).
-pub fn did_change_params(uri: &str, version: i64, text: &str) -> Value {
+pub(in crate::lsp) fn did_change_params(uri: &str, version: i64, text: &str) -> Value {
     json!({
         "textDocument": { "uri": uri, "version": version },
         "contentChanges": [ { "text": text } ]
@@ -329,7 +330,7 @@ pub fn did_change_params(uri: &str, version: i64, text: &str) -> Value {
 
 /// `textDocument/didChange` params with one ranged change (RFC-0044): `start..end` (UTF-16 positions in the
 /// text the server holds) replaced by `text`.
-pub fn did_change_range_params(
+pub(in crate::lsp) fn did_change_range_params(
     uri: &str,
     version: i64,
     start: (u32, u32),
@@ -672,7 +673,7 @@ fn documentation_text(item: &Value) -> Option<String> {
 
 /// The `additionalTextEdits` of a completion/resolve item: a `TextEdit[]` in the completed document (LSP
 /// 3.17 gives them no URI). Absent → none.
-pub fn parse_additional_text_edits(item: &Value) -> Vec<LspTextEdit> {
+pub(in crate::lsp) fn parse_additional_text_edits(item: &Value) -> Vec<LspTextEdit> {
     item.get("additionalTextEdits")
         .and_then(Value::as_array)
         .map(|arr| parse_edit_array(arr))
@@ -1137,18 +1138,10 @@ mod tests {
         assert_eq!(actions[0].title, "Import Foo");
         assert_eq!(actions[0].edit[0].0.uri, "file:///a.rs");
         assert!(actions[0].command.is_none());
-        assert_eq!(actions[1].command.as_ref().unwrap().0, "rust-analyzer.fmt");
-        assert_eq!(
-            actions[1]
-                .command
-                .as_ref()
-                .unwrap()
-                .1
-                 .0
-                .as_array()
-                .map(Vec::len),
-            Some(2)
-        ); // arguments
+        let (id, args) = actions[1].command.as_ref().unwrap();
+        assert_eq!(id, "rust-analyzer.fmt");
+        let args = &args.0;
+        assert_eq!(args.as_array().map(Vec::len), Some(2), "{args}");
         assert!(actions[1].edit.is_empty());
         assert_eq!(
             actions[2].command.as_ref().unwrap().0,

@@ -52,9 +52,12 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   request params the coordinator sends are built here (`*_params`, `execute_command_params`,
   `apply_edit_result`) and the replies it holds are parsed here (`parse_*`); what crosses `lsp/` unread (a
   request's params, a reply's result, a server request's id, a completion item's original JSON sent back to
-  resolve, a code action's command arguments) is an `Opaque`, which only `lsp/` can build or open, and an
-  error reply is a typed `RpcError`. `apps/tui/tests/lsp_raw_boundary.rs` fails when production code outside
-  `lsp/` names `serde_json` (the remote agent's protocol and the trust store, which are not LSP, excepted).
+  resolve, a code action's command arguments) is an `Opaque`, and an error reply is a typed `RpcError`. The
+  type boundary is held by visibility: `Opaque`'s field is `pub(in crate::lsp)`, and so is every `lsp/`
+  function that takes or returns a raw `Value` (the `lsp_dispatch` bench's two hidden entry points and the
+  fuzz harness's `codec::read_frame` excepted). `apps/tui/tests/lsp_raw_boundary.rs` is a name-based gate on
+  top: it fails when production code outside `lsp/` names `serde_json` (the remote agent's three files and
+  the trust store, which are not LSP, excepted file by file).
 - **`client.rs`** — `LspClient`: one server process; `spawn` (→ `None` if the binary is missing; the coordinator
   reports it once, `lsp.spawn_failed`, #773); the `initialize`→`initialized`→`didOpen` handshake (notifications before ready are
   queued); `take_one()` takes one message off the reader's lane (one scheduler slice) and `poll()` all of
