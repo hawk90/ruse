@@ -137,6 +137,21 @@ below are the exit conditions behind that ladder:
 
 Never write "implement the core" — write the behavior that proves the stage.
 
+## Milestone hygiene pass (proposed: D-089, RFC-0047)
+
+Each release milestone ends with a bounded **hygiene pass**, after its last feature or fix PR and before its
+review report ([review-axes.md](review-axes.md), Cadence). Details and the pilot:
+[RFC-0047](../rfc/proposed/RFC-0047-milestone-hygiene-pass.md).
+
+| Aspect | Rule |
+| --- | --- |
+| Scope | The non-test, non-generated `.rs` files the milestone's merged PRs changed, and the issues it closed with code. Tools run on the whole tree; candidates are kept when one side is in scope. |
+| Order | 1. tests (test-level table per closed issue: unit, headless, PTY, oracle, property, release profile; corner cases; a mutation sample once #921 lands) → 2. duplicate logic (`dupfind`, `--block 80`, logic only) → 3. single responsibility (clippy `too_many_lines`, `cognitive_complexity`, `struct_excessive_bools`; `gov size_report`) → 4. signatures (`too_many_arguments` allows, bool parameters, positional tuples). |
+| Budget | About 20% of the milestone; at most one of the three fix-agent slots. |
+| Fix or file | One small PR (one concern) is fixed in the pass. Anything larger, and every file or type split, is a refactor issue in the next milestone (D-076). |
+| Output | A **Hygiene** section in the review report: scope, commands, thresholds; found / fixed / filed / false positive per step, with the copies the milestone added; the test-level table and its gaps. |
+| Enforcement | Report-only. A falling count may later be held by `gov ratchet`; a new hard gate needs its own `D-*`. |
+
 ## What ruse does NOT optimize for
 
 Not story points, velocity targets, mandatory sprint boundaries, or issue counts. Progress is measured by:

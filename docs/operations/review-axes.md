@@ -66,7 +66,11 @@ One dated report per release milestone, written when the milestone closes (#989)
   has:
   - a summary with counts and the top risks;
   - a milestone summary: what shipped, and what moved to a later milestone and why;
-  - follow-ups: a proposed issue for each real gap.
+  - follow-ups: a proposed issue for each real gap;
+  - a **Hygiene** section, once D-089 is decided: the milestone's hygiene pass
+    ([development-model.md](development-model.md), "Milestone hygiene pass"; RFC-0047 R5): its scope and
+    commands, found / fixed / filed / false-positive counts per step, and the test-level table. The duplication
+    and test-organisation axes cite it as their evidence.
 
   Security-relevant findings go to a private advisory, not into the report.
 - **Lifecycle:** a report records one point in time and is never edited after it lands. The next
