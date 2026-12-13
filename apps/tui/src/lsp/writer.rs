@@ -21,6 +21,7 @@ use ruse_core::DocumentSnapshot;
 use serde_json::{json, Value};
 
 use super::sync::{has_lone_cr, view, CrFlag, Offer};
+use crate::sched::Pump;
 
 /// The queue's bound: bytes of framed messages waiting for the server to read them. A message that would
 /// take the queue past it is refused, unless the queue is empty, so one message of any size (a `didOpen` of a
@@ -227,15 +228,16 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
-    /// Start the writer thread for `w` (the server's stdin) with the default bound.
-    pub(crate) fn spawn<W: Write + Send + 'static>(w: W) -> Writer {
-        Self::with_limit(w, WRITE_QUEUE_BYTES)
+    /// Start the writer thread for `w` (the server's stdin) on the egress lane's `pump`, with the default
+    /// bound.
+    pub(crate) fn spawn<W: Write + Send + 'static>(w: W, pump: &Pump) -> Writer {
+        Self::with_limit(w, WRITE_QUEUE_BYTES, pump)
     }
 
-    fn with_limit<W: Write + Send + 'static>(mut w: W, limit: usize) -> Writer {
+    fn with_limit<W: Write + Send + 'static>(mut w: W, limit: usize, pump: &Pump) -> Writer {
         let out = Arc::new(Outgoing::default());
         let shared = Arc::clone(&out);
-        crate::sched::spawn_pump(move || {
+        pump.spawn("lsp-writer", move || {
             while let Some(body) = next_body(&shared) {
                 let frame = match body {
                     Body::Frame(f) => f,

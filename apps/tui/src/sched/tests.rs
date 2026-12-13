@@ -692,3 +692,16 @@ fn a_panicking_job_loses_its_worker_and_the_next_job_starts_another() {
     );
     assert_eq!(s.pool_stats().0, 2, "a second worker");
 }
+
+/// #2221: a lane's pump thread starts through its `Pump`, named, and hands back its result on join.
+#[test]
+fn a_pump_starts_its_thread_named() {
+    let pump = Pump::detached();
+    let name = pump
+        .spawn("lsp-reader", || {
+            std::thread::current().name().map(String::from)
+        })
+        .join()
+        .expect("the pump thread ran");
+    assert_eq!(name.as_deref(), Some("lsp-reader"));
+}

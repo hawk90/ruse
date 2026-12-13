@@ -170,9 +170,11 @@ impl LspClient {
         let stdout = child.stdout.take()?;
         #[cfg(unix)]
         super::process::register(server_pid(&child));
+        let egress = pump.clone();
         let (tx, rx) = byte_lane(bound, pump);
         let eof = Arc::new(AtomicBool::new(false));
         let reader = spawn_reader(BufReader::new(stdout), tx, Arc::clone(&eof));
+        let writer = Writer::spawn(stdin, &egress);
         let mut client = LspClient {
             child,
             server,
@@ -181,7 +183,7 @@ impl LspClient {
             exited_at: None,
             status: None,
             eof_at: None,
-            writer: Writer::spawn(stdin),
+            writer,
             degraded: false,
             rx,
             reader: Some(reader),

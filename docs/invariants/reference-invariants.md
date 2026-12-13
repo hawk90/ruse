@@ -204,7 +204,7 @@ remove it in the change that closes the gap (#891).
   is gated by `apps/tui/tests/no_unregistered_threads.rs` (#2204): a `thread::spawn` or `thread::Builder`
   outside `sched/` fails unless its file is on the test's allowlist, which names each site and why; the
   journal hash left it with slice 3, and the LSP reader and writer with #2221, which starts them through
-  `sched::spawn_pump`.)*
+  `sched::Pump::spawn` on the lane's pump.)*
   All background work is owned by a central scheduler; user input and screen refresh
   always outrank background tasks; duplicate per-document index/parse requests are coalesced and superseded
   requests cancelled. *Guards:* SCHED-1/3/4/8. (D-079 settles the v0 pass order, ingest budget and lane bounds; per-owner budgets, fairness weights and deadlines stay open — D-018.)

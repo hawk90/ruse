@@ -59,7 +59,7 @@ impl Write for Gate {
 /// A writer whose thread has taken a first frame and blocks writing it; the sender releases it.
 fn stalled(limit: usize) -> (Writer, mpsc::Sender<()>) {
     let (release, rx) = mpsc::channel();
-    let w = Writer::with_limit(Stalled(Mutex::new(rx)), limit);
+    let w = Writer::with_limit(Stalled(Mutex::new(rx)), limit, &Pump::detached());
     assert_eq!(
         w.send(&json!({"jsonrpc":"2.0","id":0,"method":"a"})),
         Sent::Queued
@@ -79,6 +79,7 @@ fn gated(limit: usize) -> (Writer, mpsc::Sender<()>, Arc<Mutex<Vec<u8>>>) {
             sink: Arc::clone(&sink),
         },
         limit,
+        &Pump::detached(),
     );
     assert_eq!(
         w.send(&json!({"jsonrpc":"2.0","id":0,"method":"a"})),
@@ -452,7 +453,7 @@ fn close_flushes_the_queue_in_order() {
         }
     }
     let sink = Sink::default();
-    let w = Writer::spawn(sink.clone());
+    let w = Writer::spawn(sink.clone(), &Pump::detached());
     for id in 0..3 {
         assert_eq!(w.send(&json!({"id": id})), Sent::Queued);
     }

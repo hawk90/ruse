@@ -113,7 +113,8 @@ pub(crate) fn spawn_reader<R: BufRead + Send + 'static>(
     tx: LaneTx<Value>,
     eof: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
-    crate::sched::spawn_pump(move || {
+    let pump = tx.pump().clone();
+    pump.spawn("lsp-reader", move || {
         forward_frames(r, &tx);
         eof.store(true, Ordering::Release);
         tx.wake();
