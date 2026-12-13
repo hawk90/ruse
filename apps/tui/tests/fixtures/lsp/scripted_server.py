@@ -28,16 +28,18 @@ For the framing tests (apps/tui/tests/pty_lsp_frames.rs, #911):
 
 Faults for the hang and crash tests (#1316), each timed by the client's own messages:
 
-- `--hang-after-hover`: after answering the first hover, stop reading and writing for good (the process
-  stays alive with both pipes open, as a hung server does);
+- `--hang-after-hover`: after answering the first hover, stop reading and writing (the process stays alive
+  with both pipes open, as a hung server does) until the editor is gone;
+- `--hang-at-initialize`: never read and never answer, not even `initialize`, until the editor is gone;
 - `--exit-on-hover`: exit with code 3 at the first hover request, without answering it;
 - `--full-sync`: take full-text `didChange`s (`textDocumentSync: 1`), so every edit sends the whole document
-  and a server that stops reading fills its stdin pipe after a few edits.
+  and a server that stops reading fills its stdin pipe with the first edit's text.
 
 Standard library only. Exits when stdin closes or on `exit`.
 """
 
 import json
+import os
 import sys
 import time
 
@@ -141,6 +143,16 @@ def write_fault(stream, fault):
     return True
 
 
+def hang():
+    """Stop reading and writing, with both pipes left open, until the parent (the editor) is gone; then
+    exit, so a test that fails before the editor ends its server leaves no process behind (the server runs
+    in its own process group, which the test's cleanup does not signal)."""
+    parent = os.getppid()
+    while os.getppid() == parent:
+        time.sleep(0.2)
+    sys.exit(0)
+
+
 def main():
     defer_first = "--defer-first" in sys.argv[1:]
     items = SNIPPET_ITEMS if "--snippet" in sys.argv[1:] else ITEMS
@@ -149,6 +161,8 @@ def main():
     hang_after_hover = "--hang-after-hover" in sys.argv[1:]
     exit_on_hover = "--exit-on-hover" in sys.argv[1:]
     full_sync = "--full-sync" in sys.argv[1:]
+    if "--hang-at-initialize" in sys.argv[1:]:
+        hang()
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     completions = 0
     held = []
@@ -207,8 +221,7 @@ def main():
             ]
             reply(stdout, rid, {"changes": {uri: edits}})
             if hang_after_hover:
-                while True:
-                    time.sleep(3600)
+                hang()
         elif method == "shutdown":
             reply(stdout, rid, None)
         elif method == "exit":

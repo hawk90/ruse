@@ -79,19 +79,22 @@ fn quit(ed: &mut Editor) -> Option<i32> {
 }
 
 /// The pid a shim wrote to `name` (`echo $$` before `exec`, so the server's own pid).
+/// The shell's redirect creates the file before `echo` writes it, so it is read until it parses.
 fn pid(dir: &Scratch, name: &str) -> libc::pid_t {
+    let read = || {
+        std::fs::read_to_string(dir.path(name))
+            .ok()
+            .and_then(|s| s.trim().parse::<libc::pid_t>().ok())
+    };
     assert!(
-        wait_until(HANG_GUARD, || dir.path(name).exists()),
+        wait_until(HANG_GUARD, || read().is_some()),
         "the server started"
     );
-    std::fs::read_to_string(dir.path(name))
-        .expect("pid file")
-        .trim()
-        .parse()
-        .expect("a pid")
+    read().expect("a pid")
 }
 
-/// Whether `pid` is gone within the guard. The servers here outlive the guard unless ended.
+/// Whether `pid` is gone within the guard: the editor ended it, or (a hung fixture server) it saw the
+/// editor gone and exited, so a test leaves no server behind.
 fn gone(pid: libc::pid_t) -> bool {
     // SAFETY: signal 0 only probes whether the pid exists.
     wait_until(HANG_GUARD, || unsafe { libc::kill(pid, 0) != 0 })
@@ -99,7 +102,8 @@ fn gone(pid: libc::pid_t) -> bool {
 
 /// A server that answers, then stops reading and writing mid-session with a request in flight: a hover is
 /// never answered, and every edit sends the whole 256 KiB document (`--full-sync`) to a stdin nobody reads,
-/// so the pipe fills within a few edits. Keys still draw, `:w` writes, and `:qa!` exits and ends the
+/// so the first edit's `didChange` alone fills the pipe (the writer replaces a queued full text in place,
+/// so later edits do not pile up behind it). Keys still draw, `:w` writes, and `:qa!` exits and ends the
 /// server. Hover has no request deadline (`LspKind::deadline`), so nothing reports the lost reply.
 #[test]
 fn a_server_that_hangs_mid_session_leaves_editing_saving_and_quit_responsive() {
@@ -131,7 +135,7 @@ fn a_server_that_hangs_mid_session_leaves_editing_saving_and_quit_responsive() {
         Some(0),
         ":qa! exits (no hang behind the server)"
     );
-    assert!(gone(server), "the hung server was ended with the editor");
+    assert!(gone(server), "the hung server is gone with the editor");
 }
 
 /// A server that exits mid-request: the first start dies at a hover without answering it. The crash is
@@ -166,7 +170,7 @@ fn a_server_that_exits_mid_request_leaves_editing_and_saving_working() {
 fn a_server_that_hangs_at_initialize_leaves_editing_saving_and_quit_responsive() {
     let (dir, mut ed) = start(
         b"fn main() {}\n",
-        "#!/bin/sh\necho $$ > server.pid\nexec sleep 300\n",
+        "#!/bin/sh\necho $$ > server.pid\nexec python3 '{server}' --hang-at-initialize\n",
     );
     let server = pid(&dir, "server.pid");
     ed.send(b"K");
@@ -177,5 +181,5 @@ fn a_server_that_hangs_at_initialize_leaves_editing_saving_and_quit_responsive()
         format!("fn main() {{}}\n{added}")
     );
     assert_eq!(quit(&mut ed), Some(0));
-    assert!(gone(server), "the server was ended with the editor");
+    assert!(gone(server), "the server is gone with the editor");
 }
