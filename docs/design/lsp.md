@@ -779,7 +779,10 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   constructor, buffer forgetting and request targeting; `trust.rs` the trust gate and file placement
   (`:trust`/`:untrust`, `Place`, the project-root walk, the refusal notices); `requests.rs` `LspKind`, the
   pending table, send/cancel, the freshness rule's counters and the request tasks; `solicit.rs` the command
-  windows and stashed server edits (#1937, #2249, #2256); `sync_poll.rs` the pass phases; `doc_sync.rs` the
+  windows and stashed server edits (#1937, #2249, #2256); `sync_poll.rs` the pass phases (pass state,
+  phase order, deadlines and retirement), with `sync_poll/sync_phase.rs` the sync phase (spawn, `didOpen`,
+  the moved-document check, the environment notice) and `sync_poll/ingest.rs` the reply dispatch and failure
+  reports; `doc_sync.rs` the
   text sync; `supervisor.rs` server supervision; `completion.rs`, `diagnostics.rs` + `diag_store.rs`,
   `navigation.rs`, `ex_requests.rs`, `workspace_edit.rs` and `deferred.rs` one reply family each.
 - **Diagnostics list (landed):** `:diagnostics` / `:diags` / `:diag` opens a picker (`ui/diag_picker.rs`) over
