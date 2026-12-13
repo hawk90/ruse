@@ -2203,31 +2203,36 @@ related:
 ## D-089 — Each milestone ends with a bounded hygiene pass (tests, duplication, single responsibility, signatures) before its review report; report-only · open
 - **Context:** #2400, [RFC-0047](../docs/rfc/proposed/RFC-0047-milestone-hygiene-pass.md). Review reports
   observe duplication, test organisation and size, and file the fixes forward; nothing measures duplicate logic
-  or which test levels a behaviour has. A read-only pilot over v0.2.14 (129 non-test files touched by 46 PRs)
-  found six real duplicate candidates with `dupfind` at `--block 80` (five fixable in one small PR each; three
-  hold copies added in v0.2.14), 35 clippy measurement-lint hits in 28 scope files, and test-level gaps (PTY
-  tests ignored in the release profile for #2184 and #1018, no oracle fixture for #2176, unit-only LSP
-  behaviours).
+  or which test levels a behaviour has. A read-only pilot over v0.2.14 (126 non-test, non-generated files
+  touched by 46 PRs) classified all 28 `dupfind` block pairs at `--block 80`: 9 real candidates (8 small fixes,
+  1 to judge; three hold copies added in v0.2.14) and 14 false-positive pairs. It also found 35 clippy
+  measurement-lint hits in 28 scope files, one split candidate with three signals (`lsp_coordinator.rs`:
+  hotspot, size, bools), and test-level gaps (PTY tests ignored in the release profile for #2184 and #1018,
+  no oracle fixture for #2176, 12 of 27 library-code PRs tested at unit level only).
 - **Decision (proposed):**
   - **When and scope.** After the milestone's last feature PR and before its review report, over the non-test,
-    non-generated `.rs` files the milestone's merged PRs changed and the issues it closed with code.
+    non-generated `.rs` files the milestone's merged PRs changed and the issues it closed with library code.
   - **Order.** Tests (a U/H/P/O/Q/R test-level table per closed issue, corner cases, a mutation sample when
     #921 exists) → duplicate logic (`dupfind`, syn-normalized) → single responsibility (clippy
-    `too_many_lines`, `cognitive_complexity`, `struct_excessive_bools`; `gov size_report`) → signatures
-    (`too_many_arguments` allows, bool parameters, positional tuples).
+    `too_many_lines`, `cognitive_complexity`, `struct_excessive_bools`; `gov size_report`; hotspots and change
+    coupling from git history) → signatures (`too_many_arguments` allows, bool parameters, positional tuples,
+    primitives for domain values). Steps 2-4 use Fowler's smell catalog (RFC-0047 § Smell catalog); Mysterious
+    Name is out of the pass (#2401).
   - **Budget.** About 20% of a milestone, at most one of the three fix-agent slots. What does not fit one small
-    PR is filed into the next milestone; splits are always refactor issues (D-076).
-  - **Outputs.** A Hygiene section in the review report: scope, commands and thresholds, found / fixed / filed /
-    false positive per step with a column for copies the milestone added, the test-level table and its gaps.
+    PR is filed into the next milestone; a split is always its own refactor issue (D-076).
+  - **Outputs.** A Hygiene section in the review report: scope, commands and thresholds; found / fixed / filed /
+    false positive per step with a column for copies the milestone added; the test-level table and its gaps.
   - **Tools.** revue's `dupfind` is vendored as `tools/dupfind/`, a standalone crate outside the workspace, with
     one tooling dependency entry (`DEP-DUPFIND`: syn, proc-macro2, quote, walkdir; tier 0). cargo-mutants and
     cargo-llvm-cov run as external tools (#921, #924).
-  - **Enforcement.** Report-only. A count may later be held by `gov ratchet` if it is not near its floor; a new
-    hard gate needs its own decision.
+  - **Enforcement.** Report-only: the pass fails nothing and adds no `gov ratchet` bucket. A ratchet bucket
+    fails `gov check` and `verify` when it rises, so it is a gate; adding one, or any other gate, needs its own
+    decision that answers D-076.
 - **Reason:** small findings are cheapest to fix while the milestone's code is fresh; a bounded pass gets them
   fixed without the per-PR gate D-076 retired for size, and the review report gets measured evidence instead
   of reading alone.
 - **Re-evaluate if:** two passes in a row find nothing to fix (lengthen the cadence); passes overrun the budget
-  (narrow the scope to changed hunks); another tool finds clearly more real duplicates on the same scope.
-- Refs: D-034, D-076, #921, #924, #2400, [development-model.md](../docs/operations/development-model.md),
+  (narrow the scope to changed hunks); another tool, measured on the same scope, finds clearly more real
+  duplicates.
+- Refs: D-034, D-076, #921, #924, #2400, #2401, [development-model.md](../docs/operations/development-model.md),
   [review-axes.md](../docs/operations/review-axes.md).
