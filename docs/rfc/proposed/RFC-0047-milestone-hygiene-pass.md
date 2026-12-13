@@ -609,8 +609,8 @@ as `too_many_lines` (over 100 code lines) or `cognitive_complexity` (over 25), a
   `refactor` PRs; one concern per PR, no behaviour change in a `refactor` PR.
 - **Layer B filed:** refactor issues (preparatory ones into the milestone that needs them), `test` issues
   for missing levels.
-- **Accepted:** a candidate judged not worth changing, with its reason (e.g. two copies, below the Rule of
-  Three; a data table).
+- **Accepted:** a candidate judged not worth changing, with its reason (e.g. a short incidental likeness, not
+  duplicated knowledge; a data table).
 - **Review report, Hygiene section:**
   - the scope (new and changed code; the hotspots examined) and the exact commands and thresholds;
   - per step: candidates found = fixed + filed + accepted + false positive, with the smell name and whether
