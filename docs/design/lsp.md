@@ -279,7 +279,8 @@ through `child_env::apply_workspace` under the user's policy:
   Setting either key in the user or machine config, even to `[]`, acknowledges it.
 
 This narrows what a server is handed; it is not isolation. A server and the code it runs can still read
-the user's files. OS sandboxing is researched in #2042.
+the user's files. OS sandboxing is researched in #2042
+([spike report](../spikes/2042-lsp-sandbox.md)).
 
 ## Session integration + render
 
