@@ -534,6 +534,12 @@ and the next focus spawns as at startup.
     each, then the reader join.
   - Up to 2 s in the worst case: `reap::KILL_GRACE` for a process that survives SIGKILL's delivery.
   - That cost is paid once per restart and is the same `Drop` that `:untrust` pays today.
+  - *Amended 2026-12-13 (#1016, `SHUTDOWN_GRACE`):* stopping a live server now waits up to 500 ms for its
+    `shutdown` reply before `exit`, and up to 100 ms (`FLUSH_GRACE`) for the writer to put `exit` in the pipe.
+    A live server that ignores `shutdown` and `exit` costs about 800 ms (500 + 100 exit + 100 term + up to
+    100 reader join; 900 ms with its stdin full), and up to about 2.9 s with `reap::KILL_GRACE`. One that
+    answers costs its reply time plus at most about 300 ms. Servers stopped together (quit, `:untrust`)
+    share each bound, so N servers cost one, not N.
 - **No overlap across a restart:** no `pending`, `solicits` or `LspRequest` task entry of *K* survives the old
   client's drop (debug-asserted), and *K*'s old lanes are closed before its new lanes register.
 - **INV-TRUST-1:** no restart while untrusted, and no document outside the trusted roots is reopened. `:untrust`
@@ -598,7 +604,7 @@ one more `wake_ms` candidate. Nothing changes for a session without crashes.
 | A server that crashes on a given file crashes 5 times before it fails | about 21 s plus init times; one message at the start and one at the failure; then off until `:lsp restart` |
 | A periodic out-of-memory crash loops for the session | each crash is reported (a new run); R4 states the bound; a hard cap was rejected |
 | Diagnostics disappear at a crash | nvim and Eglot do the same; stale diagnostics from a dead server would mislead more |
-| A restart costs a re-index and a `Drop` of up to about 300 ms | bounded by the threshold and the decay |
+| A restart costs a re-index and a `Drop` of up to about 800 ms (about 300 ms plus its reply time for a server that answers `shutdown`; amended #1016) | bounded by the threshold and the decay |
 | An `initialize` error is now retired and retried | it was a dead server; retrying covers a transient cause and the threshold covers a permanent one |
 
 ## Rollback

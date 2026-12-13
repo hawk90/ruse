@@ -64,7 +64,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   them (the kill-switch), each via the pure `classify`, **replying to server→client requests** so the
   server never blocks, and returns diagnostics; `did_open`/`did_change`; stopping (`stop_all`, and `Drop` for a client not
   stopped yet) = `shutdown` to an initialized server, its reply awaited up to `SHUTDOWN_GRACE` (500 ms), then
-  `exit`, the end of the server's process group (`process.rs`), and a join of the reader thread bounded to
+  `exit`, written and the stdin closed (awaited up to the writer's `FLUSH_GRACE`, 100 ms, so the exit grace
+  starts with `exit` in the pipe), the end of the server's process group (`process.rs`), and a join of the reader thread bounded to
   100 ms (detached after that). Servers stopped together (quit, `:untrust`) share each bound, so N servers
   cost one, not N (#1016). nvim 0.13 does not wait at quit (`exit_timeout` defaults to `false`) and leaves a
   detached server to end on its own; ruse ends the group before it exits (#1923), so it waits up front,
@@ -245,8 +246,11 @@ leave that code running under a revoked grant; stopping the server is the only s
 trusted the workspace, the reading of INV-TRUST-1 adopted here. With no client left, a request path added
 later has no server to reach, whether or not it checks the gate. The cost is that the servers' state
 (indexes, caches) is lost and rebuilt on `:trust`; trust changes are rare and user-initiated. The teardown is
-synchronous and bounded as at quit (at most about 300 ms per server that ignores `exit`: the exit, `SIGTERM`
-and reader graces). A remote language server (F-017, through the agent) will need the revocation carried to
+synchronous and bounded as at quit, and every server stopped shares each bound (#1016): the shutdown
+grace (500 ms, spent only while a server has not answered `shutdown`), the flush grace (100 ms, spent only
+while a server's stdin is full), then the exit, `SIGTERM` and reader graces (100 ms each). A server that
+ignores both `shutdown` and `exit` costs about 800 ms (900 ms with its stdin full), whatever the number of
+servers; one that answers costs its reply time plus at most about 300 ms. A remote language server (F-017, through the agent) will need the revocation carried to
 the agent, which must stop the servers it started for the root.
 
 This gate is root-bound. The workspace *config* layer is additionally content-bound (D-062): the user-side
