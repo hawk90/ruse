@@ -1314,7 +1314,9 @@ mod tests {
     }
 
     /// Wait (a hang guard) for `c`'s writer thread to end, and check that every write succeeded: `exit`,
-    /// queued last, reached the server's stdin pipe. Load cannot fail this; it only delays it.
+    /// queued last, reached the server's stdin pipe. Bounded, not load-proof: `stop` has already killed the
+    /// group, so a writer thread not scheduled within about 300 ms of `close()` (the flush grace plus the exit
+    /// and term graces) meets EPIPE and fails this.
     #[cfg(unix)]
     fn assert_exit_written(c: &LspClient) {
         let until = Instant::now() + HANG_GUARD;
