@@ -2208,7 +2208,7 @@ related:
   1 to judge; three hold copies added in v0.2.14) and 14 false-positive pairs. It also found 35 clippy
   measurement-lint hits in 28 scope files, one split candidate with three signals (`lsp_coordinator.rs`:
   hotspot, size, bools), and test-level gaps (PTY tests ignored in the release profile for #2184 and #1018,
-  no oracle fixture for #2176, 12 of 27 library-code PRs tested at unit level only).
+  no oracle fixture for #2176, 13 of 27 library-code PRs tested at unit level only).
 - **Decision (proposed):**
   - **When and scope.** After the milestone's last feature PR and before its review report, over the non-test,
     non-generated `.rs` files the milestone's merged PRs changed and the issues it closed with library code.

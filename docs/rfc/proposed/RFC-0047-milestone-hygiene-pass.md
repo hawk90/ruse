@@ -126,6 +126,9 @@ dupfind crates/core/src apps/tui/src --block 80 > dup.txt
 nice cargo clippy -p ruse-tui -p ruse-core --lib --message-format=short -- -A clippy::all \
   -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::struct_excessive_bools \
   -W clippy::fn_params_excessive_bools -W clippy::too_many_arguments
+# 5. History: per commit since the previous review report, the files it changed (keep those in scope.txt);
+#    count commits per file (hotspots, with size_scan's non-test lines) and per file pair (change coupling).
+git log --name-only --format=@@%s 09f46ed3..927f8822
 ```
 
 **Scope.** 46 merged PRs in milestone v0.2.14, 65 closed issues. **126 files, 69,991 lines** (in-file
@@ -207,8 +210,9 @@ One run, `nice`, on a loaded machine (load average about 280): 1 min 28 s.
 
 ### 3. Change history: hotspots and change coupling (Tornhill)
 
-From `git log --name-only 09f46ed3..927f8822`, restricted to scope files; size is non-test lines from
-`tools/rusekit/arch/size_scan.py`. Seconds to compute.
+From `git log --name-only --format=@@%s 09f46ed3..927f8822` (49 commits), restricted to scope files: a
+file's count is the commits that list it, a pair's the commits that list both (every commit counted, however
+many files it touches). Size is non-test lines from `tools/rusekit/arch/size_scan.py`. Seconds to compute.
 
 | Hotspot (commits × non-test lines) | Commits | Lines |
 | --- | --- | --- |
@@ -220,11 +224,12 @@ From `git log --name-only 09f46ed3..927f8822`, restricted to scope files; size i
 
 | Change coupling (commits touching both) | Together | Of (each) |
 | --- | --- | --- |
-| `lsp_coordinator.rs` ↔ `lsp_coordinator/sync_poll.rs` | 12 | 17 / 13 |
-| `lsp_coordinator.rs` ↔ `lsp/client.rs` | 9 | 17 / 11 |
-| `sync_poll.rs` ↔ `lsp/client.rs` | 9 | 13 / 11 |
+| `lsp_coordinator.rs` ↔ `lsp_coordinator/sync_poll.rs` | 13 | 17 / 13 |
+| `lsp_coordinator.rs` ↔ `lsp/client.rs` | 10 | 17 / 11 |
+| `sync_poll.rs` ↔ `lsp/client.rs` | 10 | 13 / 11 |
 | `lsp_coordinator.rs` ↔ `lsp_coordinator/completion.rs` | 8 | 17 / 8 |
-| `lsp_coordinator.rs` ↔ `log.rs` | 7 | 17 / 10 |
+| `lsp_coordinator.rs` ↔ `log.rs` | 8 | 17 / 10 |
+| `sync_poll.rs` ↔ `log.rs` | 8 | 13 / 10 |
 
 - **Divergent Change signal:** `lsp_coordinator.rs` changed for 17 of the range's commits, for unrelated
   issues (supervision, cancellation, diagnostics, workspace folders, rename, completion). It is also over
@@ -267,10 +272,13 @@ milestone that changed library code is listed (27); docs, RFC, CI and bench-only
 | #2253 (#2360) | diagnostics stored while edits outpace the remap | ✓ | | | | | ✓ | 3 + bench |
 | #1017 (#2364) | snippet tabstops | ✓ | | ✓ | | ✓ | ✓ | 16 |
 | #1021 (#2369) | cancel superseded and wiped requests | ✓ | | | | | ✓ | 2 |
-| #2221 (#2370) | LSP pumps on their lane's Pump | ✓ | ✓ | | | | ✓ | 1 (+ thread registry check) |
+| #2221 (#2370) | LSP pumps on their lane's Pump | ✓ | | | | | ✓ | 1 (note 1) |
 | #1019 (#2384) | rename prompt, reference lines | ✓ | ✓ | ✓ | | | ✓ | 9 |
 | #2329 (#2385) | dependency sources on the running server | ✓ | | | | | ✓ | 17 |
 | #1018 (#2390) | completion docs panel, resolve wait | ✓ | | ✓ | | | **PTY partly ignored** | 10 |
+
+Note 1: #2370 also edits the headless `no_unregistered_threads.rs`, but only removes allowlist entries; no
+headless test exercises the pumps, so H is not ticked.
 
 Gaps seen by reading:
 
@@ -280,8 +288,8 @@ Gaps seen by reading:
   covered only by unit tests. #2341's `search_keys_near_the_end_read_no_whole_buffer` returns early in release.
 - **G2. #2176 has no oracle fixture.** The 11 expectations in `session_intercepts.rs` are hand-written. A
   failing pattern in `:s/zzz/x/` and `:g/zzz/` is not among them.
-- **G3. Unit-only LSP behaviours.** 12 of the 27 rows have only unit tests, 9 of them LSP: e.g. #1021 (2
-  tests), #2300, #2310, #2321, #2329, #2253. #1021 has no case with a request in flight when its server
+- **G3. Unit-only LSP behaviours.** 13 of the 27 rows have only unit tests, 10 of them LSP: e.g. #1021 (2
+  tests), #2300, #2310, #2321, #2329, #2253, #2370. #1021 has no case with a request in flight when its server
   restarts (#963).
 - **G4. The duplicates in §1 have uneven tests.** `crc32_update` (RJS0) and `crc32c` (RJ01) are each tested
   through their format only; merging them (D4) needs a known-answer test per polynomial first.
@@ -302,9 +310,19 @@ issues' files can, and so can per-PR runs on changed lines (#921's scope).
 
 ### 6. Cheap smell counts (scope, non-test lines)
 
-`static` items 17 in 10 files; `thread_local!` 2; `OnceLock`/`LazyLock` 13 in 6 files; `Cell`/`RefCell` 13 in
-11 files; `unimplemented!`/`todo!` 0; `#[allow(dead_code)]` 6 in 4 files. Counted with a line regex over
-`size_scan`'s non-test lines; each needs reading (most `OnceLock`s are tables built once, e.g. D2 and D4).
+One method for every row: the number of **lines** (not occurrences) matching a Python regex, over the lines
+`size_scan` does not mark as test code, in the 126 scope files.
+
+| Signal | Regex | Lines | Files |
+| --- | --- | --- | --- |
+| `static` items | `^\s*(pub(\([^)]*\))?\s+)?static\s` | 17 | 10 |
+| `thread_local!` | `thread_local!` | 2 | 2 |
+| `OnceLock` / `LazyLock` | `\b(OnceLock\|LazyLock)\b` | 13 | 6 |
+| `Cell` / `RefCell` | `\b(RefCell\|Cell)\b` | 21 | 13 |
+| `unimplemented!` / `todo!` | `\b(unimplemented\|todo)!` | 0 | 0 |
+| `#[allow(dead_code)]` | `allow\(dead_code\)` | 6 | 4 |
+
+Each needs reading (most `OnceLock`s are tables built once, e.g. D2 and D4).
 
 ### Not measured
 
