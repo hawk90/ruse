@@ -14,6 +14,7 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::Duration;
 use support::{Editor, Scratch};
 
 const ESC: &str = "\u{1b}";
@@ -105,7 +106,7 @@ fn a_snippet_item_tabs_through_its_placeholders() {
 /// [`start`] with the scripted server's `--auto` items (#1018), `lsp.completion.autotrigger` set to
 /// `autotrigger` in the user config, and the accept's wait for a resolve raised far past the server's
 /// reply delay, so a loaded machine cannot run it out.
-fn start_auto(text: &str, autotrigger: bool) -> (Scratch, Editor) {
+fn start_auto(text: &str, autotrigger: bool, server_args: &str) -> (Scratch, Editor) {
     let dir = Scratch::new();
     std::fs::create_dir_all(dir.path("home/ruse")).unwrap();
     let config = format!("lsp.completion.autotrigger = {autotrigger}\n");
@@ -116,7 +117,10 @@ fn start_auto(text: &str, autotrigger: bool) -> (Scratch, Editor) {
     let bin = dir.path("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let shim = bin.join("rust-analyzer");
-    let script = format!("#!/bin/sh\nexec python3 '{}' --auto\n", server.display());
+    let script = format!(
+        "#!/bin/sh\nexec python3 '{}' --auto {server_args}\n",
+        server.display()
+    );
     std::fs::write(&shim, script).unwrap();
     std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
     let root = std::fs::canonicalize(dir.path("")).unwrap();
@@ -131,14 +135,18 @@ fn start_auto(text: &str, autotrigger: bool) -> (Scratch, Editor) {
 /// #1018: with `lsp.completion.autotrigger`, typing the server's trigger character `.` opens the menu
 /// with an empty prefix, listing every item (nvim 0.13's `vim.lsp.completion` with `autotrigger`), the
 /// request saying `triggerKind` 2 with the character; the selected item's documentation shows beside it.
-/// Accepting `width` waits for its resolve, whose auto-import lands with the word.
+/// Accepting `width` waits for its resolve, whose auto-import lands with the word, and is painted as
+/// soon as the reply is in: the server answers the resolve 1 s after it is sent, and the screen shows the
+/// accept well within 2.5 s of a lone `<CR>`, with no other key or timer to wake the loop.
 #[test]
 fn a_trigger_character_opens_the_menu_with_the_items_documentation() {
-    let (dir, mut ed) = start_auto("\n", true);
+    let (dir, mut ed) = start_auto("\n", true, "--resolve-delay=1.0");
     // The trigger characters are known once the server answered `initialize`: a hover reply says so.
     type_until(&mut ed, "K", "contexts: []");
     type_until(&mut ed, "ifoo.", "DOCMARK: the width in cells");
-    type_until(&mut ed, "\r", "completed: width");
+    let mark = ed.mark();
+    ed.send(b"\r");
+    ed.wait_for_after_within(mark, "completed: width", Duration::from_millis(2500));
     type_until(&mut ed, ESC, "NORMAL");
     type_until(&mut ed, "K", r#""triggerCharacter": ".""#);
     assert_eq!(finish(&dir, ed), "use crate::width;\nfoo.width\n");
@@ -149,7 +157,7 @@ fn a_trigger_character_opens_the_menu_with_the_items_documentation() {
 /// the server saw one request, invoked (`triggerKind` 1).
 #[test]
 fn keys_typed_while_an_accept_waits_for_its_resolve_follow_it() {
-    let (dir, mut ed) = start_auto("\n", false);
+    let (dir, mut ed) = start_auto("\n", false, "");
     type_until(&mut ed, &format!("ix.wi{CTRL_X}{CTRL_O}"), "window");
     type_until(&mut ed, "\rX", "completed: width");
     type_until(&mut ed, ESC, "NORMAL");

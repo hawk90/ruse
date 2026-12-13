@@ -320,7 +320,8 @@ pub(super) fn paint_completion(
 /// `(top, left, width)`, its top border on the pum's. As nvim's `'completeopt'` `popup` info window: to
 /// the right of the menu when the text fits there or that side is the wider, else to its left; wrapped
 /// at the box's width (by cell, as nvim's info window wraps) and as tall as the text rows below `top`
-/// allow. Blank documentation, or no room beside the pum, shows nothing.
+/// allow. A tab or control character shows as a space. Blank documentation, or no room beside the pum,
+/// shows nothing.
 fn paint_docs(
     cur: &mut screen::Screen,
     doc: &str,
@@ -329,7 +330,19 @@ fn paint_docs(
     text_rows: u16,
 ) {
     use crossterm::style::Color;
-    let lines: Vec<&str> = doc.trim_end().lines().map(str::trim_end).collect();
+    // A tab or another control character shows as a space: the box has no tab stops, and `^I` would
+    // be noise in prose.
+    let lines: Vec<String> = doc
+        .trim_end()
+        .lines()
+        .map(|l| {
+            l.chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect();
     let want = lines.iter().map(|l| cells(l)).max().unwrap_or(0);
     if want == 0 {
         return;
@@ -553,7 +566,7 @@ mod tests {
             };
             let mut scr = screen::Screen::new(cols, text_rows);
             let mut items = completion(2);
-            items[0].documentation = Some("Docs line one\nlonger second line".to_string());
+            items[0].documentation = Some("Docs\tline one\nlonger second line".to_string());
             let top = Cell::new(0);
             let at = (0, ccol);
             paint_completion(

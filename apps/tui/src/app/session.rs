@@ -220,9 +220,6 @@ pub(crate) struct Session {
     fold_counts: crate::cache::Counters,
     /// The key half of a Vim-profile Alt chord, delivered on the next turn after its `<Esc>` (#896).
     meta_tail: Option<KeyEvent>,
-    /// The input read while an accept waited for its item's resolve (#1018), in order: it goes in once
-    /// the accept is done.
-    pub(super) held_input: std::collections::VecDeque<crossterm::event::Event>,
     /// Vim macros (D-055): `q{a-z}` records the raw keystroke stream into a register, `@{a-z}` replays it.
     /// The whole record/replay state machine lives in `keys::MacroState` (unit-tested end to end).
     macros: crate::keys::MacroState,
@@ -477,7 +474,6 @@ impl Session {
             fold_rev: HashMap::new(),
             fold_counts: crate::cache::Counters::default(),
             meta_tail: None,
-            held_input: std::collections::VecDeque::new(),
             macros: crate::keys::MacroState::new(),
             macro_undo: None,
             confirm: None,

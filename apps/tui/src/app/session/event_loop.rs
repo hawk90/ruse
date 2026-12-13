@@ -242,10 +242,15 @@ fn run_frames(
             // reads (#1142): a held pass reparses it here, as the headless key path does (#2184).
             s.refresh_focused_syntax(&frame);
         }
-        s.post_render(&frame);
+        let accepted = s.post_render(&frame);
         // The first frame is drawn: the config booted, so this start is no crash (`config::boot`).
         if let Some(b) = boot_armed.take() {
             b.clear();
+        }
+        // An accept held for its item's resolve finished after the paint (#1018): paint it and build a
+        // fresh frame before the input held meanwhile runs against the changed buffer.
+        if accepted {
+            continue;
         }
         #[cfg(debug_assertions)]
         crate::log::debug_panic_if_requested();
@@ -702,24 +707,23 @@ impl Session {
 /// key from the replay queue is `from_replay`.
 /// `None` when the event was no key (it is handled here) or the poll timed out.
 fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, bool)>> {
-    // An accept waiting for its item's resolve (#1018): the input read meanwhile is held, in order, and
-    // the loop runs a pass for each event (the resolve's reply wakes it), until the accept is done.
+    // An accept waiting for its item's resolve (#1018): the input read meanwhile is queued as read-ahead
+    // input, in order behind any already there, and the loop runs a pass for each event (the resolve's
+    // reply wakes it), until the accept is done.
     if s.lsp.accept_held() {
-        if let Some(ev) = wait_event(s)? {
-            if matches!(ev, Event::Key(_) | Event::Paste(_)) {
-                s.held_input.push_back(ev);
-            }
+        // A resize (or a scheduler wake, a self-sent SIGWINCH) needs no queueing: every pass reads the
+        // size afresh.
+        if let Some(ev) = wait_event(s)?.filter(|ev| !matches!(ev, Event::Resize(..))) {
+            crate::breakcheck::push(ev);
         }
         return Ok(None);
     }
     let key = match s.next_queued() {
         Some(queued) => queued,
         None => {
-            // Input read ahead while a long command polled for CTRL-C comes first, in order, then the
-            // input held while an accept waited (#1018).
+            // Input read ahead while a long command polled for CTRL-C, or while an accept waited for its
+            // item's resolve (#1018), comes first, in order.
             let ev = if let Some(ev) = crate::breakcheck::pop() {
-                ev
-            } else if let Some(ev) = s.held_input.pop_front() {
                 ev
             } else {
                 match wait_event(s)? {

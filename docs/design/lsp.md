@@ -901,16 +901,27 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
     Emacs profile: not affected (no completion entry point there).
   - **Accept waits for resolve.** nvim resolves at `CompleteDone` when the item carries no
     `additionalTextEdits` and applies the reply's edits whenever it arrives, as a separate change after
-    any keys typed meanwhile, with no freshness check. ruse instead holds the accept: `<CR>`/`<Tab>` on an
-    item that carries `data`, is unresolved, and whose resolve is in flight or about to be sent this pass
-    (`resolve_due`) sets `AutoState::held` to now + 500 ms (`RESOLVE_WAIT`; a debug build reads
-    `RUSE_DEBUG_RESOLVE_WAIT_MS`), cancels a refilter request in flight (#1021) and sends none. While held, the event loop reads input
-    into `Session::held_input` instead of handling it and runs a pass per event; `post_render` finishes
-    the accept (`finish_held_accept`) once the item is resolved (an `Exact`-fresh reply, the buffer
-    unchanged since the keys are held), its resolve can no longer come (error, dropped, server gone), or
-    the wait ran out, which accepts the item as it stands. The held input then goes in, in order. The
-    word and the resolved edits are one transaction, so one undo step. A key that reaches the pum while
-    held (a headless run, which feeds keys without the event loop) finishes the accept first.
+    any keys typed meanwhile, with no freshness check. ruse instead holds the accept. `<CR>`/`<Tab>` on
+    an item that carries `data` and is unresolved first makes sure a resolve is out at the current
+    revision: one in flight from an older revision (a key was typed after it went out) would fail the
+    `Exact` check, so, like one never sent or one that failed, it is asked again (`pending_resolve`, sent
+    by the next pass at the revision the hold freezes), as nvim resolves at accept. While that resolve is
+    in flight or about to be sent (`resolve_due`), the accept sets `AutoState::held` to now + 500 ms
+    (`RESOLVE_WAIT`; a debug build reads `RUSE_DEBUG_RESOLVE_WAIT_MS`), cancels a refilter request in
+    flight (#1021) and sends none. While held, the event loop queues each event it reads (a resize
+    aside) as read-ahead input (`breakcheck::push`), the one FIFO the CTRL-C check, the recovery prompt
+    and the ingest's input check (#2237) already share, instead of handling it, and runs a pass per
+    event. `post_render` finishes the accept (`finish_held_accept`) once the item is resolved (an
+    `Exact`-fresh reply, the buffer unchanged since the keys are held), its resolve can no longer come
+    (error, dropped, server gone), or the wait ran out, which accepts the item as it stands; if what ran
+    before it in that pass (a goto, a server edit) left Insert mode or the buffer, the pum closes
+    instead. A finished accept makes the loop run another pass before it reads a key, so the accept is
+    painted at once and the queued input runs against a fresh frame (#1018 review), then goes in, in
+    order. The word and the resolved edits are one transaction, so one undo step. A key that reaches the
+    pum while held (a headless run, which feeds keys without the event loop) finishes the accept first.
+  - **Replace mode.** nvim's `autotrigger` runs on `InsertCharPre`, which Replace mode fires too; ruse
+    arms a trigger in Insert mode only, since its pum lives in Insert mode alone (a reply outside Insert
+    is dropped, #1921). A deviation, not yet worth a Replace-mode pum.
   - **Not done here** (proposals): running a completion item's `command` (nvim's `exec_cmd` after the
     edits, the only route to a cross-file edit, which would then follow the server edit scope below; it
     needs `executeCommandProvider.commands` checked, rust-analyzer's are client-side

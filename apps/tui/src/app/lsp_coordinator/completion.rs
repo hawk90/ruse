@@ -274,6 +274,14 @@ impl LspCoordinator {
             return true;
         }
         if matches!(key.code, KeyCode::Enter | KeyCode::Tab) {
+            let sel = menu.selected;
+            let rev = ws.focused().doc.revision();
+            if self.unresolved(sel) && !self.resolve_in_flight(sel, Some(rev)) {
+                // Its resolve was never sent, failed, or was sent at an older revision, so its reply would
+                // not be taken: resolve it at the revision the accept is held at, as nvim resolves at
+                // accept (`on_complete_done`).
+                self.pending_resolve = Some(sel);
+            }
             if self.resolve_due() {
                 // Its resolve may carry `additionalTextEdits` (an auto-import): wait for it, a bounded
                 // time, with a refilter in flight cancelled (#1021) and none sent. The session holds the
@@ -317,23 +325,30 @@ impl LspCoordinator {
     /// Whether accepting the selected item must wait for its resolve (#1018): it is resolvable (carries
     /// `data`) and not resolved yet, and its resolve is in flight or about to be sent this pass.
     fn resolve_due(&self) -> bool {
-        let Some(menu) = &self.completion else {
+        let Some(sel) = self.completion.as_ref().map(|m| m.selected) else {
             return false;
         };
-        let sel = menu.selected;
-        let unresolved = menu
-            .items
-            .get(sel)
-            .is_some_and(|it| !it.resolved && lsp::protocol::has_resolve_data(it));
-        unresolved && (self.pending_resolve == Some(sel) || self.resolve_in_flight(sel))
+        self.unresolved(sel)
+            && (self.pending_resolve == Some(sel) || self.resolve_in_flight(sel, None))
     }
 
-    /// Whether the latest resolve request, for pum item `idx`, still awaits its reply.
-    fn resolve_in_flight(&self, idx: usize) -> bool {
+    /// Whether pum item `idx` is resolvable (carries `data`) and not resolved yet.
+    fn unresolved(&self, idx: usize) -> bool {
+        self.completion
+            .as_ref()
+            .and_then(|m| m.items.get(idx))
+            .is_some_and(|it| !it.resolved && lsp::protocol::has_resolve_data(it))
+    }
+
+    /// Whether the latest resolve request, for pum item `idx`, still awaits its reply; with `at`, only one
+    /// sent at that revision, whose reply the freshness rule takes while the buffer stays there.
+    fn resolve_in_flight(&self, idx: usize, at: Option<Revision>) -> bool {
         self.resolve_req.is_some_and(|rid| {
-            self.pending
-                .iter()
-                .any(|((_, r), p)| *r == rid && matches!(p.kind, LspKind::Resolve(i) if i == idx))
+            self.pending.iter().any(|((_, r), p)| {
+                *r == rid
+                    && matches!(p.kind, LspKind::Resolve(i) if i == idx)
+                    && at.is_none_or(|rev| p.base == rev)
+            })
         })
     }
 
@@ -363,6 +378,12 @@ impl LspCoordinator {
         };
         if !(force || now >= deadline || !self.resolve_due()) {
             return false;
+        }
+        // What ran before it this pass (a goto, a server edit) left Insert mode or the buffer: the item
+        // has nothing to replace there.
+        if Self::insert_doc(ws) != self.completion_doc {
+            self.close_completion();
+            return true;
         }
         self.accept_selected(ws, status, rec);
         true
@@ -619,7 +640,7 @@ mod tests {
     use crate::app::lsp_coordinator::Pending;
     use crate::app::messages::Status;
     use crossterm::event::{KeyCode, KeyEvent};
-    use ruse_core::{BytePos, Freshness, Revision, Workspace};
+    use ruse_core::{BytePos, Freshness, Workspace};
     use serde_json::json;
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
@@ -666,11 +687,17 @@ mod tests {
             selected: 0,
             top: std::cell::Cell::new(0),
         });
+        c.completion_doc = Some(ws.focused_buffer());
+        in_flight(c, ws, rid);
+    }
+
+    /// A resolve `rid` for pum item 0, sent at the buffer's current revision, awaiting its reply.
+    fn in_flight(c: &mut LspCoordinator, ws: &Workspace, rid: i64) {
         c.resolve_req = Some(rid);
         let pending = Pending {
             kind: LspKind::Resolve(0),
             doc: ws.focused_buffer(),
-            base: Revision::ZERO,
+            base: ws.focused().doc.revision(),
             seq: 1,
             deadline: None,
         };
@@ -725,13 +752,28 @@ mod tests {
         assert!(c.finish_held_accept(late, false, &mut ws, &mut status, &mut rec));
         assert_eq!(text(&ws), "Hash");
 
-        // The resolve failed (its pending entry went): no wait at all.
+        // The resolve failed (its pending entry went): it is asked again at accept; one that cannot be
+        // sent (the pass takes `pending_resolve` and sends nothing) lets the accept go ahead at once.
         let (mut ws, mut c) = insert_at_end("Ha");
         resolvable(&mut c, &ws, 7);
         c.pending.clear();
         assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
-        assert!(!c.accept_held());
+        assert!(c.accept_held() && c.pending_resolve == Some(0));
+        c.pending_resolve = None;
+        assert!(c.finish_held_accept(Instant::now(), false, &mut ws, &mut status, &mut rec));
         assert_eq!(text(&ws), "Hash");
+
+        // Insert mode left before the accept finishes (a goto or server edit ran first this pass).
+        let (mut ws, mut c) = insert_at_end("Ha");
+        resolvable(&mut c, &ws, 7);
+        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        ws.apply(&ruse_core::Command::EnterNormal);
+        assert!(c.finish_held_accept(Instant::now(), true, &mut ws, &mut status, &mut rec));
+        assert_eq!(
+            text(&ws),
+            "Ha",
+            "left Insert meanwhile: the pum closes, nothing is accepted"
+        );
 
         // A resolve about to be sent this pass (the selection just moved) is waited for too; a key that
         // arrives anyway (a headless run) finishes the accept first.
@@ -743,6 +785,37 @@ mod tests {
         assert!(c.accept_held());
         assert!(c.finish_held_accept(Instant::now(), true, &mut ws, &mut status, &mut rec));
         assert_eq!(text(&ws), "Hash");
+    }
+
+    /// #1018 (review): a key typed after the selected item's resolve went out moves the buffer past that
+    /// resolve's revision, so its reply will not be taken; `<CR>` resolves it again at the revision the
+    /// accept is held at, and the import of that reply lands with the word.
+    #[test]
+    fn an_accept_after_a_typed_key_resolves_again_and_keeps_the_import() {
+        let import = json!({"additionalTextEdits": [{"newText": "use x::Hash;\n",
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}}]});
+        let (mut ws, mut c) = insert_at_end("H");
+        resolvable(&mut c, &ws, 7); // sent at R
+        let (mut recorded, mut status) = (Vec::new(), Status::default());
+        let mut rec = |ws: &mut Workspace, ex| run_ex(ex, ws, &mut recorded);
+        let edit = vec![(BytePos(1), BytePos(1), "a".to_string())];
+        assert!(super::apply_lsp_edits(&mut ws, &mut rec, edit)); // a key: R+1
+        ws.place_focused_cursor(BytePos(2));
+        let enter = KeyEvent::from(KeyCode::Enter);
+        assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
+        assert!(c.accept_held());
+        assert_eq!(c.pending_resolve, Some(0), "resolved again at R+1");
+        // The pass sends it (at R+1); the old reply, at R, would be Behind and is superseded anyway.
+        c.pending_resolve = None;
+        c.pending.clear();
+        in_flight(&mut c, &ws, 8);
+        c.ingest_resolve(7, Freshness::Behind, 0, &import);
+        let now = Instant::now();
+        assert!(!c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
+        c.pending.clear();
+        c.ingest_resolve(8, Freshness::Current, 0, &import);
+        assert!(c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
+        assert_eq!(text(&ws), "use x::Hash;\nHash");
     }
 
     /// #1018: a refilter reply that arrives while an accept waits is discarded, so the item accepted is

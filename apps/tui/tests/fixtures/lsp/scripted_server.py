@@ -36,8 +36,8 @@ Faults for the hang and crash tests (#1316), each timed by the client's own mess
 
 With `--auto` (#1018), the server declares the trigger character `.` and a resolve provider; `width`
 carries the documentation `DOC_WIDTH` and resolve `data`, and its `completionItem/resolve` is answered
-after `RESOLVE_DELAY` seconds with the auto-import `IMPORT` as an additional text edit (the client is
-expected to wait for it at accept). Every completion request is then answered at once, and each one's
+after `RESOLVE_DELAY` seconds (`--resolve-delay=S` sets another) with the auto-import `IMPORT` as an
+additional text edit (the client is expected to wait for it at accept). Every completion request is then answered at once, and each one's
 `context` is recorded: a hover answers with them all (`contexts: [...]`) instead of `HOVERMARK`.
 
 Standard library only. Exits when stdin closes or on `exit`.
@@ -55,7 +55,7 @@ CHUNK = 1024 * 1024
 ITEMS = {"isIncomplete": False, "items": [{"label": "width"}, {"label": "window"}]}
 DOC_WIDTH = "DOCMARK: the width in cells"
 IMPORT = "use crate::width;\n"
-RESOLVE_DELAY = 0.3
+RESOLVE_DELAY = 2.0
 AUTO_ITEMS = {
     "isIncomplete": False,
     "items": [
@@ -171,6 +171,10 @@ def hang():
 def main():
     defer_first = "--defer-first" in sys.argv[1:]
     auto = "--auto" in sys.argv[1:]
+    delay = RESOLVE_DELAY
+    for arg in sys.argv[1:]:
+        if arg.startswith("--resolve-delay="):
+            delay = float(arg.split("=", 1)[1])
     items = SNIPPET_ITEMS if "--snippet" in sys.argv[1:] else ITEMS
     ready_file = option("--ready-file")
     fault = option("--fault")
@@ -217,7 +221,7 @@ def main():
             if ready_file:
                 open(ready_file, "w").close()
         elif method == "completionItem/resolve":
-            time.sleep(RESOLVE_DELAY)
+            time.sleep(delay)
             edit = {
                 "range": {
                     "start": {"line": 0, "character": 0},
