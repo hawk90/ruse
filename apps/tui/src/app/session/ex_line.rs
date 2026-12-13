@@ -493,6 +493,7 @@ impl Session {
             | Ex::LineNumber(..)) => self.ex_show(ex, frame),
             ex @ (Ex::Format
             | Ex::Rename(..)
+            | Ex::RenamePrompt
             | Ex::References
             | Ex::CodeAction
             | Ex::LspRestart(..)
@@ -645,6 +646,7 @@ impl Session {
             },
             lsp,
             sched,
+            engine,
             ..
         } = self;
         let snapshot = frame.doc.bytes();
@@ -657,6 +659,19 @@ impl Session {
                     lsp.follow_diagnostics(ws);
                 }
                 lsp.on_ex(&ex, ws, files, snapshot, status);
+            }
+            // `:rename` with no name (#1019): ask for it as nvim's `vim.lsp.buf.rename()` does, on an
+            // `input()` prompt with the `<cword>` as the default; the answer comes back as
+            // `Feed::InputDone`.
+            Ex::RenamePrompt => {
+                if lsp.can_rename(ws, files, status) {
+                    let word = ws.cword_under_cursor().unwrap_or_default();
+                    let target = crate::input::InputTarget::LspRename {
+                        doc: ws.focused_buffer(),
+                        cursor: ws.focused().view.cursor().0,
+                    };
+                    engine.open_input("New Name: ", &word, target);
+                }
             }
             // `:lsp restart [key]` (RFC-0046 R8): the kind is spawned again on the next pass.
             Ex::LspRestart(key) => lsp.restart_cmd(key.as_deref(), ws, files, status, sched),

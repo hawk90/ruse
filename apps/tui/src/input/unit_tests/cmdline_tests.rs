@@ -548,3 +548,90 @@ fn search_ctrl_r_equals_keeps_the_operator_through_esc() {
         Feed::Cmd(Command::Search { op: SearchOp::Delete, ref pattern, .. }) if pattern == "3"
     ));
 }
+
+/// #1019: an `input()` prompt (`:rename`'s `New Name: `) shows its prompt text, starts with the default
+/// and the caret after it, edits like any command line, and gives its answer on `<CR>`. As nvim's
+/// `input()` (v0.13.0, `--clean --headless`: `input('New Name: ', 'foo')` fed `<BS>`x4 `x<CR>` gives
+/// `x`), `<BS>` on an empty answer does not abandon it; `<Esc>` does, giving nothing.
+const RENAME: InputTarget = InputTarget::LspRename {
+    doc: ruse_core::DocumentId::FIRST,
+    cursor: 0,
+};
+
+#[test]
+fn an_input_prompt_edits_its_default_and_gives_the_answer() {
+    let mut e = InputEngine::new();
+    e.open_input("New Name: ", "foo", RENAME);
+    assert_eq!(e.cmdline(), Some(('@', "foo", 3)));
+    assert_eq!(e.cmdline_prompt(), Some("New Name: "));
+    for _ in 0..4 {
+        assert_eq!(
+            e.feed(special(KeyCode::Backspace), Mode::Normal),
+            Feed::Pending
+        );
+    }
+    assert_eq!(e.cmdline(), Some(('@', "", 0)), "still open when empty");
+    e.feed(k('x'), Mode::Normal);
+    // No history to recall: `<Up>` leaves the answer alone.
+    e.feed(special(KeyCode::Up), Mode::Normal);
+    assert_eq!(
+        e.feed(enter(), Mode::Normal),
+        Feed::InputDone(RENAME, "x".into())
+    );
+    assert_eq!(e.cmdline(), None);
+
+    e.open_input("New Name: ", "foo", RENAME);
+    assert_eq!(e.feed(esc(), Mode::Normal), Feed::Ignored);
+    assert_eq!(e.cmdline(), None, "<Esc> drops the prompt");
+    // The ordinary line's prompt is its glyph.
+    e.feed(k(':'), Mode::Normal);
+    assert_eq!(e.cmdline_prompt(), Some(":"));
+}
+
+/// #1019: `<Tab>` and `CTRL-I` at an `input()` prompt type a tab, as nvim v0.13.0's `input()` does
+/// (`a<Tab>b<C-i>c<CR>` gives `a\tb\tc`): there is no completion there.
+#[test]
+fn tab_at_an_input_prompt_types_a_tab() {
+    let mut e = InputEngine::new();
+    e.open_input("New Name: ", "", RENAME);
+    e.feed(k('a'), Mode::Normal);
+    e.feed(special(KeyCode::Tab), Mode::Normal);
+    e.feed(k('b'), Mode::Normal);
+    e.feed(ctrl('i'), Mode::Normal);
+    e.feed(k('c'), Mode::Normal);
+    assert_eq!(
+        e.feed(enter(), Mode::Normal),
+        Feed::InputDone(RENAME, "a\tb\tc".into())
+    );
+}
+
+/// #1019: a bare `:rename` run from `gQ` Ex mode opens the prompt over the Ex line, which is back once
+/// the prompt is answered or abandoned: Ex mode does not end.
+#[test]
+fn an_input_prompt_from_ex_mode_gives_the_ex_line_back() {
+    let mut e = InputEngine::new();
+    e.feed(k('g'), Mode::Normal);
+    e.feed(k('Q'), Mode::Normal);
+    for c in "rename".chars() {
+        e.feed(k(c), Mode::Normal);
+    }
+    assert_eq!(
+        e.feed(enter(), Mode::Normal),
+        Feed::ExecuteEx("rename".into())
+    );
+    // The session answers `Ex::RenamePrompt` by opening the prompt.
+    e.open_input("New Name: ", "foo", RENAME);
+    assert_eq!(e.cmdline_prompt(), Some("New Name: "));
+    assert_eq!(
+        e.feed(enter(), Mode::Normal),
+        Feed::InputDone(RENAME, "foo".into())
+    );
+    assert_eq!(e.cmdline(), Some((':', "", 0)), "the Ex line is back");
+    e.open_input("New Name: ", "foo", RENAME);
+    assert_eq!(e.feed(esc(), Mode::Normal), Feed::Pending);
+    assert_eq!(e.cmdline(), Some((':', "", 0)), "and after <Esc> too");
+    // Still Ex mode: a line runs and the line stays open.
+    e.feed(k('p'), Mode::Normal);
+    assert_eq!(e.feed(enter(), Mode::Normal), Feed::ExecuteEx("p".into()));
+    assert!(e.cmdline().is_some());
+}

@@ -315,7 +315,7 @@ pub(super) fn paint_completion(
 pub(super) fn paint_cmd_menus(
     cur: &mut screen::Screen,
     cmd_menu: &CmdMenu<'_>,
-    cmd_line: Option<(char, &str, Option<usize>)>,
+    cmd_line: Option<(&str, &str, Option<usize>)>,
     (cols, text_rows): (u16, u16),
     uhex: bool,
 ) {
@@ -330,10 +330,11 @@ pub(super) fn paint_cmd_menus(
         }
     }
     if let Some((entries, selected, col, kept_top)) = &cmd_menu.pum {
-        // The entries align with the completed word's text, one cell right of the prompt glyph.
-        let text_col = cmd_line.map_or(0, |(_, text, _)| {
+        // The entries align with the completed word's text, right of the prompt.
+        let text_col = cmd_line.map_or(0, |(prompt, text, _)| {
             let head: String = text.chars().take(*col).collect();
-            crate::input::display_with_caret(&head, usize::MAX, uhex).1 + 1
+            crate::input::display_with_caret(&head, usize::MAX, uhex).1
+                + crate::ui::message::width(prompt)
         });
         paint_cmd_pum(
             cur,

@@ -120,7 +120,7 @@ pub(super) fn terminal_caret(
         return Caret::At(rows.saturating_sub(1), col);
     }
     if let Some(caret_col) = cmd_caret {
-        let ccol = (u16::try_from(caret_col + 1).unwrap_or(u16::MAX)).min(cols.saturating_sub(1));
+        let ccol = (u16::try_from(caret_col).unwrap_or(u16::MAX)).min(cols.saturating_sub(1));
         // The command line's row: over the bar at `'cmdheight'` 0, else the first message row.
         return Caret::At(cmd_row, ccol);
     }

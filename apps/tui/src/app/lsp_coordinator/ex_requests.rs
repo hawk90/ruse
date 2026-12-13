@@ -99,6 +99,17 @@ impl LspCoordinator {
         true
     }
 
+    /// `:rename` with no name (#1019): whether the name may be asked for, that is whether the focused
+    /// buffer has a live server. Otherwise the reason goes on `status`, as `:rename {new}` reports it, and
+    /// no prompt opens: nvim's `vim.lsp.buf.rename()` asks only when a client can rename.
+    pub(crate) fn can_rename(&self, ws: &Workspace, files: &Files, status: &mut Status) -> bool {
+        if self.focused_server(ws, files).is_some() {
+            return true;
+        }
+        status.warn(self.refusal(ws, files).0.to_string());
+        false
+    }
+
     /// Send a request the user made; when it was not sent (its server exited or stopped reading its
     /// input, #2248), say why on `status` instead of nothing (#773). Whether it was sent.
     pub(super) fn send_or_report(

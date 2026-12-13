@@ -94,6 +94,9 @@ pub enum Feed {
     /// result into the open command line with [`InputEngine::cmdline_splice`], or reports the error `"=`
     /// reports ([`ruse_core::ExprError::message`]). The command line stays open.
     CmdlineInsertExpr(String),
+    /// `<CR>` at an `input()` prompt ([`InputEngine::open_input`], #1019): the answer typed, for `target`.
+    /// The prompt is closed. An empty answer is handed over too; the frontend decides what it means.
+    InputDone(InputTarget, String),
     /// A command-line completion key with no wildmenu open (`:help cmdline-completion`): `<Tab>`,
     /// `<S-Tab>`, `c_CTRL-D`, `c_CTRL-L` or `c_CTRL-A`. Completion needs buffer names, the current file and
     /// option values the engine does not have, so the frontend answers with
@@ -786,7 +789,8 @@ mod feed_insert;
 mod feed_normal;
 mod history;
 pub use cmdline::display_with_caret;
-use cmdline::{CmdLine, ExprTarget};
+pub use cmdline::InputTarget;
+use cmdline::{CmdLine, ExprTarget, InputPrompt};
 use cmdwin::CmdWin;
 use history::CmdHistory;
 
