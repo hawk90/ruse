@@ -217,7 +217,9 @@ freshness rules (#1927, #2256) apply to its text entries.
 The planner walks the changes in order over a **virtual view**: the disk as stat-ed now and the open buffers
 (path, modified, whether the file exists on disk), plus an overlay of what earlier changes in the same edit
 create, move or remove **and which buffers they dirty**: a text change marks its path's buffer modified in the
-overlay, so a later delete or overwrite of that path declines. It runs over a probe (`exists`, `is_dir`,
+overlay, so a later delete or overwrite of that path declines. A rename carries each moved buffer's state
+(modified or not) to its new path in the overlay, so a rename followed by a delete of the new path declines when
+the buffer is modified. It runs over a probe (`exists`, `is_dir`,
 `is_symlink`, `same_file`, `canonicalize`, `list_dir` with a cap), as `lsp/roots.rs` does, so tests fake the
 tree and a remote agent can run it where the files are (R11). Any failure declines the whole edit: nothing is
 created, moved, removed or edited; the reply is `{applied: false, failureReason}` naming the change's index,
@@ -279,10 +281,14 @@ After the preflight (and the confirmation, R6), the changes run in order on the 
 `apply_pending` where text edits run today. The prompt and a running server separate preflight from execution,
 so **each change's path checks (R3.1-R3.5) and its buffer checks run again on the live disk immediately before
 its syscall**, and a failure there stops the run as an I/O failure does. The syscalls do not follow a symbolic
-link at any component (on Unix, through the existing `libc` dependency): from the canonical trusted root, each
+link at any component (on Unix, through the existing `libc` dependency). Each canonical trusted root a change
+needs is opened once per edit (`open(O_DIRECTORY)`, after its own re-canonicalization still matches) and the
+descriptor is held until the edit ends; from it, each
 directory component is opened with `openat(O_DIRECTORY | O_NOFOLLOW)` (`mkdirat` for a missing one), and the
 change acts relative to the held parent descriptor (`openat(O_CREAT | O_EXCL | O_NOFOLLOW)`, `renameat`,
-`unlinkat`; a recursive delete walks with the same calls, bounded by `DIR_DELETE_CAP`). A directory swapped for
+`unlinkat`; a recursive delete opens each subdirectory with `openat(O_DIRECTORY | O_NOFOLLOW)`, lists it with
+`fdopendir` on that held descriptor, removes files with `unlinkat` and emptied subdirectories with
+`unlinkat(AT_REMOVEDIR)`, bounded by `DIR_DELETE_CAP`). A directory swapped for
 a link after the check then fails with `ELOOP`/`ENOTDIR` instead of leading outside the root. Off Unix the
 re-check runs just before a path-based call, and the window between them remains (a residual race, stated).
 `create_dir_all`, `std::fs::rename` and `remove_dir_all` on a full path are not used, as they follow
@@ -474,6 +480,9 @@ proposed until a user asks, because the root check and the prompt already bound 
 - Stricter than both oracles: an edit that nvim would apply partly is declined whole. A server that sends a
   rename onto an existing file without an option is refused where nvim skips silently.
 - No rollback: a mid-way I/O failure needs the user's hand, as in nvim and Eglot.
+- **Spec deviation:** the reply sends `failedChange` while `failureHandling` is not advertised (Q1). LSP 3.17
+  says the field "is only available if the client signals a failureHandling strategy". It is optional, so a
+  server that does not expect it ignores it; ruse sends it so the index reaches the server's log.
 - One prompt for destructive changes is one more interaction than nvim, fewer than Eglot's default.
 
 ## Re-evaluation conditions
