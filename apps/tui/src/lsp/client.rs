@@ -77,6 +77,8 @@ pub struct LspClient {
     became_ready: bool,
     /// The sync counters (`:checkhealth`).
     pub(crate) stats: SyncStats,
+    /// [`stop_all`] (or the drop) stopped the server: the drop has nothing left to do.
+    stopped: bool,
 }
 
 /// A notification held until `initialize` is answered: a deferred text (a `didOpen` or a full `didChange`),
@@ -202,6 +204,7 @@ impl LspClient {
             triggers: Vec::new(),
             became_ready: false,
             stats: SyncStats::default(),
+            stopped: false,
         };
         client.init_id = client.next_id;
         let params = initialize_params(root_uri, client.folders.as_deref());
@@ -891,38 +894,140 @@ fn server_pid(child: &Child) -> libc::pid_t {
     libc::pid_t::try_from(child.id()).unwrap_or(-1)
 }
 
-impl Drop for LspClient {
-    fn drop(&mut self) {
-        // Best-effort graceful shutdown, then a bounded end of the server and its group, then a bounded join
-        // of the reader thread. The two messages are only queued (#1930): a server that stopped reading
-        // cannot block this. Closing the queue closes the server's stdin once they are written (#1923); a
-        // write still blocked fails when the server is killed, which ends the writer thread.
-        let id = self.next_id;
-        self.send(&json!({"jsonrpc":"2.0","id":id,"method":"shutdown"}));
-        self.send(&json!({"jsonrpc":"2.0","method":"exit"}));
-        self.writer.close();
-        #[cfg(unix)]
-        super::process::end(server_pid(&self.child));
-        #[cfg(not(unix))]
-        {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-        if !self.exited && !self.end_logged {
-            crate::log::lsp_stopped(&self.server);
+/// How long stopping waits for the servers' replies to `shutdown` before it sends `exit` anyway (#1016): one
+/// bound shared by every server stopped together. A server that answers at once costs none of it.
+///
+/// nvim 0.13 (`vim.lsp`, `exit_timeout`, default `false`) does not wait at quit: it sends `shutdown` and
+/// exits, and a server in its own process group (`detached`, the default) runs on until it ends by itself.
+/// Ruse ends each server's group before it exits (#1923), so it gives the server its time up front instead,
+/// bounded: half a second lets a server finish what it writes on `shutdown` (nvim warns that forcing a stop
+/// then can corrupt a server's index files) and stays short for a key that quits.
+pub(crate) const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
+
+/// Stop `clients` together (#1016): ask each `shutdown`, wait for the replies within one shared
+/// [`SHUTDOWN_GRACE`], then send each `exit` and end every server's group together (`process::end_all`),
+/// so N servers cost one of each grace, not N. Dropping a stopped client does nothing more.
+pub fn stop_all(clients: impl IntoIterator<Item = LspClient>) {
+    let mut clients: Vec<LspClient> = clients.into_iter().collect();
+    let mut each: Vec<&mut LspClient> = clients.iter_mut().collect();
+    stop(&mut each, SHUTDOWN_GRACE);
+}
+
+/// [`stop_all`] on borrowed clients, waiting up to `grace` for the `shutdown` replies. A client already
+/// stopped is skipped.
+///
+/// - `shutdown` goes only to a server that answered `initialize` and has not ended (nvim's rule); one not
+///   yet initialized is sent `exit` alone, which the protocol lets a server take before `initialize`.
+/// - `exit` follows the reply (a result or an error), the server's end, or the end of `grace`. nvim sends
+///   no `exit` after an error reply or its bound and goes straight to the force-stop; ruse sends it anyway,
+///   and the group's teardown bounds what follows.
+/// - The messages are only queued (#1930): a server that stopped reading cannot block this. Closing each
+///   queue closes the server's stdin once they are written (#1923); a write still blocked fails when the
+///   server is killed, which ends the writer thread.
+fn stop(clients: &mut [&mut LspClient], grace: Duration) {
+    let mut clients: Vec<&mut LspClient> = clients
+        .iter_mut()
+        .filter(|c| !c.stopped)
+        .map(|c| &mut **c)
+        .collect();
+    let report: Vec<bool> = clients.iter().map(|c| !c.exited && !c.end_logged).collect();
+    let asked: Vec<Option<i64>> = clients.iter_mut().map(|c| c.ask_shutdown()).collect();
+    await_shutdown(&mut clients, asked, Instant::now() + grace);
+    for c in &mut clients {
+        c.send(&json!({"jsonrpc":"2.0","method":"exit"}));
+        c.writer.close();
+        c.stopped = true;
+    }
+    #[cfg(unix)]
+    super::process::end_all(
+        &clients
+            .iter()
+            .map(|c| server_pid(&c.child))
+            .collect::<Vec<_>>(),
+    );
+    #[cfg(not(unix))]
+    for c in &mut clients {
+        let _ = c.child.kill();
+        let _ = c.child.wait();
+    }
+    for (c, report) in clients.iter().zip(report) {
+        if report {
+            crate::log::lsp_stopped(&c.server);
         }
         // A reader blocked on a full ingest lane waits on the lane, not on the pipe, so ending the server
         // does not end it: close the lane first, so its send fails and it returns (RFC-0038 B4).
-        self.rx.close();
-        if let Some(h) = self.reader.take() {
-            let deadline = Instant::now() + READER_GRACE;
-            while !h.is_finished() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(2));
+        c.rx.close();
+    }
+    join_readers(&mut clients);
+}
+
+/// Wait until `deadline` for each client's reply to its `shutdown` request (`asked`, `None` where none was
+/// sent), ending early once every one has replied or ended.
+fn await_shutdown(clients: &mut [&mut LspClient], mut asked: Vec<Option<i64>>, deadline: Instant) {
+    loop {
+        for (c, id) in clients.iter_mut().zip(asked.iter_mut()) {
+            if id.is_some_and(|id| c.shutdown_settled(id)) {
+                *id = None;
             }
-            if h.is_finished() {
-                let _ = h.join();
-            } // else detached: it ends when the last holder of the server's stdout closes it
         }
+        if asked.iter().all(Option::is_none) || Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Join the stopped clients' reader threads within one shared [`READER_GRACE`]; a reader still running
+/// then is detached: it ends when the last holder of the server's stdout closes it.
+fn join_readers(clients: &mut [&mut LspClient]) {
+    let deadline = Instant::now() + READER_GRACE;
+    for c in clients {
+        let Some(h) = c.reader.take() else { continue };
+        while !h.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if h.is_finished() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl LspClient {
+    /// Send `shutdown` to a server that answered `initialize` and still runs; its request id, or `None`
+    /// when none was sent.
+    fn ask_shutdown(&mut self) -> Option<i64> {
+        if !self.ready || self.ended() {
+            return None;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({"jsonrpc":"2.0","id":id,"method":"shutdown"}))
+            .then_some(id)
+    }
+
+    /// Whether the wait for the reply to `shutdown` request `id` is over: the reply (a result or an error)
+    /// arrived, or the server ended. Takes every message queued meanwhile, answering the server's own
+    /// requests (`take_one`), so a server that asks something before it replies is not left waiting.
+    fn shutdown_settled(&mut self, id: i64) -> bool {
+        let mut out = Polled::default();
+        while self.take_one(&mut out) {
+            if out.responses.iter().any(|(r, _)| *r == id)
+                || out.errors.iter().any(|(r, _)| *r == id)
+            {
+                return true;
+            }
+            out = Polled::default();
+        }
+        self.check_exit(Instant::now());
+        self.ended()
+    }
+}
+
+impl Drop for LspClient {
+    /// Stop the server unless [`stop_all`] already did: `shutdown`, its reply within [`SHUTDOWN_GRACE`],
+    /// `exit`, a bounded end of the server's group, then a bounded join of the reader thread.
+    fn drop(&mut self) {
+        stop(&mut [self], SHUTDOWN_GRACE);
     }
 }
 
@@ -1129,6 +1234,116 @@ mod tests {
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .unwrap_or_default()
+    }
+
+    /// A deadline for a wait that should end promptly, never a measure of its speed.
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    /// The scripted server (`tests/fixtures/lsp/scripted_server.py`) in `dir`, logging the methods it
+    /// receives to `dir/methods` (#2368), with `extra` arguments; ready (it answered `initialize`).
+    #[cfg(unix)]
+    fn scripted(dir: &std::path::Path, extra: &[&str]) -> LspClient {
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lsp/scripted_server.py");
+        let mut cmd = Command::new("python3");
+        cmd.arg(script)
+            .args(["--method-log", "methods"])
+            .args(extra)
+            .current_dir(dir);
+        let mut c = LspClient::spawn(cmd, "file:///").expect("python3 starts");
+        let until = Instant::now() + HANG_GUARD;
+        while !c.ready() {
+            assert!(
+                Instant::now() < until,
+                "the server never answered initialize"
+            );
+            c.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        c
+    }
+
+    /// The methods the scripted server in `dir` received, in order.
+    #[cfg(unix)]
+    fn methods(dir: &std::path::Path) -> Vec<String> {
+        std::fs::read_to_string(dir.join("methods"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// #1016, #2368: servers that answer `shutdown` are stopped together without waiting out the grace
+    /// (here a hang guard): each receives `shutdown`, then `exit`, and nothing after.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_answers_shutdown_gets_exit_after_it_at_once() {
+        let dirs = [
+            crate::TestDir::new("lsp-stop-a"),
+            crate::TestDir::new("lsp-stop-b"),
+        ];
+        let mut clients: Vec<LspClient> = dirs.iter().map(|d| scripted(d, &[])).collect();
+        let start = Instant::now();
+        stop(&mut clients.iter_mut().collect::<Vec<_>>(), HANG_GUARD);
+        assert!(
+            start.elapsed() < HANG_GUARD / 2,
+            "the replies ended the wait: {:?}",
+            start.elapsed()
+        );
+        drop(clients);
+        for d in &dirs {
+            assert_eq!(
+                methods(d),
+                ["initialize", "initialized", "shutdown", "exit"]
+            );
+        }
+    }
+
+    /// #1016: servers that never answer `shutdown` share one grace: stopping two of them waits it out
+    /// once (at least the grace, and well under twice it plus the teardown), then each still gets `exit`.
+    #[cfg(unix)]
+    #[test]
+    fn servers_that_never_answer_shutdown_share_one_grace() {
+        let grace = Duration::from_secs(2);
+        let dirs = [
+            crate::TestDir::new("lsp-stall-a"),
+            crate::TestDir::new("lsp-stall-b"),
+        ];
+        let mut clients: Vec<LspClient> = dirs
+            .iter()
+            .map(|d| scripted(d, &["--ignore-shutdown"]))
+            .collect();
+        let start = Instant::now();
+        stop(&mut clients.iter_mut().collect::<Vec<_>>(), grace);
+        let took = start.elapsed();
+        assert!(took >= grace, "stopped before the grace ran out: {took:?}");
+        assert!(took < HANG_GUARD, "never stopped: {took:?}");
+        drop(clients);
+        for d in &dirs {
+            assert_eq!(
+                methods(d),
+                ["initialize", "initialized", "shutdown", "exit"]
+            );
+        }
+    }
+
+    /// A server that has not answered `initialize` is sent `exit` alone, with no wait for a reply.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_not_yet_initialized_gets_exit_alone() {
+        let dir = crate::TestDir::new("lsp-stop-uninit");
+        let log = dir.join("stdin");
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "exec cat >\"$1\"", "sh"]).arg(&log);
+        let mut c = LspClient::spawn(cmd, "file:///").expect("sh starts");
+        stop(&mut [&mut c], HANG_GUARD);
+        drop(c);
+        let got = std::fs::read_to_string(&log).expect("the server's stdin");
+        assert!(!got.contains("\"shutdown\""), "{got}");
+        assert!(
+            got.ends_with(r#"{"jsonrpc":"2.0","method":"exit"}"#),
+            "{got}"
+        );
     }
 
     /// #1923: a helper the server started keeps its stdout open. Dropping the client still returns

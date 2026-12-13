@@ -474,3 +474,41 @@ fn close_flushes_the_queue_in_order() {
     }
     assert_eq!(got, vec![json!(0), json!(1), json!(2)]);
 }
+
+/// #2361: closing the server's lanes (`close_lsp`) with the client still holding its writer ends the
+/// writer thread at its next wake: the frame it was writing goes out, the one still queued is dropped,
+/// every later message is refused, and the thread lets go of the server's stdin.
+#[test]
+fn a_cancelled_lane_ends_the_writer_thread() {
+    let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
+    let pump = sched.pump();
+    sched.register_lsp("cancel-test", &pump);
+    let (open, rx) = mpsc::channel();
+    let sink = Arc::new(Mutex::new(Vec::new()));
+    let gate = Gate {
+        open: Mutex::new(rx),
+        opened: false,
+        sink: Arc::clone(&sink),
+    };
+    let w = Writer::with_limit(gate, WRITE_QUEUE_BYTES, &pump);
+    assert_eq!(w.send(&json!({"id": 0})), Sent::Queued);
+    drained(&w); // the thread holds frame 0, blocked at the gate
+    assert_eq!(w.send(&json!({"id": 1})), Sent::Queued);
+    assert_eq!(sched.close_lsp("cancel-test"), 2, "both lanes closed");
+    open.send(()).expect("open the gate");
+    // The thread ends with the writer still alive: it drops the gate, and with it its hold on the sink.
+    let until = Instant::now() + HANG_GUARD;
+    while Arc::strong_count(&sink) > 1 {
+        assert!(Instant::now() < until, "the writer thread never ended");
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(w.send(&json!({"id": 2})), Sent::Closed);
+    assert_eq!(w.queued(), (0, 0), "the queued frame was dropped");
+    let bytes = sink.lock().expect("sink").clone();
+    let mut cur = io::Cursor::new(bytes);
+    let mut got = Vec::new();
+    while let Ok(Some(v)) = super::super::codec::read_frame(&mut cur) {
+        got.push(v["id"].clone());
+    }
+    assert_eq!(got, vec![json!(0)], "only the frame being written went out");
+}

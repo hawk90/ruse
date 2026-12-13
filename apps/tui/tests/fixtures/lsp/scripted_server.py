@@ -40,6 +40,12 @@ after `RESOLVE_DELAY` seconds (`--resolve-delay=S` sets another) with the auto-i
 additional text edit (the client is expected to wait for it at accept). Every completion request is then answered at once, and each one's
 `context` is recorded: a hover answers with them all (`contexts: [...]`) instead of `HOVERMARK`.
 
+For the shutdown tests (#2368, #1016):
+
+- `--method-log NAME` appends the method of each message it receives, one per line, to the file NAME in
+  the working directory, as it reads it (so the order is the order the client wrote them);
+- `--ignore-shutdown`: never answer `shutdown` (it keeps reading, so a later `exit` still ends it).
+
 Standard library only. Exits when stdin closes or on `exit`.
 """
 
@@ -158,6 +164,12 @@ def write_fault(stream, fault):
     return True
 
 
+def log_method(path, method):
+    """Append `method` to the file at `path`, one line, closed at once so a reader sees it."""
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(method + "\n")
+
+
 def hang():
     """Stop reading and writing, with both pipes left open, until the parent (the editor) is gone; then
     exit, so a test that fails before the editor ends its server leaves no process behind (the server runs
@@ -181,6 +193,8 @@ def main():
     hang_after_hover = "--hang-after-hover" in sys.argv[1:]
     exit_on_hover = "--exit-on-hover" in sys.argv[1:]
     full_sync = "--full-sync" in sys.argv[1:]
+    method_log = option("--method-log")
+    ignore_shutdown = "--ignore-shutdown" in sys.argv[1:]
     if "--hang-at-initialize" in sys.argv[1:]:
         hang()
     provider = {}
@@ -198,6 +212,8 @@ def main():
             return
         method = message.get("method")
         rid = message.get("id")
+        if method_log and method:
+            log_method(method_log, method)
         if method == "initialize":
             capabilities = {
                 "completionProvider": provider,
@@ -260,7 +276,8 @@ def main():
             ]
             reply(stdout, rid, {"changes": {uri: edits}})
         elif method == "shutdown":
-            reply(stdout, rid, None)
+            if not ignore_shutdown:
+                reply(stdout, rid, None)
         elif method == "exit":
             return
         elif rid is not None:

@@ -196,7 +196,8 @@ impl OutQueue {
         self.items.push_back(item);
     }
 
-    /// The thread stopped (a write failed): drop what is queued and refuse every later message.
+    /// The thread stopped (a write failed, or the lane was cancelled): drop what is queued and refuse
+    /// every later message.
     fn break_off(&mut self) {
         self.broken = true;
         self.items.clear();
@@ -230,9 +231,10 @@ impl Outgoing {
 /// thread is never joined, so a write blocked on a server that does not read cannot hold anything up (it
 /// fails once the server is killed).
 ///
-/// The thread does not stop on its egress lane's cancel: `close_lsp` trips it before the client drops,
-/// and the drop's `shutdown`/`exit` must still reach a live server (trust revoked, a supervised restart;
-/// #2361).
+/// The thread also stops when its egress lane's cancel trips (`close_lsp`, #2361), at its next wake (an
+/// item queued, or the queue closed), as `pty-writer` does: what is still queued is dropped and later
+/// messages are refused. Its owners stop the client before they close its lanes (or close them only once
+/// the server has ended), so a stop's `shutdown`/`exit` is written before the cancel can drop it.
 pub(crate) struct Writer {
     out: Arc<Outgoing>,
     limit: usize,
@@ -248,8 +250,9 @@ impl Writer {
     fn with_limit<W: Write + Send + 'static>(mut w: W, limit: usize, pump: &Pump) -> Writer {
         let out = Arc::new(Outgoing::default());
         let shared = Arc::clone(&out);
+        let lane = pump.clone();
         pump.spawn("lsp-writer", move || {
-            while let Some(body) = next_body(&shared) {
+            while let Some(body) = next_body(&shared, &lane) {
                 let frame = match body {
                     Body::Frame(f) => f,
                     Body::Text(d) => {
@@ -460,11 +463,15 @@ impl Drop for Writer {
 }
 
 /// The writer thread's next item: waits while the queue is empty and open; `None` once it is closed and
-/// drained (or broken).
-fn next_body(out: &Outgoing) -> Option<Body> {
+/// drained, broken, or its lane's cancel tripped (which breaks it off, #2361).
+fn next_body(out: &Outgoing, lane: &Pump) -> Option<Body> {
     let mut q = out.lock();
     loop {
         if q.broken {
+            return None;
+        }
+        if lane.cancelled() {
+            q.break_off();
             return None;
         }
         if let Some(body) = q.pop() {

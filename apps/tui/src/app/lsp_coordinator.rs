@@ -508,6 +508,14 @@ impl LspCoordinator {
     }
 }
 
+impl Drop for LspCoordinator {
+    /// The editor quits (#1016): every running server is stopped together, so quitting with N servers
+    /// costs one shutdown grace, not N.
+    fn drop(&mut self) {
+        lsp::client::stop_all(self.lsp.drain().map(|(_, c)| c));
+    }
+}
+
 /// How long a test waits for a server, its writer thread or a file it writes before it calls the wait a
 /// hang. Only a deadline: no assertion depends on how fast any of them is.
 #[cfg(test)]

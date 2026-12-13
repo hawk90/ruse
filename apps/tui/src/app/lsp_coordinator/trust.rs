@@ -87,13 +87,14 @@ impl LspCoordinator {
         self.hover_panel = None;
         self.close_completion();
         let keys: Vec<String> = self.lsp.keys().cloned().collect();
+        // Stopped together (`shutdown`, its reply, `exit`, the end of each process group, #1016) before
+        // their lanes close: a closed lane's writer thread drops what is still queued (#2361).
+        lsp::client::stop_all(self.lsp.drain().map(|(_, c)| c));
         for key in &keys {
             self.tasks.cancel_server(key);
             sched.close_lsp(key);
             self.env_reports.remove(key);
         }
-        // Each client's `Drop` queues `shutdown`/`exit`, ends the server's process group and reaps it.
-        self.lsp.clear();
         self.supervised.clear();
         self.spawn_failure_shown.clear();
         keys.len()
