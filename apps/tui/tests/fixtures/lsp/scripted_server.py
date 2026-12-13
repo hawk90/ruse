@@ -1,5 +1,6 @@
 """A scripted language server for the PTY LSP tests (apps/tui/tests/pty_lsp_completion.rs and
 pty_lsp_rename_refs.rs).
+"""A scripted language server for the PTY LSP tests (apps/tui/tests/pty_lsp_completion.rs, pty_lsp_faults.rs).
 
 Speaks just enough LSP over stdio: answers `initialize`, offers the completion items `width` and `window`,
 and answers a hover with the text `HOVERMARK`. Completion replies are timed by the client's own messages,
@@ -25,11 +26,20 @@ For the framing tests (apps/tui/tests/pty_lsp_frames.rs, #911):
   `bad-length` writes a header block whose `Content-Length` is not a number and no reply, and the server
   keeps reading its stdin (its stdout stays open).
 
+Faults for the hang and crash tests (#1316), each timed by the client's own messages:
+
+- `--hang-after-hover`: after answering the first hover, stop reading and writing for good (the process
+  stays alive with both pipes open, as a hung server does);
+- `--exit-on-hover`: exit with code 3 at the first hover request, without answering it;
+- `--full-sync`: take full-text `didChange`s (`textDocumentSync: 1`), so every edit sends the whole document
+  and a server that stops reading fills its stdin pipe after a few edits.
+
 Standard library only. Exits when stdin closes or on `exit`.
 """
 
 import json
 import sys
+import time
 
 # The client's frame limit (`MAX_FRAME_BYTES` in apps/tui/src/lsp/codec.rs) plus one.
 OVERSIZED = 64 * 1024 * 1024 + 1
@@ -136,6 +146,9 @@ def main():
     items = SNIPPET_ITEMS if "--snippet" in sys.argv[1:] else ITEMS
     ready_file = option("--ready-file")
     fault = option("--fault")
+    hang_after_hover = "--hang-after-hover" in sys.argv[1:]
+    exit_on_hover = "--exit-on-hover" in sys.argv[1:]
+    full_sync = "--full-sync" in sys.argv[1:]
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     completions = 0
     held = []
@@ -154,6 +167,10 @@ def main():
                 "renameProvider": True,
             }
             reply(stdout, rid, {"capabilities": capabilities})
+            capabilities = {"completionProvider": {}, "hoverProvider": True}
+            if full_sync:
+                capabilities["textDocumentSync"] = 1
+            reply(stdout, rid, {"capabilities": capabilities})
         elif method == "textDocument/completion":
             completions += 1
             if completions == 1 and not defer_first:
@@ -171,6 +188,8 @@ def main():
                 fault = None
                 if not answer:
                     continue
+            if exit_on_hover:
+                sys.exit(3)
             for completion_id in held:
                 reply(stdout, completion_id, items)
             held = []
@@ -187,6 +206,9 @@ def main():
                 for r in word_ranges(opened.get(uri, ""))
             ]
             reply(stdout, rid, {"changes": {uri: edits}})
+            if hang_after_hover:
+                while True:
+                    time.sleep(3600)
         elif method == "shutdown":
             reply(stdout, rid, None)
         elif method == "exit":
