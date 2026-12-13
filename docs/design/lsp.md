@@ -177,19 +177,27 @@ source; a file under a library location of its own kind goes to that kind's **ru
 
 The locations are read from ruse's own environment at startup (`lsp/libraries.rs`); no program is run (no
 `cargo`, `rustup` or `go env`). An empty variable counts as unset, a relative one or a location that does not
-exist is none, and each is canonicalized once. A location that holds the working directory or a trusted root
-is dropped, so the user's own project (a Go contributor in `$GOROOT/src`, a trusted project inside a cache)
-keeps the trusted-root rule. A file matches when its
-own canonical path has a location of its kind as a prefix: `..` out of a location, a symbolic link from inside
-one to elsewhere and a dangling link match nothing, and a `.c` file in a crate is not rust-analyzer's. A
-matching file is not walked, adds no folder and starts no server (a crash restart included: a library
+exist is none, and each is canonicalized once. From them come two sets, both canonical:
+
+- **The routing set**: the locations minus those that hold the working directory or a trusted root, each
+  dropped whole (so `GOROOT=/` routes nothing). A file whose own canonical path has a routing location of its
+  own kind as a prefix is a library file: `..` out of a location, a symbolic link from inside one to
+  elsewhere and a dangling link match nothing, and a `.c` file in a crate is not rust-analyzer's.
+- **The protected set**: every location of any kind, minus only the subtrees of the working directory and
+  the trusted roots that lie inside one (the user's own project inside a cache: a Go contributor in
+  `$GOROOT/src`, a trusted crate in the registry). A trusted root that holds a cache (a trusted `~`) carves
+  nothing out of it.
+
+A library file is not walked, adds no folder and starts no server (a crash restart included: a library
 document is reopened to a restarted server, but never restarts one); with no server of its kind running it is
-not served, and an LSP command on it says so. The session grant is still required. The check runs before the
-trusted-root check, so a trusted root holding a cache (a trusted `~`) does not make a dependency start a server
-or add its crate as a folder. `RUSE_LSP_ROOT=cwd` turns the routing off: the file is refused as before. A
-server edit (`workspace/applyEdit`, rename, code action) never touches a library file of any kind, even under a
-trusted root that holds the cache: the entry is skipped unopened and counted as outside the trusted workspace
-(`EditScope`), whatever the kill-switch.
+not served, and an LSP command on it says so. The session grant is still required. A file in the protected set
+that is not a library file (another crate of a registry whose location holds the working directory, a `.c`
+file in a crate) is outside the trusted workspace even under a trusted root that holds it: no server start,
+no walk, no folder add. So a trusted `~` does not make a dependency start a server or add its crate as a
+folder, and a carved-out project keeps the trusted-root rule. A server edit (`workspace/applyEdit`, rename,
+code action) never touches a file in the protected set: the entry is skipped unopened and counted as outside
+the trusted workspace (`EditScope`). `RUSE_LSP_ROOT=cwd` turns the routing off (a library file is refused as
+before); the protected placement and the edit rule stay on under it, as they only refuse.
 
 - `:lsp restart` with only library documents open retires the server and starts none; the kind waits, due,
   for a project file.
@@ -279,11 +287,12 @@ One process serves each server kind, as before; what changed is what it is told 
   canonical URI, so it sends nothing.
 - **`:untrust`** stops every server and its list goes with it; after `:trust` the new server starts from the
   working directory and folders are added again as buffers are handed over.
-- **Kill-switch `RUSE_LSP_ROOT=cwd`** (read at startup) returns to the behaviour before RFC-0045 except three
-  fixes that stay: the canonical `rootUri`, the close and reopen of a document whose URI changed, and the
-  server process in `LspCoordinator.cwd`. No folder capability is declared, no `workspaceFolders` are sent,
-  no folder is added, no library file is routed, and `workspace/workspaceFolders` is answered `null`. `:checkhealth` names it (WARN)
-  while it is set.
+- **Kill-switch `RUSE_LSP_ROOT=cwd`** (read at startup) returns to the behaviour before RFC-0045 except four
+  things that stay: the canonical `rootUri`, the close and reopen of a document whose URI changed, the
+  server process in `LspCoordinator.cwd`, and the protected library set (a file there is never given to a
+  server, even under a trusted root, and no server edit touches it; § Workspace trust gate). No folder
+  capability is declared, no `workspaceFolders` are sent, no folder is added, no library file is routed, and
+  `workspace/workspaceFolders` is answered `null`. `:checkhealth` names it (WARN) while it is set.
 
 This diverges from nvim on purpose: nvim-lspconfig starts a client per `root_dir`, and nvim adds folders only
 on an explicit `add_workspace_folder`. ruse adds them automatically to one server, which saves a process

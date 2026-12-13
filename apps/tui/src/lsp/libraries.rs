@@ -99,10 +99,41 @@ impl Libraries {
             .any(|(k, loc)| *k == kind && file.starts_with(loc))
     }
 
-    /// Whether the file at `path` lies under any kind's location, by its canonical path; a file not
-    /// created yet is placed by its canonical parent directory. A server edit never touches such a file
-    /// (RFC-0045 R3): a dependency's source is not the user's to rewrite through a rename.
-    pub(crate) fn holds_any(&self, path: &Path) -> bool {
+    /// The protected set for the user's `projects` (the working directory and the trusted roots): every
+    /// location of any kind, minus the subtrees of the projects that lie inside one. Unlike the routing
+    /// set ([`Libraries::without_holding`]), a location is never dropped whole, so a trusted `~` with the
+    /// working directory in one registry crate leaves every other crate protected.
+    pub(crate) fn protected<'a>(&self, projects: impl IntoIterator<Item = &'a Path>) -> Protected {
+        let locations: Vec<PathBuf> = self.locations.iter().map(|(_, l)| l.clone()).collect();
+        let carved = projects
+            .into_iter()
+            .filter(|p| p.is_absolute())
+            .filter_map(|p| std::fs::canonicalize(p).ok())
+            .filter(|p| locations.iter().any(|l| p.starts_with(l)))
+            .collect();
+        Protected { locations, carved }
+    }
+
+    /// The locations, as `(kind, canonical path)`.
+    #[cfg(test)]
+    pub(crate) fn locations(&self) -> &[(&'static str, PathBuf)] {
+        &self.locations
+    }
+}
+
+/// The library locations no server starts in and no server edit touches (RFC-0045 R3): every location
+/// of the environment, canonical, minus the user's projects that lie inside one (`carved`). It is on
+/// under the kill-switch too: it only refuses.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Protected {
+    locations: Vec<PathBuf>,
+    carved: Vec<PathBuf>,
+}
+
+impl Protected {
+    /// Whether the file at `path` is protected: by its canonical path (a file not created yet by its
+    /// canonical parent directory) it lies under a location and under none of the carved-out projects.
+    pub(crate) fn holds(&self, path: &Path) -> bool {
         if self.locations.is_empty() {
             return false;
         }
@@ -110,13 +141,10 @@ impl Libraries {
             let dir = std::fs::canonicalize(path.parent()?).ok()?;
             Some(dir.join(path.file_name()?))
         });
-        file.is_some_and(|f| self.locations.iter().any(|(_, loc)| f.starts_with(loc)))
-    }
-
-    /// The locations, as `(kind, canonical path)`.
-    #[cfg(test)]
-    pub(crate) fn locations(&self) -> &[(&'static str, PathBuf)] {
-        &self.locations
+        file.is_some_and(|f| {
+            self.locations.iter().any(|l| f.starts_with(l))
+                && !self.carved.iter().any(|c| f.starts_with(c))
+        })
     }
 }
 

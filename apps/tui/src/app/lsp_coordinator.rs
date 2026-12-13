@@ -334,9 +334,14 @@ pub(crate) struct LspCoordinator {
     /// The library locations per kind as the environment named them at startup (RFC-0045 R3), before
     /// the working directory and the trusted roots are taken out.
     env_libraries: lsp::libraries::Libraries,
-    /// [`LspCoordinator::env_libraries`] without the locations holding the working directory or a trusted
-    /// root: the ones in force. Unused for routing under the kill-switch.
+    /// The routing set: [`LspCoordinator::env_libraries`] without the locations holding the working
+    /// directory or a trusted root, each dropped whole (so `GOROOT=/` routes nothing). Off under the
+    /// kill-switch.
     libraries: lsp::libraries::Libraries,
+    /// The protected set: every location of [`LspCoordinator::env_libraries`] minus the working directory's
+    /// and the trusted roots' subtrees inside one. A file there outside the routing set is never given to
+    /// a server, and no server edit touches a file there; on under the kill-switch too.
+    protected: lsp::libraries::Protected,
     /// The per-buffer location check, cached by the path it was made for: `(path, where it lies,
     /// outside-root notice shown)`. Cleared when the trust decision changes.
     file_trust: HashMap<DocumentId, (PathBuf, Place, bool)>,
@@ -449,6 +454,7 @@ impl LspCoordinator {
     ) -> LspCoordinator {
         let cwd_canon = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
         let libraries = env_libraries.clone().without_holding(&cwd_canon);
+        let protected = env_libraries.protected([cwd_canon.as_path()]);
         LspCoordinator {
             root_uri: lsp::path_to_uri(&cwd_canon),
             cwd,
@@ -466,6 +472,7 @@ impl LspCoordinator {
             trusted_roots: Vec::new(),
             env_libraries,
             libraries,
+            protected,
             file_trust: HashMap::new(),
             env_policy: crate::child_env::EnvPolicy::default(),
             env_acknowledged: false,
@@ -639,14 +646,18 @@ impl LspCoordinator {
 
     /// Install the user's trusted roots besides the working directory (`workspace.trusted_roots` and
     /// `RUSE_TRUSTED_WORKSPACES`, read at startup).
-    /// A library location holding one of them is dropped, as one holding the working directory is
-    /// (RFC-0045 R3): a trusted project inside a cache stays the user's.
+    /// A library location holding one of them leaves the routing set, as one holding the working directory
+    /// does, and the root's subtree leaves the protected set (RFC-0045 R3): a trusted project inside a
+    /// cache stays the user's, and the rest of that cache stays protected.
     pub(crate) fn set_trusted_roots(&mut self, roots: Vec<PathBuf>) {
         self.libraries = roots
             .iter()
             .filter(|r| r.is_absolute())
             .fold(self.env_libraries.clone(), |l, r| l.without_holding(r))
             .without_holding(&self.cwd_canon);
+        self.protected = self.env_libraries.protected(
+            std::iter::once(self.cwd_canon.as_path()).chain(roots.iter().map(PathBuf::as_path)),
+        );
         self.trusted_roots = roots;
         self.file_trust.clear();
         self.doc_roots.clear();
@@ -666,10 +677,12 @@ impl LspCoordinator {
         self.file_place(id, path) != Place::Outside
     }
 
-    /// Where buffer `id`'s file at `path` lies: under a library location of its own kind (RFC-0045 R3, off
-    /// under the kill-switch), else inside the working directory (trusted, as every server is started with
-    /// it as the root) or one of the user's `trusted_roots`, else outside. Both compare canonical paths.
-    /// Cached per buffer and path so the check does not touch the filesystem every frame.
+    /// Where buffer `id`'s file at `path` lies: under a routing-set location of its own kind (RFC-0045
+    /// R3, off under the kill-switch), Library; else in the protected set (a cache location outside the
+    /// user's projects, even under a trusted root that holds it), Outside; else inside the working
+    /// directory (trusted, as every server is started with it as the root) or one of the user's
+    /// `trusted_roots`, Root; else Outside. All compare canonical paths. Cached per buffer and path so the
+    /// check does not touch the filesystem every frame.
     fn file_place(&mut self, id: DocumentId, path: &std::path::Path) -> Place {
         if let Some((p, place, _)) = self.file_trust.get(&id) {
             if p == path {
@@ -685,6 +698,8 @@ impl LspCoordinator {
         let roots = std::iter::once(self.cwd.clone()).chain(self.trusted_roots.iter().cloned());
         let place = if library {
             Place::Library
+        } else if self.protected.holds(path) {
+            Place::Outside
         } else if crate::trust::file_in_roots(path, roots) {
             Place::Root
         } else {

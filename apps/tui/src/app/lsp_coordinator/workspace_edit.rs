@@ -207,11 +207,11 @@ pub(super) fn server_edit_reply(done: Result<&EditOutcome, &str>) -> Value {
 
 /// What a `WorkspaceEdit` may touch: the versions last sent per document (for the version check) and the
 /// trusted roots its files must lie in — the working directory and the user's trusted roots (#1937) —
-/// and the library locations none of them may lie in (RFC-0045 R3), whatever the kill-switch.
+/// and the protected library set none of them may lie in (RFC-0045 R3), whatever the kill-switch.
 pub(super) struct EditScope<'a> {
     lsp_docs: &'a HashMap<DocumentId, super::doc_sync::LspDoc>,
     roots: Vec<PathBuf>,
-    libraries: &'a lsp::libraries::Libraries,
+    protected: &'a lsp::libraries::Protected,
 }
 
 impl LspCoordinator {
@@ -222,7 +222,7 @@ impl LspCoordinator {
             roots: std::iter::once(self.cwd.clone())
                 .chain(self.trusted_roots.iter().cloned())
                 .collect(),
-            libraries: &self.libraries,
+            protected: &self.protected,
         }
     }
 }
@@ -283,7 +283,7 @@ pub(super) fn apply_workspace_edit(
         // A dependency's source is never edited, even under a trusted root that holds its cache (a
         // trusted `~`; RFC-0045 R3): it counts as outside.
         if !crate::trust::file_in_roots(&target, scope.roots.iter().cloned())
-            || scope.libraries.holds_any(&target)
+            || scope.protected.holds(&target)
         {
             done.outside += 1;
             continue;

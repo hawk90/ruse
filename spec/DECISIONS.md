@@ -2055,12 +2055,14 @@ related:
 - **Rollout:** slice 1 folders, the walk, rust-analyzer adds, the moved-document check and the kill-switch,
   #2006 (v0.2.14, shipped; #2006 stays open for the other kinds); slice 2 library routing, #2329
   (v0.2.14, shipped: locations read at startup, canonical prefix match, the running server only, a crash
-  restart included; a location holding the working directory or a trusted root is dropped, which only
-  narrows R3). Two behaviour changes from slice 1 that R3 authorises: (b) a library file under a trusted
-  root (a trusted `~`) no longer starts a server or has its crate added as a folder, since building a
-  dependency crate as a workspace could run its build scripts and proc-macros; (c) a server edit (rename,
-  code action, `applyEdit`) never touches a library file, even under a trusted root, and counts it as
-  outside the trusted workspace.
+  restart included). Two sets: the routing set drops whole each location holding the working directory or
+  a trusted root (so `GOROOT=/` routes nothing; this only narrows R3); the protected set keeps every
+  location minus only the working directory's and the trusted roots' subtrees inside one. Two behaviour
+  changes from slice 1 that R3 authorises: (b) a file in the protected set is never given to a server
+  unless it is routed, even under a trusted root that holds it (a trusted `~`): it starts no server and its
+  crate is not added as a folder, since building a dependency crate as a workspace could run its build
+  scripts and proc-macros; (c) a server edit (rename, code action, `applyEdit`) never touches a file in the
+  protected set and counts it as outside the trusted workspace. Both stay on under `RUSE_LSP_ROOT=cwd`.
 - **Re-evaluate if:** #1010 lands per-root trust and revoke (a per-root server may be needed); a server
   mishandles folder adds, or folder lists grow large (add removal or a per-server key); the config-driven
   server registry lands; C-AGENT brings remote LSP.

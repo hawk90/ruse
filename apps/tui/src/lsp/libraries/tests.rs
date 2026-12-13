@@ -135,12 +135,13 @@ fn a_file_matches_by_canonical_prefix_only() {
     );
     assert!(l.holds("gopls", &rs_in_mod), "gopls's location holds it");
     assert!(!l.holds("rust-analyzer", &evil));
-    assert!(l.holds_any(&lib) && l.holds_any(&rs_in_mod));
+    let p = l.protected(std::iter::empty());
+    assert!(p.holds(&lib) && p.holds(&rs_in_mod));
     assert!(
-        l.holds_any(&reg.join("src/serde-1.0/new.rs")),
+        p.holds(&reg.join("src/serde-1.0/new.rs")),
         "a new file, by its parent"
     );
-    assert!(!l.holds_any(&evil));
+    assert!(!p.holds(&evil));
 
     let dotdot = reg.join("src/../../../../untrusted/evil.rs");
     assert!(dotdot.exists());
@@ -150,7 +151,7 @@ fn a_file_matches_by_canonical_prefix_only() {
     let through = reg.join("src/linked/evil.rs");
     assert!(through.exists());
     assert!(!l.holds("rust-analyzer", &through), "a link to outside");
-    assert!(!l.holds_any(&through));
+    assert!(!p.holds(&through));
     std::os::unix::fs::symlink(&evil, reg.join("src/evil.rs")).unwrap();
     assert!(!l.holds("rust-analyzer", &reg.join("src/evil.rs")));
     std::os::unix::fs::symlink(d.join("nowhere.rs"), reg.join("src/dangling.rs")).unwrap();
@@ -177,4 +178,41 @@ fn a_location_holding_the_working_directory_is_dropped() {
     assert_eq!(l.locations(), [("gopls", cache.clone())]);
     let l = libs(&[("GOMODCACHE", &cache)]).without_holding(&cache);
     assert!(l.locations().is_empty());
+}
+
+/// The protected set keeps every location and carves out only the user's projects that lie inside one:
+/// with the working directory in one registry crate, every other crate stays protected (while the routing
+/// set drops the registry whole); a project outside every location, or one holding a location (a
+/// trusted `~`), carves nothing; a relative project is ignored.
+#[test]
+fn the_protected_set_carves_out_only_the_projects_inside_it() {
+    let d = crate::TestDir::new("lsp-libs-protected");
+    let home = d.join("home");
+    let reg = home.join(".cargo/registry/src/idx");
+    let mine = touch(&reg.join("mine-0.1.0/src/lib.rs"));
+    let other = touch(&reg.join("serde-1.0.0/src/lib.rs"));
+    let elsewhere = touch(&d.join("proj/src/main.rs"));
+    let l = libs(&[("HOME", &home)]);
+    let cwd = reg.join("mine-0.1.0");
+    let p = l.protected([
+        cwd.as_path(),
+        home.as_path(),
+        d.join("proj").as_path(),
+        Path::new("rel"),
+    ]);
+    assert!(
+        !p.holds(&mine),
+        "the working directory's crate is carved out"
+    );
+    assert!(p.holds(&other), "every other crate stays protected");
+    assert!(
+        p.holds(&reg.join("serde-1.0.0/src/new.rs")),
+        "a new file, by its parent"
+    );
+    assert!(!p.holds(&elsewhere));
+    assert!(
+        l.clone().without_holding(&cwd).locations().is_empty(),
+        "the routing set drops the registry whole"
+    );
+    assert!(!Libraries::none().protected([cwd.as_path()]).holds(&other));
 }
