@@ -186,7 +186,8 @@ exist is none, and each is canonicalized once. From them come two sets, both can
 - **The protected set**: every location of any kind, minus only the subtrees of the working directory and
   the trusted roots that lie inside one (the user's own project inside a cache: a Go contributor in
   `$GOROOT/src`, a trusted crate in the registry). A trusted root that holds a cache (a trusted `~`) carves
-  nothing out of it.
+  nothing out of it. A working directory or trusted root *equal to* a location carves out that whole cache:
+  every file in it is Root, so servers start there, folders are added and server edits apply.
 
 A library file is not walked, adds no folder and starts no server (a crash restart included: a library
 document is reopened to a restarted server, but never restarts one); with no server of its kind running it is
