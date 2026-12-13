@@ -196,6 +196,13 @@ impl OutQueue {
         self.items.push_back(item);
     }
 
+    /// The thread stopped (a write failed): drop what is queued and refuse every later message.
+    fn break_off(&mut self) {
+        self.broken = true;
+        self.items.clear();
+        self.bytes = 0;
+    }
+
     fn pop(&mut self) -> Option<Body> {
         let item = self.items.pop_front()?;
         self.bytes -= item.frame_len();
@@ -255,10 +262,7 @@ impl Writer {
                     }
                 };
                 if w.write_all(&frame).and_then(|()| w.flush()).is_err() {
-                    let mut q = shared.lock();
-                    q.broken = true;
-                    q.items.clear();
-                    q.bytes = 0;
+                    shared.lock().break_off();
                     return;
                 }
             }
