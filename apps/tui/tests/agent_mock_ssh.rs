@@ -29,7 +29,9 @@ if [ "$host" = down ]; then
     echo "ssh: connect to host down port 22: Connection refused" >&2
     exit 255
 fi
-exec "$@"
+# Real ssh joins the remote words with spaces and runs them through the remote shell; do the same, so a
+# remote command that needs quoting fails here as it would on a host.
+exec sh -c "$*"
 "#;
 
 /// A scratch directory with `bin/ssh` (the mock) and `bin/ruse` (this build), and the `PATH` that finds

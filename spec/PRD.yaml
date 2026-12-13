@@ -1299,7 +1299,8 @@ features:
     # agnostic (it takes a `Command`), so only the launch differs; command ASSEMBLY is deterministically unit-
     # tested (program + arg order). `ruse ssh <host>` now uses SSH (was local-only); no host still falls back
     # to the local pipe. Live end-to-end is an env-gated ignored smoke (`tests/agent_ssh.rs`,
-    # RUSE_SSH_TEST_HOST). LIMITATION: no agent bootstrap yet, so a remote host must already have `ruse` on its
+    # RUSE_SSH_TEST_HOST); CI runs the same transport against a mock `ssh`
+    # on PATH (`tests/agent_mock_ssh.rs`, #911). LIMITATION: no agent bootstrap yet, so a remote host must already have `ruse` on its
     # PATH; BatchMode fails fast rather than prompting.
     # progress (slice 2b, #317): the remote FILESYSTEM SERVICE SET. The agent grows from one service to four —
     # `fs.readFile`/`fs.writeFile`/`fs.stat`/`fs.list` (CAPABILITIES, so negotiation now exercises a real set).
