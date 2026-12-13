@@ -3791,7 +3791,9 @@ mod tests {
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
         // The server records what it is sent; it ends at EOF on its stdin, so it cannot outlive the
         // test process (#2311).
-        let script = format!("exec cat >'{}'", seen.display());
+        // It keeps its stdout open on fd 3: with stdout closed the reader sees EOF at once, the client
+        // has ended, and a request is not sent (#2248) — a race Linux CI lost.
+        let script = format!("exec 3>&1; exec cat >'{}'", seen.display());
         fake_server(&mut c, &mut sched, &script, doc, rev);
         inside(&mut c, doc, &files);
         let pid = libc::pid_t::try_from(c.lsp["rust-analyzer"].pid()).expect("a pid");
