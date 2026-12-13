@@ -1,7 +1,7 @@
 //! LSP snippet expansion (F-014, completion follow-up). A pure text transform over a snapshot of editor state
 //! ([`Env`]), so it is exhaustively unit-tested. It expands an LSP snippet body into plain text, the cursor
 //! position of the first tabstop, and every tabstop's range in the text ([`Tabstop`]); the snippet session
-//! (`app/lsp_coordinator/snippet_session.rs`, #1017) anchors those ranges and moves between them on `<Tab>`.
+//! (`app/snippet_session.rs`, #1017) anchors those ranges and moves between them on `<Tab>`.
 //!
 //! Grammar (LSP 3.17 "Snippet Syntax", the TextMate-derived one):
 //!

@@ -43,6 +43,9 @@ impl Session {
     /// After a key: end the session once it no longer holds (another buffer, Normal mode, the cursor off
     /// its tabstops, its text gone).
     pub(super) fn follow_snippet(&mut self) {
+        if self.snippet.is_none() {
+            return;
+        }
         let one_shot = self.engine.in_one_shot();
         if self
             .snippet
@@ -248,11 +251,14 @@ mod tests {
         assert_eq!(h.text(), "keep\nwrap()\t;\n");
     }
 
-    /// Undoing the accept takes the snippet's text away, which ends the session (nvim's `TextChanged`).
+    /// Undoing the accept from Insert (`<C-o>u` at an empty `$1`, so no `<Esc>` ends the session first)
+    /// takes the snippet's text away, which ends the session (nvim's `TextChanged`).
     #[test]
     fn undo_ends_the_session_with_the_text() {
-        let mut h = accepted("wrap(${1:alpha})");
-        h.keys("<Esc>u");
+        let mut h = accepted("wrap($1)");
+        assert!(h.snippet_active());
+        h.keys("<C-o>u");
+        assert_eq!(h.text(), "keep\nwr\n");
         assert!(!h.snippet_active());
         h.assert_invariants();
     }

@@ -749,7 +749,8 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
     (`ModeChanged` `i:n`/`s:n`: `<Esc>`, and a `<BS>` over a selected placeholder), in Insert or Select
     the cursor is outside the snippet or on no numbered tabstop (`CursorMovedI`: moving off the current
     one ends it), or the snippet's text is gone (its range empty after an undo, or its anchors replaced by
-    `:e!`).
+    `:e!`). One difference: after `<C-g>` (Select to Visual) and then `<Esc>`, nvim keeps the session (it
+    ends only on `i:n` and `s:n`, not `v:n`); ruse ends it, as it ends on any return to Normal.
   - **Beyond nvim.** A tabstop nested in a placeholder (`${1:a ${2:b} c}`) is visited in turn, as VS Code
     does; once the placeholder holding it is typed over, its anchors sit inside the deleted text, so it is
     skipped. nvim keeps only the top-level tabstops (`expand` walks the top-level children) and did not
