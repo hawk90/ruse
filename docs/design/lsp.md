@@ -352,7 +352,28 @@ is read into the menu's items by moving each item's JSON into its item. A comple
 filtered-out items freed, on the loop during the ingest: for a 10,000-item reply that is ~4 ms to read and
 ~6 ms to free the items (`lsp_dispatch`, load 38-57), past the ~2 ms bound (moving both to the pool is #2353);
 before #2252 it was ~39 ms, ~15 ms of it in the slice. Each request in flight is a scheduler task record (id, method, document, base revision, cancel token),
-ended by its reply and cancelled when its buffer is wiped; `$/cancelRequest` comes with slice 4.
+ended by its reply. **Cancellation (RFC-0038 slice 4, #1021).** A request is cancelled when a newer request
+of its kind supersedes it (`LspKind::supersedes`: completion, `completionItem/resolve`, hover, goto), when
+the completion menu it was for closes (dismissed, Insert mode left, another buffer focused), when it passes
+its deadline (#2010), or when its buffer is wiped: its task is cancelled, its pending entry dropped, and the
+server sent `$/cancelRequest` with its id while it can still take it (not one that ended or a degraded
+client; that send can be the one that fills the 32 MiB write queue, and the client then degrades as for any
+other send, #1930). Its reply, a result or a `RequestCancelled` (-32800) error, then finds nothing pending
+and is dropped unseen, before the freshness rule. "Of its kind" spans every server and document; a future
+fan-out of one request to several servers must cancel per batch. A wipe leaves a command
+(`workspace/executeCommand`) alone: it acts on the workspace, and its window (#2249) does not hang on one
+buffer. Format, rename, references, code actions and commands are never superseded.
+A `RequestCancelled`, `ContentModified` or `ServerCancelled` error for a request still pending is logged and
+never shown (below). **Divergences from nvim v0.13.0:** nvim's RPC layer drops only the
+`RequestCancelled` acknowledgement (`runtime/lua/vim/lsp/rpc.lua:539-550`); `Client:cancel_request`
+(`client.lua:909-911`) keeps the callback, so a result to a cancelled request still reaches nvim's handler,
+whose own context check ignores it. ruse drops both, as nothing is pending. nvim cancels a superseded completion
+(`lsp/completion.lua` `Context:cancel_pending`) and resolve, but not a superseded hover or goto, whose
+replies it shows in turn; ruse cancels those too (`scheduler.md` §4, `LatestWins`), so a slow first hover
+no longer flashes before the second. nvim sends no cancel when a buffer is wiped; ruse does, as the task
+record's owner is gone. Not built: a `didChange` debounce (nvim: 150 ms, `flags.debounce_text_changes`),
+the completion re-request only for an `isIncomplete` list, and the other kinds' deadlines; they moved to
+#2362 (v0.2.15), to be measured first.
 `:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.
 
@@ -834,8 +855,8 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   older text lands at stale positions; ruse declines it and
   the user reruns the action. The deadline lives on `Pending`, read from `Instant::now()` (passed in, so
   tests give the time), not on the task record with an injected clock as `scheduler.md` sketches. The loop's timer (`wake_ms`) includes the nearest
-  deadline, so the report shows while the editor is idle. The server is not told (`$/cancelRequest` comes
-  with RFC-0038 slice 4, #1021); the other kinds' deadlines stay open
+  deadline, so the report shows while the editor is idle. The server is sent `$/cancelRequest` (RFC-0038
+  slice 4, #1021), as nvim's `request_sync` cancels on its timeout; the other kinds' deadlines stay open
   there. An unsolicited edit (nothing user-triggered pending) is declined — reply `{applied: false,
   failureReason}` and a one-line status notice — and nothing is opened. There is no confirm prompt yet
   (a follow-up). Every `WorkspaceEdit` (server applyEdit, rename, code action) also has a root check: an

@@ -22,6 +22,8 @@ use crate::app::dispatch::Files;
 use crate::app::messages::Status;
 use crate::lsp::{self, LspClient};
 
+#[cfg(test)]
+mod cancel_tests;
 mod completion;
 mod deferred;
 mod diag_store;
@@ -146,6 +148,29 @@ impl LspKind {
             | LspKind::References
             | LspKind::CodeAction
             | LspKind::Resolve(_) => None,
+        }
+    }
+
+    /// Whether a newer request of this kind supersedes one still pending (RFC-0038 slice 4, #1021):
+    /// the older is cancelled (`$/cancelRequest`) and its reply, if one still comes, is dropped unseen.
+    /// Only the kinds whose reply one slot shows or applies: the completion menu (nvim cancels its
+    /// pending completion before each new one, `lsp/completion.lua` `Context:cancel_pending`), the item
+    /// resolve (nvim's `CompletionResolver:cancel_pending_requests`), the hover panel and the goto jump
+    /// (nvim cancels neither; ruse's `LatestWins`, `scheduler.md` §4). A request the user made as an
+    /// action of its own (format, rename, references, code actions, a command) is never superseded.
+    /// "Of its kind" means the same consumer across every server and document: one request per kind is
+    /// live. A future fan-out of one request to several servers must cancel per batch, not per request,
+    /// or each server's request would cancel its siblings. Declared for every kind (no wildcard).
+    fn supersedes(self) -> bool {
+        match self {
+            LspKind::Hover | LspKind::Goto { .. } | LspKind::Completion | LspKind::Resolve(_) => {
+                true
+            }
+            LspKind::Format
+            | LspKind::Rename
+            | LspKind::References
+            | LspKind::CodeAction
+            | LspKind::ExecuteCommand => false,
         }
     }
 
@@ -615,11 +640,17 @@ impl LspCoordinator {
     }
 
     /// Forget wiped buffer `id` (RFC-0040 R3): its trust check, its open-document record, its
-    /// diagnostics and their conversions on the pool (the scheduler cancels their tasks), and cancel the tasks of the requests in flight for it (a reply that still comes is
-    /// handled by its kind's checks, as before). The server the document was opened to is sent `didClose`
-    /// (RFC-0040 R3, D1, #783), so a buffer opened again on the file is one `didOpen` after it;
-    /// `$/cancelRequest` comes with RFC-0038 slice 4.
+    /// diagnostics and their conversions on the pool (the scheduler cancels their tasks), and cancel the
+    /// requests in flight for it (RFC-0038 slice 4, #1021: each is sent `$/cancelRequest` and forgotten, so
+    /// a reply that still comes is dropped unseen), a command (`workspace/executeCommand`) aside. The server the document was opened to is then sent
+    /// `didClose` (RFC-0040 R3, D1, #783), so a buffer opened again on the file is one `didOpen` after it.
     pub(crate) fn forget_buffer(&mut self, id: DocumentId) {
+        // A command acts on the whole workspace: its request and its window (#2249) do not hang on the
+        // buffer it was run from.
+        self.cancel_where(
+            |p| p.doc == id && !matches!(p.kind, LspKind::ExecuteCommand),
+            "owner_gone",
+        );
         self.file_trust.remove(&id);
         self.doc_roots.remove(&id);
         if let Some(d) = self.lsp_docs.remove(&id) {
@@ -627,7 +658,11 @@ impl LspCoordinator {
         }
         self.diagnostics.remove(id);
         self.diag_jobs.forget(id);
-        self.tasks.cancel_doc(id);
+        // The tasks left for it: a command's, kept with its pending entry.
+        let kept = &self.pending;
+        self.tasks.cancel_doc_but(id, |server, request| {
+            kept.contains_key(&(server.to_string(), request))
+        });
         self.forget_reopen(id);
     }
 
@@ -752,6 +787,9 @@ impl LspCoordinator {
     ) -> Option<i64> {
         // R7: past 500 ranged changes, the server's copy is healed before a request about the document.
         self.heal_before_request(key, doc);
+        if kind.supersedes() {
+            self.cancel_kind(kind, "superseded");
+        }
         let client = self.lsp.get_mut(key)?;
         // A request the client did not send gets no reply: it is neither pending nor a task (#2248).
         let rid = client.request(method, params)?;
@@ -773,6 +811,45 @@ impl LspCoordinator {
         }
         self.open_task(key, rid, method, doc, base);
         Some(rid)
+    }
+
+    /// Cancel request `rid` to server `key` for `reason` (RFC-0038 slice 4, #1021): its pending entry goes,
+    /// its task is cancelled, and the server is sent `$/cancelRequest` while it can still take it. A reply
+    /// that still comes (a result, or a `RequestCancelled` error) finds nothing pending and is dropped
+    /// unseen. nvim differs: its RPC layer drops only the `RequestCancelled` acknowledgement
+    /// (`lsp/rpc.lua`), and `Client:cancel_request` keeps the callback, so a result to a cancelled request
+    /// still reaches its handler, whose own context check ignores it. The window of a cancelled
+    /// `workspace/executeCommand` is left to its own rules (#2249). The `$/cancelRequest` can be the send
+    /// that fills the client's write queue (32 MiB): the client then degrades as for any other send
+    /// (#1930), and its requests are retired in the next pass. What was pending.
+    fn cancel(&mut self, key: &str, rid: i64, reason: &str) -> Option<Pending> {
+        let pending = self.pending.remove(&(key.to_string(), rid))?;
+        self.tasks.cancel_request(key, rid, reason);
+        if let Some(client) = self.lsp.get_mut(key) {
+            client.cancel_request(rid);
+        }
+        Some(pending)
+    }
+
+    /// Cancel every pending request of `kind`'s consumer ([`LspKind::consumer`]) for `reason`, oldest first
+    /// ([`LspCoordinator::cancel`]), whatever its server or document ([`LspKind::supersedes`]).
+    fn cancel_kind(&mut self, kind: LspKind, reason: &str) {
+        let consumer = kind.consumer();
+        self.cancel_where(|p| p.kind.consumer() == consumer, reason);
+    }
+
+    /// Cancel every pending request `which` selects for `reason`, oldest first.
+    fn cancel_where(&mut self, which: impl Fn(&Pending) -> bool, reason: &str) {
+        let mut gone: Vec<(u64, String, i64)> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| which(p))
+            .map(|((k, rid), p)| (p.seq, k.clone(), *rid))
+            .collect();
+        gone.sort_unstable_by_key(|(seq, ..)| *seq);
+        for (_, key, rid) in gone {
+            self.cancel(&key, rid, reason);
+        }
     }
 
     /// Open the window of command `rid` sent to server `key` (#2249), recording the version of each
@@ -861,6 +938,8 @@ impl LspCoordinator {
 
     /// Step 3 of the rule: whether a reply of `kind` stamped `stamp`, from request `seq`, is newer than the
     /// last one this kind took (the highest base wins, then the later request); an older one is dropped.
+    /// For a kind that supersedes ([`LspKind::supersedes`]) the older request was cancelled and forgotten,
+    /// so this drop is defensive there.
     fn newest(&mut self, kind: LspKind, stamp: &Stamped<()>, seq: u64, ws: &Workspace) -> bool {
         let newer = self
             .consumers
@@ -3728,12 +3807,13 @@ mod tests {
         let key = "rust-analyzer";
         let pad = "y".repeat(8 * 1024 * 1024);
         let mut sent = 0;
+        // References: a kind no newer request supersedes (#1021), so every one sent stays pending.
         while c
             .send(
                 key,
-                "textDocument/hover",
+                "textDocument/references",
                 json!({"pad": pad}),
-                LspKind::Hover,
+                LspKind::References,
                 doc,
             )
             .is_some()

@@ -106,6 +106,7 @@ impl LspCoordinator {
         snapshot: &[u8],
         insert_doc: Option<DocumentId>,
     ) {
+        // Defensive: a superseded or dismissed completion was cancelled and forgotten (#1021).
         if Some(rid) != self.completion_req {
             self.drop_reply(LspKind::Completion, fresh, "superseded");
             return; // stale: a newer request is in flight
@@ -164,6 +165,7 @@ impl LspCoordinator {
         idx: usize,
         result: &Value,
     ) {
+        // Defensive: a superseded or dismissed resolve was cancelled and forgotten (#1021).
         if Some(rid) != self.resolve_req {
             self.drop_reply(LspKind::Resolve(idx), fresh, "superseded");
             return; // stale: superseded
@@ -177,8 +179,12 @@ impl LspCoordinator {
     }
 
     /// Close the completion pum AND clear the latest-request id, so a completion response arriving after the
-    /// close is discarded (its id no longer matches `completion_req`).
+    /// close is discarded (its id no longer matches `completion_req`). The completion and resolve requests
+    /// still in flight are cancelled (`$/cancelRequest`, #1021), as nvim's `Context:reset` cancels them when
+    /// the menu is dismissed or Insert mode is left.
     pub(super) fn close_completion(&mut self) {
+        self.cancel_kind(LspKind::Completion, "dismissed");
+        self.cancel_kind(LspKind::Resolve(0), "dismissed");
         self.completion = None;
         self.completion_req = None;
         self.completion_doc = None;

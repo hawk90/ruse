@@ -37,7 +37,8 @@
 //! ([`byte_lane`], `NeverDrop`, B4), fed one message per slice under the shared budget; its writer is an
 //! egress lane (`lsp::writer`, coalescing full-text `didChange`). Its requests in flight are [`Tasks`]: an
 //! id, a kind, the document and base revision the reply is computed against, and a cancel token, which a
-//! buffer wipe trips (`$/cancelRequest` comes with slice 4).
+//! buffer wipe, a superseding request or a deadline trips; the coordinator then sends the server
+//! `$/cancelRequest` (slice 4, #1021).
 //!
 //! **CPU jobs (slice 3).** A [`pool`] of one worker, started by the first job, runs CPU work off the loop
 //! (the journal's base hash first, B6; a language server's `publishDiagnostics` conversion, #2246); each job is a task record of the scheduler's own, and its result
