@@ -28,11 +28,18 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Run `probe` (a test fn in this module) alone in a fresh copy of this test binary and require it passed.
 fn run_isolated(probe: &str) {
-    let name = format!("pty::lifecycle_tests::{probe}");
+    run_probe("pty::lifecycle_tests", PROBE_ENV, probe);
+}
+
+/// Run `probe` (a test fn in `module`, a path from the crate root) alone in a fresh copy of this test
+/// binary with `env` set to the probe's name, and require it passed. The LSP lifecycle probes share it
+/// (#1753).
+pub(crate) fn run_probe(module: &str, env: &str, probe: &str) {
+    let name = format!("{module}::{probe}");
     let exe = std::env::current_exe().expect("test binary path");
     let out = Command::new(exe)
         .args([name.as_str(), "--exact", "--test-threads=1", "--nocapture"])
-        .env(PROBE_ENV, probe)
+        .env(env, probe)
         .output()
         .expect("re-run the test binary");
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -54,7 +61,7 @@ fn probing(probe: &str) -> bool {
 
 /// The fds open in this process, by number (`/dev/fd` lists them on both macOS and Linux). The directory
 /// handle that lists them is closed before the list is returned, and filtered out by re-checking each fd.
-fn open_fds() -> Vec<i32> {
+pub(crate) fn open_fds() -> Vec<i32> {
     let names: Vec<i32> = std::fs::read_dir("/dev/fd")
         .expect("list /dev/fd")
         .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
@@ -68,13 +75,13 @@ fn open_fds() -> Vec<i32> {
 
 /// This process's thread count, where the platform exposes it cheaply.
 #[cfg(target_os = "linux")]
-fn thread_count() -> Option<usize> {
+pub(crate) fn thread_count() -> Option<usize> {
     Some(std::fs::read_dir("/proc/self/task").ok()?.count())
 }
 
 /// This process's thread count, where the platform exposes it cheaply.
 #[cfg(target_os = "macos")]
-fn thread_count() -> Option<usize> {
+pub(crate) fn thread_count() -> Option<usize> {
     // SAFETY: an all-zero proc_taskinfo is a valid value of this plain C struct.
     let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
     let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_taskinfo>()).ok()?;
@@ -96,12 +103,12 @@ fn thread_count() -> Option<usize> {
 
 /// This process's thread count, where the platform exposes it cheaply.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn thread_count() -> Option<usize> {
+pub(crate) fn thread_count() -> Option<usize> {
     None
 }
 
 /// Poll `read` until it returns `want` or [`PATIENCE`] passes; the last value read.
-fn settles_to<T: PartialEq + Copy>(want: T, read: impl Fn() -> T) -> T {
+pub(crate) fn settles_to<T: PartialEq + Copy>(want: T, read: impl Fn() -> T) -> T {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let got = read();
@@ -114,7 +121,7 @@ fn settles_to<T: PartialEq + Copy>(want: T, read: impl Fn() -> T) -> T {
 
 /// `true` once this process has no child at all, zombie or running: `waitpid(-1, WNOHANG)` fails with
 /// ECHILD. Only meaningful in an isolated probe, where the PTY children are the only children.
-fn no_children_left() -> bool {
+pub(crate) fn no_children_left() -> bool {
     let mut status = 0;
     // SAFETY: `status` is a valid out-pointer; WNOHANG never blocks.
     let r = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
@@ -122,7 +129,7 @@ fn no_children_left() -> bool {
 }
 
 /// `true` once `pid` no longer exists, not even as a zombie: `kill(pid, 0)` fails with ESRCH.
-fn gone(pid: libc::pid_t) -> bool {
+pub(crate) fn gone(pid: libc::pid_t) -> bool {
     // SAFETY: signal 0 only probes whether `pid` exists.
     let r = unsafe { libc::kill(pid, 0) };
     r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
@@ -240,6 +247,8 @@ fn fds_threads_and_children_return_to_baseline_probe() {
     if !probing("fds_threads_and_children_return_to_baseline_probe") {
         return;
     }
+    // An inherited ignored SIGCHLD would make Linux reap every child by itself (#1905).
+    crate::signals::reset_child_reaping();
     if UnixPty::spawn_detached(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
         // No PTY available (sandbox): nothing to probe.
         return;

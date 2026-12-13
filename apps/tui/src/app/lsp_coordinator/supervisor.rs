@@ -740,5 +740,7 @@ impl LspCoordinator {
     }
 }
 
+#[cfg(all(test, unix))]
+mod lifecycle_tests;
 #[cfg(test)]
 mod tests;

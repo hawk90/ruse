@@ -862,7 +862,7 @@ fn fault(_point: FaultPoint) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod lifecycle_tests;
+pub(crate) mod lifecycle_tests;
 
 #[cfg(test)]
 mod tests {
