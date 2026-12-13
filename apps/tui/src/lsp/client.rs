@@ -857,7 +857,7 @@ fn trigger_characters(caps: &Value) -> Vec<String> {
 /// are retired anyway (#2213). The exit is usually seen before the reader has parsed the pipe's last bytes,
 /// which may hold a final reply, so retirement waits for EOF; but a process the server started that keeps
 /// its stdout open (a grandchild that left the group) would hold EOF off forever, and its requests with it.
-const EXIT_GRACE: Duration = Duration::from_secs(2);
+pub(crate) const EXIT_GRACE: Duration = Duration::from_secs(2);
 
 /// The shortest wait before the loop looks again for the exit of a server whose stdout reached EOF first
 /// ([`LspClient::exit_poll`], which backs off from it): a few looks, for [`EXIT_GRACE`] at most, once per server.

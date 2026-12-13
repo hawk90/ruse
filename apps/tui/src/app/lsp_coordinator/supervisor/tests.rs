@@ -168,19 +168,38 @@ fn a_crashed_servers_diagnostics_stored_stashed_or_converting_go() {
 
 /// RFC-0046 test 8a: the cause is known before the drop. A server that closes its stdout and exits a
 /// moment later is not ended at the EOF: its exit is seen within the grace, so exit 101 is a crash,
-/// reported with its status, and exit 0 is a clean stop, with no message.
+/// reported with its status, and exit 0 is a clean stop, with no message. The order is held, not raced
+/// (#2403): a pass sees the EOF while the server still waits for its cue, and the next pass, half the
+/// client's exit grace later on the injected clock, runs only once the exit can be waited for.
 #[test]
 fn an_exit_after_the_eof_is_seen_before_the_client_is_dropped() {
     for (code, crashed) in [(101, true), (0, false)] {
         let (mut c, mut ws, mut sched) = rig("eof-exit");
         let doc = ws.focused_buffer();
         let rev = ws.focused().doc.revision();
-        let script = format!("exec >&-; read l; exit {code}");
+        let dir = crate::TestDir::new("lsp-eof-exit");
+        let go = dir.join("go");
+        let script = format!(
+            "exec >&-; while [ ! -e '{}' ]; do sleep 0.01; done; exit {code}",
+            go.display()
+        );
         fake_server(&mut c, &mut sched, &script, doc, rev);
+        let pid = libc::pid_t::try_from(c.lsp[RA].pid()).expect("a pid");
+        wait(|| c.lsp[RA].ended(), "the EOF was never seen");
+        let files = Files::new();
         let mut status = Status::default();
-        run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, _| {
-            c.lsp.is_empty()
-        });
+        let t = Instant::now();
+        pass_at(&mut c, &mut ws, &files, &mut sched, &mut status, t);
+        assert!(c.lsp.contains_key(RA), "not ended at the EOF");
+        assert!(!c.lsp[RA].exit_seen(), "the server waits for its cue");
+        std::fs::write(&go, b"").expect("write");
+        wait(
+            || matches!(crate::reap::peek(pid), Ok(Some(_))),
+            "the server never exited",
+        );
+        let half = crate::lsp::client::EXIT_GRACE / 2;
+        pass_at(&mut c, &mut ws, &files, &mut sched, &mut status, t + half);
+        assert!(c.lsp.is_empty(), "dropped once its exit is seen");
         let shown: Vec<&str> = status.history().last(None).collect();
         if crashed {
             assert_eq!(
