@@ -608,3 +608,38 @@ fn ruse_log_gets_the_panic_event() {
     // The journal it names holds the edit.
     assert_eq!(restart_and_recover(&dir, "panic"), b"zzsecretorig\n");
 }
+
+/// #949 (RFC-0040 R6): the binary with `RUSE_LOG` at `debug` logs the cause chain of a typed edit: the
+/// key's `input`, a `change` under the same cause and a `frame` after it, and never the text or the name.
+#[test]
+fn ruse_log_debug_logs_the_cause_chain() {
+    let dir = Scratch::new();
+    dir.file("f.txt", b"orig\n");
+    let mut ed = Editor::start_env(
+        &dir,
+        &[f_txt()],
+        &["RUSE_LOG=ruse.log", "RUSE_LOG_LEVEL=debug"],
+    );
+    ed.keys(&format!("izzsecret{ESC}"));
+    ed.sync();
+    ed.keys(":q!\r");
+    assert_eq!(ed.exit_status(), 0);
+    let log = String::from_utf8(std::fs::read(dir.path("ruse.log")).unwrap()).unwrap();
+    let change = log
+        .lines()
+        .find(|l| l.contains("event=\"change\"") && l.contains("origin=\"user_input\""))
+        .unwrap_or_else(|| panic!("no change event in {log}"));
+    let cause = change
+        .split(' ')
+        .find_map(|f| f.strip_prefix("cause="))
+        .expect("the change names its cause");
+    assert!(
+        log.lines().any(|l| l.contains("event=\"input\"")
+            && l.contains(&format!("cause={cause} "))
+            && l.contains("kind=\"key\"")),
+        "no key input for cause {cause}: {log}"
+    );
+    assert!(log.contains("event=\"frame\""), "{log}");
+    assert!(!log.contains("zzsecret"), "no buffer text: {log}");
+    assert!(!log.contains("f.txt"), "no file name: {log}");
+}

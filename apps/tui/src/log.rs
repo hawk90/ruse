@@ -461,6 +461,83 @@ pub(crate) fn cache_stats(cache: &str, s: &crate::cache::CacheStats) {
     );
 }
 
+/// Whether the cause chain's `debug` events ([`input`], [`change`], [`frame`]; RFC-0040 R6, #949) are
+/// wanted: the session records the buffers' change metadata only then. False with no `RUSE_LOG` or below
+/// `debug`.
+///
+/// A test asks its thread's capture instead: under the test subscriber's per-layer filter, an
+/// `enabled!` that answers yes leaves that thread's filter state set (no event follows to clear it), which
+/// later events on the thread would read.
+pub(crate) fn chain_enabled() -> bool {
+    #[cfg(test)]
+    {
+        tests::capturing()
+    }
+    #[cfg(not(test))]
+    {
+        tracing::enabled!(tracing::Level::DEBUG)
+    }
+}
+
+/// A cause for the log: its number, `0` for none (causes count from 1).
+fn cause_no(cause: Option<ruse_core::Cause>) -> u64 {
+    cause.map_or(0, ruse_core::Cause::get)
+}
+
+/// `input`: the session began one input, numbered `cause` (RFC-0040 R6). `kind` is a fixed word: `key`, a
+/// typed key; `replayed_key`, a key of a macro replay; `paste`; `pass`, one pass of the event loop (the
+/// lanes' output: a PTY chunk, a language server's messages and the edits they bring, a timer); `disk`,
+/// the idle look at the files on disk. Never the key or the pasted text. Routine, so `debug`.
+pub(crate) fn input(cause: ruse_core::Cause, kind: &'static str) {
+    tracing::debug!(event = "input", cause = cause.get(), kind);
+}
+
+/// `change`: one revision bump of `doc` under its cause (RFC-0040 R6): the transaction id is the
+/// document and its `result` revision. `origin` is the transaction's (`user_input`, `macro`, `lsp`,
+/// `reload`, …), or `replace` for a re-read or a terminal snapshot, which is no transaction. Never the
+/// edits. Routine, so `debug`.
+pub(crate) fn change(m: &ruse_core::ChangeMeta, doc: Option<&Path>) {
+    let origin = m.origin.map_or("replace", |o| match o {
+        ruse_core::TransactionOrigin::UserInput => "user_input",
+        ruse_core::TransactionOrigin::Macro => "macro",
+        ruse_core::TransactionOrigin::Plugin => "plugin",
+        ruse_core::TransactionOrigin::Lsp => "lsp",
+        ruse_core::TransactionOrigin::AiAgent => "ai_agent",
+        ruse_core::TransactionOrigin::RemotePeer => "remote_peer",
+        ruse_core::TransactionOrigin::Reload => "reload",
+    });
+    tracing::debug!(
+        event = "change",
+        cause = cause_no(m.cause),
+        doc = doc_id(doc),
+        base = m.base_revision.0,
+        result = m.result_revision.0,
+        origin
+    );
+}
+
+/// `change.dropped`: `count` changes of `doc` were made past the record's bound between two drains
+/// (`ruse_core::CHANGE_META_CAP`), so they have no `change` event.
+pub(crate) fn change_dropped(doc: Option<&Path>, count: u64) {
+    tracing::debug!(event = "change.dropped", doc = doc_id(doc), count);
+}
+
+/// `frame`: painted frame number `frame` (counting from 1), the newest cause when it was painted, and
+/// the `doc:revision` pairs its windows showed, `,`-separated, each document once (RFC-0040 R6). With
+/// the `change` events, this answers "which input put what is on screen". Routine, so `debug`.
+pub(crate) fn frame(frame: u64, cause: Option<ruse_core::Cause>, shown: &[(Option<&Path>, u64)]) {
+    tracing::debug!(
+        event = "frame",
+        frame,
+        cause = cause_no(cause),
+        shown = shown
+            .iter()
+            .map(|(doc, rev)| format!("{}:{rev}", doc_id(*doc)))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+}
+
 /// `degrade`: a feature dropped to a lower level instead of failing (INV-CAP-DEGRADE). `component` is what
 /// degraded (`syntax`, `terminal`, `lsp`, `config` in safe mode), `reason` a fixed word for why, `ext` the file type when it applies.
 pub(crate) fn degrade(component: &str, reason: &str, ext: &str) {
@@ -537,6 +614,11 @@ pub(crate) mod tests {
     std::thread_local! {
         /// The capture this thread writes into, while [`Capture::run`] runs on it.
         static SINK: std::cell::RefCell<Option<Capture>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Whether this thread is inside [`Capture::run`] ([`super::chain_enabled`]'s test answer).
+    pub(crate) fn capturing() -> bool {
+        SINK.with(|s| s.borrow().is_some())
     }
 
     /// The writer of the process-wide test subscriber: this thread's capture, else nowhere.

@@ -181,6 +181,14 @@ pub struct Workspace {
     /// The buffers wiped, Views retired and Documents replaced since the last
     /// [`Workspace::take_lifecycle`] (RFC-0040 R3), oldest first.
     lifecycle: Vec<Lifecycle>,
+    /// The input the commands run now are part of ([`Workspace::set_cause`], RFC-0040 R6), stamped on every
+    /// buffer's changes.
+    cause: Option<crate::Cause>,
+    /// Whether the buffers record their change metadata for the log ([`Workspace::record_change_meta`]).
+    record_meta: bool,
+    /// What the buffers wiped since the last [`Workspace::drain_change_meta`] had recorded, so a change
+    /// made in the input that wipes its buffer (`:s/x/y/|bw!`) is still logged.
+    wiped_meta: Vec<(DocumentId, Vec<crate::ChangeMeta>, u64)>,
 }
 
 mod arena;
@@ -231,6 +239,9 @@ impl Workspace {
             origin: TransactionOrigin::UserInput,
             undo_limits: UndoLimits::default(),
             lifecycle: Vec::new(),
+            cause: None,
+            record_meta: false,
+            wiped_meta: Vec::new(),
         }
     }
 
@@ -258,6 +269,69 @@ impl Workspace {
     /// [`TransactionOrigin::UserInput`] back after. [`Workspace::apply_edits`] takes its origin directly.
     pub fn set_origin(&mut self, origin: TransactionOrigin) {
         self.origin = origin;
+    }
+
+    /// Set the input the commands run from now on are part of (RFC-0040 R6): every buffer, and each one
+    /// made later, stamps its changes with `cause`. Pure data, beside [`Workspace::set_origin`], which it
+    /// does not replace (INV-ORIGIN). The frontend numbers its inputs ([`crate::CauseSeq`]).
+    pub fn set_cause(&mut self, cause: crate::Cause) {
+        self.cause = Some(cause);
+        for d in self.docs.values_mut() {
+            d.set_cause(Some(cause));
+        }
+    }
+
+    /// The cause set last ([`Workspace::set_cause`]).
+    #[must_use]
+    pub fn cause(&self) -> Option<crate::Cause> {
+        self.cause
+    }
+
+    /// Turn the change-metadata record ([`Document::record_change_meta`]) on or off for every buffer but a
+    /// terminal's, and for each one made later (RFC-0040 R6): on while the diagnostic log wants `change`
+    /// events. A terminal's lines are no edit (INV-BUFFER-KIND), and a streaming one would flood the log.
+    /// Off turns it off everywhere and drops what wiped buffers left.
+    pub fn record_change_meta(&mut self, on: bool) {
+        self.record_meta = on;
+        for d in self.docs.values_mut() {
+            d.record_change_meta(on && d.kind() != crate::BufferKind::Terminal);
+        }
+        if !on {
+            self.wiped_meta = Vec::new();
+        }
+    }
+
+    /// Whether the buffers record their change metadata ([`Workspace::record_change_meta`]).
+    #[must_use]
+    pub fn is_recording_change_meta(&self) -> bool {
+        self.record_meta
+    }
+
+    /// Drain every buffer's change-metadata record (RFC-0040 R6): `f(id, entries, dropped)` for each buffer
+    /// that recorded a change or dropped one past the bound, in id order, each buffer's entries oldest
+    /// first. `scratch` carries the entries and is left empty, so a caller that keeps it allocates once. A
+    /// buffer that became a terminal's stops recording here. The buffers wiped since the last drain come
+    /// first, with what they recorded before the wipe ([`Workspace::remove_buffer`]).
+    pub fn drain_change_meta(
+        &mut self,
+        scratch: &mut Vec<crate::ChangeMeta>,
+        mut f: impl FnMut(DocumentId, &[crate::ChangeMeta], u64),
+    ) {
+        for (id, metas, dropped) in self.wiped_meta.drain(..) {
+            f(id, &metas, dropped);
+        }
+        for d in self.docs.values_mut() {
+            let id = d.id();
+            if d.kind() == crate::BufferKind::Terminal && d.is_recording_change_meta() {
+                d.record_change_meta(false);
+            }
+            scratch.clear();
+            let dropped = d.drain_change_meta(scratch);
+            if !scratch.is_empty() || dropped > 0 {
+                f(id, scratch, dropped);
+            }
+        }
+        scratch.clear();
     }
 
     /// Bound the undo history of every buffer, and of each one made later (RFC-0026 §1). The states past

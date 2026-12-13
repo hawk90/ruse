@@ -69,6 +69,10 @@ impl Session {
         from_replay: bool,
         frame: &FrameCtx,
     ) -> Flow {
+        // One input, numbered for the log's cause chain (RFC-0040 R6); a key's release is none.
+        if raw_key.kind != KeyEventKind::Release {
+            self.begin_input(if from_replay { "replayed_key" } else { "key" });
+        }
         let status_before = self.ed.status.serial();
         let replayed_before = self.macros.replay_pending();
         self.last_input = std::time::Instant::now();
@@ -151,6 +155,7 @@ impl Session {
     /// a picker or a `:s///c` confirm loop declines it with a message; everything else goes through
     /// [`InputEngine::paste`]. A paste does not end a macro recording and is not recorded into it.
     pub(crate) fn on_paste(&mut self, raw: &str, frame: &FrameCtx) -> Flow {
+        self.begin_input("paste");
         self.last_input = std::time::Instant::now();
         self.auto_saved_since_input = false;
         let text = crate::input::paste_text(raw);

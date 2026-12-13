@@ -51,6 +51,7 @@ fn journal(doc: &Path, disk: &[u8], edits: u64, large: bool) -> Vec<u8> {
                 node: MonotonicSeq(n + 1),
                 parent: MonotonicSeq(n),
             },
+            cause: None,
         };
         let meta = rj01::EditMeta {
             seq: n + 1,

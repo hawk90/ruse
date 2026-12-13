@@ -40,6 +40,9 @@ impl Session {
         let plain_spans = self.refresh_doc_highlights(frame, &shown, state.image_rows);
         let search_spans = self.hlsearch_spans(frame, &shown, state.doc_search);
         self.ingest_pass(&frame.doc, rects);
+        // Every change made so far is logged before the frame that shows it (RFC-0040 R6).
+        self.log_changes();
+        self.log_frame();
         // The Native leader (which-key) hint owns the command line while armed (F-013 NAT-2).
         let leader_hint = self.engine.leader_hint();
         let (cmd_line, cmd_caret) =
