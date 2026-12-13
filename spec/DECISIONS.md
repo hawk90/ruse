@@ -2200,8 +2200,8 @@ related:
   [testing-and-benchmarks.md](../docs/operations/testing-and-benchmarks.md) (repin procedure),
   [parity/upstreams.yaml](parity/upstreams.yaml).
 
-## D-089 — Code hygiene in two report-only layers: clean as you code per PR, and an end-of-milestone audit that measures, triages and files · open
-- **Context:** #2400, [RFC-0047](../docs/rfc/proposed/RFC-0047-milestone-hygiene-pass.md). Review reports
+## D-089 — Code hygiene in two report-only layers: clean as you code per PR, and an end-of-milestone audit that measures, triages and files · decided
+- **Context:** #2400, [RFC-0047](../docs/rfc/accepted/RFC-0047-milestone-hygiene-pass.md). Review reports
   observe duplication, test organisation and size, and file the fixes forward; nothing measures duplicate logic
   or which test levels a behaviour has. A read-only pilot over v0.2.14 found 9 real duplicate candidates with
   `dupfind` (`--block 80`; 14 of 28 pairs false positives), a split candidate with three signals
@@ -2211,7 +2211,7 @@ related:
   of incidental setup, not duplicated knowledge). Five of the nine candidates (D4, D6-D9) held no line the
   milestone changed; they surfaced only because their files were touched.
   A first draft's scheduled cleanup phase (20% of a milestone) was dropped as an anti-pattern.
-- **Decision (proposed):**
+- **Decision (accepted by the maintainer 2026-12-13):**
   - **Layer A, per PR (clean as you code).** New and changed code is held to the smell checklist (Fowler,
     *Refactoring* 2nd ed. 2018; RFC-0047's Smell catalog), as a report-only review axis (`MAINT`, P2, `llm`) that a reviewer reads; never a required
     checkbox or a failing check. Litter-pickup only
@@ -2232,12 +2232,16 @@ related:
   - **Tools.** revue's `dupfind` is vendored as `tools/dupfind/`, a standalone crate outside the workspace, with
     one tooling dependency entry (`DEP-DUPFIND`: syn, proc-macro2, quote, walkdir; tier 0). cargo-mutants and
     cargo-llvm-cov run as external tools (#921, #924).
+  - **Cost of layer A.** No new review step, CI job or agent run: a checklist inside the review every PR
+    already gets, on new and changed code, with cheap signals only (clippy lints and hotspots are layer B's).
+  - **Hotspot window.** The top 5 files by commits × non-test lines over the last three milestones.
   - **Report-only.** Nothing fails; no `gov ratchet` bucket (a bucket fails `gov check` when it rises, so it is
     a gate); any gate needs its own decision that answers D-076. Counts are reported, never targets.
 - **Reason:** refactoring pays inside the work that needs it; a scheduled cleanup phase, refactoring without
   tests, premature abstraction, pattern-itis and metric targets are known anti-patterns (sources in RFC-0047).
   The audit gives the review report measured evidence and turns findings into filed, scheduled work.
-- **Re-evaluate if:** two audits in a row find nothing new to file (audit less often); the audit keeps finding
+- **Re-evaluate if:** layer A measurably slows PRs (review rounds or minutes per review, as recorded in the
+  review report: cut it to the reviewer's judgment alone, or keep only the audit); two audits in a row find nothing new to file (audit less often); the audit keeps finding
   what layer A should have caught (add a per-PR dupfind report, its own decision); another tool, measured on
   the same scope, finds clearly more real duplicates.
 - Refs: D-034, D-076, #921, #924, #2400, #2401, #2411, [development-model.md](../docs/operations/development-model.md),

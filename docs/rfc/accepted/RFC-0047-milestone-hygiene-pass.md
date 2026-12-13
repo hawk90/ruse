@@ -12,7 +12,7 @@ summary: >
   it judges new code strictly and old code only as a Tornhill hotspot, and fixes only small, tested,
   behaviour-preserving items. No gate and no ratchet bucket. A pilot over v0.2.14 is the evidence. Records D-089.
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../operations/development-model.md
   - ../../operations/review-axes.md
@@ -25,10 +25,11 @@ related:
 
 # RFC-0047: Code hygiene in two layers: clean as you code per PR, and an end-of-milestone audit
 
-- **Status:** proposed (revision 3: two layers, after independent review rounds 1-2 and the maintainer's rework)
+- **Status:** accepted 2026-12-13 by the maintainer (revision 3: two layers, after independent review rounds
+  1-3 and the maintainer's rework); Q1 decided as recommended (three milestones, top 5)
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-13
-- **Decision link:** [D-089](../../../spec/DECISIONS.md) (open)
+- **Decision link:** [D-089](../../../spec/DECISIONS.md) (decided)
 - **Issues:** #2400 (v0.2.15). Folds in #921 (mutation testing, report-only) and #924 (coverage, report-only),
   both v0.2.16. Builds on D-076 (size is guidance, RFC-0036) and D-034 (dependency policy).
 
@@ -524,6 +525,12 @@ also shows why a touched-file scope is wrong (§7).
   The author may say what was checked under the PR body's **Validation** section; `pr check` may at most print
   a reminder note. It is never a required checkbox, never a PR-template field that must be filled, and never a
   failing check.
+- **Layer A's cost.** It adds no review step, no CI job and no agent run: it is a checklist inside the
+  independent review every PR already gets (the reviewer brief lists the axis), judged only on the PR's new and
+  changed code. Its signals are cheap or free: reading the diff; optionally a `dupfind` run on the tree, which
+  takes seconds. The clippy measurement lints, the hotspot query and mutation runs are not run per PR; they
+  belong to layer B. Bound: layer A should add no review round of its own and no more than a few minutes per
+  review; the milestone's review report records any PR where it did (Re-evaluation conditions).
 - **Layer B:** after the milestone's last feature or fix PR merges and before its review report. Its fix PRs
   merge into the same milestone; the review report is written after them and reports the audit (R5).
 - **Preparatory refactoring:** an area the next milestone will work in, when the audit or a hotspot shows it
@@ -725,6 +732,9 @@ the code that changes, nothing blocks a PR, and candidates are judged by reading
 
 ## Re-evaluation conditions
 
+- Layer A measurably slows PRs (it adds review rounds, or more than a few minutes per review, across a
+  milestone, as recorded in the review report): cut it back to the reviewer's judgment on smells alone (no
+  checklist), or drop it and keep the milestone audit only.
 - Two consecutive audits find nothing new to file: layer A is working; consider auditing every other
   milestone.
 - The audit regularly fills its one-PR-per-step cap with items that should have been layer A: strengthen
@@ -756,8 +766,8 @@ the code that changes, nothing blocks a PR, and candidates are judged by reading
 
 ## Open questions
 
-- **Q1. Hotspot window and size.** R2 proposes the top 5 hotspots over the last two to three milestones; the
-  pilot measured one milestone. Recommendation: three milestones, top 5, revisited after the first two audits.
+None. Q1 (hotspot window and size) was decided at acceptance as recommended: the top 5 hotspots over the last
+three milestones, revisited after the first two audits.
 
 ## Changes since review
 
@@ -794,6 +804,9 @@ attributed to Don Roberts (in Fowler), DRY-as-knowledge to *The Pragmatic Progra
 inheritance emulation is marked a general anti-pattern; layer A says where the axis is read and that it never
 fails or must be ticked; D7 is accepted as incidental likeness, not by copy count.
 
+Acceptance (2026-12-13, the maintainer): Q1 decided as recommended. Answering the concern "won't a review on
+every PR be slow?": layer A's cost and its bound are stated in R1, with a re-evaluation condition.
+
 ## D-record draft
 
-See D-089 in `spec/DECISIONS.md` (open).
+See D-089 in `spec/DECISIONS.md` (decided).

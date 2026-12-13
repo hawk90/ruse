@@ -137,20 +137,20 @@ below are the exit conditions behind that ladder:
 
 Never write "implement the core" — write the behavior that proves the stage.
 
-## Code hygiene in two layers (proposed: D-089, RFC-0047)
+## Code hygiene in two layers (D-089, RFC-0047)
 
 Hygiene is not a scheduled cleanup phase: refactoring happens inside the feature work that needs it (Fowler,
 "Workflows of Refactoring", 2014). Both layers are report-only. Details, sources, the scope recipe and the
-pilot: [RFC-0047](../rfc/proposed/RFC-0047-milestone-hygiene-pass.md).
+pilot: [RFC-0047](../rfc/accepted/RFC-0047-milestone-hygiene-pass.md).
 
 | Aspect | Layer A: every PR (clean as you code) | Layer B: end of milestone (audit) |
 | --- | --- | --- |
 | When | During the PR and its review | After the milestone's last feature or fix PR, before its review report ([review-axes.md](review-axes.md), Cadence) |
-| Scope | The PR's new and changed code | The milestone's new and changed code, strictly; old code only when it is a hotspot (commits × size over the last milestones), never because its file was touched |
+| Scope | The PR's new and changed code | The milestone's new and changed code, strictly; old code only when it is a top-5 hotspot (commits × non-test lines over the last three milestones), never because its file was touched |
 | What | The smell checklist (Fowler, *Refactoring* 2nd ed.; RFC-0047's Smell catalog). Names are out: #2401 | 1. tests (test-level table per closed issue: unit, headless, PTY, oracle, property, release profile) → 2. duplicate logic (`dupfind`) → 3. single responsibility (clippy measurement lints, `gov size_report`, hotspots and change coupling) → 4. signatures → 5. patterns (only to answer a smell; to, towards or away from) |
 | Refactoring | Litter-pickup only inside functions the PR changes, in a separate `refactor` commit (two hats). Preparatory refactoring of an area goes first in the milestone that works there | Only small (about 300 lines, one concern), behaviour-preserving, already-tested fixes, at most one PR per step. Splits and pattern introductions are always filed issues |
 | Output | A reviewer note | A **Hygiene** section in the review report: found = fixed + filed + accepted + false positive per step, the test-level table, hotspots, pattern candidates; recurring idioms (3+ uses, reviewed) for `docs/contributing/patterns.md` |
-| Enforcement | A report-only review axis the reviewer reads; never a required checkbox or a failing check | Report-only. No `gov ratchet` bucket: a bucket fails `gov check` when it rises, so it is a gate and needs its own `D-*` (D-076). Counts are never targets |
+| Enforcement | A report-only review axis the reviewer reads; never a required checkbox or a failing check. Adds no review step, CI job or agent run | Report-only. No `gov ratchet` bucket: a bucket fails `gov check` when it rises, so it is a gate and needs its own `D-*` (D-076). Counts are never targets |
 
 ## What ruse does NOT optimize for
 

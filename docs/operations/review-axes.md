@@ -67,7 +67,7 @@ One dated report per release milestone, written when the milestone closes (#989)
   - a summary with counts and the top risks;
   - a milestone summary: what shipped, and what moved to a later milestone and why;
   - follow-ups: a proposed issue for each real gap;
-  - a **Hygiene** section, once D-089 is decided: the end-of-milestone audit (layer B,
+  - a **Hygiene** section (D-089): the end-of-milestone audit (layer B,
     [development-model.md](development-model.md), "Code hygiene in two layers"; RFC-0047 R5): its scope and
     commands, found = fixed + filed + accepted + false positive per step, the test-level table, hotspots and
     pattern candidates. The duplication and test-organisation axes cite it as their evidence.
@@ -80,9 +80,9 @@ Reports so far: [2026-11-08 v0.1.9](../reviews/2026-11-08-v0.1.9.md), the first;
 [verification.md](../reviews/verification.md) is the design-verification report from before code was
 written; it stays as is.
 
-## Per-PR hygiene (layer A, proposed: D-089)
+## Per-PR hygiene (layer A, D-089)
 
-Once D-089 is decided, every PR review also reads the PR's new and changed code against RFC-0047's smell
+Every PR review also reads the PR's new and changed code against RFC-0047's smell
 checklist (clean as you code), as one report-only axis added to `spec/review-axes.yaml` (domain `MAINT`, tier P2,
 `method: llm`; RFC-0047 Slice 2): new code is free of the catalog's smells, and any litter-pickup sits in its
 own `refactor` commit. The reviewer (human or reviewer agent) reads it; the author may note it under the PR
