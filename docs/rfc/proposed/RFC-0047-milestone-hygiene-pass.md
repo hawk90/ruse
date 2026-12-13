@@ -81,9 +81,10 @@ its own `D-*`.
   happen inside feature work; planned refactoring is a sign the others were not done enough.
 - Michael Feathers, *Working Effectively with Legacy Code* (2004): characterization tests before changing
   code that lacks them.
-- Sandi Metz, "The Wrong Abstraction" (2016): duplication is far cheaper than the wrong abstraction; with the
-  Rule of Three (merge at the third copy, not the second).
-- Andrew Hunt and David Thomas, *The Pragmatic Programmer*: DRY is about knowledge, not about text.
+- Sandi Metz, "The Wrong Abstraction" (2016): duplication is far cheaper than the wrong abstraction.
+- Don Roberts's Rule of Three, as quoted in Fowler, *Refactoring* (ch. 2): refactor at the third occurrence.
+- Andrew Hunt and David Thomas, *The Pragmatic Programmer*, 20th anniversary ed. (2019): DRY is about
+  knowledge, not about text.
 - Gamma, Helm, Johnson and Vlissides, *Design Patterns* (1994): the pattern names.
 - Joshua Kerievsky, *Refactoring to Patterns* (2004): a pattern is introduced only when a smell motivates it;
   refactoring goes to, towards or away from a pattern.
@@ -104,10 +105,10 @@ bigger becomes an issue. Nothing fails if you skip it; the reviewer notes it.
 **For a maintainer closing a milestone (layer B).**
 
 1. Merge the milestone's last feature or fix PR.
-2. Run the scope recipe ([below](#scope-recipe)): the milestone's new and changed code, plus the hotspots.
+2. Run the scope recipe ([R2 recipe](#r2-recipe)): the milestone's new and changed code, plus the hotspots.
 3. Run the five steps. Each gives a short list of candidates.
 4. Triage each candidate: fix now (small, behaviour-preserving, already tested), file, or accept (with the
-   reason, e.g. below the Rule of Three).
+   reason, e.g. short incidental likeness rather than duplicated knowledge).
 5. At most one fix PR per step (none for patterns); the rest is filed. Record recurring ruse idioms for
    the patterns catalog.
 6. Write the review report; its Hygiene section records the scope, the commands, the counts, the triage and
@@ -117,7 +118,10 @@ bigger becomes an issue. Nothing fails if you skip it; the reviewer notes it.
 
 Measured 2026-12-13 on `927f8822` (`main`; v0.2.14 has one open issue, #1015). Read-only: no code changed.
 
-### Scope recipe
+### Scope recipe (pilot only)
+
+This is the recipe the pilot ran: every file a PR touched, one milestone of history. It is the scope R2
+replaces (§7); the audit's own recipe is [R2's](#r2-recipe).
 
 ```sh
 # 1. The milestone's merged PRs and their files (gh caps files per PR at 100; the largest here had 49).
@@ -346,13 +350,13 @@ Triaged by the maintainer on 2026-12-13, by the rules of R5 and the Anti-pattern
 
 | Finding | Outcome |
 | --- | --- |
-| D1 line bounds | filed #2404 (v0.2.20) |
-| D2 debug duration override | filed #2405 (v0.2.20) |
-| D3 view re-snap, D5 reload from disk | filed together, #2406 (v0.2.20) |
-| D4 CRC-32 tables, G4 known-answer tests | filed together, #2407 (v0.2.20): tests first |
-| D6 macro line-run cursor | filed #2408 (v0.2.20) |
-| D7 cindent setup | **accepted, not filed**: two copies of three lines, below the Rule of Three |
-| D8 pane line index | filed #2409 (v0.2.20) |
+| D1 line bounds | filed #2404 (v0.2.16) |
+| D2 debug duration override | filed #2405 (v0.2.16) |
+| D3 view re-snap, D5 reload from disk | filed together, #2406 (v0.2.16) |
+| D4 CRC-32 tables, G4 known-answer tests | filed together, #2407 (v0.2.16): tests first |
+| D6 macro line-run cursor | filed #2408 (v0.2.16) |
+| D7 cindent setup | **accepted, not filed**: three lines of incidental setup (split, parse, build the env), not a rule the two callers must keep in step |
+| D8 pane line index | filed #2409 (v0.2.16) |
 | D9 pattern options from flags | filed #2410 (v0.2.20) |
 | `lsp_coordinator.rs` split (hotspot, size, bools) | filed #2411 (v0.2.15) as **preparatory** refactoring, before v0.2.15's LSP work |
 | G1 release-profile PTY gaps | added to #2391 |
@@ -360,8 +364,8 @@ Triaged by the maintainer on 2026-12-13, by the rules of R5 and the Anti-pattern
 | G3 unit-only LSP behaviours | filed #2412 (v0.2.15) |
 
 **What the pilot taught about scope.** The pilot's scope was every file a PR touched. Of the 9 duplicate
-candidates, 6 (D4-D9) hold no copy the milestone added: they surfaced only because a PR happened to touch the
-file. Under R2 they would be reported only if their files were hotspots. The one hotspot that matters
+candidates, 5 (D4, D6-D9) hold no line the milestone changed: they surfaced only because a PR happened to
+touch the file. (D5's copies were changed by #2348, so it is new-code work under R2.) Under R2 they would be reported only if their files were hotspots. The one hotspot that matters
 (`lsp_coordinator.rs`) needed preparatory refactoring, not an end-of-milestone fix.
 
 ### Not measured
@@ -492,7 +496,7 @@ in a PR. The catalog is guidance for layer A, never a gate.
 ## Recommendation
 
 **D**, with dupfind vendored; D+ as a later, separate decision. The pilot shows the audit finds real
-duplicates (9 candidates, 7 filed, 1 accepted), a split candidate with three independent signals that needed
+duplicates (9 candidates: 8 filed in 7 issues, 1 accepted), a split candidate with three independent signals that needed
 preparatory refactoring (#2411), and test-level gaps (G1-G4) the review report would only have observed. It
 also shows why a touched-file scope is wrong (§7).
 
@@ -503,10 +507,10 @@ also shows why a touched-file scope is wrong (§7).
 | A scheduled cleanup phase ("refactoring sprint", "hardening phase") | Fowler, "Workflows of Refactoring" (2014): planned refactoring signals the other workflows were not done enough | Layer A does refactoring inside feature work; layer B is an audit that files, with a per-item cap instead of a budget (R4) |
 | Mixing hats (refactoring and behaviour change in one step) | Fowler, *Refactoring* 2nd ed. (2018), "two hats" | Litter-pickup in its own `refactor` commit; audit fixes in `refactor` PRs that change no behaviour (R5) |
 | Refactoring without tests | Fowler 2018 (self-testing code); Feathers (2004), characterization tests | Tests are step 1; a refactor is made in the audit only on code that is already tested, otherwise tests are filed first (e.g. #2407: G4's tests before D4) |
-| The wrong abstraction / premature DRY | Metz, "The Wrong Abstraction" (2016); the Rule of Three; Hunt and Thomas (DRY is about knowledge) | Only duplicated knowledge is merged; data tables and incidental likeness are false positives; two short copies are accepted (D7) |
+| The wrong abstraction / premature DRY | Metz, "The Wrong Abstraction" (2016); Roberts's Rule of Three (in Fowler, ch. 2); Hunt and Thomas, *The Pragmatic Programmer* 20th anniv. ed. (2019): DRY is about knowledge | Only duplicated knowledge is merged, even at two copies when they must not disagree (D6, D8, D9); data tables and short incidental likeness are false positives or accepted (D7) |
 | Metric fixation (Goodhart's law: a measure that becomes a target stops measuring) | Goodhart's law | Counts are reported, never targets; no score goal for duplicates, lints, mutation kill rate or coverage (R8) |
 | Pattern-itis: a pattern as a goal, or GoF structure where a function or enum suffices | Kerievsky (2004); rust-unofficial *Rust Design Patterns* | Patterns come last in the order, only to answer a smell; refactoring away from a pattern counts; a pattern introduction is always a filed issue (R4) |
-| Rust anti-patterns: Deref polymorphism, clone to satisfy the borrow checker, `#![deny(warnings)]`, inheritance emulation via traits | rust-unofficial *Rust Design Patterns* | Listed in [Patterns](#patterns-toward-and-away-from); the audit reports them in new code and hotspots |
+| Rust anti-patterns: Deref polymorphism, clone to satisfy the borrow checker, `#![deny(warnings)]`; plus a general one, inheritance emulation via traits | rust-unofficial *Rust Design Patterns* (the first three) | Listed in [Patterns](#patterns-toward-and-away-from); the audit reports them in new code and hotspots |
 | Big-bang rewrite / large planned refactoring | Fowler 2014; Feathers 2004 | Splits are filed issues done incrementally; a split an area's work needs is preparatory refactoring at the start of that milestone (#2411) |
 | Ratchet gates that block unrelated PRs | D-076 (RFC-0036) | No ratchet bucket, no gate (R8) |
 | Clearing a legacy backlog because a file was touched | SonarQube "Clean as You Code"; Tornhill (2015) | New and changed code is judged strictly; old code only when it is a hotspot (R2) |
@@ -515,7 +519,11 @@ also shows why a touched-file scope is wrong (§7).
 
 ### R1. When
 
-- **Layer A:** in every PR, as part of review (`docs/operations/review-axes.md`).
+- **Layer A:** in every PR, as part of review (`docs/operations/review-axes.md`). The reviewer (a human, or a
+  reviewer agent whose brief lists the axis) reads the diff's new and changed code against the smell catalog.
+  The author may say what was checked under the PR body's **Validation** section; `pr check` may at most print
+  a reminder note. It is never a required checkbox, never a PR-template field that must be filled, and never a
+  failing check.
 - **Layer B:** after the milestone's last feature or fix PR merges and before its review report. Its fix PRs
   merge into the same milestone; the review report is written after them and reports the audit (R5).
 - **Preparatory refactoring:** an area the next milestone will work in, when the audit or a hotspot shows it
@@ -528,16 +536,42 @@ also shows why a touched-file scope is wrong (§7).
   `apps/*/src`. Generated files (an `@generated` header: today `input/ex_table.rs`, `case_tables.rs`,
   `char_class_table.rs`) are out. A tool finding is in scope when one side of it is new or changed code (the
   NEW column of §1).
-- **Old code, only as a hotspot.** Old code is examined when its file is among the top hotspots (commits ×
-  non-test lines, plus complexity hits) over the last two to three milestones; top 5 by default. It is never
-  examined only because a PR touched its file.
+- **Old code, only as a hotspot.** Old code is examined when its file is among the top 5 hotspots (commits
+  × non-test lines) over the last three milestones; inside a hotspot, its complexity hits are read first
+  (defined below). It is never examined only because a PR touched its file.
 - **Structs:** `struct_excessive_bools` is judged for structs the milestone added or grew, and in hotspots.
   The Rust answer is usually an enum of states, not a flags struct (Fowler: Remove Flag Argument, Replace Type
   Code with Subclasses → an enum).
 - **Issues:** the milestone's issues closed by a PR that changed library code.
 - Tools run on the whole tree, so a new copy of old code is still found.
-- The recipe is the [Scope recipe](#scope-recipe); the pilot used touched files and one milestone's history,
-  the wider scope this RFC replaces (§7).
+- The pilot's recipe ([Scope recipe (pilot only)](#scope-recipe-pilot-only)) used touched files and one
+  milestone's history, the scope this section replaces (§7).
+
+#### R2 recipe
+
+Until the driver script (Slice 3) exists, by hand. `PREV` is the commit of the last review report, `OLD` the
+commit of the review report three milestones back (e.g. for v0.2.14: `PREV` = the v0.2.13 report, `OLD` = the
+v0.2.11 report):
+
+```sh
+PREV=$(git log -1 --format=%H -- docs/reviews/2026-12-11-v0.2.13.md)
+OLD=$(git log -1 --format=%H -- docs/reviews/2026-12-07-v0.2.11.md)
+# 1. New and changed lines: the + side of each hunk, per file (non-test, non-generated .rs under */src).
+git diff -U0 "$PREV"..HEAD -- 'crates/*/src/*.rs' 'apps/*/src/*.rs' | grep -E '^(\+\+\+ b/|@@)'
+#    "@@ -a,b +c,d @@" marks lines c..c+d-1 of the new file as new or changed (d = 0: a pure deletion).
+# 2. Run dupfind and the clippy lints on the whole tree (Scope recipe steps 3-4).
+#    A dupfind candidate is new code when one of its line spans (file:start-end) intersects a changed range.
+#    A clippy hit is new code when the function it names (its span from tools/rusekit/arch/size_scan.py)
+#    intersects a changed range; a struct hit, when the struct's span does.
+# 3. Hotspots over the window: commits per file, times non-test lines.
+git log --name-only --format=@@%h "$OLD"..HEAD -- 'crates/*/src/*.rs' 'apps/*/src/*.rs'
+#    score(file) = (commits listing the file) x (non-test lines from size_scan.scan_source); generated
+#    files left out; the top 5 by score are the hotspots.
+```
+
+**Complexity hits** (what is examined inside a hotspot): the functions in a hotspot file that clippy reports
+as `too_many_lines` (over 100 code lines) or `cognitive_complexity` (over 25), and its structs reported as
+`struct_excessive_bools`. They do not change the hotspot ranking; they say where in a hotspot to read first.
 
 ### R3. Order, and why
 
@@ -710,8 +744,10 @@ the code that changes, nothing blocks a PR, and candidates are judged by reading
    these three are merge-gate paths (AGENTS.md): that part goes to the maintainer. The crate, the
    `dependencies.yaml` entry and the root `exclude` can merge without them, with a `spec/verification.yaml`
    step if that suffices.
-2. **The layer A review axis:** one entry in `spec/review-axes.yaml` (report-only, `method: llm`): "new and
-   changed code is free of the catalog's smells; litter-pickup is in separate refactor commits".
+2. **The layer A review axis:** one entry in `spec/review-axes.yaml`, domain `MAINT` (Maintainability), tier
+   `P2`, `method: llm` (the domain's defaults), e.g. `RA-MAINT-024` "Clean as you code: new and changed code is
+   free of the smell catalog's smells; litter-pickup is in separate refactor commits". See R1 for where it is
+   read.
 3. **The driver script** (R6): changed functions and hotspots from a milestone name, the tables of R5.
 4. **The first audit** on v0.2.15.
 5. **`docs/contributing/patterns.md`**, the living catalog of ruse idioms: created when the first idiom has
@@ -750,6 +786,13 @@ Rework at the maintainer's request (revision 3):
 - The Anti-patterns section, the cited sources, and the justification of the step order (R3).
 - A fifth step, patterns (Kerievsky): smell → pattern → Rust form, Rust anti-patterns, and a living catalog of
   ruse idioms entered by the Rule of Three.
+
+Round 3 (NOT READY, 2 blocking, doc accuracy): #2404-#2409 are in v0.2.16; the pilot's recipe is labelled
+pilot-only and R2 gets its own recipe (changed lines from `git diff -U0`, the three-milestone hotspot window,
+"complexity hits" defined); D5 is not counted as untouched (#2348 changed its copies); the Rule of Three is
+attributed to Don Roberts (in Fowler), DRY-as-knowledge to *The Pragmatic Programmer* (2019), and
+inheritance emulation is marked a general anti-pattern; layer A says where the axis is read and that it never
+fails or must be ticked; D7 is accepted as incidental likeness, not by copy count.
 
 ## D-record draft
 

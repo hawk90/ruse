@@ -83,9 +83,10 @@ written; it stays as is.
 ## Per-PR hygiene (layer A, proposed: D-089)
 
 Once D-089 is decided, every PR review also reads the PR's new and changed code against RFC-0047's smell
-checklist (clean as you code), as one report-only axis added to `spec/review-axes.yaml` (`method: llm`; RFC-0047
-Slice 2): new code is free of the catalog's smells, and any litter-pickup sits in its own `refactor` commit.
-It never fails a PR.
+checklist (clean as you code), as one report-only axis added to `spec/review-axes.yaml` (domain `MAINT`, tier P2,
+`method: llm`; RFC-0047 Slice 2): new code is free of the catalog's smells, and any litter-pickup sits in its
+own `refactor` commit. The reviewer (human or reviewer agent) reads it; the author may note it under the PR
+body's Validation section. It is never a required checkbox and never fails a PR.
 
 ## Extending
 

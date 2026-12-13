@@ -2207,12 +2207,14 @@ related:
   `dupfind` (`--block 80`; 14 of 28 pairs false positives), a split candidate with three signals
   (`lsp_coordinator.rs`: hotspot, size, bools) and test-level gaps (PTY tests ignored in the release profile,
   no oracle fixture for #2176, 13 of 27 library-code PRs tested at unit level only). Triage: #2404-#2410,
-  #2412, #2413 filed, #2411 as preparatory refactoring for v0.2.15, G1 into #2391, D7 accepted (Rule of
-  Three). Six of the nine candidates held no new code; they surfaced only because their files were touched.
+  #2412, #2413 filed, #2411 as preparatory refactoring for v0.2.15, G1 into #2391, D7 accepted (three lines
+  of incidental setup, not duplicated knowledge). Five of the nine candidates (D4, D6-D9) held no line the
+  milestone changed; they surfaced only because their files were touched.
   A first draft's scheduled cleanup phase (20% of a milestone) was dropped as an anti-pattern.
 - **Decision (proposed):**
   - **Layer A, per PR (clean as you code).** New and changed code is held to the smell checklist (Fowler,
-    *Refactoring* 2nd ed. 2018; RFC-0047's Smell catalog), as a report-only review axis. Litter-pickup only
+    *Refactoring* 2nd ed. 2018; RFC-0047's Smell catalog), as a report-only review axis (`MAINT`, P2, `llm`) that a reviewer reads; never a required
+    checkbox or a failing check. Litter-pickup only
     inside functions the PR already changes, in a separate `refactor` commit (two hats). Preparatory
     refactoring of an area goes first in the milestone that will work there (Fowler, "Workflows of
     Refactoring" 2014).

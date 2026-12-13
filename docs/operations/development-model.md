@@ -150,7 +150,7 @@ pilot: [RFC-0047](../rfc/proposed/RFC-0047-milestone-hygiene-pass.md).
 | What | The smell checklist (Fowler, *Refactoring* 2nd ed.; RFC-0047's Smell catalog). Names are out: #2401 | 1. tests (test-level table per closed issue: unit, headless, PTY, oracle, property, release profile) → 2. duplicate logic (`dupfind`) → 3. single responsibility (clippy measurement lints, `gov size_report`, hotspots and change coupling) → 4. signatures → 5. patterns (only to answer a smell; to, towards or away from) |
 | Refactoring | Litter-pickup only inside functions the PR changes, in a separate `refactor` commit (two hats). Preparatory refactoring of an area goes first in the milestone that works there | Only small (about 300 lines, one concern), behaviour-preserving, already-tested fixes, at most one PR per step. Splits and pattern introductions are always filed issues |
 | Output | A reviewer note | A **Hygiene** section in the review report: found = fixed + filed + accepted + false positive per step, the test-level table, hotspots, pattern candidates; recurring idioms (3+ uses, reviewed) for `docs/contributing/patterns.md` |
-| Enforcement | Report-only review axis | Report-only. No `gov ratchet` bucket: a bucket fails `gov check` when it rises, so it is a gate and needs its own `D-*` (D-076). Counts are never targets |
+| Enforcement | A report-only review axis the reviewer reads; never a required checkbox or a failing check | Report-only. No `gov ratchet` bucket: a bucket fails `gov check` when it rises, so it is a gate and needs its own `D-*` (D-076). Counts are never targets |
 
 ## What ruse does NOT optimize for
 
