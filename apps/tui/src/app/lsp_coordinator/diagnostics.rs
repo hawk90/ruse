@@ -16,11 +16,18 @@
 //!
 //! **Progress (#2253).** A publish goes back to the pool once. A remap that comes back `Behind` too (the
 //! edits outpace the worker: a paste, key repeat, a macro) is mapped again on the loop against the text as
-//! it now stands and stored at once, so a publish is stored at most two drains after it was taken. Only
-//! the remap runs on the loop, not the JSON decode the pool is there for (#2246); it costs one line decode
-//! per diagnostic, the order of the anchoring the store does on the loop anyway. nvim maps every publish
-//! against the current text on arrival (`diagnostic_lsp_to_vim`), so the set stored is the one nvim would
-//! show, a wake or two later.
+//! it now stands and stored at once, so a publish is stored by the second drain of its conversions. Only
+//! the remap runs on the loop, never the JSON decode the pool is there for (#2246), and only within
+//! [`LOOP_REMAP_BYTES`] of [`Converted::remap_cost`] per drain, shared by every buffer in it: about 1 ms
+//! (the `lsp_dispatch` bench's `remap/*` cases; 10,000 diagnostics on 40-byte lines cost ~0.94 MiB and
+//! read 0.61 ms). A set over what is left goes back to the pool: a pathological one (many diagnostics on
+//! very long lines) still waits for input to pause, as every set did before.
+//!
+//! The text a set is read against differs from nvim's. nvim maps a publish against the text when its
+//! handler runs (`diagnostic_lsp_to_vim`) and its extmarks follow the edits after; ruse maps it against
+//! the text after the edits made while it was converted. The two agree for edits that end before the
+//! publish is read (a macro, typeahead); for a line typed above while the conversion runs, ruse's set sits
+//! one line off until the next publish (from #2246; recorded in `docs/design/lsp.md`).
 //!
 //! **Order.** Each publish taken for a buffer gets the next number; only the newest number of a buffer is
 //! ever stored, so an older publish finishing late (a remap, an inline fallback) never overwrites a newer
@@ -43,6 +50,11 @@ use crate::sched::{Completion, Output, Scheduler, TaskId, TaskKind};
 
 /// The consumer's name in the freshness counters and the log.
 const CONSUMER: &str = "lsp.diagnostics";
+
+/// How much remapping one drain may do on the loop, in [`Converted::remap_cost`] bytes (#2253): ~1 ms by
+/// the `lsp_dispatch` bench (~0.91 ns per line byte, 2026-12-13 at load average 27-42; PROVISIONAL, #2346),
+/// within RFC-0038's ~2 ms per slice.
+const LOOP_REMAP_BYTES: usize = 1 << 20;
 
 /// What a conversion job starts from: a publish's raw params, or a conversion to map again.
 pub(super) enum DiagInput {
@@ -222,14 +234,25 @@ impl LspCoordinator {
 
     /// Apply the pool's diagnostics results, drained in `seq` order (#2246): a conversion of the newest
     /// publish of its buffer is stored while the buffer is still at the text it was mapped against, mapped
-    /// again against the current text when the buffer moved on (on the pool once, then here: #2253), and
-    /// dropped when the buffer is gone or a
-    /// newer publish came. A result that is not one of these conversions is logged as stale.
+    /// again against the current text when the buffer moved on (on the pool once, then here within the
+    /// drain's budget: #2253), and dropped when the buffer is gone or a newer publish came. A result that
+    /// is not one of these conversions is logged as stale.
     pub(crate) fn apply_diagnostics(
         &mut self,
         done: Vec<Completion>,
         ws: &mut Workspace,
         sched: &mut Scheduler,
+    ) {
+        self.apply_diagnostics_within(done, ws, sched, LOOP_REMAP_BYTES);
+    }
+
+    /// [`LspCoordinator::apply_diagnostics`] with `budget` bytes of loop remapping for the drain.
+    fn apply_diagnostics_within(
+        &mut self,
+        done: Vec<Completion>,
+        ws: &mut Workspace,
+        sched: &mut Scheduler,
+        mut budget: usize,
     ) {
         for c in done {
             let Some(job) = self.diag_jobs.jobs.remove(&c.task) else {
@@ -264,15 +287,19 @@ impl LspCoordinator {
                 Freshness::Behind => {
                     self.diag_dropped(freshness, "behind");
                     match (conv, ws.document(job.doc)) {
-                        // The remap fell behind too: map it here, against the text as it is now (#2253).
-                        (Some(mut conv), Some(d)) if job.remap => {
-                            conv.remap(&d.snapshot());
-                            self.store(ws, job.doc, number, Some(conv), Freshness::Current);
-                        }
-                        (Some(conv), Some(d)) => {
-                            let input = Some(DiagInput::Mapped(conv));
+                        (Some(mut conv), Some(d)) => {
                             let snap = d.snapshot();
-                            self.submit_diag(ws, snap, Some(number), input, Vec::new(), sched);
+                            let cost = conv.remap_cost(&snap);
+                            if job.remap && cost <= budget {
+                                // The remap fell behind too: map it here, against the text as it is
+                                // now, within the drain's budget (#2253).
+                                budget -= cost;
+                                conv.remap(&snap);
+                                self.store(ws, job.doc, number, Some(conv), Freshness::Current);
+                            } else {
+                                let input = Some(DiagInput::Mapped(conv));
+                                self.submit_diag(ws, snap, Some(number), input, Vec::new(), sched);
+                            }
                         }
                         _ => {
                             self.diag_jobs.latest.remove(&job.doc);
@@ -497,6 +524,79 @@ mod tests {
         assert_eq!(c.diag_jobs.in_flight(), 1, "mapped again on the pool");
         c.settle_diagnostics(&mut ws, &mut s);
         assert_eq!(stored(&c, &ws), [diag(6, "c")]);
+    }
+
+    /// #2253, INV-ASYNC-ORDER: publish N's remap, in flight when publish N+1 comes, is dropped as
+    /// superseded; N+1 is stored and N never is.
+    #[test]
+    fn a_remap_of_an_older_publish_never_overwrites_a_newer_one() {
+        let (mut ws, mut c, mut s) = setup();
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "old")])]);
+        type_at(&mut c, &mut ws, 0, "//\n");
+        let done = s.wait(oldest(&s));
+        c.apply_diagnostics(done, &mut ws, &mut s);
+        assert_eq!(c.diag_jobs.in_flight(), 1, "N is mapped again on the pool");
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(2, "new")])]);
+        type_at(&mut c, &mut ws, 0, "//\n");
+        let dropped = c.counts(CONSUMER).stale_dropped;
+        let done = s.wait(oldest(&s)); // N's remap, and N+1's conversion if it is back
+        c.apply_diagnostics(done, &mut ws, &mut s);
+        assert!(stored(&c, &ws).is_empty(), "N's remap is not stored");
+        assert!(
+            c.counts(CONSUMER).stale_dropped > dropped,
+            "N's remap is dropped"
+        );
+        assert_eq!(c.counts(CONSUMER).current, 0);
+        c.settle_diagnostics(&mut ws, &mut s);
+        assert_eq!(ws.focused().doc.bytes(), b"//\n//\naa\nbb\ncc\n");
+        assert_eq!(stored(&c, &ws), [diag(6, "new")]);
+        assert_eq!(c.counts(CONSUMER).current, 1, "only N+1 is stored");
+        assert_eq!(c.diag_jobs.in_flight(), 0);
+    }
+
+    /// #2253: the loop's remap budget is per drain, shared by its buffers. Two buffers' remaps come back
+    /// `Behind` in one drain with budget for one: the first is mapped on the loop and stored, the second goes
+    /// back to the pool and is stored when it comes back.
+    #[test]
+    fn the_loop_remap_budget_is_shared_by_a_drains_buffers() {
+        let (mut ws, mut c, mut s) = setup();
+        let a = ws.focused_buffer();
+        let b = ws.add_buffer(&b"xx\nyy\n"[..], Some("b.rs".to_string()));
+        let type_both = |ws: &mut Workspace| {
+            for id in [b, a] {
+                assert!(ws.focus_buffer(id));
+                let edit = [(BytePos(0), BytePos(0), "//\n".to_string())];
+                assert!(ws.apply_edits(&edit, TransactionOrigin::UserInput));
+            }
+        };
+        let drain_all = |c: &mut LspCoordinator, ws: &mut Workspace, s: &mut Scheduler, budget| {
+            let last = s.tasks().running().map(|t| t.id).last().expect("a task");
+            let done = s.wait(last);
+            assert_eq!(done.len(), 2, "both buffers' results");
+            c.apply_diagnostics_within(done, ws, s, budget);
+        };
+        let of = |c: &LspCoordinator, id| -> Vec<(usize, usize, String)> {
+            c.diagnostics_for(id)
+                .iter()
+                .map(|d| (d.start, d.end, d.message.to_string()))
+                .collect()
+        };
+        let publishes = vec![(a, publish(&[(1, "a")])), (b, publish(&[(1, "b")]))];
+        c.submit_publishes(&mut ws, publishes, Vec::new(), &mut s);
+        type_both(&mut ws);
+        drain_all(&mut c, &mut ws, &mut s, LOOP_REMAP_BYTES);
+        assert_eq!(c.diag_jobs.in_flight(), 2, "both mapped again on the pool");
+        type_both(&mut ws);
+        // Each set's remap costs its two 3-byte lines and two positions: 22; the budget holds one.
+        let cost = 2 * 3 + 2 * crate::lsp::protocol::POSITION_COST;
+        drain_all(&mut c, &mut ws, &mut s, cost + cost / 2);
+        let held = [a, b].iter().filter(|&&id| of(&c, id).is_empty()).count();
+        assert_eq!(held, 1, "one stored on the loop, the other over the budget");
+        assert_eq!(c.diag_jobs.in_flight(), 1, "back on the pool");
+        c.settle_diagnostics(&mut ws, &mut s);
+        assert_eq!(of(&c, a), [diag(3, "a")]);
+        assert_eq!(of(&c, b), [diag(3, "b")]);
+        assert_eq!(c.diag_jobs.in_flight(), 0);
     }
 
     /// INV-ASYNC-ORDER per buffer: a later publish is never overwritten by an earlier one finishing late

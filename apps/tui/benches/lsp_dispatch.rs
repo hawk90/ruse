@@ -7,6 +7,11 @@
 //! range to bytes) runs on the worker pool, and so does `drop` (freeing a message the pass let go: a
 //! publish for another file, or an older one of the same buffer); `decode` (parse the frame's JSON) runs
 //! on the reader thread. Before #2246 the loop ran `convert` and `drop` itself (~7 ms).
+//!
+//! `remap` (#2253) maps a converted set's ranges again against a text: on the pool, and on the loop for a
+//! remap that came back `Behind` twice, within `LOOP_REMAP_BYTES` of [`Converted::remap_cost`] per drain.
+//! Its cost is the bytes of the lines its positions are on, so the long-line case is the bound's measure:
+//! a few diagnostics on one 1 MiB line.
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use serde_json::Value;
@@ -25,11 +30,17 @@ fn source() -> Vec<u8> {
 
 /// The frame body: one error per line, over a word of it.
 fn frame() -> String {
-    let diags: Vec<String> = (0..DIAGS)
-        .map(|i| {
-            let line = i % LINES;
+    frame_at((0..DIAGS).map(|i| (i % LINES, 4)))
+}
+
+/// A frame body with one error at each `(line, character)`, over three characters.
+fn frame_at(at: impl Iterator<Item = (usize, usize)>) -> String {
+    let diags: Vec<String> = at
+        .enumerate()
+        .map(|(i, (line, c))| {
+            let e = c + 3;
             format!(
-                r#"{{"range":{{"start":{{"line":{line},"character":4}},"end":{{"line":{line},"character":7}}}},"severity":1,"source":"rustc","code":"E0308","message":"mismatched types: expected `i32`, found `&str` ({i})"}}"#
+                r#"{{"range":{{"start":{{"line":{line},"character":{c}}},"end":{{"line":{line},"character":{e}}}}},"severity":1,"source":"rustc","code":"E0308","message":"mismatched types: expected `i32`, found `&str` ({i})"}}"#
             )
         })
         .collect();
@@ -87,6 +98,52 @@ fn bench_lsp_dispatch(c: &mut Criterion) {
         b.iter_batched(
             || ruse_tui::lsp_dispatch_diagnostics(msg.clone(), &snap).expect("a publish"),
             ruse_tui::lsp_convert_diagnostics,
+            BatchSize::LargeInput,
+        )
+    });
+    g.bench_function("remap/10k_diags_on_10k_lines", |b| {
+        b.iter_batched(
+            || set.clone(),
+            |mut s| {
+                s.remap(&snap);
+                s
+            },
+            BatchSize::LargeInput,
+        )
+    });
+    // 16 diagnostics spread over one 1 MiB line: each position scans the line (32 MiB by `remap_cost`).
+    let long =
+        ruse_core::Document::new(ruse_core::DocumentId::FIRST, "x".repeat(1 << 20)).snapshot();
+    let at = (0..16).map(|i| (0, i * (1 << 16)));
+    let long_msg: Value = serde_json::from_str(&frame_at(at)).expect("the frame parses");
+    let long_job = ruse_tui::lsp_dispatch_diagnostics(long_msg, &long).expect("a publish");
+    let long_set = ruse_tui::lsp_convert_diagnostics(long_job).expect("the params parse");
+    assert_eq!(long_set.remap_cost(&long), (32 << 20) + 16 * 16);
+    assert_eq!(set.remap_cost(&snap), 2 * (40 + 8) * DIAGS);
+    g.bench_function("remap/16_diags_on_1mib_line", |b| {
+        b.iter_batched(
+            || long_set.clone(),
+            |mut s| {
+                s.remap(&long);
+                s
+            },
+            BatchSize::LargeInput,
+        )
+    });
+    // 100,000 diagnostics, one per two-byte line: the per-position cost, with next to no line to scan.
+    let short =
+        ruse_core::Document::new(ruse_core::DocumentId::FIRST, "x\n".repeat(100_000)).snapshot();
+    let short_msg: Value =
+        serde_json::from_str(&frame_at((0..100_000).map(|i| (i, 0)))).expect("the frame parses");
+    let short_job = ruse_tui::lsp_dispatch_diagnostics(short_msg, &short).expect("a publish");
+    let short_set = ruse_tui::lsp_convert_diagnostics(short_job).expect("the params parse");
+    g.bench_function("remap/100k_diags_on_short_lines", |b| {
+        b.iter_batched(
+            || short_set.clone(),
+            |mut s| {
+                s.remap(&short);
+                s
+            },
             BatchSize::LargeInput,
         )
     });

@@ -343,15 +343,7 @@ bound): the slice only matches its URI to a buffer and moves its params out; aft
 pass's newest publish for each buffer is mapped against that buffer's snapshot on the worker, and the loop
 stores the result when it drains the completion queue, only while the buffer is still at that revision
 (D-080 `Exact`; one that moved on is mapped again against the current text, a wiped buffer drops it), and
-only if no newer publish for the buffer came meanwhile. **Progress (#2253):** a publish goes back to the
-pool once. When the edits outpace the worker (a paste, key repeat, a macro), that remap comes back behind
-too; it is then mapped against the current text on the loop and stored at once. So a publish is stored
-by the second drain of its conversions, never held back until input pauses. Only the remap runs on the
-loop, never the JSON decode: one line decode per diagnostic, the same order as the anchoring the store
-does on the loop anyway. nvim converts every publish against the buffer's current text when it arrives
-(`diagnostic_lsp_to_vim`, `vim/lsp/diagnostic.lua`, v0.13.0) and ignores the publish's `version`. The
-stored set is therefore the one nvim would show for the same text. Recorded deviation: it shows one or two
-worker wakes after the publish is read, where nvim shows it on arrival. A publish for a file that no buffer open to a server
+only if no newer publish for the buffer came meanwhile. A publish for a file that no buffer open to a server
 holds is freed on the worker too. The new set therefore paints on the worker's wake, one wake after the pass that read it (up to the
 33 ms tick on non-Unix targets and under `RUSE_SCHED=tick`), where the inline conversion painted it in the same
 frame. Any other message's slice moves what it keeps (a reply's result or
@@ -363,6 +355,21 @@ before #2252 it was ~39 ms, ~15 ms of it in the slice. Each request in flight is
 ended by its reply and cancelled when its buffer is wiped; `$/cancelRequest` comes with slice 4.
 `:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.
+
+**Progress (#2253).** A publish goes back to the pool once. When the edits outpace the worker (a paste,
+key repeat, a macro), that remap comes back behind too. It is then mapped against the current text on
+the loop and stored at once, so a publish is stored by the second drain of its conversions instead of
+being held back until input pauses. Only the remap runs on the loop, never the JSON decode, and only
+within a budget per drain that every buffer in the drain shares: `LOOP_REMAP_BYTES` (1 MiB) of
+`Converted::remap_cost`. That cost is the bytes of each position's line plus 8 per position. The
+`lsp_dispatch` bench (2026-12-13, load average 27-42; PROVISIONAL, #2346) measures it:
+- `remap/16_diags_on_1mib_line`: 30.6 ms for 32 MiB of lines, ~0.91 ns per byte, so the budget is
+  about 1 ms;
+- `remap/100k_diags_on_short_lines`: 1.67 ms, ~8.4 ns per position;
+- `remap/10k_diags_on_10k_lines`: 0.61 ms, at a cost of ~0.94 MiB, within the budget.
+
+A set over what is left of the budget goes back to the pool. A pathological set (many diagnostics on
+very long lines) therefore still waits for input to pause, as every set did before #2253.
 
 **Stored diagnostics follow edits (#778, RFC-0039 slice 4).** A set is stored when it is `Current`. At that
 point each diagnostic gets two anchors in its document's anchor store (`lsp_coordinator/diag_store.rs`), as
@@ -418,6 +425,14 @@ Recorded deviations:
   creates an unloaded buffer for it. ruse keeps diagnostics only for a buffer open to a server. Such a
   buffer is the one whose text the server is known to hold, synced as #783 describes. A publish for any
   other file is freed. The workspace-wide list stays on the remaining list (F-014).
+- **The text a publish is read against.** nvim v0.13.0 converts a publish against the buffer's text
+  when its handler runs (`diagnostic_lsp_to_vim`, `vim/lsp/diagnostic.lua`). Its extmarks then follow
+  the later edits. It ignores the publish's `version` and advertises no `versionSupport`. ruse converts
+  on the pool and maps the set again against the text after the edits made during the conversion
+  (#2246, #2253). The two agree when the edits end before the publish is read (a macro, typeahead).
+  For a line typed above while the conversion runs, ruse's set sits a line off until the next publish.
+  ruse also shows the set one or two worker wakes after the publish is read, where nvim shows it on
+  arrival.
 
 Still to come for slice 4:
 - advertising `publishDiagnostics.versionSupport`;
