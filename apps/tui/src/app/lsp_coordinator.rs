@@ -10,14 +10,17 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+#[cfg(test)]
 use std::time::{Duration, Instant};
 
 use ruse_core::{
-    BytePos, DocumentId, ExCmd, ExOutcome, Freshness, FreshnessCounts, Lag, Latest, Revision,
-    Stamped, TransactionOrigin, Verdict, ViewId, Workspace,
+    BytePos, DocumentId, ExCmd, ExOutcome, Stamped, TransactionOrigin, ViewId, Workspace,
 };
+#[cfg(test)]
+use ruse_core::{Freshness, FreshnessCounts, Revision};
 
 use crate::app::dispatch::Files;
+#[cfg(test)]
 use crate::app::messages::Status;
 use crate::lsp::{self, LspClient};
 
@@ -32,14 +35,22 @@ mod ex_requests;
 #[cfg(test)]
 mod folder_tests;
 mod navigation;
+mod requests;
+mod solicit;
 mod supervisor;
 mod sync_poll;
+mod trust;
 mod workspace_edit;
 
 pub(crate) use completion::AcceptedSnippet;
 use completion::CompletionMenu;
 pub(crate) use navigation::not_local_file;
+use requests::{Consumer, LspKind, Pending};
+use solicit::{ServerEdit, Solicit};
 pub(crate) use sync_poll::LspPass;
+use trust::{Place, UNTRUSTED_NOTICE};
+#[cfg(test)]
+use trust::{LIBRARY_NOTICE, OUTSIDE_ROOT_NOTICE};
 
 /// Where the coordinator's writes to the focused buffer go: the session records each resolved command in
 /// the trace and runs it (`dispatch::run_ex`, RFC-0020 R6).
@@ -67,10 +78,6 @@ pub(crate) type CompletionView<'a> = (
     &'a std::cell::Cell<usize>,
 );
 
-/// Status shown when a language server is held back because the workspace is not trusted (D-058).
-const UNTRUSTED_NOTICE: &str =
-    "no language server: workspace untrusted (:trust to allow, or RUSE_TRUSTED_WORKSPACES)";
-
 /// Status shown once a session when a language server starts with credential-shaped variables and the
 /// user has not set `lsp.env.drop` / `lsp.env.pass` (D-077). Counts only; `:checkhealth` lists the names.
 fn env_notice(server: &str, received: usize) -> String {
@@ -81,218 +88,12 @@ fn env_notice(server: &str, received: usize) -> String {
     )
 }
 
-/// Status shown when a buffer's file lies outside every trusted root, so no language server is given it
-/// (INV-TRUST-1, #1933).
-const OUTSIDE_ROOT_NOTICE: &str = "no language server: file outside the trusted workspace \
-     (add its root to RUSE_TRUSTED_WORKSPACES or workspace.trusted_roots)";
-
-/// Why an LSP command on a library file does nothing: no server of its kind runs, and a library file
-/// never starts one (RFC-0045 R3).
-const LIBRARY_NOTICE: &str =
-    "no language server: a library file is served only by a running server of its kind";
-
-/// Where a buffer's file lies for the trust filter (#1933, RFC-0045 R3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Place {
-    /// Inside the working directory or one of `trusted_roots`: given to its kind's server, which it may
-    /// start.
-    Root,
-    /// Under a library location of its own kind (D-086 Q1): given only to the kind's running server, never
-    /// walked, never starting one. Checked first, so a trusted root holding a cache (a trusted `~`) does
-    /// not make a dependency start a server or add a folder.
-    Library,
-    /// Neither: refused.
-    Outside,
-}
-
-/// What a pending LSP request was for, so its response (correlated by id) is dispatched correctly.
-#[derive(Clone, Copy, Debug)]
-enum LspKind {
-    Hover,
-    /// A goto-definition request from this View with its cursor at this byte: the jump applies only while
-    /// that View is focused with its cursor there (D-080, #948).
-    Goto {
-        view: ViewId,
-        cursor: BytePos,
-    },
-    Format,
-    Rename,
-    /// A completion request; a reply is applied only for the latest one, at its request revision (F-014
-    /// live-filter).
-    Completion,
-    /// A references request; the response's locations are stashed for the loop to open its picker.
-    References,
-    /// A code-action request; the response's actions are stashed for the loop to open its picker.
-    CodeAction,
-    /// A `completionItem/resolve` for the pum item at this index (F-014).
-    Resolve(usize),
-    /// A `workspace/executeCommand` (a command-only code action) — its result is ignored; the effect
-    /// returns as a server `workspace/applyEdit` (F-014), judged by this kind's freshness (#2256).
-    ExecuteCommand,
-}
-
-impl LspKind {
-    /// What a reply of this kind does once its document moved past the request (D-080, RFC-0039 R2),
-    /// declared once here for every kind (no wildcard, so a new kind must declare one). Goto is `Exact`
-    /// and also guarded by its View and cursor (`goto_still_wanted`). A command's reply is ignored; its
-    /// lag judges the server edit it causes (RFC-0039's solicited `applyEdit` row, #2256).
-    fn lag(self) -> Lag {
-        match self {
-            LspKind::Hover => Lag::Show,
-            LspKind::ExecuteCommand
-            | LspKind::Goto { .. }
-            | LspKind::Format
-            | LspKind::Rename
-            | LspKind::Completion
-            | LspKind::References
-            | LspKind::CodeAction
-            | LspKind::Resolve(_) => Lag::Exact,
-        }
-    }
-
-    /// How long a request of this kind may stay pending before it is retired and reported
-    /// (`lsp.request_timeout`, #2010), declared for every kind (no wildcard). Only a command the user ran
-    /// has one: while its window is open a server `workspace/applyEdit` is accepted (#1937, #2249), so a
-    /// server that never replies must not keep that window open. The other kinds' replies are only shown or applied
-    /// by their own freshness checks, and a newer request supersedes them.
-    fn deadline(self) -> Option<Duration> {
-        match self {
-            LspKind::ExecuteCommand => Some(EXECUTE_COMMAND_DEADLINE),
-            LspKind::Hover
-            | LspKind::Goto { .. }
-            | LspKind::Format
-            | LspKind::Rename
-            | LspKind::Completion
-            | LspKind::References
-            | LspKind::CodeAction
-            | LspKind::Resolve(_) => None,
-        }
-    }
-
-    /// Whether a newer request of this kind supersedes one still pending (RFC-0038 slice 4, #1021):
-    /// the older is cancelled (`$/cancelRequest`) and its reply, if one still comes, is dropped unseen.
-    /// Only the kinds whose reply one slot shows or applies: the completion menu (nvim cancels its
-    /// pending completion before each new one, `lsp/completion.lua` `Context:cancel_pending`), the item
-    /// resolve (nvim's `CompletionResolver:cancel_pending_requests`), the hover panel and the goto jump
-    /// (nvim cancels neither; ruse's `LatestWins`, `scheduler.md` §4). A request the user made as an
-    /// action of its own (format, rename, references, code actions, a command) is never superseded.
-    /// "Of its kind" means the same consumer across every server and document: one request per kind is
-    /// live. A future fan-out of one request to several servers must cancel per batch, not per request,
-    /// or each server's request would cancel its siblings. Declared for every kind (no wildcard).
-    fn supersedes(self) -> bool {
-        match self {
-            LspKind::Hover | LspKind::Goto { .. } | LspKind::Completion | LspKind::Resolve(_) => {
-                true
-            }
-            LspKind::Format
-            | LspKind::Rename
-            | LspKind::References
-            | LspKind::CodeAction
-            | LspKind::ExecuteCommand => false,
-        }
-    }
-
-    /// The consumer's name in the counters and the log.
-    fn consumer(self) -> &'static str {
-        match self {
-            LspKind::Hover => "lsp.hover",
-            LspKind::Goto { .. } => "lsp.definition",
-            LspKind::Format => "lsp.formatting",
-            LspKind::Rename => "lsp.rename",
-            LspKind::Completion => "lsp.completion",
-            LspKind::References => "lsp.references",
-            LspKind::CodeAction => "lsp.code_action",
-            LspKind::Resolve(_) => "lsp.resolve",
-            LspKind::ExecuteCommand => "lsp.execute_command",
-        }
-    }
-
-    /// What the user calls a request of this kind in a failure report (`formatting failed: …`, #773), or
-    /// `None` for one the user did not ask for by itself (completion's re-requests and resolves): its
-    /// failure is logged once per kind and not shown. Declared for every kind (no wildcard).
-    fn label(self) -> Option<&'static str> {
-        match self {
-            LspKind::Hover => Some("hover"),
-            LspKind::Goto { .. } => Some("definition"),
-            LspKind::Format => Some("formatting"),
-            LspKind::Rename => Some("rename"),
-            LspKind::References => Some("references"),
-            LspKind::CodeAction => Some("code actions"),
-            LspKind::ExecuteCommand => Some("command"),
-            LspKind::Completion | LspKind::Resolve(_) => None,
-        }
-    }
-}
-
-/// How long a `workspace/executeCommand` the user ran waits for its reply (#2010). Unmeasured: nvim and
-/// VS Code have neither the edit gate (#1937) nor a timeout, and a slow `go mod`, a cold tsserver or a
-/// jdtls import can take tens of seconds; any finite bound ends the window that never closed. Revisit on
-/// the first report (RFC-0038's budget table).
-const EXECUTE_COMMAND_DEADLINE: Duration = Duration::from_secs(120);
-
-/// A sent request awaiting its response: what it was for, the document state it was computed against (the
-/// buffer and its revision), its place in the order requests were sent, and when it is retired unanswered
-/// ([`LspKind::deadline`]).
-#[derive(Clone, Copy)]
-struct Pending {
-    kind: LspKind,
-    doc: DocumentId,
-    base: Revision,
-    seq: u64,
-    deadline: Option<Instant>,
-}
-
-/// One kind of reply as a consumer of the freshness rule: the newest reply it took, and its counts.
-#[derive(Default)]
-struct Consumer {
-    latest: Latest,
-    counts: FreshnessCounts,
-}
-
 /// A goto-definition reply's target, `(uri, line, UTF-16 column)`, and the View and cursor byte it was
 /// requested from.
 struct GotoJump {
     view: ViewId,
     cursor: BytePos,
     target: (String, u32, u32),
-}
-
-/// A stashed server `workspace/applyEdit`.
-struct ServerEdit {
-    /// The server it came from (its reply goes back there).
-    key: String,
-    reply_id: lsp::Opaque,
-    edit: Vec<lsp::protocol::FileEdit>,
-    /// The versions of its documents the server had when the command it answers was sent: `Some` when a
-    /// command the user ran had its window open on that server when the edit arrived (#1937, #2249).
-    /// An unsolicited edit (`None`) is declined; a solicited one's entries that name no version are
-    /// judged by these, each by its own file (D-080 `Exact`, #2256).
-    sent: Option<SentVersions>,
-}
-
-/// The documents open to a server when a command was sent to it (#2256): per document, the path its URI
-/// decodes to and the version last sent, the text the server computed the command's edit against.
-type SentVersions = Vec<(PathBuf, i64)>;
-
-/// A command the user ran (`workspace/executeCommand`), as the window in which a server
-/// `workspace/applyEdit` answers it (#1937). Opened when the command is sent, it outlives the pass and
-/// the command's reply (#2249): a server may send the edit after its reply, and the ingest budget may
-/// split the two across passes. It closes after the poll in which its reply came and an edit was taken
-/// in, after an error reply (a failed command solicits nothing more), when its server is retired, at the
-/// first pass start after its reply that finds its server's lane empty (`expire`), or, never replied, at
-/// the command's deadline (#2010).
-struct Solicit {
-    /// The versions the server had when the command was sent.
-    sent: SentVersions,
-    /// The order it was sent in (`solicit_edit`).
-    seq: u64,
-    deadline: Option<Instant>,
-    /// Its reply (a result) was taken in.
-    replied: bool,
-    /// Its reply was an error: it closes after this poll.
-    failed: bool,
-    /// An edit was taken in as its answer.
-    edited: bool,
 }
 
 /// Owns the app-side LSP state and drives one [`LspClient`] per language server.
@@ -517,93 +318,6 @@ impl LspCoordinator {
         }
     }
 
-    /// `:trust` — the user trusts this workspace for the session: language servers may start (the next
-    /// `sync_and_poll` spawns the focused buffer's server). Not persisted (D-058).
-    pub(crate) fn grant_trust(&mut self, status: &mut Status) {
-        status.info(if self.trusted {
-            "workspace already trusted".to_string()
-        } else {
-            self.trusted = true;
-            self.file_trust.clear();
-            self.doc_roots.clear();
-            format!(
-                "workspace trusted for this session: language servers enabled ({})",
-                self.cwd.display()
-            )
-        });
-    }
-
-    /// `:untrust` — take back the session's trust (#2005): no language server starts from now on, and
-    /// every running one is shut down, as each was started for the working directory whose trust went (a
-    /// server runs workspace code on its own, so refusing its requests alone would not stop it). Its lanes
-    /// on `sched` close, its requests in flight are dropped (their tasks cancelled), and what the
-    /// coordinator holds for it goes: the documents opened to it, its diagnostics, the completion pum, the
-    /// code actions, the replies not yet applied (goto, format, rename, references), the windows of its
-    /// commands, its stashed server edits, its `:checkhealth` environment report and its supervised state
-    /// (RFC-0046 R10). `:trust` starts the servers again, afresh. How many servers were stopped.
-    pub(crate) fn revoke_trust(&mut self, sched: &mut crate::sched::Scheduler) -> usize {
-        self.trusted = false;
-        self.trust_notice_shown = false;
-        let docs: Vec<DocumentId> = self.buffer_ids().collect();
-        for id in docs {
-            self.forget_buffer(id);
-        }
-        self.file_trust.clear();
-        self.doc_roots.clear();
-        self.pending.clear();
-        self.solicits.clear();
-        self.pending_server_edits.clear();
-        self.pending_actions = None;
-        self.actions_origin = None;
-        self.goto_jump = None;
-        self.pending_format = None;
-        self.pending_rename = None;
-        self.pending_refs = None;
-        self.hover_panel = None;
-        self.close_completion();
-        let keys: Vec<String> = self.lsp.keys().cloned().collect();
-        for key in &keys {
-            self.tasks.cancel_server(key);
-            sched.close_lsp(key);
-            self.env_reports.remove(key);
-        }
-        // Each client's `Drop` queues `shutdown`/`exit`, ends the server's process group and reaps it.
-        self.lsp.clear();
-        self.supervised.clear();
-        self.spawn_failure_shown.clear();
-        keys.len()
-    }
-
-    /// Why an LSP command on the focused buffer cannot run, and whether the reason is the trust gate
-    /// (INV-TRUST-1): the workspace is not trusted (for a buffer a server would take), the file lies
-    /// outside every trusted root, or the buffer has no language server. A key that otherwise falls through
-    /// still says why when the gate refused it (#2005).
-    fn refusal(&self, ws: &Workspace, files: &Files) -> (&'static str, bool) {
-        let bid = ws.focused_buffer();
-        let has_server = files.get(&bid).is_some_and(|bf| {
-            bf.path
-                .extension()
-                .and_then(|e| e.to_str())
-                .and_then(lsp::server_for_ext)
-                .is_some()
-        });
-        let place = files
-            .get(&bid)
-            .and_then(|bf| self.file_trust.get(&bid).map(|t| (bf, t)))
-            .filter(|(bf, (p, _, _))| *p == bf.path)
-            .map(|(_, (_, place, _))| *place);
-        let outside = place == Some(Place::Outside);
-        if !self.trusted {
-            (UNTRUSTED_NOTICE, has_server)
-        } else if outside {
-            (OUTSIDE_ROOT_NOTICE, true)
-        } else if place == Some(Place::Library) {
-            (LIBRARY_NOTICE, false)
-        } else {
-            ("no language server for this buffer", false)
-        }
-    }
-
     /// Install the language-server environment policy (`lsp.env.*`, read at startup; both keys are locked,
     /// so a reload never changes them) and whether the user or machine config set either key.
     pub(crate) fn set_env_policy(
@@ -627,14 +341,6 @@ impl LspCoordinator {
         }
     }
 
-    /// How each reply kind's results came out under the freshness rule (D-080), by its fixed consumer
-    /// name, for `:checkhealth`: the kinds that had a reply, in name order.
-    pub(crate) fn freshness_report(&self) -> Vec<(&'static str, FreshnessCounts)> {
-        let mut rows: Vec<_> = self.consumers.iter().map(|(k, c)| (*k, c.counts)).collect();
-        rows.sort_by_key(|(k, _)| *k);
-        rows
-    }
-
     /// `:checkhealth`'s language-server environment rows: per started server, its report, and whether
     /// the user has decided (D-077).
     pub(crate) fn env_health(&self) -> (Vec<(String, crate::child_env::EnvReport)>, bool) {
@@ -644,99 +350,6 @@ impl LspCoordinator {
             .map(|(k, r)| (k.clone(), r.clone()))
             .collect();
         (rows, self.env_acknowledged)
-    }
-
-    /// Install the user's trusted roots besides the working directory (`workspace.trusted_roots` and
-    /// `RUSE_TRUSTED_WORKSPACES`, read at startup).
-    /// A library location holding one of them leaves the routing set, as one holding the working directory
-    /// does, and the root's subtree leaves the protected set (RFC-0045 R3): a trusted project inside a
-    /// cache stays the user's, and the rest of that cache stays protected.
-    pub(crate) fn set_trusted_roots(&mut self, roots: Vec<PathBuf>) {
-        self.libraries = roots
-            .iter()
-            .filter(|r| r.is_absolute())
-            .fold(self.env_libraries.clone(), |l, r| l.without_holding(r))
-            .without_holding(&self.cwd_canon);
-        self.protected = self.env_libraries.protected(
-            std::iter::once(self.cwd_canon.as_path()).chain(roots.iter().map(PathBuf::as_path)),
-        );
-        self.trusted_roots = roots;
-        self.file_trust.clear();
-        self.doc_roots.clear();
-    }
-
-    /// Replace the environment's library locations with `env` (a test's injected ones), taking out those
-    /// holding the working directory or a trusted root as startup does.
-    #[cfg(test)]
-    pub(crate) fn inject_libraries(&mut self, env: lsp::libraries::Libraries) {
-        self.env_libraries = env;
-        self.set_trusted_roots(self.trusted_roots.clone());
-    }
-
-    /// Whether buffer `id`'s file at `path` may be given to its kind's server: it lies inside a trusted
-    /// root or under a library location of its kind ([`LspCoordinator::file_place`]).
-    fn file_trusted(&mut self, id: DocumentId, path: &std::path::Path) -> bool {
-        self.file_place(id, path) != Place::Outside
-    }
-
-    /// Where buffer `id`'s file at `path` lies: under a routing-set location of its own kind (RFC-0045
-    /// R3, off under the kill-switch), Library; else in the protected set (a cache location outside the
-    /// user's projects, even under a trusted root that holds it), Outside; else inside the working
-    /// directory (trusted, as every server is started with it as the root) or one of the user's
-    /// `trusted_roots`, Root; else Outside. All compare canonical paths. Cached per buffer and path so the
-    /// check does not touch the filesystem every frame.
-    fn file_place(&mut self, id: DocumentId, path: &std::path::Path) -> Place {
-        if let Some((p, place, _)) = self.file_trust.get(&id) {
-            if p == path {
-                return *place;
-            }
-        }
-        let kind = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .and_then(lsp::server_for_ext)
-            .map(|(k, _, _)| k);
-        let library = !self.root_switch && kind.is_some_and(|k| self.libraries.holds(k, path));
-        let roots = std::iter::once(self.cwd.clone()).chain(self.trusted_roots.iter().cloned());
-        let place = if library {
-            Place::Library
-        } else if self.protected.holds(path) {
-            Place::Outside
-        } else if crate::trust::file_in_roots(path, roots) {
-            Place::Root
-        } else {
-            Place::Outside
-        };
-        self.file_trust
-            .insert(id, (path.to_path_buf(), place, false));
-        place
-    }
-
-    /// The project root of buffer `id`'s file at `path` for server `kind` (RFC-0045 R2): the walk, bounded
-    /// by the innermost trusted root holding the file (the working directory or one of `trusted_roots`),
-    /// cached per buffer and path.
-    fn project_root(
-        &mut self,
-        id: DocumentId,
-        path: &std::path::Path,
-        kind: &str,
-    ) -> Option<lsp::roots::Detected> {
-        if let Some((p, found)) = self.doc_roots.get(&id) {
-            if p == path {
-                return found.clone();
-            }
-        }
-        let roots: Vec<PathBuf> = std::iter::once(self.cwd.clone())
-            .chain(self.trusted_roots.iter().cloned())
-            .collect();
-        #[cfg(test)]
-        {
-            self.walks += 1;
-        }
-        let found = lsp::roots::detect_root(kind, path, &roots, &lsp::roots::LocalProbe);
-        self.doc_roots
-            .insert(id, (path.to_path_buf(), found.clone()));
-        found
     }
 
     /// Forget wiped buffer `id` (RFC-0040 R3): its trust check, its open-document record, its
@@ -797,16 +410,6 @@ impl LspCoordinator {
             .chain(self.diag_jobs.buffer_ids())
     }
 
-    /// Show the outside-root notice for buffer `id` once (its cache entry records that it was shown).
-    fn notice_outside_root(&mut self, id: DocumentId, status: &mut Status) {
-        if let Some((_, _, shown)) = self.file_trust.get_mut(&id) {
-            if !*shown {
-                *shown = true;
-                status.warn(OUTSIDE_ROOT_NOTICE);
-            }
-        }
-    }
-
     /// The `(server key, uri)` for the FOCUSED buffer, if it is backed by a spawned+opened language server.
     /// `None` while the workspace is untrusted, whatever is still recorded (INV-TRUST-1, #2005); and unless
     /// the buffer's current file was found inside a trusted root (or under a library location of its kind,
@@ -858,231 +461,6 @@ impl LspCoordinator {
             self.sync_doc(id, &ws.focused().doc.snapshot(), eol);
         }
         Some(target)
-    }
-
-    /// Send a request about buffer `doc` to `key`'s client and record its pending kind with the revision of
-    /// `doc` the server last saw (the state the reply is computed against); returns the request id (or
-    /// `None` if the client is gone or did not send it).
-    fn send(
-        &mut self,
-        key: &str,
-        method: &str,
-        params: lsp::Opaque,
-        kind: LspKind,
-        doc: DocumentId,
-    ) -> Option<i64> {
-        let base = self.lsp_docs.get(&doc).map_or(Revision::ZERO, |d| d.rev);
-        self.send_at(key, method, params, kind, doc, base)
-    }
-
-    /// [`LspCoordinator::send`] with the reply's base revision given: completion and resolve are stamped
-    /// with the revision the request read its position from (F-014 live-filter).
-    fn send_at(
-        &mut self,
-        key: &str,
-        method: &str,
-        params: lsp::Opaque,
-        kind: LspKind,
-        doc: DocumentId,
-        base: Revision,
-    ) -> Option<i64> {
-        // R7: past 500 ranged changes, the server's copy is healed before a request about the document.
-        self.heal_before_request(key, doc);
-        if kind.supersedes() {
-            self.cancel_kind(kind, "superseded");
-        }
-        let client = self.lsp.get_mut(key)?;
-        // A request the client did not send gets no reply: it is neither pending nor a task (#2248).
-        let rid = client.request(method, params)?;
-        self.seq += 1;
-        let seq = self.seq;
-        let deadline = kind.deadline().map(|d| Instant::now() + d);
-        self.pending.insert(
-            (key.to_string(), rid),
-            Pending {
-                kind,
-                doc,
-                base,
-                seq,
-                deadline,
-            },
-        );
-        if matches!(kind, LspKind::ExecuteCommand) {
-            self.open_solicit(key, rid, seq, deadline);
-        }
-        self.open_task(key, rid, method, doc, base);
-        Some(rid)
-    }
-
-    /// Cancel request `rid` to server `key` for `reason` (RFC-0038 slice 4, #1021): its pending entry goes,
-    /// its task is cancelled, and the server is sent `$/cancelRequest` while it can still take it. A reply
-    /// that still comes (a result, or a `RequestCancelled` error) finds nothing pending and is dropped
-    /// unseen. nvim differs: its RPC layer drops only the `RequestCancelled` acknowledgement
-    /// (`lsp/rpc.lua`), and `Client:cancel_request` keeps the callback, so a result to a cancelled request
-    /// still reaches its handler, whose own context check ignores it. The window of a cancelled
-    /// `workspace/executeCommand` is left to its own rules (#2249). The `$/cancelRequest` can be the send
-    /// that fills the client's write queue (32 MiB): the client then degrades as for any other send
-    /// (#1930), and its requests are retired in the next pass. What was pending.
-    fn cancel(&mut self, key: &str, rid: i64, reason: &str) -> Option<Pending> {
-        let pending = self.pending.remove(&(key.to_string(), rid))?;
-        self.tasks.cancel_request(key, rid, reason);
-        if let Some(client) = self.lsp.get_mut(key) {
-            client.cancel_request(rid);
-        }
-        Some(pending)
-    }
-
-    /// Cancel every pending request of `kind`'s consumer ([`LspKind::consumer`]) for `reason`, oldest first
-    /// ([`LspCoordinator::cancel`]), whatever its server or document ([`LspKind::supersedes`]).
-    fn cancel_kind(&mut self, kind: LspKind, reason: &str) {
-        let consumer = kind.consumer();
-        self.cancel_where(|p| p.kind.consumer() == consumer, reason);
-    }
-
-    /// Cancel every pending request `which` selects for `reason`, oldest first.
-    fn cancel_where(&mut self, which: impl Fn(&Pending) -> bool, reason: &str) {
-        let mut gone: Vec<(u64, String, i64)> = self
-            .pending
-            .iter()
-            .filter(|(_, p)| which(p))
-            .map(|((k, rid), p)| (p.seq, k.clone(), *rid))
-            .collect();
-        gone.sort_unstable_by_key(|(seq, ..)| *seq);
-        for (_, key, rid) in gone {
-            self.cancel(&key, rid, reason);
-        }
-    }
-
-    /// Open the window of command `rid` sent to server `key` (#2249), recording the version of each
-    /// document open to that client instance (#2256).
-    fn open_solicit(&mut self, key: &str, rid: i64, seq: u64, deadline: Option<Instant>) {
-        let generation = self.lsp.get(key).map(LspClient::generation);
-        let sent = self
-            .lsp_docs
-            .values()
-            .filter(|d| d.server == key && generation.is_none_or(|g| g == d.client_gen))
-            .filter_map(|d| Some((lsp::uri_to_path(&d.uri)?, d.version)))
-            .collect();
-        let solicit = Solicit {
-            sent,
-            seq,
-            deadline,
-            replied: false,
-            failed: false,
-            edited: false,
-        };
-        self.solicits.insert((key.to_string(), rid), solicit);
-    }
-
-    /// Command `rid` of server `key` was answered: a result marks its window replied, an error fails it
-    /// (both close it at the end of the poll that took them in when they are due, `close_solicits`).
-    fn note_command_reply(&mut self, key: &str, rid: i64, failed: bool) {
-        if let Some(s) = self.solicits.get_mut(&(key.to_string(), rid)) {
-            s.replied = true;
-            s.failed |= failed;
-        }
-    }
-
-    /// The command a server `workspace/applyEdit` from `key` answers, marked as answered, and the versions
-    /// it was sent against; `None` when no window is open (the edit is unsolicited). The oldest command
-    /// not yet replied to, as servers send a command's edit before its reply; else the oldest replied to
-    /// without an edit yet (an edit sent after its reply, #2249).
-    fn solicit_edit(&mut self, key: &str) -> Option<SentVersions> {
-        let s = self
-            .solicits
-            .iter_mut()
-            .filter(|((k, _), _)| k == key)
-            .min_by_key(|(_, s)| (s.replied, s.seq))
-            .map(|(_, s)| s)?;
-        s.edited = true;
-        Some(s.sent.clone())
-    }
-
-    /// Close server `key`'s windows that are done after a poll: a failed command, and a command whose
-    /// reply came and whose edit was taken in (#2249). A command replied without an edit yet stays open
-    /// for one that follows its reply, until the next pass start that finds the lane empty (`expire`).
-    fn close_solicits(&mut self, key: &str) {
-        self.solicits
-            .retain(|(k, _), s| k != key || !(s.failed || s.replied && s.edited));
-    }
-
-    /// The one freshness rule (D-080) for a reply of `kind` at `freshness`: the kind's [`Lag`] decides
-    /// whether it applies. Counted, and a drop is logged. No LSP kind declares `Rebase`.
-    fn admit(&mut self, kind: LspKind, freshness: Freshness) -> bool {
-        let verdict = kind.lag().verdict(freshness);
-        self.consumers
-            .entry(kind.consumer())
-            .or_default()
-            .counts
-            .record(freshness, verdict);
-        if verdict == Verdict::Drop {
-            let reason = if freshness == Freshness::Gone {
-                "gone"
-            } else {
-                "behind"
-            };
-            crate::log::query_stale_dropped(kind.consumer(), reason);
-        }
-        verdict == Verdict::Apply
-    }
-
-    /// Drop a reply of `kind` for a reason outside its freshness (`reason`: `superseded` by a newer
-    /// request, or `moved`: goto's View or cursor), counted and logged as the rule's drops are.
-    fn drop_reply(&mut self, kind: LspKind, freshness: Freshness, reason: &'static str) {
-        self.consumers
-            .entry(kind.consumer())
-            .or_default()
-            .counts
-            .record(freshness, Verdict::Drop);
-        crate::log::query_stale_dropped(kind.consumer(), reason);
-    }
-
-    /// Step 3 of the rule: whether a reply of `kind` stamped `stamp`, from request `seq`, is newer than the
-    /// last one this kind took (the highest base wins, then the later request); an older one is dropped.
-    /// For a kind that supersedes ([`LspKind::supersedes`]) the older request was cancelled and forgotten,
-    /// so this drop is defensive there.
-    fn newest(&mut self, kind: LspKind, stamp: &Stamped<()>, seq: u64, ws: &Workspace) -> bool {
-        let newer = self
-            .consumers
-            .entry(kind.consumer())
-            .or_default()
-            .latest
-            .admit(stamp, seq);
-        if !newer {
-            self.drop_reply(kind, stamp.freshness(ws), "superseded");
-        }
-        newer
-    }
-
-    /// The freshness counts of reply kind `consumer` (a test reads them).
-    #[cfg(test)]
-    fn counts(&self, consumer: &str) -> FreshnessCounts {
-        self.consumers
-            .get(consumer)
-            .map_or_else(FreshnessCounts::default, |c| c.counts)
-    }
-
-    /// Record request `rid` to server `key` as a scheduler task (RFC-0038 slice 2): its method, the
-    /// document and the revision the reply is computed against, and a cancel token.
-    fn open_task(&mut self, key: &str, rid: i64, method: &str, doc: DocumentId, base: Revision) {
-        let kind = crate::sched::TaskKind::LspRequest {
-            server: key.to_string(),
-            request: rid,
-            method: method.to_string(),
-        };
-        self.tasks.open(kind, doc, base);
-    }
-
-    /// Request `rid` to server `key` was answered (a result or an error): its task ends.
-    fn end_task(&mut self, key: &str, rid: i64) {
-        if let Some(id) = self.tasks.lsp_request(key, rid) {
-            self.tasks.finish(id);
-        }
-    }
-
-    /// The LSP requests in flight, as scheduler tasks (`:checkhealth`).
-    pub(crate) fn tasks(&self) -> &crate::sched::Tasks {
-        &self.tasks
     }
 
     /// Per server, the frame bytes queued in its ingest lane and the bytes queued for its writer

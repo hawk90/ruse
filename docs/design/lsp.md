@@ -774,7 +774,13 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   so the user learns why nothing happens (#1014). The live smoke asserts an actionable code action comes back.
 - **Coordinator (2026-08-20, #306):** all app-side LSP orchestration now lives in `app/lsp_coordinator.rs`
   (`LspCoordinator`) — the session loop just calls its methods. `lsp/` stays the pure client. Future LSP work
-  goes in the coordinator.
+  goes in the coordinator. Module map (`app/lsp_coordinator/`, #2411): the root file holds the struct, its
+  constructor, buffer forgetting and request targeting; `trust.rs` the trust gate and file placement
+  (`:trust`/`:untrust`, `Place`, the project-root walk, the refusal notices); `requests.rs` `LspKind`, the
+  pending table, send/cancel, the freshness rule's counters and the request tasks; `solicit.rs` the command
+  windows and stashed server edits (#1937, #2249, #2256); `sync_poll.rs` the pass phases; `doc_sync.rs` the
+  text sync; `supervisor.rs` server supervision; `completion.rs`, `diagnostics.rs` + `diag_store.rs`,
+  `navigation.rs`, `ex_requests.rs`, `workspace_edit.rs` and `deferred.rs` one reply family each.
 - **Diagnostics list (landed):** `:diagnostics` / `:diags` / `:diag` opens a picker (`ui/diag_picker.rs`) over
   the FOCUSED buffer's collected diagnostics — rows `line:col [E/W/I/H] message`; Enter jumps to the
   diagnostic's byte offset. No server round-trip (reads the already-stored model). *Workspace-wide* (all open
