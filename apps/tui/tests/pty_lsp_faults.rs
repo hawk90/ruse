@@ -135,6 +135,13 @@ fn a_server_that_hangs_mid_session_leaves_editing_saving_and_quit_responsive() {
         Some(0),
         ":qa! exits (no hang behind the server)"
     );
+    // The editor kills and reaps its server before it exits, while a hung server needs up to 0.2 s to see
+    // its parent gone: probed at once, it is already gone only if the editor ended it.
+    // SAFETY: signal 0 sends nothing; it only asks whether the pid exists.
+    assert!(
+        unsafe { libc::kill(server, 0) } != 0,
+        "the editor ended the server before it exited"
+    );
     assert!(gone(server), "the hung server is gone with the editor");
 }
 
@@ -181,5 +188,12 @@ fn a_server_that_hangs_at_initialize_leaves_editing_saving_and_quit_responsive()
         format!("fn main() {{}}\n{added}")
     );
     assert_eq!(quit(&mut ed), Some(0));
+    // The editor kills and reaps its server before it exits, while a hung server needs up to 0.2 s to see
+    // its parent gone: probed at once, it is already gone only if the editor ended it.
+    // SAFETY: signal 0 sends nothing; it only asks whether the pid exists.
+    assert!(
+        unsafe { libc::kill(server, 0) } != 0,
+        "the editor ended the server before it exited"
+    );
     assert!(gone(server), "the server is gone with the editor");
 }
