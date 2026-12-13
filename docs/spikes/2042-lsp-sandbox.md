@@ -27,7 +27,12 @@ related:
 <!-- code-blocks: illustrative. The SBPL profile and the ruleset below are measurement artifacts, not a contract;
      an RFC decides the real ones. -->
 
-- **Issue:** #2042 (type/spike). **Refs:** #1934, RFC-0035 / D-077, RFC-0046 / D-087 (#963), TRUST-003.
+- **Issue:** #2042 (type/spike). **Refs:** #1934,
+  [RFC-0035](../rfc/accepted/RFC-0035-child-process-environment.md) /
+  [D-077](../../spec/DECISIONS.md), [RFC-0046](../rfc/accepted/RFC-0046-language-server-supervision.md) / D-087
+  (#963), [TRUST-003](../../spec/design-requirements.yaml).
+- **Revision:** corrected after an independent review (nesting, workspace escape routes, shared per-user
+  dirs, prior-art sources); see [§ 8](#8-changes-since-review).
 - **Date:** 2026-12-13, against `origin/main` `67ec372c`.
 - **Author:** Claude Opus 5.5, for maintainer review.
 - **Output kind (development-model.md):** a measured report and a proposal for an RFC. No product change.
@@ -43,7 +48,7 @@ rest of `$HOME`. Can an OS sandbox close that?
 
 | Platform | Mechanism | Viable | Evidence |
 | --- | --- | --- | --- |
-| macOS 27.2 | Seatbelt through `/usr/bin/sandbox-exec -f profile.sb` | **yes**: rust-analyzer and clangd fully work; every probe in build.rs is denied | measured, [§ 3](#3-what-servers-need-measured-on-macos) |
+| macOS 27.2 | Seatbelt through `/usr/bin/sandbox-exec -f profile.sb` | **yes**: rust-analyzer and clangd fully work; every probe in build.rs is denied. Not under an outer Seatbelt sandbox (exit 71), and the writable workspace still needs read-only carve-outs | measured, [§ 3](#3-what-servers-need-measured-on-macos) |
 | Linux ≥ 5.13 | Landlock (fs from ABI 1, TCP from ABI 4, pathname unix sockets from ABI 9) | **likely**, with gaps below ABI 9 | not measured: no Linux host or VM on this machine. Ruleset derived in [§ 4](#4-linux-landlock-ruleset-derived-unmeasured) |
 | Windows | AppContainer (+ job object) | **no** for a first slice: needs persistent ACL changes on the workspace and toolchain folders | literature only, [§ 2.3](#23-windows) |
 
@@ -71,20 +76,23 @@ and can only be narrowed. Rules are **allow-only**: there is no deny rule inside
 | 7 | 6.15 | audit/logging flags (denials reach the audit log) |
 | 8 | 7.0 | `RESTRICT_SELF_TSYNC` (all threads) |
 | 9 | 7.1 | `ACCESS_FS_RESOLVE_UNIX`: connecting to a **pathname** unix socket (`SSH_AUTH_SOCK`) |
-| 10 | 7.2 | UDP |
+| 10 | 7.2 | UDP bind/connect/send; the `LANDLOCK_ADD_RULE_QUIET` flag |
 | 11 | 7.3 | `RESTRICT_SELF_NO_NEW_PRIVS` |
 | 12 | 7.4 (rc) | capability and namespace rules |
 
-Sources: kernel `Documentation/userspace-api/landlock.rst` per version (v6.19, v7.0 to v7.4-rc2 on
-docs.kernel.org), <https://landlock.io/news/>.
+Sources: rows 1 to 7, <https://landlock.io/news/> (it stops at 6.15) and the kernel's
+`Documentation/userspace-api/landlock.rst`; rows 8 to 12, that file at the kernel tags v7.0, v7.1, v7.2,
+v7.3-rc2 and v7.4-rc2 (docs.kernel.org / kernel.org `_sources/userspace-api/landlock.rst.txt` per version),
+the first version whose "Previous limitations" section names the ABI.
 
-**What it cannot restrict** (landlock.rst "Current limitations"): `stat`, `access`, `chdir`, `flock`,
-`chmod`/`chown`, `setxattr`, `utime`, `fcntl`; already-open fds (the server's stdio pipes are fine); before
+**What it cannot restrict** (landlock.rst: the Warning under "Filesystem flags" lists `chdir`, `stat`,
+`flock`, `chmod`/`chown`, `setxattr`, `utime`, `fcntl`, `access` as not yet restrictable; "Current
+limitations" adds the rest): already-open fds (the server's stdio pipes are fine); before
 ABI 9 a pathname unix socket (so `SSH_AUTH_SOCK` stays reachable), before ABI 10 UDP, before ABI 4 all TCP.
 No general syscall filtering; that is seccomp's job.
 
-**Kernel floor and enablement.** 5.13; enabled in the default LSM list on Ubuntu ≥ 20.04, Fedora ≥ 35, Debian
-(≥ 5.18.16-1), Arch, WSL2 (<https://landlock.io/integrations/>). The documented pattern is **best effort**:
+**Kernel floor and enablement.** 5.13; enabled in the default LSM list on Ubuntu ≥ 20.04, Fedora ≥ 35, RHEL ≥
+9.6, Debian Sid since 5.18.16-1, Arch, WSL2 (<https://landlock.io/integrations/>). The documented pattern is **best effort**:
 query the ABI (`landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION)`), mask the wanted rights
 to what the kernel knows, enforce that subset, and report what was not enforced.
 
@@ -123,8 +131,11 @@ The kernel's `Sandbox.kext` policy, written in SBPL (a Scheme dialect). Two entr
   `es_new_descendants_client` (macOS 27, restricted entitlement), virtualization. None fits a CLI editor
   confining its children.
 
-Who still uses it: Chromium (declares `sandbox_init_with_parameters` / `sandbox_compile_string` itself; "Apple
-deprecated these functions, but did not provide a suitable replacement", `sandbox/mac/seatbelt.cc`), Bazel's
+There is **no supported fallback**: if `sandbox-exec` goes, the alternative `sandbox_init_with_parameters` is
+the same deprecated SPI, and the supported options above do not fit.
+
+Who still uses it: Chromium (declares `sandbox_init_with_parameters` / `sandbox_compile_string` itself; "OS X
+deprecated these functions, but did not provide a suitable replacement", `sandbox/mac/seatbelt.cc` l.144), Bazel's
 darwin-sandbox (`sandbox-exec`), Nix/Lix (`sandbox-defaults.sb`), OpenAI Codex, Anthropic's sandbox-runtime,
 Zed's agent terminal. The deprecation is real but has been "deprecated, still load-bearing" for 14 years.
 
@@ -136,13 +147,22 @@ Zed's agent terminal. The deprecation is real but has been "deprecated, still lo
   `CARGO_HOME` subpath works. Seatbelt has deny-inside-allow; Landlock does not.
 - Denials are reported by the kernel (`log stream --predicate 'sender == "Sandbox"'`, as the user, no root);
   `log show` did not return them here. This is the only denial signal on macOS.
-- Nesting: `sandbox-exec` inside a `sandbox-exec` with `(allow default)` worked here. Bazel documents that
-  nesting fails under a restrictive outer sandbox; a ruse started inside another tool's sandbox has to
-  detect that and fall back (open question).
-- Per-spawn cost (median of 30, this Mac): `/usr/bin/true` 4.1 ms plain, 12.4 ms under the profile;
+- **Nesting fails.** Under an outer `(allow default)` an inner `(allow default)` applies (rc 0), but any
+  non-trivial inner profile (`(deny network*)`, or v4) fails: `sandbox-exec: sandbox_apply: Operation not
+  permitted`, **rc 71** (measured; `sandbox.h` says a sandboxed process cannot apply another profile; Bazel
+  falls back to its process wrapper for the same reason). So when ruse itself runs under any Seatbelt sandbox
+  (started from Claude Code, Codex or srt), a real server profile cannot be applied. rc 71, like rc 65 (profile
+  error), is a spawn failure, and what ruse does then (run unsandboxed with a notice, or refuse) is a required
+  RFC decision.
+- Per-spawn cost: **~8-15 ms, machine-dependent**. Here (median of 30): `/usr/bin/true` 4.1 ms plain,
+  12.4 ms under the profile (+8 ms); the independent review measured +15 ms for the same case;
   `rust-analyzer --version` 29.6 ms plain, 45.3 ms sandboxed. Paid once per server start, and again by each
   process the server starts (cargo, rustc, build scripts). The end-to-end time to the first good hover was
   inside the noise (unsandboxed 9.7/5.4/5.5 s, sandboxed 4.9/4.7/4.4 s; 1 s retry granularity).
+- **`DYLD_*` through `sandbox-exec` (unverified risk).** `/usr/bin/sandbox-exec` is a SIP-protected platform
+  binary, so dyld probably strips `DYLD_*` variables when it is exec'd, and a server that relies on
+  `DYLD_LIBRARY_PATH` or `DYLD_FALLBACK_LIBRARY_PATH` (some Nix or custom toolchains) would lose it. Not
+  measured; Slice B measures it.
 
 ### 2.3 Windows
 
@@ -174,7 +194,12 @@ was read). The harness (kept out of the repo):
   rustup proxy with `RUSTUP_TOOLCHAIN=stable`), Apple clangd 21.0.0 (`/usr/bin/clangd`, an xcrun shim).
   gopls, pyright and the other servers in `lsp::server_for_ext` are **not installed** here: nothing below is
   evidence about them.
-- Profile iterations v1 → v4, each run with a `log stream` capture of the kernel's Sandbox denials.
+- Profile iterations v1 to v5, each run with a `log stream` capture of the kernel's Sandbox denials. v1:
+  system dirs, toolchain, workspace. v2: + `CARGO_HOME` (minus credentials), `$TMPDIR`, the first mach
+  services. v3: + canonical (`/private/...`) parameters, the Xcode developer dir, time zone, the
+  `.GlobalPreferences` plists, more mach services, cargo's `.global-cache-journal`. v4: v3 plus the rustup
+  proxy paths, the user cache dir and the remaining mach services ([appendix](#appendix-a-the-measured-profile)).
+  v5: v4 minus the global `file-read-metadata`, to test whether `stat` can be narrowed.
 
 ### 3.2 Results
 
@@ -186,7 +211,8 @@ was read). The harness (kept out of the repo):
 | v4 (final, [appendix](#appendix-a-the-measured-profile)) rust-analyzer direct | ok | ok | into the registry | **every probe denied** (`Operation not permitted`) |
 | v4, rust-analyzer through the rustup proxy | ok | ok | into the registry | **every probe denied** |
 | v4, clangd | ok | `function printf` | `…/MacOSX.sdk/usr/include/_printf.h` | n/a |
-| v4 minus global `file-read-metadata` | ok | ok | ok | did not run: rustc/cargo `stat` `/`, `/private`, `/Users`, `/etc`, `/var` |
+| v3 (canonical params, Xcode dir, tz, prefs) rust-analyzer direct | ok | ok | into the registry | every probe denied |
+| v5 (v4 minus global `file-read-metadata`) | ok | ok | ok | did not run: rustc/cargo `stat` `/`, `/private`, `/Users`, `/etc`, `/var` |
 
 The v1 and v2 rows and the last row are the important failure mode: **the server still answers**, so a
 too-tight profile degrades silently (no build-script output, no proc-macro expansion, `--no-deps`) instead of
@@ -221,6 +247,36 @@ Every entry below was a denial in some iteration and needed for the v4 run to su
 | `$CARGO_HOME/.package-cache`, `.package-cache-mutate`, `.global-cache`, `.global-cache-journal` | cargo | the package-cache locks (taken even for read-only builds) and the last-use SQLite tracker |
 | `/dev/null`, `/dev/dtracehelper` (write + one ioctl) | all | stdio redirection; dyld's DTrace helper registration (harmless) |
 | *(denied, harmless)* `xattr com.apple.fileprovider.ignore#P` on `$CARGO_HOME/registry` | cargo | the run succeeds with it denied |
+
+**Shared per-user dirs.** `$TMPDIR` and `DARWIN_USER_CACHE_DIR` (the clang module cache, xcrun's cache) are
+per user, not per server: every other process of the user reads and writes them. Allowing them lets a build
+script read other programs' temp files and poison caches that unsandboxed tools later trust. The proposal is a
+private per-server `TMPDIR` and cache dir on macOS too (created by ruse, passed as `TMPDIR` and, for clang, as
+the module-cache path), not only for Linux `/tmp` ([§ 4](#4-linux-landlock-ruleset-derived-unmeasured)).
+
+**`xcode-select -s`.** When the user has chosen a developer dir with `xcode-select -s`, xcrun reads the link
+`/private/var/select/developer_dir`. It is absent on this machine (default Xcode), so it is not in the measured
+list; a profile has to allow reading it (and its target) where it exists.
+
+**Escape routes through the writable workspace.** The workspace is writable, and several files in it are run
+or trusted later **outside** the sandbox:
+
+| Path written by a build script | Runs later, unsandboxed, when |
+| --- | --- |
+| `.git/hooks/*`, `.git/config` (`core.fsmonitor`, `core.hooksPath`, aliases) | the user runs git, or ruse's own git integration does |
+| `.cargo/config.toml` in the workspace (`runner`, `build.rustc-wrapper`, `target.*.linker`) | the user runs `cargo run`/`build` in `:terminal` |
+| `.ruse/` (its content hash is the trust record) | the workspace config is loaded; a changed hash re-prompts, but a planted file is a social-engineering lever |
+| `.envrc`, `.vscode/`, `.idea/`, other tools' project configs | direnv or another editor opens the directory |
+| `target/` binaries and test executables | the user runs them |
+
+So "the workspace is writable" is itself an escape hatch. Seatbelt can express read-only carve-outs inside a
+writable root (a later `(deny file-write* (subpath ".../.git"))` wins), and Codex does exactly this: it keeps
+`.git`, `.agents` and `.codex` read-only inside writable roots
+(`codex-rs/protocol/src/permissions.rs`, `append_default_read_only_project_root_subpath_if_no_explicit_rule`).
+Landlock cannot (allow-only rules): it needs the workspace's children granted one by one, minus the protected
+ones, and new top-level entries created later fall outside the ruleset. `target/` cannot be read-only at all
+(the build writes it). Measured here: nothing in the v4 runs wrote outside `target/` (and clangd's
+`.cache/clangd`), so carve-outs for `.git`, `.ruse`, `.cargo` cost the measured servers nothing.
 
 `$CARGO_HOME/registry` itself was **not** writable in v4 and nothing needed it: with dependencies already
 fetched, rust-analyzer works with a read-only registry. Fetching a new dependency (an edited `Cargo.toml`)
@@ -260,7 +316,10 @@ unsandboxed was read, the connection made, and `authorized_keys` written (in the
 
 What the profile does **not** hide: `stat` everywhere is allowed, so a build script can learn that
 `~/.ssh/id_ed25519` exists and its size, but not its content. The workspace itself, `target/`, and the
-temp dir are readable and writable by design.
+temp and cache dirs are readable and writable, and the v4 profile has no carve-outs, so the build script could
+have written `.git/hooks/*` or `.cargo/config.toml` (the escape routes in
+[§ 3.3](#33-the-measured-path-list)). The probe shows the credential boundary holds; it does not show the
+workspace is safe to write.
 
 ## 4. Linux: Landlock ruleset, derived (unmeasured)
 
@@ -298,24 +357,25 @@ Three structural differences from Seatbelt, each an RFC question:
    ABI and what was not enforced.
 
 bubblewrap (Codex's current Linux path) would close those gaps with namespaces, but it is an external setuid-
-free binary that Ubuntu ≥ 24.04 blocks unless an AppArmor profile allows unprivileged user namespaces; Landlock
-needs neither.
+free binary that Ubuntu blocks unless an AppArmor profile allows unprivileged user namespaces (the restriction
+started in 23.10; 24.04 is the first LTS with it); Landlock needs neither.
 
 ## 5. Prior art
 
 | Tool | What it confines | macOS | Linux | Windows | Source |
 | --- | --- | --- | --- | --- | --- |
-| OpenAI Codex CLI | the agent's shell commands | `/usr/bin/sandbox-exec` + deny-default `seatbelt_base_policy.sbpl`, writable roots, network off | bubblewrap (`--ro-bind / /`, writable roots, `--unshare-net`) + `no_new_privs` + seccomp; the earlier Landlock path is "legacy" because it could not close unix sockets (pre-ABI 9) | moving to MXC | `codex-rs/sandboxing/src/{seatbelt.rs,bwrap.rs,linux.rs}`; <https://openai.com/index/inside-the-codex-sandbox/> |
+| OpenAI Codex CLI | the agent's shell commands | `/usr/bin/sandbox-exec` + deny-default `seatbelt_base_policy.sbpl`, writable roots with `.git`, `.agents`, `.codex` kept read-only (`codex-rs/protocol/src/permissions.rs`), network off | bubblewrap (`--ro-bind / /`, writable roots, `--unshare-net`) + `no_new_privs` + seccomp, the default since PR #13996 (2026-03-12); `use_legacy_landlock` deprecated in #17971 and the code calls the Landlock path "legacy" (`codex-rs/linux-sandbox/src/seccomp.rs`). *Inference, not stated by Codex:* the reason is that Landlock before ABI 9 cannot close unix sockets | MXC added as a further backend ("existing Codex Windows sandboxes remain separate backends") | `codex-rs/sandboxing/src/{seatbelt.rs,bwrap.rs,linux.rs}`; <https://openai.com/index/inside-the-codex-sandbox/> |
 | Anthropic sandbox-runtime (`srt`, used by Claude Code) | commands | `sandbox-exec` with generated profiles | bubblewrap + seccomp (unix sockets), network through an HTTP/SOCKS proxy with a domain allow list | alpha | <https://github.com/anthropic-experimental/sandbox-runtime> |
-| Zed | the agent's terminal and fetch tools only; **language servers explicitly not sandboxed** ("a malicious proc macro … outside the sandbox"); Worktree Trust gates server start | `sandbox-exec` | `bwrap` | AppContainer | `docs/src/ai/sandboxing.md`; <https://zed.dev/blog/secure-by-default> |
+| Zed | the agent's terminal and fetch tools only; **language servers explicitly not sandboxed** ("a malicious proc macro … outside the sandbox"); Worktree Trust gates server start | `sandbox-exec` | `bwrap` | AppContainer | mechanisms and the language-server note: zed `docs/src/ai/sandboxing.md`; the trust gate only: <https://zed.dev/blog/secure-by-default> |
 | VS Code | Workspace Trust gates servers (no OS sandbox); the new agent sandbox (`chat.agent.sandbox.enabled`, off by default) covers only session-started servers | macOS 15+ | bwrap + slirp4netns | experimental | <https://code.visualstudio.com/docs/agents/run/agent-sandboxing.md> |
-| Cargo | build scripts / proc-macros: the 2024H2 project goal "sandboxed build scripts" closed without an implementation; `host.runner` can wrap build scripts (not proc-macros) experimentally | — | — | — | rust-project-goals #108; <https://internals.rust-lang.org/t/build-security/24166> |
+| Cargo | build scripts / proc-macros: the 2024H2 project goal "explore sandboxed build scripts" (rust-project-goals #108) was closed after the period with no implementation; `host.runner` can wrap build scripts (not proc-macros), nightly only, with `-Zhost-config -Ztarget-applies-to-host` | — | — | — | rust-project-goals #108; <https://internals.rust-lang.org/t/build-security/24166> |
 | Flatpak editors | the editor; servers usually escape with `flatpak-spawn --host`, i.e. unconfined | — | — | — | flatpak-spawn(1); gnome-builder #1557 |
 | Helix, Lapce, nvim | nothing by default (Lapce plugins are WASI but the server is a native process) | — | — | — | — |
 
 No surveyed editor sandboxes its language servers by default. Codex and srt show that the macOS mechanism
 (`sandbox-exec` + a generated deny-default profile) is the industry's working answer despite the deprecation,
-and that on Linux the gap Landlock leaves (unix sockets) is what pushed Codex to bubblewrap.
+and that Codex moved its Linux default from Landlock to bubblewrap (the unix-socket gap before ABI 9 is the
+likely reason; that is an inference, Codex does not say so).
 
 ## 6. Cost
 
@@ -333,7 +393,7 @@ and that on Linux the gap Landlock leaves (unix sockets) is what pushed Codex to
   the profile is written to a ruse-owned file (or passed with `-p`). The pid is the server's.
 - **macOS via `sandbox_init_with_parameters` in `pre_exec`:** one `extern "C"` declaration of a private,
   deprecated symbol, called in the forked child (the profile string and parameter array built in the parent).
-  Saves one `execve` (~8 ms) per spawn and the dependence on `/usr/bin/sandbox-exec` existing; costs FFI into
+  Saves one `execve` (~8-15 ms, machine-dependent) per spawn and the dependence on `/usr/bin/sandbox-exec` existing; costs FFI into
   SPI. Not worth it for a first slice.
 - **Linux:** one more `pre_exec` hook (`no_new_privs` + `restrict_self`), next to `child_signals::reset_in_child`.
   With the crate, the `unsafe` is the existing `pre_exec` contract only.
@@ -342,12 +402,15 @@ and that on Linux the gap Landlock leaves (unix sockets) is what pushed Codex to
 
 - **#963 supervisor (RFC-0046).** A sandbox denial that makes the server exit looks like a crash: restarted at
   0/1/5/15 s, then `lsp.server_disabled`, five times the same denial. A profile error (`sandbox-exec` exits 65
-  with a message on stderr) or a missing `sandbox-exec` should be a **spawn failure** (N9, never retried), not
-  a crash. Restarts re-derive the profile from the current folders (the workspace set can grow with
+  with a message on stderr), a nested-sandbox refusal (`sandbox_apply: Operation not permitted`, exit 71) or a
+  missing `sandbox-exec` should be a **spawn failure** (N9, never retried), not a crash. Restarts re-derive the profile from the current folders (the workspace set can grow with
   `workspace/didChangeWorkspaceFolders`; RFC-0045 roots), so a restart picks up a new root.
 - **Process group / suspend / teardown (#1923).** `sandbox-exec` execs in place, so the group leader is the
   server; `SIGTSTP`/`SIGCONT`/`SIGHUP` forwarding and `end()` are unchanged. Signals are allowed only within
   the sandbox (`(allow signal (target same-sandbox))`): the server cannot signal ruse or other processes.
+- **The server's name.** `LspClient::spawn_lane` names the server from `command.get_program()`'s file name,
+  so a wrapped command makes every server `sandbox-exec` in `log::lsp_env`, `lsp.spawn_failed`, the crash
+  messages and `:checkhealth`. The RFC keeps the real server name (taken before wrapping, or from the key).
 - **Environment policy (RFC-0035, D-077).** Stays as the second layer and is the only layer for secrets held in
   environment variables (`GH_TOKEN`, registry tokens): a sandbox does not hide the environment the server was
   given. On Linux below ABI 9 it is also how `SSH_AUTH_SOCK` gets closed.
@@ -371,7 +434,9 @@ and that on Linux the gap Landlock leaves (unix sockets) is what pushed Codex to
 | A new dependency must be fetched (edited `Cargo.toml`) | `cargo metadata` fails on the network, rust-analyzer falls back to `--no-deps` | a hint: run `cargo fetch` in `:terminal` (unsandboxed, the user's choice) or allow the network for the kind |
 | A git dependency over ssh | needs network + `SSH_AUTH_SOCK` | per-kind opt-in to the agent socket |
 | The server exits at once (profile error, `sandbox-exec` missing, clangd's xcrun blocked) | EOF / exit 65 / SIGABRT | a spawn failure with the reason, not five crash restarts |
-| ruse itself runs inside another sandbox | `sandbox-exec` may fail to apply a nested profile | detect at first spawn; fall back to unsandboxed with one notice, or refuse, per config |
+| ruse itself runs inside another Seatbelt sandbox (started from Claude Code, Codex, srt) | `sandbox-exec` exits 71 at once (`sandbox_apply: Operation not permitted`, measured) for any real profile | a spawn failure, never a crash restart; the fallback (unsandboxed with one notice, or refuse) is a required RFC decision |
+| A build script writes `.git/hooks/*`, `.git/config`, the workspace `.cargo/config.toml`, `.ruse/`, `.envrc` or a `target/` binary | the write succeeds under v4 | nothing at write time; the payload runs later outside the sandbox. Mitigation: read-only carve-outs ([§ 3.3](#33-the-measured-path-list)) |
+| A build script reads or poisons `$TMPDIR` / the per-user cache dir | allowed under v4 | mitigation: a private per-server `TMPDIR` and cache dir |
 | Kernel without Landlock, or a low ABI | partial enforcement | `:checkhealth` lists the ABI and the rights not enforced |
 
 Escape hatches the RFC has to decide: `lsp.sandbox = off | on`, per-kind extra read/write roots
@@ -391,9 +456,12 @@ same policy shape with a well-maintained crate; Windows waits.
 2. **Slice A, reporting first** (useful with or without a sandbox): keep a bounded stderr tail per server;
    show it on a crash and in `:checkhealth`; distinguish "exited at once" from a crash.
 3. **Slice B, macOS opt-in**: `lsp.sandbox = on` wraps the server command with `sandbox-exec` and a generated
-   profile (canonical paths; the v4 shape; toolchain paths discovered from `rustup`/`xcode-select`/the
-   resolved binary). Tests: a fixture server that tries to read a fake credential file in a scratch HOME is
-   denied; rust-analyzer's integration tests still pass with the sandbox on (macOS CI is `rust-macos`).
+   profile (canonical paths; the v4 shape plus read-only carve-outs for `.git`, `.ruse`, `.cargo`; a private
+   per-server `TMPDIR` and cache dir; toolchain paths discovered from `rustup`/`xcode-select`/the resolved
+   binary), keeping the real server name. Exit 65 and 71 are spawn failures. Tests: a fixture server that
+   tries to read a fake credential file in a scratch HOME is denied; rust-analyzer's integration tests still
+   pass with the sandbox on (macOS CI is `rust-macos`). Measure whether `DYLD_*` variables survive
+   `sandbox-exec`.
 4. **Slice C, Linux opt-in**: `landlock` best-effort in `pre_exec`, private `TMPDIR`, ABI report in
    `:checkhealth`. Measure the derived ruleset on Linux CI first (that measurement is the gate for this slice).
 5. **Slice D, per-server path lists** for clangd, gopls, pyright, typescript-language-server,
@@ -404,8 +472,9 @@ same policy shape with a well-maintained crate; Windows waits.
 
 1. Default: off with a `:checkhealth` hint, or on with an easy per-kind off? (The author leans: off until
    slice A exists, then on for kinds with a measured list.)
-2. `sandbox-exec` (no FFI, +8 ms per spawn, deprecated binary) versus `sandbox_init_with_parameters` (private
-   SPI). And the fallback if Apple removes either.
+2. `sandbox-exec` (no FFI, ~8-15 ms per spawn, machine-dependent, deprecated binary) versus
+   `sandbox_init_with_parameters` (private, equally deprecated SPI). Neither is supported; what ruse does if
+   Apple removes them.
 3. How are toolchain roots found without running the toolchain unsandboxed first (rustup's `which`, `rustc
    --print sysroot`, `xcode-select -p`), and how often (each spawn, once a session)?
 4. Network per kind: always off, or on for `cargo metadata` fetches? A proxy with an allow list (srt's model)
@@ -416,7 +485,14 @@ same policy shape with a well-maintained crate; Windows waits.
    require bubblewrap where available?
 7. Denial reporting: a `log stream` child on macOS (cost, permissions) versus stderr heuristics only.
 8. Remote: the policy as data in the agent protocol (RFC-0006 service model), versioned.
-9. Does `stat` disclosure (existence and size of `~/.ssh/id_*`) matter enough to restrict metadata to ancestors
+9. **Nested sandbox (required decision).** Under an outer Seatbelt sandbox any real profile fails with exit 71:
+   run the server unsandboxed with a notice, refuse to start it, or let the user choose by config?
+10. **Read-only carve-outs in the workspace.** Which paths (`.git`, `.ruse`, `.cargo`, `.envrc`, other tools'
+    configs) stay read-only inside the writable root? Seatbelt expresses it with a later deny; Landlock needs
+    per-child rules and misses entries created later.
+11. **Private temp and cache dirs** per server on both platforms (macOS `$TMPDIR` and `DARWIN_USER_CACHE_DIR`
+    are shared per user): where they live, when they are cleaned, and how clang's module cache is pointed there.
+12. Does `stat` disclosure (existence and size of `~/.ssh/id_*`) matter enough to restrict metadata to ancestors
    of the allowed roots (measured: cargo and rustc need `stat` on `/`, `/private`, `/Users`, `/etc`, `/var`)?
 
 ### 7.3 Proposed follow-up issues
@@ -429,6 +505,25 @@ same policy shape with a well-maintained crate; Windows waits.
 | Measure the derived Landlock ruleset on Linux | run this spike's harness on Linux CI (Ubuntu, kernel ABI ≥ 4 and ≥ 9) and correct § 4 |
 | Measure clangd, gopls, pyright, typescript-language-server, lua-language-server under the sandbox | the per-server read/write lists; none was installed for this spike |
 | Sandbox policy in the remote agent protocol | the agent applies the sandbox on its host from a policy sent as data (C-AGENT) |
+| Read-only protected paths inside the workspace (.git, .ruse, .cargo) | carve-outs so a sandboxed build script cannot plant hooks, cargo runners or config that run later unsandboxed |
+| Nested-sandbox detection and fallback | detect an outer Seatbelt sandbox (exit 71) and apply the RFC's fallback instead of failing every server |
+
+## 8. Changes since review
+
+An independent review re-ran the v4 case and confirmed the core result. Corrected:
+
+- Nesting: a real inner profile fails with exit 71 under any outer Seatbelt sandbox (was: "worked"); now a
+  spawn failure and a required RFC decision.
+- Added the escape routes through the writable workspace (`.git`, `.cargo`, `.ruse`, `.envrc`, `target/`) and
+  Codex's read-only carve-outs; added the shared per-user temp/cache dirs on macOS and the private-dir proposal.
+- Prior art: Codex's bubblewrap default (#13996), the deprecated `use_legacy_landlock` (#17971), the legacy
+  Landlock path, MXC as an added backend, the unix-socket reason marked as an inference; Zed and Cargo sources
+  narrowed; Chromium's quote corrected; Ubuntu's userns restriction dated to 23.10.
+- Landlock: the stat/access list's location, Debian Sid and RHEL ≥ 9.6, ABI 10's `ADD_RULE_QUIET`, kernel tags
+  as the source for ABIs 8 to 12.
+- Added the server-name problem (`sandbox-exec` as the name), the unverified `DYLD_*` risk, the
+  `xcode-select -s` link, "no supported fallback", the v1-v5 iteration list, and the overhead as ~8-15 ms.
+- Two follow-ups added.
 
 ## Appendix A: the measured profile
 
