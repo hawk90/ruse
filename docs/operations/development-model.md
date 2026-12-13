@@ -137,21 +137,20 @@ below are the exit conditions behind that ladder:
 
 Never write "implement the core" — write the behavior that proves the stage.
 
-## Milestone hygiene pass (proposed: D-089, RFC-0047)
+## Code hygiene in two layers (proposed: D-089, RFC-0047)
 
-Each release milestone ends with a bounded **hygiene pass**, after its last feature or fix PR and before its
-review report ([review-axes.md](review-axes.md), Cadence). Details, the scope recipe and the pilot:
-[RFC-0047](../rfc/proposed/RFC-0047-milestone-hygiene-pass.md).
+Hygiene is not a scheduled cleanup phase: refactoring happens inside the feature work that needs it (Fowler,
+"Workflows of Refactoring", 2014). Both layers are report-only. Details, sources, the scope recipe and the
+pilot: [RFC-0047](../rfc/proposed/RFC-0047-milestone-hygiene-pass.md).
 
-| Aspect | Rule |
-| --- | --- |
-| Scope | The non-test, non-generated `.rs` files the milestone's merged PRs changed, and the issues it closed with code. Tools run on the whole tree; candidates are kept when one side is in scope. |
-| Order | 1. tests (test-level table per closed issue: unit, headless, PTY, oracle, property, release profile; corner cases; a mutation sample once #921 lands) → 2. duplicate logic (`dupfind`, `--block 80`, logic only) → 3. single responsibility (clippy `too_many_lines`, `cognitive_complexity`, `struct_excessive_bools`; `gov size_report`; hotspots and change coupling from git history) → 4. signatures (`too_many_arguments` allows, bool parameters, positional tuples). |
-| Budget | About 20% of the milestone; at most one of the three fix-agent slots. |
-| Fix or file | One small PR (one concern) is fixed in the pass. Anything larger, and every file or type split, is a refactor issue in the next milestone (D-076). |
-| Output | A **Hygiene** section in the review report: scope, commands, thresholds; found / fixed / filed / false positive per step, with the copies the milestone added; the test-level table and its gaps. |
-| Smells | Steps 2-4 look for Fowler's code smells (*Refactoring*, 2nd ed.), adapted to Rust in RFC-0047's Smell catalog. Names (Mysterious Name) are out of the pass: #2401. |
-| Enforcement | Report-only: the pass fails nothing and adds no `gov ratchet` bucket. A bucket fails `gov check` when it rises, so it is a gate; it, like any new gate, needs its own `D-*` (D-076). |
+| Aspect | Layer A: every PR (clean as you code) | Layer B: end of milestone (audit) |
+| --- | --- | --- |
+| When | During the PR and its review | After the milestone's last feature or fix PR, before its review report ([review-axes.md](review-axes.md), Cadence) |
+| Scope | The PR's new and changed code | The milestone's new and changed code, strictly; old code only when it is a hotspot (commits × size over the last milestones), never because its file was touched |
+| What | The smell checklist (Fowler, *Refactoring* 2nd ed.; RFC-0047's Smell catalog). Names are out: #2401 | 1. tests (test-level table per closed issue: unit, headless, PTY, oracle, property, release profile) → 2. duplicate logic (`dupfind`) → 3. single responsibility (clippy measurement lints, `gov size_report`, hotspots and change coupling) → 4. signatures → 5. patterns (only to answer a smell; to, towards or away from) |
+| Refactoring | Litter-pickup only inside functions the PR changes, in a separate `refactor` commit (two hats). Preparatory refactoring of an area goes first in the milestone that works there | Only small (about 300 lines, one concern), behaviour-preserving, already-tested fixes, at most one PR per step. Splits and pattern introductions are always filed issues |
+| Output | A reviewer note | A **Hygiene** section in the review report: found = fixed + filed + accepted + false positive per step, the test-level table, hotspots, pattern candidates; recurring idioms (3+ uses, reviewed) for `docs/contributing/patterns.md` |
+| Enforcement | Report-only review axis | Report-only. No `gov ratchet` bucket: a bucket fails `gov check` when it rises, so it is a gate and needs its own `D-*` (D-076). Counts are never targets |
 
 ## What ruse does NOT optimize for
 

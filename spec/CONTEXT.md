@@ -180,8 +180,8 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - The spec-context generator that will replace this digest. (D-022, #982)
 - Remote protocol version-skew policy. (D-024)
 - Debugger backend detail. (D-032)
-- A bounded per-milestone hygiene pass before the review report (tests, duplication, SRP, signatures;
-  report-only), proposed in RFC-0047. (D-089)
+- Code hygiene in two report-only layers: clean as you code per PR, and an end-of-milestone audit that
+  measures, triages and files (tests, duplication, SRP, signatures, patterns), proposed in RFC-0047. (D-089)
 - Open details inside decided records: keymap provenance order (D-008), per-owner scheduler budgets, fairness and
   aging (D-079; D-079 settled D-018's v0 budgets), editing grammar details (D-025).
 

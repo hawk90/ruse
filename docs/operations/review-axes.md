@@ -67,10 +67,10 @@ One dated report per release milestone, written when the milestone closes (#989)
   - a summary with counts and the top risks;
   - a milestone summary: what shipped, and what moved to a later milestone and why;
   - follow-ups: a proposed issue for each real gap;
-  - a **Hygiene** section, once D-089 is decided: the milestone's hygiene pass
-    ([development-model.md](development-model.md), "Milestone hygiene pass"; RFC-0047 R5): its scope and
-    commands, found / fixed / filed / false-positive counts per step, and the test-level table. The duplication
-    and test-organisation axes cite it as their evidence.
+  - a **Hygiene** section, once D-089 is decided: the end-of-milestone audit (layer B,
+    [development-model.md](development-model.md), "Code hygiene in two layers"; RFC-0047 R5): its scope and
+    commands, found = fixed + filed + accepted + false positive per step, the test-level table, hotspots and
+    pattern candidates. The duplication and test-organisation axes cite it as their evidence.
 
   Security-relevant findings go to a private advisory, not into the report.
 - **Lifecycle:** a report records one point in time and is never edited after it lands. The next
@@ -79,6 +79,13 @@ One dated report per release milestone, written when the milestone closes (#989)
 Reports so far: [2026-11-08 v0.1.9](../reviews/2026-11-08-v0.1.9.md), the first; [2026-11-16 v0.2.0](../reviews/2026-11-16-v0.2.0.md); [2026-11-16 v0.2.1](../reviews/2026-11-16-v0.2.1.md); [2026-11-23 v0.2.2](../reviews/2026-11-23-v0.2.2.md); [2026-11-24 v0.2.3](../reviews/2026-11-24-v0.2.3.md); [2026-11-28 v0.2.4](../reviews/2026-11-28-v0.2.4.md); [2026-11-28 v0.2.5](../reviews/2026-11-28-v0.2.5.md); [2026-11-28 v0.2.6](../reviews/2026-11-28-v0.2.6.md); [2026-11-29 v0.2.7](../reviews/2026-11-29-v0.2.7.md); [2026-11-29 v0.2.8](../reviews/2026-11-29-v0.2.8.md); [2026-11-30 v0.2.9](../reviews/2026-11-30-v0.2.9.md); [2026-12-01 v0.2.10](../reviews/2026-12-01-v0.2.10.md); [2026-12-07 v0.2.11](../reviews/2026-12-07-v0.2.11.md); [2026-12-08 v0.2.12](../reviews/2026-12-08-v0.2.12.md); [2026-12-11 v0.2.13](../reviews/2026-12-11-v0.2.13.md). The undated
 [verification.md](../reviews/verification.md) is the design-verification report from before code was
 written; it stays as is.
+
+## Per-PR hygiene (layer A, proposed: D-089)
+
+Once D-089 is decided, every PR review also reads the PR's new and changed code against RFC-0047's smell
+checklist (clean as you code), as one report-only axis added to `spec/review-axes.yaml` (`method: llm`; RFC-0047
+Slice 2): new code is free of the catalog's smells, and any litter-pickup sits in its own `refactor` commit.
+It never fails a PR.
 
 ## Extending
 

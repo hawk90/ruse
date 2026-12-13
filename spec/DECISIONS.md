@@ -2200,39 +2200,43 @@ related:
   [testing-and-benchmarks.md](../docs/operations/testing-and-benchmarks.md) (repin procedure),
   [parity/upstreams.yaml](parity/upstreams.yaml).
 
-## D-089 — Each milestone ends with a bounded hygiene pass (tests, duplication, single responsibility, signatures) before its review report; report-only · open
+## D-089 — Code hygiene in two report-only layers: clean as you code per PR, and an end-of-milestone audit that measures, triages and files · open
 - **Context:** #2400, [RFC-0047](../docs/rfc/proposed/RFC-0047-milestone-hygiene-pass.md). Review reports
   observe duplication, test organisation and size, and file the fixes forward; nothing measures duplicate logic
-  or which test levels a behaviour has. A read-only pilot over v0.2.14 (126 non-test, non-generated files
-  touched by 46 PRs) classified all 28 `dupfind` block pairs at `--block 80`: 9 real candidates (8 small fixes,
-  1 to judge; three hold copies added in v0.2.14) and 14 false-positive pairs. It also found 35 clippy
-  measurement-lint hits in 28 scope files, one split candidate with three signals (`lsp_coordinator.rs`:
-  hotspot, size, bools), and test-level gaps (PTY tests ignored in the release profile for #2184 and #1018,
-  no oracle fixture for #2176, 13 of 27 library-code PRs tested at unit level only).
+  or which test levels a behaviour has. A read-only pilot over v0.2.14 found 9 real duplicate candidates with
+  `dupfind` (`--block 80`; 14 of 28 pairs false positives), a split candidate with three signals
+  (`lsp_coordinator.rs`: hotspot, size, bools) and test-level gaps (PTY tests ignored in the release profile,
+  no oracle fixture for #2176, 13 of 27 library-code PRs tested at unit level only). Triage: #2404-#2410,
+  #2412, #2413 filed, #2411 as preparatory refactoring for v0.2.15, G1 into #2391, D7 accepted (Rule of
+  Three). Six of the nine candidates held no new code; they surfaced only because their files were touched.
+  A first draft's scheduled cleanup phase (20% of a milestone) was dropped as an anti-pattern.
 - **Decision (proposed):**
-  - **When and scope.** After the milestone's last feature PR and before its review report, over the non-test,
-    non-generated `.rs` files the milestone's merged PRs changed and the issues it closed with library code.
-  - **Order.** Tests (a U/H/P/O/Q/R test-level table per closed issue, corner cases, a mutation sample when
-    #921 exists) → duplicate logic (`dupfind`, syn-normalized) → single responsibility (clippy
-    `too_many_lines`, `cognitive_complexity`, `struct_excessive_bools`; `gov size_report`; hotspots and change
-    coupling from git history) → signatures (`too_many_arguments` allows, bool parameters, positional tuples,
-    primitives for domain values). Steps 2-4 use Fowler's smell catalog (RFC-0047 § Smell catalog); Mysterious
-    Name is out of the pass (#2401).
-  - **Budget.** About 20% of a milestone, at most one of the three fix-agent slots. What does not fit one small
-    PR is filed into the next milestone; a split is always its own refactor issue (D-076).
-  - **Outputs.** A Hygiene section in the review report: scope, commands and thresholds; found / fixed / filed /
-    false positive per step with a column for copies the milestone added; the test-level table and its gaps.
+  - **Layer A, per PR (clean as you code).** New and changed code is held to the smell checklist (Fowler,
+    *Refactoring* 2nd ed. 2018; RFC-0047's Smell catalog), as a report-only review axis. Litter-pickup only
+    inside functions the PR already changes, in a separate `refactor` commit (two hats). Preparatory
+    refactoring of an area goes first in the milestone that will work there (Fowler, "Workflows of
+    Refactoring" 2014).
+  - **Layer B, end of milestone (an audit, not a cleanup phase).** After the last feature PR, before the
+    review report, in order: tests (a U/H/P/O/Q/R test-level table per closed issue) → duplicate logic
+    (`dupfind`) → single responsibility (clippy measurement lints, size, hotspots and change coupling) →
+    signatures → patterns (a pattern only to answer a smell, to, towards or away from it; Kerievsky 2004).
+    Scope: new and changed code strictly; old code only as a hotspot (Tornhill), never because its file was
+    touched. Mysterious Name is out (#2401).
+  - **Size cap, no budget.** The audit fixes only small (about 300 lines, one concern), behaviour-preserving,
+    already-tested items, at most one PR per step; a pattern introduction or a split is always a filed issue.
+  - **Outputs.** A Hygiene section in the review report: scope and commands; found = fixed + filed + accepted
+    + false positive per step; the test-level table; hotspots; pattern candidates. Recurring ruse idioms with
+    three or more uses go, after review, to a living catalog (`docs/contributing/patterns.md`, a later slice).
   - **Tools.** revue's `dupfind` is vendored as `tools/dupfind/`, a standalone crate outside the workspace, with
     one tooling dependency entry (`DEP-DUPFIND`: syn, proc-macro2, quote, walkdir; tier 0). cargo-mutants and
     cargo-llvm-cov run as external tools (#921, #924).
-  - **Enforcement.** Report-only: the pass fails nothing and adds no `gov ratchet` bucket. A ratchet bucket
-    fails `gov check` and `verify` when it rises, so it is a gate; adding one, or any other gate, needs its own
-    decision that answers D-076.
-- **Reason:** small findings are cheapest to fix while the milestone's code is fresh; a bounded pass gets them
-  fixed without the per-PR gate D-076 retired for size, and the review report gets measured evidence instead
-  of reading alone.
-- **Re-evaluate if:** two passes in a row find nothing to fix (lengthen the cadence); passes overrun the budget
-  (narrow the scope to changed hunks); another tool, measured on the same scope, finds clearly more real
-  duplicates.
-- Refs: D-034, D-076, #921, #924, #2400, #2401, [development-model.md](../docs/operations/development-model.md),
+  - **Report-only.** Nothing fails; no `gov ratchet` bucket (a bucket fails `gov check` when it rises, so it is
+    a gate); any gate needs its own decision that answers D-076. Counts are reported, never targets.
+- **Reason:** refactoring pays inside the work that needs it; a scheduled cleanup phase, refactoring without
+  tests, premature abstraction, pattern-itis and metric targets are known anti-patterns (sources in RFC-0047).
+  The audit gives the review report measured evidence and turns findings into filed, scheduled work.
+- **Re-evaluate if:** two audits in a row find nothing new to file (audit less often); the audit keeps finding
+  what layer A should have caught (add a per-PR dupfind report, its own decision); another tool, measured on
+  the same scope, finds clearly more real duplicates.
+- Refs: D-034, D-076, #921, #924, #2400, #2401, #2411, [development-model.md](../docs/operations/development-model.md),
   [review-axes.md](../docs/operations/review-axes.md).

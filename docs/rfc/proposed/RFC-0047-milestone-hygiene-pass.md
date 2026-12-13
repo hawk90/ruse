@@ -1,16 +1,16 @@
 ---
 doc: rfc
 project: ruse
-title: "RFC-0047: A per-milestone hygiene pass for tests, duplication, single responsibility and signatures"
+title: "RFC-0047: Code hygiene in two layers: clean as you code per PR, and an end-of-milestone audit"
 summary: >
-  Milestone reviews report duplication, test organisation and size only as observations, and the follow-ups
-  pile up; nothing measures duplicate logic or which test levels a behaviour has. This RFC adds a bounded
-  hygiene pass to every milestone, run over the files the milestone touched and the issues it closed, before
-  its review report: test levels and gaps first, then duplicate logic by syntax tree (revue's `dupfind`,
-  vendored as a tool-only crate), then single responsibility, then signatures, each grounded in Fowler's
-  code-smell catalog. Small findings are fixed in the pass, large ones filed. The pass is report-only: it adds
-  no gate and no ratchet bucket (a bucket is a gate and needs its own decision). A pilot over v0.2.14 is the
-  evidence. Records D-089.
+  Milestone reviews report duplication, test organisation and size only as observations; nothing measures
+  duplicate logic or which test levels a behaviour has. This RFC sets code hygiene in two report-only layers.
+  Layer A, per PR: clean as you code (new and changed code held to a Fowler smell checklist, litter-pickup only
+  in touched functions and in separate refactor commits, preparatory refactoring first in the milestone that
+  needs it). Layer B, end of milestone: an audit, not a cleanup phase, that measures (tests, duplicate logic by
+  syntax tree with revue's vendored `dupfind`, single responsibility, signatures, patterns), triages and files;
+  it judges new code strictly and old code only as a Tornhill hotspot, and fixes only small, tested,
+  behaviour-preserving items. No gate and no ratchet bucket. A pilot over v0.2.14 is the evidence. Records D-089.
 audience: [maintainers, contributors, llm-agents]
 status: proposed
 related:
@@ -23,9 +23,9 @@ related:
   - ../../reviews/2026-12-11-v0.2.13.md
 ---
 
-# RFC-0047: A per-milestone hygiene pass for tests, duplication, single responsibility and signatures
+# RFC-0047: Code hygiene in two layers: clean as you code per PR, and an end-of-milestone audit
 
-- **Status:** proposed (revision 2, after independent review round 1)
+- **Status:** proposed (revision 3: two layers, after independent review rounds 1-2 and the maintainer's rework)
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-13
 - **Decision link:** [D-089](../../../spec/DECISIONS.md) (open)
@@ -34,31 +34,28 @@ related:
 
 ## Summary
 
-Each milestone gets one **hygiene pass** between its last feature PR and its review report. The pass covers
-the non-test, non-generated Rust files the milestone's merged PRs touched and the issues it closed, in a fixed
-order:
+Code hygiene in ruse works in **two layers**, both report-only:
 
-1. **Tests:** a test-level table per closed issue and the missing corner cases;
-2. **Duplicate logic:** `dupfind` (syn-normalized bodies) on the scope;
-3. **Single responsibility:** clippy's measurement lints, `gov size_report` and change history on the scope;
-4. **Signatures:** long parameter lists, bool parameters, tuples that should be named structs.
+- **Layer A, per PR (continuous): clean as you code.** A PR's new and changed code is held to the
+  [Smell catalog](#smell-catalog), as a review axis (report-only, judged by the reviewer). Litter-pickup is
+  allowed only inside functions the PR already changes, in a separate `refactor` commit (two hats).
+  Preparatory refactoring of an area goes first in the milestone that will work there (example: #2411, the
+  `lsp_coordinator.rs` split, scheduled at the start of v0.2.15).
+- **Layer B, end of milestone: a hygiene audit, not a cleanup phase.** Between the milestone's last feature PR
+  and its review report: measure, triage, file. In order: tests (a test-level table per closed issue) →
+  duplicate logic (`dupfind`) → single responsibility (clippy measurement lints, size, Tornhill hotspots) →
+  signatures → patterns (a smell that a design pattern would answer, or a pattern to remove; filed only). The audit judges the milestone's new and changed code strictly, and old code only where it is a
+  hotspot. Only small, behaviour-preserving, already-tested fixes (about 300 lines, one concern) are made in
+  the audit, at most one PR per step; everything else is filed. The review report gets a **Hygiene** section.
 
-Steps 2-4 look for the code smells of Fowler's *Refactoring* (2nd ed., 2018), adapted to Rust in the
-[Smell catalog](#smell-catalog). The pass takes about a fifth of a milestone and at most one of the three
-fix-agent slots. A finding that fits in one small PR is fixed in the pass; anything bigger becomes an issue
-in the next milestone (a split is a refactoring with its own issue, D-076). The review report gets a
-**Hygiene** section with the pass's counts, fixes and filed issues.
-
-**The pass is report-only.** It fails nothing and adds no `gov ratchet` bucket: a ratchet bucket fails
-`gov check`, `verify` and CI when its count rises, so it is a gate, the kind D-076 removed for size. Adding one
-needs its own `D-*`.
+**Nothing here is a gate.** The audit adds no `gov ratchet` bucket: a bucket fails `gov check`, `verify` and
+CI when its count rises, so it is a gate, the kind D-076 removed for size. Adding one, or any other gate, needs
+its own `D-*`.
 
 ## Motivation / Problem
 
 - **The review axes observe, they do not act.** The v0.2.13 report assessed RA-STRUCT (size, duplication)
-  and test organisation; their follow-ups were filed forward. Filing is right for large work, but small
-  duplicates and missing corner cases are cheaper to fix while the milestone's code is fresh than as an issue
-  two milestones later.
+  and test organisation; their follow-ups were filed forward with no rule for which ones matter.
 - **Duplicate logic is not measured.** No ruse tool finds it. Text matching (jscpd-style) misses copies with
   renamed variables, which is how the copies the pilot found look (`disk_idle` / `typeahead_paint` differ
   only in names).
@@ -68,34 +65,53 @@ needs its own `D-*`.
   and one parity fix with no oracle fixture.
 - **No shared vocabulary for "does several jobs".** Reviews name problems ad hoc. Fowler's smell catalog
   gives each one a name, a detection hint and the refactorings that answer it.
+- **A scheduled cleanup phase would be the wrong answer.** The first draft of this RFC proposed one (a fixed
+  share of each milestone). Its open questions (how big a budget; files or hunks; which structs) were symptoms
+  of that framing, answered below by the two layers and the hotspot rule.
 - **The tools exist next door.** The sibling project revue runs "tests PR, then duplicates + SRP PR" per unit
   (#1833 there; e.g. `9b6c59a7` then `602a8295`), with `tools/dupfind` (405 lines, syn) and
   `scripts/mutants.sh` (cargo-mutants on changed lines, report-only).
 
 ### Prior art
 
-- Martin Fowler, *Refactoring: Improving the Design of Existing Code*, 2nd ed. (2018), chapter 3 (the smells)
-  and the refactoring catalog (refactoring.com/catalog): the names used in the Smell catalog below.
-- Adam Tornhill, *Your Code as a Crime Scene* (2015) and *Software Design X-Rays* (2018): hotspots (change
-  frequency × size) and change coupling from version-control history; used here for Divergent Change and
-  Shotgun Surgery.
+- Martin Fowler, *Refactoring: Improving the Design of Existing Code*, 2nd ed. (2018): the smells (ch. 3),
+  self-testing code as the prerequisite for refactoring, the "two hats", and the refactoring catalog
+  (refactoring.com/catalog).
+- Martin Fowler, "Workflows of Refactoring" (2014): preparatory, comprehension and litter-pickup refactoring
+  happen inside feature work; planned refactoring is a sign the others were not done enough.
+- Michael Feathers, *Working Effectively with Legacy Code* (2004): characterization tests before changing
+  code that lacks them.
+- Sandi Metz, "The Wrong Abstraction" (2016): duplication is far cheaper than the wrong abstraction; with the
+  Rule of Three (merge at the third copy, not the second).
+- Andrew Hunt and David Thomas, *The Pragmatic Programmer*: DRY is about knowledge, not about text.
+- Gamma, Helm, Johnson and Vlissides, *Design Patterns* (1994): the pattern names.
+- Joshua Kerievsky, *Refactoring to Patterns* (2004): a pattern is introduced only when a smell motivates it;
+  refactoring goes to, towards or away from a pattern.
+- rust-unofficial, *Rust Design Patterns* (online book): Rust idioms, patterns and anti-patterns.
+- Adam Tornhill, *Your Code as a Crime Scene* (2015): hotspots (change frequency × size) and change coupling
+  from version-control history.
+- SonarQube, "Clean as You Code": quality is judged on new code; old code is not a backlog to clear.
 - revue #1833 and its `tools/dupfind`, `scripts/mutants.sh`: the per-unit tests-then-refactor rhythm.
 - Related work in ruse: #2401 (v0.2.17), a dictionary of word families for naming; Mysterious Name is left to it.
 
 ## Guide-level explanation
 
-For a maintainer closing a milestone:
+**For a contributor (layer A).** Write the PR. Before review, read its new and changed code against the
+smell catalog. A smell in code you wrote is fixed in the PR. A smell you notice inside a function you already
+change may be cleaned up, in its own `refactor` commit, never mixed with the behaviour change. Anything
+bigger becomes an issue. Nothing fails if you skip it; the reviewer notes it.
+
+**For a maintainer closing a milestone (layer B).**
 
 1. Merge the milestone's last feature or fix PR.
-2. Run the scope recipe ([below](#scope-recipe)) and the four steps on it. Each step gives a short list of
-   candidates.
-3. Read each candidate. Mark it fix (one small PR), file (an issue in the next milestone) or false positive.
-4. One fix agent works the fix list until the budget is spent; the rest is filed.
-5. Write the review report; its Hygiene section records the scope, the commands, the counts and the
-   test-level table.
-
-Nothing in the pass blocks another PR. A contributor sees it only as `test` and `refactor` PRs at the end of
-a milestone and as filed refactor issues.
+2. Run the scope recipe ([below](#scope-recipe)): the milestone's new and changed code, plus the hotspots.
+3. Run the five steps. Each gives a short list of candidates.
+4. Triage each candidate: fix now (small, behaviour-preserving, already tested), file, or accept (with the
+   reason, e.g. below the Rule of Three).
+5. At most one fix PR per step (none for patterns); the rest is filed. Record recurring ruse idioms for
+   the patterns catalog.
+6. Write the review report; its Hygiene section records the scope, the commands, the counts, the triage and
+   the test-level table.
 
 ## Evidence: the v0.2.14 pilot
 
@@ -151,7 +167,7 @@ commits, 282 files, +34,675 / −4,082.
 Whole-body groups touching scope: 2 (both `data`); near-miss pairs touching scope: 8 (1 `logic`, the CRC pair
 of D4).
 
-**Threshold: `--block 80`, logic only, scope-filtered.** At 60 the list (94) is longer than a pass can read.
+**Threshold: `--block 80`, logic only, scope-filtered.** At 60 the list (94) is longer than an audit can read.
 At 100 it is short but loses a real four-copy helper whose blocks are 80-95 tokens (D1). At 80 the 28 pairs
 fit one reader's sitting. Whole and near-miss thresholds stay at revue's defaults
 (`--whole 40 --near-tokens 60 --near 0.7`).
@@ -199,7 +215,7 @@ One run, `nice`, on a loaded machine (load average about 280): 1 min 28 s.
 | `fn_params_excessive_bools` | 0 | 0 |
 
 - **`too_many_arguments` is invisible to the lint run.** All 33 `#[allow(clippy::too_many_arguments)]` in the
-  tree suppress it at the item, so `-W` reports nothing. The pass counts the `allow` attributes instead.
+  tree suppress it at the item, so `-W` reports nothing. The audit counts the `allow` attributes instead.
 - Largest in scope: `input/emacs.rs:218` (171 code lines), `ui/render.rs:258` (123), `input/ex.rs:618` (119),
   `editor/substitute.rs:190` (118), `app/session/keys.rs:21` (115).
 - `gov size_report` (150 lines, own counting) lists 5 functions and 6 files; in scope:
@@ -234,7 +250,7 @@ many files it touches). Size is non-test lines from `tools/rusekit/arch/size_sca
 - **Divergent Change signal:** `lsp_coordinator.rs` changed for 17 of the range's commits, for unrelated
   issues (supervision, cancellation, diagnostics, workspace folders, rename, completion). It is also over
   1,000 lines, on the size report and holds a `struct_excessive_bools` struct: the strongest split candidate
-  of the milestone (a refactor issue, not a pass fix).
+  of the milestone (a refactor issue, not an audit fix).
 - **Shotgun Surgery signal:** the PRs touching most scope files were #2348 (30 files), #2324 (24), #2330 (19),
   #2299 (18) and #2384 (15). Large features touch many files legitimately; the signal is a small fix that
   touches many. None of the five is a small fix, so nothing is filed from it here.
@@ -305,7 +321,7 @@ Cost references:
   per mutant), so revue raised a shard to 40 and capped a PR at 4 shards.
 
 The whole milestone diff is therefore about 2 h at `-j 6` on an idle machine, or about 45 runner-hours at
-revue's CI rate. A pass cannot afford that; a pass-time sample capped at about 300 mutants on the closed
+revue's CI rate. An audit cannot afford that; an audit-time sample capped at about 300 mutants on the closed
 issues' files can, and so can per-PR runs on changed lines (#921's scope).
 
 ### 6. Cheap smell counts (scope, non-test lines)
@@ -324,6 +340,30 @@ One method for every row: the number of **lines** (not occurrences) matching a P
 
 Each needs reading (most `OnceLock`s are tables built once, e.g. D2 and D4).
 
+### 7. Pilot triage (what was done with the findings)
+
+Triaged by the maintainer on 2026-12-13, by the rules of R5 and the Anti-patterns section.
+
+| Finding | Outcome |
+| --- | --- |
+| D1 line bounds | filed #2404 (v0.2.20) |
+| D2 debug duration override | filed #2405 (v0.2.20) |
+| D3 view re-snap, D5 reload from disk | filed together, #2406 (v0.2.20) |
+| D4 CRC-32 tables, G4 known-answer tests | filed together, #2407 (v0.2.20): tests first |
+| D6 macro line-run cursor | filed #2408 (v0.2.20) |
+| D7 cindent setup | **accepted, not filed**: two copies of three lines, below the Rule of Three |
+| D8 pane line index | filed #2409 (v0.2.20) |
+| D9 pattern options from flags | filed #2410 (v0.2.20) |
+| `lsp_coordinator.rs` split (hotspot, size, bools) | filed #2411 (v0.2.15) as **preparatory** refactoring, before v0.2.15's LSP work |
+| G1 release-profile PTY gaps | added to #2391 |
+| G2 #2176 oracle fixture | filed #2413 (v0.2.20) |
+| G3 unit-only LSP behaviours | filed #2412 (v0.2.15) |
+
+**What the pilot taught about scope.** The pilot's scope was every file a PR touched. Of the 9 duplicate
+candidates, 6 (D4-D9) hold no copy the milestone added: they surfaced only because a PR happened to touch the
+file. Under R2 they would be reported only if their files were hotspots. The one hotspot that matters
+(`lsp_coordinator.rs`) needed preparatory refactoring, not an end-of-milestone fix.
+
 ### Not measured
 
 jscpd and similarity-rs are not installed on the pilot machine and were not run. Their comparison with dupfind
@@ -332,14 +372,15 @@ on jscpd's documented token matching, not on a run.
 
 ## Smell catalog
 
-Fowler's 24 smells (2nd ed., ch. 3), adapted to Rust. The pass covers 23: it does not judge names (Mysterious
-Name), which #2401 settles once for the project. "Signal" is what the pass runs or counts; "reading only"
-means no cheap signal exists and the pass looks only when another signal points at the code. All rows are
-report-only: a signal nominates code, a reader decides.
+Fowler's 24 smells (2nd ed., ch. 3), adapted to Rust. It is layer A's checklist for new and changed code and
+layer B's lens. Both cover 23: neither judges names (Mysterious Name), which #2401 settles once for the
+project. "Signal" is what the audit runs or counts; "reading only" means no cheap signal exists and the
+audit looks only when another signal points at the code. All rows are report-only: a signal nominates code, a
+reader decides. Patterns that answer a smell are in [Patterns](#patterns-toward-and-away-from).
 
 | Smell | Rust adaptation | Signal in ruse | Fowler refactorings | Mode |
 | --- | --- | --- | --- | --- |
-| Mysterious Name | a function, type or field whose name does not say what it does | none: **out of the pass**, deferred to #2401 (a dictionary of word families for naming, v0.2.17) | Change Function Declaration, Rename Variable, Rename Field | out of scope |
+| Mysterious Name | a function, type or field whose name does not say what it does | none: **out of both layers**, deferred to #2401 (a dictionary of word families for naming, v0.2.17) | Change Function Declaration, Rename Variable, Rename Field | out of both layers |
 | Duplicated Code | same logic, renamed identifiers | `dupfind` (whole, near, block; §1) | Extract Function, Slide Statements, Pull Up Method | report + fix small |
 | Long Function | a `fn` over 100 code lines or of high complexity | clippy `too_many_lines`, `cognitive_complexity`; `gov size_report` (§2) | Extract Function, Replace Temp with Query, Decompose Conditional, Split Loop | report; split = issue |
 | Long Parameter List | 7+ parameters | count of `#[allow(clippy::too_many_arguments)]` (33; §2) | Introduce Parameter Object, Preserve Whole Object, Remove Flag Argument | report |
@@ -364,98 +405,188 @@ report-only: a signal nominates code, a reader decides.
 | Refused Bequest | a trait impl whose methods are `unimplemented!()`, `todo!()` or no-ops | regex count of `unimplemented!`/`todo!` (0 in scope; §6); no-op impls by reading | Push Down Method, Replace Superclass with Delegate (split the trait) | judge |
 | Comments | a comment that explains what unclear code does | reading only | Extract Function, Change Function Declaration, Introduce Assertion | judge |
 
-The pass's four steps map to it: step 2 is Duplicated Code and Alternative Classes; step 3 is Long Function,
+The audit's steps map to it: step 2 is Duplicated Code and Alternative Classes; step 3 is Long Function,
 Large Class, Divergent Change, Shotgun Surgery and Insider Trading; step 4 is Long Parameter List, Data Clumps,
-Primitive Obsession and Temporary Field. The "reading only" smells are looked for in code another signal
-already nominated, not tree-wide.
+Primitive Obsession and Temporary Field; step 5 asks which pattern, if any, answers a smell found. The
+"reading only" smells are looked for in code another signal already nominated, not tree-wide.
+
+## Patterns: toward, and away from
+
+Design patterns are a means to fix a smell, never a goal. Following Kerievsky, *Refactoring to Patterns*
+(2004), a pattern is introduced only when a smell from the catalog above motivates it, and a refactoring may go
+**to** a pattern, **towards** it (partly, as far as the smell needs), or **away from** it (removing a pattern
+that a function or an enum would do: over-engineering is a smell too). The pattern names are those of Gamma,
+Helm, Johnson and Vlissides, *Design Patterns* (1994), where they fit, and of the rust-unofficial *Rust Design
+Patterns* book for Rust-specific forms.
+
+| Smell | Candidate pattern | Rust form, and when it fits |
+| --- | --- | --- |
+| Repeated Switches | Strategy / State (GoF), or enum dispatch | A **closed** set of variants that ruse owns: an `enum` with methods (one `match` per operation, the compiler checks exhaustiveness). An **open** set (plugins, user-supplied behaviour): a trait and trait objects or generics. Going away from a trait to an enum is a valid refactoring when the set turns out closed. |
+| Long Parameter List; many optional settings at construction | Parameter Object; Builder | A named struct first (Introduce Parameter Object). A builder only when there are many optional fields with defaults and several call sites; otherwise `Default` plus struct-update syntax. |
+| Primitive Obsession | Newtype | A tuple struct over the primitive (`BytePos`; typed positions, RFC-0022 / D-063; #1015, open, wraps raw protocol values in an `Opaque` type kept inside `lsp/`). |
+| Temporary Field; bools as state (`struct_excessive_bools`) | State; Typestate | An `enum` whose variants carry the fields valid in that state (illegal states unrepresentable). Typestate (a type parameter per state) only when the state is known at compile time and the API is small. |
+| Cleanup needed on every path | RAII guard | A type whose `Drop` restores the state (e.g. the terminal guard in `apps/tui/src/terminal/guard.rs`). |
+| Duplicated request handling; undo/replay of actions | Command (GoF) | ruse already has it: input engines produce semantic `Command`s that the editor executes (AGENTS.md, architecture boundaries). New actions join that layer; a parallel one is a smell. |
+| Repeated walks over one tree | Visitor | Only for a stable tree (syn-style `Visit`); for trees that still change, a `match` is cheaper to keep correct. |
+| Callback webs; Shotgun Surgery around notifications | Observer | Channels and events, and the scheduler's lanes (RFC-0038, D-079), rather than registered callbacks that borrow shared state. |
+| Loops | Iterator | Iterator adapters (Replace Loop with Pipeline). |
+| Conversion functions scattered by name (`to_x`, `x_from_y`) | Conversion traits | `From` / `TryFrom` (and `AsRef`) so conversions are found where the type is. |
+| Speculative Generality (a public trait with one intended implementer); extension of foreign types | Sealed trait; extension trait | A sealed trait to keep a trait closed; an extension trait to add methods to a foreign type without a wrapper. |
+
+**Rust anti-patterns the audit looks for** (rust-unofficial *Rust Design Patterns*, "Anti-patterns", plus
+two general ones):
+
+- **Deref polymorphism:** implementing `Deref` to emulate inheritance. Answer: explicit delegation or a trait.
+- **Clone to satisfy the borrow checker:** a `.clone()` whose only purpose is to end a borrow. Answer:
+  restructure the borrows (split the struct, take the field, the swap trick). #2252 (moving LSP replies
+  instead of cloning them) is a v0.2.14 example of the fix.
+- **`#![deny(warnings)]` in source:** makes the build depend on the compiler's next lint. ruse denies
+  specific lints at the crate roots and in CI flags instead.
+- **Inheritance emulation via traits:** a trait hierarchy mirroring a class tree, with default methods
+  overridden piecemeal. Answer: composition and enums.
+- **Pattern-itis (speculative generality in pattern form):** a GoF structure (factory, abstract strategy,
+  visitor) where a function or an `enum` suffices. Answer: refactor away from the pattern.
+
+### A living catalog of ruse's own idioms
+
+The audit also records recurring **ruse-specific idioms** it sees, for a living catalog at
+`docs/contributing/patterns.md` (to be created, Slice 5). Candidates the pilot and the project's history show:
+the coordinator per subsystem (`LspCoordinator`), the swap trick for splitting borrows of `Session`,
+frontend-only view state (folds, D-078), the debug-only `RUSE_DEBUG_*` override (D2, which also shows an idiom
+needs one helper once it recurs).
+
+Each entry gives: the problem; the ruse form; where it is used (paths); when **not** to use it. An idiom
+enters the catalog only after it appears in **three or more places** (Rule of Three) and its entry is reviewed
+in a PR. The catalog is guidance for layer A, never a gate.
 
 ## Decision criteria (fixed before the options)
 
 1. Findings must turn into fixes or filed issues, not only observations.
-2. Bounded cost: a pass never takes over a milestone, and never blocks feature PRs.
-3. No new merge gate without its own decision (D-076: a near-floor ceiling blocks unrelated PRs).
-4. Reuse existing tools (revue's, clippy, `gov size_report`, git history) before writing new ones; any new
+2. Refactoring happens where it pays: inside the feature work that needs it (Fowler 2014), not in a
+   scheduled phase.
+3. Never refactor without tests, and never in the same step as a behaviour change (Fowler 2018; Feathers).
+4. No new merge gate without its own decision (D-076: a near-floor ceiling blocks unrelated PRs).
+5. Reuse existing tools (revue's, clippy, `gov size_report`, git history) before writing new ones; any new
    crate follows D-034.
-5. The result is reproducible: the commands and thresholds are written down, and the report records them.
+6. The result is reproducible: the commands and thresholds are written down, and the report records them.
 
 ## Options
 
 | Option | What happens | Against the criteria |
 | --- | --- | --- |
-| A. Status quo | Review axes observe; follow-ups filed. | Fails 1: small findings wait milestones. |
-| B. Continuous CI gates (dupfind, clippy lints, mutation, coverage fail a PR) | Each PR fails on a new duplicate or lint. | Fails 2 and 3: thresholds near the floor block unrelated PRs, the D-076 failure; mutation per PR costs runner-hours. |
-| C. Per-milestone hygiene pass, report-only (proposed) | One bounded pass before the review report fixes the small findings and files the rest. | Meets 1-5. A duplicate can live until the milestone ends. |
-| C+. C plus a report-only dupfind per PR | dupfind (seconds) prints the PR's new candidates in the PR check output; nothing fails. | Meets 1-5 and shows a copy while its author is still there. Costs a CI step on a merge-gate path (`.github/workflows/**`) and risks warnings nobody reads. A follow-up once the pass has calibrated the threshold. |
-| D. As C, with text-based duplicate detection (jscpd) | No Rust tool to add. | Not measured here. Token-based text matching does not normalize identifiers by default, so D2-like copies depend on its settings. |
-| E. As C, with similarity-rs (tree-sitter, tree edit distance) | An external binary instead of dupfind. | Not measured (not installed; revue #1833 left the comparison open). dupfind found real candidates on revue and ruse. Kept as a re-evaluation option. |
+| A. Status quo | Review axes observe; follow-ups filed. | Fails 1. |
+| B. Continuous CI gates (dupfind, clippy lints, mutation, coverage fail a PR) | Each PR fails on a new duplicate or lint. | Fails 4: thresholds near the floor block unrelated PRs, the D-076 failure; mutation per PR costs runner-hours. |
+| C. A scheduled cleanup phase (this RFC's first draft: about 20% of each milestone) | The end of each milestone fixes what it finds within a budget. | Fails 2: a "refactoring sprint" / "hardening phase"; it fixes old code because a PR touched its file, and its budget invites filling. |
+| **D. Two layers, report-only (proposed)** | Layer A: clean as you code per PR, preparatory refactoring first in a milestone. Layer B: an end-of-milestone audit that measures, triages and files; it fixes only small, tested items. | Meets 1-6. |
+| D+. D plus a report-only dupfind per PR | dupfind (seconds) prints the PR's new candidates in the PR check output; nothing fails. | Gives layer A a tool. Costs a CI step on a merge-gate path (`.github/workflows/**`) and risks warnings nobody reads. A follow-up once the audit has calibrated the threshold. |
+| E. As D, with text-based duplicate detection (jscpd) | No Rust tool to add. | Not measured here. Token-based text matching does not normalize identifiers by default, so D2-like copies depend on its settings. |
+| F. As D, with similarity-rs (tree-sitter, tree edit distance) | An external binary instead of dupfind. | Not measured (not installed; revue #1833 left the comparison open). dupfind found real candidates on revue and ruse. Kept as a re-evaluation option. |
 
-**How dupfind is adopted** (within C):
+**How dupfind is adopted** (within D):
 
 | Way | For | Against |
 | --- | --- | --- |
 | **Vendor `tools/dupfind/` (proposed)** | Reproducible from the repo; ruse can add `--paths` and the `@generated` skip; reviewed like any code; 405 lines. | Four tooling crates to keep current; CI and Renovate wiring are merge-gate paths (Slice 1). |
-| Install revue's at a pinned revision, run as an external process | D-034 runs mature tool ecosystems as external processes (as the RFC does for cargo-mutants); no crate in ruse. | dupfind is not a mature ecosystem: a 405-line script in a sibling repo, unpublished, so "pinned" means a git revision of another project that ruse's contributors cannot rely on; ruse's changes would need to land in revue first. |
+| Install revue's at a pinned revision, run as an external process | D-034 runs mature tool ecosystems as external processes (as the RFC does for cargo-mutants); no crate in ruse. | dupfind is not a mature ecosystem: a 405-line script in a sibling repo, unpublished, so "pinned" means a git revision of another project; ruse's changes would need to land in revue first. |
 
 ## Recommendation
 
-**C**, with dupfind vendored; C+ as a later, separate decision. The pilot shows a pass finds real, cheap fixes
-(D1-D4, D6-D9: eight small refactors, three of them removing copies v0.2.14 added), a split candidate with
-three independent signals (`lsp_coordinator.rs`) and real test-level gaps (G1-G4) that the review report would
-only have observed.
+**D**, with dupfind vendored; D+ as a later, separate decision. The pilot shows the audit finds real
+duplicates (9 candidates, 7 filed, 1 accepted), a split candidate with three independent signals that needed
+preparatory refactoring (#2411), and test-level gaps (G1-G4) the review report would only have observed. It
+also shows why a touched-file scope is wrong (§7).
+
+## Anti-patterns the audit must avoid
+
+| Anti-pattern | Source | Guard in this RFC |
+| --- | --- | --- |
+| A scheduled cleanup phase ("refactoring sprint", "hardening phase") | Fowler, "Workflows of Refactoring" (2014): planned refactoring signals the other workflows were not done enough | Layer A does refactoring inside feature work; layer B is an audit that files, with a per-item cap instead of a budget (R4) |
+| Mixing hats (refactoring and behaviour change in one step) | Fowler, *Refactoring* 2nd ed. (2018), "two hats" | Litter-pickup in its own `refactor` commit; audit fixes in `refactor` PRs that change no behaviour (R5) |
+| Refactoring without tests | Fowler 2018 (self-testing code); Feathers (2004), characterization tests | Tests are step 1; a refactor is made in the audit only on code that is already tested, otherwise tests are filed first (e.g. #2407: G4's tests before D4) |
+| The wrong abstraction / premature DRY | Metz, "The Wrong Abstraction" (2016); the Rule of Three; Hunt and Thomas (DRY is about knowledge) | Only duplicated knowledge is merged; data tables and incidental likeness are false positives; two short copies are accepted (D7) |
+| Metric fixation (Goodhart's law: a measure that becomes a target stops measuring) | Goodhart's law | Counts are reported, never targets; no score goal for duplicates, lints, mutation kill rate or coverage (R8) |
+| Pattern-itis: a pattern as a goal, or GoF structure where a function or enum suffices | Kerievsky (2004); rust-unofficial *Rust Design Patterns* | Patterns come last in the order, only to answer a smell; refactoring away from a pattern counts; a pattern introduction is always a filed issue (R4) |
+| Rust anti-patterns: Deref polymorphism, clone to satisfy the borrow checker, `#![deny(warnings)]`, inheritance emulation via traits | rust-unofficial *Rust Design Patterns* | Listed in [Patterns](#patterns-toward-and-away-from); the audit reports them in new code and hotspots |
+| Big-bang rewrite / large planned refactoring | Fowler 2014; Feathers 2004 | Splits are filed issues done incrementally; a split an area's work needs is preparatory refactoring at the start of that milestone (#2411) |
+| Ratchet gates that block unrelated PRs | D-076 (RFC-0036) | No ratchet bucket, no gate (R8) |
+| Clearing a legacy backlog because a file was touched | SonarQube "Clean as You Code"; Tornhill (2015) | New and changed code is judged strictly; old code only when it is a hotspot (R2) |
 
 ## Reference-level explanation
 
 ### R1. When
 
-After the milestone's last feature or fix PR merges and before its review report is written. The pass's own
-PRs merge into the same milestone. The review report is written on the commit after them and reports the
-pass (R5).
+- **Layer A:** in every PR, as part of review (`docs/operations/review-axes.md`).
+- **Layer B:** after the milestone's last feature or fix PR merges and before its review report. Its fix PRs
+  merge into the same milestone; the review report is written after them and reports the audit (R5).
+- **Preparatory refactoring:** an area the next milestone will work in, when the audit or a hotspot shows it
+  needs restructuring, is filed into that milestone and scheduled first (#2411 in v0.2.15).
 
 ### R2. Scope
 
-- **Files:** the non-test `.rs` files under `crates/*/src` and `apps/*/src` that the milestone's merged PRs
-  changed and that still exist. Out: test files (`tests.rs`, `*_tests.rs`, `tests/`) and generated files
-  (an `@generated` header: today `input/ex_table.rs`, `case_tables.rs` and `char_class_table.rs`).
-- **Issues:** the milestone's issues closed by a PR that changed library code (not docs-only, RFC-only,
-  CI-only or bench-only).
-- Tools run on the whole source tree and are filtered to candidates with at least one side in scope, so a
-  copy of out-of-scope code is still found.
-- The recipe is the [Scope recipe](#scope-recipe).
+- **New and changed code, judged strictly** (clean as you code): the functions, types and tests the
+  milestone's merged PRs added or changed, in non-test, non-generated `.rs` files under `crates/*/src` and
+  `apps/*/src`. Generated files (an `@generated` header: today `input/ex_table.rs`, `case_tables.rs`,
+  `char_class_table.rs`) are out. A tool finding is in scope when one side of it is new or changed code (the
+  NEW column of §1).
+- **Old code, only as a hotspot.** Old code is examined when its file is among the top hotspots (commits ×
+  non-test lines, plus complexity hits) over the last two to three milestones; top 5 by default. It is never
+  examined only because a PR touched its file.
+- **Structs:** `struct_excessive_bools` is judged for structs the milestone added or grew, and in hotspots.
+  The Rust answer is usually an enum of states, not a flags struct (Fowler: Remove Flag Argument, Replace Type
+  Code with Subclasses → an enum).
+- **Issues:** the milestone's issues closed by a PR that changed library code.
+- Tools run on the whole tree, so a new copy of old code is still found.
+- The recipe is the [Scope recipe](#scope-recipe); the pilot used touched files and one milestone's history,
+  the wider scope this RFC replaces (§7).
 
-### R3. Order
+### R3. Order, and why
 
-1. **Tests** (the test-level table and corner cases; mutation sample, R7). First, because the later steps
-   change code: a refactor without a test for the behaviour it moves is not safe.
-2. **Duplication** (`dupfind`; Duplicated Code, Alternative Classes).
+1. **Tests** (the test-level table and corner cases; a mutation sample, R7). First because refactoring needs
+   self-testing code (Fowler 2018) and code without tests gets characterization tests before it changes
+   (Feathers 2004).
+2. **Duplication** (`dupfind`; Duplicated Code, Alternative Classes). Before the structure steps because a
+   merge changes which functions are long and where they live; and it is the step most prone to the wrong
+   abstraction, so it is judged while the candidates are fresh and small.
 3. **Single responsibility** (clippy `too_many_lines`, `cognitive_complexity`, `struct_excessive_bools`;
-   `gov size_report`; hotspots and change coupling from git history).
+   `gov size_report`; hotspots and change coupling). Splits are the largest changes, so they are mostly filed
+   as preparatory refactoring.
 4. **Signatures** (the `too_many_arguments` allow count, `fn_params_excessive_bools`, bool parameters,
-   positional tuples and primitives standing for domain values, found by reading).
+   positional tuples and primitives standing for domain values). After steps 2-3 because the parameter
+   objects worth introducing follow from where the code ends up (Data Clumps often disappear with a split).
+5. **Patterns** ([Patterns](#patterns-toward-and-away-from)): for the smells steps 2-4 found, whether a
+   pattern answers one (to or towards), or a pattern in the code is over-engineering (away from); and Rust
+   anti-patterns. Last because a pattern is a means to fix a smell, never a goal (Kerievsky 2004). Recurring
+   ruse idioms are noted for the living catalog.
 
-### R4. Budget
+### R4. Size cap (no budget)
 
-- About 20% of a milestone's PRs or agent time, whichever is the measure in use (Q1).
-- At most **one** of the three fix-agent slots; the other two keep working on the next milestone's issues.
-- A finding whose fix does not fit in one small PR (about 300 changed lines, one concern) is filed, not
-  fixed. A split of a file or type is always filed: D-076 makes a split a refactoring with its own issue.
-- When the budget is spent, everything left is filed. A pass never delays the milestone's release beyond the
-  review report.
+- There is **no percentage budget**: a budget is a cleanup phase's sizing (Anti-patterns).
+- The audit fixes an item only if it is small (about 300 changed lines, one concern), changes no behaviour and
+  its code is already tested. At most **one** fix PR per step.
+- Introducing or removing a pattern is never done in the audit: it is always a filed refactor issue.
+- Everything else is filed: into the milestone that will work in the area (preparatory, first) or else the
+  next milestone. A split of a file or type is always filed (D-076 makes a split a refactoring with its own
+  issue).
 
 ### R5. Outputs
 
-- **Fixed in the pass:** test additions (corner cases, missing levels), small duplicate merges, small
-  signature changes. Commit types `test`, `refactor`; one concern per PR.
-- **Filed:** refactor issues for splits and large merges, `test` issues for missing levels that need
-  infrastructure. They go to the **next** milestone (the follow-up rule).
-- **Review report:** a new **Hygiene** section with:
-  - the scope (PR count, file count, line count) and the exact commands and thresholds;
-  - per step: candidates found / fixed / filed / judged false positive (the counts add up to the candidates
-    found), with a NEW column for copies the milestone added, and the smell name for each;
-  - the test-level table (U, H, P, O, Q, R per closed issue) and the gaps;
+- **Layer A:** the reviewer's note against the smell checklist; litter-pickup as separate `refactor` commits.
+- **Layer B fixed:** test additions (corner cases, missing levels) and small refactors, as `test` and
+  `refactor` PRs; one concern per PR, no behaviour change in a `refactor` PR.
+- **Layer B filed:** refactor issues (preparatory ones into the milestone that needs them), `test` issues
+  for missing levels.
+- **Accepted:** a candidate judged not worth changing, with its reason (e.g. two copies, below the Rule of
+  Three; a data table).
+- **Review report, Hygiene section:**
+  - the scope (new and changed code; the hotspots examined) and the exact commands and thresholds;
+  - per step: candidates found = fixed + filed + accepted + false positive, with the smell name and whether
+    each copy is new;
+  - the test-level table (U, H, P, O, Q, R per closed issue) and its gaps;
   - the top hotspots and change-coupled pairs;
-  - the mutation sample's kill rate when one ran.
-  The RA-STRUCT and test-organisation axes cite this section as their evidence instead of a separate
-  measurement.
+  - pattern candidates (to, towards or away from) with the smell each answers, and idioms noted for the
+    catalog;
+  - the mutation sample's kill rate when one ran (reported, never a target).
+  The RA-STRUCT and test-organisation axes cite this section as their evidence.
 
 ### R6. Tool adoption
 
@@ -468,45 +599,46 @@ pass (R5).
   `walkdir`, as `DEP-LIBFUZZER` covers `fuzz/`. Never linked into `ruse` or `ruse-core`; exit strategy:
   delete `tools/dupfind/`.
 - **Driver:** a script outside `tools/ruse.py` and outside `tools/rusekit/gov/` (every `gov` checker runs
-  in `gov check` and `verify`, which a pass-time tool must not slow). It computes the scope (R2), runs dupfind,
-  the clippy lints and the history query, counts the allow attributes and prints the Hygiene section's
-  tables. A `ruse.py` subcommand can follow later; `tools/ruse.py` is a merge-gate path.
+  in `gov check` and `verify`, which an audit tool must not slow). It computes the scope (R2: changed
+  functions from the milestone's diff, hotspots from history), runs dupfind, the clippy lints and the history
+  query, counts the allow attributes and prints the Hygiene section's tables. `tools/ruse.py` is a merge-gate
+  path; a subcommand there can follow later.
 - `cargo-mutants` and `cargo-llvm-cov` run as external tools (not vendored), their versions named in the
   driver's help text.
 
 ### R7. Mutation testing (#921) and coverage (#924)
 
-- **#921** keeps its plan (scheduled, report-only, `--test-workspace=true`). The pass reuses it: a sample of
-  at most about 300 mutants on the changed lines of the closed issues' files, the survivors read as candidate
-  missing tests in step 1. A full milestone diff (2,540 mutants in the pilot) is not a pass-time job.
-- **#924** adds a report-only coverage run; the pass reads its per-file figures for the scope as one more
-  input to the test-level table. Coverage never gates.
-- Both stay in v0.2.16; the pass works without them until they land (step 1 is then table + reading).
+- **#921** keeps its plan (scheduled, report-only, `--test-workspace=true`). The audit reuses it: a sample of
+  at most about 300 mutants on the changed lines of the closed issues' files; survivors are candidate missing
+  tests in step 1. A full milestone diff (2,540 mutants in the pilot) is not an audit-time job.
+- **#924** adds a report-only coverage run; the audit reads its per-file figures for the scope.
+- Neither figure is a target or a gate. Both stay in v0.2.16; the audit works without them until they land.
 
 ### R8. Report-only
 
-- Everything in the pass is **report-only**: no step fails a PR, `gov check`, `verify` or CI.
-- The pass adds **no `gov ratchet` bucket**. A bucket fails `gov check` and `verify` when its count rises
-  (`tools/rusekit/gov/ratchet.py`), so it is a gate. D-076 removed the size buckets because they blocked
-  unrelated PRs. A bucket for a pass count (for example the `too_many_arguments` allow count, 33) needs its own
-  `D-*` that answers D-076's objection.
-- Any other new gate (CI failure on a duplicate, a lint, a kill rate or a coverage figure) also needs its own
-  `D-*`.
+- Nothing in either layer fails a PR, `gov check`, `verify` or CI.
+- No `gov ratchet` bucket is added. A bucket fails `gov check` and `verify` when its count rises
+  (`tools/rusekit/gov/ratchet.py`), so it is a gate; D-076 removed the size buckets because they blocked
+  unrelated PRs. A bucket for any count here needs its own `D-*` that answers D-076.
+- Counts are reported, never targets (Goodhart's law): no goal number for duplicates, lints, kill rate or
+  coverage.
 
 ## Reference Invariants
 
-Mints no `INV-*`. The pass changes no runtime behaviour; refactors in it keep every invariant in
+Mints no `INV-*`. Neither layer changes runtime behaviour; refactors keep every invariant in
 [reference-invariants.md](../../invariants/reference-invariants.md) and the architecture boundaries in
 AGENTS.md (input → `Command` → editor; mutation only through transactions).
 
 ## Failure modes & Recovery
 
-- **The pass eats the milestone.** The budget (R4) and the file-don't-fix rule bound it; an overrun is visible
-  in the Hygiene section's counts.
-- **A refactor in the pass changes behaviour.** Step 1 runs first; each refactor PR goes through the normal
-  verify, parity and release-profile CI.
+- **Layer A is skipped under pressure.** It is report-only by design; the audit's NEW column shows what
+  slipped through, and the review report records it.
+- **The audit grows into a cleanup phase.** The per-item cap and one-PR-per-step limit (R4) bound it; the
+  Hygiene section's fixed count shows any drift.
+- **A refactor changes behaviour.** Tests come first; a `refactor` PR changes no behaviour and goes through
+  the normal verify, parity and release-profile CI.
 - **Noise.** A threshold that yields more candidates than a reader can judge is reported with its count and
-  raised in the next pass, with the reason recorded.
+  raised in the next audit, with the reason recorded.
 
 ## Security impact
 
@@ -515,7 +647,7 @@ binary. Whether `cargo-deny` and Renovate cover the tool's lock file is decided 
 
 ## Performance impact
 
-None at runtime. Pass cost: dupfind and the history query run in seconds; the clippy lint run took 1 min 28 s
+None at runtime. Audit cost: dupfind and the history query run in seconds; the clippy lint run took 1 min 28 s
 on a loaded machine; a 300-mutant sample is about 15 min at `-j 6` (#921's rate).
 
 ## Compatibility & Migration
@@ -528,40 +660,43 @@ The Hygiene section of each review report is the record. Its counts give the tre
 
 ## Side effects
 
-- The review report is written a little later in the milestone (after the pass's PRs).
-- One fix-agent slot works on old code for part of the milestone instead of new issues.
+- Reviewers read new code against a checklist (layer A); a little more review per PR.
+- The review report is written after the audit's few fix PRs.
 - A crate under `tools/` that `cargo fmt --all` and the workspace clippy do not reach (it is outside the
   workspace). Slice 1 adds its own check or documents the absence.
-- Old duplicates in touched files are surfaced together with new ones; the NEW column separates them.
+- Old code outside hotspots keeps its smells until a PR works there (by design: clean as you code).
 
 ## Rollback
 
-Delete the Hygiene section from the development model and the review-axes cadence, delete `tools/dupfind/`
-and `DEP-DUPFIND`, and mark D-089 superseded. Fixes made by past passes stay; they are ordinary refactors.
+Delete the hygiene sections from the development model and the review-axes doc, delete `tools/dupfind/` and
+`DEP-DUPFIND`, and mark D-089 superseded. Fixes made by past audits stay; they are ordinary refactors.
 
 ## Alternatives
 
-Options A, B, C+, D and E, and the external-process way of adopting dupfind, above.
+Options A, B, C, D+, E and F, and the external-process way of adopting dupfind, above.
 
 ## Rejected approaches
 
 - **Continuous gates (B):** rejected for the reasons D-076 recorded for size; a gate is a separate decision.
-- **A ratchet bucket as part of the pass:** it is a gate (R8).
-- **Running the full milestone mutation diff in the pass:** 2,540 mutants is hours locally and tens of
+- **A scheduled cleanup phase with a budget (C):** an anti-pattern (Fowler 2014); replaced by the two layers.
+- **A ratchet bucket as part of the audit:** it is a gate (R8).
+- **Examining every touched file:** surfaces old code by accident (§7); replaced by new code plus hotspots.
+- **Running the full milestone mutation diff in the audit:** 2,540 mutants is hours locally and tens of
   runner-hours in CI.
 
 ## Trade-offs
 
-A per-milestone pass leaves a duplicate or a missing test in place until the milestone ends, in exchange for
-never blocking a feature PR and for judging candidates by reading instead of by threshold.
+Old code outside hotspots keeps its smells until someone works there; in exchange, refactoring effort follows
+the code that changes, nothing blocks a PR, and candidates are judged by reading rather than by threshold.
 
 ## Re-evaluation conditions
 
-- Two consecutive passes find nothing to fix: lengthen the cadence (every other milestone).
-- Passes regularly exceed the budget: tighten the scope (changed hunks instead of changed files).
+- Two consecutive audits find nothing new to file: layer A is working; consider auditing every other
+  milestone.
+- The audit regularly fills its one-PR-per-step cap with items that should have been layer A: strengthen
+  layer A (D+, a per-PR dupfind report).
 - similarity-rs, jscpd or another tool, measured on the same scope, finds clearly more real candidates:
   replace dupfind.
-- Two passes with a stable dupfind threshold: consider C+ (report-only per PR) as its own decision.
 
 ## Slices
 
@@ -575,36 +710,46 @@ never blocking a feature PR and for judging candidates by reading instead of by 
    these three are merge-gate paths (AGENTS.md): that part goes to the maintainer. The crate, the
    `dependencies.yaml` entry and the root `exclude` can merge without them, with a `spec/verification.yaml`
    step if that suffices.
-2. **The driver script** (R6): scope from a milestone name, the tables of R5.
-3. **The first real pass** on v0.2.15, with D1-D9 and G1-G4 from this pilot (Q3).
-4. #921 and #924 as planned (v0.2.16); the pass picks them up when they land (R7).
+2. **The layer A review axis:** one entry in `spec/review-axes.yaml` (report-only, `method: llm`): "new and
+   changed code is free of the catalog's smells; litter-pickup is in separate refactor commits".
+3. **The driver script** (R6): changed functions and hotspots from a milestone name, the tables of R5.
+4. **The first audit** on v0.2.15.
+5. **`docs/contributing/patterns.md`**, the living catalog of ruse idioms: created when the first idiom has
+   three uses and a reviewed entry (problem, ruse form, where used, when not to use).
+6. #921 and #924 as planned (v0.2.16); the audit picks them up when they land (R7).
 
 ## Open questions
 
-- **Q1.** Budget unit: 20% of a milestone's PRs, or of agent time? (Recommendation: PRs; it is countable.)
-- **Q2.** Scope by changed files (as piloted) or by changed hunks? Files surface old copies in touched files
-  (D4-D9); hunks would miss a new copy of old code. (Recommendation: files, with the NEW column.)
-- **Q3.** Should the pilot's fixes (D1-D4, D6-D9), D5's judgment, the `lsp_coordinator.rs` split and gaps
-  G1-G4 be filed now into v0.2.15, or wait for the first real pass? (Recommendation: file now.)
-- **Q4.** The `struct_excessive_bools` count (34) is high; should the pass judge every in-scope struct, or
-  only new ones? (Recommendation: only structs the milestone added or grew.)
+- **Q1. Hotspot window and size.** R2 proposes the top 5 hotspots over the last two to three milestones; the
+  pilot measured one milestone. Recommendation: three milestones, top 5, revisited after the first two audits.
 
 ## Changes since review
 
 Round 1 (independent review, NOT READY, 1 blocking):
-- **Blocking:** "report-only + ratchet" contradicted D-076. The pass now adds no ratchet bucket; a bucket is a
-  gate with its own `D-*` (Summary, R8, D-089, development-model.md).
-- All 28 block pairs classified (9 candidates, 14 false-positive pairs); the R5 counts add up.
+- **Blocking:** "report-only + ratchet" contradicted D-076. No ratchet bucket; a bucket is a gate with its own
+  `D-*` (Summary, R8, D-089, development-model.md).
+- All 28 block pairs classified (9 candidates, 14 false-positive pairs).
 - The test-level table covers every library-code PR of the milestone (27 rows).
-- Generated files excluded from the pilot scope (126 files, 69,991 lines; no other count changed); R2 names
-  all three.
+- Generated files excluded from the pilot scope (126 files, 69,991 lines); R2 names all three.
 - Slice 1 names its merge-gate paths and the `fuzz/` precedent.
-- Options C+ (report-only dupfind per PR) and dupfind as an external process added; jscpd and similarity-rs
-  marked not measured.
-- "Pre-approved" removed: D-076 makes a split a refactoring with its own issue.
+- Options for a per-PR dupfind report and dupfind as an external process; jscpd and similarity-rs marked not
+  measured.
 - Template section names; a Guide-level explanation; the Scope recipe.
 - Added at the maintainer's request: the Smell catalog (Fowler) and the history measurement (Tornhill);
   Mysterious Name is out of the pass, deferred to #2401.
+
+Round 2 (READY, nits): co-change recounted over every commit; one counting method for the smell counts;
+#2370's headless tick moved to a note.
+
+Rework at the maintainer's request (revision 3):
+- The scheduled cleanup phase with a 20% budget is replaced by two layers: clean as you code per PR, and an
+  end-of-milestone audit with a per-item cap (R1, R4). Former Q1 (budget unit) is answered by the cap.
+- Scope: new and changed code strictly, old code only as a hotspot (R2). Former Q2 (files or hunks) and Q4
+  (which structs) are answered by it.
+- Former Q3: the pilot's findings are triaged and filed (§7).
+- The Anti-patterns section, the cited sources, and the justification of the step order (R3).
+- A fifth step, patterns (Kerievsky): smell → pattern → Rust form, Rust anti-patterns, and a living catalog of
+  ruse idioms entered by the Rule of Three.
 
 ## D-record draft
 
