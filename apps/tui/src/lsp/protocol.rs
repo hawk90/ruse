@@ -1,11 +1,80 @@
 //! The minimal LSP wire types we consume/produce (F-014 slice 1), via serde. Only the fields we use are
 //! modelled; unknown fields are ignored. Raw protocol stays inside `lsp/` — [`Converted`] converts an incoming
-//! `publishDiagnostics` into the normalized [`Diag`] model the UI reads.
+//! `publishDiagnostics` into the normalized [`Diag`] model the UI reads. What must cross `lsp/` unread (a
+//! request's params, a reply's result, a completion item to resolve) crosses as an [`Opaque`] (#1015).
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::model::{Diag, LineStarts, Severity};
+
+/// A raw protocol value that crosses `lsp/` unread (#1015, docs/design/lsp.md § The layers): a request's
+/// params built here, a reply's result the coordinator holds until it parses it with this module's
+/// functions, a server request's id it answers, a completion item's original JSON it sends back to resolve,
+/// a code action's command arguments. Only `lsp/` builds or reads one; the code outside carries it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opaque(pub(in crate::lsp) Value);
+
+impl Opaque {
+    /// The JSON `null`.
+    pub fn null() -> Opaque {
+        Opaque(Value::Null)
+    }
+}
+
+/// Tests outside `lsp/` script a server's replies as JSON.
+#[cfg(test)]
+impl From<Value> for Opaque {
+    fn from(v: Value) -> Opaque {
+        Opaque(v)
+    }
+}
+
+/// Tests outside `lsp/` read what was built as JSON.
+#[cfg(test)]
+impl std::ops::Deref for Opaque {
+    type Target = Value;
+    fn deref(&self) -> &Value {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl PartialEq<Value> for Opaque {
+    fn eq(&self, other: &Value) -> bool {
+        self.0 == *other
+    }
+}
+
+/// A JSON-RPC error reply, read (#773): its `code` (`None` when absent, or for a request its server can no
+/// longer answer) and its `message` (empty when absent).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RpcError {
+    pub code: Option<i64>,
+    pub message: String,
+}
+
+impl RpcError {
+    /// Read a JSON-RPC `error` object.
+    pub(in crate::lsp) fn read(error: &Value) -> RpcError {
+        RpcError {
+            code: error.get("code").and_then(Value::as_i64),
+            message: error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        }
+    }
+}
+
+/// Tests outside `lsp/` script a server's error replies as JSON.
+#[cfg(test)]
+impl From<Value> for RpcError {
+    fn from(v: Value) -> RpcError {
+        RpcError::read(&v)
+    }
+}
 
 #[derive(Deserialize)]
 pub struct LspPosition {
@@ -62,8 +131,8 @@ pub struct Converted {
 impl Converted {
     /// Read the raw `params` of a `publishDiagnostics` (consumed, so no message is copied) and map its
     /// ranges against `snap`; `None` when they are not a `PublishDiagnosticsParams`.
-    pub fn from_value(params: Value, snap: &ruse_core::DocumentSnapshot) -> Option<Converted> {
-        let params: PublishDiagnosticsParams = serde_json::from_value(params).ok()?;
+    pub fn from_value(params: Opaque, snap: &ruse_core::DocumentSnapshot) -> Option<Converted> {
+        let params: PublishDiagnosticsParams = serde_json::from_value(params.0).ok()?;
         let lines = LineStarts::new(snap);
         let (diags, ranges) = params
             .diagnostics
@@ -280,19 +349,19 @@ pub fn did_change_range_params(
 }
 
 /// `textDocument/hover` and `textDocument/definition` share the `{ textDocument, position }` shape.
-pub fn position_params(uri: &str, line: u32, character: u32) -> Value {
-    json!({
+pub fn position_params(uri: &str, line: u32, character: u32) -> Opaque {
+    Opaque(json!({
         "textDocument": { "uri": uri },
         "position": { "line": line, "character": character }
-    })
+    }))
 }
 
 /// `textDocument/formatting` params: the document + the editor's indent options.
-pub fn formatting_params(uri: &str, tab_size: u32, insert_spaces: bool) -> Value {
-    json!({
+pub fn formatting_params(uri: &str, tab_size: u32, insert_spaces: bool) -> Opaque {
+    Opaque(json!({
         "textDocument": { "uri": uri },
         "options": { "tabSize": tab_size, "insertSpaces": insert_spaces }
-    })
+    }))
 }
 
 /// One parsed `TextEdit`: `((start_line, start_char), (end_line, end_char), newText)` in LSP UTF-16 positions.
@@ -300,8 +369,9 @@ pub type LspTextEdit = ((u32, u32), (u32, u32), String);
 
 /// Parse a formatting response (a `TextEdit[]`) into [`LspTextEdit`]s the session maps to byte ranges. Empty /
 /// non-array → no edits.
-pub fn parse_text_edits(result: &Value) -> Vec<LspTextEdit> {
+pub fn parse_text_edits(result: &Opaque) -> Vec<LspTextEdit> {
     result
+        .0
         .as_array()
         .map(|a| parse_edit_array(a))
         .unwrap_or_default() // `map(parse_edit_array)` won't coerce &Vec<Value> → &[Value] here
@@ -331,12 +401,12 @@ fn parse_edit_array(arr: &[Value]) -> Vec<LspTextEdit> {
 }
 
 /// `textDocument/rename` params: the symbol position + the new name.
-pub fn rename_params(uri: &str, line: u32, character: u32, new_name: &str) -> Value {
-    json!({
+pub fn rename_params(uri: &str, line: u32, character: u32, new_name: &str) -> Opaque {
+    Opaque(json!({
         "textDocument": { "uri": uri },
         "position": { "line": line, "character": character },
         "newName": new_name
-    })
+    }))
 }
 
 /// The document one `WorkspaceEdit` entry edits: its `uri` and the document `version` the server computed
@@ -360,7 +430,12 @@ pub type FileEdit = (EditTarget, Vec<LspTextEdit>);
 /// A `documentChanges` entry with a `kind` (a create, rename or delete file operation) is not applied, so
 /// the whole edit is [`FileOps`] (#1014): applying only its text would leave the server's intended state
 /// half done (an edit into a file it meant to create), and the caller declines it and says so.
-pub fn parse_workspace_edit(result: &Value) -> Result<Vec<FileEdit>, FileOps> {
+pub fn parse_workspace_edit(result: &Opaque) -> Result<Vec<FileEdit>, FileOps> {
+    parse_workspace_edit_value(&result.0)
+}
+
+/// [`parse_workspace_edit`] of a `WorkspaceEdit` inside a larger message.
+fn parse_workspace_edit_value(result: &Value) -> Result<Vec<FileEdit>, FileOps> {
     if let Some(dcs) = result.get("documentChanges").and_then(Value::as_array) {
         if dcs.iter().any(|dc| dc.get("kind").is_some()) {
             return Err(FileOps);
@@ -399,9 +474,9 @@ pub struct FileOps;
 
 /// `textDocument/completion` params: the position and the `context` saying how it was triggered (#1018):
 /// by typing the server's trigger character `trigger` (`triggerKind` 2), else invoked (1).
-pub fn completion_params(uri: &str, line: u32, character: u32, trigger: Option<&str>) -> Value {
+pub fn completion_params(uri: &str, line: u32, character: u32, trigger: Option<&str>) -> Opaque {
     let mut params = position_params(uri, line, character);
-    params["context"] = match trigger {
+    params.0["context"] = match trigger {
         Some(c) => json!({ "triggerKind": 2, "triggerCharacter": c }),
         None => json!({ "triggerKind": 1 }),
     };
@@ -409,17 +484,67 @@ pub fn completion_params(uri: &str, line: u32, character: u32, trigger: Option<&
 }
 
 /// `textDocument/codeAction` params: a zero-width range at the cursor + the diagnostics overlapping it
-/// (so the server offers their quickfixes, alongside cursor-position assists/refactors). `diagnostics` is
-/// the LSP `Diagnostic[]` the caller reconstructs from its normalized model.
-pub fn code_action_params(uri: &str, line: u32, character: u32, diagnostics: Value) -> Value {
-    json!({
+/// (so the server offers their quickfixes, alongside cursor-position assists/refactors). `diagnostics` are
+/// the LSP `Diagnostic`s the caller reconstructs from its normalized model.
+pub fn code_action_params(
+    uri: &str,
+    line: u32,
+    character: u32,
+    diagnostics: &[ContextDiagnostic<'_>],
+) -> Opaque {
+    let diagnostics: Vec<Value> = diagnostics
+        .iter()
+        .map(|d| {
+            let ((sl, sc), (el, ec)) = (d.start, d.end);
+            json!({
+                "range": {
+                    "start": {"line": sl, "character": sc},
+                    "end": {"line": el, "character": ec}
+                },
+                "severity": d.severity.to_lsp(),
+                "message": d.message,
+            })
+        })
+        .collect();
+    Opaque(json!({
         "textDocument": { "uri": uri },
         "range": {
             "start": { "line": line, "character": character },
             "end": { "line": line, "character": character }
         },
         "context": { "diagnostics": diagnostics }
+    }))
+}
+
+/// One diagnostic of a `textDocument/codeAction` request's context, rebuilt from the normalized model: its
+/// range in LSP UTF-16 positions `(line, character)`, its severity and its message.
+pub struct ContextDiagnostic<'a> {
+    pub start: (u32, u32),
+    pub end: (u32, u32),
+    pub severity: Severity,
+    pub message: &'a str,
+}
+
+/// `workspace/executeCommand` params for a code action's server command: its id and arguments.
+pub fn execute_command_params(command: &str, arguments: &Opaque) -> Opaque {
+    Opaque(json!({ "command": command, "arguments": arguments.0 }))
+}
+
+/// The result of a server `workspace/applyEdit`: applied, or `failure` says why not (whole or in part).
+pub fn apply_edit_result(failure: Option<&str>) -> Opaque {
+    Opaque(match failure {
+        None => json!({ "applied": true }),
+        Some(r) => json!({ "applied": false, "failureReason": r }),
     })
+}
+
+/// The edit a server `workspace/applyEdit` request's `params` carry; none when they have no `edit`. One
+/// that creates, renames or deletes files is [`FileOps`] (#1014).
+pub fn parse_apply_edit(params: &Opaque) -> Result<Vec<FileEdit>, FileOps> {
+    params
+        .0
+        .get("edit")
+        .map_or(Ok(Vec::new()), parse_workspace_edit_value)
 }
 
 /// One code action the picker shows/applies: its `title`, the inline `WorkspaceEdit` it makes, and/or a
@@ -429,8 +554,9 @@ pub fn code_action_params(uri: &str, line: u32, character: u32, diagnostics: Val
 pub struct CodeAction {
     pub title: String,
     pub edit: Vec<FileEdit>,
-    /// `(command id, arguments)` when the action runs a server command; `None` for a pure edit.
-    pub command: Option<(String, Vec<Value>)>,
+    /// `(command id, arguments)` when the action runs a server command ([`execute_command_params`]);
+    /// `None` for a pure edit.
+    pub command: Option<(String, Opaque)>,
     /// Its edit creates, renames or deletes files ([`FileOps`]): picking it declines it whole (its
     /// command included) and says so, rather than applying only the text (#1014).
     pub file_ops: bool,
@@ -439,14 +565,14 @@ pub struct CodeAction {
 /// Parse a `textDocument/codeAction` response (a `(Command | CodeAction)[]`) into actionable actions — those
 /// with an inline `WorkspaceEdit` and/or a `command` (a bare `Command` object counts as command-only). An
 /// action with NEITHER is dropped. Empty / null → none.
-pub fn parse_code_actions(result: &Value) -> Vec<CodeAction> {
-    let Some(arr) = result.as_array() else {
+pub fn parse_code_actions(result: &Opaque) -> Vec<CodeAction> {
+    let Some(arr) = result.0.as_array() else {
         return Vec::new();
     };
     arr.iter()
         .filter_map(|a| {
             let title = a.get("title")?.as_str()?.to_string();
-            let (edit, file_ops) = match a.get("edit").map(parse_workspace_edit) {
+            let (edit, file_ops) = match a.get("edit").map(parse_workspace_edit_value) {
                 Some(Err(FileOps)) => (Vec::new(), true),
                 Some(Ok(edit)) => (edit, false),
                 None => (Vec::new(), false),
@@ -459,7 +585,7 @@ pub fn parse_code_actions(result: &Value) -> Vec<CodeAction> {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                (id.to_string(), args)
+                (id.to_string(), Opaque(Value::Array(args)))
             });
             // A file-operation action stays listed, so picking it says why nothing happens.
             (!edit.is_empty() || command.is_some() || file_ops).then_some(CodeAction {
@@ -490,7 +616,7 @@ pub struct CompletionItem {
     /// (F-014). LSP 3.17 scopes them to the completed document: they never name another file.
     pub additional: Vec<LspTextEdit>,
     /// The ORIGINAL server item JSON — the `completionItem/resolve` request param (carries `data`).
-    pub raw: Value,
+    pub raw: Opaque,
     /// Whether this item has already been resolved (so it is not resolved again).
     pub resolved: bool,
 }
@@ -501,8 +627,8 @@ pub struct CompletionItem {
 /// (`insertTextFormat == 2`) that text is the raw snippet body, flagged `snippet`, which the accept path
 /// expands ([`super::snippet::expand`]). Null / empty → no items. Each item's JSON is moved into its
 /// [`CompletionItem::raw`], not copied: the reply is read on the loop (#2252).
-pub fn parse_completion(result: Value) -> Vec<CompletionItem> {
-    let arr = match result {
+pub fn parse_completion(result: Opaque) -> Vec<CompletionItem> {
+    let arr = match result.0 {
         Value::Object(mut list) => match list.remove("items") {
             Some(Value::Array(items)) => items,
             _ => return Vec::new(),
@@ -531,7 +657,7 @@ pub fn parse_completion(result: Value) -> Vec<CompletionItem> {
                 snippet,
                 documentation: documentation_text(&it),
                 additional: parse_additional_text_edits(&it),
-                raw: it,
+                raw: Opaque(it),
                 resolved: false,
             })
         })
@@ -556,14 +682,15 @@ pub fn parse_additional_text_edits(item: &Value) -> Vec<LspTextEdit> {
 /// Whether `item` carries a `data` field — the signal that the server expects a `completionItem/resolve`
 /// round-trip (F-014). Items without `data` are used as-is (the capability-absent fallback).
 pub fn has_resolve_data(item: &CompletionItem) -> bool {
-    item.raw.get("data").is_some()
+    item.raw.0.get("data").is_some()
 }
 
 /// Merge a `completionItem/resolve` RESULT into `item` in place: fill `detail` (when the result supplies one),
 /// `documentation`, and `additionalTextEdits`; mark `resolved`. NEVER touches `insert`/`snippet` — the accept
 /// path always uses the ORIGINAL insert, so resolve can't duplicate or change the inserted text (F-014). A
 /// null / non-object result is a no-op beyond marking resolved (the fallback: keep the original item).
-pub fn apply_resolve(item: &mut CompletionItem, resolved: &Value) {
+pub fn apply_resolve(item: &mut CompletionItem, resolved: &Opaque) {
+    let resolved = &resolved.0;
     item.resolved = true;
     if !resolved.is_object() {
         return;
@@ -582,8 +709,8 @@ pub fn apply_resolve(item: &mut CompletionItem, resolved: &Value) {
 
 /// The display lines of a hover response, or `None` when the server has nothing. Handles `contents` as a
 /// plain string, a `MarkedString`/`MarkupContent` object (`{value}`), or an array of either.
-pub fn parse_hover(result: &Value) -> Option<Vec<String>> {
-    let text = markup_text(result.get("contents")?)?;
+pub fn parse_hover(result: &Opaque) -> Option<Vec<String>> {
+    let text = markup_text(result.0.get("contents")?)?;
     let lines: Vec<String> = text.lines().map(str::to_string).collect();
     (!lines.is_empty()).then_some(lines)
 }
@@ -622,13 +749,14 @@ fn parse_location(loc: &Value) -> Option<(String, u32, u32)> {
 
 /// The `(uri, line, character)` of a definition response — the first of a `Location`, a `Location[]`, or a
 /// `LocationLink[]`. `None` if empty.
-pub fn parse_definition(result: &Value) -> Option<(String, u32, u32)> {
+pub fn parse_definition(result: &Opaque) -> Option<(String, u32, u32)> {
     parse_locations(result).into_iter().next()
 }
 
 /// EVERY `(uri, line, character)` of a references/definition response — each `Location`/`LocationLink` in
 /// the array, or a single bare `Location`. Empty/null → no locations. Used by `textDocument/references`.
-pub fn parse_locations(result: &Value) -> Vec<(String, u32, u32)> {
+pub fn parse_locations(result: &Opaque) -> Vec<(String, u32, u32)> {
+    let result = &result.0;
     if let Some(arr) = result.as_array() {
         arr.iter().filter_map(parse_location).collect()
     } else {
@@ -637,17 +765,48 @@ pub fn parse_locations(result: &Value) -> Vec<(String, u32, u32)> {
 }
 
 /// `textDocument/references` params: the symbol position + whether to include its declaration.
-pub fn references_params(uri: &str, line: u32, character: u32, include_declaration: bool) -> Value {
-    json!({
+pub fn references_params(
+    uri: &str,
+    line: u32,
+    character: u32,
+    include_declaration: bool,
+) -> Opaque {
+    Opaque(json!({
         "textDocument": { "uri": uri },
         "position": { "line": line, "character": character },
         "context": { "includeDeclaration": include_declaration }
-    })
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The parsers read a reply as the coordinator hands it over: an `Opaque`.
+    fn parse_hover(v: &Value) -> Option<Vec<String>> {
+        super::parse_hover(&Opaque(v.clone()))
+    }
+    fn parse_definition(v: &Value) -> Option<(String, u32, u32)> {
+        super::parse_definition(&Opaque(v.clone()))
+    }
+    fn parse_locations(v: &Value) -> Vec<(String, u32, u32)> {
+        super::parse_locations(&Opaque(v.clone()))
+    }
+    fn parse_text_edits(v: &Value) -> Vec<LspTextEdit> {
+        super::parse_text_edits(&Opaque(v.clone()))
+    }
+    fn parse_workspace_edit(v: &Value) -> Result<Vec<FileEdit>, FileOps> {
+        super::parse_workspace_edit(&Opaque(v.clone()))
+    }
+    fn parse_code_actions(v: &Value) -> Vec<CodeAction> {
+        super::parse_code_actions(&Opaque(v.clone()))
+    }
+    fn parse_completion(v: Value) -> Vec<CompletionItem> {
+        super::parse_completion(Opaque(v))
+    }
+    fn apply_resolve(item: &mut CompletionItem, v: &Value) {
+        super::apply_resolve(item, &Opaque(v.clone()))
+    }
 
     /// #1014: the advertised `ClientCapabilities`, pinned whole. A change here is a claim about what the
     /// client handles: update the table in `docs/design/lsp.md` § "Client capabilities" with it.
@@ -785,7 +944,7 @@ mod tests {
             }]
         });
         let snap = ruse_core::Document::new(ruse_core::DocumentId::FIRST, &bytes[..]).snapshot();
-        let conv = Converted::from_value(raw, &snap).unwrap();
+        let conv = Converted::from_value(raw.into(), &snap).unwrap();
         let diags = conv.diags();
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].severity, Severity::Error);
@@ -979,7 +1138,17 @@ mod tests {
         assert_eq!(actions[0].edit[0].0.uri, "file:///a.rs");
         assert!(actions[0].command.is_none());
         assert_eq!(actions[1].command.as_ref().unwrap().0, "rust-analyzer.fmt");
-        assert_eq!(actions[1].command.as_ref().unwrap().1.len(), 2); // arguments
+        assert_eq!(
+            actions[1]
+                .command
+                .as_ref()
+                .unwrap()
+                .1
+                 .0
+                .as_array()
+                .map(Vec::len),
+            Some(2)
+        ); // arguments
         assert!(actions[1].edit.is_empty());
         assert_eq!(
             actions[2].command.as_ref().unwrap().0,
@@ -1014,7 +1183,7 @@ mod tests {
             }]
         });
         let snap = ruse_core::Document::new(ruse_core::DocumentId::FIRST, "x").snapshot();
-        let conv = Converted::from_value(raw, &snap).unwrap();
+        let conv = Converted::from_value(raw.into(), &snap).unwrap();
         assert_eq!(conv.diags()[0].severity, Severity::Error);
     }
 }

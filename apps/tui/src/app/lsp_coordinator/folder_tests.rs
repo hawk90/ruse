@@ -899,7 +899,7 @@ fn a_server_edit_never_touches_a_library_file() {
         "fn f() {}\n"
     );
     let reply = super::workspace_edit::server_edit_reply(Ok(&done));
-    assert_eq!(reply["applied"], json!(false), "{reply}");
+    assert_eq!(reply["applied"], json!(false), "{reply:?}");
 }
 
 /// Apply a rename of `x` on line 0 in the file at `path` through coordinator `c`'s edit scope: whether it

@@ -2,7 +2,6 @@
 //! requests; the code actions resolved for the picker, and running the one the user selects.
 
 use ruse_core::Workspace;
-use serde_json::Value;
 
 use super::workspace_edit::{apply_workspace_edit, decline_file_ops, report_workspace_edit};
 use super::{LspCoordinator, LspKind, Record};
@@ -68,25 +67,19 @@ impl LspCoordinator {
                 // Reconstruct the LSP diagnostics overlapping the cursor so the server offers their
                 // quickfixes (alongside cursor-position assists/refactors).
                 let diags = self.diagnostics.get(ws.focused_buffer());
-                let ctx: Vec<Value> = diags
+                let ctx: Vec<_> = diags
                     .iter()
                     .filter(|d| d.start <= cursor && cursor <= d.end)
-                    .map(|d| {
-                        let (sl, sc) = lsp::model::byte_to_lsp_pos(snapshot, d.start);
-                        let (el, ec) = lsp::model::byte_to_lsp_pos(snapshot, d.end);
-                        serde_json::json!({
-                            "range": {
-                                "start": {"line": sl, "character": sc},
-                                "end": {"line": el, "character": ec}
-                            },
-                            "severity": d.severity.to_lsp(),
-                            "message": &*d.message,
-                        })
+                    .map(|d| lsp::protocol::ContextDiagnostic {
+                        start: lsp::model::byte_to_lsp_pos(snapshot, d.start),
+                        end: lsp::model::byte_to_lsp_pos(snapshot, d.end),
+                        severity: d.severity,
+                        message: &d.message,
                     })
                     .collect();
                 (
                     "textDocument/codeAction",
-                    lsp::protocol::code_action_params(&uri, line, ch, Value::Array(ctx)),
+                    lsp::protocol::code_action_params(&uri, line, ch, &ctx),
                     LspKind::CodeAction,
                     "finding code actions…".to_string(),
                 )
@@ -116,7 +109,7 @@ impl LspCoordinator {
         &mut self,
         key: &str,
         method: &str,
-        params: Value,
+        params: lsp::Opaque,
         kind: LspKind,
         doc: ruse_core::DocumentId,
         status: &mut Status,
@@ -193,7 +186,7 @@ impl LspCoordinator {
                 let sent = self.send_or_report(
                     key_s,
                     "workspace/executeCommand",
-                    serde_json::json!({ "command": command, "arguments": arguments }),
+                    lsp::protocol::execute_command_params(command, arguments),
                     LspKind::ExecuteCommand,
                     ws.focused_buffer(),
                     status,

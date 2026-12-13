@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use ruse_core::{DocumentId, DocumentSnapshot, Revision, Stamped, Workspace};
-use serde_json::Value;
 
 use super::doc_sync::{LspDoc, SentText};
 use super::supervisor::{Cause, ServerState};
@@ -42,16 +41,16 @@ const STALE_REFERENCES: &str = "references discarded: the buffer changed since t
 /// commands the user ran live on the coordinator, across passes (#2249).
 #[derive(Default)]
 pub(super) struct Drained {
-    completions: Vec<(i64, Stamped<Value>)>,
+    completions: Vec<(i64, Stamped<lsp::Opaque>)>,
     /// The publishes for the buffers open to a server (the focused one and the others, #778), in arrival
     /// order, each with the server that sent it (RFC-0046 R6a step 5) and the buffer its URI names (#2246).
-    publishes: Vec<(String, DocumentId, Value)>,
+    publishes: Vec<(String, DocumentId, lsp::Opaque)>,
     /// The publishes for files no such buffer holds: not converted, freed on the worker.
-    discard: Vec<Value>,
+    discard: Vec<lsp::Opaque>,
     /// The buffers open to a server by the decoded path of their URI, built for the pass's first publish
     /// that does not name the focused buffer.
     open_paths: Option<HashMap<PathBuf, Vec<DocumentId>>>,
-    resolves: Vec<(i64, usize, Stamped<Value>)>,
+    resolves: Vec<(i64, usize, Stamped<lsp::Opaque>)>,
     /// The servers that answered `initialize` with an error (RFC-0046 R2 case 2), for `end_pass`.
     pub(super) ended: Vec<(String, Cause)>,
 }
@@ -59,7 +58,7 @@ pub(super) struct Drained {
 impl Drained {
     /// Stash a publish from server `key` for document `id`, as the ingest does (RFC-0046 test 5).
     #[cfg(test)]
-    pub(super) fn stash_publish(&mut self, key: &str, id: DocumentId, params: Value) {
+    pub(super) fn stash_publish(&mut self, key: &str, id: DocumentId, params: lsp::Opaque) {
         self.publishes.push((key.to_string(), id, params));
     }
 
@@ -69,7 +68,7 @@ impl Drained {
     }
 
     /// The publishes for the worker pool, without their servers.
-    fn take_publishes(&mut self) -> Vec<(DocumentId, Value)> {
+    fn take_publishes(&mut self) -> Vec<(DocumentId, lsp::Opaque)> {
         std::mem::take(&mut self.publishes)
             .into_iter()
             .map(|(_, id, params)| (id, params))
@@ -315,7 +314,10 @@ impl LspCoordinator {
                 .get(&(key.to_string(), *rid))
                 .is_some_and(|p| p.kind.label().is_some())
         });
-        let error = serde_json::json!({ "message": reason });
+        let error = lsp::RpcError {
+            code: None,
+            message: reason.to_string(),
+        };
         for rid in rids {
             self.on_error(key, rid, &error, show && Some(rid) == shown, status);
         }
@@ -676,10 +678,8 @@ impl LspCoordinator {
         // A server that refused `initialize` never becomes ready: a crash (RFC-0046 R2 case 2), which
         // `end_pass` settles and reports.
         if let Some(error) = polled.init_error {
-            let rpc_code = error.get("code").and_then(Value::as_i64);
-            let message = error.get("message").and_then(Value::as_str).unwrap_or("");
             if !drained.ended.iter().any(|(k, _)| k == key) {
-                let message = message.to_string();
+                let (rpc_code, message) = (error.code, error.message);
                 drained
                     .ended
                     .push((key.to_string(), Cause::InitError { rpc_code, message }));
@@ -733,16 +733,15 @@ impl LspCoordinator {
         // (applying needs `&mut ws`), with the versions the command they answer was sent against (#2256).
         // One that creates, renames or deletes files is declined whole now (#1014).
         for (reply_id, params) in polled.apply_edits {
-            let edit = match params.get("edit").map(lsp::protocol::parse_workspace_edit) {
-                Some(Err(lsp::protocol::FileOps)) => {
+            let edit = match lsp::protocol::parse_apply_edit(&params) {
+                Err(lsp::protocol::FileOps) => {
                     decline_file_ops(status);
                     if let Some(client) = self.lsp.get_mut(key) {
                         client.respond(reply_id, server_edit_reply(Err(FILE_OPS_REASON)));
                     }
                     continue;
                 }
-                Some(Ok(edit)) => edit,
-                None => Vec::new(),
+                Ok(edit) => edit,
             };
             let sent = self.solicit_edit(key);
             self.pending_server_edits.push(ServerEdit {
@@ -759,13 +758,18 @@ impl LspCoordinator {
 
     /// Retire the request an error reply answers (or one its server can no longer answer, `fail_requests`)
     /// and report it ([`LspCoordinator::report_failure`]; `show: false` logs it only).
-    fn on_error(&mut self, key: &str, rid: i64, error: &Value, show: bool, status: &mut Status) {
+    fn on_error(
+        &mut self,
+        key: &str,
+        rid: i64,
+        error: &lsp::RpcError,
+        show: bool,
+        status: &mut Status,
+    ) {
         let Some(Pending { kind, .. }) = self.pending.remove(&(key.to_string(), rid)) else {
             return;
         };
-        let rpc_code = error.get("code").and_then(Value::as_i64);
-        let message = error.get("message").and_then(Value::as_str).unwrap_or("");
-        self.report_failure(key, kind, rpc_code, message, show, status);
+        self.report_failure(key, kind, error.code, &error.message, show, status);
     }
 
     /// Report that a request of `kind` to server `key` failed with `message` (#773, RFC-0041 slice 2): a
@@ -815,7 +819,7 @@ impl LspCoordinator {
         ws: &Workspace,
         key: &str,
         rid: i64,
-        result: Value,
+        result: lsp::Opaque,
         status: &mut Status,
         drained: &mut Drained,
     ) {

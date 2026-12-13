@@ -524,7 +524,7 @@ fn five_hundred_ranged_changes_heal_before_a_request_or_with_the_next_edit() {
     r.c.send(
         KEY,
         "textDocument/formatting",
-        params,
+        params.into(),
         super::super::LspKind::Format,
         a,
     )
@@ -812,7 +812,7 @@ fn an_edit_behind_a_queued_did_open_goes_ranged() {
     r.c.lsp
         .get_mut(KEY)
         .unwrap()
-        .request("textDocument/hover", json!({ "pad": pad }))
+        .request("textDocument/hover", json!({ "pad": pad }).into())
         .expect("queued");
     let until = Instant::now() + HANG_GUARD;
     while !r.c.lsp[KEY].writer_idle() {
@@ -880,7 +880,7 @@ fn a_code_action_syncs_its_inline_edit_before_its_command() {
     let action = crate::lsp::protocol::CodeAction {
         title: "fix".to_string(),
         edit: vec![insert(&uri_a), insert(&uri_b)],
-        command: Some(("x.fix".to_string(), Vec::new())),
+        command: Some(("x.fix".to_string(), json!([]).into())),
         file_ops: false,
     };
     let mut highlighters = crate::app::dispatch::Highlighters::new();
@@ -1046,7 +1046,7 @@ fn a_buffer_wiped_before_the_server_is_ready_is_never_opened() {
     r.c.lsp
         .get_mut(KEY)
         .unwrap()
-        .request("x/sentinel", json!({}))
+        .request("x/sentinel", json!({}).into())
         .expect("queued");
     let msgs = r.until_logged("x/sentinel");
     assert!(

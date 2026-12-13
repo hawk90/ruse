@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::codec::spawn_reader;
-use super::protocol::{did_change_range_params, initialize_params};
+use super::protocol::{did_change_range_params, initialize_params, Opaque, RpcError};
 use super::roots::Folder;
 use super::sync::{Change, CrFlag, Offer, SyncKind, SyncStats};
 use super::writer::{Deferred, Sent, Writer};
@@ -205,7 +205,7 @@ impl LspClient {
         };
         client.init_id = client.next_id;
         let params = initialize_params(root_uri, client.folders.as_deref());
-        let _ = client.request("initialize", params);
+        let _ = client.request("initialize", Opaque(params));
         Some(client)
     }
 
@@ -229,7 +229,8 @@ impl LspClient {
 
     /// Send a request, returning its id (correlate the reply via [`Polled::responses`]); `None` when it
     /// was not sent, so no reply will come (#2248): the client is degraded or the server has ended.
-    pub fn request(&mut self, method: &str, params: Value) -> Option<i64> {
+    pub fn request(&mut self, method: &str, params: Opaque) -> Option<i64> {
+        let params = params.0;
         let id = self.next_id;
         self.next_id += 1;
         let sent = !self.ended()
@@ -556,10 +557,10 @@ impl LspClient {
             }
             // A `workspace/applyEdit` server→client request: surfaced so the coordinator applies the
             // edit and replies `{applied}` (we do NOT auto-reply — the reply must follow the apply).
-            Incoming::ApplyEdit(id, params) => out.apply_edits.push((id, params)),
+            Incoming::ApplyEdit(id, params) => out.apply_edits.push((Opaque(id), Opaque(params))),
             Incoming::Diagnostics => out.diagnostics.extend(Published::take(&mut msg)),
-            Incoming::Response(id, result) => out.responses.push((id, result)),
-            Incoming::ErrorResponse(id, error) => out.errors.push((id, error)),
+            Incoming::Response(id, result) => out.responses.push((id, Opaque(result))),
+            Incoming::ErrorResponse(id, error) => out.errors.push((id, RpcError::read(&error))),
             Incoming::InitResponse(caps) => {
                 self.sync = SyncKind::from_capabilities(&caps);
                 self.folder_changes = folder_changes(&caps);
@@ -567,7 +568,7 @@ impl LspClient {
                 self.become_ready();
             }
             // The server refused `initialize`: it never becomes ready; the coordinator tells the user.
-            Incoming::InitError(error) => out.init_error = Some(error),
+            Incoming::InitError(error) => out.init_error = Some(RpcError::read(&error)),
             Incoming::Other => {}
         }
         true
@@ -579,8 +580,8 @@ impl LspClient {
     }
 
     /// Reply to a server→client request `id` with `result` (used for `workspace/applyEdit` after applying).
-    pub fn respond(&mut self, id: Value, result: Value) {
-        self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
+    pub fn respond(&mut self, id: Opaque, result: Opaque) {
+        self.send(&json!({"jsonrpc": "2.0", "id": id.0, "result": result.0}));
     }
 
     /// The workspace folders announced to the server (`None` under the `RUSE_LSP_ROOT=cwd` kill-switch).
@@ -678,15 +679,15 @@ pub struct Polled {
     /// Each `publishDiagnostics`, its params still raw: they are converted off the loop (#2246).
     pub diagnostics: Vec<Published>,
     /// `(request id, result)` for each reply to one of our requests (hover, definition, …).
-    pub responses: Vec<(i64, Value)>,
+    pub responses: Vec<(i64, Opaque)>,
     /// `(request id, error)` for each error reply to one of our requests, so the caller retires the
     /// request it answers.
-    pub errors: Vec<(i64, Value)>,
+    pub errors: Vec<(i64, RpcError)>,
     /// `(request id, applyEdit params)` for each `workspace/applyEdit` the server issued (F-014). The
     /// coordinator applies the edit then `respond`s `{applied}`.
-    pub apply_edits: Vec<(Value, Value)>,
+    pub apply_edits: Vec<(Opaque, Opaque)>,
     /// The error the server answered `initialize` with, if it refused it (#773).
-    pub init_error: Option<Value>,
+    pub init_error: Option<RpcError>,
 }
 
 /// One `publishDiagnostics` as the reader parsed it: the URI of the document it is about and its raw
@@ -694,7 +695,7 @@ pub struct Polled {
 /// § The latency bound), which also frees them.
 pub struct Published {
     pub uri: String,
-    pub params: Value,
+    pub params: Opaque,
 }
 
 impl Published {
@@ -702,12 +703,16 @@ impl Published {
     fn take(msg: &mut Value) -> Option<Published> {
         let params = msg.get_mut("params").map(Value::take)?;
         let uri = params.get("uri").and_then(Value::as_str)?.to_owned();
-        Some(Published { uri, params })
+        Some(Published {
+            uri,
+            params: Opaque(params),
+        })
     }
 
     /// How many diagnostics the params carry (tests).
     pub fn count(&self) -> usize {
         self.params
+            .0
             .get("diagnostics")
             .and_then(Value::as_array)
             .map_or(0, Vec::len)
@@ -742,9 +747,9 @@ pub fn convert_diagnostics(
 /// One reply's step on the loop, as one scheduler slice runs it ([`LspClient::take_one`]): classify the
 /// message and take its `(id, result)` (#2252). For the `lsp_dispatch` bench only.
 #[doc(hidden)]
-pub fn dispatch_reply(mut msg: Value) -> Option<(i64, Value)> {
+pub fn dispatch_reply(mut msg: Value) -> Option<(i64, Opaque)> {
     match classify(&mut msg, 0) {
-        Incoming::Response(id, result) => Some((id, result)),
+        Incoming::Response(id, result) => Some((id, Opaque(result))),
         _ => None,
     }
 }
@@ -1514,47 +1519,48 @@ mod tests {
         let te = json!({"range": {"start": {"line":0,"character":0}, "end": {"line":0,"character":1}}, "newText": "X"});
 
         // hover
-        assert!(parse_hover(&result_of(2, json!({"contents": "T"}))).is_some());
+        assert!(parse_hover(&result_of(2, json!({"contents": "T"})).into()).is_some());
         // definition (single Location)
         assert_eq!(
-            parse_definition(&result_of(3, loc("file:///d.rs"))),
+            parse_definition(&result_of(3, loc("file:///d.rs")).into()),
             Some(("file:///d.rs".into(), 0, 0))
         );
         // references (Location[])
         assert_eq!(
-            parse_locations(&result_of(
-                4,
-                json!([loc("file:///a.rs"), loc("file:///b.rs")])
-            ))
+            parse_locations(
+                &result_of(4, json!([loc("file:///a.rs"), loc("file:///b.rs")])).into()
+            )
             .len(),
             2
         );
         // completion (CompletionList)
         assert_eq!(
-            parse_completion(result_of(5, json!({"items": [{"label": "foo"}]}))).len(),
+            parse_completion(result_of(5, json!({"items": [{"label": "foo"}]})).into()).len(),
             1
         );
         // formatting (TextEdit[])
         assert_eq!(
-            parse_text_edits(&result_of(6, json!([te.clone()]))).len(),
+            parse_text_edits(&result_of(6, json!([te.clone()])).into()).len(),
             1
         );
         // rename (WorkspaceEdit, changes form)
         assert_eq!(
-            parse_workspace_edit(&result_of(
-                7,
-                json!({"changes": {"file:///a.rs": [te.clone()]}})
-            ))
+            parse_workspace_edit(
+                &result_of(7, json!({"changes": {"file:///a.rs": [te.clone()]}})).into()
+            )
             .unwrap()
             .len(),
             1
         );
         // code actions (edit-bearing CodeAction[])
         assert_eq!(
-            parse_code_actions(&result_of(
-                8,
-                json!([{"title": "Fix", "edit": {"changes": {"file:///a.rs": [te]}}}])
-            ))
+            parse_code_actions(
+                &result_of(
+                    8,
+                    json!([{"title": "Fix", "edit": {"changes": {"file:///a.rs": [te]}}}])
+                )
+                .into()
+            )
             .len(),
             1
         );
@@ -1572,7 +1578,6 @@ mod tests {
             parse_completion, parse_hover, parse_locations, parse_text_edits, parse_workspace_edit,
             position_params, references_params, rename_params,
         };
-        use serde_json::Value;
         use std::process::Command as PCommand;
         use std::time::{Duration, Instant};
 
@@ -1689,7 +1694,7 @@ mod tests {
             if got_diag && !got_actions && last_action.elapsed() > Duration::from_secs(2) {
                 action_id = client.request(
                     "textDocument/codeAction",
-                    code_action_params(&file_uri, 1, 4, Value::Array(Vec::new())),
+                    code_action_params(&file_uri, 1, 4, &[]),
                 );
                 last_action = Instant::now();
             }

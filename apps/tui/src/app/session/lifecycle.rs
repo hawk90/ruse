@@ -152,8 +152,12 @@ mod tests {
             "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 2}},
             "message": "b"
         }]});
-        s.lsp
-            .submit_publishes(&mut s.ed.ws, vec![(id, params)], Vec::new(), &mut s.sched);
+        s.lsp.submit_publishes(
+            &mut s.ed.ws,
+            vec![(id, params.into())],
+            Vec::new(),
+            &mut s.sched,
+        );
         let docs: Vec<DocumentId> = s.sched.tasks().running().map(|t| t.doc).collect();
         assert_eq!(docs, [keep, id], "the conversion is a task of its buffer");
         s.assert_no_retired_ids();

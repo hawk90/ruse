@@ -16,7 +16,6 @@ use ruse_core::{
     BytePos, DocumentId, ExCmd, ExOutcome, Freshness, FreshnessCounts, Lag, Latest, Revision,
     Stamped, TransactionOrigin, Verdict, ViewId, Workspace,
 };
-use serde_json::Value;
 
 use crate::app::dispatch::Files;
 use crate::app::messages::Status;
@@ -262,7 +261,7 @@ struct GotoJump {
 struct ServerEdit {
     /// The server it came from (its reply goes back there).
     key: String,
-    reply_id: Value,
+    reply_id: lsp::Opaque,
     edit: Vec<lsp::protocol::FileEdit>,
     /// The versions of its documents the server had when the command it answers was sent: `Some` when a
     /// command the user ran had its window open on that server when the edit arrived (#1937, #2249).
@@ -868,7 +867,7 @@ impl LspCoordinator {
         &mut self,
         key: &str,
         method: &str,
-        params: Value,
+        params: lsp::Opaque,
         kind: LspKind,
         doc: DocumentId,
     ) -> Option<i64> {
@@ -882,7 +881,7 @@ impl LspCoordinator {
         &mut self,
         key: &str,
         method: &str,
-        params: Value,
+        params: lsp::Opaque,
         kind: LspKind,
         doc: DocumentId,
         base: Revision,
@@ -1144,7 +1143,7 @@ mod tests {
     use crate::input::Ex;
     use crossterm::event::{KeyCode, KeyEvent};
     use ruse_core::Mode;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     /// #1936: a rename whose edits name files that are not local (another host, an authority that only
     /// starts with `localhost`, another scheme, a bare path) opens and edits no buffer; the edit to a local
@@ -1308,7 +1307,7 @@ mod tests {
             }
         );
         let reply = server_edit_reply(Ok(&done));
-        assert_eq!(reply["applied"], json!(false), "{reply}");
+        assert_eq!(reply["applied"], json!(false), "{reply:?}");
         assert_eq!(
             reply["failureReason"],
             json!(
@@ -1356,7 +1355,7 @@ mod tests {
 
         c.pending_server_edits.push(ServerEdit {
             key: "fake".into(),
-            reply_id: json!(1),
+            reply_id: json!(1).into(),
             edit: edit.clone(),
             sent: Some(Vec::new()),
         });
@@ -1399,7 +1398,7 @@ mod tests {
             snippet: false,
             documentation: None,
             additional: Vec::new(),
-            raw: serde_json::json!({"label": label}),
+            raw: serde_json::json!({"label": label}).into(),
             resolved: false,
         }
     }
@@ -1427,19 +1426,33 @@ mod tests {
         let mut c = LspCoordinator::new(std::path::PathBuf::from("/"), true);
         c.completion_req = Some(9);
         c.completion_doc = ins;
-        c.ingest_completion(1, Freshness::Current, result.clone(), cur, bytes, ins);
+        c.ingest_completion(
+            1,
+            Freshness::Current,
+            result.clone().into(),
+            cur,
+            bytes,
+            ins,
+        );
         assert!(c.completion.is_none(), "wrong id → discarded");
 
         // STALE by revision: the buffer moved on since the request → discarded.
         c.completion_req = Some(1);
         c.completion_doc = ins;
-        c.ingest_completion(1, Freshness::Behind, result.clone(), cur, bytes, ins);
+        c.ingest_completion(1, Freshness::Behind, result.clone().into(), cur, bytes, ins);
         assert!(c.completion.is_none(), "req_rev != current → discarded");
 
         // FRESH: latest id + matching revision → open, filtered to the "wi" prefix (width/window/wibble).
         c.completion_req = Some(1);
         c.completion_doc = ins;
-        c.ingest_completion(1, Freshness::Current, result.clone(), cur, bytes, ins);
+        c.ingest_completion(
+            1,
+            Freshness::Current,
+            result.clone().into(),
+            cur,
+            bytes,
+            ins,
+        );
         let m = c.completion.as_ref().expect("fresh response opens the pum");
         assert_eq!(m.items.len(), 3);
 
@@ -1447,7 +1460,14 @@ mod tests {
         c.completion = Some(menu(&["width", "window", "wibble"], 1)); // "window" selected
         c.completion_req = Some(2);
         c.completion_doc = ins;
-        c.ingest_completion(2, Freshness::Current, result.clone(), cur, bytes, ins);
+        c.ingest_completion(
+            2,
+            Freshness::Current,
+            result.clone().into(),
+            cur,
+            bytes,
+            ins,
+        );
         let m = c.completion.as_ref().unwrap();
         assert_eq!(
             m.items[m.selected].label, "window",
@@ -1458,7 +1478,7 @@ mod tests {
         c.completion = None;
         c.completion_req = Some(3);
         c.completion_doc = ins;
-        c.ingest_completion(3, Freshness::Current, result.clone(), 1, b" ", ins);
+        c.ingest_completion(3, Freshness::Current, result.clone().into(), 1, b" ", ins);
         assert!(
             c.completion.is_none(),
             "empty prefix at the trigger → closed"
@@ -1472,7 +1492,7 @@ mod tests {
         c.completion = Some(menu(&["width"], 0));
         c.completion_req = Some(4);
         c.completion_doc = ins;
-        c.ingest_completion(4, Freshness::Current, result.clone(), 1, b" ", ins);
+        c.ingest_completion(4, Freshness::Current, result.clone().into(), 1, b" ", ins);
         assert_eq!(c.completion.as_ref().map(|m| m.items.len()), Some(3));
     }
 
@@ -1508,7 +1528,7 @@ mod tests {
         c.ingest_completion(
             1,
             Freshness::Current,
-            result.clone(),
+            result.clone().into(),
             2,
             bytes,
             LspCoordinator::insert_doc(&ws),
@@ -1527,7 +1547,7 @@ mod tests {
         c.ingest_completion(
             1,
             Freshness::Current,
-            result.clone(),
+            result.clone().into(),
             2,
             bytes,
             LspCoordinator::insert_doc(&ws),
@@ -1542,7 +1562,7 @@ mod tests {
         c.ingest_completion(
             1,
             Freshness::Current,
-            result.clone(),
+            result.clone().into(),
             2,
             bytes,
             LspCoordinator::insert_doc(&ws),
@@ -1564,7 +1584,7 @@ mod tests {
         c.ingest_completion(
             1,
             Freshness::Current,
-            result.clone(),
+            result.clone().into(),
             2,
             bytes,
             LspCoordinator::insert_doc(&ws),
@@ -1588,7 +1608,7 @@ mod tests {
         c.ingest_completion(
             1,
             Freshness::Current,
-            result.clone(),
+            result.clone().into(),
             text.len(),
             text.as_bytes(),
             ins,
@@ -1671,7 +1691,7 @@ mod tests {
             c.ingest_completion(
                 rid,
                 Freshness::Current,
-                result.clone(),
+                result.clone().into(),
                 cur,
                 snap.bytes(),
                 ins,
@@ -1860,17 +1880,17 @@ mod tests {
         let detail0 = |c: &LspCoordinator| c.completion.as_ref().unwrap().items[0].detail.clone();
 
         c.resolve_req = Some(9); // stale id
-        c.ingest_resolve(1, Freshness::Current, 0, &resolved);
+        c.ingest_resolve(1, Freshness::Current, 0, &resolved.clone().into());
         assert_eq!(detail0(&c), None);
 
         c.resolve_req = Some(1);
-        c.ingest_resolve(1, Freshness::Behind, 0, &resolved); // stale revision
+        c.ingest_resolve(1, Freshness::Behind, 0, &resolved.clone().into()); // stale revision
         assert_eq!(detail0(&c), None);
 
-        c.ingest_resolve(1, Freshness::Current, 99, &resolved); // bad index → no panic, no change
+        c.ingest_resolve(1, Freshness::Current, 99, &resolved.clone().into()); // bad index → no panic, no change
         assert_eq!(detail0(&c), None);
 
-        c.ingest_resolve(1, Freshness::Current, 0, &resolved); // fresh + valid → merged
+        c.ingest_resolve(1, Freshness::Current, 0, &resolved.clone().into()); // fresh + valid → merged
         assert_eq!(detail0(&c).as_deref(), Some("struct HashMap"));
         assert!(c.completion.as_ref().unwrap().items[0].resolved);
     }
@@ -2287,7 +2307,7 @@ mod tests {
         let action = lsp::protocol::CodeAction {
             title: "Create module".into(),
             edit: Vec::new(),
-            command: Some(("create.it".into(), Vec::new())),
+            command: Some(("create.it".into(), json!([]).into())),
             file_ops: true,
         };
         let mut status = Status::default();
@@ -2328,7 +2348,7 @@ mod tests {
         ]});
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
         let polled = crate::lsp::client::Polled {
-            apply_edits: vec![(json!("s1"), json!({ "edit": ops.clone() }))],
+            apply_edits: vec![(json!("s1").into(), json!({ "edit": ops.clone() }).into())],
             ..Default::default()
         };
         let mut status = Status::default();
@@ -2359,7 +2379,7 @@ mod tests {
             },
         );
         let polled = crate::lsp::client::Polled {
-            responses: vec![(5, ops)],
+            responses: vec![(5, ops.into())],
             ..Default::default()
         };
         let mut status = Status::default();
@@ -2402,7 +2422,7 @@ mod tests {
         let command = Some(Vec::new());
         let server_edit = |edit, sent| ServerEdit {
             key: "fake".into(),
-            reply_id: json!(1),
+            reply_id: json!(1).into(),
             edit,
             sent,
         };
@@ -2496,7 +2516,7 @@ mod tests {
     fn an_edit_answers_the_user_only_while_its_command_is_pending() {
         let ws = Workspace::new(&b"let x = 1;\n"[..]);
         let focus = (ws.focused_buffer(), None);
-        let apply_edit = (json!("s1"), json!({"edit": {"changes": {}}}));
+        let apply_edit = (json!("s1").into(), json!({"edit": {"changes": {}}}).into());
         let solicited = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
@@ -2527,7 +2547,7 @@ mod tests {
         // The command's reply and the edit in one poll: the edit answers the user; the command retires.
         command_pending(&mut c);
         let polled = crate::lsp::client::Polled {
-            responses: vec![(99, Value::Null)],
+            responses: vec![(99, Value::Null.into())],
             apply_edits: vec![apply_edit.clone()],
             ..Default::default()
         };
@@ -2544,7 +2564,10 @@ mod tests {
         // An error reply retires the command too (and is reported); a later edit is unsolicited.
         command_pending(&mut c);
         let polled = crate::lsp::client::Polled {
-            errors: vec![(99, json!({"code": -32603, "message": "no such command"}))],
+            errors: vec![(
+                99,
+                json!({"code": -32603, "message": "no such command"}).into(),
+            )],
             apply_edits: vec![apply_edit.clone()],
             ..Default::default()
         };
@@ -2565,7 +2588,7 @@ mod tests {
         // Declined when applied.
         c.pending_server_edits.push(ServerEdit {
             key: "fake".into(),
-            reply_id: json!("s2"),
+            reply_id: json!("s2").into(),
             edit: Vec::new(),
             sent: None,
         });
@@ -2583,7 +2606,7 @@ mod tests {
         let ws = Workspace::new(&b"let x = 1;\n"[..]);
         let doc = ws.focused_buffer();
         let focus = (doc, None);
-        let apply_edit = (json!("s1"), json!({"edit": {"changes": {}}}));
+        let apply_edit = (json!("s1").into(), json!({"edit": {"changes": {}}}).into());
         let ingest = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
@@ -2639,7 +2662,7 @@ mod tests {
         assert!(!later, "after the deadline: unsolicited");
         c.pending_server_edits.push(ServerEdit {
             key: "fake".into(),
-            reply_id: json!("s2"),
+            reply_id: json!("s2").into(),
             edit: Vec::new(),
             sent: None,
         });
@@ -2649,12 +2672,12 @@ mod tests {
 
         // A late reply, then a late error reply: nothing pending, nothing reported, nothing ends twice.
         let polled = crate::lsp::client::Polled {
-            responses: vec![(7, Value::Null)],
+            responses: vec![(7, Value::Null.into())],
             ..Default::default()
         };
         assert_eq!(ingest(&mut c, polled).text(), "");
         let polled = crate::lsp::client::Polled {
-            errors: vec![(7, json!({"code": -32603, "message": "too late"}))],
+            errors: vec![(7, json!({"code": -32603, "message": "too late"}).into())],
             ..Default::default()
         };
         assert_eq!(ingest(&mut c, polled).text(), "", "no `command failed`");
@@ -2696,7 +2719,7 @@ mod tests {
             c.send(
                 "rust-analyzer",
                 "workspace/executeCommand",
-                json!({}),
+                json!({}).into(),
                 LspKind::ExecuteCommand,
                 doc,
             )
@@ -2763,12 +2786,12 @@ mod tests {
             status
         };
         let replied = |rid| crate::lsp::client::Polled {
-            responses: vec![(rid, Value::Null)],
+            responses: vec![(rid, Value::Null.into())],
             ..Default::default()
         };
         let solicited = |c: &mut LspCoordinator| {
             let polled = crate::lsp::client::Polled {
-                apply_edits: vec![(json!("s"), json!({"edit": {"changes": {}}}))],
+                apply_edits: vec![(json!("s").into(), json!({"edit": {"changes": {}}}).into())],
                 ..Default::default()
             };
             poll(c, polled);
@@ -2801,7 +2824,10 @@ mod tests {
         // An error reply closes the window: a later edit is unsolicited.
         pend(&mut c, &ws, 9, LspKind::ExecuteCommand, doc);
         let polled = crate::lsp::client::Polled {
-            errors: vec![(9, json!({"code": -32603, "message": "no such command"}))],
+            errors: vec![(
+                9,
+                json!({"code": -32603, "message": "no such command"}).into(),
+            )],
             ..Default::default()
         };
         assert!(poll(&mut c, polled).text().contains("command failed"));
@@ -2857,19 +2883,19 @@ mod tests {
         };
         // A's reply, then B's edit, in one pass.
         let polled = crate::lsp::client::Polled {
-            responses: vec![(1, Value::Null)],
+            responses: vec![(1, Value::Null.into())],
             ..Default::default()
         };
         poll(&mut c, polled);
         let polled = crate::lsp::client::Polled {
-            apply_edits: vec![(json!("s"), json!({"edit": {"changes": {}}}))],
+            apply_edits: vec![(json!("s").into(), json!({"edit": {"changes": {}}}).into())],
             ..Default::default()
         };
         poll(&mut c, polled);
         let se = c.pending_server_edits.pop().expect("stashed");
         assert_eq!(se.sent, Some(vec![(path.clone(), 2)]), "B's versions");
         let polled = crate::lsp::client::Polled {
-            responses: vec![(2, Value::Null)],
+            responses: vec![(2, Value::Null.into())],
             ..Default::default()
         };
         poll(&mut c, polled);
@@ -2904,7 +2930,7 @@ mod tests {
         pass(&mut c, &mut ws, &mut sched, &mut status);
         assert!(c.solicits.is_empty(), "the retire closed the window");
         let polled = crate::lsp::client::Polled {
-            apply_edits: vec![(json!("s"), json!({"edit": {"changes": {}}}))],
+            apply_edits: vec![(json!("s").into(), json!({"edit": {"changes": {}}}).into())],
             ..Default::default()
         };
         let mut drained = sync_poll::Drained::default();
@@ -2963,7 +2989,7 @@ mod tests {
 
         let server_edit = |edit| ServerEdit {
             key: key.into(),
-            reply_id: json!(1),
+            reply_id: json!(1).into(),
             edit,
             sent: Some(sent.clone()),
         };
@@ -3075,7 +3101,7 @@ mod tests {
         let command = c.send(
             key,
             "workspace/executeCommand",
-            json!({}),
+            json!({}).into(),
             LspKind::ExecuteCommand,
             doc,
         );
@@ -3236,7 +3262,7 @@ mod tests {
         let mut status = Status::default();
         let mut drained = sync_poll::Drained::default();
         let polled = crate::lsp::client::Polled {
-            responses: vec![(rid, result.clone())],
+            responses: vec![(rid, result.clone().into())],
             ..Default::default()
         };
         let focus = (ws.focused_buffer(), None);
@@ -3364,11 +3390,16 @@ mod tests {
         c.completion_req = Some(1);
         c.completion_doc = Some(a);
         let items = json!({"items": [{"label": "width"}]});
-        c.ingest_completion(1, Freshness::Gone, items.clone(), 2, b"wi", Some(a));
+        c.ingest_completion(1, Freshness::Gone, items.clone().into(), 2, b"wi", Some(a));
         assert!(c.completion.is_none());
         c.completion = Some(menu(&["HashMap"], 0));
         c.resolve_req = Some(2);
-        c.ingest_resolve(2, Freshness::Gone, 0, &json!({"detail": "struct HashMap"}));
+        c.ingest_resolve(
+            2,
+            Freshness::Gone,
+            0,
+            &json!({"detail": "struct HashMap"}).into(),
+        );
         assert_eq!(c.completion.as_ref().unwrap().items[0].detail, None);
         for consumer in ["lsp.formatting", "lsp.rename", "lsp.code_action"] {
             assert_eq!(tally(&c, consumer), (0, 0, 1), "{consumer}");
@@ -3577,7 +3608,7 @@ mod tests {
         let rid = c.send(
             "rust-analyzer",
             "textDocument/hover",
-            json!({}),
+            json!({}).into(),
             LspKind::Hover,
             doc,
         );
@@ -3608,7 +3639,7 @@ mod tests {
         c.send(
             "rust-analyzer",
             "textDocument/definition",
-            json!({}),
+            json!({}).into(),
             LspKind::Goto {
                 view: ws.focused_view(),
                 cursor: ws.focused().view.cursor(),
@@ -3739,11 +3770,17 @@ mod tests {
             ws.focused().doc.revision(),
         );
         let key = "rust-analyzer";
-        let hover = c.send(key, "textDocument/hover", json!({}), LspKind::Hover, doc);
+        let hover = c.send(
+            key,
+            "textDocument/hover",
+            json!({}).into(),
+            LspKind::Hover,
+            doc,
+        );
         let command = c.send(
             key,
             "workspace/executeCommand",
-            json!({}),
+            json!({}).into(),
             LspKind::ExecuteCommand,
             doc,
         );
@@ -3780,7 +3817,13 @@ mod tests {
         );
 
         // A request to the dead server is not sent: no task, no pending entry.
-        let hover = c.send(key, "textDocument/hover", json!({}), LspKind::Hover, doc);
+        let hover = c.send(
+            key,
+            "textDocument/hover",
+            json!({}).into(),
+            LspKind::Hover,
+            doc,
+        );
         assert_eq!(hover, None);
         pass(&mut c, &mut ws, &mut sched, &mut status);
         assert_eq!(c.tasks().running().count(), 0);
@@ -3818,7 +3861,13 @@ mod tests {
             ws.focused().doc.revision(),
         );
         let key = "rust-analyzer";
-        let hover = c.send(key, "textDocument/hover", json!({}), LspKind::Hover, doc);
+        let hover = c.send(
+            key,
+            "textDocument/hover",
+            json!({}).into(),
+            LspKind::Hover,
+            doc,
+        );
         assert_eq!(hover, Some(2));
         std::fs::write(&go, b"").unwrap();
         let mut status = Status::default();
@@ -3849,7 +3898,13 @@ mod tests {
         let rev = ws.focused().doc.revision();
         fake_server(&mut c, &mut sched, &script, doc, rev);
         let key = "rust-analyzer";
-        let hover = c.send(key, "textDocument/hover", json!({}), LspKind::Hover, doc);
+        let hover = c.send(
+            key,
+            "textDocument/hover",
+            json!({}).into(),
+            LspKind::Hover,
+            doc,
+        );
         assert_eq!(hover, Some(2));
         assert_eq!(
             c.wake_ms(Instant::now()),
@@ -3914,7 +3969,7 @@ mod tests {
             .send(
                 key,
                 "textDocument/references",
-                json!({"pad": pad}),
+                json!({"pad": pad}).into(),
                 LspKind::References,
                 doc,
             )
@@ -4057,7 +4112,7 @@ mod tests {
         let action = lsp::protocol::CodeAction {
             title: "Fix".into(),
             edit: comment(),
-            command: Some(("fix.it".into(), Vec::new())),
+            command: Some(("fix.it".into(), json!([]).into())),
             file_ops: false,
         };
         let mut status = Status::default();
@@ -4097,7 +4152,7 @@ mod tests {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
             let polled = crate::lsp::client::Polled {
-                errors: vec![(rid, error)],
+                errors: vec![(rid, error.into())],
                 ..Default::default()
             };
             c.ingest(&ws, "fake", polled, (doc, None), &mut status, &mut drained);

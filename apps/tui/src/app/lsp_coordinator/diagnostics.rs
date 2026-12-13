@@ -42,10 +42,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ruse_core::{DocumentId, DocumentSnapshot, Freshness, Revision, Stamped, Verdict, Workspace};
-use serde_json::Value;
 
 use super::LspCoordinator;
-use crate::lsp::protocol::Converted;
+use crate::lsp::{self, protocol::Converted};
 use crate::sched::{Completion, Output, Scheduler, TaskId, TaskKind};
 
 /// The consumer's name in the freshness counters and the log.
@@ -60,7 +59,7 @@ const LOOP_REMAP_BYTES: usize = 1 << 20;
 
 /// What a conversion job starts from: a publish's raw params, or a conversion to map again.
 pub(super) enum DiagInput {
-    Raw(Value),
+    Raw(lsp::Opaque),
     Mapped(Converted),
 }
 
@@ -138,12 +137,12 @@ impl LspCoordinator {
     pub(crate) fn submit_publishes(
         &mut self,
         ws: &mut Workspace,
-        publishes: Vec<(DocumentId, Value)>,
-        mut discard: Vec<Value>,
+        publishes: Vec<(DocumentId, lsp::Opaque)>,
+        mut discard: Vec<lsp::Opaque>,
         sched: &mut Scheduler,
     ) {
         // The newest publish per buffer, in the order the buffers were first named.
-        let mut newest: Vec<(DocumentId, Value)> = Vec::new();
+        let mut newest: Vec<(DocumentId, lsp::Opaque)> = Vec::new();
         let mut at: HashMap<DocumentId, usize> = HashMap::new();
         for (id, params) in publishes {
             match at.get(&id) {
@@ -190,7 +189,7 @@ impl LspCoordinator {
         snap: DocumentSnapshot,
         number: Option<u64>,
         input: Option<DiagInput>,
-        discard: Vec<Value>,
+        discard: Vec<lsp::Opaque>,
         sched: &mut Scheduler,
     ) {
         let (doc, base) = (snap.id(), snap.revision());
@@ -371,7 +370,7 @@ mod tests {
     use std::path::PathBuf;
 
     use ruse_core::{BytePos, TransactionOrigin};
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     use super::*;
     use crate::sched::Mode;
@@ -399,7 +398,7 @@ mod tests {
     /// Take publishes in for the focused buffer, as one pass's `end_pass` does.
     fn pass(c: &mut LspCoordinator, ws: &mut Workspace, sched: &mut Scheduler, p: Vec<Value>) {
         let id = ws.focused_buffer();
-        let p = p.into_iter().map(|v| (id, v)).collect();
+        let p = p.into_iter().map(|v| (id, v.into())).collect();
         c.submit_publishes(ws, p, Vec::new(), sched);
     }
 
@@ -583,7 +582,10 @@ mod tests {
                 .map(|d| (d.start, d.end, d.message.to_string()))
                 .collect()
         };
-        let publishes = vec![(a, publish(&[(1, "a")])), (b, publish(&[(1, "b")]))];
+        let publishes = vec![
+            (a, publish(&[(1, "a")]).into()),
+            (b, publish(&[(1, "b")]).into()),
+        ];
         c.submit_publishes(&mut ws, publishes, Vec::new(), &mut s);
         type_both(&mut ws);
         drain_all(&mut c, &mut ws, &mut s, LOOP_REMAP_BYTES);
@@ -863,7 +865,7 @@ mod tests {
         }
         let published = |uri: &str| Published {
             uri: uri.to_string(),
-            params: publish(&[(1, "y")]),
+            params: publish(&[(1, "y")]).into(),
         };
         let polled = Polled {
             diagnostics: vec![published("file:///w/b.rs"), published("file:///w/c.rs")],
