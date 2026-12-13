@@ -2246,3 +2246,37 @@ related:
   the same scope, finds clearly more real duplicates.
 - Refs: D-034, D-076, #921, #924, #2400, #2401, #2411, [development-model.md](../docs/operations/development-model.md),
   [review-axes.md](../docs/operations/review-axes.md).
+
+## D-090 — LSP resource operations: the whole edit is checked first, then applied in order; destructive changes ask · open
+- **Context:** #2365, [RFC-0048](../docs/rfc/proposed/RFC-0048-lsp-resource-operations.md). A `WorkspaceEdit`
+  with a create, rename or delete entry is declined whole (#1014) and `resourceOperations` is not advertised.
+  Measured against rust-analyzer 1.99.0: without it, renaming a module and the "Create module" fix fail with
+  JSON-RPC -32803. nvim v0.13.0 applies the three in order with no root check, no prompt and no rollback; it
+  empties an existing file on a create with no option, writes unsaved text on a rename (`:saveas!`) and
+  force-wipes a modified buffer on a delete. Eglot (emacs-31.1) asks once for any edit with a file operation by
+  default, aborts on the first error and checks no root.
+- **Decision (proposed):**
+  - Applied only for an edit that answers a command the user ran (a rename reply, a picked code action, a
+    solicited `applyEdit`); an unsolicited one stays declined.
+  - **Preflight, whole edit:** every change is checked in order against a virtual view of the file system
+    (the disk plus what earlier changes create, move or remove): a local URI; a canonical location (the
+    nearest existing ancestor's canonical path plus plain names) strictly inside the working directory or a
+    trusted root and never a root or its ancestor; outside the protected library set (RFC-0045 R3); no
+    symbolic-link endpoint; the option semantics of RFC-0048 R3 (an existing target with no option declines;
+    `ignoreIfExists` is a no-op); no modified buffer deleted or overwritten. Any failure declines the whole
+    edit, text included, with `lsp.edit_refused` and `applied: false`.
+  - **Execution:** in order; stops at the first I/O failure with earlier changes kept and reported by index
+    (new code `lsp.file_op_failed`); no rollback, no copy fallback for `EXDEV`.
+  - **Open buffers:** a renamed file's buffers are re-pointed (same document, views, undo, modified flag; the
+    journal and the disk-seen record follow) and never written; a deleted or overwritten file's clean buffer
+    is wiped. `u` undoes text changes only; file operations are not transactions.
+  - **Confirmation:** none for a create or a rename; one `y/n` per edit for a delete or an overwrite.
+  - **Capabilities:** each kind is advertised by the slice that applies it (create, then rename, then
+    delete); `failureHandling` stays absent.
+  - **Remote:** not applicable until remote LSP (F-017); then the agent runs the changes and the planner.
+- **Reason:** unblocks the measured rust-analyzer features without giving up the root check (#1937), the
+  protected set (#2329) or unsaved text; a whole-edit decline never leaves the server's intended state half
+  applied for a failure that can be known in advance.
+- **Re-evaluate if:** a server needs a symbolic-link endpoint; `EXDEV` failures are reported; persistent undo
+  (#639) lands (its files must follow a rename); remote LSP lands; users ask to undo file operations.
+- Refs: D-058, D-080, D-082, D-086, #1014, #1927, #1936, #1937, #2256, #2329, #2365.

@@ -733,7 +733,8 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   as a malformed command (the server validates the name either way). nvim's `input()` blocks, so in
   `:rn|w` the `:w` runs after the answer; ruse's prompt does not block the `:` line, so the rest of the line
   (`|w`) runs before the prompt is answered. Resource operations in a rename (create,
-  rename, delete a file) are still declined whole (#1014): applying them is not designed yet (#2365).
+  rename, delete a file) are still declined whole (#1014): applying them is proposed in
+  [RFC-0048](../rfc/proposed/RFC-0048-lsp-resource-operations.md) (D-090, #2365).
 - **Slice 5 (landed):** completion — the first **floating** overlay (a cursor-anchored popup menu / pum, vs
   the bottom-panel overlays). In Vim/Native **Insert** mode `<C-x><C-o>` (authentic Vim omni; a frontend
   two-key prefix `pending_omni`, gated to non-Emacs) requests `textDocument/completion`; `parse_completion`
@@ -1023,7 +1024,8 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   a docs side-panel; signature help; trigger-character auto-popup; resource-op renames (applying a
   `WorkspaceEdit`'s create/rename/delete file operations; it needs a design first: the trust boundary for
   each path, nvim's `overwrite`/`ignoreIfExists`/`recursive`/`ignoreIfNotExists` semantics and the open
-  buffers of a renamed or deleted file, #2365); `<C-o>`
+  buffers of a renamed or deleted file, #2365; proposed in
+  [RFC-0048](../rfc/proposed/RFC-0048-lsp-resource-operations.md), D-090); `<C-o>`
   back across files after a cross-file goto (jumplist entries that name a buffer, #946); picker jumps
   (references, lines, diagnostics, marks, positions) that push the jumplist as a goto does (#2322); merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` ([RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085: slice 1 shipped, #1020; next the core's change hint, #2307, and `utf-8` position negotiation, #2308); remote (C-AGENT); `C-SCHEDULER`.
 
