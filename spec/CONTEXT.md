@@ -155,6 +155,8 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
   running server only; #2329).
 - Language servers are supervised per kind: a crash (#773's rule, an `initialize` error, or EOF with no exit) restarts the kind on the next pass, then after 1 s, 5 s and 15 s; the fifth crash fails it, the count decaying by one per 3 minutes Ready; a clean exit stops it until a file of its kind is loaded; `:lsp restart [key]` (Emacs: `M-x eglot-reconnect`) re-enables. (D-087)
   Shipped: 1-3 (#963).
+- LSP resource operations (create, rename, delete) apply only for an edit answering a user command: the whole edit is checked first (trusted roots strictly, the protected set, option semantics, open buffers) and declined whole on any failure, then applied in order with a per-change re-check and no-follow syscalls, stopping at the first I/O failure; renamed buffers keep document, undo and journal; modified buffers are never deleted or overwritten; a delete or overwrite asks; each kind is advertised by its slice. (D-090)
+  Slices not yet shipped: all (1 parse and plan, 2 create, 3 rename, 4 delete; 5 remote with F-017).
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)

@@ -2247,15 +2247,15 @@ related:
 - Refs: D-034, D-076, #921, #924, #2400, #2401, #2411, [development-model.md](../docs/operations/development-model.md),
   [review-axes.md](../docs/operations/review-axes.md).
 
-## D-090 — LSP resource operations: the whole edit is checked first, then applied in order; destructive changes ask · open
-- **Context:** #2365, [RFC-0048](../docs/rfc/proposed/RFC-0048-lsp-resource-operations.md). A `WorkspaceEdit`
+## D-090 — LSP resource operations: the whole edit is checked first, then applied in order; destructive changes ask · decided
+- **Context:** #2365, [RFC-0048](../docs/rfc/accepted/RFC-0048-lsp-resource-operations.md). A `WorkspaceEdit`
   with a create, rename or delete entry is declined whole (#1014) and `resourceOperations` is not advertised.
   Measured against rust-analyzer 1.99.0: without it, renaming a module and the "Create module" fix fail with
   JSON-RPC -32803. nvim v0.13.0 applies the three in order with no root check, no prompt and no rollback; it
   empties an existing file on a create with no option, writes unsaved text on a rename (`:saveas!`) and
   force-wipes a modified buffer on a delete. Eglot (emacs-31.1) asks once for any edit with a file operation by
   default, aborts on the first error and checks no root.
-- **Decision (proposed):**
+- **Decision (accepted by the maintainer 2026-12-13, Q1-Q6 as recommended):**
   - Applied only for an edit that answers a command the user ran (a rename reply, a picked code action, a
     solicited `applyEdit`); an unsolicited one stays declined.
   - **Preflight, whole edit:** every change is checked in order against a virtual view of the file system
@@ -2279,7 +2279,11 @@ related:
     is wiped. `u` undoes text changes only; file operations are not transactions.
   - **Confirmation:** none for a create or a rename; one `y/n` per edit for a delete or an overwrite.
   - **Capabilities:** each kind is advertised by the slice that applies it (create, then rename, then
-    delete); `failureHandling` stays absent.
+    delete); `failureHandling` stays absent (unifying text-only edits under the preflight is a v0.2.16
+    follow-up).
+  - **Bounds:** a directory delete is refused past 10 000 entries (unmeasured default); `EXDEV` fails with a
+    report; no undo command for file operations; `workspace.fileOperations` and `didChangeWatchedFiles` are
+    out of scope.
   - **Remote:** not applicable until remote LSP (F-017); then the agent runs the changes and the planner.
 - **Reason:** unblocks the measured rust-analyzer features without giving up the root check (#1937), the
   protected set (#2329) or unsaved text; a whole-edit decline never leaves the server's intended state half

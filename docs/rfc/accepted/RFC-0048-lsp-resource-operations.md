@@ -12,7 +12,7 @@ summary: >
   deleted or overwritten; a delete or an overwrite asks once. Each kind is advertised only by the slice that
   applies it.
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../design/lsp.md
   - ../../design/persistence-and-recovery.md
@@ -26,10 +26,11 @@ related:
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
-- **Status:** proposed
+- **Status:** accepted 2026-12-13 by the maintainer, Q1-Q6 decided as recommended
+  ([§ Open questions](#open-questions)).
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-13
-- **Decision link:** [D-090](../../../spec/DECISIONS.md) (open)
+- **Decision link:** [D-090](../../../spec/DECISIONS.md) (decided)
 - **Issues:** #2365 (v0.2.15), split from #1019. Builds on #1014 (honest capabilities, the whole-edit
   decline), #1937 (user-action correlation and the root check), #1927 / #2256 (version checks), #2329
   (protected library locations, RFC-0045 R3), #2249 / #2010 (the edit window and its deadline).
@@ -240,7 +241,7 @@ Per path (create `uri`, rename `old` and `new`, delete `uri`):
    (`lsp/libraries.rs:137-141`), so `~/.cargo/registry/src/x/newdir/f.rs` would pass under a trusted `~`.
    Slice 1 fixes `holds` first. Today's two callers are not exposed: each also requires
    `trust::file_in_roots`, which fails closed on a missing parent (`workspace_edit.rs:281-282`;
-   `LspCoordinator::file_place` falls through to it, `lsp_coordinator.rs:703-708`), so the fail-open is latent,
+   `LspCoordinator::file_place` falls through to it, `lsp_coordinator/trust.rs:186-188`), so the fail-open is latent,
    not live.
 5. **Not a symbolic link:** when the final component exists and is a symbolic link, the change is refused. A
    rename or delete of a link moves or removes the link while a buffer opened through it is keyed by its
@@ -492,6 +493,8 @@ proposed until a user asks, because the root check and the prompt already bound 
 - Persistent undo (#639) lands: its files must follow a rename (R8).
 - Remote LSP (F-017) lands: R11's agent methods.
 - Users ask to undo file operations (Q5).
+- A real directory delete a server asks for exceeds `DIR_DELETE_CAP` (10 000 entries, unmeasured; Q3), or
+  the walk up to the cap is measured to stall the loop: measure it and move the cap.
 
 ## Slices
 
@@ -535,19 +538,24 @@ Levels as RFC-0047's table: U unit, H headless, P PTY, R release profile.
 
 ## Open questions
 
-1. **`failureHandling` and text-only edits.** Keep `failureHandling` absent and today's per-entry skip for
-   text-only edits (recommended: the behaviour change to #1937 is its own decision), or unify every edit under
-   the preflight and advertise `abort` as Eglot does? Recommendation: absent now; file a v0.2.16 issue to
-   judge unifying.
-2. **Prompt for create and rename.** None (recommended, nvim) or always (Eglot's default)?
-3. **`DIR_DELETE_CAP`.** 10 000 entries, refused above (unmeasured; recommended) or no cap, showing the count?
-4. **`EXDEV`.** Fail (recommended: a rename inside one workspace is rarely cross-device) or copy then delete?
-5. **Undo of file operations.** None (recommended) or an `:lsp undo` that reverses the last edit's file
-   changes where it still can?
-6. **`workspace.fileOperations`** (`willRenameFiles` / `didRenameFiles` for user-initiated renames) and
-   **`didChangeWatchedFiles`**: out of scope. Without the latter, a server with no file watcher does not learn of
-   changes to unopened files (Side effects). Recommendation: a separate issue, judged with RFC-0043's watcher.
+All six decided by the maintainer at acceptance (2026-12-13), each as recommended:
+
+1. **`failureHandling` and text-only edits: decided, unadvertised.** Text-only edits keep today's per-entry skip
+   (#1937). Unifying every edit under the preflight and advertising `abort` is its own decision: a follow-up
+   issue in v0.2.16 (filed by the lead).
+2. **Prompt for create and rename: decided, none** (nvim); only a delete or an overwrite asks (R6).
+3. **`DIR_DELETE_CAP`: decided, 10 000 entries,** refused above; an unmeasured default with a re-evaluation
+   trigger (§ Re-evaluation conditions).
+4. **`EXDEV`: decided, fails** with the I/O report of R4 (`lsp.file_op_failed`); no copy-then-delete.
+5. **Undo of file operations: decided, no command;** `u` undoes text changes only (R5).
+6. **`workspace.fileOperations` and `didChangeWatchedFiles`: decided, out of scope;** a separate issue when
+   one is wanted (judged with RFC-0043's watcher).
+
+### Follow-ups
+
+- v0.2.16: judge unifying text-only edits under the whole-edit preflight and advertising `failureHandling:
+  abort` (Q1).
 
 ## D-record draft
 
-See D-090 in `spec/DECISIONS.md` (open).
+See D-090 in `spec/DECISIONS.md` (decided).

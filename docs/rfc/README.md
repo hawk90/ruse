@@ -43,7 +43,6 @@ digest still lists as not yet shipped.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0048](proposed/RFC-0048-lsp-resource-operations.md) | LSP resource operations: create, rename and delete files from a workspace edit, checked whole first | D-090 | the maintainer's review; Q1-Q6; slices (parse and plan, create, rename, delete, remote) under #2365 | [lsp](../design/lsp.md) |
 
 RFC-0030/0031 and D-071/072 are reserved by unmerged drafts: RFC-0030 / D-071 (own tty input reader, #1118) and
 RFC-0031 / D-072 (colour depth and dumb terminals, #1011), on the local branches `rfc/1118-own-tty-input-reader` and
@@ -97,6 +96,7 @@ RFC-0031 / D-072 (colour depth and dumb terminals, #1011), on the local branches
 | [RFC-0045](accepted/RFC-0045-language-server-workspace-folders.md) | Language-server workspace folders: one server per kind, each opened file's project root added as a folder | D-086 | accepted 2026-12-13 by the maintainer, Q1-Q2 decided by the maintainer; slices 1 (#2006, rust-analyzer adds only) and 2 (#2329) in v0.2.14 | [lsp](../design/lsp.md) |
 | [RFC-0046](accepted/RFC-0046-language-server-supervision.md) | Language-server supervision: restart per kind with backoff, fail after five crashes, `:lsp restart` | D-087 | accepted 2026-12-13 by the maintainer, Q4 reversed (`M-x eglot-reconnect` in slice 3); amends D-040 for the LSP supervisor only and RFC-0045's restart order; slices 1-3 (#963) in v0.2.14 | [lsp](../design/lsp.md), [health-check](../design/health-check.md), [stability-and-observability](../design/stability-and-observability.md) |
 | [RFC-0047](accepted/RFC-0047-milestone-hygiene-pass.md) | Code hygiene in two layers: clean as you code per PR, and an end-of-milestone audit | D-089 | accepted 2026-12-13 by the maintainer, Q1 decided as recommended (hotspots: top 5 over three milestones); layer A adds no review step, CI job or agent run; slices: dupfind vendoring (#2400), the layer A axis, the driver, the first audit in v0.2.15, the patterns catalog | [development-model](../operations/development-model.md), [review-axes](../operations/review-axes.md) |
+| [RFC-0048](accepted/RFC-0048-lsp-resource-operations.md) | LSP resource operations: create, rename and delete files from a workspace edit, checked whole first | D-090 | accepted 2026-12-13 by the maintainer, Q1-Q6 decided as recommended (`failureHandling` unadvertised, unifying text-only edits a v0.2.16 follow-up; no prompt for create or rename; 10 000-entry delete cap; `EXDEV` fails; no undo command; `workspace.fileOperations` out of scope); slices: parse and plan, create, rename, delete, remote (with F-017) | [lsp](../design/lsp.md) |
 
 ## Rejected (do-not-relitigate)
 
