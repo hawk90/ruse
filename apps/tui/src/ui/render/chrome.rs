@@ -521,7 +521,7 @@ mod tests {
                 snippet: false,
                 documentation: None,
                 additional: Vec::new(),
-                raw: serde_json::Value::Null,
+                raw: serde_json::Value::Null.into(),
                 resolved: false,
             })
             .collect()

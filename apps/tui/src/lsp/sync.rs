@@ -26,7 +26,7 @@ pub enum SyncKind {
 
 impl SyncKind {
     /// The kind the `initialize` result's `capabilities` announce.
-    pub fn from_capabilities(caps: &Value) -> SyncKind {
+    pub(in crate::lsp) fn from_capabilities(caps: &Value) -> SyncKind {
         let sync = caps.get("textDocumentSync");
         let kind = sync.and_then(|s| {
             s.as_i64()

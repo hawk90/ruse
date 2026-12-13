@@ -75,7 +75,7 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
         c.send_at(
             KEY,
             "textDocument/completion",
-            json!({}),
+            json!({}).into(),
             LspKind::Completion,
             doc,
             rev,
@@ -85,13 +85,20 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
         view: ws.focused_view(),
         cursor: ws.focused().view.cursor(),
     };
-    let hover =
-        |c: &mut LspCoordinator| c.send(KEY, "textDocument/hover", json!({}), LspKind::Hover, doc);
+    let hover = |c: &mut LspCoordinator| {
+        c.send(
+            KEY,
+            "textDocument/hover",
+            json!({}).into(),
+            LspKind::Hover,
+            doc,
+        )
+    };
     let refs = |c: &mut LspCoordinator| {
         c.send(
             KEY,
             "textDocument/references",
-            json!({}),
+            json!({}).into(),
             LspKind::References,
             doc,
         )
@@ -103,7 +110,7 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
     assert_eq!(hover(&mut c), Some(4));
     assert_eq!(hover(&mut c), Some(5));
     assert_eq!(
-        c.send(KEY, "textDocument/definition", json!({}), goto, doc),
+        c.send(KEY, "textDocument/definition", json!({}).into(), goto, doc),
         Some(6)
     );
     assert_eq!(refs(&mut c), Some(7));
@@ -160,7 +167,7 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
     let command = c.send(
         KEY,
         "workspace/executeCommand",
-        json!({}),
+        json!({}).into(),
         LspKind::ExecuteCommand,
         doc,
     );
@@ -238,7 +245,7 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
         c.send_at(
             KEY,
             "completionItem/resolve",
-            json!({}),
+            json!({}).into(),
             LspKind::Resolve(idx),
             doc,
             rev,
@@ -250,11 +257,11 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
         ids
     };
     assert_eq!(
-        c.send(KEY, "textDocument/definition", json!({}), goto, doc),
+        c.send(KEY, "textDocument/definition", json!({}).into(), goto, doc),
         Some(2)
     );
     assert_eq!(
-        c.send(KEY, "textDocument/definition", json!({}), goto, doc),
+        c.send(KEY, "textDocument/definition", json!({}).into(), goto, doc),
         Some(3)
     );
     assert_eq!(resolve(&mut c, 0), Some(4));
@@ -263,7 +270,7 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
     let command = c.send(
         KEY,
         "workspace/executeCommand",
-        json!({}),
+        json!({}).into(),
         LspKind::ExecuteCommand,
         doc,
     );
@@ -295,7 +302,7 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
     let refs = c.send(
         KEY,
         "textDocument/references",
-        json!({}),
+        json!({}).into(),
         LspKind::References,
         doc,
     );

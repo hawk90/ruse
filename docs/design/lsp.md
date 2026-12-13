@@ -48,7 +48,16 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   `Content-Length` is an `InvalidData` framing error — the body's end is unknown, so the reader thread stops
   and logs `lsp.frame_error` rather than misreading later frames (#1929).
 - **`protocol.rs`** — the minimal serde types we consume/produce; `to_diags(bytes, params)` converts an LSP
-  `publishDiagnostics` into normalized byte-range diagnostics. Raw protocol never leaves `lsp/`.
+  `publishDiagnostics` into normalized byte-range diagnostics. Raw protocol never leaves `lsp/` (#1015): the
+  request params the coordinator sends are built here (`*_params`, `execute_command_params`,
+  `apply_edit_result`) and the replies it holds are parsed here (`parse_*`); what crosses `lsp/` unread (a
+  request's params, a reply's result, a server request's id, a completion item's original JSON sent back to
+  resolve, a code action's command arguments) is an `Opaque`, and an error reply is a typed `RpcError`. The
+  type boundary is held by visibility: `Opaque`'s field is `pub(in crate::lsp)`, and so is every `lsp/`
+  function that takes or returns a raw `Value` (the `lsp_dispatch` bench's two hidden entry points and the
+  fuzz harness's `codec::read_frame` excepted). `apps/tui/tests/lsp_raw_boundary.rs` is a name-based gate on
+  top: it fails when production code outside `lsp/` names `serde_json` (the remote agent's three files and
+  the trust store, which are not LSP, excepted file by file).
 - **`client.rs`** — `LspClient`: one server process; `spawn` (→ `None` if the binary is missing; the coordinator
   reports it once, `lsp.spawn_failed`, #773); the `initialize`→`initialized`→`didOpen` handshake (notifications before ready are
   queued); `take_one()` takes one message off the reader's lane (one scheduler slice) and `poll()` all of
@@ -524,7 +533,7 @@ edit, through `Workspace::apply_edits` as transactions with `TransactionOrigin::
 
 `K` (hover) and `<C-]>` (goto-definition) established the request-response infra every later feature reuses:
 `LspClient::request(method, params) -> id`; `poll()` returns a `Polled { diagnostics, responses: [(id,
-Value)] }`; the session keys a pending map by `(serverKey, id)` to dispatch each reply. `byte_to_lsp_pos`
+Opaque)] }`; the session keys a pending map by `(serverKey, id)` to dispatch each reply. `byte_to_lsp_pos`
 sends the cursor position; `parse_hover`/`parse_definition` normalize the cross-shape results. Hover renders in
 the bottom **overlay-rows panel** (dismissed on the next key); goto jumps the cursor (same file → move; other
 file → `open_file_into_buffer` then move), **deferred until after render** because opening a buffer mutates

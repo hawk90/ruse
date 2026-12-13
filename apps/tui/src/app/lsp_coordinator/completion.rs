@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruse_core::{BytePos, DocumentId, ExCmd, Freshness, Mode, Revision, Workspace};
-use serde_json::Value;
 
 use super::{apply_lsp_edits, LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{is_ctrl, Files};
@@ -144,7 +143,7 @@ impl LspCoordinator {
         &mut self,
         rid: i64,
         fresh: Freshness,
-        result: Value,
+        result: lsp::Opaque,
         cur: usize,
         snapshot: &[u8],
         insert_doc: Option<DocumentId>,
@@ -213,7 +212,7 @@ impl LspCoordinator {
         rid: i64,
         fresh: Freshness,
         idx: usize,
-        result: &Value,
+        result: &lsp::Opaque,
     ) {
         // Defensive: a superseded or dismissed resolve was cancelled and forgotten (#1021).
         if Some(rid) != self.resolve_req {
@@ -672,7 +671,7 @@ mod tests {
             c.completion_doc = Some(ws.focused_buffer());
             let ins = LspCoordinator::insert_doc(&ws);
             let (cur, bytes) = (text.len(), text.as_bytes());
-            c.ingest_completion(1, Freshness::Current, reply.clone(), cur, bytes, ins);
+            c.ingest_completion(1, Freshness::Current, reply.clone().into(), cur, bytes, ins);
             let shown = c.completion.as_ref().map_or(0, |m| m.items.len());
             assert_eq!(shown, if open { 2 } else { 0 }, "{text:?} {triggers:?}");
         }
@@ -681,7 +680,7 @@ mod tests {
     /// An open pum on one resolvable (`data`) item `Hash`, whose resolve `rid` is in flight.
     fn resolvable(c: &mut LspCoordinator, ws: &Workspace, rid: i64) {
         let mut item = lsp_item("Hash");
-        item.raw = json!({"label": "Hash", "data": 1});
+        item.raw = json!({"label": "Hash", "data": 1}).into();
         c.completion = Some(CompletionMenu {
             items: vec![item],
             selected: 0,
@@ -705,7 +704,7 @@ mod tests {
     }
 
     fn lsp_item(label: &str) -> crate::lsp::protocol::CompletionItem {
-        crate::lsp::protocol::parse_completion(json!([{ "label": label }]))
+        crate::lsp::protocol::parse_completion(json!([{ "label": label }]).into())
             .pop()
             .expect("one item")
     }
@@ -736,7 +735,7 @@ mod tests {
         let now = Instant::now();
         assert!(!c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
         c.pending.clear(); // the reply took the request off the pending map
-        c.ingest_resolve(7, Freshness::Current, 0, &import);
+        c.ingest_resolve(7, Freshness::Current, 0, &import.clone().into());
         assert!(c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
         assert_eq!(text(&ws), "use x::Hash;\nHash");
         assert_eq!(ws.focused().view.cursor().0, "use x::Hash;\nHash".len());
@@ -809,11 +808,11 @@ mod tests {
         c.pending_resolve = None;
         c.pending.clear();
         in_flight(&mut c, &ws, 8);
-        c.ingest_resolve(7, Freshness::Behind, 0, &import);
+        c.ingest_resolve(7, Freshness::Behind, 0, &import.clone().into());
         let now = Instant::now();
         assert!(!c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
         c.pending.clear();
-        c.ingest_resolve(8, Freshness::Current, 0, &import);
+        c.ingest_resolve(8, Freshness::Current, 0, &import.clone().into());
         assert!(c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
         assert_eq!(text(&ws), "use x::Hash;\nHash");
     }
@@ -834,7 +833,7 @@ mod tests {
         assert!(!c.refilter, "no refilter is sent while the accept waits");
         let ins = LspCoordinator::insert_doc(&ws);
         let other = json!({"items": [{"label": "Hat"}]});
-        c.ingest_completion(3, Freshness::Current, other, 2, b"Ha", ins);
+        c.ingest_completion(3, Freshness::Current, other.into(), 2, b"Ha", ins);
         let late = Instant::now() + Duration::from_secs(60);
         assert!(c.finish_held_accept(late, false, &mut ws, &mut status, &mut rec));
         assert_eq!(text(&ws), "Hash");

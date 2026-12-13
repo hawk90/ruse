@@ -466,7 +466,7 @@ impl Headless {
                 snippet: true,
                 documentation: None,
                 additional: Vec::new(),
-                raw: serde_json::json!({"label": label}),
+                raw: serde_json::json!({"label": label}).into(),
                 resolved: false,
             }]);
     }
@@ -901,8 +901,12 @@ mod tests {
             "severity": 1, "message": "bad"
         }]});
         let s = &mut h.s;
-        s.lsp
-            .submit_publishes(&mut s.ed.ws, vec![(doc, params)], Vec::new(), &mut s.sched);
+        s.lsp.submit_publishes(
+            &mut s.ed.ws,
+            vec![(doc, params.into())],
+            Vec::new(),
+            &mut s.sched,
+        );
         s.lsp.settle_diagnostics(&mut s.ed.ws, &mut s.sched);
         h.keys("ggOzero<Esc>:diagnostics<CR>");
         let screen = h.screen();

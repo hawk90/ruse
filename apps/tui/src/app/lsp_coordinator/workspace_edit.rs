@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use ruse_core::{BytePos, DocumentId, TransactionOrigin, Workspace};
-use serde_json::Value;
 
 use super::{apply_lsp_edits, LspCoordinator, Record};
 use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters};
@@ -194,15 +193,12 @@ pub(super) fn report_workspace_edit(verb: &str, done: &EditOutcome, status: &mut
 /// The reply to a server `workspace/applyEdit`: `Err(reason)` for one declined whole (unsolicited, or
 /// stale), else what applying it did. `applied` is true only when no entry was skipped; otherwise
 /// `failureReason` says why.
-pub(super) fn server_edit_reply(done: Result<&EditOutcome, &str>) -> Value {
+pub(super) fn server_edit_reply(done: Result<&EditOutcome, &str>) -> lsp::Opaque {
     let reason = match done {
         Err(reason) => Some(reason.to_string()),
         Ok(d) => d.failure_reason(),
     };
-    match reason {
-        None => serde_json::json!({ "applied": true }),
-        Some(r) => serde_json::json!({ "applied": false, "failureReason": r }),
-    }
+    lsp::protocol::apply_edit_result(reason.as_deref())
 }
 
 /// What a `WorkspaceEdit` may touch: the versions last sent per document (for the version check) and the

@@ -85,11 +85,17 @@ fn an_ended_client_leaves_no_lane_request_window_or_process() {
         doc,
         rev,
     );
-    let hover = c.send(RA, "textDocument/hover", json!({}), LspKind::Hover, doc);
+    let hover = c.send(
+        RA,
+        "textDocument/hover",
+        json!({}).into(),
+        LspKind::Hover,
+        doc,
+    );
     let command = c.send(
         RA,
         "workspace/executeCommand",
-        json!({}),
+        json!({}).into(),
         LspKind::ExecuteCommand,
         doc,
     );
@@ -679,8 +685,13 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     r.until("the publish was never stored", |r| {
         !r.c.diagnostics_for(a).is_empty()
     });
-    let hover =
-        r.c.send(RA, "textDocument/hover", json!({}), LspKind::Hover, a);
+    let hover = r.c.send(
+        RA,
+        "textDocument/hover",
+        json!({}).into(),
+        LspKind::Hover,
+        a,
+    );
     assert_eq!(hover, Some(2));
     let old = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
     r.touch("go");
@@ -719,13 +730,15 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
             "textDocument/didOpen"
         ]
     );
-    let announced: Vec<serde_json::Value> = sent[0]["params"]["workspaceFolders"]
+    let announced: Vec<&str> = sent[0]["params"]["workspaceFolders"]
         .as_array()
         .expect("folders")
-        .clone();
-    let want: Vec<serde_json::Value> = folders
         .iter()
-        .map(crate::lsp::roots::Folder::json)
+        .filter_map(|f| f["uri"].as_str())
+        .collect();
+    let want: Vec<String> = folders
+        .iter()
+        .map(|f| crate::lsp::path_to_uri(f.path()))
         .collect();
     assert_eq!(announced, want, "the old folder list");
     assert_eq!(
@@ -736,8 +749,13 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
         ],
         "the focused document first, each with its current text"
     );
-    let hover =
-        r.c.send(RA, "textDocument/hover", json!({}), LspKind::Hover, a);
+    let hover = r.c.send(
+        RA,
+        "textDocument/hover",
+        json!({}).into(),
+        LspKind::Hover,
+        a,
+    );
     assert_eq!(hover, Some(2), "the new client's ids start again");
     assert_eq!(r.c.pending.len(), 1);
     // The new server's reply to id 2 answers that hover: nothing fails.
@@ -985,8 +1003,13 @@ fn lsp_restart_replaces_a_live_server_quietly() {
     r.until("the first server never marked itself", |r| {
         r.cwd.join("first").exists()
     });
-    let hover =
-        r.c.send(RA, "textDocument/hover", json!({}), LspKind::Hover, a);
+    let hover = r.c.send(
+        RA,
+        "textDocument/hover",
+        json!({}).into(),
+        LspKind::Hover,
+        a,
+    );
     assert_eq!(hover, Some(2));
     let old = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
     let mut status = Status::default();
@@ -1114,8 +1137,8 @@ fn the_pass_that_settles_a_crash_drops_its_stashed_and_converting_publishes() {
     let snap = ws.focused().doc.snapshot();
     let mut pass = c.begin_pass(&ws, &files, &snap, Instant::now(), &mut status, &mut sched);
     assert!(pass.ended.iter().any(|(k, _)| k == RA), "settled this pass");
-    pass.drained.stash_publish(RA, doc, params.clone());
-    c.submit_publishes(&mut ws, vec![(doc, params)], Vec::new(), &mut sched);
+    pass.drained.stash_publish(RA, doc, params.clone().into());
+    c.submit_publishes(&mut ws, vec![(doc, params.into())], Vec::new(), &mut sched);
     assert_eq!(c.diag_jobs.in_flight(), 1, "one conversion on the pool");
     c.end_pass(&mut ws, &files, &snap, pass, &mut status, &mut sched);
     assert!(c.lsp.is_empty());
@@ -1172,7 +1195,7 @@ fn a_retired_servers_waiting_edits_are_dropped() {
     });
     r.c.pending_server_edits.push(super::super::ServerEdit {
         key: RA.to_string(),
-        reply_id: json!(7),
+        reply_id: json!(7).into(),
         edit: Vec::new(),
         sent: None,
     });

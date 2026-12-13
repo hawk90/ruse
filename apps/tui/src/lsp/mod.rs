@@ -18,6 +18,7 @@ pub(crate) mod writer;
 
 pub use client::LspClient;
 pub use model::{counts, Diag};
+pub use protocol::{Opaque, RpcError};
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
