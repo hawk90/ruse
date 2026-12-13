@@ -346,7 +346,12 @@ stores the result when it drains the completion queue, only while the buffer is 
 only if no newer publish for the buffer came meanwhile. A publish for a file that no buffer open to a server
 holds is freed on the worker too. The new set therefore paints on the worker's wake, one wake after the pass that read it (up to the
 33 ms tick on non-Unix targets and under `RUSE_SCHED=tick`), where the inline conversion painted it in the same
-frame. Each request in flight is a scheduler task record (id, method, document, base revision, cancel token),
+frame. Any other message's slice moves what it keeps (a reply's result or
+error, a server request's id and params) out of the message without a copy (#2252), and a completion reply
+is read into the menu's items by moving each item's JSON into its item. A completion reply is still read, and its
+filtered-out items freed, on the loop during the ingest: for a 10,000-item reply that is ~4 ms to read and
+~6 ms to free the items (`lsp_dispatch`, load 38-57), past the ~2 ms bound (moving both to the pool is #2353);
+before #2252 it was ~39 ms, ~15 ms of it in the slice. Each request in flight is a scheduler task record (id, method, document, base revision, cancel token),
 ended by its reply and cancelled when its buffer is wiped; `$/cancelRequest` comes with slice 4.
 `:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.

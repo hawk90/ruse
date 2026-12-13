@@ -1241,19 +1241,19 @@ mod tests {
         let mut c = LspCoordinator::new(std::path::PathBuf::from("/"), true);
         c.completion_req = Some(9);
         c.completion_doc = ins;
-        c.ingest_completion(1, Freshness::Current, &result, cur, bytes, ins);
+        c.ingest_completion(1, Freshness::Current, result.clone(), cur, bytes, ins);
         assert!(c.completion.is_none(), "wrong id → discarded");
 
         // STALE by revision: the buffer moved on since the request → discarded.
         c.completion_req = Some(1);
         c.completion_doc = ins;
-        c.ingest_completion(1, Freshness::Behind, &result, cur, bytes, ins);
+        c.ingest_completion(1, Freshness::Behind, result.clone(), cur, bytes, ins);
         assert!(c.completion.is_none(), "req_rev != current → discarded");
 
         // FRESH: latest id + matching revision → open, filtered to the "wi" prefix (width/window/wibble).
         c.completion_req = Some(1);
         c.completion_doc = ins;
-        c.ingest_completion(1, Freshness::Current, &result, cur, bytes, ins);
+        c.ingest_completion(1, Freshness::Current, result.clone(), cur, bytes, ins);
         let m = c.completion.as_ref().expect("fresh response opens the pum");
         assert_eq!(m.items.len(), 3);
 
@@ -1261,7 +1261,7 @@ mod tests {
         c.completion = Some(menu(&["width", "window", "wibble"], 1)); // "window" selected
         c.completion_req = Some(2);
         c.completion_doc = ins;
-        c.ingest_completion(2, Freshness::Current, &result, cur, bytes, ins);
+        c.ingest_completion(2, Freshness::Current, result.clone(), cur, bytes, ins);
         let m = c.completion.as_ref().unwrap();
         assert_eq!(
             m.items[m.selected].label, "window",
@@ -1272,7 +1272,7 @@ mod tests {
         c.completion = None;
         c.completion_req = Some(3);
         c.completion_doc = ins;
-        c.ingest_completion(3, Freshness::Current, &result, 1, b" ", ins);
+        c.ingest_completion(3, Freshness::Current, result.clone(), 1, b" ", ins);
         assert!(
             c.completion.is_none(),
             "empty prefix at the trigger → closed"
@@ -1286,7 +1286,7 @@ mod tests {
         c.completion = Some(menu(&["width"], 0));
         c.completion_req = Some(4);
         c.completion_doc = ins;
-        c.ingest_completion(4, Freshness::Current, &result, 1, b" ", ins);
+        c.ingest_completion(4, Freshness::Current, result.clone(), 1, b" ", ins);
         assert_eq!(c.completion.as_ref().map(|m| m.items.len()), Some(3));
     }
 
@@ -1322,7 +1322,7 @@ mod tests {
         c.ingest_completion(
             1,
             Freshness::Current,
-            &result,
+            result.clone(),
             2,
             bytes,
             LspCoordinator::insert_doc(&ws),
@@ -1341,7 +1341,7 @@ mod tests {
         c.ingest_completion(
             1,
             Freshness::Current,
-            &result,
+            result.clone(),
             2,
             bytes,
             LspCoordinator::insert_doc(&ws),
@@ -1356,7 +1356,7 @@ mod tests {
         c.ingest_completion(
             1,
             Freshness::Current,
-            &result,
+            result.clone(),
             2,
             bytes,
             LspCoordinator::insert_doc(&ws),
@@ -1378,7 +1378,7 @@ mod tests {
         c.ingest_completion(
             1,
             Freshness::Current,
-            &result,
+            result.clone(),
             2,
             bytes,
             LspCoordinator::insert_doc(&ws),
@@ -1402,7 +1402,7 @@ mod tests {
         c.ingest_completion(
             1,
             Freshness::Current,
-            &result,
+            result.clone(),
             text.len(),
             text.as_bytes(),
             ins,
@@ -1482,7 +1482,14 @@ mod tests {
             let snap = ws.focused().doc.snapshot();
             let cur = ws.focused().view.cursor().0;
             let ins = LspCoordinator::insert_doc(ws);
-            c.ingest_completion(rid, Freshness::Current, &result, cur, snap.bytes(), ins);
+            c.ingest_completion(
+                rid,
+                Freshness::Current,
+                result.clone(),
+                cur,
+                snap.bytes(),
+                ins,
+            );
         }
         c.completion.is_some()
     }
@@ -3171,7 +3178,7 @@ mod tests {
         c.completion_req = Some(1);
         c.completion_doc = Some(a);
         let items = json!({"items": [{"label": "width"}]});
-        c.ingest_completion(1, Freshness::Gone, &items, 2, b"wi", Some(a));
+        c.ingest_completion(1, Freshness::Gone, items.clone(), 2, b"wi", Some(a));
         assert!(c.completion.is_none());
         c.completion = Some(menu(&["HashMap"], 0));
         c.resolve_req = Some(2);

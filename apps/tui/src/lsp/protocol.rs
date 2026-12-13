@@ -466,16 +466,18 @@ pub struct CompletionItem {
 /// and a bare `CompletionItem[]`. Per item, the inserted text is `textEdit.newText` → `insertText` → `label`
 /// (the edit's range is not used: accept replaces the typed identifier). For a snippet item
 /// (`insertTextFormat == 2`) that text is the raw snippet body, flagged `snippet`, which the accept path
-/// expands ([`super::snippet::expand`]). Null / empty → no items.
-pub fn parse_completion(result: &Value) -> Vec<CompletionItem> {
-    let arr = if let Some(items) = result.get("items").and_then(Value::as_array) {
-        items
-    } else if let Some(arr) = result.as_array() {
-        arr
-    } else {
-        return Vec::new();
+/// expands ([`super::snippet::expand`]). Null / empty → no items. Each item's JSON is moved into its
+/// [`CompletionItem::raw`], not copied: the reply is read on the loop (#2252).
+pub fn parse_completion(result: Value) -> Vec<CompletionItem> {
+    let arr = match result {
+        Value::Object(mut list) => match list.remove("items") {
+            Some(Value::Array(items)) => items,
+            _ => return Vec::new(),
+        },
+        Value::Array(arr) => arr,
+        _ => return Vec::new(),
     };
-    arr.iter()
+    arr.into_iter()
         .filter_map(|it| {
             let label = it.get("label")?.as_str()?.to_string();
             let snippet = it.get("insertTextFormat").and_then(Value::as_u64) == Some(2);
@@ -494,9 +496,9 @@ pub fn parse_completion(result: &Value) -> Vec<CompletionItem> {
                 insert,
                 detail,
                 snippet,
-                documentation: documentation_text(it),
-                additional: parse_additional_text_edits(it),
-                raw: it.clone(),
+                documentation: documentation_text(&it),
+                additional: parse_additional_text_edits(&it),
+                raw: it,
                 resolved: false,
             })
         })
@@ -684,7 +686,7 @@ mod tests {
             .map(|p| p.as_str().unwrap())
             .collect();
         assert!(!props.contains(&"additionalTextEdits") && !props.contains(&"detail"));
-        let mut item = parse_completion(&json!([{"label": "HashMap", "data": 1}]))
+        let mut item = parse_completion(json!([{"label": "HashMap", "data": 1}]))
             .pop()
             .unwrap();
         let mut resolved = serde_json::Map::new();
@@ -824,8 +826,10 @@ mod tests {
             {"label": "width", "insertText": "width", "detail": "fn width(&self) -> u16"},
             {"label": "with_capacity", "kind": 3}
         ]});
-        let items = parse_completion(&list);
+        let items = parse_completion(list.clone());
         assert_eq!(items.len(), 2);
+        // Each item's JSON is moved into it whole (#2252): the resolve request sends it back as it came.
+        assert_eq!(items[1].raw, list["items"][1]);
         assert_eq!(items[0].label, "width");
         assert_eq!(items[0].detail.as_deref(), Some("fn width(&self) -> u16"));
         assert_eq!(items[1].insert, "with_capacity"); // no insertText → label
@@ -833,23 +837,23 @@ mod tests {
         let arr = json!([
             {"label": "foo", "textEdit": {"range": {}, "newText": "foo()"}}
         ]);
-        let foo = &parse_completion(&arr)[0];
+        let foo = &parse_completion(arr)[0];
         assert_eq!(foo.insert, "foo()");
         assert!(!foo.snippet, "a plain item is not a snippet");
         // Snippet item (insertTextFormat 2): keep the raw BODY + flag it (the accept path expands it).
         let snip = json!([
             {"label": "println!", "insertText": "println!(\"$1\")$0", "insertTextFormat": 2}
         ]);
-        let s = &parse_completion(&snip)[0];
+        let s = &parse_completion(snip)[0];
         assert_eq!(s.insert, "println!(\"$1\")$0");
         assert!(s.snippet);
-        assert!(parse_completion(&Value::Null).is_empty());
+        assert!(parse_completion(Value::Null).is_empty());
     }
 
     #[test]
     fn resolve_merges_extras_without_touching_insert() {
         // An item with `data` is resolvable; one without is used as-is (fallback).
-        let items = parse_completion(&json!([
+        let items = parse_completion(json!([
             {"label": "HashMap", "insertText": "HashMap", "data": {"id": 7}},
             {"label": "plain", "insertText": "plain"}
         ]));
