@@ -239,13 +239,14 @@ impl Outgoing {
 /// thread is never joined, so a write blocked on a server that does not read cannot hold anything up (it
 /// fails once the server is killed).
 ///
-/// The thread also stops when its egress lane's cancel trips (`close_lsp`, #2361), at its next wake (an
-/// item queued, or the queue closed), as `pty-writer` does: what is still queued is dropped and later
-/// messages are refused. Its owners stop the client before they close its lanes (or close them only once
-/// the server has ended: its exit was seen, or its stdout reached EOF), so a stop's `shutdown`/`exit` is
-/// written before the cancel can drop it. A server whose stdout reached EOF while it still runs gets no
-/// `shutdown` (it cannot answer), and its `exit` may be dropped by the cancel: the teardown's `SIGTERM`
-/// ends it.
+/// The thread also stops when its egress lane's cancel trips (`close_lsp`, #2361): at its next wake (an
+/// item queued, or the queue closed), once what is already queued is written, it breaks the queue off and
+/// later messages are refused. Nothing queued is dropped by the cancel: `close_lsp` closes the lanes of a
+/// server whose stdout reached EOF, which may still run and read its stdin (a server that closes its output
+/// and exits once it reads `initialize`). Its owners also stop the client before they close its lanes (or
+/// close them only once the server has ended: its exit was seen, or its stdout reached EOF). A server
+/// whose stdout reached EOF while it still runs gets no `shutdown` (it cannot answer); a stop's `exit`
+/// queued after the thread broke off is refused, and the teardown's `SIGTERM` ends the server.
 pub(crate) struct Writer {
     out: Arc<Outgoing>,
     limit: usize,
@@ -451,6 +452,12 @@ impl Writer {
         )
     }
 
+    /// The queue broke off: a write failed or the lane was cancelled (a test).
+    #[cfg(test)]
+    pub(crate) fn broken(&self) -> bool {
+        self.out.lock().broken
+    }
+
     /// The items queued and their frame bytes (a test).
     #[cfg(test)]
     pub(crate) fn queued(&self) -> (usize, usize) {
@@ -486,19 +493,19 @@ fn drain(out: &Outgoing, lane: &Pump, w: &mut impl Write) {
 }
 
 /// The writer thread's next item: waits while the queue is empty and open; `None` once it is closed and
-/// drained, broken, or its lane's cancel tripped (which breaks it off, #2361).
+/// drained, broken, or drained with its lane's cancel tripped (which breaks it off, #2361).
 fn next_body(out: &Outgoing, lane: &Pump) -> Option<Body> {
     let mut q = out.lock();
     loop {
         if q.broken {
             return None;
         }
+        if let Some(body) = q.pop() {
+            return Some(body);
+        }
         if lane.cancelled() {
             q.break_off();
             return None;
-        }
-        if let Some(body) = q.pop() {
-            return Some(body);
         }
         if q.closed {
             return None;

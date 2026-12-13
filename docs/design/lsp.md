@@ -97,7 +97,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   reports `… failed: language server stopped reading its input`, #2213, #773). Stopping only queues `shutdown`/`exit` and closes the queue (the
   thread closes the server's stdin once they are written); ending the server fails any write still blocked;
   the writer thread is never joined. It also stops at its next wake once its egress lane is cancelled
-  (`close_lsp`, #2361), dropping what is queued, so a client is stopped before its lanes close.
+  (`close_lsp`, #2361), after writing what is already queued (a server whose stdout reached EOF may still
+  read it), and refuses later messages; a client is stopped before its lanes close.
 - **`process.rs`** — the server's process group (#1923). On Unix each server leads its own group
   (`process_group(0)`), so a wrapper script's real server and helpers that inherit its stdout are signalled
   with it. Teardown (`end_all`, every server stopped together sharing each wait): stdin closed, up to 100 ms for the server to exit, `SIGTERM` to the group, 100 ms more,
