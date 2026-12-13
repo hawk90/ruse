@@ -1,6 +1,5 @@
-"""A scripted language server for the PTY LSP tests (apps/tui/tests/pty_lsp_completion.rs and
-pty_lsp_rename_refs.rs).
-"""A scripted language server for the PTY LSP tests (apps/tui/tests/pty_lsp_completion.rs, pty_lsp_faults.rs).
+"""A scripted language server for the PTY LSP tests (apps/tui/tests/pty_lsp_completion.rs,
+pty_lsp_rename_refs.rs and pty_lsp_faults.rs).
 
 Speaks just enough LSP over stdio: answers `initialize`, offers the completion items `width` and `window`,
 and answers a hover with the text `HOVERMARK`. Completion replies are timed by the client's own messages,
