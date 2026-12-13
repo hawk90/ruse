@@ -77,7 +77,7 @@ impl LspCoordinator {
         &mut self,
         rid: i64,
         fresh: Freshness,
-        result: &Value,
+        result: Value,
         cur: usize,
         snapshot: &[u8],
         insert_doc: Option<DocumentId>,

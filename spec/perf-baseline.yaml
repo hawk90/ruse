@@ -260,6 +260,18 @@ benches:
     lsp_dispatch/convert/10k_diags_on_10k_lines: "4.75 ms"
     lsp_dispatch/drop/10k_diags: "4.38 ms"
     lsp_dispatch/decode/10k_diags: "8.27 ms"
+                                    # *_completion (#2252): PROVISIONAL, to be re-measured idle under #2346.
+                                    # One textDocument/completion reply of 10,000 rust-analyzer-shaped items
+                                    # (~3.3 MB frame), all on the loop: dispatch (the reply's slice: classify,
+                                    # move the result out), parse (the result into the menu's items after the
+                                    # drain, each item's JSON moved into it) and drop (freeing the items).
+                                    # Bench profile, 2026-12-13, load average 38-57 on 12 cores (upper
+                                    # bounds). Before #2252, same session: dispatch 14.8 ms (a deep clone of
+                                    # the result, then the message freed), parse 13.3 ms (a clone of every
+                                    # item's JSON), plus 4.9 ms to free the result after the parse.
+    lsp_dispatch/dispatch/10k_completion: "775 ns"
+    lsp_dispatch/parse/10k_completion: "3.97 ms"
+    lsp_dispatch/drop/10k_completion: "6.19 ms"
   fold_index:                       # #841 a frame's fold questions: 20,000 lines, ~5,000 nested indent
                                     # folds all closed (zM), every line asked hidden/closed-start, index
                                     # built per frame. Bench profile, 2026-12-07. Before (a walk over the

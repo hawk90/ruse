@@ -520,7 +520,7 @@ impl LspClient {
         let Some(mut msg) = self.rx.try_recv() else {
             return false;
         };
-        match classify(&msg, self.init_id) {
+        match classify(&mut msg, self.init_id) {
             // A server→client REQUEST: reply with a null result so the server proceeds (we advertise no
             // dynamic capabilities / config).
             Incoming::ServerRequest(id) => {
@@ -701,7 +701,7 @@ pub fn dispatch_diagnostics(
     mut msg: Value,
     snap: &ruse_core::DocumentSnapshot,
 ) -> Option<(Published, ruse_core::DocumentSnapshot)> {
-    match classify(&msg, 0) {
+    match classify(&mut msg, 0) {
         Incoming::Diagnostics => Published::take(&mut msg).map(|p| (p, snap.clone())),
         _ => None,
     }
@@ -715,6 +715,16 @@ pub fn convert_diagnostics(
 ) -> Option<super::protocol::Converted> {
     let (p, snap) = job;
     super::protocol::Converted::from_value(p.params, &snap)
+}
+
+/// One reply's step on the loop, as one scheduler slice runs it ([`LspClient::take_one`]): classify the
+/// message and take its `(id, result)` (#2252). For the `lsp_dispatch` bench only.
+#[doc(hidden)]
+pub fn dispatch_reply(mut msg: Value) -> Option<(i64, Value)> {
+    match classify(&mut msg, 0) {
+        Incoming::Response(id, result) => Some((id, result)),
+        _ => None,
+    }
 }
 
 /// A classified incoming message — the pure core of [`LspClient::poll`], testable without a process.
@@ -738,19 +748,23 @@ enum Incoming {
     Other,
 }
 
-fn classify(msg: &Value, init_id: i64) -> Incoming {
+/// Classify `msg` and move the parts the caller keeps (`id`, `result`, `error`, `params`) out of it: no
+/// part is cloned, so a large reply is neither copied nor freed twice on the loop (#2252). A
+/// `publishDiagnostics` keeps its params in `msg` for [`Published::take`].
+fn classify(msg: &mut Value, init_id: i64) -> Incoming {
+    // Move the member `k` out (`Null` when absent).
+    fn take(msg: &mut Value, k: &str) -> Value {
+        msg.get_mut(k).map(Value::take).unwrap_or(Value::Null)
+    }
     match msg.get("method").and_then(Value::as_str) {
         // A server→client `workspace/applyEdit` (has an id) — surfaced for the caller to apply + reply.
-        Some("workspace/applyEdit") if msg.get("id").is_some() => Incoming::ApplyEdit(
-            msg.get("id").cloned().unwrap_or(Value::Null),
-            msg.get("params").cloned().unwrap_or(Value::Null),
-        ),
+        Some("workspace/applyEdit") if msg.get("id").is_some() => {
+            Incoming::ApplyEdit(take(msg, "id"), take(msg, "params"))
+        }
         Some("workspace/workspaceFolders") if msg.get("id").is_some() => {
-            Incoming::WorkspaceFolders(msg.get("id").cloned().unwrap_or(Value::Null))
+            Incoming::WorkspaceFolders(take(msg, "id"))
         }
-        Some(_) if msg.get("id").is_some() => {
-            Incoming::ServerRequest(msg.get("id").cloned().unwrap_or(Value::Null))
-        }
+        Some(_) if msg.get("id").is_some() => Incoming::ServerRequest(take(msg, "id")),
         Some("textDocument/publishDiagnostics") => Incoming::Diagnostics,
         Some(_) => Incoming::Other, // window/logMessage, $/progress, …
         None => match msg.get("id").and_then(Value::as_i64) {
@@ -759,16 +773,16 @@ fn classify(msg: &Value, init_id: i64) -> Incoming {
             Some(id) if msg.get("result").is_some() => {
                 if id == init_id {
                     Incoming::InitResponse(
-                        msg.pointer("/result/capabilities")
-                            .cloned()
+                        msg.pointer_mut("/result/capabilities")
+                            .map(Value::take)
                             .unwrap_or(Value::Null),
                     )
                 } else {
-                    Incoming::Response(id, msg.get("result").cloned().unwrap_or(Value::Null))
+                    Incoming::Response(id, take(msg, "result"))
                 }
             }
             Some(id) if msg.get("error").is_some() => {
-                let error = msg.get("error").cloned().unwrap_or(Value::Null);
+                let error = take(msg, "error");
                 if id == init_id {
                     Incoming::InitError(error)
                 } else {
@@ -1321,48 +1335,95 @@ mod tests {
     #[test]
     fn classify_init_response_diagnostics_and_requests() {
         // The initialize response (id matches, has a result) → InitResponse.
-        let init = json!({"jsonrpc":"2.0","id":7,"result":{"capabilities":{}}});
-        assert!(matches!(classify(&init, 7), Incoming::InitResponse(_)));
+        let mut init = json!({"jsonrpc":"2.0","id":7,"result":{"capabilities":{}}});
+        assert!(matches!(classify(&mut init, 7), Incoming::InitResponse(_)));
         // A different id / no result is not the init response.
-        assert!(matches!(classify(&json!({"id":7}), 7), Incoming::Other));
+        assert!(matches!(classify(&mut json!({"id":7}), 7), Incoming::Other));
         // A non-init response is correlated by id.
         assert!(matches!(
-            classify(&json!({"jsonrpc":"2.0","id":9,"result":{"x":1}}), 7),
+            classify(&mut json!({"jsonrpc":"2.0","id":9,"result":{"x":1}}), 7),
             Incoming::Response(9, _)
         ));
         // An error reply to a non-init request is surfaced with its error, so its request is retired.
         assert!(matches!(
             classify(
-                &json!({"jsonrpc":"2.0","id":9,"error":{"code":-32603,"message":"x"}}),
+                &mut json!({"jsonrpc":"2.0","id":9,"error":{"code":-32603,"message":"x"}}),
                 7
             ),
             Incoming::ErrorResponse(9, _)
         ));
         // A server→client request (method + id) → reply.
-        let req =
+        let mut req =
             json!({"jsonrpc":"2.0","id":"cfg","method":"workspace/configuration","params":{}});
-        assert!(matches!(classify(&req, 7), Incoming::ServerRequest(_)));
+        assert!(matches!(classify(&mut req, 7), Incoming::ServerRequest(_)));
         // `workspace/applyEdit` (method + id) is surfaced distinctly (apply + reply, not null-reply).
-        let apply =
+        let mut apply =
             json!({"jsonrpc":"2.0","id":42,"method":"workspace/applyEdit","params":{"edit":{}}});
-        assert!(matches!(classify(&apply, 7), Incoming::ApplyEdit(_, _)));
+        assert!(matches!(classify(&mut apply, 7), Incoming::ApplyEdit(_, _)));
         // publishDiagnostics → parsed model.
-        let diag = json!({
+        let mut diag = json!({
             "jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
             "params":{"uri":"file:///x.rs","diagnostics":[]}
         });
-        assert!(matches!(classify(&diag, 7), Incoming::Diagnostics));
+        assert!(matches!(classify(&mut diag, 7), Incoming::Diagnostics));
         // A plain notification we don't handle → Other.
-        let log = json!({"jsonrpc":"2.0","method":"window/logMessage","params":{}});
-        assert!(matches!(classify(&log, 7), Incoming::Other));
+        let mut log = json!({"jsonrpc":"2.0","method":"window/logMessage","params":{}});
+        assert!(matches!(classify(&mut log, 7), Incoming::Other));
+    }
+
+    /// #2252: `classify` moves the parts it hands on out of the message instead of copying them; each
+    /// reply still carries its own id and result, in arrival order, whatever order the ids came in; a
+    /// server request keeps its id and params; a publish keeps its params in the message for
+    /// `Published::take`.
+    #[test]
+    fn classify_moves_each_part_out_and_keeps_ids_paired() {
+        let results: Vec<(i64, Value)> = [(12, json!({"items": [{"label": "a"}]})), (5, json!([]))]
+            .into_iter()
+            .chain([(9, json!({"contents": "T"})), (3, Value::Null)])
+            .collect();
+        let mut got = Vec::new();
+        for (id, result) in &results {
+            let mut msg = json!({"jsonrpc": "2.0", "id": id, "result": result});
+            match classify(&mut msg, 1) {
+                Incoming::Response(rid, r) => got.push((rid, r)),
+                _ => panic!("a reply to {id}"),
+            }
+            assert_eq!(msg["result"], Value::Null, "moved out, not copied");
+        }
+        assert_eq!(got, results);
+        let mut err = json!({"jsonrpc":"2.0","id":4,"error":{"code":-32801,"message":"m"}});
+        let Incoming::ErrorResponse(4, e) = classify(&mut err, 1) else {
+            panic!("an error reply to 4");
+        };
+        assert_eq!(e, json!({"code":-32801,"message":"m"}));
+        assert_eq!(err["error"], Value::Null);
+        let mut apply =
+            json!({"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{}}});
+        let Incoming::ApplyEdit(id, params) = classify(&mut apply, 1) else {
+            panic!("an applyEdit");
+        };
+        assert_eq!((id, params), (json!("s1"), json!({"edit":{}})));
+        let mut init = json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"x":1}}});
+        let Incoming::InitResponse(caps) = classify(&mut init, 1) else {
+            panic!("the initialize reply");
+        };
+        assert_eq!(caps, json!({"x":1}));
+        let mut diag = json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+            "params":{"uri":"file:///x.rs","diagnostics":[{"message":"m"}]}});
+        assert!(matches!(classify(&mut diag, 1), Incoming::Diagnostics));
+        let p = Published::take(&mut diag).expect("the params are still there");
+        assert_eq!((p.uri.as_str(), p.count()), ("file:///x.rs", 1));
     }
 
     /// RFC-0045 R1: `workspace/workspaceFolders` is answered by the client with its list; a server takes
     /// folder changes only when it declares `supported` and `changeNotifications` (`true` or an id).
     #[test]
     fn workspace_folders_requests_and_change_support() {
-        let req = json!({"jsonrpc":"2.0","id":3,"method":"workspace/workspaceFolders"});
-        assert!(matches!(classify(&req, 7), Incoming::WorkspaceFolders(_)));
+        let mut req = json!({"jsonrpc":"2.0","id":3,"method":"workspace/workspaceFolders"});
+        assert!(matches!(
+            classify(&mut req, 7),
+            Incoming::WorkspaceFolders(_)
+        ));
         let caps = |wf: Value| json!({"workspace": {"workspaceFolders": wf}});
         assert!(folder_changes(&caps(
             json!({"supported": true, "changeNotifications": true})
@@ -1394,8 +1455,8 @@ mod tests {
         let init_id = 1;
         // Classify `{id, result}` as a (non-init) Response and hand back the inner result.
         let result_of = |id: i64, result: Value| -> Value {
-            let msg = json!({"jsonrpc": "2.0", "id": id, "result": result});
-            match classify(&msg, init_id) {
+            let mut msg = json!({"jsonrpc": "2.0", "id": id, "result": result});
+            match classify(&mut msg, init_id) {
                 Incoming::Response(got, r) => {
                     assert_eq!(got, id, "response id correlates");
                     r
@@ -1424,7 +1485,7 @@ mod tests {
         );
         // completion (CompletionList)
         assert_eq!(
-            parse_completion(&result_of(5, json!({"items": [{"label": "foo"}]}))).len(),
+            parse_completion(result_of(5, json!({"items": [{"label": "foo"}]}))).len(),
             1
         );
         // formatting (TextEdit[])
@@ -1531,7 +1592,8 @@ mod tests {
                     }
                 }
                 // #1014: with `snippetSupport` advertised, the reply carries snippet items.
-                if Some(*id) == completion_id && parse_completion(result).iter().any(|i| i.snippet)
+                if Some(*id) == completion_id
+                    && parse_completion(result.clone()).iter().any(|i| i.snippet)
                 {
                     got_completion = true;
                 }

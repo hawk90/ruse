@@ -13,6 +13,8 @@ use serde_json::Value;
 
 const LINES: usize = 10_000;
 const DIAGS: usize = 10_000;
+/// The items of one large `textDocument/completion` reply (#2252).
+const ITEMS: usize = 10_000;
 
 /// ~400 KB: `LINES` lines of 40 bytes.
 fn source() -> Vec<u8> {
@@ -34,6 +36,22 @@ fn frame() -> String {
     format!(
         r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"file:///src/main.rs","version":3,"diagnostics":[{}]}}}}"#,
         diags.join(",")
+    )
+}
+
+/// A completion reply of `ITEMS` items, each shaped as rust-analyzer sends one (a text edit, sort and
+/// filter text, resolve data).
+fn completion_frame() -> String {
+    let items: Vec<String> = (0..ITEMS)
+        .map(|i| {
+            format!(
+                r#"{{"label":"compute_value_{i}","kind":3,"detail":"fn(x: i32, y: i32) -> i32","sortText":"ffff{i:05}","filterText":"compute_value_{i}","insertTextFormat":1,"textEdit":{{"range":{{"start":{{"line":12,"character":4}},"end":{{"line":12,"character":7}}}},"newText":"compute_value_{i}"}},"data":{{"position":{{"textDocument":{{"uri":"file:///src/main.rs"}},"position":{{"line":12,"character":7}}}},"imports":[],"version":3}}}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"jsonrpc":"2.0","id":42,"result":{{"isIncomplete":true,"items":[{}]}}}}"#,
+        items.join(",")
     )
 }
 
@@ -77,6 +95,33 @@ fn bench_lsp_dispatch(c: &mut Criterion) {
     });
     g.bench_function("decode/10k_diags", |b| {
         b.iter(|| serde_json::from_str::<Value>(&body).map(|v| v.is_object()))
+    });
+    // A 10,000-item completion reply (#2252), all on the loop. `dispatch` is the reply's slice (classify
+    // it, move its result out; what is left of the message is freed there); `parse` reads the result
+    // into the menu's items after the drain, moving each item's JSON into the item; `drop` frees the
+    // items (the ones the typed prefix filters out, or a menu the next reply replaces). Before #2252
+    // `dispatch` cloned the result and freed the message (~15 ms), and `parse` cloned every item's JSON
+    // and the result was freed after it.
+    let reply: Value = serde_json::from_str(&completion_frame()).expect("the reply parses");
+    let (_, result) = ruse_tui::lsp_dispatch_reply(reply.clone()).expect("a reply");
+    let items = ruse_tui::lsp_parse_completion(result.clone());
+    assert_eq!(items.len(), ITEMS);
+    g.bench_function("dispatch/10k_completion", |b| {
+        b.iter_batched(
+            || reply.clone(),
+            ruse_tui::lsp_dispatch_reply,
+            BatchSize::LargeInput,
+        )
+    });
+    g.bench_function("parse/10k_completion", |b| {
+        b.iter_batched(
+            || result.clone(),
+            ruse_tui::lsp_parse_completion,
+            BatchSize::LargeInput,
+        )
+    });
+    g.bench_function("drop/10k_completion", |b| {
+        b.iter_batched(|| items.clone(), drop, BatchSize::LargeInput)
     });
     g.finish();
 }

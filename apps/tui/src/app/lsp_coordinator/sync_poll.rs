@@ -915,7 +915,7 @@ impl LspCoordinator {
         self.drop_completion_outside_insert(insert_doc);
         for (rid, reply) in drained.completions {
             let fresh = reply.freshness(ws);
-            self.ingest_completion(rid, fresh, &reply.payload, cur, snapshot, insert_doc);
+            self.ingest_completion(rid, fresh, reply.payload, cur, snapshot, insert_doc);
         }
         // Live-filter: a word char / backspace edited the buffer while the pum was open — re-request now the
         // edit is synced (the sync phase's didChange bumped the revision). One request per keystroke; stale

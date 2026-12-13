@@ -66,6 +66,11 @@ pub(crate) mod log;
 pub use lsp::client::convert_diagnostics as lsp_convert_diagnostics;
 #[doc(hidden)]
 pub use lsp::client::dispatch_diagnostics as lsp_dispatch_diagnostics;
+// One reply's dispatch on the loop and a completion reply's parse, for the same bench (#2252).
+#[doc(hidden)]
+pub use lsp::client::dispatch_reply as lsp_dispatch_reply;
+#[doc(hidden)]
+pub use lsp::protocol::parse_completion as lsp_parse_completion;
 // F-014 built-in LSP client + normalized diagnostics model (slice 1) — cross-platform (stdio pipes).
 pub(crate) mod lsp;
 // F-011 PTY-backed terminal buffer (slice 1) — unix-only (a PTY via `libc`); other targets stub `:terminal`.
