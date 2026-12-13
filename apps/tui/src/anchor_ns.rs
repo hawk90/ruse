@@ -11,11 +11,15 @@ pub(crate) const GLOBAL: AnchorNs = AnchorNs::new(2);
 /// The LSP diagnostics' anchors, two per diagnostic (#778): the diagnostic store's
 /// (`lsp_coordinator/diag_store.rs`), which clears the namespace when a buffer's whole set goes (#942).
 pub(crate) const DIAGNOSTICS: AnchorNs = AnchorNs::new(3);
+/// The active snippet's range and tabstops (#1017), two anchors each, held by the session
+/// (`app/snippet_session.rs`), which clears the namespace when it ends.
+pub(crate) const SNIPPET: AnchorNs = AnchorNs::new(4);
 
 /// Every namespace by the name `:checkhealth` shows it under.
-pub(crate) const ALL: [(&str, AnchorNs); 4] = [
+pub(crate) const ALL: [(&str, AnchorNs); 5] = [
     ("unowned", AnchorNs::UNOWNED),
     ("folds", FOLDS),
     ("global", GLOBAL),
     ("diagnostics", DIAGNOSTICS),
+    ("snippet", SNIPPET),
 ];

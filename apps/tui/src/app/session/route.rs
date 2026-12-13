@@ -268,6 +268,7 @@ impl Session {
         #[cfg(unix)]
         let terminal_shot = self.engine.in_terminal_one_shot();
         self.route_key(raw_key, from_replay, frame);
+        self.follow_snippet();
         // A read-only buffer refuses a change in Emacs's words (#619).
         if self.emacs_profile
             && self.ed.status.is_error()
@@ -308,7 +309,11 @@ impl Session {
         };
         // F-014: any key dismisses a shown hover panel (a fresh `K` re-populates it after its response).
         self.lsp.clear_hover();
-        if self.popup_owns(key, frame) || self.prompt_owns(key) || self.picker_owns(key, frame) {
+        if self.popup_owns(key, frame)
+            || self.prompt_owns(key)
+            || self.picker_owns(key, frame)
+            || self.snippet_owns(key)
+        {
             return;
         }
         #[cfg(unix)]

@@ -453,6 +453,30 @@ impl Headless {
         golden(&painted.screen, painted.caret, size)
     }
 
+    /// Open the completion pum on one snippet item labelled `label` with the body `body`, as a server's
+    /// completion reply would (#1017); `<CR>` then accepts it.
+    #[cfg(test)]
+    pub(crate) fn offer_snippet(&mut self, label: &str, body: &str) {
+        self.s
+            .lsp
+            .offer_for_test(vec![crate::lsp::protocol::CompletionItem {
+                label: label.to_string(),
+                insert: body.to_string(),
+                detail: None,
+                snippet: true,
+                documentation: None,
+                additional: Vec::new(),
+                raw: serde_json::json!({"label": label}),
+                resolved: false,
+            }]);
+    }
+
+    /// Whether a snippet's tabstop session is active (#1017).
+    #[cfg(test)]
+    pub(crate) fn snippet_active(&self) -> bool {
+        self.s.snippet_active()
+    }
+
     /// The session itself, for a test that reads its caches (RFC-0039 R3's differential test).
     #[cfg(test)]
     pub(crate) fn session(&self) -> &Session {

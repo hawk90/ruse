@@ -35,6 +35,7 @@ mod supervisor;
 mod sync_poll;
 mod workspace_edit;
 
+pub(crate) use completion::AcceptedSnippet;
 use completion::CompletionMenu;
 pub(crate) use navigation::not_local_file;
 pub(crate) use sync_poll::LspPass;
@@ -336,6 +337,9 @@ pub(crate) struct LspCoordinator {
     hover_panel: Option<Vec<String>>,
     /// The open completion pum (persists across frames until dismissed).
     completion: Option<CompletionMenu>,
+    /// The snippet an accept just inserted, for the session to start its tabstop session with (#1017;
+    /// the coordinator issues no mode commands, so it only reports where the snippet is).
+    accepted_snippet: Option<AcceptedSnippet>,
     /// The id of the LATEST completion request — the ONLY id whose response is applied. Any other (stale,
     /// out-of-order) completion response is discarded. Cleared to `None` whenever the pum closes, so a
     /// response arriving after a close is dropped too (F-014 live-filter, request-id invalidation).
@@ -415,6 +419,7 @@ impl LspCoordinator {
             solicits: HashMap::new(),
             hover_panel: None,
             completion: None,
+            accepted_snippet: None,
             completion_req: None,
             completion_doc: None,
             refilter: false,

@@ -86,3 +86,18 @@ fn accept_before_the_refilter_reply_replaces_the_typed_identifier() {
     type_until(&mut ed, "d\r", "completed: width");
     assert_eq!(finish(&dir, ed), "width\n");
 }
+
+/// #1017: accepting a snippet item selects its first placeholder in Select mode, typing replaces it,
+/// `<Tab>` selects the next, and the last `<Tab>` lands after the snippet (`$0`) in Insert. Neovim 0.13.0's
+/// `vim.snippet` gives the same text for `zz<Tab>yy<Tab>!` over `wrap(${1:alpha}, ${2:beta})$0`.
+#[test]
+fn a_snippet_item_tabs_through_its_placeholders() {
+    let (dir, mut ed) = start("\n", "--snippet");
+    type_until(&mut ed, &format!("iwr{CTRL_X}{CTRL_O}"), "wrap");
+    type_until(&mut ed, "\r", "SELECT");
+    type_until(&mut ed, "zz", "INSERT");
+    type_until(&mut ed, "\t", "SELECT");
+    type_until(&mut ed, "yy", "INSERT");
+    type_until(&mut ed, "\t!", "!");
+    assert_eq!(finish(&dir, ed), "wrap(zz, yy)!\n");
+}

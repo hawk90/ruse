@@ -1111,8 +1111,11 @@ features:
     # cursor at the first tabstop; #785: full LSP 3.17 grammar — transforms parsed and dropped (never
     # leak), TM_* variables resolved, an unknown one inserts its name as a placeholder. #312: completion
     # RESOLVE — lazily resolve the selected pum item (gated on `data`), merge detail/documentation + apply
-    # additionalTextEdits (auto-import) on accept; pure apply_resolve/ingest_resolve mock-tested. REMAINING:
-    # snippet slice 2 (tabstop <Tab> nav over AnchorStore), completion docs panel + cross-file
+    # additionalTextEdits (auto-import) on accept; pure apply_resolve/ingest_resolve mock-tested. #1017:
+    # snippet slice 2 — <Tab>/<S-Tab> move over an accepted snippet's tabstops (anchors in their own
+    # namespace), a placeholder is selected in Select mode, the session ends at $0 or on leaving, as nvim
+    # 0.13's vim.snippet (mirrors, tabstop highlights and the choice menu not yet). REMAINING:
+    # completion docs panel + cross-file
     # additionalTextEdits, workspace-wide diagnostics list (needs per-buffer bytes) + multi-SOURCE merge by
     # namespace, more languages, remote (C-AGENT), C-SCHEDULER. #313: command
     # code actions — executeCommand + the server workspace/applyEdit is now surfaced+applied (Lsp origin,
@@ -1195,6 +1198,7 @@ features:
       - "`:checkhealth` shows each language server's state (starting, ready, recovering, stopped, failed). `:untrust` stops every server and cancels every pending restart (RFC-0046, INV-TRUST-1)."
       - A language server that cannot be started (not installed, not on PATH, not executable) is reported once a session per server (code lsp.spawn_failed), and again after `:lsp restart` or `:untrust` (#773, RFC-0041 N9, RFC-0046).
       - TextEdits that insert at one position apply in array order (LSP 3.17 TextEdit), an insert where a replaced range starts landing before the replacement; overlapping ranges refuse that file's whole batch, which is never reported as success. A WorkspaceEdit (rename, code action, applyEdit), format or completion says so in a warning with code lsp.edit_refused, and a server applyEdit is replied applied:false with a failureReason. A completion's auto-import at the completed word's start lands before the word (#774).
+      - "Accepting a snippet completion item (Vim/Native profiles) selects its first placeholder in Select mode (an empty tabstop is entered in Insert); typing replaces the placeholder without touching the registers; <Tab> and <S-Tab> move to the next and previous tabstop by number, and <Tab> from the last lands at $0 (or the snippet's end) in Insert. The session ends there, on <Esc> to Normal, when the cursor leaves the snippet's tabstops, when another buffer is focused, or when the snippet's text is gone; <Tab> is then a plain Tab (nvim 0.13 vim.snippet, #1017)."
       - Diagnostics a server publishes for a buffer open to it are kept for that buffer whether or not it is focused. Stored diagnostics follow later edits: text inserted above a diagnostic or at its start moves it, text inserted at its end does not widen it, and a diagnostic whose whole range is deleted or replaced is no longer shown; a point diagnostic covers one character as nvim's does (the one it stands before; at a non-empty line's end the line's last character; on an empty line the line break) and goes when that character is deleted (x, dd). A buffer re-read by :e! shows its last published diagnostics again, placed against the new text (#778).
 
   F-015:

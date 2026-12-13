@@ -290,7 +290,8 @@ the core never learns what a fold or a diagnostic is, and an anchor made without
 (unowned). The namespace sits in the slot's padding beside the generation, so a slot stays 24 bytes. The
 store keeps a count per namespace (`count(ns)`, `O(1)`) and clears one in a call (`clear(ns)`,
 `nvim_buf_clear_namespace`, `O(slots)`). The TUI's invariant walker checks each owner against its count (a
-buffer's fold namespace holds exactly the anchors its Views' folds hold; no `:g` anchor outlives its `:g`),
+buffer's fold namespace holds exactly the anchors its Views' folds hold; no `:g` anchor outlives its `:g`;
+the snippet namespace holds exactly the active snippet session's anchors, #1017),
 and `:checkhealth` shows the focused buffer's counts by namespace.
 
 The **resolve trace** (which edit moved an anchor, and how) is deferred (RFC-0040 Q9): it has no consumer and

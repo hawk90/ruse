@@ -51,11 +51,16 @@ Source: `lsp.txt`.
 | NVIM-LSP-4 | Composable autocmds: `LspAttach/Detach/Progress/Request/TokenUpdate` | L1 | Equivalent | med |
 | NVIM-LSP-5 | Diagnostics via publishDiagnostics → diagnostics framework | L1 | Equivalent | high |
 
-**Deliberate divergences from nvim v0.12.7** (Intentionally-different; details and evidence in the design docs):
+**Deliberate divergences from nvim** (Intentionally-different; details and evidence in the design docs). The
+nvim column is v0.12.7 unless the row names another version:
 
-| Behaviour | nvim v0.12.7 | ruse | Reason | Where |
+| Behaviour | nvim | ruse | Reason | Where |
 | --- | --- | --- | --- | --- |
 | Backspace with the completion menu open (#1998) | ends completion on a Backspace into the text typed before `<C-x><C-o>` (`ins_compl_bs`): `wid<C-x><C-o><BS><CR>` gives `wi` and a new line | keeps the menu and re-filters while the cursor stays at or after the completion's start (the identifier before it, which an item replaces), so `<CR>` accepts `width`; closes, deleting as typed, on a Backspace that would go before that start, as nvim does there | the items still have a word to replace, as filter-as-you-type completion UIs do; past the start they would replace text that is no longer that word | [design/lsp.md](../design/lsp.md) (Backspace and the completion start) |
+| Snippet choice tabstop (#1017; nvim v0.13.0) | `${1\|a,b\|}` inserts nothing; landing on it offers the options in a completion menu | inserts the first option and selects it in Select mode like a placeholder; no menu | the first option was already inserted (slice 1, #785); a choice menu is not built | [design/lsp.md](../design/lsp.md) (Completion snippets, slice 2) |
+| Snippet `<Tab>` with the completion menu open (#1017; nvim v0.13.0) | `<Tab>` jumps to the next tabstop (the menu is accepted with `<C-y>`) | `<Tab>` accepts the menu's item, as it does outside a snippet | ruse's pum accepts on `<Tab>` | [design/lsp.md](../design/lsp.md) (Completion snippets, slice 2) |
+| Snippet tabstop nested in a placeholder (#1017; nvim v0.13.0) | `vim.snippet.expand('${1:a ${2:b} c}')` fails ("snippet parsing failed"); its expand keeps only top-level tabstops | expands it and visits `$1`, then `$2` inside it; `$2` is skipped once `$1` is typed over | VS Code's behaviour; the parser already records nested tabstops (#785) | [design/lsp.md](../design/lsp.md) (Completion snippets, slice 2) |
+| Snippet inside a snippet (#1017; nvim v0.13.0) | stacks the sessions and resumes the outer one when the inner ends | ends the outer session | not intended: one session at a time for now | [design/lsp.md](../design/lsp.md) (Completion snippets, slice 2) |
 | Backspace during keyword completion (#2336) | keeps `i_CTRL-N` completion going after a Backspace inside the completed word and re-filters: on `foo fob` / `fo`, `A<C-n><BS><C-n>` gives `fob` | ends the cycle on the Backspace; the next `<C-n>` starts a new cycle and gives `foo` | not intended: the keyword cycle has no live filter yet; the text a Backspace leaves matches (fixtures `i1998_ctrl_n_bs*`) | [design/lsp.md](../design/lsp.md) (Backspace and the completion start) |
 
 Design note: the value is that the client is **in-core so plugins compose rather than replace it**. ruse

@@ -26,7 +26,31 @@ pub(super) struct CompletionMenu {
     pub(super) top: std::cell::Cell<usize>,
 }
 
+/// A snippet item an accept inserted (#1017): its buffer, where its text starts and how long it is, and
+/// its tabstops (offsets in that text), for the snippet session the session starts over it.
+pub(crate) struct AcceptedSnippet {
+    pub(crate) doc: DocumentId,
+    pub(crate) base: usize,
+    pub(crate) len: usize,
+    pub(crate) tabstops: Vec<lsp::snippet::Tabstop>,
+}
+
 impl LspCoordinator {
+    /// Open the pum on `items` as a completion reply would (a test has no server).
+    #[cfg(test)]
+    pub(crate) fn offer_for_test(&mut self, items: Vec<lsp::protocol::CompletionItem>) {
+        self.completion = Some(CompletionMenu {
+            items,
+            selected: 0,
+            top: std::cell::Cell::new(0),
+        });
+    }
+
+    /// The snippet the last accept inserted, once (#1017).
+    pub(crate) fn take_accepted_snippet(&mut self) -> Option<AcceptedSnippet> {
+        self.accepted_snippet.take()
+    }
+
     /// Send a `textDocument/completion` at the cursor and mark it the latest completion request (its id
     /// gates which response is applied). Shared by the `<C-x><C-o>` trigger and the live-filter re-request.
     pub(super) fn request_completion(
@@ -203,7 +227,7 @@ impl LspCoordinator {
             let start = cursor - identifier_prefix_len(snap.bytes(), cursor);
             // A snippet item's `insert` is a snippet body → expand to plain text + the first-tabstop cursor;
             // a plain item inserts literally (cursor after it).
-            let (text, caret) = if item.snippet {
+            let (text, caret, tabstops) = if item.snippet {
                 let path = self
                     .lsp_docs
                     .get(&ws.focused_buffer())
@@ -216,10 +240,11 @@ impl LspCoordinator {
                     word: &word,
                 };
                 let e = lsp::snippet::expand(&item.insert, &env);
-                (e.text, e.cursor)
+                (e.text, e.cursor, e.tabstops)
             } else {
-                (item.insert.clone(), item.insert.len())
+                (item.insert.clone(), item.insert.len(), Vec::new())
             };
+            let len = text.len();
             // The resolved `additionalTextEdits` (e.g. an auto-import), converted to byte edits against the
             // CURRENT bytes and combined with the main insert into ONE Lsp-origin transaction. Cross-file
             // edits (uri != focused) are dropped this slice. The caret is shifted by imports landing before it.
@@ -251,8 +276,18 @@ impl LspCoordinator {
                 ));
                 return true;
             }
-            let caret_pos = (start as isize + caret as isize + shift).max(0) as usize;
+            let base = (start as isize + shift).max(0) as usize;
+            let caret_pos = base + caret;
             rec(ws, ExCmd::Place(BytePos(caret_pos)));
+            // A snippet with tabstops: the session selects the first and runs `<Tab>` over the rest.
+            if !tabstops.is_empty() {
+                self.accepted_snippet = Some(AcceptedSnippet {
+                    doc: ws.focused_buffer(),
+                    base,
+                    len,
+                    tabstops,
+                });
+            }
             status.echo(format!("completed: {}", item.label));
             return true;
         }

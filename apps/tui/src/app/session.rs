@@ -322,6 +322,8 @@ pub(crate) struct Session {
     /// F-014: all app-side LSP orchestration (clients, diagnostics, hover/completion, request dispatch,
     /// deferred edit-applies) lives behind the coordinator; the loop just drives it (CAP-LSP-COORD).
     pub(crate) lsp: LspCoordinator,
+    /// The active snippet's tabstop session (#1017), started by a completion accept.
+    snippet: Option<crate::app::snippet_session::SnippetSession>,
     /// How many `:normal` runs are in progress (nested ones count each).
     normal_depth: usize,
     /// The key being routed was typed, not replayed from a macro (nvim's `KeyTyped`, for 'foldopen').
@@ -514,6 +516,7 @@ impl Session {
             sched: crate::sched::Scheduler::new(crate::sched::Mode::from_env()),
             typed_pass: false,
             lsp: LspCoordinator::new(cwd, trusted),
+            snippet: None,
             normal_depth: 0,
             key_typed: false,
             global_busy: false,
@@ -563,6 +566,7 @@ mod normal_keys;
 mod replay;
 mod route;
 mod scroll;
+mod snippet_keys;
 #[cfg(unix)]
 mod term_normal;
 mod view_folds;
