@@ -210,6 +210,19 @@ impl Pump {
     }
 }
 
+/// Start a lane's pump thread: the blocking loop that feeds a lane from an fd or drains one into it (a
+/// language server's reader and writer, `lsp::codec::spawn_reader` and `lsp::writer::Writer`). The thread
+/// is unnamed, on the default stack, and a panic in `f` ends only it, surfacing through the returned handle
+/// to whoever joins it; a caller that never joins drops the handle and the thread runs detached. Starting
+/// it here keeps every session thread under `sched/` (INV-SCHED-1, #2204, #2221).
+pub(crate) fn spawn_pump<F, T>(f: F) -> std::thread::JoinHandle<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    std::thread::spawn(f)
+}
+
 /// Which producer a lane carries, and so its owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LaneKey {

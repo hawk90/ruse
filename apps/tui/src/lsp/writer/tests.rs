@@ -3,6 +3,7 @@ use ruse_core::{Document, DocumentId};
 use serde_json::json;
 use std::io;
 use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 /// A deadline for waiting on the writer thread, never a measure of its speed.

@@ -49,18 +49,6 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "the agent client's reader and writer, used by `ruse ssh`'s probe: out of INV-SCHED-1's v0 scope \
          (D-079)",
     ),
-    (
-        "apps/tui/src/lsp/codec.rs",
-        1,
-        "the LSP reader: the bounded `LspIn` lane of RFC-0038 slice 2 (#968), still started with a \
-         bare `thread::spawn`; a follow-up moves the spawn under `sched/`",
-    ),
-    (
-        "apps/tui/src/lsp/writer.rs",
-        1,
-        "the LSP writer: a lane of RFC-0038 slice 2 (#968), still started with a bare \
-         `thread::spawn`; a follow-up moves the spawn under `sched/`",
-    ),
 ];
 
 /// The scheduler's own sources, where threads are registered by construction.

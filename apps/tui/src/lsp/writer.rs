@@ -16,7 +16,6 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread;
 
 use ruse_core::DocumentSnapshot;
 use serde_json::{json, Value};
@@ -236,7 +235,7 @@ impl Writer {
     fn with_limit<W: Write + Send + 'static>(mut w: W, limit: usize) -> Writer {
         let out = Arc::new(Outgoing::default());
         let shared = Arc::clone(&out);
-        thread::spawn(move || {
+        crate::sched::spawn_pump(move || {
             while let Some(body) = next_body(&shared) {
                 let frame = match body {
                     Body::Frame(f) => f,
