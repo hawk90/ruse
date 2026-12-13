@@ -16,11 +16,24 @@ References and rename work on the word `foo` (#1019): the references to it are e
 document was opened with, then the first `foo` in `b.rs` beside it (a file the editor has not opened);
 a rename replaces each `foo` in the opened text with the new name.
 
+For the framing tests (apps/tui/tests/pty_lsp_frames.rs, #911):
+
+- `--ready-file NAME` creates the file NAME in the working directory on `textDocument/didOpen`, which the
+  client sends only after it read the `initialize` reply;
+- `--fault KIND` damages the reply to the FIRST hover request, once: `garbage` writes a frame whose body
+  is not JSON, then the reply; `oversized` writes a frame over the client's 64 MiB limit, then the reply;
+  `bad-length` writes a header block whose `Content-Length` is not a number and no reply, and the server
+  keeps reading its stdin (its stdout stays open).
+
 Standard library only. Exits when stdin closes or on `exit`.
 """
 
 import json
 import sys
+
+# The client's frame limit (`MAX_FRAME_BYTES` in apps/tui/src/lsp/codec.rs) plus one.
+OVERSIZED = 64 * 1024 * 1024 + 1
+CHUNK = 1024 * 1024
 
 ITEMS = {"isIncomplete": False, "items": [{"label": "width"}, {"label": "window"}]}
 SNIPPET_BODY = "wrap(${1:alpha}, ${2:beta})$0"
@@ -88,9 +101,41 @@ def reply(stream, rid, result):
     write_message(stream, {"jsonrpc": "2.0", "id": rid, "result": result})
 
 
+def option(name):
+    args = sys.argv[1:]
+    if name in args and args.index(name) + 1 < len(args):
+        return args[args.index(name) + 1]
+    return None
+
+
+def write_fault(stream, fault):
+    """Write the damage `fault` names; return whether the hover reply still follows it."""
+    if fault == "garbage":
+        body = b"{this is not json"
+        stream.write(b"Content-Length: %d\r\n\r\n" % len(body))
+        stream.write(body)
+    elif fault == "oversized":
+        stream.write(b"Content-Length: %d\r\n\r\n" % OVERSIZED)
+        left = OVERSIZED
+        while left:
+            n = min(left, CHUNK)
+            stream.write(b" " * n)
+            left -= n
+    elif fault == "bad-length":
+        stream.write(b"Content-Length: abc\r\n\r\n")
+        stream.flush()
+        return False
+    else:
+        raise SystemExit("unknown --fault %r" % fault)
+    stream.flush()
+    return True
+
+
 def main():
     defer_first = "--defer-first" in sys.argv[1:]
     items = SNIPPET_ITEMS if "--snippet" in sys.argv[1:] else ITEMS
+    ready_file = option("--ready-file")
+    fault = option("--fault")
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     completions = 0
     held = []
@@ -115,14 +160,21 @@ def main():
                 reply(stdout, rid, items)
             else:
                 held.append(rid)
+        elif method == "textDocument/didOpen":
+            doc = message["params"]["textDocument"]
+            opened[doc["uri"]] = doc["text"]
+            if ready_file:
+                open(ready_file, "w").close()
         elif method == "textDocument/hover":
+            if fault:
+                answer = write_fault(stdout, fault)
+                fault = None
+                if not answer:
+                    continue
             for completion_id in held:
                 reply(stdout, completion_id, items)
             held = []
             reply(stdout, rid, {"contents": "HOVERMARK"})
-        elif method == "textDocument/didOpen":
-            doc = message["params"]["textDocument"]
-            opened[doc["uri"]] = doc["text"]
         elif method == "textDocument/references":
             uri = message["params"]["textDocument"]["uri"]
             here = [{"uri": uri, "range": r} for r in word_ranges(opened.get(uri, ""))]
