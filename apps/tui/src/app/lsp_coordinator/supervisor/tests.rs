@@ -1192,8 +1192,9 @@ fn a_library_document_restarts_no_server() {
     std::fs::create_dir_all(lib.parent().unwrap()).unwrap();
     std::fs::write(&lib, "fn main() {}\n").unwrap();
     let cargo = cache.join("cargo").into_os_string();
-    r.c.libraries =
-        crate::lsp::libraries::Libraries::from_vars(|k| (k == "CARGO_HOME").then(|| cargo.clone()));
+    r.c.inject_libraries(crate::lsp::libraries::Libraries::from_vars(|k| {
+        (k == "CARGO_HOME").then(|| cargo.clone())
+    }));
     // The first server crashes on cue (or after 10 s on its own); the second records what it reads.
     r.serve(&server(
         CHANGES,

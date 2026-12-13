@@ -177,8 +177,9 @@ source; a file under a library location of its own kind goes to that kind's **ru
 
 The locations are read from ruse's own environment at startup (`lsp/libraries.rs`); no program is run (no
 `cargo`, `rustup` or `go env`). An empty variable counts as unset, a relative one or a location that does not
-exist is none, and each is canonicalized once. A location that holds the working directory is dropped, so the
-user's own project (a Go contributor in `$GOROOT/src`) keeps the trusted-root rule. A file matches when its
+exist is none, and each is canonicalized once. A location that holds the working directory or a trusted root
+is dropped, so the user's own project (a Go contributor in `$GOROOT/src`, a trusted project inside a cache)
+keeps the trusted-root rule. A file matches when its
 own canonical path has a location of its kind as a prefix: `..` out of a location, a symbolic link from inside
 one to elsewhere and a dangling link match nothing, and a `.c` file in a crate is not rust-analyzer's. A
 matching file is not walked, adds no folder and starts no server (a crash restart included: a library
@@ -186,8 +187,17 @@ document is reopened to a restarted server, but never restarts one); with no ser
 not served, and an LSP command on it says so. The session grant is still required. The check runs before the
 trusted-root check, so a trusted root holding a cache (a trusted `~`) does not make a dependency start a server
 or add its crate as a folder. `RUSE_LSP_ROOT=cwd` turns the routing off: the file is refused as before. A
-server edit (`workspace/applyEdit`, rename) still never touches a library file, which lies outside the trusted
-roots.
+server edit (`workspace/applyEdit`, rename, code action) never touches a library file of any kind, even under a
+trusted root that holds the cache: the entry is skipped unopened and counted as outside the trusted workspace
+(`EditScope`), whatever the kill-switch.
+
+- `:lsp restart` with only library documents open retires the server and starts none; the kind waits, due,
+  for a project file.
+- A buffer's place is cached by its path: a library file later replaced by a symbolic link to elsewhere is not
+  re-checked until the buffer's path or the trust decision changes. Accepted: the trusted-root check caches
+  the same way, and the swap needs write access to the user's own cache.
+- gopls routing mirrors nvim-lspconfig's `gopls.lua` (the module cache and GOROOT reuse the running client)
+  but is not measured against a real gopls; only rust-analyzer's case C was.
 
 Revoking trust stops the servers (#2005). `:untrust` takes back the session grant and shuts down every running
 server: each was started with the working directory as `rootUri`, so each lost its trust with it. The client's

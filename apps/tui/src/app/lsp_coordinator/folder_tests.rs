@@ -75,7 +75,6 @@ impl Rig {
         };
         let mut c = LspCoordinator::new(cwd.clone(), true);
         c.root_switch = false;
-        c.libraries = lsp::libraries::Libraries::none();
         c.fake_server = Some(script(&dir, caps, hold));
         Rig {
             dir,
@@ -661,12 +660,13 @@ impl Rig {
             self.dir.join("rustup"),
             self.dir.join("gomod"),
         );
-        self.c.libraries = lsp::libraries::Libraries::from_vars(|k| match k {
-            "CARGO_HOME" => Some(cargo.clone().into_os_string()),
-            "RUSTUP_HOME" => Some(rustup.clone().into_os_string()),
-            "GOMODCACHE" => Some(gomod.clone().into_os_string()),
-            _ => None,
-        });
+        self.c
+            .inject_libraries(lsp::libraries::Libraries::from_vars(|k| match k {
+                "CARGO_HOME" => Some(cargo.clone().into_os_string()),
+                "RUSTUP_HOME" => Some(rustup.clone().into_os_string()),
+                "GOMODCACHE" => Some(gomod.clone().into_os_string()),
+                _ => None,
+            }));
         for f in [&libs.registry, &libs.toolchain, &libs.gomod] {
             assert!(!crate::trust::file_in_roots(f, [self.cwd.clone()]));
         }
@@ -809,4 +809,95 @@ fn a_link_out_of_a_library_location_is_refused() {
     );
     assert!(!r.c.lsp_docs.contains_key(&linked));
     assert!(!r.c.lsp_docs.contains_key(&dotdot));
+}
+
+fn write(path: &Path) -> PathBuf {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "let x = 1;\n").unwrap();
+    path.to_path_buf()
+}
+
+/// The constructor drops a library location that holds the working directory: a Go contributor working
+/// in `$GOROOT/src` keeps the trusted-root rule there (Root, so gopls may start), while the module
+/// cache beside it stays a library location.
+#[test]
+fn a_working_directory_inside_a_library_location_keeps_the_root_rule() {
+    let d = crate::TestDir::new("lsp-libs-cwd-in-goroot");
+    let (goroot, cache) = (d.join("goroot"), d.join("modcache"));
+    let own = write(&goroot.join("src/fmt/print.go"));
+    let dep = write(&cache.join("golang.org/x/text@v0.14.0/x.go"));
+    let env = lsp::libraries::Libraries::from_vars(|k| match k {
+        "GOROOT" => Some(goroot.clone().into_os_string()),
+        "GOMODCACHE" => Some(cache.clone().into_os_string()),
+        _ => None,
+    });
+    let mut c = LspCoordinator::new_with_libraries(goroot.join("src"), true, env);
+    let mut ws = Workspace::new(&b""[..]);
+    let (a, b) = (ws.focused_buffer(), ws.add_buffer(&b""[..], None));
+    assert_eq!(c.file_place(a, &own), super::Place::Root);
+    assert_eq!(c.file_place(b, &dep), super::Place::Library);
+}
+
+/// A trusted root inside a library location makes that location none, so the trusted project there is
+/// Root, as the working directory's would be; taking the root away restores the location.
+#[test]
+fn a_trusted_root_inside_a_library_location_stays_root() {
+    let mut r = Rig::new("lsp-libs-trusted-in-cache", CHANGES, false);
+    let libs = r.libraries();
+    let project = r.dir.join("gomod/example.com/mine@v0.0.0");
+    let own = write(&project.join("main.go"));
+    let mut ws = Workspace::new(&b""[..]);
+    let ids: Vec<DocumentId> = (0..3).map(|_| ws.add_buffer(&b""[..], None)).collect();
+    assert_eq!(r.c.file_place(ids[0], &own), super::Place::Library);
+    r.c.set_trusted_roots(vec![project.clone()]);
+    assert_eq!(r.c.file_place(ids[0], &own), super::Place::Root);
+    assert_eq!(
+        r.c.file_place(ids[1], &libs.registry),
+        super::Place::Library,
+        "another kind's location is kept"
+    );
+    r.c.set_trusted_roots(Vec::new());
+    assert_eq!(r.c.file_place(ids[2], &libs.gomod), super::Place::Library);
+}
+
+/// A server edit never touches a library file, even under a trusted root that holds the cache (a trusted
+/// `~`): the entry is skipped, never opened, and counted as outside, so a server `applyEdit` replies
+/// `applied: false`; the project file in the same edit is applied.
+#[test]
+fn a_server_edit_never_touches_a_library_file() {
+    let mut r = Rig::new("lsp-libs-edit", CHANGES, false);
+    let libs = r.libraries();
+    let holder = r.dir.to_path_buf();
+    r.c.set_trusted_roots(vec![holder]);
+    let own = write(&r.cwd.join("src/a.rs"));
+    let mut ws = Workspace::new(&b""[..]);
+    let mut files = Files::new();
+    let mut highlighters = crate::app::dispatch::Highlighters::new();
+    let mut recorded = Vec::new();
+    let rename = |p: &Path| {
+        let target = lsp::protocol::EditTarget {
+            uri: lsp::path_to_uri(p),
+            version: None,
+        };
+        (target, vec![((0, 4), (0, 5), "y".to_string())])
+    };
+    let done = super::workspace_edit::apply_workspace_edit(
+        vec![rename(&libs.registry), rename(&own)],
+        &r.c.edit_scope(),
+        &mut ws,
+        &mut files,
+        &mut highlighters,
+        &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+    );
+    assert_eq!((done.files, done.outside), (1, 1), "{done:?}");
+    assert!(
+        files.values().all(|bf| bf.path != libs.registry),
+        "the library file was not opened"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&libs.registry).unwrap(),
+        "fn f() {}\n"
+    );
+    let reply = super::workspace_edit::server_edit_reply(Ok(&done));
+    assert_eq!(reply["applied"], json!(false), "{reply}");
 }

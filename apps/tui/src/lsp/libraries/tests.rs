@@ -91,6 +91,22 @@ fn variables_override_the_defaults() {
         ("GOROOT", Path::new("")),
     ]);
     assert!(l.locations().is_empty(), "{:?}", l.locations());
+
+    // `.` resolves from the test's own directory, and is still no location: a relative value is never
+    // read against ruse's working directory.
+    assert!(std::fs::canonicalize(".").is_ok());
+    let l = libs(&[("GOROOT", Path::new(".")), ("GOMODCACHE", Path::new("."))]);
+    assert!(l.locations().is_empty(), "{:?}", l.locations());
+}
+
+/// The real environment gives only absolute, canonical locations (whatever they are on this machine;
+/// nothing else is asserted about them).
+#[test]
+fn the_environment_gives_canonical_locations() {
+    for (_, loc) in Libraries::from_env().locations() {
+        assert!(loc.is_absolute(), "{loc:?}");
+        assert_eq!(std::fs::canonicalize(loc).ok().as_ref(), Some(loc));
+    }
 }
 
 /// A file matches only its own kind's locations, by canonical prefix: `..` out of a location and a
@@ -105,10 +121,26 @@ fn a_file_matches_by_canonical_prefix_only() {
     let lib = touch(&reg.join("src/serde-1.0/src/lib.rs"));
     let untrusted = d.join("untrusted");
     let evil = touch(&untrusted.join("evil.rs"));
-    let l = libs(&[("HOME", &home)]);
+    let gomod = mkdir(&d.join("gomod"));
+    let l = libs(&[("HOME", &home), ("GOMODCACHE", &gomod)]);
+    assert!(l.locations().iter().any(|(k, _)| *k == "gopls"));
     assert!(l.holds("rust-analyzer", &lib));
     assert!(!l.holds("gopls", &lib), "another kind's location");
+    let go_in_crate = touch(&reg.join("src/serde-1.0/x.go"));
+    assert!(!l.holds("gopls", &go_in_crate), "a .go file in a crate");
+    let rs_in_mod = touch(&gomod.join("m@v1/build.rs"));
+    assert!(
+        !l.holds("rust-analyzer", &rs_in_mod),
+        "a .rs file in a module"
+    );
+    assert!(l.holds("gopls", &rs_in_mod), "gopls's location holds it");
     assert!(!l.holds("rust-analyzer", &evil));
+    assert!(l.holds_any(&lib) && l.holds_any(&rs_in_mod));
+    assert!(
+        l.holds_any(&reg.join("src/serde-1.0/new.rs")),
+        "a new file, by its parent"
+    );
+    assert!(!l.holds_any(&evil));
 
     let dotdot = reg.join("src/../../../../untrusted/evil.rs");
     assert!(dotdot.exists());
@@ -118,6 +150,7 @@ fn a_file_matches_by_canonical_prefix_only() {
     let through = reg.join("src/linked/evil.rs");
     assert!(through.exists());
     assert!(!l.holds("rust-analyzer", &through), "a link to outside");
+    assert!(!l.holds_any(&through));
     std::os::unix::fs::symlink(&evil, reg.join("src/evil.rs")).unwrap();
     assert!(!l.holds("rust-analyzer", &reg.join("src/evil.rs")));
     std::os::unix::fs::symlink(d.join("nowhere.rs"), reg.join("src/dangling.rs")).unwrap();

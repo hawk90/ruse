@@ -331,8 +331,11 @@ pub(crate) struct LspCoordinator {
     /// `RUSE_TRUSTED_WORKSPACES`): a buffer's file must lie inside the working directory or one of these
     /// before a server is given it (#1933).
     trusted_roots: Vec<PathBuf>,
-    /// The library locations per kind (RFC-0045 R3), read from the environment at startup; unused under
-    /// the kill-switch.
+    /// The library locations per kind as the environment named them at startup (RFC-0045 R3), before
+    /// the working directory and the trusted roots are taken out.
+    env_libraries: lsp::libraries::Libraries,
+    /// [`LspCoordinator::env_libraries`] without the locations holding the working directory or a trusted
+    /// root: the ones in force. Unused for routing under the kill-switch.
     libraries: lsp::libraries::Libraries,
     /// The per-buffer location check, cached by the path it was made for: `(path, where it lies,
     /// outside-root notice shown)`. Cleared when the trust decision changes.
@@ -427,9 +430,25 @@ pub(crate) struct LspCoordinator {
 }
 
 impl LspCoordinator {
+    /// The coordinator for working directory `cwd`, with the library locations of ruse's environment
+    /// (none in a unit test, which injects its own through [`LspCoordinator::new_with_libraries`]).
     pub(crate) fn new(cwd: PathBuf, trusted: bool) -> LspCoordinator {
+        #[cfg(not(test))]
+        let libraries = lsp::libraries::Libraries::from_env();
+        #[cfg(test)]
+        let libraries = lsp::libraries::Libraries::none();
+        LspCoordinator::new_with_libraries(cwd, trusted, libraries)
+    }
+
+    /// [`LspCoordinator::new`] with the library locations `env_libraries` (RFC-0045 R3); those holding
+    /// the working directory are dropped.
+    pub(crate) fn new_with_libraries(
+        cwd: PathBuf,
+        trusted: bool,
+        env_libraries: lsp::libraries::Libraries,
+    ) -> LspCoordinator {
         let cwd_canon = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
-        let libraries = lsp::libraries::Libraries::from_env().without_holding(&cwd_canon);
+        let libraries = env_libraries.clone().without_holding(&cwd_canon);
         LspCoordinator {
             root_uri: lsp::path_to_uri(&cwd_canon),
             cwd,
@@ -445,6 +464,7 @@ impl LspCoordinator {
             trusted,
             trust_notice_shown: false,
             trusted_roots: Vec::new(),
+            env_libraries,
             libraries,
             file_trust: HashMap::new(),
             env_policy: crate::child_env::EnvPolicy::default(),
@@ -619,10 +639,25 @@ impl LspCoordinator {
 
     /// Install the user's trusted roots besides the working directory (`workspace.trusted_roots` and
     /// `RUSE_TRUSTED_WORKSPACES`, read at startup).
+    /// A library location holding one of them is dropped, as one holding the working directory is
+    /// (RFC-0045 R3): a trusted project inside a cache stays the user's.
     pub(crate) fn set_trusted_roots(&mut self, roots: Vec<PathBuf>) {
+        self.libraries = roots
+            .iter()
+            .filter(|r| r.is_absolute())
+            .fold(self.env_libraries.clone(), |l, r| l.without_holding(r))
+            .without_holding(&self.cwd_canon);
         self.trusted_roots = roots;
         self.file_trust.clear();
         self.doc_roots.clear();
+    }
+
+    /// Replace the environment's library locations with `env` (a test's injected ones), taking out those
+    /// holding the working directory or a trusted root as startup does.
+    #[cfg(test)]
+    pub(crate) fn inject_libraries(&mut self, env: lsp::libraries::Libraries) {
+        self.env_libraries = env;
+        self.set_trusted_roots(self.trusted_roots.clone());
     }
 
     /// Whether buffer `id`'s file at `path` may be given to its kind's server: it lies inside a trusted

@@ -67,15 +67,19 @@ impl Libraries {
         Libraries { locations }
     }
 
-    /// Without the locations that hold `dir` (canonical) or equal it: the working directory is the user's
-    /// project, so it is never treated as a dependency (a Go contributor working in `$GOROOT/src`, a
-    /// `GOROOT=/`), and its files keep the trusted-root rule. This only narrows R3's set.
+    /// Without the locations that hold `dir` or equal it (`dir` is canonicalized here; one that cannot be
+    /// resolved drops nothing): the working directory and each trusted root are the user's projects, so
+    /// they are never treated as a dependency (a Go contributor working in `$GOROOT/src`, a `GOROOT=/`, a
+    /// trusted project inside a cache), and their files keep the trusted-root rule. This only narrows R3's
+    /// set.
     pub(crate) fn without_holding(mut self, dir: &Path) -> Libraries {
-        self.locations.retain(|(_, loc)| !dir.starts_with(loc));
+        if let Ok(dir) = std::fs::canonicalize(dir) {
+            self.locations.retain(|(_, loc)| !dir.starts_with(loc));
+        }
         self
     }
 
-    /// No locations: the routing is off (a test's coordinator).
+    /// No locations: the routing is off (every test's coordinator unless it injects some).
     #[cfg(test)]
     pub(crate) fn none() -> Libraries {
         Libraries::default()
@@ -93,6 +97,20 @@ impl Libraries {
         self.locations
             .iter()
             .any(|(k, loc)| *k == kind && file.starts_with(loc))
+    }
+
+    /// Whether the file at `path` lies under any kind's location, by its canonical path; a file not
+    /// created yet is placed by its canonical parent directory. A server edit never touches such a file
+    /// (RFC-0045 R3): a dependency's source is not the user's to rewrite through a rename.
+    pub(crate) fn holds_any(&self, path: &Path) -> bool {
+        if self.locations.is_empty() {
+            return false;
+        }
+        let file = std::fs::canonicalize(path).ok().or_else(|| {
+            let dir = std::fs::canonicalize(path.parent()?).ok()?;
+            Some(dir.join(path.file_name()?))
+        });
+        file.is_some_and(|f| self.locations.iter().any(|(_, loc)| f.starts_with(loc)))
     }
 
     /// The locations, as `(kind, canonical path)`.
