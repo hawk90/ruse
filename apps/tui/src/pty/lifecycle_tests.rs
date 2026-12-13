@@ -247,6 +247,8 @@ fn fds_threads_and_children_return_to_baseline_probe() {
     if !probing("fds_threads_and_children_return_to_baseline_probe") {
         return;
     }
+    // An inherited ignored SIGCHLD would make Linux reap every child by itself (#1905).
+    crate::signals::reset_child_reaping();
     if UnixPty::spawn_detached(&["/bin/sh", "-c", "exit 0"], 24, 80).is_err() {
         // No PTY available (sandbox): nothing to probe.
         return;

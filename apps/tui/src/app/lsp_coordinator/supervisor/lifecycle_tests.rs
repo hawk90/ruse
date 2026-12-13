@@ -27,6 +27,10 @@ use crate::pty::lifecycle_tests::{
 /// Set (to the probe's name) in the isolated child test process that runs one counting probe.
 const PROBE_ENV: &str = "RUSE_LSP_LEAK_PROBE";
 const RA: &str = "rust-analyzer";
+/// Upper bound for anything that should happen promptly, as the PTY probes use.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// How long the counts must hold still before they count as a baseline.
+const STEADY: Duration = Duration::from_millis(200);
 
 /// A server that answers `initialize`, then reads its stdin to EOF. `exec 3>&1` keeps its stdout open:
 /// `cat`'s own stdout is /dev/null, and a server whose stdout closes early ends its client at once.
@@ -128,6 +132,26 @@ fn round(n: usize, how: Ending) {
     );
 }
 
+/// This process's fd and thread counts once they hold still: two reads [`STEADY`] apart agree (polled
+/// every 50 ms, for at most [`PATIENCE`]), so a detached writer thread still ending (#2361) does not
+/// inflate a baseline.
+fn settled_counts() -> (usize, Option<usize>) {
+    let read = || (open_fds().len(), thread_count());
+    let deadline = Instant::now() + PATIENCE;
+    let mut last = read();
+    let mut since = Instant::now();
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        let now = read();
+        if now != last {
+            (last, since) = (now, Instant::now());
+        } else if since.elapsed() >= STEADY {
+            return now;
+        }
+    }
+    panic!("the fd and thread counts never held still: last {last:?}");
+}
+
 /// Outer half of [`fds_threads_and_children_return_to_baseline_probe`].
 #[test]
 fn fds_threads_and_children_return_to_baseline() {
@@ -150,11 +174,14 @@ fn fds_threads_and_children_return_to_baseline_probe() {
     {
         return;
     }
-    // A warm-up round starts whatever the first one starts lazily (the reaper thread, the log); let its
-    // teardown settle before taking the baseline.
+    // An inherited ignored SIGCHLD makes Linux reap every child by itself, and the reap checks would prove
+    // nothing; the binary's startup resets it, a test binary does not (#1905).
+    crate::signals::reset_child_reaping();
+    // A warm-up round starts whatever the first one starts lazily (the log, the scheduler's state); its
+    // servers are reaped on this thread (`lsp::process::end`), but its detached writer threads may still
+    // be ending, so the baseline is taken once the counts hold still.
     round(0, Ending::ManualRestart);
-    let fds = open_fds().len();
-    let threads = thread_count();
+    let (fds, threads) = settled_counts();
 
     let endings = [
         Ending::CleanExit,
