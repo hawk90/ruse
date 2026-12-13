@@ -1,7 +1,7 @@
-//! RFC-0045 slice 1 against recording servers: a `sh` script per server kind that answers `initialize`
-//! with the given capabilities, asks `workspace/workspaceFolders` once, records its process directory, and
-//! writes every message it reads to `{kind}.log` until its stdin ends. The tests read what the server was
-//! sent, in order; no assertion depends on timing.
+//! RFC-0045 slices 1 and 2 (R3, library files) against recording servers: a `sh` script per server kind
+//! that answers `initialize` with the given capabilities, asks `workspace/workspaceFolders` once, records
+//! its process directory, and writes every message it reads to `{kind}.log` until its stdin ends. The
+//! tests read what the server was sent, in order; no assertion depends on timing.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
@@ -626,4 +626,379 @@ fn the_kill_switch_sends_no_folders() {
     assert_eq!(adds(&sent), 0);
     assert!(r.c.folder_health().is_empty());
     assert!(r.c.root_switch());
+}
+
+/// RFC-0045 R3: a Cargo registry, a rustup toolchain and a GOMODCACHE file under locations taken from an
+/// injected environment (never the real `~/.cargo`), outside every trusted root.
+struct Libs {
+    registry: PathBuf,
+    toolchain: PathBuf,
+    gomod: PathBuf,
+}
+
+impl Rig {
+    /// Lay out the library files beside the working directory and point the coordinator's library
+    /// locations at them (`CARGO_HOME`, `RUSTUP_HOME`, `GOMODCACHE`).
+    fn libraries(&mut self) -> Libs {
+        let put = |rel: &str| {
+            let p = self.dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "fn f() {}\n").unwrap();
+            p
+        };
+        let crate_dir = "cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.0";
+        put(&format!("{crate_dir}/Cargo.toml"));
+        let libs = Libs {
+            registry: put(&format!("{crate_dir}/src/lib.rs")),
+            toolchain: put(
+                "rustup/toolchains/stable-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/lib.rs",
+            ),
+            gomod: put("gomod/golang.org/x/text@v0.14.0/language/tags.go"),
+        };
+        let (cargo, rustup, gomod) = (
+            self.dir.join("cargo"),
+            self.dir.join("rustup"),
+            self.dir.join("gomod"),
+        );
+        self.c
+            .inject_libraries(lsp::libraries::Libraries::from_vars(|k| match k {
+                "CARGO_HOME" => Some(cargo.clone().into_os_string()),
+                "RUSTUP_HOME" => Some(rustup.clone().into_os_string()),
+                "GOMODCACHE" => Some(gomod.clone().into_os_string()),
+                _ => None,
+            }));
+        for f in [&libs.registry, &libs.toolchain, &libs.gomod] {
+            assert!(!crate::trust::file_in_roots(f, [self.cwd.clone()]));
+        }
+        libs
+    }
+
+    /// Focus buffer `id` again and run one pass.
+    fn refocus(&mut self, id: DocumentId) {
+        self.ws.focus_buffer(id);
+        self.pass();
+    }
+}
+
+fn file_uri(path: &Path) -> String {
+    lsp::path_to_uri(&std::fs::canonicalize(path).unwrap())
+}
+
+/// A registry, a toolchain and a GOMODCACHE file each reach the kind's running server, unwalked and with
+/// no folder added; requests on them go to it.
+#[test]
+fn library_files_reach_the_running_server() {
+    let mut r = Rig::new("lsp-libs-running", CHANGES, false);
+    let libs = r.libraries();
+    r.open("src/main.rs");
+    let main = r.uri("src/main.rs");
+    r.opened(RA, &main);
+    let walks = r.c.walks;
+    for f in [&libs.registry, &libs.toolchain] {
+        let id = r.open_path(f.clone());
+        let sent = r.opened(RA, &file_uri(f));
+        assert_eq!(adds(&sent), 0, "a library file adds no folder");
+        assert_eq!(
+            r.c.focused_server(&r.ws, &r.files),
+            Some((RA, file_uri(f))),
+            "requests go to the running server"
+        );
+        assert!(r.c.lsp_docs.contains_key(&id));
+    }
+    assert_eq!(r.c.walks, walks, "a library file is not walked");
+    assert_eq!(r.c.folder_health()[0].folders, ["."]);
+
+    r.open("main.go");
+    let go = r.uri("main.go");
+    r.opened("gopls", &go);
+    r.open_path(libs.gomod.clone());
+    let sent = r.opened("gopls", &file_uri(&libs.gomod));
+    assert_eq!(adds(&sent), 0);
+    assert_eq!(
+        sent[0]["params"]["workspaceFolders"],
+        json!([r.cwd_folder()])
+    );
+}
+
+/// With no server of its kind running, a library file starts none and is not served, even under a
+/// trusted root that holds the cache (a trusted `~`); a command on it says why. Once a project file
+/// starts the server, the library buffer is served on its next sync, still with no add.
+#[test]
+fn a_library_file_starts_no_server() {
+    let mut r = Rig::new("lsp-libs-no-server", CHANGES, false);
+    let libs = r.libraries();
+    let holder = r.dir.to_path_buf();
+    r.c.set_trusted_roots(vec![holder]);
+    let reg = r.open_path(libs.registry.clone());
+    r.open_path(libs.gomod.clone());
+    for _ in 0..3 {
+        r.pass();
+    }
+    assert!(r.c.lsp.is_empty(), "no server started");
+    assert!(!r.dir.join(format!("{RA}.pwd")).exists());
+    assert!(!r.dir.join("gopls.pwd").exists());
+    assert_eq!(r.c.refusal(&r.ws, &r.files), (super::LIBRARY_NOTICE, false));
+    assert_eq!(r.c.walks, 0);
+
+    r.open("src/main.rs");
+    let main = r.uri("src/main.rs");
+    let sent = r.opened(RA, &main);
+    assert_eq!(
+        sent[0]["params"]["workspaceFolders"],
+        json!([r.cwd_folder()])
+    );
+    r.refocus(reg);
+    let sent = r.opened(RA, &file_uri(&libs.registry));
+    assert_eq!(adds(&sent), 0);
+    assert_eq!(r.c.walks, 1, "only the project file was walked");
+}
+
+/// `RUSE_LSP_ROOT=cwd` turns the routing off: a library file is refused as today, though its kind's
+/// server runs.
+#[test]
+fn the_kill_switch_refuses_library_files() {
+    let mut r = Rig::new("lsp-libs-kill-switch", CHANGES, false);
+    let libs = r.libraries();
+    r.c.root_switch = true;
+    r.open("src/main.rs");
+    let main = r.uri("src/main.rs");
+    r.opened(RA, &main);
+    r.open_path(libs.registry.clone());
+    assert_eq!(
+        r.c.refusal(&r.ws, &r.files),
+        (super::OUTSIDE_ROOT_NOTICE, true)
+    );
+    r.open("src/other.rs");
+    let other = r.uri("src/other.rs");
+    let sent = r.opened(RA, &other);
+    assert!(
+        !sent.iter().any(|m| is_open(m, &file_uri(&libs.registry))),
+        "{sent:?}"
+    );
+}
+
+/// A symbolic link from inside a library location to an untrusted directory, and `..` out of one, are
+/// placed by their canonical target: refused, though the kind's server runs.
+#[test]
+fn a_link_out_of_a_library_location_is_refused() {
+    let mut r = Rig::new("lsp-libs-link", CHANGES, false);
+    r.libraries();
+    let untrusted = r.dir.join("untrusted");
+    std::fs::create_dir_all(&untrusted).unwrap();
+    std::fs::write(untrusted.join("evil.rs"), "fn f() {}\n").unwrap();
+    let src = r.dir.join("cargo/registry/src");
+    std::os::unix::fs::symlink(&untrusted, src.join("linked")).unwrap();
+    r.open("src/main.rs");
+    let main = r.uri("src/main.rs");
+    r.opened(RA, &main);
+    let linked = r.open_path(src.join("linked/evil.rs"));
+    assert_eq!(
+        r.c.refusal(&r.ws, &r.files),
+        (super::OUTSIDE_ROOT_NOTICE, true)
+    );
+    let dotdot = r.open_path(src.join("../../../untrusted/evil.rs"));
+    r.open("src/other.rs");
+    let other = r.uri("src/other.rs");
+    let sent = r.opened(RA, &other);
+    assert!(
+        !sent.iter().any(|m| method(m) == OPEN
+            && m["params"]["textDocument"]["uri"]
+                .as_str()
+                .is_some_and(|u| u.ends_with("evil.rs"))),
+        "{sent:?}"
+    );
+    assert!(!r.c.lsp_docs.contains_key(&linked));
+    assert!(!r.c.lsp_docs.contains_key(&dotdot));
+}
+
+fn write(path: &Path) -> PathBuf {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "let x = 1;\n").unwrap();
+    path.to_path_buf()
+}
+
+/// The constructor drops a library location that holds the working directory: a Go contributor working
+/// in `$GOROOT/src` keeps the trusted-root rule there (Root, so gopls may start), while the module
+/// cache beside it stays a library location.
+#[test]
+fn a_working_directory_inside_a_library_location_keeps_the_root_rule() {
+    let d = crate::TestDir::new("lsp-libs-cwd-in-goroot");
+    let (goroot, cache) = (d.join("goroot"), d.join("modcache"));
+    let own = write(&goroot.join("src/fmt/print.go"));
+    let dep = write(&cache.join("golang.org/x/text@v0.14.0/x.go"));
+    let env = lsp::libraries::Libraries::from_vars(|k| match k {
+        "GOROOT" => Some(goroot.clone().into_os_string()),
+        "GOMODCACHE" => Some(cache.clone().into_os_string()),
+        _ => None,
+    });
+    let mut c = LspCoordinator::new_with_libraries(goroot.join("src"), true, env);
+    let mut ws = Workspace::new(&b""[..]);
+    let (a, b) = (ws.focused_buffer(), ws.add_buffer(&b""[..], None));
+    assert_eq!(c.file_place(a, &own), super::Place::Root);
+    assert_eq!(c.file_place(b, &dep), super::Place::Library);
+}
+
+/// A trusted root inside a library location makes that location none, so the trusted project there is
+/// Root, as the working directory's would be; taking the root away restores the location.
+#[test]
+fn a_trusted_root_inside_a_library_location_stays_root() {
+    let mut r = Rig::new("lsp-libs-trusted-in-cache", CHANGES, false);
+    let libs = r.libraries();
+    let project = r.dir.join("gomod/example.com/mine@v0.0.0");
+    let own = write(&project.join("main.go"));
+    let mut ws = Workspace::new(&b""[..]);
+    let ids: Vec<DocumentId> = (0..3).map(|_| ws.add_buffer(&b""[..], None)).collect();
+    assert_eq!(r.c.file_place(ids[0], &own), super::Place::Library);
+    r.c.set_trusted_roots(vec![project.clone()]);
+    assert_eq!(r.c.file_place(ids[0], &own), super::Place::Root);
+    assert_eq!(
+        r.c.file_place(ids[1], &libs.registry),
+        super::Place::Library,
+        "another kind's location is kept"
+    );
+    r.c.set_trusted_roots(Vec::new());
+    assert_eq!(r.c.file_place(ids[2], &libs.gomod), super::Place::Library);
+}
+
+/// A server edit never touches a library file, even under a trusted root that holds the cache (a trusted
+/// `~`): the entry is skipped, never opened, and counted as outside, so a server `applyEdit` replies
+/// `applied: false`; the project file in the same edit is applied.
+#[test]
+fn a_server_edit_never_touches_a_library_file() {
+    let mut r = Rig::new("lsp-libs-edit", CHANGES, false);
+    let libs = r.libraries();
+    let holder = r.dir.to_path_buf();
+    r.c.set_trusted_roots(vec![holder]);
+    let own = write(&r.cwd.join("src/a.rs"));
+    let mut ws = Workspace::new(&b""[..]);
+    let mut files = Files::new();
+    let mut highlighters = crate::app::dispatch::Highlighters::new();
+    let mut recorded = Vec::new();
+    let rename = |p: &Path| {
+        let target = lsp::protocol::EditTarget {
+            uri: lsp::path_to_uri(p),
+            version: None,
+        };
+        (target, vec![((0, 4), (0, 5), "y".to_string())])
+    };
+    let done = super::workspace_edit::apply_workspace_edit(
+        vec![rename(&libs.registry), rename(&own)],
+        &r.c.edit_scope(),
+        &mut ws,
+        &mut files,
+        &mut highlighters,
+        &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+    );
+    assert_eq!((done.files, done.outside), (1, 1), "{done:?}");
+    assert!(
+        files.values().all(|bf| bf.path != libs.registry),
+        "the library file was not opened"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&libs.registry).unwrap(),
+        "fn f() {}\n"
+    );
+    let reply = super::workspace_edit::server_edit_reply(Ok(&done));
+    assert_eq!(reply["applied"], json!(false), "{reply}");
+}
+
+/// Apply a rename of `x` on line 0 in the file at `path` through coordinator `c`'s edit scope: whether it
+/// was applied (else it was skipped as outside).
+fn edits(c: &LspCoordinator, path: &Path) -> bool {
+    let mut ws = Workspace::new(&b""[..]);
+    let mut files = Files::new();
+    let mut highlighters = crate::app::dispatch::Highlighters::new();
+    let mut recorded = Vec::new();
+    let target = lsp::protocol::EditTarget {
+        uri: lsp::path_to_uri(path),
+        version: None,
+    };
+    let done = super::workspace_edit::apply_workspace_edit(
+        vec![(target, vec![((0, 4), (0, 5), "y".to_string())])],
+        &c.edit_scope(),
+        &mut ws,
+        &mut files,
+        &mut highlighters,
+        &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+    );
+    assert_eq!(done.files + done.outside, 1, "{done:?}");
+    done.files == 1
+}
+
+/// The places of `paths`, each checked as a fresh buffer.
+fn places(c: &mut LspCoordinator, paths: &[&Path]) -> Vec<super::Place> {
+    let mut ws = Workspace::new(&b""[..]);
+    paths
+        .iter()
+        .map(|p| {
+            let id = ws.add_buffer(&b""[..], None);
+            c.file_place(id, p)
+        })
+        .collect()
+}
+
+/// The review's probe: a trusted root holding the cache and a trusted project inside its module cache.
+/// The project is Root and editable; every other module there stays protected: Outside (no server, no
+/// walk, no folder) and no edit, under the kill-switch too.
+#[test]
+fn a_trusted_project_inside_a_cache_leaves_the_rest_protected() {
+    use super::Place::{Outside, Root};
+    let mut r = Rig::new("lsp-libs-probe", CHANGES, false);
+    let libs = r.libraries();
+    let mine = r.dir.join("gomod/example.com/mine@v0.0.0");
+    let own = write(&mine.join("main.go"));
+    let holder = r.dir.to_path_buf();
+    r.c.set_trusted_roots(vec![holder, mine]);
+    assert_eq!(places(&mut r.c, &[&own, &libs.gomod]), [Root, Outside]);
+    assert!(edits(&r.c, &own));
+    assert!(!edits(&r.c, &libs.gomod), "another module is not edited");
+    r.c.root_switch = true;
+    assert_eq!(
+        places(&mut r.c, &[&own, &libs.gomod, &libs.registry]),
+        [Root, Outside, Outside],
+        "the protected placement stays under the kill-switch"
+    );
+    assert!(!edits(&r.c, &libs.registry));
+}
+
+/// A trusted `~` with the working directory in one registry crate: the routing set drops the registry,
+/// but the other crates stay protected (Outside, never edited); the working directory's crate is Root.
+#[test]
+fn a_working_directory_in_one_crate_leaves_the_others_protected() {
+    use super::Place::{Outside, Root};
+    let d = crate::TestDir::new("lsp-libs-cwd-in-registry");
+    let src = d.join("cargo/registry/src/index.crates.io-1");
+    let own = write(&src.join("mine-0.1.0/src/lib.rs"));
+    let other = write(&src.join("serde-1.0.0/src/lib.rs"));
+    let cargo = d.join("cargo").into_os_string();
+    let env = lsp::libraries::Libraries::from_vars(|k| (k == "CARGO_HOME").then(|| cargo.clone()));
+    let mut c = LspCoordinator::new_with_libraries(src.join("mine-0.1.0"), true, env);
+    c.root_switch = false;
+    c.set_trusted_roots(vec![d.to_path_buf()]);
+    assert_eq!(places(&mut c, &[&own, &other]), [Root, Outside]);
+    assert!(edits(&c, &own));
+    assert!(!edits(&c, &other));
+}
+
+/// `GOROOT=/` routes nothing (the location holds the working directory, so the routing set drops it)
+/// and refuses no ordinary project file: the working directory and a trusted root are carved out, and a
+/// file elsewhere is Outside as it always was.
+#[test]
+fn goroot_slash_routes_nothing_and_refuses_no_project_file() {
+    use super::Place::{Outside, Root};
+    let d = crate::TestDir::new("lsp-libs-goroot-slash");
+    let own = write(&d.join("cwd/main.go"));
+    let trusted = write(&d.join("trusted/lib.go"));
+    let elsewhere = write(&d.join("elsewhere/x.go"));
+    let env = lsp::libraries::Libraries::from_vars(|k| (k == "GOROOT").then(|| "/".into()));
+    assert_eq!(env.locations().len(), 1);
+    let mut c = LspCoordinator::new_with_libraries(d.join("cwd"), true, env);
+    c.root_switch = false;
+    c.set_trusted_roots(vec![d.join("trusted")]);
+    assert_eq!(
+        places(&mut c, &[&own, &trusted, &elsewhere]),
+        [Root, Root, Outside]
+    );
+    assert!(edits(&c, &own) && edits(&c, &trusted));
+    assert!(!edits(&c, &elsewhere));
 }

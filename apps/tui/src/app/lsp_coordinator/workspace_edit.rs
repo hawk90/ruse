@@ -206,10 +206,12 @@ pub(super) fn server_edit_reply(done: Result<&EditOutcome, &str>) -> Value {
 }
 
 /// What a `WorkspaceEdit` may touch: the versions last sent per document (for the version check) and the
-/// trusted roots its files must lie in — the working directory and the user's trusted roots (#1937).
+/// trusted roots its files must lie in — the working directory and the user's trusted roots (#1937) —
+/// and the protected library set none of them may lie in (RFC-0045 R3), whatever the kill-switch.
 pub(super) struct EditScope<'a> {
     lsp_docs: &'a HashMap<DocumentId, super::doc_sync::LspDoc>,
     roots: Vec<PathBuf>,
+    protected: &'a lsp::libraries::Protected,
 }
 
 impl LspCoordinator {
@@ -220,6 +222,7 @@ impl LspCoordinator {
             roots: std::iter::once(self.cwd.clone())
                 .chain(self.trusted_roots.iter().cloned())
                 .collect(),
+            protected: &self.protected,
         }
     }
 }
@@ -249,7 +252,8 @@ fn version_matches(
 /// Apply a `WorkspaceEdit` (per-file UTF-16 `TextEdit`s) across every affected file. Each file is focused
 /// in turn (reuse an open buffer, else open it), its edits are mapped to byte offsets against ITS OWN bytes,
 /// and applied as one `Lsp`-origin undo group; then the original buffer is refocused. An entry whose URI
-/// does not name a local file is skipped and counted, as is an entry for a file outside every trusted root of `scope` is skipped and counted (it is never opened), as is a versioned
+/// does not name a local file is skipped and counted, as is an entry for a file outside every trusted root
+/// of `scope` or under a library location (RFC-0045 R3; it is never opened), as is a versioned
 /// entry whose version no longer matches the document (`version_matches`), and a file whose edits the batch
 /// apply refused whole is counted as refused, not edited (#774). Opened files
 /// are modified buffers the user saves. Shared by rename and code-action apply. Must run AFTER render
@@ -276,7 +280,11 @@ pub(super) fn apply_workspace_edit(
             continue;
         };
         let target = std::fs::canonicalize(&path).unwrap_or(path);
-        if !crate::trust::file_in_roots(&target, scope.roots.iter().cloned()) {
+        // A dependency's source is never edited, even under a trusted root that holds its cache (a
+        // trusted `~`; RFC-0045 R3): it counts as outside.
+        if !crate::trust::file_in_roots(&target, scope.roots.iter().cloned())
+            || scope.protected.holds(&target)
+        {
             done.outside += 1;
             continue;
         }

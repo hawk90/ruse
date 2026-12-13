@@ -1240,7 +1240,7 @@ items:
       - DR-TRUST-2
     source:
       - design-requirements.md §12 Security & Trust Boundary
-    notes: 'remote.trust_prompt declared but not wired. LSP spawns are gated by workspace trust (apps/tui/src/trust.rs, D-058). `ruse
+    notes: 'remote.trust_prompt declared but not wired. LSP spawns are gated by workspace trust (apps/tui/src/trust.rs, D-058). A library file (Cargo, rustup, Go caches) outside the trusted roots goes to its kind''s running server only, never starting one (RFC-0045 R3, D-086 Q1). `ruse
       ssh` runs whatever `ruse` is on the remote PATH without checking it.'
   - id: TRUST-003
     title: Terminal escapes sanitized into a semantic model; env forwarding policy

@@ -1180,3 +1180,61 @@ fn a_retired_servers_waiting_edits_are_dropped() {
     r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
     assert!(r.c.pending_server_edits.is_empty());
 }
+
+/// RFC-0045 R3: a library file never starts a server, a restart included. After a crash with only a
+/// library document left to reopen, no restart is spawned, however late; a project file starts the
+/// kind again, and the library document is reopened to that server.
+#[test]
+fn a_library_document_restarts_no_server() {
+    let mut r = Rig::new("lsp-restart-library");
+    let cache = crate::TestDir::new("lsp-restart-library-cache");
+    let lib = cache.join("cargo/registry/src/index/dep-1.0.0/src/lib.rs");
+    std::fs::create_dir_all(lib.parent().unwrap()).unwrap();
+    std::fs::write(&lib, "fn main() {}\n").unwrap();
+    let cargo = cache.join("cargo").into_os_string();
+    r.c.inject_libraries(crate::lsp::libraries::Libraries::from_vars(|k| {
+        (k == "CARGO_HOME").then(|| cargo.clone())
+    }));
+    // The first server crashes on cue (or after 10 s on its own); the second records what it reads.
+    r.serve(&server(
+        CHANGES,
+        "if [ -e '{d}/crashed' ]; then exec 3<&0; cat <&3 > '{d}/second.log'; exit 0; fi; \
+         touch '{d}/crashed'; i=0; while [ ! -e '{d}/go' ] && [ $i -lt 1000 ]; do sleep 0.01; \
+         i=$((i+1)); done; exit 3",
+    ));
+    let main = r.open("src/main.rs");
+    r.until("the first server never became ready", |r| {
+        r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)
+    });
+    let id = r.ws.add_buffer(&b"fn main() {}\n"[..], None);
+    r.files.insert(
+        id,
+        crate::app::dispatch::BufferFile {
+            path: lib.clone(),
+            fmt: Default::default(),
+            read_only: false,
+            reloads: 0,
+            large: false,
+            swapfile: true,
+            load: crate::app::dispatch::next_load(),
+        },
+    );
+    r.ws.focus_buffer(id);
+    r.pass();
+    assert!(r.c.lsp_docs.contains_key(&id), "sent to the running server");
+    r.c.forget_buffer(main);
+    r.touch("go");
+    r.until("the crash was never settled", |r| r.c.lsp.is_empty());
+    for _ in 0..3 {
+        r.pass_at(Instant::now() + Duration::from_secs(3600));
+    }
+    assert!(r.c.lsp.is_empty(), "no restart for a library document");
+    assert_eq!(r.spawns(), 1);
+
+    r.open("src/other.rs");
+    let uri = crate::lsp::path_to_uri(&std::fs::canonicalize(&lib).unwrap());
+    r.until("the library document was never reopened", |r| {
+        r.opened("second.log").iter().any(|(u, _)| *u == uri)
+    });
+    assert_eq!(r.spawns(), 2);
+}

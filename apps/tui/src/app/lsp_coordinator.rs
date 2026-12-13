@@ -87,6 +87,25 @@ fn env_notice(server: &str, received: usize) -> String {
 const OUTSIDE_ROOT_NOTICE: &str = "no language server: file outside the trusted workspace \
      (add its root to RUSE_TRUSTED_WORKSPACES or workspace.trusted_roots)";
 
+/// Why an LSP command on a library file does nothing: no server of its kind runs, and a library file
+/// never starts one (RFC-0045 R3).
+const LIBRARY_NOTICE: &str =
+    "no language server: a library file is served only by a running server of its kind";
+
+/// Where a buffer's file lies for the trust filter (#1933, RFC-0045 R3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// Inside the working directory or one of `trusted_roots`: given to its kind's server, which it may
+    /// start.
+    Root,
+    /// Under a library location of its own kind (D-086 Q1): given only to the kind's running server, never
+    /// walked, never starting one. Checked first, so a trusted root holding a cache (a trusted `~`) does
+    /// not make a dependency start a server or add a folder.
+    Library,
+    /// Neither: refused.
+    Outside,
+}
+
 /// What a pending LSP request was for, so its response (correlated by id) is dispatched correctly.
 #[derive(Clone, Copy, Debug)]
 enum LspKind {
@@ -312,9 +331,20 @@ pub(crate) struct LspCoordinator {
     /// `RUSE_TRUSTED_WORKSPACES`): a buffer's file must lie inside the working directory or one of these
     /// before a server is given it (#1933).
     trusted_roots: Vec<PathBuf>,
-    /// The per-buffer location check, cached by the path it was made for: `(path, inside a trusted root,
+    /// The library locations per kind as the environment named them at startup (RFC-0045 R3), before
+    /// the working directory and the trusted roots are taken out.
+    env_libraries: lsp::libraries::Libraries,
+    /// The routing set: [`LspCoordinator::env_libraries`] without the locations holding the working
+    /// directory or a trusted root, each dropped whole (so `GOROOT=/` routes nothing). Off under the
+    /// kill-switch.
+    libraries: lsp::libraries::Libraries,
+    /// The protected set: every location of [`LspCoordinator::env_libraries`] minus the working directory's
+    /// and the trusted roots' subtrees inside one. A file there outside the routing set is never given to
+    /// a server, and no server edit touches a file there; on under the kill-switch too.
+    protected: lsp::libraries::Protected,
+    /// The per-buffer location check, cached by the path it was made for: `(path, where it lies,
     /// outside-root notice shown)`. Cleared when the trust decision changes.
-    file_trust: HashMap<DocumentId, (PathBuf, bool, bool)>,
+    file_trust: HashMap<DocumentId, (PathBuf, Place, bool)>,
     /// What a server does not inherit and keeps anyway (`lsp.env.*`, D-077), read at startup.
     env_policy: crate::child_env::EnvPolicy,
     /// The user or machine config sets `lsp.env.drop` or `lsp.env.pass` (even to `[]`): the user has
@@ -405,8 +435,26 @@ pub(crate) struct LspCoordinator {
 }
 
 impl LspCoordinator {
+    /// The coordinator for working directory `cwd`, with the library locations of ruse's environment
+    /// (none in a unit test, which injects its own through [`LspCoordinator::new_with_libraries`]).
     pub(crate) fn new(cwd: PathBuf, trusted: bool) -> LspCoordinator {
+        #[cfg(not(test))]
+        let libraries = lsp::libraries::Libraries::from_env();
+        #[cfg(test)]
+        let libraries = lsp::libraries::Libraries::none();
+        LspCoordinator::new_with_libraries(cwd, trusted, libraries)
+    }
+
+    /// [`LspCoordinator::new`] with the library locations `env_libraries` (RFC-0045 R3); those holding
+    /// the working directory are dropped.
+    pub(crate) fn new_with_libraries(
+        cwd: PathBuf,
+        trusted: bool,
+        env_libraries: lsp::libraries::Libraries,
+    ) -> LspCoordinator {
         let cwd_canon = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
+        let libraries = env_libraries.clone().without_holding(&cwd_canon);
+        let protected = env_libraries.protected([cwd_canon.as_path()]);
         LspCoordinator {
             root_uri: lsp::path_to_uri(&cwd_canon),
             cwd,
@@ -422,6 +470,9 @@ impl LspCoordinator {
             trusted,
             trust_notice_shown: false,
             trusted_roots: Vec::new(),
+            env_libraries,
+            libraries,
+            protected,
             file_trust: HashMap::new(),
             env_policy: crate::child_env::EnvPolicy::default(),
             env_acknowledged: false,
@@ -534,14 +585,18 @@ impl LspCoordinator {
                 .and_then(lsp::server_for_ext)
                 .is_some()
         });
-        let outside = files
+        let place = files
             .get(&bid)
             .and_then(|bf| self.file_trust.get(&bid).map(|t| (bf, t)))
-            .is_some_and(|(bf, (p, ok, _))| *p == bf.path && !ok);
+            .filter(|(bf, (p, _, _))| *p == bf.path)
+            .map(|(_, (_, place, _))| *place);
+        let outside = place == Some(Place::Outside);
         if !self.trusted {
             (UNTRUSTED_NOTICE, has_server)
         } else if outside {
             (OUTSIDE_ROOT_NOTICE, true)
+        } else if place == Some(Place::Library) {
+            (LIBRARY_NOTICE, false)
         } else {
             ("no language server for this buffer", false)
         }
@@ -591,25 +646,68 @@ impl LspCoordinator {
 
     /// Install the user's trusted roots besides the working directory (`workspace.trusted_roots` and
     /// `RUSE_TRUSTED_WORKSPACES`, read at startup).
+    /// A library location holding one of them leaves the routing set, as one holding the working directory
+    /// does, and the root's subtree leaves the protected set (RFC-0045 R3): a trusted project inside a
+    /// cache stays the user's, and the rest of that cache stays protected.
     pub(crate) fn set_trusted_roots(&mut self, roots: Vec<PathBuf>) {
+        self.libraries = roots
+            .iter()
+            .filter(|r| r.is_absolute())
+            .fold(self.env_libraries.clone(), |l, r| l.without_holding(r))
+            .without_holding(&self.cwd_canon);
+        self.protected = self.env_libraries.protected(
+            std::iter::once(self.cwd_canon.as_path()).chain(roots.iter().map(PathBuf::as_path)),
+        );
         self.trusted_roots = roots;
         self.file_trust.clear();
         self.doc_roots.clear();
     }
 
-    /// Whether buffer `id`'s file at `path` lies inside a trusted root: the working directory (trusted, as
-    /// every server is started with it as the root) or one of the user's `trusted_roots`. Cached per buffer
-    /// and path so the check does not touch the filesystem every frame.
+    /// Replace the environment's library locations with `env` (a test's injected ones), taking out those
+    /// holding the working directory or a trusted root as startup does.
+    #[cfg(test)]
+    pub(crate) fn inject_libraries(&mut self, env: lsp::libraries::Libraries) {
+        self.env_libraries = env;
+        self.set_trusted_roots(self.trusted_roots.clone());
+    }
+
+    /// Whether buffer `id`'s file at `path` may be given to its kind's server: it lies inside a trusted
+    /// root or under a library location of its kind ([`LspCoordinator::file_place`]).
     fn file_trusted(&mut self, id: DocumentId, path: &std::path::Path) -> bool {
-        if let Some((p, ok, _)) = self.file_trust.get(&id) {
+        self.file_place(id, path) != Place::Outside
+    }
+
+    /// Where buffer `id`'s file at `path` lies: under a routing-set location of its own kind (RFC-0045
+    /// R3, off under the kill-switch), Library; else in the protected set (a cache location outside the
+    /// user's projects, even under a trusted root that holds it), Outside; else inside the working
+    /// directory (trusted, as every server is started with it as the root) or one of the user's
+    /// `trusted_roots`, Root; else Outside. All compare canonical paths. Cached per buffer and path so the
+    /// check does not touch the filesystem every frame.
+    fn file_place(&mut self, id: DocumentId, path: &std::path::Path) -> Place {
+        if let Some((p, place, _)) = self.file_trust.get(&id) {
             if p == path {
-                return *ok;
+                return *place;
             }
         }
+        let kind = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .and_then(lsp::server_for_ext)
+            .map(|(k, _, _)| k);
+        let library = !self.root_switch && kind.is_some_and(|k| self.libraries.holds(k, path));
         let roots = std::iter::once(self.cwd.clone()).chain(self.trusted_roots.iter().cloned());
-        let ok = crate::trust::file_in_roots(path, roots);
-        self.file_trust.insert(id, (path.to_path_buf(), ok, false));
-        ok
+        let place = if library {
+            Place::Library
+        } else if self.protected.holds(path) {
+            Place::Outside
+        } else if crate::trust::file_in_roots(path, roots) {
+            Place::Root
+        } else {
+            Place::Outside
+        };
+        self.file_trust
+            .insert(id, (path.to_path_buf(), place, false));
+        place
     }
 
     /// The project root of buffer `id`'s file at `path` for server `kind` (RFC-0045 R2): the walk, bounded
@@ -709,7 +807,8 @@ impl LspCoordinator {
 
     /// The `(server key, uri)` for the FOCUSED buffer, if it is backed by a spawned+opened language server.
     /// `None` while the workspace is untrusted, whatever is still recorded (INV-TRUST-1, #2005); and unless
-    /// the buffer's current file was found inside a trusted root and its document is open to that file's
+    /// the buffer's current file was found inside a trusted root (or under a library location of its kind,
+    /// RFC-0045 R3) and its document is open to that file's
     /// server, so a request never goes for a URI the buffer has left (`:saveas` before the next sync,
     /// RFC-0045 R1).
     fn focused_server(&self, ws: &Workspace, files: &Files) -> Option<(&'static str, String)> {
@@ -721,7 +820,7 @@ impl LspCoordinator {
         let inside = self
             .file_trust
             .get(&bid)
-            .is_some_and(|(p, ok, _)| *p == bf.path && *ok);
+            .is_some_and(|(p, place, _)| *p == bf.path && *place != Place::Outside);
         if !inside {
             return None;
         }
@@ -4089,7 +4188,7 @@ mod tests {
     /// document up as opened without one).
     fn inside(c: &mut LspCoordinator, doc: DocumentId, files: &Files) {
         let path = files[&doc].path.clone();
-        c.file_trust.insert(doc, (path, true, false));
+        c.file_trust.insert(doc, (path, Place::Root, false));
     }
 
     fn opened_file(files: &mut Files, doc: DocumentId, path: &str) {

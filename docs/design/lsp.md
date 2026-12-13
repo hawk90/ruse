@@ -167,6 +167,47 @@ say the same, and no server sees it until its root is listed. The check is cache
 cleared when the trust decision changes. `:trust` still trusts the working directory only; trusting another
 root from inside the session is the per-root trust of #1010.
 
+Library files are the one exception (RFC-0045 R3, D-086 Q1, #2329). A goto into a dependency opens its
+source; a file under a library location of its own kind goes to that kind's **running** server only:
+
+| Kind | Library locations |
+| --- | --- |
+| rust-analyzer | `$CARGO_HOME/registry`, `$CARGO_HOME/git` (`CARGO_HOME` default `~/.cargo`); `$RUSTUP_HOME/toolchains` (`RUSTUP_HOME` default `~/.rustup`), which holds the sysroot sources |
+| gopls | `$GOMODCACHE` (default `$GOPATH/pkg/mod` with `GOPATH`'s first entry, `GOPATH` default `~/go`); `$GOROOT` when set |
+
+The locations are read from ruse's own environment at startup (`lsp/libraries.rs`); no program is run (no
+`cargo`, `rustup` or `go env`). An empty variable counts as unset, a relative one or a location that does not
+exist is none, and each is canonicalized once. From them come two sets, both canonical:
+
+- **The routing set**: the locations minus those that hold the working directory or a trusted root, each
+  dropped whole (so `GOROOT=/` routes nothing). A file whose own canonical path has a routing location of its
+  own kind as a prefix is a library file: `..` out of a location, a symbolic link from inside one to
+  elsewhere and a dangling link match nothing, and a `.c` file in a crate is not rust-analyzer's.
+- **The protected set**: every location of any kind, minus only the subtrees of the working directory and
+  the trusted roots that lie inside one (the user's own project inside a cache: a Go contributor in
+  `$GOROOT/src`, a trusted crate in the registry). A trusted root that holds a cache (a trusted `~`) carves
+  nothing out of it. A working directory or trusted root *equal to* a location carves out that whole cache:
+  every file in it is Root, so servers start there, folders are added and server edits apply.
+
+A library file is not walked, adds no folder and starts no server (a crash restart included: a library
+document is reopened to a restarted server, but never restarts one); with no server of its kind running it is
+not served, and an LSP command on it says so. The session grant is still required. A file in the protected set
+that is not a library file (another crate of a registry whose location holds the working directory, a `.c`
+file in a crate) is outside the trusted workspace even under a trusted root that holds it: no server start,
+no walk, no folder add. So a trusted `~` does not make a dependency start a server or add its crate as a
+folder, and a carved-out project keeps the trusted-root rule. A server edit (`workspace/applyEdit`, rename,
+code action) never touches a file in the protected set: the entry is skipped unopened and counted as outside
+the trusted workspace (`EditScope`). `RUSE_LSP_ROOT=cwd` turns the routing off (a library file is refused as
+before); the protected placement and the edit rule stay on under it, as they only refuse.
+
+- `:lsp restart` with only library documents open retires the server and starts none; the kind waits, due,
+  for a project file.
+- A buffer's place is cached by its path: a library file later replaced by a symbolic link to elsewhere is not
+  re-checked until the buffer's path or the trust decision changes. Accepted: the trusted-root check caches
+  the same way, and the swap needs write access to the user's own cache.
+- gopls routing mirrors nvim-lspconfig's `gopls.lua` (the module cache and GOROOT reuse the running client)
+  but is not measured against a real gopls; only rust-analyzer's case C was.
+
 Revoking trust stops the servers (#2005). `:untrust` takes back the session grant and shuts down every running
 server: each was started with the working directory as `rootUri`, so each lost its trust with it. The client's
 `Drop` runs the normal teardown (queue `shutdown`/`exit`, end the process group, reap; see `process.rs` below),
@@ -237,7 +278,8 @@ One process serves each server kind, as before; what changed is what it is told 
   result is cached per buffer and path beside the file-trust check and cleared with it.
 - **A document whose file changes** (`:saveas`): each sync first checks the buffer's open document, before
   any other gate. It stays open only while the session is trusted, the file's kind is still the server's,
-  the file lies inside a trusted root and its canonical URI is the one sent (made again only when the
+  the file lies inside a trusted root (or a library location of its kind) and its canonical URI is the one
+  sent (made again only when the
   buffer's path changed). Otherwise `didClose` goes for the old URI and its diagnostics are dropped; the
   normal open path then walks the new path and `didOpen`s it where it qualifies (another kind's server for
   `.rs` → `.py`; nothing for a `.txt` or a file outside the trusted roots). `focused_server` also routes a
@@ -246,16 +288,18 @@ One process serves each server kind, as before; what changed is what it is told 
   canonical URI, so it sends nothing.
 - **`:untrust`** stops every server and its list goes with it; after `:trust` the new server starts from the
   working directory and folders are added again as buffers are handed over.
-- **Kill-switch `RUSE_LSP_ROOT=cwd`** (read at startup) returns to the behaviour before RFC-0045 except three
-  fixes that stay: the canonical `rootUri`, the close and reopen of a document whose URI changed, and the
-  server process in `LspCoordinator.cwd`. No folder capability is declared, no `workspaceFolders` are sent,
-  no folder is added, and `workspace/workspaceFolders` is answered `null`. `:checkhealth` names it (WARN)
-  while it is set.
+- **Kill-switch `RUSE_LSP_ROOT=cwd`** (read at startup) returns to the behaviour before RFC-0045 except four
+  things that stay: the canonical `rootUri`, the close and reopen of a document whose URI changed, the
+  server process in `LspCoordinator.cwd`, and the protected library set (a file there is never given to a
+  server, even under a trusted root, and no server edit touches it; § Workspace trust gate). No folder
+  capability is declared, no `workspaceFolders` are sent, no folder is added, no library file is routed, and
+  `workspace/workspaceFolders` is answered `null`. `:checkhealth` names it (WARN) while it is set.
 
 This diverges from nvim on purpose: nvim-lspconfig starts a client per `root_dir`, and nvim adds folders only
 on an explicit `add_workspace_folder`. ruse adds them automatically to one server, which saves a process
 (about 0.5 GiB for rust-analyzer, measured) and indexing shared dependencies twice. Library files (Cargo,
-rustup and Go caches) reaching the running server is slice 2 (#2329).
+rustup and Go caches) go to the running server without a folder (§ Workspace trust gate, slice 2, #2329), as
+lspconfig's `rust_analyzer` and `gopls` reuse the running client for them and never start one.
 
 The smoke check of slice 1 against a real rust-analyzer is manual (the unit and coordinator tests use
 recording `sh` servers): case A (a crate two levels below the working directory, no `Cargo.toml` above it)
