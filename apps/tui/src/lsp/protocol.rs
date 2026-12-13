@@ -186,16 +186,18 @@ pub fn client_capabilities(folders: bool) -> Value {
                 "completionItem": {
                     // `snippet::expand` renders a 3.17 snippet body (#785).
                     "snippetSupport": true,
-                    // Only what may arrive late without harm. Resolve is lazy (on selection) and accept
-                    // does not wait for it, so `additionalTextEdits` (an auto-import) must come with the
-                    // item, and `detail` fills the pum's type column before any resolve; accept-time
-                    // resolve and auto-import are #1018. A resolved `command` is not run.
+                    // Only what may arrive late without harm. Resolve is lazy (on selection), and an
+                    // accept waits a bounded time for the selected item's resolve in flight (#1018), so
+                    // `additionalTextEdits` (an auto-import) may come with it. `detail` fills the pum's
+                    // type column before any resolve. A resolved `command` is not run.
                     "resolveSupport": {
-                        "properties": ["documentation"]
+                        "properties": ["documentation", "additionalTextEdits"]
                     },
-                    // Documentation is shown as text, not rendered Markdown.
+                    // Documentation is shown as text in the docs panel, not rendered Markdown.
                     "documentationFormat": ["plaintext"]
-                }
+                },
+                // `completion_params` says how the request was triggered (#1018).
+                "contextSupport": true
             },
             // The hover panel shows the text as is.
             "hover": { "dynamicRegistration": false, "contentFormat": ["plaintext"] },
@@ -395,9 +397,15 @@ pub fn parse_workspace_edit(result: &Value) -> Result<Vec<FileEdit>, FileOps> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileOps;
 
-/// `textDocument/completion` params (the `{ textDocument, position }` shape; context is optional and omitted).
-pub fn completion_params(uri: &str, line: u32, character: u32) -> Value {
-    position_params(uri, line, character)
+/// `textDocument/completion` params: the position and the `context` saying how it was triggered (#1018):
+/// by typing the server's trigger character `trigger` (`triggerKind` 2), else invoked (1).
+pub fn completion_params(uri: &str, line: u32, character: u32, trigger: Option<&str>) -> Value {
+    let mut params = position_params(uri, line, character);
+    params["context"] = match trigger {
+        Some(c) => json!({ "triggerKind": 2, "triggerCharacter": c }),
+        None => json!({ "triggerKind": 1 }),
+    };
+    params
 }
 
 /// `textDocument/codeAction` params: a zero-width range at the cursor + the diagnostics overlapping it
@@ -475,10 +483,12 @@ pub struct CompletionItem {
     pub detail: Option<String>,
     /// Whether `insert` is an LSP snippet body (`insertTextFormat == 2`) needing expansion.
     pub snippet: bool,
-    /// Documentation text (filled by `completionItem/resolve`; a docs panel is a follow-up). Stored now.
+    /// Documentation text (with the item, or filled by `completionItem/resolve`): the docs panel beside
+    /// the pum shows the selected item's (#1018).
     pub documentation: Option<String>,
-    /// `additionalTextEdits` (per-file), e.g. an auto-import — applied WITH the insert on accept (F-014).
-    pub additional: Vec<(String, Vec<LspTextEdit>)>,
+    /// `additionalTextEdits`, e.g. an auto-import, applied with the insert on accept as one undo step
+    /// (F-014). LSP 3.17 scopes them to the completed document: they never name another file.
+    pub additional: Vec<LspTextEdit>,
     /// The ORIGINAL server item JSON — the `completionItem/resolve` request param (carries `data`).
     pub raw: Value,
     /// Whether this item has already been resolved (so it is not resolved again).
@@ -534,19 +544,13 @@ fn documentation_text(item: &Value) -> Option<String> {
     item.get("documentation").and_then(markup_text)
 }
 
-/// The `additionalTextEdits` of a completion/resolve item as per-file edits `[(uri, TextEdit[])]`. LSP
-/// scopes these to the completed document, so they are attributed to the FOCUSED buffer's uri by the caller;
-/// here we return them under a single empty-uri key (the caller maps them to the focused file). Empty → none.
-pub fn parse_additional_text_edits(item: &Value) -> Vec<(String, Vec<LspTextEdit>)> {
-    let Some(arr) = item.get("additionalTextEdits").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    let edits = parse_edit_array(arr);
-    if edits.is_empty() {
-        Vec::new()
-    } else {
-        vec![(String::new(), edits)]
-    }
+/// The `additionalTextEdits` of a completion/resolve item: a `TextEdit[]` in the completed document (LSP
+/// 3.17 gives them no URI). Absent → none.
+pub fn parse_additional_text_edits(item: &Value) -> Vec<LspTextEdit> {
+    item.get("additionalTextEdits")
+        .and_then(Value::as_array)
+        .map(|arr| parse_edit_array(arr))
+        .unwrap_or_default()
 }
 
 /// Whether `item` carries a `data` field — the signal that the server expects a `completionItem/resolve`
@@ -662,9 +666,9 @@ mod tests {
             "publishDiagnostics": {"relatedInformation": false},
             "completion": {"dynamicRegistration": false, "completionItem": {
               "snippetSupport": true,
-              "resolveSupport": {"properties": ["documentation"]},
+              "resolveSupport": {"properties": ["documentation", "additionalTextEdits"]},
               "documentationFormat": ["plaintext"]
-            }},
+            }, "contextSupport": true},
             "hover": {"dynamicRegistration": false, "contentFormat": ["plaintext"]},
             "definition": {"dynamicRegistration": false, "linkSupport": true},
             "references": {"dynamicRegistration": false},
@@ -694,10 +698,24 @@ mod tests {
         );
     }
 
+    /// #1018: a completion request says how it was triggered, as nvim's does: invoked (1), or by typing
+    /// the server's trigger character (2, with the character).
+    #[test]
+    fn completion_params_carry_the_trigger_context() {
+        let invoked = completion_params("file:///a.rs", 2, 6, None);
+        assert_eq!(invoked["position"], json!({"line": 2, "character": 6}));
+        assert_eq!(invoked["context"], json!({"triggerKind": 1}));
+        let typed = completion_params("file:///a.rs", 0, 4, Some("::"));
+        assert_eq!(
+            typed["context"],
+            json!({"triggerKind": 2, "triggerCharacter": "::"})
+        );
+    }
+
     /// #1014: each property advertised in `completionItem.resolveSupport` is one `apply_resolve` merges and
-    /// one that may arrive late: never `additionalTextEdits` (accept does not wait for a resolve, so a
-    /// lazily resolved auto-import would be lost on a fast accept) nor `detail` (the pum's type column
-    /// would stay empty until resolved). The insert text is left alone.
+    /// one that may arrive late: `additionalTextEdits`, since an accept waits for the selected item's
+    /// resolve in flight (#1018), but never `detail` (the pum's type column would stay empty until
+    /// resolved). The insert text is left alone.
     #[test]
     fn completion_resolve_support_matches_apply_resolve() {
         let caps = client_capabilities(true);
@@ -708,7 +726,7 @@ mod tests {
             .iter()
             .map(|p| p.as_str().unwrap())
             .collect();
-        assert!(!props.contains(&"additionalTextEdits") && !props.contains(&"detail"));
+        assert!(props.contains(&"additionalTextEdits") && !props.contains(&"detail"));
         let mut item = parse_completion(json!([{"label": "HashMap", "data": 1}]))
             .pop()
             .unwrap();
@@ -716,6 +734,9 @@ mod tests {
         for p in &props {
             let v = match *p {
                 "documentation" => json!({"kind": "plaintext", "value": "A hash map."}),
+                "additionalTextEdits" => json!([{"newText": "use std::collections::HashMap;\n",
+                    "range": {"start": {"line": 0, "character": 0},
+                              "end": {"line": 0, "character": 0}}}]),
                 other => {
                     panic!("advertised resolve property {other} is not merged by apply_resolve")
                 }
@@ -724,6 +745,7 @@ mod tests {
         }
         apply_resolve(&mut item, &Value::Object(resolved));
         assert_eq!(item.documentation.as_deref(), Some("A hash map."));
+        assert_eq!(item.additional.len(), 1);
         assert_eq!(item.insert, "HashMap");
     }
 
@@ -906,7 +928,7 @@ mod tests {
             hm.insert, "HashMap",
             "resolve must NOT change the insert text"
         );
-        assert_eq!(hm.additional[0].1.len(), 1); // the import edit
+        assert_eq!(hm.additional.len(), 1); // the import edit
 
         // A null / non-object result is a no-op beyond marking resolved (fallback keeps the original).
         let mut p2 = plain.clone();

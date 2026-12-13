@@ -308,6 +308,79 @@ pub(super) fn paint_completion(
         Color::Reset,
         false,
     );
+    if let Some(doc) = items
+        .get(selected)
+        .and_then(|it| it.documentation.as_deref())
+    {
+        paint_docs(cur, doc, (top, left, box_w), cols, text_rows);
+    }
+}
+
+/// #1018: the selected completion item's documentation, in a bordered box beside the pum whose box is
+/// `(top, left, width)`, its top border on the pum's. As nvim's `'completeopt'` `popup` info window: to
+/// the right of the menu when the text fits there or that side is the wider, else to its left; wrapped
+/// at the box's width (by cell, as nvim's info window wraps) and as tall as the text rows below `top`
+/// allow. Blank documentation, or no room beside the pum, shows nothing.
+fn paint_docs(
+    cur: &mut screen::Screen,
+    doc: &str,
+    (top, pum_left, pum_w): (u16, u16, u16),
+    cols: u16,
+    text_rows: u16,
+) {
+    use crossterm::style::Color;
+    let lines: Vec<&str> = doc.trim_end().lines().map(str::trim_end).collect();
+    let want = lines.iter().map(|l| cells(l)).max().unwrap_or(0);
+    if want == 0 {
+        return;
+    }
+    let right_room = usize::from(cols.saturating_sub(pum_left + pum_w));
+    let left_room = usize::from(pum_left);
+    let right = right_room >= want + 2 || right_room >= left_room;
+    let room = if right { right_room } else { left_room };
+    if room < 3 {
+        return;
+    }
+    let w = want.min(room - 2);
+    let x = if right {
+        pum_left + pum_w
+    } else {
+        pum_left - (w as u16 + 2)
+    };
+    let rows: Vec<String> = lines.iter().flat_map(|l| wrap_cells(l, w)).collect();
+    let height = rows
+        .len()
+        .min(usize::from(text_rows.saturating_sub(top + 2)));
+    if height == 0 {
+        return;
+    }
+    let border = "─".repeat(w);
+    cur.put_str(top, x, &format!("┌{border}┐"), Color::Reset, false);
+    for (i, text) in rows.iter().take(height).enumerate() {
+        let r = top + 1 + i as u16;
+        cur.put(r, x, "│", Color::Reset, false);
+        cur.put_str(r, x + 1, &fit_cells(text, w), Color::Reset, false);
+        cur.put(r, x + 1 + w as u16, "│", Color::Reset, false);
+    }
+    let bottom = top + 1 + height as u16;
+    cur.put_str(bottom, x, &format!("└{border}┘"), Color::Reset, false);
+}
+
+/// `s` cut into pieces of at most `w` cells, never through a grapheme; a line with no text is one empty
+/// piece.
+fn wrap_cells(s: &str, w: usize) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut used = 0;
+    for g in unicode_segmentation::UnicodeSegmentation::graphemes(s, true) {
+        let c = cells(g);
+        if used + c > w && used > 0 {
+            out.push(String::new());
+            used = 0;
+        }
+        out.last_mut().expect("one piece at least").push_str(g);
+        used += c;
+    }
+    out
 }
 
 /// The command line's own menus: the `c_CTRL-D` listing in columns above it (#613) and the wildmenu
@@ -462,6 +535,68 @@ mod tests {
         assert_eq!(shown[9], "│cand14    │");
         assert_eq!(reversed(&scr, text_rows, 1), [10]);
         assert_eq!(top.get(), 5, "the popup keeps the window it showed");
+    }
+
+    /// #1018: the selected item's documentation shows in a box beside the pum, its top on the pum's: to
+    /// the right while it fits there, wrapped at the room left, else on the wider left side, as nvim
+    /// 0.13's `'completeopt'` `popup` info window (probed in a 60- and a 40-column tmux: right of the menu
+    /// at column 4, left of it at column 29). An item without documentation shows none.
+    #[test]
+    fn the_selected_items_documentation_shows_beside_the_pum() {
+        let text_rows = 12;
+        let paint = |cols: u16, ccol: u16, selected: usize| {
+            let frect = Rect {
+                x: 0,
+                y: 0,
+                w: cols,
+                h: text_rows,
+            };
+            let mut scr = screen::Screen::new(cols, text_rows);
+            let mut items = completion(2);
+            items[0].documentation = Some("Docs line one\nlonger second line".to_string());
+            let top = Cell::new(0);
+            let at = (0, ccol);
+            paint_completion(
+                &mut scr,
+                (&items, selected, &top),
+                at,
+                frect,
+                cols,
+                text_rows,
+            );
+            (1..6).map(|r| row(&scr, r, cols)).collect::<Vec<_>>()
+        };
+        // Room on the right: the box follows the pum, as wide as the longest line.
+        assert_eq!(
+            paint(60, 0, 0),
+            [
+                "┌──────────┐┌──────────────────┐",
+                "│cand00    ││Docs line one     │",
+                "│cand01    ││longer second line│",
+                "└──────────┘└──────────────────┘",
+                "",
+            ]
+        );
+        // Not enough room on the right, more on the left: the box goes left, wrapped to fit.
+        assert_eq!(
+            paint(40, 17, 0),
+            [
+                "┌───────────────┐┌──────────┐",
+                "│Docs line one  ││cand00    │",
+                "│longer second l││cand01    │",
+                "│ine            │└──────────┘",
+                "└───────────────┘",
+            ]
+        );
+        // The other item has none: the pum alone.
+        assert_eq!(paint(60, 0, 1)[0], "┌──────────┐");
+    }
+
+    #[test]
+    fn wrap_cells_cuts_by_cell_and_keeps_empty_lines() {
+        assert_eq!(wrap_cells("abcdef", 4), ["abcd", "ef"]);
+        assert_eq!(wrap_cells("", 4), [""]);
+        assert_eq!(wrap_cells("한글자", 4), ["한글", "자"]);
     }
 
     /// nvim v0.12.7 `complete()` of 30 items under `'pumheight'` 10, and its `:` wildmenu over 30

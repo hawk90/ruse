@@ -702,28 +702,27 @@ impl Session {
 /// key from the replay queue is `from_replay`.
 /// `None` when the event was no key (it is handled here) or the poll timed out.
 fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, bool)>> {
+    // An accept waiting for its item's resolve (#1018): the input read meanwhile is held, in order, and
+    // the loop runs a pass for each event (the resolve's reply wakes it), until the accept is done.
+    if s.lsp.accept_held() {
+        if let Some(ev) = wait_event(s)? {
+            if matches!(ev, Event::Key(_) | Event::Paste(_)) {
+                s.held_input.push_back(ev);
+            }
+        }
+        return Ok(None);
+    }
     let key = match s.next_queued() {
         Some(queued) => queued,
         None => {
-            // Input read ahead while a long command polled for CTRL-C comes first, in order.
+            // Input read ahead while a long command polled for CTRL-C comes first, in order, then the
+            // input held while an accept waited (#1018).
             let ev = if let Some(ev) = crate::breakcheck::pop() {
                 ev
+            } else if let Some(ev) = s.held_input.pop_front() {
+                ev
             } else {
-                // A scheduler wake signals only while the loop waits here (RFC-0038 § Waking, #2220);
-                // with lane output already pending the wait is zero.
-                let wait = s.poll_ms();
-                let wait = if wait != Some(0) && !s.sched.sleep() {
-                    Some(0)
-                } else {
-                    wait
-                };
-                let ev = match wait {
-                    Some(ms) => event::poll(std::time::Duration::from_millis(ms))
-                        .and_then(|ready| ready.then(event::read).transpose()),
-                    None => event::read().map(Some),
-                };
-                s.sched.woke();
-                match ev? {
+                match wait_event(s)? {
                     Some(ev) => ev,
                     None => return Ok(None), // timed out: a timer fell due, or queued lane output
                 }
@@ -755,6 +754,26 @@ fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, b
         s.mark_typed(Some(key.0));
     }
     Ok(Some(key))
+}
+
+/// Wait for the terminal's next event, as long as the session's timers allow: `None` when the wait timed
+/// out (a timer fell due, or lane output is queued).
+fn wait_event(s: &mut Session) -> io::Result<Option<Event>> {
+    // A scheduler wake signals only while the loop waits here (RFC-0038 § Waking, #2220); with lane
+    // output already pending the wait is zero.
+    let wait = s.poll_ms();
+    let wait = if wait != Some(0) && !s.sched.sleep() {
+        Some(0)
+    } else {
+        wait
+    };
+    let ev = match wait {
+        Some(ms) => event::poll(std::time::Duration::from_millis(ms))
+            .and_then(|ready| ready.then(event::read).transpose()),
+        None => event::read().map(Some),
+    };
+    s.sched.woke();
+    ev
 }
 
 /// How often the event loop repaints while a macro replay runs (see `run`).

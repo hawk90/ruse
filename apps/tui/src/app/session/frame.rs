@@ -656,6 +656,20 @@ impl Session {
             &mut self.ed.status,
             &mut |ws, ex| run_ex(ex, ws, recorded),
         );
+        // An accept that waited for its item's resolve goes ahead once it came, or its wait ran out (#1018).
+        let recorded = &mut self.ed.recorded;
+        let now = std::time::Instant::now();
+        if self.lsp.finish_held_accept(
+            now,
+            false,
+            &mut self.ed.ws,
+            &mut self.ed.status,
+            &mut |ws, ex| run_ex(ex, ws, recorded),
+        ) {
+            if let Some(accepted) = self.lsp.take_accepted_snippet() {
+                self.start_snippet(accepted);
+            }
+        }
         if let Some(locs) = self.lsp.take_refs() {
             // A row's source line comes from the buffer holding its file, when one is open (#1019): only
             // the lines asked for are taken from its bytes, which are not copied.

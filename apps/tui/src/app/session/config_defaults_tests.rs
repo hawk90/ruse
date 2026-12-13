@@ -54,6 +54,7 @@ const OWN_READER: &[&str] = &[
     "lsp.env.pass",
     "keymap.lang",
     "render.conceal",
+    "lsp.completion.autotrigger",
     "editor.undo_max_bytes",
 ];
 
@@ -338,6 +339,11 @@ fn every_spec_default_is_the_runtime_default() {
         "render.conceal",
         configured.ui_opts.conceal == fresh.ui_opts.conceal,
         format!("conceal {}", configured.ui_opts.conceal),
+    );
+    own(
+        "lsp.completion.autotrigger",
+        configured.ui_opts.autotrigger == fresh.ui_opts.autotrigger,
+        format!("autotrigger {}", configured.ui_opts.autotrigger),
     );
     own(
         "editor.undo_max_bytes",
