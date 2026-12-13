@@ -21,7 +21,7 @@ license = { text = "MIT" }
 dependencies = ["PyYAML>=6.0.4"]
 
 [project.optional-dependencies]
-dev = ["pytest>=9.2.0", "ruff>=0.17.6", "mypy>=2.4.1"]
+dev = ["pytest>=9.2.0", "ruff>=0.17.7", "mypy>=2.4.1"]
 
 [tool.setuptools]
 package-dir = { "" = "tools" }
