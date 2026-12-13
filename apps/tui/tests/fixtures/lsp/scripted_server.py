@@ -9,6 +9,8 @@ not by sleeps, so the tests are deterministic:
   written just before the hover reply (so once the hover text is on screen, the completion reply has
   already reached the editor).
 
+With `--snippet`, the items are one snippet item instead, `wrap` with the body `SNIPPET_BODY` (#1017).
+
 Standard library only. Exits when stdin closes or on `exit`.
 """
 
@@ -16,6 +18,11 @@ import json
 import sys
 
 ITEMS = {"isIncomplete": False, "items": [{"label": "width"}, {"label": "window"}]}
+SNIPPET_BODY = "wrap(${1:alpha}, ${2:beta})$0"
+SNIPPET_ITEMS = {
+    "isIncomplete": False,
+    "items": [{"label": "wrap", "insertTextFormat": 2, "insertText": SNIPPET_BODY}],
+}
 
 
 def read_message(stream):
@@ -48,6 +55,7 @@ def reply(stream, rid, result):
 
 def main():
     defer_first = "--defer-first" in sys.argv[1:]
+    items = SNIPPET_ITEMS if "--snippet" in sys.argv[1:] else ITEMS
     stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
     completions = 0
     held = []
@@ -62,12 +70,12 @@ def main():
         elif method == "textDocument/completion":
             completions += 1
             if completions == 1 and not defer_first:
-                reply(stdout, rid, ITEMS)
+                reply(stdout, rid, items)
             else:
                 held.append(rid)
         elif method == "textDocument/hover":
             for completion_id in held:
-                reply(stdout, completion_id, ITEMS)
+                reply(stdout, completion_id, items)
             held = []
             reply(stdout, rid, {"contents": "HOVERMARK"})
         elif method == "shutdown":

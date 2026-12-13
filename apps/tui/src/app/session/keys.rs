@@ -179,6 +179,10 @@ impl Session {
         // F-014 #5: the completion pum owns the keystream while open (nav / accept / dismiss); `<C-x><C-o>`
         // in Vim/Native Insert opens it. Each returns whether it consumed the key (so the loop `continue`s).
         if lsp.on_completion_key(key, ws, status, &mut |ws, ex| run_ex(ex, ws, recorded)) {
+            // An accepted snippet item starts its tabstop session (#1017).
+            if let Some(accepted) = lsp.take_accepted_snippet() {
+                self.start_snippet(accepted);
+            }
             return true;
         }
         // The engine owns `CTRL-X`; the coordinator claims only the `<C-o>` after it, with a server (#602).

@@ -546,6 +546,14 @@ impl Session {
                 held.get(&id).copied().unwrap_or(0),
                 "buffer {id:?} holds fold anchors no View's folds hold"
             );
+            assert_eq!(
+                doc.anchor_count_in(crate::anchor_ns::SNIPPET),
+                self.snippet
+                    .as_ref()
+                    .filter(|s| s.doc() == id)
+                    .map_or(0, |s| s.anchor_count()),
+                "buffer {id:?} holds snippet anchors no active snippet holds"
+            );
             if !self.global_busy {
                 assert_eq!(
                     doc.anchor_count_in(crate::anchor_ns::GLOBAL),

@@ -1,6 +1,7 @@
 //! LSP snippet expansion (F-014, completion follow-up). A pure text transform over a snapshot of editor state
-//! ([`Env`]), so it is exhaustively unit-tested. Slice 1 expands an LSP snippet body into plain text and reports
-//! ONE cursor position (the first tabstop); multi-tabstop `<Tab>` navigation + placeholder selection is slice 2.
+//! ([`Env`]), so it is exhaustively unit-tested. It expands an LSP snippet body into plain text, the cursor
+//! position of the first tabstop, and every tabstop's range in the text ([`Tabstop`]); the snippet session
+//! (`app/lsp_coordinator/snippet_session.rs`, #1017) anchors those ranges and moves between them on `<Tab>`.
 //!
 //! Grammar (LSP 3.17 "Snippet Syntax", the TextMate-derived one):
 //!
@@ -50,12 +51,26 @@ pub const MAX_NESTING: usize = 64;
 /// The largest expanded text, in bytes; a body that would expand past it inserts its raw text instead.
 pub const MAX_EXPANSION: usize = 1 << 20;
 
-/// The result of expanding a snippet: the plain `text` to insert and the `cursor` BYTE offset within it (the
-/// first tabstop, else `$0`, else the end).
+/// The result of expanding a snippet: the plain `text` to insert, the `cursor` BYTE offset within it (the
+/// first tabstop, else `$0`, else the end), and every tabstop in text order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Expansion {
     pub text: String,
     pub cursor: usize,
+    /// Every tabstop the text holds, in the order the body names them (a nested one after the placeholder
+    /// holding it). Empty when the raw body is inserted ([`MAX_EXPANSION`]).
+    pub tabstops: Vec<Tabstop>,
+}
+
+/// One tabstop of an [`Expansion`]: its number and the BYTE range of `text` it covers (empty for a bare
+/// `$N`; a placeholder's default, a choice's first option or an unknown variable's name otherwise).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tabstop {
+    pub n: u32,
+    pub start: usize,
+    pub end: usize,
+    /// A choice (`${N|a,b|}`), which shows its first option.
+    pub choice: bool,
 }
 
 /// The editor state snippet variables read, taken when the item is accepted (with the replaced prefix
@@ -116,12 +131,14 @@ pub fn expand(body: &str, env: &Env<'_>) -> Expansion {
         return Expansion {
             text: body.to_string(),
             cursor: body.len(),
+            tabstops: Vec::new(),
         };
     }
     let cursor = pick_cursor(&p.tabs, p.out.len());
     Expansion {
         text: p.out,
         cursor,
+        tabstops: p.tabs,
     }
 }
 
@@ -129,8 +146,8 @@ struct Parser<'e> {
     chars: Vec<char>,
     i: usize,
     out: String,
-    /// `(tabstop number, byte offset in `out` at the tabstop's start)`.
-    tabs: Vec<(u32, usize)>,
+    /// The tabstops so far; a placeholder's `end` is set once its body is parsed.
+    tabs: Vec<Tabstop>,
     /// The highest number in `tabs` (0 when empty), kept so an unknown variable's number is O(1) (#785).
     max_tab: u32,
     /// How many `${...}` bodies enclose the current position.
@@ -143,10 +160,24 @@ fn is_var_start(c: char) -> bool {
 }
 
 impl Parser<'_> {
-    /// Record tabstop `n` at byte `at` of the output.
-    fn push_tab(&mut self, n: u32, at: usize) {
-        self.tabs.push((n, at));
+    /// Record tabstop `n` at byte `at` of the output, empty; returns its index in `tabs`.
+    fn push_tab(&mut self, n: u32, at: usize) -> usize {
+        self.tabs.push(Tabstop {
+            n,
+            start: at,
+            end: at,
+            choice: false,
+        });
         self.max_tab = self.max_tab.max(n);
+        self.tabs.len() - 1
+    }
+
+    /// Close tabstop `i` at the current end of the output.
+    fn end_tab(&mut self, i: usize) {
+        let end = self.out.len();
+        if let Some(t) = self.tabs.get_mut(i) {
+            t.end = end;
+        }
     }
 
     /// The tabstop state to roll back to with [`Self::tabs_reset`].
@@ -257,20 +288,25 @@ impl Parser<'_> {
                 }
                 Some(':') => {
                     self.i += 1;
-                    self.push_tab(n, at); // cursor at the default's start
+                    let tab = self.push_tab(n, at); // cursor at the default's start
                     self.parse_nested(); // the default may itself contain tabstops/text
                     self.consume('}');
+                    self.end_tab(tab);
                 }
                 Some('|') => {
                     self.i += 1;
                     let Some(first) = self.read_choice() else {
                         return false;
                     };
-                    self.push_tab(n, at);
+                    let tab = self.push_tab(n, at);
                     self.out.push_str(&first);
+                    self.end_tab(tab);
+                    self.tabs[tab].choice = true;
                 }
-                // A tabstop transform mirrors the tabstop while typing (#1017); slice 1 drops it.
-                Some('/') if self.skip_transform() => self.push_tab(n, at),
+                // A tabstop transform would mirror the tabstop while typing; it is dropped (#785, #1017).
+                Some('/') if self.skip_transform() => {
+                    self.push_tab(n, at);
+                }
                 _ => return false,
             }
             return true;
@@ -309,8 +345,9 @@ impl Parser<'_> {
         match self.env.resolve(name) {
             Some(v) => self.out.push_str(&v),
             None => {
-                self.push_tab(self.max_tab.saturating_add(1), self.out.len());
+                let tab = self.push_tab(self.max_tab.saturating_add(1), self.out.len());
                 self.out.push_str(name);
+                self.end_tab(tab);
             }
         }
     }
@@ -471,12 +508,12 @@ impl Parser<'_> {
 }
 
 /// The cursor: the lowest positive tabstop's offset, else `$0`, else the end of the text.
-fn pick_cursor(tabs: &[(u32, usize)], end: usize) -> usize {
+fn pick_cursor(tabs: &[Tabstop], end: usize) -> usize {
     tabs.iter()
-        .filter(|(n, _)| *n >= 1)
-        .min_by_key(|(n, _)| *n)
-        .or_else(|| tabs.iter().find(|(n, _)| *n == 0))
-        .map_or(end, |(_, off)| *off)
+        .filter(|t| t.n >= 1)
+        .min_by_key(|t| t.n)
+        .or_else(|| tabs.iter().find(|t| t.n == 0))
+        .map_or(end, |t| t.start)
 }
 
 #[cfg(test)]
@@ -531,6 +568,48 @@ mod tests {
         assert_eq!(ex("${1:${2:x}}"), ("x".to_string(), 0));
     }
 
+    /// `(n, start, end, choice)` of every tabstop of `body`.
+    fn tabs(body: &str) -> Vec<(u32, usize, usize, bool)> {
+        expand(body, &Env::default())
+            .tabstops
+            .iter()
+            .map(|t| (t.n, t.start, t.end, t.choice))
+            .collect()
+    }
+
+    /// #1017: every tabstop's range in the text, in body order: a placeholder covers its default, a bare
+    /// tabstop is empty, a choice covers its first option, an unknown variable its name, and a nested
+    /// tabstop follows the placeholder holding it.
+    #[test]
+    fn tabstops_cover_what_they_render() {
+        assert_eq!(
+            tabs("f(${1:a}, ${2:bc})$0"),
+            [(1, 2, 3, false), (2, 5, 7, false), (0, 8, 8, false)]
+        );
+        assert_eq!(
+            tabs("${1|pub,x|} fn $2"),
+            [(1, 0, 3, true), (2, 7, 7, false)]
+        );
+        assert_eq!(
+            tabs("${1:a ${2:b} c}"),
+            [(1, 0, 5, false), (2, 2, 3, false)]
+        );
+        assert_eq!(
+            tabs("x $1 ${UNKNOWN}"),
+            [(1, 2, 2, false), (2, 3, 10, false)]
+        );
+        // A mirror is a tabstop of its own number, empty (it is not filled from the placeholder).
+        assert_eq!(tabs("${1:foo} $1"), [(1, 0, 3, false), (1, 4, 4, false)]);
+        // A variable's value replaces its default, and the default's tabstops with it.
+        let env = Env {
+            line: "ln",
+            ..Env::default()
+        };
+        let e = expand("${TM_CURRENT_LINE:${1:d}}$2", &env);
+        assert_eq!((e.text.as_str(), e.tabstops.len()), ("ln", 1));
+        assert!(tabs("plain").is_empty());
+    }
+
     /// `depth` nested `${N:` (N = 1..=depth), then `x`, then the closing braces.
     fn nested(depth: usize) -> String {
         let open: String = (1..=depth).map(|n| format!("${{{n}:")).collect();
@@ -546,7 +625,15 @@ mod tests {
             at,
             Expansion {
                 text: "x".to_string(),
-                cursor: 0
+                cursor: 0,
+                tabstops: (1..=MAX_NESTING as u32)
+                    .map(|n| Tabstop {
+                        n,
+                        start: 0,
+                        end: 1,
+                        choice: false
+                    })
+                    .collect(),
             }
         );
 
@@ -748,6 +835,10 @@ mod tests {
         let over = "$TM_CURRENT_LINE".repeat(MAX_EXPANSION / line.len() + 1);
         assert_eq!(expand(&over, &env).text, over);
         assert_eq!(expand(&over, &env).cursor, over.len());
+        assert!(
+            expand(&over, &env).tabstops.is_empty(),
+            "the raw body has no tabstops"
+        );
         let within = "$TM_CURRENT_LINE".repeat(MAX_EXPANSION / line.len());
         assert_eq!(expand(&within, &env).text.len(), MAX_EXPANSION);
     }
@@ -765,6 +856,10 @@ mod tests {
             proptest::prop_assert!(e.cursor <= e.text.len());
             proptest::prop_assert!(e.text.is_char_boundary(e.cursor));
             proptest::prop_assert!(e.text.matches('/').count() <= body.matches('/').count());
+            for t in &e.tabstops {
+                proptest::prop_assert!(t.start <= t.end && t.end <= e.text.len());
+                proptest::prop_assert!(e.text.is_char_boundary(t.start) && e.text.is_char_boundary(t.end));
+            }
         }
 
         /// A well-formed transform renders exactly what the same body renders with the bare tabstop.

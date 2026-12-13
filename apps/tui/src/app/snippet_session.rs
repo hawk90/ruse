@@ -1,0 +1,459 @@
+//! The snippet session (F-014 completion snippets slice 2, #1017): after an accepted snippet item is
+//! inserted, `<Tab>` and `<S-Tab>` move between its tabstops, and a placeholder is selected in Select mode
+//! so typing replaces it, as nvim's `vim.snippet` does (v0.13.0, `runtime/lua/vim/snippet.lua`).
+//!
+//! **State.** The tabstop ranges [`crate::lsp::snippet::expand`] reports, and the range of the whole
+//! snippet, are kept as byte anchors in the document's anchor store, namespace [`SNIPPET`] (RFC-0040 R5), so
+//! they follow every edit (typing in a placeholder, an undo, an edit elsewhere). The session owns exactly
+//! the anchors of that namespace in its document: ending it clears the namespace.
+//!
+//! **Gravity.** On each jump the anchors are made again with the biases nvim's `Session:set_gravity` gives
+//! its extmarks: the current tabstop grows from both ends (start [`Bias::Before`], end [`Bias::After`]), so
+//! typed text stays in it; every other range edge before the current tabstop's start keeps its place
+//! (`Before`), and every edge after it moves with inserted text (`After`). The snippet's own range grows at
+//! both ends, as nvim's session extmark does.
+//!
+//! **Jumps.** Tabstops are visited by number, `$1`, `$2`, …, then `$0` (the snippet's end when the body
+//! has none), nvim's `get_dest_index`. A number with several occurrences lands on the first in the text. A
+//! tabstop whose text was deleted around it (a nested one inside a replaced placeholder) is skipped.
+//! Landing on a non-empty range selects it ([`Landing::Select`]); on an empty one, Insert there; on `$0`,
+//! Insert there, and the session ends. `<S-Tab>` at the first tabstop does nothing.
+//!
+//! **End.** Besides `$0`, the session ends (nvim's autocommands, `setup_autocmds`) when another buffer is
+//! focused, when the mode returns to Normal, when in Insert or Select the cursor is outside the snippet or
+//! on no numbered tabstop, and when the snippet's text is gone (its range empty, or its anchors replaced by
+//! `:e!`).
+
+use ruse_core::{AnchorId, AnchorPolicy, Bias, BytePos, Document, DocumentId, Mode, Workspace};
+
+use crate::anchor_ns::SNIPPET;
+use crate::lsp::snippet::Tabstop;
+
+/// Which way a jump goes: `<Tab>` or `<S-Tab>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dir {
+    Next,
+    Prev,
+}
+
+/// Where a jump lands, as byte offsets in the document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Landing {
+    /// Select `start..end` (a placeholder, a choice's option or an unknown variable's name), the cursor
+    /// at its start, as nvim leaves it.
+    Select { start: usize, end: usize },
+    /// Insert at `at` (an empty tabstop).
+    Insert { at: usize },
+    /// Insert at `at`, the final tabstop `$0`; the session has ended.
+    Final { at: usize },
+}
+
+/// One tabstop occurrence: its number, its anchors (start, end) and whether it is a choice.
+#[derive(Clone, Copy, Debug)]
+struct Stop {
+    n: u32,
+    ids: [AnchorId; 2],
+    choice: bool,
+}
+
+/// A tabstop occurrence resolved against the current text.
+#[derive(Clone, Copy, Debug)]
+struct Live {
+    /// Its index in [`SnippetSession::stops`].
+    i: usize,
+    n: u32,
+    start: usize,
+    end: usize,
+    choice: bool,
+}
+
+/// An active snippet: its document, the anchors of its range and of each tabstop, and the tabstop the
+/// cursor was last sent to.
+pub(crate) struct SnippetSession {
+    doc: DocumentId,
+    region: [AnchorId; 2],
+    stops: Vec<Stop>,
+    /// The number jumped to last; `None` before the first jump.
+    current: Option<u32>,
+    /// The occurrence of `current` jumped to (an index in `stops`).
+    current_stop: Option<usize>,
+}
+
+impl SnippetSession {
+    /// Start a session over the snippet text inserted at `base..base + len` of `doc` (buffer `id`), whose
+    /// tabstops are `tabstops` (offsets relative to `base`). `None` (and no anchor made) when it has no
+    /// numbered tabstop: nvim then leaves the cursor at `$0` with no session.
+    pub(crate) fn start(
+        doc: &mut Document,
+        id: DocumentId,
+        base: usize,
+        len: usize,
+        tabstops: &[Tabstop],
+    ) -> Option<SnippetSession> {
+        if !tabstops.iter().any(|t| t.n > 0) {
+            return None;
+        }
+        let end = (base + len).min(doc.bytes().len());
+        let mut specs = vec![
+            (BytePos(base), Bias::Before, AnchorPolicy::Clamp),
+            (BytePos(end), Bias::After, AnchorPolicy::Clamp),
+        ];
+        for t in tabstops {
+            let (s, e) = ((base + t.start).min(end), (base + t.end).min(end));
+            specs.push((BytePos(s), Bias::After, AnchorPolicy::Invalidate));
+            specs.push((BytePos(e), Bias::After, AnchorPolicy::Invalidate));
+        }
+        let ids = doc.create_anchors_in(SNIPPET, specs);
+        let stops = tabstops
+            .iter()
+            .zip(ids[2..].as_chunks::<2>().0)
+            .map(|(t, pair)| Stop {
+                n: t.n,
+                ids: *pair,
+                choice: t.choice,
+            })
+            .collect();
+        Some(SnippetSession {
+            doc: id,
+            region: [ids[0], ids[1]],
+            stops,
+            current: None,
+            current_stop: None,
+        })
+    }
+
+    /// The buffer the snippet is in.
+    pub(crate) fn doc(&self) -> DocumentId {
+        self.doc
+    }
+
+    /// How many anchors the session holds: what namespace [`SNIPPET`] of its document must count.
+    pub(crate) fn anchor_count(&self) -> usize {
+        2 + 2 * self.stops.len()
+    }
+
+    /// The snippet's range now, or `None` once its anchors are gone (`:e!` replaced the store).
+    fn region(&self, doc: &Document) -> Option<(usize, usize)> {
+        let [s, e] = self.region.map(|a| doc.resolve_anchor(a));
+        Some((s?.offset.0, e?.offset.0))
+    }
+
+    /// The tabstop occurrences whose text is still there (neither anchor sat inside a deleted span).
+    fn live(&self, doc: &Document) -> Vec<Live> {
+        self.stops
+            .iter()
+            .enumerate()
+            .filter_map(|(i, st)| {
+                let [s, e] = st.ids.map(|a| doc.resolve_anchor(a));
+                let (s, e) = (s?, e?);
+                (!s.invalidated && !e.invalidated).then_some(Live {
+                    i,
+                    n: st.n,
+                    start: s.offset.0,
+                    end: e.offset.0.max(s.offset.0),
+                    choice: st.choice,
+                })
+            })
+            .collect()
+    }
+
+    /// The number a jump `dir` goes to: `Some(0)` for the final tabstop; `None` when there is none that way
+    /// (`<S-Tab>` at the first), when the key is left to do what it does without a session.
+    fn dest(&self, live: &[Live], dir: Dir) -> Option<u32> {
+        let mut numbers: Vec<u32> = live.iter().map(|l| l.n).filter(|&n| n > 0).collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        match (dir, self.current) {
+            (Dir::Next, None) => Some(numbers.first().copied().unwrap_or(0)),
+            (Dir::Next, Some(c)) => Some(numbers.into_iter().find(|&n| n > c).unwrap_or(0)),
+            (Dir::Prev, None) => None,
+            (Dir::Prev, Some(c)) => numbers.into_iter().rev().find(|&n| n < c),
+        }
+    }
+
+    /// Jump `dir` in `doc` (the session's buffer): where the cursor goes, or `None` when the jump has no
+    /// destination (the key is not taken). A jump to `$0` ends the session: the caller then drops it with
+    /// [`SnippetSession::end`].
+    pub(crate) fn jump(&mut self, doc: &mut Document, dir: Dir) -> Option<Landing> {
+        let (_, region_end) = self.region(doc)?;
+        let live = self.live(doc);
+        let n = self.dest(&live, dir)?;
+        if n == 0 {
+            let at = live
+                .iter()
+                .find(|l| l.n == 0)
+                .map_or(region_end, |l| l.start);
+            return Some(Landing::Final { at });
+        }
+        let dest = live
+            .iter()
+            .filter(|l| l.n == n)
+            .min_by_key(|l| (l.start, l.end))
+            .copied()?;
+        self.current = Some(n);
+        self.current_stop = Some(dest.i);
+        self.regravitate(doc, dest);
+        Some(if dest.start == dest.end && !dest.choice {
+            Landing::Insert { at: dest.start }
+        } else {
+            Landing::Select {
+                start: dest.start,
+                end: dest.end,
+            }
+        })
+    }
+
+    /// Make the tabstops' anchors again at their current offsets with the biases a jump to `dest` gives
+    /// them (see the module docs). A stop already dropped (its text deleted) keeps its old anchors, still
+    /// flagged, so it stays skipped.
+    fn regravitate(&mut self, doc: &mut Document, dest: Live) {
+        let mut keep = Vec::new();
+        let mut specs = Vec::new();
+        for (i, st) in self.stops.iter().enumerate() {
+            let [s, e] = st.ids.map(|a| doc.resolve_anchor(a));
+            let (Some(s), Some(e)) = (s, e) else { continue };
+            if s.invalidated || e.invalidated {
+                continue;
+            }
+            let (s, e) = (s.offset.0, e.offset.0.max(s.offset.0));
+            let current = i == dest.i;
+            let bias = |at: usize, end: bool| {
+                if current {
+                    if end {
+                        Bias::After
+                    } else {
+                        Bias::Before
+                    }
+                } else if at <= dest.start {
+                    Bias::Before
+                } else {
+                    Bias::After
+                }
+            };
+            keep.push(i);
+            specs.push((BytePos(s), bias(s, false), AnchorPolicy::Invalidate));
+            specs.push((BytePos(e), bias(e, true), AnchorPolicy::Invalidate));
+        }
+        let old: Vec<AnchorId> = keep.iter().flat_map(|&i| self.stops[i].ids).collect();
+        doc.remove_anchors(old);
+        let ids = doc.create_anchors_in(SNIPPET, specs);
+        for (&i, pair) in keep.iter().zip(ids.as_chunks::<2>().0) {
+            self.stops[i].ids = *pair;
+        }
+    }
+
+    /// The range of the tabstop jumped to last, now: a [`Landing::Select`] re-read after the caller left
+    /// Insert to select it (leaving Insert may edit the text).
+    pub(crate) fn current_range(&self, doc: &Document) -> Option<(usize, usize)> {
+        let st = self.stops.get(self.current_stop?)?;
+        let [s, e] = st.ids.map(|a| doc.resolve_anchor(a));
+        let (s, e) = (s?.offset.0, e?.offset.0);
+        Some((s, e.max(s)))
+    }
+
+    /// Whether the session still holds after the last key, given the focused buffer, its mode and cursor
+    /// (nvim's `CursorMoved`/`ModeChanged`/`BufLeave`/`TextChanged` handlers). `one_shot` is an `i_CTRL-O`
+    /// command in flight, whose Normal mode does not end the session (nvim's `niI` is not `n`).
+    pub(crate) fn holds(&self, ws: &Workspace, one_shot: bool) -> bool {
+        if ws.focused_buffer() != self.doc {
+            return false;
+        }
+        let pane = ws.focused();
+        let doc = pane.doc;
+        let Some((rs, re)) = self.region(doc) else {
+            return false;
+        };
+        if rs >= re {
+            return false;
+        }
+        match pane.view.mode() {
+            Mode::Normal => one_shot,
+            Mode::Insert | Mode::Select { .. } => {
+                let c = pane.view.cursor().0;
+                (rs..=re).contains(&c)
+                    && self
+                        .live(doc)
+                        .iter()
+                        .any(|l| l.n > 0 && (l.start..=l.end).contains(&c))
+            }
+            _ => true,
+        }
+    }
+
+    /// End the session: drop its anchors (the whole [`SNIPPET`] namespace of its buffer, when the buffer
+    /// is still live).
+    pub(crate) fn end(self, ws: &mut Workspace) {
+        if let Some(doc) = ws.document_mut(self.doc) {
+            doc.clear_anchors(SNIPPET);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lsp::snippet::{expand, Env};
+    use ruse_core::{Edit, EditList, Transaction, TransactionOrigin};
+
+    /// A document holding `pre` + the expansion of `body` + `post`, and a session over it.
+    fn setup(pre: &str, body: &str, post: &str) -> (Document, SnippetSession) {
+        let e = expand(body, &Env::default());
+        let text = format!("{pre}{}{post}", e.text);
+        let mut doc = Document::new(DocumentId::FIRST, text);
+        let id = DocumentId::FIRST;
+        let s = SnippetSession::start(&mut doc, id, pre.len(), e.text.len(), &e.tabstops)
+            .expect("a numbered tabstop");
+        (doc, s)
+    }
+
+    /// Replace `at..at + del` with `ins` in `doc`, as one transaction.
+    fn edit(doc: &mut Document, at: usize, del: usize, ins: &str) {
+        let edits = EditList::new(vec![Edit::replace(BytePos(at), del, ins.as_bytes())]).unwrap();
+        let txn = Transaction::new(doc.revision(), edits, TransactionOrigin::UserInput);
+        doc.apply(txn).expect("applies");
+    }
+
+    /// nvim v0.13.0 (`vim.snippet.expand('f(${1:a}, ${2:b})$0')` after `x`): the first jump selects `a`,
+    /// `<Tab>` selects `b`, the next lands in Insert after `)` and ends the session; `<S-Tab>` from `b`
+    /// goes back to `a`, and from `a` goes nowhere.
+    #[test]
+    fn tab_visits_the_placeholders_in_order_then_the_final_tabstop() {
+        let (mut doc, mut s) = setup("x", "f(${1:a}, ${2:b})$0", "");
+        assert_eq!(doc.anchor_count_in(SNIPPET), s.anchor_count());
+        assert_eq!(
+            s.jump(&mut doc, Dir::Prev),
+            None,
+            "no jump back before the first"
+        );
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 3, end: 4 })
+        );
+        assert_eq!(s.jump(&mut doc, Dir::Prev), None, "`$1` is the first");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 6, end: 7 })
+        );
+        assert_eq!(
+            s.jump(&mut doc, Dir::Prev),
+            Some(Landing::Select { start: 3, end: 4 })
+        );
+        s.jump(&mut doc, Dir::Next);
+        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Final { at: 8 }));
+        assert_eq!(doc.anchor_count_in(SNIPPET), s.anchor_count(), "no leak");
+    }
+
+    /// The final tabstop is the snippet's end when the body has no `$0`, and an empty tabstop is an Insert
+    /// landing (nvim: `f($1, $2)` stays in Insert at each).
+    #[test]
+    fn an_empty_tabstop_is_inserted_at_and_the_end_is_the_implicit_final() {
+        let (mut doc, mut s) = setup("", "f($1, $2)", " tail");
+        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 2 }));
+        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 4 }));
+        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Final { at: 5 }));
+    }
+
+    /// Tabstops go by number, not by place (nvim: `${2:b} ${1:a}` selects `a`, then `b`); a number seen
+    /// twice lands on its first occurrence.
+    #[test]
+    fn jumps_go_by_number_and_land_on_the_first_occurrence() {
+        let (mut doc, mut s) = setup("", "${2:b} ${1:a} $2", "");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 2, end: 3 })
+        );
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 0, end: 1 })
+        );
+    }
+
+    /// Typing over the selected placeholder keeps the text in it, and the later tabstops follow (nvim:
+    /// `zz` over `a`, `<Tab>` selects `b`, `yy`, `<Tab>` ends after `)`).
+    #[test]
+    fn typed_text_stays_in_the_current_tabstop() {
+        let (mut doc, mut s) = setup("x", "f(${1:a}, ${2:b})$0", "");
+        s.jump(&mut doc, Dir::Next);
+        edit(&mut doc, 3, 1, "z");
+        edit(&mut doc, 4, 0, "z");
+        assert_eq!(doc.bytes(), b"xf(zz, b)");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 7, end: 8 })
+        );
+        edit(&mut doc, 7, 1, "yy");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Prev),
+            Some(Landing::Select { start: 3, end: 5 }),
+            "`$1` holds what was typed in it"
+        );
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 7, end: 9 })
+        );
+        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Final { at: 10 }));
+    }
+
+    /// Adjacent tabstops: typing at the end of the current one does not widen the next, and typing at the
+    /// start of the current one does not widen the one before.
+    #[test]
+    fn an_adjacent_tabstop_does_not_take_typed_text() {
+        let (mut doc, mut s) = setup("", "${1:a}${2:b}$3", "");
+        s.jump(&mut doc, Dir::Next);
+        edit(&mut doc, 1, 0, "A");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 2, end: 3 })
+        );
+        edit(&mut doc, 2, 0, "B");
+        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 4 }));
+        assert_eq!(
+            s.jump(&mut doc, Dir::Prev),
+            Some(Landing::Select { start: 2, end: 4 })
+        );
+        assert_eq!(
+            s.jump(&mut doc, Dir::Prev),
+            Some(Landing::Select { start: 0, end: 2 })
+        );
+    }
+
+    /// A tabstop nested in a placeholder is visited in turn, and skipped once the placeholder holding it is
+    /// typed over.
+    #[test]
+    fn a_nested_tabstop_is_skipped_once_its_placeholder_is_replaced() {
+        let (mut doc, mut s) = setup("", "${1:a ${2:b} c}$3", "");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 0, end: 5 })
+        );
+        edit(&mut doc, 0, 5, "q");
+        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 1 }));
+        let (mut doc, mut s) = setup("", "${1:a ${2:b} c}$3", "");
+        s.jump(&mut doc, Dir::Next);
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 2, end: 3 }),
+            "kept, it lands on `b`"
+        );
+    }
+
+    /// A choice selects the option it shows (nvim inserts none and offers them in a menu: a deviation).
+    #[test]
+    fn a_choice_selects_its_option() {
+        let (mut doc, mut s) = setup("", "${1|pub,priv|} fn", "");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 0, end: 3 })
+        );
+    }
+
+    /// A body with only `$0` (or none) starts no session, and makes no anchor.
+    #[test]
+    fn no_numbered_tabstop_no_session() {
+        let e = expand("foo$0bar", &Env::default());
+        let mut doc = Document::new(DocumentId::FIRST, e.text.clone());
+        let none = SnippetSession::start(&mut doc, DocumentId::FIRST, 0, 6, &e.tabstops);
+        assert!(none.is_none());
+        assert_eq!(doc.anchor_count_in(SNIPPET), 0);
+    }
+}

@@ -16,5 +16,6 @@ pub(crate) mod report;
 pub(crate) mod session;
 pub(crate) mod set_exec;
 pub(crate) mod shortmess;
+pub(crate) mod snippet_session;
 pub(crate) mod trace_check;
 pub(crate) mod write_opts;

@@ -126,7 +126,7 @@ a capability flips it in the code, this table and the pin together.
 | `workspace.configuration`, `workDoneProgress`, `showMessage` | absent | `client::classify` answers other server requests with `null`, which is not a configuration result |
 | `textDocument.synchronization` | `willSave`, `willSaveWaitUntil`, `didSave`: `false` | only `didOpen`/`didChange`/`didClose` are sent (`client.rs`, `writer.rs`); ranged `didChange` follows the server's `textDocumentSync` (`sync::SyncKind`, RFC-0044) |
 | `textDocument.publishDiagnostics` | `relatedInformation: false` | `protocol::Converted` keeps range, severity and message; tags, `versionSupport`, `codeDescription`, `data` are not read |
-| `completion.completionItem.snippetSupport` | `true` | `snippet::expand` renders a 3.17 snippet body (#785) |
+| `completion.completionItem.snippetSupport` | `true` | `snippet::expand` renders a 3.17 snippet body (#785); `<Tab>`/`<S-Tab>` move over its tabstops (`app/snippet_session.rs`, #1017) |
 | `completion.completionItem.resolveSupport.properties` | `documentation` | only what may arrive late: resolve is lazy (sent on selection) and accept does not wait for it. `additionalTextEdits` would let a server (rust-analyzer's flyimport) hold an item's auto-import back for resolve, lost on a fast accept; `detail` would leave the pum's type column empty until resolved. `apply_resolve` merges all three when a server sends them anyway (`completion_resolve_support_matches_apply_resolve`); a resolved `command` is not run. Accept-time resolve and auto-import land with #1018, which re-advertises `additionalTextEdits` |
 | `completion.completionItem.documentationFormat` | `["plaintext"]` | documentation is kept as text (`documentation_text`), not rendered |
 | `completion` `insertReplaceSupport`, `contextSupport`, `completionList.itemDefaults`, `labelDetailsSupport` | absent | the accept path replaces the typed identifier, not the item's range; no `context` is sent; item defaults are not merged |
@@ -719,8 +719,52 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   Parsing stays linear and never panics (proptest-covered): a transform's regex scan stops only at an
   unescaped `/` and its format scan at the next `/`, `$` or `}`, so each scan is tied to its own `/`s; a
   failure never re-parses a nested body. Text expanding past `MAX_EXPANSION` (1 MiB, e.g. `$TM_CURRENT_LINE`
-  repeated over a minified line) inserts the raw body instead. Multi-tabstop `<Tab>`/`<S-Tab>` navigation +
-  placeholder selection is slice 2 (a snippet session over core `AnchorStore`) — not built.
+  repeated over a minified line) inserts the raw body instead.
+- **Completion snippets, slice 2 (landed, #1017): tabstop navigation.** `expand` also reports every tabstop's
+  byte range in the text (`Expansion.tabstops`: a placeholder covers its default, a choice its first option,
+  an unknown variable its name, a bare `$N` is empty; a nested one follows the placeholder holding it). An
+  accept whose text has a numbered tabstop starts a snippet session (`app/snippet_session.rs`; the keys and
+  mode changes in `app/session/snippet_keys.rs`): the coordinator only reports where the snippet went
+  (`AcceptedSnippet`), and the session issues the mode commands, recorded, so a trace replays them. The
+  snippet's range and each tabstop are byte anchors in their own namespace, `anchor_ns::SNIPPET` (RFC-0040
+  R5); the session owns exactly that namespace in its buffer (the frame's leak check counts it) and clears
+  it when it ends. The behaviour is nvim v0.13.0's `vim.snippet` (`runtime/lua/vim/snippet.lua`, probed with
+  the pinned nvim):
+  - **Landing.** The accept jumps to the first tabstop. A non-empty one is selected in Select mode with the
+    cursor at its start (nvim feeds `<Esc>`, `v`, `o`, `CTRL-G`), and the black-hole register is armed
+    (nvim's `<C-r>_`), so typing over a placeholder replaces it and leaves the registers alone. An empty
+    tabstop is an Insert landing. The final tabstop is `$0`, or the snippet's end when the body has none;
+    landing there leaves the cursor in Insert and ends the session. A body with no numbered tabstop starts
+    no session (the cursor goes to `$0`, as in slice 1).
+  - **Keys.** In Insert or Select, with no prefix pending, `<Tab>` goes to the next tabstop by number
+    (`$1`, `$2`, …, then `$0`) and `<S-Tab>` to the previous; `<S-Tab>` at the first is not taken, as
+    nvim's mapping then falls back to the key. A number with several occurrences lands on the first in the
+    text. The completion pum keeps `<Tab>` while it is open (it accepts the item); nvim's mapping jumps even
+    with its menu open, but nvim accepts with `<C-y>`, not `<Tab>`.
+  - **Gravity.** On each jump the anchors are made again with nvim's `Session:set_gravity` biases: the
+    current tabstop grows from both ends, an edge before its start keeps its place, and an edge after it
+    moves with inserted text, so text typed at a tabstop's edge never widens a neighbour.
+  - **End.** Besides `$0`, the session ends after a key that leaves it not holding (nvim's autocommands): the
+    focused buffer is another one (`BufLeave`), the mode is Normal outside an `i_CTRL-O` command
+    (`ModeChanged` `i:n`/`s:n`: `<Esc>`, and a `<BS>` over a selected placeholder), in Insert or Select
+    the cursor is outside the snippet or on no numbered tabstop (`CursorMovedI`: moving off the current
+    one ends it), or the snippet's text is gone (its range empty after an undo, or its anchors replaced by
+    `:e!`).
+  - **Beyond nvim.** A tabstop nested in a placeholder (`${1:a ${2:b} c}`) is visited in turn, as VS Code
+    does; once the placeholder holding it is typed over, its anchors sit inside the deleted text, so it is
+    skipped. nvim keeps only the top-level tabstops (`expand` walks the top-level children) and did not
+    expand that body in the probe.
+  - **Deviations.** A choice (`${1|a,b|}`) shows its first option (slice 1), and the landing selects it;
+    nvim inserts nothing and offers the options in a completion menu. A snippet accepted while another is
+    active ends the outer session; nvim stacks sessions and resumes the outer one.
+  - **Not done.** Mirrors: a second `$1` renders empty and does not follow what is typed in the first
+    (nvim renders `${1:foo} $1` as `foo foo` and keeps them equal), and tabstop transforms, which mirror
+    through a JavaScript regex, stay dropped; the tabstop highlights (`SnippetTabstop`,
+    `SnippetTabstopActive`); the choice menu; nvim's base indentation of a multi-line snippet's later lines.
+  - **Profiles.** Vim and Native only. The Emacs profile has no completion trigger (`<C-x><C-o>` is not an
+    Emacs key and `on_omni_key` refuses it), so no snippet is ever accepted there and its `TAB` is
+    unchanged. An Emacs snippet binding (yasnippet's `TAB`/`S-TAB` over fields) waits on
+    an Emacs completion entry point.
 - **Completion resolve (landed):** `completionItem/resolve` fills the extras servers omit for latency. The
   SELECTED pum item is lazily resolved (gated on it carrying a `data` field — the capability signal; no `data`
   ⇒ used as-is) when the pum opens / selection moves; the response (guarded by `resolve_req` id + revision +
@@ -806,7 +850,7 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   command the user ran and skips files outside the trusted roots, because the edited buffers become
   modified buffers a later `:wa` writes, and a server may compute edits from project configuration the
   user never reviewed.
-- **Later:** snippet slice 2 (tabstop navigation);
+- **Later:** snippet mirrors, tabstop highlights and the choice menu (see slice 2's Not done);
   a docs side-panel; signature help; trigger-character auto-popup; a
   source-preview line in the references picker; a floating name-input prompt + resource-op renames; `<C-o>`
   back across files after a cross-file goto (jumplist entries that name a buffer, #946); picker jumps
