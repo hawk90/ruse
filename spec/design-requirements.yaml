@@ -566,13 +566,15 @@ items:
       - Superseded requests are cancelled
     evidence:
       - apps/tui/src/app/lsp_coordinator/completion.rs::ingest_completion
+      - apps/tui/src/app/lsp_coordinator/cancel_tests.rs
       - apps/tui/src/highlight/cache.rs::CachedHighlight
     legacy_ids:
       - DR-SCHED-3
     source:
       - design-requirements.md §5 Background Scheduler & Resource Control
     notes: Stale LSP completion/resolve responses are dropped (latest-id + revision guard) and highlight recomputes once per
-      revision; superseded requests are not cancelled ($/cancelRequest not sent).
+      revision; a superseded completion, resolve, hover or goto request is sent $/cancelRequest and forgotten (#1021,
+      RFC-0038 slice 4). Parse and index requests are not scheduled yet (slice 5), so their coalescing stays open.
   - id: SCHED-004
     title: Per-service/per-plugin CPU, memory, I/O and remote bandwidth budgets
     area: sched

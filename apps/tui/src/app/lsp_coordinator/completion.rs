@@ -177,8 +177,12 @@ impl LspCoordinator {
     }
 
     /// Close the completion pum AND clear the latest-request id, so a completion response arriving after the
-    /// close is discarded (its id no longer matches `completion_req`).
+    /// close is discarded (its id no longer matches `completion_req`). The completion and resolve requests
+    /// still in flight are cancelled (`$/cancelRequest`, #1021), as nvim's `Context:reset` cancels them when
+    /// the menu is dismissed or Insert mode is left.
     pub(super) fn close_completion(&mut self) {
+        self.cancel_kind(LspKind::Completion, "dismissed");
+        self.cancel_kind(LspKind::Resolve(0), "dismissed");
         self.completion = None;
         self.completion_req = None;
         self.completion_doc = None;

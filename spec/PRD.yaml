@@ -1156,7 +1156,10 @@ features:
     # server waits, nothing is dropped; it was unbounded) and wakes the loop, which takes one message per
     # slice within the 8 ms per-pass budget it shares with the terminals; on Unix the 100 ms LSP tick is
     # gone (kept off Unix and under RUSE_SCHED=tick). Requests in flight are task records (cancelled when
-    # their buffer is wiped; $/cancelRequest is slice 4), listed by :checkhealth.
+    # their buffer is wiped), listed by :checkhealth.
+    # #1021 (RFC-0038 slice 4): a request superseded by a newer one of its kind (completion, resolve, hover,
+    # goto), dismissed with the completion menu, past its deadline or of a wiped buffer is sent
+    # $/cancelRequest and forgotten; its reply (a result or a RequestCancelled error) shows nothing.
     # #778 (RFC-0039 slice 4, part): a publishDiagnostics for any buffer open to a server is kept for that
     # buffer, focused or not; a stored set is anchored in the document's anchor store and follows edits.
     # Still to come: versionSupport and the version-stamped drop of a Behind publish (#2253, #1014).

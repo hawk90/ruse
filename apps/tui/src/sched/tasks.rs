@@ -2,9 +2,10 @@
 //! `sched.task.*` log events can say what runs. A record has an id, a kind, the document and the base
 //! revision its result is computed against, and a cancel token. The first kind is an LSP request: opened
 //! when it is sent (never for a request the client did not send, #2248), ended when its reply (a result or
-//! an error) arrives, cancelled when its document is wiped or its server can no longer answer (#2213). A
-//! cancelled request still runs on the server until slice 4 sends `$/cancelRequest`; its reply is then
-//! dropped by the reply freshness checks, as before. The second kind (slice 3) is a worker-pool job,
+//! an error) arrives, cancelled when its document is wiped, a newer request of its kind supersedes it, its
+//! deadline passes, or its server can no longer answer (#2213). The LSP coordinator sends the server
+//! `$/cancelRequest` for one cancelled while the server can still answer (slice 4, #1021), and drops its
+//! pending entry, so a reply that still comes is dropped unseen. The second kind (slice 3) is a worker-pool job,
 //! the journal's base hash, then (#2246) an LSP diagnostics conversion: opened when it is submitted, ended
 //! when the loop drains its result, cancelled when its document is wiped (the worker skips it if it has not
 //! started).
@@ -57,7 +58,7 @@ pub(crate) struct TaskRecord {
 }
 
 impl TaskRecord {
-    /// The task's cancel token (slice 4's `$/cancelRequest` reads it).
+    /// The task's cancel token (tripped with the `$/cancelRequest` of slice 4).
     #[cfg(test)]
     pub(crate) fn cancel_token(&self) -> &CancelToken {
         &self.cancel
@@ -127,11 +128,14 @@ impl Tasks {
         self.cancel_where(to, "server_gone")
     }
 
-    /// Language server `server`'s request `request` passed its deadline unanswered (#2010): trip its
-    /// token and end it (logged as `sched.task.cancelled`, reason `deadline`). Whether it was in flight.
-    pub(crate) fn cancel_request(&mut self, server: &str, request: i64) -> bool {
+    /// Language server `server`'s request `request` is cancelled for `reason` (RFC-0038 slice 4, #1021):
+    /// `deadline` (it passed its deadline unanswered, #2010), `superseded` (a newer request of its kind
+    /// replaced it), `dismissed` (the completion menu it was for closed) or `owner_gone` (its document
+    /// was wiped). Trip its token and end it (logged as
+    /// `sched.task.cancelled`). Whether it was in flight.
+    pub(crate) fn cancel_request(&mut self, server: &str, request: i64, reason: &str) -> bool {
         let to = |r: &TaskRecord| matches!(&r.kind, TaskKind::LspRequest { server: s, request: q, .. } if s == server && *q == request);
-        self.cancel_where(to, "deadline") > 0
+        self.cancel_where(to, reason) > 0
     }
 
     /// Cancel every task `which` selects, for `reason`. How many went.

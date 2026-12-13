@@ -576,7 +576,8 @@ pub(crate) fn sched_lane_closed(kind: &str, dir: &str, reason: &str) {
 
 /// A task in flight was cancelled (RFC-0038): its kind (`lsp textDocument/hover`) and `reason`
 /// (`owner_gone`: its document was wiped; `server_gone`: its language server can no longer answer;
-/// `deadline`: its request went unanswered past its deadline, #2010).
+/// `deadline`: its request went unanswered past its deadline, #2010; `superseded`: a newer request of its
+/// kind replaced it, #1021; `dismissed`: the completion menu it was for closed, #1021).
 pub(crate) fn sched_task_cancelled(kind: &str, reason: &str) {
     tracing::debug!(event = "sched.task.cancelled", kind, reason);
 }

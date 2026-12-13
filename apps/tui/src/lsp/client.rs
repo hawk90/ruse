@@ -231,6 +231,16 @@ impl LspClient {
         sent.then_some(id)
     }
 
+    /// Tell the server request `id` is no longer wanted (`$/cancelRequest`, RFC-0038 slice 4, #1021). The
+    /// server still replies (a result, or a `RequestCancelled` error); the caller has already forgotten
+    /// the request, so the reply is dropped unseen. Nothing goes to a server that has ended or a degraded
+    /// client.
+    pub fn cancel_request(&mut self, id: i64) {
+        if !self.ended() {
+            self.send(&json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":id}}));
+        }
+    }
+
     /// The server can no longer send anything (#2213): its process exited (as [`LspClient::check_exit`]
     /// last saw it) or its stdout reached EOF (the reader thread ended). Every message it wrote before
     /// then is in the ingest lane.

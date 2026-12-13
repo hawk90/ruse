@@ -231,8 +231,9 @@ impl LspCoordinator {
     /// its pending entry goes, its task is cancelled (reason `deadline`), and the user is told the command
     /// timed out (code `lsp.request_timeout`, D-082), oldest first. From then on a server
     /// `workspace/applyEdit` no longer answers it and is declined, and a late reply finds no pending entry
-    /// and is dropped. The server is not told (`$/cancelRequest` is RFC-0038 slice 4, #1021). `now` is the
-    /// caller's, so a test drives the deadline without waiting.
+    /// and is dropped. The server is sent `$/cancelRequest` (RFC-0038 slice 4, #1021), as nvim's
+    /// `request_sync` cancels on its timeout. `now` is the caller's, so a test drives the deadline without
+    /// waiting.
     ///
     /// A request of a server whose ingest lane still holds messages is not retired yet: its reply, or the
     /// edit it caused, may be queued there, having arrived in time but not been read (the shared ingest
@@ -265,8 +266,7 @@ impl LspCoordinator {
             .collect();
         due.sort_unstable_by_key(|(seq, ..)| *seq);
         for (_, key, rid, kind) in due {
-            self.pending.remove(&(key.clone(), rid));
-            self.tasks.cancel_request(&key, rid);
+            self.cancel(&key, rid, "deadline");
             let secs = kind.deadline().map_or(0, |d| d.as_secs());
             status.give(Msg::coded(
                 Kind::Error,
@@ -918,8 +918,9 @@ impl LspCoordinator {
             self.ingest_completion(rid, fresh, reply.payload, cur, snapshot, insert_doc);
         }
         // Live-filter: a word char / backspace edited the buffer while the pum was open — re-request now the
-        // edit is synced (the sync phase's didChange bumped the revision). One request per keystroke; stale
-        // responses are dropped by the completion_req id + revision guard in ingest_completion.
+        // edit is synced (the sync phase's didChange bumped the revision). One request per keystroke: it
+        // cancels the one still in flight (`$/cancelRequest`, #1021); a reply that still passes is judged by
+        // the completion_req id + revision guard in ingest_completion.
         if self.refilter {
             self.refilter = false;
             if self.completion.is_some() {
