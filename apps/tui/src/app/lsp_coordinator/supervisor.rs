@@ -345,8 +345,10 @@ impl LspCoordinator {
         };
         let docs = self.docs_of(key, &client);
         let folders = client.folders().map(<[Folder]>::to_vec);
-        sched.close_lsp(key);
+        // Stopped before its lanes close: a closed lane's writer thread drops what is still queued, and a
+        // live client (`:lsp restart`) is still owed `shutdown`/`exit` (#2361).
         drop(client);
+        sched.close_lsp(key);
         let s = self
             .supervised
             .entry(key.to_string())

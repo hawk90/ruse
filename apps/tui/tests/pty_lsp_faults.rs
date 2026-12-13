@@ -1,6 +1,7 @@
 //! A language server that hangs or dies mid-session leaves the editor responsive (#1316, the v0.1.9 review's
 //! `RA-RUSE-009`), through the real binary on a PTY. Each case types and saves while the server is faulty,
-//! checks the file on disk, and quits.
+//! checks the file on disk, and quits. Quitting sends each server `shutdown`, then `exit` after its reply or
+//! the grace, whether it answers or not (#2368, #1016).
 //!
 //! The faults are timed by the client's own messages (`tests/fixtures/lsp/scripted_server.py`), not by
 //! sleeps. Every wait is a hang guard ([`HANG_GUARD`]): a frame that never comes fails, a slow one does not.
@@ -65,7 +66,12 @@ fn save(ed: &mut Editor) {
 /// the next byte arrives (#2288, a lost tty wake with its own test); an Esc every 2 s wakes such a reader
 /// and does nothing once `:qa!` has run, so only an editor blocked behind the server reaches the guard.
 fn quit(ed: &mut Editor) -> Option<i32> {
-    ed.send(b":qa!\r");
+    quit_by(ed, ":qa!\r")
+}
+
+/// [`quit`] with the command `cmd`.
+fn quit_by(ed: &mut Editor, cmd: &str) -> Option<i32> {
+    ed.send(cmd.as_bytes());
     let start = Instant::now();
     loop {
         if let Some(status) = ed.exit_within(Duration::from_secs(2)) {
@@ -196,4 +202,60 @@ fn a_server_that_hangs_at_initialize_leaves_editing_saving_and_quit_responsive()
         "the editor ended the server before it exited"
     );
     assert!(gone(server), "the server is gone with the editor");
+}
+
+/// The methods the scripted server logged to `methods` (`--method-log`), in the order it received them.
+fn methods(dir: &Scratch) -> Vec<String> {
+    std::fs::read_to_string(dir.path("methods"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// What a server's log guarantees whatever the load: `shutdown` arrived, and `exit`, if it was read before
+/// the server was killed, came after it, last.
+fn assert_shutdown_then_exit(got: &[String]) {
+    let shutdown = got.iter().position(|m| m == "shutdown");
+    assert!(shutdown.is_some(), "no shutdown: {got:?}");
+    if let Some(exit) = got.iter().position(|m| m == "exit") {
+        assert!(
+            exit > shutdown.unwrap_or(0) && exit + 1 == got.len(),
+            "{got:?}"
+        );
+    }
+}
+
+/// Start the scripted server with `args` and the method log, wait for its `didOpen`, quit with `:q`, and
+/// return what it received.
+fn quit_and_log(args: &str) -> Vec<String> {
+    let shim = format!(
+        "#!/bin/sh\nexec python3 '{{server}}' --ready-file opened --method-log methods {args}\n"
+    );
+    let (dir, mut ed) = start(b"fn main() {}\n", &shim);
+    assert!(
+        wait_until(HANG_GUARD, || dir.path("opened").exists()),
+        "the server never got didOpen:\n{}",
+        ed.rows().join("\n")
+    );
+    assert_eq!(quit_by(&mut ed, ":q\r"), Some(0));
+    methods(&dir)
+}
+
+/// #2368, #1016: quitting sends the server `shutdown`, waits for its reply, then sends `exit`: the server
+/// receives `shutdown`, and `exit` (if it read it before it was killed) after it, last. The editor writes
+/// `exit` before any signal, and the server ignores `SIGTERM`, so `exit` is normally logged; the test does
+/// not depend on it, as a loaded machine could delay the server's read past the `SIGKILL`.
+#[test]
+fn quit_sends_shutdown_then_exit() {
+    let got = quit_and_log("");
+    assert_shutdown_then_exit(&got);
+}
+
+/// #1016: a server that never answers `shutdown` still gets `exit` once the grace has run out, and the
+/// editor exits.
+#[test]
+fn quit_sends_exit_to_a_server_that_never_answers_shutdown() {
+    let got = quit_and_log("--ignore-shutdown");
+    assert_shutdown_then_exit(&got);
 }

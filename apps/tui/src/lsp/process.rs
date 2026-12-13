@@ -2,9 +2,10 @@
 //! group (`process_group(0)`), so everything it starts (a wrapper script's real server, helpers that inherit
 //! its stdout) can be signalled together:
 //!
-//! - **Teardown** ([`end`]): once its stdin is closed, the server gets [`EXIT_GRACE`] to exit; then its group
-//!   is sent `SIGTERM`, given [`TERM_GRACE`], and sent `SIGKILL`, and the leader is reaped. Quit is bounded
-//!   whatever the server spawned, and no helper outlives the editor holding the server's stdout open.
+//! - **Teardown** ([`end_all`]): once its stdin is closed, the server gets [`EXIT_GRACE`] to exit; then its
+//!   group is sent `SIGTERM`, given [`TERM_GRACE`], and sent `SIGKILL`, and the leader is reaped. Quit is
+//!   bounded whatever the server spawned, and no helper outlives the editor holding the server's stdout
+//!   open. Servers ended together share each grace, so N servers cost one of each, not N (#1016).
 //! - **Suspend** ([`stop_all`] / [`continue_all`]): a server in its own group no longer stops with ruse's
 //!   foreground job, so `signals::stop_process_group` forwards `SIGTSTP` to every live server group before
 //!   stopping its own group and `SIGCONT` once continued, keeping #988's rule that CTRL-Z stops the servers
@@ -107,28 +108,32 @@ pub(crate) fn exited(pid: libc::pid_t) -> Option<std::process::ExitStatus> {
     crate::reap::peek(pid).ok().flatten()
 }
 
-/// End the server `pid` and its whole group, bounded (see the module docs), and reap it. Its stdin must
-/// already be closed (or about to be) so a server that exits on EOF can do so within [`EXIT_GRACE`].
+/// End the servers `pids` and their whole groups, together and bounded (see the module docs), and reap
+/// them. Their stdin must already be closed (or about to be) so a server that exits on EOF can do so
+/// within [`EXIT_GRACE`].
 #[cfg(unix)]
-pub(crate) fn end(pid: libc::pid_t) {
-    wait_exit(pid, EXIT_GRACE);
-    crate::reap::signal(pid, libc::SIGTERM);
-    wait_exit(pid, TERM_GRACE);
-    // Always: helpers left in the group after the leader exited are ended too.
-    crate::reap::signal(pid, libc::SIGKILL);
-    unregister(pid);
-    let _ = crate::reap::wait(pid, Some(Instant::now() + crate::reap::KILL_GRACE), || {
-        false
-    });
+pub(crate) fn end_all(pids: &[libc::pid_t]) {
+    wait_exit(pids, EXIT_GRACE);
+    signal_each(pids, libc::SIGTERM);
+    wait_exit(pids, TERM_GRACE);
+    // Always: helpers left in a group after its leader exited are ended too.
+    signal_each(pids, libc::SIGKILL);
+    let deadline = Instant::now() + crate::reap::KILL_GRACE;
+    for &pid in pids {
+        unregister(pid);
+        let _ = crate::reap::wait(pid, Some(deadline), || false);
+    }
 }
 
-/// Wait up to `grace` for `pid` to exit, without reaping it.
+/// Wait up to `grace` for every one of `pids` to exit, without reaping them.
 #[cfg(unix)]
-fn wait_exit(pid: libc::pid_t, grace: Duration) {
+fn wait_exit(pids: &[libc::pid_t], grace: Duration) {
     let deadline = Instant::now() + grace;
+    // Exited (or not ours).
+    let gone = |pid| !matches!(crate::reap::peek(pid), Ok(None));
     while Instant::now() < deadline {
-        if !matches!(crate::reap::peek(pid), Ok(None)) {
-            return; // exited (or not ours)
+        if pids.iter().all(|&pid| gone(pid)) {
+            return;
         }
         std::thread::sleep(Duration::from_millis(2));
     }

@@ -474,3 +474,47 @@ fn close_flushes_the_queue_in_order() {
     }
     assert_eq!(got, vec![json!(0), json!(1), json!(2)]);
 }
+
+/// #2361: closing the server's lanes (`close_lsp`) with the client still holding its writer ends the
+/// writer thread at its next wake, once what is queued is written (a server whose stdout reached EOF may
+/// still read it): both frames go out, every later message is refused, and the thread lets go of the
+/// server's stdin.
+#[test]
+fn a_cancelled_lane_ends_the_writer_thread() {
+    let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Tick);
+    let pump = sched.pump();
+    sched.register_lsp("cancel-test", &pump);
+    let (open, rx) = mpsc::channel();
+    let sink = Arc::new(Mutex::new(Vec::new()));
+    let gate = Gate {
+        open: Mutex::new(rx),
+        opened: false,
+        sink: Arc::clone(&sink),
+    };
+    let w = Writer::with_limit(gate, WRITE_QUEUE_BYTES, &pump);
+    assert_eq!(w.send(&json!({"id": 0})), Sent::Queued);
+    drained(&w); // the thread holds frame 0, blocked at the gate
+    assert_eq!(w.send(&json!({"id": 1})), Sent::Queued);
+    assert_eq!(sched.close_lsp("cancel-test"), 2, "both lanes closed");
+    open.send(()).expect("open the gate");
+    // The thread ends with the writer still alive, having dropped the gate (the server's stdin).
+    let until = Instant::now() + HANG_GUARD;
+    while !w.finished() {
+        assert!(Instant::now() < until, "the writer thread never ended");
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(w.broken(), "the thread broke the queue off as it ended");
+    assert_eq!(
+        Arc::strong_count(&sink),
+        1,
+        "the thread let go of the server's stdin"
+    );
+    assert_eq!(w.send(&json!({"id": 2})), Sent::Closed);
+    let bytes = sink.lock().expect("sink").clone();
+    let mut cur = io::Cursor::new(bytes);
+    let mut got = Vec::new();
+    while let Ok(Some(v)) = super::super::codec::read_frame(&mut cur) {
+        got.push(v["id"].clone());
+    }
+    assert_eq!(got, vec![json!(0), json!(1)], "what was queued went out");
+}

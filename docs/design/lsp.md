@@ -62,8 +62,15 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   reports it once, `lsp.spawn_failed`, #773); the `initialize`→`initialized`→`didOpen` handshake (notifications before ready are
   queued); `take_one()` takes one message off the reader's lane (one scheduler slice) and `poll()` all of
   them (the kill-switch), each via the pure `classify`, **replying to server→client requests** so the
-  server never blocks, and returns diagnostics; `did_open`/`did_change`; `Drop` = queue shutdown/exit, end the server's process group (`process.rs`), and a
-  join of the reader thread bounded to 100 ms (detached after that). It reads the server's `textDocumentSync`
+  server never blocks, and returns diagnostics; `did_open`/`did_change`; stopping (`stop_all`, and `Drop` for a client not
+  stopped yet) = `shutdown` to an initialized server, its reply awaited up to `SHUTDOWN_GRACE` (500 ms), then
+  `exit`, written and the stdin closed (awaited up to the writer's `FLUSH_GRACE`, 100 ms, so the exit grace
+  starts with `exit` in the pipe), the end of the server's process group (`process.rs`), and a join of the reader thread bounded to
+  100 ms (detached after that). Servers stopped together (quit, `:untrust`) share each bound, so N servers
+  cost one, not N (#1016). nvim 0.13 does not wait at quit (`exit_timeout` defaults to `false`) and leaves a
+  detached server to end on its own; ruse ends the group before it exits (#1923), so it waits up front,
+  bounded. Deviations: a server not yet initialized gets `exit` alone (nvim kills it at once), and `exit`
+  also follows an error reply or the bound (nvim kills without it). It reads the server's `textDocumentSync`
   kind from the `initialize` result (the number form or the object form's `change`; `None` or nothing
   announced keeps full text, RFC-0044 Q1).
   Pending notifications coalesce: a held full-text `didChange` takes a later change for the same document in
@@ -87,12 +94,14 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   (logged once as `degrade` `component=lsp reason=write_queue_full`) and nothing more is sent to that server
   for the session: `LspClient::request` returns `None` (no pending entry, no task, #2248), and the requests
   already in flight are failed on the next pass as an error reply would fail them (a request the user made
-  reports `… failed: language server stopped reading its input`, #2213, #773). `Drop` only queues `shutdown`/`exit` and closes the queue (the thread
-  closes the server's stdin once they are written); ending the server fails any write still blocked; the
-  writer thread is never joined.
+  reports `… failed: language server stopped reading its input`, #2213, #773). Stopping only queues `shutdown`/`exit` and closes the queue (the
+  thread closes the server's stdin once they are written); ending the server fails any write still blocked;
+  the writer thread is never joined. It also stops at its next wake once its egress lane is cancelled
+  (`close_lsp`, #2361), after writing what is already queued (a server whose stdout reached EOF may still
+  read it), and refuses later messages; a client is stopped before its lanes close.
 - **`process.rs`** — the server's process group (#1923). On Unix each server leads its own group
   (`process_group(0)`), so a wrapper script's real server and helpers that inherit its stdout are signalled
-  with it. Teardown: stdin closed, up to 100 ms for the server to exit, `SIGTERM` to the group, 100 ms more,
+  with it. Teardown (`end_all`, every server stopped together sharing each wait): stdin closed, up to 100 ms for the server to exit, `SIGTERM` to the group, 100 ms more,
   then `SIGKILL` to the group (always, so no helper survives) and the leader is reaped. `poll()` notices the
   server's exit without reaping it, so the group id stays ours until teardown. The rule for suspend (#988):
   servers are not in the editor's foreground job any more, so `signals::stop_process_group` sends `SIGTSTP` to
@@ -219,9 +228,9 @@ before); the protected placement and the edit rule stay on under it, as they onl
   but is not measured against a real gopls; only rust-analyzer's case C was.
 
 Revoking trust stops the servers (#2005). `:untrust` takes back the session grant and shuts down every running
-server: each was started with the working directory as `rootUri`, so each lost its trust with it. The client's
-`Drop` runs the normal teardown (queue `shutdown`/`exit`, end the process group, reap; see `process.rs` below),
-the server's scheduler lanes close, its requests in flight are dropped and their tasks cancelled, and what the
+server: each was started with the working directory as `rootUri`, so each lost its trust with it. The clients
+are stopped together by the normal teardown (`shutdown`, its reply within the shared grace, `exit`, end the
+process groups, reap; see `client.rs` and `process.rs`), then the servers' scheduler lanes close, its requests in flight are dropped and their tasks cancelled, and what the
 coordinator kept for it goes: the documents opened to it, its diagnostics, the completion pum, the listed code
 actions, the replies not yet applied (goto, format, rename, references), stashed server
 `workspace/applyEdit`s and its `:checkhealth` environment report. The status says how many servers stopped.
@@ -238,8 +247,11 @@ leave that code running under a revoked grant; stopping the server is the only s
 trusted the workspace, the reading of INV-TRUST-1 adopted here. With no client left, a request path added
 later has no server to reach, whether or not it checks the gate. The cost is that the servers' state
 (indexes, caches) is lost and rebuilt on `:trust`; trust changes are rare and user-initiated. The teardown is
-synchronous and bounded as at quit (at most about 300 ms per server that ignores `exit`: the exit, `SIGTERM`
-and reader graces). A remote language server (F-017, through the agent) will need the revocation carried to
+synchronous and bounded as at quit, and every server stopped shares each bound (#1016): the shutdown
+grace (500 ms, spent only while a server has not answered `shutdown`), the flush grace (100 ms, spent only
+while a server's stdin is full), then the exit, `SIGTERM` and reader graces (100 ms each). A server that
+ignores both `shutdown` and `exit` costs about 800 ms (900 ms with its stdin full), whatever the number of
+servers; one that answers costs its reply time plus at most about 300 ms. A remote language server (F-017, through the agent) will need the revocation carried to
 the agent, which must stop the servers it started for the root.
 
 This gate is root-bound. The workspace *config* layer is additionally content-bound (D-062): the user-side
