@@ -1,7 +1,7 @@
-//! RFC-0045 slice 1 against recording servers: a `sh` script per server kind that answers `initialize`
-//! with the given capabilities, asks `workspace/workspaceFolders` once, records its process directory, and
-//! writes every message it reads to `{kind}.log` until its stdin ends. The tests read what the server was
-//! sent, in order; no assertion depends on timing.
+//! RFC-0045 slices 1 and 2 (R3, library files) against recording servers: a `sh` script per server kind
+//! that answers `initialize` with the given capabilities, asks `workspace/workspaceFolders` once, records
+//! its process directory, and writes every message it reads to `{kind}.log` until its stdin ends. The
+//! tests read what the server was sent, in order; no assertion depends on timing.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
@@ -75,6 +75,7 @@ impl Rig {
         };
         let mut c = LspCoordinator::new(cwd.clone(), true);
         c.root_switch = false;
+        c.libraries = lsp::libraries::Libraries::none();
         c.fake_server = Some(script(&dir, caps, hold));
         Rig {
             dir,
@@ -626,4 +627,186 @@ fn the_kill_switch_sends_no_folders() {
     assert_eq!(adds(&sent), 0);
     assert!(r.c.folder_health().is_empty());
     assert!(r.c.root_switch());
+}
+
+/// RFC-0045 R3: a Cargo registry, a rustup toolchain and a GOMODCACHE file under locations taken from an
+/// injected environment (never the real `~/.cargo`), outside every trusted root.
+struct Libs {
+    registry: PathBuf,
+    toolchain: PathBuf,
+    gomod: PathBuf,
+}
+
+impl Rig {
+    /// Lay out the library files beside the working directory and point the coordinator's library
+    /// locations at them (`CARGO_HOME`, `RUSTUP_HOME`, `GOMODCACHE`).
+    fn libraries(&mut self) -> Libs {
+        let put = |rel: &str| {
+            let p = self.dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "fn f() {}\n").unwrap();
+            p
+        };
+        let crate_dir = "cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.0";
+        put(&format!("{crate_dir}/Cargo.toml"));
+        let libs = Libs {
+            registry: put(&format!("{crate_dir}/src/lib.rs")),
+            toolchain: put(
+                "rustup/toolchains/stable-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/lib.rs",
+            ),
+            gomod: put("gomod/golang.org/x/text@v0.14.0/language/tags.go"),
+        };
+        let (cargo, rustup, gomod) = (
+            self.dir.join("cargo"),
+            self.dir.join("rustup"),
+            self.dir.join("gomod"),
+        );
+        self.c.libraries = lsp::libraries::Libraries::from_vars(|k| match k {
+            "CARGO_HOME" => Some(cargo.clone().into_os_string()),
+            "RUSTUP_HOME" => Some(rustup.clone().into_os_string()),
+            "GOMODCACHE" => Some(gomod.clone().into_os_string()),
+            _ => None,
+        });
+        for f in [&libs.registry, &libs.toolchain, &libs.gomod] {
+            assert!(!crate::trust::file_in_roots(f, [self.cwd.clone()]));
+        }
+        libs
+    }
+
+    /// Focus buffer `id` again and run one pass.
+    fn refocus(&mut self, id: DocumentId) {
+        self.ws.focus_buffer(id);
+        self.pass();
+    }
+}
+
+fn file_uri(path: &Path) -> String {
+    lsp::path_to_uri(&std::fs::canonicalize(path).unwrap())
+}
+
+/// A registry, a toolchain and a GOMODCACHE file each reach the kind's running server, unwalked and with
+/// no folder added; requests on them go to it.
+#[test]
+fn library_files_reach_the_running_server() {
+    let mut r = Rig::new("lsp-libs-running", CHANGES, false);
+    let libs = r.libraries();
+    r.open("src/main.rs");
+    let main = r.uri("src/main.rs");
+    r.opened(RA, &main);
+    let walks = r.c.walks;
+    for f in [&libs.registry, &libs.toolchain] {
+        let id = r.open_path(f.clone());
+        let sent = r.opened(RA, &file_uri(f));
+        assert_eq!(adds(&sent), 0, "a library file adds no folder");
+        assert_eq!(
+            r.c.focused_server(&r.ws, &r.files),
+            Some((RA, file_uri(f))),
+            "requests go to the running server"
+        );
+        assert!(r.c.lsp_docs.contains_key(&id));
+    }
+    assert_eq!(r.c.walks, walks, "a library file is not walked");
+    assert_eq!(r.c.folder_health()[0].folders, ["."]);
+
+    r.open("main.go");
+    let go = r.uri("main.go");
+    r.opened("gopls", &go);
+    r.open_path(libs.gomod.clone());
+    let sent = r.opened("gopls", &file_uri(&libs.gomod));
+    assert_eq!(adds(&sent), 0);
+    assert_eq!(
+        sent[0]["params"]["workspaceFolders"],
+        json!([r.cwd_folder()])
+    );
+}
+
+/// With no server of its kind running, a library file starts none and is not served, even under a
+/// trusted root that holds the cache (a trusted `~`); a command on it says why. Once a project file
+/// starts the server, the library buffer is served on its next sync, still with no add.
+#[test]
+fn a_library_file_starts_no_server() {
+    let mut r = Rig::new("lsp-libs-no-server", CHANGES, false);
+    let libs = r.libraries();
+    let holder = r.dir.to_path_buf();
+    r.c.set_trusted_roots(vec![holder]);
+    let reg = r.open_path(libs.registry.clone());
+    r.open_path(libs.gomod.clone());
+    for _ in 0..3 {
+        r.pass();
+    }
+    assert!(r.c.lsp.is_empty(), "no server started");
+    assert!(!r.dir.join(format!("{RA}.pwd")).exists());
+    assert!(!r.dir.join("gopls.pwd").exists());
+    assert_eq!(r.c.refusal(&r.ws, &r.files), (super::LIBRARY_NOTICE, false));
+    assert_eq!(r.c.walks, 0);
+
+    r.open("src/main.rs");
+    let main = r.uri("src/main.rs");
+    let sent = r.opened(RA, &main);
+    assert_eq!(
+        sent[0]["params"]["workspaceFolders"],
+        json!([r.cwd_folder()])
+    );
+    r.refocus(reg);
+    let sent = r.opened(RA, &file_uri(&libs.registry));
+    assert_eq!(adds(&sent), 0);
+    assert_eq!(r.c.walks, 1, "only the project file was walked");
+}
+
+/// `RUSE_LSP_ROOT=cwd` turns the routing off: a library file is refused as today, though its kind's
+/// server runs.
+#[test]
+fn the_kill_switch_refuses_library_files() {
+    let mut r = Rig::new("lsp-libs-kill-switch", CHANGES, false);
+    let libs = r.libraries();
+    r.c.root_switch = true;
+    r.open("src/main.rs");
+    let main = r.uri("src/main.rs");
+    r.opened(RA, &main);
+    r.open_path(libs.registry.clone());
+    assert_eq!(
+        r.c.refusal(&r.ws, &r.files),
+        (super::OUTSIDE_ROOT_NOTICE, true)
+    );
+    r.open("src/other.rs");
+    let other = r.uri("src/other.rs");
+    let sent = r.opened(RA, &other);
+    assert!(
+        !sent.iter().any(|m| is_open(m, &file_uri(&libs.registry))),
+        "{sent:?}"
+    );
+}
+
+/// A symbolic link from inside a library location to an untrusted directory, and `..` out of one, are
+/// placed by their canonical target: refused, though the kind's server runs.
+#[test]
+fn a_link_out_of_a_library_location_is_refused() {
+    let mut r = Rig::new("lsp-libs-link", CHANGES, false);
+    r.libraries();
+    let untrusted = r.dir.join("untrusted");
+    std::fs::create_dir_all(&untrusted).unwrap();
+    std::fs::write(untrusted.join("evil.rs"), "fn f() {}\n").unwrap();
+    let src = r.dir.join("cargo/registry/src");
+    std::os::unix::fs::symlink(&untrusted, src.join("linked")).unwrap();
+    r.open("src/main.rs");
+    let main = r.uri("src/main.rs");
+    r.opened(RA, &main);
+    let linked = r.open_path(src.join("linked/evil.rs"));
+    assert_eq!(
+        r.c.refusal(&r.ws, &r.files),
+        (super::OUTSIDE_ROOT_NOTICE, true)
+    );
+    let dotdot = r.open_path(src.join("../../../untrusted/evil.rs"));
+    r.open("src/other.rs");
+    let other = r.uri("src/other.rs");
+    let sent = r.opened(RA, &other);
+    assert!(
+        !sent.iter().any(|m| method(m) == OPEN
+            && m["params"]["textDocument"]["uri"]
+                .as_str()
+                .is_some_and(|u| u.ends_with("evil.rs"))),
+        "{sent:?}"
+    );
+    assert!(!r.c.lsp_docs.contains_key(&linked));
+    assert!(!r.c.lsp_docs.contains_key(&dotdot));
 }

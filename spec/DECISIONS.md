@@ -2054,7 +2054,8 @@ related:
   RFC-0045 accepted.
 - **Rollout:** slice 1 folders, the walk, rust-analyzer adds, the moved-document check and the kill-switch,
   #2006 (v0.2.14, shipped; #2006 stays open for the other kinds); slice 2 library routing, #2329
-  (v0.2.14).
+  (v0.2.14, shipped: locations read at startup, canonical prefix match, the running server only, a crash
+  restart included; a location holding the working directory is dropped, which only narrows R3).
 - **Re-evaluate if:** #1010 lands per-root trust and revoke (a per-root server may be needed); a server
   mishandles folder adds, or folder lists grow large (add removal or a per-server key); the config-driven
   server registry lands; C-AGENT brings remote LSP.

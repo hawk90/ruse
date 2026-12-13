@@ -17,7 +17,9 @@ use serde_json::Value;
 use super::doc_sync::{LspDoc, SentText};
 use super::supervisor::{Cause, ServerState};
 use super::workspace_edit::{decline_file_ops, server_edit_reply, FILE_OPS_REASON};
-use super::{env_notice, GotoJump, LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
+use super::{
+    env_notice, GotoJump, LspCoordinator, LspKind, Pending, Place, ServerEdit, UNTRUSTED_NOTICE,
+};
 use crate::app::dispatch::Files;
 use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp::client::Polled;
@@ -475,13 +477,25 @@ impl LspCoordinator {
         // INV-TRUST-1 / #1933: trusting the working directory does not trust a file elsewhere — a server
         // given it loads the project configuration found next to it. Only a file inside a trusted root is
         // handed to a server (no spawn for it, no didOpen / didChange).
-        if !self.file_trusted(id, &bf.path) {
-            self.notice_outside_root(id, status);
-            return None;
-        }
+        // RFC-0045 R3 (D-086 Q1): a file under a library location of its kind (a dependency's source) goes
+        // to the kind's running server only: it is not walked, adds no folder and starts no server, so
+        // with none running it is not served.
+        let library = match self.file_place(id, &bf.path) {
+            Place::Outside => {
+                self.notice_outside_root(id, status);
+                return None;
+            }
+            Place::Library => {
+                if !self.lsp.contains_key(key) {
+                    return None;
+                }
+                true
+            }
+            Place::Root => false,
+        };
         // RFC-0045 R2: the project root, for a kind with folder adds, while the server may take them (its
         // support is unknown until `initialize` is answered).
-        let adds = lsp::roots::adds_folders(key) && !self.root_switch;
+        let adds = lsp::roots::adds_folders(key) && !self.root_switch && !library;
         let client = self.lsp.get(key);
         let open_here = self.lsp_docs.get(&id).is_some_and(|d| {
             d.server == key && client.is_some_and(|c| c.generation() == d.client_gen)

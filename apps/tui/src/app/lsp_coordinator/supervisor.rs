@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use ruse_core::{BufferKind, DocumentId, ErrorCode, Workspace};
 
 use super::sync_poll::LspPass;
-use super::LspCoordinator;
+use super::{LspCoordinator, Place};
 use crate::app::dispatch::Files;
 use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp::client::{exit_parts, is_crash, End};
@@ -482,7 +482,7 @@ impl LspCoordinator {
             let reopen = s.reopen.clone();
             let live = reopen
                 .iter()
-                .any(|id| self.trusted && self.reopenable(ws, files, *id, &key).is_some());
+                .any(|id| self.trusted && self.starts(ws, files, *id, &key));
             if live && !self.lsp.contains_key(&key) {
                 self.restart(&key, status, sched);
             }
@@ -516,8 +516,20 @@ impl LspCoordinator {
         }
     }
 
+    /// Whether document `id` may start kind `key` again: it is reopenable and its file lies inside a
+    /// trusted root. A library file is reopened to a server started for another document, but never
+    /// starts one itself (RFC-0045 R3).
+    fn starts(&mut self, ws: &Workspace, files: &Files, id: DocumentId, key: &str) -> bool {
+        self.reopenable(ws, files, id, key).is_some()
+            && files
+                .get(&id)
+                .map(|bf| bf.path.clone())
+                .is_some_and(|p| self.file_place(id, &p) == Place::Root)
+    }
+
     /// Document `id` as it can be reopened to kind `key` now (RFC-0046 R6b): it exists, is `Normal`, its
-    /// file is still of that kind and inside a trusted root (INV-TRUST-1). Its language id.
+    /// file is still of that kind and inside a trusted root or under a library location of that kind
+    /// (INV-TRUST-1, RFC-0045 R3). Its language id.
     fn reopenable(
         &mut self,
         ws: &Workspace,
