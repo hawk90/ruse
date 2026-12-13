@@ -179,8 +179,6 @@ def main():
                 "referencesProvider": True,
                 "renameProvider": True,
             }
-            reply(stdout, rid, {"capabilities": capabilities})
-            capabilities = {"completionProvider": {}, "hoverProvider": True}
             if full_sync:
                 capabilities["textDocumentSync"] = 1
             reply(stdout, rid, {"capabilities": capabilities})
@@ -207,6 +205,8 @@ def main():
                 reply(stdout, completion_id, items)
             held = []
             reply(stdout, rid, {"contents": "HOVERMARK"})
+            if hang_after_hover:
+                hang()
         elif method == "textDocument/references":
             uri = message["params"]["textDocument"]["uri"]
             here = [{"uri": uri, "range": r} for r in word_ranges(opened.get(uri, ""))]
@@ -219,8 +219,6 @@ def main():
                 for r in word_ranges(opened.get(uri, ""))
             ]
             reply(stdout, rid, {"changes": {uri: edits}})
-            if hang_after_hover:
-                hang()
         elif method == "shutdown":
             reply(stdout, rid, None)
         elif method == "exit":
