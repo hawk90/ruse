@@ -14,6 +14,14 @@
 //! save only), so dropping would lose the server's latest word until its next publish. One whose buffer was
 //! wiped (`Gone`) is dropped, and its pool task is cancelled with the buffer.
 //!
+//! **Progress (#2253).** A publish goes back to the pool once. A remap that comes back `Behind` too (the
+//! edits outpace the worker: a paste, key repeat, a macro) is mapped again on the loop against the text as
+//! it now stands and stored at once, so a publish is stored at most two drains after it was taken. Only
+//! the remap runs on the loop, not the JSON decode the pool is there for (#2246); it costs one line decode
+//! per diagnostic, the order of the anchoring the store does on the loop anyway. nvim maps every publish
+//! against the current text on arrival (`diagnostic_lsp_to_vim`), so the set stored is the one nvim would
+//! show, a wake or two later.
+//!
 //! **Order.** Each publish taken for a buffer gets the next number; only the newest number of a buffer is
 //! ever stored, so an older publish finishing late (a remap, an inline fallback) never overwrites a newer
 //! one. A newer publish cancels the older one's job, which the worker then skips.
@@ -70,6 +78,8 @@ pub(super) struct DiagJob {
     /// The publish's number (its arrival order); `None` for a job that only frees the messages a pass let
     /// go (publishes for other files, and older ones of the same buffer).
     number: Option<u64>,
+    /// A remap of a conversion that came back `Behind`: if it does too, it is mapped on the loop (#2253).
+    remap: bool,
     input: Slot,
 }
 
@@ -170,6 +180,7 @@ impl LspCoordinator {
         sched: &mut Scheduler,
     ) {
         let (doc, base) = (snap.id(), snap.revision());
+        let remap = matches!(input, Some(DiagInput::Mapped(_)));
         if number.is_some() {
             // A newer publish for `doc`: the older conversions still queued are not wanted.
             for (task, job) in &self.diag_jobs.jobs {
@@ -193,6 +204,7 @@ impl LspCoordinator {
                     doc,
                     base,
                     number,
+                    remap,
                     input: slot,
                 };
                 self.diag_jobs.jobs.insert(task, job);
@@ -210,7 +222,8 @@ impl LspCoordinator {
 
     /// Apply the pool's diagnostics results, drained in `seq` order (#2246): a conversion of the newest
     /// publish of its buffer is stored while the buffer is still at the text it was mapped against, mapped
-    /// again against the current text when the buffer moved on, and dropped when the buffer is gone or a
+    /// again against the current text when the buffer moved on (on the pool once, then here: #2253), and
+    /// dropped when the buffer is gone or a
     /// newer publish came. A result that is not one of these conversions is logged as stale.
     pub(crate) fn apply_diagnostics(
         &mut self,
@@ -251,6 +264,11 @@ impl LspCoordinator {
                 Freshness::Behind => {
                     self.diag_dropped(freshness, "behind");
                     match (conv, ws.document(job.doc)) {
+                        // The remap fell behind too: map it here, against the text as it is now (#2253).
+                        (Some(mut conv), Some(d)) if job.remap => {
+                            conv.remap(&d.snapshot());
+                            self.store(ws, job.doc, number, Some(conv), Freshness::Current);
+                        }
                         (Some(conv), Some(d)) => {
                             let input = Some(DiagInput::Mapped(conv));
                             let snap = d.snapshot();
@@ -444,6 +462,41 @@ mod tests {
         c.settle_diagnostics(&mut ws, &mut s);
         assert_eq!(stored(&c, &ws), [diag(5, "b")]);
         assert_eq!(c.counts(CONSUMER).current, 1);
+    }
+
+    /// #2253: edits that outpace the remap do not hold the set back. An edit lands while every
+    /// conversion of the publish is on the pool, so each comes back `Behind`; the first is mapped again on
+    /// the pool, and the remap that comes back `Behind` too is mapped against the current text on the loop
+    /// and stored, so the set is stored within two drains, read against the text as it then stands.
+    #[test]
+    fn edits_that_outpace_the_remap_do_not_hold_the_set_back() {
+        let (mut ws, mut c, mut s) = setup();
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "b")])]);
+        let mut drains = 0;
+        while stored(&c, &ws).is_empty() {
+            assert!(drains < 2, "stored within two drains");
+            // A line typed above while the conversion is in flight: its result comes back `Behind`.
+            type_at(&mut c, &mut ws, 0, "//\n");
+            let done = s.wait(oldest(&s));
+            c.apply_diagnostics(done, &mut ws, &mut s);
+            drains += 1;
+        }
+        assert_eq!(drains, 2);
+        // Read against the text as it stands after the second edit: line 1 is the second "//".
+        assert_eq!(ws.focused().doc.bytes(), b"//\n//\naa\nbb\ncc\n");
+        assert_eq!(stored(&c, &ws), [diag(3, "b")]);
+        assert_eq!(c.diag_jobs.in_flight(), 0, "nothing left on the pool");
+        assert_eq!(c.counts(CONSUMER).stale_dropped, 2);
+        assert_eq!(c.counts(CONSUMER).current, 1);
+        // The next publish starts with a fresh bound: its first `Behind` goes back to the pool.
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(2, "c")])]);
+        type_at(&mut c, &mut ws, 0, "//\n");
+        let done = s.wait(oldest(&s));
+        c.apply_diagnostics(done, &mut ws, &mut s);
+        assert_eq!(stored(&c, &ws), [diag(6, "b")], "the old set stays");
+        assert_eq!(c.diag_jobs.in_flight(), 1, "mapped again on the pool");
+        c.settle_diagnostics(&mut ws, &mut s);
+        assert_eq!(stored(&c, &ws), [diag(6, "c")]);
     }
 
     /// INV-ASYNC-ORDER per buffer: a later publish is never overwritten by an earlier one finishing late

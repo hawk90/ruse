@@ -343,7 +343,15 @@ bound): the slice only matches its URI to a buffer and moves its params out; aft
 pass's newest publish for each buffer is mapped against that buffer's snapshot on the worker, and the loop
 stores the result when it drains the completion queue, only while the buffer is still at that revision
 (D-080 `Exact`; one that moved on is mapped again against the current text, a wiped buffer drops it), and
-only if no newer publish for the buffer came meanwhile. A publish for a file that no buffer open to a server
+only if no newer publish for the buffer came meanwhile. **Progress (#2253):** a publish goes back to the
+pool once. When the edits outpace the worker (a paste, key repeat, a macro), that remap comes back behind
+too; it is then mapped against the current text on the loop and stored at once. So a publish is stored
+by the second drain of its conversions, never held back until input pauses. Only the remap runs on the
+loop, never the JSON decode: one line decode per diagnostic, the same order as the anchoring the store
+does on the loop anyway. nvim converts every publish against the buffer's current text when it arrives
+(`diagnostic_lsp_to_vim`, `vim/lsp/diagnostic.lua`, v0.13.0) and ignores the publish's `version`. The
+stored set is therefore the one nvim would show for the same text. Recorded deviation: it shows one or two
+worker wakes after the publish is read, where nvim shows it on arrival. A publish for a file that no buffer open to a server
 holds is freed on the worker too. The new set therefore paints on the worker's wake, one wake after the pass that read it (up to the
 33 ms tick on non-Unix targets and under `RUSE_SCHED=tick`), where the inline conversion painted it in the same
 frame. Any other message's slice moves what it keeps (a reply's result or
@@ -413,8 +421,9 @@ Recorded deviations:
 
 Still to come for slice 4:
 - advertising `publishDiagnostics.versionSupport`;
-- dropping a publish whose `version` is behind, which replaces the `Behind` remap above (#2253; the
-  `initialize` capabilities belong with #1014).
+- dropping a publish whose `version` is behind, which would replace the `Behind` remap above (the
+  `initialize` capabilities belong with #1014). nvim v0.13.0 advertises no `versionSupport` and
+  ignores `version`.
 
 The diagnostic anchors sit in their own namespace, `anchor_ns::DIAGNOSTICS` (RFC-0040 slice 6, #942, with
 #963): a full republish, a dropped set and a re-read clear the namespace in one call
