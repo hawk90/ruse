@@ -139,6 +139,10 @@ fn start_auto(text: &str, autotrigger: bool, server_args: &str) -> (Scratch, Edi
 /// soon as the reply is in: the server answers the resolve 1 s after it is sent, and the screen shows the
 /// accept well within 2.5 s of a lone `<CR>`, with no other key or timer to wake the loop.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the accept's raised resolve wait (RUSE_DEBUG_RESOLVE_WAIT_MS) exists only in debug builds"
+)]
 fn a_trigger_character_opens_the_menu_with_the_items_documentation() {
     let (dir, mut ed) = start_auto("\n", true, "--resolve-delay=1.0");
     // The trigger characters are known once the server answered `initialize`: a hover reply says so.
@@ -156,6 +160,10 @@ fn a_trigger_character_opens_the_menu_with_the_items_documentation() {
 /// resolve's `additionalTextEdits` apply with the word. Without autotrigger a typed `.` sends nothing:
 /// the server saw one request, invoked (`triggerKind` 1).
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the accept's raised resolve wait (RUSE_DEBUG_RESOLVE_WAIT_MS) exists only in debug builds"
+)]
 fn keys_typed_while_an_accept_waits_for_its_resolve_follow_it() {
     let (dir, mut ed) = start_auto("\n", false, "");
     type_until(&mut ed, &format!("ix.wi{CTRL_X}{CTRL_O}"), "window");
