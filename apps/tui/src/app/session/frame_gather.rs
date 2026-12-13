@@ -313,21 +313,30 @@ fn cmd_line<'a>(
     overlay: Option<&'a crate::ui::overlay::Overlay>,
     engine: &'a crate::input::InputEngine,
     leader_hint: Option<&'a String>,
-) -> (Option<(char, &'a str)>, Option<usize>) {
+) -> (Option<(&'a str, &'a str)>, Option<usize>) {
     // stays at the end of its query.
     let mut cmd_caret = None;
-    let cmd_line: Option<(char, &str)> = if let Some(o) = overlay {
+    let cmd_line: Option<(&str, &str)> = if let Some(o) = overlay {
         Some(o.prompt())
     } else if let Some(h) = leader_hint {
-        Some((' ', h.as_str()))
+        Some((" ", h.as_str()))
     } else if let Some(kind) = engine.cmdwin() {
         // The command-line window's prompt glyph (`:`/`/`/`?`) with a short hint that `<CR>` runs the line.
-        Some((kind, "[cmdwin] <CR> run  <Esc> close"))
+        let glyph = match kind {
+            '/' => "/",
+            '?' => "?",
+            _ => ":",
+        };
+        Some((glyph, "[cmdwin] <CR> run  <Esc> close"))
     } else {
-        engine.cmdline().map(|(pfx, t, caret)| {
-            cmd_caret = Some(caret);
-            (pfx, t)
-        })
+        // The prompt is the prefix glyph, or an `input()` prompt's text (#1019).
+        engine
+            .cmdline()
+            .zip(engine.cmdline_prompt())
+            .map(|((_, t, caret), prompt)| {
+                cmd_caret = Some(caret);
+                (prompt, t)
+            })
     };
     (cmd_line, cmd_caret)
 }

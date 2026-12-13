@@ -548,3 +548,37 @@ fn search_ctrl_r_equals_keeps_the_operator_through_esc() {
         Feed::Cmd(Command::Search { op: SearchOp::Delete, ref pattern, .. }) if pattern == "3"
     ));
 }
+
+/// #1019: an `input()` prompt (`:rename`'s `New Name: `) shows its prompt text, starts with the default
+/// and the caret after it, edits like any command line, and gives its answer on `<CR>`. As nvim's
+/// `input()` (v0.13.0, `--clean --headless`: `input('New Name: ', 'foo')` fed `<BS>`x4 `x<CR>` gives
+/// `x`), `<BS>` on an empty answer does not abandon it; `<Esc>` does, giving nothing.
+#[test]
+fn an_input_prompt_edits_its_default_and_gives_the_answer() {
+    let mut e = InputEngine::new();
+    e.open_input("New Name: ", "foo", InputTarget::LspRename);
+    assert_eq!(e.cmdline(), Some(('@', "foo", 3)));
+    assert_eq!(e.cmdline_prompt(), Some("New Name: "));
+    for _ in 0..4 {
+        assert_eq!(
+            e.feed(special(KeyCode::Backspace), Mode::Normal),
+            Feed::Pending
+        );
+    }
+    assert_eq!(e.cmdline(), Some(('@', "", 0)), "still open when empty");
+    e.feed(k('x'), Mode::Normal);
+    // No history to recall: `<Up>` leaves the answer alone.
+    e.feed(special(KeyCode::Up), Mode::Normal);
+    assert_eq!(
+        e.feed(enter(), Mode::Normal),
+        Feed::InputDone(InputTarget::LspRename, "x".into())
+    );
+    assert_eq!(e.cmdline(), None);
+
+    e.open_input("New Name: ", "foo", InputTarget::LspRename);
+    assert_eq!(e.feed(esc(), Mode::Normal), Feed::Ignored);
+    assert_eq!(e.cmdline(), None, "<Esc> drops the prompt");
+    // The ordinary line's prompt is its glyph.
+    e.feed(k(':'), Mode::Normal);
+    assert_eq!(e.cmdline_prompt(), Some(":"));
+}

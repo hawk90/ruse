@@ -30,6 +30,10 @@ pub(crate) struct CmdLine {
     /// reads the expression and put back when it closes, by `<CR>` (the result then goes in at its caret)
     /// or by `<Esc>` (nothing is inserted and the line stays open). `None` for every other line.
     pub(crate) outer: Option<Box<CmdLine>>,
+    /// An `input()` prompt (nvim's `@` command line, `vim.ui.input`, #1019): the buffer holds the answer
+    /// and `<CR>` hands it to the frontend for the target ([`super::Feed::InputDone`]). `None` for every
+    /// other line.
+    pub(crate) input: Option<InputPrompt>,
     /// `c_CTRL-R` prefix armed: the NEXT key names the register (or `CTRL-W`/`CTRL-A`/`CTRL-L` the text
     /// under the cursor) to splice at the caret. The frontend resolves the text (the engine has no
     /// registers or document). Reset per key.
@@ -108,6 +112,19 @@ pub(crate) enum ExprTarget {
     Cmdline,
 }
 
+/// An open `input()` prompt: the text shown before the answer, and what the answer is for.
+pub(crate) struct InputPrompt {
+    pub(crate) prompt: String,
+    pub(crate) target: InputTarget,
+}
+
+/// What a completed `input()` prompt's answer is for (#1019).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InputTarget {
+    /// `:rename` with no name: the new name for the symbol under the cursor (`vim.lsp.buf.rename()`).
+    LspRename,
+}
+
 /// The `c_CTRL-V` collector's position, the same grammar as `i_CTRL-V` (`:help i_CTRL-V_digit`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Literal {
@@ -146,6 +163,7 @@ impl CmdLine {
             mx: false,
             expr: None,
             outer: None,
+            input: None,
             ctrl_r: false,
             walk: super::history::HistWalk::default(),
             overstrike: false,
@@ -156,6 +174,17 @@ impl CmdLine {
             wild_literal: None,
             listing: None,
             lang: false,
+        }
+    }
+
+    /// What the line shows before its text: an `input()` prompt's own text, else the prefix glyph.
+    pub(crate) fn prompt_text(&self) -> &str {
+        match (&self.input, self.prefix) {
+            (Some(p), _) => &p.prompt,
+            (None, '/') => "/",
+            (None, '?') => "?",
+            (None, '=') => "=",
+            (None, _) => ":",
         }
     }
 

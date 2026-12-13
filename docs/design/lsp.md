@@ -660,6 +660,20 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   against **its own** bytes, and applied as one `TransactionOrigin::Lsp` undo group (per-file undo). Focus is
   restored afterwards; opened files become modified buffers the user saves (`:wa`). The smoke test extends to
   assert a real rust-analyzer rename returns a ≥2-edit `WorkspaceEdit`.
+  **Name prompt (#1019):** a bare `:rename` / `:rn` asks for the name as nvim's `vim.lsp.buf.rename()` with
+  no argument does: `vim.ui.input` with `New Name: ` and the `<cword>` as the default, which nvim's default
+  `vim.ui.input` reads with `input()` on the command line. ruse opens the same kind of line: an `input()`
+  prompt on its command line (`InputEngine::open_input`, `CmdLine::input`; `getcmdtype()` `@` in nvim) that
+  shows the prompt text before the answer, starts with the default and the caret after it, and edits like any
+  command line. `<CR>` renames to the answer (`Feed::InputDone` → the `:rename {new}` request); an empty
+  answer or `<Esc>` renames nothing; `<BS>` on an empty answer does not abandon it (nvim 0.13.0 `input()`). With
+  no live server for the buffer (none for its type, an untrusted workspace, a file outside the trusted roots)
+  the reason is shown and nothing is asked, as nvim asks only when a client can rename. The default is the
+  `<cword>` because no `textDocument/prepareRename` is sent (`rename.prepareSupport` is `false`), so a server
+  offers no `prepareProvider` and nvim takes the same path. Deviations: the prompt keeps no `@` history
+  (`<Up>`/`<Down>` recall nothing), and a name the prompt gives may hold blanks, which `:rename {new}` refuses
+  as a malformed command (the server validates the name either way). Resource operations in a rename (create,
+  rename, delete a file) are still declined whole (#1014): applying them is not designed yet (see Later).
 - **Slice 5 (landed):** completion — the first **floating** overlay (a cursor-anchored popup menu / pum, vs
   the bottom-panel overlays). In Vim/Native **Insert** mode `<C-x><C-o>` (authentic Vim omni; a frontend
   two-key prefix `pending_omni`, gated to non-Emacs) requests `textDocument/completion`; `parse_completion`
@@ -673,7 +687,13 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
 - **Slice 6 (landed):** references (`:references` / `:refs` / `:ref`) — `textDocument/references` at the cursor
   → `parse_locations` (every `Location`/`LocationLink`; `parse_definition` is now `parse_locations(..).next()`)
   → a **references picker** (`ui/ref_picker.rs`, a `Picker<(uri,line,char)>` reusing the F-004/F-013 overlay
-  infra) listing `relpath:line:col`. Enter jumps to the selected location (same file → move; other file →
+  infra) listing `relpath:line:col: text`, where `text` is the source line at the location with its leading
+  blanks dropped, as nvim's `vim.lsp.buf.references()` puts the line in each quickfix entry's text
+  (`locations_to_items`) and the quickfix window drops the blanks (#1019). The line comes from the buffer
+  holding the file when one is open (unsaved edits show, as nvim reads a loaded buffer), else from the file
+  on disk, each file read once per picker; only a regular file of at most 8 MiB is read (a FIFO or device
+  would block the editor), and a file that cannot be read shows the position alone. The query filters on
+  the text too. Enter jumps to the selected location (same file → move; other file →
   `open_file_into_buffer` then move — the goto path, run INLINE in the picker's accept since the `spans` borrow
   is already released post-render); Esc closes. The picker is OPENED after render (setting it mid-frame would
   clash with `cmd_line`'s borrow — deferred via `pending_refs`, like `goto_jump`). Verified end-to-end.
@@ -874,8 +894,10 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   modified buffers a later `:wa` writes, and a server may compute edits from project configuration the
   user never reviewed.
 - **Later:** snippet mirrors, tabstop highlights and the choice menu (see slice 2's Not done);
-  a docs side-panel; signature help; trigger-character auto-popup; a
-  source-preview line in the references picker; a floating name-input prompt + resource-op renames; `<C-o>`
+  a docs side-panel; signature help; trigger-character auto-popup; resource-op renames (applying a
+  `WorkspaceEdit`'s create/rename/delete file operations; it needs a design first: the trust boundary for
+  each path, nvim's `overwrite`/`ignoreIfExists`/`recursive`/`ignoreIfNotExists` semantics and the open
+  buffers of a renamed or deleted file, #2365); `<C-o>`
   back across files after a cross-file goto (jumplist entries that name a buffer, #946); picker jumps
   (references, lines, diagnostics, marks, positions) that push the jumplist as a goto does (#2322); merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` ([RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085: slice 1 shipped, #1020; next the core's change hint, #2307, and `utf-8` position negotiation, #2308); remote (C-AGENT); `C-SCHEDULER`.
 

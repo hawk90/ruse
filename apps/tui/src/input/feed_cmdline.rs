@@ -1,12 +1,12 @@
 //! The command-line key paths (#1356): the `:`/`/`/`?` line (its completion keys are in
-//! `wildmode.rs`), the command-line window, the `M-x` and expression prompts, history recall, and the
+//! `wildmode.rs`), the command-line window, the `M-x`, expression and `input()` prompts, history recall, and the
 //! search a `/`/`?` line submits (`n`/`N` repeat it). Moved out of `input/mod.rs` as an `impl InputEngine` block; the line editor itself lives
 //! on [`CmdLine`].
 
 use super::{
     cmdline, complete, emacs, emacs_command_by_name, history, is_chord, plain, CmdLine, CmdWin,
-    Command, ExprTarget, Feed, InputEngine, KeyCode, KeyEvent, KeyModifiers, SearchOffset,
-    SearchOp, SuspendedCmdline,
+    Command, ExprTarget, Feed, InputEngine, InputPrompt, InputTarget, KeyCode, KeyEvent,
+    KeyModifiers, SearchOffset, SearchOp, SuspendedCmdline,
 };
 
 impl InputEngine {
@@ -17,6 +17,30 @@ impl InputEngine {
         self.cmdline
             .as_ref()
             .map(|c| (c.prefix, c.buffer.as_str(), c.cursor))
+    }
+
+    /// What the open command line shows before its text: an `input()` prompt's own text (`New Name: `),
+    /// else the prefix glyph as a string. `None` when not on the command line.
+    #[must_use]
+    pub fn cmdline_prompt(&self) -> Option<&str> {
+        self.cmdline.as_ref().map(CmdLine::prompt_text)
+    }
+
+    /// Open an `input()` prompt (nvim's `@` command line, what `vim.ui.input` runs, #1019): `prompt` is
+    /// shown before the answer, which starts as `default` with the caret after it. The full line editor
+    /// applies; `<CR>` gives [`Feed::InputDone`] for `target` and `<Esc>` drops the prompt, giving
+    /// nothing. As in nvim's `input()`, `<BS>` on an empty answer does not abandon it, and there is no
+    /// completion. Unlike nvim it keeps no `@` history: `<Up>`/`<Down>` recall nothing.
+    pub fn open_input(&mut self, prompt: &str, default: &str, target: InputTarget) {
+        let mut cl = CmdLine {
+            input: Some(InputPrompt {
+                prompt: prompt.to_string(),
+                target,
+            }),
+            ..CmdLine::new('@')
+        };
+        cl.set_text(default.to_string());
+        self.cmdline = Some(cl);
     }
 
     /// Splice `text` into the open command line at the caret — the frontend's response to
@@ -326,7 +350,8 @@ impl InputEngine {
             .modifiers
             .intersects(KeyModifiers::SHIFT | KeyModifiers::CONTROL);
         // An empty Vim line (not `M-x`, not `gQ` Ex mode) is abandoned by `<BS>`/`<Del>` (#811).
-        let cancels_empty = !cl.mx && !cl.ex_mode;
+        // Nor an `input()` prompt (nvim's `getcmdline` cancels only a line with a first char).
+        let cancels_empty = !cl.mx && !cl.ex_mode && cl.input.is_none();
         match key.code {
             KeyCode::Esc => {
                 // `<Esc>` at a `c_CTRL-R_=` prompt inserts nothing and stays on the line (#1593).
@@ -433,6 +458,10 @@ impl InputEngine {
         let mx = cl.mx;
         let expr = cl.expr;
         let text = std::mem::take(&mut cl.buffer);
+        if let Some(input) = cl.input.take() {
+            self.cmdline = None;
+            return Feed::InputDone(input.target, text);
+        }
         // Expression-register prompt (`"=` / `<C-r>=`): hand the collected expression to the editor,
         // which evaluates it. `Paste` arms the `"=` register for the next paste; `Insert` splices the
         // result at the caret; `Cmdline` puts back the line the prompt was opened from and has the
@@ -496,7 +525,7 @@ impl InputEngine {
         };
         // Only the Vim `:` ex line and the `/`+`?` search line carry history. The `M-x` minibuffer and the
         // expression-register prompt do not (their own histories are separate follow-ups) — pass through.
-        if cl.mx || cl.expr.is_some() {
+        if cl.mx || cl.expr.is_some() || cl.input.is_some() {
             return Feed::Pending;
         }
         // Disjoint borrows: `cl` borrows `self.cmdline`; the ring borrows a separate field.

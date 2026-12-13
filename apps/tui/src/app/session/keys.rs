@@ -472,6 +472,22 @@ impl Session {
             // A finished `:`-line (F-026): parse + run it. `submit_search` already folded a `/`-line
             // into `Feed::Cmd` inside the engine, so the frontend only sees the ex case here.
             Feed::ExecuteEx(text) => self.execute_ex(text, frame),
+            // `<CR>` at `:rename`'s `New Name: ` prompt (#1019): rename to the answer, as `:rename {new}`
+            // does. An empty answer renames nothing, as in nvim.
+            Feed::InputDone(crate::input::InputTarget::LspRename, name) => {
+                if !name.is_empty() {
+                    let Session {
+                        ed:
+                            Editing {
+                                ws, files, status, ..
+                            },
+                        lsp,
+                        ..
+                    } = self;
+                    let ex = crate::input::Ex::Rename(name);
+                    lsp.on_ex(&ex, ws, files, frame.doc.bytes(), status);
+                }
+            }
             Feed::EmacsAction(a) => self.emacs_action(a, frame),
             // `g<` (RFC-0027 §4.2): nothing to show beeps in nvim; ruse shows nothing.
             Feed::LastOutput => {

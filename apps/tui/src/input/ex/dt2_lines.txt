@@ -1116,7 +1116,7 @@ retab x
 retab!
 retab! 4
 retab! 4,8
-rn
+rn 
 rn widget
 s
 s a/b/

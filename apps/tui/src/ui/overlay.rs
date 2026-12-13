@@ -83,19 +83,19 @@ impl Overlay {
     }
 
     /// The command-line prompt: a glyph naming the overlay, and the typed query.
-    pub(crate) fn prompt(&self) -> (char, &str) {
+    pub(crate) fn prompt(&self) -> (&'static str, &str) {
         let glyph = match self {
-            Overlay::Palette(_) => '>',
-            Overlay::Lines(_) => '#', // line jump
-            Overlay::Buffers(_) => '@',
-            Overlay::Files(_) => '~',   // find file
-            Overlay::Refs(_) => '*',    // references to the symbol
-            Overlay::Actions(_) => '!', // actions / fixes at the cursor
-            Overlay::Diagnostics(_) => '✗',
-            Overlay::Registers(_) => '"',
-            Overlay::Digraphs(_) => '§',
-            Overlay::Marks(_) => '\'',
-            Overlay::Positions(_) => '↕', // jumps / changes
+            Overlay::Palette(_) => ">",
+            Overlay::Lines(_) => "#", // line jump
+            Overlay::Buffers(_) => "@",
+            Overlay::Files(_) => "~",   // find file
+            Overlay::Refs(_) => "*",    // references to the symbol
+            Overlay::Actions(_) => "!", // actions / fixes at the cursor
+            Overlay::Diagnostics(_) => "✗",
+            Overlay::Registers(_) => "\"",
+            Overlay::Digraphs(_) => "§",
+            Overlay::Marks(_) => "'",
+            Overlay::Positions(_) => "↕", // jumps / changes
         };
         (glyph, each_picker!(self, p => p.query.as_str()))
     }
@@ -170,7 +170,7 @@ mod tests {
         let (outcome, accepted) = marks.on_key(key(KeyCode::Char('2')));
         assert!(matches!(outcome, PickOutcome::Continue));
         assert!(accepted.is_none());
-        assert_eq!(marks.prompt(), ('\'', "2"));
+        assert_eq!(marks.prompt(), ("'", "2"));
         assert_eq!(marks.rows(), vec![("row2".to_string(), true)]);
         let (outcome, _) = marks.on_key(key(KeyCode::Esc));
         assert!(matches!(outcome, PickOutcome::Cancel));

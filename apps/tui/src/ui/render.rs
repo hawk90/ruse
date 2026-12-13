@@ -174,7 +174,8 @@ pub(crate) fn search_pattern(cmd: &Command) -> Option<String> {
 #[derive(Clone, Copy)]
 pub(crate) struct FrameInput<'a> {
     pub(crate) ws: &'a Workspace,
-    pub(crate) cmd_line: Option<(char, &'a str, Option<usize>)>,
+    /// The command line: its prompt (a prefix glyph, or an `input()` prompt's text), text and caret.
+    pub(crate) cmd_line: Option<(&'a str, &'a str, Option<usize>)>,
     pub(crate) cmd_menu: &'a CmdMenu<'a>,
     pub(crate) status: &'a str,
     /// One per distinct buffer on screen (#1003); a window finds its own through `panes[i].doc`.
@@ -478,7 +479,7 @@ fn paint_menus(
 #[allow(clippy::too_many_arguments)]
 fn paint_command_line(
     cur: &mut screen::Screen,
-    cmd_line: Option<(char, &str, Option<usize>)>,
+    cmd_line: Option<(&str, &str, Option<usize>)>,
     prefix: &BarPrefix,
     status: &StatusInput<'_>,
     pager: &mut crate::ui::message::Pager,
@@ -489,7 +490,11 @@ fn paint_command_line(
     let cmd_shown = cmd_line.map(|(prefix, text, caret)| {
         let (shown, col) =
             crate::input::display_with_caret(text, caret.unwrap_or(usize::MAX), uhex);
-        (format!("{prefix}{shown}"), col)
+        // The caret's screen column counts the prompt's cells.
+        (
+            format!("{prefix}{shown}"),
+            col + crate::ui::message::width(prefix),
+        )
     });
     let last = paint_bottom(
         cur,

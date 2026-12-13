@@ -69,6 +69,9 @@ pub enum Ex {
     Format,
     /// `:rename {new}`/`:rn {new}` — rename the symbol under the cursor via the language server (F-014).
     Rename(String),
+    /// `:rename`/`:rn` with no name — ask for the new name on an `input()` prompt, `New Name: ` with the
+    /// `<cword>` as its default, as nvim's `vim.lsp.buf.rename()` with no argument does (#1019).
+    RenamePrompt,
     /// `:references`/`:refs`/`:ref` — list all references to the symbol under the cursor (F-014).
     References,
     /// `:codeaction`/`:ca` — list code actions (quickfixes/assists) at the cursor (F-014).
@@ -638,6 +641,7 @@ pub(crate) fn parse_resolved(line: &str) -> Ex {
         "close" | "clos" | "clo" | "close!" | "clos!" | "clo!" => Ex::Close,
         "only" | "onl" | "on" | "only!" | "onl!" | "on!" => Ex::Only,
         "fmt" | "format" => Ex::Format,
+        "rename" | "rn" => Ex::RenamePrompt,
         "references" | "refs" | "ref" => Ex::References,
         // Not `:ca`: nvim reads it as `:cabbrev` (#609).
         "codeaction" | "codeactions" => Ex::CodeAction,

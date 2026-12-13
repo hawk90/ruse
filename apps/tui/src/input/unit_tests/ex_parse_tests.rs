@@ -504,16 +504,17 @@ fn insert_mode_and_ex() {
         );
     }
     assert_ne!(parse_ex("stopi"), Ex::Suspend { bang: false });
-    // `:rename {new}` / `:rn {new}` (F-014 LSP rename); a bare verb or a whitespaced name stays Unknown.
+    // `:rename {new}` / `:rn {new}` (F-014 LSP rename); a whitespaced name stays Unknown, and a bare verb
+    // asks for the name (#1019).
     assert_eq!(parse_ex("rename widget"), Ex::Rename("widget".into()));
     assert_eq!(parse_ex("rn widget"), Ex::Rename("widget".into()));
     assert_eq!(
         parse_ex("rename  spaced_out  "),
         Ex::Rename("spaced_out".into())
     );
-    assert!(matches!(parse_ex("rename"), Ex::Unknown(_)));
+    assert_eq!(parse_ex("rename"), Ex::RenamePrompt);
+    assert_eq!(parse_ex("rn "), Ex::RenamePrompt);
     assert!(matches!(parse_ex("rename a b"), Ex::Unknown(_)));
-    assert!(matches!(parse_ex("rn"), Ex::Unknown(_)));
     // `:references` / `:refs` / `:ref` (F-014 LSP references).
     assert_eq!(parse_ex("references"), Ex::References);
     assert_eq!(parse_ex("refs"), Ex::References);

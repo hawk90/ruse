@@ -657,7 +657,18 @@ impl Session {
             &mut |ws, ex| run_ex(ex, ws, recorded),
         );
         if let Some(locs) = self.lsp.take_refs() {
-            self.overlay = Some(Overlay::Refs(ref_picker::open(locs, self.lsp.cwd())));
+            // A row's source line comes from the buffer holding its file, when one is open (#1019).
+            let (ws, files) = (&self.ed.ws, &self.ed.files);
+            let buffer_text = |path: &std::path::Path| {
+                crate::app::dispatch::buffer_for_path(files, path)
+                    .and_then(|id| ws.document(id))
+                    .map(|doc| doc.bytes().to_vec())
+            };
+            self.overlay = Some(Overlay::Refs(ref_picker::open(
+                locs,
+                self.lsp.cwd(),
+                buffer_text,
+            )));
         }
         if let Some(actions) = self.lsp.take_actions() {
             self.overlay = Some(Overlay::Actions(action_picker::open(actions)));
