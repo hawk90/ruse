@@ -2261,12 +2261,19 @@ related:
   - **Preflight, whole edit:** every change is checked in order against a virtual view of the file system
     (the disk plus what earlier changes create, move or remove): a local URI; a canonical location (the
     nearest existing ancestor's canonical path plus plain names) strictly inside the working directory or a
-    trusted root and never a root or its ancestor; outside the protected library set (RFC-0045 R3); no
-    symbolic-link endpoint; the option semantics of RFC-0048 R3 (an existing target with no option declines;
-    `ignoreIfExists` is a no-op); no modified buffer deleted or overwritten. Any failure declines the whole
-    edit, text included, with `lsp.edit_refused` and `applied: false`.
-  - **Execution:** in order; stops at the first I/O failure with earlier changes kept and reported by index
-    (new code `lsp.file_op_failed`); no rollback, no copy fallback for `EXDEV`.
+    trusted root and never a root or its ancestor; outside the protected library set (RFC-0045 R3), with
+    `Protected::holds` taking the same walked-up location (it fails open on a missing parent today, latent
+    because every current caller also requires `file_in_roots`; fixed first); no symbolic-link endpoint; the
+    option semantics of RFC-0048 R3 (an existing target with no option declines; `ignoreIfExists` is a
+    no-op); no modified buffer deleted or overwritten, and no create or rename target held by a modified or
+    unwritten buffer, with buffers dirtied by earlier text changes of the same edit tracked in the overlay.
+    Any failure declines the whole edit, text included, with `lsp.edit_refused` and `applied: false`.
+  - **Execution:** in order; each change's path and buffer checks run again on the live disk immediately
+    before its syscall (the prompt and the server separate preflight from execution), and on Unix the
+    syscalls never follow a symbolic link at any component (an `openat(O_NOFOLLOW)` walk from the canonical
+    root, then `mkdirat`/`renameat`/`unlinkat` on the held parent); off Unix the residual race is stated.
+    Stops at the first I/O failure with earlier changes kept and reported by index (`failedChange`, new code
+    `lsp.file_op_failed`); no rollback, no copy fallback for `EXDEV`.
   - **Open buffers:** a renamed file's buffers are re-pointed (same document, views, undo, modified flag; the
     journal and the disk-seen record follow) and never written; a deleted or overwritten file's clean buffer
     is wiped. `u` undoes text changes only; file operations are not transactions.

@@ -105,7 +105,9 @@ boundary, open buffers and the recovery journal (`docs/design/lsp.md` § Later n
   buffer with `set-visited-file-name new t t` (the buffer keeps its unsaved text and is **not written**), then
   `rename-file` (with `ignoreIfExists` and an existing target, `rename-file` without `overwrite` signals
   `file-already-exists`, so that case errors too).
-- **Delete** (`do-delete`, `eglot.el:4499`): errors when the path is missing unless `ignoreIfNotExists`; kills a visiting
+- **Delete** (`do-delete`, `eglot.el:4499`): errors when the path is missing unless `ignoreIfNotExists`. It calls
+  `(delete-file path recursive)`, whose second argument is TRASH (`files.el:6761`), not recursion, so Eglot
+  cannot delete a directory (`delete-file` unlinks only); `recursive` only selects the trash. It kills a visiting
   buffer with `kill-buffer`, which asks `Buffer … modified; kill anyway?` for a modified one
   (`kill-buffer--possibly-save`, `simple.el:11507`); the answer is not checked, so on "no" the buffer stays and
   the file is deleted anyway.
@@ -120,13 +122,15 @@ boundary, open buffers and the recovery journal (`docs/design/lsp.md` § Later n
   transaction each); an entry that is not local, stale, outside the trusted roots or in the protected set is
   skipped and counted, and the others still apply. The edited buffers are modified buffers the user saves; no
   server edit writes to disk today.
-- A buffer's path change is already handled end to end: `file_cmds::adopt_file` (used by `:file {name}`)
-  re-points name, highlighter and format; the journal writer follows (`persist/journal/writer.rs`
+- A buffer's path change is handled for the **focused** buffer: `file_cmds::adopt_file` (used by `:file
+  {name}`) re-points name, highlighter and format, but names the buffer through `set_focused_buffer_name`
+  (`file_cmds/target.rs:163`), so re-pointing an unfocused buffer (or every buffer under a renamed directory) is
+  new code; the journal writer follows (`persist/journal/writer.rs`
   `Writer::follow`: renames the journal file and records `Meta::Rename`); the next LSP sync sends `didClose`
   for the old URI and `didOpen` for the new (`docs/design/lsp.md` § A document whose file changes).
 - ruse has **no swap files and no persistent undo files** (undo is in memory; persistent undo is #639). The
   only per-file side state is the recovery journal (keyed by the canonical path's hash) and the disk-seen
-  record (`persist/disk.rs`, keyed by canonical path).
+  record (`persist/disk.rs`, keyed by canonical path), which has no move or re-key today (new code).
 - **Remote:** no buffer is edited through the agent yet. `remote::` is used only by `app/cli.rs`; the agent
   serves `fs.readFile`, `fs.writeFile`, `fs.stat`, `fs.list` (`remote/agent.rs:17`) and no LSP. Every language
   server runs locally.
@@ -210,8 +214,10 @@ freshness rules (#1927, #2256) apply to its text entries.
 
 ### R3. Preflight (whole edit, before anything is touched)
 
-The planner walks the changes in order over a **virtual view**: the disk as stat-ed now, plus an overlay of
-what earlier changes in the same edit create, move or remove. It runs over a probe (`exists`, `is_dir`,
+The planner walks the changes in order over a **virtual view**: the disk as stat-ed now and the open buffers
+(path, modified, whether the file exists on disk), plus an overlay of what earlier changes in the same edit
+create, move or remove **and which buffers they dirty**: a text change marks its path's buffer modified in the
+overlay, so a later delete or overwrite of that path declines. It runs over a probe (`exists`, `is_dir`,
 `is_symlink`, `same_file`, `canonicalize`, `list_dir` with a cap), as `lsp/roots.rs` does, so tests fake the
 tree and a remote agent can run it where the files are (R11). Any failure declines the whole edit: nothing is
 created, moved, removed or edited; the reply is `{applied: false, failureReason}` naming the change's index,
@@ -227,7 +233,13 @@ Per path (create `uri`, rename `old` and `new`, delete `uri`):
 3. **Inside, strictly:** the location lies inside the working directory or a trusted root, and is not equal
    to, nor an ancestor of, any of them (a change never moves or removes a root or the directory holding one).
 4. **Not protected:** the location is not in the protected library set (`lsp::libraries::Protected`, RFC-0045
-   R3), whatever the kill-switch.
+   R3), whatever the kill-switch. `Protected::holds` must take the same walked-up `PlacedPath` as R3.2: today it
+   canonicalizes the parent and answers "not protected" when the parent is missing
+   (`lsp/libraries.rs:137-141`), so `~/.cargo/registry/src/x/newdir/f.rs` would pass under a trusted `~`.
+   Slice 1 fixes `holds` first. Today's two callers are not exposed: each also requires
+   `trust::file_in_roots`, which fails closed on a missing parent (`workspace_edit.rs:281-282`;
+   `LspCoordinator::file_place` falls through to it, `lsp_coordinator.rs:703-708`), so the fail-open is latent,
+   not live.
 5. **Not a symbolic link:** when the final component exists and is a symbolic link, the change is refused. A
    rename or delete of a link moves or removes the link while a buffer opened through it is keyed by its
    target; no server was found to need this (re-evaluation condition).
@@ -249,7 +261,11 @@ Per change, against the virtual view:
 | delete | absent, `ignoreIfNotExists` | no-op | no-op | no-op |
 | delete | absent | error | error | decline |
 | delete | file | delete; buffer force-wiped | delete; buffer kill asks | delete, **confirmed**; **declined when a buffer holding it is modified** |
-| delete | directory | `recursive` needed | `recursive` needed | `recursive` needed when not empty; **confirmed**; declined when any buffer under it is modified, when any entry under it is protected, or past `DIR_DELETE_CAP` entries (Q3) |
+| delete | directory | `recursive` needed | fails (`delete-file` unlinks only; `recursive` is passed as TRASH) | `recursive` needed when not empty; **confirmed**; declined when any buffer under it is modified, when any entry under it is protected, or past `DIR_DELETE_CAP` entries (Q3) |
+
+**Buffers at a target** (nvim guards the same case, `util.lua:509-525`): a create or rename target held by a
+modified buffer, or by a buffer whose file is not on disk (an unwritten buffer), declines, so two buffers never
+name one path; a clean buffer on an existing target follows the overwrite rows above.
 
 A text change inside an edit that has resource operations must pass every check today's per-entry path makes
 (local, inside, not protected, fresh); where today it is skipped and counted, here it **declines the edit**,
@@ -260,24 +276,37 @@ created) declines.
 ### R4. Execution (in order, abort on failure)
 
 After the preflight (and the confirmation, R6), the changes run in order on the loop thread, in
-`apply_pending` where text edits run today:
+`apply_pending` where text edits run today. The prompt and a running server separate preflight from execution,
+so **each change's path checks (R3.1-R3.5) and its buffer checks run again on the live disk immediately before
+its syscall**, and a failure there stops the run as an I/O failure does. The syscalls do not follow a symbolic
+link at any component (on Unix, through the existing `libc` dependency): from the canonical trusted root, each
+directory component is opened with `openat(O_DIRECTORY | O_NOFOLLOW)` (`mkdirat` for a missing one), and the
+change acts relative to the held parent descriptor (`openat(O_CREAT | O_EXCL | O_NOFOLLOW)`, `renameat`,
+`unlinkat`; a recursive delete walks with the same calls, bounded by `DIR_DELETE_CAP`). A directory swapped for
+a link after the check then fails with `ELOOP`/`ENOTDIR` instead of leading outside the root. Off Unix the
+re-check runs just before a path-based call, and the window between them remains (a residual race, stated).
+`create_dir_all`, `std::fs::rename` and `remove_dir_all` on a full path are not used, as they follow
+intermediate links:
 
 - **Text:** as today (`apply_workspace_edit`'s per-file body): the buffer is reused or opened, one
   `Lsp`-origin transaction per entry.
-- **Create:** `create_dir_all` of the missing parents, then create (or truncate) the file with `O_NOFOLLOW`; a
-  clean buffer holding a truncated file is reloaded.
-- **Rename:** `create_dir_all` of the target's missing parents, then `std::fs::rename`. Every buffer whose
-  file is the source, or under it for a directory, is re-pointed as `:file {new}` does (`adopt_file`): same
+- **Create:** the missing parents (`mkdirat`), then create the file (`O_EXCL`), or truncate it under
+  `overwrite`, never following a link; a clean buffer holding a truncated file is reloaded.
+- **Rename:** the target's missing parents, then `renameat`. Every buffer whose file is the source, or under it
+  for a directory, is re-pointed by a new by-id form of what `:file {new}` does (`adopt_file` re-points only the
+  focused buffer): same
   `DocumentId`, views, marks, undo history and modified flag; the journal follows (`Writer::follow`, a
-  `Meta::Rename` record); the disk-seen record moves to the new path, so `[disk changed]` keeps working. The
+  `Meta::Rename` record); the disk-seen record moves to the new path (a new `persist::disk` re-key), so
+  `[disk changed]` keeps working. The
   file is not written: unsaved text stays in the buffer (Eglot; nvim's `:saveas!` writes it). An overwritten
   target's clean buffer is wiped first, as `:bwipeout`.
-- **Delete:** `remove_file`, or `remove_dir_all` (which does not follow symbolic links) for a recursive
-  directory; each clean buffer holding a removed file is wiped as `:bwipeout` (its views close, as `:bd` does).
+- **Delete:** `unlinkat`, or the descriptor-relative recursive walk for a directory; each clean buffer holding a removed file is wiped as `:bwipeout` (its views close, as `:bd` does).
 
 An I/O failure (permission, `EXDEV` across file systems, `ENOSPC`, another process racing the preflight) stops
 the run: earlier changes stay; later ones (text included) do not run. The reply is `{applied: false,
-failureReason: "change N (rename a → b) failed: <io error>; changes 0..N-1 were applied"}`; the status shows the
+failedChange: N, failureReason: "change N (rename a → b) failed: <io error>; changes 0..N-1 were applied"}`
+(LSP 3.17 ties `failedChange` to an advertised `failureHandling`; it is an optional field, sent anyway so a
+server can read the index; a preflight decline sets it to the failing change's index too); the status shows the
 same as an error coded `lsp.file_op_failed` (new, D-082). There is no rollback (option E rejected). `EXDEV` is
 not worked around by copy-and-delete (Q4).
 
@@ -326,11 +355,16 @@ the half state criterion 2 forbids. This is stricter than today's text-only rule
 
 ### R10. Symlinks and case-insensitive file systems
 
-Checks use canonical locations (R3.2), so a symbolic link inside a root never leads a change outside it, and on
+Checks use canonical locations (R3.2), and execution re-checks each change and walks every component without
+following a link (R4), so a symbolic link inside a root, present at preflight or swapped in after it, does not
+lead a change outside the root on Unix (off Unix a residual race remains, R4). On
 macOS a case variant of a protected path is still protected (`realpath` returns the on-disk case). A
 case-only rename is detected by "same parent, names equal ignoring case, same inode" and runs; a hard link
 (same inode, other name) is not a case-only rename and counts as an existing target (POSIX `rename` of two
-links to the same file does nothing).
+links to the same file does nothing). APFS also treats names that differ only in Unicode normalization
+(NFC `é` vs NFD `e` + U+0301) as one file, as it does case; a rename between the two forms is detected the same
+way (same parent, names equal after case folding and normalization, same inode) and runs. The names a server
+sends are compared after canonicalization, so a buffer is found whichever form the URI uses.
 
 ### R11. Remote workspaces
 
@@ -372,13 +406,15 @@ planner's probe (R3) is the seam; the slice is scheduled with remote LSP, not he
 | The user answers `n` | nothing changes | run again |
 | I/O failure at change N | changes before N stay; error names N and what ran | the user finishes or reverts by hand; `u` reverts text changes |
 | Another process changes the tree between preflight and execution | the change fails as I/O (no `O_CREAT` over an existing file without `overwrite`: create uses `create_new`), and the run stops | as above |
+| A directory is swapped for a symbolic link after preflight (during the prompt, or by the server) | the per-change re-check refuses it, or the `O_NOFOLLOW` walk fails with `ELOOP`/`ENOTDIR`; the run stops at that change, nothing outside the root is touched (Unix) | as for an I/O failure; off Unix the residual race is stated (R4) |
 | A crash mid-run | changes done stay on disk; buffers re-pointed before the crash have their journals under the new name | the recovery offer at the next open, as today |
 
 ## Security impact
 
 The new capability lets a trusted language server create, move and remove files. Bounded by: the user-action
 correlation (#1937), the strict-inside root check with the parent walk (R3), the protected library set even
-under a trusted `~` (#2329), no symbolic-link endpoints, no change to a root or its ancestors, a yes for every
+under a trusted `~` (#2329), no symbolic-link endpoints, a per-change re-check right before each syscall with a
+no-follow component walk (R4), no change to a root or its ancestors, a yes for every
 destructive change, and no modified buffer lost. A server can still create files inside the workspace and
 rename them, which the user could not review before; that is the same power a code action's text edit has once
 saved, and the status names every change.
@@ -407,6 +443,10 @@ about). No config, file format or save behaviour changes.
 - A rename now leaves the old path's journal moved and the old buffer name gone; the alternate file is not
   changed (unlike `:file`).
 - A destructive change asks; a user who ran a server command expecting no prompt sees one.
+- ruse does not advertise `workspace.didChangeWatchedFiles`, so after a change to a file no buffer holds, only a
+  server with its own file watcher learns of it; an open buffer's change reaches the server through
+  `didClose`/`didOpen`. A server without a watcher keeps a stale view of the unopened files until it rescans
+  (Q6).
 
 ## Rollback
 
@@ -446,18 +486,20 @@ proposed until a user asks, because the root check and the prompt already bound 
 
 ## Slices
 
-1. **Parse and plan** (no capability change): `Change` parsing (R1), the planner over a probe (R3) with unit
-   tests; every edit with resource operations still declines, now with the planner's reason. Removes `FileOps`.
-2. **Create** (advertise `["create"]`): R4 create, the parent walk in the root check, no prompt (overwrite of
-   an existing file declines until slice 4).
-3. **Rename** (advertise `["create", "rename"]`): re-pointing buffers, journal and disk-seen record, the
+1. **Parse and plan** (no capability change): first the `Protected::holds` walk-up fix (R3.4); `Change`
+   parsing (R1), the planner over a probe with buffer state (R3) with unit tests; every edit with resource operations still declines, now with the planner's reason. Removes `FileOps`.
+2. **Create** (advertise `["create"]`): R4 create with the per-change re-check and the no-follow walk, the
+   parent walk in the root check, the `lsp.file_op_failed` code, no prompt (overwrite of an existing file
+   declines until slice 4).
+3. **Rename** (advertise `["create", "rename"]`): a by-id re-point of any buffer (not only the focused one), the
+   new `persist::disk` re-key, journal follow, the
    `didClose`/`didOpen` order, case-only renames (overwrite declines until slice 4).
 4. **Delete and overwrite** (advertise all three): the confirmation prompt (R6), buffer wipes, recursive
    delete with the cap.
 5. **Remote:** with F-017's remote LSP (R11); not scheduled.
 
 Spec edits per slice: `docs/design/lsp.md` (capability table, § Later), `spec/PRD.yaml` F-014's comment,
-`apps/tui/src/codes.rs` and the code registry for `lsp.file_op_failed` (slice 3). No config key.
+`apps/tui/src/codes.rs` and the code registry for `lsp.file_op_failed` (slice 2). No config key.
 
 ## Tests
 
@@ -465,11 +507,16 @@ Levels as RFC-0047's table: U unit, H headless, P PTY, R release profile.
 
 - **U (planner, faked probe):** each row of R3's table; parent walk (`missing/mod.rs` with `missing/` absent);
   `..` in the tail refused; a path equal to or above a root refused; protected location refused under a
-  trusted `~`; a symlink endpoint refused; case-only rename vs hard link; a text change after a create, after a
+  trusted `~`, including a new file under a missing directory of a registry crate
+  (`~/.cargo/registry/src/x/newdir/f.rs`, the `holds` fail-open); a symlink endpoint refused; a rename or create
+  target held by a modified or unwritten buffer; a delete after a text change of the same path in the same edit;
+  an NFC/NFD rename on a faked APFS probe; case-only rename vs hard link; a text change after a create, after a
   rename (new URI) and after a delete; a modified buffer under a deleted directory; the cap.
 - **U (parse):** order kept; unknown `kind` declines; `changes` map unchanged; capability pin per slice.
 - **H (coordinator, temp dir):** rename re-points an open modified buffer (same `DocumentId`, undo, modified,
-  journal moved with a `Meta::Rename`); a mid-way failure (a read-only directory) stops at N and replies the
+  journal moved with a `Meta::Rename`) and an unfocused one; the disk-seen record re-keyed (an external change
+  to the new path is still seen); a directory replaced by a symbolic link to outside the root between preflight
+  and execution fails that change and touches nothing outside (Unix); a mid-way failure (a read-only directory) stops at N and replies the
   index; the reply and status texts.
 - **P (PTY, `scripted_server.py` with a new `--file-ops` flag):** the server answers a rename with
   rust-analyzer's measured shape (text edit + `RenameFile`) and a code action with a bare `CreateFile`; a
@@ -488,8 +535,9 @@ Levels as RFC-0047's table: U unit, H headless, P PTY, R release profile.
 4. **`EXDEV`.** Fail (recommended: a rename inside one workspace is rarely cross-device) or copy then delete?
 5. **Undo of file operations.** None (recommended) or an `:lsp undo` that reverses the last edit's file
    changes where it still can?
-6. **`workspace.fileOperations`** (`willRenameFiles` / `didRenameFiles` for user-initiated renames): out of
-   scope; a separate issue when a file explorer exists.
+6. **`workspace.fileOperations`** (`willRenameFiles` / `didRenameFiles` for user-initiated renames) and
+   **`didChangeWatchedFiles`**: out of scope. Without the latter, a server with no file watcher does not learn of
+   changes to unopened files (Side effects). Recommendation: a separate issue, judged with RFC-0043's watcher.
 
 ## D-record draft
 
