@@ -170,7 +170,7 @@ fn a_crashed_servers_diagnostics_stored_stashed_or_converting_go() {
 /// moment later is not ended at the EOF: its exit is seen within the grace, so exit 101 is a crash,
 /// reported with its status, and exit 0 is a clean stop, with no message. The order is held, not raced
 /// (#2403): a pass sees the EOF while the server still waits for its cue, and the next pass, half the
-/// 2 s grace later on the injected clock, runs only once the exit can be waited for.
+/// client's exit grace later on the injected clock, runs only once the exit can be waited for.
 #[test]
 fn an_exit_after_the_eof_is_seen_before_the_client_is_dropped() {
     for (code, crashed) in [(101, true), (0, false)] {
@@ -197,7 +197,7 @@ fn an_exit_after_the_eof_is_seen_before_the_client_is_dropped() {
             || matches!(crate::reap::peek(pid), Ok(Some(_))),
             "the server never exited",
         );
-        let half = Duration::from_secs(1);
+        let half = crate::lsp::client::EXIT_GRACE / 2;
         pass_at(&mut c, &mut ws, &files, &mut sched, &mut status, t + half);
         assert!(c.lsp.is_empty(), "dropped once its exit is seen");
         let shown: Vec<&str> = status.history().last(None).collect();
