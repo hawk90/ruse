@@ -30,13 +30,17 @@ impl InputEngine {
     /// shown before the answer, which starts as `default` with the caret after it. The full line editor
     /// applies; `<CR>` gives [`Feed::InputDone`] for `target` and `<Esc>` drops the prompt, giving
     /// nothing. As in nvim's `input()`, `<BS>` on an empty answer does not abandon it, and there is no
-    /// completion. Unlike nvim it keeps no `@` history: `<Up>`/`<Down>` recall nothing.
+    /// completion: `<Tab>` types a tab. Unlike nvim it keeps no `@` history: `<Up>`/`<Down>` recall
+    /// nothing. A line still open (a `gQ` Ex-mode line that ran `:rename`) is set aside and comes back
+    /// when the prompt closes, either way.
     pub fn open_input(&mut self, prompt: &str, default: &str, target: InputTarget) {
+        let outer = self.cmdline.take().map(Box::new);
         let mut cl = CmdLine {
             input: Some(InputPrompt {
                 prompt: prompt.to_string(),
                 target,
             }),
+            outer,
             ..CmdLine::new('@')
         };
         cl.set_text(default.to_string());
@@ -459,7 +463,7 @@ impl InputEngine {
         let expr = cl.expr;
         let text = std::mem::take(&mut cl.buffer);
         if let Some(input) = cl.input.take() {
-            self.cmdline = None;
+            self.close_cmdline();
             return Feed::InputDone(input.target, text);
         }
         // Expression-register prompt (`"=` / `<C-r>=`): hand the collected expression to the editor,

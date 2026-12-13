@@ -405,6 +405,15 @@ impl InputEngine {
             }
         }
         let cl = self.cmdline.as_mut()?;
+        // An `input()` prompt with no completion types the `<Tab>` (`CTRL-I`) as a tab, as nvim's
+        // `input()` does (#1019).
+        if cl.input.is_some()
+            && (key.code == KeyCode::Tab && !key.modifiers.contains(KeyModifiers::SHIFT)
+                || ctrl && key.code == KeyCode::Char('i'))
+        {
+            cl.insert("\t");
+            return Some(Feed::Pending);
+        }
         // The `/` line completes nothing (nvim v0.12.6 neither inserts nor completes a `<Tab>` there).
         if !colon {
             return None;

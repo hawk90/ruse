@@ -121,8 +121,13 @@ pub(crate) struct InputPrompt {
 /// What a completed `input()` prompt's answer is for (#1019).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum InputTarget {
-    /// `:rename` with no name: the new name for the symbol under the cursor (`vim.lsp.buf.rename()`).
-    LspRename,
+    /// `:rename` with no name: the new name for the symbol under the cursor (`vim.lsp.buf.rename()`), in
+    /// buffer `doc` with the cursor at byte `cursor` when the prompt opened. nvim captures the buffer and
+    /// window up front; the frontend refuses the answer if focus or cursor moved meanwhile.
+    LspRename {
+        doc: ruse_core::DocumentId,
+        cursor: usize,
+    },
 }
 
 /// The `c_CTRL-V` collector's position, the same grammar as `i_CTRL-V` (`:help i_CTRL-V_digit`).

@@ -11,6 +11,9 @@ use super::{
     Pending, PickOutcome, Prefix, Session, E35,
 };
 
+/// `:rename`'s prompt answered after focus or the cursor left the symbol it was opened on (#1019).
+const RENAME_MOVED: &str = "rename cancelled: the cursor moved while the name was asked";
+
 impl Session {
     /// The macro layer's turn at a key: under the Vim profile an Alt key is first split into `<Esc>` and
     /// the key; then the macro state machine records, stops or replays. `Some` is the key that goes on to
@@ -473,17 +476,21 @@ impl Session {
             // into `Feed::Cmd` inside the engine, so the frontend only sees the ex case here.
             Feed::ExecuteEx(text) => self.execute_ex(text, frame),
             // `<CR>` at `:rename`'s `New Name: ` prompt (#1019): rename to the answer, as `:rename {new}`
-            // does. An empty answer renames nothing, as in nvim.
-            Feed::InputDone(crate::input::InputTarget::LspRename, name) => {
-                if !name.is_empty() {
-                    let Session {
-                        ed:
-                            Editing {
-                                ws, files, status, ..
-                            },
-                        lsp,
-                        ..
-                    } = self;
+            // does. An empty answer renames nothing, as in nvim. The symbol is the one the prompt was
+            // opened on: if focus or the cursor moved meanwhile, nothing is renamed.
+            Feed::InputDone(crate::input::InputTarget::LspRename { doc, cursor }, name) => {
+                let Session {
+                    ed:
+                        Editing {
+                            ws, files, status, ..
+                        },
+                    lsp,
+                    ..
+                } = self;
+                let moved = (ws.focused_buffer(), ws.focused().view.cursor().0) != (doc, cursor);
+                if !name.is_empty() && moved {
+                    status.warn(RENAME_MOVED);
+                } else if !name.is_empty() {
                     let ex = crate::input::Ex::Rename(name);
                     lsp.on_ex(&ex, ws, files, frame.doc.bytes(), status);
                 }

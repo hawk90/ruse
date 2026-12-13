@@ -666,14 +666,20 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   prompt on its command line (`InputEngine::open_input`, `CmdLine::input`; `getcmdtype()` `@` in nvim) that
   shows the prompt text before the answer, starts with the default and the caret after it, and edits like any
   command line. `<CR>` renames to the answer (`Feed::InputDone` → the `:rename {new}` request); an empty
-  answer or `<Esc>` renames nothing; `<BS>` on an empty answer does not abandon it (nvim 0.13.0 `input()`). With
+  answer or `<Esc>` renames nothing; `<BS>` on an empty answer does not abandon it and `<Tab>` types a tab
+  (nvim 0.13.0 `input()`). A line still open when the prompt opens (a `gQ` Ex-mode line) is set aside and
+  comes back when the prompt closes. The prompt remembers the buffer and cursor it was opened on, as nvim
+  captures the buffer and window up front; if either moved before `<CR>`, nothing is renamed and the status
+  says so. With
   no live server for the buffer (none for its type, an untrusted workspace, a file outside the trusted roots)
   the reason is shown and nothing is asked, as nvim asks only when a client can rename. The default is the
   `<cword>` because no `textDocument/prepareRename` is sent (`rename.prepareSupport` is `false`), so a server
   offers no `prepareProvider` and nvim takes the same path. Deviations: the prompt keeps no `@` history
   (`<Up>`/`<Down>` recall nothing), and a name the prompt gives may hold blanks, which `:rename {new}` refuses
-  as a malformed command (the server validates the name either way). Resource operations in a rename (create,
-  rename, delete a file) are still declined whole (#1014): applying them is not designed yet (see Later).
+  as a malformed command (the server validates the name either way). nvim's `input()` blocks, so in
+  `:rn|w` the `:w` runs after the answer; ruse's prompt does not block the `:` line, so the rest of the line
+  (`|w`) runs before the prompt is answered. Resource operations in a rename (create,
+  rename, delete a file) are still declined whole (#1014): applying them is not designed yet (#2365).
 - **Slice 5 (landed):** completion — the first **floating** overlay (a cursor-anchored popup menu / pum, vs
   the bottom-panel overlays). In Vim/Native **Insert** mode `<C-x><C-o>` (authentic Vim omni; a frontend
   two-key prefix `pending_omni`, gated to non-Emacs) requests `textDocument/completion`; `parse_completion`
@@ -688,11 +694,18 @@ focused buffer's kind, the first of the `eglot-*` names (#2339).
   → `parse_locations` (every `Location`/`LocationLink`; `parse_definition` is now `parse_locations(..).next()`)
   → a **references picker** (`ui/ref_picker.rs`, a `Picker<(uri,line,char)>` reusing the F-004/F-013 overlay
   infra) listing `relpath:line:col: text`, where `text` is the source line at the location with its leading
-  blanks dropped, as nvim's `vim.lsp.buf.references()` puts the line in each quickfix entry's text
+  spaces and tabs dropped (the quickfix window's `skipwhite`; trailing blanks stay, control characters show
+  as spaces, and at most 200 characters are kept), as nvim's `vim.lsp.buf.references()` puts the line in each quickfix entry's text
   (`locations_to_items`) and the quickfix window drops the blanks (#1019). The line comes from the buffer
   holding the file when one is open (unsaved edits show, as nvim reads a loaded buffer), else from the file
-  on disk, each file read once per picker; only a regular file of at most 8 MiB is read (a FIFO or device
-  would block the editor), and a file that cannot be read shows the position alone. The query filters on
+  on disk. The lines are gathered per file in one walk over its bytes that stops after the last line asked
+  for; an open buffer is read in place, and a file's bytes are dropped before the next file is read, so only
+  the picked lines outlive the walk. Only a regular file of at most 8 MiB is read (a FIFO or device would
+  block the editor), and a file that cannot be read shows the position alone. The reads are synchronous on
+  the UI thread, once when the picker opens: a file on a stalled network mount can still block the editor,
+  as opening it would. A server may name a file outside the trusted roots; its line is read for the row as
+  nvim reads it. That is a low risk: nothing runs, the text is only shown, and a jump would open the file
+  anyway. The query filters on
   the text too. Enter jumps to the selected location (same file → move; other file →
   `open_file_into_buffer` then move — the goto path, run INLINE in the picker's accept since the `spans` borrow
   is already released post-render); Esc closes. The picker is OPENED after render (setting it mid-frame would

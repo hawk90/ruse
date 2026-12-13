@@ -666,7 +666,11 @@ impl Session {
             Ex::RenamePrompt => {
                 if lsp.can_rename(ws, files, status) {
                     let word = ws.cword_under_cursor().unwrap_or_default();
-                    engine.open_input("New Name: ", &word, crate::input::InputTarget::LspRename);
+                    let target = crate::input::InputTarget::LspRename {
+                        doc: ws.focused_buffer(),
+                        cursor: ws.focused().view.cursor().0,
+                    };
+                    engine.open_input("New Name: ", &word, target);
                 }
             }
             // `:lsp restart [key]` (RFC-0046 R8): the kind is spawned again on the next pass.

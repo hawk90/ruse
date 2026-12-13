@@ -83,7 +83,10 @@ fn rename_without_a_name_prompts_with_the_word_under_the_cursor() {
         "caret at {:?}",
         ed.cursor()
     );
-    type_until(&mut ed, ESC, "NORMAL");
+    // An answer abandoned with `<Esc>` renames nothing: no report, and `fooX` never reaches the file.
+    type_until(&mut ed, "X", "New Name: fooX");
+    let rows = type_until(&mut ed, ESC, "NORMAL").join("\n");
+    assert!(!rows.contains("renamed:"), "{rows}");
     type_until(&mut ed, ":rename\r", "New Name: foo");
     // The default is edited like any command line: append to it.
     type_until(&mut ed, "_2\r", "renamed: 2 edit(s) across 1 file(s)");
