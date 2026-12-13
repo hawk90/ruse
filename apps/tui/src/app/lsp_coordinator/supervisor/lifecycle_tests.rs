@@ -209,7 +209,9 @@ fn fds_threads_and_children_return_to_baseline_probe() {
 
 /// #2368, #2361: a live server is sent `shutdown` and then `exit`, and nothing after, whether the
 /// coordinator is dropped (the editor quitting) or `:untrust` stops it before closing its lanes. The
-/// server records its stdin and never answers `shutdown`, so `exit` follows the grace.
+/// server records its stdin and never answers `shutdown`, so `exit` follows the grace. It ignores
+/// `SIGTERM`: the stop puts `exit` in the pipe and closes it (awaited up to `FLUSH_GRACE`) before any
+/// signal, and the server then reads to that EOF; only `SIGKILL`, 200 ms later, could cut that short.
 #[test]
 fn a_live_server_receives_shutdown_then_exit() {
     let last_methods = |r: &Rig| -> Vec<String> {
@@ -220,7 +222,7 @@ fn a_live_server_receives_shutdown_then_exit() {
             .collect();
         methods[methods.len().saturating_sub(2)..].to_vec()
     };
-    let recorder = server("{}", "exec 3>&1; exec cat >'{d}/stdin'");
+    let recorder = server("{}", "trap '' TERM; exec 3>&1; exec cat >'{d}/stdin'");
     for untrust in [false, true] {
         let mut r = Rig::new(&format!("lsp-shutdown-order-{untrust}"));
         r.serve(&recorder);

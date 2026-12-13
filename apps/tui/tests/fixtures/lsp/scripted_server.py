@@ -43,7 +43,10 @@ additional text edit (the client is expected to wait for it at accept). Every co
 For the shutdown tests (#2368, #1016):
 
 - `--method-log NAME` appends the method of each message it receives, one per line, to the file NAME in
-  the working directory, as it reads it (so the order is the order the client wrote them);
+  the working directory, as it reads it (so the order is the order the client wrote them). With it the
+  server ignores `SIGTERM`, so it ends only at the EOF of its stdin, on `exit`, or by `SIGKILL`: whatever
+  the client wrote before closing the pipe is read and logged even when the editor's teardown signals the
+  group first;
 - `--ignore-shutdown`: never answer `shutdown` (it keeps reading, so a later `exit` still ends it).
 
 Standard library only. Exits when stdin closes or on `exit`.
@@ -51,6 +54,7 @@ Standard library only. Exits when stdin closes or on `exit`.
 
 import json
 import os
+import signal
 import sys
 import time
 
@@ -194,6 +198,8 @@ def main():
     exit_on_hover = "--exit-on-hover" in sys.argv[1:]
     full_sync = "--full-sync" in sys.argv[1:]
     method_log = option("--method-log")
+    if method_log:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     ignore_shutdown = "--ignore-shutdown" in sys.argv[1:]
     if "--hang-at-initialize" in sys.argv[1:]:
         hang()

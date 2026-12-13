@@ -230,7 +230,9 @@ fn quit_and_log(args: &str) -> Vec<String> {
 }
 
 /// #2368, #1016: quitting sends the server `shutdown`, waits for its reply, then sends `exit`: the server
-/// receives them last, in that order.
+/// receives them last, in that order. Under `--method-log` the server ignores `SIGTERM`, and the editor puts
+/// `exit` in the pipe and closes it before any signal (awaited up to its 100 ms flush grace), so only the
+/// `SIGKILL` 200 ms later could cut the server's read short.
 #[test]
 fn quit_sends_shutdown_then_exit() {
     let got = quit_and_log("");

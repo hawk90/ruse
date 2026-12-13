@@ -14,8 +14,9 @@
 
 use std::collections::VecDeque;
 use std::io::Write;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use ruse_core::DocumentSnapshot;
 use serde_json::{json, Value};
@@ -31,6 +32,11 @@ pub(crate) const WRITE_QUEUE_BYTES: usize = 32 * 1024 * 1024;
 /// The most bytes of ranged `didChange` frames queued for one document generation (RFC-0044 § 2c), and
 /// never more than the document's text.
 pub(crate) const RANGED_CAP: usize = 1024 * 1024;
+
+/// How long stopping a server waits for its writer thread to write what is queued (`exit` last) and close
+/// its stdin before the exit grace starts (#1016): a server that reads gets `exit` before any signal, and
+/// one whose stdin pipe is full (it stopped reading, and would never read `exit`) costs at most this.
+pub(crate) const FLUSH_GRACE: Duration = Duration::from_millis(100);
 
 /// What became of a message handed to [`Writer::send`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +225,8 @@ struct Outgoing {
     /// Deferred texts the writer thread serialized, and their frames' bytes.
     built: AtomicU64,
     built_bytes: AtomicU64,
+    /// Set by the thread as it ends, once it has let go of the server's stdin.
+    finished: AtomicBool,
 }
 
 impl Outgoing {
@@ -234,7 +242,10 @@ impl Outgoing {
 /// The thread also stops when its egress lane's cancel trips (`close_lsp`, #2361), at its next wake (an
 /// item queued, or the queue closed), as `pty-writer` does: what is still queued is dropped and later
 /// messages are refused. Its owners stop the client before they close its lanes (or close them only once
-/// the server has ended), so a stop's `shutdown`/`exit` is written before the cancel can drop it.
+/// the server has ended: its exit was seen, or its stdout reached EOF), so a stop's `shutdown`/`exit` is
+/// written before the cancel can drop it. A server whose stdout reached EOF while it still runs gets no
+/// `shutdown` (it cannot answer), and its `exit` may be dropped by the cancel: the teardown's `SIGTERM`
+/// ends it.
 pub(crate) struct Writer {
     out: Arc<Outgoing>,
     limit: usize,
@@ -252,23 +263,9 @@ impl Writer {
         let shared = Arc::clone(&out);
         let lane = pump.clone();
         pump.spawn("lsp-writer", move || {
-            while let Some(body) = next_body(&shared, &lane) {
-                let frame = match body {
-                    Body::Frame(f) => f,
-                    Body::Text(d) => {
-                        let Some(f) = d.build() else { continue };
-                        shared.built.fetch_add(1, Ordering::Relaxed);
-                        shared
-                            .built_bytes
-                            .fetch_add(f.len() as u64, Ordering::Relaxed);
-                        f
-                    }
-                };
-                if w.write_all(&frame).and_then(|()| w.flush()).is_err() {
-                    shared.lock().break_off();
-                    return;
-                }
-            }
+            drain(&shared, &lane, &mut w);
+            drop(w); // the server's stdin: closed before `finished` says so
+            shared.finished.store(true, Ordering::Release);
         });
         Writer { out, limit }
     }
@@ -429,6 +426,12 @@ impl Writer {
         self.out.ready.notify_one();
     }
 
+    /// The thread has ended and closed the server's stdin: everything queued before [`Writer::close`] was
+    /// written (or the queue broke off).
+    pub(crate) fn finished(&self) -> bool {
+        self.out.finished.load(Ordering::Acquire)
+    }
+
     /// The refusal tally: the bytes of frames waiting for the server to read them plus the pinned bytes of
     /// orphaned deferred items (`:checkhealth`).
     pub(crate) fn queued_bytes(&self) -> usize {
@@ -459,6 +462,26 @@ impl Writer {
 impl Drop for Writer {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+/// The writer thread's loop: write each item as it comes, until the queue is closed and drained, broken, or
+/// its lane cancelled; a failed write breaks the queue off.
+fn drain(out: &Outgoing, lane: &Pump, w: &mut impl Write) {
+    while let Some(body) = next_body(out, lane) {
+        let frame = match body {
+            Body::Frame(f) => f,
+            Body::Text(d) => {
+                let Some(f) = d.build() else { continue };
+                out.built.fetch_add(1, Ordering::Relaxed);
+                out.built_bytes.fetch_add(f.len() as u64, Ordering::Relaxed);
+                f
+            }
+        };
+        if w.write_all(&frame).and_then(|()| w.flush()).is_err() {
+            out.lock().break_off();
+            return;
+        }
     }
 }
 
