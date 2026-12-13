@@ -1,0 +1,355 @@
+//! The ingest's reply dispatch: take in what a poll of one server collected (its diagnostics, request
+//! responses and error replies, server `workspace/applyEdit`s), dispatch each response by the pending
+//! request it answers, and report failed requests (#773, RFC-0041 slice 2).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use ruse_core::{DocumentId, Stamped, Workspace};
+
+use super::super::supervisor::Cause;
+use super::super::workspace_edit::{decline_file_ops, server_edit_reply, FILE_OPS_REASON};
+use super::super::{GotoJump, LspCoordinator, LspKind, Pending, ServerEdit};
+use super::Drained;
+use crate::app::messages::{Kind, Msg, Status};
+use crate::lsp;
+use crate::lsp::client::Polled;
+
+/// The JSON-RPC error codes of a benign cancel or race, logged and never shown (#773): `RequestCancelled`
+/// (-32800), `ContentModified` (-32801, which the LSP spec says not to show) and `ServerCancelled`
+/// (-32802), as nvim hides them (`runtime/lua/vim/lsp/handlers.lua`, `rpc.lua`).
+const BENIGN_RPC_CODES: [i64; 3] = [-32800, -32801, -32802];
+
+/// Status shown when a references reply is dropped because its buffer changed since the request (D-080).
+const STALE_REFERENCES: &str = "references discarded: the buffer changed since the request";
+
+impl LspCoordinator {
+    /// Fail every request pending on server `key` with `reason`, as an error reply with that message
+    /// would ([`LspCoordinator::on_error`]), oldest first, and cancel their tasks.
+    pub(in crate::app::lsp_coordinator) fn fail_requests(
+        &mut self,
+        key: &str,
+        reason: &str,
+        status: &mut Status,
+    ) {
+        self.fail_requests_as(key, reason, true, status);
+    }
+
+    /// [`LspCoordinator::fail_requests`], with nothing shown unless `show` (a restart the user asked for,
+    /// RFC-0046 R8: logged only).
+    pub(in crate::app::lsp_coordinator) fn fail_requests_as(
+        &mut self,
+        key: &str,
+        reason: &str,
+        show: bool,
+        status: &mut Status,
+    ) {
+        // Nothing more comes from it: its commands' windows close (#2249), a replied one with no pending
+        // request included.
+        self.solicits.retain(|(k, _), _| k != key);
+        if !self.pending.keys().any(|(k, _)| k == key) {
+            return;
+        }
+        let mut rids: Vec<i64> = self
+            .pending
+            .keys()
+            .filter(|(k, _)| k == key)
+            .map(|(_, rid)| *rid)
+            .collect();
+        rids.sort_unstable();
+        // One message for the lot (#773): the newest request the user made says why; the others are
+        // logged only.
+        let shown = rids.iter().rev().copied().find(|rid| {
+            self.pending
+                .get(&(key.to_string(), *rid))
+                .is_some_and(|p| p.kind.label().is_some())
+        });
+        let error = lsp::RpcError {
+            code: None,
+            message: reason.to_string(),
+        };
+        for rid in rids {
+            self.on_error(key, rid, &error, show && Some(rid) == shown, status);
+        }
+        self.tasks.cancel_server(key);
+    }
+
+    /// The drain-everything ingest: poll every client and, per client in this order, stash its diagnostics
+    /// for the focused buffer, dispatch its responses by their pending `(serverKey, id)`, and stash its
+    /// server `workspace/applyEdit`s. The client map is taken out for the loop and put back unchanged, so
+    /// the handlers can take `&mut self`; none of them touches `self.lsp`.
+    pub(super) fn poll_clients(
+        &mut self,
+        ws: &Workspace,
+        focus: (DocumentId, Option<&Path>),
+        now: Instant,
+        status: &mut Status,
+        drained: &mut Drained,
+    ) {
+        let mut clients = std::mem::take(&mut self.lsp);
+        for (key, client) in clients.iter_mut() {
+            let polled = client.poll(now);
+            self.ingest(ws, key, polled, focus, status, drained);
+        }
+        self.lsp = clients;
+    }
+
+    /// Take in what one poll of server `key` collected, in this order: its diagnostics for the focused
+    /// buffer (`focus` = its id and path), stashed for the worker pool (#2246: only the URI is read here,
+    /// the params are converted or freed on the pool after the ingest, `end_pass`), its responses and error
+    /// replies (dispatched by their pending `(serverKey, id)`), then its server `workspace/applyEdit`s,
+    /// stashed to apply or decline after render.
+    pub(in crate::app::lsp_coordinator) fn ingest(
+        &mut self,
+        ws: &Workspace,
+        key: &str,
+        polled: Polled,
+        focus: (DocumentId, Option<&Path>),
+        status: &mut Status,
+        drained: &mut Drained,
+    ) {
+        let (focused, focused_path) = focus;
+        // A server that refused `initialize` never becomes ready: a crash (RFC-0046 R2 case 2), which
+        // `end_pass` settles and reports.
+        if let Some(error) = polled.init_error {
+            if !drained.ended.iter().any(|(k, _)| k == key) {
+                let (rpc_code, message) = (error.code, error.message);
+                drained
+                    .ended
+                    .push((key.to_string(), Cause::InitError { rpc_code, message }));
+            }
+        }
+        // A publish is kept for every buffer open to a server whose file it names, focused or not (#778):
+        // matched by DECODED path, as a server may re-encode the URI it was sent.
+        for p in polled.diagnostics {
+            let path = lsp::uri_to_path(&p.uri);
+            if path.is_some() && path.as_deref() == focused_path {
+                drained.publishes.push((key.to_string(), focused, p.params));
+                continue;
+            }
+            let docs = &self.lsp_docs;
+            let open = drained.open_paths.get_or_insert_with(|| {
+                let mut m: HashMap<PathBuf, Vec<DocumentId>> = HashMap::new();
+                for (id, d) in docs {
+                    if let Some(p) = lsp::uri_to_path(&d.uri) {
+                        m.entry(p).or_default().push(*id);
+                    }
+                }
+                m
+            });
+            match path.as_ref().and_then(|p| open.get(p)) {
+                Some(ids) => {
+                    let (last, rest) = ids.split_last().expect("a path maps to a buffer");
+                    for id in rest {
+                        drained
+                            .publishes
+                            .push((key.to_string(), *id, p.params.clone()));
+                    }
+                    drained.publishes.push((key.to_string(), *last, p.params));
+                }
+                None => drained.discard.push(p.params),
+            }
+        }
+        // A command's reply marks its window (#2249): the window outlives the reply, so an edit the server
+        // sends right after its reply, in this poll or a later pass whose start finds it still queued
+        // (`expire`), still answers the user's action (#1937).
+        for (rid, result) in polled.responses {
+            self.end_task(key, rid);
+            self.note_command_reply(key, rid, false);
+            self.on_response(ws, key, rid, result, status, drained);
+        }
+        for (rid, error) in polled.errors {
+            self.end_task(key, rid);
+            self.note_command_reply(key, rid, true);
+            self.on_error(key, rid, &error, true, status);
+        }
+        // Server `workspace/applyEdit` requests: stash them to apply (or decline) + reply after render
+        // (applying needs `&mut ws`), with the versions the command they answer was sent against (#2256).
+        // One that creates, renames or deletes files is declined whole now (#1014).
+        for (reply_id, params) in polled.apply_edits {
+            let edit = match lsp::protocol::parse_apply_edit(&params) {
+                Err(lsp::protocol::FileOps) => {
+                    decline_file_ops(status);
+                    if let Some(client) = self.lsp.get_mut(key) {
+                        client.respond(reply_id, server_edit_reply(Err(FILE_OPS_REASON)));
+                    }
+                    continue;
+                }
+                Ok(edit) => edit,
+            };
+            let sent = self.solicit_edit(key);
+            self.pending_server_edits.push(ServerEdit {
+                key: key.to_string(),
+                reply_id,
+                edit,
+                sent,
+            });
+        }
+        // A window closes only after the poll that answered it: in one poll (the drain-all ingest) the
+        // edit and an error reply come apart from their order on the wire.
+        self.close_solicits(key);
+    }
+
+    /// Retire the request an error reply answers (or one its server can no longer answer, `fail_requests`)
+    /// and report it ([`LspCoordinator::report_failure`]; `show: false` logs it only).
+    fn on_error(
+        &mut self,
+        key: &str,
+        rid: i64,
+        error: &lsp::RpcError,
+        show: bool,
+        status: &mut Status,
+    ) {
+        let Some(Pending { kind, .. }) = self.pending.remove(&(key.to_string(), rid)) else {
+            return;
+        };
+        self.report_failure(key, kind, error.code, &error.message, show, status);
+    }
+
+    /// Report that a request of `kind` to server `key` failed with `message` (#773, RFC-0041 slice 2): a
+    /// request the user made is shown as `{label} failed: {message}`, an error with code
+    /// `lsp.request_failed`, and logged once as `lsp.request_failed` with its JSON-RPC `rpc_code` (`None`
+    /// when the server can no longer answer). Not shown, only logged: a benign cancel or race
+    /// ([`BENIGN_RPC_CODES`]: the LSP spec says not to show `ContentModified`, and nvim hides it), and a
+    /// failure the caller does not `show` (all but one of a dead server's requests, `fail_requests`). One
+    /// the user did not make by itself (completion, resolve) is not shown either, and its kind is logged
+    /// the first time only, so a failing server cannot flood the message line or the log.
+    pub(in crate::app::lsp_coordinator) fn report_failure(
+        &mut self,
+        key: &str,
+        kind: LspKind,
+        rpc_code: Option<i64>,
+        message: &str,
+        show: bool,
+        status: &mut Status,
+    ) {
+        let Some(label) = kind.label() else {
+            if self.quiet_failures.insert(kind.consumer()) {
+                crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, None);
+            }
+            return;
+        };
+        if !show || rpc_code.is_some_and(|c| BENIGN_RPC_CODES.contains(&c)) {
+            crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, None);
+            return;
+        }
+        let code = crate::codes::LSP_REQUEST_FAILED;
+        crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, Some(code));
+        let text = match (message, rpc_code) {
+            ("", Some(n)) => format!("{label} failed: error {n}"),
+            ("", None) => format!("{label} failed"),
+            (m, _) => format!("{label} failed: {m}"),
+        };
+        status.give_logged(Msg::coded(Kind::Error, text, code));
+    }
+
+    /// Dispatch one response by the pending request it answers (removing it), through the freshness rule
+    /// (D-080): a reply older than one its kind already took is dropped; hover (`Show`) and references
+    /// (`Exact`) are judged here. Results that open a buffer or edit are stashed for after render, stamped
+    /// with the document state they were computed against, so `apply_pending` judges them when they apply
+    /// (#1927); completion and resolve go to `drained` for `apply_drained`.
+    fn on_response(
+        &mut self,
+        ws: &Workspace,
+        key: &str,
+        rid: i64,
+        result: lsp::Opaque,
+        status: &mut Status,
+        drained: &mut Drained,
+    ) {
+        let Some(Pending {
+            kind,
+            doc,
+            base,
+            seq,
+            ..
+        }) = self.pending.remove(&(key.to_string(), rid))
+        else {
+            return;
+        };
+        // executeCommand's result is ignored — the effect returns via `workspace/applyEdit`.
+        if matches!(kind, LspKind::ExecuteCommand) {
+            return;
+        }
+        let stamp = Stamped::new(doc, base, ());
+        if !self.newest(kind, &stamp, seq, ws) {
+            return;
+        }
+        match kind {
+            LspKind::Hover => {
+                if self.admit(kind, stamp.freshness(ws)) {
+                    self.hover_panel = lsp::protocol::parse_hover(&result);
+                }
+            }
+            // Defer the jump until AFTER render — it may open a buffer (mutating `highlighters`), which
+            // the frame's live `spans` borrow forbids here.
+            LspKind::Goto { view, cursor } => {
+                self.goto_jump = lsp::protocol::parse_definition(&result).map(|target| {
+                    Stamped::new(
+                        doc,
+                        base,
+                        GotoJump {
+                            view,
+                            cursor,
+                            target,
+                        },
+                    )
+                });
+            }
+            // TextEdits (UTF-16 ranges), mapped to byte ranges against the buffer when applied after render.
+            LspKind::Format => {
+                self.pending_format = Some(Stamped::new(
+                    doc,
+                    base,
+                    lsp::protocol::parse_text_edits(&result),
+                ));
+            }
+            // A WorkspaceEdit spans files; keep the raw per-file UTF-16 edits and convert each against
+            // its own bytes when applied after render (offsets are per-document).
+            // One that creates, renames or deletes files is declined whole (#1014).
+            LspKind::Rename => match lsp::protocol::parse_workspace_edit(&result) {
+                Ok(edit) => self.pending_rename = Some(Stamped::new(doc, base, edit)),
+                Err(lsp::protocol::FileOps) => decline_file_ops(status),
+            },
+            // Completion: stash for after the drain (ingested against the post-drain cursor).
+            LspKind::Completion => drained
+                .completions
+                .push((rid, Stamped::new(doc, base, result))),
+            // Resolve: stash for after the drain (merged after the live-filter re-request).
+            LspKind::Resolve(idx) => {
+                drained
+                    .resolves
+                    .push((rid, idx, Stamped::new(doc, base, result)))
+            }
+            LspKind::ExecuteCommand => {}
+            // References: locations into the text, so only while the buffer is unchanged; the loop opens
+            // its picker after render.
+            LspKind::References => {
+                if !self.admit(kind, stamp.freshness(ws)) {
+                    status.warn(STALE_REFERENCES);
+                    return;
+                }
+                let locs = lsp::protocol::parse_locations(&result);
+                if locs.is_empty() {
+                    status.echo("no references");
+                } else {
+                    status.echo(format!("{} reference(s)", locs.len()));
+                    self.pending_refs = Some(locs);
+                }
+            }
+            // Code actions: stash the edit-bearing actions; the loop opens its picker after render. The
+            // one picked is judged when it applies (`apply_code_action`).
+            LspKind::CodeAction => {
+                let actions = lsp::protocol::parse_code_actions(&result);
+                if actions.is_empty() {
+                    status.echo("no code actions");
+                } else {
+                    status.echo(format!("{} code action(s)", actions.len()));
+                    self.pending_actions = Some(actions);
+                    self.actions_origin = Some(stamp);
+                }
+            }
+        }
+    }
+}
