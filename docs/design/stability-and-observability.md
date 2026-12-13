@@ -73,7 +73,7 @@ all now would be exactly the "pattern names first" over-design warned against ab
   level per event. The v0 events: `message` (an error or warning shown to the user, at the `Status` setter),
   `panic` (`severity="fatal"`), `recover.found` / `recover.chosen` / `recover.failed` / `recover.written` /
   `recover.unreplayable`, `journal.failed`, `open.failed`, `save` / `save.failed` /
-  `save.backup_failed` / `save.stale_temp_removed`, `lsp.env` (two counts, D-077) / `lsp.spawned` / `lsp.spawn_failed` / `lsp.exited` (with `error_code` `lsp.server_crashed` when the crash was shown, #773) / `lsp.stopped` / `lsp.request_failed` (request kind, JSON-RPC `rpc_code`, `error_code` when shown; an unshown kind once a session, #773) /
+  `save.backup_failed` / `save.stale_temp_removed`, `lsp.env` (two counts, D-077) / `lsp.spawned` / `lsp.spawn_failed` / `lsp.exited` (with `error_code` `lsp.server_crashed` when the crash was shown, #773) / `lsp.restarted` (a server kind started again after its client ended: `attempt`, `delay_ms`, `manual`, RFC-0046) / `lsp.stopped` / `lsp.request_failed` (request kind, JSON-RPC `rpc_code`, `error_code` when shown; an unshown kind once a session, #773) /
   `lsp.frame_dropped` / `lsp.frame_error`, `lsp.folder_added` (debug: a language server was told a workspace folder, by server, the marker group that found it, and the root as a `path_id`, RFC-0045) / `lsp.sync_full` (debug: a change sent as full text instead of ranged, by server and a fixed reason (`kind`, `kill_switch`, `no_sent`, `wide_span`, `lone_cr`, `queued_cap`, `pending_scan`, `heal`, `burst`), once per reason per document, RFC-0044) / `lsp.sync_mismatch` (debug builds: the self-check found a ranged change that does not reproduce the buffer), `query.stale_dropped` (debug: an async result the freshness rule dropped, by consumer and a fixed reason, D-080), `cache.stats` (debug: one cache's entries, bytes, hits, misses and rebuilds by its fixed name, every cache at most once a minute after a paint, RFC-0039 R3), `degrade` (`component` `syntax`, `terminal`, `lsp` or `config` for safe mode, a fixed `reason`),
   `config.diagnostic`, and the scheduler's `sched.lane.opened` / `sched.lane.closed` (producer kind,
   direction, policy or reason), `sched.task.cancelled` (task kind, reason; debug) and `sched.completion.stale`
@@ -99,8 +99,9 @@ all now would be exactly the "pattern names first" over-design warned against ab
   `(DocumentId, result Revision)`, a session-local `Cause` numbers each input, and the log's `debug` events
   `input` → `change` → `frame` link them; `command_id` waits for #951, and the timestamp stays the journal
   writer's.
-- §6 isolation boundaries, §9 the **supervisor**, §11 the full **Health Registry** (per-component state
-  machine + `SystemHealth` aggregate), §10 the **diagnostic bundle** — none is built, including for the LSP clients and terminals that exist today.
+- §6 isolation boundaries, §9 the **supervisor** beyond language servers (D-087 built it for them only,
+  RFC-0046), §11 the full **Health Registry** (per-component state
+  machine + `SystemHealth` aggregate), §10 the **diagnostic bundle** — none is built, including for the terminals that exist today.
   `:checkhealth` ([health-check.md](health-check.md)) is a point-in-time report, not this registry.
 
 ### v0 decision table — which tool, where
@@ -421,7 +422,8 @@ Service Supervisor
 └─ disable threshold
 ```
 
-Example LSP restart escalation:
+Example LSP restart escalation (built for language servers by RFC-0046, D-087: the 4th crash restarts after
+15 s, and the count decays by one per 3 minutes the server ran; [lsp.md](lsp.md)):
 
 ```
 1st crash: restart immediately

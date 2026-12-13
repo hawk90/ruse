@@ -61,6 +61,8 @@ pub struct HealthInputs {
     pub lsp_sync: Vec<LspSync>,
     /// Per started language server, its workspace folders (RFC-0045).
     pub lsp_folders: Vec<LspFolders>,
+    /// Per server kind with state, its supervised state (RFC-0046 R9).
+    pub lsp_servers: Vec<LspServer>,
     /// The `RUSE_LSP_ROOT=cwd` kill-switch is set (RFC-0045 R4).
     pub lsp_root_switch: bool,
     /// Each cache by its fixed name, in inventory order (RFC-0039 R3, CACHE-006).
@@ -96,6 +98,24 @@ pub struct LspFolders {
     /// The server declared `workspace.workspaceFolders` change notifications; `None` until it answered
     /// `initialize`.
     pub changes: Option<bool>,
+}
+
+/// One server kind's supervised state (RFC-0046 R9): the state's text, and whether it warns (recovering or
+/// failed).
+pub struct LspServer {
+    pub server: String,
+    pub detail: String,
+    pub warn: bool,
+}
+
+/// One server kind's state row, `lsp server: <key>`.
+fn lsp_server_row(s: &LspServer) -> HealthRow {
+    let status = if s.warn { Status::Warn } else { Status::Ok };
+    row(
+        &format!("lsp server: {}", s.server),
+        status,
+        s.detail.clone(),
+    )
 }
 
 /// One server's folder row. Informational (`OK`): a server without folder changes works as before.
@@ -446,6 +466,7 @@ pub fn report(i: &HealthInputs) -> Vec<HealthRow> {
             .iter()
             .map(|(server, r)| lsp_env_row(server, r, i.lsp_env_acknowledged)),
     )
+    .chain(i.lsp_servers.iter().map(lsp_server_row))
     .chain(i.lsp_sync.iter().map(lsp_sync_row))
     .chain(lsp_root_switch_row(i.lsp_root_switch))
     .chain(i.lsp_folders.iter().map(lsp_folders_row))
@@ -564,6 +585,7 @@ mod tests {
             lsp_env_acknowledged: false,
             lsp_sync: Vec::new(),
             lsp_folders: Vec::new(),
+            lsp_servers: Vec::new(),
             lsp_root_switch: false,
             profile: "emacs",
             caret: "between-char",

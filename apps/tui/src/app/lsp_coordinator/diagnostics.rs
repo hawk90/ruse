@@ -526,8 +526,12 @@ mod tests {
     }
 
     /// The anchors in the focused buffer's document (each stored diagnostic holds two).
+    /// The focused document's anchors, every one of them in the diagnostics namespace (#942).
     fn anchors(ws: &Workspace) -> usize {
-        ws.focused().doc.anchor_count()
+        let doc = &ws.focused().doc;
+        let n = doc.anchor_count();
+        assert_eq!(n, doc.anchor_count_in(crate::anchor_ns::DIAGNOSTICS));
+        n
     }
 
     /// Insert `text` at `at` of the focused buffer, and carry the stored diagnostics through it as a frame

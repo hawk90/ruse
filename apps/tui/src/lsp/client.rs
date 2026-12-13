@@ -24,13 +24,16 @@ pub struct LspClient {
     child: Child,
     /// The server's program name (`rust-analyzer`), for the log; never a path or an argument.
     server: String,
-    /// The server ended on its own and that was logged (#966).
+    /// The server ended on its own (#966); the coordinator logs it once the end is recorded (RFC-0046 R5).
     exited: bool,
-    /// When [`LspClient::check_exit`] first saw the exit ([`EXIT_GRACE`]).
+    /// The coordinator logged this client's end itself (`lsp.exited` for a silent end, RFC-0046 R5), so
+    /// the drop that ends its process is not logged again as `lsp.stopped`.
+    end_logged: bool,
+    /// When [`LspClient::check_exit`] first saw the exit ([`EXIT_GRACE`]), on the caller's clock.
     exited_at: Option<Instant>,
-    /// The exit the user is to be told about, until [`LspClient::take_crash`] takes it (#773): set once,
-    /// when the exit is seen, only for a crash by nvim's rule ([`is_crash`]).
-    crash: Option<ExitStatus>,
+    /// The exit status [`LspClient::check_exit`] saw, for the coordinator's crash rule ([`is_crash`],
+    /// #773, RFC-0046 R2).
+    status: Option<ExitStatus>,
     /// When [`LspClient::check_exit`] first saw the reader's EOF while the exit was not seen yet: the loop
     /// looks for the exit for up to [`EXIT_GRACE`] after it ([`LspClient::exit_poll`]), so a crash is
     /// reported without waiting for a key.
@@ -174,8 +177,9 @@ impl LspClient {
             child,
             server,
             exited: false,
+            end_logged: false,
             exited_at: None,
-            crash: None,
+            status: None,
             eof_at: None,
             writer: Writer::spawn(stdin),
             degraded: false,
@@ -234,36 +238,49 @@ impl LspClient {
         self.exited || self.eof()
     }
 
+    /// The coordinator logged this client's end (a silent end's `lsp.exited`): its drop logs nothing more.
+    pub fn note_end_logged(&mut self) {
+        self.end_logged = true;
+    }
+
     /// Everything the ended server wrote is in the ingest lane, so its requests can be retired after one
     /// last drain (#2213): the reader thread finished (EOF or a framing error: every byte of the pipe was
     /// parsed), or the process exited more than [`EXIT_GRACE`] ago while something else keeps its stdout
     /// open.
-    pub fn settled(&self) -> bool {
-        self.eof() || self.exited_at.is_some_and(|t| t.elapsed() >= EXIT_GRACE)
+    pub fn settled(&self, now: Instant) -> bool {
+        self.eof() || self.exited_at.is_some_and(|t| now >= t + EXIT_GRACE)
     }
 
     /// How long until an exited server whose stdout is still open is [`LspClient::settled`] anyway: the
     /// loop's timer for it, as nothing else wakes the loop then (#2213). `None` unless it still waits.
-    pub fn grace_left(&self) -> Option<Duration> {
+    pub fn grace_left(&self, now: Instant) -> Option<Duration> {
         let t = self.exited_at.filter(|_| !self.eof())?;
-        EXIT_GRACE.checked_sub(t.elapsed()).filter(|d| !d.is_zero())
+        EXIT_GRACE
+            .checked_sub(now.saturating_duration_since(t))
+            .filter(|d| !d.is_zero())
     }
 
     /// How soon the loop should look again for the exit of a server whose stdout reached EOF while its
     /// exit was not seen yet (#773): the reader usually sees EOF a moment before the process can be
     /// waited for, and nothing else wakes the loop for the exit, whose crash report would wait for a key.
     /// Polled for up to [`EXIT_GRACE`] after the EOF was seen, backing off: the next look is as far off as
-    /// the time since the EOF, at least [`EXIT_POLL`] (20, 20, 40, 80 … ms: about 8 looks); `None`
+    /// the time since the EOF, at least [`EXIT_POLL`] (20, 20, 40, 80 … ms: about 8 looks), and the last
+    /// look at the end of the grace, when the end is recorded without an exit (RFC-0046 R2 case 3); `None`
     /// otherwise.
-    pub fn exit_poll(&self) -> Option<Duration> {
-        let since = self.eof_at.filter(|_| !self.exited)?.elapsed();
-        (since < EXIT_GRACE).then(|| since.max(EXIT_POLL))
+    pub fn exit_poll(&self, now: Instant) -> Option<Duration> {
+        let since = now.saturating_duration_since(self.eof_at.filter(|_| !self.exited)?);
+        (since < EXIT_GRACE).then(|| since.max(EXIT_POLL).min(EXIT_GRACE - since))
     }
 
-    /// The crash the user has not been told about yet, once (#773): its exit status, set when
-    /// [`LspClient::check_exit`] saw an exit [`is_crash`] holds for.
-    pub fn take_crash(&mut self) -> Option<ExitStatus> {
-        self.crash.take()
+    /// How the server ended, once that is known and everything it wrote is in the ingest lane (RFC-0046
+    /// R6a): its exit was seen and it is [`LspClient::settled`]; or its stdout reached EOF and no exit was
+    /// seen within [`EXIT_GRACE`] after it. `None` while it runs, or while either is still awaited.
+    pub fn end(&self, now: Instant) -> Option<End> {
+        if let Some(status) = self.status.filter(|_| self.settled(now)) {
+            return Some(End::Exit(status));
+        }
+        let silent = !self.exited && self.eof_at.is_some_and(|t| now >= t + EXIT_GRACE);
+        silent.then_some(End::Silent)
     }
 
     /// [`LspClient::check_exit`] saw the process exit (a test).
@@ -468,19 +485,19 @@ impl LspClient {
 
     /// Drain every incoming message ([`LspClient::check_exit`], then [`LspClient::take_one`] until the lane
     /// is dry): what the `RUSE_SCHED=tick` kill-switch and non-Unix targets do once per pass.
-    pub fn poll(&mut self) -> Polled {
+    pub fn poll(&mut self, now: Instant) -> Polled {
         let mut out = Polled::default();
-        self.check_exit();
+        self.check_exit(now);
         while self.take_one(&mut out) {}
         out
     }
 
-    /// Log a server that ended on its own (a crash, or an exit the editor did not ask for), once; its
-    /// features stop for the session (no restart yet). On Unix the exit is observed without reaping
-    /// (#1923): the leader's zombie keeps its group id ours until `Drop` has ended whatever is left of the
-    /// group. A crash ([`is_crash`]) is also kept for the user's report ([`LspClient::take_crash`], #773),
-    /// whose code the log event carries.
-    pub fn check_exit(&mut self) {
+    /// Note a server that ended on its own (a crash, or an exit the editor did not ask for), stamped with
+    /// the caller's clock `now` (RFC-0046 R11). On Unix the exit is observed without reaping (#1923): the
+    /// leader's zombie keeps its group id ours until `Drop` has ended whatever is left of the group. The
+    /// status is kept for the coordinator ([`LspClient::end`]), which decides what the user is shown and
+    /// writes the `lsp.exited` record (RFC-0046 R5).
+    pub fn check_exit(&mut self, now: Instant) {
         if !self.exited {
             #[cfg(unix)]
             let status = super::process::exited(server_pid(&self.child));
@@ -488,13 +505,10 @@ impl LspClient {
             let status = self.child.try_wait().ok().flatten();
             if let Some(status) = status {
                 self.exited = true;
-                self.exited_at = Some(Instant::now());
-                let crash = is_crash(status);
-                let shown = crash.then_some(crate::codes::LSP_SERVER_CRASHED);
-                crate::log::lsp_exited(&self.server, status, shown);
-                self.crash = crash.then_some(status);
+                self.exited_at = Some(now);
+                self.status = Some(status);
             } else if self.eof_at.is_none() && self.eof() {
-                self.eof_at = Some(Instant::now());
+                self.eof_at = Some(now);
             }
         }
     }
@@ -625,6 +639,15 @@ impl LspClient {
             }
         }
     }
+}
+
+/// How a server ended, as [`LspClient::end`] knows it (RFC-0046 R2, R6a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// Its process exited with this status (a crash or a clean exit, by [`is_crash`]).
+    Exit(ExitStatus),
+    /// Its stdout reached EOF and no exit was seen within [`EXIT_GRACE`]: it stopped talking.
+    Silent,
 }
 
 /// What [`LspClient::poll`] collected this tick.
@@ -829,7 +852,7 @@ impl Drop for LspClient {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
-        if !self.exited {
+        if !self.exited && !self.end_logged {
             crate::log::lsp_stopped(&self.server);
         }
         // A reader blocked on a full ingest lane waits on the lane, not on the pipe, so ending the server
@@ -885,23 +908,22 @@ mod tests {
         let mut cat = Command::new("sh");
         cat.args(["-c", "exec cat >/dev/null"]);
         let mut c = LspClient::spawn(cat, "file:///").expect("sh starts");
-        assert_eq!(c.exit_poll(), None, "no EOF seen");
-        let ago = |d: Duration| {
-            Instant::now()
-                .checked_sub(d)
-                .expect("an instant that far back")
-        };
-        c.eof_at = Some(Instant::now());
-        assert_eq!(c.exit_poll(), Some(EXIT_POLL));
-        c.eof_at = Some(ago(Duration::from_millis(500)));
-        assert!(c
-            .exit_poll()
-            .is_some_and(|d| d >= Duration::from_millis(500)));
-        c.eof_at = Some(ago(EXIT_GRACE + Duration::from_millis(1)));
-        assert_eq!(c.exit_poll(), None, "past the grace");
-        c.eof_at = Some(Instant::now());
+        let t = Instant::now();
+        assert_eq!(c.exit_poll(t), None, "no EOF seen");
+        c.eof_at = Some(t);
+        assert_eq!(c.exit_poll(t), Some(EXIT_POLL));
+        let ms = Duration::from_millis;
+        assert_eq!(c.exit_poll(t + ms(500)), Some(ms(500)));
+        assert_eq!(
+            c.exit_poll(t + ms(1500)),
+            Some(ms(500)),
+            "the last look is at the end of the grace"
+        );
+        assert_eq!(c.end(t + EXIT_GRACE - ms(1)), None, "within the grace");
+        assert_eq!(c.exit_poll(t + EXIT_GRACE), None, "past the grace");
+        assert_eq!(c.end(t + EXIT_GRACE), Some(End::Silent), "no exit seen");
         c.exited = true;
-        assert_eq!(c.exit_poll(), None, "the exit was seen");
+        assert_eq!(c.exit_poll(t), None, "the exit was seen");
         c.exited = false;
     }
 
@@ -1169,7 +1191,7 @@ mod tests {
         let mut c = LspClient::spawn(stalled, "file:///").expect("sh starts");
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !c.ready && std::time::Instant::now() < until {
-            c.poll();
+            c.poll(Instant::now());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(c.ready, "initialize answered");
@@ -1178,7 +1200,7 @@ mod tests {
         assert!(open(&mut c, "file:///big.rs", &text));
         for v in 2..20 {
             c.did_change("file:///big.rs", v, full(&text));
-            c.poll();
+            c.poll(Instant::now());
         }
         assert!(
             start.elapsed() < std::time::Duration::from_secs(10),
@@ -1250,8 +1272,8 @@ mod tests {
         assert!(done.exists(), "the server finished once the lane drained");
     }
 
-    /// A server that cannot start, one that dies on its own, and one the editor stops are each logged
-    /// (#966), by program name only.
+    /// A server that cannot start and one the editor stops are each logged (#966), by program name only;
+    /// one that dies on its own is noted with its status, which the coordinator logs (RFC-0046 R5).
     #[cfg(unix)]
     #[test]
     fn spawn_failure_exit_and_stop_are_logged() {
@@ -1265,9 +1287,11 @@ mod tests {
             let mut c = LspClient::spawn(dies, "file:///").expect("sh starts");
             let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while !c.exited && std::time::Instant::now() < until {
-                c.poll();
+                c.poll(Instant::now());
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
+            let status = c.status.expect("the exit status is kept");
+            assert_eq!(exit_parts(status), (3, 0));
             drop(c);
             let mut stays = Command::new("sh");
             stays.args(["-c", "cat >/dev/null"]);
@@ -1278,10 +1302,9 @@ mod tests {
             failed.contains("server=\"ruse-no-such-server\"") && !failed.contains("/nonexistent")
         );
         assert!(failed.contains("error_kind=\"NotFound\""), "{failed}");
-        let exited = crate::log::tests::line(&lines, "lsp.exited");
         assert!(
-            exited.contains("crashed=true") && exited.contains("code=3"),
-            "{exited}"
+            !lines.iter().any(|l| l.contains("lsp.exited")),
+            "the coordinator writes it: {lines:#?}"
         );
         assert_eq!(
             lines.iter().filter(|l| l.contains("lsp.spawned")).count(),
@@ -1487,7 +1510,7 @@ mod tests {
         let mut last_action = Instant::now();
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(120) {
-            let polled = client.poll();
+            let polled = client.poll(Instant::now());
             for p in &polled.diagnostics {
                 if p.uri == file_uri && p.count() > 0 {
                     got_diag = true;

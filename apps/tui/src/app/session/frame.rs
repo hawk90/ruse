@@ -673,7 +673,7 @@ impl Session {
             self.disk_wake_ms(),
             self.auto_save_wake_ms(),
             self.message_wake_ms(),
-            self.lsp.wake_ms(),
+            self.lsp.wake_ms(std::time::Instant::now()),
         ];
         self.sched
             .wait_hint(timers.into_iter().flatten().map(Duration::from_millis))

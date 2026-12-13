@@ -61,6 +61,7 @@ impl Session {
                 if let Some(bf) = self.ed.files.get_mut(&id) {
                     bf.fmt = fmt;
                     bf.reloads = bf.reloads.saturating_add(1);
+                    bf.load = crate::app::dispatch::next_load();
                 }
                 persist::journal::discard(Some(&path));
                 self.disk_changed.remove(&id);

@@ -15,6 +15,7 @@ use ruse_core::{DocumentId, DocumentSnapshot, Revision, Stamped, Workspace};
 use serde_json::Value;
 
 use super::doc_sync::{LspDoc, SentText};
+use super::supervisor::{Cause, ServerState};
 use super::workspace_edit::{decline_file_ops, server_edit_reply, FILE_OPS_REASON};
 use super::{env_notice, GotoJump, LspCoordinator, LspKind, Pending, ServerEdit, UNTRUSTED_NOTICE};
 use crate::app::dispatch::Files;
@@ -41,25 +42,52 @@ const STALE_REFERENCES: &str = "references discarded: the buffer changed since t
 pub(super) struct Drained {
     completions: Vec<(i64, Stamped<Value>)>,
     /// The publishes for the buffers open to a server (the focused one and the others, #778), in arrival
-    /// order, each with the buffer its URI names (#2246).
-    publishes: Vec<(DocumentId, Value)>,
+    /// order, each with the server that sent it (RFC-0046 R6a step 5) and the buffer its URI names (#2246).
+    publishes: Vec<(String, DocumentId, Value)>,
     /// The publishes for files no such buffer holds: not converted, freed on the worker.
     discard: Vec<Value>,
     /// The buffers open to a server by the decoded path of their URI, built for the pass's first publish
     /// that does not name the focused buffer.
     open_paths: Option<HashMap<PathBuf, Vec<DocumentId>>>,
     resolves: Vec<(i64, usize, Stamped<Value>)>,
+    /// The servers that answered `initialize` with an error (RFC-0046 R2 case 2), for `end_pass`.
+    pub(super) ended: Vec<(String, Cause)>,
 }
 
-/// One pass's LSP state between its phases: the focused buffer, the path its diagnostics match, and what
-/// the ingest stashed.
+impl Drained {
+    /// Stash a publish from server `key` for document `id`, as the ingest does (RFC-0046 test 5).
+    #[cfg(test)]
+    pub(super) fn stash_publish(&mut self, key: &str, id: DocumentId, params: Value) {
+        self.publishes.push((key.to_string(), id, params));
+    }
+
+    /// Drop the publishes server `key` sent this pass: its client ended (RFC-0046 R6a step 5).
+    pub(super) fn drop_publishes(&mut self, key: &str) {
+        self.publishes.retain(|(k, _, _)| k != key);
+    }
+
+    /// The publishes for the worker pool, without their servers.
+    fn take_publishes(&mut self) -> Vec<(DocumentId, Value)> {
+        std::mem::take(&mut self.publishes)
+            .into_iter()
+            .map(|(_, id, params)| (id, params))
+            .collect()
+    }
+}
+
+/// One pass's LSP state between its phases: the pass's clock, the focused buffer, the path its diagnostics
+/// match, and what the ingest stashed.
 pub(crate) struct LspPass {
-    id: DocumentId,
-    focused_path: Option<PathBuf>,
-    drained: Drained,
+    /// The clock the pass was begun with (RFC-0046 R11): the session's `Instant::now()`, a test's own.
+    pub(super) now: Instant,
+    pub(super) id: DocumentId,
+    pub(super) focused_path: Option<PathBuf>,
+    pub(super) drained: Drained,
     /// The servers retired this pass after they ended, whose lanes `end_pass` closes (the scheduler is
     /// busy running the ingest when they are retired).
     closing: Vec<String>,
+    /// The clients whose end is known, and why (RFC-0046 R6a), for `end_pass` to settle.
+    pub(super) ended: Vec<(String, Cause)>,
 }
 
 impl LspCoordinator {
@@ -77,9 +105,10 @@ impl LspCoordinator {
     ) {
         self.follow_diagnostics(ws);
         let mut sched = Scheduler::new(crate::sched::Mode::Tick);
-        let mut pass = self.begin_pass(ws, files, doc, status, &mut sched);
+        let now = Instant::now();
+        let mut pass = self.begin_pass(ws, files, doc, now, status, &mut sched);
         self.take_all(ws, &mut pass, status);
-        self.end_pass(ws, files, doc, pass, &mut sched);
+        self.end_pass(ws, files, doc, pass, status, &mut sched);
         // The diagnostics converted on this call's pool, stored before it ends.
         self.settle_diagnostics(ws, &mut sched);
     }
@@ -92,7 +121,7 @@ impl LspCoordinator {
         drained: &mut Drained,
         sched: &mut Scheduler,
     ) {
-        let publishes = std::mem::take(&mut drained.publishes);
+        let publishes = drained.take_publishes();
         let discard = std::mem::take(&mut drained.discard);
         self.submit_publishes(ws, publishes, discard, sched);
     }
@@ -115,14 +144,17 @@ impl LspCoordinator {
     }
 
     /// The sync phase: spawn the focused buffer's server once (its lanes registered with `sched`), didOpen
-    /// the buffer once or didChange it on a revision change, and note each server's exit. Then the ingest:
-    /// [`LspCoordinator::take_one`] per slice, or [`LspCoordinator::take_all`], which retire a server that
-    /// can no longer answer ([`LspCoordinator::retire`]); then [`LspCoordinator::end_pass`].
+    /// the buffer once or didChange it on a revision change, and note each server's exit and the clients
+    /// whose end is known by `now` (RFC-0046 R6a). Then the ingest: [`LspCoordinator::take_one`] per
+    /// slice, or [`LspCoordinator::take_all`], which retire a server that can no longer answer
+    /// ([`LspCoordinator::retire`]); then [`LspCoordinator::end_pass`]. `now` is the session's clock, a
+    /// test's own (RFC-0046 R11).
     pub(crate) fn begin_pass(
         &mut self,
         ws: &Workspace,
         files: &Files,
         doc: &DocumentSnapshot,
+        now: Instant,
         status: &mut Status,
         sched: &mut Scheduler,
     ) -> LspPass {
@@ -130,6 +162,10 @@ impl LspCoordinator {
         // #783: the unfocused documents whose text moved (a `:bufdo`, an edit applied elsewhere) first.
         self.sync_moved(ws, files, Some(id));
         self.note_documents(ws, id);
+        // RFC-0046 R6b: the kinds whose restart is due start again, and the documents of every kind with
+        // a new client are reopened to it, before the focused buffer's sync.
+        self.restart_due(ws, files, now, status, sched);
+        self.reopen_docs(ws, files, id);
         // A server is given a `Normal` buffer only, by its kind (RFC-0040 R4): never a terminal's lines or
         // a `nofile` buffer, whatever the registry says. The kind is the snapshot's, the one the synced text
         // was taken with (RFC-0039 slice 6).
@@ -140,16 +176,19 @@ impl LspCoordinator {
         // case, which reserved chars they escape) than we sent it.
         let focused_path = focused_uri.as_deref().and_then(lsp::uri_to_path);
         for client in self.lsp.values_mut() {
-            client.check_exit();
+            client.check_exit(now);
         }
-        self.report_crashes(status);
+        let mut ended = Vec::new();
+        self.note_ends(now, &mut ended);
         // Before the ingest: a command past its deadline no longer solicits an edit (#2010).
-        self.expire(Instant::now(), status);
+        self.expire(now, status);
         LspPass {
+            now,
             id,
             focused_path,
             drained: Drained::default(),
             closing: Vec::new(),
+            ended,
         }
     }
 
@@ -171,12 +210,12 @@ impl LspCoordinator {
         };
         let ended = client.ended();
         let reason = client.silent_reason();
-        if client.answers() || ended && !client.settled() {
+        if client.answers() || ended && !client.settled(pass.now) {
             return; // an ended server's last bytes may still be in the pipe: wait for EOF (or the grace)
         }
         if ended {
             if let Some(mut client) = self.lsp.remove(key) {
-                let polled = client.poll();
+                let polled = client.poll(pass.now);
                 let focus = (pass.id, pass.focused_path.as_deref());
                 self.ingest(ws, key, polled, focus, status, &mut pass.drained);
                 self.lsp.insert(key.to_string(), client);
@@ -186,8 +225,6 @@ impl LspCoordinator {
             }
         }
         self.fail_requests(key, reason, status);
-        // The last poll may have been the one that saw the exit.
-        self.report_crashes(status);
     }
 
     /// Retire every request whose deadline ([`LspKind::deadline`]) is not after `now`, unanswered (#2010):
@@ -243,7 +280,19 @@ impl LspCoordinator {
 
     /// Fail every request pending on server `key` with `reason`, as an error reply with that message
     /// would ([`LspCoordinator::on_error`]), oldest first, and cancel their tasks.
-    fn fail_requests(&mut self, key: &str, reason: &str, status: &mut Status) {
+    pub(super) fn fail_requests(&mut self, key: &str, reason: &str, status: &mut Status) {
+        self.fail_requests_as(key, reason, true, status);
+    }
+
+    /// [`LspCoordinator::fail_requests`], with nothing shown unless `show` (a restart the user asked for,
+    /// RFC-0046 R8: logged only).
+    pub(super) fn fail_requests_as(
+        &mut self,
+        key: &str,
+        reason: &str,
+        show: bool,
+        status: &mut Status,
+    ) {
         // Nothing more comes from it: its commands' windows close (#2249), a replied one with no pending
         // request included.
         self.solicits.retain(|(k, _), _| k != key);
@@ -266,7 +315,7 @@ impl LspCoordinator {
         });
         let error = serde_json::json!({ "message": reason });
         for rid in rids {
-            self.on_error(key, rid, &error, Some(rid) == shown, status);
+            self.on_error(key, rid, &error, show && Some(rid) == shown, status);
         }
         self.tasks.cancel_server(key);
     }
@@ -296,7 +345,7 @@ impl LspCoordinator {
     /// Every client's every queued message at once (the `RUSE_SCHED=tick` kill-switch, non-Unix targets).
     pub(crate) fn take_all(&mut self, ws: &Workspace, pass: &mut LspPass, status: &mut Status) {
         let focus = (pass.id, pass.focused_path.as_deref());
-        self.poll_clients(ws, focus, status, &mut pass.drained);
+        self.poll_clients(ws, focus, pass.now, status, &mut pass.drained);
         let stopped: Vec<String> = self
             .lsp
             .iter()
@@ -306,28 +355,30 @@ impl LspCoordinator {
         for key in stopped {
             self.retire(ws, &key, pass, status);
         }
-        // The polls above may have seen an exit.
-        self.report_crashes(status);
     }
 
     /// How long the loop may wait before an exited server whose stdout is still open must be retired
     /// anyway (`LspClient::grace_left`, #2213), a pending request reaches its deadline (#2010), or a server
     /// whose stdout ended is looked at again for its exit (`LspClient::exit_poll`, #773), in ms:
-    /// `Session::poll_ms`'s timer for them.
-    pub(crate) fn wake_ms(&self) -> Option<u64> {
-        let now = Instant::now();
+    /// `Session::poll_ms`'s timer for them. `now` is the session's clock, a test's own (RFC-0046 R11).
+    pub(crate) fn wake_ms(&self, now: Instant) -> Option<u64> {
         let deadlines = self
             .pending
             .values()
             .filter_map(|p| p.deadline)
             .map(|d| d.saturating_duration_since(now));
-        let exits = self.lsp.values().filter_map(LspClient::exit_poll);
+        // A restart already due runs on the next pass, at once (RFC-0046 R3).
+        if self.restart_wake(now).is_some_and(|d| d.is_zero()) {
+            return Some(0);
+        }
+        let exits = self.lsp.values().filter_map(|c| c.exit_poll(now));
         let left = self
             .lsp
             .values()
-            .filter_map(LspClient::grace_left)
+            .filter_map(|c| c.grace_left(now))
             .chain(deadlines)
             .chain(exits)
+            .chain(self.restart_wake(now))
             .min()?;
         // Round up: a timer that fires before the grace or the deadline has run out finds nothing due
         // and costs another pass.
@@ -338,8 +389,9 @@ impl LspCoordinator {
         )
     }
 
-    /// The pass's last phase: close the lanes of the servers retired after they ended (#2213), apply what
-    /// the ingest stashed ([`LspCoordinator::apply_drained`]), and hand
+    /// The pass's last phase: close the lanes of the servers retired after they ended (#2213), settle the
+    /// clients whose end is known ([`LspCoordinator::settle_ends`], RFC-0046 R6a), apply what the ingest
+    /// stashed ([`LspCoordinator::apply_drained`]), and hand
     /// the pass's diagnostics to `sched`'s worker pool, mapped against `doc` (#2246); the loop stores them
     /// when it drains the completion queue ([`LspCoordinator::apply_diagnostics`]).
     pub(crate) fn end_pass(
@@ -348,11 +400,13 @@ impl LspCoordinator {
         files: &Files,
         doc: &DocumentSnapshot,
         mut pass: LspPass,
+        status: &mut Status,
         sched: &mut Scheduler,
     ) {
         for key in &pass.closing {
             sched.close_lsp(key);
         }
+        self.settle_ends(ws, &mut pass, status, sched);
         // 2b-ii: a server that answered `initialize` during this pass gets the edits made while it started,
         // now: after this pass the loop may block until the next key. Only a document already opened to it
         // (so trusted at `didOpen`) is synced; nothing is spawned here.
@@ -361,6 +415,9 @@ impl LspCoordinator {
             .iter_mut()
             .filter_map(|(k, c)| c.take_became_ready().then(|| k.clone()))
             .collect();
+        for key in &became {
+            self.note_ready(key, pass.now);
+        }
         if doc.kind() == ruse_core::BufferKind::Normal && doc.id() == pass.id {
             let ready = self
                 .lsp_docs
@@ -374,7 +431,7 @@ impl LspCoordinator {
         if !became.is_empty() {
             self.sync_moved(ws, files, Some(pass.id));
         }
-        let publishes = std::mem::take(&mut pass.drained.publishes);
+        let publishes = pass.drained.take_publishes();
         let discard = std::mem::take(&mut pass.drained.discard);
         self.submit_publishes(ws, publishes, discard, sched);
         let (revision, snapshot) = (doc.revision(), doc.bytes());
@@ -435,41 +492,45 @@ impl LspCoordinator {
         } else {
             None
         };
-        // Spawn the server once (track attempts so a missing binary is not retried each frame).
+        // Spawn the server once per the kind's state (RFC-0046 R7: a kind that failed is not retried each
+        // frame, one waiting out its backoff waits, a stopped one starts for a file loaded since).
         // Its reader and writer are the scheduler's lanes for it (RFC-0038 slice 2).
-        if !self.lsp.contains_key(key) && self.lsp_tried.insert(key.to_string()) {
-            // The working directory, and the spawning file's root when it differs (as nvim sends the root
-            // in `initialize`), so the first file needs no add.
-            let folders = (!self.root_switch).then(|| {
-                let mut folders = vec![Folder::new(self.cwd_canon.clone())];
-                if let Some(d) = &detected {
-                    let root = Folder::of(&d.root);
-                    if !folders.contains(&root) {
-                        crate::log::lsp_folder_added(key, d.group, root.path());
-                        folders.push(root);
-                    }
-                }
-                folders
-            });
-            #[cfg(test)]
-            let cmd = self.fake_server.as_ref().map_or(cmd, |script| {
-                let mut fake = std::process::Command::new("sh");
-                fake.args(["-c", &script.replace("{key}", key)]);
-                fake
-            });
-            self.spawn_server(key, cmd, folders, status, sched);
+        if !self.lsp.contains_key(key) && self.may_spawn(key, bf.load) {
+            let recovering = matches!(
+                self.supervised.get(key).map(|s| s.state),
+                Some(ServerState::Recovering { .. })
+            );
+            if recovering {
+                // A restart that came due with no document of the kind to start it with (R6b).
+                self.restart(key, status, sched);
+            } else {
+                // The kind's folders when it ran before (R6c); else the working directory, and the
+                // spawning file's root when it differs (as nvim sends the root in `initialize`), so the
+                // first file needs no add.
+                let folders = self.restart_folders(key).unwrap_or_else(|| {
+                    (!self.root_switch).then(|| {
+                        let mut folders = vec![Folder::new(self.cwd_canon.clone())];
+                        if let Some(d) = &detected {
+                            let root = Folder::of(&d.root);
+                            if !folders.contains(&root) {
+                                crate::log::lsp_folder_added(key, d.group, root.path());
+                                folders.push(root);
+                            }
+                        }
+                        folders
+                    })
+                });
+                self.spawn_server(key, cmd, folders, status, sched);
+            }
         }
         let client = self.lsp.get_mut(key)?;
-        // The server sees the file's view: without `'endofline'` the buffer's final newline is not part of
-        // it (nvim's `_buf_get_full_text`, RFC-0024 §3).
-        let eol = bf.fmt.final_newline;
         let opened = self
             .lsp_docs
             .get(&id)
             .filter(|d| d.server == key && d.client_gen == client.generation())
             .map(|d| d.uri.clone());
         if let Some(uri) = opened {
-            self.sync_doc(id, doc, eol);
+            self.sync_doc(id, doc, bf.fmt.final_newline);
             return Some(uri);
         }
         // RFC-0044 5b: a client that cannot answer is given nothing, and no text is built for it.
@@ -483,6 +544,25 @@ impl LspCoordinator {
                 crate::log::lsp_folder_added(key, d.group, d.root.path());
             }
         }
+        self.open_doc(ws, id, key, lang, bf, doc)
+    }
+
+    /// `didOpen` document `id` (its file `bf`, its text `doc`) to kind `key`'s client as language `lang`,
+    /// recording what was sent for that client instance (RFC-0044). The URI the server knows it by;
+    /// `None` when there is no client that answers.
+    pub(super) fn open_doc(
+        &mut self,
+        ws: &Workspace,
+        id: DocumentId,
+        key: &'static str,
+        lang: &'static str,
+        bf: &crate::app::dispatch::BufferFile,
+        doc: &DocumentSnapshot,
+    ) -> Option<String> {
+        let client = self.lsp.get_mut(key).filter(|c| c.answers())?;
+        // The server sees the file's view: without `'endofline'` the buffer's final newline is not part of
+        // it (nvim's `_buf_get_full_text`, RFC-0024 §3).
+        let eol = bf.fmt.final_newline;
         let uri = doc_uri(&bf.path);
         let cr = CrFlag::unknown();
         #[cfg(test)]
@@ -551,12 +631,13 @@ impl LspCoordinator {
         &mut self,
         ws: &Workspace,
         focus: (DocumentId, Option<&Path>),
+        now: Instant,
         status: &mut Status,
         drained: &mut Drained,
     ) {
         let mut clients = std::mem::take(&mut self.lsp);
         for (key, client) in clients.iter_mut() {
-            let polled = client.poll();
+            let polled = client.poll(now);
             self.ingest(ws, key, polled, focus, status, drained);
         }
         self.lsp = clients;
@@ -577,24 +658,24 @@ impl LspCoordinator {
         drained: &mut Drained,
     ) {
         let (focused, focused_path) = focus;
-        // A server that refused `initialize` never becomes ready: say so once (it answers it once, #773).
+        // A server that refused `initialize` never becomes ready: a crash (RFC-0046 R2 case 2), which
+        // `end_pass` settles and reports.
         if let Some(error) = polled.init_error {
             let rpc_code = error.get("code").and_then(Value::as_i64);
             let message = error.get("message").and_then(Value::as_str).unwrap_or("");
-            let code = crate::codes::LSP_REQUEST_FAILED;
-            crate::log::lsp_request_failed(key, "lsp.initialize", rpc_code, Some(code));
-            status.give_logged(Msg::coded(
-                Kind::Error,
-                format!("language server {key} failed to initialize: {message}"),
-                code,
-            ));
+            if !drained.ended.iter().any(|(k, _)| k == key) {
+                let message = message.to_string();
+                drained
+                    .ended
+                    .push((key.to_string(), Cause::InitError { rpc_code, message }));
+            }
         }
         // A publish is kept for every buffer open to a server whose file it names, focused or not (#778):
         // matched by DECODED path, as a server may re-encode the URI it was sent.
         for p in polled.diagnostics {
             let path = lsp::uri_to_path(&p.uri);
             if path.is_some() && path.as_deref() == focused_path {
-                drained.publishes.push((focused, p.params));
+                drained.publishes.push((key.to_string(), focused, p.params));
                 continue;
             }
             let docs = &self.lsp_docs;
@@ -611,9 +692,11 @@ impl LspCoordinator {
                 Some(ids) => {
                     let (last, rest) = ids.split_last().expect("a path maps to a buffer");
                     for id in rest {
-                        drained.publishes.push((*id, p.params.clone()));
+                        drained
+                            .publishes
+                            .push((key.to_string(), *id, p.params.clone()));
                     }
-                    drained.publishes.push((*last, p.params));
+                    drained.publishes.push((key.to_string(), *last, p.params));
                 }
                 None => drained.discard.push(p.params),
             }
@@ -705,23 +788,6 @@ impl LspCoordinator {
             (m, _) => format!("{label} failed: {m}"),
         };
         status.give_logged(Msg::coded(Kind::Error, text, code));
-    }
-
-    /// Tell the user once about each server that crashed (#773, RFC-0041 N10): `language server {key}
-    /// quit with exit code {code} and signal {signal}`, a warning with code `lsp.server_crashed` (its
-    /// `lsp.exited` log event carries the code). A clean exit or SIGTERM is not shown
-    /// (`lsp::client::is_crash`). The server is not restarted (#963).
-    pub(super) fn report_crashes(&mut self, status: &mut Status) {
-        for (key, client) in self.lsp.iter_mut() {
-            if let Some(exit) = client.take_crash() {
-                let (code, signal) = lsp::client::exit_parts(exit);
-                status.give_logged(Msg::coded(
-                    Kind::Warning,
-                    format!("language server {key} quit with exit code {code} and signal {signal}"),
-                    crate::codes::LSP_SERVER_CRASHED,
-                ));
-            }
-        }
     }
 
     /// Dispatch one response by the pending request it answers (removing it), through the freshness rule
@@ -896,15 +962,28 @@ impl LspCoordinator {
     /// `RUSE_LSP_ROOT=cwd` kill-switch), its reader and writer on lanes registered with `sched`. A server that
     /// cannot be started (most often: not installed) is reported, as a warning with code
     /// `lsp.spawn_failed` (#773, RFC-0041 N9); its `lsp.spawn_failed` event carries the code and stays the
-    /// one log record. The caller tries each key once a session (`lsp_tried`), so it is said once.
+    /// one log record, shown once a session per key (the N9 guard, RFC-0046 R2). The kind's state is set:
+    /// `Starting`, or `Failed { lsp.spawn_failed }`, which is never retried.
     pub(super) fn spawn_server(
         &mut self,
         key: &'static str,
-        mut cmd: std::process::Command,
+        cmd: std::process::Command,
         folders: Option<Vec<Folder>>,
         status: &mut Status,
         sched: &mut Scheduler,
     ) {
+        #[cfg(test)]
+        let cmd = self.fake_server.as_ref().map_or(cmd, |script| {
+            let mut fake = std::process::Command::new("sh");
+            fake.args(["-c", &script.replace("{key}", key)]);
+            fake
+        });
+        #[cfg(test)]
+        let cmd = self
+            .fake_program
+            .as_ref()
+            .map_or(cmd, std::process::Command::new);
+        let mut cmd = cmd;
         let program = Path::new(cmd.get_program())
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -920,16 +999,20 @@ impl LspCoordinator {
             pump.clone(),
         );
         let Some(c) = client else {
-            status.give_logged(Msg::coded(
-                Kind::Warning,
-                format!(
-                    "language server {key} failed to start: {program} is not installed, not on \
-                     PATH, or not executable"
-                ),
-                crate::codes::LSP_SPAWN_FAILED,
-            ));
+            self.note_spawn(key, false, &program);
+            if self.spawn_failure_shown.insert(key.to_string()) {
+                status.give_logged(Msg::coded(
+                    Kind::Warning,
+                    format!(
+                        "language server {key} failed to start: {program} is not installed, not on \
+                         PATH, or not executable"
+                    ),
+                    crate::codes::LSP_SPAWN_FAILED,
+                ));
+            }
             return;
         };
+        self.note_spawn(key, true, &program);
         sched.register_lsp(key, &pump);
         self.note_env(key, report, status);
         self.lsp.insert(key.to_string(), c);

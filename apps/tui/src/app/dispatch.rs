@@ -8,7 +8,7 @@ mod open;
 mod quit;
 mod save;
 
-pub(crate) use files::{BufferFile, Files, ReadOnly, E45};
+pub(crate) use files::{last_load, next_load, BufferFile, Files, ReadOnly, E45};
 pub(crate) use labels::{
     buffer_list_rows, enter_message, invalid_command_msg, match_count_message, regex_error_msg,
     substituted_message,

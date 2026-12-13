@@ -443,6 +443,9 @@ pub enum EmacsAction {
     /// `C-z` / `C-x C-z` `suspend-frame` (#988): on a terminal frame, `suspend-emacs` — stop to the shell
     /// until `fg`. Nothing is saved first.
     SuspendFrame,
+    /// `M-x eglot-reconnect` (Eglot's name, `eglot.el:1712`): restart the focused buffer's language server,
+    /// as `:lsp restart` does (RFC-0046 R8). The first of the `eglot-*` family (#2339).
+    EglotReconnect,
 }
 
 /// The `C-x` keys that run an [`EmacsAction`]: `(key, ctrl held, action)`.
@@ -468,6 +471,7 @@ pub fn emacs_action_by_name(name: &str) -> Option<EmacsAction> {
         "write-file" => EmacsAction::WriteFile,
         "find-sibling-file" => EmacsAction::FindSiblingFile,
         "suspend-frame" | "suspend-emacs" => EmacsAction::SuspendFrame,
+        "eglot-reconnect" => EmacsAction::EglotReconnect,
         _ => return None,
     })
 }

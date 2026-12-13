@@ -350,6 +350,10 @@ directory and has the kind's folder list re-added before its documents are reope
 blocks #963; #963's own comment about request-id collisions across a restart is #963's to solve (key
 `pending` by the client generation).
 
+*Amended by RFC-0046 (D-087, 2026-12-13):* a restarted server gets `initialize` with the old client's folder
+list copied in (no re-adds after start), then its documents reopened; RFC-0046 settles the old client before
+the restart, so no request id of it survives and none needs a generation key.
+
 ## Reference Invariants
 
 - **INV-TRUST-1:** no folder is announced above the innermost trusted root holding the file; no server starts

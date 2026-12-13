@@ -23,6 +23,23 @@ pub(crate) struct BufferFile {
     pub(crate) large: bool,
     /// Vim's `'swapfile'` (#619): the buffer keeps a recovery journal (ruse's swap file, RFC-0023).
     pub(crate) swapfile: bool,
+    /// When the file was last read into the buffer, as a stamp of [`next_load`]: a stopped language
+    /// server starts again for a file loaded after it stopped, as nvim's `FileType` autocmd does
+    /// (RFC-0046 R6c).
+    pub(crate) load: u64,
+}
+
+/// The session's count of files read into buffers (RFC-0046 R6c's load hook).
+static LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The stamp of a file read into a buffer now: every load path stamps its [`BufferFile::load`] with it.
+pub(crate) fn next_load() -> u64 {
+    LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+/// The stamp of the last load (0 before any).
+pub(crate) fn last_load() -> u64 {
+    LOADS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Neovim's message for a write to a `'readonly'` buffer without `!`.

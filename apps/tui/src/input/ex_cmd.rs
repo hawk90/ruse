@@ -50,6 +50,7 @@ const IMPLEMENTED: &[(&str, &str)] = &[
     ("edit", "edit"),
     ("enew", "enew"),
     ("ls", "ls"),
+    ("lsp", "lsp"),
     ("buffers", "buffers"),
     ("files", "files"),
     ("bnext", "bnext"),

@@ -409,11 +409,13 @@ Recorded deviations:
 Still to come for slice 4:
 - advertising `publishDiagnostics.versionSupport`;
 - dropping a publish whose `version` is behind, which replaces the `Behind` remap above (#2253; the
-  `initialize` capabilities belong with #1014);
-- moving the diagnostic anchors into their own `AnchorNs` when RFC-0040 slice 6 lands (#942). RFC-0039
-  and RFC-0040 order slice 4 after slice 6. This slice landed first, by the lead's decision: the change can
-  be reversed, and diagnostics that follow edits now serve the user. Until #942, the anchors sit in
-  namespace 0 with every other anchor.
+  `initialize` capabilities belong with #1014).
+
+The diagnostic anchors sit in their own namespace, `anchor_ns::DIAGNOSTICS` (RFC-0040 slice 6, #942, with
+#963): a full republish, a dropped set and a re-read clear the namespace in one call
+(`Document::clear_anchors`), a diagnostic whose text is deleted still releases its own two, and the store's
+anchors and the namespace's count are debug-asserted equal. RFC-0039 and RFC-0040 ordered slice 4 after
+slice 6; slice 4 landed first, by the lead's decision, with its anchors in namespace 0 until then.
 
 ## Determinism boundary (F-022)
 
@@ -485,30 +487,91 @@ not show an error) and `ServerCancelled` (-32802), as nvim hides them (`runtime/
 `error_code`; a shown message gives no second `message` event (`Status::give_logged`). A request the user
 did not make by itself (completion's re-requests, `completionItem/resolve`) shows nothing when it fails,
 and each such kind is logged the first time only (`quiet_failures`), so a failing server cannot flood the
-message line or the log. A server that answers `initialize` with an error never becomes ready; the user is
-told once, `language server <key> failed to initialize: <message>`, with the same code (retiring such a
-server is #2326). nvim shows an error reply as `<client>: <code>: <message>`
+message line or the log. A server that answers `initialize` with an error never becomes ready: it is a crash
+(RFC-0046 R2), retired and restarted as one, and the user is told for the first crash of a run only,
+`language server <key> failed to initialize: <message>`, with the same code. nvim shows an error reply as
+`<client>: <code>: <message>`
 (`runtime/lua/vim/lsp/handlers.lua`); ruse names the feature instead of the server and keeps the JSON-RPC
 code in the log.
 
 **A server that cannot start (#773, RFC-0041 N9).** A server whose program cannot be started (most often:
-not installed) is reported once a session per server key (`lsp_tried`): `language server <key> failed to
+not installed) is reported once a session per server key (`spawn_failure_shown`, the N9 guard: "shown for
+this key", not "a spawn was tried", RFC-0046 R2): `language server <key> failed to
 start: <program> is not installed, not on PATH, or not executable` (nvim's N9 wording; the program's name,
 never its path), a warning with code `lsp.spawn_failed`, which its `lsp.spawn_failed` event carries as
 `error_code`. As the servers are a built-in map, not a list the user configured, this is a warning, and a
 user without a language's server sees it once, the first time a file of that language is focused.
 
-**A crashed server (#773).** A server that exits on its own with a non-zero code, or by a signal other
-than `SIGTERM`, is reported once, when its exit is first seen: `language server <key> quit with exit code
-<n> and signal <s>`, a warning with code `lsp.server_crashed`, which the `lsp.exited` event carries as
-`error_code` and stays the one log record. That is nvim's rule (`runtime/lua/vim/lsp/client.lua`, RFC-0041
-N10): a clean exit or `SIGTERM` (someone stopped it on purpose) is logged only, and a request in flight to
-it still reports `… failed: language server exited`. The reader usually sees the server's EOF a moment
-before the exit can be seen, so after an EOF the loop's timer (`wake_ms`, `LspClient::exit_poll`) looks
-for the exit, 20 ms first and then as far off as the time since the EOF (about 8 looks), for up to the 2 s
-exit grace, once per server, and the report shows with no key typed. The server is not restarted
-(supervision with restart and backoff is #963); its features stay off for the session. A framing error
-(`lsp.frame_error`) is still logged only (#2326).
+**A crashed server (#773, RFC-0046).** A server that exits on its own with a non-zero code, or by a signal
+other than `SIGTERM`, is reported: `language server <key> quit with exit code <n> and signal <s>`, a warning
+with code `lsp.server_crashed`, which the `lsp.exited` event carries as `error_code` and stays the one log
+record. That is nvim's rule (`runtime/lua/vim/lsp/client.lua`, RFC-0041 N10): a clean exit or `SIGTERM`
+(someone stopped it on purpose) is logged only, and a request in flight to it still reports `… failed:
+language server exited`. A server whose stdout reached EOF and that did not exit within the 2 s exit grace
+is a crash too: `language server <key> closed its output and did not exit`, same code, and `lsp.exited`
+with `crashed = true` and no status. The reader usually sees the server's EOF a moment before the exit can
+be seen, so after an EOF the loop's timer (`wake_ms`, `LspClient::exit_poll`) looks for the exit, 20 ms
+first and then as far off as the time since the EOF (about 8 looks), the last at the end of the grace,
+once per server, and the report shows with no key typed. The clock is the pass's (`check_exit(now)`), so a
+test drives the grace without waiting.
+
+The end of a client is recorded only once its cause is known and everything it wrote is in its lane: its
+exit was seen and its reader reached EOF (or the exit grace ran out), or the grace ran out after the EOF
+with no exit. At the EOF alone the client is only retired, as #2213 does; dropping it then would end its
+process and lose the exit status. The coordinator, not `check_exit`, decides what is shown and writes the
+`lsp.exited` record. The pass's `end_pass` then settles the client (RFC-0046 R6a): it takes in what is left
+in the lane, fails the requests with one message and cancels their tasks, so no `pending`, `solicits` or
+`LspRequest` task entry of the server survives (debug-asserted; a new client's request ids start at 1
+against empty maps); it closes the server's lanes before any later pass registers a new client's under the
+same `LaneKey`; it drops the client, which ends and reaps its process group (a silent end is logged once,
+as `lsp.exited`, not again as `lsp.stopped`); and it clears the diagnostics of every document the kind may
+have published for (each of its `lsp_docs` entries, whichever client opened it, and the documents waiting
+to be reopened), with their conversions in flight on the pool and the publishes the pass stashed from it
+(nvim and Eglot clear them too). The edits the server asked for (`workspace/applyEdit`) that wait to be
+applied are dropped, so no reply reaches a new client under the old request id. It keeps the client's
+folder list and the documents that were open to it for the restart. `:lsp restart` retires a live client
+through the same steps (`retire_client`).
+
+**Supervision (RFC-0046, D-087).** Each kind has a state (`supervisor.rs`, after the stability design's
+§11.1): `Starting`, `Ready { since }`, `Recovering { attempt, due }`, `Stopped`, `Failed { code }`; it is
+also the spawn gate. A crash sets `Recovering` with a restart deadline from the backoff `[0, 1 s, 5 s,
+15 s]`, by the count of crashes in the run: the first restarts on the next pass, and the fifth crash fails
+the kind (`Failed { lsp.server_disabled }`, `language server <key> disabled after 5 crashes; :lsp restart
+<key> to retry`, a warning). The count decays by one per full 3 minutes the kind was `Ready` (only the
+current client's), applied when a crash is counted; a crash with the count at 0 starts a new run, and only
+the first crash of a run is shown (`lsp.server_crashed` or the `initialize` error); the later ones of the run
+are logged. The loop's timer (`wake_ms`) includes the next deadline, so no key is needed. `begin_pass`, before
+the focused buffer's sync, starts each kind whose deadline is due again (`lsp.restarted` with `attempt`,
+`delay_ms` and `manual`, once the spawn succeeded), when a document that was open to it still exists and passes the trust filter;
+otherwise the kind waits, due, for the next sync of a file of its kind. The new client gets `initialize`
+with the old client's folder list (RFC-0045's restart order), then `didOpen` with the current text of every
+document that was open to it, the focused one first and the rest by id; a later sync sends only what moved
+since. A request with no client says why from the state: `language server exited` (recovering), `language
+server stopped; :lsp restart <key>` (stopped), `language server disabled; :lsp restart <key>` (failed). A
+clean exit or `SIGTERM` sets `Stopped`, logged only: no focus or deadline starts it again, but a file of its
+kind read since it stopped (`:e`, `:e!`, a disk reload, an Emacs revert; `BufferFile::load`, stamped at each
+read) does, with the old folders; `Failed` is never started by a load. A program that cannot be started sets
+`Failed { lsp.spawn_failed }` (N9 shown once a session). `:checkhealth` has a `lsp server: <key>` row per kind
+with state: `starting`; `ready; crash count <n> (<m> this session)`; `recovering: attempt <a>, next start in
+<t>` or `recovering: attempt <a>, starting` (warn); `stopped: exited cleanly; :lsp restart <key>`; `failed:
+disabled after 5 crashes (lsp.server_disabled); :lsp restart <key>` or `failed: <program> is not installed,
+not on PATH, or not executable (lsp.spawn_failed)` (warn). The clock is the pass's, so tests drive the
+backoff and the decay without waiting. `:untrust` clears the states, the reopen lists and the command windows
+(`solicits`) with the servers, so nothing restarts while untrusted. A framing error (`lsp.frame_error`) is
+still logged only (#2326).
+
+**`:lsp restart [key]` (RFC-0046 R8).** `restart` is the one subcommand: `:lsp` alone is E471, and any other
+(nvim's `stop`, `enable` and `disable` among them, a follow-up) is `Invalid subcommand '<sub>'`, an error with
+code `lsp.bad_subcommand` (nvim v0.12.7's text). With a key it restarts that kind, with none the focused
+buffer's; untrusted, the untrusted notice. A key with no state this session is `No active clients named
+'<key>'`, and no key with no server for the focused buffer `No clients attached to current buffer`, both
+errors with code `lsp.no_client` (nvim's texts). Unlike nvim, a recovering, stopped or failed kind is
+accepted, as restarting it is the purpose. The count goes to 0; a live client is retired at once as the
+settle above does, its requests failing quietly (`language server restarted`, logged, not shown); a pending
+deadline is replaced; and the next pass starts the kind and reopens its documents (`lsp.restarted` with
+`attempt = 0`, `manual = true`). A spawn that fails shows N9 again. `:lsp ` completes `restart`, and `:lsp
+restart ` the kinds with state. The Emacs profile reaches it as `M-x eglot-reconnect` (Eglot's name) for the
+focused buffer's kind, the first of the `eglot-*` names (#2339).
 
 ## Slicing
 

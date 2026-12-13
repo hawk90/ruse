@@ -332,10 +332,11 @@ pub(crate) fn lsp_spawn_failed(server: &str, e: &io::Error) {
     );
 }
 
-/// `lsp.exited`: the language server `server` ended on its own while the editor ran. A crash (a signal or a
-/// non-zero status) is an `error`, a clean exit a `warn`; either way its features stop for the session.
-/// `shown` is the code of the report the user is given for it (`lsp.server_crashed`, RFC-0041 slice 2), in
-/// the field `error_code` (`code` is the exit status's): this event stays the one record of the failure.
+/// `lsp.exited`: the language server `server` (its key) ended on its own while the editor ran, written by
+/// the coordinator once the end is recorded (RFC-0046 R5). A crash (a signal or a non-zero status) is an
+/// `error`, a clean exit a `warn`. `shown` is the code of the report the user is given for it
+/// (`lsp.server_crashed`, RFC-0041 slice 2), in the field `error_code` (`code` is the exit status's): this
+/// event stays the one record of the failure.
 pub(crate) fn lsp_exited(
     server: &str,
     status: std::process::ExitStatus,
@@ -366,6 +367,22 @@ pub(crate) fn lsp_exited(
             error_code
         );
     }
+}
+
+/// `lsp.exited` for a language server `server` (its key) whose stdout reached EOF and that did not exit
+/// within the exit grace (RFC-0046 R2 case 3): `crashed = true` and no status. `shown` as for
+/// [`lsp_exited`].
+pub(crate) fn lsp_exited_silent(server: &str, shown: Option<ruse_core::ErrorCode>) {
+    let error_code = shown.map(ruse_core::ErrorCode::as_str);
+    tracing::error!(event = "lsp.exited", server, crashed = true, error_code);
+}
+
+/// `lsp.restarted`: the language server kind `server` was started again after its client ended (RFC-0046
+/// R5): `attempt` is the crash count of its run (1-4), 0 for a restart the user asked for (`manual`), and
+/// `delay_ms` the wait it served. An event, not an error code; nothing is shown.
+pub(crate) fn lsp_restarted(server: &str, attempt: u32, delay: std::time::Duration, manual: bool) {
+    let delay_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(event = "lsp.restarted", server, attempt, delay_ms, manual);
 }
 
 /// `lsp.request_failed`: a request of `kind` (its consumer name, `lsp.formatting`) to language server

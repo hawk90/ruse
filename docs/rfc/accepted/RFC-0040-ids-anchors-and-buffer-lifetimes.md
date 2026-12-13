@@ -781,7 +781,7 @@ lands before RFC-0038's slice 1 where possible, so its lanes are cancelled from 
 wipe path; slice 3 lands with RFC-0039's slice 6; RFC-0039's slice 4 (diagnostics as anchors, v0.2.14) lands
 after slices 1 and 6 here, so diagnostics are born in their own namespace rather than migrated.
 *As landed:* RFC-0039's slice 4 (#778) landed before slice 6, an inversion by the lead's decision; its anchors
-sit in namespace 0 until the #963 work moves them into the diagnostics namespace slice 6 allocated (#942).
+sat in namespace 0 until the #963 work moved them into the diagnostics namespace slice 6 allocated (#942).
 
 ## Texts amended
 
