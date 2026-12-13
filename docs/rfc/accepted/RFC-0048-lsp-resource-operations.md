@@ -542,7 +542,7 @@ All six decided by the maintainer at acceptance (2026-12-13), each as recommende
 
 1. **`failureHandling` and text-only edits: decided, unadvertised.** Text-only edits keep today's per-entry skip
    (#1937). Unifying every edit under the preflight and advertising `abort` is its own decision: a follow-up
-   issue in v0.2.16 (filed by the lead).
+   issue in v0.2.16 (#2418).
 2. **Prompt for create and rename: decided, none** (nvim); only a delete or an overwrite asks (R6).
 3. **`DIR_DELETE_CAP`: decided, 10 000 entries,** refused above; an unmeasured default with a re-evaluation
    trigger (§ Re-evaluation conditions).
@@ -553,7 +553,7 @@ All six decided by the maintainer at acceptance (2026-12-13), each as recommende
 
 ### Follow-ups
 
-- v0.2.16: judge unifying text-only edits under the whole-edit preflight and advertising `failureHandling:
+- #2418 (v0.2.16): judge unifying text-only edits under the whole-edit preflight and advertising `failureHandling:
   abort` (Q1).
 
 ## D-record draft
