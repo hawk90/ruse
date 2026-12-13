@@ -53,7 +53,9 @@ const CONSUMER: &str = "lsp.diagnostics";
 
 /// How much remapping one drain may do on the loop, in [`Converted::remap_cost`] bytes (#2253): ~1 ms by
 /// the `lsp_dispatch` bench (~0.91 ns per line byte, 2026-12-13 at load average 27-42; PROVISIONAL, #2346),
-/// within RFC-0038's ~2 ms per slice.
+/// within RFC-0038's ~2 ms per slice. The estimate charges a position's line, not the decode up to its
+/// character, so positions at line ends cost up to ~1.35 times it: ~1.4 ms at worst. The rest of the
+/// stored set (anchoring) is not measured.
 const LOOP_REMAP_BYTES: usize = 1 << 20;
 
 /// What a conversion job starts from: a publish's raw params, or a conversion to map again.

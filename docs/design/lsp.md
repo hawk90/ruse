@@ -364,7 +364,8 @@ within a budget per drain that every buffer in the drain shares: `LOOP_REMAP_BYT
 `Converted::remap_cost`. That cost is the bytes of each position's line plus 8 per position. The
 `lsp_dispatch` bench (2026-12-13, load average 27-42; PROVISIONAL, #2346) measures it:
 - `remap/16_diags_on_1mib_line`: 30.6 ms for 32 MiB of lines, ~0.91 ns per byte, so the budget is
-  about 1 ms;
+  about 1 ms, up to ~1.4 ms when positions sit at line ends (the cost charges a position's line, not the
+  decode up to its character);
 - `remap/100k_diags_on_short_lines`: 1.67 ms, ~8.4 ns per position;
 - `remap/10k_diags_on_10k_lines`: 0.61 ms, at a cost of ~0.94 MiB, within the budget.
 
