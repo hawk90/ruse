@@ -217,7 +217,7 @@ the **on-disk format** each kind takes, so a fixture author has one shape to fol
 | Differential parity | L3 | `tests/parity/<profile>/fixtures/corpus.yaml` | Declarative YAML fixture (§1.3), optional stock-editor oracle |
 | Plugin-compat | L3 | `tests/plugin-compat/<api>-<fixture>/` *(planned; no plugin API yet, F-016)* | WASM built with a **previous** SDK + expectation manifest |
 | Protocol fixtures | L3 | `tests/protocol-fixtures/<version>/`, `.../malformed/` *(planned)*; today the LSP frame decoder is fuzzed (`fuzz/fuzz_targets/lsp_frames.rs`) | Versioned golden payloads + malformed/unknown-variant cases |
-| Platform matrix | L4 | `tests/terminal-matrix/` (goldens only); `tests/remote-scenarios/` *(planned)*; today the `apps/tui/tests/pty_*.rs` PTY tests and `agent_client.rs` / `agent_ssh.rs` | Scenario scripts run under each PTY/host driver |
+| Platform matrix | L4 | `tests/terminal-matrix/` (goldens only); `tests/remote-scenarios/` *(planned)*; today the `apps/tui/tests/pty_*.rs` PTY tests and `agent_client.rs` / `agent_ssh.rs` / `agent_mock_ssh.rs` (a mock `ssh` on `PATH`) | Scenario scripts run under each PTY/host driver |
 | TUI golden / visual-regression | L4 (subset L3) | `tests/terminal-matrix/golden/`, checked by `apps/tui/tests/render_goldens.rs` | Cell-grid snapshot (§1.7) |
 | Fault-injection | nightly | `tests/fault-injection/` *(planned)*; today `apps/tui/tests/fs_faults.rs`, `journal_torn_write.rs`, `resource_bounds.rs` | Scenario + injected fault + expected graceful outcome |
 | End-to-end / dogfood | L5 | `tests/e2e/` *(planned)*; today `apps/tui/tests/pty_e2e.rs`, `scenarios.rs` and the other `pty_*.rs` | Launch→edit→save→restart→recover scripts |
