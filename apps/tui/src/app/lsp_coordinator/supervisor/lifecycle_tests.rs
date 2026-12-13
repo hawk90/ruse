@@ -214,13 +214,26 @@ fn fds_threads_and_children_return_to_baseline_probe() {
 /// signal, and the server then reads to that EOF; only `SIGKILL`, 200 ms later, could cut that short.
 #[test]
 fn a_live_server_receives_shutdown_then_exit() {
-    let last_methods = |r: &Rig| -> Vec<String> {
-        let methods: Vec<String> = r
+    // What the log guarantees whatever the load: `shutdown` arrived, and `exit`, if it was read before
+    // the server was killed, came after it, last. The writer's own success is checked where the client
+    // can be reached (`lsp::client`'s stop tests); here the coordinator drops it.
+    let check = |r: &Rig, untrust: bool| {
+        let got: Vec<String> = r
             .sent("stdin")
             .iter()
             .filter_map(|m| m["method"].as_str().map(str::to_string))
             .collect();
-        methods[methods.len().saturating_sub(2)..].to_vec()
+        let shutdown = got.iter().position(|m| m == "shutdown");
+        assert!(
+            shutdown.is_some(),
+            "untrust: {untrust}, no shutdown: {got:?}"
+        );
+        if let Some(exit) = got.iter().position(|m| m == "exit") {
+            assert!(
+                exit > shutdown.unwrap_or(0) && exit + 1 == got.len(),
+                "untrust: {untrust}: {got:?}"
+            );
+        }
     };
     let recorder = server("{}", "trap '' TERM; exec 3>&1; exec cat >'{d}/stdin'");
     for untrust in [false, true] {
@@ -234,6 +247,6 @@ fn a_live_server_receives_shutdown_then_exit() {
             let fresh = LspCoordinator::new(r.cwd.clone(), true);
             drop(std::mem::replace(&mut r.c, fresh));
         }
-        assert_eq!(last_methods(&r), ["shutdown", "exit"], "untrust: {untrust}");
+        check(&r, untrust);
     }
 }

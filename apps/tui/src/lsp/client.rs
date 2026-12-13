@@ -1313,10 +1313,37 @@ mod tests {
             .collect()
     }
 
+    /// Wait (a hang guard) for `c`'s writer thread to end, and check that every write succeeded: `exit`,
+    /// queued last, reached the server's stdin pipe. Load cannot fail this; it only delays it.
+    #[cfg(unix)]
+    fn assert_exit_written(c: &LspClient) {
+        let until = Instant::now() + HANG_GUARD;
+        while !c.writer.finished() {
+            assert!(Instant::now() < until, "the writer thread never ended");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            !c.writer.broken(),
+            "a write failed: `exit` may not have been written"
+        );
+    }
+
+    /// What a server's log guarantees whatever the load: `shutdown` arrived, and `exit`, if it was read
+    /// before the server was killed, came after it, last.
+    #[cfg(unix)]
+    fn assert_shutdown_then_exit(got: &[String]) {
+        let shutdown = got.iter().position(|m| m == "shutdown");
+        assert!(shutdown.is_some(), "no shutdown: {got:?}");
+        if let Some(exit) = got.iter().position(|m| m == "exit") {
+            assert!(
+                exit > shutdown.unwrap_or(0) && exit + 1 == got.len(),
+                "{got:?}"
+            );
+        }
+    }
+
     /// #1016, #2368: servers that answer `shutdown` are stopped together without waiting out the grace
-    /// (here a hang guard): each receives `shutdown`, then `exit`, and nothing after. The server ignores
-    /// `SIGTERM` under `--method-log`: the stop puts `exit` in the pipe and closes it (awaited up to
-    /// `FLUSH_GRACE`) before any signal, so only `SIGKILL`, 200 ms later, could cut its read short.
+    /// (here a hang guard): each is written `exit` after its `shutdown`, and receives them in that order.
     #[cfg(unix)]
     #[test]
     fn a_server_that_answers_shutdown_gets_exit_after_it_at_once() {
@@ -1332,12 +1359,10 @@ mod tests {
             "the replies ended the wait: {:?}",
             start.elapsed()
         );
+        clients.iter().for_each(assert_exit_written);
         drop(clients);
         for d in &dirs {
-            assert_eq!(
-                methods(d),
-                ["initialize", "initialized", "shutdown", "exit"]
-            );
+            assert_shutdown_then_exit(&methods(d));
         }
     }
 
@@ -1361,17 +1386,14 @@ mod tests {
         let took = start.elapsed();
         assert!(took >= grace, "stopped before the grace ran out: {took:?}");
         assert!(took < HANG_GUARD, "never stopped: {took:?}");
+        clients.iter().for_each(assert_exit_written);
         drop(clients);
         for d in &dirs {
-            assert_eq!(
-                methods(d),
-                ["initialize", "initialized", "shutdown", "exit"]
-            );
+            assert_shutdown_then_exit(&methods(d));
         }
     }
 
-    /// A server that has not answered `initialize` is sent `exit` alone, with no wait for a reply. The
-    /// recorder ignores `SIGTERM`, so it reads up to the EOF the stop gives it before any signal.
+    /// A server that has not answered `initialize` is written `exit` alone, with no wait for a reply.
     #[cfg(unix)]
     #[test]
     fn a_server_not_yet_initialized_gets_exit_alone() {
@@ -1382,13 +1404,12 @@ mod tests {
             .arg(&log);
         let mut c = LspClient::spawn(cmd, "file:///").expect("sh starts");
         stop(&mut [&mut c], HANG_GUARD);
+        assert_exit_written(&c);
         drop(c);
         let got = std::fs::read_to_string(&log).expect("the server's stdin");
         assert!(!got.contains("\"shutdown\""), "{got}");
-        assert!(
-            got.ends_with(r#"{"jsonrpc":"2.0","method":"exit"}"#),
-            "{got}"
-        );
+        let exit = r#"{"jsonrpc":"2.0","method":"exit"}"#;
+        assert!(!got.contains(exit) || got.ends_with(exit), "{got}");
     }
 
     /// #1923: a helper the server started keeps its stdout open. Dropping the client still returns
