@@ -357,16 +357,23 @@ of its kind supersedes it (`LspKind::supersedes`: completion, `completionItem/re
 the completion menu it was for closes (dismissed, Insert mode left, another buffer focused), when it passes
 its deadline (#2010), or when its buffer is wiped: its task is cancelled, its pending entry dropped, and the
 server sent `$/cancelRequest` with its id while it can still take it (not one that ended or a degraded
-client). Its reply, a result or a `RequestCancelled` (-32800) error, then finds nothing pending and is
-dropped unseen, before the freshness rule, as nvim's RPC layer drops a cancelled request's reply
-(`runtime/lua/vim/lsp/rpc.lua`). Format, rename, references, code actions and commands are never superseded.
+client; that send can be the one that fills the 32 MiB write queue, and the client then degrades as for any
+other send, #1930). Its reply, a result or a `RequestCancelled` (-32800) error, then finds nothing pending
+and is dropped unseen, before the freshness rule. "Of its kind" spans every server and document; a future
+fan-out of one request to several servers must cancel per batch. A wipe leaves a command
+(`workspace/executeCommand`) alone: it acts on the workspace, and its window (#2249) does not hang on one
+buffer. Format, rename, references, code actions and commands are never superseded.
 A `RequestCancelled`, `ContentModified` or `ServerCancelled` error for a request still pending is logged and
-never shown (below). **Divergence from nvim v0.13.0:** nvim cancels a superseded completion
+never shown (below). **Divergences from nvim v0.13.0:** nvim's RPC layer drops only the
+`RequestCancelled` acknowledgement (`runtime/lua/vim/lsp/rpc.lua:539-550`); `Client:cancel_request`
+(`client.lua:909-911`) keeps the callback, so a result to a cancelled request still reaches nvim's handler,
+whose own context check ignores it. ruse drops both, as nothing is pending. nvim cancels a superseded completion
 (`lsp/completion.lua` `Context:cancel_pending`) and resolve, but not a superseded hover or goto, whose
 replies it shows in turn; ruse cancels those too (`scheduler.md` §4, `LatestWins`), so a slow first hover
 no longer flashes before the second. nvim sends no cancel when a buffer is wiped; ruse does, as the task
-record's owner is gone. Not built yet: a `didChange` debounce (nvim: 150 ms,
-`flags.debounce_text_changes`), whose interval RFC-0038 leaves open under #1021.
+record's owner is gone. Not built: a `didChange` debounce (nvim: 150 ms, `flags.debounce_text_changes`),
+the completion re-request only for an `isIncomplete` list, and the other kinds' deadlines; they moved to
+#2362 (v0.2.15), to be measured first.
 `:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.
 

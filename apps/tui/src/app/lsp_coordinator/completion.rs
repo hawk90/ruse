@@ -106,6 +106,7 @@ impl LspCoordinator {
         snapshot: &[u8],
         insert_doc: Option<DocumentId>,
     ) {
+        // Defensive: a superseded or dismissed completion was cancelled and forgotten (#1021).
         if Some(rid) != self.completion_req {
             self.drop_reply(LspKind::Completion, fresh, "superseded");
             return; // stale: a newer request is in flight
@@ -164,6 +165,7 @@ impl LspCoordinator {
         idx: usize,
         result: &Value,
     ) {
+        // Defensive: a superseded or dismissed resolve was cancelled and forgotten (#1021).
         if Some(rid) != self.resolve_req {
             self.drop_reply(LspKind::Resolve(idx), fresh, "superseded");
             return; // stale: superseded

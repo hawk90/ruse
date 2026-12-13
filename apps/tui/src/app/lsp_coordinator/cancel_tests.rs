@@ -214,3 +214,121 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
     // What the wipe sends after its cancels (`didClose`) is not this test's.
     assert_eq!(read[..want.len()], want[..], "{read:?}");
 }
+
+/// A goto superseded by a goto and a resolve superseded by a resolve are each sent `$/cancelRequest`
+/// before the request that replaced them; `<Esc>` on the menu cancels the resolve still in flight; a wipe
+/// cancels the buffer's goto but leaves a command alone (it acts on the workspace, #2249).
+#[test]
+fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
+    let dir = crate::TestDir::new("lsp-1021-goto-resolve");
+    let log = dir.join("in.log");
+    let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
+    let doc = ws.focused_buffer();
+    let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+    let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+    // fd 3 keeps the server's stdout open once `cat` records its input, so it has not ended.
+    let script = format!("exec 3>&1; exec cat >'{}'", log.display());
+    let rev = ws.focused().doc.revision();
+    fake_server(&mut c, &mut sched, &script, doc, rev);
+    let goto = LspKind::Goto {
+        view: ws.focused_view(),
+        cursor: ws.focused().view.cursor(),
+    };
+    let resolve = |c: &mut LspCoordinator, idx| {
+        c.send_at(
+            KEY,
+            "completionItem/resolve",
+            json!({}),
+            LspKind::Resolve(idx),
+            doc,
+            rev,
+        )
+    };
+    let pending = |c: &LspCoordinator| {
+        let mut ids: Vec<i64> = c.pending.keys().map(|(_, rid)| *rid).collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(
+        c.send(KEY, "textDocument/definition", json!({}), goto, doc),
+        Some(2)
+    );
+    assert_eq!(
+        c.send(KEY, "textDocument/definition", json!({}), goto, doc),
+        Some(3)
+    );
+    assert_eq!(resolve(&mut c, 0), Some(4));
+    assert_eq!(resolve(&mut c, 1), Some(5));
+    assert_eq!(pending(&c), [3, 5], "2 and 4 were superseded");
+    let command = c.send(
+        KEY,
+        "workspace/executeCommand",
+        json!({}),
+        LspKind::ExecuteCommand,
+        doc,
+    );
+    assert_eq!(command, Some(6));
+
+    // `<Esc>` on the open menu dismisses it and cancels resolve 5.
+    c.completion = Some(super::CompletionMenu {
+        items: Vec::new(),
+        selected: 0,
+        top: std::cell::Cell::new(0),
+    });
+    c.resolve_req = Some(5);
+    let (mut recorded, mut status) = (Vec::new(), Status::default());
+    let esc = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc);
+    assert!(
+        c.on_completion_key(esc, &mut ws, &mut status, &mut |ws, ex| {
+            crate::app::dispatch::run_ex(ex, ws, &mut recorded)
+        })
+    );
+    assert!(c.completion.is_none() && c.resolve_req.is_none());
+    assert_eq!(pending(&c), [3, 6]);
+
+    // The wipe cancels goto 3, not command 6.
+    c.forget_buffer(doc);
+    assert_eq!(pending(&c), [6]);
+    assert_eq!(c.tasks().ended(), (0, 4), "2, 4, 5 and 3 cancelled");
+    assert_eq!(c.tasks().running().count(), 1, "the command's task stays");
+    // A last request: the writer keeps order, so a cancel of 6 would be read before it.
+    let refs = c.send(
+        KEY,
+        "textDocument/references",
+        json!({}),
+        LspKind::References,
+        doc,
+    );
+    assert_eq!(refs, Some(7));
+
+    let want: Vec<(String, i64)> = [
+        ("initialize", 1),
+        ("textDocument/definition", 2),
+        ("$/cancelRequest", 2),
+        ("textDocument/definition", 3),
+        ("completionItem/resolve", 4),
+        ("$/cancelRequest", 4),
+        ("completionItem/resolve", 5),
+        ("workspace/executeCommand", 6),
+        ("$/cancelRequest", 5),
+        ("$/cancelRequest", 3),
+        ("textDocument/references", 7),
+    ]
+    .into_iter()
+    .map(|(m, id)| (m.to_string(), id))
+    .collect();
+    let last = ("textDocument/references".to_string(), 7);
+    let begun = Instant::now();
+    let read = loop {
+        let read = trail(&sent(&log));
+        if read.contains(&last) {
+            break read;
+        }
+        assert!(
+            begun.elapsed() < HANG_GUARD,
+            "the server never read: {read:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(read, want);
+}

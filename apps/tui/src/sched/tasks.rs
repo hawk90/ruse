@@ -120,6 +120,21 @@ impl Tasks {
         self.cancel_where(|r| r.doc == doc, "owner_gone")
     }
 
+    /// [`Tasks::cancel_doc`], keeping the LSP requests `keep` selects by server and request id (a
+    /// `workspace/executeCommand`, which acts on the workspace, outlives the buffer it was run from,
+    /// #1021). How many went.
+    pub(crate) fn cancel_doc_but(
+        &mut self,
+        doc: DocumentId,
+        keep: impl Fn(&str, i64) -> bool,
+    ) -> usize {
+        let to = |r: &TaskRecord| {
+            r.doc == doc
+                && !matches!(&r.kind, TaskKind::LspRequest { server, request, .. } if keep(server, *request))
+        };
+        self.cancel_where(to, "owner_gone")
+    }
+
     /// Language server `server` can no longer answer (#2213, #2248: it ended, or its client degraded):
     /// trip the token of every request task to it and end them (logged as `sched.task.cancelled`, reason
     /// `server_gone`). How many went.
