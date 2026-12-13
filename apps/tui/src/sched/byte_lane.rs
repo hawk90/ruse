@@ -60,6 +60,11 @@ pub(crate) fn byte_lane<T>(bound: usize, pump: Pump) -> (LaneTx<T>, LaneRx<T>) {
 }
 
 impl<T> LaneTx<T> {
+    /// The lane's pump: the handle its producer thread is started with ([`Pump::spawn`]).
+    pub(crate) fn pump(&self) -> &Pump {
+        &self.pump
+    }
+
     /// Queue `item`, which stands for `bytes` bytes, then wake the loop. Waits while the lane is not empty
     /// and `item` would take it past its bound (`NeverDrop`); `Err` once the loop's half is gone or the
     /// lane's token tripped.

@@ -6,7 +6,7 @@
 use std::io::{self, BufRead, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 
 use serde_json::Value;
 
@@ -113,7 +113,8 @@ pub(crate) fn spawn_reader<R: BufRead + Send + 'static>(
     tx: LaneTx<Value>,
     eof: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
-    thread::spawn(move || {
+    let pump = tx.pump().clone();
+    pump.spawn("lsp-reader", move || {
         forward_frames(r, &tx);
         eof.store(true, Ordering::Release);
         tx.wake();

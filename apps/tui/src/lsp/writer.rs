@@ -16,12 +16,12 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread;
 
 use ruse_core::DocumentSnapshot;
 use serde_json::{json, Value};
 
 use super::sync::{has_lone_cr, view, CrFlag, Offer};
+use crate::sched::Pump;
 
 /// The queue's bound: bytes of framed messages waiting for the server to read them. A message that would
 /// take the queue past it is refused, unless the queue is empty, so one message of any size (a `didOpen` of a
@@ -222,21 +222,26 @@ impl Outgoing {
 /// The handle the client keeps: queues frames for the writer thread. Dropping it closes the queue; the
 /// thread is never joined, so a write blocked on a server that does not read cannot hold anything up (it
 /// fails once the server is killed).
+///
+/// The thread does not stop on its egress lane's cancel: `close_lsp` trips it before the client drops,
+/// and the drop's `shutdown`/`exit` must still reach a live server (trust revoked, a supervised restart;
+/// #2361).
 pub(crate) struct Writer {
     out: Arc<Outgoing>,
     limit: usize,
 }
 
 impl Writer {
-    /// Start the writer thread for `w` (the server's stdin) with the default bound.
-    pub(crate) fn spawn<W: Write + Send + 'static>(w: W) -> Writer {
-        Self::with_limit(w, WRITE_QUEUE_BYTES)
+    /// Start the writer thread for `w` (the server's stdin) on the egress lane's `pump`, with the default
+    /// bound.
+    pub(crate) fn spawn<W: Write + Send + 'static>(w: W, pump: &Pump) -> Writer {
+        Self::with_limit(w, WRITE_QUEUE_BYTES, pump)
     }
 
-    fn with_limit<W: Write + Send + 'static>(mut w: W, limit: usize) -> Writer {
+    fn with_limit<W: Write + Send + 'static>(mut w: W, limit: usize, pump: &Pump) -> Writer {
         let out = Arc::new(Outgoing::default());
         let shared = Arc::clone(&out);
-        thread::spawn(move || {
+        pump.spawn("lsp-writer", move || {
             while let Some(body) = next_body(&shared) {
                 let frame = match body {
                     Body::Frame(f) => f,
