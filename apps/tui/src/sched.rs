@@ -212,8 +212,9 @@ impl Pump {
 
     /// Start this lane's pump thread, named `name`: the blocking loop that feeds the lane from an fd or
     /// drains it into one (a language server's `lsp-reader` and `lsp-writer`). Only a lane handle the
-    /// scheduler minted ([`Scheduler::pump`], or [`Pump::detached`] in tests) can start one, so every
-    /// session thread starts under `sched/` (INV-SCHED-1, #2204, #2221). The thread runs on the default
+    /// scheduler minted ([`Scheduler::pump`], or [`Pump::detached`] in tests) can start one, so a lane's
+    /// pump thread starts only through its `Pump` (INV-SCHED-1, #2204, #2221; the PTY threads still start in
+    /// `pty.rs`, allowlisted). The thread runs on the default
     /// stack; a panic in `f` ends only it, surfacing through the returned handle to whoever joins it, and a
     /// caller that never joins drops the handle and the thread runs detached. Panics if the thread cannot
     /// be started, as `std::thread::spawn` does.

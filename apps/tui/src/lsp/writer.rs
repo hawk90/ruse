@@ -222,6 +222,10 @@ impl Outgoing {
 /// The handle the client keeps: queues frames for the writer thread. Dropping it closes the queue; the
 /// thread is never joined, so a write blocked on a server that does not read cannot hold anything up (it
 /// fails once the server is killed).
+///
+/// The thread does not stop on its egress lane's cancel: `close_lsp` trips it before the client drops,
+/// and the drop's `shutdown`/`exit` must still reach a live server (trust revoked, a supervised restart;
+/// #2361).
 pub(crate) struct Writer {
     out: Arc<Outgoing>,
     limit: usize,
