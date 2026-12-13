@@ -1,0 +1,108 @@
+//! The windows of the commands the user ran (`workspace/executeCommand`, #1937, #2249): a server
+//! `workspace/applyEdit` is accepted only as the answer to one, judged against the document versions the
+//! server had when the command was sent (#2256), and stashed until it is applied after render.
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use super::LspCoordinator;
+use crate::lsp::{self, LspClient};
+
+/// A stashed server `workspace/applyEdit`.
+pub(super) struct ServerEdit {
+    /// The server it came from (its reply goes back there).
+    pub(super) key: String,
+    pub(super) reply_id: lsp::Opaque,
+    pub(super) edit: Vec<lsp::protocol::FileEdit>,
+    /// The versions of its documents the server had when the command it answers was sent: `Some` when a
+    /// command the user ran had its window open on that server when the edit arrived (#1937, #2249).
+    /// An unsolicited edit (`None`) is declined; a solicited one's entries that name no version are
+    /// judged by these, each by its own file (D-080 `Exact`, #2256).
+    pub(super) sent: Option<SentVersions>,
+}
+
+/// The documents open to a server when a command was sent to it (#2256): per document, the path its URI
+/// decodes to and the version last sent, the text the server computed the command's edit against.
+pub(super) type SentVersions = Vec<(PathBuf, i64)>;
+
+/// A command the user ran (`workspace/executeCommand`), as the window in which a server
+/// `workspace/applyEdit` answers it (#1937). Opened when the command is sent, it outlives the pass and
+/// the command's reply (#2249): a server may send the edit after its reply, and the ingest budget may
+/// split the two across passes. It closes after the poll in which its reply came and an edit was taken
+/// in, after an error reply (a failed command solicits nothing more), when its server is retired, at the
+/// first pass start after its reply that finds its server's lane empty (`expire`), or, never replied, at
+/// the command's deadline (#2010).
+pub(super) struct Solicit {
+    /// The versions the server had when the command was sent.
+    pub(super) sent: SentVersions,
+    /// The order it was sent in (`solicit_edit`).
+    pub(super) seq: u64,
+    pub(super) deadline: Option<Instant>,
+    /// Its reply (a result) was taken in.
+    pub(super) replied: bool,
+    /// Its reply was an error: it closes after this poll.
+    pub(super) failed: bool,
+    /// An edit was taken in as its answer.
+    pub(super) edited: bool,
+}
+
+impl LspCoordinator {
+    /// Open the window of command `rid` sent to server `key` (#2249), recording the version of each
+    /// document open to that client instance (#2256).
+    pub(super) fn open_solicit(
+        &mut self,
+        key: &str,
+        rid: i64,
+        seq: u64,
+        deadline: Option<Instant>,
+    ) {
+        let generation = self.lsp.get(key).map(LspClient::generation);
+        let sent = self
+            .lsp_docs
+            .values()
+            .filter(|d| d.server == key && generation.is_none_or(|g| g == d.client_gen))
+            .filter_map(|d| Some((lsp::uri_to_path(&d.uri)?, d.version)))
+            .collect();
+        let solicit = Solicit {
+            sent,
+            seq,
+            deadline,
+            replied: false,
+            failed: false,
+            edited: false,
+        };
+        self.solicits.insert((key.to_string(), rid), solicit);
+    }
+
+    /// Command `rid` of server `key` was answered: a result marks its window replied, an error fails it
+    /// (both close it at the end of the poll that took them in when they are due, `close_solicits`).
+    pub(super) fn note_command_reply(&mut self, key: &str, rid: i64, failed: bool) {
+        if let Some(s) = self.solicits.get_mut(&(key.to_string(), rid)) {
+            s.replied = true;
+            s.failed |= failed;
+        }
+    }
+
+    /// The command a server `workspace/applyEdit` from `key` answers, marked as answered, and the versions
+    /// it was sent against; `None` when no window is open (the edit is unsolicited). The oldest command
+    /// not yet replied to, as servers send a command's edit before its reply; else the oldest replied to
+    /// without an edit yet (an edit sent after its reply, #2249).
+    pub(super) fn solicit_edit(&mut self, key: &str) -> Option<SentVersions> {
+        let s = self
+            .solicits
+            .iter_mut()
+            .filter(|((k, _), _)| k == key)
+            .min_by_key(|(_, s)| (s.replied, s.seq))
+            .map(|(_, s)| s)?;
+        s.edited = true;
+        Some(s.sent.clone())
+    }
+
+    /// Close server `key`'s windows that are done after a poll: a failed command, and a command whose
+    /// reply came and whose edit was taken in (#2249). A command replied without an edit yet stays open
+    /// for one that follows its reply, until the next pass start that finds the lane empty (`expire`).
+    pub(super) fn close_solicits(&mut self, key: &str) {
+        self.solicits
+            .retain(|(k, _), s| k != key || !(s.failed || s.replied && s.edited));
+    }
+}
