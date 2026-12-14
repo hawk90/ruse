@@ -1075,7 +1075,9 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     with its menu open, but nvim accepts with `<C-y>`, not `<Tab>`.
   - **Gravity.** On each jump the anchors are made again with nvim's `Session:set_gravity` biases: every
     occurrence of the current number (the tabstop and its mirrors) grows from both ends; another tabstop's
-    edge where an occurrence starts keeps its place; any other edge keeps its place up to the current
+    edge where an occurrence starts keeps its place, unless the tabstop comes after an empty occurrence
+    there, when it moves past the text typed or copied into it (#2442: `${1}${2:x}` with `a<Tab>q` is `aq`,
+    as in nvim, and a tabstop enclosing the empty one keeps the text); any other edge keeps its place up to the current
     tabstop's start and moves after it (an edge where an occurrence ends lies past that start, since the
     current tabstop is the earliest occurrence, so it moves with the text). So text
     typed at a tabstop's edge, or copied into a mirror, never widens a neighbour (nvim: `${1:foo} ${2:x}$1`

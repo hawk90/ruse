@@ -11,7 +11,8 @@
 //! its extmarks: every occurrence of the current number (the tabstop and its mirrors) grows from both ends
 //! (start [`Bias::Before`], end [`Bias::After`]), so typed text stays in it and a mirror's new text fills
 //! it. Another tabstop's edge where an occurrence starts keeps its place (`Before`), so it never takes a
-//! copy's text; any other edge keeps its place up to the current tabstop's start and moves after it (an
+//! copy's text, unless it comes after an empty occurrence there (`${1}${2:x}`): it then moves past the
+//! text typed or copied into it (#2442), and an enclosing tabstop's edge stays; any other edge keeps its place up to the current tabstop's start and moves after it (an
 //! edge where an occurrence ends is after the current tabstop's start, the earliest occurrence's, so it
 //! moves with the text). The snippet's own range
 //! grows at both ends, as nvim's session extmark does.
@@ -246,13 +247,21 @@ impl SnippetSession {
         // occurrence, so an edge at an occurrence's end is after its start and moves anyway.
         // Sorted: each edge looks itself up by binary search, so a jump costs O(T log M) for T tabstops and
         // M occurrences, however many of each.
-        let mut starts: Vec<usize> = self
+        let group: Vec<Live> = self
             .live(doc)
-            .iter()
+            .into_iter()
             .filter(|l| l.i == dest.i || self.mirrors(l.i, dest.n))
-            .map(|l| l.start)
             .collect();
+        let mut starts: Vec<usize> = group.iter().map(|l| l.start).collect();
         starts.sort_unstable();
+        // The empty occurrences by place, then by order in the snippet (#2442): text typed into one stays
+        // out of a tabstop that comes after it there (`${1}${2:x}`).
+        let mut empties: Vec<(usize, usize)> = group
+            .iter()
+            .filter(|l| l.start == l.end)
+            .map(|l| (l.start, l.i))
+            .collect();
+        empties.sort_unstable();
         let mut keep = Vec::new();
         let mut specs = Vec::new();
         for (i, st) in self.stops.iter().enumerate() {
@@ -270,6 +279,8 @@ impl SnippetSession {
                     } else {
                         Bias::Before
                     }
+                } else if after_empty(&empties, at, i) {
+                    Bias::After
                 } else if starts.binary_search(&at).is_ok() {
                     Bias::Before
                 } else if at > dest.start {
@@ -396,6 +407,16 @@ impl SnippetSession {
     }
 }
 
+/// Whether stop `i` comes after an empty occurrence of the current number at `at` (`empties` sorted by
+/// place, then by stop index; the stops are in snippet order, an enclosing one before what it holds): an
+/// edge of it there then moves past text typed or copied into that occurrence (#2442).
+fn after_empty(empties: &[(usize, usize)], at: usize, i: usize) -> bool {
+    let k = empties.partition_point(|&(p, _)| p < at);
+    empties
+        .get(k)
+        .is_some_and(|&(p, first)| p == at && first < i)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,6 +541,34 @@ mod tests {
         );
         assert_eq!(
             s.jump(&mut doc, Dir::Prev),
+            Some(Landing::Select { start: 0, end: 2 })
+        );
+    }
+
+    /// #2442, nvim v0.13.0 (`vim.snippet.expand('${1}${2:x}')`, keys one at a time): `a` typed into the
+    /// empty `$1` stays out of `$2`, so `<Tab>` selects `x` alone and `q` gives `aq`; `<S-Tab>` selects
+    /// `a` again (`z` gives `zq`). A tabstop enclosing the empty one keeps the typed text (`${2:${1}x}`).
+    #[test]
+    fn text_typed_into_an_empty_tabstop_stays_out_of_the_next() {
+        let (mut doc, mut s) = setup("", "${1}${2:x}", "");
+        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 0 }));
+        edit(&mut doc, 0, 0, "a");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 1, end: 2 })
+        );
+        edit(&mut doc, 1, 1, "q");
+        assert_eq!(doc.bytes(), b"aq");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Prev),
+            Some(Landing::Select { start: 0, end: 1 })
+        );
+
+        let (mut doc, mut s) = setup("", "${2:${1}x}", "");
+        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 0 }));
+        edit(&mut doc, 0, 0, "a");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
             Some(Landing::Select { start: 0, end: 2 })
         );
     }

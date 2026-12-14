@@ -352,6 +352,19 @@ mod tests {
         assert_eq!(h.text(), "keep\nbar barq\n");
     }
 
+    /// #2442, nvim v0.13.0 (`vim.snippet.expand('${1}${2:x}')`, keys one at a time): text typed into the
+    /// empty `$1` is not taken by `$2` (`a<Tab>q` gives `aq`, then `<S-Tab>z` gives `zq`).
+    #[test]
+    fn text_typed_into_an_empty_tabstop_stays_in_it() {
+        let mut h = accepted("${1}${2:x}");
+        h.keys("a<Tab>");
+        assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\na".len()));
+        h.keys("q");
+        assert_eq!(h.text(), "keep\naq\n");
+        h.keys("<S-Tab>z");
+        assert_eq!((h.text().as_str(), h.mode()), ("keep\nzq\n", Mode::Insert));
+    }
+
     /// #2359, nvim v0.13.0 (`vim.snippet.expand('if x {\n\t$1\n}')` on an indented line): the later lines
     /// take the line's indent and the cursor lands in the indented body; with `'expandtab'` the body's Tab
     /// is `'shiftwidth'` spaces.
