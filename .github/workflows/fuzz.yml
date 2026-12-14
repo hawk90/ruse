@@ -59,9 +59,9 @@ jobs:
       # The prebuilt cargo-fuzz is a musl binary, and cargo-fuzz defaults `--target` to its own triple, so
       # without an explicit gnu target every build failed with "sanitizer is incompatible with statically
       # linked libc" (#1357). Every cargo-fuzz call below passes `--target "$FUZZ_TRIPLE"`.
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: cargo-fuzz@0.13.1
+          tool: cargo-fuzz@0.13.2
       - name: build ${{ matrix.target }} (ASan)
         env:
           FUZZ_TARGET: ${{ matrix.target }}
