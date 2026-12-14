@@ -47,13 +47,17 @@ pub(crate) type TermViews<'a> = std::collections::HashMap<ruse_core::DocumentId,
 /// A lone combining mark (#1830) is painted on a space, so the host terminal does not compose it onto the
 /// cell to its left. Under DECSCNM (`?5`, #1844) every cell, blanks too, paints with its reverse attribute
 /// flipped, as libvterm's `vterm_screen_get_cell` hands it to nvim.
+///
+/// A window shorter than the grid (the terminal takes its tallest window's size) shows the rows from
+/// [`grid_top`], so the cursor row stays in view.
 #[cfg(unix)]
 fn paint_grid(cur: &mut screen::Screen, rect: Rect, grid: &crate::term_grid::Grid) {
     let (grows, gcols) = grid.size();
     let flip = grid.reverse_screen();
-    for r in 0..grows.min(rect.h) {
+    let top = grid_top(grid, rect.h);
+    for r in 0..grows.saturating_sub(top).min(rect.h) {
         for c in 0..gcols.min(rect.w) {
-            if let Some((text, style)) = grid.cell(r, c) {
+            if let Some((text, style)) = grid.cell(top + r, c) {
                 let g = grid_cell_text(text);
                 let mut style = *style;
                 style.reverse ^= flip;
@@ -66,11 +70,22 @@ fn paint_grid(cur: &mut screen::Screen, rect: Rect, grid: &crate::term_grid::Gri
         let row = line
             .checked_sub(grid.scrollback_len())
             .and_then(|r| u16::try_from(r).ok())
-            .filter(|&r| r < grows.min(rect.h));
+            .and_then(|r| r.checked_sub(top))
+            .filter(|&r| r < grows.saturating_sub(top).min(rect.h));
         if let Some(r) = row {
             paint_overlay(cur, rect.y + r, rect.x, rect.x + gcols.min(rect.w), text);
         }
     }
+}
+
+/// The first grid row a window `height` rows tall shows: 0 when the grid fits, else the row that puts the
+/// cursor on the window's last row when it would be below it. A terminal shown in several windows takes
+/// the largest of their sizes, and nvim keeps the cursor in view in each of them (`adjust_topline_cursor`
+/// sets the topline to `cursor - height + 1`, #2469). nvim's topline may reach into the scrollback when
+/// the cursor is near the screen's top; ruse paints only the screen, so the top stops at row 0.
+#[cfg(unix)]
+pub(crate) fn grid_top(grid: &crate::term_grid::Grid, height: u16) -> u16 {
+    grid.cursor().0.saturating_sub(height.max(1) - 1)
 }
 
 /// Paint `text` over row `srow` from column `x0`, in the default colours, stopping before a cluster that
@@ -105,6 +120,34 @@ fn decscnm_paints_every_grid_cell_reversed() {
     );
     let reversed: Vec<bool> = (0..3).map(|c| cur.cell(0, c).style.reverse).collect();
     assert_eq!(reversed, [true, false, true], "a, the reversed b, a blank");
+}
+
+/// #2469: a window shorter than the grid shows the rows that end on the cursor's row, as nvim's
+/// `adjust_topline_cursor` keeps the cursor in each window on a terminal; one tall enough shows them all.
+#[cfg(all(test, unix))]
+#[test]
+fn a_short_window_shows_the_grid_rows_that_end_on_the_cursor() {
+    let mut grid = crate::term_grid::Grid::new(4, 2);
+    crate::term_grid::ChunkParser::new().advance(&mut grid, b"a\r\nb\r\nc\r\nd");
+    let shown = |h: u16| -> Vec<String> {
+        let mut cur = screen::Screen::new(2, h);
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            w: 2,
+            h,
+        };
+        paint_grid(&mut cur, rect, &grid);
+        (0..h)
+            .map(|r| match &cur.cell(r, 0).content {
+                screen::Content::Cluster(g) => g.to_string(),
+                _ => " ".into(),
+            })
+            .collect()
+    };
+    assert_eq!(shown(2), ["c", "d"]);
+    assert_eq!(shown(4), ["a", "b", "c", "d"]);
+    assert_eq!(grid_top(&grid, 2), 2);
 }
 
 /// #1834: Terminal mode paints the exit notice over the line below the cursor, clipped to the pane, while

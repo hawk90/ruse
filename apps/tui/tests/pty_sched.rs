@@ -127,6 +127,50 @@ fn an_idle_terminal_makes_no_passes() {
     assert_eq!(ed.exit_status(), 0);
 }
 
+/// A shell script that counts the `SIGWINCH`s it gets in `winch.txt` (written once at start), says `ready`,
+/// and stays idle.
+const WINCH_COUNTER: &str = r#"n=0
+echo 0 > winch.txt
+trap 'n=$((n+1)); echo $n > winch.txt' WINCH
+echo ready
+while :; do sleep 0.1; done
+"#;
+
+/// #2469: an idle Terminal-Normal terminal shown in two windows of different sizes makes the loop pass at
+/// most once a second, and its child gets no `SIGWINCH` while nothing changes. The terminal used to be
+/// resized to each window in turn on every pass, so its size changed twice a pass, the child got a
+/// `SIGWINCH` each time, and the change asked for another pass (about 1300 a second). It now takes one
+/// size, the largest of its windows, as nvim's does.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the pass counter (RUSE_DEBUG_PASS_FILE) exists only in debug builds"
+)]
+fn an_idle_terminal_in_two_windows_makes_no_passes() {
+    let dir = Scratch::new();
+    dir.file("winch.sh", WINCH_COUNTER.as_bytes());
+    let file = dir.path("passes.txt");
+    let pass_env = format!("RUSE_DEBUG_PASS_FILE={}", file.display());
+    let mut ed = Editor::start_env(&dir, &[], &[&pass_env]);
+    ed.keys_then_wait_for(":terminal sh winch.sh\r", "ready");
+    // CTRL-\ CTRL-N, then a second window on it, of another height.
+    ed.keys("\u{1c}\u{e}");
+    ed.keys(":split\r");
+    let idle = fewest_passes_in_a_second(&file);
+    assert!(idle <= 1, "{idle} passes in the idlest second");
+    let winches = || std::fs::read_to_string(dir.path("winch.txt")).unwrap_or_default();
+    let before = winches();
+    assert_ne!(
+        before.trim(),
+        "0",
+        "the split's resize never reached the child"
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(winches(), before, "the child got a SIGWINCH while idle");
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
 /// #2220: keys typed beside a flooding `:terminal` are read and painted one after another. A wake used to
 /// signal whenever a pump sent while none was pending, so under a flood that drains dry every pass a
 /// `SIGWINCH` was pending each time the loop polled; crossterm reports such a poll as a resize without

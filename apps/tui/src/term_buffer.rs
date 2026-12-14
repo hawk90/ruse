@@ -722,6 +722,23 @@ mod tests {
         }
     }
 
+    /// #2469: a resize to the size the terminal has changes nothing (no `changed`, so no Terminal-Normal
+    /// refresh and no repaint); a resize to another size marks it changed once.
+    #[test]
+    fn a_resize_to_the_same_size_is_a_no_op() {
+        let Ok(mut term) = Terminal::spawn_detached(&["/bin/sh", "-c", "sleep 100"], 24, 80) else {
+            return; // no PTY available (sandbox)
+        };
+        drop(term.take_snapshot());
+        term.resize(24, 80);
+        assert!(!term.changed_since_snapshot(), "the same size");
+        term.resize(10, 80);
+        assert!(term.changed_since_snapshot(), "another size");
+        drop(term.take_snapshot());
+        term.resize(10, 80);
+        assert!(!term.changed_since_snapshot(), "the same size again");
+    }
+
     /// #1805: keys for a child that stopped reading never block the session; once the outgoing queue is
     /// full they are dropped and flagged for the notice, while a grid reply is dropped without one.
     #[test]

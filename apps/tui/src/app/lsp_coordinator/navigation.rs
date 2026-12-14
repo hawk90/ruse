@@ -77,6 +77,12 @@ impl LspCoordinator {
         self.diagnostics.get(id)
     }
 
+    /// Whether a window on `id` has a sign column: the one input of a frame's layout the LSP ingest can
+    /// change (INV-REPAINT, #2469).
+    pub(crate) fn has_signs(&self, id: DocumentId) -> bool {
+        !self.diagnostics_for(id).is_empty()
+    }
+
     /// Set `id`'s diagnostics as a server would publish them (the render tests).
     #[cfg(test)]
     pub(crate) fn set_diagnostics(&mut self, id: DocumentId, diags: Vec<Diag>) {

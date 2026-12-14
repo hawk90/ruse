@@ -95,7 +95,16 @@ exec python3 '{0}' --ready-file opened1 --exit-on-hover
         wait_until(HANG_GUARD, || dir.path("opened2").exists()),
         "the server was not started again"
     );
-    for _ in 0..2 {
+    for i in 0..2 {
+        // The first hover's panel is painted as soon as its reply is taken in (INV-REPAINT, #2469), so
+        // it is closed first: the second panel then draws anew rather than over an unchanged screen.
+        if i > 0 {
+            ed.send(b"\x1b");
+            let closed = wait_until(HANG_GUARD, || {
+                !ed.rows().iter().any(|r| r.contains("HOVERMARK"))
+            });
+            assert!(closed, "the hover panel stayed:\n{}", ed.rows().join("\n"));
+        }
         let mark = ed.mark();
         ed.send(b"K");
         ed.wait_for_after_within(mark, "HOVERMARK", HANG_GUARD);

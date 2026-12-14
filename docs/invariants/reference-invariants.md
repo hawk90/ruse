@@ -323,15 +323,37 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   snapshots/DTOs, never live mutable core objects; any per-redraw decoration provider is bounded to a
   visible-range snapshot and runs outside the paint critical section. *Guards:* CMD-14/15, PLUGIN-2.
 
-- **INV-REPAINT** — *(NOT YET ENFORCED — rung N: there is no dirty flag or type. A pass paints unless it is
-  held for typeahead or macro replay (`painter.due`, `apps/tui/src/app/session/event_loop.rs`).
-  `Session::post_render` (`apps/tui/src/app/session/frame.rs`) runs after the paint and applies LSP edit
-  batches, the `applyEdit` status and the references and code-action pickers; it returns a plain `bool` that
-  the loop uses only for a held completion accept (#1018), so its other changes wait for the next key, wake or
-  timer (#2446). The missing gate is a `Repaint` value every `post_render` caller must `match`, with
-  `clippy::let_underscore_must_use` denied in the loop's modules and a PTY test (T, #2469).)* A change to what
-  the screen shows is painted without waiting for further input: every step that runs after a frame's paint
-  reports whether it changed the screen, and the loop paints again before it blocks when it did.
+- **INV-REPAINT** — *(PARTLY ENFORCED — rung T for the steps after the paint: each returns `Repaint`
+  (`apps/tui/src/app/repaint.rs:13`, `#[must_use]` at `:11`): `LspCoordinator::apply_pending`
+  (`app/lsp_coordinator/deferred.rs:39`) and `Session::post_render`'s steps (`app/session/frame.rs:652`), and
+  every caller `match`es it: the loop (`app/session/event_loop.rs:263`), `Headless::settle` and
+  `Headless::screen` (`apps/tui/src/headless.rs:317`, `:466`). A dropped arm does not compile, a bare call is
+  `unused_must_use`, and `let _ =` is denied by clippy (`clippy::let_underscore_must_use` at
+  `event_loop.rs:5`, `frame.rs:7`, `headless.rs:310`, `:441`). The gather (`app/session/frame_gather.rs:31`)
+  runs the ingest before every read it paints. The frame's layout comes before it: `ingest_pass` (`:552`)
+  compares the layout inputs the ingest can change, named in one place (`LayoutInputs`, `:970`: each window's
+  sign column, and a shown Terminal-Normal terminal whose grid changed), before and after (`:590`), and
+  reports a change once as `Repaint::Soon`: the loop reads input already waiting without blocking, then
+  lays out and paints again, so output that changes the layout every pass does not starve the keys (rung
+  E). The ingest must not change an input by itself every pass: a terminal takes one size per pass, the
+  largest of its windows, as nvim's does (`resize_terminals`, `:445`), and a resize to its own size is a
+  no-op (`term_buffer.rs:412`, tested by `a_resize_to_the_same_size_is_a_no_op`, `:728`); a shorter window
+  on it shows the grid rows that keep the cursor in view, as nvim's `adjust_topline_cursor` does
+  (`grid_top`, `ui/render.rs:87`; `a_shorter_window_on_a_terminal_keeps_its_prompt_in_view`,
+  `apps/tui/tests/pty_terminal_keys.rs:464`, which also pins the largest size). Rung X:
+  `apps/tui/tests/pty_repaint.rs` (a server edit declined, the references picker, a hover, a sign column and
+  Terminal-Normal output, each painted with no further key within `wake_paint_bound`),
+  `an_idle_terminal_in_two_windows_makes_no_passes` (`apps/tui/tests/pty_sched.rs:149`: at most one pass a
+  second and no `SIGWINCH` while idle), and the unit tests
+  `a_picker_opened_after_the_paint_asks_for_another_pass` (`app/session.rs:786`), the gate for the picker
+  step, which its PTY case does not hold alone (another wake can paint the picker), and
+  `an_ingest_repaint_is_reported_once` (`:807`). The mutants are recorded in the #2469 commits, not as
+  committed planted cases. Not covered: a new layout input that the ingest can change must join
+  `LayoutInputs`, and nothing enforces that, nor that the ingest cannot change it every pass by itself.)*
+  A change to what the screen shows is painted without waiting for further input: every step that runs after a frame's
+  paint reports whether it changed the screen, and the loop paints again before it blocks when it did. The frame's
+  gather ingests first and then reads what it paints; the layout, read before the ingest, is laid out again when the
+  ingest changed one of its inputs.
   *Guards:* SCHED-002 (screen refresh outranks background work).
 
 ## Scheduler

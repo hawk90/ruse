@@ -139,7 +139,9 @@ pub(super) fn terminal_caret(
         if !grid.cursor_visible() {
             return Caret::Hidden;
         }
-        return caret_in_pane(frect, grid.cursor(), false, (cols, area_rows));
+        let (row, col) = grid.cursor();
+        let row = row - super::grid_top(grid, frect.h);
+        return caret_in_pane(frect, (row, col), false, (cols, area_rows));
     }
     #[cfg(not(unix))]
     let _ = terminals;

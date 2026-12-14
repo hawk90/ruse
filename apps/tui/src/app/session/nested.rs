@@ -39,7 +39,7 @@ impl Session {
                     rect.w as usize,
                     rect.h as usize,
                     text.line_count(),
-                    !self.lsp.diagnostics_for(p.view.doc()).is_empty(),
+                    self.lsp.has_signs(p.view.doc()),
                 )
                 .with_folds(folds)
             })

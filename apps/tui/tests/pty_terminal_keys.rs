@@ -452,3 +452,37 @@ fn the_exit_notice_is_not_yanked() {
     ed.keys(":qa!\r");
     assert_eq!(quit_status(&mut ed), 0);
 }
+
+/// A terminal shown in windows of 7, 7 and 6 rows takes the largest size, 7x80, and the 6-row window in
+/// Terminal mode shows the grid's rows that keep the cursor in view: its prompt on the window's last row,
+/// the caret after it. nvim 0.13.0 (`:terminal`, `CTRL-\ CTRL-N`, `:split` twice in tmux at 80x24) gives
+/// the child the largest height and width among its windows (`terminal_check_size`) and sets each
+/// window's topline to `cursor - height + 1` (`adjust_topline_cursor`). Painting the grid from its top
+/// row clipped the prompt and put the caret on `END_2` (#2469); sizing to the smallest window shows
+/// `6 80`.
+#[test]
+fn a_shorter_window_on_a_terminal_keeps_its_prompt_in_view() {
+    let dir = Scratch::new();
+    let (mut ed, _) = terminal_after(&dir, "echo hi", "hi");
+    keys_then_row(&mut ed, &format!("{TO_NORMAL}:split\r"), "window split");
+    ed.keys(":split\r");
+    // Three windows: rows 0..7 and 8..15 above separators, the focused one on rows 16..22 above its bar.
+    wait_rows(&ed, "no third window", |rows| {
+        rows[7].starts_with('─') && rows[15].starts_with('─') && rows[22].contains("[win 3/3]")
+    });
+    ed.keys("iseq 60; stty size; echo END_2\r");
+    let rows = wait_rows(
+        &ed,
+        "the 6-row window does not end on `END_2` and the prompt with the caret after it",
+        |rows| {
+            rows[20].trim_end() == "END_2" && rows[21].trim_end() == "P>" && ed.cursor() == (21, 3)
+        },
+    );
+    assert_eq!(
+        rows[19].trim_end(),
+        "7 80",
+        "the largest window's size: {rows:#?}"
+    );
+    ed.keys(&format!("{TO_NORMAL}:qa!\r"));
+    assert_eq!(quit_status(&mut ed), 0);
+}

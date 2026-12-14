@@ -9,6 +9,7 @@ use super::{
     highlight, line_index, term_buffer, DocumentId, FrameCtx, HashMap, PaneFrame, Rect, Session,
     Workspace,
 };
+use crate::app::repaint::Repaint;
 
 impl Session {
     /// Gather what the frame paints ([`crate::ui::render::FrameInput`]) for a `size` terminal and hand it,
@@ -24,6 +25,10 @@ impl Session {
         paint: impl FnOnce(&crate::ui::render::FrameInput<'_>, &mut crate::ui::message::Pager) -> R,
     ) -> R {
         let (revision, snapshot, rects) = (frame.doc.revision(), frame.doc.bytes(), &frame.rects);
+        // INV-REPAINT: the ingest comes before every read below, so the frame paints what it took in (a
+        // hover's panel was read before it and waited for the next key or timer, #2469). Only the layout
+        // (`frame`, built by `pre_frame`) comes first; what the ingest changes of it, the ingest reports.
+        self.ingest_pass(&frame.doc, rects);
         // The search matches are found over the focused buffer's visible bytes.
         let visible = visible_byte_range(
             &self.ed.ws,
@@ -39,7 +44,6 @@ impl Session {
         let (shown, slots) = self.shown_slots(rects.len());
         let plain_spans = self.refresh_doc_highlights(frame, &shown, state.image_rows);
         let search_spans = self.hlsearch_spans(frame, &shown, state.doc_search);
-        self.ingest_pass(&frame.doc, rects);
         // Every change made so far is logged before the frame that shows it (RFC-0040 R6).
         self.log_changes();
         self.log_frame();
@@ -443,10 +447,22 @@ fn resize_terminals(
     ws: &Workspace,
     rects: &[Rect],
 ) {
+    // A terminal shown in several windows takes one size per pass, the largest height and the largest
+    // width among them, as nvim's `terminal_check_size` does (probed on nvim 0.13.0 in tmux: windows of
+    // 5x80 and 16x80 give the child 16x80, and of 5x80, 16x20 and 16x59 still 16x80). Resizing it to each
+    // window in turn changed its size twice a pass, sent the child a SIGWINCH each time and, in
+    // Terminal-Normal, marked its lines changed every pass (#2469).
+    let mut sizes: HashMap<DocumentId, (u16, u16)> = HashMap::new();
     for (i, rect) in rects.iter().enumerate().take(ws.window_count()) {
         let doc = ws.pane(i).view.doc();
+        if terminals.contains_key(&doc) {
+            let size = sizes.entry(doc).or_insert((1, 1));
+            *size = (size.0.max(rect.h), size.1.max(rect.w));
+        }
+    }
+    for (doc, (rows, cols)) in sizes {
         if let Some(t) = terminals.get_mut(&doc) {
-            t.resize(rect.h.max(1), rect.w.max(1));
+            t.resize(rows, cols);
         }
     }
 }
@@ -528,7 +544,13 @@ impl Session {
     /// pending PTY output into the VT grids and the servers' messages (diagnostics + response dispatch),
     /// within the shared budget, so they paint this frame; deferred edits/refs are applied after render.
     /// Last, the worker pool's results (slice 3), in `seq` order.
+    ///
+    /// INV-REPAINT: the gather reads everything it paints after this, but the frame's layout comes before
+    /// it (`pre_frame`, whose window rects resize the terminals here). What the ingest changes of that
+    /// layout's inputs ([`LayoutInputs`]) makes the pass ask for another, after any input already waiting
+    /// ([`Repaint::Soon`], which [`Session::post_render`] reports), and that pass lays out again.
     pub(super) fn ingest_pass(&mut self, doc: &ruse_core::DocumentSnapshot, rects: &[Rect]) {
+        let before = self.layout_inputs();
         #[cfg(unix)]
         resize_terminals(&mut self.terminals, &self.ed.ws, rects);
         #[cfg(not(unix))]
@@ -565,6 +587,39 @@ impl Session {
         // After the lanes: the wake flag was cleared before them, so a result queued since wakes the loop
         // again.
         self.apply_pool_results();
+        if self.layout_inputs() != before {
+            self.ingest_repaint = Repaint::Soon;
+        }
+    }
+
+    /// What `pre_frame` read before the ingest that the ingest can change ([`LayoutInputs`]).
+    fn layout_inputs(&self) -> LayoutInputs {
+        let ws = &self.ed.ws;
+        let signs = (0..ws.window_count())
+            .map(|i| self.lsp.has_signs(ws.pane(i).view.doc()))
+            .collect();
+        #[cfg(unix)]
+        let terminal_lines = {
+            let shown = ws.window_buffers();
+            let mut lines: Vec<DocumentId> = self
+                .terminals
+                .iter()
+                .filter(|(id, t)| {
+                    shown.contains(id)
+                        && ws.document(**id).is_some_and(|d| !d.is_empty())
+                        && t.changed_since_snapshot()
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            lines.sort_unstable();
+            lines
+        };
+        #[cfg(not(unix))]
+        let terminal_lines = Vec::new();
+        LayoutInputs {
+            signs,
+            terminal_lines,
+        }
     }
 
     /// The worker pool's results, in `seq` order (RFC-0038 slice 3): a journal's base hash goes to its
@@ -905,4 +960,23 @@ mod visible_range_tests {
         let folded = visible_byte_range(&ws, &rects, &idx, text.len(), &[pane(&[fold])]);
         assert_eq!(folded, 0..line(25));
     }
+}
+
+/// INV-REPAINT: every input of a frame's layout (`pre_frame`) that the gather's ingest, which runs after
+/// it, can change. The ingest compares them before and after ([`Session::ingest_pass`]) and asks for another
+/// pass when they differ, so the frame is laid out again before the loop blocks. An input the ingest comes
+/// to change joins here; nothing else checks that it does.
+#[derive(Debug, PartialEq, Eq)]
+struct LayoutInputs {
+    /// Each window's sign column: diagnostics arrive with the ingest's pool results (#2469).
+    signs: Vec<bool>,
+    /// The shown terminals in Terminal-Normal (lines in their document) whose grid changed since those
+    /// lines were taken: output or a resize in the ingest, which `refresh_terminal_lines` takes in before
+    /// the next layout (#2469). A resize to the size a terminal has is a no-op
+    /// ([`term_buffer::Terminal::resize`]), and [`resize_terminals`] gives each terminal one size per
+    /// pass, so the ingest cannot mark it changed on every pass by itself.
+    ///
+    /// Not here: a `:terminal` that closes when its shell exits 0 (`close_exited_terminals`, #1818). Its
+    /// reader's end of output wakes the loop, whose next pass closes it.
+    terminal_lines: Vec<DocumentId>,
 }

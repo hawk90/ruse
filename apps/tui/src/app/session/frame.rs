@@ -3,11 +3,15 @@
 //! The frame entry points themselves live here too (#1496): [`Session::pre_frame`],
 //! [`Session::post_render`], the poll timeout, the status-line flags and the fold invariant check.
 
+// INV-REPAINT (RFC-0049 slice 2): a post-paint step's `Repaint` is matched or passed on, never dropped.
+#![deny(clippy::let_underscore_must_use)]
+
 use super::{
     action_picker, confirm_prompt, journal_outcome, line_index, persist, recover, ref_picker,
     run_ex, scrolloff_for, viewport, window_rects, DocumentId, Editing, FrameCtx, Mode, Overlay,
     PaneFrame, PaneLines, PaneText, Rect, ScrollValid, Session, WinView,
 };
+use crate::app::repaint::Repaint;
 use std::time::Duration;
 
 impl Session {
@@ -331,7 +335,7 @@ impl Session {
                     index: i,
                     rect,
                     // Each window's sign column from its own buffer's diagnostics (#1003).
-                    signs: !lsp.diagnostics_for(ws.pane(i).view.doc()).is_empty(),
+                    signs: lsp.has_signs(ws.pane(i).view.doc()),
                     folds: pane_folds,
                     fold_index: &pane.fold_index,
                     virt: &pane.virt_rows,
@@ -638,14 +642,29 @@ impl Session {
         }
     }
 
-    /// The per-frame work after the render: apply the LSP coordinator's deferred results (opening a buffer
-    /// mutates `highlighters`, which the frame's highlight spans borrowed until render ended), then open the
-    /// references / code-action pickers it collected. Whether the screen changed after the paint, so the
-    /// loop runs a fresh pass before a key: a deferred result was applied or its picker opened (#2446), or
-    /// an accept held for its item's resolve finished (#1018). Nothing else would paint it until the next
-    /// key or timer.
-    pub(crate) fn post_render(&mut self, frame: &FrameCtx) -> bool {
-        let deferred = self.lsp.has_deferred();
+    /// The per-frame work after the render: report a layout the gather's ingest left behind, apply the LSP
+    /// coordinator's deferred results (opening a buffer
+    /// mutates `highlighters`, which the frame's highlight spans borrowed until render ended), finish an
+    /// accept held for its item's resolve (#1018), then open the references / code-action pickers it
+    /// collected. INV-REPAINT: each step says whether it changed the screen after the paint, and
+    /// [`Repaint::Now`] from any makes the loop run a fresh pass before a key (#2446): nothing else would
+    /// paint it until the next key or timer.
+    pub(crate) fn post_render(&mut self, frame: &FrameCtx) -> Repaint {
+        let ingested = self.take_ingest_repaint();
+        let applied = self.apply_deferred(frame);
+        let accepted = self.finish_held_accept();
+        let picked = self.open_lsp_pickers();
+        ingested.or(applied).or(accepted).or(picked)
+    }
+
+    /// Whether the last gather's ingest left the painted layout behind ([`Session::ingest_pass`]); it is
+    /// reported once.
+    fn take_ingest_repaint(&mut self) -> Repaint {
+        std::mem::replace(&mut self.ingest_repaint, Repaint::Settled)
+    }
+
+    /// The deferred LSP results: a goto jump, format edits, a rename, a server's `workspace/applyEdit`.
+    fn apply_deferred(&mut self, frame: &FrameCtx) -> Repaint {
         // An LSP edit batch (format, rename, a server's `workspace/applyEdit`) is a risky operation: the
         // typing before it reaches the journal first (RFC-0023 §4, #1202).
         if self.lsp.has_edit_batch() {
@@ -659,8 +678,11 @@ impl Session {
             frame.doc.bytes(),
             &mut self.ed.status,
             &mut |ws, ex| run_ex(ex, ws, recorded),
-        );
-        // An accept that waited for its item's resolve goes ahead once it came, or its wait ran out (#1018).
+        )
+    }
+
+    /// An accept that waited for its item's resolve goes ahead once it came, or its wait ran out (#1018).
+    fn finish_held_accept(&mut self) -> Repaint {
         let recorded = &mut self.ed.recorded;
         let now = std::time::Instant::now();
         let accepted = self.lsp.finish_held_accept(
@@ -675,6 +697,12 @@ impl Session {
                 self.start_snippet(snippet);
             }
         }
+        Repaint::when(accepted)
+    }
+
+    /// The references and code-action lists a reply brought, each opened as its picker.
+    fn open_lsp_pickers(&mut self) -> Repaint {
+        let mut repaint = Repaint::Settled;
         if let Some(locs) = self.lsp.take_refs() {
             // A row's source line comes from the buffer holding its file, when one is open (#1019): only
             // the lines asked for are taken from its bytes, which are not copied.
@@ -689,11 +717,13 @@ impl Session {
                 self.lsp.cwd(),
                 buffer_lines,
             )));
+            repaint = Repaint::Now;
         }
         if let Some(actions) = self.lsp.take_actions() {
             self.overlay = Some(Overlay::Actions(action_picker::open(actions)));
+            repaint = Repaint::Now;
         }
-        accepted || deferred
+        repaint
     }
 
     /// How long the loop may wait for a key, in ms (`None`: block). Async output must render without a

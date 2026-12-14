@@ -65,6 +65,13 @@ pty_lsp_roots.rs, pty_lsp_diagnostics.rs, pty_lsp_command_edits.rs):
   that inserts `// fixed` above the first line of the document the action was asked for, then answer the
   command (the client's answer to `s1` goes to `--message-log`).
 
+For the repaint test (apps/tui/tests/pty_repaint.rs, INV-REPAINT, #2469):
+
+- `--push-edit-on NAME`: once a document is open and the file NAME exists in the working directory (looked
+  for every 20 ms on a thread of its own), send one unsolicited `workspace/applyEdit` (id `p1`, no command
+  pending) that inserts `// pushed` above the first line of the first document opened, with no request of
+  the client's in flight and no key typed. The client declines it and says so on its status line.
+
 Standard library only. Exits when stdin closes or on `exit`.
 """
 
@@ -72,6 +79,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 
 # The client's frame limit (`MAX_FRAME_BYTES` in apps/tui/src/lsp/codec.rs) plus one.
@@ -143,11 +151,16 @@ def read_message(stream):
     return json.loads(stream.read(length))
 
 
+# One message at a time on stdout: `--push-edit-on` writes from a thread of its own.
+WRITE_LOCK = threading.Lock()
+
+
 def write_message(stream, message):
     body = json.dumps(message).encode("utf-8")
-    stream.write(b"Content-Length: %d\r\n\r\n" % len(body))
-    stream.write(body)
-    stream.flush()
+    with WRITE_LOCK:
+        stream.write(b"Content-Length: %d\r\n\r\n" % len(body))
+        stream.write(body)
+        stream.flush()
 
 
 def reply(stream, rid, result):
@@ -211,6 +224,19 @@ def send_command_edit(stream, uri):
     )
 
 
+def push_edit_on(stream, name, uri):
+    """Once the file `name` exists, send an unsolicited `workspace/applyEdit` (id `p1`) inserting
+    `// pushed` above the first line of `uri`."""
+    while not os.path.exists(name):
+        time.sleep(0.02)
+    start = {"line": 0, "character": 0}
+    edit = {"changes": {uri: [{"range": {"start": start, "end": start}, "newText": "// pushed\n"}]}}
+    write_message(
+        stream,
+        {"jsonrpc": "2.0", "id": "p1", "method": "workspace/applyEdit", "params": {"edit": edit}},
+    )
+
+
 def log_message(path, message):
     """Append `message` to the file at `path` as one JSON line, written at once and closed."""
     with open(path, "a", encoding="utf-8") as f:
@@ -249,6 +275,7 @@ def main():
     folders = "--folders" in sys.argv[1:]
     diagnose = "--diagnose" in sys.argv[1:]
     command_edit = "--command-edit" in sys.argv[1:]
+    push_edit = option("--push-edit-on")
     action_uri = None
     held_command = None
     if "--hang-at-initialize" in sys.argv[1:]:
@@ -301,6 +328,10 @@ def main():
         elif method == "textDocument/didOpen":
             doc = message["params"]["textDocument"]
             opened[doc["uri"]] = doc["text"]
+            if push_edit:
+                args = (stdout, push_edit, doc["uri"])
+                threading.Thread(target=push_edit_on, args=args, daemon=True).start()
+                push_edit = None
             if ready_file:
                 open(ready_file, "w").close()
         elif method == "completionItem/resolve":
