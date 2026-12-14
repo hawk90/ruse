@@ -102,9 +102,9 @@ pub(super) fn parse(line: &str) -> Option<Ex> {
         .or_else(|| parse_lsp(line))
 }
 
-/// `:lsp {sub} [args]` (RFC-0046 R8): `restart [key]` is the one subcommand; no argument is E471, as in
-/// nvim, and another subcommand is kept for its `Invalid subcommand` error (nvim's `stop`, `enable` and
-/// `disable` among them, a follow-up).
+/// `:lsp {sub} [name …]` (RFC-0046 R8, #2395): nvim 0.13's `restart`, `stop`, `enable` and `disable`, each
+/// with any number of names (split at white space, as nvim's `fargs`); no argument is E471, as in nvim, and
+/// another subcommand is kept for its E5800.
 fn parse_lsp(line: &str) -> Option<Ex> {
     let (range_str, rest) = split_range(line);
     let (verb, rest) = word(rest);
@@ -114,13 +114,14 @@ fn parse_lsp(line: &str) -> Option<Ex> {
     if !range_str.is_empty() {
         return Some(Ex::Fail("E481: No range allowed".into()));
     }
-    let rest = rest.trim();
-    let (sub, arg) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
-    let arg = arg.trim();
-    Some(match sub {
-        "" => Ex::Fail("E471: Argument required".into()),
-        "restart" => Ex::LspRestart((!arg.is_empty()).then(|| arg.to_string())),
-        sub => Ex::LspInvalid(sub.to_string()),
+    let mut words = rest.split_whitespace();
+    let Some(sub) = words.next() else {
+        return Some(Ex::Fail("E471: Argument required".into()));
+    };
+    let names = words.map(str::to_string).collect();
+    Some(match crate::input::LspSub::from_name(sub) {
+        Some(sub) => Ex::Lsp(sub, names),
+        None => Ex::LspInvalid(sub.to_string()),
     })
 }
 

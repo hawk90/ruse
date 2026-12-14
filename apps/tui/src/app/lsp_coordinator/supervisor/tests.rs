@@ -714,7 +714,14 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     assert_eq!(hover, Some(2));
     let old = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
     r.touch("go");
-    r.until("the crash was never settled", |r| r.c.lsp.is_empty());
+    // Both the EOF and the exit are in before the pass that settles the crash, so it is settled in one
+    // pass with the hover it failed, whatever the machine's load.
+    wait(
+        || r.c.lsp[RA].ended() && crate::lsp::process::exited(old).is_some(),
+        "the server never exited",
+    );
+    r.pass();
+    assert!(r.c.lsp.is_empty(), "the crash was settled in one pass");
     assert!(
         r.sched.lanes().is_empty(),
         "the old lanes closed in the crash pass"
@@ -726,11 +733,17 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
         crate::reap::peek(old).is_err(),
         "the old process was reaped"
     );
+    // One report (#2326): the line shows the crash alone, one row, and `:messages` keeps the hover it
+    // failed behind it.
+    assert_eq!(
+        r.status.text(),
+        "language server rust-analyzer quit with exit code 3 and signal 0"
+    );
     assert_eq!(
         r.shown(),
         [
-            "hover failed: language server exited",
-            "language server rust-analyzer quit with exit code 3 and signal 0"
+            "language server rust-analyzer quit with exit code 3 and signal 0",
+            "hover failed: language server exited"
         ]
     );
     r.until("the server was never restarted", |r| {
@@ -860,6 +873,81 @@ fn an_initialize_error_is_a_crash_shown_once_a_run() {
     );
 }
 
+/// #2367, #2326: a server that sends a frame with a `Content-Length` that is not a number, and runs on, is
+/// ended at once (no exit grace: the pass's clock does not move) as a crash with its own cause, one
+/// report: the line shows the malformed message alone (`lsp.frame_error`, one row, no hit-enter prompt),
+/// and `:messages` keeps the hover it failed behind it, with that reason in place of "language server
+/// exited". Logged once, as `lsp.frame_error` with the shown code; no
+/// `lsp.exited` and no `lsp.stopped`. The kind restarts as after any crash. The fake server sends the bad
+/// frame only once the test's cue file exists, after the hover is in flight.
+#[test]
+fn a_malformed_frame_ends_the_server_at_once_with_its_cause() {
+    let mut r = Rig::new("lsp-malformed");
+    r.serve(&server(
+        "{}",
+        "while [ ! -e '{d}/cue' ]; do sleep 0.01; done; printf 'Content-Length: abc\\r\\n\\r\\n'; \
+         exec cat >/dev/null",
+    ));
+    let a = r.open("a.rs");
+    r.until("never ready", |r| {
+        r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)
+    });
+    let hover = r.c.send(
+        RA,
+        "textDocument/hover",
+        json!({}).into(),
+        LspKind::Hover,
+        a,
+    );
+    assert_eq!(hover, Some(2));
+    let pid = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
+    r.touch("cue");
+    wait(|| r.c.lsp[RA].ended(), "the malformed frame was never read");
+    assert!(crate::lsp::process::is_live(pid), "the server runs on");
+    let t = Instant::now();
+    let lines = crate::log::tests::Capture::run(|| r.pass_at(t));
+    assert!(r.c.lsp.is_empty(), "ended in the pass that saw it");
+    assert!(r.c.pending.is_empty());
+    assert!(
+        crate::reap::peek(pid).is_err(),
+        "its group was ended and reaped"
+    );
+    assert_eq!(
+        r.status.text(),
+        "language server rust-analyzer sent a malformed message"
+    );
+    assert_eq!(
+        r.shown(),
+        [
+            "language server rust-analyzer sent a malformed message",
+            "hover failed: language server sent a malformed message"
+        ]
+    );
+    assert_eq!(
+        r.status.history().codes(),
+        [
+            Some(crate::codes::LSP_FRAME_ERROR),
+            Some(crate::codes::LSP_REQUEST_FAILED)
+        ]
+    );
+    let logged = crate::log::tests::line(&lines, "lsp.frame_error");
+    assert!(
+        logged.contains("server=\"rust-analyzer\"")
+            && logged.contains("error_code=\"lsp.frame_error\""),
+        "{logged}"
+    );
+    for quiet in ["lsp.exited", "lsp.stopped", "event=\"message\""] {
+        assert!(
+            !lines.iter().any(|l| l.contains(quiet)),
+            "{quiet}: {lines:#?}"
+        );
+    }
+    assert!(matches!(
+        r.c.supervised[RA].state,
+        ServerState::Recovering { attempt: 1, .. }
+    ));
+}
+
 /// RFC-0046 test 9: a server that exits cleanly is `Stopped`, logged only: nothing starts it an hour later
 /// or on a focus; reading one of its files again (`:e`) starts it once, and the kind's other document is
 /// reopened to it.
@@ -986,7 +1074,13 @@ fn lsp_restart_re_enables_a_failed_kind() {
     assert_eq!(r.spawns(), 5);
     r.serve(&server("{}", "cat >/dev/null"));
     let mut status = Status::default();
-    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    r.c.restart_cmd(
+        &[RA.to_string()],
+        &r.ws,
+        &r.files,
+        &mut status,
+        &mut r.sched,
+    );
     assert_eq!(
         status.text(),
         "",
@@ -1033,7 +1127,7 @@ fn lsp_restart_replaces_a_live_server_quietly() {
     let old = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
     let mut status = Status::default();
     let lines = crate::log::tests::Capture::run(|| {
-        r.c.restart_cmd(None, &r.ws, &r.files, &mut status, &mut r.sched);
+        r.c.restart_cmd(&[], &r.ws, &r.files, &mut status, &mut r.sched);
     });
     assert_eq!(status.text(), "", "nothing shown: {:?}", status.text());
     let failed = crate::log::tests::line(&lines, "lsp.request_failed");
@@ -1072,7 +1166,13 @@ fn lsp_restart_during_a_backoff_spawns_once() {
     assert_eq!(r.spawns(), 2);
     r.serve(&server("{}", "cat >/dev/null"));
     let mut status = Status::default();
-    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    r.c.restart_cmd(
+        &[RA.to_string()],
+        &r.ws,
+        &r.files,
+        &mut status,
+        &mut r.sched,
+    );
     assert_eq!(r.c.supervised[RA].crashes, 0);
     let now = Instant::now();
     r.pass_at(now);
@@ -1093,9 +1193,18 @@ fn lsp_restart_errors_give_their_codes() {
     r.serve(&server("{}", "cat >/dev/null"));
     r.open("a.rs");
     let mut status = Status::default();
-    r.c.restart_cmd(Some("gopls"), &r.ws, &r.files, &mut status, &mut r.sched);
-    assert_eq!(status.text(), "No active clients named 'gopls'");
-    assert_eq!(status.code(), Some(crate::codes::LSP_NO_CLIENT));
+    r.c.restart_cmd(
+        &["gopls".to_string()],
+        &r.ws,
+        &r.files,
+        &mut status,
+        &mut r.sched,
+    );
+    assert_eq!(
+        status.text(),
+        "E5806: No active clients matching name: gopls"
+    );
+    assert_eq!(status.code(), Some(crate::codes::E5806));
     let txt = r.ws.add_buffer(&b"x\n"[..], None);
     let bf = crate::app::dispatch::BufferFile {
         path: r.cwd.join("notes.txt"),
@@ -1109,16 +1218,25 @@ fn lsp_restart_errors_give_their_codes() {
     r.files.insert(txt, bf);
     r.ws.focus_buffer(txt);
     let mut status = Status::default();
-    r.c.restart_cmd(None, &r.ws, &r.files, &mut status, &mut r.sched);
-    assert_eq!(status.text(), "No clients attached to current buffer");
-    assert_eq!(status.code(), Some(crate::codes::LSP_NO_CLIENT));
+    r.c.restart_cmd(&[], &r.ws, &r.files, &mut status, &mut r.sched);
+    assert_eq!(
+        status.text(),
+        "E5805: No clients attached to current buffer"
+    );
+    assert_eq!(status.code(), Some(crate::codes::E5805));
     let mut status = Status::default();
-    LspCoordinator::bad_subcommand("stop", &mut status);
-    assert_eq!(status.text(), "Invalid subcommand 'stop'");
-    assert_eq!(status.code(), Some(crate::codes::LSP_BAD_SUBCOMMAND));
+    LspCoordinator::bad_subcommand("foo", &mut status);
+    assert_eq!(status.text(), "E5800: Invalid :lsp subcommand: foo");
+    assert_eq!(status.code(), Some(crate::codes::E5800));
     r.c.revoke_trust(&mut r.sched);
     let mut status = Status::default();
-    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    r.c.restart_cmd(
+        &[RA.to_string()],
+        &r.ws,
+        &r.files,
+        &mut status,
+        &mut r.sched,
+    );
     assert_eq!(status.text(), super::super::UNTRUSTED_NOTICE);
 }
 
@@ -1219,7 +1337,13 @@ fn a_retired_servers_waiting_edits_are_dropped() {
         sent: None,
     });
     let mut status = Status::default();
-    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    r.c.restart_cmd(
+        &[RA.to_string()],
+        &r.ws,
+        &r.files,
+        &mut status,
+        &mut r.sched,
+    );
     assert!(r.c.pending_server_edits.is_empty());
 }
 

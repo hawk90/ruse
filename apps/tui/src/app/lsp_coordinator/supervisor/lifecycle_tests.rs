@@ -101,7 +101,7 @@ fn round(n: usize, how: Ending) {
             r.open("a.rs");
             r.until("never ready", ready);
             let mut status = Status::default();
-            r.c.restart_cmd(None, &r.ws, &r.files, &mut status, &mut r.sched);
+            r.c.restart_cmd(&[], &r.ws, &r.files, &mut status, &mut r.sched);
             r.until("the restart never ran", |r| r.spawns() == 2 && ready(r));
         }
         Ending::Untrust => {

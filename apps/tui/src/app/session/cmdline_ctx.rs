@@ -19,8 +19,8 @@ pub(super) struct ExCompletion<'a> {
     pub(super) alt_file: &'a Option<crate::app::ex_more::AltFile>,
     pub(super) buffer_used: &'a HashMap<DocumentId, u64>,
     pub(super) wild: &'a WildOptions,
-    /// The language server kinds with state (`:lsp restart `, RFC-0046 R8).
-    pub(super) lsp_servers: Vec<String>,
+    /// The language server kinds each `:lsp {sub} ` completes (RFC-0046 R8, #2395).
+    pub(super) lsp_servers: Vec<(&'static str, Vec<String>)>,
 }
 
 impl super::Session {
@@ -44,8 +44,12 @@ impl ExCompletion<'_> {
 }
 
 impl crate::input::complete::CompletionContext for ExCompletion<'_> {
-    fn lsp_servers(&self) -> Vec<String> {
-        self.lsp_servers.clone()
+    fn lsp_servers(&self, sub: &str) -> Vec<String> {
+        self.lsp_servers
+            .iter()
+            .find(|(s, _)| *s == sub)
+            .map(|(_, names)| names.clone())
+            .unwrap_or_default()
     }
     fn buffer_names(&self) -> Vec<String> {
         self.ws.buffers().into_iter().map(|b| b.name).collect()

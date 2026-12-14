@@ -526,14 +526,29 @@ fn insert_mode_and_ex() {
     assert_eq!(parse_ex("diagnostics"), Ex::Diagnostics);
     assert_eq!(parse_ex("diags"), Ex::Diagnostics);
     assert_eq!(parse_ex("diag"), Ex::Diagnostics);
-    // `:lsp restart [key]` (RFC-0046 R8): no argument is E471, another subcommand is kept for its error.
+    // `:lsp {sub} [name …]` (RFC-0046 R8, #2395): no argument is E471, another subcommand is kept for its
+    // error; the names are split at white space.
+    use crate::input::ex::LspSub;
     assert_eq!(parse_ex("lsp"), Ex::Fail("E471: Argument required".into()));
-    assert_eq!(parse_ex("lsp restart"), Ex::LspRestart(None));
+    assert_eq!(parse_ex("lsp restart"), Ex::Lsp(LspSub::Restart, vec![]));
     assert_eq!(
         parse_ex("lsp  restart  gopls "),
-        Ex::LspRestart(Some("gopls".into()))
+        Ex::Lsp(LspSub::Restart, vec!["gopls".into()])
     );
-    assert_eq!(parse_ex("lsp stop"), Ex::LspInvalid("stop".into()));
+    assert_eq!(
+        parse_ex("lsp stop gopls\tclangd"),
+        Ex::Lsp(LspSub::Stop, vec!["gopls".into(), "clangd".into()])
+    );
+    assert_eq!(parse_ex("lsp enable"), Ex::Lsp(LspSub::Enable, vec![]));
+    assert_eq!(
+        parse_ex("lsp disable gopls"),
+        Ex::Lsp(LspSub::Disable, vec!["gopls".into()])
+    );
+    assert_eq!(parse_ex("lsp foo"), Ex::LspInvalid("foo".into()));
+    assert_eq!(
+        parse_ex("1lsp stop"),
+        Ex::Fail("E481: No range allowed".into())
+    );
     assert!(matches!(parse_ex("lspx"), Ex::Unknown(_)));
     assert_eq!(parse_ex("trust"), Ex::Trust);
     assert_eq!(parse_ex("untrust"), Ex::Untrust);

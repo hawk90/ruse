@@ -1,5 +1,7 @@
-//! A language server that crashes once (RFC-0046 test 14), through the real binary on a PTY: the crash is
-//! reported with no key typed, the server is started again, and a hover works against the new one.
+//! The language server supervisor through the real binary on a PTY: a server that crashes once (RFC-0046
+//! test 14) is reported with no key typed, started again, and a hover works against the new one; and
+//! `:lsp stop`, `disable` and `enable` (#2395) stop a server with `shutdown` and `exit`, keep it from
+//! starting, and start it again.
 
 #![cfg(unix)]
 
@@ -49,4 +51,92 @@ exit 3
     ed.wait_for_after_within(mark, "HOVERMARK", HANG_GUARD);
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
+}
+
+/// #2395: `:lsp stop` sends the focused buffer's server `shutdown` then `exit` and says nothing; a second
+/// `:lsp stop` has no server left (E5805). `:lsp disable rust-analyzer` keeps `:e` from starting it, so a
+/// hover says how to enable it; `:lsp enable` starts it again for the buffer and a hover works.
+#[test]
+fn lsp_stop_disable_and_enable_stop_gate_and_start_the_server() {
+    let dir = Scratch::new();
+    dir.file("a.rs", b"fn main() {}\n");
+    let scripted =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lsp/scripted_server.py");
+    // Each start is numbered: its ready file and its method log carry the number.
+    let shim = format!(
+        r#"#!/bin/sh
+echo $$ >> spawns
+n=$(wc -l < spawns)
+n=$((n))
+exec python3 '{}' --ready-file "opened$n" --method-log "methods$n"
+"#,
+        scripted.display()
+    );
+    std::fs::create_dir_all(dir.path("bin")).expect("bin dir");
+    let server = dir.file("bin/rust-analyzer", shim.as_bytes());
+    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let root = std::fs::canonicalize(dir.path("")).expect("canonical");
+    let path = format!("PATH={}:/usr/bin:/bin", dir.path("bin").display());
+    let trusted = format!("RUSE_TRUSTED_WORKSPACES={}", root.display());
+    let mut ed = Editor::start_env(&dir, &[Path::new("a.rs")], &[&path, &trusted]);
+    assert!(
+        wait_until(HANG_GUARD, || dir.path("opened1").exists()),
+        "the server never got didOpen"
+    );
+
+    ed.keys(":lsp stop\r");
+    let methods1 = || -> Vec<String> {
+        std::fs::read_to_string(dir.path("methods1"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
+    assert!(
+        wait_until(HANG_GUARD, || methods1().iter().any(|m| m == "shutdown")),
+        "the server was not sent shutdown"
+    );
+    let mark = ed.mark();
+    ed.keys(":lsp stop\r");
+    ed.wait_for_after_within(
+        mark,
+        "E5805: No clients attached to current buffer",
+        HANG_GUARD,
+    );
+    // The first stop is over (the second found no server), so the server's log is final.
+    assert_shutdown_then_exit(&methods1());
+
+    ed.keys(":lsp disable rust-analyzer\r:e\r");
+    let mark = ed.mark();
+    ed.keys("K");
+    ed.wait_for_after_within(
+        mark,
+        "language server disabled; :lsp enable rust-analyzer",
+        HANG_GUARD,
+    );
+    assert!(!dir.path("opened2").exists(), "a disabled server started");
+
+    ed.keys(":lsp enable\r");
+    assert!(
+        wait_until(HANG_GUARD, || dir.path("opened2").exists()),
+        "the server was not started again"
+    );
+    let mark = ed.mark();
+    ed.keys("K");
+    ed.wait_for_after_within(mark, "HOVERMARK", HANG_GUARD);
+    ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// What a server's log guarantees whatever the load: `shutdown` arrived, and `exit`, if it was read before
+/// the server was killed, came after it, last (as `pty_lsp_faults.rs` checks it).
+fn assert_shutdown_then_exit(got: &[String]) {
+    let shutdown = got.iter().position(|m| m == "shutdown");
+    assert!(shutdown.is_some(), "no shutdown: {got:?}");
+    if let Some(exit) = got.iter().position(|m| m == "exit") {
+        assert!(
+            exit > shutdown.unwrap_or(0) && exit + 1 == got.len(),
+            "{got:?}"
+        );
+    }
 }

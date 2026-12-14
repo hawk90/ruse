@@ -43,10 +43,13 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   stdout on a thread (mirrors `pty::spawn_reader`) into the server's scheduler lane, counted by
   `Content-Length` against its 128 MiB bound (RFC-0038 B4); `write_message` frames outgoing. A server's `Content-Length` is bounded (`MAX_FRAME_BYTES`, 64 MiB — LSP
   has no protocol cap and the 4 MiB remote budget is too small for real completion/diagnostic replies): an
-  over-limit body is drained without allocating and skipped, so the stream stays in sync. `read_headers`
+  over-limit body is drained without allocating and skipped, so the stream stays in sync; a body that is not
+  JSON is skipped too and logged as `lsp.frame_unparsed` (its length and how many so far, at the 1st, 2nd,
+  4th, 8th … per server, never the body, #2367). `read_headers`
   (shared with `remote/protocol.rs`) matches header names case-insensitively; a missing or unparsable
   `Content-Length` is an `InvalidData` framing error — the body's end is unknown, so the reader thread stops
-  and logs `lsp.frame_error` rather than misreading later frames (#1929).
+  rather than misreading later frames (#1929) and marks its end malformed (`ReaderEnd`): the server sent a
+  malformed message, a crash with its own cause (below, #2367).
 - **`protocol.rs`** — the minimal serde types we consume/produce; `to_diags(bytes, params)` converts an LSP
   `publishDiagnostics` into normalized byte-range diagnostics. Raw protocol never leaves `lsp/` (#1015): the
   request params the coordinator sends are built here (`*_params`, `execute_command_params`,
@@ -602,7 +605,12 @@ one is logged. A benign cancel or race is logged and never shown: `RequestCancel
 not show an error) and `ServerCancelled` (-32802), as nvim hides them (`runtime/lua/vim/lsp/handlers.lua`,
 `rpc.lua`). A failure is logged once, as `lsp.request_failed` with the request's kind (its consumer name,
 `lsp.formatting`), its JSON-RPC `rpc_code` (none when the server cannot answer) and, when it was shown,
-`error_code`; a shown message gives no second `message` event (`Status::give_logged`). A request the user
+`error_code`; a shown message gives no second `message` event (`Status::give_logged`). When the requests
+fail because their server ended and the end is shown in the same pass, the two are one report (RFC-0041
+`ErrorReport`, #2326, `Status::report_cause_logged`): the line shows the end alone, one row, as nvim 0.13
+shows one message there and so that no hit-enter prompt takes the keys being typed, and the request's
+failure is kept behind it as its own `:messages` entry; else the request's message comes alone when the
+ingest retires it, and the end replaces it on the line when it is settled. A request the user
 did not make by itself (completion's re-requests, `completionItem/resolve`) shows nothing when it fails,
 and each such kind is logged the first time only (`quiet_failures`), so a failing server cannot flood the
 message line or the log. A server that answers `initialize` with an error never becomes ready: it is a crash
@@ -675,21 +683,50 @@ with state: `starting`; `ready; crash count <n> (<m> this session)`; `recovering
 disabled after 5 crashes (lsp.server_disabled); :lsp restart <key>` or `failed: <program> is not installed,
 not on PATH, or not executable (lsp.spawn_failed)` (warn). The clock is the pass's, so tests drive the
 backoff and the decay without waiting. `:untrust` clears the states, the reopen lists and the command windows
-(`solicits`) with the servers, so nothing restarts while untrusted. A framing error (`lsp.frame_error`) is
-still logged only (#2326).
+(`solicits`) with the servers, so nothing restarts while untrusted. A server that sends a malformed message
+(one that cannot be framed: no or a non-numeric `Content-Length`, an over-long header line, a non-UTF-8
+header; a header line cut short by EOF is the stream's end, not a malformed message) is a crash too (#2367, #2326), recorded as soon as its reader stops, with no exit grace,
+whether or not its process still runs: `language server <key> sent a malformed message` (Warning, code
+`lsp.frame_error`) for the first crash of a run, its requests in flight failing with `language server sent
+a malformed message`, logged once as `lsp.frame_error` (server, `error_code`) in place of `lsp.exited`.
 
-**`:lsp restart [key]` (RFC-0046 R8).** `restart` is the one subcommand: `:lsp` alone is E471, and any other
-(nvim's `stop`, `enable` and `disable` among them, a follow-up) is `Invalid subcommand '<sub>'`, an error with
-code `lsp.bad_subcommand` (nvim v0.12.7's text). With a key it restarts that kind, with none the focused
-buffer's; untrusted, the untrusted notice. A key with no state this session is `No active clients named
-'<key>'`, and no key with no server for the focused buffer `No clients attached to current buffer`, both
-errors with code `lsp.no_client` (nvim's texts). Unlike nvim, a recovering, stopped or failed kind is
-accepted, as restarting it is the purpose. The count goes to 0; a live client is retired at once as the
-settle above does, its requests failing quietly (`language server restarted`, logged, not shown); a pending
-deadline is replaced; and the next pass starts the kind and reopens its documents (`lsp.restarted` with
-`attempt = 0`, `manual = true`). A spawn that fails shows N9 again. `:lsp ` completes `restart`, and `:lsp
-restart ` the kinds with state. The Emacs profile reaches it as `M-x eglot-reconnect` (Eglot's name) for the
-focused buffer's kind, the first of the `eglot-*` names (#2339).
+**`:lsp {sub} [name …]` (RFC-0046 R8, #2395).** nvim 0.13's four subcommands, each with any number of
+names (server kinds, split at white space as nvim's `fargs`) or none for the focused buffer's; `:lsp` alone
+is E471, another subcommand `E5800: Invalid :lsp subcommand: <sub>` (#2344). A success says nothing, as in
+nvim. Each name that fails gives its own error, and they show as the rows of one message (RFC-0041
+`ErrorReport`), as nvim echoes one per name (`supervisor/command.rs`).
+
+- **`restart`.** Untrusted, the untrusted notice. A name with no state this session, or a disabled one, is
+  `E5806: No active clients matching name: <key>`; no name and no state for the focused buffer's kind,
+  `E5805: No clients attached to current buffer`. Unlike nvim, a recovering, stopped or failed kind is
+  accepted, as restarting it is the purpose. The count goes to 0; a live client is retired at once as the
+  settle above does, its requests failing quietly (`language server restarted`, logged, not shown); a pending
+  deadline is replaced; and the next pass starts the kind and reopens its documents (`lsp.restarted` with
+  `attempt = 0`, `manual = true`). A spawn that fails shows N9 again.
+- **`stop`.** The server is retired as `restart` retires it (`shutdown`, its reply, `exit`, bounded, #1016;
+  the named servers stopped together, sharing one grace, before their lanes close, #2361; requests fail quietly with `language server stopped`) and the kind is `Stopped`: a file of its kind read
+  after it starts it again (R6c), as a buffer nvim opens after a stop starts its client. With no name, the
+  kind of the server the focused buffer is open to (nvim's clients attached to the buffer). A name with no
+  server is E5806, no name with none E5805. Unlike nvim, a kind waiting out a restart backoff counts as
+  running: stopping it cancels the restart.
+- **`disable`.** As `stop`, but the kind is `Disabled` (nvim's `vim.lsp.enable(name, false)`): nothing
+  starts it this session, not a load, a sync, `:lsp restart` (E5806) nor `:untrust` and `:trust` (the one
+  state `:untrust` keeps); a request says `language server disabled; :lsp enable <key>`, and `:checkhealth`
+  `disabled by :lsp disable; :lsp enable <key>`. A name that is no server kind is `E5801: No client config
+  named: <name>` (a `*` in it too); no name and no server for the focused buffer, `E5804: No configs with
+  clients attached to current buffer`.
+- **`enable`.** The kind may start again and, with no live server, is restarted as by `restart` (its
+  documents reopened, or the next sync of one of its files starts it), as nvim starts an enabled config for
+  the buffers of its filetype; a running kind, or one that never ran, is left as it is. Untrusted, the kinds
+  are enabled all the same and the untrusted notice says nothing starts until `:trust`. A name that is no
+  server kind is E5801. With no name, the focused buffer's kind by its file extension, which stands for
+  nvim's `'filetype'` (ruse has none): no extension is `E5802: Current buffer has no filetype`, one no kind
+  serves `E5803: No configs for filetype: <extension>`.
+
+`:lsp ` completes the four subcommands, and `:lsp {sub} ` after each name the kinds it takes (nvim's
+`complete_args`): `restart` the kinds with state but disabled, `stop` the running ones, `enable` the disabled
+ones, `disable` every kind that is not. The Emacs profile reaches `restart` as `M-x eglot-reconnect` (Eglot's
+name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
 
 ## Slicing
 

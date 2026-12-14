@@ -22,7 +22,7 @@ use ruse_core::{BufferKind, DocumentId, ErrorCode, Workspace};
 use super::sync_poll::LspPass;
 use super::{LspCoordinator, Place};
 use crate::app::dispatch::Files;
-use crate::app::messages::{Kind, Msg, Status};
+use crate::app::messages::{ErrorReport, Kind, Msg, Status};
 use crate::lsp::client::{exit_parts, is_crash, End};
 use crate::lsp::roots::Folder;
 use crate::lsp::{self, LspClient};
@@ -55,11 +55,15 @@ pub(super) enum ServerState {
     /// Crashed, `attempt` crashes into its run: restarted at `due`; `None` once due (restarted and not
     /// Ready yet, or waiting for a document of the kind to be synced).
     Recovering { attempt: u32, due: Option<Instant> },
-    /// Exited cleanly or by SIGTERM: never restarted automatically; a file loaded after it starts it.
+    /// Exited cleanly or by SIGTERM, or stopped by `:lsp stop` (#2395): never restarted automatically; a
+    /// file loaded after it starts it.
     Stopped,
     /// Not started again by a sync or a load this session: `lsp.server_disabled` after [`FAIL_AT`]
     /// crashes, or `lsp.spawn_failed`.
     Failed { code: ErrorCode },
+    /// Turned off by `:lsp disable` (#2395): not started by a sync, a load or a restart this session
+    /// until `:lsp enable`; kept across `:untrust`.
+    Disabled,
 }
 
 /// What the coordinator keeps of one server kind across its clients (RFC-0046 R7).
@@ -164,6 +168,8 @@ pub(super) enum Cause {
     Exit(ExitStatus),
     /// Its stdout reached EOF and no exit was seen within the exit grace.
     Silent,
+    /// It sent a message that could not be framed (#2367): its reader stopped.
+    Malformed,
     /// It answered `initialize` with an error (its JSON-RPC code and message).
     InitError {
         rpc_code: Option<i64>,
@@ -176,6 +182,7 @@ impl From<End> for Cause {
         match end {
             End::Exit(status) => Cause::Exit(status),
             End::Silent => Cause::Silent,
+            End::Malformed => Cause::Malformed,
         }
     }
 }
@@ -246,6 +253,7 @@ impl LspCoordinator {
             Some(ServerState::Failed { .. }) => {
                 format!("language server disabled; :lsp restart {key}")
             }
+            Some(ServerState::Disabled) => format!("language server disabled; :lsp enable {key}"),
             _ => "language server exited".to_string(),
         }
     }
@@ -301,20 +309,36 @@ impl LspCoordinator {
             let focus = (pass.id, pass.focused_path.as_deref());
             self.ingest(ws, &key, polled, focus, status, &mut pass.drained);
             pass.drained.ended.clear();
-            // A silent end is logged as `lsp.exited` by `settle_state`, not again by the drop.
-            if cause == Cause::Silent {
+            // A silent or malformed end is logged (`lsp.exited`, `lsp.frame_error`) by `settle_state`, not
+            // again by the drop.
+            if matches!(cause, Cause::Silent | Cause::Malformed) {
                 client.note_end_logged();
             }
             self.lsp.insert(key.clone(), client);
-            self.retire_client(&key, "language server exited", true, status, sched);
+            let reason = match cause {
+                Cause::Malformed => crate::lsp::client::MALFORMED_REASON,
+                _ => "language server exited",
+            };
+            let mut failed = self.retire_client(&key, reason, true, sched);
+            // The ingest may have failed them already, once the server's lane ran dry.
+            if let Some(i) = pass.failed.iter().position(|(k, _)| *k == key) {
+                failed = failed.or(Some(pass.failed.remove(i).1));
+            }
             pass.drained.drop_publishes(&key);
-            self.settle_state(&key, cause, pass.now, status);
+            // One report (RFC-0041 `ErrorReport`, #2326): the end, when it is shown, is the cause and the
+            // only row on the line (nvim 0.13 shows one message; no hit-enter prompt takes the keys being
+            // typed), and the request it failed is kept in `:messages` behind it.
+            let mut links = self.settle_state(&key, cause, pass.now);
+            links.extend(failed);
+            if let Some(report) = ErrorReport::of(links) {
+                status.report_cause_logged(report);
+            }
         }
     }
 
     /// R6a steps 1-5 for kind `key`'s client, shared by a settled end and a restart the user asked for
-    /// (R8): fail its requests with `reason` (one message when `show`, else logged only) and cancel their
-    /// tasks; drop the edits it asked for that wait to be applied, as nothing could answer them; close its
+    /// (R8): fail its requests with `reason` (one message when `show`, else logged only; handed back for
+    /// the caller to give) and cancel their tasks; drop the edits it asked for that wait to be applied, as nothing could answer them; close its
     /// lanes before any later pass registers a new client's under the same key; drop it, which ends and
     /// reaps its process group; keep its folders and the documents open to it for the restart; and clear
     /// the diagnostics, with their conversions in flight, of every document the kind may have published
@@ -324,10 +348,28 @@ impl LspCoordinator {
         key: &str,
         reason: &str,
         show: bool,
-        status: &mut Status,
         sched: &mut Scheduler,
-    ) {
-        self.fail_requests_as(key, reason, show, status);
+    ) -> Option<Msg> {
+        let (failed, client) = self.detach_client(key, reason, show);
+        if let Some(client) = client {
+            // Stopped before its lanes close: a closed lane's writer thread drops what is still queued,
+            // and a live client (`:lsp restart`) is still owed `shutdown`/`exit` (#2361).
+            drop(client);
+            sched.close_lsp(key);
+        }
+        failed
+    }
+
+    /// [`LspCoordinator::retire_client`] but for the stop and the lanes: everything else is done for
+    /// kind `key`, and its client is handed back for the caller to stop (with others, in one shared
+    /// grace, `lsp::client::stop_all`, #1016) BEFORE it closes the kind's lanes (#2361).
+    pub(super) fn detach_client(
+        &mut self,
+        key: &str,
+        reason: &str,
+        show: bool,
+    ) -> (Option<Msg>, Option<LspClient>) {
+        let failed = self.fail_requests_as(key, reason, show);
         self.tasks.cancel_server(key);
         self.pending_server_edits.retain(|se| se.key != key);
         debug_assert!(
@@ -341,14 +383,10 @@ impl LspCoordinator {
             "nothing of an ended client survives it (RFC-0046 R6a step 2)"
         );
         let Some(client) = self.lsp.remove(key) else {
-            return;
+            return (failed, None);
         };
         let docs = self.docs_of(key, &client);
         let folders = client.folders().map(<[Folder]>::to_vec);
-        // Stopped before its lanes close: a closed lane's writer thread drops what is still queued, and a
-        // live client (`:lsp restart`) is still owed `shutdown`/`exit` (#2361).
-        drop(client);
-        sched.close_lsp(key);
         let s = self
             .supervised
             .entry(key.to_string())
@@ -371,6 +409,7 @@ impl LspCoordinator {
             self.diagnostics.remove(id);
             self.diag_jobs.forget(id);
         }
+        (failed, Some(client))
     }
 
     /// The documents open to `client` of kind `key`, by id.
@@ -385,17 +424,17 @@ impl LspCoordinator {
         docs
     }
 
-    /// Count the end of kind `key`'s client at `now`, set the kind's state, log the end once, and tell
-    /// the user what matters (RFC-0046 R5): the first crash of a run, and the crash that fails the kind.
-    /// A clean exit (or SIGTERM) stops the kind, logged only.
-    fn settle_state(&mut self, key: &str, cause: Cause, now: Instant, status: &mut Status) {
+    /// Count the end of kind `key`'s client at `now`, set the kind's state, log the end once, and hand
+    /// back what the user is told (RFC-0046 R5): the first crash of a run, and the crash that fails the
+    /// kind. A clean exit (or SIGTERM) stops the kind, logged only.
+    fn settle_state(&mut self, key: &str, cause: Cause, now: Instant) -> Vec<Msg> {
         let s = self
             .supervised
             .get_mut(key)
             .expect("settle_ends made the entry");
         let crashed = match &cause {
             Cause::Exit(exit) => is_crash(*exit),
-            Cause::Silent | Cause::InitError { .. } => true,
+            Cause::Silent | Cause::Malformed | Cause::InitError { .. } => true,
         };
         let crash = if crashed {
             Some(s.on_crash(now))
@@ -409,6 +448,7 @@ impl LspCoordinator {
         let shown_crash = match &cause {
             Cause::InitError { .. } => crate::codes::LSP_REQUEST_FAILED,
             Cause::Exit(_) | Cause::Silent => crate::codes::LSP_SERVER_CRASHED,
+            Cause::Malformed => crate::codes::LSP_FRAME_ERROR,
         };
         // The one record carries the code it was shown with (D-082): the failing crash's is the disable.
         let record = if failed {
@@ -432,6 +472,13 @@ impl LspCoordinator {
                     Kind::Warning,
                 )
             }
+            Cause::Malformed => {
+                crate::log::lsp_frame_error(key, record);
+                (
+                    format!("language server {key} sent a malformed message"),
+                    Kind::Warning,
+                )
+            }
             Cause::InitError { rpc_code, message } => {
                 crate::log::lsp_request_failed(key, "lsp.initialize", *rpc_code, record);
                 (
@@ -440,11 +487,12 @@ impl LspCoordinator {
                 )
             }
         };
+        let mut links = Vec::new();
         if first {
-            status.give_logged(Msg::coded(kind, text, shown_crash));
+            links.push(Msg::coded(kind, text, shown_crash));
         }
         if failed {
-            status.give_logged(Msg::coded(
+            links.push(Msg::coded(
                 Kind::Warning,
                 format!(
                     "language server {key} disabled after {FAIL_AT} crashes; :lsp restart {key} to \
@@ -453,6 +501,7 @@ impl LspCoordinator {
                 crate::codes::LSP_SERVER_DISABLED,
             ));
         }
+        links
     }
 
     /// The pass start's restarts (RFC-0046 R6b), before the focused buffer's sync: each kind whose
@@ -644,6 +693,10 @@ impl LspCoordinator {
                         format!("stopped: exited cleanly; :lsp restart {key}"),
                         false,
                     ),
+                    ServerState::Disabled => (
+                        format!("disabled by :lsp disable; :lsp enable {key}"),
+                        false,
+                    ),
                     ServerState::Failed { code } if code == crate::codes::LSP_SPAWN_FAILED => (
                         format!(
                             "failed: {} is not installed, not on PATH, or not executable \
@@ -672,88 +725,7 @@ impl LspCoordinator {
     }
 }
 
-/// `:lsp restart [key]` and `M-x eglot-reconnect` (RFC-0046 R8).
-impl LspCoordinator {
-    /// `:lsp {sub}` with a subcommand other than `restart`: nvim v0.12.7's text (R8).
-    pub(crate) fn bad_subcommand(sub: &str, status: &mut Status) {
-        status.give(Msg::coded(
-            Kind::Error,
-            format!("Invalid subcommand '{sub}'"),
-            crate::codes::LSP_BAD_SUBCOMMAND,
-        ));
-    }
-
-    /// Restart kind `key`, or the focused buffer's kind, now: its count goes to 0 and it is spawned on the
-    /// next pass (R6b), a live client first retired with its requests failed quietly. Accepted in every
-    /// state, as restarting a stopped or failed kind is the purpose. Untrusted, the untrusted notice; a
-    /// kind with no state, nvim's "no client" texts (`lsp.no_client`).
-    pub(crate) fn restart_cmd(
-        &mut self,
-        key: Option<&str>,
-        ws: &Workspace,
-        files: &Files,
-        status: &mut Status,
-        sched: &mut Scheduler,
-    ) {
-        if !self.trusted {
-            status.warn(self.refusal(ws, files).0.to_string());
-            return;
-        }
-        let (target, missing) = match key {
-            Some(k) => (k.to_string(), format!("No active clients named '{k}'")),
-            None => {
-                let focused = files
-                    .get(&ws.focused_buffer())
-                    .and_then(|bf| bf.path.extension())
-                    .and_then(|e| e.to_str())
-                    .and_then(lsp::server_for_ext)
-                    .map_or_else(String::new, |(k, _, _)| k.to_string());
-                (focused, "No clients attached to current buffer".to_string())
-            }
-        };
-        if !self.supervised.contains_key(&target) {
-            status.give(Msg::coded(
-                Kind::Error,
-                missing,
-                crate::codes::LSP_NO_CLIENT,
-            ));
-            return;
-        }
-        self.restart_manual(&target, Instant::now(), status, sched);
-    }
-
-    /// R8's effect on kind `key` at `now`: a live client is retired as R6a steps 1-5 do, its requests
-    /// failed quietly (`language server restarted`, logged, not shown); then the kind is `Recovering` at
-    /// attempt 0, due now, with a count of 0, so the next pass starts it (`lsp.restarted` with
-    /// `manual = true`). A pending deadline is replaced. A spawn that fails shows N9 again.
-    pub(super) fn restart_manual(
-        &mut self,
-        key: &str,
-        now: Instant,
-        status: &mut Status,
-        sched: &mut Scheduler,
-    ) {
-        if self.lsp.contains_key(key) {
-            self.retire_client(key, "language server restarted", false, status, sched);
-        }
-        self.spawn_failure_shown.remove(key);
-        if let Some(s) = self.supervised.get_mut(key) {
-            s.crashes = 0;
-            s.state = ServerState::Recovering {
-                attempt: 0,
-                due: Some(now),
-            };
-        }
-    }
-
-    /// The kinds with state, sorted: what `:lsp restart ` completes (R8).
-    pub(crate) fn server_keys(&self) -> Vec<String> {
-        let mut keys: Vec<String> = self.supervised.keys().cloned().collect();
-        keys.sort_unstable();
-        keys
-    }
-}
-
+mod command;
 #[cfg(all(test, unix))]
 mod lifecycle_tests;
 #[cfg(test)]

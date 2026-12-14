@@ -220,6 +220,8 @@ $r ins.txt
 1d|1d
 1d|undo
 1k>
+1lsp restart
+1lsp stop
 1messages clear
 1s/\n/,/
 1s/a/x/|2s/b/y/
@@ -867,8 +869,17 @@ longest
 ls
 lsp
 lsp  restart  gopls 
+lsp disable
+lsp disable gopls
+lsp disable x
+lsp enable
+lsp enable x
+lsp foo
 lsp restart
+lsp restart x
 lsp stop
+lsp stop gopls	clangd
+lsp stop x
 lspx
 lunmap a
 lunmapx

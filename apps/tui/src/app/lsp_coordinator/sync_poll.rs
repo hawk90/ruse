@@ -81,6 +81,9 @@ pub(crate) struct LspPass {
     closing: Vec<String>,
     /// The clients whose end is known, and why (RFC-0046 R6a), for `end_pass` to settle.
     pub(super) ended: Vec<(String, Cause)>,
+    /// The message for the requests of an ended server the ingest retired, by server: given in `end_pass`
+    /// after the end it follows from when that is settled in the same pass, as one report (#2326).
+    pub(super) failed: Vec<(String, Msg)>,
 }
 
 impl LspCoordinator {
@@ -182,6 +185,7 @@ impl LspCoordinator {
             drained: Drained::default(),
             closing: Vec::new(),
             ended,
+            failed: Vec::new(),
         }
     }
 
@@ -216,6 +220,10 @@ impl LspCoordinator {
             if !pass.closing.iter().any(|k| k == key) {
                 pass.closing.push(key.to_string());
             }
+            if let Some(msg) = self.fail_requests_as(key, reason, true) {
+                pass.failed.push((key.to_string(), msg));
+            }
+            return;
         }
         self.fail_requests(key, reason, status);
     }
@@ -359,6 +367,10 @@ impl LspCoordinator {
             sched.close_lsp(key);
         }
         self.settle_ends(ws, &mut pass, status, sched);
+        // An ended server's failed requests whose end is not known yet (its exit grace runs) are told now.
+        for (_, msg) in std::mem::take(&mut pass.failed) {
+            status.give_logged(msg);
+        }
         // 2b-ii: a server that answered `initialize` during this pass gets the edits made while it started,
         // now: after this pass the loop may block until the next key. Only a document already opened to it
         // (so trusted at `didOpen`) is synced; nothing is spawned here.

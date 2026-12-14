@@ -16,6 +16,47 @@ pub(crate) use lines::*;
 pub use split::*;
 pub(crate) use substitute::*;
 
+/// The `:lsp` subcommands (nvim 0.13's `ex_cmd.lua`, RFC-0046 R8, #2395).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LspSub {
+    /// `restart`: start the kind again now.
+    Restart,
+    /// `stop`: stop its server; a file of its kind loaded later starts it again.
+    Stop,
+    /// `enable`: let it start again this session, and start it.
+    Enable,
+    /// `disable`: stop its server and keep it from starting this session.
+    Disable,
+}
+
+impl LspSub {
+    /// The subcommand named `name`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<LspSub> {
+        Some(match name {
+            "restart" => LspSub::Restart,
+            "stop" => LspSub::Stop,
+            "enable" => LspSub::Enable,
+            "disable" => LspSub::Disable,
+            _ => return None,
+        })
+    }
+
+    /// Its name.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            LspSub::Restart => "restart",
+            LspSub::Stop => "stop",
+            LspSub::Enable => "enable",
+            LspSub::Disable => "disable",
+        }
+    }
+
+    /// The subcommands, as `:lsp ` completes them (sorted).
+    pub const NAMES: [&'static str; 4] = ["disable", "enable", "restart", "stop"];
+}
+
 /// A parsed ex command (the `:` line).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Ex {
@@ -78,9 +119,10 @@ pub enum Ex {
     CodeAction,
     /// `:diagnostics`/`:diags`/`:diag` — list the focused buffer's diagnostics; Enter jumps (F-014).
     Diagnostics,
-    /// `:lsp restart [key]` — restart language server kind `key`, or the focused buffer's (RFC-0046 R8).
-    LspRestart(Option<String>),
-    /// `:lsp {sub}` with a subcommand ruse does not have (`Invalid subcommand`, RFC-0046 R8).
+    /// `:lsp {sub} [name …]` — restart, stop, enable or disable the named language server kinds, or the
+    /// focused buffer's (RFC-0046 R8, #2395).
+    Lsp(LspSub, Vec<String>),
+    /// `:lsp {sub}` with a subcommand nvim does not have (E5800, #2344).
     LspInvalid(String),
     /// `:trust` — trust the current workspace for this session, allowing language servers to start
     /// (INV-TRUST-1, D-058), and record the content-bound trust that loads its `.ruse/config.toml` (D-062).

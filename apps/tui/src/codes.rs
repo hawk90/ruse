@@ -112,6 +112,13 @@ codes! {
     E1511 Option,
     E1512 Option,
     E1577 Option,
+    E5800 Lsp,
+    E5801 Lsp,
+    E5802 Lsp,
+    E5803 Lsp,
+    E5804 Lsp,
+    E5805 Lsp,
+    E5806 Lsp,
     W10 File,
     W11 File,
     W12 File,
@@ -121,10 +128,9 @@ codes! {
     CONFIG_MIGRATED = "config.migrated" Config,
     CONFIG_UNKNOWN_KEY = "config.unknown_key" Config,
     CONFIG_WORKSPACE_INERT = "config.workspace_inert" Config,
-    LSP_BAD_SUBCOMMAND = "lsp.bad_subcommand" Lsp,
     LSP_EDIT_REFUSED = "lsp.edit_refused" Lsp,
     LSP_EDIT_STALE = "lsp.edit_stale" Lsp,
-    LSP_NO_CLIENT = "lsp.no_client" Lsp,
+    LSP_FRAME_ERROR = "lsp.frame_error" Lsp,
     LSP_REQUEST_FAILED = "lsp.request_failed" Lsp,
     LSP_REQUEST_TIMEOUT = "lsp.request_timeout" Lsp,
     LSP_SERVER_CRASHED = "lsp.server_crashed" Lsp,
@@ -183,7 +189,7 @@ mod tests {
         };
         assert_eq!(
             (count('E'), count('W'), count('c'), count('l')),
-            (126, 3, 6, 9)
+            (133, 3, 6, 8)
         );
     }
 

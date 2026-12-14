@@ -167,7 +167,7 @@ impl Session {
             EmacsAction::SuspendFrame => self.suspend = true,
             EmacsAction::EglotReconnect => {
                 let crate::app::session::Session { ed, lsp, sched, .. } = self;
-                lsp.restart_cmd(None, &ed.ws, &ed.files, &mut ed.status, sched);
+                lsp.restart_cmd(&[], &ed.ws, &ed.files, &mut ed.status, sched);
             }
             EmacsAction::WriteFile => {
                 let prompt = EmacsPrompt::ReadFile {

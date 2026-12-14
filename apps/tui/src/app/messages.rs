@@ -76,6 +76,23 @@ impl Msg {
     }
 }
 
+/// A failure told as one message of several rows (RFC-0041 `ErrorReport`, D-082): its links, cause first,
+/// each a coded error or warning (or a report) of its own. [`Status::report`] shows the links as the rows
+/// of one message, as nvim shows `E5806` for each of `:lsp stop x y`, keeps one `:messages` entry per
+/// link, and the last link's code is the code of the message shown. Never empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ErrorReport {
+    links: Vec<Msg>,
+}
+
+impl ErrorReport {
+    /// The report of `links`, cause first; `None` when there are none.
+    pub(crate) fn of(links: Vec<Msg>) -> Option<ErrorReport> {
+        let links: Vec<Msg> = links.into_iter().filter(|m| !m.text.is_empty()).collect();
+        (!links.is_empty()).then_some(ErrorReport { links })
+    }
+}
+
 /// nvim's default `'messagesopt'` `history:500`.
 pub(crate) const HISTORY_DEFAULT: usize = 500;
 
@@ -225,29 +242,58 @@ impl Status {
     /// [`Status::set`], `output` saying whether `text` already starts with the typed command line, and
     /// `logged` whether the failure's owner already logged it ([`Status::give_logged`]).
     fn give_rows(&mut self, msg: Msg, output: bool, logged: bool) {
-        let Msg { kind, text, code } = msg;
+        self.give_links(vec![msg], output, logged, false);
+    }
+
+    /// Give `links` as the rows of one message ([`ErrorReport`]; one link is a plain message): each is
+    /// kept in the history as its own kind says, and the line shows them all, with the last one's kind
+    /// and code; or, `cause_only`, the first one alone, with its kind and code.
+    fn give_links(&mut self, mut links: Vec<Msg>, output: bool, logged: bool, cause_only: bool) {
         self.serial += 1;
         self.residue = None;
         self.from_end = false;
-        if text.is_empty() {
+        let shown = if cause_only {
+            links.first()
+        } else {
+            links.last()
+        };
+        let Some(shown) = shown else {
+            return;
+        };
+        let (kind, code) = (shown.kind, shown.code);
+        if links.iter().all(|m| m.text.is_empty()) {
             self.text.clear();
             self.kind = None;
             self.code = None;
             return;
         }
-        let kept = match self.silence {
-            Silence::Off => kind != Kind::Echo,
-            Silence::Messages => kind == Kind::Error,
-            Silence::All => false,
-        };
-        if kept {
-            self.history.push(&text, code);
+        let mut codes: Vec<&str> = Vec::new();
+        let mut len = 0;
+        for link in &links {
+            let kept = match self.silence {
+                Silence::Off => link.kind != Kind::Echo,
+                Silence::Messages => link.kind == Kind::Error,
+                Silence::All => false,
+            };
+            if kept {
+                self.history.push(&link.text, link.code);
+            }
+            codes.push(link.code.map_or("-", ErrorCode::as_str));
+            len += link.text.len();
         }
         // An error or warning is logged once, here where it is given (#966), unless its owner logged it
-        // with a richer event; `:silent!` hid it on purpose.
+        // with a richer event; `:silent!` hid it on purpose. A report is one event with every link's code.
         if self.silence != Silence::All && !logged {
-            crate::log::message(kind, code, text.len());
+            crate::log::message(kind, &codes.join(","), len);
         }
+        if cause_only {
+            links.truncate(1);
+        }
+        let text = links
+            .into_iter()
+            .map(|m| m.text)
+            .collect::<Vec<_>>()
+            .join("\n");
         // nvim keeps what it shows for `g<`, the command line that gave it first, but not under
         // `'nomore'` (E26) or `:silent`.
         if self.more && self.silence == Silence::Off {
@@ -363,9 +409,24 @@ impl Status {
     }
     /// [`Status::give`] for a failure whose owner already logged it with a richer event that carries the
     /// message's code (`lsp.exited`, `lsp.request_failed`): shown and kept, with no `message` event, so the
-    /// failure is logged once (RFC-0041 `report_logged`).
+    /// failure is logged once. The one-link form of [`Status::report_logged`].
     pub(crate) fn give_logged(&mut self, msg: Msg) {
         self.give_rows(msg, false, true);
+    }
+
+    /// Give `report` (RFC-0041): its links shown as the rows of one message, cause first, one `:messages`
+    /// entry per link, and one `message` event whose code is every link's, joined by `,`.
+    pub(crate) fn report(&mut self, report: ErrorReport) {
+        self.give_links(report.links, false, false, false);
+    }
+
+    /// Give `report`, a failure that happened on its own (a language server's end and the request it
+    /// failed), whose owner already logged each link with a richer event (`lsp.exited`,
+    /// `lsp.frame_error`, `lsp.request_failed`): the line shows its cause alone, one row, so no hit-enter
+    /// prompt takes the keys the user is typing, as nvim 0.13 shows one message there; every link is kept
+    /// in `:messages`; no `message` event (RFC-0041 `report_logged`, #2326).
+    pub(crate) fn report_cause_logged(&mut self, report: ErrorReport) {
+        self.give_links(report.links, false, true, true);
     }
 
     /// Clear the line. The history keeps what it had.
@@ -619,6 +680,67 @@ mod tests {
         );
         s.history_mut().keep_last(0);
         assert!(s.history().codes().is_empty());
+    }
+
+    /// RFC-0041 `ErrorReport` (#2326), for a failure that happened on its own: the line shows the cause
+    /// alone, one row, with its kind and code; each link is its own `:messages` entry; a report its owner
+    /// logged gives no `message` event. An empty list is no report.
+    #[test]
+    fn a_report_on_its_own_shows_its_cause_and_keeps_each_link() {
+        use crate::codes::{LSP_FRAME_ERROR, LSP_REQUEST_FAILED};
+        assert_eq!(ErrorReport::of(vec![Msg::echo("")]), None);
+        let report = ErrorReport::of(vec![
+            Msg::coded(
+                Kind::Warning,
+                "language server x sent a malformed message",
+                LSP_FRAME_ERROR,
+            ),
+            Msg::coded(
+                Kind::Error,
+                "hover failed: language server sent a malformed message",
+                LSP_REQUEST_FAILED,
+            ),
+        ])
+        .expect("two links");
+        let mut s = Status::default();
+        let lines = crate::log::tests::Capture::run(|| s.report_cause_logged(report));
+        assert!(
+            !lines.iter().any(|l| l.contains("event=\"message\"")),
+            "{lines:#?}"
+        );
+        // One row, the cause: no hit-enter prompt for a failure the user did not just type.
+        assert_eq!(s.text(), "language server x sent a malformed message");
+        assert!(!s.is_error());
+        assert_eq!(s.code(), Some(LSP_FRAME_ERROR));
+        assert_eq!(
+            s.history().codes(),
+            [Some(LSP_FRAME_ERROR), Some(LSP_REQUEST_FAILED)]
+        );
+        assert_eq!(kept(&s).len(), 2);
+    }
+
+    /// A report no owner logged shows every link as a row and is one `message` event whose code is every
+    /// link's, never its text.
+    #[test]
+    fn a_report_is_one_message_event_with_every_code() {
+        let report = ErrorReport::of(vec![
+            Msg::error("E5806: No active clients matching name: secret-a"),
+            Msg::error("E5806: No active clients matching name: secret-b"),
+        ])
+        .expect("two links");
+        let mut s = Status::default();
+        let lines = crate::log::tests::Capture::run(|| s.report(report));
+        let msgs: Vec<_> = lines
+            .iter()
+            .filter(|l| l.contains("event=\"message\""))
+            .collect();
+        assert_eq!(msgs.len(), 1, "{lines:#?}");
+        assert!(msgs[0].contains("code=\"E5806,E5806\""), "{msgs:#?}");
+        // The rows of one message, as nvim echoes one per name.
+        assert_eq!(s.text().lines().count(), 2);
+        assert!(!lines.join("\n").contains("secret"));
+        assert_eq!(kept(&s).len(), 2);
+        assert!(s.is_error());
     }
 
     #[test]

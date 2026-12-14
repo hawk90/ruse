@@ -38,7 +38,8 @@ fn framing_error(msg: String) -> io::Error {
 /// `Content-Length` framings (this LSP codec and `remote::protocol`); each caller applies its own over-limit
 /// policy to the returned length. Header names are matched case-insensitively, as base-protocol headers are.
 ///
-/// `Ok(None)` at EOF. A header line over 1 KiB, a `Content-Length` that is not a non-negative integer, or a
+/// `Ok(None)` at EOF, also when EOF cuts a header line short (a stream that ends inside its last header line
+/// ended, it did not send a malformed message, #2367). A header line over 1 KiB, a `Content-Length` that is not a non-negative integer, or a
 /// block with no `Content-Length` is an `InvalidData` framing error: without a length the body cannot be
 /// skipped, so every later frame would be misread.
 pub(crate) fn read_headers<R: BufRead>(r: &mut R) -> io::Result<Option<usize>> {
@@ -49,10 +50,13 @@ pub(crate) fn read_headers<R: BufRead>(r: &mut R) -> io::Result<Option<usize>> {
         if n == 0 {
             return Ok(None); // EOF
         }
-        if n as u64 == MAX_HEADER_LINE && !line.ends_with('\n') {
-            return Err(framing_error(format!(
-                "frame header line exceeds {MAX_HEADER_LINE} bytes"
-            )));
+        if !line.ends_with('\n') {
+            if n as u64 == MAX_HEADER_LINE {
+                return Err(framing_error(format!(
+                    "frame header line exceeds {MAX_HEADER_LINE} bytes"
+                )));
+            }
+            return Ok(None); // EOF inside the line
         }
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
@@ -73,19 +77,33 @@ pub(crate) fn read_headers<R: BufRead>(r: &mut R) -> io::Result<Option<usize>> {
         .ok_or_else(|| framing_error("frame header block has no Content-Length".into()))
 }
 
+/// One frame as [`read_sized_frame`] read it.
+#[derive(Debug, PartialEq)]
+enum Frame {
+    /// A JSON body.
+    Message(Value),
+    /// A body over [`MAX_FRAME_BYTES`], drained unread (logged as `lsp.frame_dropped`).
+    Dropped,
+    /// A body that is not JSON, consumed (#2367).
+    Unparsed,
+}
+
 /// Read one frame: parse `Content-Length` from the header block ([`read_headers`]), then that many body bytes.
 /// Returns `Ok(None)` at EOF. A missing or unparsable `Content-Length` (or a header line over 1 KiB) is an
-/// `InvalidData` error, and the reader thread ends as it does when the server exits. A body over
+/// `InvalidData` error, and the reader thread ends: the server sent a malformed message (#2367). A body over
 /// [`MAX_FRAME_BYTES`] is DRAINED (streamed to a sink, never allocated) and yields `Value::Null`, so one
 /// oversized reply is dropped without desyncing the stream; a body that is not JSON also yields `Value::Null`
 /// (its bytes were consumed, so the stream stays in sync).
 #[cfg(any(test, fuzzing))]
 pub(crate) fn read_frame<R: BufRead>(r: &mut R) -> io::Result<Option<Value>> {
-    Ok(read_sized_frame(r)?.map(|(v, _)| v))
+    Ok(read_sized_frame(r)?.map(|(f, _)| match f {
+        Frame::Message(v) => v,
+        Frame::Dropped | Frame::Unparsed => Value::Null,
+    }))
 }
 
 /// [`read_frame`] with the frame's `Content-Length`, which the reader's lane counts (RFC-0038 B4).
-fn read_sized_frame<R: BufRead>(r: &mut R) -> io::Result<Option<(Value, usize)>> {
+fn read_sized_frame<R: BufRead>(r: &mut R) -> io::Result<Option<(Frame, usize)>> {
     let Some(len) = read_headers(r)? else {
         return Ok(None); // EOF
     };
@@ -95,49 +113,78 @@ fn read_sized_frame<R: BufRead>(r: &mut R) -> io::Result<Option<(Value, usize)>>
         if io::copy(&mut r.by_ref().take(want), &mut io::sink())? < want {
             return Ok(None); // EOF inside the oversized body
         }
-        return Ok(Some((Value::Null, len)));
+        return Ok(Some((Frame::Dropped, len)));
     }
     let mut buf = vec![0u8; len];
     r.read_exact(&mut buf)?;
-    let v = serde_json::from_slice(&buf).unwrap_or(Value::Null);
-    Ok(Some((v, len)))
+    let frame = serde_json::from_slice(&buf).map_or(Frame::Unparsed, Frame::Message);
+    Ok(Some((frame, len)))
+}
+
+/// How a server's reader thread ended, shared with its client (#2213, #2367): `ended` once the thread is
+/// done, so every message the server wrote is in the lane; `malformed` when it stopped at a framing error,
+/// set before `ended`.
+#[derive(Debug, Default)]
+pub(crate) struct ReaderEnd {
+    ended: AtomicBool,
+    malformed: AtomicBool,
+}
+
+impl ReaderEnd {
+    /// The reader thread ended.
+    pub(crate) fn ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+
+    /// The reader thread ended at a framing error: the server sent a malformed message.
+    pub(crate) fn malformed(&self) -> bool {
+        self.ended() && self.malformed.load(Ordering::Relaxed)
+    }
 }
 
 /// Read frames off `r` on a dedicated thread, queueing each parsed message in the server's ingest lane `tx`
 /// (RFC-0038 B4: bounded by frame bytes, `NeverDrop`), which wakes the loop. Ends on EOF (server exit), an
-/// I/O error, a framing error (logged as `lsp.frame_error`), or once the loop's half of the lane is gone;
-/// the end wakes the loop too, so its next pass looks at the server. `eof` is set at the end BEFORE that
-/// wake (#2213): a pass the wake causes, or one already past the wake flag's clear, sees it set.
+/// I/O error, a framing error (`end.malformed`, #2367), or once the loop's half of the lane is gone; the end
+/// wakes the loop too, so its next pass looks at the server. `end` is set at the end BEFORE that wake
+/// (#2213): a pass the wake causes, or one already past the wake flag's clear, sees it set.
 pub(crate) fn spawn_reader<R: BufRead + Send + 'static>(
     r: R,
     tx: LaneTx<Value>,
-    eof: Arc<AtomicBool>,
+    end: Arc<ReaderEnd>,
 ) -> JoinHandle<()> {
     let pump = tx.pump().clone();
     pump.spawn("lsp-reader", move || {
-        forward_frames(r, &tx);
-        eof.store(true, Ordering::Release);
+        if forward_frames(r, &tx) {
+            end.malformed.store(true, Ordering::Relaxed);
+        }
+        end.ended.store(true, Ordering::Release);
         tx.wake();
     })
 }
 
 /// The body of the [`spawn_reader`] thread: forward frames until EOF, an error, or a dropped receiver. A
-/// full lane holds it (the server's stdout pipe then fills and the server waits); nothing is dropped.
-fn forward_frames<R: BufRead>(mut r: R, tx: &LaneTx<Value>) {
+/// full lane holds it (the server's stdout pipe then fills and the server waits); nothing is dropped. A
+/// body that is not JSON is skipped and logged as `lsp.frame_unparsed` (its length and how many so far, at
+/// the 1st, 2nd, 4th, 8th … of this reader, so a server that keeps sending them cannot flood the log).
+/// Whether it stopped at a framing error.
+fn forward_frames<R: BufRead>(mut r: R, tx: &LaneTx<Value>) -> bool {
+    let mut unparsed: u64 = 0;
     loop {
         match read_sized_frame(&mut r) {
-            Ok(Some((v, len))) => {
+            Ok(Some((Frame::Message(v), len))) => {
                 if !v.is_null() && tx.send(v, len).is_err() {
-                    break; // receiver dropped
+                    return false; // receiver dropped
                 }
             }
-            Ok(None) => break, // EOF
-            Err(e) => {
-                if e.kind() == io::ErrorKind::InvalidData {
-                    crate::log::lsp_frame_error();
+            Ok(Some((Frame::Dropped, _))) => {}
+            Ok(Some((Frame::Unparsed, len))) => {
+                unparsed += 1;
+                if unparsed.is_power_of_two() {
+                    crate::log::lsp_frame_unparsed(len, unparsed);
                 }
-                break;
             }
+            Ok(None) => return false, // EOF
+            Err(e) => return e.kind() == io::ErrorKind::InvalidData,
         }
     }
 }
@@ -213,6 +260,26 @@ pub(crate) mod tests {
         }
     }
 
+    /// A header line that EOF cuts short is the end of the stream, not a malformed message (#2367): the
+    /// reader's end is then the server's exit, not a framing error.
+    #[test]
+    fn a_header_line_cut_by_eof_is_the_end() {
+        for bytes in [
+            &b"Content-Length: "[..],
+            b"Content-Length: 12",
+            b"Content-Le",
+        ] {
+            assert!(read_frame(&mut Cursor::new(bytes.to_vec()))
+                .unwrap()
+                .is_none());
+        }
+        let (tx, _rx) = crate::sched::byte_lane(1024, crate::sched::Pump::detached());
+        assert!(!forward_frames(
+            Cursor::new(b"Content-Length: ".to_vec()),
+            &tx
+        ));
+    }
+
     /// A header block with no `Content-Length` at all is also a framing error.
     #[test]
     fn missing_content_length_is_a_framing_error() {
@@ -237,22 +304,64 @@ pub(crate) mod tests {
         assert!(read_frame(&mut cur).unwrap().is_none());
     }
 
-    /// The reader thread stops at a framing error, logged once, instead of forwarding later frames misread.
+    /// The reader thread stops at a framing error instead of forwarding later frames misread, and says it
+    /// did (#2367); EOF is not one. The client's owner logs it (`lsp.frame_error`), not the thread.
     #[test]
     fn reader_thread_ends_at_a_framing_error() {
         let mut buf = b"Content-Length: abc\r\n\r\n{\"a\":1}".to_vec();
         write_message(&mut buf, &json!({"after": 1})).unwrap();
         let (tx, rx) = crate::sched::byte_lane(1024, crate::sched::Pump::detached());
-        let lines = crate::log::tests::Capture::run(|| forward_frames(Cursor::new(buf), &tx));
+        assert!(forward_frames(Cursor::new(buf), &tx), "a framing error");
         assert!(rx.try_recv().is_none());
-        assert_eq!(
-            lines
-                .iter()
-                .filter(|l| l.contains("lsp.frame_error"))
-                .count(),
-            1,
-            "{lines:#?}"
+        let mut buf = Vec::new();
+        write_message(&mut buf, &json!({"a": 1})).unwrap();
+        assert!(!forward_frames(Cursor::new(buf), &tx), "EOF");
+        assert!(rx.try_recv().is_some());
+    }
+
+    /// `ReaderEnd` (#2367): the spawned reader marks the end, and a malformed one, before its wake.
+    #[test]
+    fn the_reader_end_says_whether_the_stream_was_malformed() {
+        for (bytes, malformed) in [
+            (b"Content-Length: abc\r\n\r\n".to_vec(), true),
+            (b"Content-Length: 2\r\n\r\n{}".to_vec(), false),
+        ] {
+            let (tx, _rx) = crate::sched::byte_lane(1024, crate::sched::Pump::detached());
+            let end = Arc::new(ReaderEnd::default());
+            assert!(!end.ended() && !end.malformed());
+            spawn_reader(Cursor::new(bytes), tx, Arc::clone(&end))
+                .join()
+                .unwrap();
+            assert!(end.ended());
+            assert_eq!(end.malformed(), malformed);
+        }
+    }
+
+    /// A body that is not JSON is skipped, the stream stays in sync, and it is logged as
+    /// `lsp.frame_unparsed` with its length and never its bytes, at the 1st, 2nd and 4th of five (#2367).
+    #[test]
+    fn an_unparsable_body_is_logged_and_skipped() {
+        let mut buf = Vec::new();
+        for _ in 0..5 {
+            buf.extend_from_slice(b"Content-Length: 11\r\n\r\nnot-json-xy");
+        }
+        write_message(&mut buf, &json!({"after": 1})).unwrap();
+        let (tx, rx) = crate::sched::byte_lane(1024, crate::sched::Pump::detached());
+        let lines = crate::log::tests::Capture::run(|| {
+            assert!(!forward_frames(Cursor::new(buf), &tx));
+        });
+        assert_eq!(rx.try_recv(), Some(json!({"after": 1})));
+        let unparsed: Vec<_> = lines
+            .iter()
+            .filter(|l| l.contains("lsp.frame_unparsed"))
+            .collect();
+        assert_eq!(unparsed.len(), 3, "{lines:#?}");
+        assert!(
+            unparsed.iter().all(|l| l.contains("len=11")),
+            "{unparsed:#?}"
         );
+        assert!(unparsed[2].contains("count=4"), "{unparsed:#?}");
+        assert!(!lines.join("\n").contains("not-json"));
     }
 
     /// A reader held on a full lane (RFC-0038 B4) waits on the lane, not on its input, so closing the loop's
