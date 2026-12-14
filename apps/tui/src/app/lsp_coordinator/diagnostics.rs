@@ -26,11 +26,11 @@
 //! [`LOOP_REMAP_BYTES`] per drain, shared by every buffer in it ([`Converted::carry_within`]: the diff at
 //! [`lsp::protocol::DIFF_BYTES_PER_COST`], and [`Converted::remap_cost`] for what it maps again): about
 //! 0.6 ms (the `lsp_dispatch` bench's `remap/*` and `carry/*` cases; 10,000 diagnostics on 40-byte lines
-//! carried past a line typed above them read 53 us). A carry over the budget (a text past ~8 MiB, whose
-//! diff alone is over it) is mapped again from its published ranges instead, within what is left, as
-//! before #2355: a set is not held back for being in a large file. A set over that too goes back to the
-//! pool: a pathological one (many diagnostics on very long lines) still waits for input to pause, as
-//! every set did before #2253.
+//! carried past a line typed above them read 53 us). A carry over the budget (a longer text past ~8 MiB,
+//! whose diff charge alone is over it) is mapped again from its published ranges instead, within what is
+//! left, as before #2355: a set is not held back for being in a large file. A set over that too goes back
+//! to the pool: a pathological one (many diagnostics on very long lines) still waits for input to pause,
+//! as every set did before #2253.
 //!
 //! **Order.** Each publish taken for a buffer gets the next number; only the newest number of a buffer is
 //! ever stored, so an older publish finishing late (a carry, a held conversion) never overwrites a newer
@@ -43,6 +43,12 @@
 //! back to the pool with the input it left, where the next job starts a new worker; a carry is finished
 //! on the loop within the budget. A job that panicked took its input with it, and is not retried, where it
 //! would panic again (STAB-6).
+//!
+//! **Freeing.** What the fallbacks let go (the messages a refused job was to free, a held conversion a
+//! newer publish replaces, a result superseded or for a wiped buffer) goes to a bin the next job frees on
+//! the worker; a drain that submits nothing else submits a job of its own for it. While the pool takes no
+//! job the bin holds at most [`BIN_CAP`] items, past which it is freed on the loop. A pool that cannot
+//! start a worker at all shows no new diagnostics until it can: every publish is held.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -90,6 +96,22 @@ fn take(slot: &Slot) -> Option<DiagInput> {
     slot.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
+/// Something the loop lets go that may be large (a publish's params, a converted set, an old text): freed
+/// on the worker by the next job, not on the loop.
+type Garbage = Box<dyn Send>;
+
+/// What a job is to free, shared with the loop as its input is: a job the pool refuses, or that never ran,
+/// gives it back to the loop's bin.
+type Freed = Arc<Mutex<Vec<Garbage>>>;
+
+fn take_freed(freed: &Freed) -> Vec<Garbage> {
+    std::mem::take(&mut *freed.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// The most the bin holds while the pool takes no job (a full queue, no worker): past it, what it holds is
+/// freed on the loop, so a pool that is gone for good cannot grow it without bound.
+const BIN_CAP: usize = 256;
+
 /// A conversion in flight on the pool.
 pub(super) struct DiagJob {
     doc: DocumentId,
@@ -102,6 +124,7 @@ pub(super) struct DiagJob {
     /// A carry of a conversion that came back `Behind`: if it does too, it is carried on the loop (#2253).
     carry: bool,
     input: Slot,
+    freed: Freed,
 }
 
 /// A conversion the pool refused (its queue was full, no worker could start), held for the next drain
@@ -121,6 +144,8 @@ pub(super) struct DiagJobs {
     deferred: HashMap<DocumentId, Deferred>,
     latest: HashMap<DocumentId, u64>,
     next: u64,
+    /// What the fallbacks let go, for the next job to free on the worker (#2357).
+    bin: Vec<Garbage>,
 }
 
 impl DiagJobs {
@@ -128,8 +153,24 @@ impl DiagJobs {
     /// refused and its newest number.
     pub(super) fn forget(&mut self, id: DocumentId) {
         self.jobs.retain(|_, j| j.doc != id);
-        self.deferred.remove(&id);
+        if let Some(held) = self.deferred.remove(&id) {
+            self.bin(held.input);
+        }
         self.latest.remove(&id);
+    }
+
+    /// Hold `g` for the next job to free on the worker (#2357); past [`BIN_CAP`], free what is held here.
+    fn bin(&mut self, g: impl Send + 'static) {
+        self.bin.push(Box::new(g));
+        if self.bin.len() > BIN_CAP {
+            self.bin.clear();
+        }
+    }
+
+    /// What the bin holds (tests).
+    #[cfg(test)]
+    pub(super) fn binned(&self) -> usize {
+        self.bin.len()
     }
 
     /// Every buffer named here (the lifecycle walker).
@@ -152,6 +193,14 @@ impl DiagJobs {
     pub(super) fn deferred(&self) -> usize {
         self.deferred.len()
     }
+}
+
+/// A pass's messages to free, as garbage for a job.
+fn garbage(messages: Vec<lsp::Opaque>) -> Vec<Garbage> {
+    messages
+        .into_iter()
+        .map(|m| Box::new(m) as Garbage)
+        .collect()
 }
 
 impl LspCoordinator {
@@ -194,7 +243,7 @@ impl LspCoordinator {
             let number = self.diag_jobs.next;
             self.diag_jobs.latest.insert(id, number);
             let freed = if first {
-                std::mem::take(&mut discard)
+                garbage(std::mem::take(&mut discard))
             } else {
                 Vec::new()
             };
@@ -204,20 +253,22 @@ impl LspCoordinator {
         }
         if !discard.is_empty() {
             let snap = ws.focused().doc.snapshot();
-            self.submit_diag(snap, None, None, discard, sched);
+            self.submit_diag(snap, None, None, garbage(discard), sched);
         }
     }
 
-    /// Submit one conversion of `input` against `snap` (publish `number`), carrying `discard` for the worker
-    /// to free. A conversion the pool refuses is held for the next drain, never run here (#2357).
+    /// Submit one conversion of `input` against `snap` (publish `number`), carrying `discard` and what the
+    /// bin holds for the worker to free. A conversion the pool refuses is held for the next drain, never
+    /// run here, and what it was to free goes back to the bin (#2357).
     fn submit_diag(
         &mut self,
         snap: DocumentSnapshot,
         number: Option<u64>,
         input: Option<DiagInput>,
-        discard: Vec<lsp::Opaque>,
+        mut discard: Vec<Garbage>,
         sched: &mut Scheduler,
     ) {
+        discard.append(&mut self.diag_jobs.bin);
         let (doc, base) = (snap.id(), snap.revision());
         let carry = matches!(input, Some(DiagInput::Carry(..)));
         if number.is_some() {
@@ -229,11 +280,12 @@ impl LspCoordinator {
             }
         }
         let slot: Slot = Arc::new(Mutex::new(input));
+        let freed: Freed = Arc::new(Mutex::new(discard));
         let work = {
-            let slot = Arc::clone(&slot);
+            let (slot, freed) = (Arc::clone(&slot), Arc::clone(&freed));
             let snap = snap.clone();
             Box::new(move || {
-                drop(discard);
+                drop(take_freed(&freed));
                 Output::Diagnostics(take(&slot).and_then(|i| i.convert(&snap)))
             })
         };
@@ -246,19 +298,28 @@ impl LspCoordinator {
                     number,
                     carry,
                     input: slot,
+                    freed,
                 };
                 self.diag_jobs.jobs.insert(task, job);
             }
             // Refused: held for the next drain (`retry_deferred`). Converting here would decode the
             // publish, or carry it however large its text, on the loop (#2357).
             None => {
+                self.diag_jobs.bin.append(&mut take_freed(&freed));
                 if let (Some(number), Some(input)) = (number, take(&slot)) {
                     let held = Deferred {
                         number,
                         snap,
                         input,
                     };
-                    self.diag_jobs.deferred.insert(doc, held);
+                    if let Some(old) = self.diag_jobs.deferred.insert(doc, held) {
+                        self.diag_jobs.bin(old.input);
+                    }
+                } else if let Some(input) = take(&slot) {
+                    self.diag_jobs.bin(input);
+                }
+                if self.diag_jobs.bin.len() > BIN_CAP {
+                    self.diag_jobs.bin.clear();
                 }
             }
         }
@@ -292,8 +353,16 @@ impl LspCoordinator {
         for c in done {
             let Some(job) = self.diag_jobs.jobs.remove(&c.task) else {
                 crate::log::sched_completion_stale("superseded");
+                if let Some(output) = c.output {
+                    self.diag_jobs.bin(output);
+                }
                 continue;
             };
+            if c.output.is_none() {
+                // It never ran: what it was to free is still here.
+                let mut freed = take_freed(&job.freed);
+                self.diag_jobs.bin.append(&mut freed);
+            }
             let Some(number) = job.number else {
                 continue; // it only freed messages
             };
@@ -301,6 +370,12 @@ impl LspCoordinator {
             let freshness = stamp.freshness(&*ws);
             if self.diag_jobs.latest.get(&job.doc) != Some(&number) {
                 self.diag_dropped(freshness, "superseded");
+                if let Some(output) = c.output {
+                    self.diag_jobs.bin(output);
+                }
+                if let Some(input) = take(&job.input) {
+                    self.diag_jobs.bin(input);
+                }
                 continue;
             }
             let (conv, freshness) = match c.output {
@@ -320,7 +395,10 @@ impl LspCoordinator {
                         self.carry_here(ws, number, conv, from, now, &mut budget, sched);
                         continue;
                     }
-                    _ => {
+                    (input, _) => {
+                        if let Some(input) = input {
+                            self.diag_jobs.bin(input);
+                        }
                         self.diag_jobs.latest.remove(&job.doc);
                         self.diag_dropped(freshness, "lost");
                         continue;
@@ -350,16 +428,27 @@ impl LspCoordinator {
                                 self.submit_diag(now, Some(number), input, Vec::new(), sched);
                             }
                         }
-                        _ => {
+                        (conv, _) => {
+                            if let Some(conv) = conv {
+                                self.diag_jobs.bin(conv);
+                            }
                             self.diag_jobs.latest.remove(&job.doc);
                         }
                     }
                 }
                 Freshness::Gone => {
+                    if let Some(conv) = conv {
+                        self.diag_jobs.bin(conv);
+                    }
                     self.diag_jobs.latest.remove(&job.doc);
                     self.diag_dropped(freshness, "gone");
                 }
             }
+        }
+        if !self.diag_jobs.bin.is_empty() {
+            // Nothing else was submitted to take it: a job of its own frees it.
+            let snap = ws.focused().doc.snapshot();
+            self.submit_diag(snap, None, None, Vec::new(), sched);
         }
     }
 
@@ -399,9 +488,11 @@ impl LspCoordinator {
         }
         for (doc, held) in std::mem::take(&mut self.diag_jobs.deferred) {
             if self.diag_jobs.latest.get(&doc) != Some(&held.number) {
-                continue; // a newer publish came
+                self.diag_jobs.bin(held.input); // a newer publish came
+                continue;
             }
             let Some(now) = ws.document(doc).map(ruse_core::Document::snapshot) else {
+                self.diag_jobs.bin(held.input);
                 self.diag_jobs.latest.remove(&doc);
                 continue;
             };
@@ -754,7 +845,7 @@ mod tests {
         drain_all(&mut c, &mut ws, &mut s, LOOP_REMAP_BYTES);
         assert_eq!(c.diag_jobs.in_flight(), 2, "both mapped again on the pool");
         type_both(&mut ws);
-        // Each set's carry costs the diff of its shorter text (12 and 9 bytes: 1 by
+        // Each set's carry costs the diff of its longer text (15 and 12 bytes: 1 by
         // `DIFF_BYTES_PER_COST`) and its one diagnostic: 9; the budget holds one.
         let cost = 1 + crate::lsp::protocol::POSITION_COST;
         drain_all(&mut c, &mut ws, &mut s, cost + cost / 2);
@@ -790,6 +881,10 @@ mod tests {
             1,
             "the earlier one is dropped"
         );
+        // ...and freed on the worker, by a job of its own (#2357), not on the loop.
+        assert_eq!(c.diag_jobs.binned(), 0);
+        assert_eq!(c.diag_jobs.in_flight(), 1, "the dropped set's free job");
+        c.settle_diagnostics(&mut ws, &mut s);
 
         // In one pass only the newest publish is converted; the older one is freed on the worker.
         let two = vec![publish(&[(0, "old")]), publish(&[(2, "new")])];
@@ -843,9 +938,15 @@ mod tests {
     fn a_refused_publish_waits_for_the_pool() {
         let (mut ws, mut c, mut s) = setup();
         let (open, blocker) = fill_queue(&ws, &mut s);
-        pass(&mut c, &mut ws, &mut s, vec![publish(&[(2, "held")])]);
+        let two = vec![publish(&[(0, "older")]), publish(&[(2, "held")])];
+        pass(&mut c, &mut ws, &mut s, two);
         assert!(stored(&c, &ws).is_empty(), "not converted on the loop");
         assert_eq!((c.diag_jobs.in_flight(), c.diag_jobs.deferred()), (0, 1));
+        assert_eq!(
+            c.diag_jobs.binned(),
+            1,
+            "the older publish waits to be freed"
+        );
         // A drain while the queue is still full: refused again, still held.
         c.apply_diagnostics(Vec::new(), &mut ws, &mut s);
         assert_eq!((c.diag_jobs.in_flight(), c.diag_jobs.deferred()), (0, 1));
@@ -853,6 +954,7 @@ mod tests {
         empty_queue(&mut s, &open, blocker);
         c.apply_diagnostics(Vec::new(), &mut ws, &mut s);
         assert_eq!((c.diag_jobs.in_flight(), c.diag_jobs.deferred()), (1, 0));
+        assert_eq!(c.diag_jobs.binned(), 0, "freed by the conversion's job");
         c.settle_diagnostics(&mut ws, &mut s);
         assert_eq!(stored(&c, &ws), [diag(9, "held")], "\"cc\", carried");
 

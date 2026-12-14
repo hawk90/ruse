@@ -498,6 +498,10 @@ the drain's budget, also when the pool fails:
   budget, as a carry that fell behind twice is. A newer publish replaces what is held.
 - **Never ran** (its worker died on an earlier job, STAB-6): raw params go back to the pool, where the
   next job starts a new worker. A carry is finished on the loop within the budget, or goes back to the pool.
+- A pool that cannot start a worker at all shows no new diagnostics until it can: every publish is held,
+  and a newer one only replaces it.
+- What a fallback lets go (the messages a refused job was to free, a held conversion a newer publish
+  replaces, a result superseded or for a wiped buffer) is handed to the next job to free on the worker.
   A job that ran and panicked took its input with it and is not retried.
 
 **Stored diagnostics follow edits (#778, RFC-0039 slice 4).** A set is stored when it is `Current`. At that
