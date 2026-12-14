@@ -11,6 +11,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::trust::PlacedPath;
+
 const RUST: &str = "rust-analyzer";
 const GO: &str = "gopls";
 
@@ -131,20 +133,37 @@ pub(crate) struct Protected {
 }
 
 impl Protected {
-    /// Whether the file at `path` is protected: by its canonical path (a file not created yet by its
-    /// canonical parent directory) it lies under a location and under none of the carved-out projects.
+    /// A protected set of the given canonical `locations`, none carved out (a planner test's faked tree).
+    #[cfg(test)]
+    pub(crate) fn of(locations: Vec<PathBuf>) -> Protected {
+        Protected {
+            locations,
+            carved: Vec::new(),
+        }
+    }
+
+    /// Whether the file at `path` on the local file system is protected ([`Protected::holds_placed`]),
+    /// placed by [`PlacedPath::local`]: a file not created yet, even under directories not created yet, by
+    /// its nearest existing ancestor (RFC-0048 R3.4). A path that cannot be placed (`..` under a missing
+    /// directory) is protected while any location exists: the check fails closed.
     pub(crate) fn holds(&self, path: &Path) -> bool {
         if self.locations.is_empty() {
             return false;
         }
-        let file = std::fs::canonicalize(path).ok().or_else(|| {
-            let dir = std::fs::canonicalize(path.parent()?).ok()?;
-            Some(dir.join(path.file_name()?))
-        });
-        file.is_some_and(|f| {
-            self.locations.iter().any(|l| f.starts_with(l))
-                && !self.carved.iter().any(|c| f.starts_with(c))
-        })
+        PlacedPath::local(path).map_or(true, |p| self.holds_placed(&p))
+    }
+
+    /// Whether the location `file` lies under a location and under none of the carved-out projects.
+    pub(crate) fn holds_placed(&self, file: &PlacedPath) -> bool {
+        let f = file.as_path();
+        self.locations.iter().any(|l| f.starts_with(l))
+            && !self.carved.iter().any(|c| f.starts_with(c))
+    }
+
+    /// Whether a location lies at or under `dir`, so that moving or removing `dir` would move or remove it
+    /// (RFC-0048 R3: a directory delete is declined when any entry under it is protected).
+    pub(crate) fn under(&self, dir: &PlacedPath) -> bool {
+        self.locations.iter().any(|l| l.starts_with(dir.as_path()))
     }
 }
 

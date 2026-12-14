@@ -986,9 +986,8 @@ fn a_code_action_syncs_its_inline_edit_before_its_command() {
     };
     let action = crate::lsp::protocol::CodeAction {
         title: "fix".to_string(),
-        edit: vec![insert(&uri_a), insert(&uri_b)],
+        edit: vec![insert(&uri_a), insert(&uri_b)].into(),
         command: Some(("x.fix".to_string(), json!([]).into())),
-        file_ops: false,
     };
     let mut highlighters = crate::app::dispatch::Highlighters::new();
     let mut status = Status::default();
@@ -1195,7 +1194,7 @@ fn a_rename_syncs_the_unfocused_buffers_it_changed_at_once() {
     r.c.pending_rename = Some(ruse_core::Stamped::new(
         a,
         rev,
-        vec![insert(&uri_a), insert(&uri_b)],
+        vec![insert(&uri_a), insert(&uri_b)].into(),
     ));
     let mut highlighters = crate::app::dispatch::Highlighters::new();
     let mut status = Status::default();

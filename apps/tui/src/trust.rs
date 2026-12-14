@@ -67,6 +67,90 @@ pub fn file_in_roots(path: &Path, roots: impl IntoIterator<Item = PathBuf>) -> b
         .any(|r| file.starts_with(r))
 }
 
+/// Where a path lies, for a trust check (RFC-0048 R3.2): a canonical location, built only by
+/// [`PlacedPath::resolve`] or [`PlacedPath::beside`], so a check cannot be handed an unplaced path. A path
+/// whose directories do not all exist yet (a file a server creates under a missing directory) is placed by
+/// its nearest existing ancestor's canonical path joined with the rest, which must be plain names: neither
+/// `..` nor a symbolic link in the part that does not exist can lead out of where it is placed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlacedPath(PathBuf);
+
+/// Why a path could not be placed ([`PlacedPath`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unplaced {
+    /// A `.`, `..` or root component where no directory exists yet to resolve it, no final name, or a NUL
+    /// byte in a name.
+    NotPlain,
+    /// No ancestor resolves (a relative path, or one the process cannot read).
+    Unresolved,
+}
+
+impl PlacedPath {
+    /// `path` by its canonical form (`canon`, following a final symbolic link) when it resolves, else by
+    /// its nearest existing ancestor's canonical form joined with the remaining components, each of which
+    /// must be a plain name.
+    pub fn resolve(
+        path: &Path,
+        canon: &dyn Fn(&Path) -> Option<PathBuf>,
+    ) -> Result<PlacedPath, Unplaced> {
+        if has_nul(path) {
+            return Err(Unplaced::NotPlain);
+        }
+        if let Some(c) = canon(path) {
+            return Ok(PlacedPath(c));
+        }
+        let parts: Vec<std::path::Component<'_>> = path.components().collect();
+        // Walk up: `parts[..k]` is the ancestor tried, `parts[k..]` the tail that does not exist.
+        for k in (1..parts.len()).rev() {
+            let std::path::Component::Normal(_) = parts[k] else {
+                return Err(Unplaced::NotPlain);
+            };
+            let ancestor: PathBuf = parts[..k].iter().collect();
+            if let Some(base) = canon(&ancestor) {
+                return Ok(PlacedPath(parts[k..].iter().fold(base, |p, c| p.join(c))));
+            }
+        }
+        Err(Unplaced::Unresolved)
+    }
+
+    /// `path` without following its final component (RFC-0048 R3.2): its parent placed as by
+    /// [`PlacedPath::resolve`], joined with its final name, which must be a plain name. A symbolic link at
+    /// the end is placed where the link itself is, not where it points.
+    pub fn beside(
+        path: &Path,
+        canon: &dyn Fn(&Path) -> Option<PathBuf>,
+    ) -> Result<PlacedPath, Unplaced> {
+        if has_nul(path) {
+            return Err(Unplaced::NotPlain);
+        }
+        let mut parts = path.components();
+        let Some(std::path::Component::Normal(name)) = parts.next_back() else {
+            return Err(Unplaced::NotPlain);
+        };
+        let parent = parts.as_path();
+        if parent.as_os_str().is_empty() {
+            return Err(Unplaced::Unresolved);
+        }
+        Ok(PlacedPath(PlacedPath::resolve(parent, canon)?.0.join(name)))
+    }
+
+    /// [`PlacedPath::resolve`] on the local file system.
+    pub fn local(path: &Path) -> Result<PlacedPath, Unplaced> {
+        PlacedPath::resolve(path, &|p| std::fs::canonicalize(p).ok())
+    }
+
+    /// The location.
+    #[must_use]
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// Whether `path` holds a NUL byte (a `%00` a URI decoded to), which no file name can hold.
+fn has_nul(path: &Path) -> bool {
+    path.as_os_str().as_encoded_bytes().contains(&0)
+}
+
 /// The roots listed in the user's `RUSE_TRUSTED_WORKSPACES` (relative entries are kept here and ignored by
 /// the checks); unset lists nothing.
 pub fn env_trusted_roots() -> Vec<PathBuf> {
@@ -352,6 +436,59 @@ mod tests {
         );
         assert!(!file_in_roots(&ws.join("main.rs"), Vec::new()), "no roots");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// RFC-0048 R3.2 over a faked tree: `/ws` exists, `/ws/link` resolves to `/out`, nothing else. A path
+    /// under a missing directory is placed by its nearest existing ancestor; `..` or `.` in the missing
+    /// part is refused, while `..` in the existing part is resolved by the canonicalization; `beside` does
+    /// not follow the final component.
+    #[test]
+    fn a_path_is_placed_by_its_nearest_existing_ancestor() {
+        let canon = |p: &Path| -> Option<PathBuf> {
+            match p.to_str()? {
+                "/" => Some(PathBuf::from("/")),
+                "/ws" | "/ws/real/.." => Some(PathBuf::from("/ws")),
+                "/ws/link" => Some(PathBuf::from("/out")),
+                _ => None,
+            }
+        };
+        let place = |p: &str| PlacedPath::resolve(Path::new(p), &canon).map(|p| p.0);
+        let beside = |p: &str| PlacedPath::beside(Path::new(p), &canon).map(|p| p.0);
+        assert_eq!(place("/ws"), Ok(PathBuf::from("/ws")));
+        assert_eq!(
+            place("/ws/missing/mod.rs"),
+            Ok(PathBuf::from("/ws/missing/mod.rs")),
+            "the measured `missing/mod.rs`"
+        );
+        assert_eq!(place("/ws/missing/../x.rs"), Err(Unplaced::NotPlain));
+        assert_eq!(
+            place("/ws/sub/../new/x.rs"),
+            Err(Unplaced::NotPlain),
+            "`/ws/sub` is missing, so its `..` cannot be resolved"
+        );
+        assert_eq!(
+            place("/ws/real/../new/x.rs"),
+            Ok(PathBuf::from("/ws/new/x.rs")),
+            "an existing `/ws/real/..` resolves"
+        );
+        assert_eq!(place("/ws/link/x.rs"), Ok(PathBuf::from("/out/x.rs")));
+        assert_eq!(place("/ws/link"), Ok(PathBuf::from("/out")), "followed");
+        assert_eq!(
+            beside("/ws/link"),
+            Ok(PathBuf::from("/ws/link")),
+            "not followed"
+        );
+        assert_eq!(beside("/ws/new.rs"), Ok(PathBuf::from("/ws/new.rs")));
+        assert_eq!(beside("/ws/.."), Err(Unplaced::NotPlain));
+        assert_eq!(beside("rel.rs"), Err(Unplaced::Unresolved));
+        assert_eq!(place("/ws/a\0b.rs"), Err(Unplaced::NotPlain), "a NUL byte");
+        assert_eq!(beside("/ws/a\0b.rs"), Err(Unplaced::NotPlain));
+        assert_eq!(place("rel/x.rs"), Err(Unplaced::Unresolved));
+        assert_eq!(
+            place("/elsewhere/x.rs"),
+            Ok(PathBuf::from("/elsewhere/x.rs")),
+            "placed under `/`; the root check refuses it"
+        );
     }
 
     /// #1933: a dangling link inside a root whose target lies outside it is not placed by its in-root
