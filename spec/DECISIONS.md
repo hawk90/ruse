@@ -2381,7 +2381,9 @@ related:
   - **Order, by fixes the choke point would have stopped and open defects:**
     1. `INV-CHILD`: `child::Spec`, which never exposes its `Command`, and `ChildHandle`, which never exposes
        its `Child`; `ChildHandle::end` / `child::end_all` through `reap`, whose pid functions are private to
-       `child/`; stdio by class; a `Trusted` token for workspace children. 11 fixes (6 without the teardown
+       `child/`; a signal-safe group registry in `child/` for suspend and the watchdog; clippy also bans
+       `libc::kill`, with named `#[expect]`s outside `child/` only for self-signals, the own-group stop and the
+       journal-owner liveness probe; stdio by class; a `Trusted` token for workspace children. 11 fixes (6 without the teardown
        half).
     2. `INV-REPAINT`: a `Repaint` value the loop `match`es (#2446).
     3. `INV-WAKE`: #2288.
