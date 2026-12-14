@@ -1989,7 +1989,7 @@ mod tests {
             if got_diag && !got_completion && last_completion.elapsed() > Duration::from_secs(2) {
                 completion_id = client.request(
                     "textDocument/completion",
-                    completion_params(&file_uri, 2, 6, None),
+                    completion_params(&file_uri, 2, 6, crate::lsp::protocol::Trigger::Invoked),
                 );
                 last_completion = Instant::now();
             }

@@ -244,13 +244,15 @@ pub(super) fn paint_palette(
 /// `(crow, ccol)` is the focused cursor's cell in its window `frect`, where the menu anchors.
 pub(super) fn paint_completion(
     cur: &mut screen::Screen,
-    (items, selected, kept_top): crate::app::lsp_coordinator::CompletionView<'_>,
+    (all, shown, selected, kept_top): crate::app::lsp_coordinator::CompletionView<'_>,
     (crow, ccol): (u16, u16),
     frect: Rect,
     cols: u16,
     text_rows: u16,
 ) {
     use crossterm::style::Color;
+    let items: Vec<&crate::lsp::protocol::CompletionItem> =
+        shown.iter().map(|&k| &all[k]).collect();
     // One display string per item: "label  detail" (detail is the dimmed type/signature).
     let rows: Vec<String> = items
         .iter()
@@ -541,7 +543,9 @@ mod tests {
         let mut scr = screen::Screen::new(cols, text_rows);
         let items = completion(15);
         let top = Cell::new(0);
-        paint_completion(&mut scr, (&items, 13, &top), (0, 0), frect, cols, text_rows);
+        let shown: Vec<usize> = (0..items.len()).collect();
+        let view = (items.as_slice(), shown.as_slice(), 13, &top);
+        paint_completion(&mut scr, view, (0, 0), frect, cols, text_rows);
         // The box's top border is row 1, its ten items rows 2..=11.
         let shown: Vec<String> = (2..12).map(|r| row(&scr, r, cols)).collect();
         assert_eq!(shown[0], "│cand05    │");
@@ -569,9 +573,10 @@ mod tests {
             items[0].documentation = Some("Docs\tline one\nlonger second line".to_string());
             let top = Cell::new(0);
             let at = (0, ccol);
+            let shown = [0, 1];
             paint_completion(
                 &mut scr,
-                (&items, selected, &top),
+                (&items, &shown, selected, &top),
                 at,
                 frect,
                 cols,
@@ -708,7 +713,9 @@ mod tests {
         items[2].detail = Some("界".repeat(30));
         let mut scr = screen::Screen::new(cols, text_rows);
         let top = Cell::new(0);
-        paint_completion(&mut scr, (&items, 1, &top), (0, 0), frect, cols, text_rows);
+        let shown: Vec<usize> = (0..items.len()).collect();
+        let view = (items.as_slice(), shown.as_slice(), 1, &top);
+        paint_completion(&mut scr, view, (0, 0), frect, cols, text_rows);
         // 40 cells inside (the clamp), so the right border sits at column 41 on every item row.
         for r in 2..5 {
             assert_eq!(
@@ -760,7 +767,9 @@ mod tests {
         let mut scr = screen::Screen::new(cols, text_rows);
         let items = completion(15);
         let top = Cell::new(0);
-        paint_completion(&mut scr, (&items, 3, &top), (0, 0), frect, cols, text_rows);
+        let shown: Vec<usize> = (0..items.len()).collect();
+        let view = (items.as_slice(), shown.as_slice(), 3, &top);
+        paint_completion(&mut scr, view, (0, 0), frect, cols, text_rows);
         assert_eq!(row(&scr, 2, cols), "│cand00    │");
         assert_eq!(reversed(&scr, text_rows, 1), [5]);
     }

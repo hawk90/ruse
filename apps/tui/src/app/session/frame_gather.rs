@@ -558,10 +558,13 @@ impl Session {
     }
 
     /// The worker pool's results, in `seq` order (RFC-0038 slice 3): a journal's base hash goes to its
-    /// writer, a diagnostics conversion to the LSP coordinator (#2246).
+    /// writer, a completion read (#2353) and a diagnostics conversion (#2246) to the LSP coordinator.
     pub(super) fn apply_pool_results(&mut self) {
         let done = self.sched.completions();
         let rest = super::disk_watch::apply_completions(done, &mut self.journal_writers);
+        let rest =
+            self.lsp
+                .apply_completion_jobs(rest, &self.ed.ws, &self.ed.files, &mut self.sched);
         self.lsp
             .apply_diagnostics(rest, &mut self.ed.ws, &mut self.sched);
     }

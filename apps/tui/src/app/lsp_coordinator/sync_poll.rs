@@ -105,7 +105,8 @@ impl LspCoordinator {
         let mut pass = self.begin_pass(ws, files, doc, now, status, &mut sched);
         self.take_all(ws, &mut pass, status);
         self.end_pass(ws, files, doc, pass, status, &mut sched);
-        // The diagnostics converted on this call's pool, stored before it ends.
+        // The completion read and the diagnostics converted on this call's pool, applied before it ends.
+        self.settle_completion(ws, files, &mut sched);
         self.settle_diagnostics(ws, &mut sched);
     }
 
@@ -399,11 +400,14 @@ impl LspCoordinator {
         let discard = std::mem::take(&mut pass.drained.discard);
         self.submit_publishes(ws, publishes, discard, sched);
         let (revision, snapshot) = (doc.revision(), doc.bytes());
-        self.apply_drained(ws, files, revision, snapshot, pass.drained);
+        self.apply_drained(ws, files, revision, snapshot, pass.drained, sched);
+        // What completion let go this pass (and on the keys before it) is freed on the pool (#2353).
+        self.flush_trash(ws, sched);
     }
 
-    /// The apply phase, after the drain: ingest completion responses, re-request completion for a
-    /// live-filter keystroke, merge resolve responses, then send the lazy resolve for the selection.
+    /// The apply phase, after the drain: hand completion responses to the pool to read (#2353),
+    /// refilter or re-request completion for a live-filter keystroke, merge resolve responses, then send
+    /// the lazy resolve for the selection.
     fn apply_drained(
         &mut self,
         ws: &Workspace,
@@ -411,24 +415,22 @@ impl LspCoordinator {
         revision: Revision,
         snapshot: &[u8],
         drained: Drained,
+        sched: &mut Scheduler,
     ) {
-        let cur = ws.focused().view.cursor().0.min(snapshot.len());
         // Leaving Insert mode or the requesting buffer drops the pum and any in-flight request (#1921).
         let insert_doc = Self::insert_doc(ws);
         self.drop_completion_outside_insert(insert_doc);
         for (rid, reply) in drained.completions {
             let fresh = reply.freshness(ws);
-            self.ingest_completion(rid, fresh, reply.payload, cur, snapshot, insert_doc);
+            self.submit_completion(rid, fresh, reply.payload, ws, files, sched);
         }
-        // Live-filter: a word char / backspace edited the buffer while the pum was open — re-request now the
-        // edit is synced (the sync phase's didChange bumped the revision). One request per keystroke: it
-        // cancels the one still in flight (`$/cancelRequest`, #1021); a reply that still passes is judged by
-        // the completion_req id + revision guard in ingest_completion.
-        if self.refilter {
-            self.refilter = false;
-            if self.completion.is_some() {
-                self.request_completion(ws, files, snapshot, revision, None);
-            }
+        // Live-filter: a word char / backspace edited the buffer while the pum was open. A complete list is
+        // filtered here; an incomplete one is re-requested now the edit is synced (the sync phase's
+        // didChange bumped the revision, #2362). One request per pass: it cancels the one still in flight
+        // (`$/cancelRequest`, #1021); its reply is judged by `take_completion` (latest id, revision) when
+        // taken and by `open_from` (latest id, Insert buffer, cursor in the word) when read (#2353).
+        if std::mem::take(&mut self.refilter) {
+            self.refilter_completion(ws, files, snapshot, revision);
         }
         // A typed trigger character (#1018), now synced: request at the cursor after it.
         self.send_typed_trigger(ws, files, snapshot, revision);
@@ -437,13 +439,23 @@ impl LspCoordinator {
             let fresh = reply.freshness(ws);
             self.ingest_resolve(rid, fresh, idx, &reply.payload);
         }
-        // Lazily resolve the selected item (fills detail/docs + auto-import), gated on it carrying `data`
-        // and being unresolved. One request per selection; stale responses dropped by resolve_req + revision.
+        self.send_pending_resolve(ws, files, revision);
+    }
+
+    /// Lazily resolve the selected item (fills detail/docs + auto-import), gated on it carrying `data` and
+    /// being unresolved. One request per selection; stale responses dropped by resolve_req + revision.
+    /// Sent after the drain, and when a reply read on the pool opens the menu (#2353).
+    pub(super) fn send_pending_resolve(
+        &mut self,
+        ws: &Workspace,
+        files: &Files,
+        revision: Revision,
+    ) {
         if let Some(idx) = self.pending_resolve.take() {
             let raw = self
                 .completion
                 .as_ref()
-                .and_then(|m| m.items.get(idx))
+                .and_then(|m| m.item(idx))
                 .and_then(|it| {
                     (!it.resolved && lsp::protocol::has_resolve_data(it)).then(|| it.raw.clone())
                 });

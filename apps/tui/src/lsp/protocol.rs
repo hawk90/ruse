@@ -662,15 +662,27 @@ fn parse_workspace_edit_value(result: &Value) -> Result<Vec<FileEdit>, FileOps> 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileOps;
 
-/// `textDocument/completion` params: the position and the `context` saying how it was triggered (#1018):
-/// by typing the server's trigger character `trigger` (`triggerKind` 2), else invoked (1).
-pub fn completion_params(uri: &str, line: u32, character: u32, trigger: Option<&str>) -> Opaque {
+/// `textDocument/completion` params: the position and the `context` saying how it was triggered (#1018,
+/// [`Trigger`]).
+pub fn completion_params(uri: &str, line: u32, character: u32, trigger: Trigger<'_>) -> Opaque {
     let mut params = position_params(uri, line, character);
     params.0["context"] = match trigger {
-        Some(c) => json!({ "triggerKind": 2, "triggerCharacter": c }),
-        None => json!({ "triggerKind": 1 }),
+        Trigger::Char(c) => json!({ "triggerKind": 2, "triggerCharacter": c }),
+        Trigger::Invoked => json!({ "triggerKind": 1 }),
+        Trigger::Incomplete => json!({ "triggerKind": 3 }),
     };
     params
+}
+
+/// How a completion request was triggered (LSP `CompletionTriggerKind`), as its `context` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger<'a> {
+    /// Invoked: `<C-x><C-o>` (1).
+    Invoked,
+    /// Typing one of the server's trigger characters (2, with the character, #1018).
+    Char(&'a str),
+    /// A key typed while the menu shows an incomplete list: asked again for the new prefix (3, #2362).
+    Incomplete,
 }
 
 /// `textDocument/codeAction` params: a zero-width range at the cursor + the diagnostics overlapping it
@@ -790,7 +802,7 @@ pub fn parse_code_actions(result: &Opaque) -> Vec<CodeAction> {
 
 /// One completion candidate the pum shows/inserts: `label` (displayed), `insert` (text put into the buffer),
 /// an optional `detail` (a type/signature shown dimmed on the right), plus the lazily-`resolve`d extras.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompletionItem {
     pub label: String,
     /// The text to insert: for a snippet item (`snippet == true`) this is the raw LSP snippet BODY the
@@ -818,15 +830,38 @@ pub struct CompletionItem {
 /// expands ([`super::snippet::expand`]). Null / empty → no items. Each item's JSON is moved into its
 /// [`CompletionItem::raw`], not copied: the reply is read on the loop (#2252).
 pub fn parse_completion(result: Opaque) -> Vec<CompletionItem> {
-    let arr = match result.0 {
-        Value::Object(mut list) => match list.remove("items") {
-            Some(Value::Array(items)) => items,
-            _ => return Vec::new(),
-        },
-        Value::Array(arr) => arr,
-        _ => return Vec::new(),
+    parse_completion_list(result).items
+}
+
+/// A parsed completion reply: its items, and whether the server marked the list incomplete.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompletionList {
+    pub items: Vec<CompletionItem>,
+    /// `CompletionList.isIncomplete`: typing more must ask the server again rather than filter these
+    /// items (#2362). A bare `CompletionItem[]` is complete.
+    pub incomplete: bool,
+}
+
+/// [`parse_completion`], keeping the list's `isIncomplete`.
+pub fn parse_completion_list(result: Opaque) -> CompletionList {
+    let (arr, incomplete) = match result.0 {
+        Value::Object(mut list) => {
+            let incomplete = list.get("isIncomplete").and_then(Value::as_bool) == Some(true);
+            match list.remove("items") {
+                Some(Value::Array(items)) => (items, incomplete),
+                _ => {
+                    return CompletionList {
+                        items: Vec::new(),
+                        incomplete,
+                    }
+                }
+            }
+        }
+        Value::Array(arr) => (arr, false),
+        _ => return CompletionList::default(),
     };
-    arr.into_iter()
+    let items = arr
+        .into_iter()
         .filter_map(|it| {
             let label = it.get("label")?.as_str()?.to_string();
             let snippet = it.get("insertTextFormat").and_then(Value::as_u64) == Some(2);
@@ -851,7 +886,8 @@ pub fn parse_completion(result: Opaque) -> Vec<CompletionItem> {
                 resolved: false,
             })
         })
-        .collect()
+        .collect();
+    CompletionList { items, incomplete }
 }
 
 /// The documentation text of a completion/resolve item — `documentation` as a plain string or a
@@ -1047,18 +1083,21 @@ mod tests {
         );
     }
 
-    /// #1018: a completion request says how it was triggered, as nvim's does: invoked (1), or by typing
-    /// the server's trigger character (2, with the character).
+    /// #1018: a completion request says how it was triggered, as nvim's does: invoked (1), by typing the
+    /// server's trigger character (2, with the character), or again for an incomplete list (3, #2362).
     #[test]
     fn completion_params_carry_the_trigger_context() {
-        let invoked = completion_params("file:///a.rs", 2, 6, None);
+        let invoked = completion_params("file:///a.rs", 2, 6, Trigger::Invoked);
         assert_eq!(invoked["position"], json!({"line": 2, "character": 6}));
         assert_eq!(invoked["context"], json!({"triggerKind": 1}));
-        let typed = completion_params("file:///a.rs", 0, 4, Some("::"));
+        let typed = completion_params("file:///a.rs", 0, 4, Trigger::Char("::"));
         assert_eq!(
             typed["context"],
             json!({"triggerKind": 2, "triggerCharacter": "::"})
         );
+        // #2362: a key typed over an incomplete list asks again, as nvim's `TriggerForIncompleteCompletions`.
+        let again = completion_params("file:///a.rs", 0, 5, Trigger::Incomplete);
+        assert_eq!(again["context"], json!({"triggerKind": 3}));
     }
 
     /// #1014: each property advertised in `completionItem.resolveSupport` is one `apply_resolve` merges and
@@ -1377,6 +1416,20 @@ mod tests {
         let rename_op = json!({"documentChanges": [{"kind": "rename", "oldUri": "file:///a.rs", "newUri": "file:///c.rs"}]});
         assert_eq!(parse_workspace_edit(&rename_op), Err(FileOps));
         assert_eq!(parse_workspace_edit(&Value::Null), Ok(Vec::new()));
+    }
+
+    /// #2362: a list keeps its `isIncomplete`; a bare array and a list without it are complete.
+    #[test]
+    fn parse_completion_list_keeps_is_incomplete() {
+        let parse = |v: Value| super::parse_completion_list(Opaque(v));
+        let inc = parse(json!({"isIncomplete": true, "items": [{"label": "a"}]}));
+        assert!(inc.incomplete);
+        assert_eq!(inc.items.len(), 1);
+        assert!(parse(json!({"isIncomplete": true, "items": []})).incomplete);
+        assert!(!parse(json!({"isIncomplete": false, "items": [{"label": "a"}]})).incomplete);
+        assert!(!parse(json!({"items": [{"label": "a"}]})).incomplete);
+        assert!(!parse(json!([{"label": "a"}])).incomplete);
+        assert!(!parse(Value::Null).incomplete);
     }
 
     #[test]
