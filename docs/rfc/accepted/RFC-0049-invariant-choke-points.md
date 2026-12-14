@@ -551,24 +551,24 @@ Options A, B, D, E and F above. For the mechanism:
 Each slice below becomes one implementation issue, filed after acceptance; the issue numbers are added
 when they are filed. Milestones follow Q5.
 
-| Slice | Issue title (to file) | Milestone |
+| Slice | Issue | Milestone |
 | --- | --- | --- |
-| 0a | `docs(invariants): ladder, markers and INV-CHILD/REPAINT/WAKE (RFC-0049 slice 0a)` | v0.2.16 |
-| 0b | `build(arch): INV exemption-reason check and cfg(all(test)) blanking (RFC-0049 slice 0b)` | v0.2.16 |
-| 1a | `fix(tui): enforce INV-CHILD with a clippy gate on today's sites (RFC-0049 slice 1a)` | v0.2.16 |
-| 2 | `fix(tui): enforce INV-REPAINT with a Repaint value every post_render caller handles (RFC-0049 slice 2)` | v0.2.16 |
+| 0a | #2466 `docs(invariants): ladder, markers and INV-CHILD/REPAINT/WAKE (RFC-0049 slice 0a)` | v0.2.16 |
+| 0b | #2467 `build(arch): INV exemption-reason check and cfg(all(test)) blanking (RFC-0049 slice 0b)` | v0.2.16 |
+| 1a | #2468 `fix(tui): enforce INV-CHILD with a clippy gate on today's sites (RFC-0049 slice 1a)` | v0.2.16 |
+| 2 | #2469 `fix(tui): enforce INV-REPAINT with a Repaint value every post_render caller handles (RFC-0049 slice 2)` | v0.2.16 |
 | 3 | #2288 and #2415 (already filed): INV-WAKE | v0.2.16 |
-| 1b | `refactor(tui): move reap, child_signals and child_env into child/ (RFC-0049 slice 1b)` | v0.2.16 if time, else v0.2.17 |
-| 1c | `refactor(tui): child::Spec and ChildHandle at every spawn site (RFC-0049 slice 1c)` | v0.2.16 if time, else v0.2.17 |
-| 1d | `refactor(tui): one process-group registry in child/ for suspend and the watchdog (RFC-0049 slice 1d)` | v0.2.16 if time, else v0.2.17 |
-| 1e | `fix(remote): end the agent with SIGTERM then SIGKILL and a bounded reap; stderr by class (RFC-0049 slice 1e)` | v0.2.16 if time, else v0.2.17 |
-| 0c | `fix(core): enforce INV-TXN with clippy on the Document mutators (RFC-0049 slice 0c)` | v0.2.17 |
-| 0d | `fix(core): require an origin in ChangeMeta (RFC-0049 slice 0d)` | v0.2.17 |
-| 1f | `fix(lsp): a Trusted token for workspace children (RFC-0049 slice 1f)` | v0.2.17 |
-| 4 | `fix(tui): enforce INV-CELL with one private put in term_grid (RFC-0049 slice 4)` | v0.2.17 |
-| 5a | `refactor(tui): key intercepts return a decision finished in one place (RFC-0049 slice 5a)` | v0.2.17 |
-| 5b | `fix(tui): enforce INV-KEY-ROUTE with a scan, and route paste through it (RFC-0049 slice 5b)` | v0.2.17 |
-| 6 | `fix(lsp): Stamped::admit as the one consuming accessor (RFC-0049 slice 6)` | v0.2.17 |
+| 1b | #2470 `refactor(tui): move reap, child_signals and child_env into child/ (RFC-0049 slice 1b)` | v0.2.16 if time, else v0.2.17 |
+| 1c | #2471 `refactor(tui): child::Spec and ChildHandle at every spawn site (RFC-0049 slice 1c)` | v0.2.16 if time, else v0.2.17 |
+| 1d | #2472 `refactor(tui): one process-group registry in child/ for suspend and the watchdog (RFC-0049 slice 1d)` | v0.2.16 if time, else v0.2.17 |
+| 1e | #2474 `fix(remote): end the agent with SIGTERM then SIGKILL and a bounded reap; stderr by class (RFC-0049 slice 1e)` | v0.2.16 if time, else v0.2.17 |
+| 0c | #2475 `fix(core): enforce INV-TXN with clippy on the Document mutators (RFC-0049 slice 0c)` | v0.2.17 |
+| 0d | #2476 `fix(core): require an origin in ChangeMeta (RFC-0049 slice 0d)` | v0.2.17 |
+| 1f | #2477 `fix(lsp): a Trusted token for workspace children (RFC-0049 slice 1f)` | v0.2.17 |
+| 4 | #2478 `fix(tui): enforce INV-CELL with one private put in term_grid (RFC-0049 slice 4)` | v0.2.17 |
+| 5a | #2479 `refactor(tui): key intercepts return a decision finished in one place (RFC-0049 slice 5a)` | v0.2.17 |
+| 5b | #2480 `fix(tui): enforce INV-KEY-ROUTE with a scan, and route paste through it (RFC-0049 slice 5b)` | v0.2.17 |
+| 6 | #2481 `fix(lsp): Stamped::admit as the one consuming accessor (RFC-0049 slice 6)` | v0.2.17 |
 
 The slices in detail:
 
