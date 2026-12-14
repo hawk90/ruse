@@ -73,16 +73,33 @@ impl Session {
         let Some(doc) = self.ed.ws.document(s.doc()) else {
             return;
         };
-        let edits = s.mirror_edits(doc);
-        if edits.is_empty() {
+        let cursor = self.ed.ws.focused().view.cursor().0;
+        let Some((edits, settle)) = s.mirror_sync(doc, cursor) else {
             return;
-        }
+        };
+        let (id, before) = (s.doc(), doc.revision());
         let origin = self.ed.ws.origin();
         run_ex(
             ExCmd::Edits { origin, edits },
             &mut self.ed.ws,
             &mut self.ed.recorded,
         );
+        // The occurrences are made again where the copy left them (#2441), once it applied.
+        if let (Some(s), Some(doc)) = (self.snippet.as_mut(), self.ed.ws.document_mut(id)) {
+            if doc.revision() == before {
+                return;
+            }
+            let cursor = settle.cursor;
+            s.settle(doc, settle);
+            // The batch moves a cursor at a copy's start past it: it stays (a recorded placement).
+            if self.ed.ws.focused().view.cursor().0 != cursor {
+                run_ex(
+                    ExCmd::Place(ruse_core::BytePos(cursor)),
+                    &mut self.ed.ws,
+                    &mut self.ed.recorded,
+                );
+            }
+        }
     }
 
     /// `<Tab>` / `<S-Tab>` in Insert or Select while a snippet is active in the focused buffer, with no
@@ -350,6 +367,48 @@ mod tests {
         assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\nbar bar".len()));
         h.keys("q");
         assert_eq!(h.text(), "keep\nbar barq\n");
+    }
+
+    /// #2441: mirrors that touch each other and the tabstop keep apart, and every one takes the typed text
+    /// (`${1:a}$1$1` with `xy` gives `xyxyxy`, `<BS>` `xxx`; nvim v0.13.0 gives `xya` and `xa`, a
+    /// deviation); a mirror touching its placeholder follows it (`${1:foo}$1` gives `xyxy`, nvim `xyfoo`),
+    /// and so does an empty one (`${1}$1 ${2:b}` gives `xyxy b`, nvim `xy b`), and mirrors touching each
+    /// other only (`${1:a} $1$1` gives `xy xyxy`, nvim `xy xy`). A snippet of empty tabstops only
+    /// (`${1}$1`) has an empty range, which ends the session at once, as nvim's does.
+    #[test]
+    fn touching_mirrors_all_take_the_typed_text() {
+        let mut h = accepted("${1:a}$1$1");
+        h.keys("xy");
+        assert_eq!(h.text(), "keep\nxyxyxy\n");
+        assert_eq!((h.mode(), h.cursor()), (Mode::Insert, "keep\nxy".len()));
+        h.keys("<BS>");
+        assert_eq!(h.text(), "keep\nxxx\n");
+        h.assert_invariants();
+        let st = h.trace().replay(b"keep\n").expect("replay");
+        assert_eq!(
+            st.doc.bytes(),
+            h.text().as_bytes(),
+            "the copies are recorded"
+        );
+        h.keys("<Esc>u");
+        assert_eq!(h.text(), "keep\naaa\n", "one undo step with the copies");
+
+        let mut h = accepted("${1:foo}$1");
+        h.keys("xy");
+        assert_eq!(h.text(), "keep\nxyxy\n");
+
+        let mut h = accepted("${1}$1 ${2:b}");
+        h.keys("xy");
+        assert_eq!(h.text(), "keep\nxyxy b\n");
+        h.keys("<Tab>");
+        assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\nxyxy ".len()));
+        h.keys("<S-Tab>z");
+        assert_eq!(h.text(), "keep\nzz b\n");
+
+        // Mirrors touching each other only (nvim: `xy xy`).
+        let mut h = accepted("${1:a} $1$1");
+        h.keys("xy");
+        assert_eq!(h.text(), "keep\nxy xyxy\n");
     }
 
     /// #2442, nvim v0.13.0 (`vim.snippet.expand('${1}${2:x}')`, keys one at a time): text typed into the

@@ -1074,7 +1074,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     text. The completion pum keeps `<Tab>` while it is open (it accepts the item); nvim's mapping jumps even
     with its menu open, but nvim accepts with `<C-y>`, not `<Tab>`.
   - **Gravity.** On each jump the anchors are made again with nvim's `Session:set_gravity` biases: every
-    occurrence of the current number (the tabstop and its mirrors) grows from both ends; another tabstop's
+    occurrence of the current number (the tabstop and its mirrors) grows from both ends, except that one
+    starting where an earlier one ends starts after the text typed there (#2441); another tabstop's
     edge where an occurrence starts keeps its place, unless the tabstop comes after an empty occurrence
     there, when it moves past the text typed or copied into it (#2442: `${1}${2:x}` with `a<Tab>q` is `aq`,
     as in nvim, and a tabstop enclosing the empty one keeps the text); any other edge keeps its place up to the current
@@ -1092,7 +1093,11 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     `bar<Esc>u` gives back `foo foo` in one step). A bracketed paste is copied as typing is. Only the
     current number is copied: after `<Tab>` the
     old tabstop's mirrors keep their text (`${1:a} ${2:b} $1 $2` with `X<Tab>Y<S-Tab>Z` is `Z Y Z Y`).
-    Text typed into a mirror itself is overwritten by the next copy, as in nvim. A mirror that overlaps
+    Text typed into a mirror itself is overwritten by the next copy, as in nvim. Occurrences that touch
+    (`${1:a}$1$1`) keep apart and all take the text (`xy` gives `xyxyxy`, #2441): no anchor bias keeps a
+    shared offset right through both the typing and the copy, so after each copy the occurrences are made
+    again where it left them, and the cursor stays where the text was typed (a recorded placement). nvim
+    loses the touching copies (`xya`), a deviation. A mirror that overlaps
     the current tabstop (inside its own placeholder, `${1:a$1}`) and a transform are not copied to, and a
     transform is never landed on (`${1/x/y/} ${1:foo}` selects `foo`). A number with more than
     `MAX_MIRRORS` (64) mirrors is not kept in sync at all, its mirrors keeping the text they were expanded
