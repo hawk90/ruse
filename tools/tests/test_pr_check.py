@@ -49,6 +49,14 @@ class TestPrCheckBotGate(unittest.TestCase):
         files = ["Cargo.lock", "fuzz/Cargo.lock", "fuzz/Cargo.toml"]
         self.assertEqual(_run(files, actor="renovate[bot]"), 0)
 
+    def test_trusted_bot_dupfind_lock_refresh_passes(self):
+        # tools/dupfind is a separate workspace too (#2400): a lock refresh touches every lock.
+        files = ["Cargo.lock", "fuzz/Cargo.lock", "tools/dupfind/Cargo.lock", "tools/dupfind/Cargo.toml"]
+        self.assertEqual(_run(files, actor="renovate[bot]"), 0)
+
+    def test_trusted_bot_dupfind_source_still_fails(self):
+        self.assertEqual(_run(["tools/dupfind/Cargo.lock", "tools/dupfind/src/main.rs"], actor="renovate[bot]"), 1)
+
     def test_trusted_bot_fuzz_target_source_still_fails(self):
         self.assertEqual(_run(["fuzz/Cargo.lock", "fuzz/fuzz_targets/x.rs"], actor="renovate[bot]"), 1)
 

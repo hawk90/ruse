@@ -41,13 +41,14 @@ jobs:
           echo "have=$have" >> "$GITHUB_OUTPUT"
           # PRs: run the heavy Rust steps only when Rust-relevant paths moved. Fail SAFE — if the fetch or
           # the diff fails, run them (#888: a piped `git diff | grep` read a failed diff as "no Rust change").
-          # Other events always run. The pattern also covers lint/format/cargo/deny config and fuzz targets.
+          # Other events always run. The pattern also covers lint/format/cargo/deny config, fuzz targets and
+          # tools/dupfind (#2400).
           rust=1
           if [ "$EVENT" = "pull_request" ]; then
             if git fetch --no-tags --depth=1 origin "$BASE_REF" 2>/dev/null \
                && changed=$(git diff --name-only FETCH_HEAD HEAD); then
               if printf '%s\n' "$changed" \
-                   | grep -qE '^(crates|apps|tests|fuzz|\.cargo)/|Cargo\.(toml|lock)$|^rust-toolchain|^\.?(clippy|rustfmt)\.toml$|^deny\.toml$|^\.github/workflows/ci\.yml$|^spec/(architecture|dependencies)\.yaml$'; then
+                   | grep -qE '^(crates|apps|tests|fuzz|tools/dupfind|\.cargo)/|Cargo\.(toml|lock)$|^rust-toolchain|^\.?(clippy|rustfmt)\.toml$|^deny\.toml$|^\.github/workflows/ci\.yml$|^spec/(architecture|dependencies)\.yaml$'; then
                 rust=1
               else
                 rust=0
@@ -89,6 +90,15 @@ jobs:
       - name: fuzz targets compile
         if: steps.detect.outputs.have == '1' && steps.detect.outputs.rust == '1'
         run: cargo check --locked --manifest-path fuzz/Cargo.toml --all-targets --target-dir target/fuzz-check --config 'build.rustflags=["--cfg","fuzzing"]'
+      # dupfind (RFC-0047, #2400): the milestone audit's duplicate finder is its own workspace too, so the steps
+      # above never build it. Check it and run its unit tests in its own target dir (its syn features differ).
+      # The same commands as the `dupfind-check` and `dupfind-test` steps of spec/verification.yaml.
+      - name: dupfind compiles
+        if: steps.detect.outputs.have == '1' && steps.detect.outputs.rust == '1'
+        run: cargo check --locked --manifest-path tools/dupfind/Cargo.toml --all-targets --target-dir target/dupfind-check
+      - name: dupfind tests
+        if: steps.detect.outputs.have == '1' && steps.detect.outputs.rust == '1'
+        run: cargo test --locked --manifest-path tools/dupfind/Cargo.toml --target-dir target/dupfind-check
       # MSRV (#1313): the workspace still builds on the declared `rust-version` (Cargo.toml). Its own target
       # dir, so the pinned-toolchain build above stays cached.
       - name: install msrv toolchain
