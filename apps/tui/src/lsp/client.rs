@@ -63,7 +63,8 @@ pub struct LspClient {
     /// How the server takes `didChange`, from its `initialize` result.
     sync: SyncKind,
     /// The workspace folders the server was told about (RFC-0045 R1): sent in `initialize`, then appended
-    /// to by [`LspClient::add_folder`], deduplicated by canonical path and never removed. `None` under the
+    /// to by [`LspClient::add_folder`], deduplicated by canonical path; a folder leaves it only when an
+    /// absorbing add of an ancestor removes it (D-086's amendment; never the first). `None` under the
     /// `RUSE_LSP_ROOT=cwd` kill-switch: no folder capability is declared and `workspace/workspaceFolders`
     /// is answered `null`.
     folders: Option<Vec<Folder>>,
@@ -625,8 +626,9 @@ impl LspClient {
     /// `workspace/didChangeWorkspaceFolders` when the server takes it, held before `initialize` is
     /// answered (ahead of the `didOpen` the caller queues next), nothing otherwise (no folder list: the
     /// kill-switch; or no change support). With `absorb` (a kind without nested folders, D-086's
-    /// amendment) the folders below it are dropped: a held one is not sent, and an announced one other
-    /// than the first (the working directory's) is removed in the same notification. Whether it was sent
+    /// amendment) the folders below it are dropped: the first held one is replaced by it in place, the
+    /// other held ones are not sent, and an announced one other than the first (the working directory's)
+    /// is removed in the same notification. Whether it was sent
     /// or held.
     pub fn add_folder(&mut self, folder: Folder, absorb: bool) -> bool {
         let Some(list) = &self.folders else {
@@ -640,12 +642,22 @@ impl LspClient {
             return false;
         }
         if !self.ready {
-            if absorb {
-                self.pending.retain(
-                    |h| !matches!(h, Held::Folder(f, _) if f.path().starts_with(folder.path())),
-                );
+            // An absorbing add takes the place of the first held add below it (so it still precedes
+            // the `didOpen` that add was held for) and drops the others; otherwise it goes last.
+            let below = |h: &Held| {
+                absorb && matches!(h, Held::Folder(f, _) if f.path().starts_with(folder.path()))
+            };
+            match self.pending.iter().position(below) {
+                Some(first) => {
+                    let mut i = 0;
+                    self.pending.retain(|h| {
+                        i += 1;
+                        i - 1 == first || !below(h)
+                    });
+                    self.pending[first] = Held::Folder(folder, absorb);
+                }
+                None => self.pending.push(Held::Folder(folder, absorb)),
             }
-            self.pending.push(Held::Folder(folder, absorb));
             return true;
         }
         self.send_folder(folder, absorb)

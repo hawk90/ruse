@@ -631,22 +631,30 @@ fn an_ancestor_add_absorbs_the_folder_below_it() {
     );
 }
 
-/// The same order before `initialize` is answered: the held add of `proj` drops the held `proj/scripts`,
-/// so one add goes out once the server is ready.
+/// The same order before `initialize` is answered: the held add of `proj` takes the place of the held
+/// `proj/scripts`, so one add goes out once the server is ready, still ahead of `scripts/y.py`'s `didOpen`
+/// (R1: the add precedes the `didOpen` it was held for).
 #[test]
 fn a_held_ancestor_add_drops_the_held_folder_below_it() {
     let (mut r, proj, p, _) = scripts_first("lsp-folders-absorb-held", true);
     r.open("top.py");
+    let top = r.uri("top.py");
     r.open_path(proj.join("scripts/y.py"));
     r.open_path(proj.join("pkg/x.py"));
     assert!(!r.c.lsp["pyright"].ready(), "initialize is held");
     std::fs::write(r.dir.join("init.go"), "").expect("write");
     let x = lsp::path_to_uri(&proj.join("pkg/x.py"));
+    let y = lsp::path_to_uri(&proj.join("scripts/y.py"));
     let sent = r.opened("pyright", &x);
     assert_eq!(
-        trail(&sent, &[ADD]),
-        vec![(ADD.into(), json!([p]))],
-        "one add, nothing removed"
+        trail(&sent, &[ADD, OPEN]),
+        vec![
+            (OPEN.into(), json!(top)),
+            (ADD.into(), json!([p])),
+            (OPEN.into(), json!(y)),
+            (OPEN.into(), json!(x)),
+        ],
+        "one add, nothing removed, ahead of y.py's didOpen"
     );
     let list = r.c.lsp["pyright"].folders().expect("folders").to_vec();
     assert_eq!(

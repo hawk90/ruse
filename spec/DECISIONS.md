@@ -2078,8 +2078,9 @@ related:
     kinds, `roots::adds_nested` (rust-analyzer only) the kinds that keep R1's rule.
   - *An ancestor absorbs (review of #2363):* so the list never nests whatever the order files are opened
     in, an add for these three kinds that is an ancestor of folders already announced removes them in the
-    same `didChangeWorkspaceFolders` (`added` and `removed` in one event), and drops descendant adds still
-    held before `initialize`. The working directory's folder, the first, is never removed. This narrows
+    same `didChangeWorkspaceFolders` (`added` and `removed` in one event). Before `initialize` it takes the
+    place of the first descendant add still held, so it still precedes that add's `didOpen` (R1's order),
+    and drops the others. The working directory's folder, the first, is never removed. This narrows
     R1's "never removed" for these kinds only; rust-analyzer's list still only grows.
   - *Evidence* (RFC-0045 § Evidence, "Other kinds"; one server, `rootUri` and the one folder = the
     working directory, a project under a second trusted root beside it): without the add, pyright 1.1.414
