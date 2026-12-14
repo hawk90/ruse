@@ -232840,6 +232840,331 @@
         "failed": false,
         "mode": "n"
       }
+    },
+    {
+      "name": "lsp_bad_subcommand_e5800",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp foo<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5800",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_restart_no_client_e5805",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp restart<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5805",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_restart_no_name_e5806",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp restart x<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5806",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_no_argument_e471",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E471",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_range_e481",
+      "lines": [
+        "a"
+      ],
+      "keys": ":1lsp restart<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E481",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_stop_no_client_e5805",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp stop<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5805",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_stop_no_name_e5806",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp stop x<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5806",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_enable_no_filetype_e5802",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp enable<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5802",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_enable_no_config_filetype_e5803",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp enable<CR>",
+      "setup": "set filetype=zzz",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5803",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_enable_no_config_e5801",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp enable x<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5801",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_disable_no_config_e5801",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp disable x<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5801",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_disable_no_client_e5804",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp disable<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5804",
+        "failed": true,
+        "mode": "n"
+      }
     }
   ]
 }

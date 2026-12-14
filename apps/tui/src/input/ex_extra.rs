@@ -103,8 +103,8 @@ pub(super) fn parse(line: &str) -> Option<Ex> {
 }
 
 /// `:lsp {sub} [args]` (RFC-0046 R8): `restart [key]` is the one subcommand; no argument is E471, as in
-/// nvim, and another subcommand is kept for its `Invalid subcommand` error (nvim's `stop`, `enable` and
-/// `disable` among them, a follow-up).
+/// nvim, and another subcommand is kept for its E5800 (nvim's `stop`, `enable` and `disable` among them, a
+/// follow-up).
 fn parse_lsp(line: &str) -> Option<Ex> {
     let (range_str, rest) = split_range(line);
     let (verb, rest) = word(rest);

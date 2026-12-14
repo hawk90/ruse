@@ -1094,8 +1094,11 @@ fn lsp_restart_errors_give_their_codes() {
     r.open("a.rs");
     let mut status = Status::default();
     r.c.restart_cmd(Some("gopls"), &r.ws, &r.files, &mut status, &mut r.sched);
-    assert_eq!(status.text(), "No active clients named 'gopls'");
-    assert_eq!(status.code(), Some(crate::codes::LSP_NO_CLIENT));
+    assert_eq!(
+        status.text(),
+        "E5806: No active clients matching name: gopls"
+    );
+    assert_eq!(status.code(), Some(crate::codes::E5806));
     let txt = r.ws.add_buffer(&b"x\n"[..], None);
     let bf = crate::app::dispatch::BufferFile {
         path: r.cwd.join("notes.txt"),
@@ -1110,12 +1113,15 @@ fn lsp_restart_errors_give_their_codes() {
     r.ws.focus_buffer(txt);
     let mut status = Status::default();
     r.c.restart_cmd(None, &r.ws, &r.files, &mut status, &mut r.sched);
-    assert_eq!(status.text(), "No clients attached to current buffer");
-    assert_eq!(status.code(), Some(crate::codes::LSP_NO_CLIENT));
+    assert_eq!(
+        status.text(),
+        "E5805: No clients attached to current buffer"
+    );
+    assert_eq!(status.code(), Some(crate::codes::E5805));
     let mut status = Status::default();
-    LspCoordinator::bad_subcommand("stop", &mut status);
-    assert_eq!(status.text(), "Invalid subcommand 'stop'");
-    assert_eq!(status.code(), Some(crate::codes::LSP_BAD_SUBCOMMAND));
+    LspCoordinator::bad_subcommand("foo", &mut status);
+    assert_eq!(status.text(), "E5800: Invalid :lsp subcommand: foo");
+    assert_eq!(status.code(), Some(crate::codes::E5800));
     r.c.revoke_trust(&mut r.sched);
     let mut status = Status::default();
     r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);

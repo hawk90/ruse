@@ -1,0 +1,14 @@
+# #2344 (follows #963, RFC-0046 R8, D-087, and the nvim 0.13.0 repin #2332): nvim 0.13 numbers the `:lsp` errors
+# (runtime/lua/vim/_core/ex_cmd.lua). With no client running, `:lsp restart` and `:lsp stop` on the current buffer
+# give E5805, a name with no client E5806, and an unknown subcommand E5800. Texts probed with nvim v0.13.0
+# `-u NONE -i NONE` (`:messages` after each):
+#   :lsp foo          E5800: Invalid :lsp subcommand: foo
+#   :lsp restart      E5805: No clients attached to current buffer
+#   :lsp restart x    E5806: No active clients matching name: x
+#   :lsp restart x y  E5806: … x, then E5806: … y (one message per name)
+#   :lsp              E471: Argument required    :1lsp stop  E481: No range allowed
+{"name": "lsp_bad_subcommand_e5800", "lines": ["a"], "keys": ":lsp foo<CR>"}
+{"name": "lsp_restart_no_client_e5805", "lines": ["a"], "keys": ":lsp restart<CR>"}
+{"name": "lsp_restart_no_name_e5806", "lines": ["a"], "keys": ":lsp restart x<CR>"}
+{"name": "lsp_no_argument_e471", "lines": ["a"], "keys": ":lsp<CR>"}
+{"name": "lsp_range_e481", "lines": ["a"], "keys": ":1lsp restart<CR>"}

@@ -679,11 +679,11 @@ backoff and the decay without waiting. `:untrust` clears the states, the reopen 
 still logged only (#2326).
 
 **`:lsp restart [key]` (RFC-0046 R8).** `restart` is the one subcommand: `:lsp` alone is E471, and any other
-(nvim's `stop`, `enable` and `disable` among them, a follow-up) is `Invalid subcommand '<sub>'`, an error with
-code `lsp.bad_subcommand` (nvim v0.12.7's text). With a key it restarts that kind, with none the focused
-buffer's; untrusted, the untrusted notice. A key with no state this session is `No active clients named
-'<key>'`, and no key with no server for the focused buffer `No clients attached to current buffer`, both
-errors with code `lsp.no_client` (nvim's texts). Unlike nvim, a recovering, stopped or failed kind is
+(nvim's `stop`, `enable` and `disable` among them, a follow-up) is `E5800: Invalid :lsp subcommand: <sub>`
+(nvim 0.13's number and text, #2344). With a key it restarts that kind, with none the focused buffer's;
+untrusted, the untrusted notice. A key with no state this session is `E5806: No active clients matching name:
+<key>`, and no key with no server for the focused buffer `E5805: No clients attached to current buffer`
+(nvim 0.13's). Unlike nvim, a recovering, stopped or failed kind is
 accepted, as restarting it is the purpose. The count goes to 0; a live client is retired at once as the
 settle above does, its requests failing quietly (`language server restarted`, logged, not shown); a pending
 deadline is replaced; and the next pass starts the kind and reopens its documents (`lsp.restarted` with

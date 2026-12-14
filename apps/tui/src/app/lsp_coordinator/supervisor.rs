@@ -674,19 +674,15 @@ impl LspCoordinator {
 
 /// `:lsp restart [key]` and `M-x eglot-reconnect` (RFC-0046 R8).
 impl LspCoordinator {
-    /// `:lsp {sub}` with a subcommand other than `restart`: nvim v0.12.7's text (R8).
+    /// `:lsp {sub}` with a subcommand nvim does not have: nvim 0.13's E5800 (R8, #2344).
     pub(crate) fn bad_subcommand(sub: &str, status: &mut Status) {
-        status.give(Msg::coded(
-            Kind::Error,
-            format!("Invalid subcommand '{sub}'"),
-            crate::codes::LSP_BAD_SUBCOMMAND,
-        ));
+        status.error(format!("E5800: Invalid :lsp subcommand: {sub}"));
     }
 
     /// Restart kind `key`, or the focused buffer's kind, now: its count goes to 0 and it is spawned on the
     /// next pass (R6b), a live client first retired with its requests failed quietly. Accepted in every
     /// state, as restarting a stopped or failed kind is the purpose. Untrusted, the untrusted notice; a
-    /// kind with no state, nvim's "no client" texts (`lsp.no_client`).
+    /// kind with no state, nvim 0.13's E5806 (a key) or E5805 (the focused buffer's) (#2344).
     pub(crate) fn restart_cmd(
         &mut self,
         key: Option<&str>,
@@ -700,7 +696,10 @@ impl LspCoordinator {
             return;
         }
         let (target, missing) = match key {
-            Some(k) => (k.to_string(), format!("No active clients named '{k}'")),
+            Some(k) => (
+                k.to_string(),
+                format!("E5806: No active clients matching name: {k}"),
+            ),
             None => {
                 let focused = files
                     .get(&ws.focused_buffer())
@@ -708,15 +707,14 @@ impl LspCoordinator {
                     .and_then(|e| e.to_str())
                     .and_then(lsp::server_for_ext)
                     .map_or_else(String::new, |(k, _, _)| k.to_string());
-                (focused, "No clients attached to current buffer".to_string())
+                (
+                    focused,
+                    "E5805: No clients attached to current buffer".to_string(),
+                )
             }
         };
         if !self.supervised.contains_key(&target) {
-            status.give(Msg::coded(
-                Kind::Error,
-                missing,
-                crate::codes::LSP_NO_CLIENT,
-            ));
+            status.error(missing);
             return;
         }
         self.restart_manual(&target, Instant::now(), status, sched);
