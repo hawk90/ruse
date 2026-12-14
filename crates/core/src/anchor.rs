@@ -199,8 +199,31 @@ fn map_one(a: usize, pos: usize, del: usize, ins: usize, bias: Bias) -> (usize, 
 /// shifted into the frame the edits before it leave — the same answer as applying them one by one, also
 /// for touching edits (#758). Returns the new offset and whether it sat strictly inside a deleted span.
 fn map_byte_inside(es: &[Edit], o: usize, bias: Bias) -> (usize, bool) {
+    map_byte_shifted(es, o, bias, |i| es[..i].iter().map(Edit::delta).sum())
+}
+
+/// The deltas of `es` summed from the left: entry `i` is the total delta of `es[..i]`, so a sweep over
+/// many anchors reads the shift before each in O(1) rather than re-summing the edits before it.
+fn delta_sums(es: &[Edit]) -> Vec<isize> {
+    let mut sums = Vec::with_capacity(es.len() + 1);
+    let mut total = 0isize;
+    sums.push(total);
+    for e in es {
+        total += e.delta();
+        sums.push(total);
+    }
+    sums
+}
+
+/// [`map_byte_inside`] with the total delta of the first `i` edits given by `before(i)`.
+fn map_byte_shifted(
+    es: &[Edit],
+    o: usize,
+    bias: Bias,
+    before: impl Fn(usize) -> isize,
+) -> (usize, bool) {
     let i = es.partition_point(|e| e.end().0 < o);
-    let mut shift: isize = es[..i].iter().map(Edit::delta).sum();
+    let mut shift: isize = before(i);
     let mut cur = (o as isize + shift) as usize;
     let mut inside = false;
     for e in &es[i..] {
@@ -587,8 +610,10 @@ impl AnchorStore {
             }
         }
         // Every region's anchors are found and mapped first, from the order as it stands, so no search
-        // probes a rank a write has already moved.
+        // probes a rank a write has already moved. Each reads the shift before it from `sums`: a region
+        // can hold many anchors and many edits (a snippet's mirrors set on one line, #2359).
         let n = self.order.len();
+        let sums = delta_sums(es);
         let plan: Vec<(usize, usize, Vec<Moved>)> = regions
             .iter()
             .map(|&(ws, we, _)| {
@@ -598,7 +623,7 @@ impl AnchorStore {
                     .map(|r| {
                         let slot = self.order[r];
                         let a = self.slots[slot as usize].anchor.expect("live");
-                        let (to, gone) = map_anchor(&a, self.at_rank(r), es, map.as_ref());
+                        let (to, gone) = map_anchor(&a, self.at_rank(r), es, &sums, map.as_ref());
                         (to, slot, gone)
                     })
                     .collect();
@@ -637,7 +662,14 @@ impl AnchorStore {
 /// Where the anchor `a`, now at `o`, goes through the edits `es` (by line when there is a text map,
 /// else by byte), and whether that loses it: its line was dropped, or it is an `Invalidate` anchor a
 /// deleted span swallowed.
-fn map_anchor(a: &Anchor, o: usize, es: &[Edit], map: Option<&LineMap<'_>>) -> (usize, bool) {
+fn map_anchor(
+    a: &Anchor,
+    o: usize,
+    es: &[Edit],
+    sums: &[isize],
+    map: Option<&LineMap<'_>>,
+) -> (usize, bool) {
+    let byte = |bias| map_byte_shifted(es, o, bias, |i| sums[i]);
     match (a.track, map) {
         (Track::Line(g), Some(m)) => match m.map_offset(o, g) {
             Some(p) => (p, false),
@@ -647,9 +679,9 @@ fn map_anchor(a: &Anchor, o: usize, es: &[Edit], map: Option<&LineMap<'_>>) -> (
                 true,
             ),
         },
-        (Track::Line(_), None) => (map_byte_inside(es, o, Bias::After).0, false),
+        (Track::Line(_), None) => (byte(Bias::After).0, false),
         (Track::Byte(bias), _) => {
-            let (p, inside) = map_byte_inside(es, o, bias);
+            let (p, inside) = byte(bias);
             (p, inside && a.policy == AnchorPolicy::Invalidate)
         }
     }
@@ -1163,6 +1195,39 @@ mod tests {
             2,
             "Before at end of deletion also lands at start"
         );
+    }
+
+    /// #2359: a sweep over many anchors and many edits in one region reads each anchor's shift from the
+    /// summed deltas, and lands every anchor where the single-position rule ([`map_byte`]) puts it.
+    #[test]
+    fn a_region_of_many_edits_maps_every_anchor_as_map_byte_does() {
+        let n = 2000;
+        let mut store = AnchorStore::new();
+        let mut ids = Vec::new();
+        for k in 0..n {
+            for (o, bias) in [(4 * k, Bias::Before), (4 * k + 1, Bias::After)] {
+                ids.push((
+                    o,
+                    bias,
+                    store.insert(BytePos(o), bias, AnchorPolicy::Invalidate),
+                ));
+            }
+        }
+        // Every 4-byte cell's first byte replaced by three: n edits, each growing the text.
+        let edits = EditList::new(
+            (0..n)
+                .map(|k| Edit::replace(BytePos(4 * k), 1, b"abc".to_vec()))
+                .collect(),
+        )
+        .unwrap();
+        store.apply_edits(&edits);
+        for (o, bias, id) in ids {
+            assert_eq!(
+                at(&store, id),
+                map_byte(&edits, BytePos(o), bias).0,
+                "anchor at {o}"
+            );
+        }
     }
 
     // --- batch ≡ sequential (anchor-store §4 property) ---

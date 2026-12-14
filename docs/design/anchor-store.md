@@ -207,8 +207,10 @@ apply(txn, store):
      add the region's Δ to every later rank in a Fenwick tree of pending shifts  # O(log A)
 ```
 
-- **Cost:** `O(R log² A + touched)` per transaction for `R` regions, plus `O(log E)` per touched anchor;
-  anchors outside every region are never visited (their pending shift is read on `resolve`, `O(log A)`).
+- **Cost:** `O(R log² A + touched)` per transaction for `R` regions, plus `O(log E)` per touched byte
+  anchor (the edits' deltas are summed once per transaction, so an anchor reads the shift before it
+  rather than re-adding the edits left of it, which a region of many edits, a snippet's mirrors, made
+  `O(E)` each, #2359); anchors outside every region are never visited (their pending shift is read on `resolve`, `O(log A)`).
   An insert or remove only marks the order stale, so a batch of creations (`:g`'s line anchors) is sorted
   once, at the next edit.
 - The frozen snapshot index (§5) is built on the first snapshot after a change, not on every change.
