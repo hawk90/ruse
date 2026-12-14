@@ -202,7 +202,7 @@ mod tests {
 
     /// `keep` yanked, a new line, `wr` typed, and the snippet item `wrap` with `body` accepted. A plain
     /// `<Tab>` inserts a Tab character (nvim's defaults).
-    fn accepted(body: &str) -> Headless {
+    pub(super) fn accepted(body: &str) -> Headless {
         let mut h = Headless::vim("keep\n");
         h.keys(":set noet sts=0 sw=8<CR>yiwowr");
         h.offer_snippet("wrap", body);
@@ -411,6 +411,28 @@ mod tests {
         assert_eq!(h.text(), "keep\nxy xyxy\n");
     }
 
+    /// An empty tabstop between a placeholder and its touching mirror keeps its place between them
+    /// (`${1:a}${2}$1;`: `xy<Tab>q` gives `xyqxy;`), and two empty mirrors at one offset both take the
+    /// text (`p${1}${1}${1}` with `ab` gives `pababab`). nvim 0.13 gives `qxya;` (`<S-Tab>z`: `za;`) and
+    /// `pab`: it loses the copies of touching mirrors (a recorded deviation).
+    #[test]
+    fn a_tabstop_between_touching_occurrences_keeps_its_place() {
+        let mut h = accepted("${1:a}${2}$1;");
+        h.keys("xy<Tab>");
+        assert_eq!(h.text(), "keep\nxyxy;\n");
+        assert_eq!((h.mode(), h.cursor()), (Mode::Insert, "keep\nxy".len()));
+        h.keys("q");
+        assert_eq!(h.text(), "keep\nxyqxy;\n");
+        h.keys("<S-Tab>z");
+        assert_eq!(h.text(), "keep\nzqz;\n");
+
+        let mut h = accepted("p${1}${1}${1}");
+        h.keys("ab");
+        assert_eq!(h.text(), "keep\npababab\n");
+        assert_eq!(h.cursor(), "keep\npab".len());
+        h.assert_invariants();
+    }
+
     /// #2442, nvim v0.13.0 (`vim.snippet.expand('${1}${2:x}')`, keys one at a time): text typed into the
     /// empty `$1` is not taken by `$2` (`a<Tab>q` gives `aq`, then `<S-Tab>z` gives `zq`).
     #[test]
@@ -590,5 +612,192 @@ mod tests {
         assert_eq!(h.text(), "keep\nwr\n");
         assert!(!h.snippet_active());
         h.assert_invariants();
+    }
+}
+
+/// The snippet session against a reference model (the anchor rule in [`crate::app::snippet_session`]'s
+/// module docs): random flat snippets of placeholders, empty tabstops and mirrors (touching or apart) of
+/// up to four numbers, driven by typed text, `<BS>`, `<Tab>` and `<S-Tab>`. The model keeps one text per
+/// number, what was typed in its tabstop, and every occurrence shows it; the cursor is at the end of the
+/// current tabstop's text in Insert, at its start in Select; `<BS>` over a selected placeholder deletes it
+/// and ends the session (Normal mode), as in nvim 0.13. nvim 0.13 loses the copies of touching
+/// mirrors (`docs/parity/neovim.md`): the model is ruse's rule, not nvim's.
+#[cfg(test)]
+mod model {
+    use super::tests::accepted;
+    use proptest::prelude::*;
+    use ruse_core::{Mode, SelectKind};
+
+    /// One piece of a flat snippet body.
+    #[derive(Clone, Debug)]
+    enum Piece {
+        /// Literal text (no snippet syntax).
+        Text(String),
+        /// An occurrence of tabstop `n`: `${n:default}` when `default` is given and no earlier occurrence
+        /// of `n` had one, else `${n}` (an empty tabstop, or a mirror of the placeholder).
+        Stop(u32, Option<String>),
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Key {
+        Type(char),
+        Bs,
+        Tab,
+        STab,
+    }
+
+    /// The body, and the text each number starts with.
+    fn render(pieces: &[Piece]) -> (String, std::collections::BTreeMap<u32, String>) {
+        let mut body = String::new();
+        let mut texts = std::collections::BTreeMap::new();
+        for p in pieces {
+            match p {
+                Piece::Text(t) => {
+                    body.push_str(t);
+                }
+                Piece::Stop(n, default) => match default {
+                    Some(d) if !texts.contains_key(n) => {
+                        body.push_str(&format!("${{{n}:{d}}}"));
+                        texts.insert(*n, d.clone());
+                    }
+                    _ => body.push_str(&format!("${{{n}}}")),
+                },
+            }
+        }
+        for p in pieces {
+            if let Piece::Stop(n, _) = p {
+                texts.entry(*n).or_default();
+            }
+        }
+        (body, texts)
+    }
+
+    /// The model's buffer line, and where the first occurrence of `n` starts in it.
+    fn line(
+        pieces: &[Piece],
+        texts: &std::collections::BTreeMap<u32, String>,
+        n: u32,
+    ) -> (String, usize) {
+        let mut s = String::new();
+        let mut at = None;
+        for p in pieces {
+            match p {
+                Piece::Text(t) => s.push_str(t),
+                Piece::Stop(m, _) => {
+                    if *m == n && at.is_none() {
+                        at = Some(s.len());
+                    }
+                    s.push_str(&texts[m]);
+                }
+            }
+        }
+        (s, at.unwrap_or(0))
+    }
+
+    fn piece() -> impl Strategy<Value = Piece> {
+        prop_oneof![
+            "[p-r]{1,2}".prop_map(Piece::Text),
+            (1u32..=4, proptest::option::of("[x-z]{1,2}")).prop_map(|(n, d)| Piece::Stop(n, d)),
+        ]
+    }
+
+    fn key() -> impl Strategy<Value = Key> {
+        prop_oneof![
+            3 => proptest::char::range('a', 'c').prop_map(Key::Type),
+            1 => Just(Key::Bs),
+            2 => Just(Key::Tab),
+            1 => Just(Key::STab),
+        ]
+    }
+
+    const SELECT: Mode = Mode::Select {
+        kind: SelectKind::Charwise,
+    };
+
+    proptest! {
+        #![proptest_config(crate::test_cases(256))]
+
+        #[test]
+        fn every_occurrence_shows_what_was_typed_in_its_tabstop(
+            pieces in proptest::collection::vec(piece(), 1..7)
+                .prop_filter("a numbered tabstop and some literal text", |p| {
+                    p.iter().any(|x| matches!(x, Piece::Stop(..)))
+                        && p.iter().any(|x| matches!(x, Piece::Text(_)))
+                }),
+            keys in proptest::collection::vec(key(), 0..12),
+        ) {
+            let (body, mut texts) = render(&pieces);
+            let numbers: Vec<u32> = texts.keys().copied().collect();
+            let mut h = accepted(&body);
+            let mut cur = numbers[0];
+            let mut select = !texts[&cur].is_empty();
+            let mut log = vec![format!("{body:?}")];
+            let (want, at) = line(&pieces, &texts, cur);
+            prop_assert_eq!(h.text(), format!("keep\n{want}\n"), "{:?}", log);
+            let landed = if select { (SELECT, at) } else { (Mode::Insert, at) };
+            prop_assert_eq!((h.mode(), h.cursor()), (landed.0, "keep\n".len() + landed.1), "{:?}", log);
+            for k in keys {
+                // The model: what the key does, or `None` when it is not sent (no tabstop that way,
+                // nothing to delete), or `Some(true)` when it ends the session.
+                let pos = numbers.iter().position(|&n| n == cur).expect("a number");
+                let ends = match k {
+                    Key::Type(c) => {
+                        let t = texts.get_mut(&cur).expect("text");
+                        if select {
+                            t.clear();
+                        }
+                        t.push(c);
+                        select = false;
+                        false
+                    }
+                    // nvim 0.13: Select mode's `<BS>` deletes the placeholder and leaves for Normal mode,
+                    // which ends the session.
+                    Key::Bs if select => {
+                        texts.get_mut(&cur).expect("text").clear();
+                        true
+                    }
+                    Key::Bs if texts[&cur].is_empty() => continue,
+                    Key::Bs => {
+                        texts.get_mut(&cur).expect("text").pop();
+                        false
+                    }
+                    Key::Tab => match numbers.get(pos + 1) {
+                        Some(&n) => {
+                            cur = n;
+                            select = !texts[&cur].is_empty();
+                            false
+                        }
+                        None => true,
+                    },
+                    Key::STab if pos == 0 => continue,
+                    Key::STab => {
+                        cur = numbers[pos - 1];
+                        select = !texts[&cur].is_empty();
+                        false
+                    }
+                };
+                let name = match k {
+                    Key::Type(c) => c.to_string(),
+                    Key::Bs => "<BS>".to_string(),
+                    Key::Tab => "<Tab>".to_string(),
+                    Key::STab => "<S-Tab>".to_string(),
+                };
+                h.keys(&name);
+                log.push(name);
+                let (want, at) = line(&pieces, &texts, cur);
+                prop_assert_eq!(h.text(), format!("keep\n{want}\n"), "{:?}", log);
+                if ends {
+                    prop_assert!(!h.snippet_active(), "{:?}", log);
+                    break;
+                }
+                prop_assert!(h.snippet_active(), "{:?}", log);
+                let (mode, cursor) = if select {
+                    (SELECT, at)
+                } else {
+                    (Mode::Insert, at + texts[&cur].len())
+                };
+                prop_assert_eq!((h.mode(), h.cursor()), (mode, "keep\n".len() + cursor), "{:?}", log);
+            }
+        }
     }
 }

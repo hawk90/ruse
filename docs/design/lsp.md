@@ -1078,16 +1078,23 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     nvim's mapping then falls back to the key. A number with several occurrences lands on the first in the
     text. The completion pum keeps `<Tab>` while it is open (it accepts the item); nvim's mapping jumps even
     with its menu open, but nvim accepts with `<C-y>`, not `<Tab>`.
-  - **Gravity.** On each jump the anchors are made again with nvim's `Session:set_gravity` biases: every
-    occurrence of the current number (the tabstop and its mirrors) grows from both ends, except that one
-    starting where an earlier one ends starts after the text typed there (#2441); another tabstop's
-    edge where an occurrence starts keeps its place, unless the tabstop comes after an empty occurrence
-    there, when it moves past the text typed or copied into it (#2442: `${1}${2:x}` with `a<Tab>q` is `aq`,
-    as in nvim, and a tabstop enclosing the empty one keeps the text); any other edge keeps its place up to the current
-    tabstop's start and moves after it (an edge where an occurrence ends lies past that start, since the
-    current tabstop is the earliest occurrence, so it moves with the text). So text
-    typed at a tabstop's edge, or copied into a mirror, never widens a neighbour (nvim: `${1:foo} ${2:x}$1`
-    with `bar` typed is `bar xbar`, and `<Tab>` then selects `x`).
+  - **The range invariant (#2441, #2442).** After every key, each tabstop's range is exactly the text
+    that belongs to it in snippet order: the current tabstop holds what was typed in it, every other
+    occurrence of its number a copy of that, and every other tabstop its own text, in its place between its
+    neighbours. Text inserted at an offset two ranges share belongs to the one it was typed or copied into.
+    Two parts keep it. *Gravity, for typing:* on each jump the anchors are made again with biases close to
+    nvim's `Session:set_gravity`: every occurrence of the current number grows from both ends, except
+    that one starting where an earlier one ends starts after the text typed there; any other tabstop's
+    edge keeps its place up to the current tabstop's start and moves after it, and at that start it moves
+    only when the tabstop comes after an empty occurrence there (`${1}${2:x}` with `a<Tab>q` is `aq`, as
+    in nvim; an enclosing tabstop keeps the text). *Placement, for copies:* a mirror copy is an edit at the
+    offsets the typing biases were chosen for, and a shared offset cannot be right for both, so after
+    each copy the occurrences of the current number, and every tabstop with an edge where a copy starts
+    or ends, are made again by snippet order (an edge where a copy ends goes past it; one where it starts
+    stays before it unless its tabstop comes after that empty occurrence), and the cursor stays where the
+    text was typed. A model test (`snippet_keys::model`) drives random flat snippets (placeholders, empty
+    tabstops, touching and separate mirrors, up to four numbers) with typed text, `<BS>`, `<Tab>` and
+    `<S-Tab>`, and checks every occurrence against the text typed in its tabstop, and the cursor and mode.
   - **Mirrors (#2359).** A bare tabstop (`$N`, `${N}`) renders the text of the first placeholder (or
     choice) numbered `N`, before or after it in the body: `${1:foo} $1` and `$1 ${1:foo}` are `foo foo`
     (`expand` runs a second pass with the first pass's placeholder texts; with none, or an empty one, the
@@ -1099,10 +1106,9 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     current number is copied: after `<Tab>` the
     old tabstop's mirrors keep their text (`${1:a} ${2:b} $1 $2` with `X<Tab>Y<S-Tab>Z` is `Z Y Z Y`).
     Text typed into a mirror itself is overwritten by the next copy, as in nvim. Occurrences that touch
-    (`${1:a}$1$1`) keep apart and all take the text (`xy` gives `xyxyxy`, #2441): no anchor bias keeps a
-    shared offset right through both the typing and the copy, so after each copy the occurrences are made
-    again where it left them, and the cursor stays where the text was typed (a recorded placement). nvim
-    loses the touching copies (`xya`), a deviation. A mirror that overlaps
+    (`${1:a}$1$1`) keep apart and all take the text (`xy` gives `xyxyxy`, #2441), and so do empty mirrors
+    at one offset and a tabstop between touching occurrences (the range invariant above; the cursor's
+    placement is recorded). nvim loses the touching copies (`xya`), a deviation. A mirror that overlaps
     the current tabstop (inside its own placeholder, `${1:a$1}`) and a transform are not copied to, and a
     transform is never landed on (`${1/x/y/} ${1:foo}` selects `foo`). A number with more than
     `MAX_MIRRORS` (64) mirrors is not kept in sync at all, its mirrors keeping the text they were expanded

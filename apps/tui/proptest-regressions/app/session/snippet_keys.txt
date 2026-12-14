@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2490d0677ea54b6f08387b1bf72c0f3b4120288d6f651f7d41542b0fa818a4ef # shrinks to pieces = [Stop(3, None), Stop(1, None), Stop(4, Some("x")), Text("p")], keys = [Tab, Tab, Bs]
+cc fc69fdd2bfc1bfd4c4382ac755a49e41a79147552a3372b51cb97d0051c533cd # shrinks to pieces = [Text("p"), Stop(2, None), Stop(3, None), Stop(2, None)], keys = [Type('a'), Tab]
