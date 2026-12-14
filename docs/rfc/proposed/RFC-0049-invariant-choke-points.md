@@ -5,167 +5,136 @@ title: "RFC-0049: Enforce reference invariants at one choke point each"
 summary: >
   A study of all 312 fix commits since 2026-11-01 found that 108 (35%) come from architectural invariants
   that are written in docs but enforced nowhere in code, so each call site must remember the rule. This RFC
-  inventories every INV-* and the seven recurring rules the study names, each checked against the code at
-  78a8a2d5. It sets an enforcement ladder (type, then one entry plus a gate proving it is the only path, then
-  a debug assertion, then a test) and defines what the ENFORCED and PARTLY ENFORCED markers mean. It picks
-  the gate per invariant from measured options, and explains why a correctness gate is not the size or
-  ratchet gate that D-076 and RFC-0047 R8 forbid. It orders the work into slices (child spawn, repaint,
-  stamped LSP replies, the lost wake, key routing first), and adds a process rule for fixes whose root cause
-  is an unenforced invariant. Records D-091 (open).
+  inventories every INV-* and the recurring rules the study names, each checked against the code at
+  78a8a2d5, with the fixes each proposed choke point would have stopped. It sets an enforcement ladder (type,
+  then one entry plus a gate proving it is the only path, then a debug assertion, then a test) and defines
+  the markers. The default gate is clippy `disallowed-methods`, whose exemptions are `#[expect]` attributes
+  that carry an INV reason and move with the code; a source scan is used only where clippy cannot express
+  the rule. It explains why a per-site correctness gate is not the count gate that D-076 and RFC-0047 R8
+  forbid, orders the work (child spawn, repaint, the lost wake first), and adds a process rule for fixes
+  whose root cause is an unenforced invariant. Records D-091 (open).
 audience: [maintainers, contributors, llm-agents]
 status: proposed
 related:
   - ../../invariants/reference-invariants.md
   - ../../../spec/DECISIONS.md
   - ../../../spec/architecture.yaml
+  - ../../../spec/design-requirements.yaml
   - ../../contributing/ai-assisted-development.md
-  - ../accepted/RFC-0036-size-as-guidance.md
-  - ../accepted/RFC-0047-milestone-hygiene-pass.md
+  - ../accepted/RFC-0024-line-terminated-text.md
   - ../accepted/RFC-0035-child-process-environment.md
+  - ../accepted/RFC-0036-size-as-guidance.md
   - ../accepted/RFC-0038-central-scheduler.md
   - ../accepted/RFC-0039-query-layer-and-snapshots.md
+  - ../accepted/RFC-0047-milestone-hygiene-pass.md
+  - RFC-0006-remote-runtime.md
 ---
 
 # RFC-0049: Enforce reference invariants at one choke point each
 
-- **Status:** proposed
+- **Status:** proposed (revision 2, after an independent review: NOT READY, 7 major and 5 medium findings,
+  all checked and addressed; see [Changes since review](#changes-since-review))
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-15
 - **Decision link:** [D-091](../../../spec/DECISIONS.md) (open)
 - **Issues:** #2463 (this RFC, v0.2.16). The implementation issues are listed in [Slices](#slices). They are
-  filed after acceptance, not before. The process rule builds on #2462 (`docs/2462-fix-the-rule`), which
-  adds the study report and the working rules to `docs/contributing/ai-assisted-development.md`.
+  filed after acceptance. The process rule builds on #2462, which adds the study
+  (`docs/reviews/2026-12-15-fix-root-causes.md`) and the working rules in
+  `docs/contributing/ai-assisted-development.md`.
 
 ## Summary
 
 [reference-invariants.md](../../invariants/reference-invariants.md) holds 30 language-independent rules.
 Most are enforced, if at all, by each caller remembering them. The root-cause study
-(`docs/reviews/2026-12-15-fix-root-causes.md`, added by #2462) traces 108 of 312 fixes since
-2026-11-01 to such rules. About 70 of them form clusters in which a rule was patched one consumer at a time.
+(`docs/reviews/2026-12-15-fix-root-causes.md`, added by #2462) traces 108 of 312 fixes since 2026-11-01 to
+such rules. About 70 of them form clusters in which a rule was patched one consumer at a time.
 
 This RFC decides five things:
 
-1. **An inventory.** For each `INV-*`, and for each recurring rule the study names that has no `INV-*` yet,
-   it records how the rule is enforced today, the fixes it explains, and where its choke point should live.
-   Every row was checked against `origin/main` at `78a8a2d5`. The study's own claims were not trusted.
-2. **An enforcement ladder.** In order of preference:
-   - (T) a type that makes the wrong state unrepresentable;
-   - (C) a single entry plus a gate that proves it is the only path;
-   - (A) a debug assertion;
-   - (X) a test.
+1. **An inventory.** It covers every `INV-*`, and every recurring rule the study names that has no `INV-*`
+   yet. For each it records:
+   - how the rule is enforced today;
+   - the fixes that the proposed choke point **would have stopped**;
+   - where the choke point should live.
 
-   An invariant counts as enforced, with no marker in the registry, only at rung T or C, and only with a
-   test that plants a violation.
-3. **The gate, chosen per invariant** from measured mechanisms: the compiler (type or visibility), clippy
-   `disallowed-methods`, a declarative source scan in `spec/architecture.yaml`, or a Rust scan test. An
-   invariant gate checks a yes/no correctness rule at each site. It is not a count, which is why it does not
-   conflict with D-076 or RFC-0047 R8 ([R4](#r4-why-an-invariant-gate-is-not-a-d-076-gate)).
-4. **The order.** Five slices for v0.2.16, ranked by fixes explained, cost and risk:
-   - one `spawn(ChildClass)`;
-   - a repaint request the event loop cannot drop;
-   - a `Stamped` reply whose payload is reachable only through the freshness check;
-   - closing #2288's lost wake;
-   - key routing through one finishing point.
+   Every row was checked against `origin/main` at `78a8a2d5`.
+2. **An enforcement ladder** and the meaning of the markers ([R1](#r1-the-enforcement-ladder),
+   [R2](#r2-what-the-markers-mean)).
+3. **The gate.**
+   - By default: clippy `disallowed-methods`, with each sanctioned site exempted by
+     `#[expect(clippy::disallowed_methods, reason = "INV-…: …")]` on its function.
+   - A declarative source scan only where clippy cannot express the rule.
+
+   This is a yes/no correctness rule per site, not a count, so it does not conflict with D-076 or RFC-0047 R8
+   ([R4](#r4-why-an-invariant-gate-is-not-a-d-076-gate)).
+4. **The order.** First come INV-CHILD (11 fixes it would have stopped), then INV-REPAINT (#2446) and
+   INV-WAKE (#2288), two open user-visible defects. Then INV-CELL, INV-KEY-ROUTE and INV-ASYNC-ORDER's
+   consumption gate.
 5. **A process rule.** When a fix's root cause is an unenforced invariant, the fix PR either enforces the
    invariant or files the enforcement issue in the same milestone, and the reviewer brief asks which.
 
 ## Premise: why the current approach exists
 
 - **Invariants were written first, as a design registry, on purpose.** The registry says "code is only a
-  proof of them" and calls itself language-independent. D-022 made it the single place where `INV-*` IDs are
-  minted (`spec validate`). Writing the rule down before the code existed was the point; how each rule would
-  be enforced was left to the PR that implemented it.
-- **Markers came later, and in prose** (#891). `NOT YET ENFORCED` and `PARTLY ENFORCED` say how far the code
-  is from a rule. No tool reads them. The v0.2.14 review rated RA-ARCH-037 ("Invariant enforcement level")
-  `partial`: "The markers are still prose; `gov context_digest` checks ids, not markers"
-  ([2026-12-13-v0.2.14.md](../../reviews/2026-12-13-v0.2.14.md), RA-ARCH-037).
-- **Gates exist, but only where a decision asked for one.** They were added one at a time and use four
-  different mechanisms:
-  - clippy for the stability table, under D-041's "one rule, one mechanism, the most accurate one":
-    `clippy.toml`, and the crate-root `#![deny(clippy::unwrap_used, …, clippy::disallowed_methods)]` in
-    `apps/tui/src/lib.rs` and `crates/core/src/lib.rs`;
-  - `tools/rusekit/gov/rust_discipline.py` for what clippy cannot see;
+  proof of them". D-022 made it the single place where `INV-*` IDs are minted. Enforcement was left to the PR
+  that implemented each rule.
+- **Markers came later, and in prose** (#891). No tool reads them. The v0.2.14 review rated RA-ARCH-037
+  ("Invariant enforcement level") `partial`: "The markers are still prose"
+  ([2026-12-13-v0.2.14.md](../../reviews/2026-12-13-v0.2.14.md)).
+- **Gates exist only where a decision asked for one.** They use four mechanisms:
+  - clippy, under D-041's "one rule, one mechanism, the most accurate one" (`clippy.toml`; crate-root
+    `#![deny(…, clippy::disallowed_methods)]` in `apps/tui/src/lib.rs:13` and `crates/core/src/lib.rs:21`);
+  - `tools/rusekit/gov/rust_discipline.py`;
   - `spec/architecture.yaml`'s `forbidden_module_edges` and `txn_only_mutation` (#983), run by
     `ruse arch deps`;
-  - three Rust scan tests: `apps/tui/tests/no_unregistered_threads.rs` (INV-SCHED-1, #2204),
-    `apps/tui/tests/lsp_raw_boundary.rs` (F-014) and `crates/core/tests/no_usize_coords.rs` (INV-POS-TYPED).
+  - three Rust scan tests: `no_unregistered_threads.rs` (#2204), `lsp_raw_boundary.rs` and
+    `no_usize_coords.rs`.
 
-  No rule says when an invariant must get one.
-- **Gates were then constrained.** D-076 retired the size ratchet because a ceiling near the floor stopped
-  unrelated PRs. RFC-0047 R8 made the hygiene audit report-only, and requires any new gate to have "its own
-  `D-*` that answers D-076". This RFC is that `D-*` for invariant gates.
+  No rule says when an invariant gets one.
+- **Gates were then constrained.** D-076 retired the size ratchet because a ceiling near its floor stopped
+  unrelated PRs. RFC-0047 R8 asks any new gate for "its own `D-*` that answers D-076". This RFC is that
+  `D-*` for invariant gates.
 
 ## Motivation / Problem
 
-The study's findings that this RFC acts on are listed below. Each was re-checked against `recs2.json`, the
-study's per-fix data, and against the code.
-
-- **108 of 312 fixes (35%) are class (b), "missing architectural invariant".** Every (b) fix carries one tag,
-  and the [inventory](#inventory) maps each tag to one rule. Grouped by rule:
-
-  | Rule | (b) fixes |
-  | --- | --- |
-  | child processes | 15 |
-  | bounds | 15 |
-  | trust | 9 |
-  | LSP staleness | 8 |
-  | bytes | 8 |
-  | data loss | 7 |
-  | per-window state | 6 |
-  | key routing | 10 |
-  | final newline | 6 |
-  | cell width | 7 |
-  | anchors | 4 |
-  | display rows | 3 |
-  | duplicates | 3 |
-  | wake | 2 |
-  | terminal I/O | 2 |
-  | cache | 1 |
-  | undo | 1 |
-  | commit path | 1 |
-  | **Total** | **108** |
+- **108 of 312 fixes (35%) are class (b), "missing architectural invariant"** (the study's cause table).
+  Every (b) fix maps to a row of the [inventory](#inventory) or to the unmapped list below it.
 - **The rule existed on paper while the code broke it.**
   - #1045: Ex edits bypassed the commit path.
-  - #1124: anchors existed but had no production callers.
-  - #1927: only `Completion` and `Resolve` carried a revision. Eight staleness fixes followed: #2011, #2014,
-    #2028, #2324, #2330, #2360, #2431, #2444.
+  - #1124: anchors had no production callers.
+  - #1927: only `Completion` and `Resolve` carried a revision.
   - #2288 (open): D-079's "no wake is lost" is violated.
   - #2446 (open): a code-action picker paints about 4 s late.
-- **Rules were patched one consumer at a time.** Child processes, 21 fixes: #1823 fixed the PTY child's
-  signals, and the same day #1864 was titled "every child starts with default signals, not only the PTY".
-  Close-on-exec took three tries (#1999, #2008, #2182).
-- **A correction to the study.** The study says 13 of the 30 invariants carry a marker. The registry has 12:
-  5 `PARTLY` (HANDLE, BUFFER-KIND, PRIORITY, ERR-CLASS, SCHED-1), 6 `NOT YET` (PLUGIN-NO-CORE,
-  PLUGIN-ISOLATED, PROTOCOL-VERSIONED, STATUS, PROMOTION, RENDER-IR) and 1 `DEFERRED` (REMOTE-FIRST). The
-  inventory below finds six more whose code does not hold the rule as written. They carry no marker today:
-  INV-TEXT-TERMINATED, INV-ASYNC-ORDER, INV-UNDO, INV-ORIGIN, INV-PROFILE-ISOLATION and INV-TRUST-1.
+- **Rules were patched one consumer at a time.** #1823 fixed the PTY child's signals. The same day, #1864's
+  title was "every child starts with default signals, not only the PTY".
+- **Markers.** The registry marks 11 of its 30 invariants `NOT YET` or `PARTLY` (12 with the `DEFERRED`
+  INV-REMOTE-FIRST), as the study says. The inventory finds six more whose code does not hold the rule as
+  written: INV-TEXT-TERMINATED, INV-ASYNC-ORDER, INV-UNDO, INV-ORIGIN, INV-PROFILE-ISOLATION and
+  INV-TRUST-1.
 
 ## Decision criteria (fixed before the options)
 
-1. **Fixes explained.** The mechanism must stop the bug classes the study counts, not only the next
-   reproducer.
+1. **Fixes stopped.** The mechanism must stop the bug class, not only the next reproducer.
 2. **Proof of the only path.** "Enforced" means a machine check fails when a new path around the choke point
-   appears. A reviewer remembering the rule is not enough.
-3. **No collateral blocking (D-076).** A gate must fail only a PR that adds a path around its rule. It must
-   never fail a PR because an unrelated count moved.
-4. **One rule, one mechanism (D-041).** Each rule gets the most accurate mechanism available, and two tools
-   do not check the same rule.
-5. **Cheap to run.** No new CI job, and no step that adds minutes. Cost is measured, not guessed.
-6. **Reversible per invariant.** Each gate can be removed alone, by deleting its entry, its test and its
-   marker change.
-7. **Merge-gate paths stay with the maintainer** (AGENTS.md, #1922). Preference goes to mechanisms that do
-   not need `.github/**`, `tools/ruse.py` or `tools/rusekit/change/**` edits per invariant.
+   appears.
+3. **No collateral blocking (D-076).** A gate fails only a PR that adds a path around its rule. It never fails
+   one because an unrelated count moved, and a move-only or split PR passes without an edit to the gate.
+4. **One rule, one mechanism (D-041).**
+5. **Cheap to run.** No new CI job, and cost is measured.
+6. **Reversible per invariant.**
+7. **Merge-gate paths stay with the maintainer** (AGENTS.md, #1922). Preference goes to mechanisms that need
+   no per-invariant edits there.
 
 ## Options
 
 | Option | What happens | Against the criteria |
 | --- | --- | --- |
-| A. Change nothing | The registry stays prose. Audits and the oracle keep finding the next site. | Fails 1 and 2. The study's 108 (b) fixes came after the rules were written. Its fix-on-fix chains (#1823 → #1864; #1999 → #2008 → #2182) show that review alone missed the other sites. |
-| B. Process only (#2462's working rules, no gates) | Agents search for other sites and file enforcement work; reviewers check. | Meets 3-7. Fails 2: still remembered by hand. Needed anyway, as the companion of C. |
-| C. **One choke point per invariant, with a gate chosen per invariant (proposed)** | The ladder (R1) and markers (R2), a gate per rule (R3), slices in rank order (R6), and the process rule (R7). | Meets 1-7, provided each gate keeps to R4's conditions. |
-| D. One generic "invariant linter" with a ratchet bucket per invariant | `gov ratchet` counts violations per invariant and allows them only to fall. | Fails 3: a ratchet is D-076's gate. A count near its floor blocks unrelated PRs. |
-| E. Runtime assertions only | `debug_assert!` at each pass boundary. | Fails 2: an assertion fires only on the paths a test drives, and release builds do not run it. It is useful as rung A beside a choke point, not instead of one. |
-| F. One large enforcement refactor | Every invariant at once, in one milestone. | Fails 6, and is the "big-bang" anti-pattern of RFC-0047. The slices of C are independent. |
+| A. Change nothing | The registry stays prose. | Fails 1 and 2. The study's (b) fixes came after their rules were written. |
+| B. Process only (#2462's rules) | Agents search for other sites and file enforcement; reviewers check. | Meets 3-7, fails 2. It is needed anyway, beside C. |
+| C. **One choke point per invariant, gate chosen per invariant (proposed)** | The ladder (R1), markers (R2), gates (R3), order (R6) and process (R7). | Meets 1-7, provided each gate keeps to R4's conditions. |
+| D. A ratchet bucket per invariant | `gov ratchet` counts violations, allowed only to fall. | Fails 3: D-076's gate. |
+| E. Runtime assertions only | `debug_assert!` at pass boundaries. | Fails 2: driven paths only. Kept as rung A. |
+| F. One large enforcement refactor | Everything in one milestone. | Fails 6: big-bang (RFC-0047's anti-pattern). |
 
 ## Recommendation
 
@@ -173,375 +142,472 @@ Adopt **C together with B**: B is #2462 plus [R7](#r7-process-rule).
 
 ## Guide-level explanation
 
-**For a contributor fixing a bug.** Name the invariant the bug broke. Look it up in the inventory below or in
-the registry. Then do one of the following:
+**For a contributor fixing a bug.** Name the invariant the bug broke. Then:
 
-- If it is at rung T or C, your fix belongs at the choke point. The gate already stops a new path around it.
-- If it is lower, either raise it in this PR (a type, or one entry plus its gate entry) or file
-  `fix(<scope>): enforce INV-… at <choke point>` in the same milestone.
+- At rung T or C, fix it at the choke point.
+- Lower, raise the rung in this PR or file `fix(<scope>): enforce INV-… at <choke point>` in the same
+  milestone.
 
 The PR body says which.
 
-**For a contributor adding a feature.** The gate tells you when you go around a rule. For example, a
-`Command::new` outside `child/` fails `ruse arch deps` with a message that names `INV-CHILD` and the function
-to call instead. The fix is to call that function. If the site really is a new sanctioned path, add an
-`allow` entry with its reason, and the reviewer reads it.
+**For a contributor adding a feature.** A `std::process::Command::new` outside `child/` fails clippy with
+`use of a disallowed method … : INV-CHILD: spawn through child::Spec`. Call that instead. A real new
+sanctioned site carries `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]` on its function, and
+the reviewer reads the reason. Moving the function moves the attribute with it.
 
-**For a reviewer.** The brief asks two questions (R7):
-
-- Which invariant does this change touch, and at which rung is it?
-- Did the PR keep it, raise it, or file the work to raise it?
+**For a reviewer.** Which invariant does this change touch, at which rung? Did the PR keep it, raise it, or
+file the work?
 
 ## Inventory
 
-Rungs: **T** type · **C** one entry, proven the only path by a gate · **E** one entry, nothing proves it is the
-only path · **A** runtime assertion · **X** test only · **N** none · **P** paper (nothing to enforce yet:
-the subsystem does not exist).
+**Rungs.**
 
-"Fixes" counts the study's records (`recs2.json`) under the tags mapped to the row. The listed numbers are
-the fix PRs; (b) means class "missing invariant". All file references are to `78a8a2d5`.
+| Rung | Meaning |
+| --- | --- |
+| T | a type |
+| C | one entry, proven the only path by a gate |
+| E | one entry, nothing proves it is the only path |
+| A | a runtime assertion |
+| X | a test only |
+| N | none |
+| P | paper (the subsystem does not exist) |
+
+**What "Stopped" counts.** The fixes whose bug is a path around the proposed choke point. With the choke
+point and its gate in place, the bug could not have been written, or would have failed the gate. Fixes in
+the same tag that the choke point would not have stopped are listed after "not:".
+
+These are judgements from each fix's title and PR text. The study's per-fix data (its cause class and tag
+per fix) is not in the repository. The study's tables are the committed evidence, and every PR number below
+can be checked with `git log`. All file references are to `78a8a2d5`.
 
 ### Registered invariants (30)
 
-| Invariant | Today | Evidence | Fixes | Choke point (target) and gate |
+| Invariant | Today | Evidence | Stopped | Choke point (target) and gate |
 | --- | --- | --- | --- | --- |
-| INV-DOC-VIEW | C | `forbidden_module_edges` document → view (`spec/architecture.yaml:26-36`, 9 files) | 6 (b): #2100 #2102 #2104 #2105 #2114 #2137. Per-window state kept per buffer, in the TUI, outside the scanned files | Holds for the core. The fixes were view state keyed by buffer in `apps/tui`; RFC-0037 moved folds to `ViewId`. No new gate; review |
-| INV-NO-GLOBAL-STATE | N (holds by structure) | 38 process-level statics in 24 files (signals, log, reaper, temp names); none hold editor state | 0 | None proposed |
-| INV-HANDLE | T, X (PARTLY, marked) | `DocumentId`/`ViewId(NonZeroU64)` private, `checked_add` (`document.rs:61-66`); `AnchorId` generation-checked (`anchor.rs:65-68`); generations use `wrapping_add` (`anchor.rs:257`) | 4, shared with INV-ANCHOR | Keep. `WindowId` with #2079 |
-| INV-POS-TYPED | C | `crates/core/tests/no_usize_coords.rs`: `pub` fns and fields in core, empty allowlist, planted-violation test (`:282`) | 0 | Keep |
-| INV-ANCHOR | T, X | Private `AnchorId`; `AnchorStore::assert_invariants` (`anchor.rs:477`) called only from tests | 4 (b): #1124 #1153 #1169 #2198 | Keep. Later: call the store check at A in debug builds |
-| INV-TEXT-TERMINATED | X, conditional | `keep_final_newline` rewrites a transaction (`document.rs:646-681`), but the flag is off by default (`:202`) and turned on only around Vim (caret-on-char) commands (`editor/mod.rs:407-409`); no assertion; property test `properties.rs:190-210` | 8: #1084 #1297 #1344 #1345 #1365 #1369 #1563 #1572 (6 b) | `Document::apply` asserts the rule (A) for every transaction it governs. The scope needs a decision first ([Q2](#open-questions)) |
-| INV-TXN | C, with gaps | Private `text` (`document.rs:99`); `StaleBaseRevision` typed error (`:513`); `debug_assert!` that the revision grows (`:577`); `txn_only_mutation` scan (`architecture.yaml:56-60`) | 1 (b): #1045 | `EditorState::apply_txn` (`editor/mod.rs:394`; Ex edits reach it through `apply_ex_edit`, `:419`, from 11 call sites). Widen the scan to `.undo(`, `.redo(`, `replacing(`, `reload_tracked(` and `reread_undoable(`, which it misses today; `Document::apply` stays `pub` only for tests |
-| INV-UNDO | A (test-only callers), X | `UndoHistory::assert_invariants` (`undo.rs:862`) is called only from tests, fuzz targets and `headless.rs:509`; `debug_assert!` on the parent (`undo.rs:334`) | 6: #1116 (b), #1270 #1607 #1634 #1666 (parity), #2084 | Call the history check after each closed group in debug builds (A). Needs a measured cost first |
+| INV-DOC-VIEW | C | `forbidden_module_edges` document → view (`spec/architecture.yaml:26-36`, 9 files) | 0. Not: #2100 #2102 #2104 #2105 #2114 #2137, view state kept per buffer in `apps/tui`, outside the core rule | Holds for the core; RFC-0037 moved folds to `ViewId`. No new gate |
+| INV-NO-GLOBAL-STATE | N (holds by structure) | 38 process-level statics in 24 files (signals, log, reaper, temp names); none hold editor state | 0 | None |
+| INV-HANDLE | T, X (PARTLY, marked) | Private `DocumentId`/`ViewId(NonZeroU64)`, `checked_add` (`document.rs:61-66`); `AnchorId` generation-checked; generations `wrapping_add` (`anchor.rs:257`) | 0 | Keep; `WindowId` with #2079 |
+| INV-POS-TYPED | C | `crates/core/tests/no_usize_coords.rs` (core `pub` API, empty allowlist, planted violation `:282`) | 0 | Keep |
+| INV-ANCHOR | T, X | `AnchorStore::assert_invariants` (`anchor.rs:477`) only from tests | 0 (#1124 #1153 #1169 #2198 built or repaired the store) | Later: the store check at A in debug builds |
+| INV-TEXT-TERMINATED | X, scoped narrower than the registry says | `with_tracked` sets `keep_final_newline` from the view's caret gravity for every edit it runs, so the rule holds for caret-on-char (Vim) views only (`editor/mod.rs:399-409`, citing RFC-0024 §4); the flag is off by default (`document.rs:202`); `keep_final_newline` returns early unless the text already ends in `\n` (`:650`); no assertion; property test `properties.rs:190-210` | 0. Not: #1084 #1365 #1369 #1563 #1572 (positions on the emptied buffer, a different rule); #1344 #1345 (RFC-0024 itself); #1297 (folds) | First align the registry with RFC-0024 §4 ([Q2](#open-questions)), then assert (A) in `Document::apply` for governed transactions |
+| INV-TXN | C, with gaps | Private `text` (`document.rs:99`); `StaleBaseRevision` (`:513`); `debug_assert!` that the revision grows (`:577`); `txn_only_mutation` scan (`architecture.yaml:56-60`), which misses `Document::undo`/`redo`/`replacing`/`reload_tracked`/`reread_undoable` and `Document::apply` (`pub`, `:457`) | 1: #1045 | `EditorState::apply_txn` (`editor/mod.rs:394`) for edits. The whole-text replacements in `workspace/buffers.rs` (`:101`, `:130`, `:207`, `:258`, `:261`: reload, `:e!`, terminal snapshot) are **sanctioned exceptions** (INV-BUFFER-KIND, D-081): they run inside `with_tracked` or build a new `Document`. Gate: clippy on those `Document` methods (R3) |
+| INV-UNDO | A (test-only callers), X | `UndoHistory::assert_invariants` (`undo.rs:862`) is called only from tests, fuzz targets and `headless.rs:509` | 1: #1116 | Later: the history check after each closed group in debug builds, cost measured first |
 | INV-BUFFER-KIND | T (PARTLY, marked) | `BufferKind` field | 0 | Keep |
-| INV-ORIGIN | T, with holes | `TransactionOrigin` and `Transaction` have no `Default` (`transaction.rs:8`, `:32`); `ChangeMeta.origin` is `None` for `Document::replacing` (`document.rs:175`); undo replay falls back to `UserInput` (`:1188`, `:1200`) | 0 | Make the origin required in `ChangeMeta` (T) |
-| INV-CMD-SEMANTIC | T, C | `Command` enum; `forbidden_module_edges` input → frontend (`architecture.yaml:44-50`) | 0 | Keep |
-| INV-PROFILE-ISOLATION | X | `LayerStack::conflicts` (`keymap.rs:298-324`) runs only in `#[cfg(test)] mod keymap_check`; the Vim grammar is not a table and is not covered (`keymap_check.rs:12-14`) | 0 (#1562 is class c) | Marker `PARTLY` (slice 0); no gate now |
-| INV-PRIORITY | E, X (PARTLY, marked) | `LayerStack::push` errors on `DuplicateRank`/`DuplicateId` (`keymap.rs:250-268`) | 0 | Keep |
-| INV-PLUGIN-NO-CORE | P (NOT YET) | No plugin host | 0 | Designed with F-016 |
-| INV-PLUGIN-ISOLATED | P (NOT YET) | No plugin host | 0 | Designed with F-016 |
-| INV-PROTOCOL-VERSIONED | P (NOT YET) | No plugin host | 0 | Designed with F-016 |
-| INV-CAP-DEGRADE | N (not verified in depth) | `caps/` module; no test names the rule | 0 (#1769 is class c) | None now |
+| INV-ORIGIN | T, with holes | No `Default` for `TransactionOrigin`/`Transaction` (`transaction.rs:8`, `:32`); `ChangeMeta.origin` is `None` for `Document::replacing` (`document.rs:175`); undo replay falls back to `UserInput` (`:1188`, `:1200`) | 0 | Origin required in `ChangeMeta` (T) |
+| INV-CMD-SEMANTIC | T, C | `Command` enum; `forbidden_module_edges` input → frontend | 0 | Keep |
+| INV-PROFILE-ISOLATION | X | `LayerStack::conflicts` (`keymap.rs:298-324`) only in `#[cfg(test)] mod keymap_check`; the Vim grammar is not covered | 0 | Marker `PARTLY` |
+| INV-PRIORITY | E, X (PARTLY, marked) | `LayerStack::push` errors (`keymap.rs:250-268`) | 0 | Keep |
+| INV-PLUGIN-NO-CORE, INV-PLUGIN-ISOLATED, INV-PROTOCOL-VERSIONED | P (NOT YET) | No plugin host | 0 | With F-016 ([Whole project](#whole-project-check)) |
+| INV-CAP-DEGRADE | N (not verified in depth) | No test names it | 0 | None now |
 | INV-REMOTE-FIRST | DEFERRED (D-039) | | 0 | |
-| INV-ERR-CLASS | C for its gated parts (PARTLY, marked) | clippy denies and `disallowed-methods` (`catch_unwind`); `gov rust_discipline` (`Result<_, String>`, `panic = "abort"`) | 0 | Keep |
-| INV-FAIL-BOUNDED | N as one rule; per-site bounds | Lanes are bounded (INV-SCHED-1); each reader bounds itself | 17 (bounds, 15 b): #1052 #1061 #1122 #1756 #1759 #1795 #1820 #1865 #1918 #1953 #1993 #2015 #2019 #2021 #2024 #2173 #2310 | Bounded-read helpers, with clippy `disallowed-methods` on `std::io::Read::read_to_end`/`read_to_string` outside them. Not measured on the tree; a later slice |
-| INV-STATUS | P (NOT YET) | No health registry (D-040) | 0 | |
-| INV-ASYNC-ORDER | E | All requests stamp in `send`/`send_at` (`requests.rs:187-236`); each kind's `Lag` is an exhaustive match (`requests.rs:47-59`, T for the declaration). But each handler calls `admit` itself; `Stamped`'s fields are `pub` (`stamped.rs:27-31`); a code action with no origin skips the check (`ex_requests.rs:157`); `publishDiagnostics` ignores the publish's `version` (`lsp/protocol.rs:436`) and is stamped when it arrives (`diagnostics.rs:273`) | 8 (b): #2011 #2014 #2028 #2324 #2330 #2360 #2431 #2444 | `Stamped` fields private to core; the payload reachable only through `Stamped::admit(&ws, Lag) -> Option<T>` (T, by visibility across the crate boundary). Diagnostics stamped by the version they answer |
-| INV-CONTRACT-FIRST | N (review) | `gov contracts` checks contract integrity, not this rule | 0 | None |
-| INV-ADDITIVE | N (review) | | 0 | None |
-| INV-PROMOTION | P (NOT YET) | | 0 | |
-| INV-RENDER-IR | P (NOT YET) | | 0 | |
+| INV-ERR-CLASS | C for its gated parts (PARTLY, marked) | clippy denies; `gov rust_discipline` | 0 | Keep |
+| INV-FAIL-BOUNDED | N as one rule | Lanes are bounded; each reader bounds itself. 76 `read_to_end`/`read_to_string` uses (39 in integration tests) and 63 `fs::read_to_string` | 2: #1756 #1795 (unbounded reads). Not: the other 15 bounds fixes (parsers, lanes, timeouts, arithmetic) | Later, and only after measuring: bounded-read helpers. A clippy ban would cover `Read::read_to_end`/`read_to_string` and `std::fs::read`/`read_to_string`; most hits read config and test files, which are not hostile, so the helper's scope is the first question |
+| INV-STATUS | P (NOT YET) | | 0 | |
+| INV-ASYNC-ORDER | E | Requests stamp in `send`/`send_at` (`requests.rs:187-236`); each kind's `Lag` is an exhaustive match (`:47-59`). But the TUI builds every `Stamped` itself with `Stamped::new` (`ingest.rs:301-335`, `lsp_coordinator.rs:1661`) and uses `Stamped<()>` as a freshness probe (`ingest.rs:286`, `diagnostics.rs:370`); each handler calls `admit` itself; fields are `pub` (`stamped.rs:27-31`); a code action with no origin skips the check (`ex_requests.rs:157`). `publishDiagnostics` ignores the publish's `version` (`lsp/protocol.rs:436`); a `Behind` conversion is carried forward, not dropped (`diagnostics.rs` module doc) | 3: #2011 #2014 #2028. Not: #2444 (outgoing order), #2324 (close and goto), #2330 #2360 #2431 (deliberate carries) | **C at best, not T**: the TUI stamps, so a private payload cannot prove the stamp. One consuming accessor, `Stamped::admit(self, ws, lag, &mut Latest, &mut FreshnessCounts) -> Admitted<T>` (`Apply`, `Rebase`, `Drop`), keeping D-080's `Rebase`, `Latest` and the counters; fields private; `freshness()` stays for probes. Diagnostics keep their carry; stamping by publish version is **dropped** from this RFC (it needs the text the server saw and risks #2360/#2431) |
+| INV-CONTRACT-FIRST, INV-ADDITIVE | N (review) | `gov contracts` checks contract integrity only | 0 | None |
+| INV-PROMOTION, INV-RENDER-IR | P (NOT YET) | | 0 | |
 | INV-RENDER-PROFILE | N (not verified in depth) | | 0 | None now |
-| INV-QUERY-SNAPSHOT | X | Two test files name it | 1 (b): #2139 | None now |
-| INV-SCHED-1 | C for threads (PARTLY, marked) | `no_unregistered_threads.rs`: per-file site counts with reasons | 0 tagged; the wake rule is its own row | Keep |
-| INV-TRUST-1 | E | `trust::is_trusted` and `trust::file_in_roots` are predicates that each consumer calls | 9 (b): #2022 #2030 #2031 #2321 (trust decision); #1195 #1995 #1996 #2003 #2004 (file-system hardening) | `ChildClass::Workspace` takes a `Trusted` token that only `trust.rs` can build (T), in the child slice |
+| INV-QUERY-SNAPSHOT | X | Two test files name it | 0 | None now |
+| INV-SCHED-1 | C for threads (PARTLY, marked) | `no_unregistered_threads.rs` (per-file counts; it blanks only a literal `#[cfg(test)]`, as R3 notes) | 0 | Keep |
+| INV-TRUST-1 | E | `trust::is_trusted`/`file_in_roots` are predicates each consumer calls | 1: #2030 (server trust at spawn). Not: #2022 #2031 #2321 (edit and URI checks), #1195 #1995 #1996 #2003 #2004 (file-system hardening) | A `Trusted` token only `trust.rs` builds, required by the workspace child class (T) |
 
-### Recurring rules without an `INV-*` (proposed IDs; minted at acceptance)
+### Recurring rules without an `INV-*` (proposed IDs)
 
-| Rule (proposed ID) | Today | Evidence | Fixes | Choke point (target) and gate |
+| Rule (proposed ID) | Today | Evidence | Stopped | Choke point (target) and gate |
 | --- | --- | --- | --- | --- |
-| Child spawn and teardown: signals, session/group, close-on-exec, environment, stdio, SIGTERM then SIGKILL, bounded reap (`INV-CHILD`) | E for environment, N for the rest | Six production sites. Each calls the env builder (`child_env::apply`/`build`/`apply_workspace`), but the signal reset, session/group and teardown are per site. Gaps found: the clipboard `has()` probe (`clipboard.rs:479-490`) has no signal reset, no group and an unbounded `.status()`; the agent transport (`remote/transport.rs:21`, `:41`) has no own group and inherits stderr, and its `Drop` (`remote/client.rs:299-301`) sends SIGKILL at once and waits without a bound; LSP ends its servers by its own escalation (`lsp/process.rs:115`) beside `reap.rs`, whose header says it is "the one place"; close-on-exec is explicit only in the PTY (`pty.rs:467`). No gate | 21 (15 b): #1758 #1770 #1783 #1784 #1791 #1823 #1825 #1826 #1827 #1864 #1875 #1878 #1879 #1916 #1939 #1999 #2008 #2020 #2182 #2300 #2425 | `child::spawn(ChildClass, …) -> ChildHandle` applies the whole policy; `ChildHandle::end(&Escalation)` goes through `reap`. Gate: a `choke_points` scan (R3) |
-| Repaint after a state change (`INV-REPAINT`) | N | No dirty flag or type: every loop pass paints (`event_loop.rs:224-241`). `post_render` (`frame.rs:645-689`) runs after the paint and applies LSP edit batches, the applyEdit status and the refs and code-action pickers; it returns a plain `bool`, only for #1018's held accept (`event_loop.rs:245-253`). Its other changes wait for the next key, wake or timer | 0 merged; #2446 open (about 4 s late) | `post_render` and every post-paint step return a `#[must_use]` `Repaint` value that the loop must match (T); a PTY test with a tight bound |
-| LSP request staleness stamping | see INV-ASYNC-ORDER | | 8 | INV-ASYNC-ORDER row |
-| Ex / commit mutation path | see INV-TXN | | 1 | INV-TXN row |
-| The wake and readiness rule (`INV-WAKE`) | X for the flag protocol, N for tty readiness | `Waker::wake` / `Scheduler::sleep` (`sched.rs:141-163`, `:696-703`); the store-then-load race is tested 20 000 times (`sched/tests.rs:267`). tty readiness is not protected: #2288's self-SIGWINCH and the tty edge can arrive in one kqueue batch, and crossterm returns `Resize` without reading the tty. The PTY tests work around it with an Esc every 2 s (`pty_lsp_writes.rs:51`, `pty_lsp_faults.rs:66`). `sched.rs:16` still says "No wake is lost" (#2415 open) | 2 (b): #2055 #2227; #2288 open | A wake that cannot share crossterm's signal path, or a level-triggered tty check before every blocking wait (#2288 weighs them). Proof: a deterministic collision test (X); the structure is the choke point |
-| UTF-8 tolerance of buffer bytes (`INV-BYTES`) | E | The text is `Arc<Vec<u8>>` (`document.rs:99`). Shared helpers exist (`cells::glyphs`, `cells.rs:372`; `motion::boundary::char_len_at`), but callers decode for themselves: non-test `from_utf8_lossy` has 62 sites (11 in core, 51 in tui), and `String::from_utf8(..).ok()` drops non-UTF-8 clipboard text (`core/clipboard.rs:70`) | 10 (8 b): #1242 #1248 #1249 #1266 #1268 #1579 #1647 #1828 #1956 #2126 | One byte-tolerant view of buffer text in core. A scan scoped to the consumers of buffer text (not every `from_utf8_lossy`, most of which decode other input). Later slice: cost L |
-| Key routing through the engine (`INV-KEY-ROUTE`) | E | One chain: `on_key` → `route_key` (`session/route.rs:66`, `:304-338`), with `feed_engine` last; `:normal` uses it (`nested.rs:101`). Each intercept yields to a pending engine on its own, and the completion popup does not check at all (`completion.rs:421`). Intercepts run commands outside `feed` through `ed.run` (`normal_keys.rs:452-517`, `keys.rs:382`, `:427`, `view_mode.rs:47`, `normal_chord.rs:110`). Paste bypasses the key path (`route.rs:157`) | 12 (10 b): #1062 #1065 #1066 #1067 #1074 #1096 #1103 #1183 #1574 #1575 #1594 #1600 | Intercepts return a decision (`Pass` or `Own(commands)`) and one finishing function in `route_key` runs it; the pending-state check happens there once. Gate: a scan that forbids `.run(` in the intercept files |
-| Also named by the study: wide-glyph cell integrity (`INV-CELL`) | C in `screen.rs` (private `cells`, all writes through `put_clean` → `unpair`, `:158`, `:201`); E/X in `term_grid.rs` (no single put; writes in `write_glyph`, `split_wide`, `cut_wide_at`, `screen_alignment`, `remap`; width from `UnicodeWidthChar` (`:874`), not core `cells`) | Property test `term_grid_conformance.rs:841-856` | 11 (7 b): #1749 #1763 #1806 #1824 #1861 #1871 #2061 #2072 #2083 #2122 #2124 | One private-cell `put` in `term_grid` with the core width model. Later slice |
-| Also named by the study: display rows (`INV-ROWS`) | E | `trait Lines` (`viewport.rs:8`, `PaneLines`) is used by scroll, `zz`/`zt`/`zb` and topline. The window paint (`ui/render/window.rs:341-350`), caret placement (`caret.rs:28-45`) and screen motions (`screen_motion.rs:77`) still compute rows themselves | 9 (3 b): #2060 #2093 #2095 #2115 #2119 #2125 #2148 #2150 #2169 | `Lines` the only row source; `line_layout` visible only to it. Later slice |
+| Child spawn and teardown: signal reset, own session or group, environment by class, stdio by class, SIGTERM then SIGKILL, bounded reap (`INV-CHILD`) | E for the environment, N for the rest | Six production sites. Each calls the env builder, but the signal reset, session or group, and teardown are per site. Gaps:<br>- the clipboard `has()` probe (`clipboard.rs:479-490`) has no signal reset, no group and an unbounded `.status()`;<br>- the agent transport (`remote/transport.rs`, spawned at `remote/client.rs:61`) has no own group, so ssh's children are not signalled; its `Drop` (`:299-301`) sends SIGKILL with no SIGTERM first, then a `wait()` with no deadline (prompt after SIGKILL, unbounded for a process in uninterruptible sleep, which `reap` gives up on);<br>- LSP ends its servers with its own bounded, group-wide escalation (`lsp/process.rs:115`). That is consolidation, not a bug, but `reap.rs` calls itself "the one place".<br>No gate | 11: #1758 #1783 #1784 #1791 #1823 #1825 #1826 #1864 #1879 #1939 #2020. Not: #1999 #2008 #2182 (close-on-exec at fd creation, see below), #1875 (a class's `TERM` value), #1878 #1916 (process signal setup), #2300 (LSP lanes), #1770 (`:!` cancel), #1827 (exit status), #2425 (shutdown protocol; it needs the multi-child end below) | `child::Spec`, a newtype over `std::process::Command` that **does not expose the inner `Command`**. It has builders for arguments, directory and per-class stdio, and `Spec::spawn(ChildClass) -> ChildHandle` applies the whole policy. Also:<br>- `ChildHandle::end(&Escalation)` and `child::end_all(&[ChildHandle], …)` through `reap`;<br>- the PTY's `fork` path moves into `child::pty`.<br>Gate: clippy (R3) |
+| Repaint after a state change (`INV-REPAINT`) | N | No dirty flag or type. A pass paints unless held for typeahead or macro replay (`painter.due(hold, now)`, `event_loop.rs:224-241`). `post_render` (`frame.rs:645-689`) runs after the paint and applies LSP edit batches, the applyEdit status and the refs and code-action pickers; it returns a plain `bool`, used only for #1018's held accept (`event_loop.rs:245-253`). Its other changes wait for the next key, wake or timer | 0 merged; #2446 open | `post_render` and every post-paint step return `Repaint` (`Now` or `Settled`), which the loop **`match`es**. A `match`, not `#[must_use]` alone, because `let _ =` defeats `#[must_use]`; `#![deny(clippy::let_underscore_must_use)]` in the loop's modules closes that too. A PTY test with a tight bound |
+| LSP request staleness | see INV-ASYNC-ORDER | | | |
+| Ex / commit mutation path | see INV-TXN | | | |
+| The wake and readiness rule (`INV-WAKE`) | X for the flag protocol, N for tty readiness | `Waker::wake`/`Scheduler::sleep` (`sched.rs:141-163`, `:696-703`); the store-then-load race is tested 20 000 times (`sched/tests.rs:267`). tty readiness is unprotected (#2288). The PTY tests send an Esc every 2 s (`pty_lsp_writes.rs:51`, `pty_lsp_faults.rs:66`). `sched.rs:16` still says "No wake is lost" (#2415) | 1: #2227. Not: #2055 (perf). Open: #2288 (a hang) | A wake that does not share crossterm's signal path, or a level-triggered tty check before each blocking wait (#2288 weighs them). Proof: a deterministic collision test (X); the structure is the choke point |
+| UTF-8 tolerance of buffer bytes (`INV-BYTES`) | E | Text is `Arc<Vec<u8>>` (`document.rs:99`). Helpers exist (`cells::glyphs`, `cells.rs:372`; `motion::boundary::char_len_at`), but callers decode for themselves: 41 non-test `from_utf8_lossy` sites (7 core, 34 tui) after comments, strings and test items are blanked, many not on buffer text; `String::from_utf8(..).ok()` drops non-UTF-8 clipboard text (`core/clipboard.rs:70`) | 8: #1242 #1249 #1266 #1268 #1579 #1647 #1828 #2126. Not: #1248 (recovery), #1956 (parity) | One byte-tolerant view of buffer text in core; the gate scope is designed in its slice. Later: cost L |
+| Key routing through the engine (`INV-KEY-ROUTE`) | E | One chain: `on_key` → `route_key` (`session/route.rs:66`, `:304-338`), with `feed_engine` (`keys.rs:487`) last. `:normal` uses it. But:<br>- each intercept yields to a pending engine on its own, and the completion popup does not check (`completion.rs:421`);<br>- intercepts run commands outside `feed` (`normal_keys.rs:452-517`, `:574`; `keys.rs:382`, `:427`; `normal_keys/normal_chord.rs:113`);<br>- the Emacs profile's view mode does the same (`emacs_files/view_mode.rs:50`, `:68`);<br>- paste bypasses the key path (`route.rs:157`).<br>`keys.rs` holds both the intercepts and the finishing point (`feed_engine`; `run_fed`, `:734`) | 6: #1065 #1066 #1096 #1574 #1575 #1594. Not: #1062 #1067 #1074 #1103 (engine grammar and replay), #1183 #1600 (parity) | Intercepts move out of `keys.rs` into an `intercepts/` module and return a decision (`Pass` or `Own(commands)`). One finishing function in `route_key` runs the commands and checks the engine's pending state once, for Vim and for Emacs (its `C-u` argument and `C-x` prefix). Gate: the declarative scan forbids `.run(` in `intercepts/` and `emacs_files/view_mode.rs` (clippy cannot ban a method by caller module) |
+| Wide-glyph cell integrity (`INV-CELL`) | C in `screen.rs` (private `cells`, writes through `put_clean` → `unpair`, `:158`, `:201`); E/X in `term_grid.rs` (no single put; width from `UnicodeWidthChar`, `:874`, not core `cells`) | Property test `term_grid_conformance.rs:841-856` | 7: #1749 #1763 #1806 #1824 #1861 #1871 #2061. Not: #2072 #2083 #2124 (width model), #2122 (fold summary) | One private-cell `put` in `term_grid` using the core width model (visibility). vttest and the conformance fixtures guard behaviour |
+| Display rows (`INV-ROWS`) | E | `trait Lines` (`viewport.rs:8`) is used by scroll and `zz`/`zt`/`zb`; the window paint (`ui/render/window.rs:341-350`), caret (`caret.rs:28-45`) and screen motions (`screen_motion.rs:77`) compute rows themselves | 5: #2093 #2095 #2115 #2119 #2169. Not: #2150, #2060 #2125 #2148 (popup windows) | `Lines` the only row source; `line_layout` visible only to it (visibility). Later |
 
-**Not mapped to an invariant.** Some (b) fixes have no rule to attach to:
+**Not mapped to an invariant.** These (b) fixes have no rule to attach to:
 
-- data loss: 7 (#1038 #1039 #1041 #1042 #1044 #1051 #1054);
+- data loss: 7 (#1038 #1039 #1041 #1042 #1044 #1051 #1054, all from the 2026-11-02 audit);
 - duplicated logic: 3 (#1086 #2017 #2062);
-- terminal I/O: 2 (#1768 #1836).
+- terminal I/O: 2 (#1768 #1836);
+- cache: 1 (#2139).
 
-A candidate rule for data loss is "a modified buffer is never discarded without consent". It is not
-proposed here: its seven fixes are all from one audit day (2026-11-02), and none came after.
+**Close-on-exec is not part of INV-CHILD.** Its fixes (#1999 #2008 #2182) were fds created without the flag.
+A spawn-time sweep needs `close_range` or `closefrom` in `pre_exec`, and macOS has neither: this machine's
+SDK headers declare only `posix_spawn`'s `POSIX_SPAWN_CLOEXEC_DEFAULT`, which std's `pre_exec` path does not
+use. The rule stays at fd creation, as `pty.rs:467` (`O_CLOEXEC`) and `signals.rs:162` (`FD_CLOEXEC`) do. A
+candidate gate, clippy on `libc::pipe`/`libc::dup`/`libc::open` in favour of close-on-exec forms, is left for
+a later study.
 
 ## Reference-level explanation
 
 ### R1. The enforcement ladder
 
-The ladder sets the order of preference. Higher rungs are better.
+1. **T, a type.** Examples: private fields with one constructor; an exhaustive match; a value the caller must
+   `match`; a token only the owning module can build.
+2. **C, one entry plus a gate.** A second path fails CI (R3).
+3. **A, a runtime assertion** at the pass boundary. Debug builds, driven paths only.
+4. **X, a test** of the outcome.
 
-1. **T: a type.** The compiler rejects the wrong state. Examples:
-   - private fields with one constructor;
-   - an exhaustive match with no wildcard;
-   - a `#[must_use]` value (an error under `-D warnings`);
-   - a token type only the owning module can build.
-2. **C: one entry plus a gate.** One function is the path, and a machine check fails CI when a second path
-   appears (R3).
-3. **A: a runtime assertion** at the pass boundary (`debug_assert!`). It checks only the paths that tests and
-   debug runs drive.
-4. **X: a test**, a property or PTY test of the rule's outcome.
-
-T and C are choke points. A and X are evidence that the rule holds. They do not show that no path goes around
-it.
+T and C are choke points. A and X are evidence that the rule holds, not proof that no path goes around it.
 
 ### R2. What the markers mean
 
-The registry's marker rules change as follows. The wording goes into the registry header in slice 0.
-
-- **No marker (enforced):** the rule holds at rung T or C, and a test plants a violation and sees it rejected.
-  That test is a compile-fail doctest for T, or a planted-violation case for C (as `no_usize_coords.rs:282`
-  does). The registry entry names the choke point and the gate.
+- **No marker (enforced):** the rule holds at T or C, and a test plants a violation and sees it rejected (a
+  compile-fail doctest, or a planted-violation case as in `no_usize_coords.rs:282`). The entry names the
+  choke point and the gate.
 - **PARTLY ENFORCED:** some paths hold at T or C and others do not, or the rule holds only at A or X. The
-  marker names the part that holds and the missing gate.
-- **NOT YET ENFORCED:** the rule binds new code, but no mechanism holds it, or the subsystem does not exist.
-  A `NOT YET` entry whose subsystem exists names its enforcement issue.
+  marker names what holds and the missing gate.
+- **NOT YET ENFORCED:** no mechanism holds the rule, or its subsystem does not exist. Once the subsystem
+  exists, the marker names the enforcement issue.
 
-Under these rules, slice 0 marks INV-TEXT-TERMINATED, INV-ASYNC-ORDER, INV-UNDO, INV-ORIGIN,
-INV-PROFILE-ISOLATION and INV-TRUST-1 as `PARTLY`, each with what holds and what does not. Two more are
-recorded as not verified in depth: INV-CAP-DEGRADE and INV-RENDER-PROFILE.
+Slice 0a marks INV-TEXT-TERMINATED, INV-ASYNC-ORDER, INV-UNDO, INV-ORIGIN, INV-PROFILE-ISOLATION and
+INV-TRUST-1 as `PARTLY`.
 
 ### R3. The gate: measured options, chosen per invariant
 
-**Measured on 2026-12-15**, with load average about 180 on 12 CPUs:
+Measured 2026-12-15, at a load average of about 180 on 12 CPUs, with a probe crate under clippy 0.1.99
+(1-4 s per run). There were no workspace builds.
 
-| Mechanism | What it catches | Tests | Cost | Path |
+| Mechanism | What it catches (measured) | Tests | Cost | Path |
 | --- | --- | --- | --- | --- |
-| Type or visibility | Exact. The compiler, across a module or crate boundary | n/a | None | Ordinary code |
-| clippy `disallowed-methods` / `-types` | Resolved paths. A probe crate (clippy 0.1.99) caught `use std::process::Command as C; C::new`, a function pointer `let f = Command::new`, and a call inside a local macro. A function-level `#[allow]` exempts exactly that function | No test exemption exists for these lints (clippy has `allow-*-in-tests` only for unwrap, expect, panic, dbg and print). `Command::new` occurs 52 times in 17 `src` files, most of them in test modules (6 production spawn sites), and 7 times in 5 integration-test files; each would need an `#[allow]` | No added CI time: it runs inside the required clippy job | `clippy.toml` (not a merge-gate path) |
-| Declarative scan (`spec/architecture.yaml`, `tools/rusekit/arch/source_scan.py`) | Line regex with comments, strings and test code skipped. It misses an alias unless the import itself is forbidden, which a pattern on `std::process::…Command` does | Skipped by design | All of `ruse arch deps`: 6.4 s wall, 1.6 s CPU (523 files, 224k lines); `rg Command::new` over the same tree: 0.07 s | YAML (not a merge-gate path); the engine already exists |
-| Rust scan test (`no_unregistered_threads.rs` pattern) | Same precision as the declarative scan, plus per-file site counts with reasons | Skipped by `source_scan::blank_tests` | A test binary to compile and link. Not measured here: no workspace builds at this load | `apps/tui/tests/` |
-| Runtime assertion | Driven paths only | n/a | Debug builds only | Ordinary code |
+| Type or visibility | Exact | n/a | None | Ordinary code |
+| clippy `disallowed-methods` | Resolved paths: an aliased `use … as C; C::new`, a function pointer, a call in a local macro, a method on a `Command` returned by a helper (`c.spawn()`), and `child.kill()`. A crate's own method by path (`gateprobe::doc::Doc::undo` flagged, a same-named `Flags::undo` not) | `#![cfg_attr(test, allow(clippy::disallowed_methods, reason = …))]`, placed after the crate-root `#![deny(…)]`, exempts unit tests while the lib pass still flags production code. Integration tests need a file-level allow: 5 files for spawns (`agent_client.rs`, `agent_mock_ssh.rs`, `pty_trace_replay.rs`, `trace_replay_ex.rs`, `support/mod.rs`), up to 15 test, bench and fuzz files for the `Document` methods | Inside the required clippy job: no added CI time | `clippy.toml`, the crate roots |
+| `#[expect(…, reason = "INV-…")]` at a sanctioned site | `#[expect]` fails under `-D warnings` when its lint no longer fires (a stale exemption); `clippy::allow_attributes_without_reason` fails an exemption with no reason | n/a | None | Ordinary code |
+| Declarative scan (`spec/architecture.yaml`) | Line regex. **It blanks only a literal `#[cfg(test)]`** (`tools/rusekit/arch/source_scan.py:31`), so `#[cfg(all(test, unix))]` items stay visible (`child_signals.rs:102`, `:112`, `:124`, `:150`; `signals.rs`): 12 `Command::new` hits in `apps/tui/src` against 7 with those blanked. `apps/tui/tests/source_scan/mod.rs:121` has the same gap. Keyed by file path | Skipped | `ruse arch deps`: 6.4 s wall, 1.6 s CPU over 527 files | YAML, `tools/rusekit/arch` (not merge-gate paths) |
+| Rust scan test | As the declarative scan, plus per-site counts | Skipped | A test binary | `apps/tui/tests/` |
 
-The workspace-wide count of what clippy would flag was not measured: a cold workspace clippy at this load was
-judged too costly. Slice 1 records the count.
+**The default is clippy.** It is exact, it follows the code through moves and splits (the exemption is an
+attribute on the function), and it costs nothing extra. Use a source scan only for rules clippy cannot
+express, such as "no call of X from module Y". The scan's test blanking first learns `cfg(all(test, …))`
+(slice 0b).
 
-**Rule for choosing.** Prefer the compiler. Use clippy when the forbidden item is an exact path that test code
-does not use. Use the declarative scan when tests do use it, or when the rule is about where a name appears.
-Keep a Rust scan test only where per-site counts with reasons are the point (threads).
+**The exemption rule** (slice 0b, in `tools/rusekit/arch`). Every `allow` or `expect` that names
+`clippy::disallowed_methods` or `clippy::disallowed_types` carries `reason = "INV-<id>: …"`, where `<id>` is
+in the registry. Outside test crates and the crate-root `cfg_attr(test, …)`, it is an `expect`, so a stale
+one fails. The check finds attributes by content, not by file. This replaces the first draft's "files that
+`clippy.toml` names", which named nothing.
 
-**`choke_points` in `spec/architecture.yaml`** generalizes `txn_only_mutation`. Each entry has the fields
-`invariant`, `paths`, `allow` (file, why), `forbid` (regexes) and `hint` (the function to call instead).
-`txn_only_mutation` moves into it unchanged. One more check is added: `#[allow(clippy::disallowed_methods)]`
-and `#[allow(clippy::disallowed_types)]` may appear only in the files that `clippy.toml`'s entries name, so a
-clippy ban cannot be bypassed silently. Every entry gets a planted-violation case in `tools/tests/`.
+clippy's own `allow_attributes_without_reason` is not used crate-wide: it would demand reasons on 42 unrelated
+`#[allow]`s (53 in 34 files today, 11 with reasons).
 
 **Per invariant:**
 
-| Invariant | Gate | Why this one |
+| Invariant | Gate | Why |
 | --- | --- | --- |
-| INV-CHILD | `choke_points`: forbid `std::process::…Command`, `Command::new`, `libc::fork`, `forkpty`, `posix_spawn` and `Child::kill` outside `child/` and `reap.rs` | Test code spawns processes (about 50 test sites), so clippy would need dozens of `#[allow]`s. Forbidding the import catches aliases |
-| INV-REPAINT | Type (`#[must_use]` enum) + PTY test | Compiler-exact; no scan needed |
-| INV-ASYNC-ORDER | Visibility (private `Stamped` fields in core; `admit` the only accessor) | The core/TUI crate boundary makes it exact |
-| INV-WAKE | Structure + deterministic test | The rule is about timing; no static check can see it |
-| INV-KEY-ROUTE | `choke_points`: forbid `.run(` in the intercept files | Regex on a call is enough there; the intercepts are a known file set |
-| INV-TXN | `choke_points` (the existing scan, widened) | Already live |
-| INV-TEXT-TERMINATED | A in `Document::apply`, plus the existing property test | The outcome is cheap to check after each transaction |
-| INV-TRUST-1 | Type (`Trusted` token) | Compiler-exact |
-| INV-FAIL-BOUNDED | clippy `disallowed-methods` on unbounded reads, with test allows | Exact path; few test uses expected. Measured in its slice |
-| INV-CELL, INV-ROWS, INV-BYTES | Visibility for cells and rows; a scoped scan for bytes | Each in its own later slice |
+| INV-CHILD | clippy: `std::process::Command::{new, spawn, output, status}`, `std::process::Child::kill`, `std::os::unix::process::CommandExt::pre_exec`, `libc::{fork, forkpty, execve, execvp, posix_spawn, posix_spawnp}`; `#[expect]` only in `child/` | Exact, method calls included. Since `child::Spec` never hands out its `Command`, a raw `Command` cannot be spawned anywhere else |
+| INV-TXN | clippy: the `Document` methods `apply`, `apply_tracked`, `undo`, `redo`, `undo_from`, `redo_from`, `undo_chronological`, `chronological_from`, `reload_tracked`, `reread_undoable`, `replacing` and `Transaction::new`; `#[expect]` at `apply_txn`, `with_tracked` and the `buffers.rs` replacements. `txn_only_mutation` keeps only its `Transaction {` literal pattern, which clippy cannot see | Exact. The first draft's regex `\.redo\(` would have matched the flag getter `self.ed.ws.redo()` (`keys.rs:794`) and failed `main` |
+| INV-REPAINT | Type: a `match` on `Repaint` in the loop, plus `#![deny(clippy::let_underscore_must_use)]` in `event_loop.rs` and `frame.rs`, plus a PTY test | Compiler |
+| INV-ASYNC-ORDER | Visibility: private fields, `admit` the one consuming accessor (C) | The stamp itself stays the TUI's job, so not T |
+| INV-WAKE | Structure plus a deterministic test | Timing; no static check |
+| INV-KEY-ROUTE | Scan: `.run(` in `intercepts/` and `view_mode.rs` | A "who calls" rule clippy cannot express |
+| INV-TRUST-1 | Type: `Trusted` | Compiler |
+| INV-CELL, INV-ROWS | Visibility | Compiler |
+| INV-TEXT-TERMINATED, INV-UNDO | A plus existing tests | The outcome is cheap to check |
+| INV-BYTES, INV-FAIL-BOUNDED | Designed in their slices | Scope first |
 
 ### R4. Why an invariant gate is not a D-076 gate
 
-D-076 removed a gate that failed on a **count** moved by unrelated work. The ceiling was arbitrary, and the
-way to pass was to bend the code to the number. RFC-0047 R8 keeps the same line for duplicates and lints.
+D-076 removed a gate that failed on a **count** moved by unrelated work. The ceiling was arbitrary, and
+passing meant bending the code to the number. An invariant gate differs:
 
-An invariant gate differs on each of these points:
+- **It is a yes/no rule per site.** Each exemption is a named site with an INV reason. There is no budget and
+  no ratchet.
+- **Who it fails.** It fails a PR that adds a path around the rule, the PR that would start the next fix
+  chain.
+  - A PR that only **moves** a sanctioned function passes with clippy: the `#[expect]` moves with it.
+  - Under a path-keyed scan (INV-KEY-ROUTE, and `no_unregistered_threads.rs` today), a move-only PR can fail.
+    Its message must then name the one-line edit (the new path), so the fix is mechanical. That residue is
+    why clippy is the default.
+- **Passing it is the fix:** call the choke point.
+- **Precedent:** `txn_only_mutation` (#983), `no_unregistered_threads.rs` (#2204), `lsp_raw_boundary.rs`,
+  `no_usize_coords.rs` and D-041's clippy denies are live gates of this kind.
 
-- **It is a yes/no rule per site, not a count.** Its allowlist names sanctioned sites and their reasons. It
-  has no budget, and nothing ratchets.
-- **Only a PR that adds a path around the rule can fail it.** That PR is exactly the one that would start the
-  next fix chain. An unrelated PR cannot move it.
-- **The way to pass is the fix itself:** call the choke point. A real new sanctioned path is a reviewed
-  `allow` entry with a reason.
-- **Precedent.** Live gates of this kind already exist and have not drawn D-076's complaint:
-  - `txn_only_mutation` (#983);
-  - `no_unregistered_threads.rs` (#2204);
-  - `lsp_raw_boundary.rs`;
-  - `no_usize_coords.rs`;
-  - D-041's clippy denies.
+**Conditions.** An invariant gate must:
 
-An invariant gate must meet these **conditions**, so that it cannot drift into a count gate:
+1. Name an `INV-*`.
+2. Be yes/no per site, with exemptions as named sites and reasons, and never a number to stay under.
+3. Have a planted-violation test.
+4. Fix a false positive in the gate, never by contorting code.
+5. Be re-evaluated after two false positives in a milestone.
 
-1. It names an `INV-*` from the registry.
-2. It is yes/no per site. Its allowlist holds named sites with reasons, never a number to stay under. A
-   per-file site count, as in `no_unregistered_threads.rs`, equals the sites that file holds, with each
-   reason.
-3. It has a planted-violation test.
-4. A false positive is fixed in the gate, never by contorting the code.
-5. Two false positives in one milestone trigger re-evaluation of that gate (see Re-evaluation).
+### R5. Registry and tooling changes (slices 0a, 0b)
 
-### R5. Registry changes at acceptance (slice 0)
-
-Slice 0 is docs and spec only:
-
-- the ladder and marker wording (R1, R2) go into the registry header;
-- the six markers from R2 are added;
-- `INV-CHILD`, `INV-REPAINT`, `INV-WAKE` and `INV-KEY-ROUTE` are minted, in the same change that adds them
-  to `spec/CONTEXT.md` (`gov context_digest` R2). `INV-BYTES`, `INV-CELL` and `INV-ROWS` are minted with
-  their slices;
-- the `choke_points` schema is added, with `txn_only_mutation` migrated, plus the allow-attribute check.
+- **0a, docs and spec.**
+  - The ladder and marker wording go into the registry header.
+  - The six markers are added.
+  - INV-TEXT-TERMINATED is realigned with RFC-0024 §4 ([Q2](#open-questions)).
+  - `INV-CHILD`, `INV-REPAINT` and `INV-WAKE` are minted, with `spec/CONTEXT.md` (`gov context_digest` R2).
+    `INV-KEY-ROUTE`, `INV-CELL`, `INV-BYTES` and `INV-ROWS` are minted with their slices.
+- **0b, tools.**
+  - The exemption-reason check.
+  - `cfg(all(test, …))` blanking in `tools/rusekit/arch/source_scan.py` and in
+    `apps/tui/tests/source_scan/mod.rs`.
+  - Planted-violation cases in `tools/tests/`.
 
 ### R6. Order
 
-Each candidate is scored on the fixes it explains (F), the cost of the slice (S < M < L) and its risk. A
-platform-sensitive slice waits for `rust-macos` (AGENTS.md).
+Ranked by fixes stopped and open user-visible defects, against cost and risk. A live defect ranks above
+history at equal cost. Platform-sensitive slices wait for `rust-macos` (AGENTS.md §6).
 
-| Rank | Slice | F | Cost | Risk | Notes |
-| --- | --- | --- | --- | --- | --- |
-| 1 | INV-CHILD: `child::spawn(ChildClass)` + `ChildHandle::end` + gate; `Trusted` token for `Workspace` | 21 (+4 trust) | M (6 sites, 3 known gaps) | Platform-sensitive (fork, signals, reaping) | The largest cluster. Fixes the three gaps found (clipboard probe, agent teardown and stderr, LSP's second escalation) |
-| 2 | INV-REPAINT: a `#[must_use]` `Repaint` from `post_render` and the post-paint steps | #2446 open | S | Low | Closes #2446 and removes a 9 s wait in `pty_lsp_command_edits.rs` |
-| 3 | INV-ASYNC-ORDER: private `Stamped`, `admit` the only accessor; drop a code action with no origin; stamp diagnostics by version | 8 | M | Medium (LSP tests) | The diagnostics version may split into its own issue if it needs a didChange history |
-| 4 | INV-WAKE: #2288 (cause, deterministic test, fix) and #2415 | 2 + open hang | M-L | Platform-sensitive (kqueue, epoll) | #2288 is milestoned v0.2.18 today ([Q3](#open-questions)) |
-| 5 | INV-KEY-ROUTE: intercepts return a decision; one finishing point; completion popup checks pending; scan | 12 | M | Medium (PTY intercept suites) | |
-| 6 | INV-TXN scan widening; INV-ORIGIN required origin | 1 | S | Low | Cheap; can ride with slice 0 |
-| later | INV-TEXT-TERMINATED assertion (after Q2) · INV-CELL · INV-ROWS · INV-BYTES · INV-FAIL-BOUNDED read helpers · INV-UNDO assertion at A | 8 / 11 / 9 / 10 / 17 / 1 | S / M / M / L / M / S | | v0.2.17 or later, ranked again with the next study |
+| Rank | Invariant | Stopped | Open defect | Cost | Risk | Milestone |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | INV-CHILD | 11 (+1 trust) | 3 gaps (clipboard probe, agent teardown, agent group) | M, 4 PRs | Platform (fork, signals, reaping) | v0.2.16 |
+| 2 | INV-REPAINT | 0 | #2446 | S | Low | v0.2.16 |
+| 3 | INV-WAKE | 1 | #2288, a hang | M-L | Platform (kqueue, epoll) | v0.2.16 if [Q3](#open-questions) moves #2288 |
+| 4 | INV-CELL | 7 | none known | M | VT conformance (vttest fixtures guard) | v0.2.17 |
+| 5 | INV-KEY-ROUTE | 6 | completion popup ignores a pending engine | M, 2 PRs | PTY intercept suites | v0.2.17 |
+| 6 | INV-ASYNC-ORDER consumption gate | 3 | code action with no origin | M | LSP tests | v0.2.17 |
+| 7 | INV-TXN clippy ban, INV-ORIGIN | 1 | none | S each | Low | v0.2.16, with 0b |
+| later | INV-BYTES (8, L), INV-ROWS (5, M), INV-FAIL-BOUNDED (2, M), INV-TEXT-TERMINATED (after Q2), INV-UNDO | | | | | v0.2.18+ |
 
-INV-FAIL-BOUNDED explains the most fixes after INV-CHILD (17). It ranks low because it has no single choke
-point: every external reader bounds itself. A helper plus a clippy ban narrows that, but its cost is
-unmeasured.
+The first draft ranked INV-ASYNC-ORDER third and INV-KEY-ROUTE fifth, on tag counts of 8 and 12. Recounted
+as fixes stopped, they are 3 and 6.
 
 ### R7. Process rule
 
-#2462 writes the working rules into `docs/contributing/ai-assisted-development.md`. Its rule 2 is "name the
-invariant the bug broke; if nothing enforces it, enforce it or file that in the same milestone". This RFC adds
-what "enforce" means, and where the work is recorded:
+#2462's rule 2 reads: "name the invariant the bug broke; if nothing enforces it, enforce it or file that in
+the same milestone". This RFC adds:
 
-- **"Enforce"** means raising the invariant to rung T or C under R1, with a gate under R3 and R4.
-- **A fix PR whose root cause is an invariant** names the `INV-*` in its body and states one of:
-  - "enforced here (rung, gate)";
-  - "enforcement filed as #N", where #N is titled `fix(<scope>): enforce INV-… at <choke point>` and sits in
-    the same milestone;
-  - "already enforced; this fix is at the choke point".
-- **The reviewer brief** asks for that line and checks it against the inventory.
-- **The milestone review** reports RA-ARCH-037 as a count of invariants per rung. This is report-only
-  (RFC-0047 R8): the count is not a target.
+- **"Enforce"** means raising the invariant to T or C (R1), with a gate under R3 and R4.
+- **A fix PR whose root cause is an invariant** names the `INV-*` and states one of:
+  - enforced here (rung, gate);
+  - enforcement filed as #N (`fix(<scope>): enforce INV-… at <choke point>`, same milestone);
+  - already enforced; the fix is at the choke point.
+- **The reviewer brief** asks for that line and checks it against the registry.
+- **The milestone review** reports RA-ARCH-037 as a count per rung, report-only (RFC-0047 R8).
+
+## Whole-project check
+
+- **Remote (D-039 defers it; RFC-0006).** The agent will spawn language servers and shells on the remote
+  host. It is the same binary (`transport::local_command` runs `current_exe`), so `child::Spec` and its clippy
+  gate cover it. Its stdio policy is per class:
+  - the `Transport` class keeps an inherited stderr in headless `ruse ssh` (`app/cli.rs:251-283`), because
+    ssh's authentication and host-key errors and the agent's logs reach the user there (`transport.rs:7`;
+    RFC-0006 sends agent logs to stderr);
+  - under the TUI, stderr goes to a pipe drained into the log, so it cannot draw over the screen.
+
+  The first draft's "no inherited stderr" is withdrawn. Remote LSP replies keep INV-ASYNC-ORDER through the
+  same `admit`.
+- **Both profiles.**
+  - INV-KEY-ROUTE covers the Emacs view mode and the Emacs engine's pending state (`C-u`, the `C-x` prefix).
+  - INV-TEXT-TERMINATED is Vim-only by RFC-0024 §4 (Q2).
+  - INV-REPAINT and INV-WAKE are profile-independent.
+- **Platforms.**
+  - INV-CHILD: fork, `login_tty` and signal masks differ between macOS and Linux (AGENTS.md's `forkpty`
+    hazard).
+  - INV-WAKE: #2288 is kqueue's edge trigger; epoll must be checked too.
+  - Close-on-exec has no spawn-time sweep on macOS (above).
+  - Windows: the clipboard's `where` probe goes through `child::Spec` too; signal steps are Unix-only, as
+    `reap` is today.
+- **Plugin API (F-016).** Plugins will spawn processes and register key intercepts:
+  - a plugin process is a `ChildClass` (environment, trust and teardown by class), reached through a host
+    capability that calls `child::Spec`;
+  - a plugin intercept returns the same `Pass`/`Own(commands)` decision, finished by the same function.
+
+  INV-PLUGIN-NO-CORE and INV-PLUGIN-ISOLATED then sit on these choke points rather than beside them.
+- **Design requirements.**
+  - SPEC-002 ("invariants per core concept", partial): this RFC is its enforcement half.
+  - SCHED-002 ("user input and screen refresh always outrank background work", partial): INV-REPAINT and
+    INV-WAKE are two of its preconditions.
+  - DET-002 ("async results recorded as ordered replayable events", partial): `admit` is where an outcome
+    is decided, so it is where a replay would record it.
+  - XPLAT-003 ("process signal semantics abstracted", partial): `child::Spec` and `reap` are that
+    abstraction.
+  - STAB-005 (minimal crash path) is unchanged.
 
 ## Reference Invariants
 
-- **Depends on and changes the meaning of the markers of** every `INV-*` in the registry (R2).
-- **Proposes** `INV-CHILD`, `INV-REPAINT`, `INV-WAKE`, `INV-KEY-ROUTE` (minted in slice 0), and `INV-BYTES`,
-  `INV-CELL`, `INV-ROWS` (minted with their slices).
-- **Changes no runtime behaviour by itself.** Each slice keeps INV-TXN and the input → `Command` → editor
-  boundary.
+- **Changes the marker semantics** for every `INV-*` (R2).
+- **Proposes** `INV-CHILD`, `INV-REPAINT`, `INV-WAKE` (slice 0a), and `INV-KEY-ROUTE`, `INV-CELL`,
+  `INV-BYTES`, `INV-ROWS` (with their slices).
+- **Changes no runtime behaviour by itself.** Each slice keeps INV-TXN and input → `Command` → editor.
 
 ## Failure modes & Recovery
 
-- **A gate has a false positive.** It is fixed in the gate (condition 4), and a second one in a milestone
-  triggers re-evaluation.
-- **A gate is bypassed by an `#[allow]`.** The allow-attribute check (R3) fails.
-- **A slice regresses behaviour**, for example child teardown on macOS. Each slice is one PR with its PTY
-  tests and waits for `rust-macos` when platform-sensitive. It is reverted on its own.
-- **The inventory goes stale.** It is a snapshot at `78a8a2d5`. The registry's markers are the live record,
-  and the milestone review re-counts the rungs.
+- **A gate has a false positive.** Fix the gate; a second one in a milestone triggers re-evaluation.
+- **An exemption has no reason or goes stale.** It fails the reason check, or `#[expect]`'s unfulfilled
+  lint.
+- **A slice regresses behaviour.** One PR per slice, with PTY tests, and `rust-macos` where
+  platform-sensitive. Each slice reverts alone.
+- **The inventory goes stale.** It is a snapshot at `78a8a2d5`; the markers are the live record.
 
 ## Security impact
 
 Positive:
 
-- INV-CHILD gives every child a reset signal mask, its own group, close-on-exec, and no inherited stderr
-  (today the agent transport's child inherits stderr, `remote/transport.rs`).
-- The `Trusted` token makes INV-TRUST-1's spawn check a type.
+- Every child gets a reset signal mask, its own group, and stdio by class.
+- The agent's ssh children are signalled with their group.
+- The workspace class requires a `Trusted` token.
 
-No new attack surface.
+No new surface.
 
 ## Performance impact
 
-- No runtime cost from the gates.
-- `ruse arch deps` grows by one regex pass per `choke_points` entry, about 0.1 s of CPU each, against its
-  current 1.6 s.
-- The rung-A assertions run in debug builds only. INV-UNDO's is measured before it lands.
+- The gates cost nothing at runtime.
+- clippy runs in the existing job.
+- The scan grows by the reason check, well under a second of CPU.
+- Assertions are debug-only. INV-UNDO's is measured before it lands.
 
 ## Compatibility & Migration
 
-None user-visible. Code that spawns a process, mutates a document or finishes a key must use the choke point.
-The gate message names it.
+None user-visible. Code that spawns, mutates a document or finishes a key uses the choke point; the lint
+message names it.
 
 ## Observability
 
-- The registry's markers name each rung and gate.
-- The milestone review's RA-ARCH-037 reports the count per rung.
-- Gate failures print the invariant and the `hint`.
+- The markers name rung and gate.
+- RA-ARCH-037 is reported as a count per rung.
+- Lint messages carry the INV id and the function to call instead.
 
 ## Side effects
 
-- One more concept for contributors (the ladder). It is short, and the gate message points at the fix.
-- `spec/architecture.yaml` grows a section. `tools/rusekit/arch/source_scan.py` grows by the entry loop and
-  the allow-attribute check; this is not a merge-gate path.
-- The inventory will drift from the code. It is dated and not maintained; the markers are.
-- Agents may over-apply the process rule to class (c) slips. The rule applies only when the root cause is an
-  invariant that a reviewer can name.
+- One concept (the ladder) and one attribute form (`#[expect(…, reason = "INV-…")]`) for contributors.
+- Integration tests that spawn processes or drive `Document` directly carry one file-level `#![allow]` each.
+  That is 5 files for spawns and up to 15 for `Document`.
+- The `Transport` class keeps an inherited stderr in headless mode (above). Under the TUI, agent stderr moves
+  to the log, so ssh errors must be surfaced from the log as messages.
+- The inventory drifts from the code; the markers do not.
+- Agents may over-apply R7 to class (c) slips. It applies only when a reviewer can name the invariant.
 
 ## Rollback
 
-- **Per invariant:** delete its `choke_points` entry, or revert its type change, and restore its marker. No
-  other invariant is affected.
-- **Whole RFC:** delete the `choke_points` section, moving `txn_only_mutation` back to its own key; restore
-  the registry header's marker wording; drop R7 from the reviewer brief; mark D-091 superseded. The choke
-  points themselves (`child::spawn`, `Repaint`, private `Stamped`) are ordinary code and stay.
+- **Per invariant:** remove its `clippy.toml` entries and exemption attributes (or its scan entry), revert
+  its type change, and restore its marker.
+- **Whole RFC:**
+  - restore the registry header's marker wording;
+  - drop the reason check and R7;
+  - mark D-091 superseded.
+
+  The choke points (`child::Spec`, `Repaint`, `admit`) are ordinary code and stay.
 
 ## Alternatives
 
-Options A, B, D, E and F above. Also considered for the gate mechanism:
+Options A, B, D, E and F above. For the mechanism:
 
-- **clippy for everything:** rejected per invariant where tests use the item (R3 table).
-- **A Rust scan test per invariant:** kept only for threads, where per-site counts are the point. The
-  declarative scan already exists, needs no test binary, and runs in the `dependency-check` step of
-  `spec/verification.yaml` that `verify` and CI already run.
+- A declarative scan as the default, as the first draft proposed: rejected. It blanks only a literal
+  `#[cfg(test)]`, misses method calls on returned values, and keys exemptions by file path, so a move-only PR
+  fails.
+- A Rust scan test per invariant: kept only for threads.
 
 ## Rejected approaches
 
-- **A ratchet bucket per invariant (D):** a count gate (D-076).
-- **Assertions instead of choke points (E):** they cannot prove the only path.
-- **One enforcement refactor across every invariant (F):** big-bang, and not reversible per invariant.
+- **A ratchet per invariant:** a count gate (D-076).
+- **Assertions instead of choke points:** no proof of the only path.
+- **One big refactor:** not reversible per invariant.
+- **Stamping diagnostics by publish version:** dropped. It needs the text the server saw, and it risks the
+  carries of #2360 and #2431.
+- **Close-on-exec at spawn:** no portable sweep on macOS.
 
 ## Trade-offs
 
-- The arch scan is regex-based. It misses a path that names nothing it forbids, for example a call through a
-  re-export under a new name. Forbidding the import narrows that. Where the compiler can hold a rule (T), the
-  RFC uses it instead.
-- The inventory spends effort on rules with zero fixes. They are listed so the registry's claims are honest,
-  not to schedule work.
+- clippy needs file-level allows in integration tests that legitimately do what the gate forbids.
+- The scan that remains (INV-KEY-ROUTE) is path-keyed and regex-based. Its messages name the edit.
+- Fixes-stopped counts are judgements by title and PR text. The rows list the PR numbers so they can be
+  re-judged.
 
 ## Re-evaluation conditions
 
-- **A gate produces two false positives in one milestone:** fix the gate or demote the invariant to `PARTLY`.
-- **A gate blocks an unrelated PR** (one that adds no path around the rule): this RFC's R4 argument failed
-  for that gate. Remove it and record why.
-- **The next fix study finds (b) fixes at an invariant marked enforced:** the choke point leaks. Reopen that
-  row.
-- **A Rust-native tool offers reliable path-level bans with test exemption** (a clippy option or dylint):
-  reconsider the declarative scan for INV-CHILD.
+- **A gate has two false positives in a milestone:** fix it or demote the invariant to `PARTLY`.
+- **A gate blocks a PR that adds no path around the rule:** remove it and record why.
+- **The next fix study finds (b) fixes at an invariant marked enforced:** reopen that row.
+- **clippy gains caller-scoped bans** (or dylint becomes acceptable under D-034): move INV-KEY-ROUTE off the
+  scan.
+- **macOS gains `closefrom`, or std spawns through `posix_spawn` with `POSIX_SPAWN_CLOEXEC_DEFAULT`:** revisit
+  close-on-exec at spawn.
 
 ## Slices
 
-These are filed after acceptance, in v0.2.16 unless noted.
+Filed after acceptance. The milestone is v0.2.16 unless noted.
 
-0. Registry and gate schema (R5), plus slice 6's INV-TXN scan widening and the INV-ORIGIN change if small.
-   Docs, spec and `tools/rusekit/arch`.
-1. INV-CHILD: `child::spawn(ChildClass)`, `ChildHandle::end`, the `Trusted` token for `Workspace`, and its
-   `choke_points` entry. Platform-sensitive.
-2. INV-REPAINT: the `#[must_use]` `Repaint` value; closes #2446; a PTY test with a tight bound.
-3. INV-ASYNC-ORDER: private `Stamped` fields, `admit`, the code-action origin, and diagnostics stamped by
-   version (may split).
-4. INV-WAKE: #2288 and #2415 ([Q3](#open-questions)). Platform-sensitive.
-5. INV-KEY-ROUTE: the intercept decision type, one finishing point, the completion-popup pending check, and
-   its `choke_points` entry.
+- **0a.** Registry: wording, markers, the INV-TEXT-TERMINATED realignment, and the first IDs. Docs and spec.
+- **0b.** Tools: the exemption-reason check, `cfg(all(test, …))` blanking in both scanners, and planted
+  violations.
+- **0c.** INV-TXN: the clippy entries, `#[expect]` at the sanctioned sites, the test allows, and
+  `txn_only_mutation` narrowed to the struct literal.
+- **0d.** INV-ORIGIN: the required origin in `ChangeMeta`.
+- **1a.** INV-CHILD API: `child::Spec`, `ChildHandle`, `end` and `end_all`; the six sites move. No behaviour
+  change except where a site lacked the policy. Platform-sensitive.
+- **1b.** INV-CHILD behaviour:
+  - the clipboard probe gets a signal reset, a group and a bound;
+  - the agent gets its own group, SIGTERM then SIGKILL, a bounded reap, and stderr by class;
+  - LSP's `end_all` moves onto `child::end_all`.
 
-Later (v0.2.17+, ranked again): INV-TEXT-TERMINATED (after [Q2](#open-questions)), INV-CELL, INV-ROWS,
-INV-BYTES, INV-FAIL-BOUNDED, the INV-UNDO assertion.
+  Platform-sensitive.
+- **1c.** INV-TRUST-1: the `Trusted` token. The workspace class takes it, which is a new `ChildClass` shape
+  (D-077's classes are unchanged in meaning).
+- **1d.** INV-CHILD gate: the `clippy.toml` entries, the crate-root `cfg_attr(test, …)`, and the test
+  allows.
+- **2.** INV-REPAINT: `Repaint`, the loop `match`, the lint, and the PTY test. Closes #2446.
+- **3.** INV-WAKE: #2288 and #2415 ([Q3](#open-questions)). Platform-sensitive.
+- **4.** INV-CELL, v0.2.17.
+- **5a.** INV-KEY-ROUTE, v0.2.17: move the intercepts out of `keys.rs`, add the decision type, and one
+  finishing point with the pending check for both profiles.
+- **5b.** INV-KEY-ROUTE gate, v0.2.17: its scan entry, and paste through the finishing point.
+- **6.** INV-ASYNC-ORDER, v0.2.17: `admit` as the one consuming accessor, private fields, and the
+  code-action origin.
+
+Later: INV-BYTES, INV-ROWS, INV-FAIL-BOUNDED, INV-TEXT-TERMINATED's assertion, INV-UNDO's assertion.
 
 ## Open questions
 
-1. **Q1, where gates live.** The recommendation is the `choke_points` section of `spec/architecture.yaml`, run
-   by `ruse arch deps`, beside `txn_only_mutation`. The alternative is a Rust scan test per invariant, as for
-   threads: one place per gate, at the cost of a test binary.
-2. **Q2, INV-TEXT-TERMINATED's scope.** The registry says a transaction never leaves non-empty text without
-   its final newline. The code keeps the rule only for Vim (caret-on-char) commands (`editor/mod.rs:407-409`).
-   It is off by default (`document.rs:202`), so Emacs edits and non-command edits are not held to it. Either
-   qualify the invariant to the Vim profile's commands, or enforce it for every transaction. Recommended:
-   qualify it. Emacs lets a buffer lose its final newline, and `require-final-newline` acts at save. Then
-   assert it (A) for the transactions it governs.
-3. **Q3, #2288 in v0.2.16.** It is milestoned v0.2.18 today. Slice 4 needs it moved. Recommended: move it.
-   It is a hang in the input path, and the closing slices of #2415 depend on it.
-4. **Q4, the new IDs.** The proposed names are `INV-CHILD`, `INV-REPAINT`, `INV-WAKE`, `INV-KEY-ROUTE`
-   (slice 0) and `INV-BYTES`, `INV-CELL`, `INV-ROWS` (later). Alternatively, fold INV-WAKE into INV-SCHED-1
-   and INV-KEY-ROUTE into INV-CMD-SEMANTIC. Recommended: separate IDs, because each has its own choke point
-   and gate.
+1. **Q1, the default mechanism.** The recommendation is clippy with `#[expect(reason)]` exemptions, and a
+   scan only where clippy cannot express the rule. The alternative is the declarative scan everywhere, as the
+   first draft proposed: it needs no test allows, but it is path-keyed and regex-based (R3).
+2. **Q2, INV-TEXT-TERMINATED.** The registry says every transaction keeps the final newline. The code and
+   RFC-0024 §4 keep it only in caret-on-char (Vim) views. Recommended: reword the registry to RFC-0024 §4's
+   scope, then assert it for governed transactions.
+3. **Q3, #2288 in v0.2.16.** It is milestoned v0.2.18. Recommended: move it, because it is a hang in the
+   input path.
+4. **Q4, the new IDs.** Separate IDs (recommended: each has its own choke point and gate), or fold INV-WAKE
+   into INV-SCHED-1 and INV-KEY-ROUTE into INV-CMD-SEMANTIC.
+5. **Q5, the v0.2.16 scope.** Slices 0a-0d, 1a-1d, 2 and 3, about ten PRs, with 4-6 in v0.2.17. Or a smaller
+   v0.2.16 that stops after slice 2.
+
+## Changes since review
+
+Round 1 (independent review, NOT READY). Each claim was checked against the code or a probe crate before
+acting on it.
+
+- **M1, the clippy test exemption.** Confirmed by probe: `cfg_attr(test, allow)` after the deny exempts unit
+  tests, the lib pass still flags production code, and method calls (`.spawn()`, `.kill()`) are flagged. Five
+  integration-test files need allows. clippy is now the default (R3, Q1, D-091). The regex `Child::kill` is
+  gone.
+- **M2, `blank_test_items` matches only a literal `#[cfg(test)]`.** Confirmed (`source_scan.py:31`; 12 hits
+  against 7). The import ban is dropped. `child::Spec` does not expose its `Command`. Slice 0b fixes the
+  blanking in both scanners.
+- **M3, "Fixes" recounted as fixes stopped, and R6 re-ranked.**
+  - KEY-ROUTE 6 and ASYNC-ORDER 3, as the reviewer said.
+  - Trust: 1 (#2030).
+  - CHILD: 11. The reviewer's four exclusions plus close-on-exec (3), #1770, #1827 and #2425.
+- **M4, ASYNC-ORDER is C at best.** Confirmed: the TUI calls `Stamped::new` and probes with `Stamped<()>`.
+  `admit` keeps `Rebase`, `Latest` and the counters. Stamping diagnostics by publish version is dropped.
+- **M5, INV-TXN widening.** Confirmed: `buffers.rs` calls `replacing`, `reread_undoable` and
+  `reload_tracked`, and `keys.rs:794` is a flag getter. The reloads are sanctioned exceptions. The widening
+  moves to clippy, which resolves `Document::redo` exactly (probe: a same-named method was not flagged).
+- **M6, KEY-ROUTE layout.** Confirmed: the split into `intercepts/`, Emacs view mode and pending state, and
+  `normal_keys/normal_chord.rs:113`. One reviewer citation corrected: `run_fed` is at `keys.rs:734`, not
+  `:740`.
+- **M7, slices split.** 0 → 0a-0d, 1 → 1a-1d, 5 → 5a-5b.
+- **m1, path-keyed allows.** Exemptions are now attributes that move with the code. The check is by
+  attribute content. R4's wording is corrected for path-keyed scans.
+- **m2, close-on-exec.** Confirmed: no `closefrom` or `close_range` in the macOS SDK. Removed from INV-CHILD.
+- **m3, agent stderr.** Confirmed (`transport.rs:7`, `cli.rs:251-283`). The policy is per class, with a side
+  effect noted.
+- **m4.** Added the [Whole-project check](#whole-project-check).
+- **m5, INV-FAIL-BOUNDED.** Confirmed: 76 and 39, plus 63 `fs::read_to_string`. Deferred with scope as the
+  first question.
+- **Low items.** All confirmed and applied:
+  - "every pass paints" corrected (typeahead and macro hold);
+  - `let _ =` closed by a `match` plus `let_underscore_must_use`;
+  - Q2's flag scope;
+  - LSP `end_all` called consolidation;
+  - the agent `Drop` wording;
+  - 41 `from_utf8_lossy` sites;
+  - 527 files;
+  - the marker count aligned with the committed study (11, 12 with DEFERRED; the first draft's "13" came
+    from an earlier draft of the study);
+  - `recs2.json` is no longer cited as evidence.
 
 ## D-record draft
 

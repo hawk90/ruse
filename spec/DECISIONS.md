@@ -2351,48 +2351,59 @@ related:
   (#639) lands (its files must follow a rename); remote LSP lands; users ask to undo file operations.
 - Refs: D-058, D-080, D-082, D-086, #1014, #1927, #1936, #1937, #2256, #2329, #2365.
 
-## D-091 — Reference invariants are enforced at one choke point each, proven the only path by a per-site gate; a correctness gate is not a count gate · open
-- **Context:** #2463, [RFC-0049](../docs/rfc/proposed/RFC-0049-invariant-choke-points.md). A study of all 312
-  fix commits since 2026-11-01 (`docs/reviews/2026-12-15-fix-root-causes.md`, added by #2462)
-  traces 108 (35%) to invariants written in docs and enforced nowhere in code. Examples: child processes (21
-  fixes, #1823 → #1864), LSP staleness (8 after #1927), key routing (12), and the open #2288 (a lost wake) and
-  #2446 (a missed repaint). Checked against `78a8a2d5`:
-  - the registry marks 12 of its 30 invariants, and 6 more do not hold as written;
-  - gates exist in four mechanisms (clippy, `gov rust_discipline`, `spec/architecture.yaml` scans, three
-    Rust scan tests), but no rule says when an invariant gets one.
+## D-091 — Reference invariants are enforced at one choke point each, proven the only path by a per-site gate (clippy by default); a correctness gate is not a count gate · open
+- **Context:** #2463, [RFC-0049](../docs/rfc/proposed/RFC-0049-invariant-choke-points.md) (revision 2, after
+  an independent review). A study of all 312 fix commits since 2026-11-01
+  (`docs/reviews/2026-12-15-fix-root-causes.md`, added by #2462) traces 108 (35%) to invariants written in
+  docs and enforced nowhere in code. Examples: #1045, #1823 → #1864, #1927, and the open #2288 (a lost wake)
+  and #2446 (a missed repaint). Checked against `78a8a2d5`:
+  - the registry marks 11 of its 30 invariants `NOT YET` or `PARTLY` (12 with `DEFERRED`), and 6 more do not
+    hold as written;
+  - gates exist in four mechanisms, but no rule says when an invariant gets one.
 - **Decision (proposed; open until the maintainer accepts):**
   - **Ladder.** Prefer a type (T), then one entry plus a gate proving it is the only path (C), then a debug
     assertion (A), then a test (X). An invariant carries no marker only at T or C with a planted-violation
-    test. `PARTLY` names what holds and the missing gate; `NOT YET` names its enforcement issue once its
-    subsystem exists.
-  - **Gate per invariant.** The compiler first. clippy `disallowed-methods` when the item is an exact path
-    that tests do not use. Otherwise a `choke_points` entry in `spec/architecture.yaml` (generalizing
-    `txn_only_mutation`; run by `ruse arch deps`), plus a check that
-    `#[allow(clippy::disallowed_*)]` appears only where `clippy.toml` sanctions it.
-  - **Not a D-076 gate.** An invariant gate is yes/no per site, names an `INV-*`, lists sanctioned sites with
-    reasons and no number to stay under, has a planted-violation test, and fixes false positives in the
-    gate. Only a PR adding a path around the rule can fail it.
-  - **Order (v0.2.16).**
-    0. Registry and schema.
-    1. `INV-CHILD`: one `child::spawn(ChildClass)` and `ChildHandle::end`; a `Trusted` token for workspace
-       children.
-    2. `INV-REPAINT`: a `#[must_use]` repaint value from the post-paint steps (#2446).
-    3. INV-ASYNC-ORDER: private `Stamped` with `admit` as the only accessor.
-    4. `INV-WAKE`: #2288.
-    5. `INV-KEY-ROUTE`: one finishing point for intercepts.
+    test.
+  - **Gate.** The compiler first. Otherwise clippy `disallowed-methods`:
+    - each sanctioned site carries `#[expect(clippy::disallowed_methods, reason = "INV-…: …")]` on its
+      function, so the exemption moves with the code and fails when stale;
+    - unit tests are exempt by `#![cfg_attr(test, allow(…))]` after the crate-root deny;
+    - integration tests that must spawn or mutate directly take a file-level allow.
 
-    Later: final newline, cells, rows, bytes, bounded reads, undo assertion.
+    A check in `tools/rusekit/arch` requires an INV reason on every such exemption. A source scan
+    (`spec/architecture.yaml`) only for rules clippy cannot express ("no call of X from module Y"); its test
+    blanking learns `cfg(all(test, …))`.
+  - **Not a D-076 gate.** Yes/no per site; named exemptions with INV reasons and no number to stay under; a
+    planted-violation test; false positives fixed in the gate; re-evaluated after two in a milestone. It fails
+    only a PR that adds a path around the rule. A PR that only moves a sanctioned function passes under
+    clippy.
+  - **Order, by fixes the choke point would have stopped and open defects:**
+    1. `INV-CHILD`: `child::Spec`, which never exposes its `Command`, and `ChildHandle::end` /
+       `child::end_all` through `reap`; stdio by class; a `Trusted` token for workspace children. 11 fixes.
+    2. `INV-REPAINT`: a `Repaint` value the loop `match`es (#2446).
+    3. `INV-WAKE`: #2288.
+    4. `INV-CELL`: 7.
+    5. `INV-KEY-ROUTE`: 6.
+    6. INV-ASYNC-ORDER: `admit` as the one consuming accessor, keeping `Rebase`, `Latest` and the counters (3).
+
+    Also cheap: INV-TXN by clippy on the `Document` mutators, with the reloads as sanctioned exceptions, and
+    INV-ORIGIN. Close-on-exec stays at fd creation (no portable spawn-time sweep on macOS). Stamping
+    diagnostics by publish version is not adopted.
   - **Process.** A fix whose root cause is an invariant names the `INV-*` and either enforces it (T or C) or
-    files `fix(<scope>): enforce INV-… at <choke point>` in the same milestone; the reviewer brief asks for
+    files `fix(<scope>): enforce INV-… at <choke point>` in the same milestone. The reviewer brief asks for
     that line (builds on #2462). The milestone review reports RA-ARCH-037 as a count per rung; the count is
     not a target.
 - **Reason:** the study's (b) fixes came after their rules were written, and review alone missed the other
-  sites. A per-site correctness gate fails only the PR that reopens the bug class, and the way to pass it is
-  the fix itself. That is the opposite of a count ceiling that unrelated work moves.
-- **Re-evaluate if:** a gate has two false positives in a milestone; a gate blocks an unrelated PR; the next
-  fix study finds (b) fixes at an invariant marked enforced; a Rust-native path ban with test exemption
-  becomes available.
-- **Open questions:** Q1 gate home (`choke_points` vs a Rust test per invariant); Q2 INV-TEXT-TERMINATED's
-  scope (Vim commands only today); Q3 move #2288 to v0.2.16; Q4 the new IDs.
-- Refs: D-022, D-041, D-076, D-079, D-080, D-089, #891, #983, #1045, #1927, #2204, #2288, #2415, #2446,
-  #2462, RA-ARCH-037.
+  sites. A per-site correctness gate fails only the PR that reopens the bug class, and passing it is the fix.
+  That is the opposite of a count ceiling that unrelated work moves.
+- **Re-evaluate if:** a gate has two false positives in a milestone; a gate blocks a PR that adds no path
+  around its rule; the next fix study finds (b) fixes at an invariant marked enforced; clippy gains
+  caller-scoped bans; macOS gains `closefrom`.
+- **Open questions:**
+  - Q1: clippy as the default mechanism.
+  - Q2: INV-TEXT-TERMINATED reworded to RFC-0024 §4's caret-on-char scope.
+  - Q3: move #2288 to v0.2.16.
+  - Q4: the new IDs.
+  - Q5: the v0.2.16 scope.
+- Refs: D-022, D-041, D-065, D-076, D-077, D-079, D-080, D-081, D-089, #891, #983, #1045, #1927, #2204, #2288,
+  #2415, #2446, #2462, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.

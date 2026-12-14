@@ -43,7 +43,7 @@ digest still lists as not yet shipped.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0049](proposed/RFC-0049-invariant-choke-points.md) | Enforce reference invariants at one choke point each | D-091 | the maintainer's acceptance; Q1-Q4 (gate home, INV-TEXT-TERMINATED scope, #2288 to v0.2.16, new IDs) | [reference-invariants](../invariants/reference-invariants.md), [architecture.yaml](../../spec/architecture.yaml) |
+| [RFC-0049](proposed/RFC-0049-invariant-choke-points.md) | Enforce reference invariants at one choke point each | D-091 | the maintainer's acceptance; Q1-Q5 (clippy as the default gate, INV-TEXT-TERMINATED scope, #2288 to v0.2.16, new IDs, v0.2.16 scope) | [reference-invariants](../invariants/reference-invariants.md), [architecture.yaml](../../spec/architecture.yaml) |
 
 RFC-0030/0031 and D-071/072 are reserved by unmerged drafts: RFC-0030 / D-071 (own tty input reader, #1118) and
 RFC-0031 / D-072 (colour depth and dumb terminals, #1011), on the local branches `rfc/1118-own-tty-input-reader` and
