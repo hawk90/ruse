@@ -35,6 +35,9 @@ python3 tools/ruse.py verify --full                     # what pre-push (lefthoo
 
 - Squash-merge only. Branch `feat|fix|spec|rfc|spike/<issue>-<name>`; commit/PR-title type from
   `spec rfc feat fix refactor test bench docs build chore` (enforced by `tools/lint-commit-msg.py`).
+- Fix the rule, not the reproducer: find every site of the rule, name the invariant and enforce it or file
+  its enforcement, test where the bug lives, and show a mutant the test kills
+  ([docs/contributing/ai-assisted-development.md](docs/contributing/ai-assisted-development.md), #2462).
 - One feature per PR. Design-first for anything touching scope or a hard-to-reverse boundary: RFC +
   `D-*` record in `spec/DECISIONS.md`, landing before or with the first implementation PR.
 - A user-visible feature updates `spec/PRD.yaml`, `spec/capabilities.yaml`, and `spec/config-schema.yaml`
