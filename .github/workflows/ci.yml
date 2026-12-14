@@ -91,11 +91,15 @@ jobs:
         if: steps.detect.outputs.have == '1' && steps.detect.outputs.rust == '1'
         run: cargo check --locked --manifest-path fuzz/Cargo.toml --all-targets --target-dir target/fuzz-check --config 'build.rustflags=["--cfg","fuzzing"]'
       # dupfind (RFC-0047, #2400): the milestone audit's duplicate finder is its own workspace too, so the steps
-      # above never build it. Check it and run its unit tests in its own target dir (its syn features differ).
-      # The same commands as the `dupfind-check` and `dupfind-test` steps of spec/verification.yaml.
-      - name: dupfind compiles
+      # above never format, lint or build it. fmt, clippy and its unit tests, in its own target dir (its syn
+      # features differ). The same commands as the `dupfind-fmt`, `dupfind-check` and `dupfind-test` steps of
+      # spec/verification.yaml.
+      - name: dupfind format
         if: steps.detect.outputs.have == '1' && steps.detect.outputs.rust == '1'
-        run: cargo check --locked --manifest-path tools/dupfind/Cargo.toml --all-targets --target-dir target/dupfind-check
+        run: cargo fmt --manifest-path tools/dupfind/Cargo.toml --check
+      - name: dupfind clippy
+        if: steps.detect.outputs.have == '1' && steps.detect.outputs.rust == '1'
+        run: cargo clippy --locked --manifest-path tools/dupfind/Cargo.toml --all-targets --target-dir target/dupfind-check -- -D warnings
       - name: dupfind tests
         if: steps.detect.outputs.have == '1' && steps.detect.outputs.rust == '1'
         run: cargo test --locked --manifest-path tools/dupfind/Cargo.toml --target-dir target/dupfind-check
@@ -116,6 +120,12 @@ jobs:
       - name: license and bans check
         if: steps.detect.outputs.have == '1' && steps.detect.outputs.rust == '1'
         run: cargo deny check licenses bans sources
+      # tools/dupfind's own lock under the same deny.toml (#2400): cargo-deny finds the root deny.toml by walking
+      # up from the manifest. cargo-audit (security.yml) reads only the root Cargo.lock, so advisories in
+      # dupfind's lock are not checked, as for fuzz/: a tier-0 audit tool that ships in nothing (DEP-DUPFIND).
+      - name: dupfind license and bans check
+        if: steps.detect.outputs.have == '1' && steps.detect.outputs.rust == '1'
+        run: cargo deny --manifest-path tools/dupfind/Cargo.toml check licenses bans sources
       - if: steps.detect.outputs.have == '1' && steps.detect.outputs.rust == '1'
         uses: ./.github/actions/setup-python-yaml
       - name: dependency direction + cycle check
