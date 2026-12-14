@@ -2350,3 +2350,74 @@ related:
 - **Re-evaluate if:** a server needs a symbolic-link endpoint; `EXDEV` failures are reported; persistent undo
   (#639) lands (its files must follow a rename); remote LSP lands; users ask to undo file operations.
 - Refs: D-058, D-080, D-082, D-086, #1014, #1927, #1936, #1937, #2256, #2329, #2365.
+
+## D-091 — Reference invariants are enforced at one choke point each, proven the only path by a per-site gate (clippy by default); a correctness gate is not a count gate · decided
+- **Context:** #2463, [RFC-0049](../docs/rfc/accepted/RFC-0049-invariant-choke-points.md) (revision 6, after
+  four independent review rounds and a double-check review). A study of all 312 fix commits since 2026-11-01
+  (`docs/reviews/2026-12-15-fix-root-causes.md`, added by #2462) traces 108 (35%) to invariants written in
+  docs and enforced nowhere in code. Examples: #1045, #1823 → #1864, #1927, and the open #2288 (a lost wake)
+  and #2446 (a missed repaint). Checked against `78a8a2d5`:
+  - the registry marks 11 of its 30 invariants `NOT YET` or `PARTLY` (12 with `DEFERRED`), and 6 more do not
+    hold as written;
+  - gates exist in four mechanisms, but no rule says when an invariant gets one.
+- **Decision (accepted by the maintainer 2026-12-15, Q1-Q5 decided as recommended):**
+  - **Ladder.** Prefer a type (T), then one entry plus a gate proving it is the only path (C), then a debug
+    assertion (A), then a test (X). An invariant carries no marker only at T or C with a planted-violation
+    test.
+  - **Gate.** The compiler first. Otherwise clippy `disallowed-methods`:
+    - each exempt function carries `#[expect(clippy::disallowed_methods, reason = "INV-…: …")]`, so the
+      exemption moves with the code and fails when stale. Calls inside the defining crate count too: for
+      INV-TXN that means each delegating `Document` fn and each `EditorState` mutator;
+    - unit tests are exempt by `#![cfg_attr(test, allow(…))]` after the crate-root deny;
+    - integration tests that must spawn or mutate directly take a file-level allow.
+
+    A check in `tools/rusekit/arch` requires an INV reason on every such exemption. It also rejects
+    group-level `allow`/`expect` of `clippy::style` and `clippy::all`, which bypass the ban, and module-wide
+    inner exemptions, and it accepts `cfg_attr(<os>, expect(…))`. One canary per banned path (an `#[expect]`
+    over exactly that call) fails the build when a path stops resolving, which clippy otherwise reports only
+    as a warning. Measured on the pinned 1.100.1. A source scan
+    (`spec/architecture.yaml`) only for rules clippy cannot express ("no call of X from module Y"); its test
+    blanking learns `cfg(all(test, …))`.
+  - **Not a D-076 gate.** Yes/no per site; exemptions are attributes on functions with INV reasons and no number to stay under; a
+    planted-violation test; false positives fixed in the gate; re-evaluated after two in a milestone. It fails
+    only a PR that adds a path around the rule. A PR that only moves a sanctioned function passes under
+    clippy.
+  - **Order, by fixes the choke point would have stopped and open defects:**
+    1. `INV-CHILD`, gate first: the clippy ban with `#[expect]`s on today's sites lands at size S, and each
+       consolidation step deletes the expects it makes unfulfilled. Then `child::Spec`, which never exposes its
+       `Command`, and `ChildHandle`, which never exposes
+       its `Child`; `ChildHandle::end` / `child::end_all` through `reap`, whose pid functions are private to
+       `child/`; a non-blocking, non-allocating group registry in `child/` for suspend and the watchdog (not for use
+       from a signal handler); clippy also bans
+       `libc::kill`, with named `#[expect]`s outside `child/` only for self-signals, the own-group stop and the
+       journal-owner liveness probe; stdio by class; a `Trusted` token for workspace children. 11 fixes (6 without the teardown
+       half).
+    2. `INV-REPAINT`: a `Repaint` value the loop `match`es (#2446).
+    3. `INV-WAKE`: #2288.
+    4. `INV-CELL`: 7.
+    5. `INV-KEY-ROUTE`: 6.
+    6. INV-ASYNC-ORDER: `admit` as the one consuming accessor, keeping `Rebase`, `Latest` and the counters (1).
+
+    Also cheap: INV-TXN by clippy on the `Document` mutators, with the reloads as sanctioned exceptions, and
+    INV-ORIGIN. Close-on-exec stays at fd creation (no portable spawn-time sweep on macOS). Stamping
+    diagnostics by publish version is not adopted.
+  - **Process.** A fix whose root cause is an invariant names the `INV-*` and either enforces it (T or C) or
+    files `fix(<scope>): enforce INV-… at <choke point>` in the same milestone. The reviewer brief asks for
+    that line (builds on #2462). The milestone review reports RA-ARCH-037 as a count per rung; the count is
+    not a target.
+- **Reason:** the study's (b) fixes came after their rules were written, and review alone missed the other
+  sites. A per-site correctness gate fails only the PR that reopens the bug class, and passing it is the fix.
+  That is the opposite of a count ceiling that unrelated work moves.
+- **Re-evaluate if:** a gate has two false positives in a milestone; a gate blocks a PR that adds no path
+  around its rule; the next fix study finds (b) fixes at an invariant marked enforced; clippy gains
+  caller-scoped bans; macOS gains `closefrom`.
+- **Decided at acceptance (2026-12-15):**
+  - Q1: clippy is the default gate.
+  - Q2: INV-TEXT-TERMINATED is reworded to RFC-0024 §4's caret-on-char scope, with an erratum at RFC-0024 §1.
+  - Q3: #2288 moved to v0.2.16.
+  - Q4: separate new IDs.
+  - Q5: the smaller v0.2.16 (0a, 0b, 1a, 2, 3, then 1b-1e if there is time; 0c, 0d, 1f and 4-6 in
+    v0.2.17).
+- **Rollout:** no slice shipped; the slice issues are filed after acceptance (RFC-0049 § Slices).
+- Refs: D-022, D-041, D-065, D-076, D-077, D-079, D-080, D-081, D-089, #891, #983, #1045, #1927, #2204, #2288,
+  #2415, #2446, #2462, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.
