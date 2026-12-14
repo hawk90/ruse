@@ -90,6 +90,13 @@ newline drops it on the next write, and `:set eol` adds one.
 state; `\n` is one empty line. Line functions keep their current rule (a final `\n` ends the last line), which
 is now always true, so none of the 43 core sites changes.
 
+> **Erratum (2026-12-15, D-091 Q2, [RFC-0049](RFC-0049-invariant-choke-points.md)).** As written here, and
+> in § Reference Invariants below, the invariant reads as unconditional. §4 scopes it: the Document keeps the
+> final newline only for a change made through a caret-on-char view (Vim's line model, through
+> `EditorState::with_tracked`). The Emacs profile, whose buffer is bytes, and a change that bypasses
+> `with_tracked` keep their text as given. The registry entry
+> ([reference-invariants.md](../../invariants/reference-invariants.md)) states §4's scope.
+
 ### 2. Reading text in
 
 Every path that turns outside bytes into buffer text ends with one canonicalisation: non-empty text that does
