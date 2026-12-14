@@ -109,8 +109,9 @@ fn take_freed(freed: &Freed) -> Vec<Garbage> {
 }
 
 /// The most the bin holds while the pool takes no job (a full queue, no worker): past it, what it holds is
-/// freed on the loop, so a pool that is gone for good cannot grow it without bound.
-const BIN_CAP: usize = 256;
+/// freed on the loop, so a pool that is gone for good cannot grow it without bound. It counts items, and an
+/// item can be a multi-MiB publish or a whole held text, so it bounds memory only loosely: kept small.
+const BIN_CAP: usize = 16;
 
 /// A conversion in flight on the pool.
 pub(super) struct DiagJob {
