@@ -902,6 +902,8 @@ mod tests {
         // fd 3 keeps the server's stdout open once `cat` records its input.
         let script = format!("exec 3>&1; exec cat >'{}'", log.display());
         fake_server(&mut c, &mut sched, &script, doc, rev);
+        // `cat` answers no `initialize`: take it as ready so the request goes at once (#2366).
+        c.lsp.get_mut("rust-analyzer").unwrap().assume_ready();
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let mut rec = |ws: &mut Workspace, ex| run_ex(ex, ws, &mut recorded);
         let reply = |incomplete: bool| {

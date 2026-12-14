@@ -59,11 +59,20 @@ pub(crate) type Record<'a> = &'a mut dyn FnMut(&mut Workspace, ExCmd) -> ExOutco
 
 /// Apply a server's resolved byte edits to the focused buffer as one `Lsp`-origin undo group, through the
 /// trace (`ex_edits`, RFC-0020 R6). Returns whether the batch applied (`apply_edits` refuses a bad one whole).
+///
+/// Each batch is an undo step of its own (#2350): the undo sync runs only before a typed key, and two
+/// batches share the `Lsp` origin, so with no key between them they would join. nvim 0.13 applies each
+/// reply in a main-loop wake of its own, and so in an undo block of its own. Emacs joins two batches applied
+/// with no command between them until its 10 s boundary timer runs; the Emacs profile does not (one server
+/// reply is one undo step in both profiles). The sync is recorded, so a replay undoes as the session did.
 pub(crate) fn apply_lsp_edits(
     ws: &mut Workspace,
     rec: Record<'_>,
     edits: Vec<(BytePos, BytePos, String)>,
 ) -> bool {
+    if !ws.focused().doc.history().is_synced() {
+        rec(ws, ExCmd::UndoSync);
+    }
     let ex = ExCmd::Edits {
         origin: TransactionOrigin::Lsp,
         edits,
@@ -392,12 +401,16 @@ impl LspCoordinator {
 
     /// Send `didClose` for document `d`, just removed from `lsp_docs`, to the client instance it was opened
     /// to, while that client can still take it. Nothing goes while another buffer still holds the same URI
-    /// open to that instance (one file reached by two paths canonicalizes to one URI).
+    /// open to that instance (one file reached by two paths canonicalizes to one URI); those buffers take
+    /// its version as their own when it is higher, so the URI's versions keep rising (#2323).
     fn close_doc(&mut self, d: &doc_sync::LspDoc) {
-        let shared = self
-            .lsp_docs
-            .values()
-            .any(|o| o.uri == d.uri && o.server == d.server && o.client_gen == d.client_gen);
+        let mut shared = false;
+        for o in self.lsp_docs.values_mut() {
+            if o.uri == d.uri && o.server == d.server && o.client_gen == d.client_gen {
+                shared = true;
+                o.version = o.version.max(d.version);
+            }
+        }
         let Some(client) = self.lsp.get_mut(d.server) else {
             return;
         };
@@ -458,18 +471,19 @@ impl LspCoordinator {
     /// since its last sync reach the server first, as nvim flushes its pending changes before every request
     /// (#2184). Between two paints the sync phase does not run (typed keys already waiting hold the paint,
     /// and a macro replay paints every 100 ms), so a request from a held key would otherwise go ahead of
-    /// the `didChange` for the keys before it, with a position in text the server has not seen.
+    /// the `didChange` for the keys before it, with a position in text the server has not seen. Before the
+    /// server answered `initialize`, the changes are held ahead of the request, which is held too (#2366).
     fn request_target(&mut self, ws: &Workspace, files: &Files) -> Option<(&'static str, String)> {
         let target = self.focused_server(ws, files)?;
         let id = ws.focused_buffer();
         let eol = files.get(&id).map(|bf| bf.fmt.final_newline);
-        let lags = self
-            .lsp_docs
-            .get(&id)
-            .zip(eol)
-            .is_some_and(|(d, eol)| (d.rev, d.eol) != (ws.focused().doc.revision(), eol));
+        let lags = self.lsp_docs.get(&id).zip(eol).is_some_and(|(d, eol)| {
+            d.displaced || (d.rev, d.eol) != (ws.focused().doc.revision(), eol)
+        });
         if let (true, Some(eol)) = (lags, eol) {
-            self.sync_doc(id, &ws.focused().doc.snapshot(), eol);
+            let snap = ws.focused().doc.snapshot();
+            self.sync_doc(id, &snap, eol);
+            self.hold_before_request(id, &snap, eol);
         }
         Some(target)
     }
@@ -633,6 +647,51 @@ mod tests {
         };
         assert_eq!(clean.skipped_note(), "");
         assert_eq!(clean.failure_reason(), None);
+    }
+
+    /// #2350: two `WorkspaceEdit`s with no key between them are two undo steps in every file they edit,
+    /// the focused one (through the trace) and another one (applied directly).
+    #[test]
+    fn two_workspace_edits_undo_one_at_a_time_in_each_file() {
+        let base = crate::TestDir::new("lsp-2350-two-edits");
+        let cwd = base.join("cwd");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let (path_a, path_b) = (cwd.join("a.rs"), cwd.join("b.rs"));
+        std::fs::write(&path_b, "y\n").unwrap();
+        let mut ws = Workspace::new(&b"x\n"[..]);
+        let a = ws.focused_buffer();
+        let mut files = Files::new();
+        file_at(&mut files, a, &path_a.display().to_string());
+        let c = LspCoordinator::new(cwd.clone(), true);
+        let mut highlighters = Highlighters::new();
+        let mut recorded = Vec::new();
+        for text in ["1", "2"] {
+            let edits = vec![((0, 0), (0, 0), text.to_string())];
+            let entry = |path: &std::path::Path| {
+                let target = lsp::protocol::EditTarget {
+                    uri: lsp::path_to_uri(path),
+                    version: None,
+                };
+                (target, edits.clone())
+            };
+            let done = workspace_edit::apply_workspace_edit(
+                vec![entry(&path_a), entry(&path_b)],
+                &c.edit_scope(),
+                &mut ws,
+                &mut files,
+                &mut highlighters,
+                &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+            );
+            assert_eq!(done.files, 2);
+        }
+        let ids: Vec<DocumentId> = ws.buffers().iter().map(|b| b.id).collect();
+        let mut after = Vec::new();
+        for id in ids {
+            assert!(ws.focus_buffer(id));
+            ws.apply(&ruse_core::Command::Undo);
+            after.push(String::from_utf8_lossy(ws.focused().doc.bytes()).into_owned());
+        }
+        assert_eq!(after, ["1x\n", "1y\n"], "one undo step per edit");
     }
 
     /// #774: inserts at one position are valid LSP and apply in array order, through every path a
@@ -2382,7 +2441,7 @@ mod tests {
         age(&mut ws, a, Freshness::Behind);
         let now = ws.document(a).unwrap().revision();
         let doc = c.lsp_docs.get_mut(&a).unwrap();
-        (doc.version, doc.rev) = (2, now);
+        (doc.version, doc.text_since, doc.rev) = (2, 2, now);
         let entry = |version| {
             let (mut target, edits) = rename_x_in(&uri);
             target.version = version;
@@ -3377,6 +3436,8 @@ mod tests {
             ws.focused().doc.revision(),
         );
         let key = "rust-analyzer";
+        // It answers no `initialize`: taken as past it, so the requests go at once (#2366).
+        c.lsp.get_mut(key).unwrap().assume_ready();
         let pad = "y".repeat(8 * 1024 * 1024);
         let mut sent = 0;
         // References: a kind no newer request supersedes (#1021), so every one sent stays pending.
@@ -3459,6 +3520,8 @@ mod tests {
         // has ended, and a request is not sent (#2248) — a race Linux CI lost.
         let script = format!("exec 3>&1; exec cat >'{}'", seen.display());
         fake_server(&mut c, &mut sched, &script, doc, rev);
+        // It answers no `initialize`: taken as past it, so the requests go at once (#2366).
+        c.lsp.get_mut("rust-analyzer").unwrap().assume_ready();
         inside(&mut c, doc, &files);
         let pid = libc::pid_t::try_from(c.lsp["rust-analyzer"].pid()).expect("a pid");
         let read = || std::fs::read_to_string(&seen).unwrap_or_default();

@@ -57,12 +57,26 @@ impl LspCoordinator {
         deadline: Option<Instant>,
     ) {
         let generation = self.lsp.get(key).map(LspClient::generation);
-        let sent = self
+        // One entry per file: on a URI two buffers share (#2323), the version of the one whose text the
+        // server holds (not displaced), else the highest.
+        let mut sent: Vec<(PathBuf, i64, bool)> = Vec::new();
+        for d in self
             .lsp_docs
             .values()
             .filter(|d| d.server == key && generation.is_none_or(|g| g == d.client_gen))
-            .filter_map(|d| Some((lsp::uri_to_path(&d.uri)?, d.version)))
-            .collect();
+        {
+            let Some(path) = lsp::uri_to_path(&d.uri) else {
+                continue;
+            };
+            match sent.iter_mut().find(|(p, _, _)| *p == path) {
+                Some(seen) if seen.2 && (!d.displaced || d.version > seen.1) => {
+                    *seen = (path, d.version, d.displaced);
+                }
+                Some(_) => {}
+                None => sent.push((path, d.version, d.displaced)),
+            }
+        }
+        let sent = sent.into_iter().map(|(p, v, _)| (p, v)).collect();
         let solicit = Solicit {
             sent,
             seq,

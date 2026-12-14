@@ -88,7 +88,7 @@ pub(super) fn unversioned_fresh(
         let Some((_, version)) = sent.iter().find(|(p, _)| *p == target) else {
             continue;
         };
-        if !version_matches(scope.lsp_docs, ws, &target, *version) {
+        if !version_matches(&holder(scope.lsp_docs, &target), ws, *version) {
             return Some(false);
         }
         judged = true;
@@ -223,26 +223,49 @@ impl LspCoordinator {
     }
 }
 
+/// Which buffer holds the server's copy of the file at `target`.
+enum Holder<'a> {
+    /// The file is not open to the server.
+    None,
+    /// The buffer whose text the server holds: on a URI two buffers share, the one not displaced (#2323).
+    Buffer(DocumentId, &'a super::doc_sync::LspDoc),
+    /// Every buffer on the URI is displaced (the holder was wiped): the server holds no buffer's text.
+    Nobody,
+}
+
+fn holder<'a>(
+    lsp_docs: &'a HashMap<DocumentId, super::doc_sync::LspDoc>,
+    target: &std::path::Path,
+) -> Holder<'a> {
+    let mut open = lsp_docs
+        .iter()
+        .filter(|(_, d)| lsp::uri_to_path(&d.uri).as_deref() == Some(target))
+        .peekable();
+    if open.peek().is_none() {
+        return Holder::None;
+    }
+    open.find(|(_, d)| !d.displaced)
+        .map_or(Holder::Nobody, |(id, d)| Holder::Buffer(*id, d))
+}
+
 /// Whether a `documentChanges` entry at `version` for the file at `target` still matches the document:
-/// when the file is open to the server, `version` must be the version last sent for it and the buffer
+/// when the file is open to the server, `version` must name the text last sent for it by the buffer whose
+/// text the server holds (#2323; with none holding it, nothing matches), either the version last sent or
+/// an earlier one only a heal followed, which sent the same text again (#2318), and that buffer must be
 /// unchanged since that send. A file never opened to the server has no sent version to compare, and a
 /// version below 1 names none (the versions sent start at 1; nvim also leaves such a version unchecked).
-fn version_matches(
-    lsp_docs: &HashMap<DocumentId, super::doc_sync::LspDoc>,
-    ws: &Workspace,
-    target: &std::path::Path,
-    version: i64,
-) -> bool {
+fn version_matches(held: &Holder<'_>, ws: &Workspace, version: i64) -> bool {
     if version < 1 {
         return true;
     }
-    let Some((id, d)) = lsp_docs
-        .iter()
-        .find(|(_, d)| lsp::uri_to_path(&d.uri).as_deref() == Some(target))
-    else {
-        return true;
-    };
-    d.version == version && ruse_core::freshness(ws, *id, d.rev) == ruse_core::Freshness::Current
+    match held {
+        Holder::None => true,
+        Holder::Nobody => false,
+        Holder::Buffer(id, d) => {
+            (d.text_since..=d.version).contains(&version)
+                && ruse_core::freshness(ws, *id, d.rev) == ruse_core::Freshness::Current
+        }
+    }
 }
 
 /// Apply a `WorkspaceEdit` (per-file UTF-16 `TextEdit`s) across every affected file. Each file is focused
@@ -284,18 +307,22 @@ pub(super) fn apply_workspace_edit(
             done.outside += 1;
             continue;
         }
-        if doc
-            .version
-            .is_some_and(|v| !version_matches(scope.lsp_docs, ws, &target, v))
-        {
+        let held = holder(scope.lsp_docs, &target);
+        if doc.version.is_some_and(|v| !version_matches(&held, ws, v)) {
             done.stale += 1;
             continue;
         }
-        // The open helper reuses a buffer already holding the file (#848). A file it could not open
-        // (read error, or a recovery journal the user kept) is skipped rather than having its edits
-        // land in whatever buffer happens to be focused.
-        let opened = open_file_into_buffer(&target.display().to_string(), ws, files, highlighters);
-        if opened.id.is_none() {
+        // The edit lands in the buffer whose text the server holds, the one it was computed against (on
+        // a URI two buffers share, not merely the first buffer on the path, #2323). Otherwise the open
+        // helper reuses a buffer already holding the file (#848); a file it could not open (read error,
+        // or a recovery journal the user kept) is skipped rather than having its edits land in whatever
+        // buffer happens to be focused.
+        let focused = matches!(held, Holder::Buffer(id, _) if ws.focus_buffer(id));
+        if !focused
+            && open_file_into_buffer(&target.display().to_string(), ws, files, highlighters)
+                .id
+                .is_none()
+        {
             continue;
         }
         let byte_edits = to_byte_edits(&ws.focused().doc.snapshot(), ledits);
@@ -306,6 +333,8 @@ pub(super) fn apply_workspace_edit(
         let applied = if ws.focused_buffer() == orig {
             apply_lsp_edits(ws, rec, byte_edits)
         } else {
+            // An undo step of its own, as `apply_lsp_edits` makes one (#2350).
+            ws.focused_doc_mut().sync_undo();
             ws.apply_edits(&byte_edits, TransactionOrigin::Lsp)
         };
         if applied {
