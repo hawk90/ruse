@@ -73,8 +73,8 @@ fn lsp_stop_stops_the_server_until_a_load() {
 }
 
 /// `:lsp stop a b` stops the named servers together (#1016): two servers that never answer `shutdown`
-/// share one grace, so the command takes less than two graces, where stopping them one by one takes two
-/// (each waits its whole grace). Their lanes close after they are stopped (#2361).
+/// are stopped in one batch, sharing one grace, where stopping them one by one waits a grace for each.
+/// Their lanes close after they are stopped (#2361).
 #[test]
 fn lsp_stop_of_two_hung_servers_shares_one_grace() {
     let mut r = Rig::new("lsp-stop-two");
@@ -88,13 +88,20 @@ fn lsp_stop_of_two_hung_servers_shares_one_grace() {
             .iter()
             .all(|k| r.c.lsp.get(*k).is_some_and(crate::lsp::LspClient::ready))
     });
+    crate::lsp::client::STOP_BATCHES.with(|b| b.borrow_mut().clear());
     let t = Instant::now();
     let shown = run(&mut r, LspSub::Stop, &[RA, "gopls"]);
     let took = t.elapsed();
     assert_eq!(shown.text(), "");
+    assert_eq!(
+        crate::lsp::client::STOP_BATCHES.with(|b| b.borrow().clone()),
+        vec![2],
+        "one batch of two, not one per server"
+    );
+    // A sanity bound only: the batch is the claim; the waits after the grace stretch under load.
     assert!(
-        took < 2 * crate::lsp::client::SHUTDOWN_GRACE,
-        "the two stops took {took:?}"
+        took < 6 * crate::lsp::client::SHUTDOWN_GRACE,
+        "the stop took {took:?}"
     );
     assert!(r.c.lsp.is_empty());
     assert!(r.sched.lanes().is_empty(), "both kinds' lanes closed");

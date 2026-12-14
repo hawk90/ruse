@@ -948,6 +948,10 @@ fn stop(clients: &mut [&mut LspClient], grace: Duration) {
         .filter(|c| !c.stopped)
         .map(|c| Stopping::ask(c))
         .collect();
+    #[cfg(test)]
+    if !stops.is_empty() {
+        STOP_BATCHES.with(|b| b.borrow_mut().push(stops.len()));
+    }
     await_shutdown(&mut stops, Instant::now() + grace);
     for s in &mut stops {
         s.client.send(&json!({"jsonrpc":"2.0","method":"exit"}));
@@ -976,6 +980,13 @@ fn stop(clients: &mut [&mut LspClient], grace: Duration) {
         s.client.rx.close();
     }
     join_readers(&mut stops);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The size of each batch [`stop`] stopped on this thread, in order: a test seam (#1016).
+    pub(crate) static STOP_BATCHES: std::cell::RefCell<Vec<usize>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// One client being stopped by [`stop`].
