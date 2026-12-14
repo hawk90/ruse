@@ -451,10 +451,12 @@ the completion re-request only for an `isIncomplete` list, and the other kinds' 
 **Carried through the edits made during the conversion (#2355).** A set that comes back behind was mapped
 against the text its publish was read at. It is carried to the current text through the edit between the
 two (`Converted::carry`), as its anchors carry a stored set through later edits: start `Bias::After`, end
-`Bias::Before`. The edit is read from the two texts, their raw common prefix and suffix
-(`sync::raw_span`), because the core keeps no list of the edits since a revision. It is not snapped to
-the boundaries the ranged `didChange` needs (`sync::span`, RFC-0044): snapping scans the lines the span
-touches, and a byte carry needs no boundary the server's text could split.
+`Bias::Before`. The edit is read from the two texts, their common prefix and suffix (`sync::raw_span`),
+because the core keeps no list of the edits since a revision. The span is widened only to character
+boundaries of both texts (a few bytes at each end), so a replaced character is inside it whole even
+where the old and new characters share leading bytes (`é` to `è`), and no position lands inside a
+character. It is not widened to the line rules the ranged `didChange` keeps (`sync::span`, RFC-0044):
+those scan the lines the span touches.
 - A diagnostic outside that span is carried exactly: a line typed above moves it with its text.
 - One with an end strictly inside it (text between two edits far apart, or text a change replaced) is
   mapped again from its published range against the current text, as every behind set was before #2355.
@@ -480,7 +482,8 @@ from its start up to its last position, so the cost is an upper bound. The `lsp_
 The carry charges its diff at one byte of `remap_cost` per 8 bytes of the longer text
 (`DIFF_BYTES_PER_COST`): the diff reads at most the shorter one, ~0.04 ns per byte
 (`carry/16_diags_on_16mib`: 0.65 ms), so the charge is about twice the cost. It also charges one position
-per diagnostic carried, a point's line, and `remap_cost` for those it maps again.
+per diagnostic carried, and `remap_cost` for those it maps again. A point's span comes from the line
+index (`model::point_span`), so no line is scanned for it, here or when the store anchors it.
 `carry/10k_diags_on_10k_lines`, past a line typed above them, reads 53 us; `carry/16_diags_on_one_7mib_line`, a
 byte typed mid-line, reads 0.57 ms where the snapped span (`sync::span`) alone read 20.8 ms in the same
 run (load average ~210: the run's `remap/16_diags_on_1mib_line` read 4.15 ms, so the carry was charged

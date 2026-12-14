@@ -171,7 +171,12 @@ enum Carried {
 /// Carry the diagnostic `start..end` of `old` through the change `s` by the store's anchor rules
 /// (`diag_store.rs`): a range by its two ends; a point (an empty range) over the span
 /// [`super::model::point_span`] gives it, shown at that span's start (or end, at a line's end).
-fn carry_diag(old: &[u8], start: usize, end: usize, s: super::sync::Span) -> Carried {
+fn carry_diag(
+    old: &ruse_core::DocumentSnapshot,
+    start: usize,
+    end: usize,
+    s: super::sync::Span,
+) -> Carried {
     if start < end {
         return match (carry_pos(start, s, true), carry_pos(end, s, false)) {
             (Some(a), Some(b)) if b <= a => Carried::Gone,
@@ -179,7 +184,7 @@ fn carry_diag(old: &[u8], start: usize, end: usize, s: super::sync::Span) -> Car
             _ => Carried::Inside,
         };
     }
-    let (a, b, at_end) = super::model::point_span(old, start);
+    let (a, b, at_end) = super::model::point_span(old.bytes(), old.line_starts(), start);
     let Some(at_end) = at_end else {
         // Nothing to cover (the end of the text after a line break): it moves with the text.
         return carry_pos(start, s, true).map_or(Carried::Inside, |p| Carried::At(p, p));
@@ -269,9 +274,9 @@ impl Converted {
     /// above while the set was converted moves it with its text, as nvim's extmarks follow the edits made
     /// after its handler ran.
     ///
-    /// The edit is read from the two texts: their raw common prefix and suffix, one span
-    /// (`sync::raw_span`; not snapped to the boundaries the ranged `didChange` needs, which would scan the
-    /// lines it touches). Edits at one place (typing, a paste) carry exactly. A diagnostic with an end
+    /// The edit is read from the two texts: their common prefix and suffix, one span, widened only to
+    /// character boundaries (`sync::raw_span`; not to the line rules the ranged `didChange` keeps, which
+    /// scan the lines it touches), so no position is carried into a character. Edits at one place (typing, a paste) carry exactly. A diagnostic with an end
     /// strictly inside the span (text between two edits far apart, or text a change replaced) is mapped
     /// again from its published range against `to`, as before #2355. One whose non-empty range the change
     /// replaced whole is dropped, and so is a point whose character went (the span `model::point_span`
@@ -281,8 +286,8 @@ impl Converted {
     }
 
     /// [`Converted::carry`] on the loop, within `budget` (in [`Converted::remap_cost`] bytes): the diff,
-    /// [`POSITION_COST`] per diagnostic carried, a point's line (where its span is found) and the remap of
-    /// the rest are charged against it. Over it, the set is left as it is and `false` returned. The diff
+    /// [`POSITION_COST`] per diagnostic carried and the remap of the rest are charged against it (a
+    /// point's span comes from the line index: no line is scanned for it). Over it, the set is left as it is and `false` returned. The diff
     /// is checked against the budget first, from the longer text's length; when it ran and the rest is
     /// over, it is charged all the same.
     pub fn carry_within(
@@ -314,7 +319,7 @@ impl Converted {
         let carried: Vec<Carried> = self
             .diags
             .iter()
-            .map(|d| carry_diag(old, d.start, d.end, span))
+            .map(|d| carry_diag(from, d.start, d.end, span))
             .collect();
         if let Some(b) = budget {
             let inside = carried
@@ -322,15 +327,8 @@ impl Converted {
                 .zip(&self.ranges)
                 .filter_map(|(c, r)| (*c == Carried::Inside).then_some(r));
             let moved = carried.iter().filter(|c| **c != Carried::Inside).count();
-            // A point's span is found on its line (`point_span`): charged the whole line.
-            let points = self
-                .diags
-                .iter()
-                .zip(&self.ranges)
-                .filter(|(d, _)| d.start == d.end)
-                .map(|(_, &[sl, ..])| line_len(from, sl))
-                .sum::<usize>();
-            let cost = diff + ranges_cost(to, inside) + POSITION_COST * moved + points;
+            // A point's span comes from the line index (`point_span`): no line is scanned for it.
+            let cost = diff + ranges_cost(to, inside) + POSITION_COST * moved;
             if cost > *b {
                 *b -= diff; // spent
                 return false;
@@ -1226,8 +1224,8 @@ mod tests {
         set.diags().iter().map(|d| (d.start, d.end)).collect()
     }
 
-    /// #2355: the change is the raw common prefix and suffix, not widened to the boundaries a ranged
-    /// `didChange` needs, so a diagnostic whose text the edit did not touch is not dropped: a byte typed
+    /// #2355: the change is the common prefix and suffix, not widened to the line rules a ranged
+    /// `didChange` keeps, so a diagnostic whose text the edit did not touch is not dropped: a byte typed
     /// inside a range on a line with an ill-formed byte widens the range, as its anchors would.
     #[test]
     fn a_carry_does_not_widen_the_change() {
@@ -1247,6 +1245,53 @@ mod tests {
             got,
             [(10, 20), ((1 << 15) - 5, (1 << 15) + 6), (60_001, 60_011)]
         );
+    }
+
+    /// #2355 review: an old and a new character sharing their leading bytes (`é` C3 A9, `è` C3 A8) do
+    /// not cut the change mid-character: the replaced character is inside it whole, so no position is
+    /// carried into a character. A range over it alone and a point at the line's end (anchored over it)
+    /// go, as the store drops them; a range that also covers "x" keeps "x".
+    #[test]
+    fn a_carry_never_lands_inside_a_character() {
+        let got = carried(
+            "é\nzz\n".as_bytes(),
+            "è\nzz\n".as_bytes(),
+            &[(0, 1, 1), (0, 0, 1)],
+        );
+        assert!(got.is_empty(), "{got:?}");
+        let got = carried(
+            "xé y".as_bytes(),
+            "xè y".as_bytes(),
+            &[(0, 0, 2), (0, 3, 4)],
+        );
+        assert_eq!(got, [(0, 1), (4, 5)]);
+    }
+
+    /// #2355 review: points cost no scan of their line, on the loop or anywhere: at the end of one long
+    /// line, past the last line, a carry is charged the diff and one position each, and nothing else.
+    #[test]
+    fn points_on_a_long_line_are_charged_one_position_each() {
+        let doc = |b: &[u8]| ruse_core::Document::new(ruse_core::DocumentId::FIRST, b).snapshot();
+        let line = "x".repeat(1 << 20);
+        let from = doc(line.as_bytes());
+        let to = doc(format!("y{line}").as_bytes());
+        let pos = |l: u32, c: u32| json!({"line": l, "character": c});
+        let mut diags = vec![];
+        for _ in 0..16 {
+            diags.push(json!({"range": {"start": pos(0, 1 << 20), "end": pos(0, 1 << 20)}, "message": "m"}));
+            diags.push(json!({"range": {"start": pos(9, 0), "end": pos(9, 0)}, "message": "m"}));
+        }
+        let raw = json!({"uri": "file:///x.rs", "diagnostics": diags});
+        let mut set = Converted::from_value(raw.into(), &from).unwrap();
+        let cost = ((1 << 20) + 1) / DIFF_BYTES_PER_COST + 32 * POSITION_COST;
+        let mut budget = cost;
+        assert!(set.carry_within(&from, &to, &mut budget));
+        assert_eq!(budget, 0);
+        // Each point stays over the line's last "x", one byte on.
+        assert!(set
+            .diags()
+            .iter()
+            .all(|d| (d.start, d.end) == ((1 << 20) + 1, (1 << 20) + 1)));
     }
 
     /// #2355: a point is carried over the character the store anchors it over (`model::point_span`):

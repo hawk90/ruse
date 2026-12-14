@@ -219,8 +219,9 @@ fn char_end(bytes: &[u8], at: usize) -> Option<usize> {
 /// last character (`Some(true)`: shown at its end); on an empty line its line break (`Some(false)`: shown
 /// at its start). `None`: the end of the text after a line break, with nothing to cover. The diagnostic
 /// store anchors a point over this span and drops it when the span is deleted; a carry does the same
-/// (#2355).
-pub fn point_span(bytes: &[u8], at: usize) -> (usize, usize, Option<bool>) {
+/// (#2355). `line_starts` is the text's line index (`Document::line_starts`): the line's start is found
+/// there, in `O(log lines)`, so a point costs no scan of its line however long it is.
+pub fn point_span(bytes: &[u8], line_starts: &[usize], at: usize) -> (usize, usize, Option<bool>) {
     if let Some(end) = char_end(bytes, at) {
         return (at, end, Some(false));
     }
@@ -230,10 +231,11 @@ pub fn point_span(bytes: &[u8], at: usize) -> (usize, usize, Option<bool>) {
     } else {
         at
     };
-    let line_start = bytes[..brk]
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |i| i + 1);
+    // The start of the line `brk` is on: the last line start at or before it.
+    let line_start = line_starts
+        .partition_point(|&s| s <= brk)
+        .checked_sub(1)
+        .map_or(0, |i| line_starts[i]);
     if brk > line_start {
         // A non-empty line: its last character.
         let mut last = brk - 1;

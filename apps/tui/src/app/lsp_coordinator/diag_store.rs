@@ -79,8 +79,8 @@ fn check_count(doc: &Document, set: Option<&Set>) {
 }
 
 /// The span a point at `at` is anchored over (see the module doc, [`lsp::model::point_span`]) and its shape.
-fn point_span(bytes: &[u8], at: usize) -> (usize, usize, Shape) {
-    let (a, b, at_end) = crate::lsp::model::point_span(bytes, at);
+fn point_span(bytes: &[u8], line_starts: &[usize], at: usize) -> (usize, usize, Shape) {
+    let (a, b, at_end) = crate::lsp::model::point_span(bytes, line_starts, at);
     let shape = match at_end {
         Some(at_end) => Shape::Point { at_end },
         None => Shape::Bare,
@@ -100,7 +100,7 @@ fn anchor(doc: &mut Document, diags: &[Diag]) -> (Vec<Diag>, Vec<Live>) {
         let start = d.start.min(len);
         let end = d.end.clamp(start, len);
         let (a, b, shape) = if start == end {
-            point_span(bytes, start)
+            point_span(bytes, doc.line_starts(), start)
         } else {
             (start, end, Shape::Range)
         };
