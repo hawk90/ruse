@@ -726,8 +726,12 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
         crate::reap::peek(old).is_err(),
         "the old process was reaped"
     );
+    // One report, the crash first, when the exit is seen in the pass that saw the EOF; else the hover's
+    // message comes first, alone (#2326).
+    let mut shown = r.shown();
+    shown.sort();
     assert_eq!(
-        r.shown(),
+        shown,
         [
             "hover failed: language server exited",
             "language server rust-analyzer quit with exit code 3 and signal 0"
@@ -858,6 +862,74 @@ fn an_initialize_error_is_a_crash_shown_once_a_run() {
         r.status.history().codes()[0],
         Some(crate::codes::LSP_REQUEST_FAILED)
     );
+}
+
+/// #2367, #2326: a server that sends a frame with a `Content-Length` that is not a number, and runs on, is
+/// ended at once (no exit grace: the pass's clock does not move) as a crash with its own cause, shown as
+/// one report: the malformed message first (`lsp.frame_error`), then the hover it failed, with that reason
+/// in place of "language server exited". Logged once, as `lsp.frame_error` with the shown code; no
+/// `lsp.exited` and no `lsp.stopped`. The kind restarts as after any crash. The fake server sends the bad
+/// frame only once the test's cue file exists, after the hover is in flight.
+#[test]
+fn a_malformed_frame_ends_the_server_at_once_with_its_cause() {
+    let mut r = Rig::new("lsp-malformed");
+    r.serve(&server(
+        "{}",
+        "while [ ! -e '{d}/cue' ]; do sleep 0.01; done; printf 'Content-Length: abc\\r\\n\\r\\n'; \
+         exec cat >/dev/null",
+    ));
+    let a = r.open("a.rs");
+    r.until("never ready", |r| {
+        r.c.lsp.get(RA).is_some_and(crate::lsp::LspClient::ready)
+    });
+    let hover = r.c.send(
+        RA,
+        "textDocument/hover",
+        json!({}).into(),
+        LspKind::Hover,
+        a,
+    );
+    assert_eq!(hover, Some(2));
+    let pid = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
+    r.touch("cue");
+    wait(|| r.c.lsp[RA].ended(), "the malformed frame was never read");
+    assert!(crate::lsp::process::is_live(pid), "the server runs on");
+    let t = Instant::now();
+    let lines = crate::log::tests::Capture::run(|| r.pass_at(t));
+    assert!(r.c.lsp.is_empty(), "ended in the pass that saw it");
+    assert!(r.c.pending.is_empty());
+    assert!(
+        crate::reap::peek(pid).is_err(),
+        "its group was ended and reaped"
+    );
+    assert_eq!(
+        r.status.text(),
+        "language server rust-analyzer sent a malformed message\n\
+         hover failed: language server sent a malformed message"
+    );
+    assert_eq!(
+        r.status.history().codes(),
+        [
+            Some(crate::codes::LSP_FRAME_ERROR),
+            Some(crate::codes::LSP_REQUEST_FAILED)
+        ]
+    );
+    let logged = crate::log::tests::line(&lines, "lsp.frame_error");
+    assert!(
+        logged.contains("server=\"rust-analyzer\"")
+            && logged.contains("error_code=\"lsp.frame_error\""),
+        "{logged}"
+    );
+    for quiet in ["lsp.exited", "lsp.stopped", "event=\"message\""] {
+        assert!(
+            !lines.iter().any(|l| l.contains(quiet)),
+            "{quiet}: {lines:#?}"
+        );
+    }
+    assert!(matches!(
+        r.c.supervised[RA].state,
+        ServerState::Recovering { attempt: 1, .. }
+    ));
 }
 
 /// RFC-0046 test 9: a server that exits cleanly is `Stopped`, logged only: nothing starts it an hour later

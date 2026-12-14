@@ -33,23 +33,25 @@ impl LspCoordinator {
         reason: &str,
         status: &mut Status,
     ) {
-        self.fail_requests_as(key, reason, true, status);
+        if let Some(msg) = self.fail_requests_as(key, reason, true) {
+            status.give_logged(msg);
+        }
     }
 
     /// [`LspCoordinator::fail_requests`], with nothing shown unless `show` (a restart the user asked for,
-    /// RFC-0046 R8: logged only).
+    /// RFC-0046 R8: logged only). The message to show, for the caller to give alone or as a link of a
+    /// report (the end that failed them, #2326).
     pub(in crate::app::lsp_coordinator) fn fail_requests_as(
         &mut self,
         key: &str,
         reason: &str,
         show: bool,
-        status: &mut Status,
-    ) {
+    ) -> Option<Msg> {
         // Nothing more comes from it: its commands' windows close (#2249), a replied one with no pending
         // request included.
         self.solicits.retain(|(k, _), _| k != key);
         if !self.pending.keys().any(|(k, _)| k == key) {
-            return;
+            return None;
         }
         let mut rids: Vec<i64> = self
             .pending
@@ -69,10 +71,14 @@ impl LspCoordinator {
             code: None,
             message: reason.to_string(),
         };
+        let mut msg = None;
         for rid in rids {
-            self.on_error(key, rid, &error, show && Some(rid) == shown, status);
+            msg = self
+                .on_error(key, rid, &error, show && Some(rid) == shown)
+                .or(msg);
         }
         self.tasks.cancel_server(key);
+        msg
     }
 
     /// The drain-everything ingest: poll every client and, per client in this order, stash its diagnostics
@@ -162,7 +168,9 @@ impl LspCoordinator {
         for (rid, error) in polled.errors {
             self.end_task(key, rid);
             self.note_command_reply(key, rid, true);
-            self.on_error(key, rid, &error, true, status);
+            if let Some(msg) = self.on_error(key, rid, &error, true) {
+                status.give_logged(msg);
+            }
         }
         // Server `workspace/applyEdit` requests: stash them to apply (or decline) + reply after render
         // (applying needs `&mut ws`), with the versions the command they answer was sent against (#2256).
@@ -192,19 +200,10 @@ impl LspCoordinator {
     }
 
     /// Retire the request an error reply answers (or one its server can no longer answer, `fail_requests`)
-    /// and report it ([`LspCoordinator::report_failure`]; `show: false` logs it only).
-    fn on_error(
-        &mut self,
-        key: &str,
-        rid: i64,
-        error: &lsp::RpcError,
-        show: bool,
-        status: &mut Status,
-    ) {
-        let Some(Pending { kind, .. }) = self.pending.remove(&(key.to_string(), rid)) else {
-            return;
-        };
-        self.report_failure(key, kind, error.code, &error.message, show, status);
+    /// and report it ([`LspCoordinator::failure`]; `show: false` logs it only): the message to show.
+    fn on_error(&mut self, key: &str, rid: i64, error: &lsp::RpcError, show: bool) -> Option<Msg> {
+        let Pending { kind, .. } = self.pending.remove(&(key.to_string(), rid))?;
+        self.failure(key, kind, error.code, &error.message, show)
     }
 
     /// Report that a request of `kind` to server `key` failed with `message` (#773, RFC-0041 slice 2): a
@@ -224,15 +223,29 @@ impl LspCoordinator {
         show: bool,
         status: &mut Status,
     ) {
+        if let Some(msg) = self.failure(key, kind, rpc_code, message, show) {
+            status.give_logged(msg);
+        }
+    }
+
+    /// [`LspCoordinator::report_failure`]'s log, and the message it would give.
+    fn failure(
+        &mut self,
+        key: &str,
+        kind: LspKind,
+        rpc_code: Option<i64>,
+        message: &str,
+        show: bool,
+    ) -> Option<Msg> {
         let Some(label) = kind.label() else {
             if self.quiet_failures.insert(kind.consumer()) {
                 crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, None);
             }
-            return;
+            return None;
         };
         if !show || rpc_code.is_some_and(|c| BENIGN_RPC_CODES.contains(&c)) {
             crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, None);
-            return;
+            return None;
         }
         let code = crate::codes::LSP_REQUEST_FAILED;
         crate::log::lsp_request_failed(key, kind.consumer(), rpc_code, Some(code));
@@ -241,7 +254,7 @@ impl LspCoordinator {
             ("", None) => format!("{label} failed"),
             (m, _) => format!("{label} failed: {m}"),
         };
-        status.give_logged(Msg::coded(Kind::Error, text, code));
+        Some(Msg::coded(Kind::Error, text, code))
     }
 
     /// Dispatch one response by the pending request it answers (removing it), through the freshness rule

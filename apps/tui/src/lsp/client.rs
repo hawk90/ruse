@@ -6,14 +6,14 @@
 use std::io::BufReader;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::codec::spawn_reader;
+use super::codec::{spawn_reader, ReaderEnd};
 use super::protocol::{did_change_range_params, initialize_params, Opaque, RpcError};
 use super::roots::Folder;
 use super::sync::{Change, CrFlag, Offer, SyncKind, SyncStats};
@@ -46,9 +46,10 @@ pub struct LspClient {
     /// The server's messages: the reader thread's scheduler lane (RFC-0038 B4), bounded by frame bytes.
     rx: LaneRx<Value>,
     reader: Option<JoinHandle<()>>,
-    /// Set by the reader thread when it ends (EOF on the server's stdout, or a framing error), before it
-    /// wakes the loop: every message the server wrote is in the lane by then (#2213).
-    eof: Arc<AtomicBool>,
+    /// Set by the reader thread when it ends (EOF on the server's stdout, or a framing error, which it
+    /// marks as malformed, #2367), before it wakes the loop: every message the server wrote is in the lane
+    /// by then (#2213).
+    reader_end: Arc<ReaderEnd>,
     next_id: i64,
     init_id: i64,
     ready: bool,
@@ -177,8 +178,8 @@ impl LspClient {
         super::process::register(server_pid(&child));
         let egress = pump.clone();
         let (tx, rx) = byte_lane(bound, pump);
-        let eof = Arc::new(AtomicBool::new(false));
-        let reader = spawn_reader(BufReader::new(stdout), tx, Arc::clone(&eof));
+        let reader_end = Arc::new(ReaderEnd::default());
+        let reader = spawn_reader(BufReader::new(stdout), tx, Arc::clone(&reader_end));
         let writer = Writer::spawn(stdin, &egress);
         let mut client = LspClient {
             child,
@@ -192,7 +193,7 @@ impl LspClient {
             degraded: false,
             rx,
             reader: Some(reader),
-            eof,
+            reader_end,
             next_id: 1,
             init_id: 0,
             ready: false,
@@ -286,16 +287,24 @@ impl LspClient {
     /// Polled for up to [`EXIT_GRACE`] after the EOF was seen, backing off: the next look is as far off as
     /// the time since the EOF, at least [`EXIT_POLL`] (20, 20, 40, 80 … ms: about 8 looks), and the last
     /// look at the end of the grace, when the end is recorded without an exit (RFC-0046 R2 case 3); `None`
-    /// otherwise.
+    /// otherwise, and for a malformed end, which is known at once (#2367).
     pub fn exit_poll(&self, now: Instant) -> Option<Duration> {
-        let since = now.saturating_duration_since(self.eof_at.filter(|_| !self.exited)?);
+        let since = now.saturating_duration_since(
+            self.eof_at
+                .filter(|_| !self.exited && !self.reader_end.malformed())?,
+        );
         (since < EXIT_GRACE).then(|| since.max(EXIT_POLL).min(EXIT_GRACE - since))
     }
 
     /// How the server ended, once that is known and everything it wrote is in the ingest lane (RFC-0046
-    /// R6a): its exit was seen and it is [`LspClient::settled`]; or its stdout reached EOF and no exit was
-    /// seen within [`EXIT_GRACE`] after it. `None` while it runs, or while either is still awaited.
+    /// R6a): its reader stopped at a malformed message (#2367: at once, whether or not it exited, as the
+    /// malformed message is the first fault); its exit was seen and it is [`LspClient::settled`]; or its
+    /// stdout reached EOF and no exit was seen within [`EXIT_GRACE`] after it. `None` while it runs, or
+    /// while either is still awaited.
     pub fn end(&self, now: Instant) -> Option<End> {
+        if self.reader_end.malformed() {
+            return Some(End::Malformed);
+        }
         if let Some(status) = self.status.filter(|_| self.settled(now)) {
             return Some(End::Exit(status));
         }
@@ -309,9 +318,9 @@ impl LspClient {
         self.exited
     }
 
-    /// The reader thread ended (its `eof` flag is set).
+    /// The reader thread ended (EOF or a framing error).
     fn eof(&self) -> bool {
-        self.eof.load(Ordering::Acquire)
+        self.reader_end.ended()
     }
 
     /// The server can still answer a request (#2248): it has not ended and the client is not degraded
@@ -323,7 +332,9 @@ impl LspClient {
     /// Why a request to this server was not sent or will not be answered (#773): the words after
     /// `formatting failed: `.
     pub fn silent_reason(&self) -> &'static str {
-        if self.ended() {
+        if self.reader_end.malformed() {
+            MALFORMED_REASON
+        } else if self.ended() {
             "language server exited"
         } else {
             "language server stopped reading its input"
@@ -674,7 +685,13 @@ pub enum End {
     Exit(ExitStatus),
     /// Its stdout reached EOF and no exit was seen within [`EXIT_GRACE`]: it stopped talking.
     Silent,
+    /// It sent a message that could not be framed (#2367): its reader stopped, and the process, which may
+    /// still run, is ended with the client.
+    Malformed,
 }
+
+/// Why a request to a server that sent a malformed message failed (#2367, #2326).
+pub const MALFORMED_REASON: &str = "language server sent a malformed message";
 
 /// What [`LspClient::poll`] collected this tick.
 #[derive(Default)]

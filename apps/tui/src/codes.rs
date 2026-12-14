@@ -126,6 +126,7 @@ codes! {
     CONFIG_WORKSPACE_INERT = "config.workspace_inert" Config,
     LSP_EDIT_REFUSED = "lsp.edit_refused" Lsp,
     LSP_EDIT_STALE = "lsp.edit_stale" Lsp,
+    LSP_FRAME_ERROR = "lsp.frame_error" Lsp,
     LSP_REQUEST_FAILED = "lsp.request_failed" Lsp,
     LSP_REQUEST_TIMEOUT = "lsp.request_timeout" Lsp,
     LSP_SERVER_CRASHED = "lsp.server_crashed" Lsp,
@@ -184,7 +185,7 @@ mod tests {
         };
         assert_eq!(
             (count('E'), count('W'), count('c'), count('l')),
-            (129, 3, 6, 7)
+            (129, 3, 6, 8)
         );
     }
 

@@ -43,10 +43,13 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   stdout on a thread (mirrors `pty::spawn_reader`) into the server's scheduler lane, counted by
   `Content-Length` against its 128 MiB bound (RFC-0038 B4); `write_message` frames outgoing. A server's `Content-Length` is bounded (`MAX_FRAME_BYTES`, 64 MiB — LSP
   has no protocol cap and the 4 MiB remote budget is too small for real completion/diagnostic replies): an
-  over-limit body is drained without allocating and skipped, so the stream stays in sync. `read_headers`
+  over-limit body is drained without allocating and skipped, so the stream stays in sync; a body that is not
+  JSON is skipped too and logged as `lsp.frame_unparsed` (its length and how many so far, at the 1st, 2nd,
+  4th, 8th … per server, never the body, #2367). `read_headers`
   (shared with `remote/protocol.rs`) matches header names case-insensitively; a missing or unparsable
   `Content-Length` is an `InvalidData` framing error — the body's end is unknown, so the reader thread stops
-  and logs `lsp.frame_error` rather than misreading later frames (#1929).
+  rather than misreading later frames (#1929) and marks its end malformed (`ReaderEnd`): the server sent a
+  malformed message, a crash with its own cause (below, #2367).
 - **`protocol.rs`** — the minimal serde types we consume/produce; `to_diags(bytes, params)` converts an LSP
   `publishDiagnostics` into normalized byte-range diagnostics. Raw protocol never leaves `lsp/` (#1015): the
   request params the coordinator sends are built here (`*_params`, `execute_command_params`,
@@ -602,7 +605,11 @@ one is logged. A benign cancel or race is logged and never shown: `RequestCancel
 not show an error) and `ServerCancelled` (-32802), as nvim hides them (`runtime/lua/vim/lsp/handlers.lua`,
 `rpc.lua`). A failure is logged once, as `lsp.request_failed` with the request's kind (its consumer name,
 `lsp.formatting`), its JSON-RPC `rpc_code` (none when the server cannot answer) and, when it was shown,
-`error_code`; a shown message gives no second `message` event (`Status::give_logged`). A request the user
+`error_code`; a shown message gives no second `message` event (`Status::give_logged`, the one-link form of
+`Status::report_logged`). When the requests fail because their server ended and the end is shown in the
+same pass, the two are one report (RFC-0041 `ErrorReport`, #2326): the end first, then the request it
+failed, as the rows of one message, each its own `:messages` entry; else the request's message comes alone
+when the ingest retires it. A request the user
 did not make by itself (completion's re-requests, `completionItem/resolve`) shows nothing when it fails,
 and each such kind is logged the first time only (`quiet_failures`), so a failing server cannot flood the
 message line or the log. A server that answers `initialize` with an error never becomes ready: it is a crash
@@ -675,8 +682,11 @@ with state: `starting`; `ready; crash count <n> (<m> this session)`; `recovering
 disabled after 5 crashes (lsp.server_disabled); :lsp restart <key>` or `failed: <program> is not installed,
 not on PATH, or not executable (lsp.spawn_failed)` (warn). The clock is the pass's, so tests drive the
 backoff and the decay without waiting. `:untrust` clears the states, the reopen lists and the command windows
-(`solicits`) with the servers, so nothing restarts while untrusted. A framing error (`lsp.frame_error`) is
-still logged only (#2326).
+(`solicits`) with the servers, so nothing restarts while untrusted. A server that sends a malformed message
+(a framing error) is a crash too (#2367, #2326), recorded as soon as its reader stops, with no exit grace,
+whether or not its process still runs: `language server <key> sent a malformed message` (Warning, code
+`lsp.frame_error`) for the first crash of a run, its requests in flight failing with `language server sent
+a malformed message`, logged once as `lsp.frame_error` (server, `error_code`) in place of `lsp.exited`.
 
 **`:lsp restart [key]` (RFC-0046 R8).** `restart` is the one subcommand: `:lsp` alone is E471, and any other
 (nvim's `stop`, `enable` and `disable` among them, a follow-up) is `E5800: Invalid :lsp subcommand: <sub>`

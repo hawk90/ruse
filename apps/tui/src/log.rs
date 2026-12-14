@@ -129,9 +129,9 @@ fn os_error(e: &io::Error) -> i32 {
 }
 
 /// `message`: an error or a warning was shown to the user (`Status::set`, once per message given). Logs its
-/// kind, its code as the message carries it (`-` when it has none) and its length, never its text.
-pub(crate) fn message(kind: Kind, code: Option<ruse_core::ErrorCode>, len: usize) {
-    let code = code.map_or("-", ruse_core::ErrorCode::as_str);
+/// kind, its code as the message carries it (`-` when it has none; a report's links' codes joined by `,`,
+/// RFC-0041) and its length, never its text.
+pub(crate) fn message(kind: Kind, code: &str, len: usize) {
     match kind {
         Kind::Error => {
             tracing::warn!(event = "message", kind = "error", code, len)
@@ -416,11 +416,22 @@ pub(crate) fn lsp_frame_dropped(len: usize, limit: usize) {
     tracing::warn!(event = "lsp.frame_dropped", len, limit);
 }
 
-/// `lsp.frame_error`: a language server's output could not be framed (a missing or unparsable
-/// `Content-Length`, or an over-long header line). The stream cannot be resynchronised, so its reader stops
-/// and the server's features stop for the session. No field carries the server's bytes.
-pub(crate) fn lsp_frame_error() {
-    tracing::error!(event = "lsp.frame_error");
+/// `lsp.frame_error`: language server `server` (its key) sent a message that could not be framed (a
+/// missing or unparsable `Content-Length`, or an over-long header line). The stream cannot be
+/// resynchronised, so its reader stopped and the server is retired as a crash (#2367, RFC-0046 R2);
+/// `error_code` is the code it was shown with (`lsp.frame_error`, or `lsp.server_disabled` for the crash
+/// that disables the kind), none when it was not shown. The coordinator writes it, the one record of the end
+/// (D-082). No field carries the server's bytes.
+pub(crate) fn lsp_frame_error(server: &str, shown: Option<ruse_core::ErrorCode>) {
+    let error_code = shown.map(ruse_core::ErrorCode::as_str);
+    tracing::error!(event = "lsp.frame_error", server, error_code);
+}
+
+/// `lsp.frame_unparsed`: a language server sent a message whose body (`len` bytes) is not JSON; it was
+/// skipped. `count` is how many this server's reader has skipped, logged at the 1st, 2nd, 4th, 8th … (#2367).
+/// No field carries the body.
+pub(crate) fn lsp_frame_unparsed(len: usize, count: u64) {
+    tracing::warn!(event = "lsp.frame_unparsed", len, count);
 }
 
 /// `lsp.sync_full`: a document's change went to server `server` as full text instead of a ranged change
@@ -748,9 +759,9 @@ pub(crate) mod tests {
         let doc = Path::new("/home/someone/hunter2-buffer-text/notes.rs");
         let journal = Path::new("/state/ruse/journal/notes.rs.0123456789abcdef.rj");
         let lines = Capture::run(|| {
-            message(Kind::Error, Some(crate::codes::E486), SECRET.len());
-            message(Kind::Warning, Some(crate::codes::W10), SECRET.len());
-            message(Kind::Info, None, SECRET.len());
+            message(Kind::Error, "E486", SECRET.len());
+            message(Kind::Warning, "W10", SECRET.len());
+            message(Kind::Info, "-", SECRET.len());
             panic("index out of bounds", "core/src/x.rs:1:2", Some(1));
             recover_written("panic", Some(doc), journal);
             recover_failed("adopt", Some(doc), Some(journal), &eacces());

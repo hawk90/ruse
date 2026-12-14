@@ -22,7 +22,7 @@ use ruse_core::{BufferKind, DocumentId, ErrorCode, Workspace};
 use super::sync_poll::LspPass;
 use super::{LspCoordinator, Place};
 use crate::app::dispatch::Files;
-use crate::app::messages::{Kind, Msg, Status};
+use crate::app::messages::{ErrorReport, Kind, Msg, Status};
 use crate::lsp::client::{exit_parts, is_crash, End};
 use crate::lsp::roots::Folder;
 use crate::lsp::{self, LspClient};
@@ -164,6 +164,8 @@ pub(super) enum Cause {
     Exit(ExitStatus),
     /// Its stdout reached EOF and no exit was seen within the exit grace.
     Silent,
+    /// It sent a message that could not be framed (#2367): its reader stopped.
+    Malformed,
     /// It answered `initialize` with an error (its JSON-RPC code and message).
     InitError {
         rpc_code: Option<i64>,
@@ -176,6 +178,7 @@ impl From<End> for Cause {
         match end {
             End::Exit(status) => Cause::Exit(status),
             End::Silent => Cause::Silent,
+            End::Malformed => Cause::Malformed,
         }
     }
 }
@@ -301,20 +304,35 @@ impl LspCoordinator {
             let focus = (pass.id, pass.focused_path.as_deref());
             self.ingest(ws, &key, polled, focus, status, &mut pass.drained);
             pass.drained.ended.clear();
-            // A silent end is logged as `lsp.exited` by `settle_state`, not again by the drop.
-            if cause == Cause::Silent {
+            // A silent or malformed end is logged (`lsp.exited`, `lsp.frame_error`) by `settle_state`, not
+            // again by the drop.
+            if matches!(cause, Cause::Silent | Cause::Malformed) {
                 client.note_end_logged();
             }
             self.lsp.insert(key.clone(), client);
-            self.retire_client(&key, "language server exited", true, status, sched);
+            let reason = match cause {
+                Cause::Malformed => crate::lsp::client::MALFORMED_REASON,
+                _ => "language server exited",
+            };
+            let mut failed = self.retire_client(&key, reason, true, sched);
+            // The ingest may have failed them already, once the server's lane ran dry.
+            if let Some(i) = pass.failed.iter().position(|(k, _)| *k == key) {
+                failed = failed.or(Some(pass.failed.remove(i).1));
+            }
             pass.drained.drop_publishes(&key);
-            self.settle_state(&key, cause, pass.now, status);
+            // One message (RFC-0041 `ErrorReport`, #2326): the end, when it is shown, is the cause and the
+            // request it failed follows, so neither hides the other.
+            let mut links = self.settle_state(&key, cause, pass.now);
+            links.extend(failed);
+            if let Some(report) = ErrorReport::of(links) {
+                status.report_logged(report);
+            }
         }
     }
 
     /// R6a steps 1-5 for kind `key`'s client, shared by a settled end and a restart the user asked for
-    /// (R8): fail its requests with `reason` (one message when `show`, else logged only) and cancel their
-    /// tasks; drop the edits it asked for that wait to be applied, as nothing could answer them; close its
+    /// (R8): fail its requests with `reason` (one message when `show`, else logged only; handed back for
+    /// the caller to give) and cancel their tasks; drop the edits it asked for that wait to be applied, as nothing could answer them; close its
     /// lanes before any later pass registers a new client's under the same key; drop it, which ends and
     /// reaps its process group; keep its folders and the documents open to it for the restart; and clear
     /// the diagnostics, with their conversions in flight, of every document the kind may have published
@@ -324,10 +342,9 @@ impl LspCoordinator {
         key: &str,
         reason: &str,
         show: bool,
-        status: &mut Status,
         sched: &mut Scheduler,
-    ) {
-        self.fail_requests_as(key, reason, show, status);
+    ) -> Option<Msg> {
+        let failed = self.fail_requests_as(key, reason, show);
         self.tasks.cancel_server(key);
         self.pending_server_edits.retain(|se| se.key != key);
         debug_assert!(
@@ -341,7 +358,7 @@ impl LspCoordinator {
             "nothing of an ended client survives it (RFC-0046 R6a step 2)"
         );
         let Some(client) = self.lsp.remove(key) else {
-            return;
+            return failed;
         };
         let docs = self.docs_of(key, &client);
         let folders = client.folders().map(<[Folder]>::to_vec);
@@ -371,6 +388,7 @@ impl LspCoordinator {
             self.diagnostics.remove(id);
             self.diag_jobs.forget(id);
         }
+        failed
     }
 
     /// The documents open to `client` of kind `key`, by id.
@@ -385,17 +403,17 @@ impl LspCoordinator {
         docs
     }
 
-    /// Count the end of kind `key`'s client at `now`, set the kind's state, log the end once, and tell
-    /// the user what matters (RFC-0046 R5): the first crash of a run, and the crash that fails the kind.
-    /// A clean exit (or SIGTERM) stops the kind, logged only.
-    fn settle_state(&mut self, key: &str, cause: Cause, now: Instant, status: &mut Status) {
+    /// Count the end of kind `key`'s client at `now`, set the kind's state, log the end once, and hand
+    /// back what the user is told (RFC-0046 R5): the first crash of a run, and the crash that fails the
+    /// kind. A clean exit (or SIGTERM) stops the kind, logged only.
+    fn settle_state(&mut self, key: &str, cause: Cause, now: Instant) -> Vec<Msg> {
         let s = self
             .supervised
             .get_mut(key)
             .expect("settle_ends made the entry");
         let crashed = match &cause {
             Cause::Exit(exit) => is_crash(*exit),
-            Cause::Silent | Cause::InitError { .. } => true,
+            Cause::Silent | Cause::Malformed | Cause::InitError { .. } => true,
         };
         let crash = if crashed {
             Some(s.on_crash(now))
@@ -409,6 +427,7 @@ impl LspCoordinator {
         let shown_crash = match &cause {
             Cause::InitError { .. } => crate::codes::LSP_REQUEST_FAILED,
             Cause::Exit(_) | Cause::Silent => crate::codes::LSP_SERVER_CRASHED,
+            Cause::Malformed => crate::codes::LSP_FRAME_ERROR,
         };
         // The one record carries the code it was shown with (D-082): the failing crash's is the disable.
         let record = if failed {
@@ -432,6 +451,13 @@ impl LspCoordinator {
                     Kind::Warning,
                 )
             }
+            Cause::Malformed => {
+                crate::log::lsp_frame_error(key, record);
+                (
+                    format!("language server {key} sent a malformed message"),
+                    Kind::Warning,
+                )
+            }
             Cause::InitError { rpc_code, message } => {
                 crate::log::lsp_request_failed(key, "lsp.initialize", *rpc_code, record);
                 (
@@ -440,11 +466,12 @@ impl LspCoordinator {
                 )
             }
         };
+        let mut links = Vec::new();
         if first {
-            status.give_logged(Msg::coded(kind, text, shown_crash));
+            links.push(Msg::coded(kind, text, shown_crash));
         }
         if failed {
-            status.give_logged(Msg::coded(
+            links.push(Msg::coded(
                 Kind::Warning,
                 format!(
                     "language server {key} disabled after {FAIL_AT} crashes; :lsp restart {key} to \
@@ -453,6 +480,7 @@ impl LspCoordinator {
                 crate::codes::LSP_SERVER_DISABLED,
             ));
         }
+        links
     }
 
     /// The pass start's restarts (RFC-0046 R6b), before the focused buffer's sync: each kind whose
@@ -717,22 +745,16 @@ impl LspCoordinator {
             status.error(missing);
             return;
         }
-        self.restart_manual(&target, Instant::now(), status, sched);
+        self.restart_manual(&target, Instant::now(), sched);
     }
 
     /// R8's effect on kind `key` at `now`: a live client is retired as R6a steps 1-5 do, its requests
     /// failed quietly (`language server restarted`, logged, not shown); then the kind is `Recovering` at
     /// attempt 0, due now, with a count of 0, so the next pass starts it (`lsp.restarted` with
     /// `manual = true`). A pending deadline is replaced. A spawn that fails shows N9 again.
-    pub(super) fn restart_manual(
-        &mut self,
-        key: &str,
-        now: Instant,
-        status: &mut Status,
-        sched: &mut Scheduler,
-    ) {
+    pub(super) fn restart_manual(&mut self, key: &str, now: Instant, sched: &mut Scheduler) {
         if self.lsp.contains_key(key) {
-            self.retire_client(key, "language server restarted", false, status, sched);
+            self.retire_client(key, "language server restarted", false, sched);
         }
         self.spawn_failure_shown.remove(key);
         if let Some(s) = self.supervised.get_mut(key) {
