@@ -1200,13 +1200,18 @@ fn a_rename_syncs_the_unfocused_buffers_it_changed_at_once() {
     let mut status = Status::default();
     let mut recorded = Vec::new();
     let shown = r.ws.focused().doc.bytes().to_vec();
-    r.c.apply_pending(
+    let repaint = r.c.apply_pending(
         &mut r.ws,
         &mut r.files,
         &mut highlighters,
         &shown,
         &mut status,
         &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+    );
+    assert_eq!(
+        repaint,
+        crate::app::repaint::Repaint::Now,
+        "the rename was taken in"
     );
     assert_eq!(r.ws.focused_buffer(), a, "focus is restored");
     assert!(r

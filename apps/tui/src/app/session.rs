@@ -268,6 +268,9 @@ pub(crate) struct Session {
     /// The rows an image block takes (taller on a graphics terminal; the painter sets it): the frame's
     /// scroll counts them (#820).
     pub(crate) image_rows: u16,
+    /// INV-REPAINT: whether the last gather's ingest changed what the frame's layout read before it (a
+    /// window's sign column), so the paint used a stale layout; [`Session::post_render`] takes it.
+    pub(super) ingest_repaint: crate::app::repaint::Repaint,
     /// The caches the painter keeps (search spans, image files), as of its last paint: it lives in the
     /// event loop, so it leaves their stats here for `:checkhealth` (RFC-0039 R3).
     pub(crate) painter_caches: crate::cache::Report,
@@ -495,6 +498,7 @@ impl Session {
             screen_want: None,
             scroll_valid: None,
             image_rows: crate::highlight::IMAGE_PLACEHOLDER_ROWS,
+            ingest_repaint: crate::app::repaint::Repaint::Settled,
             painter_caches: Vec::new(),
             caches_logged: None,
             config_lmaps: Vec::new(),
@@ -754,23 +758,60 @@ mod journal_tests {
         crate::recover::sync(Vec::new());
     }
 
-    /// #2446: a reply applied after the paint (here format edits) makes `post_render` ask for another pass,
-    /// which paints it before the loop waits for a key or a timer; a pass with nothing deferred does not.
+    /// #2446, INV-REPAINT: a reply applied after the paint (here format edits) makes `post_render` ask for
+    /// another pass, which paints it before the loop waits for a key or a timer; a pass with nothing
+    /// deferred does not.
     #[test]
     fn a_reply_applied_after_the_paint_asks_for_another_pass() {
+        use crate::app::repaint::Repaint;
         let (mut s, _j, _file, _dir) = journaled("lsp-deferred", b"fn main() {}\n");
         let frame = s.pre_frame(80, 24);
-        assert!(!s.post_render(&frame), "nothing deferred");
+        assert_eq!(s.post_render(&frame), Repaint::Settled, "nothing deferred");
         s.lsp
             .queue_format_edits(&s.ed.ws, vec![((0, 0), (0, 0), "// f\n".to_string())]);
         let frame = s.pre_frame(80, 24);
-        assert!(
+        assert_eq!(
             s.post_render(&frame),
+            Repaint::Now,
             "the edit changed the screen after the paint"
         );
         assert_eq!(s.ed.ws.focused().doc.bytes(), b"// f\nfn main() {}\n");
         let frame = s.pre_frame(80, 24);
-        assert!(!s.post_render(&frame), "applied once");
+        assert_eq!(s.post_render(&frame), Repaint::Settled, "applied once");
+    }
+
+    /// #2446, INV-REPAINT: a picker opened after the paint (here the references list) asks for another
+    /// pass too, once.
+    #[test]
+    fn a_picker_opened_after_the_paint_asks_for_another_pass() {
+        use crate::app::repaint::Repaint;
+        let (mut s, _j, _file, _dir) = journaled("lsp-picker", b"fn main() {}\n");
+        s.lsp.queue_refs(vec![("main.rs".to_string(), 0, 3)]);
+        let frame = s.pre_frame(80, 24);
+        assert_eq!(
+            s.post_render(&frame),
+            Repaint::Now,
+            "the picker opened after the paint"
+        );
+        assert!(
+            matches!(s.overlay, Some(Overlay::Refs(_))),
+            "the picker is open"
+        );
+        let frame = s.pre_frame(80, 24);
+        assert_eq!(s.post_render(&frame), Repaint::Settled, "opened once");
+    }
+
+    /// INV-REPAINT: a layout the gather's ingest left behind is reported by the next `post_render` once,
+    /// then `Settled`, so the loop's extra pass converges.
+    #[test]
+    fn an_ingest_repaint_is_reported_once() {
+        use crate::app::repaint::Repaint;
+        let (mut s, _j, _file, _dir) = journaled("ingest-repaint", b"fn main() {}\n");
+        let frame = s.pre_frame(80, 24);
+        s.ingest_repaint = Repaint::Soon;
+        assert_eq!(s.post_render(&frame), Repaint::Soon, "the stale layout");
+        let frame = s.pre_frame(80, 24);
+        assert_eq!(s.post_render(&frame), Repaint::Settled, "reported once");
     }
 
     /// #1202: an LSP edit batch is a risky operation (RFC-0023 §4). The typing before it reaches the journal
@@ -784,7 +825,11 @@ mod journal_tests {
         s.lsp
             .queue_format_edits(&s.ed.ws, vec![((0, 0), (0, 0), "// f\n".to_string())]);
         let frame = s.pre_frame(80, 24);
-        s.post_render(&frame);
+        assert_eq!(
+            s.post_render(&frame),
+            crate::app::repaint::Repaint::Now,
+            "the batch applied after the paint"
+        );
         assert_eq!(
             j.replay(Some(&file)).as_deref(),
             Some(&b"pub fn main() {}\n"[..]),

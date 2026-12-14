@@ -80,7 +80,9 @@ holds, or it holds only below C; the registry names the rung and the gate.
   scheduler, RFC-0038 slices 1-3, owns the PTY and LSP lanes and the CPU-job pool; nothing coalesces or cancels
   parses yet)
 - The loop paints every screen change before it blocks, and never blocks while a wake or typed input is
-  ready. (INV-REPAINT *not yet enforced*: post-paint changes wait for the next key, #2446, #2469; INV-WAKE
+  ready. (INV-REPAINT *partly*: every post-paint step returns a `Repaint` each caller matches, #2469; the layout
+  before the gather's ingest is laid out again, without blocking, when the ingest changes one of the inputs
+  `LayoutInputs` names, and nothing makes a new input join them; INV-WAKE
   *partly*: the wake flags are race-tested, tty readiness is not, #2288)
 - Every child process goes through one spawn policy (signals reset, own group, environment and stdio by class)
   and one bounded teardown. (INV-CHILD *partly*: the environment, the signal reset and `reap` are entries

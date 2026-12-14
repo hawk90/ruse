@@ -600,7 +600,7 @@ mod tests {
         ));
         let snapshot = ws.focused().doc.bytes().to_vec();
         let mut recorded = 0;
-        c.apply_pending(
+        let repaint = c.apply_pending(
             &mut ws,
             &mut files,
             &mut highlighters,
@@ -610,6 +610,11 @@ mod tests {
                 recorded += 1;
                 ExOutcome::Done
             },
+        );
+        assert_eq!(
+            repaint,
+            crate::app::repaint::Repaint::Now,
+            "a reply was taken in"
         );
         assert_eq!(recorded, 0, "the focused buffer is not edited");
         assert_eq!(ws.focused().doc.bytes(), b"fn main() {}\n");
@@ -1641,13 +1646,18 @@ mod tests {
         let mut status = Status::default();
         let mut recorded = Vec::new();
         let snapshot = ws.focused().doc.bytes().to_vec();
-        c.apply_pending(
+        let repaint = c.apply_pending(
             ws,
             files,
             &mut highlighters,
             &snapshot,
             &mut status,
             &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+        );
+        assert_eq!(
+            repaint,
+            crate::app::repaint::Repaint::Now,
+            "a reply was taken in"
         );
         status
     }
@@ -1661,15 +1671,28 @@ mod tests {
         Stamped::new(doc, ws.document(doc).unwrap().revision(), payload)
     }
 
-    /// #2446: every reply the ingest leaves for after render is a deferred result (the loop paints again
-    /// once it is applied), and applying them, then taking the pickers' lists, leaves none.
+    /// #2446, INV-REPAINT: every reply the ingest leaves for after render asks for another pass once taken
+    /// in: `apply_pending` answers `Now` for a goto, format edits, a rename or a server edit, then
+    /// `Settled`; the references and code-action lists stay for the session's pickers.
     #[test]
     fn every_reply_left_for_after_render_is_deferred_until_applied() {
+        use crate::app::repaint::Repaint;
         let mut ws = Workspace::new(&b"fn a() {}\n"[..]);
         let a = ws.focused_buffer();
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
-        assert!(!c.has_deferred());
         let view = ws.focused_view();
+        let apply = |c: &mut LspCoordinator, ws: &mut Workspace| {
+            let snapshot = ws.focused().doc.bytes().to_vec();
+            c.apply_pending(
+                ws,
+                &mut Files::new(),
+                &mut Highlighters::new(),
+                &snapshot,
+                &mut Status::default(),
+                &mut |_, _| ExOutcome::Done,
+            )
+        };
+        assert_eq!(apply(&mut c, &mut ws), Repaint::Settled, "nothing pending");
         for k in 0..6 {
             match k {
                 0 => {
@@ -1697,19 +1720,18 @@ mod tests {
                 4 => c.pending_refs = Some(Vec::new()),
                 _ => c.pending_actions = Some(Vec::new()),
             }
-            assert!(c.has_deferred(), "result {k}");
-            let snapshot = ws.focused().doc.bytes().to_vec();
-            c.apply_pending(
-                &mut ws,
-                &mut Files::new(),
-                &mut Highlighters::new(),
-                &snapshot,
-                &mut Status::default(),
-                &mut |_, _| ExOutcome::Done,
+            if k < 4 {
+                assert_eq!(apply(&mut c, &mut ws), Repaint::Now, "result {k}");
+            } else {
+                assert_eq!(apply(&mut c, &mut ws), Repaint::Settled, "list {k}");
+                let listed = c.take_refs().is_some() || c.take_actions().is_some();
+                assert!(listed, "list {k} is left for its picker");
+            }
+            assert_eq!(
+                apply(&mut c, &mut ws),
+                Repaint::Settled,
+                "result {k} applied"
             );
-            c.take_refs();
-            c.take_actions();
-            assert!(!c.has_deferred(), "result {k} applied");
         }
     }
 
@@ -3072,13 +3094,18 @@ mod tests {
             let mut status = Status::default();
             let mut recorded = Vec::new();
             let snapshot = ws.focused().doc.bytes().to_vec();
-            c.apply_pending(
+            let repaint = c.apply_pending(
                 ws,
                 files,
                 &mut highlighters,
                 &snapshot,
                 &mut status,
                 &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+            );
+            assert_eq!(
+                repaint,
+                crate::app::repaint::Repaint::Now,
+                "a reply was taken in"
             );
             recorded
         };

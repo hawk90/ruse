@@ -13,6 +13,7 @@ use super::workspace_edit::{
 use super::{apply_lsp_edits, GotoJump, LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters};
 use crate::app::messages::{Kind, Msg, Status};
+use crate::app::repaint::Repaint;
 use crate::lsp;
 use crate::lsp::protocol::WorkspaceEdit;
 
@@ -30,6 +31,11 @@ impl LspCoordinator {
     /// buffer mutates `highlighters`, which the frame's `spans` borrow forbids during the poll). A goto
     /// into the SAME file moves the cursor, and the edits to the focused buffer apply, through `rec`, which
     /// the session records in the trace (#1134, RFC-0020 R6).
+    ///
+    /// INV-REPAINT: [`Repaint::Now`] when it took one in (applied, declined or dropped), as each can move
+    /// the cursor, change a buffer or leave a status after the frame was painted (#2446). The references
+    /// and code-action lists stay for the session, which opens their pickers ([`Self::take_refs`],
+    /// [`Self::take_actions`]).
     pub(crate) fn apply_pending(
         &mut self,
         ws: &mut Workspace,
@@ -38,7 +44,8 @@ impl LspCoordinator {
         snapshot: &[u8],
         status: &mut Status,
         rec: Record<'_>,
-    ) {
+    ) -> Repaint {
+        let repaint = Repaint::when(self.has_edit_or_jump());
         // Goto: same file → move the cursor; another file → open it, then move. Only while the buffer is
         // unchanged and the requesting View is focused with its cursor where it was (D-080, #948). It is
         // a jump: the cursor it leaves goes on the jumplist (Vim's `setpcmark`), so `CTRL-O` returns.
@@ -204,6 +211,7 @@ impl LspCoordinator {
                 client.respond(se.reply_id, reply);
             }
         }
+        repaint
     }
 
     /// Whether a solicited server edit's entries that name no version still match their documents
@@ -257,17 +265,14 @@ impl LspCoordinator {
         admitted
     }
 
-    /// Whether a reply the ingest took in waits for after render (#2446): a goto jump, format edits, a
-    /// rename, a server's `workspace/applyEdit`, or a references or code-action list for a picker. Applying
-    /// it changes the screen after the frame that took it in was painted, so the loop paints again rather
-    /// than wait for a key or the next timer.
-    pub(crate) fn has_deferred(&self) -> bool {
+    /// Whether [`LspCoordinator::apply_pending`] has a reply to take in (#2446): a goto jump, format edits,
+    /// a rename or a server's `workspace/applyEdit`. Taking it in changes the screen after the frame that
+    /// ingested it was painted.
+    fn has_edit_or_jump(&self) -> bool {
         self.goto_jump.is_some()
             || self.pending_format.is_some()
             || self.pending_rename.is_some()
             || !self.pending_server_edits.is_empty()
-            || self.pending_refs.is_some()
-            || self.pending_actions.is_some()
     }
 
     /// Whether [`LspCoordinator::apply_pending`] has an edit batch to apply (format edits, a rename, a
@@ -296,5 +301,12 @@ impl LspCoordinator {
     ) {
         let doc = ws.focused_buffer();
         self.pending_format = Some(Stamped::new(doc, ws.focused().doc.revision(), edits));
+    }
+
+    /// Queue a references list for the picker, as a server's references response does, for a test without
+    /// a server.
+    #[cfg(test)]
+    pub(crate) fn queue_refs(&mut self, locs: Vec<(String, u32, u32)>) {
+        self.pending_refs = Some(locs);
     }
 }

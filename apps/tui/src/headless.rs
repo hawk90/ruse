@@ -23,6 +23,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruse_core::{Mode, RegKind, Workspace};
 
+use crate::app::repaint::Repaint;
 use crate::app::session::{Flow, FrameCtx, Session, SessionInit, TermInfo};
 use crate::input::InputEngine;
 
@@ -302,14 +303,22 @@ impl Headless {
         self.stale = true;
     }
 
-    /// Run the frame work the event loop runs between keys (the render itself is skipped).
+    /// Run the frame work the event loop runs between keys (the render itself is skipped): a pass, and
+    /// another while the post-render changed what the screen shows (INV-REPAINT), as the loop runs.
+    /// The post-render's `Repaint` is matched, never dropped (the module's `let _ = writeln!` into a
+    /// `String` keeps the lint to this function).
+    #[deny(clippy::let_underscore_must_use)]
     fn settle(s: &mut Session, cols: u16, rows: u16) -> FrameCtx {
-        let frame = s.pre_frame(cols, rows);
-        // The paint reparses the focused buffer's syntax tree, which the tree-aware indent reads (#1142):
-        // over the ranges the paint queries, so a frame painted after it finds them cached.
-        s.refresh_focused_syntax(&frame);
-        s.post_render(&frame);
-        frame
+        loop {
+            let frame = s.pre_frame(cols, rows);
+            // The paint reparses the focused buffer's syntax tree, which the tree-aware indent reads
+            // (#1142): over the ranges the paint queries, so a frame painted after it finds them cached.
+            s.refresh_focused_syntax(&frame);
+            match s.post_render(&frame) {
+                Repaint::Now | Repaint::Soon => {}
+                Repaint::Settled => return frame,
+            }
+        }
     }
 
     /// Feed one key event, then drain the keys it queued (a split Alt chord's tail, a macro replay), a
@@ -429,28 +438,36 @@ impl Headless {
     /// this session's size, on a terminal without graphics, with nothing written anywhere. See
     /// [`golden`] for the format. Painting lays out the message rows as the binary does, so it may page a
     /// long message as a frame would.
+    #[deny(clippy::let_underscore_must_use)]
     pub fn screen(&mut self) -> String {
-        if self.stale {
-            self.frame = Headless::settle(&mut self.s, self.cols, self.rows);
-            self.stale = false;
+        loop {
+            if self.stale {
+                self.frame = Headless::settle(&mut self.s, self.cols, self.rows);
+                self.stale = false;
+            }
+            let size = (self.cols, self.rows);
+            let mut search = crate::highlight::CachedSearch::default();
+            let mut doc_search = std::collections::HashMap::new();
+            let mut image_files = crate::image_files::ImageFiles::default();
+            let state = crate::app::session::PaintState {
+                cached_search: &mut search,
+                doc_search: &mut doc_search,
+                image_rows: 2,
+                image_files: &mut image_files,
+                graphics_on: false,
+            };
+            let painted = self
+                .s
+                .with_frame_input(&self.frame, state, size, |input, pager| {
+                    crate::ui::render::paint_frame(input, pager, size)
+                });
+            // INV-REPAINT: the post-render after the paint, as the loop runs it; when it (or the gather's
+            // ingest) changed what the screen shows, lay out and paint again, as the loop's next pass does.
+            match self.s.post_render(&self.frame) {
+                Repaint::Now | Repaint::Soon => self.stale = true,
+                Repaint::Settled => return golden(&painted.screen, painted.caret, size),
+            }
         }
-        let size = (self.cols, self.rows);
-        let mut search = crate::highlight::CachedSearch::default();
-        let mut doc_search = std::collections::HashMap::new();
-        let mut image_files = crate::image_files::ImageFiles::default();
-        let state = crate::app::session::PaintState {
-            cached_search: &mut search,
-            doc_search: &mut doc_search,
-            image_rows: 2,
-            image_files: &mut image_files,
-            graphics_on: false,
-        };
-        let painted = self
-            .s
-            .with_frame_input(&self.frame, state, size, |input, pager| {
-                crate::ui::render::paint_frame(input, pager, size)
-            });
-        golden(&painted.screen, painted.caret, size)
     }
 
     /// Open the completion pum on one snippet item labelled `label` with the body `body`, as a server's

@@ -1,11 +1,15 @@
 //! The event loop `run` drives (#1355): the start-up (journal offer, recovery prompt, config, the
 //! session), one frame per pass (pre-frame, paint, post-render) and the key read.
 
+// INV-REPAINT (RFC-0049 slice 2): the post-render's `Repaint` is matched, never dropped.
+#![deny(clippy::let_underscore_must_use)]
+
 use super::{
     ct_terminal, event, graphics, highlight, io, persist, render, DocumentId, Event, FrameCtx,
     HashMap, KeyEvent, KeyEventKind, PaintState, PathBuf, Session, SessionInit, TermGuard,
     TermInfo,
 };
+use crate::app::repaint::Repaint;
 use crate::ui::render::Shown;
 
 /// `read_only_mode` is `ruse -R` (#1211).
@@ -22,6 +26,10 @@ pub(crate) fn run(
     // Create crossterm's event source now, so its SIGWINCH registration exists before a fatal signal can
     // arrive: the signal handler wakes a blocked read through it (#857). Installed before the recovery
     // prompt, so a signal there also unwinds through the guard (#897).
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "INV-REPAINT: no Repaint; only the event source is wanted, not whether an event is ready"
+    )]
     let _ = event::poll(std::time::Duration::ZERO);
     crate::signals::install();
 
@@ -242,22 +250,26 @@ fn run_frames(
             // reads (#1142): a held pass reparses it here, as the headless key path does (#2184).
             s.refresh_focused_syntax(&frame);
         }
-        let stale = s.post_render(&frame);
+        let repaint = s.post_render(&frame);
         // The first frame is drawn: the config booted, so this start is no crash (`config::boot`).
         if let Some(b) = boot_armed.take() {
             b.clear();
         }
-        // What changed after the paint (a deferred LSP result, #2446, or an accept held for its item's
-        // resolve, #1018) is painted now, and a fresh frame built before the input held meanwhile runs
-        // against the changed buffer.
-        if stale {
-            continue;
-        }
+        // INV-REPAINT: what changed after the paint (a deferred LSP result, #2446, a picker it opened, or
+        // an accept held for its item's resolve, #1018) is painted now, and a fresh frame built before the
+        // input held meanwhile runs against the changed buffer.
+        // What the gather's ingest left the layout behind on (`Soon`) is painted by the next pass too, but
+        // after the input already waiting: the read does not block.
+        let may_block = match repaint {
+            Repaint::Now => continue,
+            Repaint::Soon => false,
+            Repaint::Settled => true,
+        };
         #[cfg(debug_assertions)]
         crate::log::debug_panic_if_requested();
         #[cfg(debug_assertions)]
         crate::log::debug_count_pass();
-        let Some((raw_key, from_replay)) = next_key(s, &frame)? else {
+        let Some((raw_key, from_replay)) = next_key(s, &frame, may_block)? else {
             continue;
         };
         if raw_key.kind != KeyEventKind::Release && s.answer_prompt(raw_key) {
@@ -650,7 +662,16 @@ impl Painter {
             } else {
                 del
             };
+            // Best effort at exit: a failed write has no screen left to be told on.
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "INV-REPAINT: no Repaint; a failed write at exit has no one to tell"
+            )]
             let _ = out.write_all(&del);
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "INV-REPAINT: no Repaint; a failed flush at exit has no one to tell"
+            )]
             let _ = out.flush();
         }
     }
@@ -706,15 +727,20 @@ impl Session {
 /// Keys the session queued come before the terminal: the key half of a split Alt chord (#896), then
 /// macro replay (D-055), so `@{reg}`'s decoded keys flow through the same dispatch as if re-typed. A
 /// key from the replay queue is `from_replay`.
-/// `None` when the event was no key (it is handled here) or the poll timed out.
-fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, bool)>> {
+/// `None` when the event was no key (it is handled here) or the poll timed out. Unless `may_block`, the
+/// poll does not wait ([`Repaint::Soon`]).
+fn next_key(
+    s: &mut Session,
+    frame: &FrameCtx,
+    may_block: bool,
+) -> io::Result<Option<(KeyEvent, bool)>> {
     // An accept waiting for its item's resolve (#1018): the input read meanwhile is queued as read-ahead
     // input, in order behind any already there, and the loop runs a pass for each event (the resolve's
     // reply wakes it), until the accept is done.
     if s.lsp.accept_held() {
         // A resize (or a scheduler wake, a self-sent SIGWINCH) needs no queueing: every pass reads the
         // size afresh.
-        if let Some(ev) = wait_event(s)?.filter(|ev| !matches!(ev, Event::Resize(..))) {
+        if let Some(ev) = wait_event(s, may_block)?.filter(|ev| !matches!(ev, Event::Resize(..))) {
             crate::breakcheck::push(ev);
         }
         return Ok(None);
@@ -727,7 +753,7 @@ fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, b
             let ev = if let Some(ev) = crate::breakcheck::pop() {
                 ev
             } else {
-                match wait_event(s)? {
+                match wait_event(s, may_block)? {
                     Some(ev) => ev,
                     None => return Ok(None), // timed out: a timer fell due, or queued lane output
                 }
@@ -762,11 +788,11 @@ fn next_key(s: &mut Session, frame: &FrameCtx) -> io::Result<Option<(KeyEvent, b
 }
 
 /// Wait for the terminal's next event, as long as the session's timers allow: `None` when the wait timed
-/// out (a timer fell due, or lane output is queued).
-fn wait_event(s: &mut Session) -> io::Result<Option<Event>> {
+/// out (a timer fell due, or lane output is queued). Unless `may_block`, it does not wait.
+fn wait_event(s: &mut Session, may_block: bool) -> io::Result<Option<Event>> {
     // A scheduler wake signals only while the loop waits here (RFC-0038 § Waking, #2220); with lane
     // output already pending the wait is zero.
-    let wait = s.poll_ms();
+    let wait = if may_block { s.poll_ms() } else { Some(0) };
     let wait = if wait != Some(0) && !s.sched.sleep() {
         Some(0)
     } else {
@@ -900,7 +926,7 @@ mod tests {
     fn type_key(s: &mut Session, c: char) {
         let frame = s.pre_frame(80, 24);
         s.meta_tail = Some(key(c, KeyEventKind::Press));
-        let (k, from_replay) = next_key(s, &frame).unwrap().expect("the queued key");
+        let (k, from_replay) = next_key(s, &frame, true).unwrap().expect("the queued key");
         assert!(!from_replay);
         s.on_key(k, from_replay, &frame);
     }
@@ -922,7 +948,9 @@ mod tests {
         assert_eq!(s.take_cut(), FULL, "no key yet");
 
         s.meta_tail = Some(key('l', KeyEventKind::Press));
-        let (_, from_replay) = next_key(&mut s, &frame).unwrap().expect("the queued key");
+        let (_, from_replay) = next_key(&mut s, &frame, true)
+            .unwrap()
+            .expect("the queued key");
         assert!(!from_replay);
         assert_eq!(
             s.take_cut(),
@@ -934,14 +962,18 @@ mod tests {
         assert_eq!(s.take_cut(), FULL, "the ingest took the mark");
 
         s.meta_tail = Some(key('l', KeyEventKind::Release));
-        next_key(&mut s, &frame).unwrap().expect("the queued key");
+        next_key(&mut s, &frame, true)
+            .unwrap()
+            .expect("the queued key");
         assert_eq!(s.take_cut(), FULL, "a Release sets no mark");
 
         for c in "qalq@a".chars() {
             type_key(&mut s, c);
         }
         assert!(s.replaying());
-        let (_, from_replay) = next_key(&mut s, &frame).unwrap().expect("the replayed key");
+        let (_, from_replay) = next_key(&mut s, &frame, true)
+            .unwrap()
+            .expect("the replayed key");
         assert!(from_replay);
         assert!(!s.replaying());
         assert_eq!(
@@ -952,7 +984,7 @@ mod tests {
 
         crate::breakcheck::push(Event::Paste("pasted".into()));
         assert!(
-            next_key(&mut s, &frame).unwrap().is_none(),
+            next_key(&mut s, &frame, true).unwrap().is_none(),
             "a paste is no key"
         );
         assert!(s.take_cut().one_step, "a bracketed paste marks too");
@@ -1008,7 +1040,9 @@ mod tests {
 
         // A typed key: the next pass feeds one step.
         s.meta_tail = Some(key('l', KeyEventKind::Press));
-        next_key(&mut s, &frame).unwrap().expect("the queued key");
+        next_key(&mut s, &frame, true)
+            .unwrap()
+            .expect("the queued key");
         s.ingest_pass(&frame.doc, &[]);
         assert_eq!(fed(&s), DRAIN_SLICE, "one step after a typed key");
 
