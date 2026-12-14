@@ -244,12 +244,15 @@ impl SnippetSession {
     fn regravitate(&mut self, doc: &mut Document, dest: Live) {
         // Where each occurrence of the current number starts. The current tabstop is the earliest
         // occurrence, so an edge at an occurrence's end is after its start and moves anyway.
-        let starts: Vec<usize> = self
+        // Sorted: each edge looks itself up by binary search, so a jump costs O(T log M) for T tabstops and
+        // M occurrences, however many of each.
+        let mut starts: Vec<usize> = self
             .live(doc)
             .iter()
             .filter(|l| l.i == dest.i || self.mirrors(l.i, dest.n))
             .map(|l| l.start)
             .collect();
+        starts.sort_unstable();
         let mut keep = Vec::new();
         let mut specs = Vec::new();
         for (i, st) in self.stops.iter().enumerate() {
@@ -267,7 +270,7 @@ impl SnippetSession {
                     } else {
                         Bias::Before
                     }
-                } else if starts.contains(&at) {
+                } else if starts.binary_search(&at).is_ok() {
                     Bias::Before
                 } else if at > dest.start {
                     Bias::After

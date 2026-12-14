@@ -613,7 +613,12 @@ impl AnchorStore {
         // probes a rank a write has already moved. Each reads the shift before it from `sums`: a region
         // can hold many anchors and many edits (a snippet's mirrors set on one line, #2359).
         let n = self.order.len();
-        let sums = delta_sums(es);
+        // One edit (a typed key) needs no table: the shift before an anchor is nothing or that edit's.
+        let sums = if es.len() > 1 {
+            delta_sums(es)
+        } else {
+            Vec::new()
+        };
         let plan: Vec<(usize, usize, Vec<Moved>)> = regions
             .iter()
             .map(|&(ws, we, _)| {
@@ -669,7 +674,14 @@ fn map_anchor(
     sums: &[isize],
     map: Option<&LineMap<'_>>,
 ) -> (usize, bool) {
-    let byte = |bias| map_byte_shifted(es, o, bias, |i| sums[i]);
+    // `sums` is empty for a single edit, whose prefix sums are summed in place.
+    let byte = |bias| {
+        map_byte_shifted(es, o, bias, |i| {
+            sums.get(i)
+                .copied()
+                .unwrap_or_else(|| es[..i].iter().map(Edit::delta).sum())
+        })
+    };
     match (a.track, map) {
         (Track::Line(g), Some(m)) => match m.map_offset(o, g) {
             Some(p) => (p, false),

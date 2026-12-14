@@ -408,6 +408,25 @@ mod tests {
         assert!(start.elapsed() < std::time::Duration::from_secs(30));
     }
 
+    /// A jump onto a number with many occurrences among many other tabstops stays fast: each edge looks
+    /// the occurrences up by binary search (a linear scan made the jump quadratic, #2359).
+    #[test]
+    fn a_jump_among_many_tabstops_is_not_quadratic() {
+        let k = 40_000;
+        let empties: String = (3..k + 3).map(|n| format!("${{{n}}}")).collect();
+        // The empty tabstops sit apart from every `$2`, so none of their edges is an occurrence's start.
+        let body = format!("${{1:a}} {empties} ${{2:b}}{}", " $2".repeat(k));
+        let mut h = accepted(&body);
+        let start = std::time::Instant::now();
+        h.keys("<Tab>");
+        let took = start.elapsed();
+        assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\na  ".len()));
+        assert!(
+            took < std::time::Duration::from_secs(4),
+            "the jump took {took:?}"
+        );
+    }
+
     /// A tabstop transform is never landed on: `${1/x/y/} ${1:foo}` selects `foo`, and typing there
     /// leaves the transform empty (its text is not computed); a number with only a transform is skipped.
     #[test]
