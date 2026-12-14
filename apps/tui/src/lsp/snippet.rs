@@ -18,12 +18,15 @@
 //! ```
 //!
 //! Rendering:
-//! - a tabstop renders nothing; a placeholder renders its body (which may nest); a choice renders its first
-//!   option.
-//! - a transform is parsed and DROPPED (#785): `${1/re/fmt/}` is a plain tabstop, `${VAR/re/fmt/}` the
-//!   variable's untransformed value. Applying one needs a JavaScript-regex engine (the spec's dialect, not
-//!   ruse's Vim-dialect C-REGEX), and nvim's `vim.snippet` drops variable transforms the same way; tabstop
-//!   transforms mirror while typing, which belongs to tabstop navigation (#1017).
+//! - a placeholder renders its body (which may nest); a choice renders its first option. A bare tabstop
+//!   (`$N`, `${N}`) renders the text of the first placeholder (or choice) numbered `N`, so `${1:foo} $1`
+//!   renders `foo foo`: a MIRROR (#2359), as nvim's `vim.snippet.expand` fills it; with no such
+//!   placeholder it renders nothing. The snippet session keeps the mirrors equal to the tabstop typed in.
+//! - a transform is parsed and DROPPED (#785): `${1/re/fmt/}` is a tabstop that renders nothing and is
+//!   never filled or kept equal ([`Tabstop::transform`]), `${VAR/re/fmt/}` the variable's untransformed
+//!   value. Applying one needs a JavaScript-regex engine (the spec's dialect, not ruse's Vim-dialect
+//!   C-REGEX); nvim's `vim.snippet` drops variable transforms the same way, and its grammar refuses a
+//!   tabstop transform.
 //! - a variable nvim's `vim.snippet` knows (the `TM_*` set, see [`Env::resolve`]) renders its value, or its
 //!   default when the value is empty. An unknown variable renders its default when it has one, else its NAME
 //!   as a placeholder tabstop (the spec's rule; nvim numbers it one past the highest tabstop seen so far).
@@ -62,8 +65,9 @@ pub struct Expansion {
     pub tabstops: Vec<Tabstop>,
 }
 
-/// One tabstop of an [`Expansion`]: its number and the BYTE range of `text` it covers (empty for a bare
-/// `$N`; a placeholder's default, a choice's first option or an unknown variable's name otherwise).
+/// One tabstop of an [`Expansion`]: its number and the BYTE range of `text` it covers (a placeholder's
+/// default, a choice's first option, an unknown variable's name, a mirror's copy of its placeholder; empty
+/// for a bare `$N` with no placeholder and for a transform).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tabstop {
     pub n: u32,
@@ -71,6 +75,9 @@ pub struct Tabstop {
     pub end: usize,
     /// A choice (`${N|a,b|}`), which shows its first option.
     pub choice: bool,
+    /// A tabstop transform (`${N/re/fmt/}`), whose transformed text is not computed (#785): it renders
+    /// nothing and is not kept equal to the other tabstops numbered `N`.
+    pub transform: bool,
 }
 
 /// The editor state snippet variables read, taken when the item is accepted (with the replaced prefix
@@ -117,16 +124,27 @@ impl Env<'_> {
 /// Expand an LSP snippet `body` into plain text + the first-tabstop cursor offset, reading variables from
 /// `env` (see the module docs).
 pub fn expand(body: &str, env: &Env<'_>) -> Expansion {
-    let mut p = Parser {
-        chars: body.chars().collect(),
-        i: 0,
-        out: String::new(),
-        tabs: Vec::new(),
-        max_tab: 0,
-        depth: 0,
-        env,
-    };
+    let chars: Vec<char> = body.chars().collect();
+    let mut p = Parser::new(chars, env, Vec::new());
     p.parse(false);
+    // Mirrors (#2359): a second pass fills each bare tabstop with the first pass's text of the first
+    // placeholder of its number. The fills are fixed before the pass, so it runs once.
+    let mut fills: Vec<(u32, String)> = Vec::new();
+    for &i in &p.placeholders {
+        let t = p.tabs[i];
+        if t.n > 0 && !fills.iter().any(|(n, _)| *n == t.n) {
+            fills.push((t.n, p.out[t.start..t.end].to_string()));
+        }
+    }
+    fills.retain(|(_, text)| !text.is_empty());
+    if p.out.len() <= MAX_EXPANSION
+        && p.bare
+            .iter()
+            .any(|&i| fills.iter().any(|(n, _)| *n == p.tabs[i].n))
+    {
+        p = Parser::new(p.chars, env, fills);
+        p.parse(false);
+    }
     if p.out.len() > MAX_EXPANSION {
         return Expansion {
             text: body.to_string(),
@@ -148,6 +166,12 @@ struct Parser<'e> {
     out: String,
     /// The tabstops so far; a placeholder's `end` is set once its body is parsed.
     tabs: Vec<Tabstop>,
+    /// The indexes in `tabs` of the placeholders and choices (the tabstops a mirror copies), and of the
+    /// bare tabstops (the mirrors), in body order.
+    placeholders: Vec<usize>,
+    bare: Vec<usize>,
+    /// The text a bare tabstop renders, by number (#2359); empty in the first pass.
+    fills: Vec<(u32, String)>,
     /// The highest number in `tabs` (0 when empty), kept so an unknown variable's number is O(1) (#785).
     max_tab: u32,
     /// How many `${...}` bodies enclose the current position.
@@ -159,7 +183,22 @@ fn is_var_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
 
-impl Parser<'_> {
+impl<'e> Parser<'e> {
+    fn new(chars: Vec<char>, env: &'e Env<'e>, fills: Vec<(u32, String)>) -> Parser<'e> {
+        Parser {
+            chars,
+            i: 0,
+            out: String::new(),
+            tabs: Vec::new(),
+            placeholders: Vec::new(),
+            bare: Vec::new(),
+            fills,
+            max_tab: 0,
+            depth: 0,
+            env,
+        }
+    }
+
     /// Record tabstop `n` at byte `at` of the output, empty; returns its index in `tabs`.
     fn push_tab(&mut self, n: u32, at: usize) -> usize {
         self.tabs.push(Tabstop {
@@ -167,9 +206,20 @@ impl Parser<'_> {
             start: at,
             end: at,
             choice: false,
+            transform: false,
         });
         self.max_tab = self.max_tab.max(n);
         self.tabs.len() - 1
+    }
+
+    /// A bare tabstop `n` at the current end of the output: a mirror, filled with its placeholder's text.
+    fn push_bare(&mut self, n: u32) {
+        let tab = self.push_tab(n, self.out.len());
+        self.bare.push(tab);
+        if let Some((_, text)) = self.fills.iter().find(|(f, _)| *f == n) {
+            self.out.push_str(text);
+            self.end_tab(tab);
+        }
     }
 
     /// Close tabstop `i` at the current end of the output.
@@ -187,6 +237,8 @@ impl Parser<'_> {
 
     fn tabs_reset(&mut self, (len, max): (usize, u32)) {
         self.tabs.truncate(len);
+        self.placeholders.retain(|&i| i < len);
+        self.bare.retain(|&i| i < len);
         self.max_tab = max;
     }
 
@@ -258,7 +310,7 @@ impl Parser<'_> {
             }
             Some(c) if c.is_ascii_digit() => {
                 let n = self.read_number().unwrap_or(0);
-                self.push_tab(n, self.out.len()); // zero-width tabstop
+                self.push_bare(n);
                 true
             }
             Some(c) if is_var_start(c) => {
@@ -284,11 +336,12 @@ impl Parser<'_> {
             match self.peek() {
                 Some('}') => {
                     self.i += 1;
-                    self.push_tab(n, at);
+                    self.push_bare(n);
                 }
                 Some(':') => {
                     self.i += 1;
                     let tab = self.push_tab(n, at); // cursor at the default's start
+                    self.placeholders.push(tab);
                     self.parse_nested(); // the default may itself contain tabstops/text
                     self.consume('}');
                     self.end_tab(tab);
@@ -302,10 +355,12 @@ impl Parser<'_> {
                     self.out.push_str(&first);
                     self.end_tab(tab);
                     self.tabs[tab].choice = true;
+                    self.placeholders.push(tab);
                 }
-                // A tabstop transform would mirror the tabstop while typing; it is dropped (#785, #1017).
+                // A tabstop transform would show the tabstop's text transformed; it is dropped (#785).
                 Some('/') if self.skip_transform() => {
-                    self.push_tab(n, at);
+                    let tab = self.push_tab(n, at);
+                    self.tabs[tab].transform = true;
                 }
                 _ => return false,
             }
@@ -598,8 +653,8 @@ mod tests {
             tabs("x $1 ${UNKNOWN}"),
             [(1, 2, 2, false), (2, 3, 10, false)]
         );
-        // A mirror is a tabstop of its own number, empty (it is not filled from the placeholder).
-        assert_eq!(tabs("${1:foo} $1"), [(1, 0, 3, false), (1, 4, 4, false)]);
+        // A mirror is a tabstop of its own number covering its copy of the placeholder.
+        assert_eq!(tabs("${1:foo} $1"), [(1, 0, 3, false), (1, 4, 7, false)]);
         // A variable's value replaces its default, and the default's tabstops with it.
         let env = Env {
             line: "ln",
@@ -631,7 +686,8 @@ mod tests {
                         n,
                         start: 0,
                         end: 1,
-                        choice: false
+                        choice: false,
+                        transform: false,
                     })
                     .collect(),
             }
@@ -670,6 +726,46 @@ mod tests {
     fn unresolved_variable_renders_default_or_empty() {
         assert_eq!(ex("$TM_FILENAME/x"), ("/x".to_string(), 2));
         assert_eq!(ex("${TM_SELECTED_TEXT:def}"), ("def".to_string(), 3));
+    }
+
+    /// #2359, nvim v0.13.0 (`vim.snippet.expand`): a bare tabstop renders the first placeholder of its
+    /// number, before or after it (`${1:foo} $1` and `$1 ${1:foo}` are both `foo foo`, the cursor on the
+    /// first); a choice fills its mirrors with the option it shows; with no placeholder, or an empty one, a
+    /// mirror renders nothing; `$0` is never filled.
+    #[test]
+    fn a_bare_tabstop_mirrors_its_placeholder() {
+        assert_eq!(ex("${1:foo} $1"), ("foo foo".to_string(), 0));
+        assert_eq!(tabs("$1 ${1:foo}"), [(1, 0, 3, false), (1, 4, 7, false)]);
+        assert_eq!(ex("a${1}b$1c${1:xy}"), ("axybxycxy".to_string(), 1));
+        assert_eq!(
+            tabs("${2:b} ${1|p,q|} $2 $1"),
+            [
+                (2, 0, 1, false),
+                (1, 2, 3, true),
+                (2, 4, 5, false),
+                (1, 6, 7, false)
+            ]
+        );
+        assert_eq!(ex("$1 $1 ${1:}."), ("  .".to_string(), 0));
+        assert_eq!(ex("${0:end} $0"), ("end ".to_string(), 0));
+        // The first placeholder of a number wins; a nested one counts once its placeholder is filled.
+        assert_eq!(ex("${1:a} ${1:b} $1"), ("a b a".to_string(), 0));
+        assert_eq!(ex("${1:x ${2:y}} $2"), ("x y y".to_string(), 0));
+        // A placeholder holding its own mirror copies the first pass's text once: no recursion.
+        assert_eq!(ex("${1:a$1}"), ("aa".to_string(), 0));
+        // A transform is neither filled nor a fill.
+        let e = expand("${1:v} ${1/v/w/}", &Env::default());
+        assert_eq!(e.text, "v ");
+        assert!(e.tabstops[1].transform && !e.tabstops[0].transform);
+    }
+
+    /// Mirrors count against [`MAX_EXPANSION`]: a body whose copies would pass it inserts its raw text.
+    #[test]
+    fn mirrors_past_the_cap_insert_the_raw_body() {
+        let big = "x".repeat(MAX_EXPANSION / 2);
+        let body = format!("${{1:{big}}}$1$1");
+        let e = expand(&body, &Env::default());
+        assert_eq!((e.text, e.tabstops.len()), (body, 0));
     }
 
     fn ex_in(body: &str, env: &Env<'_>) -> (String, usize) {
@@ -847,7 +943,8 @@ mod tests {
         #![proptest_config(crate::test_cases(512))]
 
         /// Any body over the grammar's alphabet expands without panicking, the cursor lands on a char
-        /// boundary inside the text, and no transform syntax leaks: the text holds no more `/` than the body.
+        /// boundary inside the text, and no transform syntax leaks: besides what the tabstops of a
+        /// mirrored number hold, the text holds no more `/` than the body.
         #[test]
         fn expand_never_panics_and_the_cursor_is_in_range(
             body in "[${}:|,/\\\\a1_ ]{0,48}",
@@ -855,7 +952,13 @@ mod tests {
             let e = expand(&body, &Env::default());
             proptest::prop_assert!(e.cursor <= e.text.len());
             proptest::prop_assert!(e.text.is_char_boundary(e.cursor));
-            proptest::prop_assert!(e.text.matches('/').count() <= body.matches('/').count());
+            let copied: usize = e
+                .tabstops
+                .iter()
+                .filter(|t| e.tabstops.iter().filter(|u| u.n == t.n).count() > 1)
+                .map(|t| e.text[t.start..t.end].matches('/').count())
+                .sum();
+            proptest::prop_assert!(e.text.matches('/').count() <= body.matches('/').count() + copied);
             for t in &e.tabstops {
                 proptest::prop_assert!(t.start <= t.end && t.end <= e.text.len());
                 proptest::prop_assert!(e.text.is_char_boundary(t.start) && e.text.is_char_boundary(t.end));
@@ -872,7 +975,10 @@ mod tests {
         ) {
             let with = format!("{pre}${{1/{regex}/{format}${{1:/upcase}}/g}}{post}");
             let bare = format!("{pre}${{1}}{post}");
-            proptest::prop_assert_eq!(expand(&with, &Env::default()), expand(&bare, &Env::default()));
+            let (with, bare) = (expand(&with, &Env::default()), expand(&bare, &Env::default()));
+            proptest::prop_assert_eq!((&with.text, with.cursor), (&bare.text, bare.cursor));
+            let range = |e: &Expansion| e.tabstops.iter().map(|t| (t.n, t.start, t.end)).collect::<Vec<_>>();
+            proptest::prop_assert_eq!(range(&with), range(&bare));
         }
     }
 }

@@ -8,10 +8,18 @@
 //! the anchors of that namespace in its document: ending it clears the namespace.
 //!
 //! **Gravity.** On each jump the anchors are made again with the biases nvim's `Session:set_gravity` gives
-//! its extmarks: the current tabstop grows from both ends (start [`Bias::Before`], end [`Bias::After`]), so
-//! typed text stays in it; every other range edge before the current tabstop's start keeps its place
-//! (`Before`), and every edge after it moves with inserted text (`After`). The snippet's own range grows at
-//! both ends, as nvim's session extmark does.
+//! its extmarks: every occurrence of the current number (the tabstop and its mirrors) grows from both ends
+//! (start [`Bias::Before`], end [`Bias::After`]), so typed text stays in it and a mirror's new text fills
+//! it. Another tabstop's edge where an occurrence starts keeps its place (`Before`), and one where a
+//! non-empty occurrence ends moves with the text (`After`), so neither takes the other's text; any other
+//! edge keeps its place before the current tabstop's start and moves after it. The snippet's own range
+//! grows at both ends, as nvim's session extmark does.
+//!
+//! **Mirrors** (#2359). After each key that changed the text, every other occurrence of the current
+//! number is set to the current tabstop's text, as nvim's `TextChanged`/`TextChangedI` handler does: one
+//! recorded edit batch with the workspace's origin, so it joins the typed text's undo step (one `u`
+//! takes back both). An occurrence overlapping the current tabstop (a mirror inside its own placeholder)
+//! and a transform ([`Tabstop::transform`]) are left alone.
 //!
 //! **Jumps.** Tabstops are visited by number, `$1`, `$2`, …, then `$0` (the snippet's end when the body
 //! has none), nvim's `get_dest_index`. A number with several occurrences lands on the first in the text. A
@@ -48,12 +56,14 @@ pub(crate) enum Landing {
     Final { at: usize },
 }
 
-/// One tabstop occurrence: its number, its anchors (start, end) and whether it is a choice.
+/// One tabstop occurrence: its number, its anchors (start, end), whether it is a choice and whether it is
+/// a transform (never kept equal to its number's text).
 #[derive(Clone, Copy, Debug)]
 struct Stop {
     n: u32,
     ids: [AnchorId; 2],
     choice: bool,
+    transform: bool,
 }
 
 /// A tabstop occurrence resolved against the current text.
@@ -111,6 +121,7 @@ impl SnippetSession {
                 n: t.n,
                 ids: *pair,
                 choice: t.choice,
+                transform: t.transform,
             })
             .collect();
         Some(SnippetSession {
@@ -203,10 +214,23 @@ impl SnippetSession {
         })
     }
 
+    /// Whether stop `i` is an occurrence of number `n` that its number's text is copied to and from: not
+    /// a transform.
+    fn mirrors(&self, i: usize, n: u32) -> bool {
+        let st = &self.stops[i];
+        st.n == n && !st.transform
+    }
+
     /// Make the tabstops' anchors again at their current offsets with the biases a jump to `dest` gives
     /// them (see the module docs). A stop already dropped (its text deleted) keeps its old anchors, still
     /// flagged, so it stays skipped.
     fn regravitate(&mut self, doc: &mut Document, dest: Live) {
+        let group: Vec<(usize, usize)> = self
+            .live(doc)
+            .iter()
+            .filter(|l| l.i == dest.i || self.mirrors(l.i, dest.n))
+            .map(|l| (l.start, l.end))
+            .collect();
         let mut keep = Vec::new();
         let mut specs = Vec::new();
         for (i, st) in self.stops.iter().enumerate() {
@@ -216,7 +240,7 @@ impl SnippetSession {
                 continue;
             }
             let (s, e) = (s.offset.0, e.offset.0.max(s.offset.0));
-            let current = i == dest.i;
+            let current = i == dest.i || self.mirrors(i, dest.n);
             let bias = |at: usize, end: bool| {
                 if current {
                     if end {
@@ -224,10 +248,12 @@ impl SnippetSession {
                     } else {
                         Bias::Before
                     }
-                } else if at <= dest.start {
+                } else if group.iter().any(|&(gs, _)| at == gs) {
                     Bias::Before
-                } else {
+                } else if group.iter().any(|&(gs, ge)| at == ge && gs < ge) || at > dest.start {
                     Bias::After
+                } else {
+                    Bias::Before
                 }
             };
             keep.push(i);
@@ -240,6 +266,41 @@ impl SnippetSession {
         for (&i, pair) in keep.iter().zip(ids.as_chunks::<2>().0) {
             self.stops[i].ids = *pair;
         }
+    }
+
+    /// The edits that make every other occurrence of the current number hold the current tabstop's text
+    /// (see the module docs): `(start, end, text)` byte edits, disjoint, none when they already agree.
+    pub(crate) fn mirror_edits(&self, doc: &Document) -> Vec<(BytePos, BytePos, String)> {
+        let Some(cur) = self.current_stop else {
+            return Vec::new();
+        };
+        let live = self.live(doc);
+        let Some(c) = live.iter().find(|l| l.i == cur) else {
+            return Vec::new();
+        };
+        let bytes = doc.bytes();
+        // Not UTF-8 (a mirror edit carries a `String`): left alone, as no copy could equal it.
+        let Some(text) = bytes
+            .get(c.start..c.end)
+            .and_then(|t| std::str::from_utf8(t).ok())
+        else {
+            return Vec::new();
+        };
+        let mut others: Vec<&Live> = live
+            .iter()
+            .filter(|l| l.i != cur && self.mirrors(l.i, c.n))
+            .filter(|l| l.start >= c.end || l.end <= c.start)
+            .filter(|l| bytes.get(l.start..l.end) != Some(text.as_bytes()))
+            .collect();
+        others.sort_by_key(|l| (l.start, l.end));
+        let mut edits: Vec<(BytePos, BytePos, String)> = Vec::new();
+        for l in others {
+            if edits.last().is_some_and(|&(_, e, _)| l.start < e.0) {
+                continue; // overlaps the one before: two mirrors cannot both be set
+            }
+            edits.push((BytePos(l.start), BytePos(l.end), text.to_string()));
+        }
+        edits
     }
 
     /// The range of the tabstop jumped to last, now: a [`Landing::Select`] re-read after the caller left
@@ -445,6 +506,28 @@ mod tests {
             s.jump(&mut doc, Dir::Next),
             Some(Landing::Select { start: 0, end: 3 })
         );
+    }
+
+    /// #2359: the mirror edits set every other occurrence of the current number to its text, and skip a
+    /// transform (its text is not computed) and a mirror inside the current tabstop (copying it there would
+    /// grow it on every key).
+    #[test]
+    fn mirror_edits_copy_the_current_text_to_the_other_occurrences() {
+        let (mut doc, mut s) = setup("", "${1:a} ${1/x/y/} $1", "");
+        assert_eq!(doc.bytes(), b"a  a");
+        assert!(s.mirror_edits(&doc).is_empty(), "before a jump: no current");
+        s.jump(&mut doc, Dir::Next);
+        assert!(s.mirror_edits(&doc).is_empty(), "already equal");
+        edit(&mut doc, 0, 1, "bc");
+        assert_eq!(
+            s.mirror_edits(&doc),
+            [(BytePos(4), BytePos(5), "bc".to_string())]
+        );
+        let (mut doc, mut s) = setup("", "${1:a$1}", "");
+        assert_eq!(doc.bytes(), b"aa");
+        s.jump(&mut doc, Dir::Next);
+        edit(&mut doc, 2, 0, "z");
+        assert!(s.mirror_edits(&doc).is_empty(), "the mirror is inside it");
     }
 
     /// A body with only `$0` (or none) starts no session, and makes no anchor.
