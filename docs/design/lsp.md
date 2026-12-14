@@ -1042,6 +1042,12 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     things go beyond nvim, whose expand fails on them: two placeholders of one number (the first's text
     fills the mirrors, and the first is landed on; the second becomes a copy on the first key), and a
     mirror nested in a placeholder.
+  - **Indentation (#2359).** The expanded text is laid out at the cursor line (`snippet::indent`), as
+    nvim's `vim.snippet.expand` does: every line after the first starts with the cursor line's leading
+    whitespace (the line without the replaced prefix, copied as it is), and with `'expandtab'` each Tab of
+    the text becomes `'shiftwidth'` spaces (nvim's `append_to_snippet`; `if x {\n\t$1\n}` after `    foo`
+    gives `    \t` and `    }`). The cursor and the tabstops move with their text: a tabstop at a line's
+    start starts after the indent. A text the indent would grow past `MAX_EXPANSION` is inserted as it is.
   - **End.** Besides `$0`, the session ends after a key that leaves it not holding (nvim's autocommands): the
     focused buffer is another one (`BufLeave`), the mode is Normal outside an `i_CTRL-O` command
     (`ModeChanged` `i:n`/`s:n`: `<Esc>`, and a `<BS>` over a selected placeholder), in Insert or Select
@@ -1058,8 +1064,7 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     active ends the outer session; nvim stacks sessions and resumes the outer one.
   - **Not done.** Tabstop transforms (`${1/re/fmt/}`), which show the tabstop's text through a
     JavaScript regex, stay dropped: they render nothing and are not copied to (nvim's grammar refuses them);
-    the tabstop highlights (`SnippetTabstop`, `SnippetTabstopActive`); the choice menu; nvim's base
-    indentation of a multi-line snippet's later lines.
+    the tabstop highlights (`SnippetTabstop`, `SnippetTabstopActive`); the choice menu.
   - **Profiles.** Vim and Native only. The Emacs profile has no completion trigger (`<C-x><C-o>` is not an
     Emacs key and `on_omni_key` refuses it), so no snippet is ever accepted there and its `TAB` is
     unchanged. An Emacs snippet binding (yasnippet's `TAB`/`S-TAB` over fields) waits on

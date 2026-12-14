@@ -348,6 +348,33 @@ mod tests {
         assert_eq!(h.text(), "keep\nbar barq\n");
     }
 
+    /// #2359, nvim v0.13.0 (`vim.snippet.expand('if x {\n\t$1\n}')` on an indented line): the later lines
+    /// take the line's indent and the cursor lands in the indented body; with `'expandtab'` the body's Tab
+    /// is `'shiftwidth'` spaces.
+    #[test]
+    fn a_multi_line_snippet_takes_the_line_indent() {
+        let body = "if x {\n\t$1\n}";
+        let mut h = Headless::vim("keep\n");
+        h.keys(":set noet sts=0 sw=8<CR>o    wr");
+        h.offer_snippet("wrap", body);
+        h.keys("<CR>");
+        assert_eq!(h.text(), "keep\n    if x {\n    \t\n    }\n");
+        assert_eq!(
+            (h.mode(), h.cursor()),
+            (Mode::Insert, "keep\n    if x {\n    \t".len())
+        );
+        h.keys("y<Tab>z<Esc>");
+        assert_eq!(h.text(), "keep\n    if x {\n    \ty\n    }z\n");
+
+        let mut h = Headless::vim("keep\n");
+        h.keys(":set et sw=2<CR>o\twr");
+        h.offer_snippet("wrap", body);
+        h.keys("<CR>");
+        // The line's own indent is copied as it is (nvim: `\t  `).
+        assert_eq!(h.text(), "keep\n\tif x {\n\t  \n\t}\n");
+        assert_eq!(h.cursor(), "keep\n\tif x {\n\t  ".len());
+    }
+
     /// Undoing the accept from Insert (`<C-o>u` at an empty `$1`, so no `<Esc>` ends the session first)
     /// takes the snippet's text away, which ends the session (nvim's `TextChanged`).
     #[test]

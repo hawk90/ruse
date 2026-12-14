@@ -42,6 +42,10 @@
 //! The text is capped at [`MAX_EXPANSION`] bytes (a variable such as `$TM_CURRENT_LINE` repeated over a
 //! long line multiplies the size); past it, the raw body is inserted instead.
 //!
+//! [`indent`] then lays the text out at the cursor line, as nvim's `vim.snippet.expand` does (#2359): every
+//! line after the first starts with the cursor line's leading whitespace, and with `'expandtab'` each Tab
+//! becomes `'shiftwidth'` spaces.
+//!
 //! Nesting is bounded: a `${` opened more than [`MAX_NESTING`] levels deep is kept as literal text, the way
 //! other malformed syntax is, so the recursive parser's depth (and stack use) stays fixed whatever the body.
 
@@ -562,6 +566,73 @@ impl<'e> Parser<'e> {
     }
 }
 
+/// Lay `e` out at a line indented by `base` (that line's leading whitespace), as nvim's
+/// `vim.snippet.expand` does (#2359): `base` goes at the start of every line after the first, and with
+/// `spaces` (`'expandtab'` on; its `'shiftwidth'`) each Tab of the text becomes that many spaces. The
+/// cursor and the tabstops move with their text: an offset at a line's start lands after its indent,
+/// except a non-empty tabstop's end there, which stays before it (it ends with the line break, as nvim's
+/// range does). A text this would grow past [`MAX_EXPANSION`] is returned as it is.
+#[must_use]
+pub fn indent(e: Expansion, base: &str, spaces: Option<usize>) -> Expansion {
+    // `(at, added, after_indent)`: bytes added at offset `at` of the old text; an offset equal to `at`
+    // moves past them only for an indent (`after_indent`) reached from the right side.
+    let mut added: Vec<(usize, usize, bool)> = Vec::new();
+    let mut len = e.text.len();
+    for (i, b) in e.text.bytes().enumerate() {
+        let grow = match b {
+            b'\n' if !base.is_empty() => Some((i + 1, base.len(), true)),
+            b'\t' => spaces.map(|n| (i, n.saturating_sub(1), false)),
+            _ => None,
+        };
+        if let Some(g @ (_, n, _)) = grow {
+            len = len.saturating_add(n);
+            if len > MAX_EXPANSION {
+                return e;
+            }
+            added.push(g);
+        }
+    }
+    if added.is_empty() {
+        return e;
+    }
+    let mut text = String::with_capacity(len);
+    for c in e.text.chars() {
+        match (c, spaces) {
+            ('\t', Some(n)) => text.extend(std::iter::repeat_n(' ', n)),
+            _ => text.push(c),
+        }
+        if c == '\n' {
+            text.push_str(base);
+        }
+    }
+    // `added` is in text order, an indent before a Tab at the same offset. An indent at `at` counts for an
+    // offset `o == at` when `past` (the offset stands after it); a Tab at `at` widens what is after it, so
+    // it counts for `o > at` only. Both are monotone over that order: a binary search per offset.
+    let mut sums = Vec::with_capacity(added.len() + 1);
+    sums.push(0usize);
+    for &(_, n, _) in &added {
+        sums.push(sums[sums.len() - 1] + n);
+    }
+    let map = |o: usize, past: bool| -> usize {
+        let k = added.partition_point(|&(at, _, indent)| at < o || (at == o && indent && past));
+        o + sums[k]
+    };
+    let tabstops = e
+        .tabstops
+        .iter()
+        .map(|t| Tabstop {
+            start: map(t.start, true),
+            end: map(t.end, t.start == t.end),
+            ..*t
+        })
+        .collect();
+    Expansion {
+        cursor: map(e.cursor, true),
+        text,
+        tabstops,
+    }
+}
+
 /// The cursor: the lowest positive tabstop's offset, else `$0`, else the end of the text.
 fn pick_cursor(tabs: &[Tabstop], end: usize) -> usize {
     tabs.iter()
@@ -768,6 +839,38 @@ mod tests {
         assert_eq!((e.text, e.tabstops.len()), (body, 0));
     }
 
+    /// #2359, nvim v0.13.0 (`vim.snippet.expand('if x {\n\t$1\n}')` after `    foo`, with `A`): the later
+    /// lines take the line's indent (`    \t`, `    }`), and with `'expandtab'` each Tab is `'shiftwidth'`
+    /// spaces (`sw=2`: `      `); the cursor and the tabstops move with their text.
+    #[test]
+    fn indent_lays_the_later_lines_out_at_the_cursor_line() {
+        let e = indent(expand("if x {\n\t$1\n}", &Env::default()), "    ", None);
+        assert_eq!(e.text, "if x {\n    \t\n    }");
+        assert_eq!(e.cursor, "if x {\n    \t".len());
+        let e = indent(expand("if x {\n\t$1\n}", &Env::default()), "    ", Some(2));
+        assert_eq!(e.text, "if x {\n      \n    }");
+        assert_eq!(e.cursor, "if x {\n      ".len());
+        // The first line's Tab is expanded too; no indent and no expandtab change nothing.
+        let e = indent(expand("\t${1:a}\n$0", &Env::default()), "", Some(3));
+        assert_eq!((e.text.as_str(), e.cursor), ("   a\n", 3));
+        let plain = expand("a\n\t${1:b}", &Env::default());
+        assert_eq!(indent(plain.clone(), "", None), plain);
+        // A tabstop at a line's start starts after the indent; a placeholder ending with the line break
+        // ends before the next line's indent.
+        let e = indent(expand("${1:a\n}${2:b}\n$3", &Env::default()), "\t", None);
+        assert_eq!(e.text, "a\n\tb\n\t");
+        let r: Vec<_> = e.tabstops.iter().map(|t| (t.n, t.start, t.end)).collect();
+        assert_eq!(r, [(1, 0, 2), (2, 3, 4), (3, 6, 6)]);
+    }
+
+    /// An indent that would grow the text past [`MAX_EXPANSION`] leaves it as it is.
+    #[test]
+    fn indent_past_the_cap_leaves_the_text() {
+        let e = expand(&"x\n".repeat(1000), &Env::default());
+        let base = " ".repeat(MAX_EXPANSION / 999);
+        assert_eq!(indent(e.clone(), &base, None), e);
+    }
+
     fn ex_in(body: &str, env: &Env<'_>) -> (String, usize) {
         let e = expand(body, env);
         (e.text, e.cursor)
@@ -962,6 +1065,25 @@ mod tests {
             for t in &e.tabstops {
                 proptest::prop_assert!(t.start <= t.end && t.end <= e.text.len());
                 proptest::prop_assert!(e.text.is_char_boundary(t.start) && e.text.is_char_boundary(t.end));
+            }
+        }
+
+        /// The indented text keeps every tabstop and the cursor on char boundaries over the same text: each
+        /// range holds what it held, with the indent and the Tab spaces added inside it.
+        #[test]
+        fn indent_keeps_the_ranges_on_their_text(
+            body in "[${}:\n\ta1 ]{0,40}",
+            base in "[ \t]{0,4}",
+            spaces in proptest::option::of(1usize..5),
+        ) {
+            let e = expand(&body, &Env::default());
+            let i = indent(e.clone(), &base, spaces);
+            let flat = |s: &str| s.replace(['\t', ' '], "");
+            proptest::prop_assert_eq!(flat(&i.text), flat(&e.text));
+            proptest::prop_assert!(i.cursor <= i.text.len() && i.text.is_char_boundary(i.cursor));
+            for (t, u) in e.tabstops.iter().zip(&i.tabstops) {
+                proptest::prop_assert!(u.start <= u.end && u.end <= i.text.len());
+                proptest::prop_assert_eq!(flat(&i.text[u.start..u.end]), flat(&e.text[t.start..t.end]));
             }
         }
 

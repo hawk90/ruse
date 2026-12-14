@@ -593,6 +593,14 @@ impl LspCoordinator {
                 word: &word,
             };
             let e = lsp::snippet::expand(&item.insert, &env);
+            // Laid out at the cursor line (#2359): its indent on every later line, and with
+            // 'expandtab' each Tab as 'shiftwidth' spaces, as nvim's `vim.snippet.expand` does.
+            let view = ws.focused().view;
+            let expandtab = view
+                .editing_options()
+                .contains(&ruse_core::EditorOption::ExpandTab(true));
+            let base = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+            let e = lsp::snippet::indent(e, base, expandtab.then(|| view.shift_width()));
             (e.text, e.cursor, e.tabstops)
         } else {
             (item.insert.clone(), item.insert.len(), Vec::new())
