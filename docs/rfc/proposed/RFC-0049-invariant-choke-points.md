@@ -32,7 +32,8 @@ related:
 
 # RFC-0049: Enforce reference invariants at one choke point each
 
-- **Status:** proposed (revision 5, after four independent review rounds, the last READY with nits; every finding
+- **Status:** proposed (revision 6, after four independent review rounds and a double-check review, the last
+  ACCEPT-WITH-CHANGES; every finding
   checked and addressed; see [Changes since review](#changes-since-review))
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-15
@@ -215,7 +216,7 @@ can be checked with `git log`. All file references are to `78a8a2d5`.
 
 | Rule (proposed ID) | Today | Evidence | Stopped | Choke point (target) and gate |
 | --- | --- | --- | --- | --- |
-| Child spawn and teardown: signal reset, own session or group, environment by class, stdio by class, SIGTERM then SIGKILL, bounded reap (`INV-CHILD`) | E for the environment, N for the rest | Six production sites. Each calls the env builder, but the signal reset, session or group, and teardown are per site. Gaps:<br>- the clipboard `has()` probe (`clipboard.rs:479-490`) has no signal reset, no group and an unbounded `.status()`;<br>- the agent transport (`remote/transport.rs`, spawned at `remote/client.rs:61`) has no own group, so ssh's children are not signalled; its `Drop` (`:299-301`) sends SIGKILL with no SIGTERM first, then a `wait()` with no deadline (prompt after SIGKILL, unbounded for a process in uninterruptible sleep, which `reap` gives up on);<br>- LSP ends its servers with its own bounded, group-wide escalation (`lsp/process.rs:115`). That is consolidation, not a bug, but `reap.rs` calls itself "the one place".<br>No gate | 11: #1758 #1783 #1784 #1791 #1823 #1825 #1826 #1864 #1879 #1939 #2020. Not: #1999 #2008 #2182 (close-on-exec at fd creation, see below), #1875 (a class's `TERM` value), #1878 #1916 (process signal setup), #2300 (LSP lanes), #1770 (`:!` cancel), #1827 (exit status), #2425 (shutdown protocol; it needs the multi-child end below) | `child::Spec`, a newtype over `std::process::Command` that **does not expose the inner `Command`**. It has builders for arguments, directory and per-class stdio, and `Spec::spawn(ChildClass) -> ChildHandle` applies the whole policy. Also:<br>- `ChildHandle::end(&Escalation)` and `child::end_all(&[ChildHandle], …)` through `reap`;<br>- **`ChildHandle` never exposes its `std::process::Child` or its pid for signalling.** `reap` moves under `child/`, and its pid-based functions (`signal`, `wait`, `end`, `end_group`, `wait_or_end`, `end_in_background`) become visible only there. Today four unbounded `child.wait()` calls exist (`remote/client.rs:301`, `clipboard.rs:468`, `shell.rs:619`, `lsp/client.rs:1085`), and `reap::signal` is called by pid from `lsp/process.rs:72` (`signal_each`);<br>- the PTY's `fork` path moves into `child::pty`.<br>Gate: clippy (R3) and visibility. Without the teardown half the rule is rung E for teardown, and only 6 of the 11 fixes are stopped (#1758 #1784 #1825 #1826 #1939 are teardown) |
+| Child spawn and teardown: signal reset, own session or group, environment by class, stdio by class, SIGTERM then SIGKILL, bounded reap (`INV-CHILD`) | E for the environment, N for the rest | Six production sites. Each calls the env builder, but the signal reset, session or group, and teardown are per site. Gaps:<br>- the clipboard `has()` probe (`clipboard.rs:479-490`) has no signal reset, no group and an unbounded `.status()`;<br>- the agent transport (`remote/transport.rs`, spawned at `remote/client.rs:61`) has no own group, so ssh's children are not signalled; its `Drop` (`:299-301`) sends SIGKILL with no SIGTERM first, then a `wait()` with no deadline (prompt after SIGKILL, unbounded for a process in uninterruptible sleep, which `reap` gives up on);<br>- LSP ends its servers with its own bounded, group-wide escalation (`lsp/process.rs:115`). That is consolidation, not a bug, but `reap.rs` calls itself "the one place".<br>No gate | 11: #1758 #1783 #1784 #1791 #1823 #1825 #1826 #1864 #1879 #1939 #2020. Not: #1999 #2008 #2182 (close-on-exec at fd creation, see below), #1875 (a class's `TERM` value), #1878 #1916 (process signal setup), #2300 (LSP lanes), #1770 (`:!` cancel), #1827 (exit status), #2425 (shutdown protocol; it needs the multi-child end below) | `child::Spec`, a newtype over `std::process::Command` that **does not expose the inner `Command`**. It has builders for arguments, directory and per-class stdio, and `Spec::spawn(ChildClass) -> ChildHandle` applies the whole policy. Also:<br>- `ChildHandle::end(&Escalation)` and `child::end_all(&[ChildHandle], …)` through `reap`;<br>- **`ChildHandle` never exposes its `std::process::Child` or its pid for signalling.** `reap` moves under `child/`, and its pid-based functions (`signal`, `wait`, `end`, `end_group`, `wait_or_end`, `end_in_background`) become visible only there. Today four unbounded `child.wait()` calls exist (`remote/client.rs:301`, `clipboard.rs:468`, `shell.rs:619`, `lsp/client.rs:1085`), and `reap::signal` is called by pid from `lsp/process.rs:72` (`signal_each`);<br>- the PTY's `fork` path moves into `child::pty`.<br>Gate: clippy (R3) and visibility, proven on Unix. No Windows clippy job exists, so the `cfg(not(unix))` branches are not proven by the gate, and two of the four unbounded waits above are Windows-only (`clipboard.rs:468`, `lsp/client.rs:1085`). Without the teardown half the rule is rung E for teardown, and only 6 of the 11 fixes are stopped (#1758 #1784 #1825 #1826 #1939 are teardown) |
 | Repaint after a state change (`INV-REPAINT`) | N | No dirty flag or type. A pass paints unless held for typeahead or macro replay (`painter.due(hold, now)`, `event_loop.rs:224-241`). `post_render` (`frame.rs:645-689`) runs after the paint and applies LSP edit batches, the applyEdit status and the refs and code-action pickers; it returns a plain `bool`, used only for #1018's held accept (`event_loop.rs:245-253`). Its other changes wait for the next key, wake or timer | 0 merged; #2446 open | `post_render` and every post-paint step return `Repaint` (`Now` or `Settled`), which the loop **`match`es**. A `match`, not `#[must_use]` alone, because `let _ =` defeats `#[must_use]`; `#![deny(clippy::let_underscore_must_use)]` in the loop's modules closes that too. A PTY test with a tight bound |
 | LSP request staleness | see INV-ASYNC-ORDER | | | |
 | Ex / commit mutation path | see INV-TXN | | | |
@@ -266,8 +267,9 @@ INV-TRUST-1 as `PARTLY`.
 
 ### R3. The gate: measured options, chosen per invariant
 
-Measured 2026-12-15, at a load average of about 180 on 12 CPUs, with a probe crate under clippy 0.1.99
-(1-4 s per run). There were no workspace builds.
+Measured 2026-12-15, at a load average of about 180 on 12 CPUs, with a probe crate under the pinned toolchain
+(`rust-toolchain.toml`: 1.100.1, clippy 0.1.100; 1-4 s per run). The round-1 probes ran on 1.99.0 and were
+repeated on 1.100.1. There were no workspace builds.
 
 | Mechanism | What it catches (measured) | Tests | Cost | Path |
 | --- | --- | --- | --- | --- |
@@ -282,11 +284,37 @@ attribute on the function), and it costs nothing extra. Use a source scan only f
 express, such as "no call of X from module Y". The scan's test blanking first learns `cfg(all(test, …))`
 (slice 0b).
 
-**The exemption rule** (slice 0b, in `tools/rusekit/arch`). Every `allow` or `expect` that names
-`clippy::disallowed_methods` or `clippy::disallowed_types` carries `reason = "INV-<id>: …"`, where `<id>` is
-in the registry. Outside test crates and the crate-root `cfg_attr(test, …)`, it is an `expect`, so a stale
-one fails. The check finds attributes by content, not by file. This replaces the first draft's "files that
-`clippy.toml` names", which named nothing.
+**The exemption rule** (slice 0b, in `tools/rusekit/arch`).
+
+- **Reasons.** Every `allow` or `expect` that names `clippy::disallowed_methods` or
+  `clippy::disallowed_types` carries `reason = "INV-<id>: …"`, where `<id>` is in the registry.
+- **`expect`, not `allow`.** Outside test crates and the crate-root `cfg_attr(test, …)`, it is an `expect`,
+  so a stale one fails.
+- **No group bypass.** On 1.100.1, `#[allow(clippy::style)]`, `#[allow(clippy::all)]` and
+  `#[expect(clippy::style)]` each silence the ban (probe). The check rejects group-level `allow` or `expect`
+  of `clippy::style` and `clippy::all` in production code.
+- **No module-wide exemptions.** The check rejects inner `#![allow|expect(clippy::disallowed_*)]`, except the
+  crate-root `cfg_attr(test, …)`.
+- **OS-specific sites.** The check accepts `#[cfg_attr(<os>, expect(…))]`. An `#[expect]` over a call cfg'd
+  to one OS is unfulfilled on the other (probe), and that would turn macOS clippy red on `main`, which
+  `rust-macos`, not a required check, would not stop at merge.
+- **By content, not by file.** The check finds attributes by content. This replaces the first draft's "files
+  that `clippy.toml` names", which named nothing.
+
+**Canaries against inert gates.** A `clippy.toml` path that no longer resolves, for example after a method
+rename or a libc reorganisation, gives only a warning ("does not refer to a reachable function"), even under
+`-D warnings` (probe). The ban would then silently stop. So each banned path gets one canary: an item with
+`#[expect(clippy::disallowed_methods, reason = "INV-…: canary")]` that makes exactly that call. If the path
+stops resolving, the expectation is unfulfilled and the build fails (probe). The canaries are also the
+planted-violation tests that R4 condition 3 asks of a clippy gate. A path that exists on one OS only (Linux
+`clone`) gets a `cfg`'d canary.
+
+**What the gate does not see.**
+- **Windows.** No CI job runs clippy on Windows, so the `cfg(not(unix))` branches are not proven by the gate.
+- **Fuzz.** `fuzz/` is compiled, never linted (`ci.yml`'s "Fuzz targets compile"), so it gets no allows: an
+  `#[expect]` there would never be checked.
+- **dupfind.** `tools/dupfind` has no `clippy.toml` of its own and inherits the root one; CI lints it
+  (`ci.yml:102`). A ban therefore applies there too.
 
 clippy's own `allow_attributes_without_reason` is not used crate-wide: it would demand reasons on 42 unrelated
 `#[allow]`s (53 in 34 files today, 11 with reasons).
@@ -295,7 +323,7 @@ clippy's own `allow_attributes_without_reason` is not used crate-wide: it would 
 
 | Invariant | Gate | Why |
 | --- | --- | --- |
-| INV-CHILD | clippy: `std::process::Command::{new, spawn, output, status}`, `std::process::Child::{kill, wait, try_wait, wait_with_output}`, `std::os::unix::process::CommandExt::pre_exec`, `libc::{fork, forkpty, execve, execvp, posix_spawn, posix_spawnp, kill, killpg, waitpid}`. Plus visibility: `reap`'s pid functions are private to `child/`.<br>`#[expect]`s sit in `child/` and on five named sites outside it, each signalling no child:<br>- self-SIGWINCH: `signals.rs:43`, `:116`, `sched.rs:162`;<br>- the own-group stop, `kill(0, SIGTSTP)`: `signals.rs:238`;<br>- the `kill(pid, 0)` liveness probe of another session's journal owner: `persist/journal/owner.rs:121`.<br>Reasons: `INV-CHILD: self-signal`, `own-group stop`, `liveness probe` | Exact, method calls included. `child::Spec` never hands out its `Command`, and `ChildHandle` never hands out its `Child`, so neither spawn nor teardown can happen elsewhere. **Why the five exemptions and not dropping `libc::kill` from the ban:** with `kill` unbanned, any module could signal a child by a pid read from a log or `/proc`, and teardown would be back to rung E. The five sites are stable and categorically not child management, so each `#[expect]` documents why it is not a path around the rule |
+| INV-CHILD | clippy: `std::process::Command::{new, spawn, output, status}`, `std::process::Child::{kill, wait, try_wait, wait_with_output}`, `std::os::unix::process::CommandExt::pre_exec`, `libc::{fork, vfork, forkpty, execve, execvp, posix_spawn, posix_spawnp, kill, killpg, waitpid}`, and `libc::clone` on Linux (a path that does not resolve on macOS warns there; its canary is `cfg`'d). Plus visibility: `reap`'s pid functions are private to `child/`.<br>`#[expect]`s sit in `child/` and on five named sites outside it, each signalling no child:<br>- self-SIGWINCH: `signals.rs:43`, `:116`, `sched.rs:162`;<br>- the own-group stop, `kill(0, SIGTSTP)`: `signals.rs:238`;<br>- the `kill(pid, 0)` liveness probe of another session's journal owner: `persist/journal/owner.rs:121`.<br>Reasons: `INV-CHILD: self-signal`, `own-group stop`, `liveness probe` | Exact, method calls included. `child::Spec` never hands out its `Command`, and `ChildHandle` never hands out its `Child`, so neither spawn nor teardown can happen elsewhere. **Why the five exemptions and not dropping `libc::kill` from the ban:** with `kill` unbanned, any module could signal a child by a pid read from a log or `/proc`, and teardown would be back to rung E. The five sites are stable and categorically not child management, so each `#[expect]` documents why it is not a path around the rule |
 | INV-TXN | clippy: the `Document` methods `apply`, `apply_tracked`, `undo`, `redo`, `undo_from`, `redo_from`, `undo_tracked`, `redo_tracked`, `undo_chronological`, `chronological_from`, `chronological_tracked`, `line_undo`, `line_undo_tracked`, `reload_tracked`, `reread_undoable`, `replacing`, and `Transaction::new`. So 0c removes none of the live scan's coverage (`architecture.yaml:56-60` forbids `*_tracked` today). clippy also flags calls inside `ruse-core`, so the `#[expect]`s sit on:<br>- **each delegating `Document` fn:** `undo` → `undo_from` → `undo_tracked` and its redo and chronological siblings, `line_undo` (`document.rs:888`), `reread_step` (`:1030`, which calls `apply_tracked` at `:1032`), and the three `Transaction::new` sites (`:907`, `:960`, `:986`);<br>- **each `EditorState` mutator:** `apply_txn`, `with_tracked`, the three `Transaction::new` sites (`editor/mod.rs:425`, `:462`, `:629`), `UndoStep`'s apply (`:608-616`), and `line_undo_at` (`:639-643`);<br>- **the `buffers.rs` replacements.**<br>`txn_only_mutation` keeps only its `Transaction {` literal pattern, which clippy cannot see | Exact. The first draft's regex `\.redo\(` would have matched the flag getter `self.ed.ws.redo()` (`keys.rs:794`) and failed `main` |
 | INV-REPAINT | Type: a `match` on `Repaint` in the loop, plus `#![deny(clippy::let_underscore_must_use)]` in `event_loop.rs` and `frame.rs`, plus a PTY test | Compiler |
 | INV-ASYNC-ORDER | Visibility: private fields, `admit` the one consuming accessor (C) | The stamp itself stays the TUI's job, so not T |
@@ -352,13 +380,13 @@ history at equal cost. Platform-sensitive slices wait for `rust-macos` (AGENTS.m
 
 | Rank | Invariant | Stopped | Open defect | Cost | Risk | Milestone |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | INV-CHILD | 11 (+1 trust) | 3 gaps (clipboard probe, agent teardown, agent group) | M, 4 PRs | Platform (fork, signals, reaping) | v0.2.16 |
+| 1 | INV-CHILD | 11 (+1 trust) | 3 gaps (clipboard probe, agent teardown, agent group) | S for the gate (1a), then M over 1b-1f | Platform (fork, signals, reaping) | v0.2.16 |
 | 2 | INV-REPAINT | 0 | #2446 | S | Low | v0.2.16 |
 | 3 | INV-WAKE | 1 | #2288, a hang | M-L | Platform (kqueue, epoll) | v0.2.16 if [Q3](#open-questions) moves #2288 |
 | 4 | INV-CELL | 7 | none known | M | VT conformance (vttest fixtures guard) | v0.2.17 |
 | 5 | INV-KEY-ROUTE | 6 | completion popup ignores a pending engine | M, 2 PRs | PTY intercept suites | v0.2.17 |
 | 6 | INV-ASYNC-ORDER consumption gate | 1 | code action with no origin | M | LSP tests | v0.2.17 |
-| 7 | INV-TXN clippy ban, INV-ORIGIN | 1 | none | S each | Low | v0.2.16, with 0b |
+| 7 | INV-TXN clippy ban, INV-ORIGIN | 1 | none | S-M, S | Low | v0.2.17 (Q5) |
 | later | INV-BYTES (8, L), INV-ROWS (5, M), INV-FAIL-BOUNDED (2, M), INV-TEXT-TERMINATED (after Q2), INV-UNDO | | | | | v0.2.18+ |
 
 The first draft ranked INV-ASYNC-ORDER third and INV-KEY-ROUTE fifth, on tag counts of 8 and 12. Recounted
@@ -523,16 +551,40 @@ Options A, B, D, E and F above. For the mechanism:
 
 Filed after acceptance. The milestone is v0.2.16 unless noted.
 
-- **0a.** Registry: wording, markers, the INV-TEXT-TERMINATED realignment, and the first IDs. Docs and spec.
+- **0a.** Registry: wording, markers, the INV-TEXT-TERMINATED realignment with an erratum note at RFC-0024
+  §1 ([Q2](#open-questions)), and the first IDs. Docs and spec.
 - **0b.** Tools: the exemption-reason check, `cfg(all(test, …))` blanking in both scanners, and planted
   violations.
 - **0c.** INV-TXN: the clippy entries (including the four `*_tracked` names the live scan forbids), about
   fifteen `#[expect]`s on the delegating `Document` fns and `EditorState` mutators plus the `buffers.rs`
-  replacements, up to 15 test, bench and fuzz allows, and `txn_only_mutation` narrowed to the struct literal.
+  replacements, up to 15 test and bench allows, and `txn_only_mutation` narrowed to the struct literal.
   Size S-M.
 - **0d.** INV-ORIGIN: the required origin in `ChangeMeta`.
-- **1a.** INV-CHILD API: `child::Spec`, `ChildHandle`, `end` and `end_all`, and `reap` moved under
-  `child/`; the six sites move.
+Slice 1 is **gate first, consolidate later**. The gate lands at size S and stops new spawners at once. Each
+later move into `child/` leaves an `#[expect]` unfulfilled, and the build then forces its deletion, so the
+exemption list can only shrink.
+
+- **1a. INV-CHILD gate.**
+  - The `clippy.toml` entries (R3).
+  - `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]` on today's sites:
+    - the six spawn sites;
+    - the five `kill` sites that signal no child;
+    - `reap.rs`'s pid functions;
+    - `child_signals.rs`'s `pre_exec` calls (`:24`, `:46`);
+    - `lsp/process.rs`'s signalling.
+  - The crate-root `cfg_attr(test, …)`.
+  - The integration-test allows.
+  - One canary per banned path (R3).
+
+  Size S. Platform-sensitive only in that macOS clippy must pass: use `cfg_attr(<os>, expect(…))` for
+  OS-specific sites.
+- **1b. Pure move.** `reap.rs`, `child_signals.rs` and `child_env.rs` move into `child/`, with no change in
+  behaviour.
+  - `child_signals.rs` belongs there because its production `pre_exec` calls (`:24`, the signal reset; `:46`,
+    `setsid`) are part of the spawn policy, and `pre_exec` is banned elsewhere.
+  - `child_env.rs` moves too, so the whole policy lives in one module.
+  - The moved `#[expect]`s become one module's.
+- **1c. `Spec` and `ChildHandle`, and the sites move.** `reap`'s pid functions become private to `child/`.
   - `ChildHandle` carries every operation the sites use today through `reap` by pid:
     - `peek`/`exited` (`pty.rs:248`, `:255`, `:684`; `lsp/client.rs:603`);
     - `end_in_background`, with the process-wide `hurry_background` and `finish_background` (`pty.rs:441`,
@@ -544,38 +596,45 @@ Filed after acceptance. The milestone is v0.2.16 unless noted.
     Only the `fork` itself moves to `child::pty`.
   - `LspClient`'s `#[cfg(not(unix))]` branches (`lsp/client.rs:605`, `try_wait`; `:1084-1085`, `kill` and
     `wait`) also go through `ChildHandle`.
-  - `child_signals.rs` moves under `child/`: its production `pre_exec` calls (`:24`, the signal reset; `:46`,
-    `setsid`) are part of the spawn policy, and `pre_exec` is banned elsewhere. `child_env.rs` moves there
-    too, so the whole policy lives in one module.
-  - A signal-safe registry of live process groups in `child/` replaces `lsp/process.rs`'s `LIVE`. Children
-    register by class at spawn. `child::groups::{stop_all, continue_all, hang_up_all}` serve the suspend path
-    (`signals.rs:229` → `stop_all`, then `SIGCONT`) and the watchdog (`signals.rs:179` → `hang_up_all`).
-    They stay as safe as `LIVE` from the watchdog thread:
-    - **Ordering.** A leader leaves the registry, under its lock, before any reap of it. That covers
-      `ChildHandle::end`, `child::end_all`, the background reaper and `end_group`. The signalling side holds
-      the lock across both its check that the leader is still registered and the `kill`, so a pid is never
-      signalled after its reap could have freed it for reuse.
-    - **Contention.** A failed `try_lock` skips the signal, as `LIVE` does today (`lsp/process.rs:66`).
-    - **No allocation** on the signal path.
+  - Moving the sites onto `Spec::spawn(ChildClass)` already gives the clipboard probe and the agent their
+    signal reset and own group, and the probe its bound.
+  - Each site's `#[expect]` from 1a is deleted as it goes unfulfilled.
+
+  Platform-sensitive.
+- **1d. The group registry.** A registry of live process groups in `child/` replaces `lsp/process.rs`'s
+  `LIVE`. It is non-blocking and allocates nothing, but it is **not for use from a signal handler**: `try_lock`
+  is not async-signal-safe, and like `LIVE` it is called from the watchdog thread, not from a handler.
+  - Children register by class at spawn.
+  - `child::groups::{stop_all, continue_all, hang_up_all}` serve the suspend path (`signals.rs:229` →
+    `stop_all`, then `SIGCONT`) and the watchdog (`signals.rs:179` → `hang_up_all`).
+  - **Ordering.** A leader leaves the registry, under its lock, before any reap of it. That covers
+    `ChildHandle::end`, `child::end_all`, the background reaper and `end_group`. The signalling side holds
+    the lock across both its check that the leader is still registered and the `kill`, so a pid is never
+    signalled after its reap could have freed it for reuse.
+  - **Contention.** A failed `try_lock` skips the signal, as `LIVE` does today (`lsp/process.rs:66`).
+  - **No allocation** on the signalling path.
   - **Membership, by class.**
     - `stop_all` and `continue_all` cover the `Workspace` class (language servers) only, as today.
     - `:terminal` jobs and `:!` shells keep running while the editor is suspended, which matches nvim.
       Registering them would be a behaviour change, and this RFC does not make it.
     - `hang_up_all` covers the same class: language servers, as today (#1923). A `:terminal` job is hung up
       by its PTY master closing, and a `:!` shell runs within its command.
-  - The sites move. Moving them onto `Spec::spawn(ChildClass)` already gives the clipboard probe
-  and the agent their signal reset and own group, and the probe its bound. Platform-sensitive.
-- **1b.** INV-CHILD behaviour that the move does not give:
+- **1e.** INV-CHILD behaviour that the moves do not give:
   - the agent's `Drop` escalation: SIGTERM, then SIGKILL, then a bounded reap;
   - stderr by class;
   - LSP's `end_all` moves onto `child::end_all`.
 
   Platform-sensitive.
-- **1c.** INV-TRUST-1: the `Trusted` token. The workspace class takes it, which is a new `ChildClass` shape
+- **1f.** INV-TRUST-1: the `Trusted` token. The workspace class takes it, which is a new `ChildClass` shape
   (D-077's classes are unchanged in meaning).
-- **1d.** INV-CHILD gate: the `clippy.toml` entries, the crate-root `cfg_attr(test, …)`, and the test
-  allows.
-- **2.** INV-REPAINT: `Repaint`, the loop `match`, the lint, and the PTY test. Closes #2446.
+- **2.** INV-REPAINT. It builds on the #2446 fix (local branch `fix/2446-lsp-paint-and-snippets`, commit
+  `a61e1414`, unmerged), which already has `post_render` report `accepted || has_deferred()` and has the
+  loop run another pass. Slice 2 turns that `bool` into `Repaint` and makes all three callers handle it:
+  - the event loop's `match` (`event_loop.rs:245-253`);
+  - `app/session.rs:768`;
+  - `headless.rs:311`, which ignores the value today.
+
+  It also adds the lint and a PTY test with a tight bound.
 - **3.** INV-WAKE: #2288 and #2415 ([Q3](#open-questions)). Platform-sensitive.
 - **4.** INV-CELL, v0.2.17.
 - **5a.** INV-KEY-ROUTE, v0.2.17: move the intercepts out of `keys.rs`, add the decision type, and one
@@ -591,15 +650,19 @@ Later: INV-BYTES, INV-ROWS, INV-FAIL-BOUNDED, INV-TEXT-TERMINATED's assertion, I
 1. **Q1, the default mechanism.** The recommendation is clippy with `#[expect(reason)]` exemptions, and a
    scan only where clippy cannot express the rule. The alternative is the declarative scan everywhere, as the
    first draft proposed: it needs no test allows, but it is path-keyed and regex-based (R3).
-2. **Q2, INV-TEXT-TERMINATED.** The registry says every transaction keeps the final newline. The code and
-   RFC-0024 §4 keep it only in caret-on-char (Vim) views. Recommended: reword the registry to RFC-0024 §4's
-   scope, then assert it for governed transactions.
+2. **Q2, INV-TEXT-TERMINATED.** The registry, and RFC-0024 §1, say every Document's text is empty or ends in
+   `\n`. The code and RFC-0024 §4 keep it only in caret-on-char (Vim) views. Recommended: reword the registry
+   to §4's scope, add an erratum note at RFC-0024 §1 pointing to §4 (slice 0a), then assert it for governed
+   transactions.
 3. **Q3, #2288 in v0.2.16.** It is milestoned v0.2.18. Recommended: move it, because it is a hang in the
    input path.
 4. **Q4, the new IDs.** Separate IDs (recommended: each has its own choke point and gate), or fold INV-WAKE
    into INV-SCHED-1 and INV-KEY-ROUTE into INV-CMD-SEMANTIC.
-5. **Q5, the v0.2.16 scope.** Slices 0a-0d, 1a-1d, 2 and 3, about ten PRs, with 4-6 in v0.2.17. Or a smaller
-   v0.2.16 that stops after slice 2.
+5. **Q5, the v0.2.16 scope.** Recommended, the smaller scope:
+   - v0.2.16: 0a, 0b, 1a (the gate first), 2 and 3, then 1b-1e if there is time;
+   - v0.2.17: 0c, 0d and 1f, with 4-6.
+
+   0c has the weakest ratio: it stops one fix, and the live scan already covers most of it.
 
 ## Changes since review
 
@@ -645,6 +708,25 @@ acting on it.
   - the marker count aligned with the committed study (11, 12 with DEFERRED; the first draft's "13" came
     from an earlier draft of the study);
   - `recs2.json` is no longer cited as evidence.
+
+Double-check review (ACCEPT-WITH-CHANGES, probed on the pinned 1.100.1 toolchain). Each item was checked
+with a probe crate on 1.100.1 or against the code:
+
+- **Inert gates.** Confirmed: a stale path warns only. Canaries are added, and they double as the planted
+  violations.
+- **Group bypass.** Confirmed: `allow(clippy::style)`, `allow(clippy::all)` and `expect(clippy::style)` all
+  bypass the ban. The reason check rejects them and inner module-wide exemptions, and accepts
+  `cfg_attr(<os>, expect)`. Confirmed: a bare `expect` over a Linux-only call is unfulfilled on macOS.
+- **Gate first.** Adopted. Slice 1 is now 1a (gate) → 1b (pure move) → 1c (`Spec`, `ChildHandle`, sites) →
+  1d (group registry) → 1e (behaviour) → 1f (`Trusted`).
+- **Slice 2.** Confirmed the three `post_render` callers, and the #2446 branch's `a61e1414`
+  (`has_deferred`, another pass); slice 2 builds on it.
+- **Q5.** The smaller v0.2.16 is adopted as the recommendation.
+- **Q2.** The RFC-0024 §1 erratum is added.
+- **Windows, fuzz, dupfind.** Noted (R3, the INV-CHILD row).
+- **`vfork`, `clone`.** Added.
+- **Wording.** D-091's revision is updated, the registry is renamed "not for use from a signal handler", and
+  the probe toolchain is recorded.
 
 Round 4 (independent review, READY with nits): slice 1a moves `child_signals.rs` (its `pre_exec` calls)
 and `child_env.rs` under `child/`, states the group registry's ordering and its class membership, and routes

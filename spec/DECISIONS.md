@@ -2352,8 +2352,8 @@ related:
 - Refs: D-058, D-080, D-082, D-086, #1014, #1927, #1936, #1937, #2256, #2329, #2365.
 
 ## D-091 — Reference invariants are enforced at one choke point each, proven the only path by a per-site gate (clippy by default); a correctness gate is not a count gate · open
-- **Context:** #2463, [RFC-0049](../docs/rfc/proposed/RFC-0049-invariant-choke-points.md) (revision 2, after
-  an independent review). A study of all 312 fix commits since 2026-11-01
+- **Context:** #2463, [RFC-0049](../docs/rfc/proposed/RFC-0049-invariant-choke-points.md) (revision 6, after
+  four independent review rounds and a double-check review). A study of all 312 fix commits since 2026-11-01
   (`docs/reviews/2026-12-15-fix-root-causes.md`, added by #2462) traces 108 (35%) to invariants written in
   docs and enforced nowhere in code. Examples: #1045, #1823 → #1864, #1927, and the open #2288 (a lost wake)
   and #2446 (a missed repaint). Checked against `78a8a2d5`:
@@ -2371,7 +2371,11 @@ related:
     - unit tests are exempt by `#![cfg_attr(test, allow(…))]` after the crate-root deny;
     - integration tests that must spawn or mutate directly take a file-level allow.
 
-    A check in `tools/rusekit/arch` requires an INV reason on every such exemption. A source scan
+    A check in `tools/rusekit/arch` requires an INV reason on every such exemption. It also rejects
+    group-level `allow`/`expect` of `clippy::style` and `clippy::all`, which bypass the ban, and module-wide
+    inner exemptions, and it accepts `cfg_attr(<os>, expect(…))`. One canary per banned path (an `#[expect]`
+    over exactly that call) fails the build when a path stops resolving, which clippy otherwise reports only
+    as a warning. Measured on the pinned 1.100.1. A source scan
     (`spec/architecture.yaml`) only for rules clippy cannot express ("no call of X from module Y"); its test
     blanking learns `cfg(all(test, …))`.
   - **Not a D-076 gate.** Yes/no per site; exemptions are attributes on functions with INV reasons and no number to stay under; a
@@ -2379,9 +2383,12 @@ related:
     only a PR that adds a path around the rule. A PR that only moves a sanctioned function passes under
     clippy.
   - **Order, by fixes the choke point would have stopped and open defects:**
-    1. `INV-CHILD`: `child::Spec`, which never exposes its `Command`, and `ChildHandle`, which never exposes
+    1. `INV-CHILD`, gate first: the clippy ban with `#[expect]`s on today's sites lands at size S, and each
+       consolidation step deletes the expects it makes unfulfilled. Then `child::Spec`, which never exposes its
+       `Command`, and `ChildHandle`, which never exposes
        its `Child`; `ChildHandle::end` / `child::end_all` through `reap`, whose pid functions are private to
-       `child/`; a signal-safe group registry in `child/` for suspend and the watchdog; clippy also bans
+       `child/`; a non-blocking, non-allocating group registry in `child/` for suspend and the watchdog (not for use
+       from a signal handler); clippy also bans
        `libc::kill`, with named `#[expect]`s outside `child/` only for self-signals, the own-group stop and the
        journal-owner liveness probe; stdio by class; a `Trusted` token for workspace children. 11 fixes (6 without the teardown
        half).
@@ -2409,6 +2416,7 @@ related:
   - Q2: INV-TEXT-TERMINATED reworded to RFC-0024 §4's caret-on-char scope.
   - Q3: move #2288 to v0.2.16.
   - Q4: the new IDs.
-  - Q5: the v0.2.16 scope.
+  - Q5: the v0.2.16 scope; recommended small: 0a, 0b, the INV-CHILD gate first, repaint and wake, then the
+    child consolidation if there is time.
 - Refs: D-022, D-041, D-065, D-076, D-077, D-079, D-080, D-081, D-089, #891, #983, #1045, #1927, #2204, #2288,
   #2415, #2446, #2462, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.
