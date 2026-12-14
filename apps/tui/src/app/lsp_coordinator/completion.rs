@@ -748,7 +748,7 @@ impl LspCoordinator {
         let invoked = lsp::protocol::Trigger::Invoked;
         self.request_completion(ws, files, snapshot, revision, invoked);
         if self.completion_req.is_some() {
-            status.echo("completing…");
+            self.echo_progress("completing…".to_string(), status);
         }
         true
     }

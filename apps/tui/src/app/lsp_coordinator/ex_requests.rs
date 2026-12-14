@@ -87,7 +87,7 @@ impl LspCoordinator {
             _ => unreachable!("guarded by the matches! above"),
         };
         if self.send_or_report(key_s, method, params, kind, ws.focused_buffer(), status) {
-            status.echo(progress);
+            self.echo_progress(progress, status);
         }
         true
     }

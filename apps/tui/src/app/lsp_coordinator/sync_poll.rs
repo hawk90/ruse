@@ -68,6 +68,18 @@ impl Drained {
     }
 }
 
+/// How long past its deadline a request of a server whose ingest lane never empties waits before it is
+/// expired anyway (#2362): its reply may be queued there, but a flood that keeps the lane full this long
+/// must not hold the timeout off for ever.
+pub(super) const LANE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether something due at `deadline` has expired at `now`, its server's ingest lane holding messages or
+/// not (`queued`): at the deadline when the lane is empty, else only [`LANE_GRACE`] after it. The one rule
+/// for a pending request and a command's edit window (#2249, #2362).
+fn expired(deadline: Option<Instant>, now: Instant, queued: bool) -> bool {
+    deadline.is_some_and(|d| d <= now && (!queued || d + LANE_GRACE <= now))
+}
+
 /// One pass's LSP state between its phases: the pass's clock, the focused buffer, the path its diagnostics
 /// match, and what the ingest stashed.
 pub(crate) struct LspPass {
@@ -229,13 +241,18 @@ impl LspCoordinator {
         self.fail_requests(key, reason, status);
     }
 
-    /// Retire every request whose deadline ([`LspKind::deadline`]) is not after `now`, unanswered (#2010):
-    /// its pending entry goes, its task is cancelled (reason `deadline`), and the user is told the command
-    /// timed out (code `lsp.request_timeout`, D-082), oldest first. From then on a server
-    /// `workspace/applyEdit` no longer answers it and is declined, and a late reply finds no pending entry
-    /// and is dropped. The server is sent `$/cancelRequest` (RFC-0038 slice 4, #1021), as nvim's
-    /// `request_sync` cancels on its timeout. `now` is the caller's, so a test drives the deadline without
-    /// waiting.
+    /// Retire every request whose deadline ([`LspKind::deadline`]) is not after `now`, unanswered (#2010,
+    /// #2362): its pending entry goes, its task is cancelled (reason `deadline`), and the server is sent
+    /// `$/cancelRequest` (RFC-0038 slice 4, #1021), as nvim's `request_sync` cancels on its timeout. A late
+    /// reply then finds no pending entry and is dropped. `now` is the caller's, so a test drives the
+    /// deadline without waiting. The user is told, with code `lsp.request_timeout` (D-082):
+    ///
+    /// - A command, always, as an error: from then on a server `workspace/applyEdit` no longer answers it
+    ///   and is declined.
+    /// - Another request the user made, as a warning `{label} timed out: no reply from {server} in {n} s`,
+    ///   once per hung server: the newest of a server's due requests is shown, and none of its later ones
+    ///   until it replies to anything ([`LspCoordinator::hung`]). The others are logged only.
+    /// - Completion and its resolves: never (logged only), as an error reply of theirs is not shown.
     ///
     /// A request of a server whose ingest lane still holds messages is not retired yet: its reply, or the
     /// edit it caused, may be queued there, having arrived in time but not been read (the shared ingest
@@ -256,27 +273,77 @@ impl LspCoordinator {
             .keys()
             .map(|(k, _)| (k.clone(), queued(k)))
             .collect();
+        // A command's window and its pending entry expire by the same rule, so the user is never told a
+        // later edit is declined while its window still takes one.
         self.solicits.retain(|(k, _), s| {
-            let done = s.replied && !s.edited || s.deadline.is_some_and(|d| d <= now);
-            !done || lanes[k]
+            let answered = s.replied && !s.edited && !lanes[k];
+            !answered && !expired(s.deadline, now, lanes[k])
         });
         let mut due: Vec<(u64, String, i64, LspKind)> = self
             .pending
             .iter()
-            .filter(|((k, _), p)| p.deadline.is_some_and(|d| d <= now) && !queued(k))
+            .filter(|((k, _), p)| expired(p.deadline, now, queued(k)))
             .map(|((k, rid), p)| (p.seq, k.clone(), *rid, p.kind))
             .collect();
         due.sort_unstable_by_key(|(seq, ..)| *seq);
+        // Per server, the newest due request the user made (other than a command): the one shown.
+        let mut shown: HashMap<String, i64> = HashMap::new();
+        for (_, key, rid, kind) in &due {
+            if kind.label().is_some() && !matches!(kind, LspKind::ExecuteCommand) {
+                shown.insert(key.clone(), *rid);
+            }
+        }
         for (_, key, rid, kind) in due {
             self.cancel(&key, rid, "deadline");
             let secs = kind.deadline().map_or(0, |d| d.as_secs());
+            if matches!(kind, LspKind::ExecuteCommand) {
+                status.give(Msg::coded(
+                    Kind::Error,
+                    format!(
+                        "command timed out: no reply from {key} in {secs} s; a later edit from it is declined"
+                    ),
+                    crate::codes::LSP_REQUEST_TIMEOUT,
+                ));
+                continue;
+            }
+            let Some(label) = kind.label().filter(|_| shown.get(&key) == Some(&rid)) else {
+                self.clear_progress(&key, rid, status);
+                continue;
+            };
+            if !self.hung.insert(key.clone()) {
+                self.clear_progress(&key, rid, status);
+                continue;
+            }
             status.give(Msg::coded(
-                Kind::Error,
-                format!(
-                    "command timed out: no reply from {key} in {secs} s; a later edit from it is declined"
-                ),
+                Kind::Warning,
+                format!("{label} timed out: no reply from {key} in {secs} s"),
                 crate::codes::LSP_REQUEST_TIMEOUT,
             ));
+        }
+    }
+
+    /// Show `text` as the progress of the request just sent (`formatting…`, `completing…`), remembered with
+    /// the line's serial so that a timeout which shows nothing can take it off the line (#2362).
+    pub(super) fn echo_progress(&mut self, text: String, status: &mut Status) {
+        status.echo(text);
+        let newest = self
+            .pending
+            .iter()
+            .max_by_key(|(_, p)| p.seq)
+            .map(|(k, _)| k.clone());
+        self.progress = newest.map(|k| (k, status.serial()));
+    }
+
+    /// Request `rid` to server `key` timed out with nothing shown: the line is cleared if it still shows
+    /// that request's progress echo, so `renaming → x…` does not stay there with no answer coming.
+    fn clear_progress(&mut self, key: &str, rid: i64, status: &mut Status) {
+        let ours = self
+            .progress
+            .as_ref()
+            .is_some_and(|((k, r), serial)| k == key && *r == rid && *serial == status.serial());
+        if ours {
+            status.clear();
+            self.progress = None;
         }
     }
 
@@ -382,6 +449,9 @@ impl LspCoordinator {
             .collect();
         for key in &became {
             self.note_ready(key, pass.now);
+            // A timeout shown while it started (a request held before `initialize`) does not hide the
+            // first one of the server at work (#2362).
+            self.hung.remove(key);
         }
         if doc.kind() == ruse_core::BufferKind::Normal && doc.id() == pass.id {
             let ready = self

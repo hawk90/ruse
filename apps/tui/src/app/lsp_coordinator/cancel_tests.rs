@@ -174,7 +174,9 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
         doc,
     );
     assert_eq!(command, Some(9));
-    let deadline = c.pending[&(KEY.to_string(), 9)].deadline.unwrap();
+    // Brought forward, so the earlier requests' own deadlines (#2362) are not yet due.
+    let deadline = Instant::now();
+    c.pending.get_mut(&(KEY.to_string(), 9)).unwrap().deadline = Some(deadline);
     c.expire(deadline, &mut status);
     assert!(
         status.text().contains("command timed out"),
