@@ -1,9 +1,10 @@
 //! Lists duplicate logic in library code, for the milestone hygiene audit (RFC-0047, D-089, #2400).
 //!
 //! Vendored from revue (<https://github.com/hawk90/revue>, MIT), `tools/dupfind` at commit
-//! d5f13f7af8aade2a7d519e9c6dffa9dac4073a48 (revue #1833, #1883). Changes from that copy: the crate name,
-//! this header, files marked `@generated` near their top are skipped, and `--paths FILE` keeps only the
-//! candidates that touch a listed file.
+//! d5f13f7af8aade2a7d519e9c6dffa9dac4073a48 (revue #1833, #1883), "Copyright (c) 2024 hawk", MIT License (the
+//! full text in `LICENSE` beside `Cargo.toml`). Changes from that copy: the crate name, this header, files
+//! marked `@generated` in their leading comments are skipped, and `--paths FILE` keeps only the candidates
+//! that touch a listed file and reports listed paths that match no scanned file.
 //!
 //! Every function body is parsed with `syn` and turned into a token list in
 //! which identifiers and literals are each one token, and keywords and
@@ -19,13 +20,15 @@
 //! Bodies with no `let`, `if`, loop, `?` or method call are tagged `data`
 //! (tables, presets, `match` arms to literals); the rest are `logic`.
 //!
-//! Generated files (`@generated` in their first 600 bytes) are left out: their
-//! tables repeat by construction and are fixed in the generator, not here.
+//! Generated files (`@generated` in a `//` or `//!` line of the leading comment
+//! block) are left out: their tables repeat by construction and are fixed in
+//! the generator, not here.
 //!
 //! `--paths FILE` reads one repository-relative path per line (the audit's
 //! scope) and prints only the groups and pairs with at least one copy in a
 //! listed file. Every function is still compared, so a copy outside the scope
-//! of a function inside it is found.
+//! of a function inside it is found. Listed paths that match no scanned file
+//! are reported on stderr: a typo would otherwise silently drop candidates.
 //!
 //! ```text
 //! cargo run --release --manifest-path tools/dupfind/Cargo.toml -- crates/core/src apps/tui/src
@@ -216,6 +219,20 @@ impl Scope {
         Scope(Some(files))
     }
 
+    /// The listed files that are not among the scanned ones, sorted.
+    fn unmatched(&self, scanned: &HashSet<String>) -> Vec<&str> {
+        let mut missing: Vec<&str> = match &self.0 {
+            None => Vec::new(),
+            Some(set) => set
+                .iter()
+                .filter(|f| !scanned.contains(*f))
+                .map(String::as_str)
+                .collect(),
+        };
+        missing.sort_unstable();
+        missing
+    }
+
     /// Whether a candidate with copies in these files is printed.
     fn touches<'a>(&self, mut files: impl Iterator<Item = &'a str>) -> bool {
         match &self.0 {
@@ -230,12 +247,14 @@ fn relative(path: &str) -> &str {
     path.strip_prefix("./").unwrap_or(path)
 }
 
-/// Whether the file says it is generated near its top (ruse's generators write
-/// `@generated` in the first comment lines).
+/// Whether the file's leading comment block (`//` or `//!` lines before the
+/// first other line) says `@generated`, as ruse's generators write it.
 fn is_generated(source: &str) -> bool {
-    let head = &source.as_bytes()[..source.len().min(600)];
-    head.windows(b"@generated".len())
-        .any(|w| w == b"@generated")
+    source
+        .lines()
+        .map(str::trim_start)
+        .take_while(|l| l.is_empty() || l.starts_with("//"))
+        .any(|l| l.starts_with("//") && l.contains("@generated"))
 }
 
 struct Options {
@@ -279,8 +298,9 @@ fn options() -> Options {
     o
 }
 
-fn collect(roots: &[String]) -> Vec<Func> {
-    let mut funcs = Vec::new();
+/// The functions of every scanned file, and the scanned files.
+fn collect(roots: &[String]) -> (Vec<Func>, HashSet<String>) {
+    let (mut funcs, mut files) = (Vec::new(), HashSet::new());
     for root in roots {
         for entry in walkdir::WalkDir::new(root).sort_by_file_name() {
             let entry = entry.expect("a readable directory");
@@ -297,6 +317,7 @@ fn collect(roots: &[String]) -> Vec<Func> {
                 continue;
             }
             let file = syn::parse_file(&source).unwrap_or_else(|e| panic!("{path}: {e}"));
+            files.insert(path.clone());
             Collect {
                 file: &path,
                 funcs: &mut funcs,
@@ -305,7 +326,7 @@ fn collect(roots: &[String]) -> Vec<Func> {
             .visit_file(&file);
         }
     }
-    funcs
+    (funcs, files)
 }
 
 /// Groups of functions with the same token list. Returns the pairs they cover.
@@ -471,8 +492,20 @@ fn blocks(funcs: &[Func], min: usize, skip: &HashSet<(usize, usize)>, scope: &Sc
 
 fn main() {
     let o = options();
-    let funcs = collect(&o.roots);
+    let (funcs, files) = collect(&o.roots);
     eprintln!("{} functions", funcs.len());
+    if let Some(set) = &o.scope.0 {
+        // A path that matches no scanned file filters out everything it was meant to keep
+        let missing = o.scope.unmatched(&files);
+        eprintln!(
+            "--paths: {} of {} entries matched a scanned file",
+            set.len() - missing.len(),
+            set.len()
+        );
+        for f in missing {
+            eprintln!("  no scanned file: {f}");
+        }
+    }
     let same = whole(&funcs, o.whole, &o.scope);
     near(&funcs, o.near_tokens, o.near, &same, &o.scope);
     blocks(&funcs, o.block, &same, &o.scope);
@@ -485,11 +518,23 @@ mod tests {
     #[test]
     fn generated_marker_counts_only_near_the_top() {
         assert!(is_generated("// @generated by tools/x.py\nfn f() {}\n"));
+        assert!(is_generated(
+            "//! A table (RFC-0033). @generated by\n//! gen.py\n\nuse x;\n"
+        ));
         assert!(!is_generated("fn f() {}\n"));
-        let late = format!("{}// @generated\n", "/".repeat(600));
-        assert!(!is_generated(&late));
-        // A multi-byte character across the 600-byte cut does not panic
-        assert!(!is_generated(&"é".repeat(400)));
+        // Prose or a string after the leading comments is not the marker
+        assert!(!is_generated("//! Docs.\nfn f() {}\n// @generated\n"));
+        assert!(!is_generated("const M: &str = \"@generated\";\n"));
+    }
+
+    #[test]
+    fn unmatched_lists_the_paths_no_scanned_file_has() {
+        let scope = Scope::parse("apps/tui/src/a.rs\n./crates/core/src/gone.rs\nb.rs\n");
+        let scanned: HashSet<String> = ["apps/tui/src/a.rs", "b.rs", "c.rs"]
+            .map(String::from)
+            .into();
+        assert_eq!(scope.unmatched(&scanned), ["crates/core/src/gone.rs"]);
+        assert!(Scope(None).unmatched(&scanned).is_empty());
     }
 
     #[test]

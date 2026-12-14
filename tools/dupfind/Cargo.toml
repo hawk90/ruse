@@ -1,8 +1,9 @@
 # dupfind: lists duplicate logic by comparing normalized syntax trees (RFC-0047 R6, D-089, #2400).
-# Vendored from revue (https://github.com/hawk90/revue, MIT), path tools/dupfind, commit
-# d5f13f7af8aade2a7d519e9c6dffa9dac4073a48 (revue #1883). Changes from that copy: the crate name, the doc
-# header, the `@generated` skip and the `--paths FILE` filter. Dependencies: DEP-DUPFIND in
-# spec/dependencies.yaml (tooling, tier 0); never linked into `ruse` or `ruse-core`.
+# Vendored from revue (https://github.com/hawk90/revue), path tools/dupfind, commit
+# d5f13f7af8aade2a7d519e9c6dffa9dac4073a48 (revue #1883); Copyright (c) 2024 hawk, MIT License (LICENSE here).
+# Changes from that copy: the crate name, the doc header, the `@generated` skip and the `--paths FILE` filter.
+# Dependencies: DEP-DUPFIND in spec/dependencies.yaml (tooling, tier 0); never linked into `ruse` or
+# `ruse-core`.
 [package]
 name = "ruse-dupfind"
 version = "0.0.0"
@@ -16,7 +17,7 @@ name = "dupfind"
 path = "src/main.rs"
 
 # A crate of its own with its own lock file, not in ruse's workspace (the root `exclude`s it, as it does
-# fuzz/): syn's `full` and `visit` features never enter the editor's dependency graph.
+# fuzz/): it adds none of its features (syn's `full` and `visit`) to the editor's dependency graph.
 [workspace]
 
 [dependencies]
