@@ -213,7 +213,7 @@ exit 0
 
     def test_lint_and_toolchain_config_runs_them(self):
         for f in ("clippy.toml", "rustfmt.toml", "rust-toolchain.toml", "fuzz/Cargo.toml",
-                  "apps/tui/src/main.rs"):
+                  "apps/tui/src/main.rs", "tools/dupfind/src/main.rs"):
             self.assertEqual(self._detect(f)["rust"], "1", f)
 
 
