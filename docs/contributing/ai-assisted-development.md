@@ -68,7 +68,7 @@ Include this block in every PR. Pick one disclosure line and fill the fields if 
 A study of every `fix` commit from 2026-11-01 to 2026-12-14
 ([../reviews/2026-12-15-fix-root-causes.md](../reviews/2026-12-15-fix-root-causes.md), #2462) found two
 causes that come from how agents work, beside the design cause (invariants written in docs but enforced
-nowhere):
+nowhere). The living catalog of these failure modes is [ai-failure-modes.md](ai-failure-modes.md):
 
 - **Fixes scoped to the reproducer.** The next fix in a burst corrects the previous one, and the general
   rule surfaces only in a later PR of the chain (#1864: "every child … not only the PTY"). About 15% of

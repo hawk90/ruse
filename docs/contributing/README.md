@@ -13,6 +13,7 @@ status: draft
 related:
   - change-paths.md
   - ai-assisted-development.md
+  - ai-failure-modes.md
   - quickstart.md
   - size-guidance.md
   - module-layout.md
@@ -110,6 +111,7 @@ ruse keeps **one fact in one home**:
 
 - [change-paths.md](change-paths.md) — the one-minute "which process is my change" guide.
 - [ai-assisted-development.md](ai-assisted-development.md) — the tool-agnostic AI policy.
+- [ai-failure-modes.md](ai-failure-modes.md) — known failure modes of AI-driven development, with evidence and countermeasures.
 - [quickstart.md](quickstart.md) — clone → first PR.
 - [size-guidance.md](size-guidance.md) — function and file size targets: guidance and refactor triggers, not a merge gate.
 - [module-layout.md](module-layout.md) — `x.rs` + `x/` module layout, where unit and integration tests live, test-file naming.
