@@ -204,6 +204,8 @@ pub struct ErrorReport {
 }
 ```
 
+<!-- design-code-ack: ErrorReport — design ahead of code: the shipped TUI `ErrorReport` (`app/messages.rs`, #2326) is RFC-0041's shape, its links (each a coded `Msg`: code, kind as the severity, text as the message), cause first; the log-only context and a recovery policy are not built, as every failure it carries yet is logged by its owner's event with those fields. -->
+
 ### 2.1 Error codes are part of the ecosystem API
 
 The scheme is D-082 ([RFC-0041](../rfc/accepted/RFC-0041-error-codes-and-reports.md)): every `Error` or
