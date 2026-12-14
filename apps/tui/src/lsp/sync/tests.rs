@@ -280,6 +280,27 @@ fn raw_span_takes_an_invalid_byte_as_a_unit_of_its_own() {
 }
 
 #[test]
+fn raw_span_widens_where_only_one_text_is_mid_character() {
+    // At the start: only `new` (or only `old`) has a continuation byte at the first difference.
+    assert_eq!(raw(b"a\xC3A", "aé".as_bytes()), Some((1, 3, 3)));
+    assert_eq!(raw("aé".as_bytes(), b"a\xC3A"), Some((1, 3, 3)));
+    // At the end: only `new` (or only `old`) is mid-character after the last difference.
+    assert_eq!(raw(b"A\xA9", "é".as_bytes()), Some((0, 2, 2)));
+    assert_eq!(raw("é".as_bytes(), b"A\xA9"), Some((0, 2, 2)));
+}
+
+#[test]
+fn raw_span_takes_stray_continuation_bytes_before_the_start_as_units() {
+    assert_eq!(raw(b"\x80\x81", b"\x80\x82"), Some((1, 2, 2)));
+}
+
+#[test]
+fn raw_span_suffix_never_overlaps_the_prefix() {
+    assert_eq!(raw(b"aa", b"aaa"), Some((2, 2, 3)));
+    assert_eq!(raw(b"aaa", b"aa"), Some((2, 3, 2)));
+}
+
+#[test]
 fn raw_span_keeps_no_line_rules() {
     // `span` never splits a `\r\n` (Decision 4b); `raw_span` stops at the bytes that differ.
     let (old, new) = (b"a\r\nb".as_slice(), b"a\rb".as_slice());
