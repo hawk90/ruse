@@ -148,8 +148,9 @@ impl LspCoordinator {
     }
 
     /// `didOpen` document `id` (its file `bf`, its text `doc`) to kind `key`'s client as language `lang`,
-    /// recording what was sent for that client instance (RFC-0044). The URI the server knows it by;
-    /// `None` when there is no client that answers.
+    /// recording what was sent for that client instance (RFC-0044), or, when another buffer holds the URI
+    /// open to it, join that copy (#2323). The URI the server knows it by; `None` when there is no client
+    /// that answers.
     pub(in crate::app::lsp_coordinator) fn open_doc(
         &mut self,
         ws: &Workspace,
@@ -159,11 +160,32 @@ impl LspCoordinator {
         bf: &crate::app::dispatch::BufferFile,
         doc: &DocumentSnapshot,
     ) -> Option<String> {
-        let client = self.lsp.get_mut(key).filter(|c| c.answers())?;
+        let gen = self.lsp.get(key).filter(|c| c.answers())?.generation();
         // The server sees the file's view: without `'endofline'` the buffer's final newline is not part of
         // it (nvim's `_buf_get_full_text`, RFC-0024 §3).
         let eol = bf.fmt.final_newline;
         let uri = doc_uri(&bf.path);
+        let saves = ws.document(id).map_or(0, ruse_core::Document::saves);
+        // #2323: another buffer already holds this URI open to the client (two spellings of a file that did
+        // not exist yet): the server keeps one copy, so this buffer joins it with no `didOpen` and sends
+        // its text as the URI's next change.
+        let mut shared = false;
+        for (other, d) in &mut self.lsp_docs {
+            if *other != id && d.server == key && d.client_gen == gen && d.uri == uri {
+                d.shared = true;
+                shared = true;
+            }
+        }
+        if shared {
+            let mut entry = LspDoc::new(uri.clone(), doc.revision(), eol, key, gen, saves, None);
+            entry.path.clone_from(&bf.path);
+            entry.shared = true;
+            entry.displaced = true;
+            self.lsp_docs.insert(id, entry);
+            self.sync_doc(id, doc, eol);
+            return Some(uri);
+        }
+        let client = self.lsp.get_mut(key)?;
         let cr = CrFlag::unknown();
         #[cfg(test)]
         {
@@ -178,16 +200,7 @@ impl LspCoordinator {
                 ranged_since_full: 0,
                 opened: true,
             });
-        let saves = ws.document(id).map_or(0, ruse_core::Document::saves);
-        let mut entry = LspDoc::new(
-            uri.clone(),
-            doc.revision(),
-            eol,
-            key,
-            client.generation(),
-            saves,
-            sent,
-        );
+        let mut entry = LspDoc::new(uri.clone(), doc.revision(), eol, key, gen, saves, sent);
         entry.path.clone_from(&bf.path);
         self.lsp_docs.insert(id, entry);
         Some(uri)
@@ -302,7 +315,66 @@ impl LspCoordinator {
 /// The URI a server knows the file at `path` by: its canonical path's (#2313), or the path's own when it
 /// cannot be resolved.
 fn doc_uri(path: &Path) -> String {
+    // A file that does not exist yet cannot be canonicalized: a relative path is made absolute against the
+    // working directory, or `./x.rs` would become `file://./x.rs`, `.` its authority (#2323), and its
+    // nearest existing directory is canonicalized, the missing rest joined on, so the URI takes the form
+    // `rootUri` does (#2313: a symbolically linked working directory, macOS's `/tmp`).
     std::fs::canonicalize(path)
-        .map(|p| lsp::path_to_uri(&p))
-        .unwrap_or_else(|_| lsp::path_to_uri(path))
+        .or_else(|_| std::path::absolute(path).map(|abs| canonical_ancestor(&abs)))
+        .map_or_else(|_| lsp::path_to_uri(path), |p| lsp::path_to_uri(&p))
+}
+
+/// The absolute `path` with its nearest existing ancestor canonicalized and the missing rest joined on;
+/// `path` itself when no ancestor resolves.
+fn canonical_ancestor(path: &Path) -> std::path::PathBuf {
+    path.ancestors()
+        .skip(1)
+        .find_map(|dir| {
+            let canon = std::fs::canonicalize(dir).ok()?;
+            Some(canon.join(path.strip_prefix(dir).ok()?))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2323: a relative path to a file that does not exist yet is made absolute against the working
+    /// directory, not sent as `file://./x.rs` (whose authority would be `.`).
+    #[test]
+    fn a_relative_missing_path_gets_an_absolute_uri() {
+        let name = "ruse-2323-never-created.rs";
+        let cwd = std::env::current_dir().expect("a working directory");
+        assert!(!cwd.join(name).exists());
+        let cwd = std::fs::canonicalize(cwd).expect("a canonical working directory");
+        let want = lsp::path_to_uri(&cwd.join(name));
+        for path in [format!("./{name}"), name.to_string()] {
+            let uri = doc_uri(Path::new(&path));
+            assert_eq!(uri, want, "{path}");
+            assert_eq!(lsp::uri_to_path(&uri), Some(cwd.join(name)), "{path}");
+        }
+    }
+
+    /// #2323 (review): a missing file in a directory reached through a symbolic link, or in a missing
+    /// directory under one, gets the URI of the canonical directory, the form `rootUri` takes (#2313).
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_file_takes_its_canonical_directory() {
+        let dir = crate::TestDir::new("lsp-2323-link");
+        let real = dir.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let canon = std::fs::canonicalize(&real).unwrap();
+        assert_eq!(
+            doc_uri(&link.join("new.rs")),
+            lsp::path_to_uri(&canon.join("new.rs"))
+        );
+        // A missing directory under the link: the nearest existing one is canonicalized.
+        assert_eq!(
+            doc_uri(&link.join("sub/deeper/new.rs")),
+            lsp::path_to_uri(&canon.join("sub/deeper/new.rs"))
+        );
+    }
 }

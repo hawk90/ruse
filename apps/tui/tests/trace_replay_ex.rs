@@ -7,7 +7,7 @@
 
 use proptest::prelude::*;
 use ruse_core::Trace;
-use ruse_tui::headless::Headless;
+use ruse_tui::headless::{Headless, Profile};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -490,5 +490,24 @@ proptest! {
             trace.to_text()
         );
         prop_assert_eq!(st.cursor().0, h.cursor(), "keys {:?}\n{}", keys, trace.to_text());
+    }
+}
+
+/// #2350: two language-server edit batches with no key between them are two undo steps, in both profiles,
+/// as nvim 0.13 makes each reply's edit an undo block of its own; a replay of the trace undoes the same way.
+#[test]
+fn two_lsp_batches_with_no_key_between_undo_one_at_a_time() {
+    for profile in [Profile::Vim, Profile::Emacs] {
+        let mut h = Headless::new(profile, "abc\n");
+        assert!(h.lsp_edits(&[(0, 0, "X")]));
+        assert!(h.lsp_edits(&[(0, 0, "Y")]));
+        assert_eq!(h.text(), "YXabc\n");
+        h.keys(if profile == Profile::Vim {
+            "u"
+        } else {
+            "<C-x>u"
+        });
+        assert_eq!(h.text(), "Xabc\n", "{profile:?}: one undo step per batch");
+        assert_replays("abc\n", "two lsp batches", &h, &h.trace().to_text());
     }
 }

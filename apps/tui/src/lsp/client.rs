@@ -53,9 +53,10 @@ pub struct LspClient {
     next_id: i64,
     init_id: i64,
     ready: bool,
-    /// Notifications (didOpen/didChange) issued before `initialized` — flushed once the server is ready. A
-    /// held full `didChange` takes a later change for the same document in place (#1930), so a server that
-    /// never answers `initialize` holds at most one copy of each document here.
+    /// Notifications (didOpen/didChange) and requests issued before `initialized` — flushed in order once
+    /// the server is ready. A held full `didChange` takes a later change for the same document in place
+    /// (#1930) unless a request is held after it (#2366), so a server that never answers `initialize`
+    /// holds at most one copy of each document here per request held.
     pending: Vec<Held>,
     /// This client instance among every client started this session (RFC-0044 5b): a document's last-sent
     /// text belongs to one instance, and a new one starts with `didOpen`.
@@ -83,13 +84,17 @@ pub struct LspClient {
     stopped: bool,
 }
 
-/// A notification held until `initialize` is answered: a deferred text (a `didOpen` or a full `didChange`),
-/// or a folder add (RFC-0045 R1), sent ahead of the `didOpen` it precedes once the server's folder support
-/// is known, and dropped if it has none. Its own variant keeps [`LspClient::did_close`] from dropping it.
-/// A folder add carries whether it absorbs the folders below it ([`LspClient::add_folder`]).
+/// A message held until `initialize` is answered: a deferred text (a `didOpen` or a full `didChange`), a
+/// folder add (RFC-0045 R1), sent ahead of the `didOpen` it precedes once the server's folder support is
+/// known, and dropped if it has none, or a request (#2366: the protocol allows none before the
+/// `initialize` result). Their own variants keep [`LspClient::did_close`] from dropping them. A folder add
+/// carries whether it absorbs the folders below it ([`LspClient::add_folder`]).
 enum Held {
     Text(Deferred),
     Folder(Folder, bool),
+    /// A request and its id: answered against the texts held before it, so a later change never takes a
+    /// held text before it in place.
+    Request(i64, Value),
 }
 
 /// The next client generation (RFC-0044 5b).
@@ -234,14 +239,23 @@ impl LspClient {
     }
 
     /// Send a request, returning its id (correlate the reply via [`Polled::responses`]); `None` when it
-    /// was not sent, so no reply will come (#2248): the client is degraded or the server has ended.
+    /// was not sent, so no reply will come (#2248): the client is degraded or the server has ended. Before
+    /// `initialize` is answered it is held, behind the notifications held before it, and sent once it is
+    /// (#2366).
     pub fn request(&mut self, method: &str, params: Opaque) -> Option<i64> {
         let params = params.0;
         let id = self.next_id;
         self.next_id += 1;
-        let sent = !self.ended()
-            && self.send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
-        sent.then_some(id)
+        let msg = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
+        if self.ended() || self.degraded {
+            return None;
+        }
+        // #2366: no request but `initialize` itself before it is answered; it goes, in order, once it is.
+        if !self.ready && id != self.init_id {
+            self.pending.push(Held::Request(id, msg));
+            return Some(id);
+        }
+        self.send(&msg).then_some(id)
     }
 
     /// Tell the server request `id` is no longer wanted (`$/cancelRequest`, RFC-0038 slice 4, #1021). The
@@ -249,6 +263,16 @@ impl LspClient {
     /// the request, so the reply is dropped unseen. Nothing goes to a server that has ended or a degraded
     /// client.
     pub fn cancel_request(&mut self, id: i64) {
+        // A request still held was never sent: it goes, and nothing is said (#2366).
+        if !self.ready {
+            let before = self.pending.len();
+            self.pending
+                .retain(|h| !matches!(h, Held::Request(held, _) if *held == id));
+            if self.pending.len() != before {
+                self.merge_held_changes();
+            }
+            return;
+        }
         if !self.ended() {
             self.send(&json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":id}}));
         }
@@ -349,6 +373,13 @@ impl LspClient {
         self.degraded = true;
     }
 
+    /// Take the server as past `initialize` without its reply (a test's server that answers nothing), so
+    /// requests go at once rather than being held (#2366). Nothing is sent.
+    #[cfg(test)]
+    pub(crate) fn assume_ready(&mut self) {
+        self.ready = true;
+    }
+
     /// The server's pid (a test kills it).
     #[cfg(all(test, unix))]
     pub(crate) fn pid(&self) -> u32 {
@@ -445,7 +476,7 @@ impl LspClient {
         if !self.ready {
             self.pending.retain(|h| match h {
                 Held::Text(d) => d.uri != uri,
-                Held::Folder(..) => true,
+                Held::Folder(..) | Held::Request(..) => true,
             });
             return;
         }
@@ -479,7 +510,13 @@ impl LspClient {
             }
         };
         if !self.ready {
-            let held = self.pending.iter_mut().find_map(|h| match h {
+            // Only a change held after the last held request is taken in place (#2366).
+            let from = self
+                .pending
+                .iter()
+                .rposition(|h| matches!(h, Held::Request(..)))
+                .map_or(0, |i| i + 1);
+            let held = self.pending[from..].iter_mut().rev().find_map(|h| match h {
                 Held::Text(d) if d.uri == uri && d.language.is_none() => Some(d),
                 _ => None,
             });
@@ -519,6 +556,31 @@ impl LspClient {
             Offer::Full { .. } => {}
         }
         offer
+    }
+
+    /// A held request went (cancelled): the held changes it kept apart may now share a segment. Only the
+    /// last held change of a document in each run between requests is kept, so a later change takes the
+    /// newest text in place and the texts held stay in version order (#2366). A `didOpen` is never
+    /// dropped: it is not a change.
+    fn merge_held_changes(&mut self) {
+        let mut seen: Vec<String> = Vec::new();
+        let mut keep = vec![true; self.pending.len()];
+        for (i, h) in self.pending.iter().enumerate().rev() {
+            match h {
+                Held::Request(..) => seen.clear(),
+                Held::Text(d) if d.language.is_none() => {
+                    if seen.contains(&d.uri) {
+                        keep[i] = false;
+                    } else {
+                        seen.push(d.uri.clone());
+                    }
+                }
+                Held::Text(d) => seen.retain(|u| *u != d.uri),
+                Held::Folder(..) => {}
+            }
+        }
+        let mut keep = keep.into_iter();
+        self.pending.retain(|_| keep.next().unwrap_or(true));
     }
 
     /// Drain every incoming message ([`LspClient::check_exit`], then [`LspClient::take_one`] until the lane
@@ -720,6 +782,9 @@ impl LspClient {
                         .writer
                         .change(&d.uri, d.version, None, d.snap, d.eol, d.cr);
                     self.refused(sent);
+                }
+                Held::Request(_, msg) => {
+                    self.send(&msg);
                 }
             }
         }
@@ -1567,7 +1632,7 @@ mod tests {
             .iter()
             .filter_map(|h| match h {
                 Held::Text(d) => Some(d),
-                Held::Folder(..) => None,
+                Held::Folder(..) | Held::Request(..) => None,
             })
             .map(|d| {
                 let method = if d.language.is_some() {
@@ -1585,6 +1650,89 @@ mod tests {
                 ("textDocument/didOpen", 1),
                 ("textDocument/didChange", 101),
                 ("textDocument/didChange", 101),
+            ]
+        );
+    }
+
+    /// #2366: before `initialize` is answered a request is held, in order: a change after it never takes
+    /// a change held before it in place, and a held request that is cancelled goes without a
+    /// `$/cancelRequest`.
+    #[cfg(unix)]
+    #[test]
+    fn a_request_before_initialize_is_held_behind_the_changes_before_it() {
+        let mut silent = Command::new("sh");
+        silent.args(["-c", "exec cat >/dev/null"]);
+        let mut c = LspClient::spawn(silent, "file:///").expect("sh starts");
+        assert!(open(&mut c, "file:///a.rs", "a"));
+        c.did_change("file:///a.rs", 2, full("ab"));
+        let hover = c.request("textDocument/hover", json!({}).into());
+        c.did_change("file:///a.rs", 3, full("abc"));
+        c.did_change("file:///a.rs", 4, full("abcd"));
+        let format = c.request("textDocument/formatting", json!({}).into());
+        assert!(hover.is_some() && format.is_some());
+        c.cancel_request(format.unwrap());
+        let held: Vec<String> = c
+            .pending
+            .iter()
+            .map(|h| match h {
+                Held::Text(d) => format!("{}@{}", d.language.unwrap_or("change"), d.version),
+                Held::Folder(..) => "folder".into(),
+                Held::Request(id, m) => format!("{}#{id}", m["method"].as_str().unwrap()),
+            })
+            .collect();
+        assert_eq!(
+            held,
+            [
+                "rust@1".to_string(),
+                "change@2".into(),
+                format!("textDocument/hover#{}", hover.unwrap()),
+                "change@4".into(),
+            ]
+        );
+    }
+
+    /// #2366 (review): cancelling the held requests that kept two held changes apart merges them, keeping
+    /// the newest, so a later change takes it in place and the held texts stay in version order (two
+    /// completions superseded or dismissed before `initialize` is answered, then an edit and a hover).
+    #[cfg(unix)]
+    #[test]
+    fn cancelled_held_requests_merge_the_changes_they_kept_apart() {
+        let mut silent = Command::new("sh");
+        silent.args(["-c", "exec cat >/dev/null"]);
+        let mut c = LspClient::spawn(silent, "file:///").expect("sh starts");
+        assert!(open(&mut c, "file:///a.rs", "a"));
+        c.did_change("file:///a.rs", 2, full("ab"));
+        let a = c
+            .request("textDocument/completion", json!({}).into())
+            .unwrap();
+        c.did_change("file:///a.rs", 3, full("abc"));
+        let b = c
+            .request("textDocument/completion", json!({}).into())
+            .unwrap();
+        c.cancel_request(a);
+        c.cancel_request(b);
+        c.did_change("file:///a.rs", 4, full("abcd"));
+        let hover = c.request("textDocument/hover", json!({}).into()).unwrap();
+        let held: Vec<String> = c
+            .pending
+            .iter()
+            .map(|h| match h {
+                Held::Text(d) => format!(
+                    "{}@{}:{}",
+                    d.language.unwrap_or("change"),
+                    d.version,
+                    String::from_utf8_lossy(d.snap.bytes())
+                ),
+                Held::Folder(..) => "folder".into(),
+                Held::Request(id, m) => format!("{}#{id}", m["method"].as_str().unwrap()),
+            })
+            .collect();
+        assert_eq!(
+            held,
+            [
+                "rust@1:a".to_string(),
+                "change@4:abcd".into(),
+                format!("textDocument/hover#{hover}"),
             ]
         );
     }

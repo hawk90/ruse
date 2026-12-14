@@ -35,6 +35,10 @@ pub(super) struct LspDoc {
     pub(super) path: std::path::PathBuf,
     /// The version last sent.
     pub(super) version: i64,
+    /// The first version at which the server's copy held the text it holds now: a heal sends the same text
+    /// at a new version, so a server edit computed at any version from this one on is still fresh
+    /// (`version_matches`, #2318).
+    pub(super) text_since: i64,
     /// The revision last synced: a request's reply is stamped with it (D-080).
     pub(super) rev: Revision,
     /// `'endofline'` as last synced.
@@ -46,6 +50,12 @@ pub(super) struct LspDoc {
     pub(super) saves: u64,
     pub(super) heal_due: bool,
     pub(super) sent: Option<SentText>,
+    /// Another buffer holds the same URI open to the same client instance (#2323): the server keeps one
+    /// copy of the file, which follows the buffer that synced it last, and the URI's versions are shared.
+    pub(super) shared: bool,
+    /// Another buffer on the shared URI synced it since this one did: the server no longer holds this
+    /// buffer's text, so its next sync (when it is focused, or before a request) sends its whole text.
+    pub(super) displaced: bool,
     /// The reasons already logged as `lsp.sync_full` for this document.
     logged: u16,
 }
@@ -64,6 +74,7 @@ impl LspDoc {
             uri,
             path: std::path::PathBuf::new(),
             version: 1,
+            text_since: 1,
             rev,
             eol,
             server,
@@ -71,8 +82,15 @@ impl LspDoc {
             saves,
             heal_due: false,
             sent,
+            shared: false,
+            displaced: false,
             logged: 0,
         }
+    }
+
+    /// Whether `other` is open on the same URI to the same client instance.
+    fn same_copy(&self, other: &LspDoc) -> bool {
+        self.server == other.server && self.client_gen == other.client_gen && self.uri == other.uri
     }
 }
 
@@ -82,6 +100,7 @@ impl LspDoc {
     pub(super) fn opened(uri: &str, version: i64, rev: Revision) -> LspDoc {
         let mut d = LspDoc::new(uri.to_string(), rev, true, "rust-analyzer", 0, 0, None);
         d.version = version;
+        d.text_since = version;
         d
     }
 }
@@ -211,7 +230,8 @@ impl LspCoordinator {
     }
 
     /// [`LspCoordinator::sync_doc`], sending full text for `force` when the change would otherwise go
-    /// ranged (decided before any span is computed).
+    /// ranged (decided before any span is computed). On a shared URI (#2323) the change takes the URI's
+    /// next version, and the other buffers holding it are displaced once it went.
     fn sync_doc_as(
         &mut self,
         id: DocumentId,
@@ -219,17 +239,70 @@ impl LspCoordinator {
         eol: bool,
         force: Option<Reason>,
     ) {
-        let kill_switch = self.sync_full;
+        let next = self.next_version(id);
+        if self.sync_doc_at(id, snap, eol, force, next) {
+            self.displace_others(id);
+        }
+    }
+
+    /// The version the next change of document `id` goes at: one past the last sent for its URI, over every
+    /// buffer sharing it (#2323), so the server sees the URI's versions rise.
+    pub(super) fn next_version(&self, id: DocumentId) -> i64 {
+        let Some(d) = self.lsp_docs.get(&id) else {
+            return 1;
+        };
+        let last = if d.shared {
+            self.lsp_docs
+                .values()
+                .filter(|o| o.same_copy(d))
+                .map(|o| o.version)
+                .max()
+                .unwrap_or(d.version)
+        } else {
+            d.version
+        };
+        last + 1
+    }
+
+    /// Document `id` just sent its text: the other buffers sharing its URI no longer hold the server's copy
+    /// (#2323). Each sends its whole text at its next sync.
+    pub(super) fn displace_others(&mut self, id: DocumentId) {
         let Some(d) = self.lsp_docs.get_mut(&id) else {
             return;
         };
-        let Some(client) = self.lsp.get_mut(d.server) else {
-            return;
-        };
-        if !client.answers() || client.generation() != d.client_gen || !client.ready() {
+        d.displaced = false;
+        if !d.shared {
             return;
         }
-        let moved = (d.rev, d.eol) != (snap.revision(), eol);
+        let (uri, server, gen) = (d.uri.clone(), d.server, d.client_gen);
+        for (other, o) in &mut self.lsp_docs {
+            if *other != id && o.server == server && o.client_gen == gen && o.uri == uri {
+                o.displaced = true;
+                o.sent = None;
+            }
+        }
+    }
+
+    /// [`LspCoordinator::sync_doc_as`] at version `next`. Whether a change went.
+    fn sync_doc_at(
+        &mut self,
+        id: DocumentId,
+        snap: &DocumentSnapshot,
+        eol: bool,
+        force: Option<Reason>,
+        next: i64,
+    ) -> bool {
+        let kill_switch = self.sync_full;
+        let Some(d) = self.lsp_docs.get_mut(&id) else {
+            return false;
+        };
+        let Some(client) = self.lsp.get_mut(d.server) else {
+            return false;
+        };
+        if !client.answers() || client.generation() != d.client_gen || !client.ready() {
+            return false;
+        }
+        let moved = d.displaced || (d.rev, d.eol) != (snap.revision(), eol);
         // A `didOpen` still queued (not yet scanned by the writer) is never replaced, so a full text would
         // only queue behind it: scan its text here, once, so the change can go ranged (a refinement of
         // RFC-0044 § 2c; one byte pass). A forced full text (a burst) needs no scan.
@@ -247,7 +320,7 @@ impl LspCoordinator {
         let heal = (d.heal_due && ranged > 0) || (moved && ranged >= HEAL_EVERY);
         d.heal_due = false;
         if !moved && !heal {
-            return;
+            return false;
         }
         let full = if client.sync_kind() != SyncKind::Incremental {
             Some(Reason::Kind)
@@ -314,7 +387,7 @@ impl LspCoordinator {
                     sent.snap = snap.clone();
                     sent.eol = eol;
                 }
-                return;
+                return false;
             }
             Plan::Range(range) => (range, None),
             Plan::Full(reason) => (
@@ -329,10 +402,15 @@ impl LspCoordinator {
         {
             self.text_builds += 1;
         }
-        let offer = client.did_change(&d.uri, d.version + 1, change);
+        let offer = client.did_change(&d.uri, next, change);
         // A refusal leaves the entry as it was: nothing was sent (5b).
-        if !matches!(offer, Offer::Refused) {
-            d.version += 1;
+        let went = !matches!(offer, Offer::Refused);
+        if went {
+            d.version = next;
+            // A heal alone (the text unmoved) sends the same text: what was fresh stays fresh.
+            if moved {
+                d.text_since = next;
+            }
             d.rev = snap.revision();
             d.eol = eol;
         }
@@ -370,6 +448,52 @@ impl LspCoordinator {
                 });
             }
         }
+        went
+    }
+
+    /// #2366: before the server answered `initialize`, a request about document `id` is held by its client
+    /// until it does. The document's edits since its `didOpen` (or the text last held) are held ahead of it,
+    /// as one full text of `snap` with `'endofline'` `eol`, so the request is stamped with the revision the
+    /// server holds when it answers. Otherwise a client that is not ready is synced by nothing (2b-ii:
+    /// `end_pass` sends the edits once it is ready).
+    pub(super) fn hold_before_request(
+        &mut self,
+        id: DocumentId,
+        snap: &DocumentSnapshot,
+        eol: bool,
+    ) {
+        let next = self.next_version(id);
+        let Some(d) = self.lsp_docs.get_mut(&id) else {
+            return;
+        };
+        let Some(client) = self.lsp.get_mut(d.server) else {
+            return;
+        };
+        if client.ready()
+            || !client.answers()
+            || client.generation() != d.client_gen
+            || (!d.displaced && (d.rev, d.eol) == (snap.revision(), eol))
+        {
+            return;
+        }
+        let change = Change::Full {
+            snap: snap.clone(),
+            eol,
+        };
+        if let Offer::Full { cr, .. } = client.did_change(&d.uri, next, change) {
+            d.version = next;
+            d.text_since = next;
+            d.rev = snap.revision();
+            d.eol = eol;
+            d.sent = Some(SentText {
+                snap: snap.clone(),
+                eol,
+                lone_cr: cr,
+                ranged_since_full: 0,
+                opened: false,
+            });
+            self.displace_others(id);
+        }
     }
 
     /// The count heal before a request (R7): once 500 ranged changes went since the last full text, the
@@ -378,6 +502,7 @@ impl LspCoordinator {
     /// revision the request is stamped with does not move. Nothing is sent while the client is not ready or
     /// cannot answer.
     pub(super) fn heal_before_request(&mut self, key: &str, id: DocumentId) {
+        let next = self.next_version(id);
         let Some(d) = self.lsp_docs.get_mut(&id).filter(|d| d.server == key) else {
             return;
         };
@@ -398,8 +523,8 @@ impl LspCoordinator {
             snap: sent.snap.clone(),
             eol: sent.eol,
         };
-        if let Offer::Full { cr, .. } = client.did_change(&d.uri, d.version + 1, change) {
-            d.version += 1;
+        if let Offer::Full { cr, .. } = client.did_change(&d.uri, next, change) {
+            d.version = next;
             client.stats.full[Reason::Heal.index()] += 1;
             sent.lone_cr = cr;
             sent.ranged_since_full = 0;

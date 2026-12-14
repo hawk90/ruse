@@ -71,6 +71,8 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
     );
     let rev = ws.focused().doc.revision();
     fake_server(&mut c, &mut sched, &script, doc, rev);
+    // It answers no `initialize`: taken as past it, so the requests go at once (#2366).
+    c.lsp.get_mut(KEY).unwrap().assume_ready();
     let complete = |c: &mut LspCoordinator| {
         c.send_at(
             KEY,
@@ -237,6 +239,8 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
     let script = format!("exec 3>&1; exec cat >'{}'", log.display());
     let rev = ws.focused().doc.revision();
     fake_server(&mut c, &mut sched, &script, doc, rev);
+    // It answers no `initialize`: taken as past it, so the requests go at once (#2366).
+    c.lsp.get_mut(KEY).unwrap().assume_ready();
     let goto = LspKind::Goto {
         view: ws.focused_view(),
         cursor: ws.focused().view.cursor(),
@@ -289,7 +293,7 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
     assert!(c.completion.is_none() && c.resolve_req.is_none());
     assert_eq!(pending(&c), [3, 6]);
 
-    // The wipe cancels goto 3, not command 6.
+    // The wipe cancels goto 3, not command 6, and closes the buffer's document.
     c.forget_buffer(doc);
     assert_eq!(pending(&c), [6]);
     assert_eq!(c.tasks().ended(), (0, 4), "2, 4, 5 and 3 cancelled");
@@ -315,6 +319,7 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
         ("workspace/executeCommand", 6),
         ("$/cancelRequest", 5),
         ("$/cancelRequest", 3),
+        ("textDocument/didClose", 0),
         ("textDocument/references", 7),
     ]
     .into_iter()

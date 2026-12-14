@@ -78,7 +78,13 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   announced keeps full text, RFC-0044 Q1).
   Pending notifications coalesce: a held full-text `didChange` takes a later change for the same document in
   place, so a server that never answers `initialize` holds one copy per document (#1930); the coordinator
-  sends no `didChange` before then (RFC-0044 2b-ii).
+  sends no `didChange` before then (RFC-0044 2b-ii), except ahead of a request. A request made before
+  `initialize` is answered is held too, in order, and sent once it is (#2366: the protocol allows none
+  before the `initialize` result); a held change takes a later one in place only when no request is held
+  after it, and a held request that is cancelled is dropped without a `$/cancelRequest` (the held changes
+  it kept apart then merge, the newest kept, so the held texts stay in version order). nvim instead skips
+  a client that is not initialized (`get_clients` lists only initialized ones), so the request fails with
+  "not supported"; ruse answers it once the server is up.
 - **`sync.rs`** — incremental sync (RFC-0044, D-085): the server's *view* of a buffer (without the final `\n`
   when `'endofline'` is off), the span between the last-sent view and the new one (4 KiB-chunk common prefix
   and suffix, snapped in both views to unit boundaries, never splitting a `\r\n`, and whole lines where a
@@ -91,7 +97,9 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   writer thread at pop, which also scans it for a lone `\r`. Ranged `didChange` frames of one open generation
   (from a `didOpen` to its `didClose`) queue in order up to `min(text bytes, 1 MiB)`; the change past that cap
   removes them and queues one deferred full text, which later changes replace in place (RFC-0044 § 2c). A
-  queued `didClose` drops its generation's `didChange` items; a queued `didOpen` is never replaced. A deferred
+  queued `didClose` drops its generation's `didChange` items; a queued `didOpen` is never replaced. A queued
+  request also ends every document's generation (#2318): a later change, such as a heal's full text, never
+  replaces or removes a change queued before it, so the server answers it against that text. A deferred
   item counts 0 against the bound while it backs the document's last-sent text, and its text once that is
   dropped (an orphan). A refused message marks the client degraded
   (logged once as `degrade` `component=lsp reason=write_queue_full`) and nothing more is sent to that server
@@ -269,7 +277,8 @@ One process serves each server kind, as before; what changed is what it is told 
 
 - **`initialize`** sends `rootUri` from the **canonical** working directory (`LspCoordinator.cwd`, fixed at
   startup; `:cd` does not move it), the form document URIs take (#2313: with a symbolically linked working
-  directory rust-analyzer published nothing). It declares `workspace.workspaceFolders` and sends the working
+  directory rust-analyzer published nothing; a file that does not exist yet keeps its path, made absolute
+  against the working directory, so `./x.rs` is never `file://./x.rs`, #2323). It declares `workspace.workspaceFolders` and sends the working
   directory as the first folder; for a kind with adds, the project root of the file that starts the server
   follows when it differs (and, for pyright, lua-language-server and gopls, lies outside the working
   directory), as nvim sends the root in `initialize`. The server process runs in `LspCoordinator.cwd`, not
@@ -383,7 +392,9 @@ replaced, so a full text could only queue behind it; when the next change finds 
 unknown, the loop scans that text once (one byte pass, about 0.05-0.2 ms at 2 MiB) and publishes the flag,
 which the writer then does not scan again, and the change goes ranged behind the `didOpen`. Nothing is built for a client that cannot answer; nothing is sent before
 `initialize` is answered, and the pass that takes the reply syncs the edits made meanwhile (to every document
-open to that server).
+open to that server). A request about the focused document made before then holds its edits first, as one
+full text, so it is stamped with the revision the server will hold when it answers and its reply is not
+judged stale by those edits (#2366).
 
 **Unfocused documents (#783).** A document open to a server but not focused whose `(revision, 'endofline')`
 moved is synced too (`sync_moved`), by the same rules as the focused one (ranged against its last-sent text,
@@ -406,6 +417,15 @@ debounced) does. The bounds of D-085 (as amended by #783) hold:
   inside a trusted root is synced.
 - A save of an unfocused document only marks its heal due, which its next sync consumes: the unfocused sync
   never queues a heal's full text without a revision change, so it adds nothing to #2318.
+
+**One copy per URI (#2323).** Two buffers can hold one URI open to one client instance (two spellings of a
+file that did not exist when both were loaded, focused after it was created). The server is sent one
+`didOpen` for it: the second buffer joins the copy and sends its whole text as a `didChange`. The copy follows
+the buffer synced last; the others are marked displaced and send their whole text at their next sync (when
+focused, or before a request about them), not from `sync_moved` unless their own text moved. The URI's
+versions are shared, so they rise across the buffers, and a buffer wiped from a shared URI hands its
+version to those left. A server edit for the URI is judged by the buffer whose text the server holds (the one
+not displaced; with every one displaced, none matches), and a command's window records that one version.
 
 **Closing (#783, RFC-0040 D1).** When the session drains a `BufferWiped` event (`:bw`, `:bd`, an exited
 terminal; `Session::drain_lifecycle`), `forget_buffer` drops the document's entry and sends `didClose` to the
@@ -809,6 +829,14 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
 - **Slice 2 (landed):** hover (`K`) + goto-definition (`<C-]>`) + the request-response infra.
 - **Slice 3 (landed):** format (`:fmt`) — `textDocument/formatting` → `TextEdit[]` → byte ranges →
   `Workspace::apply_edits` (core `EditorState::apply_edits`, one `TransactionOrigin::Lsp` undo group per F-005).
+  **Each batch is an undo step of its own (#2350):** the undo group is synced before every LSP edit batch
+  (recorded as `ex_undo_sync` in the trace), in every file it edits, so two batches with no key between
+  them (two server `applyEdit`s, two `:fmt` replies) undo one at a time. Oracle (nvim 0.13.0, headless,
+  `vim.lsp.util.apply_workspace_edit` and `nvim_buf_set_text` from scheduled callbacks): two edits in
+  separate main-loop wakes are two undo blocks, two in one wake are one. Deviations: two batches ruse
+  applies in one pass are still two steps; Emacs (`eglot--apply-text-edits` amalgamates one batch) joins two
+  batches applied with no command between them until its 10 s `undo-auto` boundary timer runs, which the
+  Emacs profile does not follow (one server reply is one undo step).
   **Edit order and refusal (#774):** LSP 3.17 § TextEdit: ranges never overlap, "However, it is possible
   that multiple edits have the same start position: multiple inserts, or any number of inserts followed by
   a single remove or replace edit. If multiple inserts have the same position, the order in the array
@@ -1121,7 +1149,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   entry that names no version (the `changes` map, a null version, or one below 1) is judged by its own
   file (`workspace_edit::unversioned_fresh`): an entry for a document the server had open is given the
   version recorded for it and must still match, as a versioned entry must (`version_matches`: still the
-  version last sent, and the buffer unchanged since), under `Exact` (RFC-0039's solicited `applyEdit` row;
+  text last sent, at the version last sent or an earlier one only a heal followed (a heal sends the same
+  text at a new version, #2318), and the buffer unchanged since), under `Exact` (RFC-0039's solicited `applyEdit` row;
   counted under the consumer `lsp.execute_command`). When any judged entry fails, the edit is declined
   whole (RFC-0039 OQ-3): the server is replied `{applied: false, failureReason: "an entry names no
   version, and its document changed since the revision the server had when the command was sent"}`, and

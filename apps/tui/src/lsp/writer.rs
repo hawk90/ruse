@@ -6,10 +6,11 @@
 //!
 //! A document's whole text is never serialized on the editor's thread (RFC-0044 § 2c, D-085): a `didOpen` or
 //! a full `didChange` is queued as a *deferred* item holding the snapshot, and the writer thread builds its
-//! frame when it pops it. Ranged `didChange` frames for one open generation of a document (from a `didOpen`
-//! to its `didClose`) queue in order up to a cap of `min(text bytes, 1 MiB)`; the next change past it removes
-//! them and queues one deferred full text instead. While that item is queued, later changes replace its
-//! snapshot in place, so a stalled server holds at most the cap plus one snapshot per document. All of it is
+//! frame when it pops it. Ranged `didChange` frames for one generation of a document (from a `didOpen` to
+//! its `didClose` or the next queued request, #2318) queue in order up to a cap of `min(text bytes, 1 MiB)`;
+//! the next change past it removes them and queues one deferred full text instead. While that item is
+//! queued, later changes replace its snapshot in place, so a stalled server holds at most the cap plus one
+//! snapshot per document and generation (the queue bound refuses past that). All of it is
 //! decided under the queue lock.
 
 use std::collections::VecDeque;
@@ -103,8 +104,11 @@ impl Deferred {
 /// What a queued item is to the document rules of § 2c.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
-    /// Not about a document's text (a request, a reply, `initialized`).
+    /// Not about a document's text (a reply, `initialized`).
     Other,
+    /// A request: answered against the text queued before it, so it ends every document's generation
+    /// (#2318). A later change never replaces or removes a change queued before it.
+    Request,
     /// A `didOpen`: starts a generation; never replaced or merged into.
     Open,
     /// A `didClose`: ends a generation.
@@ -174,12 +178,16 @@ impl OutQueue {
         self.items.len() == drop || self.load() - freed + add <= limit
     }
 
-    /// Where `uri`'s current generation starts: just after the last queued `didOpen` or `didClose` for it.
-    /// Nothing before it is merged into or replaced.
+    /// Where `uri`'s current generation starts: just after the last queued `didOpen` or `didClose` for it,
+    /// or the last queued request of any kind (#2318). Nothing before it is merged into or replaced, so a
+    /// full text (a heal) never moves the document past a request the server is to answer against the
+    /// changes queued before it.
     fn generation(&self, uri: &str) -> usize {
         self.items
             .iter()
-            .rposition(|q| q.is(uri, Kind::Open) || q.is(uri, Kind::Close))
+            .rposition(|q| {
+                q.kind == Kind::Request || q.is(uri, Kind::Open) || q.is(uri, Kind::Close)
+            })
             .map_or(0, |i| i + 1)
     }
 
@@ -273,7 +281,8 @@ impl Writer {
 
     /// Frame `msg` and queue it without blocking. A `didOpen` or `didClose` (sent framed: a test's, or the
     /// close of a wiped buffer, #783) ends its document's generation; a `didClose` also drops the generation's queued
-    /// `didChange` items, whose text the server is about to drop.
+    /// `didChange` items, whose text the server is about to drop. A request ends every document's
+    /// generation (#2318).
     pub(in crate::lsp) fn send(&self, msg: &Value) -> Sent {
         let mut frame = Vec::new();
         if super::codec::write_message(&mut frame, msg).is_err() {
@@ -286,6 +295,7 @@ impl Writer {
         let kind = match msg.get("method").and_then(Value::as_str) {
             Some("textDocument/didOpen") if doc.is_some() => Kind::Open,
             Some("textDocument/didClose") if doc.is_some() => Kind::Close,
+            Some(_) if msg.get("id").is_some() => Kind::Request,
             _ => Kind::Other,
         };
         let mut q = self.out.lock();

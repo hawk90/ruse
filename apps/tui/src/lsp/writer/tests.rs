@@ -234,7 +234,6 @@ fn a_full_change_replaces_or_supersedes_the_queued_changes() {
         range(&w, "file:///a", 3, "y", &doc).0,
         Offer::Ranged
     ));
-    w.send(&json!({"jsonrpc":"2.0","id":5,"method":"textDocument/hover"}));
     let (offer, _) = full(&w, "file:///a", 4, "healed");
     assert!(
         matches!(
@@ -246,17 +245,82 @@ fn a_full_change_replaces_or_supersedes_the_queued_changes() {
         ),
         "{offer:?}"
     );
+    assert_eq!(order(&w), vec![("file:///a".to_string(), Kind::Change, 4)]);
+    let (offer, _) = full(&w, "file:///a", 5, "again");
+    assert!(matches!(offer, Offer::Full { .. }));
+    assert_eq!(order(&w), vec![("file:///a".to_string(), Kind::Change, 5)]);
+    release.send(()).ok();
+}
+
+/// #2318: a queued request ends every document's generation. A heal's full text after it neither removes
+/// the ranged changes queued before it nor replaces a deferred text queued before it, so the server answers
+/// the request against the text those changes give; later changes merge behind the request only.
+#[test]
+fn a_change_never_jumps_ahead_of_a_queued_request() {
+    let (w, release) = stalled(WRITE_QUEUE_BYTES);
+    let doc = "d".repeat(4096);
+    assert!(matches!(
+        range(&w, "file:///a", 2, "y", &doc).0,
+        Offer::Ranged
+    ));
+    assert!(matches!(
+        range(&w, "file:///b", 2, "y", &doc).0,
+        Offer::Ranged
+    ));
+    assert_eq!(
+        w.send(&json!({"jsonrpc":"2.0","id":5,"method":"workspace/executeCommand"})),
+        Sent::Queued
+    );
+    // A heal at an unchanged revision: full text behind the request; the ranged change stays ahead of it.
+    let (offer, _) = full(&w, "file:///a", 3, "healed");
+    assert!(matches!(offer, Offer::Full { .. }), "{offer:?}");
+    // b's next range starts a new tally behind the request.
+    assert!(matches!(
+        range(&w, "file:///b", 3, "y", &doc).0,
+        Offer::Ranged
+    ));
+    let a = |v| ("file:///a".to_string(), Kind::Ranged, v);
+    let b = |v| ("file:///b".to_string(), Kind::Ranged, v);
     assert_eq!(
         order(&w),
         vec![
-            (String::new(), Kind::Other, 0),
-            ("file:///a".to_string(), Kind::Change, 4)
+            a(2),
+            b(2),
+            (String::new(), Kind::Request, 0),
+            ("file:///a".to_string(), Kind::Change, 3),
+            b(3),
         ]
     );
-    let (offer, _) = full(&w, "file:///a", 5, "again");
+    // A deferred text queued before a second request is not replaced by a change after it.
+    assert_eq!(
+        w.send(&json!({"jsonrpc":"2.0","id":6,"method":"textDocument/formatting"})),
+        Sent::Queued
+    );
+    let (offer, _) = full(&w, "file:///a", 4, "again");
     assert!(matches!(offer, Offer::Full { .. }));
-    assert_eq!(order(&w)[1], ("file:///a".to_string(), Kind::Change, 5));
-    assert_eq!(order(&w).len(), 2);
+    let kinds: Vec<(Kind, i64)> = order(&w)
+        .into_iter()
+        .filter(|(u, ..)| u == "file:///a" || u.is_empty())
+        .map(|(_, k, v)| (k, v))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (Kind::Ranged, 2),
+            (Kind::Request, 0),
+            (Kind::Change, 3),
+            (Kind::Request, 0),
+            (Kind::Change, 4),
+        ]
+    );
+    // A notification (here a reply-less `$/cancelRequest`) is no barrier.
+    w.send(&json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":6}}));
+    full(&w, "file:///a", 5, "third");
+    assert_eq!(
+        order(&w).last(),
+        Some(&(String::new(), Kind::Other, 0)),
+        "replaced in place ahead of the notification"
+    );
     release.send(()).ok();
 }
 

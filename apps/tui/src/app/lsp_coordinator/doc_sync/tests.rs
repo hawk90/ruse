@@ -562,6 +562,64 @@ fn five_hundred_ranged_changes_heal_before_a_request_or_with_the_next_edit() {
     r.converges("log", a);
 }
 
+/// #2318 (review): a heal sends the same text at a new version, so a server edit computed against the
+/// version before it is still fresh: a command's unversioned entry judged by the version the server had
+/// when the command was sent, and an entry naming that version, both apply after a save's heal.
+#[test]
+fn a_heal_does_not_make_a_fresh_server_edit_stale() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-2318-heal-edit", &padded("fn main() {}\n"), script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    r.edit(a, 3, 4, "start");
+    r.pass();
+    assert_eq!(r.entry(a).version, 2);
+    r.c.open_solicit(KEY, 1, 1, None);
+    let sent = r.c.solicits[&(KEY.to_string(), 1)].sent.clone();
+    r.ws.document_mut(a).unwrap().mark_saved();
+    r.pass();
+    assert_eq!(r.entry(a).version, 3, "the heal");
+    let uri = r.entry(a).uri.clone();
+    let edit = |version| {
+        let target = crate::lsp::protocol::EditTarget {
+            uri: uri.clone(),
+            version,
+        };
+        vec![(target, vec![((0, 0), (0, 0), "// x\n".to_string())])]
+    };
+    let Rig { c, ws, files, .. } = &mut r;
+    let scope = c.edit_scope();
+    let fresh = |e: &[crate::lsp::protocol::FileEdit], ws: &Workspace| {
+        super::super::workspace_edit::unversioned_fresh(e, &sent, &scope, ws)
+    };
+    assert_eq!(
+        fresh(&edit(None), ws),
+        Some(true),
+        "unversioned: still fresh"
+    );
+    assert_eq!(
+        fresh(&edit(Some(2)), ws),
+        None,
+        "versioned: judged when applied"
+    );
+    // Applied: the entry naming version 2 edits the buffer.
+    let mut highlighters = crate::app::dispatch::Highlighters::new();
+    let mut recorded = Vec::new();
+    let done = super::super::workspace_edit::apply_workspace_edit(
+        edit(Some(2)),
+        &scope,
+        ws,
+        files,
+        &mut highlighters,
+        &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+    );
+    assert_eq!((done.files, done.stale), (1, 0), "{done:?}");
+}
+
 /// #2184: a request goes after the focused buffer's changes, even when no pass synced them (typed keys
 /// already waiting hold the paint, whose sync phase sends them): `ciwfoo<Esc>K` in one burst edits, then
 /// asks for hover with no pass between, and the server reads the `didChange` first, at the text the hover's
@@ -596,6 +654,55 @@ fn a_request_goes_after_the_changes_no_pass_synced() {
         change.zip(hover).is_some_and(|(c, h)| c < h),
         "didChange {change:?} before hover {hover:?}"
     );
+    r.converges("log", a);
+}
+
+/// #2366: a request made before the server answered `initialize`, after edits no pass could sync (the
+/// client was not ready), is held until the server answers, behind those edits: it is stamped with the
+/// revision the server holds when it answers (so its reply is not judged stale by the edits made before
+/// it), and the server reads `initialized`, the `didOpen`, the edits, then the request.
+#[test]
+fn a_request_before_initialize_goes_after_the_edits_made_before_it() {
+    let script = Script {
+        sync: "2",
+        hold_init: true,
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-sync-early", &padded("fn main() {}\n"), script);
+    r.pass();
+    let a = r.a;
+    r.edit(a, 3, 4, "foo");
+    r.pass();
+    assert_eq!(r.entry(a).version, 1, "nothing synced before initialize");
+    r.edit(a, 0, 0, "// x\n");
+    let snapshot = r.ws.focused().doc.bytes().to_vec();
+    let k = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('K'));
+    let mut status = Status::default();
+    assert!(r
+        .c
+        .on_normal_key(k, true, &r.ws, &r.files, &snapshot, &mut status));
+    let rev = r.ws.document(a).unwrap().revision();
+    let bases: Vec<Revision> = r.c.pending.values().map(|p| p.base).collect();
+    assert_eq!(bases, [rev], "stamped with the edited revision");
+    assert_eq!(r.entry(a).rev, rev);
+    std::fs::write(r.dir.join("init.go"), b"").unwrap();
+    r.until_ready();
+    let msgs = r.until_logged("textDocument/hover");
+    let at = |name: &str| msgs.iter().position(|m| method(m) == name);
+    let change = msgs
+        .iter()
+        .rposition(|m| method(m) == "textDocument/didChange");
+    let order = [
+        at("initialized"),
+        at("textDocument/didOpen"),
+        change,
+        at("textDocument/hover"),
+    ];
+    assert!(
+        order.iter().all(Option::is_some) && order.windows(2).all(|w| w[0] < w[1]),
+        "initialized, didOpen, didChange, hover: {order:?}"
+    );
+    assert_eq!(r.entry(a).rev, rev, "nothing more to sync");
     r.converges("log", a);
 }
 
@@ -1241,6 +1348,50 @@ fn untrust_closes_every_document() {
     assert!(r.c.lsp_docs.is_empty());
 }
 
+/// #2323: a second buffer on a URI already open to the server (two spellings of a file created after both
+/// were loaded) sends no second `didOpen`. The server keeps one copy, which follows the buffer synced last
+/// (the one focused, as its whole text), at versions that rise across both buffers.
+#[test]
+fn a_second_buffer_on_one_uri_shares_the_server_copy() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-2323-shared", &padded("fn main() {}\n"), script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    let twin = r.ws.add_buffer(padded("fn twin() {}\n").as_bytes(), None);
+    r.file(twin, "a.rs");
+    r.ws.focus_buffer(twin);
+    r.pass();
+    assert_eq!(r.entry(twin).uri, r.entry(a).uri);
+    assert_eq!(r.entry(twin).version, 2, "the URI's next version");
+    r.converges("log", twin);
+    // Back to the first buffer: its text goes whole, and its edits then go ranged.
+    r.ws.focus_buffer(a);
+    r.pass();
+    assert_eq!(r.entry(a).version, 3);
+    r.settle(a);
+    r.edit(a, 3, 4, "start");
+    r.pass();
+    assert_eq!(r.entry(a).version, 4);
+    let msgs = r.converges("log", a);
+    let uri = r.entry(a).uri.clone();
+    let kinds: Vec<(&str, bool)> = doc_msgs(&msgs, &uri)
+        .map(|m| (method(m), ranged(m)))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("textDocument/didOpen", false),
+            ("textDocument/didChange", false),
+            ("textDocument/didChange", false),
+            ("textDocument/didChange", true),
+        ]
+    );
+}
+
 /// #783: while two buffers hold the same file's URI open to one server, wiping one sends no `didClose`;
 /// wiping the last one does.
 #[test]
@@ -1270,5 +1421,133 @@ fn a_shared_uri_is_closed_with_its_last_buffer() {
             .filter(|m| method(m) == "textDocument/didClose")
             .count(),
         1
+    );
+}
+
+/// #2323 (review): wiping the shared buffer that sent the URI's highest version does not let the other
+/// buffer's next change go at a lower version.
+#[test]
+fn versions_stay_monotonic_after_wiping_one_shared_buffer() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-review-shared-ver", &padded("fn main() {}\n"), script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    let twin = r.ws.add_buffer(padded("fn twin() {}\n").as_bytes(), None);
+    r.file(twin, "a.rs");
+    r.ws.focus_buffer(twin);
+    r.pass();
+    assert_eq!(r.entry(twin).version, 2);
+    r.ws.focus_buffer(a);
+    r.pass();
+    r.settle(a);
+    r.edit(a, 3, 4, "start");
+    r.pass();
+    r.edit(a, 3, 4, "again");
+    r.pass();
+    let high = r.entry(a).version;
+    r.ws.focus_buffer(twin);
+    r.wipe(a);
+    r.pass();
+    let v = r.entry(twin).version;
+    assert!(
+        v > high,
+        "twin sent version {v} after the URI reached {high}"
+    );
+}
+
+/// #2366 (review): before `initialize` is answered, two completions (the second supersedes the first),
+/// dismissed, then an edit and a hover: the server's copy converges to the buffer.
+#[test]
+fn held_texts_converge_after_cancelled_completions() {
+    let script = Script {
+        sync: "2",
+        hold_init: true,
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-review-held", &padded("fn main() {}\n"), script);
+    r.pass();
+    let a = r.a;
+    let complete = |r: &mut Rig| {
+        let snap = r.ws.focused().doc.bytes().to_vec();
+        let rev = r.ws.focused().doc.revision();
+        r.c.request_completion(&r.ws, &r.files, &snap, rev, None);
+    };
+    r.edit(a, 0, 0, "a");
+    complete(&mut r);
+    r.edit(a, 0, 0, "b");
+    complete(&mut r);
+    r.c.close_completion();
+    r.edit(a, 0, 0, "c");
+    let snapshot = r.ws.focused().doc.bytes().to_vec();
+    let k = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('K'));
+    let mut status = Status::default();
+    assert!(r
+        .c
+        .on_normal_key(k, true, &r.ws, &r.files, &snapshot, &mut status));
+    std::fs::write(r.dir.join("init.go"), b"").unwrap();
+    r.until_ready();
+    r.until_logged("textDocument/hover");
+    r.pass();
+    r.converges("log", a);
+}
+
+/// #2323 (review): on a URI two buffers share, a command's window records one version for the file, the
+/// one whose text the server holds, and a server edit is judged by that buffer, not by the displaced one,
+/// and applied to it, not to the first buffer on the path.
+#[test]
+fn a_shared_uri_is_judged_by_the_buffer_the_server_holds() {
+    let script = Script {
+        sync: "2",
+        ..Script::default()
+    };
+    let mut r = Rig::new("lsp-2323-judge", &padded("fn main() {}\n"), script);
+    r.pass();
+    r.ready();
+    let a = r.a;
+    let twin = r.ws.add_buffer(padded("fn twin() {}\n").as_bytes(), None);
+    r.file(twin, "a.rs");
+    r.ws.focus_buffer(twin);
+    r.pass();
+    assert!(r.entry(a).displaced && !r.entry(twin).displaced);
+    r.c.open_solicit(KEY, 1, 1, None);
+    let sent = r.c.solicits[&(KEY.to_string(), 1)].sent.clone();
+    let path = crate::lsp::uri_to_path(&r.entry(twin).uri).unwrap();
+    assert_eq!(sent, [(path, 2)], "one entry, the holder's version");
+    let uri = r.entry(a).uri.clone();
+    let edit = |version| {
+        let target = crate::lsp::protocol::EditTarget {
+            uri: uri.clone(),
+            version: Some(version),
+        };
+        vec![(target, vec![((0, 0), (0, 0), "// x\n".to_string())])]
+    };
+    let Rig { c, ws, files, .. } = &mut r;
+    let scope = c.edit_scope();
+    let mut highlighters = crate::app::dispatch::Highlighters::new();
+    let mut recorded = Vec::new();
+    let mut apply = |version| {
+        super::super::workspace_edit::apply_workspace_edit(
+            edit(version),
+            &scope,
+            ws,
+            files,
+            &mut highlighters,
+            &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
+        )
+    };
+    assert_eq!(apply(1).stale, 1, "the displaced buffer's version is stale");
+    assert_eq!(apply(2).files, 1, "the holder's version applies");
+    let text = |id| ws.document(id).unwrap().bytes().to_vec();
+    assert!(
+        text(twin).starts_with(b"// x\nfn twin() {}"),
+        "the edit lands in the buffer the server holds"
+    );
+    assert!(
+        text(a).starts_with(b"fn main() {}"),
+        "not in the first buffer on the path"
     );
 }
