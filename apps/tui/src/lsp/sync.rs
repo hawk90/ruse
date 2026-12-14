@@ -265,6 +265,24 @@ pub fn span(old: &[u8], new: &[u8]) -> Option<Span> {
     ))
 }
 
+/// The span between two texts, not snapped: their common prefix and suffix, in bytes; `None` when they are
+/// equal. Reads at most the shorter text's length (`O(min(old, new))`, compared in 4 KiB slices), with no
+/// scan of the lines it touches. For a caller that maps byte positions through the change (a diagnostics
+/// carry, #2355) and so needs no boundary the server's text could split.
+pub fn raw_span(old: &[u8], new: &[u8]) -> Option<Span> {
+    let p = common_prefix(old, new);
+    if p == old.len() && p == new.len() {
+        return None;
+    }
+    let room = old.len().min(new.len()) - p;
+    let s = common_suffix(&old[old.len() - room..], &new[new.len() - room..]);
+    Some(Span {
+        a: p,
+        old_end: old.len() - s,
+        new_end: new.len() - s,
+    })
+}
+
 /// The common prefix's length: 4 KiB slices compared first, then bytes.
 fn common_prefix(a: &[u8], b: &[u8]) -> usize {
     let n = a.len().min(b.len());

@@ -451,13 +451,16 @@ the completion re-request only for an `isIncomplete` list, and the other kinds' 
 **Carried through the edits made during the conversion (#2355).** A set that comes back behind was mapped
 against the text its publish was read at. It is carried to the current text through the edit between the
 two (`Converted::carry`), as its anchors carry a stored set through later edits: start `Bias::After`, end
-`Bias::Before`. The edit is read from the two texts, their common prefix and suffix, as the ranged
-`didChange` is (`sync::span`, RFC-0044), because the core keeps no list of the edits since a revision.
+`Bias::Before`. The edit is read from the two texts, their raw common prefix and suffix
+(`sync::raw_span`), because the core keeps no list of the edits since a revision. It is not snapped to
+the boundaries the ranged `didChange` needs (`sync::span`, RFC-0044): snapping scans the lines the span
+touches, and a byte carry needs no boundary the server's text could split.
 - A diagnostic outside that span is carried exactly: a line typed above moves it with its text.
 - One with an end strictly inside it (text between two edits far apart, or text a change replaced) is
   mapped again from its published range against the current text, as every behind set was before #2355.
 - One whose non-empty range the change replaced whole is dropped, as the store drops one whose text is
-  deleted.
+  deleted. A point is carried over the character the store anchors it over (`model::point_span`) and is
+  dropped when that character is deleted.
 
 **Progress (#2253).** A publish goes back to the pool once. When the edits outpace the worker (a paste,
 key repeat, a macro), that carry comes back behind too. It is then carried to the current text on the
@@ -474,11 +477,15 @@ from its start up to its last position, so the cost is an upper bound. The `lsp_
 - `remap/10k_diags_on_10k_lines`: 0.12 ms, at a cost of ~0.53 MiB, within the budget;
 - `convert/1k_diags_on_1mib_line` (on the pool): 1.02 ms, from 1.96 s before #2354.
 
-The carry charges its diff at one byte of `remap_cost` per 8 bytes of the shorter text
-(`DIFF_BYTES_PER_COST`; `carry/16_diags_on_16mib`: 0.65 ms, ~0.04 ns per byte), one position per
-diagnostic carried, and `remap_cost` for those it maps again. `carry/10k_diags_on_10k_lines`, past a line
-typed above them, reads 53 us. A carry over the budget (a text past ~8 MiB, whose diff alone is over it)
-is mapped again from its published ranges instead, within what is left, as before #2355.
+The carry charges its diff at one byte of `remap_cost` per 8 bytes of the longer text
+(`DIFF_BYTES_PER_COST`): the diff reads at most the shorter one, ~0.04 ns per byte
+(`carry/16_diags_on_16mib`: 0.65 ms), so the charge is about twice the cost. It also charges one position
+per diagnostic carried, a point's line, and `remap_cost` for those it maps again.
+`carry/10k_diags_on_10k_lines`, past a line typed above them, reads 53 us; `carry/16_diags_on_one_7mib_line`, a
+byte typed mid-line, reads 0.57 ms where the snapped span (`sync::span`) alone read 20.8 ms in the same
+run (load average ~210: the run's `remap/16_diags_on_1mib_line` read 4.15 ms, so the carry was charged
+~3.6 ms). A carry over the budget (a longer text past ~8 MiB, whose diff charge alone
+is over it) is mapped again from its published ranges instead, within what is left, as before #2355.
 
 A set over what is left of the budget goes back to the pool. A pathological set (many diagnostics on
 very long lines) therefore still waits for input to pause, as every set did before #2253.

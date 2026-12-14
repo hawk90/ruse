@@ -201,6 +201,61 @@ pub fn byte_to_lsp_pos(bytes: &[u8], byte: usize) -> (u32, u32) {
     (line, character)
 }
 
+/// The end of the character at `at`, if one stands there on its line (not a line break, not the end).
+fn char_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let b = *bytes.get(at)?;
+    if b == b'\n' || b == b'\r' {
+        return None;
+    }
+    let mut end = at + 1;
+    while bytes.get(end).is_some_and(|c| c & 0xC0 == 0x80) {
+        end += 1;
+    }
+    Some(end)
+}
+
+/// The span a point diagnostic (an empty range) at `at` is anchored over, as nvim widens one to a column
+/// (`set_position_extmarks`): mid-line the character it stands before; at a non-empty line's end the line's
+/// last character (`Some(true)`: shown at its end); on an empty line its line break (`Some(false)`: shown
+/// at its start). `None`: the end of the text after a line break, with nothing to cover. The diagnostic
+/// store anchors a point over this span and drops it when the span is deleted; a carry does the same
+/// (#2355).
+pub fn point_span(bytes: &[u8], at: usize) -> (usize, usize, Option<bool>) {
+    if let Some(end) = char_end(bytes, at) {
+        return (at, end, Some(false));
+    }
+    // At a line break or the end of the text: where the line's text ends (before a `\r\n`).
+    let brk = if bytes.get(at) == Some(&b'\n') && at > 0 && bytes[at - 1] == b'\r' {
+        at - 1
+    } else {
+        at
+    };
+    let line_start = bytes[..brk]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |i| i + 1);
+    if brk > line_start {
+        // A non-empty line: its last character.
+        let mut last = brk - 1;
+        while last > line_start && bytes[last] & 0xC0 == 0x80 {
+            last -= 1;
+        }
+        return (last, brk, Some(true));
+    }
+    match bytes.get(brk) {
+        // An empty line: its line break.
+        Some(&b) => {
+            let n = if b == b'\r' && bytes.get(brk + 1) == Some(&b'\n') {
+                2
+            } else {
+                1
+            };
+            (brk, brk + n, Some(false))
+        }
+        None => (brk, brk, None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

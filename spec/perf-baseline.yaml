@@ -290,6 +290,12 @@ benches:
                                     # two texts (their common prefix and suffix). The diff's cost per byte
                                     # (16_diags_on_16mib: ~0.04 ns) sets DIFF_BYTES_PER_COST.
     lsp_dispatch/carry/16_diags_on_16mib: "650 us"
+    lsp_dispatch/carry/16_diags_on_one_7mib_line: "566 us"   # #2355 review, 2026-12-14 at load average
+                                    # ~210 (PROVISIONAL, #2346): a byte typed mid-line of one 7 MiB line.
+                                    # The carry diffs the raw common prefix and suffix; the snapped span
+                                    # (sync::span, which scans the lines it touches) read 20.8 ms in the
+                                    # same run. Same run: carry/16_diags_on_16mib 2.45 ms,
+                                    # remap/16_diags_on_1mib_line 4.15 ms (load: ~6x the idle numbers).
   fold_index:                       # #841 a frame's fold questions: 20,000 lines, ~5,000 nested indent
                                     # folds all closed (zM), every line asked hidden/closed-start, index
                                     # built per frame. Bench profile, 2026-12-07. Before (a walk over the
