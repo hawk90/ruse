@@ -522,9 +522,10 @@ fn a_python_lua_or_go_project_under_another_trusted_root_is_added() {
             "pkg/sub/mod.py",
             "scripts/requirements.txt",
         ),
+        // `selene.toml` and `.stylua.toml` share a marker group, so `sub/` is the nearer root.
         (
             "lua-language-server",
-            ".luarc.json",
+            "selene.toml",
             "lib/util.lua",
             "sub/.stylua.toml",
         ),
@@ -571,6 +572,87 @@ fn a_python_lua_or_go_project_under_another_trusted_root_is_added() {
         let sent = r.opened(key, &z);
         assert_eq!(adds(&sent), 1, "{key}: no add for the nested project");
     }
+}
+
+/// The rig, a project `other/proj` (`pyproject.toml`, `scripts/requirements.txt`) under another trusted
+/// root, and the canonical folders of `proj` and `proj/scripts`.
+fn scripts_first(name: &str, hold: bool) -> (Rig, PathBuf, Value, Value) {
+    let mut r = Rig::new(name, CHANGES, hold);
+    let other = r.dir.join("other");
+    let proj = other.join("proj");
+    for rel in [
+        "pyproject.toml",
+        "scripts/requirements.txt",
+        "scripts/y.py",
+        "pkg/x.py",
+    ] {
+        let path = proj.join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&path, "").expect("write");
+    }
+    r.c.set_trusted_roots(vec![other]);
+    let canon = std::fs::canonicalize(&proj).expect("canonical");
+    let (p, s) = (folder(&canon), folder(&canon.join("scripts")));
+    (r, canon, p, s)
+}
+
+/// Review of #2363: the outside-only rule does not depend on the order files are opened. `scripts/y.py`
+/// first adds `proj/scripts`; `pkg/x.py` next adds `proj`, its ancestor, and removes `proj/scripts` in the
+/// same notification, so the server ends with `{cwd, proj}` as if `pkg/x.py` had come first.
+#[test]
+fn an_ancestor_add_absorbs_the_folder_below_it() {
+    let (mut r, proj, p, scripts) = scripts_first("lsp-folders-absorb", false);
+    r.open("top.py");
+    let top = r.uri("top.py");
+    r.opened("pyright", &top);
+    r.open_path(proj.join("scripts/y.py"));
+    let y = lsp::path_to_uri(&proj.join("scripts/y.py"));
+    r.opened("pyright", &y);
+    r.open_path(proj.join("pkg/x.py"));
+    let x = lsp::path_to_uri(&proj.join("pkg/x.py"));
+    let sent = r.opened("pyright", &x);
+    let events: Vec<Value> = sent
+        .iter()
+        .filter(|m| method(m) == ADD)
+        .map(|m| m["params"]["event"].clone())
+        .collect();
+    assert_eq!(
+        events,
+        vec![
+            json!({"added": [scripts], "removed": []}),
+            json!({"added": [p], "removed": [scripts]}),
+        ]
+    );
+    assert_eq!(r.c.folder_health()[0].folders.len(), 2);
+    let list = r.c.lsp["pyright"].folders().expect("folders").to_vec();
+    assert_eq!(
+        list.iter().map(|f| folder(f.path())).collect::<Vec<_>>(),
+        vec![r.cwd_folder(), p]
+    );
+}
+
+/// The same order before `initialize` is answered: the held add of `proj` drops the held `proj/scripts`,
+/// so one add goes out once the server is ready.
+#[test]
+fn a_held_ancestor_add_drops_the_held_folder_below_it() {
+    let (mut r, proj, p, _) = scripts_first("lsp-folders-absorb-held", true);
+    r.open("top.py");
+    r.open_path(proj.join("scripts/y.py"));
+    r.open_path(proj.join("pkg/x.py"));
+    assert!(!r.c.lsp["pyright"].ready(), "initialize is held");
+    std::fs::write(r.dir.join("init.go"), "").expect("write");
+    let x = lsp::path_to_uri(&proj.join("pkg/x.py"));
+    let sent = r.opened("pyright", &x);
+    assert_eq!(
+        trail(&sent, &[ADD]),
+        vec![(ADD.into(), json!([p]))],
+        "one add, nothing removed"
+    );
+    let list = r.c.lsp["pyright"].folders().expect("folders").to_vec();
+    assert_eq!(
+        list.iter().map(|f| folder(f.path())).collect::<Vec<_>>(),
+        vec![r.cwd_folder(), p]
+    );
 }
 
 /// The walk runs once per (buffer, path), and not at all for a server that answered `initialize`

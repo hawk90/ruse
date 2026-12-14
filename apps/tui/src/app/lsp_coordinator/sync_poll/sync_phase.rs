@@ -134,12 +134,13 @@ impl LspCoordinator {
             return self.lsp_docs.get(&id).map(|d| d.uri.clone());
         }
         // RFC-0045 R1: a root no announced folder equals (for a kind without nested adds, none holds) is
-        // added before the `didOpen` (held, in order, before `initialize` is answered).
+        // added before the `didOpen` (held, in order, before `initialize` is answered). For a kind without
+        // nested adds it absorbs the folders below it, so the list never nests whatever the open order.
         if let Some(d) = detected
             .as_ref()
             .filter(|d| nested || !client.folder_holds(d.root.path()))
         {
-            if client.add_folder(Folder::of(&d.root)) {
+            if client.add_folder(Folder::of(&d.root), !nested) {
                 crate::log::lsp_folder_added(key, d.group, d.root.path());
             }
         }

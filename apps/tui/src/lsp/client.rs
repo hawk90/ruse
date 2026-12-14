@@ -85,9 +85,10 @@ pub struct LspClient {
 /// A notification held until `initialize` is answered: a deferred text (a `didOpen` or a full `didChange`),
 /// or a folder add (RFC-0045 R1), sent ahead of the `didOpen` it precedes once the server's folder support
 /// is known, and dropped if it has none. Its own variant keeps [`LspClient::did_close`] from dropping it.
+/// A folder add carries whether it absorbs the folders below it ([`LspClient::add_folder`]).
 enum Held {
     Text(Deferred),
-    Folder(Folder),
+    Folder(Folder, bool),
 }
 
 /// The next client generation (RFC-0044 5b).
@@ -443,7 +444,7 @@ impl LspClient {
         if !self.ready {
             self.pending.retain(|h| match h {
                 Held::Text(d) => d.uri != uri,
-                Held::Folder(_) => true,
+                Held::Folder(..) => true,
             });
             return;
         }
@@ -614,8 +615,8 @@ impl LspClient {
             .iter()
             .flatten()
             .chain(self.pending.iter().filter_map(|h| match h {
-                Held::Folder(f) => Some(f),
-                _ => None,
+                Held::Folder(f, _) => Some(f),
+                Held::Text(_) => None,
             }))
             .any(|f| dir.starts_with(f.path()))
     }
@@ -623,38 +624,61 @@ impl LspClient {
     /// Announce `folder` (RFC-0045 R1) unless a folder already announced, or held, equals it: sent as
     /// `workspace/didChangeWorkspaceFolders` when the server takes it, held before `initialize` is
     /// answered (ahead of the `didOpen` the caller queues next), nothing otherwise (no folder list: the
-    /// kill-switch; or no change support). Whether it was sent or held.
-    pub fn add_folder(&mut self, folder: Folder) -> bool {
+    /// kill-switch; or no change support). With `absorb` (a kind without nested folders, D-086's
+    /// amendment) the folders below it are dropped: a held one is not sent, and an announced one other
+    /// than the first (the working directory's) is removed in the same notification. Whether it was sent
+    /// or held.
+    pub fn add_folder(&mut self, folder: Folder, absorb: bool) -> bool {
         let Some(list) = &self.folders else {
             return false;
         };
         let held = self
             .pending
             .iter()
-            .any(|h| matches!(h, Held::Folder(f) if *f == folder));
+            .any(|h| matches!(h, Held::Folder(f, _) if *f == folder));
         if held || list.contains(&folder) || self.degraded {
             return false;
         }
         if !self.ready {
-            self.pending.push(Held::Folder(folder));
+            if absorb {
+                self.pending.retain(
+                    |h| !matches!(h, Held::Folder(f, _) if f.path().starts_with(folder.path())),
+                );
+            }
+            self.pending.push(Held::Folder(folder, absorb));
             return true;
         }
-        self.send_folder(folder)
+        self.send_folder(folder, absorb)
     }
 
     /// Send the add of `folder` and append it to the list, when the server takes folder changes and no
-    /// announced folder equals it. Whether it was sent.
-    fn send_folder(&mut self, folder: Folder) -> bool {
-        let fresh = self.folders.as_ref().is_some_and(|l| !l.contains(&folder));
-        if !fresh || !self.folder_changes {
+    /// announced folder equals it; with `absorb`, the announced folders below it but the first go in the
+    /// same notification's `removed` and leave the list. Whether it was sent.
+    fn send_folder(&mut self, folder: Folder, absorb: bool) -> bool {
+        let Some(list) = self.folders.as_ref() else {
+            return false;
+        };
+        if list.contains(&folder) || !self.folder_changes {
             return false;
         }
+        let below = |i: usize, f: &Folder| absorb && i > 0 && f.path().starts_with(folder.path());
+        let removed: Vec<Value> = list
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| below(*i, f))
+            .map(|(_, f)| f.json())
+            .collect();
         let msg = json!({"jsonrpc":"2.0","method":"workspace/didChangeWorkspaceFolders",
-            "params": {"event": {"added": [folder.json()], "removed": []}}});
+            "params": {"event": {"added": [folder.json()], "removed": removed}}});
         if !self.send(&msg) {
             return false;
         }
         if let Some(l) = self.folders.as_mut() {
+            let mut i = 0;
+            l.retain(|f| {
+                i += 1;
+                !below(i - 1, f)
+            });
             l.push(folder);
         }
         true
@@ -672,8 +696,8 @@ impl LspClient {
                 break;
             }
             match held {
-                Held::Folder(f) => {
-                    self.send_folder(f);
+                Held::Folder(f, absorb) => {
+                    self.send_folder(f, absorb);
                 }
                 Held::Text(d) if d.language.is_some() => {
                     let sent = self.writer.open(d);
@@ -1531,7 +1555,7 @@ mod tests {
             .iter()
             .filter_map(|h| match h {
                 Held::Text(d) => Some(d),
-                Held::Folder(_) => None,
+                Held::Folder(..) => None,
             })
             .map(|d| {
                 let method = if d.language.is_some() {

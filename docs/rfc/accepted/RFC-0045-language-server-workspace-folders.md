@@ -172,7 +172,8 @@ directory at a repository and adds a subdirectory holding a weaker marker.
 Reading: pyright and lua-language-server serve a file in the innermost folder that holds it, so an add fixes
 a project outside every folder and breaks a nested one. gopls needs an add only outside every folder. All
 three get adds only for a root outside every folder announced or held (`roots::adds_nested` is false for
-them).
+them). An add that is an ancestor of announced folders removes them in the same event, so the list never
+nests whatever the open order (D-086's amendment; § Risks).
 
 ### Revision 2's measurement (2026-12-13)
 
@@ -480,6 +481,10 @@ the restart, so no request id of it survives and none needs a generation key.
   would not discover (two or more levels below a folder) and says so.
 - Servers other than rust-analyzer were not probed for folder support; for those without it nothing changes.
   (#2363 probed pyright, typescript-language-server, lua-language-server and gopls.)
+- An ancestor add for pyright, lua-language-server or gopls removes the folders below it in the same event
+  (D-086's amendment), so files opened in any order end in one non-nested list. pyright then clears the
+  diagnostics of an open file that moved to the ancestor until that file's next `didChange` (probed with
+  pyright 1.1.414); hover and definition work at once. lua-language-server publishes again at once.
 
 ## Re-evaluation conditions
 

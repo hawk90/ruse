@@ -1175,8 +1175,9 @@ features:
     # WORKSPACE FOLDERS (RFC-0045 slice 1, D-086, #2006): still one process per server kind. `initialize`
     # sends the canonical working directory as `rootUri` (#2313) and first workspace folder, declares
     # workspace.workspaceFolders and answers workspace/workspaceFolders with the list; the server runs in the
-    # working directory the session started in. For rust-analyzer, pyright, lua-language-server and gopls (the kinds a
-    # probe showed failing without it; the last three only for a root outside every folder, #2363), a file's
+    # working directory the session started in. For rust-analyzer, pyright, lua-language-server and gopls
+    # (the kinds a probe showed failing without it; the last three only for a root outside every folder,
+    # an ancestor add absorbing the folders below it, #2363), a file's
     # project root (a per-kind marker walk whose Cargo step follows Cargo's rule, bounded by the innermost
     # trusted root) is added as a folder with didChangeWorkspaceFolders before its didOpen when the server
     # takes folder changes (the spawning file's root goes in initialize). A buffer whose file changes

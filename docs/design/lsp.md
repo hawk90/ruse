@@ -271,11 +271,13 @@ One process serves each server kind, as before; what changed is what it is told 
   startup; `:cd` does not move it), the form document URIs take (#2313: with a symbolically linked working
   directory rust-analyzer published nothing). It declares `workspace.workspaceFolders` and sends the working
   directory as the first folder; for a kind with adds, the project root of the file that starts the server
-  follows when it differs (and, for pyright, lua-language-server and gopls, lies outside the working directory), as nvim sends the root in `initialize`. The server process runs in
-  `LspCoordinator.cwd`, not wherever `:cd` went.
-- **The folder list lives on `LspClient`**: deduplicated and compared by canonical path, appended to and
-  never removed during the session. `take_one` answers `workspace/workspaceFolders` with it (LSP 3.17: `null`
-  means a single file, `[]` a workspace without folders). The client keeps whether the server declared
+  follows when it differs (and, for pyright, lua-language-server and gopls, lies outside the working
+  directory), as nvim sends the root in `initialize`. The server process runs in `LspCoordinator.cwd`, not
+  wherever `:cd` went.
+- **The folder list lives on `LspClient`**: deduplicated and compared by canonical path, appended to and,
+  for rust-analyzer, never removed during the session (for the other kinds with adds, an ancestor add
+  absorbs the folders below it; see below). `take_one` answers `workspace/workspaceFolders` with it
+  (LSP 3.17: `null` means a single file, `[]` a workspace without folders). The client keeps whether the server declared
   `workspace.workspaceFolders.supported` and `changeNotifications` (`true` or a registration id) in its
   `initialize` result; a later dynamic registration is not honoured.
 - **Adds, per kind, each enabled by a probe of its failing case** (`roots::adds_folders`): rust-analyzer,
@@ -293,8 +295,12 @@ One process serves each server kind, as before; what changed is what it is told 
   `require`s (lua-language-server) and module (gopls) resolved only with the add in #2363's probe. pyright
   and lua-language-server serve a file in the innermost folder holding it, so an add for a nested marker
   (`scripts/requirements.txt`, `sub/.stylua.toml`) cut the file off from its repository's configuration and
-  imports; gopls serves a nested module without an add. Each add logs `lsp.folder_added` (debug:
-  the server, the marker group, the root as a `path_id`).
+  imports; gopls serves a nested module without an add. So that the list never nests whatever the order
+  files are opened in, an add for these kinds that is an ancestor of announced folders removes them in the
+  same `didChangeWorkspaceFolders` (`removed`), and drops descendant adds still held; the working
+  directory's folder is never removed. pyright then clears the moved file's diagnostics until its next
+  `didChange` (#2363's probe). Each add logs `lsp.folder_added` (debug: the server, the marker group, the
+  root as a `path_id`).
 - **The walk** (`lsp/roots.rs`) runs over a probe of three operations (`exists`, `read_small`,
   `canonicalize`), so a test fakes the tree and a remote agent can run it where the files are. It starts at
   the file's directory and never looks above the innermost trusted root holding the file (the working
