@@ -679,7 +679,7 @@ impl LspClient {
             .flatten()
             .chain(self.pending.iter().filter_map(|h| match h {
                 Held::Folder(f, _) => Some(f),
-                Held::Text(_) => None,
+                Held::Text(_) | Held::Request(..) => None,
             }))
             .any(|f| dir.starts_with(f.path()))
     }
