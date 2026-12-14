@@ -315,6 +315,27 @@ Gaps seen by reading:
 - **G4. The duplicates in §1 have uneven tests.** `crc32_update` (RJS0) and `crc32c` (RJ01) are each tested
   through their format only; merging them (D4) needs a known-answer test per polynomial first.
 
+**G3 closure (#2412).** Each unit-only LSP row above now has a PTY test, or a reason the unit test is the
+right level. The new tests are in `apps/tui/tests/pty_lsp_*.rs` and run the real binary against
+`tests/fixtures/lsp/scripted_server.py`. That server gained `--message-log`, `--hold-hover`, `--folders`,
+`--diagnose` and `--command-edit`. Every wait is a hang guard on the server's log or on the screen. **Fails
+when** names the change that was made to the PR's code, run against the test, and reverted (#2412).
+
+| Row (PR) | Test, or why the unit level | Fails when |
+| --- | --- | --- |
+| #1021 (#2369) | `pty_lsp_cancel.rs`: a completion superseded by `<C-x><C-o>` and one dismissed by Esc are each cancelled with their id, and their late replies open no menu. A hover in flight when `:bd!` removes its buffer is cancelled before `didClose`. **The #963 case** (`pty_lsp_restart.rs`, `a_hover_in_flight_when_its_server_crashes_is_forgotten_with_it`): a hover is in flight when its server crashes. The restarted server is sent no `$/cancelRequest`, answers hovers, and `:checkhealth` lists no task running. | no cancel on supersede in `send_at`; none in `close_completion`; none in `forget_buffer`; `fail_requests_as` keeps the pending requests (debug: the R6a assertion; release: a cancel reaches the new server) |
+| #2213, #2248 (#2300) | The #963 case above: the crashed server's request is failed and its task cancelled (`tasks: none running`). The EOF wait (a reply written just before the exit) and `EXIT_GRACE` (a helper holding stdout) stay unit tests. Each needs the exit to land between a reply and the reader's EOF, an order a PTY test cannot set. | `fail_requests_as` keeps the pending requests |
+| #2010, #2305 (#2310) | **Unit level.** The deadline is 120 s and has no override. The unit tests pass explicit `Instant`s, both for the expiry and for a reply queued before it. A PTY test would wait 120 s, or need a new `RUSE_DEBUG_*` duration override in `requests.rs` (a test seam, not added here). | (none: no test added) |
+| #2005, #2249, #2256 (#2321) | `pty_lsp_trust.rs`: `:untrust` sends the server `shutdown` and says why; an edit made meanwhile starts nothing; `:trust` opens the edited text on a new server, which answers a hover. `pty_lsp_command_edits.rs`: a code action's command, picked in the picker, gets an unversioned server edit. It applies to an unchanged buffer (`applied: true`). On a buffer typed in after the command it is declined whole (`applied: false` with a reason). An edit split from its reply across passes stays a unit test: only the 8 ms ingest budget splits them. | `revoke_trust` does not stop the clients; `admit_unversioned` is skipped (the edit applies) |
+| #778, #1014, #2328 (#2330) | `pty_lsp_diagnostics.rs`: a publish for a hidden buffer is kept and counted once that buffer is shown. It follows a line opened above it, and goes when its text is deleted, with no publish since. #1014 (the client capabilities) stays a unit test: `initialize`'s capabilities are one JSON value built by one function, and the unit test asserts it whole. #2328 fixed a test. | `submit_publishes` drops publishes for an unfocused buffer; `DiagStore::follow` does nothing |
+| #2313 (#2334) | `pty_lsp_roots.rs`: `initialize` gives the canonical working directory as `rootUri` and first folder, plus the starting file's crate. A file in a second crate has its crate added (`didChangeWorkspaceFolders`) before its `didOpen`. The walk's cases (Cargo `exclude`/`members`, symlinks, bounds, bad or oversized manifests) stay unit tests on a fake probe: they are a pure function of the tree. | no folder add before `didOpen` (`sync_phase.rs`) |
+| #2252 (#2356) | **Unit level.** The PR moves a reply's parts instead of cloning them, with no behaviour change. Every `pty_lsp_*` test reads its replies through `classify`. The unit test checks what only the code can see: ids stay paired, and each part is moved out. | (none: no test added) |
+| #2253 (#2360) | **Unit level.** The bug needs an edit to land while a conversion is on the pool, twice in a row. The unit test orders the drain and the pool; from a PTY that order is timing, not something the test can set. | (none: no test added) |
+| #2221 (#2370) | **Unit level, plus a headless guard.** The change is structural: the LSP reader and writer start through their lane's `Pump`. The headless `no_unregistered_threads.rs` checks the allowlist, and every `pty_lsp_*` test runs both threads. | (none: no test added) |
+| #2329 (#2385) | `pty_lsp_roots.rs`: with `CARGO_HOME` outside the workspace, a registry file is given to the running rust-analyzer (one start, one more `didOpen`) and a hover on it is answered. A registry file alone starts no server, and `:references` says why. The protected-file rules (server edits skip cache files; `..` and symlinks out of a location) stay unit tests with injected `Libraries`. | `Libraries::from_env` returns no location (both tests fail: the file is refused as outside) |
+
+#2316 and #2327 are LSP rows that also have property tests, so they are not unit-only and are outside G3.
+
 ### 5. Mutation testing cost (estimated, not run)
 
 `cargo mutants --list --in-diff` on the v0.2.14 non-test diff: **6,248 mutants**, of which 3,708 are in the
