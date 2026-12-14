@@ -12,9 +12,9 @@ summary: >
   that carry an INV reason and move with the code; a source scan is used only where clippy cannot express
   the rule. It explains why a per-site correctness gate is not the count gate that D-076 and RFC-0047 R8
   forbid, orders the work (child spawn, repaint, the lost wake first), and adds a process rule for fixes
-  whose root cause is an unenforced invariant. Records D-091 (open).
+  whose root cause is an unenforced invariant. Records D-091 (decided).
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../invariants/reference-invariants.md
   - ../../../spec/DECISIONS.md
@@ -27,17 +27,16 @@ related:
   - ../accepted/RFC-0038-central-scheduler.md
   - ../accepted/RFC-0039-query-layer-and-snapshots.md
   - ../accepted/RFC-0047-milestone-hygiene-pass.md
-  - RFC-0006-remote-runtime.md
+  - ../proposed/RFC-0006-remote-runtime.md
 ---
 
 # RFC-0049: Enforce reference invariants at one choke point each
 
-- **Status:** proposed (revision 6, after four independent review rounds and a double-check review, the last
-  ACCEPT-WITH-CHANGES; every finding
-  checked and addressed; see [Changes since review](#changes-since-review))
+- **Status:** accepted 2026-12-15 by the maintainer, Q1-Q5 decided as recommended (revision 6, after four
+  independent review rounds and a double-check review; see [Changes since review](#changes-since-review))
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-15
-- **Decision link:** [D-091](../../../spec/DECISIONS.md) (open)
+- **Decision link:** [D-091](../../../spec/DECISIONS.md) (decided)
 - **Issues:** #2463 (this RFC, v0.2.16). The implementation issues are listed in [Slices](#slices). They are
   filed after acceptance. The process rule builds on #2462, which adds the study
   (`docs/reviews/2026-12-15-fix-root-causes.md`) and the working rules in
@@ -549,7 +548,29 @@ Options A, B, D, E and F above. For the mechanism:
 
 ## Slices
 
-Filed after acceptance. The milestone is v0.2.16 unless noted.
+Each slice below becomes one implementation issue, filed after acceptance; the issue numbers are added
+when they are filed. Milestones follow Q5.
+
+| Slice | Issue title (to file) | Milestone |
+| --- | --- | --- |
+| 0a | `docs(invariants): ladder, markers and INV-CHILD/REPAINT/WAKE (RFC-0049 slice 0a)` | v0.2.16 |
+| 0b | `build(arch): INV exemption-reason check and cfg(all(test)) blanking (RFC-0049 slice 0b)` | v0.2.16 |
+| 1a | `fix(tui): enforce INV-CHILD with a clippy gate on today's sites (RFC-0049 slice 1a)` | v0.2.16 |
+| 2 | `fix(tui): enforce INV-REPAINT with a Repaint value every post_render caller handles (RFC-0049 slice 2)` | v0.2.16 |
+| 3 | #2288 and #2415 (already filed): INV-WAKE | v0.2.16 |
+| 1b | `refactor(tui): move reap, child_signals and child_env into child/ (RFC-0049 slice 1b)` | v0.2.16 if time, else v0.2.17 |
+| 1c | `refactor(tui): child::Spec and ChildHandle at every spawn site (RFC-0049 slice 1c)` | v0.2.16 if time, else v0.2.17 |
+| 1d | `refactor(tui): one process-group registry in child/ for suspend and the watchdog (RFC-0049 slice 1d)` | v0.2.16 if time, else v0.2.17 |
+| 1e | `fix(remote): end the agent with SIGTERM then SIGKILL and a bounded reap; stderr by class (RFC-0049 slice 1e)` | v0.2.16 if time, else v0.2.17 |
+| 0c | `fix(core): enforce INV-TXN with clippy on the Document mutators (RFC-0049 slice 0c)` | v0.2.17 |
+| 0d | `fix(core): require an origin in ChangeMeta (RFC-0049 slice 0d)` | v0.2.17 |
+| 1f | `fix(lsp): a Trusted token for workspace children (RFC-0049 slice 1f)` | v0.2.17 |
+| 4 | `fix(tui): enforce INV-CELL with one private put in term_grid (RFC-0049 slice 4)` | v0.2.17 |
+| 5a | `refactor(tui): key intercepts return a decision finished in one place (RFC-0049 slice 5a)` | v0.2.17 |
+| 5b | `fix(tui): enforce INV-KEY-ROUTE with a scan, and route paste through it (RFC-0049 slice 5b)` | v0.2.17 |
+| 6 | `fix(lsp): Stamped::admit as the one consuming accessor (RFC-0049 slice 6)` | v0.2.17 |
+
+The slices in detail:
 
 - **0a.** Registry: wording, markers, the INV-TEXT-TERMINATED realignment with an erratum note at RFC-0024
   §1 ([Q2](#open-questions)), and the first IDs. Docs and spec.
@@ -647,22 +668,20 @@ Later: INV-BYTES, INV-ROWS, INV-FAIL-BOUNDED, INV-TEXT-TERMINATED's assertion, I
 
 ## Open questions
 
-1. **Q1, the default mechanism.** The recommendation is clippy with `#[expect(reason)]` exemptions, and a
-   scan only where clippy cannot express the rule. The alternative is the declarative scan everywhere, as the
-   first draft proposed: it needs no test allows, but it is path-keyed and regex-based (R3).
-2. **Q2, INV-TEXT-TERMINATED.** The registry, and RFC-0024 §1, say every Document's text is empty or ends in
-   `\n`. The code and RFC-0024 §4 keep it only in caret-on-char (Vim) views. Recommended: reword the registry
-   to §4's scope, add an erratum note at RFC-0024 §1 pointing to §4 (slice 0a), then assert it for governed
-   transactions.
-3. **Q3, #2288 in v0.2.16.** It is milestoned v0.2.18. Recommended: move it, because it is a hang in the
-   input path.
-4. **Q4, the new IDs.** Separate IDs (recommended: each has its own choke point and gate), or fold INV-WAKE
-   into INV-SCHED-1 and INV-KEY-ROUTE into INV-CMD-SEMANTIC.
-5. **Q5, the v0.2.16 scope.** Recommended, the smaller scope:
-   - v0.2.16: 0a, 0b, 1a (the gate first), 2 and 3, then 1b-1e if there is time;
-   - v0.2.17: 0c, 0d and 1f, with 4-6.
+All five decided by the maintainer at acceptance (2026-12-15), each as recommended:
 
-   0c has the weakest ratio: it stops one fix, and the live scan already covers most of it.
+1. **Q1, the default mechanism: decided, clippy.** `disallowed-methods` with `#[expect(…, reason = "INV-…")]`
+   exemptions and one canary per banned path. A declarative scan is used only where clippy cannot express
+   the rule (INV-KEY-ROUTE).
+2. **Q2, INV-TEXT-TERMINATED: decided, reword.** The registry is reworded to RFC-0024 §4's scope (caret-on-char
+   views). An erratum note at RFC-0024 §1 points to §4 (slice 0a). The rule is then asserted for governed
+   transactions (a later slice).
+3. **Q3, #2288: decided, moved to v0.2.16** (it is there now).
+4. **Q4, the new IDs: decided, separate IDs:** `INV-CHILD`, `INV-REPAINT`, `INV-WAKE` (slice 0a), then
+   `INV-KEY-ROUTE`, `INV-CELL`, `INV-BYTES`, `INV-ROWS` with their slices.
+5. **Q5, the v0.2.16 scope: decided, the smaller scope.**
+   - v0.2.16: 0a, 0b, 1a (the gate first), 2 and 3, then 1b-1e if there is time.
+   - v0.2.17: 0c, 0d and 1f, with 4-6.
 
 ## Changes since review
 

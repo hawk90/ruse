@@ -2351,8 +2351,8 @@ related:
   (#639) lands (its files must follow a rename); remote LSP lands; users ask to undo file operations.
 - Refs: D-058, D-080, D-082, D-086, #1014, #1927, #1936, #1937, #2256, #2329, #2365.
 
-## D-091 — Reference invariants are enforced at one choke point each, proven the only path by a per-site gate (clippy by default); a correctness gate is not a count gate · open
-- **Context:** #2463, [RFC-0049](../docs/rfc/proposed/RFC-0049-invariant-choke-points.md) (revision 6, after
+## D-091 — Reference invariants are enforced at one choke point each, proven the only path by a per-site gate (clippy by default); a correctness gate is not a count gate · decided
+- **Context:** #2463, [RFC-0049](../docs/rfc/accepted/RFC-0049-invariant-choke-points.md) (revision 6, after
   four independent review rounds and a double-check review). A study of all 312 fix commits since 2026-11-01
   (`docs/reviews/2026-12-15-fix-root-causes.md`, added by #2462) traces 108 (35%) to invariants written in
   docs and enforced nowhere in code. Examples: #1045, #1823 → #1864, #1927, and the open #2288 (a lost wake)
@@ -2360,7 +2360,7 @@ related:
   - the registry marks 11 of its 30 invariants `NOT YET` or `PARTLY` (12 with `DEFERRED`), and 6 more do not
     hold as written;
   - gates exist in four mechanisms, but no rule says when an invariant gets one.
-- **Decision (proposed; open until the maintainer accepts):**
+- **Decision (accepted by the maintainer 2026-12-15, Q1-Q5 decided as recommended):**
   - **Ladder.** Prefer a type (T), then one entry plus a gate proving it is the only path (C), then a debug
     assertion (A), then a test (X). An invariant carries no marker only at T or C with a planted-violation
     test.
@@ -2411,12 +2411,13 @@ related:
 - **Re-evaluate if:** a gate has two false positives in a milestone; a gate blocks a PR that adds no path
   around its rule; the next fix study finds (b) fixes at an invariant marked enforced; clippy gains
   caller-scoped bans; macOS gains `closefrom`.
-- **Open questions:**
-  - Q1: clippy as the default mechanism.
-  - Q2: INV-TEXT-TERMINATED reworded to RFC-0024 §4's caret-on-char scope.
-  - Q3: move #2288 to v0.2.16.
-  - Q4: the new IDs.
-  - Q5: the v0.2.16 scope; recommended small: 0a, 0b, the INV-CHILD gate first, repaint and wake, then the
-    child consolidation if there is time.
+- **Decided at acceptance (2026-12-15):**
+  - Q1: clippy is the default gate.
+  - Q2: INV-TEXT-TERMINATED is reworded to RFC-0024 §4's caret-on-char scope, with an erratum at RFC-0024 §1.
+  - Q3: #2288 moved to v0.2.16.
+  - Q4: separate new IDs.
+  - Q5: the smaller v0.2.16 (0a, 0b, 1a, 2, 3, then 1b-1e if there is time; 0c, 0d, 1f and 4-6 in
+    v0.2.17).
+- **Rollout:** no slice shipped; the slice issues are filed after acceptance (RFC-0049 § Slices).
 - Refs: D-022, D-041, D-065, D-076, D-077, D-079, D-080, D-081, D-089, #891, #983, #1045, #1927, #2204, #2288,
   #2415, #2446, #2462, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.
