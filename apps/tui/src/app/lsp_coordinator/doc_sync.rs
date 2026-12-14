@@ -532,6 +532,78 @@ impl LspCoordinator {
         }
     }
 
+    /// #2434: an absorbing folder add removed folders from a server (`didChangeWorkspaceFolders`). Each
+    /// document open to it under one of them is sent again whole, at the next version, so a server that
+    /// moved it to the ancestor and cleared its diagnostics (pyright) publishes them again with no edit.
+    /// The text is the one the server holds (`sent`, else the buffer's when it has not moved since its
+    /// last sync); a copy another buffer displaced is skipped, as the server holds the other's. An
+    /// unfocused document with edits not yet sent and no `sent` text (dropped by `note_documents`) is
+    /// skipped too: the server's text is not at hand, and the change still owed for those edits goes at
+    /// its next sync, which republishes the diagnostics as this resend would.
+    pub(super) fn refresh_removed_folders(&mut self, ws: &Workspace) {
+        let gone: Vec<(String, Vec<std::path::PathBuf>)> = self
+            .lsp
+            .iter_mut()
+            .map(|(key, client)| (key.clone(), client.take_removed_folders()))
+            .filter(|(_, removed)| !removed.is_empty())
+            .collect();
+        for (key, removed) in gone {
+            let mut ids: Vec<DocumentId> = self
+                .lsp_docs
+                .iter()
+                .filter(|(_, d)| d.server == key && !d.displaced)
+                .filter(|(_, d)| {
+                    lsp::uri_to_path(&d.uri)
+                        .is_some_and(|p| removed.iter().any(|f| p.starts_with(f)))
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            ids.sort_by_key(|id| id.number());
+            for id in ids {
+                self.refresh_doc(id, ws);
+            }
+        }
+    }
+
+    /// Send document `id`'s text again whole at its next version ([`Reason::Folders`]).
+    fn refresh_doc(&mut self, id: DocumentId, ws: &Workspace) {
+        let next = self.next_version(id);
+        let Some(d) = self.lsp_docs.get_mut(&id) else {
+            return;
+        };
+        let Some(client) = self.lsp.get_mut(d.server) else {
+            return;
+        };
+        if !client.answers() || !client.ready() || client.generation() != d.client_gen {
+            return;
+        }
+        let (snap, eol) = match (&d.sent, ws.document(id)) {
+            (Some(sent), _) => (sent.snap.clone(), sent.eol),
+            (None, Some(doc)) if doc.revision() == d.rev => (doc.snapshot(), d.eol),
+            _ => return,
+        };
+        let change = Change::Full {
+            snap: snap.clone(),
+            eol,
+        };
+        if let Offer::Full { cr, .. } = client.did_change(&d.uri, next, change) {
+            d.version = next;
+            client.stats.full[Reason::Folders.index()] += 1;
+            let bit = 1u16 << Reason::Folders.index();
+            if d.logged & bit == 0 {
+                d.logged |= bit;
+                crate::log::lsp_sync_full(d.server, Reason::Folders.name());
+            }
+            d.sent = Some(SentText {
+                snap,
+                eol,
+                lone_cr: cr,
+                ranged_since_full: 0,
+                opened: false,
+            });
+        }
+    }
+
     /// `:checkhealth`'s sync rows: per started server, how it takes `didChange` and the counters.
     pub(crate) fn sync_health(&self) -> Vec<crate::health::LspSync> {
         let mut rows: Vec<crate::health::LspSync> = self

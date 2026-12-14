@@ -754,6 +754,25 @@ mod journal_tests {
         crate::recover::sync(Vec::new());
     }
 
+    /// #2446: a reply applied after the paint (here format edits) makes `post_render` ask for another pass,
+    /// which paints it before the loop waits for a key or a timer; a pass with nothing deferred does not.
+    #[test]
+    fn a_reply_applied_after_the_paint_asks_for_another_pass() {
+        let (mut s, _j, _file, _dir) = journaled("lsp-deferred", b"fn main() {}\n");
+        let frame = s.pre_frame(80, 24);
+        assert!(!s.post_render(&frame), "nothing deferred");
+        s.lsp
+            .queue_format_edits(&s.ed.ws, vec![((0, 0), (0, 0), "// f\n".to_string())]);
+        let frame = s.pre_frame(80, 24);
+        assert!(
+            s.post_render(&frame),
+            "the edit changed the screen after the paint"
+        );
+        assert_eq!(s.ed.ws.focused().doc.bytes(), b"// f\nfn main() {}\n");
+        let frame = s.pre_frame(80, 24);
+        assert!(!s.post_render(&frame), "applied once");
+    }
+
     /// #1202: an LSP edit batch is a risky operation (RFC-0023 §4). The typing before it reaches the journal
     /// before the batch applies, with no idle wait.
     #[test]

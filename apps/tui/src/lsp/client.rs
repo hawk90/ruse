@@ -78,6 +78,9 @@ pub struct LspClient {
     triggers: Vec<String>,
     /// The server answered `initialize` since the coordinator last asked ([`LspClient::take_became_ready`]).
     became_ready: bool,
+    /// The folders an absorbing add removed since the coordinator last asked
+    /// ([`LspClient::take_removed_folders`], #2434).
+    removed: Vec<std::path::PathBuf>,
     /// The sync counters (`:checkhealth`).
     pub(crate) stats: SyncStats,
     /// [`stop_all`] (or the drop) stopped the server: the drop has nothing left to do.
@@ -211,6 +214,7 @@ impl LspClient {
             folder_changes: false,
             triggers: Vec::new(),
             became_ready: false,
+            removed: Vec::new(),
             stats: SyncStats::default(),
             stopped: false,
         };
@@ -409,6 +413,12 @@ impl LspClient {
     /// Whether the server answered `initialize` since the last call (the coordinator's re-sync, 2b-ii).
     pub fn take_became_ready(&mut self) -> bool {
         std::mem::take(&mut self.became_ready)
+    }
+
+    /// The folders a `didChangeWorkspaceFolders` removed since the last call (#2434): the documents open
+    /// under them moved to the ancestor that absorbed them.
+    pub fn take_removed_folders(&mut self) -> Vec<std::path::PathBuf> {
+        std::mem::take(&mut self.removed)
     }
 
     /// Whether the writer thread has taken every queued item (a test waits for it rather than racing it).
@@ -749,11 +759,17 @@ impl LspClient {
         }
         if let Some(l) = self.folders.as_mut() {
             let mut i = 0;
+            let mut gone = Vec::new();
             l.retain(|f| {
                 i += 1;
-                !below(i - 1, f)
+                let keep = !below(i - 1, f);
+                if !keep {
+                    gone.push(f.path().to_path_buf());
+                }
+                keep
             });
             l.push(folder);
+            self.removed.extend(gone);
         }
         true
     }

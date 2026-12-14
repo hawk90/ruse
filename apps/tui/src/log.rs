@@ -436,7 +436,7 @@ pub(crate) fn lsp_frame_unparsed(len: usize, count: u64) {
 
 /// `lsp.sync_full`: a document's change went to server `server` as full text instead of a ranged change
 /// (RFC-0044), for a fixed `reason` (`kind`, `kill_switch`, `no_sent`, `wide_span`, `lone_cr`, `queued_cap`, `pending_scan`,
-/// `heal`, `burst`); logged once per reason per document. Routine, so `debug`.
+/// `heal`, `burst`, `folders`); logged once per reason per document. Routine, so `debug`.
 pub(crate) fn lsp_sync_full(server: &str, reason: &str) {
     tracing::debug!(event = "lsp.sync_full", server, reason);
 }

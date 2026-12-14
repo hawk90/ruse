@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ruse_core::{DocumentId, Workspace};
+use ruse_core::{BytePos, DocumentId, TransactionOrigin, Workspace};
 use serde_json::{json, Value};
 
 use super::{LspCoordinator, HANG_GUARD};
@@ -1162,4 +1162,100 @@ fn goroot_slash_routes_nothing_and_refuses_no_project_file() {
     );
     assert!(edits(&c, &own) && edits(&c, &trusted));
     assert!(!edits(&c, &elsewhere));
+}
+
+/// #2434: pyright 1.1.414 clears the diagnostics of a file whose folder an ancestor add removed, and
+/// publishes them again only at its next `didChange` (#2363's probe). So `scripts/y.py`, open under the
+/// removed `proj/scripts`, is sent again whole at its next version (2) after the folder change; the other
+/// files are not.
+#[test]
+fn a_document_under_a_removed_folder_is_sent_again() {
+    const CHANGE: &str = "textDocument/didChange";
+    let (mut r, proj, p, scripts) = scripts_first("lsp-folders-refresh", false);
+    r.open("top.py");
+    let top = r.uri("top.py");
+    r.opened("pyright", &top);
+    let y = lsp::path_to_uri(&proj.join("scripts/y.py"));
+    let y_id = r.open_path(proj.join("scripts/y.py"));
+    r.opened("pyright", &y);
+    let x = lsp::path_to_uri(&proj.join("pkg/x.py"));
+    r.open_path(proj.join("pkg/x.py"));
+    let sent = r.until("pyright", |s| s.iter().any(|m| method(m) == CHANGE));
+    let at = |pred: &dyn Fn(&Value) -> bool| sent.iter().position(pred).expect("sent");
+    let absorbed = at(&|m| method(m) == ADD && m["params"]["event"]["removed"] == json!([scripts]));
+    assert_eq!(
+        sent[absorbed]["params"]["event"]["added"],
+        json!([p]),
+        "the ancestor's add"
+    );
+    let changes: Vec<&Value> = sent.iter().filter(|m| method(m) == CHANGE).collect();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    let change = &changes[0]["params"];
+    assert_eq!(change["textDocument"], json!({"uri": y, "version": 2}));
+    assert_eq!(
+        change["contentChanges"],
+        json!([{"text": "fn main() {}\n"}]),
+        "the whole text"
+    );
+    assert!(absorbed < at(&|m| method(m) == CHANGE), "after the removal");
+    assert!(sent.iter().any(|m| is_open(m, &x)));
+    // A later pass sends nothing more for it.
+    r.pass();
+    r.until("pyright", |s| s.iter().any(|m| is_open(m, &x)));
+    let again = r.sent("pyright");
+    assert_eq!(again.iter().filter(|m| method(m) == CHANGE).count(), 1);
+    // The resend took version 2: the next edit of y.py goes at 3.
+    r.ws.focus_buffer(y_id);
+    let typed = vec![(BytePos(0), BytePos(0), "# a\n".to_string())];
+    assert!(r.ws.apply_edits(&typed, TransactionOrigin::UserInput));
+    let sent = r.until("pyright", |s| {
+        s.iter().filter(|m| method(m) == CHANGE).count() == 2
+    });
+    let edit = &sent
+        .iter()
+        .rfind(|m| method(m) == CHANGE)
+        .expect("a change")["params"];
+    assert_eq!(edit["textDocument"], json!({"uri": y, "version": 3}));
+}
+
+/// #2434 with a displaced copy: two buffers on `scripts/y.py` share the server's copy (#2323), which follows
+/// the one that synced last; the other is displaced. The folder change sends y.py again once, from the
+/// buffer the server holds, at the URI's next version; the displaced one is skipped.
+#[test]
+fn a_displaced_copy_under_a_removed_folder_is_not_sent_again() {
+    const CHANGE: &str = "textDocument/didChange";
+    let (mut r, proj, _, _) = scripts_first("lsp-folders-refresh-shared", false);
+    r.open("top.py");
+    let top = r.uri("top.py");
+    r.opened("pyright", &top);
+    let y = lsp::path_to_uri(&proj.join("scripts/y.py"));
+    r.open_path(proj.join("scripts/y.py"));
+    r.opened("pyright", &y);
+    // The second buffer joins the copy with its text as the URI's next change (version 2).
+    let holder = r.open_path(proj.join("scripts/y.py"));
+    let joined = r.until("pyright", |s| s.iter().any(|m| method(m) == CHANGE));
+    let versions = |sent: &[Value]| -> Vec<Value> {
+        sent.iter()
+            .filter(|m| method(m) == CHANGE)
+            .map(|m| m["params"]["textDocument"]["version"].clone())
+            .collect()
+    };
+    assert_eq!(versions(&joined), vec![json!(2)]);
+    let x = lsp::path_to_uri(&proj.join("pkg/x.py"));
+    r.open_path(proj.join("pkg/x.py"));
+    r.until("pyright", |s| s.iter().any(|m| is_open(m, &x)));
+    // An edit in the holder after the folder change goes out after every resend (one writer, in order):
+    // once it is read, the resends are all there.
+    r.ws.focus_buffer(holder);
+    let typed = vec![(BytePos(0), BytePos(0), "# a\n".to_string())];
+    assert!(r.ws.apply_edits(&typed, TransactionOrigin::UserInput));
+    let edited = |m: &Value| {
+        method(m) == CHANGE && m["params"]["contentChanges"][0]["text"] == "# a\nfn main() {}\n"
+    };
+    let sent = r.until("pyright", |s| s.iter().any(edited));
+    assert_eq!(
+        versions(&sent),
+        vec![json!(2), json!(3), json!(4)],
+        "one resend, then the edit"
+    );
 }

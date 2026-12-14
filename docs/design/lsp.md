@@ -309,7 +309,11 @@ One process serves each server kind, as before; what changed is what it is told 
   same `didChangeWorkspaceFolders` (`removed`); before `initialize` it takes the place of the first
   descendant add still held (so it still precedes that add's `didOpen`) and drops the others; the working
   directory's folder is never removed. pyright then clears the moved file's diagnostics until its next
-  `didChange` (#2363's probe). Each add logs `lsp.folder_added` (debug: the server, the marker group, the
+  `didChange` (#2363's probe), so each document open to the server under a removed folder is sent again
+  whole, at its next version, in the pass that removed it (#2434; reason `folders`): the text the server
+  holds, so nothing changes but the version, and pyright publishes again. A copy another buffer displaced
+  (#2323) is skipped, and so is an unfocused document with edits not yet sent and no last-sent text: its
+  owed change goes at its next sync and republishes the diagnostics then. Each add logs `lsp.folder_added` (debug: the server, the marker group, the
   root as a `path_id`).
 - **The walk** (`lsp/roots.rs`) runs over a probe of three operations (`exists`, `read_small`,
   `canonicalize`), so a test fakes the tree and a remote agent can run it where the files are. It starts at
@@ -693,7 +697,10 @@ Opaque)] }`; the session keys a pending map by `(serverKey, id)` to dispatch eac
 sends the cursor position; `parse_hover`/`parse_definition` normalize the cross-shape results. Hover renders in
 the bottom **overlay-rows panel** (dismissed on the next key); goto jumps the cursor (same file → move; other
 file → `open_file_into_buffer` then move), **deferred until after render** because opening a buffer mutates
-`highlighters` which the frame's live `spans` borrow forbids. Goto is a jump (#948), as nvim's
+`highlighters` which the frame's live `spans` borrow forbids. Every result left for after render (the goto, format
+edits, a rename, a server's `workspace/applyEdit` and its status, the references and code-action pickers) makes
+`post_render` ask the loop for another pass, which paints it at once: the frame that took the reply in was painted
+before it applied, and nothing else would paint it until the next key or timer (4 s later, #2446). Goto is a jump (#948), as nvim's
 `vim.lsp.buf.definition` is (its `:cfirst` sets the pcmark; an ad-hoc probe of nvim 0.13.0, the pinned
 oracle now): the cursor it leaves goes on the requesting View's jumplist through the core's
 `push_jump`, so `<C-o>` returns and `<C-i>` goes forward again, and the wanted column is set where it lands
@@ -1073,13 +1080,26 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     nvim's mapping then falls back to the key. A number with several occurrences lands on the first in the
     text. The completion pum keeps `<Tab>` while it is open (it accepts the item); nvim's mapping jumps even
     with its menu open, but nvim accepts with `<C-y>`, not `<Tab>`.
-  - **Gravity.** On each jump the anchors are made again with nvim's `Session:set_gravity` biases: every
-    occurrence of the current number (the tabstop and its mirrors) grows from both ends; another tabstop's
-    edge where an occurrence starts keeps its place; any other edge keeps its place up to the current
-    tabstop's start and moves after it (an edge where an occurrence ends lies past that start, since the
-    current tabstop is the earliest occurrence, so it moves with the text). So text
-    typed at a tabstop's edge, or copied into a mirror, never widens a neighbour (nvim: `${1:foo} ${2:x}$1`
-    with `bar` typed is `bar xbar`, and `<Tab>` then selects `x`).
+  - **The range invariant (#2441, #2442).** For a flat snippet (no nested tabstop, transform, repeated
+    placeholder of one number, or undo within the session), after every key each tabstop's range is
+    exactly the text that belongs to it in snippet order: the current tabstop holds what was typed in it, every other
+    occurrence of its number a copy of that, and every other tabstop its own text, in its place between its
+    neighbours. Text inserted at an offset two ranges share belongs to the one it was typed or copied into.
+    Two parts keep it. *Gravity, for typing:* on each jump the anchors are made again with biases close to
+    nvim's `Session:set_gravity`: every occurrence of the current number grows from both ends, except
+    that one starting where an earlier one ends starts after the text typed there; any other tabstop's
+    edge keeps its place up to the current tabstop's start and moves after it, and at that start it moves
+    only when the tabstop comes after an empty occurrence there (`${1}${2:x}` with `a<Tab>q` is `aq`, as
+    in nvim; an enclosing tabstop keeps the text). *Placement, for copies:* a mirror copy is an edit at the
+    offsets the typing biases were chosen for, and a shared offset cannot be right for both, so after
+    each copy the occurrences of the current number, and every tabstop with an edge where a copy starts
+    or ends, are made again by snippet order (an edge where a copy ends goes past it; one where it starts
+    stays before it unless its tabstop comes after that empty occurrence), and the cursor stays where the
+    text was typed. Nesting, transforms, repeated placeholders and undo are outside what is checked:
+    their ranges follow the same rules but carry no such guarantee. A model test (`snippet_keys::model`)
+    drives random flat snippets (placeholders, empty
+    tabstops, touching and separate mirrors, up to four numbers) with typed text, `<BS>`, `<Tab>` and
+    `<S-Tab>`, and checks every occurrence against the text typed in its tabstop, and the cursor and mode.
   - **Mirrors (#2359).** A bare tabstop (`$N`, `${N}`) renders the text of the first placeholder (or
     choice) numbered `N`, before or after it in the body: `${1:foo} $1` and `$1 ${1:foo}` are `foo foo`
     (`expand` runs a second pass with the first pass's placeholder texts; with none, or an empty one, the
@@ -1090,7 +1110,10 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     `bar<Esc>u` gives back `foo foo` in one step). A bracketed paste is copied as typing is. Only the
     current number is copied: after `<Tab>` the
     old tabstop's mirrors keep their text (`${1:a} ${2:b} $1 $2` with `X<Tab>Y<S-Tab>Z` is `Z Y Z Y`).
-    Text typed into a mirror itself is overwritten by the next copy, as in nvim. A mirror that overlaps
+    Text typed into a mirror itself is overwritten by the next copy, as in nvim. Occurrences that touch
+    (`${1:a}$1$1`) keep apart and all take the text (`xy` gives `xyxyxy`, #2441), and so do empty mirrors
+    at one offset and a tabstop between touching occurrences (the range invariant above; the cursor's
+    placement is recorded). nvim loses the touching copies (`xya`), a deviation. A mirror that overlaps
     the current tabstop (inside its own placeholder, `${1:a$1}`) and a transform are not copied to, and a
     transform is never landed on (`${1/x/y/} ${1:foo}` selects `foo`). A number with more than
     `MAX_MIRRORS` (64) mirrors is not kept in sync at all, its mirrors keeping the text they were expanded

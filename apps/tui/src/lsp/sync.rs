@@ -164,10 +164,13 @@ pub enum Reason {
     /// One unfocused sync (#783) already built its budget of ranged bytes, or the writer's queue is half
     /// full: the remaining documents go as deferred full text, built off the loop.
     Burst,
+    /// The document's folder was removed, absorbed by an ancestor folder (#2434): its text is sent again
+    /// so a server that moved it to the ancestor (pyright) publishes its diagnostics again.
+    Folders,
 }
 
 impl Reason {
-    pub const ALL: [Reason; 9] = [
+    pub const ALL: [Reason; 10] = [
         Reason::Kind,
         Reason::KillSwitch,
         Reason::NoSent,
@@ -177,6 +180,7 @@ impl Reason {
         Reason::PendingScan,
         Reason::Heal,
         Reason::Burst,
+        Reason::Folders,
     ];
 
     /// The fixed word logged and shown.
@@ -191,6 +195,7 @@ impl Reason {
             Reason::PendingScan => "pending_scan",
             Reason::Heal => "heal",
             Reason::Burst => "burst",
+            Reason::Folders => "folders",
         }
     }
 
@@ -205,7 +210,7 @@ pub struct SyncStats {
     /// Ranged changes queued.
     pub ranged: u64,
     /// Full sends by [`Reason`] (indexed by [`Reason::index`]).
-    pub full: [u64; 9],
+    pub full: [u64; 10],
     /// The bytes of the ranged frames (the full texts' bytes are the writer's).
     pub ranged_bytes: u64,
 }

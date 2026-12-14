@@ -7,14 +7,29 @@
 //! they follow every edit (typing in a placeholder, an undo, an edit elsewhere). The session owns exactly
 //! the anchors of that namespace in its document: ending it clears the namespace.
 //!
-//! **Gravity.** On each jump the anchors are made again with the biases nvim's `Session:set_gravity` gives
-//! its extmarks: every occurrence of the current number (the tabstop and its mirrors) grows from both ends
-//! (start [`Bias::Before`], end [`Bias::After`]), so typed text stays in it and a mirror's new text fills
-//! it. Another tabstop's edge where an occurrence starts keeps its place (`Before`), so it never takes a
-//! copy's text; any other edge keeps its place up to the current tabstop's start and moves after it (an
-//! edge where an occurrence ends is after the current tabstop's start, the earliest occurrence's, so it
-//! moves with the text). The snippet's own range
-//! grows at both ends, as nvim's session extmark does.
+//! **The invariant.** For a flat snippet (placeholders, empty tabstops and mirrors, touching or apart; no
+//! nested tabstop, transform, second placeholder of one number, or undo within the session), after every
+//! key each tabstop's range is exactly the text that belongs to it in snippet order: the current tabstop holds what was typed in it, every other occurrence of its number
+//! holds a copy of that text, and every other tabstop keeps its own text and its place between its
+//! neighbours in the body. Where two ranges touch (`${1:a}$1$1`, `${1}${2:x}`, `${1:a}${2}$1`), text
+//! inserted at the shared offset belongs to the one the key was typed in, or the one the copy was made
+//! into, never to its neighbour. The model test (`snippet_keys::model`) checks it on random snippets of
+//! that shape; the shapes outside it follow the same rules without that guarantee.
+//!
+//! Two parts keep it:
+//! - **Gravity, for typing.** On each jump the anchors are made again with biases close to nvim's
+//!   `Session:set_gravity`: every occurrence of the current number grows from both ends (start
+//!   [`Bias::Before`], end [`Bias::After`]), except that an occurrence starting where an earlier one ends
+//!   starts `After`, so text typed at that end stays in the earlier one (#2441). Any other tabstop's edge
+//!   keeps its place up to the current tabstop's start and moves after it; at that start it moves only
+//!   when the tabstop comes after an empty occurrence there (`${1}${2:x}`), so the text typed into the
+//!   empty one stays out of it (#2442), while an enclosing tabstop's edge stays. The snippet's own range
+//!   grows at both ends, as nvim's session extmark does.
+//! - **Placement, for copies.** A mirror copy is an edit at the offsets the typing biases were chosen
+//!   for, and a shared offset cannot be right for both. So after each copy, the occurrences of the current
+//!   number and every tabstop with an edge where a copy starts or ends are made again by snippet order:
+//!   an edge where a copy ends goes past it, one where a copy starts stays before it unless its tabstop
+//!   comes after that (empty) occurrence. The cursor stays where the text was typed.
 //!
 //! **Mirrors** (#2359). After each key that changed the text, every other occurrence of the current
 //! number is set to the current tabstop's text, as nvim's `TextChanged`/`TextChangedI` handler does: one
@@ -22,6 +37,8 @@
 //! takes back both). An occurrence overlapping the current tabstop (a mirror inside its own placeholder)
 //! and a transform ([`Tabstop::transform`]) are left alone; a transform is never landed on either. A
 //! tabstop with more than [`MAX_MIRRORS`] mirrors is not kept in sync at all, which bounds a key's cost.
+//! nvim 0.13 loses the copies of touching mirrors (`${1:a}$1$1` with `xy` gives `xya`); ruse keeps the
+//! invariant, a recorded deviation (`docs/parity/neovim.md`).
 //!
 //! **Jumps.** Tabstops are visited by number, `$1`, `$2`, …, then `$0` (the snippet's end when the body
 //! has none), nvim's `get_dest_index`. A number with several occurrences lands on the first in the text. A
@@ -45,6 +62,18 @@ use crate::lsp::snippet::Tabstop;
 /// server item may repeat `$1` up to the expansion cap (about 500 000 times). Past this many, the
 /// tabstop's mirrors keep the text they were expanded with.
 pub(crate) const MAX_MIRRORS: usize = 64;
+
+/// The byte edits of a mirror copy: `(start, end, text)`, disjoint and sorted.
+pub(crate) type MirrorEdits = Vec<(BytePos, BytePos, String)>;
+
+/// Where each occurrence of the current number is once a mirror copy applied (`(stop index, start, end)`),
+/// and the cursor.
+pub(crate) struct Settle {
+    places: Vec<(usize, usize, usize)>,
+    /// Where the cursor stays: a copy into a mirror that starts at it goes after it, so the next key is
+    /// typed where the last one was (#2441).
+    pub(crate) cursor: usize,
+}
 
 /// Which way a jump goes: `<Tab>` or `<S-Tab>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,90 +271,177 @@ impl SnippetSession {
     /// them (see the module docs). A stop already dropped (its text deleted) keeps its old anchors, still
     /// flagged, so it stays skipped.
     fn regravitate(&mut self, doc: &mut Document, dest: Live) {
-        // Where each occurrence of the current number starts. The current tabstop is the earliest
-        // occurrence, so an edge at an occurrence's end is after its start and moves anyway.
-        // Sorted: each edge looks itself up by binary search, so a jump costs O(T log M) for T tabstops and
-        // M occurrences, however many of each.
-        let mut starts: Vec<usize> = self
-            .live(doc)
+        self.place_all(doc, dest.i, dest.n, &[]);
+    }
+
+    /// [`SnippetSession::regravitate`] for the current stop `di` (number `dn`), each stop at its current
+    /// offsets unless `over` (sorted by stop index) gives it `(stop index, start, end)`.
+    fn place_all(
+        &mut self,
+        doc: &mut Document,
+        di: usize,
+        dn: u32,
+        over: &[(usize, usize, usize)],
+    ) {
+        let at: Vec<(usize, usize, usize)> = self
+            .stops
             .iter()
-            .filter(|l| l.i == dest.i || self.mirrors(l.i, dest.n))
-            .map(|l| l.start)
+            .enumerate()
+            .filter_map(|(i, st)| {
+                if let Ok(k) = over.binary_search_by_key(&i, |&(i, _, _)| i) {
+                    return Some(over[k]);
+                }
+                let [s, e] = st.ids.map(|a| doc.resolve_anchor(a));
+                let (s, e) = (s?, e?);
+                (!s.invalidated && !e.invalidated)
+                    .then(|| (i, s.offset.0, e.offset.0.max(s.offset.0)))
+            })
             .collect();
-        starts.sort_unstable();
-        let mut keep = Vec::new();
-        let mut specs = Vec::new();
-        for (i, st) in self.stops.iter().enumerate() {
-            let [s, e] = st.ids.map(|a| doc.resolve_anchor(a));
-            let (Some(s), Some(e)) = (s, e) else { continue };
-            if s.invalidated || e.invalidated {
-                continue;
-            }
-            let (s, e) = (s.offset.0, e.offset.0.max(s.offset.0));
-            let current = i == dest.i || self.mirrors(i, dest.n);
+        let Some(&(_, dest_start, _)) = at.iter().find(|&&(i, _, _)| i == di) else {
+            return;
+        };
+        // The occurrences of the current number. Each edge looks them up by binary search, so a jump costs
+        // O(T log M) for T tabstops and M occurrences, however many of each.
+        let current = |i: usize| i == di || self.mirrors(i, dn);
+        let group: Vec<(usize, usize, usize)> =
+            at.iter().copied().filter(|&(i, _, _)| current(i)).collect();
+        let touch = Touch::new(group.into_iter());
+        let mut specs = Vec::with_capacity(2 * at.len());
+        for &(i, s, e) in &at {
             let bias = |at: usize, end: bool| {
-                if current {
-                    if end {
-                        Bias::After
-                    } else {
-                        Bias::Before
-                    }
-                } else if starts.binary_search(&at).is_ok() {
-                    Bias::Before
-                } else if at > dest.start {
+                if current(i) {
+                    touch.bias(i, di, s, e, end)
+                } else if touch.after_empty(at, i) || at > dest_start {
                     Bias::After
                 } else {
                     Bias::Before
                 }
             };
-            keep.push(i);
             specs.push((BytePos(s), bias(s, false), AnchorPolicy::Invalidate));
             specs.push((BytePos(e), bias(e, true), AnchorPolicy::Invalidate));
         }
-        let old: Vec<AnchorId> = keep.iter().flat_map(|&i| self.stops[i].ids).collect();
+        let old: Vec<AnchorId> = at.iter().flat_map(|&(i, _, _)| self.stops[i].ids).collect();
         doc.remove_anchors(old);
         let ids = doc.create_anchors_in(SNIPPET, specs);
-        for (&i, pair) in keep.iter().zip(ids.as_chunks::<2>().0) {
+        for (&(i, _, _), pair) in at.iter().zip(ids.as_chunks::<2>().0) {
             self.stops[i].ids = *pair;
         }
     }
 
     /// The edits that make every other occurrence of the current number hold the current tabstop's text
     /// (see the module docs): `(start, end, text)` byte edits, disjoint, none when they already agree.
+    #[cfg(test)]
     pub(crate) fn mirror_edits(&self, doc: &Document) -> Vec<(BytePos, BytePos, String)> {
-        let Some(cur) = self.current_stop else {
-            return Vec::new();
-        };
+        self.mirror_sync(doc, 0).map(|(e, _)| e).unwrap_or_default()
+    }
+
+    /// The mirror copy after a key ([`SnippetSession::mirror_edits`]), `None` when there is nothing to
+    /// copy, and where each occurrence of the current number and the `cursor` are once the edits apply,
+    /// for [`SnippetSession::settle`].
+    pub(crate) fn mirror_sync(
+        &self,
+        doc: &Document,
+        cursor: usize,
+    ) -> Option<(MirrorEdits, Settle)> {
+        let cur = self.current_stop?;
         let live = self.live(doc);
-        let Some(c) = live.iter().find(|l| l.i == cur) else {
-            return Vec::new();
-        };
+        let c = live.iter().find(|l| l.i == cur)?;
         let bytes = doc.bytes();
         // Not UTF-8 (a mirror edit carries a `String`): left alone, as no copy could equal it.
-        let Some(text) = bytes
-            .get(c.start..c.end)
-            .and_then(|t| std::str::from_utf8(t).ok())
-        else {
-            return Vec::new();
-        };
-        let mut others: Vec<&Live> = live
+        let text = std::str::from_utf8(bytes.get(c.start..c.end)?).ok()?;
+        let group: Vec<&Live> = live
             .iter()
-            .filter(|l| l.i != cur && self.mirrors(l.i, c.n))
+            .filter(|l| l.i == cur || self.mirrors(l.i, c.n))
             .collect();
-        if others.len() > MAX_MIRRORS {
-            return Vec::new();
+        if group.len() > MAX_MIRRORS + 1 {
+            return None;
         }
+        let mut others: Vec<&Live> = group.iter().copied().filter(|l| l.i != cur).collect();
         others.retain(|l| l.start >= c.end || l.end <= c.start);
         others.retain(|l| bytes.get(l.start..l.end) != Some(text.as_bytes()));
         others.sort_by_key(|l| (l.start, l.end));
-        let mut edits: Vec<(BytePos, BytePos, String)> = Vec::new();
+        let mut edits: MirrorEdits = Vec::new();
+        let mut edited: Vec<usize> = Vec::new();
         for l in others {
             if edits.last().is_some_and(|&(_, e, _)| l.start < e.0) {
                 continue; // overlaps the one before: two mirrors cannot both be set
             }
             edits.push((BytePos(l.start), BytePos(l.end), text.to_string()));
+            edited.push(l.i);
         }
-        edits
+        if edits.is_empty() {
+            return None;
+        }
+        // Where each occurrence is after the copy (#2441): touching ones (`${1:a}$1$1`) share an offset
+        // whose anchors no bias keeps apart through both the typing and the copy, so they are made again
+        // there. One the copy cuts into (a mirror inside another) is left to its anchors.
+        let delta =
+            |(s, e, t): &(BytePos, BytePos, String)| t.len() as isize - (e.0 - s.0) as isize;
+        let shift = |k: usize| -> isize { edits[..k].iter().map(delta).sum() };
+        let at = |o: usize, d: isize| o.checked_add_signed(d);
+        let mut places: Vec<(usize, usize, usize)> = group
+            .iter()
+            .filter_map(|l| {
+                if let Some(k) = edited.iter().position(|&i| i == l.i) {
+                    let s = at(l.start, shift(k))?;
+                    return Some((l.i, s, s + text.len()));
+                }
+                let crosses = edits.iter().any(|(s, e, _)| {
+                    let (s, e) = (s.0, e.0);
+                    s.max(l.start) < e.min(l.end)
+                        || (l.start == l.end && s < l.start && l.start < e)
+                        || (s == e && l.start < s && s < l.end)
+                });
+                if crosses {
+                    return None;
+                }
+                // The edits wholly before it: an empty one at its start is before it when it holds text.
+                let k = edits
+                    .iter()
+                    .take_while(|(s, e, _)| e.0 <= l.start && (s.0 < l.start || l.start < l.end))
+                    .count();
+                let s = at(l.start, shift(k))?;
+                Some((l.i, s, s + (l.end - l.start)))
+            })
+            .collect();
+        // Another tabstop with an edge where a copy starts or ends (an empty one between touching
+        // occurrences, `${1:a}${2}$1`) is placed by its order in the snippet too: no bias keeps it right
+        // through both the typing and the copy either.
+        let cuts: Vec<(usize, usize, usize, usize)> = edits
+            .iter()
+            .zip(&edited)
+            .map(|((s, e, _), &m)| (s.0, e.0, text.len(), m))
+            .collect();
+        let touches = |o: usize| cuts.iter().any(|&(s, e, _, _)| o == s || o == e);
+        for l in live.iter().filter(|l| !group.iter().any(|g| g.i == l.i)) {
+            if !touches(l.start) && !touches(l.end) {
+                continue;
+            }
+            if let (Some(s), Some(e)) = (moved(&cuts, l.start, l.i), moved(&cuts, l.end, l.i)) {
+                places.push((l.i, s, e.max(s)));
+            }
+        }
+        places.sort_unstable();
+        let k = edits
+            .iter()
+            .take_while(|(s, e, _)| e.0 <= cursor && s.0 < cursor)
+            .count();
+        let cursor = at(cursor, shift(k))?;
+        Some((edits, Settle { places, cursor }))
+    }
+
+    /// Make the tabstops again where [`SnippetSession::mirror_sync`] said they are once its edits applied
+    /// (the occurrences of the current number, and the tabstops touching a copy), with the biases a jump
+    /// gives them. Called only when the edits applied.
+    pub(crate) fn settle(&mut self, doc: &mut Document, settle: Settle) {
+        let (Some(dest), Some(n)) = (self.current_stop, self.current) else {
+            return;
+        };
+        let len = doc.bytes().len();
+        if settle.places.iter().any(|&(_, _, e)| e > len) {
+            return;
+        }
+        self.place_all(doc, dest, n, &settle.places);
     }
 
     /// The ranges nvim highlights (`SnippetTabstop`, the current one `SnippetTabstopActive`, #2359): every
@@ -392,6 +508,84 @@ impl SnippetSession {
     pub(crate) fn end(self, ws: &mut Workspace) {
         if let Some(doc) = ws.document_mut(self.doc) {
             doc.clear_anchors(SNIPPET);
+        }
+    }
+}
+
+/// Where an edge at `o` of stop `i` is once the mirror copies `cuts` (`(start, end, new length, stop
+/// index)`, sorted and disjoint) apply, `None` inside one. An edge where a copy ends moves past it; one
+/// where a copy starts stays before it unless the stop comes after that occurrence in snippet order: after
+/// an empty one it moves past the copy, inside a non-empty one it is cut (`None`).
+fn moved(cuts: &[(usize, usize, usize, usize)], o: usize, i: usize) -> Option<usize> {
+    let mut d = 0isize;
+    for &(s, e, len, m) in cuts {
+        let delta = len as isize - (e - s) as isize;
+        if o > e || (o == e && (s < e || i > m)) {
+            d += delta;
+        } else if s < o && o < e || (o == s && s < e && i > m) {
+            return None;
+        }
+    }
+    o.checked_add_signed(d)
+}
+
+/// Where the occurrences of the current number end, for the biases of their edges and of the edges
+/// that touch them.
+struct Touch {
+    /// The ends of the non-empty occurrences, sorted.
+    ends: Vec<usize>,
+    /// The empty occurrences by place, then by stop index (the stops are in snippet order, an enclosing
+    /// one before what it holds).
+    empties: Vec<(usize, usize)>,
+}
+
+impl Touch {
+    /// Over the occurrences `(stop index, start, end)`.
+    fn new(group: impl Iterator<Item = (usize, usize, usize)>) -> Touch {
+        let (mut ends, mut empties) = (Vec::new(), Vec::new());
+        for (i, s, e) in group {
+            if s < e {
+                ends.push(e);
+            } else {
+                empties.push((s, i));
+            }
+        }
+        ends.sort_unstable();
+        empties.sort_unstable();
+        Touch { ends, empties }
+    }
+
+    /// The first stop with an empty occurrence at `at`.
+    fn first_empty(&self, at: usize) -> Option<usize> {
+        let k = self.empties.partition_point(|&(p, _)| p < at);
+        self.empties
+            .get(k)
+            .filter(|&&(p, _)| p == at)
+            .map(|&(_, i)| i)
+    }
+
+    /// Whether stop `i` comes after an empty occurrence at `at`: an edge of it there then moves past the
+    /// text typed or copied into that occurrence (#2442).
+    fn after_empty(&self, at: usize, i: usize) -> bool {
+        self.first_empty(at).is_some_and(|first| first < i)
+    }
+
+    /// The bias of an edge of occurrence `i` at `start..end` (`end_edge`: its end), the current one being
+    /// `dest`. Each grows from both ends, as nvim's, except where an occurrence starts at the end of one
+    /// before it (adjacent mirrors, `${1:a}$1$1`): its start moves past the text typed at that end, which
+    /// belongs to the one before (#2441).
+    fn bias(&self, i: usize, dest: usize, start: usize, end: usize, end_edge: bool) -> Bias {
+        if end_edge {
+            return Bias::After;
+        }
+        let follows = self.ends.binary_search(&start).is_ok()
+            || self
+                .first_empty(start)
+                .is_some_and(|first| start < end || first < i);
+        if i != dest && follows {
+            Bias::After
+        } else {
+            Bias::Before
         }
     }
 }
@@ -520,6 +714,34 @@ mod tests {
         );
         assert_eq!(
             s.jump(&mut doc, Dir::Prev),
+            Some(Landing::Select { start: 0, end: 2 })
+        );
+    }
+
+    /// #2442, nvim v0.13.0 (`vim.snippet.expand('${1}${2:x}')`, keys one at a time): `a` typed into the
+    /// empty `$1` stays out of `$2`, so `<Tab>` selects `x` alone and `q` gives `aq`; `<S-Tab>` selects
+    /// `a` again (`z` gives `zq`). A tabstop enclosing the empty one keeps the typed text (`${2:${1}x}`).
+    #[test]
+    fn text_typed_into_an_empty_tabstop_stays_out_of_the_next() {
+        let (mut doc, mut s) = setup("", "${1}${2:x}", "");
+        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 0 }));
+        edit(&mut doc, 0, 0, "a");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
+            Some(Landing::Select { start: 1, end: 2 })
+        );
+        edit(&mut doc, 1, 1, "q");
+        assert_eq!(doc.bytes(), b"aq");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Prev),
+            Some(Landing::Select { start: 0, end: 1 })
+        );
+
+        let (mut doc, mut s) = setup("", "${2:${1}x}", "");
+        assert_eq!(s.jump(&mut doc, Dir::Next), Some(Landing::Insert { at: 0 }));
+        edit(&mut doc, 0, 0, "a");
+        assert_eq!(
+            s.jump(&mut doc, Dir::Next),
             Some(Landing::Select { start: 0, end: 2 })
         );
     }

@@ -7,6 +7,15 @@
 //! The scripted server (`tests/fixtures/lsp/scripted_server.py`, `--command-edit`) holds the command until
 //! the next hover and then sends its `workspace/applyEdit` (id `s1`) before the command's reply, so nothing
 //! is timed by sleeps. Every wait is a hang guard ([`HANG_GUARD`]).
+//!
+//! #2446: what a server's message brings is painted when that message wakes the loop, not at the next
+//! timer. In a debug build [`NO_IDLE_CHECK`] moves the only timer out of the way, so the edit's report
+//! (which the hover's wake brings) is painted by that wake or not at all: without the fix it never shows.
+//! The picker half is weaker: another wake (a request's timer set before its reply came) may paint it, so
+//! it does not always catch the bug; `a_reply_applied_after_the_paint_asks_for_another_pass` (unit) and
+//! `every_reply_left_for_after_render_is_deferred_until_applied` carry it. A release build ignores
+//! [`NO_IDLE_CHECK`], and its timer paints within 4 s: no timing is asserted there, as a bound over several
+//! round trips of a Python server flakes under load (#2297).
 
 #![cfg(unix)]
 
@@ -17,6 +26,10 @@ use std::path::Path;
 use support::{wait_until, Editor, Scratch, HANG_GUARD};
 
 const ESC: &str = "\u{1b}";
+
+/// Moves the idle disk check (debug builds only, #2289) past [`HANG_GUARD`], so only the server's wake can
+/// paint what its message brought.
+const NO_IDLE_CHECK: &str = "RUSE_DEBUG_DISK_IDLE_MS=600000";
 
 /// Every message the server read, in order (a line it is still writing is skipped).
 fn log(dir: &Scratch) -> Vec<serde_json::Value> {
@@ -45,13 +58,18 @@ fn run_command(between: Option<(&str, &str)>, report: &str) -> (serde_json::Valu
     let root = std::fs::canonicalize(dir.path("")).expect("canonical");
     let path = format!("PATH={}:/usr/bin:/bin", dir.path("bin").display());
     let trusted = format!("RUSE_TRUSTED_WORKSPACES={}", root.display());
-    let mut ed = Editor::start_env(&dir, &[Path::new("a.rs")], &[&path, &trusted]);
+    let mut ed = Editor::start_env(
+        &dir,
+        &[Path::new("a.rs")],
+        &[&path, &trusted, NO_IDLE_CHECK],
+    );
     let has = |method: &str| log(&dir).iter().any(|m| m["method"] == method);
     assert!(
         wait_until(HANG_GUARD, || has("textDocument/didOpen")),
         "the server never got didOpen"
     );
 
+    // The picker opens after the frame that took the reply in: that frame asks for the next (#2446).
     let mark = ed.mark();
     ed.send(b":codeaction\r");
     ed.wait_for_after_within(mark, "FIXMARK", HANG_GUARD);
@@ -70,7 +88,8 @@ fn run_command(between: Option<(&str, &str)>, report: &str) -> (serde_json::Valu
         });
         assert!(typed, "{keys:?} was not typed:\n{}", ed.rows().join("\n"));
     }
-    // The hover releases the edit; what the editor says of it is shown in the hover's place.
+    // The hover releases the edit; what the editor says of it is shown in the hover's place, as soon as
+    // the edit is judged (#2446).
     ed.send(b"K");
     let answer = || log(&dir).into_iter().find(|m| m["id"] == "s1");
     assert!(

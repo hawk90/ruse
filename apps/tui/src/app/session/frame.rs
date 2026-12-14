@@ -640,9 +640,12 @@ impl Session {
 
     /// The per-frame work after the render: apply the LSP coordinator's deferred results (opening a buffer
     /// mutates `highlighters`, which the frame's highlight spans borrowed until render ended), then open the
-    /// references / code-action pickers it collected. Whether an accept held for its item's resolve
-    /// finished (#1018): the buffer changed after the paint, so the loop runs a fresh pass before a key.
+    /// references / code-action pickers it collected. Whether the screen changed after the paint, so the
+    /// loop runs a fresh pass before a key: a deferred result was applied or its picker opened (#2446), or
+    /// an accept held for its item's resolve finished (#1018). Nothing else would paint it until the next
+    /// key or timer.
     pub(crate) fn post_render(&mut self, frame: &FrameCtx) -> bool {
+        let deferred = self.lsp.has_deferred();
         // An LSP edit batch (format, rename, a server's `workspace/applyEdit`) is a risky operation: the
         // typing before it reaches the journal first (RFC-0023 §4, #1202).
         if self.lsp.has_edit_batch() {
@@ -690,7 +693,7 @@ impl Session {
         if let Some(actions) = self.lsp.take_actions() {
             self.overlay = Some(Overlay::Actions(action_picker::open(actions)));
         }
-        accepted
+        accepted || deferred
     }
 
     /// How long the loop may wait for a key, in ms (`None`: block). Async output must render without a

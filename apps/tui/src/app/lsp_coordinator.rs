@@ -1661,6 +1661,58 @@ mod tests {
         Stamped::new(doc, ws.document(doc).unwrap().revision(), payload)
     }
 
+    /// #2446: every reply the ingest leaves for after render is a deferred result (the loop paints again
+    /// once it is applied), and applying them, then taking the pickers' lists, leaves none.
+    #[test]
+    fn every_reply_left_for_after_render_is_deferred_until_applied() {
+        let mut ws = Workspace::new(&b"fn a() {}\n"[..]);
+        let a = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/"), true);
+        assert!(!c.has_deferred());
+        let view = ws.focused_view();
+        for k in 0..6 {
+            match k {
+                0 => {
+                    let goto = GotoJump {
+                        view,
+                        cursor: BytePos(0),
+                        target: ("http://a/b".to_string(), 0, 0),
+                    };
+                    c.goto_jump = Some(stamped(&ws, a, goto));
+                }
+                1 => c.pending_format = Some(stamped(&ws, a, Vec::new())),
+                2 => {
+                    c.pending_rename = Some(stamped(
+                        &ws,
+                        a,
+                        Vec::<lsp::protocol::FileEdit>::new().into(),
+                    ))
+                }
+                3 => c.pending_server_edits.push(ServerEdit {
+                    key: "fake".into(),
+                    reply_id: json!(1).into(),
+                    edit: Vec::<lsp::protocol::FileEdit>::new().into(),
+                    sent: None,
+                }),
+                4 => c.pending_refs = Some(Vec::new()),
+                _ => c.pending_actions = Some(Vec::new()),
+            }
+            assert!(c.has_deferred(), "result {k}");
+            let snapshot = ws.focused().doc.bytes().to_vec();
+            c.apply_pending(
+                &mut ws,
+                &mut Files::new(),
+                &mut Highlighters::new(),
+                &snapshot,
+                &mut Status::default(),
+                &mut |_, _| ExOutcome::Done,
+            );
+            c.take_refs();
+            c.take_actions();
+            assert!(!c.has_deferred(), "result {k} applied");
+        }
+    }
+
     /// #1927: a formatting reply computed for buffer A that arrives while buffer B is focused changes
     /// neither buffer; the same reply with A focused and unchanged applies.
     #[test]
