@@ -17,7 +17,7 @@ bench = false
 # `unicode-width` gives East-Asian/wide/zero cell widths. This deliberately relaxes the previously
 # dep-free-core rule (decided 2026-08-10): a correct coordinate model needs the Unicode tables, and
 # hand-rolling UAX#29 + wcwidth would be a larger, worse liability. Both are data-only, no_std-capable.
-unicode-segmentation = "1.13.3"
+unicode-segmentation = "1.14.0"
 unicode-width = "0.2.3"
 # F-009 / DEP-REGEX (D-028): the DEFAULT regex engine behind the C-REGEX abstraction — linear-time,
 # ReDoS-immune. The Vim-dialect front-end (src/pattern/) lowers a magic-resolved pattern onto it; the
