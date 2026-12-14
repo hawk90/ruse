@@ -22,10 +22,12 @@ from rusekit.change.edit import CONTRACT_FLAGS  # noqa: E402
 # still enforces the artifacts that kind requires — so a bot straying into a high-risk path fails.
 TRUSTED_BOTS = {"dependabot[bot]", "renovate[bot]"}
 # A trusted bot whose whole diff is these dependency manifests is doing a version bump, so it needs no issue.
-# The fuzz crate is its own workspace with its own lock, so a lock refresh touches both locks.
+# The fuzz crate and tools/dupfind are their own workspaces with their own locks, so a lock refresh touches
+# every lock.
 # Humans keep the path_triggers floor: a member Cargo.toml edit by a person stays `implementation`.
 BOT_MANIFESTS = re.compile(
-    r"^((apps|crates)/[^/]+/|fuzz/)?Cargo\.toml$|^(fuzz/)?Cargo\.lock$|^(pyproject\.toml|rust-toolchain\.toml)$"
+    r"^((apps|crates)/[^/]+/|fuzz/|tools/dupfind/)?Cargo\.toml$|^(fuzz/|tools/dupfind/)?Cargo\.lock$"
+    r"|^(pyproject\.toml|rust-toolchain\.toml)$"
 )
 
 
