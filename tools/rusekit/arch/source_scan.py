@@ -9,7 +9,8 @@ The crate graph (`cargo metadata`) cannot see edges inside a crate, so these rul
     carries the view's marks and records the change (#691: Ex mutators that bypassed it corrupted files).
 
 Comments and string/char literals are blanked first (prose that names a pattern is not a use), and test
-code is skipped: files named `tests.rs` or `*_tests.rs`, and every `#[cfg(test)]` item. The scan is a
+code is skipped: files named `tests.rs` or `*_tests.rs`, and every item under a `cfg` that implies `test`
+(`#[cfg(test)]`, `#[cfg(all(test, unix))]`, a test-only field or statement; RFC-0049 slice 0b). The scan is a
 direct-use check, line-based after blanking; it does not follow a use through another module.
 """
 from __future__ import annotations
@@ -20,31 +21,19 @@ import os
 import re
 
 from rusekit import repo
+from rusekit.arch import rust_attrs
 from rusekit.gov.rust_discipline import strip_comments_strings
 
 _TEST_FILE = re.compile(r"(^|/)(tests|[a-z_]+_tests)\.rs$")
 
 
 def blank_test_items(code: str) -> str:
-    """Blank every `#[cfg(test)]` item (a `mod … { … }` or any braced item), keeping line numbers."""
+    """Blank all test-only code (`rust_attrs.test_spans`: an item, field, variant or statement under
+    `#[cfg(test)]`, `#[cfg(all(test, unix))]` and the like, or an inner `#![cfg(test)]`'s scope), keeping
+    line numbers. `code` has its comments and literals blanked already."""
     out = list(code)
-    for m in re.finditer(r"#\[cfg\(test\)\]", code):
-        open_at = code.find("{", m.end())
-        semi = code.find(";", m.end())
-        if open_at == -1 or (semi != -1 and semi < open_at):
-            end = semi + 1 if semi != -1 else m.end()  # `#[cfg(test)] mod x;` or a `use`
-        else:
-            depth, j = 0, open_at
-            while j < len(code):
-                if code[j] == "{":
-                    depth += 1
-                elif code[j] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                j += 1
-            end = j + 1
-        for k in range(m.start(), min(end, len(code))):
+    for start, end in rust_attrs.test_spans(code):
+        for k in range(start, min(end, len(code))):
             if out[k] != "\n":
                 out[k] = " "
     return "".join(out)

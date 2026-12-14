@@ -8,7 +8,10 @@
 allow-unwrap-in-tests = true
 
 # Swallowing a panic hides corruption (STAB-6). v0 has no sanctioned isolation boundary; when one lands
-# (LSP/async slice) it gets an explicit `#[allow(clippy::disallowed_methods)]` with a justification.
+# (LSP/async slice) it gets `#[expect(clippy::disallowed_methods, reason = "INV-<id>: why")]` on its function:
+# `ruse arch deps` rejects an exemption from a ban here with no INV reason, an `allow` in production code,
+# a module-wide one, one on a `mod`/`impl`/`trait`, a group-level `clippy::style`/`clippy::all`/`warnings`,
+# an allowed `renamed_and_removed_lints`, and a second clippy config (RFC-0049 R3).
 disallowed-methods = [
     { path = "std::panic::catch_unwind", reason = "swallows panics + hides corruption; use the recovery hook (STAB-6, D-041)" },
 ]

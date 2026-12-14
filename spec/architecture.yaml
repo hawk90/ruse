@@ -65,5 +65,6 @@ rules:
   - respect_may_depend_on    # cargo deps ⊆ transitive may_depend_on — LIVE (trivial until crates gain deps)
   - forbidden_module_edges   # source scan of each edge's `scan` block — LIVE (#983)
   - txn_only_mutation        # source scan for direct document mutation — LIVE (#983)
+  - inv_exemptions           # INV reason, expect-not-allow, no group or module-wide exemption of a clippy ban — LIVE (RFC-0049 R3, #2467)
 
 refs: [ARCH-LAYER-001, ARCH-FORBID-001, ARCH-OWN-001, ENG-ARCH-001, INV-DOC-VIEW, INV-PLUGIN-NO-CORE]
