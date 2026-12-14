@@ -1438,7 +1438,7 @@ related:
 - **Rollout:** slice 1 PTY lanes, Unix waker, shared budget, kill-switch, F-011 acceptance 3 (#1870,
   v0.2.13); slice 2 LSP-in lane, task records, `:checkhealth` section (#968); slice 3 worker pool and
   completion queue, journal hash first (#968); slice 4 `$/cancelRequest` and the `executeCommand` deadline
-  (#1021, #2010, v0.2.14; the debounce and the other kinds' deadlines moved to #2362, v0.2.15); slice 5 tree-sitter parse off the loop (after #971, #972); slice 6 file watcher lane (#1012).
+  (#1021, #2010, v0.2.14; the debounce and the other kinds' deadlines moved to #2362, v0.2.15, which shipped the deadlines and measured the debounce, not built); slice 5 tree-sitter parse off the loop (after #971, #972); slice 6 file watcher lane (#1012).
 - **Re-evaluate if:** ruse owns the Unix tty reader (RFC-0030; waker, then a Unix `poll` reactor for the
   pumps); thread count matters (more than ~8 servers or terminals, or a thread-count regression); a plugin
   host, remote session or second CPU-job owner exists; the latency gate shows key-to-paint p99 above 16 ms
@@ -1506,6 +1506,11 @@ related:
     paint) could not be told from noise at that load; it is to be re-measured on an idle machine (#2346).
 - **Amended 2026-12-13 (#1021):** slice 4's `$/cancelRequest` shipped; the debounce and the other kinds'
   deadlines moved to #2362, to be measured first. The rest is unchanged.
+- **Amended 2026-12-14 (#2362):** every LSP request kind has a fixed deadline, measured against rust-analyzer:
+  10 s for hover, goto, code actions, formatting, completion and resolve, 30 s for references and rename
+  (a command keeps 120 s). A request past it is cancelled and reported once per unresponsive server;
+  completion and resolve silently. The `didChange` debounce was measured and not built. RFC-0038's budget
+  table.
 - Refs: [RFC-0038](../docs/rfc/accepted/RFC-0038-central-scheduler.md), D-002, D-018, D-019, D-034, D-039,
   INV-SCHED-1, INV-ASYNC-ORDER, INV-QUERY-SNAPSHOT, SCHED-001, SCHED-002, SCHED-003, MULTI-005, F-011, F-014,
   #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972, #2220, #2237, #2184, #2270,

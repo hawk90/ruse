@@ -58,22 +58,30 @@ impl LspKind {
         }
     }
 
-    /// How long a request of this kind may stay pending before it is retired and reported
-    /// (`lsp.request_timeout`, #2010), declared for every kind (no wildcard). Only a command the user ran
-    /// has one: while its window is open a server `workspace/applyEdit` is accepted (#1937, #2249), so a
-    /// server that never replies must not keep that window open. The other kinds' replies are only shown or applied
-    /// by their own freshness checks, and a newer request supersedes them.
+    /// How long a request of this kind may stay pending before it is retired, sent `$/cancelRequest` and
+    /// reported (`lsp.request_timeout`, #2010, #2362), declared for every kind (no wildcard, so a new kind,
+    /// such as `signatureHelp` or another goto, must declare one). The clock starts when the request is
+    /// made, held before `initialize` or not, so a server that never becomes ready is reported too.
+    ///
+    /// - A command the user ran: 120 s ([`EXECUTE_COMMAND_DEADLINE`]): while its window is open a server
+    ///   `workspace/applyEdit` is accepted (#1937, #2249), so a server that never replies must not keep it
+    ///   open.
+    /// - A question about the cursor or the document (hover, goto, code actions, formatting) and the
+    ///   completion requests: [`QUERY_DEADLINE`].
+    /// - A question about the whole workspace (references, rename): [`WORKSPACE_DEADLINE`].
+    ///
+    /// Completion and its resolves expire silently ([`LspKind::label`] is `None`): they are made as the
+    /// user types, the next key supersedes them, and a message per hung re-request would flood the line.
     pub(super) fn deadline(self) -> Option<Duration> {
         match self {
             LspKind::ExecuteCommand => Some(EXECUTE_COMMAND_DEADLINE),
             LspKind::Hover
             | LspKind::Goto { .. }
-            | LspKind::Format
-            | LspKind::Rename
-            | LspKind::Completion
-            | LspKind::References
             | LspKind::CodeAction
-            | LspKind::Resolve(_) => None,
+            | LspKind::Format
+            | LspKind::Completion
+            | LspKind::Resolve(_) => Some(QUERY_DEADLINE),
+            LspKind::References | LspKind::Rename => Some(WORKSPACE_DEADLINE),
         }
     }
 
@@ -137,6 +145,21 @@ impl LspKind {
 /// jdtls import can take tens of seconds; any finite bound ends the window that never closed. Revisit on
 /// the first report (RFC-0038's budget table).
 const EXECUTE_COMMAND_DEADLINE: Duration = Duration::from_secs(120);
+
+/// How long a hover, goto, code-action, formatting, completion or resolve request waits for its reply
+/// (#2362). rust-analyzer answers each of them on this repository within 1.0 s, loading or warm
+/// (RFC-0038's budget table), so a reply this late is a hung server, not a slow one. Neither reference
+/// reports one: nvim has no timeout for an async request, and Eglot (Emacs 31.1) times out only its async
+/// ones (hover, signatureHelp, documentHighlight, code-action hints) at jsonrpc's 10 s, logged and not
+/// shown; its definition, references, formatting, rename and code actions wait synchronously with no
+/// timeout, so a hang blocks Emacs until `C-g`. ruse blocks nothing, so without a deadline a hang would
+/// go unseen; the value is jsonrpc's (a recorded deviation, `docs/parity/neovim.md`).
+pub(super) const QUERY_DEADLINE: Duration = Duration::from_secs(10);
+
+/// How long a references or rename request waits for its reply (#2362): it searches the whole workspace,
+/// so it is given three times [`QUERY_DEADLINE`]: rust-analyzer's slowest on this repository took 2.5 s
+/// (RFC-0038's budget table).
+pub(super) const WORKSPACE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// A sent request awaiting its response: what it was for, the document state it was computed against (the
 /// buffer and its revision), its place in the order requests were sent, and when it is retired unanswered

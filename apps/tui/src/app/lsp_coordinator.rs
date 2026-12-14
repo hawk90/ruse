@@ -27,6 +27,8 @@ use crate::lsp::{self, LspClient};
 #[cfg(test)]
 mod cancel_tests;
 mod completion;
+#[cfg(test)]
+mod deadline_tests;
 mod deferred;
 mod diag_store;
 mod diagnostics;
@@ -251,6 +253,13 @@ pub(crate) struct LspCoordinator {
     /// The kinds ([`LspKind::consumer`]) of the unshown requests whose failure was logged (#773): once per
     /// kind a session.
     quiet_failures: HashSet<&'static str>,
+    /// The servers a timed-out request was shown for (#2362) and that have not replied since: a later
+    /// timeout of theirs is logged only (`sched.task.cancelled`, reason `deadline`), so a hung server is
+    /// reported once, not once per request. Cleared by a reply or an error reply from the server, and
+    /// when its requests are retired with it.
+    hung: HashSet<String>,
+    /// The request whose progress echo the line showed, and the line's serial then (#2362).
+    progress: Option<((String, i64), u64)>,
 }
 
 impl LspCoordinator {
@@ -335,6 +344,8 @@ impl LspCoordinator {
             consumers: HashMap::new(),
             tasks: crate::sched::Tasks::default(),
             quiet_failures: HashSet::new(),
+            hung: HashSet::new(),
+            progress: None,
         }
     }
 
@@ -2647,9 +2658,12 @@ mod tests {
         pend(&mut c, &ws, 7, LspKind::ExecuteCommand, doc);
         let ms = c.wake_ms(Instant::now()).expect("a timer for the deadline");
         assert!((1..=120_000).contains(&ms), "{ms}");
-        // A request kind with no deadline sets no timer.
+        // A hover's timer is the nearer one (#2362).
         pend(&mut c, &ws, 8, LspKind::Hover, doc);
-        assert_eq!(c.pending[&("fake".to_string(), 8)].deadline, None);
+        let ms = c
+            .wake_ms(Instant::now())
+            .expect("a timer for the deadlines");
+        assert!((1..=10_000).contains(&ms), "{ms}");
 
         // Already due when the pass begins: the pass retires it.
         c.pending
@@ -2662,7 +2676,7 @@ mod tests {
         assert!(!c.pending.contains_key(&("fake".to_string(), 7)));
         assert!(
             c.pending.contains_key(&("fake".to_string(), 8)),
-            "hover waits"
+            "hover waits for its own deadline"
         );
         assert_eq!(status.code(), Some(crate::codes::LSP_REQUEST_TIMEOUT));
     }
@@ -2714,7 +2728,13 @@ mod tests {
     }
 
     /// Record request `rid` of `kind` about `doc` at its current revision, as `send` does (no server).
-    fn pend(c: &mut LspCoordinator, ws: &Workspace, rid: i64, kind: LspKind, doc: DocumentId) {
+    pub(super) fn pend(
+        c: &mut LspCoordinator,
+        ws: &Workspace,
+        rid: i64,
+        kind: LspKind,
+        doc: DocumentId,
+    ) {
         c.seq += 1;
         let (base, seq) = (ws.document(doc).unwrap().revision(), c.seq);
         let deadline = kind.deadline().map(|d| Instant::now() + d);
@@ -3380,11 +3400,9 @@ mod tests {
             doc,
         );
         assert_eq!(hover, Some(2));
-        assert_eq!(
-            c.wake_ms(Instant::now()),
-            None,
-            "no timer while the server runs"
-        );
+        // While the server runs, the only timer is the hover's deadline (#2362), past any exit grace.
+        let ms = c.wake_ms(Instant::now());
+        assert!(ms.is_some_and(|ms| ms > 2000), "{ms:?}");
         std::fs::write(&go, b"").unwrap();
         // The pass a key makes sees the exit.
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);

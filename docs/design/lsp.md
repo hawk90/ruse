@@ -491,8 +491,55 @@ measured against rust-analyzer (#2362; release build, a 40-key line typed throug
 machine): ruse sends one ranged `didChange` per key, about 280 bytes each, so 9 a second at 10 keys a second
 and 17 at 20; a bracketed paste of 4.6 KB is one. rust-analyzer spent 1.7 s of CPU on the line typed at 10
 keys a second and 0.12 s on the same line typed as one burst (39 changes at 75 a second): its work follows
-the pauses it gets to analyse in, not the count of changes, so a debounce would save it little. The other
-kinds' deadlines stay open (a follow-up to #2362).
+the pauses it gets to analyse in, not the count of changes, so a debounce would save it little. Measured
+again after #2318's writer and held-request rewrite (release build, rust-analyzer 0.3.3146, load 10-11, a
+40-key line through tmux): one ranged `didChange` per key, 312 bytes each, 42 a second for a burst typed at
+42 keys a second, 16 at 16 and 9 at 9; a 4.5 KB bracketed paste is one (4.9 KB). rust-analyzer's CPU for the
+line was 0.42 s for the burst, 0.49 s and 0.46 s for the slower lines: the same with 40 changes in 1 s as
+spread over 4.5 s, and about 13 KB/s on the pipe at most. Still no need for a debounce.
+
+**Request deadlines (#2362).** Every kind declares a deadline (`LspKind::deadline`, no wildcard, so a new
+kind such as `signatureHelp` or another goto must declare one): hover, goto, code actions, formatting,
+completion and `completionItem/resolve` 10 s (`QUERY_DEADLINE`), references and rename 30 s
+(`WORKSPACE_DEADLINE`), a command 120 s (#2010, below). Fixed constants, not configuration: they bound a
+hang, not a speed, and no measured server comes near them. The clock starts when the request is made,
+whether it went or is held before `initialize` (#2366), so a held request's time on the wire can be shorter
+than its deadline: a server that never answers `initialize` is reported too, and a held request that times
+out leaves the held queue unsent. Each pass, before its ingest, `LspCoordinator::expire` retires the due
+requests: each is cancelled as above (`$/cancelRequest` if it went, reason `deadline`). A server whose
+ingest lane still holds messages, which may hold the reply, keeps its due requests until the lane empties,
+or until `LANE_GRACE` (5 s) past the deadline, so a flood that never lets the lane empty cannot hold a
+timeout off for ever. A command's edit window (#2249) closes by the same rule (one helper decides both), so
+it closes in the pass that tells the user the command timed out: a `workspace/applyEdit` still queued then
+is declined, as the message says. The user is shown `{label} timed out: no reply from <server> in <n> s`, a warning
+with code `lsp.request_timeout`, for the newest due request of a server, once: a server shown as hung shows
+no further timeout until it replies to anything, or its requests are retired with it, or it is started
+anew (a restart, `:trust` after `:untrust`), or it answers `initialize` (a timeout of a request held while
+it started does not hide its first one at work). Any reply clears the mark, a result or an error, including
+the `RequestCancelled` error that the timeout's own `$/cancelRequest` provokes: so a server that is slow
+but alive warns once per request the user makes, and only one that has gone silent is reported once. The
+others are logged (`sched.task.cancelled`, reason `deadline`). A timeout that shows nothing takes the
+request's progress echo (`renaming → x…`, `completing…`) off the line if the line still shows it.
+Completion and resolve time out without a message, as their failures do: they are made as the user types
+and the next key supersedes them. The loop's timer (`wake_ms`) includes every deadline, so the report shows
+with no key typed. *Evidence* (rust-analyzer 0.3.3146 on this repository, 12 cores at load 19): sent right
+after `didOpen`, while it loads, each kind answers in 24-229 ms; the first warm answers take up to 1.0 s
+(hover) and 2.4-2.5 s for references and rename of `Workspace` and `DocumentId`; later ones under 50 ms.
+10 s is 10 times the slowest cursor answer and 30 s 12 times the slowest workspace answer. **Divergence
+from nvim v0.13.0 and Eglot (Emacs 31.1):** neither reports a hung server for these requests. nvim has no
+client-side timeout for an async request (`Client:request`), so a hover, goto, references, rename or code
+action to a hung server is never answered or reported. It waits only where it blocks the editor: a
+synchronous `vim.lsp.buf.format()` (its default) and `vim.lsp.buf.selection_range()` wait 1 s
+(`timeout_ms`, `runtime/lua/vim/lsp/buf.lua`); the format then cancels and warns `[LSP][<server>] timeout`.
+An `async = true` format has no timeout unless `timeout_ms` is given, and then times out the same way.
+Eglot's `eglot--request`, used for definition and references (xref), formatting, rename, code actions and
+completion, passes `:timeout nil`, so jsonrpc sets no timer: Emacs waits synchronously until the reply or
+`C-g` (completion also stops on input). Only its async requests (`eglot--async-request`: hover,
+signatureHelp, documentHighlight, code-action hints, pulled diagnostics) get jsonrpc's
+`jsonrpc-default-request-timeout`, 10 s, whose expiry is only logged in the events buffer, with no
+`$/cancelRequest`. ruse never blocks on a request, so a hang there is visible to nobody unless ruse says
+so: it reports and cancels it, better than either, at jsonrpc's 10 s. A slow server whose reply would come
+after the deadline loses it: the user runs the request again.
 `:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.
 
@@ -1176,7 +1223,7 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   in a later write of its own, after a pass start found its lane empty, has it declined as unsolicited.
   **Deadline (#2010):** a pending `executeCommand` is also retired, unanswered, 120 s after it was sent
   (`EXECUTE_COMMAND_DEADLINE`, unmeasured, RFC-0038's budget table; `LspKind::deadline` declares it per
-  kind, and only this kind has one): each pass, before its ingest, retires
+  kind, the other kinds' since #2362, above): each pass, before its ingest, retires
   the due ones (`LspCoordinator::expire`, `sync_poll.rs`), cancels their tasks (`sched.task.cancelled`,
   reason `deadline`), closes their windows, and shows `command timed out: no reply from <server> in 120 s;
   a later edit from it is declined` as an error with code `lsp.request_timeout` (D-082, RFC-0041). The
@@ -1210,8 +1257,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   the user reruns the action. The deadline lives on `Pending`, read from `Instant::now()` (passed in, so
   tests give the time), not on the task record with an injected clock as `scheduler.md` sketches. The loop's timer (`wake_ms`) includes the nearest
   deadline, so the report shows while the editor is idle. The server is sent `$/cancelRequest` (RFC-0038
-  slice 4, #1021), as nvim's `request_sync` cancels on its timeout; the other kinds' deadlines stay open
-  there. An unsolicited edit (nothing user-triggered pending) is declined — reply `{applied: false,
+  slice 4, #1021), as nvim's `request_sync` cancels on its timeout. A command's timeout is always shown, as
+  an error; the other kinds' are warnings shown once per hung server (#2362, above). An unsolicited edit (nothing user-triggered pending) is declined — reply `{applied: false,
   failureReason}` and a one-line status notice — and nothing is opened. There is no confirm prompt yet
   (a follow-up). Every `WorkspaceEdit` (server applyEdit, rename, code action) also has a root check: an
   entry for a file outside the working directory and the user's trusted roots (`trust::file_in_roots`, the

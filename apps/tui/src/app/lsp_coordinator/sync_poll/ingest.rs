@@ -50,6 +50,7 @@ impl LspCoordinator {
         // Nothing more comes from it: its commands' windows close (#2249), a replied one with no pending
         // request included.
         self.solicits.retain(|(k, _), _| k != key);
+        self.hung.remove(key);
         if !self.pending.keys().any(|(k, _)| k == key) {
             return None;
         }
@@ -160,6 +161,10 @@ impl LspCoordinator {
         // A command's reply marks its window (#2249): the window outlives the reply, so an edit the server
         // sends right after its reply, in this poll or a later pass whose start finds it still queued
         // (`expire`), still answers the user's action (#1937).
+        // A server that replies is no longer hung: its next timeout is shown again (#2362).
+        if !polled.responses.is_empty() || !polled.errors.is_empty() {
+            self.hung.remove(key);
+        }
         for (rid, result) in polled.responses {
             self.end_task(key, rid);
             self.note_command_reply(key, rid, false);

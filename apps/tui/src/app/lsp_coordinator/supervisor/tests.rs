@@ -1059,6 +1059,23 @@ fn untrust_during_a_backoff_cancels_the_restart() {
     ));
 }
 
+/// #2362: a server shown as hung before `:untrust` does not hide the first timeout of the one `:trust`
+/// starts: a new client is not hung, whether or not it ever answers `initialize`.
+#[test]
+fn a_server_started_after_trust_is_not_hung() {
+    let mut r = Rig::new("lsp-2362-trust-hung");
+    r.serve("echo $$ >> '{d}/spawns'; exec cat >/dev/null");
+    r.open("a.rs");
+    r.until("never spawned", |r| r.spawns() == 1);
+    r.c.hung.insert(RA.to_string());
+    r.c.revoke_trust(&mut r.sched);
+    let mut status = Status::default();
+    r.c.grant_trust(&mut status);
+    r.until("the next focus never spawned", |r| r.spawns() == 2);
+    assert!(!r.c.lsp[RA].ready(), "it never answers `initialize`");
+    assert!(!r.c.hung.contains(RA), "the new server is not hung");
+}
+
 /// RFC-0046 test 12, a failed kind: `:lsp restart <key>` re-enables it with one spawn and a count of 0.
 #[test]
 fn lsp_restart_re_enables_a_failed_kind() {

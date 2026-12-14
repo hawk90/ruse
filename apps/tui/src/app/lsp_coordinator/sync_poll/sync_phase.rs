@@ -293,6 +293,8 @@ impl LspCoordinator {
         self.note_spawn(key, true, &program);
         sched.register_lsp(key, &pump);
         self.note_env(key, report, status);
+        // A new server is not hung (#2362): not after `:untrust` and `:trust`, nor after a restart.
+        self.hung.remove(key);
         self.lsp.insert(key.to_string(), c);
     }
 
