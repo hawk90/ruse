@@ -1175,8 +1175,8 @@ features:
     # WORKSPACE FOLDERS (RFC-0045 slice 1, D-086, #2006): still one process per server kind. `initialize`
     # sends the canonical working directory as `rootUri` (#2313) and first workspace folder, declares
     # workspace.workspaceFolders and answers workspace/workspaceFolders with the list; the server runs in the
-    # working directory the session started in. For rust-analyzer, pyright and lua-language-server (the kinds a
-    # probe showed failing without it; pyright and lua-ls only for a root outside every folder, #2363), a file's
+    # working directory the session started in. For rust-analyzer, pyright, lua-language-server and gopls (the kinds a
+    # probe showed failing without it; the last three only for a root outside every folder, #2363), a file's
     # project root (a per-kind marker walk whose Cargo step follows Cargo's rule, bounded by the innermost
     # trusted root) is added as a folder with didChangeWorkspaceFolders before its didOpen when the server
     # takes folder changes (the spawning file's root goes in initialize). A buffer whose file changes
@@ -1198,7 +1198,7 @@ features:
       - Client UI never consumes raw LSP protocol (goes through the Language Service model).
       - Diagnostics from LSP/tree-sitter/compiler merge by namespace into one model.
       - No duplicate per-plugin LSP process is spawned for the same server.
-      - "One process serves each server kind: `initialize` carries the canonical working directory as rootUri and first workspace folder, and rust-analyzer is told each opened file's project root (bounded by the innermost trusted root) as a workspace folder before the file's didOpen, so a crate two levels below the working directory with no Cargo.toml above it is served (RFC-0045, D-086, #2006); pyright and lua-language-server are told the root of a project under another trusted root, so its imports and requires resolve (#2363); RUSE_LSP_ROOT=cwd turns folders off."
+      - "One process serves each server kind: `initialize` carries the canonical working directory as rootUri and first workspace folder, and rust-analyzer is told each opened file's project root (bounded by the innermost trusted root) as a workspace folder before the file's didOpen, so a crate two levels below the working directory with no Cargo.toml above it is served (RFC-0045, D-086, #2006); pyright, lua-language-server and gopls are told the root of a project under another trusted root, so its imports, requires and module resolve (#2363); RUSE_LSP_ROOT=cwd turns folders off."
       - No language server is spawned for an untrusted workspace; trust comes only from the user (INV-TRUST-1, D-058).
       - Revoking trust (:untrust) shuts down every running language server, and no LSP request (hover, goto, rename, code action, format, references, completion) reaches a server afterwards; each such command reports the untrusted workspace (INV-TRUST-1, #2005).
       - A file outside the trusted working directory and every user-trusted root is not given to a language server (no spawn, no didOpen) (INV-TRUST-1, #1933).

@@ -2037,7 +2037,8 @@ related:
   - **One server per kind, as today.** Revision 2's server per (kind, root) (`ServerId`, slots, cap, notice) is
     dropped: no measured case needs a second process, which costs about 0.5 GiB for rust-analyzer (measured).
   - **Folders:** `initialize` sends `rootUri` from the canonical working directory (closing #2313 there),
-    `workspaceFolders` with that folder (plus the spawning file's root for a kind with adds), and declares
+    `workspaceFolders` with that folder (plus the spawning file's root for a kind with adds, per the
+    amendment below), and declares
     `workspace.workspaceFolders`. The folder list lives on `LspClient`; the coordinator only appends to it, and
     the client answers `workspace/workspaceFolders` with it (LSP 3.17: `null` means a single file, `[]` a
     workspace without folders). The process runs in `LspCoordinator.cwd`.
@@ -2065,11 +2066,25 @@ related:
 - **Decided by the maintainer (2026-12-13):** Q1 yes: a library file passes the #1933 trust filter, to the
   kind's running server only. Q2 yes: a file under another trusted root gets its root added as a folder.
   RFC-0045 accepted.
-- **Other kinds (#2363, 2026-12-14):** a probe enabled adds for pyright and lua-language-server, only for a
-  root outside every folder announced or held: an add fixed a project under another trusted root, and an add
-  for a nested marker inside a folder cut the file off from its repository's configuration.
-  typescript-language-server declares no folder support and needs none; gopls is not probed (RFC-0045
-  § Evidence, "Other kinds").
+- **Amendment (#2363, 2026-12-14): adds for other kinds, and an adding rule per kind.**
+  - *What R1 said:* adds for rust-analyzer only, another kind's adds waiting for a probe of its failing
+    case; the adding rule for every kind with adds is "no announced folder equals the root", so a root inside
+    the working directory's folder is added (rust-analyzer's case A).
+  - *What changes:* pyright, lua-language-server and gopls get adds. For them the rule is "no folder
+    announced or held holds the root": only a root outside every folder is added, at `initialize` (the
+    spawning file's root) and by `didChangeWorkspaceFolders`. rust-analyzer keeps R1's rule unchanged.
+    typescript-language-server and clangd stay without adds. In code: `roots::adds_folders` names the
+    kinds, `roots::adds_nested` (rust-analyzer only) the kinds that keep R1's rule.
+  - *Evidence* (RFC-0045 § Evidence, "Other kinds"; one server, `rootUri` and the one folder = the
+    working directory, a project under a second trusted root beside it): without the add, pyright 1.1.414
+    leaves the project's imports unresolved, lua-language-server 3.19.4 its `require`, and gopls v0.25.0
+    reports the module as not in the workspace and cannot import its own package; with the add, each
+    serves diagnostics, hover and definition as with `rootUri` at the project. A nested add inside the
+    working directory's folder broke pyright (`scripts/` with `requirements.txt`: the repository's imports
+    and `extraPaths` lost) and lua-language-server (`sub/` with `.stylua.toml`: the `require` and
+    `.luarc.json` globals lost), since both serve a file in the innermost folder holding it; for gopls it
+    changed nothing (a nested module is served without it). typescript-language-server 6.1.0 (TypeScript
+    5.9.3) declares no folder support and serves the outside project by finding `tsconfig.json` itself.
 - **Rollout:** slice 1 folders, the walk, rust-analyzer adds, the moved-document check and the kill-switch,
   #2006 (v0.2.14, shipped; #2006 stays open for the other kinds); slice 2 library routing, #2329
   (v0.2.14, shipped: locations read at startup, canonical prefix match, the running server only, a crash

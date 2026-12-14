@@ -319,19 +319,23 @@ fn only_a_server_with_change_notifications_gets_an_add() {
 }
 
 /// clangd, though it takes folder changes here, gets the working directory as its one folder and no add
-/// for a project below it (#2363: clangd finds `compile_commands.json` itself). pyright and
-/// lua-language-server get no add for a nested project inside the working directory either: the add
-/// would cut the file off from the repository's configuration (#2363's probe).
+/// for a project below it (#2363: clangd finds `compile_commands.json` itself). pyright,
+/// lua-language-server and gopls get no add for a nested project inside the working directory either:
+/// for the first two the add would cut the file off from the repository's configuration, and gopls
+/// serves a nested module by itself (#2363's probe).
 #[test]
-fn clangd_and_nested_pyright_and_lua_get_no_add() {
+fn clangd_and_nested_projects_of_other_kinds_get_no_add() {
     let mut r = Rig::new("lsp-folders-other-kinds", CHANGES, false);
     r.put("py/pyproject.toml", "");
     r.put("py/scripts/requirements.txt", "");
     r.put("lua/sub/.stylua.toml", "");
+    r.put("go/go.mod", "module example.com/go\n");
+    r.put("go/sub/go.mod", "module example.com/sub\n");
     r.put("cpp/compile_commands.json", "[]");
     for (key, first, second) in [
         ("pyright", "py/pkg/x.py", "py/scripts/y.py"),
         ("lua-language-server", "lua/x.lua", "lua/sub/y.lua"),
+        ("gopls", "go/x.go", "go/sub/y.go"),
         ("clangd", "cpp/x.c", "cpp/sub/y.c"),
     ] {
         r.open(first);
@@ -506,11 +510,11 @@ fn a_crate_under_another_trusted_root_is_added() {
     );
 }
 
-/// #2363: a pyright or lua-language-server project under another trusted root is added before its file's
-/// `didOpen` (the probe: its imports and `require`s resolve only then); a nested project inside that added
-/// folder is not.
+/// #2363: a pyright, lua-language-server or gopls project under another trusted root is added before its
+/// file's `didOpen` (the probe: its imports, `require`s and module resolve only then); a nested project
+/// inside that added folder is not.
 #[test]
-fn a_python_or_lua_project_under_another_trusted_root_is_added() {
+fn a_python_lua_or_go_project_under_another_trusted_root_is_added() {
     for (key, marker, file, nested) in [
         (
             "pyright",
@@ -524,6 +528,7 @@ fn a_python_or_lua_project_under_another_trusted_root_is_added() {
             "lib/util.lua",
             "sub/.stylua.toml",
         ),
+        ("gopls", "go.mod", "cmd/main.go", "sub/go.mod"),
     ] {
         let mut r = Rig::new("lsp-folders-other-root-kinds", CHANGES, false);
         let other = r.dir.join("other");

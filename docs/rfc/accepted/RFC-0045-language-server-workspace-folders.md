@@ -40,8 +40,8 @@ related:
 - **Status:** accepted 2026-12-13 by the maintainer (Q1: yes, Q2: yes), revision 4. Revision 3 narrowed the scope to the cases the maintainer measured;
   revision 4 answers its review ([§ Changes since review](#changes-since-review)).
   D-086 is decided. Status note (2026-12-14, #2363): the other kinds were probed (§ Evidence, "Other kinds");
-  pyright and lua-language-server now get adds, only for a root outside every folder;
-  typescript-language-server and clangd need none; gopls is not probed yet.
+  pyright, lua-language-server and gopls now get adds, only for a root outside every folder (D-086's
+  amendment); typescript-language-server and clangd need none.
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-13
 - **Decision link:** [D-086](../../../spec/DECISIONS.md) (open).
@@ -167,11 +167,12 @@ directory at a repository and adds a subdirectory holding a weaker marker.
 | pyright-langserver | pyright 1.1.414 | yes | `pkg.util` and a `[tool.pyright] extraPaths` import unresolved; hover `Unknown`; definition `null` | the type error reported; hover and definition work (as with `rootUri` = `other/proj`) | `repo/scripts/` (`requirements.txt`): `repo`'s imports and `extraPaths` go unresolved, which worked without it |
 | typescript-language-server | 6.1.0 on TypeScript 5.9.3 | not declared | works: tsserver finds `tsconfig.json` (`paths` alias) walking up from the file | not sent: no capability | n/a |
 | lua-language-server | 3.19.4 | yes | `require("lib.util")` unresolved: hover `unknown`, definition `null` | hover and definition work | `repo/sub/` (`.stylua.toml`): the `require` goes unresolved and `repo/.luarc.json`'s globals are lost |
-| gopls | — | — | not probed: no Go toolchain on the probe machine | — | — |
+| gopls | v0.25.0 (go1.27.5) | yes (a registration id) | "This file is within module `../other/proj`, which is not included in your workspace"; `example.com/proj/util` cannot be imported; hover and definition `null` | the type error reported; hover and definition work (as with `rootUri` = `other/proj`) | `repo/sub/` (its own `go.mod`): no change; gopls already served the nested module |
 
 Reading: pyright and lua-language-server serve a file in the innermost folder that holds it, so an add fixes
-a project outside every folder and breaks a nested one. They get adds only for a root outside every folder
-announced or held (`roots::adds_nested` is false for them).
+a project outside every folder and breaks a nested one. gopls needs an add only outside every folder. All
+three get adds only for a root outside every folder announced or held (`roots::adds_nested` is false for
+them).
 
 ### Revision 2's measurement (2026-12-13)
 
@@ -478,7 +479,7 @@ the restart, so no request id of it survives and none needs a generation key.
   causes no reload or flicker, not only the end state. If it does, slice 1 adds only roots rust-analyzer
   would not discover (two or more levels below a folder) and says so.
 - Servers other than rust-analyzer were not probed for folder support; for those without it nothing changes.
-  (#2363 probed pyright, typescript-language-server and lua-language-server; gopls is still unprobed.)
+  (#2363 probed pyright, typescript-language-server, lua-language-server and gopls.)
 
 ## Re-evaluation conditions
 
