@@ -95,7 +95,13 @@ impl LspCoordinator {
             sched.close_lsp(key);
             self.env_reports.remove(key);
         }
-        self.supervised.clear();
+        // A kind the user disabled stays disabled (#2395); every other state goes.
+        self.supervised
+            .retain(|_, s| s.state == super::supervisor::ServerState::Disabled);
+        for s in self.supervised.values_mut() {
+            s.reopen.clear();
+            s.folders = None;
+        }
         self.spawn_failure_shown.clear();
         keys.len()
     }

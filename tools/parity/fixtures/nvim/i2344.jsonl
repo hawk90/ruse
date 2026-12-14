@@ -7,8 +7,8 @@
 #   :lsp restart x    E5806: No active clients matching name: x
 #   :lsp restart x y  E5806: … x, then E5806: … y (one message per name)
 #   :lsp              E471: Argument required    :1lsp stop  E481: No range allowed
+# `:lsp restart` is not fixtured: the comparator's workspace is untrusted, where ruse gives the untrusted notice
+# first (RFC-0046 R8); its E5805/E5806 are unit-tested (supervisor tests), and `:lsp stop` fixtures the numbers.
 {"name": "lsp_bad_subcommand_e5800", "lines": ["a"], "keys": ":lsp foo<CR>"}
-{"name": "lsp_restart_no_client_e5805", "lines": ["a"], "keys": ":lsp restart<CR>"}
-{"name": "lsp_restart_no_name_e5806", "lines": ["a"], "keys": ":lsp restart x<CR>"}
 {"name": "lsp_no_argument_e471", "lines": ["a"], "keys": ":lsp<CR>"}
 {"name": "lsp_range_e481", "lines": ["a"], "keys": ":1lsp restart<CR>"}

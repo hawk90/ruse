@@ -496,7 +496,7 @@ impl Session {
             | Ex::RenamePrompt
             | Ex::References
             | Ex::CodeAction
-            | Ex::LspRestart(..)
+            | Ex::Lsp(..)
             | Ex::LspInvalid(..)
             | Ex::Trust
             | Ex::Untrust
@@ -673,8 +673,8 @@ impl Session {
                     engine.open_input("New Name: ", &word, target);
                 }
             }
-            // `:lsp restart [key]` (RFC-0046 R8): the kind is spawned again on the next pass.
-            Ex::LspRestart(key) => lsp.restart_cmd(key.as_deref(), ws, files, status, sched),
+            // `:lsp {sub} [name …]` (RFC-0046 R8, #2395).
+            Ex::Lsp(sub, names) => lsp.lsp_cmd(sub, &names, ws, files, status, sched),
             Ex::LspInvalid(sub) => {
                 crate::app::lsp_coordinator::LspCoordinator::bad_subcommand(&sub, status)
             }

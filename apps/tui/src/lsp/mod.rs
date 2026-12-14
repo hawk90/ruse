@@ -57,6 +57,16 @@ pub fn server_for_ext(ext: &str) -> Option<(&'static str, Command, &'static str)
     Some((key, cmd, lang))
 }
 
+/// Every server kind [`server_for_ext`] knows, sorted: what `:lsp disable ` completes (#2395).
+pub const SERVER_KEYS: [&str; 6] = [
+    "clangd",
+    "gopls",
+    "lua-language-server",
+    "pyright",
+    "rust-analyzer",
+    "typescript-language-server",
+];
+
 /// The launch command of the server kind `key` (a key [`server_for_ext`] returns), and the key as the
 /// table spells it; `None` for any other string. A restart starts a kind by its key (RFC-0046 R6b).
 pub fn server_for_key(key: &str) -> Option<(&'static str, Command)> {

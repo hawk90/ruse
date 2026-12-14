@@ -688,18 +688,42 @@ whether or not its process still runs: `language server <key> sent a malformed m
 `lsp.frame_error`) for the first crash of a run, its requests in flight failing with `language server sent
 a malformed message`, logged once as `lsp.frame_error` (server, `error_code`) in place of `lsp.exited`.
 
-**`:lsp restart [key]` (RFC-0046 R8).** `restart` is the one subcommand: `:lsp` alone is E471, and any other
-(nvim's `stop`, `enable` and `disable` among them, a follow-up) is `E5800: Invalid :lsp subcommand: <sub>`
-(nvim 0.13's number and text, #2344). With a key it restarts that kind, with none the focused buffer's;
-untrusted, the untrusted notice. A key with no state this session is `E5806: No active clients matching name:
-<key>`, and no key with no server for the focused buffer `E5805: No clients attached to current buffer`
-(nvim 0.13's). Unlike nvim, a recovering, stopped or failed kind is
-accepted, as restarting it is the purpose. The count goes to 0; a live client is retired at once as the
-settle above does, its requests failing quietly (`language server restarted`, logged, not shown); a pending
-deadline is replaced; and the next pass starts the kind and reopens its documents (`lsp.restarted` with
-`attempt = 0`, `manual = true`). A spawn that fails shows N9 again. `:lsp ` completes `restart`, and `:lsp
-restart ` the kinds with state. The Emacs profile reaches it as `M-x eglot-reconnect` (Eglot's name) for the
-focused buffer's kind, the first of the `eglot-*` names (#2339).
+**`:lsp {sub} [name …]` (RFC-0046 R8, #2395).** nvim 0.13's four subcommands, each with any number of
+names (server kinds, split at white space as nvim's `fargs`) or none for the focused buffer's; `:lsp` alone
+is E471, another subcommand `E5800: Invalid :lsp subcommand: <sub>` (#2344). A success says nothing, as in
+nvim. Each name that fails gives its own error, and they show as the rows of one message (RFC-0041
+`ErrorReport`), as nvim echoes one per name (`supervisor/command.rs`).
+
+- **`restart`.** Untrusted, the untrusted notice. A name with no state this session, or a disabled one, is
+  `E5806: No active clients matching name: <key>`; no name and no state for the focused buffer's kind,
+  `E5805: No clients attached to current buffer`. Unlike nvim, a recovering, stopped or failed kind is
+  accepted, as restarting it is the purpose. The count goes to 0; a live client is retired at once as the
+  settle above does, its requests failing quietly (`language server restarted`, logged, not shown); a pending
+  deadline is replaced; and the next pass starts the kind and reopens its documents (`lsp.restarted` with
+  `attempt = 0`, `manual = true`). A spawn that fails shows N9 again.
+- **`stop`.** The server is retired as `restart` retires it (`shutdown`, its reply, `exit`, bounded, #1016;
+  requests fail quietly with `language server stopped`) and the kind is `Stopped`: a file of its kind read
+  after it starts it again (R6c), as a buffer nvim opens after a stop starts its client. With no name, the
+  kind of the server the focused buffer is open to (nvim's clients attached to the buffer). A name with no
+  server is E5806, no name with none E5805. Unlike nvim, a kind waiting out a restart backoff counts as
+  running: stopping it cancels the restart.
+- **`disable`.** As `stop`, but the kind is `Disabled` (nvim's `vim.lsp.enable(name, false)`): nothing
+  starts it this session, not a load, a sync, `:lsp restart` (E5806) nor `:untrust` and `:trust` (the one
+  state `:untrust` keeps); a request says `language server disabled; :lsp enable <key>`, and `:checkhealth`
+  `disabled by :lsp disable; :lsp enable <key>`. A name that is no server kind is `E5801: No client config
+  named: <name>` (a `*` in it too); no name and no server for the focused buffer, `E5804: No configs with
+  clients attached to current buffer`.
+- **`enable`.** The kind may start again and, with no live server, is restarted as by `restart` (its
+  documents reopened, or the next sync of one of its files starts it), as nvim starts an enabled config for
+  the buffers of its filetype; a running kind, or one that never ran, is left as it is. A name that is no
+  server kind is E5801. With no name, the focused buffer's kind by its file extension, which stands for
+  nvim's `'filetype'` (ruse has none): no extension is `E5802: Current buffer has no filetype`, one no kind
+  serves `E5803: No configs for filetype: <extension>`.
+
+`:lsp ` completes the four subcommands, and `:lsp {sub} ` after each name the kinds it takes (nvim's
+`complete_args`): `restart` the kinds with state but disabled, `stop` the running ones, `enable` the disabled
+ones, `disable` every kind that is not. The Emacs profile reaches `restart` as `M-x eglot-reconnect` (Eglot's
+name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
 
 ## Slicing
 

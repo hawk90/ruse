@@ -232869,60 +232869,6 @@
       }
     },
     {
-      "name": "lsp_restart_no_client_e5805",
-      "lines": [
-        "a"
-      ],
-      "keys": ":lsp restart<CR>",
-      "expect": {
-        "text": [
-          "a"
-        ],
-        "cursor": [
-          1,
-          0
-        ],
-        "reg_unnamed": {
-          "text": "",
-          "type": ""
-        },
-        "reg0": {
-          "text": "",
-          "type": ""
-        },
-        "emsg": "E5805",
-        "failed": true,
-        "mode": "n"
-      }
-    },
-    {
-      "name": "lsp_restart_no_name_e5806",
-      "lines": [
-        "a"
-      ],
-      "keys": ":lsp restart x<CR>",
-      "expect": {
-        "text": [
-          "a"
-        ],
-        "cursor": [
-          1,
-          0
-        ],
-        "reg_unnamed": {
-          "text": "",
-          "type": ""
-        },
-        "reg0": {
-          "text": "",
-          "type": ""
-        },
-        "emsg": "E5806",
-        "failed": true,
-        "mode": "n"
-      }
-    },
-    {
       "name": "lsp_no_argument_e471",
       "lines": [
         "a"
@@ -233053,34 +232999,6 @@
           "type": ""
         },
         "emsg": "E5802",
-        "failed": true,
-        "mode": "n"
-      }
-    },
-    {
-      "name": "lsp_enable_no_config_filetype_e5803",
-      "lines": [
-        "a"
-      ],
-      "keys": ":lsp enable<CR>",
-      "setup": "set filetype=zzz",
-      "expect": {
-        "text": [
-          "a"
-        ],
-        "cursor": [
-          1,
-          0
-        ],
-        "reg_unnamed": {
-          "text": "",
-          "type": ""
-        },
-        "reg0": {
-          "text": "",
-          "type": ""
-        },
-        "emsg": "E5803",
         "failed": true,
         "mode": "n"
       }

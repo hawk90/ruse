@@ -622,7 +622,7 @@ impl Session {
                     alt_file,
                     buffer_used,
                     wild: &wild,
-                    lsp_servers: lsp.server_keys(),
+                    lsp_servers: lsp.completion_names(),
                 };
                 engine.cmdline_complete(key, &ctx);
             }

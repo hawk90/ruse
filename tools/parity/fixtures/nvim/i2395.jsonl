@@ -8,11 +8,11 @@
 #   :lsp enable      E5802: Current buffer has no filetype   (ft=zzz: E5803: No configs for filetype: zzz)
 #   :lsp enable x    E5801: No client config named: x         (also `:lsp disable x`, and `x*`)
 #   :lsp disable     E5804: No configs with clients attached to current buffer
-# A success (`:lsp enable fake` for a configured `fake`, `:lsp disable`, `:lsp stop`) gives no message.
+# A success (`:lsp enable fake` for a configured `fake`, `:lsp disable`, `:lsp stop`) gives no message. E5803 needs a
+# 'filetype' (`setup: set filetype=zzz`), which ruse lacks and its comparator cannot apply, so it is probed only.
 {"name": "lsp_stop_no_client_e5805", "lines": ["a"], "keys": ":lsp stop<CR>"}
 {"name": "lsp_stop_no_name_e5806", "lines": ["a"], "keys": ":lsp stop x<CR>"}
 {"name": "lsp_enable_no_filetype_e5802", "lines": ["a"], "keys": ":lsp enable<CR>"}
-{"name": "lsp_enable_no_config_filetype_e5803", "lines": ["a"], "setup": "set filetype=zzz", "keys": ":lsp enable<CR>"}
 {"name": "lsp_enable_no_config_e5801", "lines": ["a"], "keys": ":lsp enable x<CR>"}
 {"name": "lsp_disable_no_config_e5801", "lines": ["a"], "keys": ":lsp disable x<CR>"}
 {"name": "lsp_disable_no_client_e5804", "lines": ["a"], "keys": ":lsp disable<CR>"}

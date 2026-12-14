@@ -1058,7 +1058,13 @@ fn lsp_restart_re_enables_a_failed_kind() {
     assert_eq!(r.spawns(), 5);
     r.serve(&server("{}", "cat >/dev/null"));
     let mut status = Status::default();
-    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    r.c.restart_cmd(
+        &[RA.to_string()],
+        &r.ws,
+        &r.files,
+        &mut status,
+        &mut r.sched,
+    );
     assert_eq!(
         status.text(),
         "",
@@ -1105,7 +1111,7 @@ fn lsp_restart_replaces_a_live_server_quietly() {
     let old = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
     let mut status = Status::default();
     let lines = crate::log::tests::Capture::run(|| {
-        r.c.restart_cmd(None, &r.ws, &r.files, &mut status, &mut r.sched);
+        r.c.restart_cmd(&[], &r.ws, &r.files, &mut status, &mut r.sched);
     });
     assert_eq!(status.text(), "", "nothing shown: {:?}", status.text());
     let failed = crate::log::tests::line(&lines, "lsp.request_failed");
@@ -1144,7 +1150,13 @@ fn lsp_restart_during_a_backoff_spawns_once() {
     assert_eq!(r.spawns(), 2);
     r.serve(&server("{}", "cat >/dev/null"));
     let mut status = Status::default();
-    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    r.c.restart_cmd(
+        &[RA.to_string()],
+        &r.ws,
+        &r.files,
+        &mut status,
+        &mut r.sched,
+    );
     assert_eq!(r.c.supervised[RA].crashes, 0);
     let now = Instant::now();
     r.pass_at(now);
@@ -1165,7 +1177,13 @@ fn lsp_restart_errors_give_their_codes() {
     r.serve(&server("{}", "cat >/dev/null"));
     r.open("a.rs");
     let mut status = Status::default();
-    r.c.restart_cmd(Some("gopls"), &r.ws, &r.files, &mut status, &mut r.sched);
+    r.c.restart_cmd(
+        &["gopls".to_string()],
+        &r.ws,
+        &r.files,
+        &mut status,
+        &mut r.sched,
+    );
     assert_eq!(
         status.text(),
         "E5806: No active clients matching name: gopls"
@@ -1184,7 +1202,7 @@ fn lsp_restart_errors_give_their_codes() {
     r.files.insert(txt, bf);
     r.ws.focus_buffer(txt);
     let mut status = Status::default();
-    r.c.restart_cmd(None, &r.ws, &r.files, &mut status, &mut r.sched);
+    r.c.restart_cmd(&[], &r.ws, &r.files, &mut status, &mut r.sched);
     assert_eq!(
         status.text(),
         "E5805: No clients attached to current buffer"
@@ -1196,7 +1214,13 @@ fn lsp_restart_errors_give_their_codes() {
     assert_eq!(status.code(), Some(crate::codes::E5800));
     r.c.revoke_trust(&mut r.sched);
     let mut status = Status::default();
-    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    r.c.restart_cmd(
+        &[RA.to_string()],
+        &r.ws,
+        &r.files,
+        &mut status,
+        &mut r.sched,
+    );
     assert_eq!(status.text(), super::super::UNTRUSTED_NOTICE);
 }
 
@@ -1297,7 +1321,13 @@ fn a_retired_servers_waiting_edits_are_dropped() {
         sent: None,
     });
     let mut status = Status::default();
-    r.c.restart_cmd(Some(RA), &r.ws, &r.files, &mut status, &mut r.sched);
+    r.c.restart_cmd(
+        &[RA.to_string()],
+        &r.ws,
+        &r.files,
+        &mut status,
+        &mut r.sched,
+    );
     assert!(r.c.pending_server_edits.is_empty());
 }
 

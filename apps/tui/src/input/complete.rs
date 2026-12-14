@@ -62,8 +62,8 @@ pub enum Expand<'a> {
     OptionValue { name: &'static str, mode: ValueMode },
     /// The subcommand after `:lsp` (RFC-0046 R8).
     LspSub,
-    /// The server kind after `:lsp restart`: the kinds with state (RFC-0046 R8).
-    LspServer,
+    /// A server kind after `:lsp {sub}` (RFC-0046 R8, #2395): which ones depends on `sub`.
+    LspServer { sub: crate::input::LspSub },
     /// The argument of `command` (its full name), which no built-in source completes.
     Arg { command: &'a str },
 }
@@ -153,8 +153,8 @@ pub trait CompletionContext {
     fn home(&self) -> Option<PathBuf> {
         std::env::var_os("HOME").map(PathBuf::from)
     }
-    /// The language server kinds with state, for `:lsp restart ` (RFC-0046 R8).
-    fn lsp_servers(&self) -> Vec<String> {
+    /// The language server kinds `:lsp {sub} ` completes (RFC-0046 R8, #2395).
+    fn lsp_servers(&self, _sub: &str) -> Vec<String> {
         Vec::new()
     }
 }
@@ -292,10 +292,13 @@ pub fn context(line: &str) -> Option<(usize, Expand<'static>)> {
         } else if name == "set" {
             return set_context(&arg[piece..]).map(|(off, e)| (at + off, e));
         } else if name == "lsp" {
-            match arg[..piece].trim() {
-                "" => Expand::LspSub,
-                "restart" => Expand::LspServer,
-                _ => Expand::Arg { command: name },
+            let mut words = arg[..piece].split_whitespace();
+            match words.next() {
+                None => Expand::LspSub,
+                Some(sub) => match crate::input::LspSub::from_name(sub) {
+                    Some(sub) => Expand::LspServer { sub },
+                    None => Expand::Arg { command: name },
+                },
             }
         } else {
             Expand::Arg { command: name }
@@ -659,14 +662,14 @@ impl CompletionSource for OptionNames {
     }
 }
 
-/// `:lsp ` completes its subcommand, `restart`, and `:lsp restart ` the server kinds with state, as nvim's
-/// `lsp_complete` does (RFC-0046 R8).
+/// `:lsp ` completes its subcommands, and `:lsp {sub} ` the server kinds that subcommand takes, as nvim's
+/// `complete_lsp` does (RFC-0046 R8, #2395); every name, not only the first.
 struct LspWords;
 impl CompletionSource for LspWords {
     fn complete(&self, req: &Request<'_>, ctx: &dyn CompletionContext) -> Option<Matches> {
         let words = match req.expand {
-            Expand::LspSub => vec!["restart".to_string()],
-            Expand::LspServer => ctx.lsp_servers(),
+            Expand::LspSub => crate::input::LspSub::NAMES.map(str::to_string).to_vec(),
+            Expand::LspServer { sub } => ctx.lsp_servers(sub.name()),
             _ => return None,
         };
         let items = words
@@ -806,8 +809,11 @@ mod tests {
         fn home(&self) -> Option<PathBuf> {
             Some(PathBuf::from("/home/u"))
         }
-        fn lsp_servers(&self) -> Vec<String> {
-            vec!["gopls".into(), "rust-analyzer".into()]
+        fn lsp_servers(&self, sub: &str) -> Vec<String> {
+            match sub {
+                "enable" => vec!["clangd".into()],
+                _ => vec!["gopls".into(), "rust-analyzer".into()],
+            }
         }
     }
 
@@ -817,11 +823,26 @@ mod tests {
             .map(|c| c.matches.items.into_iter().map(|i| i.text).collect())
     }
 
-    /// RFC-0046 R8: `:lsp ` completes `restart`, and `:lsp restart ` the kinds with state.
+    /// RFC-0046 R8, #2395: `:lsp ` completes its subcommands, and `:lsp {sub} ` the kinds `sub` takes,
+    /// after each name.
     #[test]
     fn lsp_completes_its_subcommand_and_the_server_kinds() {
-        assert_eq!(texts("lsp "), Some(vec!["restart".into()]));
+        assert_eq!(
+            texts("lsp "),
+            Some(vec![
+                "disable".into(),
+                "enable".into(),
+                "restart".into(),
+                "stop".into()
+            ])
+        );
         assert_eq!(texts("lsp re"), Some(vec!["restart".into()]));
+        assert_eq!(texts("lsp enable "), Some(vec!["clangd".into()]));
+        assert_eq!(
+            texts("lsp stop gopls r"),
+            Some(vec!["rust-analyzer".into()])
+        );
+        assert_eq!(texts("lsp foo "), None);
         assert_eq!(texts("lsp x"), Some(vec![]));
         assert_eq!(
             texts("lsp restart "),

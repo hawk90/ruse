@@ -2145,6 +2145,14 @@ related:
   `lsp.bad_subcommand`/`lsp.no_client` (D-082's rule: the Vim number where nvim gives one). Slice 3 landed
   first, on the v0.12.7 pin, with the ruse codes; the switch to E5800/E5805/E5806 is #2344, done in v0.2.15
   (`lsp.no_client` and `lsp.bad_subcommand` removed under D-082's correction rule; nvim 0.13's texts).
+- **Amended 2026-12-14 (#2395) — `:lsp stop`, `enable` and `disable`, the follow-up above.** Each takes any
+  number of names (as nvim 0.13's `fargs`, `restart` too), gives nvim 0.13's E5801-E5806, one row per failing
+  name (RFC-0041 `ErrorReport`), and nothing on success. `stop` retires the server as `restart` does and leaves
+  the kind `Stopped` (R6c's load rule starts it again). `disable` adds a sixth state, `Disabled`: not spawned by
+  a sync, a load or `restart` (E5806), kept across `:untrust`; `enable` restarts a kind with no live server,
+  as nvim starts an enabled config for its buffers. Recorded deviations: `restart` refuses a disabled kind but
+  still takes a recovering, stopped or failed one; `stop` takes a kind waiting out a backoff and cancels the
+  restart; `enable` with no name reads the file extension for nvim's `'filetype'`.
 - Refs: [RFC-0046](../docs/rfc/accepted/RFC-0046-language-server-supervision.md), RFC-0010, RFC-0041, RFC-0044,
   RFC-0045, D-040, D-082, D-086, D-077, D-058, F-014, INV-FAIL-BOUNDED, INV-TRUST-1, INV-STATUS, INV-ERR-CLASS,
   #963, #773, #2326, #2010, #2213, #2248, #2249.

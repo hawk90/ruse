@@ -55,11 +55,15 @@ pub(super) enum ServerState {
     /// Crashed, `attempt` crashes into its run: restarted at `due`; `None` once due (restarted and not
     /// Ready yet, or waiting for a document of the kind to be synced).
     Recovering { attempt: u32, due: Option<Instant> },
-    /// Exited cleanly or by SIGTERM: never restarted automatically; a file loaded after it starts it.
+    /// Exited cleanly or by SIGTERM, or stopped by `:lsp stop` (#2395): never restarted automatically; a
+    /// file loaded after it starts it.
     Stopped,
     /// Not started again by a sync or a load this session: `lsp.server_disabled` after [`FAIL_AT`]
     /// crashes, or `lsp.spawn_failed`.
     Failed { code: ErrorCode },
+    /// Turned off by `:lsp disable` (#2395): not started by a sync, a load or a restart this session
+    /// until `:lsp enable`; kept across `:untrust`.
+    Disabled,
 }
 
 /// What the coordinator keeps of one server kind across its clients (RFC-0046 R7).
@@ -249,6 +253,7 @@ impl LspCoordinator {
             Some(ServerState::Failed { .. }) => {
                 format!("language server disabled; :lsp restart {key}")
             }
+            Some(ServerState::Disabled) => format!("language server disabled; :lsp enable {key}"),
             _ => "language server exited".to_string(),
         }
     }
@@ -672,6 +677,10 @@ impl LspCoordinator {
                         format!("stopped: exited cleanly; :lsp restart {key}"),
                         false,
                     ),
+                    ServerState::Disabled => (
+                        format!("disabled by :lsp disable; :lsp enable {key}"),
+                        false,
+                    ),
                     ServerState::Failed { code } if code == crate::codes::LSP_SPAWN_FAILED => (
                         format!(
                             "failed: {} is not installed, not on PATH, or not executable \
@@ -700,80 +709,7 @@ impl LspCoordinator {
     }
 }
 
-/// `:lsp restart [key]` and `M-x eglot-reconnect` (RFC-0046 R8).
-impl LspCoordinator {
-    /// `:lsp {sub}` with a subcommand nvim does not have: nvim 0.13's E5800 (R8, #2344).
-    pub(crate) fn bad_subcommand(sub: &str, status: &mut Status) {
-        status.error(format!("E5800: Invalid :lsp subcommand: {sub}"));
-    }
-
-    /// Restart kind `key`, or the focused buffer's kind, now: its count goes to 0 and it is spawned on the
-    /// next pass (R6b), a live client first retired with its requests failed quietly. Accepted in every
-    /// state, as restarting a stopped or failed kind is the purpose. Untrusted, the untrusted notice; a
-    /// kind with no state, nvim 0.13's E5806 (a key) or E5805 (the focused buffer's) (#2344).
-    pub(crate) fn restart_cmd(
-        &mut self,
-        key: Option<&str>,
-        ws: &Workspace,
-        files: &Files,
-        status: &mut Status,
-        sched: &mut Scheduler,
-    ) {
-        if !self.trusted {
-            status.warn(self.refusal(ws, files).0.to_string());
-            return;
-        }
-        let (target, missing) = match key {
-            Some(k) => (
-                k.to_string(),
-                format!("E5806: No active clients matching name: {k}"),
-            ),
-            None => {
-                let focused = files
-                    .get(&ws.focused_buffer())
-                    .and_then(|bf| bf.path.extension())
-                    .and_then(|e| e.to_str())
-                    .and_then(lsp::server_for_ext)
-                    .map_or_else(String::new, |(k, _, _)| k.to_string());
-                (
-                    focused,
-                    "E5805: No clients attached to current buffer".to_string(),
-                )
-            }
-        };
-        if !self.supervised.contains_key(&target) {
-            status.error(missing);
-            return;
-        }
-        self.restart_manual(&target, Instant::now(), sched);
-    }
-
-    /// R8's effect on kind `key` at `now`: a live client is retired as R6a steps 1-5 do, its requests
-    /// failed quietly (`language server restarted`, logged, not shown); then the kind is `Recovering` at
-    /// attempt 0, due now, with a count of 0, so the next pass starts it (`lsp.restarted` with
-    /// `manual = true`). A pending deadline is replaced. A spawn that fails shows N9 again.
-    pub(super) fn restart_manual(&mut self, key: &str, now: Instant, sched: &mut Scheduler) {
-        if self.lsp.contains_key(key) {
-            self.retire_client(key, "language server restarted", false, sched);
-        }
-        self.spawn_failure_shown.remove(key);
-        if let Some(s) = self.supervised.get_mut(key) {
-            s.crashes = 0;
-            s.state = ServerState::Recovering {
-                attempt: 0,
-                due: Some(now),
-            };
-        }
-    }
-
-    /// The kinds with state, sorted: what `:lsp restart ` completes (R8).
-    pub(crate) fn server_keys(&self) -> Vec<String> {
-        let mut keys: Vec<String> = self.supervised.keys().cloned().collect();
-        keys.sort_unstable();
-        keys
-    }
-}
-
+mod command;
 #[cfg(all(test, unix))]
 mod lifecycle_tests;
 #[cfg(test)]

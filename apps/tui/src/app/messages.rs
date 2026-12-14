@@ -406,6 +406,12 @@ impl Status {
         self.give_rows(msg, false, true);
     }
 
+    /// Give `report` (RFC-0041): its links shown as the rows of one message, cause first, one `:messages`
+    /// entry per link, and one `message` event whose code is every link's, joined by `,`.
+    pub(crate) fn report(&mut self, report: ErrorReport) {
+        self.give_links(report.links, false, false);
+    }
+
     /// [`Status::report`] for a failure whose owner already logged each link with a richer event
     /// (`lsp.exited`, `lsp.frame_error`, `lsp.request_failed`): no `message` event (RFC-0041
     /// `report_logged`).
@@ -703,6 +709,27 @@ mod tests {
             [Some(LSP_FRAME_ERROR), Some(LSP_REQUEST_FAILED)]
         );
         assert_eq!(kept(&s).len(), 2);
+    }
+
+    /// A report no owner logged is one `message` event whose code is every link's, never its text.
+    #[test]
+    fn a_report_is_one_message_event_with_every_code() {
+        let report = ErrorReport::of(vec![
+            Msg::error("E5806: No active clients matching name: secret-a"),
+            Msg::error("E5806: No active clients matching name: secret-b"),
+        ])
+        .expect("two links");
+        let mut s = Status::default();
+        let lines = crate::log::tests::Capture::run(|| s.report(report));
+        let msgs: Vec<_> = lines
+            .iter()
+            .filter(|l| l.contains("event=\"message\""))
+            .collect();
+        assert_eq!(msgs.len(), 1, "{lines:#?}");
+        assert!(msgs[0].contains("code=\"E5806,E5806\""), "{msgs:#?}");
+        assert!(!lines.join("\n").contains("secret"));
+        assert_eq!(kept(&s).len(), 2);
+        assert!(s.is_error());
     }
 
     #[test]

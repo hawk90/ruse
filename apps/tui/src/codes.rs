@@ -113,6 +113,10 @@ codes! {
     E1512 Option,
     E1577 Option,
     E5800 Lsp,
+    E5801 Lsp,
+    E5802 Lsp,
+    E5803 Lsp,
+    E5804 Lsp,
     E5805 Lsp,
     E5806 Lsp,
     W10 File,
@@ -185,7 +189,7 @@ mod tests {
         };
         assert_eq!(
             (count('E'), count('W'), count('c'), count('l')),
-            (129, 3, 6, 8)
+            (133, 3, 6, 8)
         );
     }
 
