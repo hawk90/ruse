@@ -381,7 +381,7 @@ impl LspCoordinator {
             }
             let (conv, freshness) = match c.output {
                 Some(Output::Diagnostics(conv)) => (conv, freshness),
-                Some(Output::JournalHash(_)) => continue,
+                Some(Output::JournalHash(_) | Output::Completion(_)) => continue,
                 // The job never ran (its worker died before it, #2357): its input goes back to the pool
                 // (the next job starts a new worker), never decoded here; a carry is finished here within
                 // the drain's budget. One that ran and panicked left nothing (STAB-6: not retried).

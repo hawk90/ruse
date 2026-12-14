@@ -1102,7 +1102,8 @@ features:
     # rename). ORCHESTRATION now lives in app/lsp_coordinator.rs (#306); apply_edits is provenance-agnostic
     # (#305, origin param). #308: fast RA-independent contract tests (mock JSON-RPC round-trip + undo). #309:
     # diagnostics LIST — :diagnostics opens a picker over the focused buffer's diagnostics, Enter jumps.
-    # #310: completion LIVE-FILTER — typing while the pum is open re-requests + refreshes; responses gated by
+    # #310: completion LIVE-FILTER — typing while the pum is open refreshes it: a complete list is filtered on
+    # the client, an isIncomplete one re-requested (#2362, as nvim); responses gated by
     # request-id + revision (stale discard), selection preserved, empty prefix at the trigger closes
     # (ingest_completion is mock-tested). #1998: <BS> live-filters while the cursor stays at or after the
     # completion's start (the identifier an item replaces) and closes the pum before it — nvim ends
@@ -1174,7 +1175,9 @@ features:
     # WORKSPACE FOLDERS (RFC-0045 slice 1, D-086, #2006): still one process per server kind. `initialize`
     # sends the canonical working directory as `rootUri` (#2313) and first workspace folder, declares
     # workspace.workspaceFolders and answers workspace/workspaceFolders with the list; the server runs in the
-    # working directory the session started in. For rust-analyzer only (the one kind measured), a file's
+    # working directory the session started in. For rust-analyzer, pyright, lua-language-server and gopls
+    # (the kinds a probe showed failing without it; the last three only for a root outside every folder,
+    # an ancestor add absorbing the folders below it, #2363), a file's
     # project root (a per-kind marker walk whose Cargo step follows Cargo's rule, bounded by the innermost
     # trusted root) is added as a folder with didChangeWorkspaceFolders before its didOpen when the server
     # takes folder changes (the spawning file's root goes in initialize). A buffer whose file changes
@@ -1196,7 +1199,7 @@ features:
       - Client UI never consumes raw LSP protocol (goes through the Language Service model).
       - Diagnostics from LSP/tree-sitter/compiler merge by namespace into one model.
       - No duplicate per-plugin LSP process is spawned for the same server.
-      - "One process serves each server kind: `initialize` carries the canonical working directory as rootUri and first workspace folder, and rust-analyzer is told each opened file's project root (bounded by the innermost trusted root) as a workspace folder before the file's didOpen, so a crate two levels below the working directory with no Cargo.toml above it is served (RFC-0045, D-086, #2006); RUSE_LSP_ROOT=cwd turns folders off."
+      - "One process serves each server kind: `initialize` carries the canonical working directory as rootUri and first workspace folder, and rust-analyzer is told each opened file's project root (bounded by the innermost trusted root) as a workspace folder before the file's didOpen, so a crate two levels below the working directory with no Cargo.toml above it is served (RFC-0045, D-086, #2006); pyright, lua-language-server and gopls are told the root of a project under another trusted root, so its imports, requires and module resolve (#2363); RUSE_LSP_ROOT=cwd turns folders off."
       - No language server is spawned for an untrusted workspace; trust comes only from the user (INV-TRUST-1, D-058).
       - Revoking trust (:untrust) shuts down every running language server, and no LSP request (hover, goto, rename, code action, format, references, completion) reaches a server afterwards; each such command reports the untrusted workspace (INV-TRUST-1, #2005).
       - A file outside the trusted working directory and every user-trusted root is not given to a language server (no spawn, no didOpen) (INV-TRUST-1, #1933).

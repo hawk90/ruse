@@ -336,7 +336,7 @@ pub(super) fn apply_completions(
     for c in done {
         let hash = match c.output {
             Some(Output::JournalHash(h)) => Some(h),
-            Some(Output::Diagnostics(_)) => {
+            Some(Output::Diagnostics(_) | Output::Completion(_)) => {
                 rest.push(c);
                 continue;
             }

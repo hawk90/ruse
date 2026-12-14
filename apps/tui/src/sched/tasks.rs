@@ -30,6 +30,9 @@ pub(crate) enum TaskKind {
     JournalHash,
     /// A worker-pool job: a `publishDiagnostics` converted against its document's snapshot (#2246).
     LspDiagnostics,
+    /// A worker-pool job: a completion reply read into the menu's items, or the completion data the loop
+    /// let go freed (#2353).
+    LspCompletion,
 }
 
 impl TaskKind {
@@ -39,6 +42,7 @@ impl TaskKind {
             TaskKind::LspRequest { method, .. } => format!("lsp {method}"),
             TaskKind::JournalHash => "journal hash".to_string(),
             TaskKind::LspDiagnostics => "lsp diagnostics".to_string(),
+            TaskKind::LspCompletion => "lsp completion".to_string(),
         }
     }
 }
@@ -110,7 +114,10 @@ impl Tasks {
                 request: q,
                 ..
             } if s == server && *q == request => Some(r.id),
-            TaskKind::LspRequest { .. } | TaskKind::JournalHash | TaskKind::LspDiagnostics => None,
+            TaskKind::LspRequest { .. }
+            | TaskKind::JournalHash
+            | TaskKind::LspDiagnostics
+            | TaskKind::LspCompletion => None,
         })
     }
 

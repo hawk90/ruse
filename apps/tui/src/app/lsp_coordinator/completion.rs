@@ -10,23 +10,123 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ruse_core::{BytePos, DocumentId, ExCmd, Freshness, Mode, Revision, Workspace};
 
 use super::{apply_lsp_edits, LspCoordinator, LspKind, Record};
+
+mod parse_job;
 use crate::app::dispatch::{is_ctrl, Files};
 use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp;
+pub(super) use parse_job::ParseJob;
 
 /// Status shown when the batch apply refuses an accepted item's edits whole (#774), with code
 /// `lsp.edit_refused`.
 const COMPLETION_REFUSED: &str =
     "completion refused: its edits could not be applied (overlapping, out of range or too large)";
 
-/// The open completion popup menu (pum): the parsed candidates and the highlighted index (F-014 #5). The
-/// typed prefix an accepted item replaces is recomputed at accept time, not stored (#1932).
+/// The open completion popup menu (pum): the reply's candidates, those the typed prefix keeps, and the
+/// highlighted one (F-014 #5). The typed prefix an accepted item replaces is recomputed at accept time,
+/// not stored (#1932).
 pub(super) struct CompletionMenu {
-    pub(super) items: Vec<lsp::protocol::CompletionItem>,
+    /// Every item of the latest reply, in the server's order, whatever the prefix: a key typed over a
+    /// complete list filters these again without asking the server (#2362).
+    all: Vec<lsp::protocol::CompletionItem>,
+    /// The items the menu shows, as indexes into `all`, in its order. `selected` and the `Resolve`
+    /// request's index count in this list.
+    shown: Vec<usize>,
     pub(super) selected: usize,
     /// The first item the popup showed (nvim's `pum_first`): the renderer keeps the window there while
     /// the selection moves inside it, and writes back the one it shows (#2059).
     pub(super) top: std::cell::Cell<usize>,
+    /// The reply's `isIncomplete`: a key typed over the menu asks the server again (#2362).
+    pub(super) incomplete: bool,
+}
+
+impl CompletionMenu {
+    /// A complete menu showing every item of `items`, the first selected.
+    pub(super) fn new(items: Vec<lsp::protocol::CompletionItem>) -> CompletionMenu {
+        CompletionMenu {
+            shown: (0..items.len()).collect(),
+            all: items,
+            selected: 0,
+            top: std::cell::Cell::new(0),
+            incomplete: false,
+        }
+    }
+
+    /// How many items the menu shows.
+    pub(super) fn len(&self) -> usize {
+        self.shown.len()
+    }
+
+    /// The `i`th item the menu shows.
+    pub(super) fn item(&self, i: usize) -> Option<&lsp::protocol::CompletionItem> {
+        self.shown.get(i).map(|&k| &self.all[k])
+    }
+
+    /// The `i`th item the menu shows, to merge its resolve into.
+    pub(super) fn item_mut(&mut self, i: usize) -> Option<&mut lsp::protocol::CompletionItem> {
+        self.shown.get(i).map(|&k| &mut self.all[k])
+    }
+
+    /// The labels the menu shows, in order (tests).
+    #[cfg(test)]
+    pub(super) fn labels(&self) -> Vec<&str> {
+        self.shown
+            .iter()
+            .map(|&k| self.all[k].label.as_str())
+            .collect()
+    }
+
+    /// Show the items whose label starts with `prefix` (case folded, as the menu always matched),
+    /// selecting the one labelled `keep` when it is shown, else the first. Whether any item is shown.
+    fn filter(&mut self, prefix: &str, keep: Option<String>) -> bool {
+        // Folded per char on both sides, with no string built per label: a reply may hold 10,000 items
+        // and the loop filters them (#2353).
+        let ascii = prefix.is_ascii().then_some(prefix.as_bytes());
+        let prefix: Vec<char> = prefix.chars().flat_map(char::to_lowercase).collect();
+        let starts = |label: &str| {
+            // An ASCII prefix against an ASCII head: the bytes decide.
+            if let Some(p) = ascii {
+                match label.as_bytes().get(..p.len()) {
+                    Some(head) if head.is_ascii() => return head.eq_ignore_ascii_case(p),
+                    None if label.is_ascii() => return false,
+                    _ => {}
+                }
+            }
+            let mut folded = label.chars().flat_map(char::to_lowercase);
+            prefix.iter().all(|&p| folded.next() == Some(p))
+        };
+        self.shown = (0..self.all.len())
+            .filter(|&k| starts(&self.all[k].label))
+            .collect();
+        self.selected = keep
+            .and_then(|lbl| self.shown.iter().position(|&k| self.all[k].label == lbl))
+            .unwrap_or(0);
+        !self.shown.is_empty()
+    }
+
+    /// Take the selected item out; the other items are left.
+    fn take_selected(
+        mut self,
+    ) -> (
+        Option<lsp::protocol::CompletionItem>,
+        Vec<lsp::protocol::CompletionItem>,
+    ) {
+        let item = self
+            .shown
+            .get(self.selected)
+            .map(|&k| self.all.swap_remove(k));
+        (item, self.all)
+    }
+}
+
+/// The loop's part of opening the menu on a read reply of `items` with `prefix` typed: the menu, every
+/// item shown that the prefix keeps. For the `lsp_dispatch` bench (#2353); the result is dropped by the
+/// caller.
+#[doc(hidden)]
+pub fn open_menu_for_bench(items: Vec<lsp::protocol::CompletionItem>, prefix: &str) -> impl Send {
+    let mut menu = CompletionMenu::new(items);
+    menu.filter(prefix, None);
+    menu
 }
 
 /// How long an accept waits for the selected item's `completionItem/resolve` in flight (#1018). The keys
@@ -74,11 +174,7 @@ impl LspCoordinator {
     /// Open the pum on `items` as a completion reply would (a test has no server).
     #[cfg(test)]
     pub(crate) fn offer_for_test(&mut self, items: Vec<lsp::protocol::CompletionItem>) {
-        self.completion = Some(CompletionMenu {
-            items,
-            selected: 0,
-            top: std::cell::Cell::new(0),
-        });
+        self.completion = Some(CompletionMenu::new(items));
     }
 
     /// The snippet the last accept inserted, once (#1017).
@@ -95,7 +191,7 @@ impl LspCoordinator {
         files: &Files,
         snapshot: &[u8],
         revision: Revision,
-        trigger: Option<&str>,
+        trigger: lsp::protocol::Trigger<'_>,
     ) {
         if let Some((key_s, uri)) = self.request_target(ws, files) {
             let cur = ws.focused().view.cursor().0.min(snapshot.len());
@@ -134,11 +230,9 @@ impl LspCoordinator {
     /// DISCARDS the response unless it is the LATEST request (`rid == completion_req`) AND the freshness rule
     /// takes it (`Exact`: `fresh` is `Current`, the buffer has not moved since, D-080), and closes it unless
     /// `insert_doc` (the focused buffer, when it is in Insert mode) is the buffer the request was sent for
-    /// (#1921). Recomputes the typed identifier prefix from the CURRENT cursor,
-    /// filters items by it, and refreshes the pum — preserving the selected item by label when it survives.
-    /// No surviving items closes the pum; an empty prefix closes it only at the trigger (with the pum open it
-    /// lists every item: live filtering Backspaced to the completion's start, #1998), unless it follows
-    /// one of the server's trigger characters (`foo.`), where every item is listed as nvim does (#1018).
+    /// (#1921); then reads it and opens the menu ([`LspCoordinator::open_completion`]). A pass reads the
+    /// reply on the pool instead ([`LspCoordinator::submit_completion`], #2353).
+    #[cfg(test)]
     pub(super) fn ingest_completion(
         &mut self,
         rid: i64,
@@ -148,18 +242,50 @@ impl LspCoordinator {
         snapshot: &[u8],
         insert_doc: Option<DocumentId>,
     ) {
+        if !self.take_completion(rid, fresh, insert_doc) {
+            self.trash(result);
+            return;
+        }
+        let list = lsp::protocol::parse_completion_list(result);
+        self.open_completion(list, cur, snapshot);
+    }
+
+    /// The checks a completion reply passes before it is read: it answers the latest request, the
+    /// freshness rule takes it, and `insert_doc` is still the buffer it was requested for (else the menu
+    /// closes). Whether it is taken.
+    pub(super) fn take_completion(
+        &mut self,
+        rid: i64,
+        fresh: Freshness,
+        insert_doc: Option<DocumentId>,
+    ) -> bool {
         // Defensive: a superseded or dismissed completion was cancelled and forgotten (#1021).
         if Some(rid) != self.completion_req {
             self.drop_reply(LspKind::Completion, fresh, "superseded");
-            return; // stale: a newer request is in flight
+            return false; // stale: a newer request is in flight
         }
         if !self.admit(LspKind::Completion, fresh) {
-            return; // stale: the buffer moved since this request
+            return false; // stale: the buffer moved since this request
         }
         if insert_doc != self.completion_doc {
             self.close_completion(); // Insert mode was left, or another buffer is focused
-            return;
+            return false;
         }
+        true
+    }
+
+    /// Open the menu on a read reply `list`: recompute the typed prefix from the cursor `cur`, filter the
+    /// items by it and refresh the pum, preserving the selected item by label when it survives. No
+    /// surviving items closes the pum; an empty prefix closes it only at the trigger (with the pum open it
+    /// lists every item: live filtering Backspaced to the completion's start, #1998), unless it follows
+    /// one of the server's trigger characters (`foo.`), where every item is listed as nvim does (#1018).
+    /// The menu it replaces is freed off the loop (#2353).
+    pub(super) fn open_completion(
+        &mut self,
+        list: lsp::protocol::CompletionList,
+        cur: usize,
+        snapshot: &[u8],
+    ) {
         let prefix_len = identifier_prefix_len(snapshot, cur);
         let after_trigger = || {
             let before = &snapshot[..cur.min(snapshot.len())];
@@ -172,36 +298,74 @@ impl LspCoordinator {
             // An empty prefix at the trigger: close rather than list the whole world. With the pum open it
             // means live-filtering Backspaced to the completion's start, where the menu stays (#1998).
             self.completion_req = None;
+            self.trash(list);
             return;
         }
-        let prefix =
-            String::from_utf8_lossy(&snapshot[cur.saturating_sub(prefix_len)..cur]).to_lowercase();
-        let items: Vec<_> = lsp::protocol::parse_completion(result)
-            .into_iter()
-            .filter(|it| it.label.to_lowercase().starts_with(&prefix))
-            .collect();
-        if items.is_empty() {
-            self.completion = None;
+        let mut menu = CompletionMenu::new(list.items);
+        menu.incomplete = list.incomplete;
+        let keep = self.selected_label();
+        // A refilter keeps the window where it was; the renderer clamps it to the new list.
+        if let Some(old) = self.completion.replace(menu) {
+            if let Some(m) = &self.completion {
+                m.top.set(old.top.get());
+            }
+            self.trash(old);
+            // A resolve in flight was for an item of the old menu: its reply must not merge into the
+            // new menu's item at the same index.
+            self.cancel_kind(LspKind::Resolve(0), "superseded");
+            self.resolve_req = None;
+        }
+        self.filter_completion(cur, snapshot, keep);
+    }
+
+    /// A key typed over the open menu, now synced (#2362): a complete list is filtered here by the new
+    /// prefix, as nvim's pum filters it; an incomplete one is asked for again (`triggerKind` 3), the
+    /// request superseding one still in flight (#1021).
+    pub(super) fn refilter_completion(
+        &mut self,
+        ws: &Workspace,
+        files: &Files,
+        snapshot: &[u8],
+        revision: Revision,
+    ) {
+        let Some(menu) = &self.completion else {
+            return;
+        };
+        if menu.incomplete {
+            let again = lsp::protocol::Trigger::Incomplete;
+            self.request_completion(ws, files, snapshot, revision, again);
+            return;
+        }
+        let cur = ws.focused().view.cursor().0.min(snapshot.len());
+        let keep = self.selected_label();
+        self.filter_completion(cur, snapshot, keep);
+    }
+
+    /// The label of the menu's selected item.
+    fn selected_label(&self) -> Option<String> {
+        let m = self.completion.as_ref()?;
+        m.item(m.selected).map(|it| it.label.clone())
+    }
+
+    /// Filter the open menu by the typed prefix before `cur` (#2362): the items whose label starts with
+    /// it are shown, the one labelled `keep` (the selection before) selected when it is among them, else
+    /// the first. No item left closes the menu and forgets the request. Run on a reply and, for a complete
+    /// list, on each key typed over it instead of asking the server again.
+    fn filter_completion(&mut self, cur: usize, snapshot: &[u8], keep: Option<String>) {
+        let Some(menu) = self.completion.as_mut() else {
+            return;
+        };
+        let cur = cur.min(snapshot.len());
+        let prefix_len = identifier_prefix_len(snapshot, cur);
+        let prefix = String::from_utf8_lossy(&snapshot[cur - prefix_len..cur]);
+        if !menu.filter(&prefix, keep) {
+            if let Some(menu) = self.completion.take() {
+                self.trash(menu);
+            }
             self.completion_req = None;
             return;
         }
-        // Preserve the current selection by label when it survives the refilter; else reset to the top.
-        let keep = self
-            .completion
-            .as_ref()
-            .and_then(|m| m.items.get(m.selected))
-            .map(|it| it.label.clone());
-        let selected = keep
-            .and_then(|lbl| items.iter().position(|it| it.label == lbl))
-            .unwrap_or(0);
-        // A refilter keeps the window where it was; the renderer clamps it to the new list.
-        let top = self.completion.as_ref().map_or(0, |m| m.top.get());
-        self.completion = Some(CompletionMenu {
-            items,
-            selected,
-            top: std::cell::Cell::new(top),
-        });
-        self.pending_resolve = Some(selected); // lazily resolve the shown selection
+        self.pending_resolve = Some(menu.selected); // lazily resolve the shown selection
     }
 
     /// Merge a `completionItem/resolve` response into the pum item at `idx` — discarded unless it is the
@@ -222,7 +386,7 @@ impl LspCoordinator {
         if !self.admit(LspKind::Resolve(idx), fresh) {
             return; // stale: the buffer moved since the request
         }
-        if let Some(item) = self.completion.as_mut().and_then(|m| m.items.get_mut(idx)) {
+        if let Some(item) = self.completion.as_mut().and_then(|m| m.item_mut(idx)) {
             lsp::protocol::apply_resolve(item, result);
         }
     }
@@ -234,7 +398,14 @@ impl LspCoordinator {
     pub(super) fn close_completion(&mut self) {
         self.cancel_kind(LspKind::Completion, "dismissed");
         self.cancel_kind(LspKind::Resolve(0), "dismissed");
-        self.completion = None;
+        // The menu and a reply still being read are freed off the loop (#2353); that read's result is
+        // let go when it comes back.
+        if let Some(menu) = self.completion.take() {
+            self.trash(menu);
+        }
+        if let Some(job) = self.parse_job.take() {
+            self.trash(job.slot);
+        }
         self.completion_req = None;
         self.completion_doc = None;
         self.resolve_req = None;
@@ -257,7 +428,7 @@ impl LspCoordinator {
         let Some(menu) = self.completion.as_mut() else {
             return false;
         };
-        let n = menu.items.len().max(1);
+        let n = menu.len().max(1);
         if is_ctrl(key, 'n') || key.code == KeyCode::Down {
             menu.selected = (menu.selected + 1) % n;
             self.pending_resolve = Some(menu.selected);
@@ -301,9 +472,9 @@ impl LspCoordinator {
         // it: the items no longer have a word to replace, so the pum closes and the Backspace deletes as
         // typed (nvim ends completion there too; it also ends it on a Backspace into the text typed before
         // the trigger, where ruse keeps filtering — an intentional divergence, #1998). The identifier char is
-        // ASCII, as `identifier_prefix_len` counts it, so the start stays `cursor - prefix` while the pum is open.
-        let word_char =
-            matches!(key.code, KeyCode::Char(c) if c.is_ascii_alphanumeric() || c == '_');
+        // a keyword char (`\k`), as `identifier_prefix_len` counts it, so the start stays `cursor - prefix`
+        // while the pum is open (#2338).
+        let word_char = matches!(key.code, KeyCode::Char(c) if ruse_core::is_keyword_char(c));
         let backspace = key.code == KeyCode::Backspace;
         if backspace {
             let snap = ws.focused().doc.snapshot();
@@ -335,7 +506,7 @@ impl LspCoordinator {
     fn unresolved(&self, idx: usize) -> bool {
         self.completion
             .as_ref()
-            .and_then(|m| m.items.get(idx))
+            .and_then(|m| m.item(idx))
             .is_some_and(|it| !it.resolved && lsp::protocol::has_resolve_data(it))
     }
 
@@ -391,16 +562,19 @@ impl LspCoordinator {
     /// Accept the pum's selected item: replace the typed prefix with its text, apply its
     /// `additionalTextEdits` in the same undo step, and close the pum.
     fn accept_selected(&mut self, ws: &mut Workspace, status: &mut Status, rec: Record<'_>) {
-        let Some(item) = self.completion.take().and_then(|mut m| {
-            (m.selected < m.items.len()).then(|| m.items.swap_remove(m.selected))
-        }) else {
+        let item = self.completion.take().and_then(|menu| {
+            let (item, rest) = menu.take_selected();
+            self.trash(rest);
+            item
+        });
+        let Some(item) = item else {
             self.close_completion();
             return;
         };
         self.close_completion();
         // The replaced span is the identifier typed before the cursor NOW, recomputed from the current
-        // bytes: keys typed since the last reply (live-filter) changed it (#1932). The run is ASCII, so
-        // `start` is never inside a UTF-8 sequence.
+        // bytes: keys typed since the last reply (live-filter) changed it (#1932). The run is whole chars,
+        // so `start` is never inside a UTF-8 sequence.
         let snap = ws.focused().doc.snapshot();
         let cursor = ws.focused().view.cursor().0.min(snap.len());
         let start = cursor - identifier_prefix_len(snap.bytes(), cursor);
@@ -528,7 +702,8 @@ impl LspCoordinator {
                 .cloned()
         });
         if let Some(t) = trigger {
-            self.request_completion(ws, files, snapshot, revision, Some(&t));
+            let trigger = lsp::protocol::Trigger::Char(&t);
+            self.request_completion(ws, files, snapshot, revision, trigger);
         }
     }
 
@@ -562,30 +737,30 @@ impl LspCoordinator {
             }
             return false;
         }
-        self.request_completion(ws, files, snapshot, revision, None);
+        let invoked = lsp::protocol::Trigger::Invoked;
+        self.request_completion(ws, files, snapshot, revision, invoked);
         if self.completion_req.is_some() {
             status.echo("completing…");
         }
         true
     }
 
-    /// The completion pum view for the renderer: `(items, selected, the first item shown)`.
+    /// The completion pum view for the renderer: `(every item, those shown, selected, the first item
+    /// shown)`.
     pub(crate) fn completion_view(&self) -> Option<super::CompletionView<'_>> {
         self.completion
             .as_ref()
-            .map(|m| (m.items.as_slice(), m.selected, &m.top))
+            .map(|m| (m.all.as_slice(), m.shown.as_slice(), m.selected, &m.top))
     }
 }
 
-/// The byte length of the identifier run (`[A-Za-z0-9_]`) immediately before `cur` in `snapshot` — the
-/// prefix a completion filters by and the accepted item replaces.
+/// The byte length of the keyword run immediately before `cur` in `snapshot` — the prefix a completion
+/// filters by and the accepted item replaces. A keyword char is Vim's `\k` (class 2 or more: XID letters,
+/// CJK, Hangul, emoji, not only ASCII), and the run is nvim's `\k*$`, the boundary `vim.lsp.completion`
+/// uses for an item without a `textEdit` (#2338). Its start is a char boundary.
 pub(super) fn identifier_prefix_len(snapshot: &[u8], cur: usize) -> usize {
     let cur = cur.min(snapshot.len());
-    snapshot[..cur]
-        .iter()
-        .rev()
-        .take_while(|&&b| b.is_ascii_alphanumeric() || b == b'_')
-        .count()
+    cur - ruse_core::keyword_run_start(snapshot, BytePos(cur)).0
 }
 
 /// The cursor line a snippet's variables read once the typed prefix `start..cursor` is replaced: the line's
@@ -672,20 +847,160 @@ mod tests {
             let ins = LspCoordinator::insert_doc(&ws);
             let (cur, bytes) = (text.len(), text.as_bytes());
             c.ingest_completion(1, Freshness::Current, reply.clone().into(), cur, bytes, ins);
-            let shown = c.completion.as_ref().map_or(0, |m| m.items.len());
+            let shown = c.completion.as_ref().map_or(0, |m| m.len());
             assert_eq!(shown, if open { 2 } else { 0 }, "{text:?} {triggers:?}");
         }
+    }
+
+    /// #2338: the prefix is the keyword run before the cursor (`\k*$`, as nvim's `vim.lsp.completion`), not
+    /// only ASCII: a Hangul, CJK or accented identifier opens the pum at the trigger and filters it, and a
+    /// run that crosses a script change (`API를`) is one prefix.
+    #[test]
+    fn a_non_ascii_keyword_prefix_opens_and_filters_the_pum() {
+        let reply = json!({"items": [{"label": "변수"}, {"label": "변환"}, {"label": "값"},
+            {"label": "café"}, {"label": "API를"}, {"label": "API"}]});
+        for (text, want) in [
+            ("let x = 변", vec!["변수", "변환"]),
+            ("let x = 변수", vec!["변수"]),
+            ("x.caf", vec!["café"]),
+            ("x.CAFÉ", vec!["café"]),
+            ("x API를", vec!["API를"]),
+            ("x 값", vec!["값"]),
+        ] {
+            let (ws, mut c) = insert_at_end(text);
+            c.completion_req = Some(1);
+            c.completion_doc = Some(ws.focused_buffer());
+            let ins = LspCoordinator::insert_doc(&ws);
+            let (cur, bytes) = (text.len(), text.as_bytes());
+            c.ingest_completion(1, Freshness::Current, reply.clone().into(), cur, bytes, ins);
+            let shown: Vec<_> = c
+                .completion
+                .as_ref()
+                .map(|m| m.labels())
+                .unwrap_or_default();
+            assert_eq!(shown, want, "{text:?}");
+        }
+    }
+
+    /// #2362: a key typed over a complete list filters it here, sending nothing (a Backspace brings the
+    /// items back from the reply); over an incomplete list it asks the server again, with `triggerKind` 3
+    /// (`TriggerForIncompleteCompletions`), as nvim's `vim.lsp.completion` does.
+    #[cfg(unix)]
+    #[test]
+    fn a_complete_list_filters_here_and_an_incomplete_one_asks_again() {
+        use crate::app::dispatch::Files;
+        use crate::app::lsp_coordinator::tests::{fake_server, inside, opened_file};
+        let dir = crate::TestDir::new("lsp-2362-refilter");
+        let log = dir.join("in.log");
+        let (mut ws, mut c) = insert_at_end("let wi");
+        let doc = ws.focused_buffer();
+        let mut files = Files::new();
+        opened_file(&mut files, doc, "/nonexistent-ruse-exit/a.rs");
+        inside(&mut c, doc, &files);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let rev = ws.focused().doc.revision();
+        // fd 3 keeps the server's stdout open once `cat` records its input.
+        let script = format!("exec 3>&1; exec cat >'{}'", log.display());
+        fake_server(&mut c, &mut sched, &script, doc, rev);
+        let (mut recorded, mut status) = (Vec::new(), Status::default());
+        let mut rec = |ws: &mut Workspace, ex| run_ex(ex, ws, &mut recorded);
+        let reply = |incomplete: bool| {
+            json!({"isIncomplete": incomplete, "items": [{"label": "width"}, {"label": "window"},
+                {"label": "wibble"}, {"label": "fold"}]})
+        };
+        let ingest = |c: &mut LspCoordinator, ws: &Workspace, rid: i64, incomplete: bool| {
+            c.completion_req = Some(rid);
+            c.completion_doc = Some(ws.focused_buffer());
+            let snap = ws.focused().doc.snapshot();
+            let (cur, ins) = (ws.focused().view.cursor().0, LspCoordinator::insert_doc(ws));
+            let r = reply(incomplete).into();
+            c.ingest_completion(rid, Freshness::Current, r, cur, snap.bytes(), ins);
+        };
+        // A key typed over the menu, as the session runs it: the pum sees it, the editor types it, and
+        // the next pass refilters.
+        let mut key = |c: &mut LspCoordinator, ws: &mut Workspace, code: KeyCode| {
+            assert!(!c.on_completion_key(KeyEvent::from(code), ws, &mut status, &mut rec));
+            let at = ws.focused().view.cursor().0;
+            let edit = match code {
+                KeyCode::Char(ch) => (BytePos(at), BytePos(at), ch.to_string()),
+                _ => (BytePos(at - 1), BytePos(at), String::new()),
+            };
+            let end = edit.0 .0 + edit.2.len();
+            assert!(super::apply_lsp_edits(ws, &mut rec, vec![edit]));
+            ws.place_focused_cursor(BytePos(end));
+            assert!(std::mem::take(&mut c.refilter), "the key live-filters");
+            let snap = ws.focused().doc.snapshot();
+            let rev = ws.focused().doc.revision();
+            c.refilter_completion(ws, &files, snap.bytes(), rev);
+        };
+        let labels = |c: &LspCoordinator| c.completion.as_ref().map(|m| m.labels().join(" "));
+        let completions = |c: &LspCoordinator| {
+            c.pending
+                .values()
+                .filter(|p| matches!(p.kind, LspKind::Completion))
+                .count()
+        };
+
+        ingest(&mut c, &ws, 1, false);
+        assert_eq!(labels(&c).as_deref(), Some("width window wibble"));
+        key(&mut c, &mut ws, KeyCode::Char('d'));
+        assert_eq!(labels(&c).as_deref(), Some("width"), "filtered here");
+        key(&mut c, &mut ws, KeyCode::Backspace);
+        assert_eq!(labels(&c).as_deref(), Some("width window wibble"));
+        assert_eq!(completions(&c), 0, "a complete list asks nothing");
+        assert_eq!(c.completion_req, Some(1));
+
+        ingest(&mut c, &ws, 1, true);
+        key(&mut c, &mut ws, KeyCode::Char('n'));
+        assert_eq!(completions(&c), 1, "an incomplete list asks again");
+        let rid = c.completion_req.expect("the re-request is the latest");
+        assert_ne!(rid, 1);
+        // The server read it: a completion request with `triggerKind` 3.
+        let until = Instant::now() + crate::app::lsp_coordinator::HANG_GUARD;
+        let context = loop {
+            let bytes = std::fs::read(&log).unwrap_or_default();
+            let mut cur = std::io::Cursor::new(bytes);
+            let mut found = None;
+            while let Ok(Some(v)) = crate::lsp::codec::read_frame(&mut cur) {
+                if v["method"] == "textDocument/completion" {
+                    found = Some(v["params"]["context"].clone());
+                }
+            }
+            if let Some(f) = found {
+                break f;
+            }
+            assert!(
+                Instant::now() < until,
+                "the request never reached the server"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        assert_eq!(context, json!({"triggerKind": 3}));
+    }
+
+    /// A reply that replaces the open menu forgets the resolve in flight for the old menu's item, so its
+    /// reply does not merge into the new menu's item at the same index.
+    #[test]
+    fn a_replacing_reply_forgets_the_old_menus_resolve() {
+        let (ws, mut c) = insert_at_end("Ha");
+        resolvable(&mut c, &ws, 7);
+        let list = crate::lsp::protocol::parse_completion_list(
+            json!({"items": [{"label": "Hat", "data": 2}]}).into(),
+        );
+        c.open_completion(list, 2, b"Ha");
+        assert_eq!(c.resolve_req, None);
+        assert!(c.pending.is_empty(), "the old resolve is cancelled");
+        let late = json!({"detail": "struct Hash"});
+        c.ingest_resolve(7, Freshness::Current, 0, &late.into());
+        let item = c.completion.as_ref().and_then(|m| m.item(0)).expect("Hat");
+        assert_eq!((item.label.as_str(), item.detail.as_deref()), ("Hat", None));
     }
 
     /// An open pum on one resolvable (`data`) item `Hash`, whose resolve `rid` is in flight.
     fn resolvable(c: &mut LspCoordinator, ws: &Workspace, rid: i64) {
         let mut item = lsp_item("Hash");
         item.raw = json!({"label": "Hash", "data": 1}).into();
-        c.completion = Some(CompletionMenu {
-            items: vec![item],
-            selected: 0,
-            top: std::cell::Cell::new(0),
-        });
+        c.completion = Some(CompletionMenu::new(vec![item]));
         c.completion_doc = Some(ws.focused_buffer());
         in_flight(c, ws, rid);
     }

@@ -271,6 +271,8 @@ impl LspCoordinator {
         status: &mut Status,
         drained: &mut Drained,
     ) {
+        // A reply nothing takes is freed off the loop: a superseded completion's may hold thousands of
+        // items (#2353).
         let Some(Pending {
             kind,
             doc,
@@ -279,6 +281,7 @@ impl LspCoordinator {
             ..
         }) = self.pending.remove(&(key.to_string(), rid))
         else {
+            self.trash(result);
             return;
         };
         // executeCommand's result is ignored — the effect returns via `workspace/applyEdit`.
@@ -287,6 +290,7 @@ impl LspCoordinator {
         }
         let stamp = Stamped::new(doc, base, ());
         if !self.newest(kind, &stamp, seq, ws) {
+            self.trash(result);
             return;
         }
         match kind {

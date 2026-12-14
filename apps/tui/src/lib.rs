@@ -68,6 +68,8 @@ pub use lsp::client::convert_diagnostics as lsp_convert_diagnostics;
 pub use lsp::client::dispatch_diagnostics as lsp_dispatch_diagnostics;
 // One reply's dispatch on the loop and a completion reply's parse, for the same bench (#2252).
 #[doc(hidden)]
+pub use app::lsp_coordinator::open_menu_for_bench as lsp_open_completion_menu;
+#[doc(hidden)]
 pub use lsp::client::dispatch_reply as lsp_dispatch_reply;
 #[doc(hidden)]
 pub use lsp::protocol::parse_completion as lsp_parse_completion;
