@@ -9,7 +9,7 @@ module only measures. The scan reads the non-test `.rs` files under
     `test.rs` or `*_tests.rs`;
   - comments, strings (plain, byte, raw) and char literals are blanked first, so a brace inside one does
     not move a function's end;
-  - the lines of a `#[cfg(test)]` module do not count toward its file, and its functions are not measured;
+  - the lines of a test-only module (`#[cfg(test)]`, `#[cfg(all(test, unix))]`) do not count toward its file, and its functions are not measured;
   - a function runs from its `fn` line to the line of its closing brace (a body-less `fn …;` is skipped).
     A function inside a top-level `impl` is named `Type::name`.
 
@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import os
 import re
+
+from rusekit.arch import rust_attrs
 
 FN_LIMIT = 150     # a function longer than this is listed in `long_fns`
 FILE_LIMIT = 1000  # a file with more non-test lines than this is listed in `big_files`
@@ -37,7 +39,6 @@ _CHAR = re.compile(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
 _FN = re.compile(r'^\s*(pub(\([^)]*\))?\s+)?((const|async|unsafe|extern(\s+"[^"]*")?)\s+)*'
                  r'fn\s+([A-Za-z_][A-Za-z0-9_]*)')
 _IMPL = re.compile(r'^impl\b(?:\s*<[^{]*?>)?\s+(?:[^{]*?\s+for\s+)?([A-Za-z_][A-Za-z0-9_]*)')
-_CFG_TEST = re.compile(r"#\[cfg\(test\)\]")
 _MOD = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 
 
@@ -118,21 +119,22 @@ def _block_end(lines: list[str], start: int, col: int = 0) -> int | None:
 
 
 def _test_lines(lines: list[str]) -> set[int]:
-    """Line indexes of every `#[cfg(test)]` module, its attribute lines included."""
+    """Line indexes of every test-only module (`#[cfg(test)]`, `#[cfg(all(test, unix))]`, a `cfg` split over
+    lines), its attribute lines included, and of the whole scope of an inner `#![cfg(test)]`."""
+    code = "\n".join(lines)
     skip: set[int] = set()
-    k = 0
-    while k < len(lines):
-        if _CFG_TEST.search(lines[k]):
-            j = k + 1
-            while j < len(lines) and lines[j].strip().startswith("#["):
-                j += 1
-            if j < len(lines) and _MOD.match(lines[j]):
-                end = _block_end(lines, j)
-                end = j if end is None else end
-                skip.update(range(k, end + 1))
-                k = end + 1
+    for a in rust_attrs.attributes(code, code):
+        if not rust_attrs.is_test_cfg(a.meta):
+            continue
+        if a.inner:
+            end = rust_attrs.scope_end(code, a.end)
+        else:
+            start = rust_attrs.item_start(code, a.end)
+            if not _MOD.match(code[start:code.find("\n", start) if "\n" in code[start:] else len(code)]):
                 continue
-        k += 1
+            end = rust_attrs.item_end(code, a.end)
+        first, last = code.count("\n", 0, a.start), code.count("\n", 0, max(end - 1, a.start))
+        skip.update(range(first, last + 1))
     return skip
 
 

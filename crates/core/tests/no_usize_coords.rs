@@ -8,12 +8,21 @@
 //! "Bare `usize`" covers `usize`, `Option<usize>`, a `(usize, usize)` pair, `Range<usize>` and
 //! `Vec<usize>`. A byte position crossing the boundary is a `BytePos`; line and column indices are named
 //! for their unit instead (`line`, `col`, `start_line`), so they do not trip it. `pub(crate)` items and
-//! test modules are inside the boundary and are not scanned.
+//! test-only code are inside the boundary and are not scanned.
 //!
 //! [`ALLOWED`] holds the explained exceptions. It can only shrink: an entry that no longer matches a
 //! finding fails the test, so a fixed item must also leave the list.
 
+#[allow(
+    dead_code,
+    reason = "the TUI's shared scan module: this scan uses only its blanking"
+)]
+#[path = "../../../apps/tui/tests/source_scan/mod.rs"]
+mod source_scan;
+
 use std::path::Path;
+
+use source_scan::{blank_literals, test_spans};
 
 /// Names that say "this is a position" (RFC-0022 rule 5).
 const POSITION_NAMES: &[&str] = &[
@@ -37,48 +46,19 @@ impl Finding {
     }
 }
 
-/// `src` with every `#[cfg(test)] mod … { … }` block blanked out (its newlines kept, so line numbers
-/// still match): test modules are not API, but an item after one still is.
+/// `src` with its test-only code blanked (newlines kept, so line numbers still match): test modules, test
+/// fns, fields and statements are not API. The spans are found with comments and literals blanked
+/// (`source_scan::test_spans`, shared with the TUI's scans), then blanked in `src` itself.
 fn non_test(src: &str) -> String {
-    let mut out = String::with_capacity(src.len());
-    let mut from = 0;
-    while let Some(i) = src[from..].find("#[cfg(test)]") {
-        let at = from + i;
-        let after = at + "#[cfg(test)]".len();
-        let rest = &src[after..];
-        let skipped = rest.len() - rest.trim_start().len();
-        if !rest.trim_start().starts_with("mod ") {
-            out.push_str(&src[from..after]);
-            from = after;
-            continue;
-        }
-        // The module's extent: to its `;` (an out-of-line `mod tests;`) or its matching `}`.
-        let body = after + skipped;
-        let mut end = src.len();
-        let mut depth = 0;
-        for (j, c) in src[body..].char_indices() {
-            match c {
-                ';' if depth == 0 => {
-                    end = body + j + 1;
-                    break;
-                }
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = body + j + 1;
-                        break;
-                    }
-                }
-                _ => {}
+    let mut out = src.as_bytes().to_vec();
+    for (start, end) in test_spans(&blank_literals(src)) {
+        for c in &mut out[start..end] {
+            if *c != b'\n' {
+                *c = b' ';
             }
         }
-        out.push_str(&src[from..at]);
-        out.extend(src[at..end].chars().filter(|&c| c == '\n'));
-        from = end;
     }
-    out.push_str(&src[from..]);
-    out
+    String::from_utf8(out).expect("whole spans of a UTF-8 source are blanked")
 }
 
 fn is_bare_usize(ty: &str) -> bool {
@@ -296,6 +276,13 @@ mod tests {
     pub fn helper(at: usize) {}
 }
 pub fn after_tests(offset: usize) {}
+pub struct T {
+    #[cfg(test)]
+    pub at: usize,
+}
+#[cfg(all(test, unix))]
+pub fn test_only(at: usize) {}
+pub fn after_field(to: usize) {}
 ";
     let items: Vec<String> = scan("planted.rs", src)
         .into_iter()
@@ -309,6 +296,8 @@ pub fn after_tests(offset: usize) {}
             "fn span param from: Option<usize>",
             "fn span param to: (usize, usize)",
             "fn after_tests param offset: usize",
+            // A test-only field and a `cfg(all(test, …))` fn are not API (RFC-0049 slice 0b).
+            "fn after_field param to: usize",
             "field start: usize",
         ]
     );

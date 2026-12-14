@@ -7,9 +7,18 @@
 //!
 //! Comments and string or char literals are blanked first (prose that names a type is not a use), and
 //! test code is skipped: files named `tests.rs` or `*_tests.rs`, files under a `tests/` directory, and
-//! every `#[cfg(test)]` item. A type used through another module (an alias, a re-export) is not followed.
+//! all test-only code (`source_scan::test_spans`). A type used through another module (an alias, a
+//! re-export) is not followed.
+
+#[allow(
+    dead_code,
+    reason = "a shared module: this scan uses only its test-code blanking"
+)]
+mod source_scan;
 
 use std::path::{Path, PathBuf};
+
+use source_scan::blank_tests;
 
 /// The process-local id types (RFC-0040 R1's scope table). `AnchorNs` and `Cause` arrive with RFC-0040
 /// slices 6 and 7; they are listed now so they are born outside the scanned code.
@@ -130,50 +139,9 @@ fn is_ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
-/// `src` (already blanked) with every `#[cfg(test)]` item blanked: a braced item to its matching `}`,
-/// or a `mod x;` / `use …;` to its `;`.
-fn blank_test_items(src: &str) -> String {
-    let mut out = src.as_bytes().to_vec();
-    let b = src.as_bytes();
-    for (at, _) in src.match_indices("#[cfg(test)]") {
-        let after = at + "#[cfg(test)]".len();
-        let open = src[after..].find('{').map(|n| after + n);
-        let semi = src[after..].find(';').map(|n| after + n);
-        let end = match (open, semi) {
-            (Some(o), Some(s)) if s < o => s + 1,
-            (Some(o), _) => {
-                let mut depth = 0usize;
-                let mut j = o;
-                loop {
-                    match b.get(j) {
-                        Some(b'{') => depth += 1,
-                        Some(b'}') => {
-                            depth -= 1;
-                            if depth == 0 {
-                                break j + 1;
-                            }
-                        }
-                        None => break b.len(),
-                        _ => {}
-                    }
-                    j += 1;
-                }
-            }
-            (None, Some(s)) => s + 1,
-            (None, None) => b.len(),
-        };
-        for c in &mut out[at..end] {
-            if *c != b'\n' {
-                *c = b' ';
-            }
-        }
-    }
-    String::from_utf8(out).expect("blanking keeps UTF-8")
-}
-
 /// Every `(line, id type)` that names a process-local id in `src`, outside prose and test items.
 fn scan(src: &str) -> Vec<(usize, &'static str)> {
-    let code = blank_test_items(&blank_prose(src));
+    let code = blank_tests(&blank_prose(src));
     let mut found = Vec::new();
     for (n, line) in code.lines().enumerate() {
         let b = line.as_bytes();
@@ -253,6 +221,13 @@ mod tests {
     fn helper(a: AnchorId) {}
 }
 fn after(n: AnchorNs) {}
+struct S {
+    #[cfg(test)]
+    probe: u8,
+}
+impl S {
+    fn g(d: DocumentId) {}
+}
 ";
     assert_eq!(
         scan(src),
@@ -260,7 +235,9 @@ fn after(n: AnchorNs) {}
             (1, "DocumentId"),
             (4, "ViewId"),
             (6, "Cause"),
-            (11, "AnchorNs")
+            (11, "AnchorNs"),
+            // A test-only field covers itself, not the `impl` after it (#2467 review).
+            (17, "DocumentId")
         ]
     );
 }

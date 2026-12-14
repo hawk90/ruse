@@ -9,7 +9,7 @@
 //! JSON, with why.
 //!
 //! Test code is not scanned (tests script a server's replies as JSON): files named `tests.rs` or
-//! `*_tests.rs`, and the item after a `#[cfg(test)]`. Comments and string literals are blanked first.
+//! `*_tests.rs`, and the item after a test-only `cfg`. Comments and string literals are blanked first.
 
 mod source_scan;
 

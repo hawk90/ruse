@@ -6,7 +6,7 @@
 //! command-scoped helpers joined or abandoned before their command returns, and `ruse ssh`'s probe; the
 //! producers RFC-0038 has not moved yet are listed with the slice that moves them.
 //!
-//! Test code is not scanned: files named `tests.rs` or `*_tests.rs`, and the item after a `#[cfg(test)]`
+//! Test code is not scanned: files named `tests.rs` or `*_tests.rs`, and the item after a test-only `cfg`
 //! (a `mod tests { ... }` or a test-only fn). Comments and string literals are blanked first, so a mention
 //! in prose or a message does not count.
 
@@ -180,8 +180,85 @@ fn later() {
 }
 #[cfg(test)]
 fn test_only() { thread::spawn(|| {}); }
+#[cfg(all(test, unix))]
+fn unix_test_only() { thread::spawn(|| {}); }
+#[cfg(any(test, unix))]
+fn not_test_only() { thread::spawn(|| {}); }
+    #[cfg(all(unix, any(test)))]
+    fn nested_test_only() { thread::spawn(|| {}); }
+#[cfg(not(test))]
+fn not_test() { thread::spawn(|| {}); }
+struct S {
+    #[cfg(test)]
+    probe: u8,
+    kept: u8,
+}
+impl S {
+    fn go() { thread::spawn(|| {}); }
+}
+enum E {
+    #[cfg(test)]
+    V(u8),
+    W,
+}
+fn lit() -> S {
+    S {
+        #[cfg(test)]
+        probe: thread::spawn(|| {}),
+        kept: { thread::spawn(|| {}); 0 },
+    }
+}
+#[cfg(all(
+    test,
+    unix
+))]
+fn split_cfg() { thread::spawn(|| {}); }
+mod inner_test {
+    #![cfg(test)]
+    fn t() { thread::spawn(|| {}); }
+}
+#[cfg_attr(unix, cfg(test))]
+fn compiled_where_not_unix() { thread::spawn(|| {}); }
+fn stmt() {
+    #[cfg(test)]
+    let _x = thread::spawn(|| {});
+    thread::spawn(|| {});
+    #[cfg(test)]
+    if true { thread::spawn(|| {}); }
+    thread::spawn(|| {});
+}
+#[cfg(test)]
+fn generic<A, B>() { thread::spawn(|| {}); }
+struct L {
+    kept: u8,
+    #[cfg(test)]
+    probe: u8
+}
+impl L {
+    fn go() { thread::spawn(|| {}); }
+}
+fn branch() {
+    #[cfg(test)]
+    if true { } else { thread::spawn(|| {}); }
+    thread::spawn(|| {});
+}
+fn ctx() -> U {
+    U {
+        #[cfg(test)]
+        union: 0,
+        b: thread::spawn(|| {}),
+    }
+}
 "##;
-    assert_eq!(thread_sites(planted), vec![9, 16]);
+    // RFC-0049 slice 0b: `all(test, …)` is test code; `any(test, unix)` and `not(test)` are not. A test-only
+    // field, variant, struct-literal field or statement covers only itself, not the next braced block
+    // (#2467 review); a `cfg` split over lines and an inner `#![cfg(test)]` count; `cfg_attr(P, cfg(test))`
+    // does not (the item is compiled wherever `P` fails). A field named by a contextual keyword
+    // (`union`) is a field, not an item.
+    assert_eq!(
+        thread_sites(planted),
+        vec![9, 16, 23, 27, 34, 45, 58, 62, 65, 75, 80, 86]
+    );
     assert_eq!(thread_sites("use std::thread::{sleep, spawn};"), vec![1]);
     assert_eq!(
         thread_sites("use std::thread::{self, Builder as B};"),

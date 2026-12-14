@@ -65,6 +65,21 @@ class TestScanSource(unittest.TestCase):
         self.assertEqual(lines, 3)
         self.assertEqual([n for _, n, _ in fns], ["f"])
 
+    def test_a_test_only_cfg_module_is_not_counted_and_any_is(self):
+        # RFC-0049 slice 0b: `all(test, …)` is test-only; `any(test, …)` is not.
+        body = "mod tests {\n" + fn("t", 200, "    ") + "}\n"
+        lines, fns = ss.scan_source(fn("f", 1) + "#[cfg(all(test, unix))]\n" + body)
+        self.assertEqual((lines, [n for _, n, _ in fns]), (3, ["f"]))
+        lines, fns = ss.scan_source(fn("f", 1) + "#[cfg(any(test, unix))]\n" + body)
+        self.assertEqual([n for _, n, _ in fns], ["f", "t"])
+
+    def test_a_split_cfg_and_an_inner_cfg_test_are_not_counted(self):
+        body = "mod tests {\n" + fn("t", 200, "    ") + "}\n"
+        lines, fns = ss.scan_source(fn("f", 1) + "#[cfg(all(\n    test,\n    unix\n))]\n" + body)
+        self.assertEqual((lines, [n for _, n, _ in fns]), (3, ["f"]))
+        lines, fns = ss.scan_source("#![cfg(test)]\n" + fn("t", 200))
+        self.assertEqual((lines, fns), (0, []))
+
 
 class TestPaths(unittest.TestCase):
     def test_test_paths(self):

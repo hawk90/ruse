@@ -218,7 +218,8 @@ Implemented (P0): the entry point, `change start`/`classify`, `impact`, `context
 Implemented (P1): `docs check` (anchor / frontmatter / normative-leak hygiene, complementary to
 spec-validate) and `arch deps` / `dependency-check` (spec/dependencies.yaml `allowed_layers` placement +
 crate dependency-cycle detection; enforces an explicit `crate_layers:` direction map if one is added to
-spec/dependencies.yaml). Both are wired into `verify`.
+spec/dependencies.yaml; the source rules of spec/architecture.yaml; and RFC-0049 R3's INV exemption rule).
+Both are wired into `verify`.
 
 `verify` fails safe (#888): a missing or malformed `spec/verification.yaml` fails it, a step the diff needs
 whose tool (`cargo`) is missing fails it instead of being skipped, and a changed file no scope rule

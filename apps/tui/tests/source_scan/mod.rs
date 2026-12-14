@@ -1,5 +1,5 @@
 //! Source scanning shared by the tests that gate what production code may name (#2204, #1015): comments,
-//! string and char literals blanked, `#[cfg(test)]` items blanked, test files told apart, and the Rust
+//! string and char literals blanked, test-only `cfg` items blanked, test files told apart, and the Rust
 //! files of a tree listed.
 
 use std::path::{Path, PathBuf};
@@ -112,42 +112,243 @@ pub fn blank_literals(src: &str) -> String {
     out
 }
 
-/// `code` (literals blanked) with the item after each `#[cfg(test)]` blanked too: a braced item up to its
-/// closing brace, else up to its `;`.
-pub fn blank_tests(code: &str) -> String {
-    let mut out: Vec<String> = code.lines().map(str::to_string).collect();
+/// Whether a `cfg` predicate (whitespace removed) holds only under `test` (RFC-0049 slice 0b): `test`, an
+/// `all(…)` with such a conjunct, or an `any(…)` whose every alternative is one. `not(…)` never is.
+fn implies_test(pred: &str) -> bool {
+    let list = |name: &str| {
+        pred.strip_prefix(name)
+            .and_then(|s| s.strip_prefix('('))
+            .and_then(|s| s.strip_suffix(')'))
+            .map(split_top)
+    };
+    if pred == "test" {
+        true
+    } else if let Some(args) = list("all") {
+        args.into_iter().any(implies_test)
+    } else if let Some(args) = list("any") {
+        !args.is_empty() && args.into_iter().all(implies_test)
+    } else {
+        false
+    }
+}
+
+/// `s` split at the commas outside any parentheses, empty parts dropped.
+fn split_top(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0i32, 0);
+    for (j, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(&s[start..j]);
+                start = j + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&s[start..]);
+    parts.retain(|p| !p.is_empty());
+    parts
+}
+
+/// What an attribute covers when one of these follows it (after a visibility); anything else is a field,
+/// a variant, a struct-literal field, a statement or a match arm.
+const ITEM_KEYWORDS: &[&str] = &[
+    "mod",
+    "fn",
+    "impl",
+    "struct",
+    "enum",
+    "use",
+    "const",
+    "static",
+    "trait",
+    "type",
+    "macro_rules",
+    "union",
+    "extern",
+    "async",
+    "unsafe",
+    "default",
+];
+
+fn skip_ws(b: &[u8], mut i: usize) -> usize {
+    while b.get(i).is_some_and(u8::is_ascii_whitespace) {
+        i += 1;
+    }
+    i
+}
+
+/// The offset of the bracket closing the one at `open`, if any.
+fn matching(b: &[u8], open: usize, opener: u8, closer: u8) -> Option<usize> {
+    let mut depth = 0usize;
+    for (k, &c) in b.iter().enumerate().skip(open) {
+        if c == opener {
+            depth += 1;
+        } else if c == closer {
+            depth -= 1;
+            if depth == 0 {
+                return Some(k);
+            }
+        }
+    }
+    None
+}
+
+/// The end (exclusive) of the braced group opened at `open`, or the end of the text.
+fn block_end(b: &[u8], open: usize) -> usize {
+    matching(b, open, b'{', b'}').map_or(b.len(), |c| c + 1)
+}
+
+/// Past whitespace and further outer attributes from `i`.
+fn item_start(b: &[u8], mut i: usize) -> usize {
+    loop {
+        i = skip_ws(b, i);
+        if b.get(i) != Some(&b'#') {
+            return i;
+        }
+        let open = skip_ws(b, i + 1);
+        match (b.get(open), matching(b, open, b'[', b']')) {
+            (Some(b'['), Some(close)) => i = close + 1,
+            _ => return i,
+        }
+    }
+}
+
+/// Whether an item keyword (after a visibility) starts at `i`. A macro invocation needs none: its `;` or
+/// braced body ends it either way.
+fn is_item(b: &[u8], mut i: usize) -> bool {
+    let word = |i: usize| {
+        let end = (i..b.len())
+            .find(|&k| !(b[k].is_ascii_alphanumeric() || b[k] == b'_'))
+            .unwrap_or(b.len());
+        (std::str::from_utf8(&b[i..end]).unwrap_or(""), end)
+    };
+    if word(i).0 == "pub" {
+        i = skip_ws(b, i + 3);
+        if b.get(i) == Some(&b'(') {
+            i = skip_ws(b, matching(b, i, b'(', b')').map_or(b.len(), |c| c + 1));
+        }
+    }
+    let (w, end) = word(i);
+    // `default`, `union` and `macro_rules` are contextual: a field may be named so (`union: u8`).
+    let contextual = matches!(w, "default" | "union" | "macro_rules");
+    ITEM_KEYWORDS.contains(&w) && !(contextual && b.get(skip_ws(b, end)) == Some(&b':'))
+}
+
+/// The end (exclusive) of what the outer attribute ending at `i` covers (#2467 review). An item runs to its
+/// `;` or its braced body, commas included (`fn f<A, B>`). Anything else stops at the first `,` or `;` outside brackets, before a closer it
+/// did not open, or after a braced group that nothing continues (`else`, `.`, `?`, `as`).
+fn item_end(b: &[u8], i: usize) -> usize {
+    let start = item_start(b, i);
+    let item = is_item(b, start);
+    if !item && b.get(start) == Some(&b'{') {
+        return block_end(b, start);
+    }
+    let mut depth = 0usize;
+    let mut k = start;
+    while k < b.len() {
+        match b[k] {
+            b'{' if depth == 0 => {
+                let end = block_end(b, k);
+                let next = skip_ws(b, end);
+                let continued = b[next..].starts_with(b"else")
+                    || b[next..].starts_with(b"as ")
+                    || matches!(b.get(next), Some(b'.' | b'?'));
+                if item || !continued {
+                    return end;
+                }
+                k = end;
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                if depth == 0 {
+                    return k;
+                }
+                depth -= 1;
+            }
+            b';' if depth == 0 => return k + 1,
+            b',' if depth == 0 && !item => return k + 1,
+            _ => {}
+        }
+        k += 1;
+    }
+    b.len()
+}
+
+/// The end of the block enclosing `i` (an inner attribute's scope): its unmatched `}`, or the end.
+fn scope_end(b: &[u8], i: usize) -> usize {
+    let mut depth = 0usize;
+    for (k, &c) in b.iter().enumerate().skip(i) {
+        match c {
+            b'{' => depth += 1,
+            b'}' if depth == 0 => return k,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    b.len()
+}
+
+/// The byte spans of test-only code in `code` (literals blanked): each item, field, variant or statement
+/// under a test-only `cfg` (`#[cfg(test)]`, `#[cfg(all(test, unix))]`, split over lines or not), its
+/// attribute included, and the scope of an inner `#![cfg(test)]`. `cfg_attr(P, cfg(test))` is not
+/// test-only: the item is compiled wherever `P` fails.
+pub fn test_spans(code: &str) -> Vec<(usize, usize)> {
+    let b = code.as_bytes();
+    let mut spans = Vec::new();
     let mut i = 0;
-    while i < out.len() {
-        if out[i].trim() != "#[cfg(test)]" {
+    while i < b.len() {
+        if b[i] != b'#' {
             i += 1;
             continue;
         }
-        let mut depth = 0i32;
-        let mut opened = false;
-        let mut j = i;
-        while j < out.len() {
-            let line = out[j].clone();
-            out[j] = " ".repeat(line.len());
-            for c in line.chars() {
-                match c {
-                    '{' => {
-                        depth += 1;
-                        opened = true;
-                    }
-                    '}' => depth -= 1,
-                    _ => {}
-                }
+        let mut open = skip_ws(b, i + 1);
+        let inner = b.get(open) == Some(&b'!');
+        if inner {
+            open = skip_ws(b, open + 1);
+        }
+        let close = match (b.get(open), matching(b, open, b'[', b']')) {
+            (Some(b'['), Some(close)) => close,
+            _ => {
+                i += 1;
+                continue;
             }
-            let ended =
-                (opened && depth <= 0) || (!opened && j > i && line.trim_end().ends_with(';'));
-            j += 1;
-            if ended {
-                break;
+        };
+        let attr: String = code[open + 1..close]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let test = attr
+            .strip_prefix("cfg(")
+            .and_then(|s| s.strip_suffix(')'))
+            .is_some_and(implies_test);
+        if test {
+            let end = if inner {
+                scope_end(b, close + 1)
+            } else {
+                item_end(b, close + 1)
+            };
+            spans.push((i, end));
+        }
+        i = close + 1;
+    }
+    spans
+}
+
+/// `code` (literals blanked) with its test-only code ([`test_spans`]) blanked too, newlines kept.
+pub fn blank_tests(code: &str) -> String {
+    let mut out = code.as_bytes().to_vec();
+    for (start, end) in test_spans(code) {
+        for c in &mut out[start..end.min(code.len())] {
+            if *c != b'\n' {
+                *c = b' ';
             }
         }
-        i = j;
     }
-    out.join("\n")
+    String::from_utf8(out).expect("only whole ASCII-delimited spans are blanked")
 }
 
 /// Whether `path` is a test file: `tests.rs` or `*_tests.rs`.

@@ -12,6 +12,9 @@ rather than guessing a layering from prose.
 
   3. The module-level rules of spec/architecture.yaml read from the source (`source_scan`, #983):
      each `forbidden_module_edges[*].scan`, and `txn_only_mutation` (CON-TXN-ONLY-MUTATION).
+  4. The INV exemption rule (`exemptions`, RFC-0049 R3, D-091): every exemption from a clippy INV ban
+     carries an INV reason, is an `expect` in production code and is never module-wide; no group-level
+     `clippy::style`/`clippy::all` exemption in production code.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ import subprocess
 import sys
 
 from rusekit import repo, render  # noqa: E402
-from rusekit.arch import source_scan  # noqa: E402
+from rusekit.arch import exemptions, source_scan  # noqa: E402
 
 try:
     import yaml
@@ -178,6 +181,10 @@ def main(argv: list[str]) -> int:
         for n in notes:
             render.bullet(n, mark="·")
         errors.extend(src_errors)
+    # 4. INV exemptions (RFC-0049 R3): read by content from every `.rs` file, not from a list of files.
+    exempt_errors, scanned = exemptions.check()
+    render.bullet(f"INV exemptions: {scanned} files scanned (RFC-0049 R3)", mark="·")
+    errors.extend(exempt_errors)
 
     print()
     for w in warns:

@@ -290,8 +290,21 @@ express, such as "no call of X from module Y". The scan's test blanking first le
 - **`expect`, not `allow`.** Outside test crates and the crate-root `cfg_attr(test, …)`, it is an `expect`,
   so a stale one fails.
 - **No group bypass.** On 1.100.1, `#[allow(clippy::style)]`, `#[allow(clippy::all)]` and
-  `#[expect(clippy::style)]` each silence the ban (probe). The check rejects group-level `allow` or `expect`
-  of `clippy::style` and `clippy::all` in production code.
+  `#[expect(clippy::style)]` each silence the ban (probe). So does `#[allow(warnings)]` (or `expect`, inner
+  or outer) wherever the crate root does not deny the lint by name: test crates, the `ruse` binary,
+  `tools/dupfind` (probe, #2467 review). The check rejects group-level `allow` or `expect` of
+  `clippy::style`, `clippy::all` and `warnings` in production code.
+- **No renamed names.** With `renamed_and_removed_lints` allowed, the old names `clippy::disallowed_method`
+  and `clippy::disallowed_type` silence the ban without a warning (probe). The check treats the old names
+  as the ban and rejects an `allow` or `expect` of `renamed_and_removed_lints` in production code.
+- **One function, not a scope.** An exemption on a `mod`, `impl` or `trait` exempts everything in it. The
+  check rejects a ban exemption on one in production code.
+- **Test code by name is test code.** The scans skip `tests.rs` and `*_tests.rs` files by name. The check
+  requires each such file under `src/` to be declared by a test-only `mod` (or by test code), and rejects a
+  production `#[path]` module into a test crate's tree (#2467 review).
+- **Readable attributes.** In production code the check rejects an attribute that is a macro metavariable
+  (`#[$m]`) and an `allow`, `expect` or `cfg_attr` with a `$` outside a string (`allow($l)`,
+  `allow(clippy::$g)`, `allow($($l)*)`, `cfg_attr(all(), $a)`): the lint they name is not in the text.
 - **No module-wide exemptions.** The check rejects inner `#![allow|expect(clippy::disallowed_*)]`, except the
   crate-root `cfg_attr(test, …)`.
 - **OS-specific sites.** The check accepts `#[cfg_attr(<os>, expect(…))]`. An `#[expect]` over a call cfg'd
@@ -310,6 +323,16 @@ planted-violation tests that R4 condition 3 asks of a clippy gate. A path that e
 
 **What the gate does not see.**
 - **Windows.** No CI job runs clippy on Windows, so the `cfg(not(unix))` branches are not proven by the gate.
+- **Exemptions outside the attribute text** (#2467 review). The check reads attributes as written. It does
+  not expand macros, so code a macro (or a proc macro) generates is not read; in production code it rejects
+  the metavariable forms above, so a `macro_rules!` there cannot build an exemption. Four configuration
+  paths can silence a ban for a whole crate: a `[lints]` or `[workspace.lints]` table in a `Cargo.toml`,
+  `rustflags` with `-A`/`--cap-lints` in a `.cargo/config.toml`, `CLIPPY_CONF_DIR` or `CLIPPY_ARGS` in its
+  `[env]`, and a second `clippy.toml` or `.clippy.toml` (it replaces the root one for its crate). The check
+  rejects each of these in the repository, lint names spelled with `-` or `_`, dot directories included
+  (`.git` and `.claude` aside). It cannot see the `RUSTFLAGS`, `CLIPPY_CONF_DIR` or `CLIPPY_ARGS`
+  environment variables of the process, or a configuration outside the repository; CI sets none of them
+  except `--cfg fuzzing` for the fuzz build.
 - **Fuzz.** `fuzz/` is compiled, never linted (`ci.yml`'s "Fuzz targets compile"), so it gets no allows: an
   `#[expect]` there would never be checked.
 - **dupfind.** `tools/dupfind` has no `clippy.toml` of its own and inherits the root one; CI lints it
