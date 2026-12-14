@@ -2365,26 +2365,29 @@ related:
     assertion (A), then a test (X). An invariant carries no marker only at T or C with a planted-violation
     test.
   - **Gate.** The compiler first. Otherwise clippy `disallowed-methods`:
-    - each sanctioned site carries `#[expect(clippy::disallowed_methods, reason = "INV-…: …")]` on its
-      function, so the exemption moves with the code and fails when stale;
+    - each exempt function carries `#[expect(clippy::disallowed_methods, reason = "INV-…: …")]`, so the
+      exemption moves with the code and fails when stale. Calls inside the defining crate count too: for
+      INV-TXN that means each delegating `Document` fn and each `EditorState` mutator;
     - unit tests are exempt by `#![cfg_attr(test, allow(…))]` after the crate-root deny;
     - integration tests that must spawn or mutate directly take a file-level allow.
 
     A check in `tools/rusekit/arch` requires an INV reason on every such exemption. A source scan
     (`spec/architecture.yaml`) only for rules clippy cannot express ("no call of X from module Y"); its test
     blanking learns `cfg(all(test, …))`.
-  - **Not a D-076 gate.** Yes/no per site; named exemptions with INV reasons and no number to stay under; a
+  - **Not a D-076 gate.** Yes/no per site; exemptions are attributes on functions with INV reasons and no number to stay under; a
     planted-violation test; false positives fixed in the gate; re-evaluated after two in a milestone. It fails
     only a PR that adds a path around the rule. A PR that only moves a sanctioned function passes under
     clippy.
   - **Order, by fixes the choke point would have stopped and open defects:**
-    1. `INV-CHILD`: `child::Spec`, which never exposes its `Command`, and `ChildHandle::end` /
-       `child::end_all` through `reap`; stdio by class; a `Trusted` token for workspace children. 11 fixes.
+    1. `INV-CHILD`: `child::Spec`, which never exposes its `Command`, and `ChildHandle`, which never exposes
+       its `Child`; `ChildHandle::end` / `child::end_all` through `reap`, whose pid functions are private to
+       `child/`; stdio by class; a `Trusted` token for workspace children. 11 fixes (6 without the teardown
+       half).
     2. `INV-REPAINT`: a `Repaint` value the loop `match`es (#2446).
     3. `INV-WAKE`: #2288.
     4. `INV-CELL`: 7.
     5. `INV-KEY-ROUTE`: 6.
-    6. INV-ASYNC-ORDER: `admit` as the one consuming accessor, keeping `Rebase`, `Latest` and the counters (3).
+    6. INV-ASYNC-ORDER: `admit` as the one consuming accessor, keeping `Rebase`, `Latest` and the counters (1).
 
     Also cheap: INV-TXN by clippy on the `Document` mutators, with the reloads as sanctioned exceptions, and
     INV-ORIGIN. Close-on-exec stays at fd creation (no portable spawn-time sweep on macOS). Stamping

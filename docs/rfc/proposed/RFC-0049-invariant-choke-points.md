@@ -32,8 +32,8 @@ related:
 
 # RFC-0049: Enforce reference invariants at one choke point each
 
-- **Status:** proposed (revision 2, after an independent review: NOT READY, 7 major and 5 medium findings,
-  all checked and addressed; see [Changes since review](#changes-since-review))
+- **Status:** proposed (revision 3, after two independent review rounds, both NOT READY; every finding
+  checked and addressed; see [Changes since review](#changes-since-review))
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-15
 - **Decision link:** [D-091](../../../spec/DECISIONS.md) (open)
@@ -203,7 +203,7 @@ can be checked with `git log`. All file references are to `78a8a2d5`.
 | INV-ERR-CLASS | C for its gated parts (PARTLY, marked) | clippy denies; `gov rust_discipline` | 0 | Keep |
 | INV-FAIL-BOUNDED | N as one rule | Lanes are bounded; each reader bounds itself. 76 `read_to_end`/`read_to_string` uses (39 in integration tests) and 63 `fs::read_to_string` | 2: #1756 #1795 (unbounded reads). Not: the other 15 bounds fixes (parsers, lanes, timeouts, arithmetic) | Later, and only after measuring: bounded-read helpers. A clippy ban would cover `Read::read_to_end`/`read_to_string` and `std::fs::read`/`read_to_string`; most hits read config and test files, which are not hostile, so the helper's scope is the first question |
 | INV-STATUS | P (NOT YET) | | 0 | |
-| INV-ASYNC-ORDER | E | Requests stamp in `send`/`send_at` (`requests.rs:187-236`); each kind's `Lag` is an exhaustive match (`:47-59`). But the TUI builds every `Stamped` itself with `Stamped::new` (`ingest.rs:301-335`, `lsp_coordinator.rs:1661`) and uses `Stamped<()>` as a freshness probe (`ingest.rs:286`, `diagnostics.rs:370`); each handler calls `admit` itself; fields are `pub` (`stamped.rs:27-31`); a code action with no origin skips the check (`ex_requests.rs:157`). `publishDiagnostics` ignores the publish's `version` (`lsp/protocol.rs:436`); a `Behind` conversion is carried forward, not dropped (`diagnostics.rs` module doc) | 3: #2011 #2014 #2028. Not: #2444 (outgoing order), #2324 (close and goto), #2330 #2360 #2431 (deliberate carries) | **C at best, not T**: the TUI stamps, so a private payload cannot prove the stamp. One consuming accessor, `Stamped::admit(self, ws, lag, &mut Latest, &mut FreshnessCounts) -> Admitted<T>` (`Apply`, `Rebase`, `Drop`), keeping D-080's `Rebase`, `Latest` and the counters; fields private; `freshness()` stays for probes. Diagnostics keep their carry; stamping by publish version is **dropped** from this RFC (it needs the text the server saw and risks #2360/#2431) |
+| INV-ASYNC-ORDER | E | Requests stamp in `send`/`send_at` (`requests.rs:187-236`); each kind's `Lag` is an exhaustive match (`:47-59`). But the TUI builds every `Stamped` itself with `Stamped::new` (`ingest.rs:301-335`, `lsp_coordinator.rs:1661`) and uses `Stamped<()>` as a freshness probe (`ingest.rs:286`, `diagnostics.rs:370`); each handler calls `admit` itself; fields are `pub` (`stamped.rs:27-31`); a code action with no origin skips the check (`ex_requests.rs:157`). `publishDiagnostics` ignores the publish's `version` (`lsp/protocol.rs:436`); a `Behind` conversion is carried forward, not dropped (`diagnostics.rs` module doc) | 1: #2028. Not: #2011 (dropped by mode and focus, not by revision), #2014 (the prefix is recomputed at accept; the menu stays open across edits on purpose, #1998), #2444 (outgoing order), #2324 (close and goto), #2330 #2360 #2431 (deliberate carries) | **C at best, not T**: the TUI stamps, so a private payload cannot prove the stamp. One consuming accessor, `Stamped::admit(self, ws, lag, &mut Latest, &mut FreshnessCounts) -> Admitted<T>` (`Apply`, `Rebase`, `Drop`), keeping D-080's `Rebase`, `Latest` and the counters; fields private; `freshness()` stays for probes. Diagnostics keep their carry; stamping by publish version is **dropped** from this RFC (it needs the text the server saw and risks #2360/#2431) |
 | INV-CONTRACT-FIRST, INV-ADDITIVE | N (review) | `gov contracts` checks contract integrity only | 0 | None |
 | INV-PROMOTION, INV-RENDER-IR | P (NOT YET) | | 0 | |
 | INV-RENDER-PROFILE | N (not verified in depth) | | 0 | None now |
@@ -215,15 +215,15 @@ can be checked with `git log`. All file references are to `78a8a2d5`.
 
 | Rule (proposed ID) | Today | Evidence | Stopped | Choke point (target) and gate |
 | --- | --- | --- | --- | --- |
-| Child spawn and teardown: signal reset, own session or group, environment by class, stdio by class, SIGTERM then SIGKILL, bounded reap (`INV-CHILD`) | E for the environment, N for the rest | Six production sites. Each calls the env builder, but the signal reset, session or group, and teardown are per site. Gaps:<br>- the clipboard `has()` probe (`clipboard.rs:479-490`) has no signal reset, no group and an unbounded `.status()`;<br>- the agent transport (`remote/transport.rs`, spawned at `remote/client.rs:61`) has no own group, so ssh's children are not signalled; its `Drop` (`:299-301`) sends SIGKILL with no SIGTERM first, then a `wait()` with no deadline (prompt after SIGKILL, unbounded for a process in uninterruptible sleep, which `reap` gives up on);<br>- LSP ends its servers with its own bounded, group-wide escalation (`lsp/process.rs:115`). That is consolidation, not a bug, but `reap.rs` calls itself "the one place".<br>No gate | 11: #1758 #1783 #1784 #1791 #1823 #1825 #1826 #1864 #1879 #1939 #2020. Not: #1999 #2008 #2182 (close-on-exec at fd creation, see below), #1875 (a class's `TERM` value), #1878 #1916 (process signal setup), #2300 (LSP lanes), #1770 (`:!` cancel), #1827 (exit status), #2425 (shutdown protocol; it needs the multi-child end below) | `child::Spec`, a newtype over `std::process::Command` that **does not expose the inner `Command`**. It has builders for arguments, directory and per-class stdio, and `Spec::spawn(ChildClass) -> ChildHandle` applies the whole policy. Also:<br>- `ChildHandle::end(&Escalation)` and `child::end_all(&[ChildHandle], …)` through `reap`;<br>- the PTY's `fork` path moves into `child::pty`.<br>Gate: clippy (R3) |
+| Child spawn and teardown: signal reset, own session or group, environment by class, stdio by class, SIGTERM then SIGKILL, bounded reap (`INV-CHILD`) | E for the environment, N for the rest | Six production sites. Each calls the env builder, but the signal reset, session or group, and teardown are per site. Gaps:<br>- the clipboard `has()` probe (`clipboard.rs:479-490`) has no signal reset, no group and an unbounded `.status()`;<br>- the agent transport (`remote/transport.rs`, spawned at `remote/client.rs:61`) has no own group, so ssh's children are not signalled; its `Drop` (`:299-301`) sends SIGKILL with no SIGTERM first, then a `wait()` with no deadline (prompt after SIGKILL, unbounded for a process in uninterruptible sleep, which `reap` gives up on);<br>- LSP ends its servers with its own bounded, group-wide escalation (`lsp/process.rs:115`). That is consolidation, not a bug, but `reap.rs` calls itself "the one place".<br>No gate | 11: #1758 #1783 #1784 #1791 #1823 #1825 #1826 #1864 #1879 #1939 #2020. Not: #1999 #2008 #2182 (close-on-exec at fd creation, see below), #1875 (a class's `TERM` value), #1878 #1916 (process signal setup), #2300 (LSP lanes), #1770 (`:!` cancel), #1827 (exit status), #2425 (shutdown protocol; it needs the multi-child end below) | `child::Spec`, a newtype over `std::process::Command` that **does not expose the inner `Command`**. It has builders for arguments, directory and per-class stdio, and `Spec::spawn(ChildClass) -> ChildHandle` applies the whole policy. Also:<br>- `ChildHandle::end(&Escalation)` and `child::end_all(&[ChildHandle], …)` through `reap`;<br>- **`ChildHandle` never exposes its `std::process::Child` or its pid for signalling.** `reap` moves under `child/`, and its pid-based functions (`signal`, `wait`, `end`, `end_group`, `wait_or_end`, `end_in_background`) become visible only there. Today four unbounded `child.wait()` calls exist (`remote/client.rs:301`, `clipboard.rs:468`, `shell.rs:619`, `lsp/client.rs:1085`), and `reap::signal` is called by pid from `lsp/process.rs:72` (`signal_each`);<br>- the PTY's `fork` path moves into `child::pty`.<br>Gate: clippy (R3) and visibility. Without the teardown half the rule is rung E for teardown, and only 6 of the 11 fixes are stopped (#1758 #1784 #1825 #1826 #1939 are teardown) |
 | Repaint after a state change (`INV-REPAINT`) | N | No dirty flag or type. A pass paints unless held for typeahead or macro replay (`painter.due(hold, now)`, `event_loop.rs:224-241`). `post_render` (`frame.rs:645-689`) runs after the paint and applies LSP edit batches, the applyEdit status and the refs and code-action pickers; it returns a plain `bool`, used only for #1018's held accept (`event_loop.rs:245-253`). Its other changes wait for the next key, wake or timer | 0 merged; #2446 open | `post_render` and every post-paint step return `Repaint` (`Now` or `Settled`), which the loop **`match`es**. A `match`, not `#[must_use]` alone, because `let _ =` defeats `#[must_use]`; `#![deny(clippy::let_underscore_must_use)]` in the loop's modules closes that too. A PTY test with a tight bound |
 | LSP request staleness | see INV-ASYNC-ORDER | | | |
 | Ex / commit mutation path | see INV-TXN | | | |
 | The wake and readiness rule (`INV-WAKE`) | X for the flag protocol, N for tty readiness | `Waker::wake`/`Scheduler::sleep` (`sched.rs:141-163`, `:696-703`); the store-then-load race is tested 20 000 times (`sched/tests.rs:267`). tty readiness is unprotected (#2288). The PTY tests send an Esc every 2 s (`pty_lsp_writes.rs:51`, `pty_lsp_faults.rs:66`). `sched.rs:16` still says "No wake is lost" (#2415) | 1: #2227. Not: #2055 (perf). Open: #2288 (a hang) | A wake that does not share crossterm's signal path, or a level-triggered tty check before each blocking wait (#2288 weighs them). Proof: a deterministic collision test (X); the structure is the choke point |
-| UTF-8 tolerance of buffer bytes (`INV-BYTES`) | E | Text is `Arc<Vec<u8>>` (`document.rs:99`). Helpers exist (`cells::glyphs`, `cells.rs:372`; `motion::boundary::char_len_at`), but callers decode for themselves: 41 non-test `from_utf8_lossy` sites (7 core, 34 tui) after comments, strings and test items are blanked, many not on buffer text; `String::from_utf8(..).ok()` drops non-UTF-8 clipboard text (`core/clipboard.rs:70`) | 8: #1242 #1249 #1266 #1268 #1579 #1647 #1828 #2126. Not: #1248 (recovery), #1956 (parity) | One byte-tolerant view of buffer text in core; the gate scope is designed in its slice. Later: cost L |
+| UTF-8 tolerance of buffer bytes (`INV-BYTES`) | E | Text is `Arc<Vec<u8>>` (`document.rs:99`). Helpers exist (`cells::glyphs`, `cells.rs:372`; `motion::boundary::char_len_at`), but callers decode for themselves: 41 non-test `from_utf8_lossy` sites (7 core, 34 tui) after comments, strings and test items are blanked, many not on buffer text; `String::from_utf8(..).ok()` drops non-UTF-8 clipboard text (`core/clipboard.rs:70`) | 8 (about 5 to 8): #1242 #1249 #1266 #1268 #1579 #1647 #1828 #2126. #1266 and #2126 (render as `<xx>`) count only if the view owns display cells, and #1828 only if the clipboard path reads through it. Not: #1248 (recovery), #1956 (parity) | One byte-tolerant view of buffer text in core; the gate scope is designed in its slice. Later: cost L |
 | Key routing through the engine (`INV-KEY-ROUTE`) | E | One chain: `on_key` → `route_key` (`session/route.rs:66`, `:304-338`), with `feed_engine` (`keys.rs:487`) last. `:normal` uses it. But:<br>- each intercept yields to a pending engine on its own, and the completion popup does not check (`completion.rs:421`);<br>- intercepts run commands outside `feed` (`normal_keys.rs:452-517`, `:574`; `keys.rs:382`, `:427`; `normal_keys/normal_chord.rs:113`);<br>- the Emacs profile's view mode does the same (`emacs_files/view_mode.rs:50`, `:68`);<br>- paste bypasses the key path (`route.rs:157`).<br>`keys.rs` holds both the intercepts and the finishing point (`feed_engine`; `run_fed`, `:734`) | 6: #1065 #1066 #1096 #1574 #1575 #1594. Not: #1062 #1067 #1074 #1103 (engine grammar and replay), #1183 #1600 (parity) | Intercepts move out of `keys.rs` into an `intercepts/` module and return a decision (`Pass` or `Own(commands)`). One finishing function in `route_key` runs the commands and checks the engine's pending state once, for Vim and for Emacs (its `C-u` argument and `C-x` prefix). Gate: the declarative scan forbids `.run(` in `intercepts/` and `emacs_files/view_mode.rs` (clippy cannot ban a method by caller module) |
-| Wide-glyph cell integrity (`INV-CELL`) | C in `screen.rs` (private `cells`, writes through `put_clean` → `unpair`, `:158`, `:201`); E/X in `term_grid.rs` (no single put; width from `UnicodeWidthChar`, `:874`, not core `cells`) | Property test `term_grid_conformance.rs:841-856` | 7: #1749 #1763 #1806 #1824 #1861 #1871 #2061. Not: #2072 #2083 #2124 (width model), #2122 (fold summary) | One private-cell `put` in `term_grid` using the core width model (visibility). vttest and the conformance fixtures guard behaviour |
-| Display rows (`INV-ROWS`) | E | `trait Lines` (`viewport.rs:8`) is used by scroll and `zz`/`zt`/`zb`; the window paint (`ui/render/window.rs:341-350`), caret (`caret.rs:28-45`) and screen motions (`screen_motion.rs:77`) compute rows themselves | 5: #2093 #2095 #2115 #2119 #2169. Not: #2150, #2060 #2125 #2148 (popup windows) | `Lines` the only row source; `line_layout` visible only to it (visibility). Later |
+| Wide-glyph cell integrity (`INV-CELL`) | C in `screen.rs` (private `cells`, writes through `put_clean` → `unpair`, `:158`, `:201`); E/X in `term_grid.rs` (no single put; width from `UnicodeWidthChar`, `:874`, not core `cells`) | Property test `term_grid_conformance.rs:841-856` | 7 (4 to 7, by design): #1749 #1763 #1806 #1824 #1861 #1871 #2061. The combining-mark joins (#1763 #1861 #1871) count only if the single `put` owns joins as well as widths. Not: #2072 #2083 #2124 (width model), #2122 (fold summary) | One private-cell `put` in `term_grid` using the core width model (visibility). vttest and the conformance fixtures guard behaviour |
+| Display rows (`INV-ROWS`) | E | `trait Lines` (`viewport.rs:8`) is used by scroll and `zz`/`zt`/`zb`; the window paint (`ui/render/window.rs:341-350`), caret (`caret.rs:28-45`) and screen motions (`screen_motion.rs:77`) compute rows themselves | 5 (4 to 5): #2093 #2095 #2115 #2119 #2169. #2093 (painting after a line) counts only if the window paint reads rows from `Lines`. Not: #2150, #2060 #2125 #2148 (popup windows) | `Lines` the only row source; `line_layout` visible only to it (visibility). Later |
 
 **Not mapped to an invariant.** These (b) fixes have no rule to attach to:
 
@@ -295,8 +295,8 @@ clippy's own `allow_attributes_without_reason` is not used crate-wide: it would 
 
 | Invariant | Gate | Why |
 | --- | --- | --- |
-| INV-CHILD | clippy: `std::process::Command::{new, spawn, output, status}`, `std::process::Child::kill`, `std::os::unix::process::CommandExt::pre_exec`, `libc::{fork, forkpty, execve, execvp, posix_spawn, posix_spawnp}`; `#[expect]` only in `child/` | Exact, method calls included. Since `child::Spec` never hands out its `Command`, a raw `Command` cannot be spawned anywhere else |
-| INV-TXN | clippy: the `Document` methods `apply`, `apply_tracked`, `undo`, `redo`, `undo_from`, `redo_from`, `undo_chronological`, `chronological_from`, `reload_tracked`, `reread_undoable`, `replacing` and `Transaction::new`; `#[expect]` at `apply_txn`, `with_tracked` and the `buffers.rs` replacements. `txn_only_mutation` keeps only its `Transaction {` literal pattern, which clippy cannot see | Exact. The first draft's regex `\.redo\(` would have matched the flag getter `self.ed.ws.redo()` (`keys.rs:794`) and failed `main` |
+| INV-CHILD | clippy: `std::process::Command::{new, spawn, output, status}`, `std::process::Child::{kill, wait, try_wait, wait_with_output}`, `std::os::unix::process::CommandExt::pre_exec`, `libc::{fork, forkpty, execve, execvp, posix_spawn, posix_spawnp, kill, killpg, waitpid}`; `#[expect]` only in `child/`. Plus visibility: `reap`'s pid functions are private to `child/` | Exact, method calls included. `child::Spec` never hands out its `Command`, and `ChildHandle` never hands out its `Child`, so neither spawn nor teardown can happen elsewhere |
+| INV-TXN | clippy: the `Document` methods `apply`, `apply_tracked`, `undo`, `redo`, `undo_from`, `redo_from`, `undo_tracked`, `redo_tracked`, `undo_chronological`, `chronological_from`, `chronological_tracked`, `line_undo`, `line_undo_tracked`, `reload_tracked`, `reread_undoable`, `replacing`, and `Transaction::new`. So 0c removes none of the live scan's coverage (`architecture.yaml:56-60` forbids `*_tracked` today). clippy also flags calls inside `ruse-core`, so the `#[expect]`s sit on:<br>- **each delegating `Document` fn:** `undo` → `undo_from` → `undo_tracked` and its redo and chronological siblings, `line_undo` (`document.rs:888`), and the three `Transaction::new` sites (`:907`, `:960`, `:986`);<br>- **each `EditorState` mutator:** `apply_txn`, `with_tracked`, the three `Transaction::new` sites (`editor/mod.rs:425`, `:462`, `:629`), `UndoStep`'s apply (`:608-616`), and `line_undo_at` (`:639-643`);<br>- **the `buffers.rs` replacements.**<br>`txn_only_mutation` keeps only its `Transaction {` literal pattern, which clippy cannot see | Exact. The first draft's regex `\.redo\(` would have matched the flag getter `self.ed.ws.redo()` (`keys.rs:794`) and failed `main` |
 | INV-REPAINT | Type: a `match` on `Repaint` in the loop, plus `#![deny(clippy::let_underscore_must_use)]` in `event_loop.rs` and `frame.rs`, plus a PTY test | Compiler |
 | INV-ASYNC-ORDER | Visibility: private fields, `admit` the one consuming accessor (C) | The stamp itself stays the TUI's job, so not T |
 | INV-WAKE | Structure plus a deterministic test | Timing; no static check |
@@ -311,7 +311,7 @@ clippy's own `allow_attributes_without_reason` is not used crate-wide: it would 
 D-076 removed a gate that failed on a **count** moved by unrelated work. The ceiling was arbitrary, and
 passing meant bending the code to the number. An invariant gate differs:
 
-- **It is a yes/no rule per site.** Each exemption is a named site with an INV reason. There is no budget and
+- **It is a yes/no rule per site.** Each exemption is an attribute on a function, with an INV reason (for INV-TXN that is about fifteen functions in two files, every one a delegation or a mutator). There is no budget and
   no ratchet.
 - **Who it fails.** It fails a PR that adds a path around the rule, the PR that would start the next fix
   chain.
@@ -326,7 +326,7 @@ passing meant bending the code to the number. An invariant gate differs:
 **Conditions.** An invariant gate must:
 
 1. Name an `INV-*`.
-2. Be yes/no per site, with exemptions as named sites and reasons, and never a number to stay under.
+2. Be yes/no per site, with exemptions as attributes on functions, each with a reason, and never a number to stay under.
 3. Have a planted-violation test.
 4. Fix a false positive in the gate, never by contorting code.
 5. Be re-evaluated after two false positives in a milestone.
@@ -357,12 +357,12 @@ history at equal cost. Platform-sensitive slices wait for `rust-macos` (AGENTS.m
 | 3 | INV-WAKE | 1 | #2288, a hang | M-L | Platform (kqueue, epoll) | v0.2.16 if [Q3](#open-questions) moves #2288 |
 | 4 | INV-CELL | 7 | none known | M | VT conformance (vttest fixtures guard) | v0.2.17 |
 | 5 | INV-KEY-ROUTE | 6 | completion popup ignores a pending engine | M, 2 PRs | PTY intercept suites | v0.2.17 |
-| 6 | INV-ASYNC-ORDER consumption gate | 3 | code action with no origin | M | LSP tests | v0.2.17 |
+| 6 | INV-ASYNC-ORDER consumption gate | 1 | code action with no origin | M | LSP tests | v0.2.17 |
 | 7 | INV-TXN clippy ban, INV-ORIGIN | 1 | none | S each | Low | v0.2.16, with 0b |
 | later | INV-BYTES (8, L), INV-ROWS (5, M), INV-FAIL-BOUNDED (2, M), INV-TEXT-TERMINATED (after Q2), INV-UNDO | | | | | v0.2.18+ |
 
 The first draft ranked INV-ASYNC-ORDER third and INV-KEY-ROUTE fifth, on tag counts of 8 and 12. Recounted
-as fixes stopped, they are 3 and 6.
+as fixes stopped, they are 1 and 6.
 
 ### R7. Process rule
 
@@ -385,7 +385,10 @@ the same milestone". This RFC adds:
   - the `Transport` class keeps an inherited stderr in headless `ruse ssh` (`app/cli.rs:251-283`), because
     ssh's authentication and host-key errors and the agent's logs reach the user there (`transport.rs:7`;
     RFC-0006 sends agent logs to stderr);
-  - under the TUI, stderr goes to a pipe drained into the log, so it cannot draw over the screen.
+  - under the TUI, stderr goes to a pipe drained into the log, so it cannot draw over the screen. That
+    drain is a reader thread, so it must be registered under INV-SCHED-1 (a lane, or an entry in
+    `no_unregistered_threads.rs` with its reason). This is a rule for that future change: today the agent
+    runs only headless.
 
   The first draft's "no inherited stderr" is withdrawn. Remote LSP replies keep INV-ASYNC-ORDER through the
   same `admit`.
@@ -523,14 +526,17 @@ Filed after acceptance. The milestone is v0.2.16 unless noted.
 - **0a.** Registry: wording, markers, the INV-TEXT-TERMINATED realignment, and the first IDs. Docs and spec.
 - **0b.** Tools: the exemption-reason check, `cfg(all(test, …))` blanking in both scanners, and planted
   violations.
-- **0c.** INV-TXN: the clippy entries, `#[expect]` at the sanctioned sites, the test allows, and
-  `txn_only_mutation` narrowed to the struct literal.
+- **0c.** INV-TXN: the clippy entries (including the four `*_tracked` names the live scan forbids), about
+  fifteen `#[expect]`s on the delegating `Document` fns and `EditorState` mutators plus the `buffers.rs`
+  replacements, up to 15 test, bench and fuzz allows, and `txn_only_mutation` narrowed to the struct literal.
+  Size S-M.
 - **0d.** INV-ORIGIN: the required origin in `ChangeMeta`.
-- **1a.** INV-CHILD API: `child::Spec`, `ChildHandle`, `end` and `end_all`; the six sites move. No behaviour
-  change except where a site lacked the policy. Platform-sensitive.
-- **1b.** INV-CHILD behaviour:
-  - the clipboard probe gets a signal reset, a group and a bound;
-  - the agent gets its own group, SIGTERM then SIGKILL, a bounded reap, and stderr by class;
+- **1a.** INV-CHILD API: `child::Spec`, `ChildHandle`, `end` and `end_all`, and `reap` moved under
+  `child/`; the six sites move. Moving them onto `Spec::spawn(ChildClass)` already gives the clipboard probe
+  and the agent their signal reset and own group, and the probe its bound. Platform-sensitive.
+- **1b.** INV-CHILD behaviour that the move does not give:
+  - the agent's `Drop` escalation: SIGTERM, then SIGKILL, then a bounded reap;
+  - stderr by class;
   - LSP's `end_all` moves onto `child::end_all`.
 
   Platform-sensitive.
@@ -577,7 +583,7 @@ acting on it.
   against 7). The import ban is dropped. `child::Spec` does not expose its `Command`. Slice 0b fixes the
   blanking in both scanners.
 - **M3, "Fixes" recounted as fixes stopped, and R6 re-ranked.**
-  - KEY-ROUTE 6 and ASYNC-ORDER 3, as the reviewer said.
+  - KEY-ROUTE 6 and ASYNC-ORDER 3, as the reviewer said (ASYNC-ORDER became 1 in round 2).
   - Trust: 1 (#2030).
   - CHILD: 11. The reviewer's four exclusions plus close-on-exec (3), #1770, #1827 and #2425.
 - **M4, ASYNC-ORDER is C at best.** Confirmed: the TUI calls `Stamped::new` and probes with `Stamped<()>`.
@@ -608,6 +614,26 @@ acting on it.
   - the marker count aligned with the committed study (11, 12 with DEFERRED; the first draft's "13" came
     from an earlier draft of the study);
   - `recs2.json` is no longer cited as evidence.
+
+Round 2 (independent review, NOT READY, short edits). Each finding was checked against the code:
+
+- **MAJOR-1.** Confirmed: the live scan forbids `undo_tracked`, `redo_tracked`, `chronological_tracked` and
+  `line_undo_tracked`. All four were added to the clippy list, so 0c removes no coverage.
+- **MED-1.** Confirmed: clippy flags in-crate calls. The exemptions are now listed: each delegating
+  `Document` fn, each `EditorState` mutator, and the replacements. The "named sites" wording in R3, R4 and
+  D-091 is fixed, and 0c is re-sized. One reviewer citation was off: `line_undo` is at `document.rs:888`, not
+  `:889`; `:641` is inside a `with_tracked` closure, but its exemption goes on the enclosing `line_undo_at`
+  either way.
+- **MED-2.** Confirmed: four unbounded `wait()`s and `reap::signal` called by pid from `signal_each`.
+  `ChildHandle` never exposes its `Child`, `reap`'s pid functions are private to `child/`, and clippy bans
+  `Child::{kill, wait, try_wait, wait_with_output}` and `libc::{kill, killpg, waitpid}` outside it. The count
+  stays 11 under that design, and the row says it would be 6 without it.
+- **LOW-1.** Confirmed from the fix messages: #2011 drops by mode and focus, and #2014 recomputes the
+  prefix. ASYNC-ORDER now stops 1 (#2028), in the row, R6 and D-091.
+- **LOW-2.** 1a now carries the probe's and the agent's reset and group; 1b keeps the agent escalation,
+  stderr by class and `end_all`.
+- **LOW-3.** The INV-SCHED-1 registration of a future stderr drain is noted.
+- **Counts.** CELL, ROWS and BYTES now show their ranges and the fixes that depend on the slice design.
 
 ## D-record draft
 
