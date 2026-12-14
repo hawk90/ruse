@@ -1271,3 +1271,83 @@ mod method_motion_tests {
         assert!(st.register().is_empty());
     }
 }
+
+#[cfg(test)]
+mod counted_line_jump_tests {
+    //! #2335: `{count}G` and `{count}%` find their line through the document's line index, not by counting
+    //! the lines before it in the text.
+    use crate::editor::*;
+    use crate::pos::scan_meter;
+    use proptest::prelude::*;
+
+    /// About 2 MB of 80-byte lines, the cursor on the first.
+    fn big() -> EditorState {
+        let text: String = (0..26_000)
+            .map(|i| {
+                format!(
+                    "{i:08} alpha bravo charlie delta echo foxtrot golf hotel india juliet kil\n"
+                )
+            })
+            .collect();
+        EditorState::new(text.into_bytes())
+    }
+
+    #[test]
+    fn counted_line_jumps_read_no_text_before_the_line() {
+        if !cfg!(debug_assertions) {
+            // The meter counts in debug builds only.
+            return;
+        }
+        let cases = [
+            (Command::Move(20_000, Motion::GotoLine), 19_999),
+            (Command::Move(99_999, Motion::GotoLine), 25_999),
+            (Command::Move(80, Motion::GotoPercent), 20_799),
+            (Command::Move(100, Motion::GotoPercent), 25_999),
+        ];
+        for visual in [false, true] {
+            for (cmd, row) in &cases {
+                let mut st = big();
+                if visual {
+                    apply_command(
+                        &mut st,
+                        &Command::EnterVisual {
+                            kind: SelectKind::Charwise,
+                        },
+                    );
+                }
+                // A frame makes the index before a key.
+                let _ = st.doc.line_starts();
+                let _ = scan_meter::take();
+                apply_command(&mut st, cmd);
+                let t = scan_meter::take();
+                assert_eq!(st.doc.line_of(BytePos(st.view.cursor)), *row, "{cmd:?}");
+                assert_eq!(t.line_lists, 0, "{cmd:?} built a line list: {t:?}");
+                assert!(
+                    t.scanned <= 4 << 10,
+                    "{cmd:?} counted newlines over {} bytes",
+                    t.scanned
+                );
+            }
+        }
+    }
+
+    fn text() -> impl Strategy<Value = Vec<u8>> {
+        prop::collection::vec(prop::sample::select(vec![b'a', b' ', b'\t', b'\n']), 0..40)
+    }
+
+    proptest! {
+        /// The planner's line-index landing is the motion layer's own target, for any text and count.
+        #[test]
+        fn indexed_jumps_land_where_the_motion_layer_does(
+            b in text(),
+            count in 0u32..60,
+            percent in any::<bool>(),
+        ) {
+            let m = if percent { Motion::GotoPercent } else { Motion::GotoLine };
+            let mut st = EditorState::new(b.clone());
+            apply_command(&mut st, &Command::Move(count, m));
+            let want = motion::target(&b, 0, m, count);
+            prop_assert_eq!(st.doc.line_of(BytePos(st.view.cursor)), st.doc.line_of(BytePos(want)));
+        }
+    }
+}

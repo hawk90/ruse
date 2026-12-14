@@ -1,5 +1,6 @@
 //! `:s`, `:&`/`:&&` and `:g`/`:v` parsing. Split from `ex.rs` (#1385).
 
+use super::blank::Blanks;
 use ruse_core::SubFlags;
 
 use super::{
@@ -118,7 +119,7 @@ fn sub_flags(range: SubRange, flags: &str, gdefault: bool) -> Result<SubSpec, Su
     if spec.count_only {
         spec.confirm = false;
     }
-    let f = f.trim_start();
+    let f = f.skip_blanks();
     let digits = f.find(|c: char| !c.is_ascii_digit()).unwrap_or(f.len());
     let f = if digits > 0 {
         let n: usize = f[..digits].parse().unwrap_or(usize::MAX);
@@ -126,7 +127,7 @@ fn sub_flags(range: SubRange, flags: &str, gdefault: bool) -> Result<SubSpec, Su
             return Err(SubError::ZeroCount);
         }
         spec.count = Some(n);
-        f[digits..].trim_start()
+        f[digits..].skip_blanks()
     } else {
         f
     };
@@ -155,7 +156,7 @@ pub(super) fn parse_repeat_substitute(line: &str, gdefault: bool) -> Option<Ex> 
 
     let args = if let Some(args) = rest.strip_prefix('&') {
         // `:&` / `:&&`: the command is `&`; a second `&` is the keep-the-flags flag.
-        args.trim_start()
+        args.skip_blanks()
     } else {
         let spelled_out = rest.starts_with("substitute");
         let after = rest
@@ -165,8 +166,8 @@ pub(super) fn parse_repeat_substitute(line: &str, gdefault: bool) -> Option<Ex> 
         let at = |i: usize| b.get(i).copied().unwrap_or(0);
         match at(0) {
             0 | b'0'..=b'9' | b'"' => after,
-            c if c.is_ascii_whitespace() => {
-                let arg = after.trim_start();
+            b' ' | b'\t' => {
+                let arg = after.skip_blanks();
                 match arg.bytes().next() {
                     None => arg,
                     Some(c) if b"0123456789cegriIp\"".contains(&c) => arg,
@@ -250,19 +251,19 @@ fn strip_global_verb(rest: &str) -> Option<(&str, bool)> {
 fn parse_global_cmd(raw: &str) -> Option<GlobalPayload> {
     let resolved = super::ex_cmd::resolve_command_word(raw);
     let cmd = &*resolved;
-    // `normal[!] {keys}` is recognized BEFORE the `.trim()` below so the key payload keeps its internal
-    // spaces — only the single delimiting space after the verb is consumed (as `:normal` does).
+    // `normal[!] {keys}` is recognized BEFORE the `.trim_blanks()` below so the key payload keeps its
+    // trailing blanks.
     if let Some(payload) = parse_global_normal(cmd) {
         return Some(payload);
     }
     if let Some(Ex::Print {
         range: SubRange::CurrentLine,
         flags,
-    }) = super::ex_extra::parse(cmd.trim())
+    }) = super::ex_extra::parse(cmd.trim_blanks())
     {
         return Some(GlobalPayload::Print(flags));
     }
-    match cmd.trim() {
+    match cmd.trim_blanks() {
         // A bare `:g/pat/` prints the marked lines (`:help :g`).
         "" => Some(GlobalPayload::Print(super::PrintFlags::default())),
         "d" | "delete" => Some(GlobalPayload::Core(GlobalCmd::Delete)),
@@ -291,20 +292,13 @@ fn parse_global_cmd(raw: &str) -> Option<GlobalPayload> {
     }
 }
 
-/// Parse `:g/pat/normal[!] {keys}` — the `normal`/`norma`/`norm` verb (Vim's abbreviations, longest first)
-/// after optional leading whitespace and an optional `!`, then exactly ONE delimiting space, then the
-/// VERBATIM key payload. `None` (→ falls through to `d`/`s`) unless the payload is a `normal`. A bare
-/// `normal` with no space/keys is not a valid invocation. `normalx` is not the verb (no `!`/space follows).
+/// Parse `:g/pat/normal[!] {keys}` ([`super::normal_verb`], after optional leading blanks). `None` (→ falls
+/// through to `d`/`s`) unless the payload is a `normal` with keys.
 fn parse_global_normal(cmd: &str) -> Option<GlobalPayload> {
-    let rest = cmd.trim_start();
-    let rest = ["normal", "norma", "norm"]
-        .into_iter()
-        .find_map(|v| rest.strip_prefix(v))?;
-    let (bang, rest) = match rest.strip_prefix('!') {
-        Some(r) => (true, r),
-        None => (false, rest),
-    };
-    let keys = rest.strip_prefix(' ')?;
+    let (bang, keys) = super::normal_verb(cmd.skip_blanks())?;
+    if keys.is_empty() {
+        return None;
+    }
     Some(GlobalPayload::Normal {
         bang,
         keys: keys.to_string(),

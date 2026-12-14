@@ -218,9 +218,14 @@ fn move_destination_addresses_parse() {
         parse_ex("2,3t0"),
         Ex::Copy(SubRange::Lines(2, 3), LineAddr::Line(0))
     );
-    assert!(
-        matches!(parse_ex("m 1-2"), Ex::Unknown(_)),
+    // nvim 0.13: a line before 1 is E16, a destination that is no address E488 (#2436).
+    assert_eq!(
+        parse_ex("m 1-2"),
+        Ex::Fail("E16: Invalid range".into()),
         "a negative line"
     );
-    assert!(matches!(parse_ex("m+x"), Ex::Unknown(_)));
+    assert_eq!(
+        parse_ex("m+x"),
+        Ex::Fail("E488: Trailing characters: x".into())
+    );
 }

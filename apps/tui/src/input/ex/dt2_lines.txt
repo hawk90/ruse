@@ -1,3 +1,4 @@
+ d
 !
 !!
 !c
@@ -107,6 +108,7 @@ $r ins.txt
 '[d
 'a,'b
 'a,'bd
+'ad
 'b,'ad
 'x-1,'x+1d
 'z
@@ -123,6 +125,7 @@ $r ins.txt
 .,$j
 .,+1j
 .,.+1d
+.2d
 .=
 .d<C-v>
 .m$
@@ -147,6 +150,7 @@ $r ins.txt
 /b/;/zz/d
 /b/d
 /b/s/b/X/
+/two/<C-v><Tab>,<C-v><Tab>/four/d
 /zz/
 /zz/d
 0
@@ -212,6 +216,9 @@ $r ins.txt
 1,5j
 1,5s/a/x/c
 1,5s/a/x/gc
+1,2d
+1, 2d
+1,　2d
 10 sbr=+
 12,13fold
 1<
@@ -222,6 +229,9 @@ $r ins.txt
 1k>
 1lsp restart
 1lsp stop
+1m 'a+1
+1m /four/
+1m'a
 1messages clear
 1s/\n/,/
 1s/a/x/|2s/b/y/
@@ -233,9 +243,14 @@ $r ins.txt
 1t0|4t0
 1t0|bogus|2t0
 1t3
+1t<C-v><Tab>0
 1w! {}
 1y
+1,2d
+1 ,2d
+1　,2d
 2
+2 1d
 2!cat
 2!echo" "y
 2!tr a-z A-Z; echo err >&2
@@ -257,6 +272,7 @@ $r ins.txt
 2,3!true
 2,3&&
 2,3<
+2,3<C-v><Tab>j
 2,3>
 2,3co0|d
 2,3d
@@ -304,10 +320,14 @@ $r ins.txt
 2,6s/./X/
 2,6t0
 2,6y
+2,<C-v><Tab>3d
 2,=2
 2;+1d
 2;+1d 2
 2;99d
+2;<C-v><Tab>+1d
+2<C-v><Tab>,3d
+2<C-v><Tab>;<C-v><Tab>+<C-v><Tab>1d
 2=
 2>>
 2d
@@ -320,6 +340,9 @@ $r ins.txt
 2d|"x
 2d|3d<C-v>
 2d|normal x|3d
+2d|sil d
+2d| sil d
+2d|　sil d
 2foldo
 2foo
 2j 3
@@ -333,6 +356,8 @@ $r ins.txt
 2m1
 2m2
 2m3
+2ma	a
+2ma<C-v><Tab>a
 2mark a
 2messages
 2normal $wx
@@ -358,6 +383,9 @@ $r ins.txt
 2s/a//n
 2s/a/b/ 5
 2s/b/y/
+2t0
+2t 0
+2t　0
 2w! {}
 2wa
 2y "|put
@@ -368,6 +396,9 @@ $r ins.txt
 2z^
 2|
 2|d
+2d
+2 d
+2　d
 3
 3 et
 3"x
@@ -499,6 +530,8 @@ $r ins.txt
 <C-p><C-p>
 <C-u>
 <C-u>d
+<C-v><Tab>2<C-v><Tab>,<C-v><Tab>3<C-v><Tab>d
+<C-v><Tab>d
 <C-w>d
 =
 =|d
@@ -512,6 +545,9 @@ $r ins.txt
 >>>
 >x
 >|<
+>
+> 
+>　
 ?b?d
 @"
 P
@@ -587,6 +623,7 @@ d 0
 d 2
 d 2 #
 d 2 x
+d 2 
 d 3
 d 9
 d _
@@ -594,6 +631,9 @@ d a
 d a 2
 d ab
 d x y
+d x2
+d x 2
+d x　2
 d"2
 d2
 d2x
@@ -638,12 +678,22 @@ dpl
 drop
 dx
 d|d
+d|d
+d| d
+d|　d
+d
+dx
+d 
+d x
+d　
+d　x
 e
 e + f.txt
 e ++bad=XY a
 e ++bin
 e ++enc=latin1 {}
 e ++ff=mac
+e +au{a0}b	f.txt
 e golden_absent.md
 e golden_absent.txt
 e src/main.rs
@@ -795,6 +845,8 @@ g/foo/t$
 g/foo\|a/t$
 g/o/t$
 g/t/m0
+g/two/norm  ix
+g/two/norm$x
 g/x/d
 g/x/d 2
 g/x/normal A;
@@ -829,6 +881,9 @@ ju
 jumps
 jx
 j|j
+j
+j 
+j　
 k
 k ax
 k b
@@ -876,7 +931,6 @@ lsp enable
 lsp enable x
 lsp foo
 lsp restart
-lsp restart x
 lsp stop
 lsp stop gopls	clangd
 lsp stop x
@@ -884,9 +938,12 @@ lspx
 lunmap a
 lunmapx
 m
+m 'z
 m .-2
+m 0x
 m 1-2
 m 3-1
+m ?one?
 m$
 m$-1
 m+
@@ -897,6 +954,9 @@ m-
 m-2
 m.+0
 m0
+m0
+m0 
+m0　
 m1
 m3
 m4
@@ -909,19 +969,30 @@ mark! a
 marks
 messages
 messages clear
+messages clear 
 messages foo
 mo $
 move$
 mx
+m0
+m 0
+m　0
 noh
 nohl
 nohlsearch
 nohx
 noh|2d
 norm 
+norm  ix
 norm 3dd
 norm x
 norm!
+norm!$x
+norm!ix
+norm"ayy
+norm$x
+norm0x
+norm<C-v><Tab>ix
 normal
 normal "a
 normal "aZqjx
@@ -1023,8 +1094,18 @@ normal x|x
 normal zZjx
 normal!
 normal! Ax
+normal!$x
 normalx
+normu{a0}x
+normu{e9}x
 normx
+normdd
+normx
+norm dd
+norm x
+norméx
+norm　dd
+norm　x
 nosuch
 nosuch arg
 nosuch!
@@ -1048,6 +1129,8 @@ pl
 pu
 pu 0
 pu ='z'
+pu ab
+pu a 
 put
 put "a
 put +
@@ -1078,6 +1161,9 @@ put! a
 put!='z'
 put='z'
 puta
+pu
+pu 
+pu　
 pw
 pwd
 q
@@ -1212,6 +1298,9 @@ s/a/x/c
 s/a/x/e
 s/a/x/gc
 s/a/x/gn
+s/a/x/g
+s/a/x/g 
+s/a/x/g　
 s/a/x/n
 s/a/y/&c
 s/a\{/x/
@@ -1935,6 +2024,7 @@ sx
 sx<Left><Up>
 t
 t$
+t$ x
 t+2
 t.
 t0
@@ -2019,6 +2109,9 @@ yan A
 yank
 yank2
 yx
+ya
+y a
+y　a
 z
 z 0
 z 2
@@ -2036,4 +2129,12 @@ zzzq<Tab><Home>s/^/<End>/
 |
 |d
 ~|d
+d
+sil 
+ "x
+ d
+ sil 
+ sil d
+ |d
 …
+　d

@@ -3,6 +3,7 @@
 //! `:l`, `:nu`, `:#`, `:z`, `:=`), `:retab`, the `:startinsert` family, `:pwd` and `:cd`, and `:file`.
 //! Each parser returns `None` when the line is not its command, so [`super::parse_ex`] falls through.
 
+use super::blank::Blanks;
 use ruse_core::SubRange;
 
 use super::ex::{parse_sub_range, Ex};
@@ -84,7 +85,7 @@ fn get_flags(mut rest: &str) -> (PrintFlags, &str) {
             '#' => flags.number = true,
             _ => {}
         }
-        rest = rest[1..].trim_start();
+        rest = rest[1..].skip_blanks();
     }
     (flags, rest)
 }
@@ -114,7 +115,7 @@ fn parse_lsp(line: &str) -> Option<Ex> {
     if !range_str.is_empty() {
         return Some(Ex::Fail("E481: No range allowed".into()));
     }
-    let mut words = rest.split_whitespace();
+    let mut words = rest.split_blanks();
     let Some(sub) = words.next() else {
         return Some(Ex::Fail("E471: Argument required".into()));
     };
@@ -148,7 +149,7 @@ fn parse_fold(line: &str) -> Option<Ex> {
             if bang && verb == "fold" {
                 return Some(Ex::Fail("E477: No ! allowed".into()));
             }
-            let after = after.trim();
+            let after = after.trim_blanks();
             if !after.is_empty() {
                 return Some(trailing(after));
             }
@@ -166,7 +167,7 @@ fn parse_fold(line: &str) -> Option<Ex> {
             if bang {
                 return Some(Ex::Fail("E477: No ! allowed".into()));
             }
-            let cmd = after.trim_start();
+            let cmd = after.skip_blanks();
             if cmd.is_empty() {
                 return Some(Ex::Fail("E471: Argument required".into()));
             }
@@ -204,7 +205,7 @@ fn parse_print(line: &str) -> Option<Ex> {
     if verb != "#" && !rest.is_empty() && !rest.starts_with([' ', '\t', '#', '!']) {
         return None;
     }
-    let (more, rest) = get_flags(rest.trim_start());
+    let (more, rest) = get_flags(rest.skip_blanks());
     flags.number |= more.number;
     flags.list |= more.list;
     if !rest.is_empty() {
@@ -228,7 +229,7 @@ fn parse_z(line: &str) -> Option<Ex> {
         Some(r) => (true, r),
         None => (false, rest),
     };
-    let (flags, mut rest) = get_flags(rest.trim_start());
+    let (flags, mut rest) = get_flags(rest.skip_blanks());
     let kind = rest.chars().next().filter(|c| "-+=^.".contains(*c));
     let mut run = 0;
     if let Some(k) = kind {
@@ -292,7 +293,7 @@ fn parse_retab(line: &str) -> Option<Ex> {
         Some(r) => (true, r),
         None => (false, rest),
     };
-    let arg = rest.trim();
+    let arg = rest.trim_blanks();
     let tabstop = if arg.is_empty() {
         None
     } else {
@@ -340,7 +341,7 @@ fn parse_start_insert(line: &str) -> Option<Ex> {
         Some(r) => (true, r),
         None => (false, rest),
     };
-    let rest = rest.trim();
+    let rest = rest.trim_blanks();
     if !rest.is_empty() {
         return Some(trailing(rest));
     }
@@ -361,7 +362,7 @@ fn parse_directory(line: &str) -> Option<Ex> {
         return Some(Ex::Fail("E481: No range allowed".into()));
     }
     if verb == "pwd" {
-        let rest = rest.trim();
+        let rest = rest.trim_blanks();
         return Some(if rest.is_empty() {
             Ex::Pwd
         } else {
@@ -372,7 +373,7 @@ fn parse_directory(line: &str) -> Option<Ex> {
     if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
         return None;
     }
-    let arg = rest.trim();
+    let arg = rest.trim_blanks();
     // `\ ` is a space in the name, as in every file argument.
     let dir = (!arg.is_empty()).then(|| arg.replace("\\ ", " "));
     Some(Ex::Cd(dir))
@@ -389,7 +390,7 @@ fn parse_file(line: &str) -> Option<Ex> {
     if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
         return None;
     }
-    let arg = rest.trim();
+    let arg = rest.trim_blanks();
     match range_str {
         "" => {}
         "0" if arg.is_empty() => return Some(Ex::File(FileCmd::Clear)),

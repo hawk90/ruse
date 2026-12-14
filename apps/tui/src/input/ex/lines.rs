@@ -1,11 +1,12 @@
 //! Range, address and register-verb parsing for the line commands. Split from `ex.rs` (#1385).
 
-use super::{single_char, Ex, LineAddr, SubRange, ARGUMENT_REQUIRED};
+use super::blank::{is_blank, Blanks};
+use super::{single_char, Ex, LineAddr, SubRange, ARGUMENT_REQUIRED, INVALID_RANGE};
 
 /// Parse a `:s` line-range prefix. MVP: empty → current line, `%` → whole file, `N` → that line,
 /// `N,M` → the inclusive span. Unsupported forms (`.`, `$`, marks) yield `None`.
 pub(in crate::input) fn parse_sub_range(s: &str) -> Option<SubRange> {
-    let s = s.trim();
+    let s = s.trim_blanks();
     if s.is_empty() || s == "." {
         return Some(SubRange::CurrentLine);
     }
@@ -14,8 +15,8 @@ pub(in crate::input) fn parse_sub_range(s: &str) -> Option<SubRange> {
     }
     match s.split_once(',') {
         Some((a, b)) => {
-            let a = a.trim().parse::<usize>().ok()?;
-            let b = b.trim().parse::<usize>().ok()?;
+            let a = a.trim_blanks().parse::<usize>().ok()?;
+            let b = b.trim_blanks().parse::<usize>().ok()?;
             Some(SubRange::Lines(a.min(b), a.max(b)))
         }
         None => {
@@ -27,11 +28,14 @@ pub(in crate::input) fn parse_sub_range(s: &str) -> Option<SubRange> {
 
 /// Parse a `:[range]<verb> {addr}` line (`:m`/`:move`, `:t`/`:copy`/`:co`) into `(range, dest)`. The verb
 /// (after the range prefix) must be one of `verbs` (longest-first). A missing destination is `Some(None)`,
-/// which nvim reports as E16 (`:m`, `:t`).
+/// which nvim reports as E16 (`:m`, `:t`). A destination that is no address (`:m x`, `:m<NBSP>0`, `:m0<NBSP>`)
+/// is E488, nvim's trailing characters: the command word ends at the first char that is not a letter, and
+/// a Unicode blank is no blank (#2436). One before line 1 (`:m 1-2`) is E16. A letter after the verb is
+/// another command's word.
 pub(super) fn parse_range_verb_dest(
     line: &str,
     verbs: &[&str],
-) -> Option<Option<(SubRange, LineAddr)>> {
+) -> Option<Result<Option<(SubRange, LineAddr)>, Ex>> {
     let split = line
         .find(|c: char| !matches!(c, '0'..='9' | ',' | '%' | '.' | '$'))
         .unwrap_or(line.len());
@@ -39,11 +43,38 @@ pub(super) fn parse_range_verb_dest(
     // Strip the verb (longest match first so `move` beats `m`), leaving the destination address.
     let addr_str = verbs.iter().find_map(|v| rest.strip_prefix(v))?;
     let range = parse_sub_range(range_str)?;
-    if addr_str.trim().is_empty() {
-        return Some(None);
+    let addr = addr_str.trim_blanks();
+    if addr.is_empty() {
+        return Some(Ok(None));
     }
-    let dest = parse_line_addr(addr_str.trim())?;
-    Some(Some((range, dest)))
+    match parse_line_addr(addr) {
+        Some(dest) => Some(Ok(Some((range, dest)))),
+        // Address chars only, but no line: before line 1 (`:m 1-2`), nvim's E16.
+        None if addr.chars().all(|c| "0123456789$.+-".contains(c)) => {
+            Some(Err(Ex::Fail(INVALID_RANGE.into())))
+        }
+        // nvim names only what follows the address (`:m+x` → `x`).
+        None if !addr_str.starts_with(|c: char| c.is_ascii_alphabetic() || c == '!') => {
+            let after = addr[address_len(addr)..].skip_blanks();
+            Some(Err(Ex::Fail(format!("E488: Trailing characters: {after}"))))
+        }
+        None => None,
+    }
+}
+
+/// The length of the address syntax at the start of `s` that [`parse_line_addr`] reads: a base of digits,
+/// `$` or `.`, then `+N`/`-N` offsets.
+fn address_len(s: &str) -> usize {
+    let digits = |s: &str| s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    let mut i = match s.as_bytes().first() {
+        Some(b'$' | b'.') => 1,
+        _ => digits(s),
+    };
+    while matches!(s.as_bytes().get(i), Some(b'+' | b'-')) {
+        i += 1;
+        i += digits(&s[i..]);
+    }
+    i
 }
 
 /// Parse a `:m`/`:t` destination address (`:help {address}`): a base of `N` (after line N, 0 = top), `$`
@@ -101,7 +132,7 @@ pub(super) fn parse_join(line: &str) -> Option<(SubRange, bool)> {
         .find(|c: char| !matches!(c, '0'..='9' | ',' | '%' | '.' | '$'))
         .unwrap_or(line.len());
     let (range_str, verb) = line.split_at(split);
-    let verb = verb.trim();
+    let verb = verb.trim_blanks();
     let (verb, bang) = verb.strip_suffix('!').map_or((verb, false), |v| (v, true));
     if !matches!(verb, "j" | "jo" | "joi" | "join") {
         return None;
@@ -119,7 +150,7 @@ pub(super) fn parse_shift(line: &str) -> Option<(SubRange, bool, u32)> {
         .find(|c: char| !matches!(c, '0'..='9' | ',' | '%' | '.' | '$'))
         .unwrap_or(line.len());
     let (range_str, verb) = line.split_at(split);
-    let verb = verb.trim();
+    let verb = verb.trim_blanks();
     let first = verb.chars().next()?;
     if first != '>' && first != '<' {
         return None;
@@ -157,10 +188,10 @@ pub(super) fn parse_put(line: &str) -> Option<Ex> {
         if addr_str.is_empty() {
             Some(LineAddr::Current)
         } else {
-            parse_line_addr(addr_str.trim())
+            parse_line_addr(addr_str.trim_blanks())
         }
     };
-    if let Some(expr) = rest.trim_start().strip_prefix('=') {
+    if let Some(expr) = rest.skip_blanks().strip_prefix('=') {
         return Some(Ex::PutExpr {
             addr: addr()?,
             expr: expr_argument(expr),
@@ -171,13 +202,23 @@ pub(super) fn parse_put(line: &str) -> Option<Ex> {
     // after the verb (`:puta`) is NOT the put verb — Vim errors E492, so fall through to `Unknown`.
     let reg = if rest.is_empty() {
         None
+    } else if rest.starts_with(|c: char| !c.is_ascii()) {
+        // The command word ends at a char that is not ASCII (`:pu<NBSP>`), and no register is one: nvim's
+        // trailing characters (#2436).
+        return Some(Ex::Fail(format!("E488: Trailing characters: {rest}")));
     } else {
-        let arg = rest.strip_prefix(char::is_whitespace)?.trim();
+        let arg = rest.strip_prefix(is_blank)?.trim_blanks();
         // A trailing-whitespace-only arg (already trimmed away in `parse_ex`) reaches here empty → unnamed.
         if arg.is_empty() {
             None
+        } else if let Some(c) = single_char(arg) {
+            Some(c)
         } else {
-            Some(single_char(arg)?)
+            // A register is one char: what follows it is nvim's trailing characters (`:pu ab`,
+            // `:pu a<NBSP>`, #2436).
+            let c = arg.chars().next()?;
+            let more = arg[c.len_utf8()..].skip_blanks();
+            return Some(Ex::Fail(format!("E488: Trailing characters: {more}")));
         }
     };
     Some(Ex::Put {
@@ -202,7 +243,7 @@ fn expr_argument(arg: &str) -> String {
             _ => out.push(c),
         }
     }
-    out.truncate(out.trim_end().len());
+    out.truncate(out.trim_end_blanks().len());
     out
 }
 
@@ -217,7 +258,8 @@ pub(super) fn parse_mark(line: &str) -> Option<Ex> {
     let (range_str, rest) = line.split_at(split);
     let spelled = ["mark", "mar", "ma"].into_iter().find_map(|v| {
         rest.strip_prefix(v)
-            .filter(|a| a.is_empty() || a.starts_with([' ', '!']))
+            // The command word ends at the first char that is not a letter (`:ma<Tab>a`, #2436).
+            .filter(|a| !a.starts_with(|c: char| c.is_ascii_alphabetic()))
     });
     // Vim's one exception to reading the whole word as the command name (`find_ex_command`): a `k` not
     // followed by `ee` is `:k` with its argument glued on (`:ka` is `:k a`, `:kfoo` is `:k foo`), while
@@ -227,7 +269,7 @@ pub(super) fn parse_mark(line: &str) -> Option<Ex> {
     if arg.starts_with('!') {
         return Some(Ex::Fail("E477: No ! allowed".into()));
     }
-    let arg = comment_free(arg).trim();
+    let arg = comment_free(arg).trim_blanks();
     let mut chars = arg.chars();
     let Some(name) = chars.next() else {
         return Some(Ex::Fail(ARGUMENT_REQUIRED.into()));
@@ -284,7 +326,7 @@ pub(super) fn parse_register_verb(
         .find(|c: char| !matches!(c, '0'..='9' | ',' | '%' | '.' | '$'))
         .unwrap_or(line.len());
     let (range_str, rest) = line.split_at(split);
-    let rest = rest.trim_start();
+    let rest = rest.skip_blanks();
     let verb_len = rest
         .find(|c: char| !c.is_ascii_alphabetic())
         .unwrap_or(rest.len());
@@ -300,7 +342,7 @@ pub(super) fn parse_register_verb(
     } else {
         return None;
     };
-    let arg = arg.trim();
+    let arg = arg.trim_blanks();
     let reg = if arg.is_empty() {
         None
     } else {

@@ -104,3 +104,33 @@ fn non_normal_and_bare_normal_fall_through() {
     assert_eq!(parse_ex("normal!"), e471);
     assert_eq!(parse_ex("norm "), e471);
 }
+
+/// #2436: the `:normal` verb ends at the first char that is not a letter, ASCII or not, and the blanks
+/// after it are skipped (nvim 0.13, `i2436.jsonl`): `:norm$x` runs `$x`, `:norm  ix` inserts at the cursor,
+/// and `:normx` is no command.
+#[test]
+fn the_normal_verb_ends_at_the_first_non_letter() {
+    let cases = [
+        (":norm$x<CR>", "on\ntwo", ""),
+        (":norm0x<CR>", "ne\ntwo", ""),
+        (":normal!$x<CR>", "on\ntwo", ""),
+        (":norm!$x<CR>", "on\ntwo", ""),
+        (":norm!ix<CR>", "xone\ntwo", ""),
+        (":norm  ix<CR>", "xone\ntwo", ""),
+        (":norm<C-v><Tab>ix<CR>", "xone\ntwo", ""),
+        (":norm\u{e9}x<CR>", "one\ntwo", ""),
+        (":norm\u{a0}x<CR>", "one\ntwo", ""),
+        (":normx<CR>", "one\ntwo", "E492"),
+        (":g/two/norm  ix<CR>", "one\nxtwo", ""),
+        (":g/two/norm$x<CR>", "one\ntw", ""),
+    ];
+    for (keys, text, emsg) in cases {
+        let mut h = crate::headless::Headless::vim("one\ntwo");
+        h.keys(keys);
+        assert_eq!(h.text().trim_end_matches('\n'), text, "{keys:?}");
+        assert_eq!(h.emsg(), emsg, "{keys:?}");
+    }
+    let mut h = crate::headless::Headless::vim("one\ntwo");
+    h.keys(":norm\"ayy<CR>");
+    assert_eq!(h.registers().get(Some('a')).text(), b"one\n");
+}

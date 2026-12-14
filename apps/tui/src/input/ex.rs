@@ -1,7 +1,9 @@
 use super::{GlobalCmd, LineAddr, SubRange};
+use blank::{is_blank, Blanks};
 // The children name these in code as `super::PrintFlags`, `super::ex_cmd::…` and `super::ex_extra::…`.
 use super::{ex_cmd, ex_extra, PrintFlags};
 
+pub(crate) mod blank;
 mod expand;
 mod file;
 mod last_search;
@@ -266,7 +268,7 @@ pub enum Ex {
     /// `:[range]normal[!] {keys}` — execute `{keys}` as if typed in Normal mode. With no range, once at the
     /// cursor (column preserved); with a range, once per line with the cursor at column 0 of each line. The
     /// `!` (ignore user mappings) parses and is accepted, but is a no-op today — this editor has no user
-    /// remaps. `keys` is the VERBATIM payload after the single delimiting space (spaces included), taken
+    /// remaps. `keys` is the VERBATIM payload after the blanks that follow the verb (spaces included), taken
     /// literally like Vim's (`<Esc>` is five keys, #815).
     Normal {
         bang: bool,
@@ -504,7 +506,7 @@ pub enum GlobalPayload {
     /// `|` included, run once per marked line through the Ex dispatch, as Vim's `global_exe` does (#1245).
     Ex(String),
     /// `:g/pat/normal[!] {keys}` — replay `{keys}` as Normal-mode input on each marked line (frontend).
-    /// `keys` is the VERBATIM payload after the single delimiting space (internal spaces preserved).
+    /// `keys` is the VERBATIM payload after the blanks that follow the verb (internal spaces preserved).
     Normal { bang: bool, keys: String },
     /// `:g/pat/p` (also `l`, `nu`, `#`, and a bare `:g/pat/`) — show each marked line (#609).
     Print(super::PrintFlags),
@@ -545,11 +547,11 @@ pub struct SubSpec {
 /// Parse `:earlier [N]` / `:later [N]` (or `:ea` / `:lat`) — chronological undo time travel. The optional
 /// count is a number of CHANGES (default 1); Vim's time (`5m`) and file (`3f`) suffixes are not modeled.
 fn parse_time_travel(line: &str) -> Option<Ex> {
-    let (verb, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    let n: u32 = if rest.trim().is_empty() {
+    let (verb, rest) = line.split_once(is_blank).unwrap_or((line, ""));
+    let n: u32 = if rest.trim_blanks().is_empty() {
         1
     } else {
-        rest.trim().parse().ok()?
+        rest.trim_blanks().parse().ok()?
     };
     match verb {
         "earlier" | "ea" => Some(Ex::Earlier(n)),
@@ -658,18 +660,19 @@ pub fn parse_ex(line: &str) -> Ex {
 
 /// [`parse_ex`] after the command word has been rewritten to its canonical spelling.
 pub(crate) fn parse_resolved(line: &str) -> Ex {
-    // `:[range]normal[!] {keys}` is parsed FIRST, on the RAW line: everything after the one delimiting space
-    // is the verbatim key payload, so a trailing space in the keys must survive the `line.trim()` below.
+    // `:[range]normal[!] {keys}` is parsed FIRST, on the RAW line: everything after the blanks that follow
+    // the verb is the verbatim key payload, so a trailing space in the keys must survive the
+    // `line.trim_blanks()` below.
     if let Some(ex) = parse_normal(line) {
         return ex;
     }
     // So is `:g/pat/normal {keys}`: a trailing space or `<C-v><CR>` in its keys is part of them.
-    if let Some(spec) = parse_global(line.trim_start()) {
+    if let Some(spec) = parse_global(line.skip_blanks()) {
         if matches!(spec.cmd, GlobalPayload::Normal { .. }) {
             return Ex::Global(spec);
         }
     }
-    let line = line.trim();
+    let line = line.trim_blanks();
     match line {
         "q" | "qu" | "qui" | "quit" => Ex::Quit,
         "q!" | "qu!" | "qui!" | "quit!" => Ex::QuitForce,
@@ -693,7 +696,7 @@ pub(crate) fn parse_resolved(line: &str) -> Ex {
         "config-reload" => Ex::ConfigReload,
         "inspect config" => Ex::InspectConfig(None),
         l if l.starts_with("inspect config ") => {
-            Ex::InspectConfig(Some(l["inspect config ".len()..].trim().to_string()))
+            Ex::InspectConfig(Some(l["inspect config ".len()..].trim_blanks().to_string()))
         }
         "registers" | "reg" | "display" | "di" => Ex::Registers,
         "digraphs" | "digraph" | "dig" => Ex::Digraphs,
@@ -743,7 +746,7 @@ pub(crate) fn parse_resolved(line: &str) -> Ex {
                 .filter(|r| r.is_empty() || r.starts_with([' ', '\t']))
             {
                 // A whole word, as every command name is (#1234): `:trace savex` is no command.
-                Ex::SaveTrace(rest.trim().to_string())
+                Ex::SaveTrace(rest.trim_blanks().to_string())
             } else if let Some(ex) = parse_mark(line) {
                 ex
             } else if let Some((range, reg, flags)) = parse_register_verb(line, true) {
@@ -753,9 +756,15 @@ pub(crate) fn parse_resolved(line: &str) -> Ex {
             } else if let Some((range, bang)) = parse_join(line) {
                 Ex::Join { range, bang }
             } else if let Some(dest) = parse_range_verb_dest(line, &["move", "m"]) {
-                dest.map_or_else(|| Ex::Fail(INVALID_RANGE.into()), |(r, d)| Ex::Move(r, d))
+                dest.map_or_else(
+                    |e| e,
+                    |d| d.map_or_else(|| Ex::Fail(INVALID_RANGE.into()), |(r, d)| Ex::Move(r, d)),
+                )
             } else if let Some(dest) = parse_range_verb_dest(line, &["copy", "co", "t"]) {
-                dest.map_or_else(|| Ex::Fail(INVALID_RANGE.into()), |(r, d)| Ex::Copy(r, d))
+                dest.map_or_else(
+                    |e| e,
+                    |d| d.map_or_else(|| Ex::Fail(INVALID_RANGE.into()), |(r, d)| Ex::Copy(r, d)),
+                )
             } else if let Some((range, left, levels)) = parse_shift(line) {
                 Ex::Shift {
                     range,
@@ -771,7 +780,7 @@ pub(crate) fn parse_resolved(line: &str) -> Ex {
             } else if let Some(rest) = line.strip_prefix("options") {
                 // `:options` (#1151): nvim opens its option window; ruse lists every option it honours
                 // with its value, as `:set all` does.
-                match rest.trim() {
+                match rest.trim_blanks() {
                     "" => Ex::SetOptions(super::set_cmd::parse_args(
                         super::set_cmd::SetScope::Both,
                         "all",
@@ -796,32 +805,20 @@ pub(crate) fn parse_resolved(line: &str) -> Ex {
     }
 }
 
-/// Parse `:[range]normal[!] {keys}` (`:help :normal`). The verb is `norm`/`norma`/`normal` (Vim's
-/// abbreviations) after an optional `[0-9,%.$]` range prefix and an optional `!`; exactly ONE space then
-/// delimits the VERBATIM key payload (which may itself contain spaces). Runs on the RAW line so a trailing
-/// space in the keys is preserved. Returns `None` (→ falls through to the rest of `parse_ex`) unless the
-/// line is a `:normal`. A bare `:normal` with no space/keys is not a valid invocation and returns `None`.
+/// Parse `:[range]normal[!] {keys}` (`:help :normal`): an optional `[0-9,%.$]` range prefix, then
+/// [`normal_verb`]. Runs on the RAW line so a trailing space in the keys is preserved. Returns `None` (→ falls
+/// through to the rest of `parse_ex`) unless the line is a `:normal`; no keys at all is E471.
 fn parse_normal(raw: &str) -> Option<Ex> {
-    let line = raw.trim_start();
+    let line = raw.skip_blanks();
     let split = line
         .find(|c: char| !matches!(c, '0'..='9' | ',' | '%' | '.' | '$'))
         .unwrap_or(line.len());
     let (range_str, rest) = line.split_at(split);
-    // Longest verb first so `normal` wins over `norma`/`norm`; a following char that is not `!`/space means
-    // this is not the `:normal` verb (e.g. `:normalx` is not `:normal x`).
-    let rest = ["normal", "norma", "norm"]
-        .into_iter()
-        .find_map(|v| rest.strip_prefix(v))?;
-    let (bang, rest) = match rest.strip_prefix('!') {
-        Some(r) => (true, r),
-        None => (false, rest),
-    };
+    let (bang, keys) = normal_verb(rest)?;
     // No keys at all is E471, as in nvim (`:normal`, `:norm! `).
-    if rest.trim().is_empty() {
+    if keys.is_empty() {
         return Some(Ex::Fail(ARGUMENT_REQUIRED.into()));
     }
-    // The single delimiting space is mandatory and consumed; the rest is the literal key payload.
-    let keys = rest.strip_prefix(' ')?;
     let range = if range_str.is_empty() {
         None
     } else {
@@ -844,7 +841,7 @@ fn parse_cquit(line: &str) -> Option<Ex> {
     if rest.is_empty() {
         return Some(Ex::CQuit(1));
     }
-    let status = rest.strip_prefix(char::is_whitespace)?.trim();
+    let status = rest.strip_prefix(is_blank)?.trim_blanks();
     Some(Ex::CQuit(status.parse().ok()?))
 }
 
@@ -854,8 +851,8 @@ fn parse_rename(line: &str) -> Option<String> {
     let rest = line
         .strip_prefix("rename ")
         .or_else(|| line.strip_prefix("rn "))?
-        .trim();
-    (!rest.is_empty() && !rest.contains(char::is_whitespace)).then(|| rest.to_string())
+        .trim_blanks();
+    (!rest.is_empty() && !rest.contains(is_blank)).then(|| rest.to_string())
 }
 
 /// Parse `:terminal[!] [{cmd}]` (the abbreviations are resolved to `terminal` already): the rest of the
@@ -882,7 +879,7 @@ fn parse_bang(line: &str) -> Option<Ex> {
         .unwrap_or(line.len());
     let (range_str, rest) = line.split_at(split);
     let cmd = rest.strip_prefix('!')?;
-    let cmd = cmd.trim();
+    let cmd = cmd.trim_blanks();
     if cmd.is_empty() {
         return None;
     }
@@ -907,7 +904,7 @@ fn parse_buffer(line: &str) -> Option<Ex> {
         .or_else(|| line.strip_prefix('b'))?;
     // Accept `:b 2`, `:b2`, `:buffer 2`. The remainder must be a bare buffer number (verbs like `bnext`
     // are matched literally before this, so they never reach here).
-    let n: u64 = rest.trim().parse().ok()?;
+    let n: u64 = rest.trim_blanks().parse().ok()?;
     if n == 0 {
         // Buffer numbers start at 1 (nvim v0.12.6, #870).
         return Some(Ex::Fail("E939: Positive count required".into()));
@@ -920,16 +917,16 @@ fn parse_buffer(line: &str) -> Option<Ex> {
 /// follow-up. A verb must be followed by whitespace, so `:lmapx` stays `Unknown`, not `:lmap x`.
 fn parse_lmap(line: &str) -> Option<Ex> {
     if let Some(rest) = line.strip_prefix("lunmap") {
-        if !rest.starts_with(char::is_whitespace) {
+        if !rest.starts_with(is_blank) {
             return None;
         }
-        return single_char(rest.trim()).map(|lhs| Ex::Lunmap { lhs });
+        return single_char(rest.trim_blanks()).map(|lhs| Ex::Lunmap { lhs });
     }
     let rest = line.strip_prefix("lmap")?;
-    if !rest.starts_with(char::is_whitespace) {
+    if !rest.starts_with(is_blank) {
         return None;
     }
-    let mut parts = rest.split_whitespace();
+    let mut parts = rest.split_blanks();
     let lhs = single_char(parts.next()?)?;
     let rhs = single_char(parts.next()?)?;
     // Extra tokens are not the single-char MVP form.
@@ -937,6 +934,23 @@ fn parse_lmap(line: &str) -> Option<Ex> {
         return None;
     }
     Some(Ex::Lmap { lhs, rhs })
+}
+
+/// The `:normal[!]` verb at the start of `s` (`norm`, `norma` or `normal`) and the keys after it: `(bang,
+/// keys)`, or `None` when `s` is no `:normal`. As every command word in nvim, the verb ends at the first char
+/// that is not a letter, so `:norm$x`, `:norm0x`, `:norm"ayy`, `:normal!$x` and `:norm<NBSP>x` all run their
+/// keys, while `:normx` is no command (E492). The blanks before the keys are skipped (nvim's `skipwhite`:
+/// `:norm  ix` inserts at the cursor); the rest of the line is the keys, verbatim (#2436).
+pub(super) fn normal_verb(s: &str) -> Option<(bool, &str)> {
+    let rest = ["normal", "norma", "norm"]
+        .into_iter()
+        .find_map(|v| s.strip_prefix(v))?;
+    let (bang, rest) = match rest.strip_prefix('!') {
+        Some(r) => (true, r),
+        None if rest.starts_with(|c: char| c.is_ascii_alphabetic()) => return None,
+        None => (false, rest),
+    };
+    Some((bang, rest.skip_blanks()))
 }
 
 /// The one `char` of `s`, or `None` if `s` is empty or holds more than one char.
