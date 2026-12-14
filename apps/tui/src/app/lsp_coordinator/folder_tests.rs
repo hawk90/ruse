@@ -318,16 +318,20 @@ fn only_a_server_with_change_notifications_gets_an_add() {
     }
 }
 
-/// Slice 1 adds folders for rust-analyzer only: pyright and clangd, though they take folder changes,
-/// get the working directory as their one folder and no add for a project below it.
+/// clangd, though it takes folder changes here, gets the working directory as its one folder and no add
+/// for a project below it (#2363: clangd finds `compile_commands.json` itself). pyright and
+/// lua-language-server get no add for a nested project inside the working directory either: the add
+/// would cut the file off from the repository's configuration (#2363's probe).
 #[test]
-fn pyright_and_clangd_get_no_add() {
+fn clangd_and_nested_pyright_and_lua_get_no_add() {
     let mut r = Rig::new("lsp-folders-other-kinds", CHANGES, false);
     r.put("py/pyproject.toml", "");
-    r.put("py2/setup.py", "");
+    r.put("py/scripts/requirements.txt", "");
+    r.put("lua/sub/.stylua.toml", "");
     r.put("cpp/compile_commands.json", "[]");
     for (key, first, second) in [
-        ("pyright", "py/pkg/x.py", "py2/y.py"),
+        ("pyright", "py/pkg/x.py", "py/scripts/y.py"),
+        ("lua-language-server", "lua/x.lua", "lua/sub/y.lua"),
         ("clangd", "cpp/x.c", "cpp/sub/y.c"),
     ] {
         r.open(first);
@@ -500,6 +504,68 @@ fn a_crate_under_another_trusted_root_is_added() {
             (OPEN.into(), json!(x)),
         ]
     );
+}
+
+/// #2363: a pyright or lua-language-server project under another trusted root is added before its file's
+/// `didOpen` (the probe: its imports and `require`s resolve only then); a nested project inside that added
+/// folder is not.
+#[test]
+fn a_python_or_lua_project_under_another_trusted_root_is_added() {
+    for (key, marker, file, nested) in [
+        (
+            "pyright",
+            "pyproject.toml",
+            "pkg/sub/mod.py",
+            "scripts/requirements.txt",
+        ),
+        (
+            "lua-language-server",
+            ".luarc.json",
+            "lib/util.lua",
+            "sub/.stylua.toml",
+        ),
+    ] {
+        let mut r = Rig::new("lsp-folders-other-root-kinds", CHANGES, false);
+        let other = r.dir.join("other");
+        let proj = other.join("proj");
+        let put = |rel: &str| {
+            let path = proj.join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(&path, "").expect("write");
+            path
+        };
+        put(marker);
+        put(nested);
+        let file = put(file);
+        let ext = file.extension().expect("ext").to_owned();
+        let below = put(&format!(
+            "{}/z.{}",
+            nested.split('/').next().expect("dir"),
+            ext.to_string_lossy()
+        ));
+        r.c.set_trusted_roots(vec![other.clone()]);
+        let top = format!("top.{}", ext.to_string_lossy());
+        r.open(&top);
+        let top = r.uri(&top);
+        r.opened(key, &top);
+        r.open_path(file.clone());
+        let x = lsp::path_to_uri(&std::fs::canonicalize(&file).expect("canonical"));
+        let sent = r.opened(key, &x);
+        let root = folder(&std::fs::canonicalize(&proj).expect("canonical"));
+        assert_eq!(
+            trail(&sent, &[ADD, OPEN]),
+            vec![
+                (OPEN.into(), json!(top)),
+                (ADD.into(), json!([root])),
+                (OPEN.into(), json!(x)),
+            ],
+            "{key}"
+        );
+        r.open_path(below.clone());
+        let z = lsp::path_to_uri(&std::fs::canonicalize(&below).expect("canonical"));
+        let sent = r.opened(key, &z);
+        assert_eq!(adds(&sent), 1, "{key}: no add for the nested project");
+    }
 }
 
 /// The walk runs once per (buffer, path), and not at all for a server that answered `initialize`

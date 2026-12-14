@@ -2037,7 +2037,7 @@ related:
   - **One server per kind, as today.** Revision 2's server per (kind, root) (`ServerId`, slots, cap, notice) is
     dropped: no measured case needs a second process, which costs about 0.5 GiB for rust-analyzer (measured).
   - **Folders:** `initialize` sends `rootUri` from the canonical working directory (closing #2313 there),
-    `workspaceFolders` with that folder (plus the spawning file's root for rust-analyzer), and declares
+    `workspaceFolders` with that folder (plus the spawning file's root for a kind with adds), and declares
     `workspace.workspaceFolders`. The folder list lives on `LspClient`; the coordinator only appends to it, and
     the client answers `workspace/workspaceFolders` with it (LSP 3.17: `null` means a single file, `[]` a
     workspace without folders). The process runs in `LspCoordinator.cwd`.
@@ -2065,6 +2065,11 @@ related:
 - **Decided by the maintainer (2026-12-13):** Q1 yes: a library file passes the #1933 trust filter, to the
   kind's running server only. Q2 yes: a file under another trusted root gets its root added as a folder.
   RFC-0045 accepted.
+- **Other kinds (#2363, 2026-12-14):** a probe enabled adds for pyright and lua-language-server, only for a
+  root outside every folder announced or held: an add fixed a project under another trusted root, and an add
+  for a nested marker inside a folder cut the file off from its repository's configuration.
+  typescript-language-server declares no folder support and needs none; gopls is not probed (RFC-0045
+  § Evidence, "Other kinds").
 - **Rollout:** slice 1 folders, the walk, rust-analyzer adds, the moved-document check and the kill-switch,
   #2006 (v0.2.14, shipped; #2006 stays open for the other kinds); slice 2 library routing, #2329
   (v0.2.14, shipped: locations read at startup, canonical prefix match, the running server only, a crash

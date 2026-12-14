@@ -608,6 +608,18 @@ impl LspClient {
         self.folder_changes
     }
 
+    /// Whether an announced or held folder holds the canonical directory `dir` (itself or an ancestor).
+    pub fn folder_holds(&self, dir: &std::path::Path) -> bool {
+        self.folders
+            .iter()
+            .flatten()
+            .chain(self.pending.iter().filter_map(|h| match h {
+                Held::Folder(f) => Some(f),
+                _ => None,
+            }))
+            .any(|f| dir.starts_with(f.path()))
+    }
+
     /// Announce `folder` (RFC-0045 R1) unless a folder already announced, or held, equals it: sent as
     /// `workspace/didChangeWorkspaceFolders` when the server takes it, held before `initialize` is
     /// answered (ahead of the `didOpen` the caller queues next), nothing otherwise (no folder list: the

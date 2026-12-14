@@ -83,6 +83,8 @@ impl LspCoordinator {
         } else {
             None
         };
+        // A kind without nested adds gets only a root outside every folder announced or held.
+        let nested = lsp::roots::adds_nested(key);
         // Spawn the server once per the kind's state (RFC-0046 R7: a kind that failed is not retried each
         // frame, one waiting out its backoff waits, a stopped one starts for a file loaded since).
         // Its reader and writer are the scheduler's lanes for it (RFC-0038 slice 2).
@@ -101,7 +103,10 @@ impl LspCoordinator {
                 let folders = self.restart_folders(key).unwrap_or_else(|| {
                     (!self.root_switch).then(|| {
                         let mut folders = vec![Folder::new(self.cwd_canon.clone())];
-                        if let Some(d) = &detected {
+                        if let Some(d) = detected
+                            .as_ref()
+                            .filter(|d| nested || !d.root.path().starts_with(&self.cwd_canon))
+                        {
                             let root = Folder::of(&d.root);
                             if !folders.contains(&root) {
                                 crate::log::lsp_folder_added(key, d.group, root.path());
@@ -128,9 +133,12 @@ impl LspCoordinator {
         if !client.answers() {
             return self.lsp_docs.get(&id).map(|d| d.uri.clone());
         }
-        // RFC-0045 R1: a root no announced folder equals is added before the `didOpen` (held, in order,
-        // before `initialize` is answered).
-        if let Some(d) = &detected {
+        // RFC-0045 R1: a root no announced folder equals (for a kind without nested adds, none holds) is
+        // added before the `didOpen` (held, in order, before `initialize` is answered).
+        if let Some(d) = detected
+            .as_ref()
+            .filter(|d| nested || !client.folder_holds(d.root.path()))
+        {
             if client.add_folder(Folder::of(&d.root)) {
                 crate::log::lsp_folder_added(key, d.group, d.root.path());
             }

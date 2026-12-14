@@ -123,9 +123,21 @@ fn groups(kind: &str) -> Option<&'static [Group]> {
     })
 }
 
-/// Whether server `kind` gets automatic folder adds (R1): rust-analyzer only in slice 1, the one kind
-/// measured; another kind's adds wait for a probe of its failing case.
+/// Whether server `kind` gets automatic folder adds (R1): each kind a probe showed failing without the add
+/// and served with it. rust-analyzer (a crate two levels below the working directory); pyright and
+/// lua-language-server (#2363: a project under another trusted root, whose imports or `require`s go
+/// unresolved). typescript-language-server declares no folder support and finds `tsconfig.json` by
+/// itself; clangd declares none; gopls is not probed.
 pub(crate) fn adds_folders(kind: &str) -> bool {
+    matches!(kind, "rust-analyzer" | "pyright" | "lua-language-server")
+}
+
+/// Whether server `kind` gets a root that lies inside an announced folder (R1's "no folder equals it").
+/// rust-analyzer does: its failing case is a crate inside the working directory. pyright and
+/// lua-language-server do not: they serve a file in the innermost folder holding it, so a nested marker
+/// (`scripts/requirements.txt`, `sub/.stylua.toml`) would cut the file off from its repository's
+/// configuration and imports (#2363's probe); they get only a root outside every folder.
+pub(crate) fn adds_nested(kind: &str) -> bool {
     kind == "rust-analyzer"
 }
 
