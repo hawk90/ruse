@@ -106,6 +106,7 @@ fn superseded_and_dismissed_completions_are_cancelled_and_their_replies_dropped(
         .into_iter()
         .filter(|(m, _)| m == "textDocument/completion" || m == "$/cancelRequest")
         .collect();
+    assert!(got.len() >= 3, "too few completion messages: {got:?}");
     let first = got[0].1;
     let second = got[2].1;
     assert_eq!(
@@ -154,6 +155,7 @@ fn a_wiped_buffers_hover_in_flight_is_cancelled_before_its_didclose() {
             )
         })
         .collect();
+    assert!(!got.is_empty(), "no hover reached the server: {got:?}");
     let hover = got[0].1;
     assert_eq!(
         got,
