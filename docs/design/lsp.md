@@ -452,13 +452,15 @@ key repeat, a macro), that remap comes back behind too. It is then mapped agains
 the loop and stored at once, so a publish is stored by the second drain of its conversions instead of
 being held back until input pauses. Only the remap runs on the loop, never the JSON decode, and only
 within a budget per drain that every buffer in the drain shares: `LOOP_REMAP_BYTES` (1 MiB) of
-`Converted::remap_cost`. That cost is the bytes of each position's line plus 8 per position. The
-`lsp_dispatch` bench (2026-12-13, load average 27-42; PROVISIONAL, #2346) measures it:
-- `remap/16_diags_on_1mib_line`: 30.6 ms for 32 MiB of lines, ~0.91 ns per byte, so the budget is
-  about 1 ms, up to ~1.4 ms when positions sit at line ends (the cost charges a position's line, not the
-  decode up to its character);
-- `remap/100k_diags_on_short_lines`: 1.67 ms, ~8.4 ns per position;
-- `remap/10k_diags_on_10k_lines`: 0.61 ms, at a cost of ~0.94 MiB, within the budget.
+`Converted::remap_cost`. That cost is the bytes of each line a position is on, once, plus 8 per position.
+A set's positions are mapped in one walk (#2354): sorted by line and character, each line decoded once,
+from its start up to its last position, so the cost is an upper bound. The `lsp_dispatch` bench
+(2026-12-14, load average 25-37; PROVISIONAL, #2346) measures it:
+- `remap/16_diags_on_1mib_line`: 0.62 ms for one 1 MiB line, ~0.59 ns per byte, so the budget is
+  about 0.6 ms (before #2354 each position decoded its whole line: 33 ms, 32 MiB);
+- `remap/100k_diags_on_short_lines`: 1.09 ms, ~5 ns per position;
+- `remap/10k_diags_on_10k_lines`: 0.12 ms, at a cost of ~0.53 MiB, within the budget;
+- `convert/1k_diags_on_1mib_line` (on the pool): 1.02 ms, from 1.96 s before #2354.
 
 A set over what is left of the budget goes back to the pool. A pathological set (many diagnostics on
 very long lines) therefore still waits for input to pause, as every set did before #2253.

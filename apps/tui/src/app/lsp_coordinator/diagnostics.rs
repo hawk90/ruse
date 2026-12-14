@@ -18,9 +18,9 @@
 //! edits outpace the worker: a paste, key repeat, a macro) is mapped again on the loop against the text as
 //! it now stands and stored at once, so a publish is stored by the second drain of its conversions. Only
 //! the remap runs on the loop, never the JSON decode the pool is there for (#2246), and only within
-//! [`LOOP_REMAP_BYTES`] of [`Converted::remap_cost`] per drain, shared by every buffer in it: about 1 ms
-//! (the `lsp_dispatch` bench's `remap/*` cases; 10,000 diagnostics on 40-byte lines cost ~0.94 MiB and
-//! read 0.61 ms). A set over what is left goes back to the pool: a pathological one (many diagnostics on
+//! [`LOOP_REMAP_BYTES`] of [`Converted::remap_cost`] per drain, shared by every buffer in it: about
+//! 0.6 ms (the `lsp_dispatch` bench's `remap/*` cases; 10,000 diagnostics on 40-byte lines cost ~0.53 MiB
+//! and read 0.12 ms). A set over what is left goes back to the pool: a pathological one (many diagnostics on
 //! very long lines) still waits for input to pause, as every set did before.
 //!
 //! The text a set is read against differs from nvim's. nvim maps a publish against the text when its
@@ -50,11 +50,11 @@ use crate::sched::{Completion, Output, Scheduler, TaskId, TaskKind};
 /// The consumer's name in the freshness counters and the log.
 const CONSUMER: &str = "lsp.diagnostics";
 
-/// How much remapping one drain may do on the loop, in [`Converted::remap_cost`] bytes (#2253): ~1 ms by
-/// the `lsp_dispatch` bench (~0.91 ns per line byte, 2026-12-13 at load average 27-42; PROVISIONAL, #2346),
-/// within RFC-0038's ~2 ms per slice. The estimate charges a position's line, not the decode up to its
-/// character, so positions at line ends cost up to ~1.35 times it: ~1.4 ms at worst. The rest of the
-/// stored set (anchoring) is not measured.
+/// How much remapping one drain may do on the loop, in [`Converted::remap_cost`] bytes (#2253): ~0.6 ms
+/// by the `lsp_dispatch` bench (~0.59 ns per line byte since the sorted walk, #2354; 2026-12-14 at load
+/// average 25-37; PROVISIONAL, #2346), within RFC-0038's ~2 ms per slice. The estimate charges each line a
+/// position is on whole, and the walk decodes a line at most to its end, so it is an upper bound. The
+/// rest of the stored set (anchoring) is not measured.
 const LOOP_REMAP_BYTES: usize = 1 << 20;
 
 /// What a conversion job starts from: a publish's raw params, or a conversion to map again.
@@ -591,8 +591,9 @@ mod tests {
         drain_all(&mut c, &mut ws, &mut s, LOOP_REMAP_BYTES);
         assert_eq!(c.diag_jobs.in_flight(), 2, "both mapped again on the pool");
         type_both(&mut ws);
-        // Each set's remap costs its two 3-byte lines and two positions: 22; the budget holds one.
-        let cost = 2 * 3 + 2 * crate::lsp::protocol::POSITION_COST;
+        // Each set's remap costs its one 3-byte line, once (#2354), and two positions: 19; the budget
+        // holds one.
+        let cost = 3 + 2 * crate::lsp::protocol::POSITION_COST;
         drain_all(&mut c, &mut ws, &mut s, cost + cost / 2);
         let held = [a, b].iter().filter(|&&id| of(&c, id).is_empty()).count();
         assert_eq!(held, 1, "one stored on the loop, the other over the budget");

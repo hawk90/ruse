@@ -97,18 +97,10 @@ pub struct PublishDiagnosticsParams {
     pub diagnostics: Vec<LspDiagnostic>,
 }
 
-/// An LSP range as bytes of the text `lines` maps against; the end never before the start.
-fn map_range(lines: &LineStarts<'_>, r: &LspRange) -> (usize, usize) {
-    let start = lines.lsp_pos_to_byte(r.start.line, r.start.character);
-    let end = lines
-        .lsp_pos_to_byte(r.end.line, r.end.character)
-        .max(start);
-    (start, end)
-}
-
 /// A position's fixed cost in [`Converted::remap_cost`], in scanned bytes it takes as long as: the
-/// `lsp_dispatch` bench read ~8.4 ns per position (`remap/100k_diags_on_short_lines`) and ~0.91 ns per
-/// line byte (`remap/16_diags_on_1mib_line`), 2026-12-13 at load average 27-42 (PROVISIONAL, #2346).
+/// `lsp_dispatch` bench read ~5 ns per position (`remap/100k_diags_on_short_lines`, the sort included) and
+/// ~0.59 ns per line byte (`remap/16_diags_on_1mib_line`), 2026-12-14 at load average 25-37 (#2354;
+/// PROVISIONAL, #2346).
 pub const POSITION_COST: usize = 8;
 
 /// One `publishDiagnostics` converted against one snapshot: the worker pool's job (#2246, RFC-0038 § The
@@ -121,44 +113,71 @@ pub struct Converted {
     ranges: Vec<[u32; 4]>,
 }
 
+/// Map `ranges` against `lines` in one sorted walk (#2354): each range's start and end, the end never
+/// before the start.
+fn map_ranges<'r>(
+    lines: &LineStarts<'_>,
+    ranges: impl Iterator<Item = &'r [u32; 4]>,
+) -> Vec<(usize, usize)> {
+    let positions: Vec<(u32, u32)> = ranges
+        .flat_map(|&[sl, sc, el, ec]| [(sl, sc), (el, ec)])
+        .collect();
+    let at = lines.map_all(&positions);
+    at.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[start, end]| (start, end.max(start)))
+        .collect()
+}
+
 impl Converted {
     /// Read the raw `params` of a `publishDiagnostics` (consumed, so no message is copied) and map its
     /// ranges against `snap`; `None` when they are not a `PublishDiagnosticsParams`.
     pub fn from_value(params: Opaque, snap: &ruse_core::DocumentSnapshot) -> Option<Converted> {
         let params: PublishDiagnosticsParams = serde_json::from_value(params.0).ok()?;
-        let lines = LineStarts::new(snap);
-        let (diags, ranges) = params
+        let ranges: Vec<[u32; 4]> = params
+            .diagnostics
+            .iter()
+            .map(|d| {
+                let r = &d.range;
+                [r.start.line, r.start.character, r.end.line, r.end.character]
+            })
+            .collect();
+        let at = map_ranges(&LineStarts::new(snap), ranges.iter());
+        let diags = params
             .diagnostics
             .into_iter()
-            .map(|d| {
-                let (start, end) = map_range(&lines, &d.range);
-                let r = &d.range;
-                let range = [r.start.line, r.start.character, r.end.line, r.end.character];
-                let diag = Diag {
-                    start,
-                    end,
-                    severity: Severity::from_lsp(d.severity),
-                    message: d.message.into(),
-                };
-                (diag, range)
+            .zip(at)
+            .map(|(d, (start, end))| Diag {
+                start,
+                end,
+                severity: Severity::from_lsp(d.severity),
+                message: d.message.into(),
             })
-            .unzip();
+            .collect();
         Some(Converted { diags, ranges })
     }
 
     /// Map every range again, against `snap`.
     pub fn remap(&mut self, snap: &ruse_core::DocumentSnapshot) {
-        let lines = LineStarts::new(snap);
-        for (d, &[sl, sc, el, ec]) in self.diags.iter_mut().zip(&self.ranges) {
-            d.start = lines.lsp_pos_to_byte(sl, sc);
-            d.end = lines.lsp_pos_to_byte(el, ec).max(d.start);
+        let at = map_ranges(&LineStarts::new(snap), self.ranges.iter());
+        for (d, (start, end)) in self.diags.iter_mut().zip(at) {
+            (d.start, d.end) = (start, end);
         }
     }
 
-    /// The cost of [`Converted::remap`] against `snap`, in bytes read, from its line starts in `O(N)`
-    /// (#2253): each range's start and end line, whole (a position's line is scanned to its end), plus
-    /// [`POSITION_COST`] per position. The `lsp_dispatch` bench's `remap/*` cases measure both terms.
+    /// The cost of [`Converted::remap`] against `snap`, in bytes read (#2253): each line a position is
+    /// on, whole and once (the sorted walk decodes a line at most to its end, #2354), plus
+    /// [`POSITION_COST`] per position. `O(N log N)` from its line starts. The `lsp_dispatch` bench's
+    /// `remap/*` cases measure both terms.
     pub fn remap_cost(&self, snap: &ruse_core::DocumentSnapshot) -> usize {
+        let mut lines: Vec<u32> = self
+            .ranges
+            .iter()
+            .flat_map(|&[sl, _, el, _]| [sl, el])
+            .collect();
+        lines.sort_unstable();
+        lines.dedup();
         let line_len = |line: u32| {
             let line = line as usize;
             if line < snap.line_count() {
@@ -167,10 +186,7 @@ impl Converted {
                 0
             }
         };
-        self.ranges
-            .iter()
-            .map(|&[sl, _, el, _]| line_len(sl) + line_len(el) + 2 * POSITION_COST)
-            .sum()
+        lines.into_iter().map(line_len).sum::<usize>() + 2 * POSITION_COST * self.ranges.len()
     }
 
     /// The heap bytes this holds: its diagnostics, their messages and the published ranges.
@@ -953,6 +969,31 @@ mod tests {
         // line 1 col 13 = end of "    let x = 1" (13 chars) → the byte just past the '1'.
         let line1 = bytes.iter().position(|&c| c == b'\n').unwrap() + 1;
         assert_eq!(diags[0].start, line1 + 13);
+    }
+
+    /// #2354: diagnostics out of order, several on one line, map as one by one; the remap costs each
+    /// line its positions are on once, not once per position.
+    #[test]
+    fn a_set_maps_in_one_walk_and_charges_each_line_once() {
+        let bytes = "abcdefgh\n😀xyz\n".as_bytes();
+        let at = |l: u32, c: u32| json!({"line": l, "character": c});
+        let d = |s: Value, e: Value| json!({"range": {"start": s, "end": e}, "message": "m"});
+        let raw = json!({"uri": "file:///x.rs", "diagnostics": [
+            d(at(1, 2), at(1, 4)),
+            d(at(0, 6), at(0, 2)), // an end before its start: an empty range at the start
+            d(at(0, 1), at(1, 1)), // mid-surrogate: past the emoji
+            d(at(0, 3), at(9, 0)), // past the last line: the end of the text
+        ]});
+        let snap = ruse_core::Document::new(ruse_core::DocumentId::FIRST, bytes).snapshot();
+        let mut conv = Converted::from_value(raw.into(), &snap).unwrap();
+        let ranges = |c: &Converted| -> Vec<(usize, usize)> {
+            c.diags().iter().map(|d| (d.start, d.end)).collect()
+        };
+        assert_eq!(ranges(&conv), [(13, 15), (6, 6), (1, 13), (3, 17)]);
+        conv.remap(&snap);
+        assert_eq!(ranges(&conv), [(13, 15), (6, 6), (1, 13), (3, 17)]);
+        // Lines 0 (9 bytes) and 1 (8 bytes) once each; line 9 is past the end: 0. Eight positions.
+        assert_eq!(conv.remap_cost(&snap), 9 + 8 + 8 * POSITION_COST);
     }
 
     #[test]

@@ -10,8 +10,8 @@
 //!
 //! `remap` (#2253) maps a converted set's ranges again against a text: on the pool, and on the loop for a
 //! remap that came back `Behind` twice, within `LOOP_REMAP_BYTES` of [`Converted::remap_cost`] per drain.
-//! Its cost is the bytes of the lines its positions are on, so the long-line case is the bound's measure:
-//! a few diagnostics on one 1 MiB line.
+//! Its cost is the bytes of the lines its positions are on, each line once (one sorted walk per line,
+//! #2354), so the long-line case is the bound's measure: a few diagnostics on one 1 MiB line.
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use serde_json::Value;
@@ -111,15 +111,16 @@ fn bench_lsp_dispatch(c: &mut Criterion) {
             BatchSize::LargeInput,
         )
     });
-    // 16 diagnostics spread over one 1 MiB line: each position scans the line (32 MiB by `remap_cost`).
+    // 16 diagnostics spread over one 1 MiB line: one walk along the line (#2354; 1 MiB by `remap_cost`,
+    // which charges the line once). Before #2354 each position scanned the whole line: 32 MiB.
     let long =
         ruse_core::Document::new(ruse_core::DocumentId::FIRST, "x".repeat(1 << 20)).snapshot();
     let at = (0..16).map(|i| (0, i * (1 << 16)));
     let long_msg: Value = serde_json::from_str(&frame_at(at)).expect("the frame parses");
     let long_job = ruse_tui::lsp_dispatch_diagnostics(long_msg, &long).expect("a publish");
     let long_set = ruse_tui::lsp_convert_diagnostics(long_job).expect("the params parse");
-    assert_eq!(long_set.remap_cost(&long), (32 << 20) + 16 * 16);
-    assert_eq!(set.remap_cost(&snap), 2 * (40 + 8) * DIAGS);
+    assert_eq!(long_set.remap_cost(&long), (1 << 20) + 16 * 16);
+    assert_eq!(set.remap_cost(&snap), (40 + 2 * 8) * DIAGS);
     g.bench_function("remap/16_diags_on_1mib_line", |b| {
         b.iter_batched(
             || long_set.clone(),
@@ -127,6 +128,16 @@ fn bench_lsp_dispatch(c: &mut Criterion) {
                 s.remap(&long);
                 s
             },
+            BatchSize::LargeInput,
+        )
+    });
+    // 1,000 diagnostics spread over the same 1 MiB line (#2354: a minified file): the conversion's cost.
+    let at = (0..1000).map(|i| (0, i * ((1 << 20) / 1000)));
+    let many_long_msg: Value = serde_json::from_str(&frame_at(at)).expect("the frame parses");
+    g.bench_function("convert/1k_diags_on_1mib_line", |b| {
+        b.iter_batched(
+            || ruse_tui::lsp_dispatch_diagnostics(many_long_msg.clone(), &long).expect("a publish"),
+            ruse_tui::lsp_convert_diagnostics,
             BatchSize::LargeInput,
         )
     });
