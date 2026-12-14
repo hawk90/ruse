@@ -265,6 +265,37 @@ pub fn span(old: &[u8], new: &[u8]) -> Option<Span> {
     ))
 }
 
+/// The span between two texts: their common prefix and suffix, in bytes, widened only to the unit
+/// boundaries of both texts' lossy decoding (a character the change replaced is inside it whole, never
+/// cut, even where the old and new characters share their leading bytes); `None` when they are equal.
+/// Reads at most the shorter text's length (`O(min(old, new))`, compared in 4 KiB slices), plus a few
+/// bytes at each end (a unit is at most 4): unlike [`span`], no scan of the lines it touches. For a
+/// caller that maps byte positions through the change (a diagnostics carry, #2355), which needs its
+/// positions on character boundaries but not the line rules a ranged `didChange` keeps.
+pub fn raw_span(old: &[u8], new: &[u8]) -> Option<Span> {
+    let p = common_prefix(old, new);
+    if p == old.len() && p == new.len() {
+        return None;
+    }
+    let room = old.len().min(new.len()) - p;
+    let s = common_suffix(&old[old.len() - room..], &new[new.len() - room..]);
+    let mut span = Span {
+        a: p,
+        old_end: old.len() - s,
+        new_end: new.len() - s,
+    };
+    while span.a > 0 && !(boundary(old, span.a) && boundary(new, span.a)) {
+        span.a -= 1;
+    }
+    // The suffix after the ends is shared: they move right together.
+    while span.old_end < old.len() && !(boundary(old, span.old_end) && boundary(new, span.new_end))
+    {
+        span.old_end += 1;
+        span.new_end += 1;
+    }
+    Some(span)
+}
+
 /// The common prefix's length: 4 KiB slices compared first, then bytes.
 fn common_prefix(a: &[u8], b: &[u8]) -> usize {
     let n = a.len().min(b.len());

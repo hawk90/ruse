@@ -8,35 +8,47 @@
 //!
 //! **Freshness (D-080).** Diagnostics are `Exact` at ingest: a conversion is stored only while its document
 //! is still at the revision it was mapped against (`Current`). One whose document moved on (`Behind`) is
-//! not stored; the same diagnostics are mapped again against the text as it now stands, on the pool, from
-//! the LSP ranges the conversion kept. They are not dropped: before this change a publish was mapped against
-//! the text of the pass that took it, and a server need not publish again after the edit (one that checks on
-//! save only), so dropping would lose the server's latest word until its next publish. One whose buffer was
-//! wiped (`Gone`) is dropped, and its pool task is cancelled with the buffer.
+//! not stored; the same diagnostics are carried, on the pool, through the edits made since to the text as
+//! it now stands (#2355, [`Converted::carry`]), as their anchors carry a stored set through later edits:
+//! the publish is read against the text it was taken at, and a line typed above while it was converted
+//! moves it with its text, as nvim's extmarks follow the edits after its handler ran
+//! (`diagnostic_lsp_to_vim`). The edit is read from the two texts (their common prefix and suffix, as the
+//! ranged `didChange` is): a diagnostic inside it, between two edits far apart, is mapped again from its
+//! published range, as every `Behind` set was before #2355. They are not dropped: a server need not
+//! publish again after the edit (one that checks on save only), so dropping would lose the server's
+//! latest word until its next publish. One whose buffer was wiped (`Gone`) is dropped, and its pool task
+//! is cancelled with the buffer.
 //!
-//! **Progress (#2253).** A publish goes back to the pool once. A remap that comes back `Behind` too (the
-//! edits outpace the worker: a paste, key repeat, a macro) is mapped again on the loop against the text as
-//! it now stands and stored at once, so a publish is stored by the second drain of its conversions. Only
-//! the remap runs on the loop, never the JSON decode the pool is there for (#2246), and only within
-//! [`LOOP_REMAP_BYTES`] of [`Converted::remap_cost`] per drain, shared by every buffer in it: about 1 ms
-//! (the `lsp_dispatch` bench's `remap/*` cases; 10,000 diagnostics on 40-byte lines cost ~0.94 MiB and
-//! read 0.61 ms). A set over what is left goes back to the pool: a pathological one (many diagnostics on
-//! very long lines) still waits for input to pause, as every set did before.
-//!
-//! The text a set is read against differs from nvim's. nvim maps a publish against the text when its
-//! handler runs (`diagnostic_lsp_to_vim`) and its extmarks follow the edits after; ruse maps it against
-//! the text after the edits made while it was converted. The two agree for edits that end before the
-//! publish is read (a macro, typeahead); for a line typed above while the conversion runs, ruse's set sits
-//! one line off until the next publish (from #2246; recorded in `docs/design/lsp.md`).
+//! **Progress (#2253).** A publish goes back to the pool once. A carry that comes back `Behind` too (the
+//! edits outpace the worker: a paste, key repeat, a macro) is carried on the loop to the text as it now
+//! stands and stored at once, so a publish is stored by the second drain of its conversions. Only the
+//! carry runs on the loop, never the JSON decode the pool is there for (#2246), and only within
+//! [`LOOP_REMAP_BYTES`] per drain, shared by every buffer in it ([`Converted::carry_within`]: the diff at
+//! [`lsp::protocol::DIFF_BYTES_PER_COST`], and [`Converted::remap_cost`] for what it maps again): about
+//! 0.6 ms (the `lsp_dispatch` bench's `remap/*` and `carry/*` cases; 10,000 diagnostics on 40-byte lines
+//! carried past a line typed above them read 53 us). A carry over the budget (a longer text past ~8 MiB,
+//! whose diff charge alone is over it) is mapped again from its published ranges instead, within what is
+//! left, as before #2355: a set is not held back for being in a large file. A set over that too goes back
+//! to the pool: a pathological one (many diagnostics on very long lines) still waits for input to pause,
+//! as every set did before #2253.
 //!
 //! **Order.** Each publish taken for a buffer gets the next number; only the newest number of a buffer is
-//! ever stored, so an older publish finishing late (a remap, an inline fallback) never overwrites a newer
+//! ever stored, so an older publish finishing late (a carry, a held conversion) never overwrites a newer
 //! one. A newer publish cancels the older one's job, which the worker then skips.
 //!
-//! **Fallback.** A job the pool refuses (its queue is full, no worker could start) runs inline at once,
-//! as the journal hash does. A job that comes back empty because it never ran (its worker died on an
-//! earlier job) is converted inline from the input it left; a job that panicked took its input with it,
-//! and is not retried on the loop, where it would panic again (STAB-6).
+//! **Fallback (#2357).** The loop never decodes a publish, and carries one only within the drain's
+//! budget. A conversion the pool refuses (its queue is full, no worker could start) is held, one per
+//! buffer, and handed to the pool again at the next drain (a carry is finished on the loop then, within
+//! the budget). A job that comes back empty because it never ran (its worker died on an earlier job) goes
+//! back to the pool with the input it left, where the next job starts a new worker; a carry is finished
+//! on the loop within the budget. A job that panicked took its input with it, and is not retried, where it
+//! would panic again (STAB-6).
+//!
+//! **Freeing.** What the fallbacks let go (the messages a refused job was to free, a held conversion a
+//! newer publish replaces, a result superseded or for a wiped buffer) goes to a bin the next job frees on
+//! the worker; a drain that submits nothing else submits a job of its own for it. While the pool takes no
+//! job the bin holds at most [`BIN_CAP`] items, past which it is freed on the loop. A pool that cannot
+//! start a worker at all shows no new diagnostics until it can: every publish is held.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -50,25 +62,26 @@ use crate::sched::{Completion, Output, Scheduler, TaskId, TaskKind};
 /// The consumer's name in the freshness counters and the log.
 const CONSUMER: &str = "lsp.diagnostics";
 
-/// How much remapping one drain may do on the loop, in [`Converted::remap_cost`] bytes (#2253): ~1 ms by
-/// the `lsp_dispatch` bench (~0.91 ns per line byte, 2026-12-13 at load average 27-42; PROVISIONAL, #2346),
-/// within RFC-0038's ~2 ms per slice. The estimate charges a position's line, not the decode up to its
-/// character, so positions at line ends cost up to ~1.35 times it: ~1.4 ms at worst. The rest of the
-/// stored set (anchoring) is not measured.
+/// How much remapping one drain may do on the loop, in [`Converted::remap_cost`] bytes (#2253): ~0.6 ms
+/// by the `lsp_dispatch` bench (~0.59 ns per line byte since the sorted walk, #2354; 2026-12-14 at load
+/// average 25-37; PROVISIONAL, #2346), within RFC-0038's ~2 ms per slice. The estimate charges each line a
+/// position is on whole, and the walk decodes a line at most to its end, so it is an upper bound. The
+/// rest of the stored set (anchoring) is not measured.
 const LOOP_REMAP_BYTES: usize = 1 << 20;
 
-/// What a conversion job starts from: a publish's raw params, or a conversion to map again.
+/// What a conversion job starts from: a publish's raw params, or a conversion mapped against an earlier
+/// text of the buffer, to carry to the job's (#2355).
 pub(super) enum DiagInput {
     Raw(lsp::Opaque),
-    Mapped(Converted),
+    Carry(Converted, DocumentSnapshot),
 }
 
 impl DiagInput {
     fn convert(self, snap: &DocumentSnapshot) -> Option<Converted> {
         match self {
             DiagInput::Raw(params) => Converted::from_value(params, snap),
-            DiagInput::Mapped(mut c) => {
-                c.remap(snap);
+            DiagInput::Carry(mut c, from) => {
+                c.carry(&from, snap);
                 Some(c)
             }
         }
@@ -83,33 +96,82 @@ fn take(slot: &Slot) -> Option<DiagInput> {
     slot.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
+/// Something the loop lets go that may be large (a publish's params, a converted set, an old text): freed
+/// on the worker by the next job, not on the loop.
+type Garbage = Box<dyn Send>;
+
+/// What a job is to free, shared with the loop as its input is: a job the pool refuses, or that never ran,
+/// gives it back to the loop's bin.
+type Freed = Arc<Mutex<Vec<Garbage>>>;
+
+fn take_freed(freed: &Freed) -> Vec<Garbage> {
+    std::mem::take(&mut *freed.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// The most the bin holds while the pool takes no job (a full queue, no worker): past it, what it holds is
+/// freed on the loop, so a pool that is gone for good cannot grow it without bound. It counts items, and an
+/// item can be a multi-MiB publish or a whole held text, so it bounds memory only loosely: kept small.
+const BIN_CAP: usize = 16;
+
 /// A conversion in flight on the pool.
 pub(super) struct DiagJob {
     doc: DocumentId,
-    /// The revision of `doc` it maps against.
+    /// The text of `doc` it maps against, at revision `base`.
+    snap: DocumentSnapshot,
     base: Revision,
     /// The publish's number (its arrival order); `None` for a job that only frees the messages a pass let
     /// go (publishes for other files, and older ones of the same buffer).
     number: Option<u64>,
-    /// A remap of a conversion that came back `Behind`: if it does too, it is mapped on the loop (#2253).
-    remap: bool,
+    /// A carry of a conversion that came back `Behind`: if it does too, it is carried on the loop (#2253).
+    carry: bool,
     input: Slot,
+    freed: Freed,
 }
 
-/// The coordinator's diagnostics conversions: the jobs in flight by pool task, and per buffer the number of
-/// the newest publish taken in and not yet stored.
+/// A conversion the pool refused (its queue was full, no worker could start), held for the next drain
+/// (#2357): publish `number`'s input, to map against `snap`.
+struct Deferred {
+    number: u64,
+    snap: DocumentSnapshot,
+    input: DiagInput,
+}
+
+/// The coordinator's diagnostics conversions: the jobs in flight by pool task, the conversions the pool
+/// refused (at most one per buffer, its newest), and per buffer the number of the newest publish taken in
+/// and not yet stored.
 #[derive(Default)]
 pub(super) struct DiagJobs {
     jobs: HashMap<TaskId, DiagJob>,
+    deferred: HashMap<DocumentId, Deferred>,
     latest: HashMap<DocumentId, u64>,
     next: u64,
+    /// What the fallbacks let go, for the next job to free on the worker (#2357).
+    bin: Vec<Garbage>,
 }
 
 impl DiagJobs {
-    /// Buffer `id` was wiped: forget its jobs (the scheduler cancelled their tasks) and its newest number.
+    /// Buffer `id` was wiped: forget its jobs (the scheduler cancelled their tasks), the one the pool
+    /// refused and its newest number.
     pub(super) fn forget(&mut self, id: DocumentId) {
         self.jobs.retain(|_, j| j.doc != id);
+        if let Some(held) = self.deferred.remove(&id) {
+            self.bin(held.input);
+        }
         self.latest.remove(&id);
+    }
+
+    /// Hold `g` for the next job to free on the worker (#2357); past [`BIN_CAP`], free what is held here.
+    fn bin(&mut self, g: impl Send + 'static) {
+        self.bin.push(Box::new(g));
+        if self.bin.len() > BIN_CAP {
+            self.bin.clear();
+        }
+    }
+
+    /// What the bin holds (tests).
+    #[cfg(test)]
+    pub(super) fn binned(&self) -> usize {
+        self.bin.len()
     }
 
     /// Every buffer named here (the lifecycle walker).
@@ -117,6 +179,7 @@ impl DiagJobs {
         self.jobs
             .values()
             .map(|j| j.doc)
+            .chain(self.deferred.keys().copied())
             .chain(self.latest.keys().copied())
     }
 
@@ -125,6 +188,20 @@ impl DiagJobs {
     pub(super) fn in_flight(&self) -> usize {
         self.jobs.len()
     }
+
+    /// How many conversions the pool refused wait for the next drain (tests).
+    #[cfg(test)]
+    pub(super) fn deferred(&self) -> usize {
+        self.deferred.len()
+    }
+}
+
+/// A pass's messages to free, as garbage for a job.
+fn garbage(messages: Vec<lsp::Opaque>) -> Vec<Garbage> {
+    messages
+        .into_iter()
+        .map(|m| Box::new(m) as Garbage)
+        .collect()
 }
 
 impl LspCoordinator {
@@ -167,33 +244,34 @@ impl LspCoordinator {
             let number = self.diag_jobs.next;
             self.diag_jobs.latest.insert(id, number);
             let freed = if first {
-                std::mem::take(&mut discard)
+                garbage(std::mem::take(&mut discard))
             } else {
                 Vec::new()
             };
             first = false;
             let input = Some(DiagInput::Raw(params));
-            self.submit_diag(ws, snap, Some(number), input, freed, sched);
+            self.submit_diag(snap, Some(number), input, freed, sched);
         }
         if !discard.is_empty() {
             let snap = ws.focused().doc.snapshot();
-            self.submit_diag(ws, snap, None, None, discard, sched);
+            self.submit_diag(snap, None, None, garbage(discard), sched);
         }
     }
 
-    /// Submit one conversion of `input` against `snap` (publish `number`), carrying `discard` for the worker
-    /// to free. A job the pool refuses runs here at once.
+    /// Submit one conversion of `input` against `snap` (publish `number`), carrying `discard` and what the
+    /// bin holds for the worker to free. A conversion the pool refuses is held for the next drain, never
+    /// run here, and what it was to free goes back to the bin (#2357).
     fn submit_diag(
         &mut self,
-        ws: &mut Workspace,
         snap: DocumentSnapshot,
         number: Option<u64>,
         input: Option<DiagInput>,
-        discard: Vec<lsp::Opaque>,
+        mut discard: Vec<Garbage>,
         sched: &mut Scheduler,
     ) {
+        discard.append(&mut self.diag_jobs.bin);
         let (doc, base) = (snap.id(), snap.revision());
-        let remap = matches!(input, Some(DiagInput::Mapped(_)));
+        let carry = matches!(input, Some(DiagInput::Carry(..)));
         if number.is_some() {
             // A newer publish for `doc`: the older conversions still queued are not wanted.
             for (task, job) in &self.diag_jobs.jobs {
@@ -203,11 +281,12 @@ impl LspCoordinator {
             }
         }
         let slot: Slot = Arc::new(Mutex::new(input));
-        let here = snap.clone();
+        let freed: Freed = Arc::new(Mutex::new(discard));
         let work = {
-            let slot = Arc::clone(&slot);
+            let (slot, freed) = (Arc::clone(&slot), Arc::clone(&freed));
+            let snap = snap.clone();
             Box::new(move || {
-                drop(discard);
+                drop(take_freed(&freed));
                 Output::Diagnostics(take(&slot).and_then(|i| i.convert(&snap)))
             })
         };
@@ -215,29 +294,44 @@ impl LspCoordinator {
             Some(task) => {
                 let job = DiagJob {
                     doc,
+                    snap,
                     base,
                     number,
-                    remap,
+                    carry,
                     input: slot,
+                    freed,
                 };
                 self.diag_jobs.jobs.insert(task, job);
             }
-            // Refused: convert inline against the same text, the document's current one (every caller
-            // passes the snapshot of the text as it is now).
+            // Refused: held for the next drain (`retry_deferred`). Converting here would decode the
+            // publish, or carry it however large its text, on the loop (#2357).
             None => {
+                self.diag_jobs.bin.append(&mut take_freed(&freed));
                 if let (Some(number), Some(input)) = (number, take(&slot)) {
-                    let conv = input.convert(&here);
-                    self.store(ws, doc, number, conv, Freshness::Current);
+                    let held = Deferred {
+                        number,
+                        snap,
+                        input,
+                    };
+                    if let Some(old) = self.diag_jobs.deferred.insert(doc, held) {
+                        self.diag_jobs.bin(old.input);
+                    }
+                } else if let Some(input) = take(&slot) {
+                    self.diag_jobs.bin(input);
+                }
+                if self.diag_jobs.bin.len() > BIN_CAP {
+                    self.diag_jobs.bin.clear();
                 }
             }
         }
     }
 
-    /// Apply the pool's diagnostics results, drained in `seq` order (#2246): a conversion of the newest
-    /// publish of its buffer is stored while the buffer is still at the text it was mapped against, mapped
-    /// again against the current text when the buffer moved on (on the pool once, then here within the
-    /// drain's budget: #2253), and dropped when the buffer is gone or a newer publish came. A result that
-    /// is not one of these conversions is logged as stale.
+    /// Apply the pool's diagnostics results, drained in `seq` order (#2246), after handing the
+    /// conversions it refused to it again (#2357): a conversion of the newest publish of its buffer is
+    /// stored while the buffer is still at the text it was mapped against, carried to the current text
+    /// when the buffer moved on (#2355; on the pool once, then here within the drain's budget: #2253), and
+    /// dropped when the buffer is gone or a newer publish came. A result that is not one of these
+    /// conversions is logged as stale.
     pub(crate) fn apply_diagnostics(
         &mut self,
         done: Vec<Completion>,
@@ -247,7 +341,8 @@ impl LspCoordinator {
         self.apply_diagnostics_within(done, ws, sched, LOOP_REMAP_BYTES);
     }
 
-    /// [`LspCoordinator::apply_diagnostics`] with `budget` bytes of loop remapping for the drain.
+    /// [`LspCoordinator::apply_diagnostics`] with `budget` bytes of loop carrying and remapping for the
+    /// drain.
     fn apply_diagnostics_within(
         &mut self,
         done: Vec<Completion>,
@@ -255,11 +350,20 @@ impl LspCoordinator {
         sched: &mut Scheduler,
         mut budget: usize,
     ) {
+        self.retry_deferred(ws, sched, &mut budget);
         for c in done {
             let Some(job) = self.diag_jobs.jobs.remove(&c.task) else {
                 crate::log::sched_completion_stale("superseded");
+                if let Some(output) = c.output {
+                    self.diag_jobs.bin(output);
+                }
                 continue;
             };
+            if c.output.is_none() {
+                // It never ran: what it was to free is still here.
+                let mut freed = take_freed(&job.freed);
+                self.diag_jobs.bin.append(&mut freed);
+            }
             let Some(number) = job.number else {
                 continue; // it only freed messages
             };
@@ -267,16 +371,35 @@ impl LspCoordinator {
             let freshness = stamp.freshness(&*ws);
             if self.diag_jobs.latest.get(&job.doc) != Some(&number) {
                 self.diag_dropped(freshness, "superseded");
+                if let Some(output) = c.output {
+                    self.diag_jobs.bin(output);
+                }
+                if let Some(input) = take(&job.input) {
+                    self.diag_jobs.bin(input);
+                }
                 continue;
             }
             let (conv, freshness) = match c.output {
                 Some(Output::Diagnostics(conv)) => (conv, freshness),
                 Some(Output::JournalHash(_)) => continue,
-                // The job never ran (its worker died before it): convert what it left, against the text
-                // as it is now. One that ran and panicked left nothing (STAB-6: not retried here).
+                // The job never ran (its worker died before it, #2357): its input goes back to the pool
+                // (the next job starts a new worker), never decoded here; a carry is finished here within
+                // the drain's budget. One that ran and panicked left nothing (STAB-6: not retried).
                 None => match (take(&job.input), ws.document(job.doc)) {
-                    (Some(input), Some(d)) => (input.convert(&d.snapshot()), Freshness::Current),
-                    _ => {
+                    (Some(DiagInput::Raw(params)), Some(_)) => {
+                        let input = Some(DiagInput::Raw(params));
+                        self.submit_diag(job.snap, Some(number), input, Vec::new(), sched);
+                        continue;
+                    }
+                    (Some(DiagInput::Carry(conv, from)), Some(d)) => {
+                        let now = d.snapshot();
+                        self.carry_here(ws, number, conv, from, now, &mut budget, sched);
+                        continue;
+                    }
+                    (input, _) => {
+                        if let Some(input) = input {
+                            self.diag_jobs.bin(input);
+                        }
                         self.diag_jobs.latest.remove(&job.doc);
                         self.diag_dropped(freshness, "lost");
                         continue;
@@ -288,28 +411,99 @@ impl LspCoordinator {
                 Freshness::Behind => {
                     self.diag_dropped(freshness, "behind");
                     match (conv, ws.document(job.doc)) {
-                        (Some(mut conv), Some(d)) => {
-                            let snap = d.snapshot();
-                            let cost = conv.remap_cost(&snap);
-                            if job.remap && cost <= budget {
-                                // The remap fell behind too: map it here, against the text as it is
-                                // now, within the drain's budget (#2253).
-                                budget -= cost;
-                                conv.remap(&snap);
-                                self.store(ws, job.doc, number, Some(conv), Freshness::Current);
+                        (Some(conv), Some(d)) => {
+                            let now = d.snapshot();
+                            if job.carry {
+                                // The carry fell behind too: finish it here (#2253).
+                                self.carry_here(
+                                    ws,
+                                    number,
+                                    conv,
+                                    job.snap,
+                                    now,
+                                    &mut budget,
+                                    sched,
+                                );
                             } else {
-                                let input = Some(DiagInput::Mapped(conv));
-                                self.submit_diag(ws, snap, Some(number), input, Vec::new(), sched);
+                                let input = Some(DiagInput::Carry(conv, job.snap));
+                                self.submit_diag(now, Some(number), input, Vec::new(), sched);
                             }
                         }
-                        _ => {
+                        (conv, _) => {
+                            if let Some(conv) = conv {
+                                self.diag_jobs.bin(conv);
+                            }
                             self.diag_jobs.latest.remove(&job.doc);
                         }
                     }
                 }
                 Freshness::Gone => {
+                    if let Some(conv) = conv {
+                        self.diag_jobs.bin(conv);
+                    }
                     self.diag_jobs.latest.remove(&job.doc);
                     self.diag_dropped(freshness, "gone");
+                }
+            }
+        }
+        if !self.diag_jobs.bin.is_empty() {
+            // Nothing else was submitted to take it: a job of its own frees it.
+            let snap = ws.focused().doc.snapshot();
+            self.submit_diag(snap, None, None, Vec::new(), sched);
+        }
+    }
+
+    /// Carry publish `number`'s set, mapped against `from`, to `now` (its buffer's text as it is) on the
+    /// loop, within `budget`, and store it. A text too large to diff within it is mapped again by its
+    /// published positions, as before #2355, rather than held back; a set over that too goes to the pool.
+    #[allow(clippy::too_many_arguments)]
+    fn carry_here(
+        &mut self,
+        ws: &mut Workspace,
+        number: u64,
+        mut conv: Converted,
+        from: DocumentSnapshot,
+        now: DocumentSnapshot,
+        budget: &mut usize,
+        sched: &mut Scheduler,
+    ) {
+        let doc = now.id();
+        if conv.carry_within(&from, &now, budget) {
+            self.store(ws, doc, number, Some(conv), Freshness::Current);
+        } else if conv.remap_cost(&now) <= *budget {
+            *budget -= conv.remap_cost(&now);
+            conv.remap(&now);
+            self.store(ws, doc, number, Some(conv), Freshness::Current);
+        } else {
+            let input = Some(DiagInput::Carry(conv, from));
+            self.submit_diag(now, Some(number), input, Vec::new(), sched);
+        }
+    }
+
+    /// Hand the conversions the pool refused to it again (#2357), each buffer's newest publish only: raw
+    /// params against the text they were read at, a carry finished here within `budget` as a carry that
+    /// fell behind twice is. One refused again waits for the next drain.
+    fn retry_deferred(&mut self, ws: &mut Workspace, sched: &mut Scheduler, budget: &mut usize) {
+        if self.diag_jobs.deferred.is_empty() {
+            return;
+        }
+        for (doc, held) in std::mem::take(&mut self.diag_jobs.deferred) {
+            if self.diag_jobs.latest.get(&doc) != Some(&held.number) {
+                self.diag_jobs.bin(held.input); // a newer publish came
+                continue;
+            }
+            let Some(now) = ws.document(doc).map(ruse_core::Document::snapshot) else {
+                self.diag_jobs.bin(held.input);
+                self.diag_jobs.latest.remove(&doc);
+                continue;
+            };
+            match held.input {
+                DiagInput::Raw(params) => {
+                    let input = Some(DiagInput::Raw(params));
+                    self.submit_diag(held.snap, Some(held.number), input, Vec::new(), sched);
+                }
+                DiagInput::Carry(conv, from) => {
+                    self.carry_here(ws, held.number, conv, from, now, budget, sched);
                 }
             }
         }
@@ -470,10 +664,11 @@ mod tests {
     }
 
     /// D-080: an edit while the publish was converted makes the result `Behind`; it is not stored, and
-    /// the same diagnostics are mapped again against the text as it now stands (as a publish taken after
-    /// the edit was before #2246), not lost.
+    /// the same diagnostics are carried through the edit to the text as it now stands (#2355), not lost:
+    /// a line typed above moves the set with the text the server meant, as nvim's extmarks follow the
+    /// edits made after its handler read the publish.
     #[test]
-    fn an_edit_during_the_conversion_maps_it_again() {
+    fn an_edit_during_the_conversion_carries_the_set_through_it() {
         let (mut ws, mut c, mut s) = setup();
         pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "b")])]);
         let edit = [(BytePos(0), BytePos(0), "// x\n".to_string())];
@@ -485,17 +680,54 @@ mod tests {
             "the stale conversion is not stored"
         );
         assert_eq!(c.counts(CONSUMER).stale_dropped, 1);
-        // The remap is a job of its own, against the current text, where line 1 is "aa".
+        // The carry is a job of its own, to the current text, where "bb" is line 2 (before #2355 the
+        // set was mapped again by line, onto "aa": diag(5)).
         assert_eq!(c.diag_jobs.in_flight(), 1);
         c.settle_diagnostics(&mut ws, &mut s);
-        assert_eq!(stored(&c, &ws), [diag(5, "b")]);
+        assert_eq!(ws.focused().doc.bytes(), b"// x\naa\nbb\ncc\n");
+        assert_eq!(stored(&c, &ws), [diag(8, "b")]);
         assert_eq!(c.counts(CONSUMER).current, 1);
     }
 
-    /// #2253: edits that outpace the remap do not hold the set back. An edit lands while every
-    /// conversion of the publish is on the pool, so each comes back `Behind`; the first is mapped again on
-    /// the pool, and the remap that comes back `Behind` too is mapped against the current text on the loop
-    /// and stored, so the set is stored within two drains, read against the text as it then stands.
+    /// #2355: the carry reads the edit made during the conversion from the two texts, one span. A
+    /// diagnostic outside it is carried as its anchors would be (text typed at its start goes before
+    /// it); one inside it, between two edits far apart, is mapped again from its published range (the
+    /// fallback, a line off here as every set was before #2355); one whose text was replaced is dropped.
+    #[test]
+    fn a_carry_follows_the_edit_and_falls_back_inside_it() {
+        let (_, mut c, mut s) = setup();
+        let mut ws = Workspace::new(&b"aa\nbb\ncc\ndd\n"[..]);
+        let publishes = vec![publish(&[(0, "a"), (2, "c"), (3, "d")])];
+        pass(&mut c, &mut ws, &mut s, publishes);
+        // A line typed above "bb", and "X" at the start of "dd": the span is "bb\ncc\n".
+        let edits = [
+            (BytePos(3), BytePos(3), "//\n".to_string()),
+            (BytePos(9), BytePos(9), "X".to_string()),
+        ];
+        assert!(ws.apply_edits(&edits, TransactionOrigin::UserInput));
+        c.settle_diagnostics(&mut ws, &mut s);
+        assert_eq!(ws.focused().doc.bytes(), b"aa\n//\nbb\ncc\nXdd\n");
+        let c_fallback = (6, 8, "c".to_string()); // line 2 of the new text, "bb"
+        assert_eq!(stored(&c, &ws), [diag(0, "a"), c_fallback, diag(13, "d")]);
+
+        // "bb" replaced while the publish naming it is converted: it goes; "cc" is carried.
+        let (mut ws, mut c, mut s) = setup();
+        pass(
+            &mut c,
+            &mut ws,
+            &mut s,
+            vec![publish(&[(1, "b"), (2, "c")])],
+        );
+        let edit = [(BytePos(3), BytePos(5), "zz".to_string())];
+        assert!(ws.apply_edits(&edit, TransactionOrigin::UserInput));
+        c.settle_diagnostics(&mut ws, &mut s);
+        assert_eq!(stored(&c, &ws), [diag(6, "c")]);
+    }
+
+    /// #2253: edits that outpace the carry do not hold the set back. An edit lands while every
+    /// conversion of the publish is on the pool, so each comes back `Behind`; the first is carried on the
+    /// pool, and the carry that comes back `Behind` too is carried to the current text on the loop and
+    /// stored, so the set is stored within two drains, still on the text the server meant (#2355).
     #[test]
     fn edits_that_outpace_the_remap_do_not_hold_the_set_back() {
         let (mut ws, mut c, mut s) = setup();
@@ -510,21 +742,43 @@ mod tests {
             drains += 1;
         }
         assert_eq!(drains, 2);
-        // Read against the text as it stands after the second edit: line 1 is the second "//".
+        // Carried through both edits: still on "bb" (before #2355, on line 1 of the current text: the
+        // second "//").
         assert_eq!(ws.focused().doc.bytes(), b"//\n//\naa\nbb\ncc\n");
-        assert_eq!(stored(&c, &ws), [diag(3, "b")]);
+        assert_eq!(stored(&c, &ws), [diag(9, "b")]);
         assert_eq!(c.diag_jobs.in_flight(), 0, "nothing left on the pool");
         assert_eq!(c.counts(CONSUMER).stale_dropped, 2);
         assert_eq!(c.counts(CONSUMER).current, 1);
-        // The next publish starts with a fresh bound: its first `Behind` goes back to the pool.
-        pass(&mut c, &mut ws, &mut s, vec![publish(&[(2, "c")])]);
+        // The next publish starts with a fresh bound: its first `Behind` goes back to the pool. Its line 2
+        // is "aa", read before the edit.
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(2, "a")])]);
         type_at(&mut c, &mut ws, 0, "//\n");
         let done = s.wait(oldest(&s));
         c.apply_diagnostics(done, &mut ws, &mut s);
-        assert_eq!(stored(&c, &ws), [diag(6, "b")], "the old set stays");
-        assert_eq!(c.diag_jobs.in_flight(), 1, "mapped again on the pool");
+        assert_eq!(stored(&c, &ws), [diag(12, "b")], "the old set stays");
+        assert_eq!(c.diag_jobs.in_flight(), 1, "carried on the pool");
         c.settle_diagnostics(&mut ws, &mut s);
-        assert_eq!(stored(&c, &ws), [diag(6, "c")]);
+        assert_eq!(stored(&c, &ws), [diag(9, "a")]);
+    }
+
+    /// #2355: a carry that falls behind twice and whose text is too large to diff within the drain's
+    /// budget is mapped again by its published positions on the loop, as before #2355, not held back.
+    #[test]
+    fn a_carry_too_large_for_the_loop_is_mapped_again_there() {
+        let (_, mut c, mut s) = setup();
+        let mut ws = Workspace::new("aa\n".repeat(200).as_bytes());
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "a")])]);
+        type_at(&mut c, &mut ws, 0, "//\n");
+        let done = s.wait(oldest(&s));
+        c.apply_diagnostics(done, &mut ws, &mut s);
+        assert_eq!(c.diag_jobs.in_flight(), 1, "carried on the pool");
+        type_at(&mut c, &mut ws, 0, "//\n");
+        let done = s.wait(oldest(&s));
+        // The diff of the 603-byte text costs 75; the remap of one 3-byte line, two positions: 19.
+        c.apply_diagnostics_within(done, &mut ws, &mut s, 50);
+        assert_eq!(c.diag_jobs.in_flight(), 0, "stored on the loop");
+        // Line 1 of the current text: the second "//" (carried, it would be at 9).
+        assert_eq!(stored(&c, &ws), [diag(3, "a")]);
     }
 
     /// #2253, INV-ASYNC-ORDER: publish N's remap, in flight when publish N+1 comes, is dropped as
@@ -549,8 +803,9 @@ mod tests {
         );
         assert_eq!(c.counts(CONSUMER).current, 0);
         c.settle_diagnostics(&mut ws, &mut s);
+        // N+1 named line 2 of the text it was read at, "bb".
         assert_eq!(ws.focused().doc.bytes(), b"//\n//\naa\nbb\ncc\n");
-        assert_eq!(stored(&c, &ws), [diag(6, "new")]);
+        assert_eq!(stored(&c, &ws), [diag(9, "new")]);
         assert_eq!(c.counts(CONSUMER).current, 1, "only N+1 is stored");
         assert_eq!(c.diag_jobs.in_flight(), 0);
     }
@@ -591,15 +846,17 @@ mod tests {
         drain_all(&mut c, &mut ws, &mut s, LOOP_REMAP_BYTES);
         assert_eq!(c.diag_jobs.in_flight(), 2, "both mapped again on the pool");
         type_both(&mut ws);
-        // Each set's remap costs its two 3-byte lines and two positions: 22; the budget holds one.
-        let cost = 2 * 3 + 2 * crate::lsp::protocol::POSITION_COST;
+        // Each set's carry costs the diff of its longer text (15 and 12 bytes: 1 by
+        // `DIFF_BYTES_PER_COST`) and its one diagnostic: 9; the budget holds one.
+        let cost = 1 + crate::lsp::protocol::POSITION_COST;
         drain_all(&mut c, &mut ws, &mut s, cost + cost / 2);
         let held = [a, b].iter().filter(|&&id| of(&c, id).is_empty()).count();
         assert_eq!(held, 1, "one stored on the loop, the other over the budget");
         assert_eq!(c.diag_jobs.in_flight(), 1, "back on the pool");
         c.settle_diagnostics(&mut ws, &mut s);
-        assert_eq!(of(&c, a), [diag(3, "a")]);
-        assert_eq!(of(&c, b), [diag(3, "b")]);
+        // Each named its buffer's line 1 ("bb", "yy"), now below two typed lines.
+        assert_eq!(of(&c, a), [diag(9, "a")]);
+        assert_eq!(of(&c, b), [diag(9, "b")]);
         assert_eq!(c.diag_jobs.in_flight(), 0);
     }
 
@@ -625,6 +882,10 @@ mod tests {
             1,
             "the earlier one is dropped"
         );
+        // ...and freed on the worker, by a job of its own (#2357), not on the loop.
+        assert_eq!(c.diag_jobs.binned(), 0);
+        assert_eq!(c.diag_jobs.in_flight(), 1, "the dropped set's free job");
+        c.settle_diagnostics(&mut ws, &mut s);
 
         // In one pass only the newest publish is converted; the older one is freed on the worker.
         let two = vec![publish(&[(0, "old")]), publish(&[(2, "new")])];
@@ -646,11 +907,8 @@ mod tests {
         assert_eq!(stored(&c, &ws), [diag(3, "newest")]);
     }
 
-    /// A job the pool refuses (its queue is full) is converted inline at once; a job that never ran
-    /// because its worker died on an earlier job is converted inline from the input it left.
-    #[test]
-    fn a_refused_or_orphaned_conversion_runs_inline() {
-        let (mut ws, mut c, mut s) = setup();
+    /// Fill the pool's queue behind a job the worker holds: the returned sender lets it go.
+    fn fill_queue(ws: &Workspace, s: &mut Scheduler) -> (std::sync::mpsc::Sender<()>, TaskId) {
         let (doc, rev) = (ws.focused_buffer(), ws.focused().doc.revision());
         let (open, started, block) = gated_started();
         let blocker = s.submit(TaskKind::JournalHash, doc, rev, block).unwrap();
@@ -660,26 +918,129 @@ mod tests {
             .submit(TaskKind::JournalHash, doc, rev, filler())
             .is_some()
         {}
-        pass(&mut c, &mut ws, &mut s, vec![publish(&[(2, "inline")])]);
-        assert_eq!(stored(&c, &ws), [diag(6, "inline")], "stored at once");
-        assert_eq!(c.diag_jobs.in_flight(), 0, "no job left behind");
+        (open, blocker)
+    }
+
+    /// Let the blocker go and take every result the queue held (none of them a conversion).
+    fn empty_queue(s: &mut Scheduler, open: &std::sync::mpsc::Sender<()>, blocker: TaskId) {
         open.send(()).unwrap();
         let queued = s.tasks().running().count();
         let mut done = s.wait(blocker).len();
         while done < queued {
-            std::thread::sleep(std::time::Duration::from_millis(2));
-            done += s.completions().len();
+            let last = s.tasks().running().map(|t| t.id).last().expect("a task");
+            done += s.wait(last).len();
         }
+    }
 
-        // The worker dies on a job ahead of the conversion: it comes back empty and runs inline.
-        let (open, boom) = gated(true);
-        s.submit(TaskKind::JournalHash, doc, rev, boom).unwrap();
-        pass(&mut c, &mut ws, &mut s, vec![publish(&[(0, "orphan")])]);
-        open.send(()).unwrap();
+    /// #2357: a publish the pool refuses (its queue is full) is not decoded on the loop: it waits for the
+    /// next drain, which hands it to the pool again, against the text it was read at; an edit made
+    /// meanwhile is carried. A newer publish replaces it.
+    #[test]
+    fn a_refused_publish_waits_for_the_pool() {
+        let (mut ws, mut c, mut s) = setup();
+        let (open, blocker) = fill_queue(&ws, &mut s);
+        let two = vec![publish(&[(0, "older")]), publish(&[(2, "held")])];
+        pass(&mut c, &mut ws, &mut s, two);
+        assert!(stored(&c, &ws).is_empty(), "not converted on the loop");
+        assert_eq!((c.diag_jobs.in_flight(), c.diag_jobs.deferred()), (0, 1));
+        assert_eq!(
+            c.diag_jobs.binned(),
+            1,
+            "the older publish waits to be freed"
+        );
+        // A drain while the queue is still full: refused again, still held.
+        c.apply_diagnostics(Vec::new(), &mut ws, &mut s);
+        assert_eq!((c.diag_jobs.in_flight(), c.diag_jobs.deferred()), (0, 1));
+        type_at(&mut c, &mut ws, 0, "//\n");
+        empty_queue(&mut s, &open, blocker);
+        c.apply_diagnostics(Vec::new(), &mut ws, &mut s);
+        assert_eq!((c.diag_jobs.in_flight(), c.diag_jobs.deferred()), (1, 0));
+        assert_eq!(c.diag_jobs.binned(), 0, "freed by the conversion's job");
         c.settle_diagnostics(&mut ws, &mut s);
-        assert_eq!(stored(&c, &ws), [diag(0, "orphan")]);
-        assert_eq!(c.diag_jobs.in_flight(), 0);
-        assert_eq!(s.pool_stats().0, 1, "converted inline: no new worker");
+        assert_eq!(stored(&c, &ws), [diag(9, "held")], "\"cc\", carried");
+
+        // Refused, then a newer publish: only the newer one is converted.
+        let (open, blocker) = fill_queue(&ws, &mut s);
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(0, "old")])]);
+        empty_queue(&mut s, &open, blocker);
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "new")])]);
+        c.settle_diagnostics(&mut ws, &mut s);
+        assert_eq!(c.diag_jobs.deferred(), 0);
+        assert_eq!(stored(&c, &ws), [diag(3, "new")]);
+    }
+
+    /// #2357: a carry the pool refuses is finished on the next drain, on the loop within its budget.
+    #[test]
+    fn a_refused_carry_is_finished_on_the_next_drain() {
+        let (mut ws, mut c, mut s) = setup();
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "b")])]);
+        type_at(&mut c, &mut ws, 0, "//\n");
+        let done = s.wait(oldest(&s));
+        let (open, blocker) = fill_queue(&ws, &mut s);
+        c.apply_diagnostics(done, &mut ws, &mut s); // `Behind`: the carry is refused
+        assert_eq!((c.diag_jobs.in_flight(), c.diag_jobs.deferred()), (0, 1));
+        assert!(stored(&c, &ws).is_empty());
+        // Over the next drain's budget it goes to the pool, refused again while the queue is full.
+        c.apply_diagnostics_within(Vec::new(), &mut ws, &mut s, 0);
+        assert_eq!((c.diag_jobs.in_flight(), c.diag_jobs.deferred()), (0, 1));
+        c.apply_diagnostics(Vec::new(), &mut ws, &mut s);
+        assert_eq!(stored(&c, &ws), [diag(6, "b")], "carried on the loop");
+        assert_eq!(c.diag_jobs.deferred(), 0);
+        empty_queue(&mut s, &open, blocker);
+    }
+
+    /// #2357: a conversion that never ran because its worker died on an earlier job is not decoded on
+    /// the loop: its raw params go back to the pool (a new worker), against the text they were read at.
+    #[test]
+    fn an_orphaned_publish_goes_back_to_the_pool() {
+        let (mut ws, mut c, mut s) = setup();
+        let (doc, rev) = (ws.focused_buffer(), ws.focused().doc.revision());
+        let (open, boom) = gated(true);
+        let boom = s.submit(TaskKind::JournalHash, doc, rev, boom).unwrap();
+        pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "orphan")])]);
+        type_at(&mut c, &mut ws, 0, "//\n");
+        open.send(()).unwrap();
+        let done = s.wait(boom); // the worker died: the conversion comes back empty
+        assert_eq!(done.len(), 2);
+        c.apply_diagnostics(done, &mut ws, &mut s);
+        assert!(stored(&c, &ws).is_empty(), "not converted on the loop");
+        assert_eq!(c.diag_jobs.in_flight(), 1, "back on the pool");
+        assert_eq!(s.pool_stats().0, 2, "a new worker");
+        c.settle_diagnostics(&mut ws, &mut s);
+        assert_eq!(
+            stored(&c, &ws),
+            [diag(6, "orphan")],
+            "read at its text, carried"
+        );
+    }
+
+    /// #2357: a carry that never ran because its worker died is finished on the loop within the drain's
+    /// budget, or goes back to the pool when it is over it.
+    #[test]
+    fn an_orphaned_carry_is_finished_within_the_budget() {
+        for budget in [LOOP_REMAP_BYTES, 0] {
+            let (mut ws, mut c, mut s) = setup();
+            let (doc, rev) = (ws.focused_buffer(), ws.focused().doc.revision());
+            pass(&mut c, &mut ws, &mut s, vec![publish(&[(1, "b")])]);
+            type_at(&mut c, &mut ws, 0, "//\n");
+            let done = s.wait(oldest(&s));
+            let (open, boom) = gated(true);
+            let boom = s.submit(TaskKind::JournalHash, doc, rev, boom).unwrap();
+            c.apply_diagnostics(done, &mut ws, &mut s); // `Behind`: the carry queues behind `boom`
+            assert_eq!(c.diag_jobs.in_flight(), 1);
+            open.send(()).unwrap();
+            let done = s.wait(boom);
+            assert_eq!(done.len(), 2, "the carry comes back empty");
+            c.apply_diagnostics_within(done, &mut ws, &mut s, budget);
+            if budget == 0 {
+                assert!(stored(&c, &ws).is_empty(), "over the budget");
+                assert_eq!(c.diag_jobs.in_flight(), 1, "back on the pool");
+                c.settle_diagnostics(&mut ws, &mut s);
+            } else {
+                assert_eq!(c.diag_jobs.in_flight(), 0, "finished on the loop");
+            }
+            assert_eq!(stored(&c, &ws), [diag(6, "b")], "budget {budget}");
+        }
     }
 
     /// The anchors in the focused buffer's document (each stored diagnostic holds two).

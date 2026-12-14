@@ -412,7 +412,8 @@ pass. A `publishDiagnostics` is converted on the scheduler's worker pool (#2246,
 bound): the slice only matches its URI to a buffer and moves its params out; after the ingest the
 pass's newest publish for each buffer is mapped against that buffer's snapshot on the worker, and the loop
 stores the result when it drains the completion queue, only while the buffer is still at that revision
-(D-080 `Exact`; one that moved on is mapped again against the current text, a wiped buffer drops it), and
+(D-080 `Exact`; one that moved on is carried through the edits since to the current text, #2355, a wiped
+buffer drops it), and
 only if no newer publish for the buffer came meanwhile. A publish for a file that no buffer open to a server
 holds is freed on the worker too. The new set therefore paints on the worker's wake, one wake after the pass that read it (up to the
 33 ms tick on non-Unix targets and under `RUSE_SCHED=tick`), where the inline conversion painted it in the same
@@ -447,21 +448,64 @@ the completion re-request only for an `isIncomplete` list, and the other kinds' 
 `:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.
 
+**Carried through the edits made during the conversion (#2355).** A set that comes back behind was mapped
+against the text its publish was read at. It is carried to the current text through the edit between the
+two (`Converted::carry`), as its anchors carry a stored set through later edits: start `Bias::After`, end
+`Bias::Before`. The edit is read from the two texts, their common prefix and suffix (`sync::raw_span`),
+because the core keeps no list of the edits since a revision. The span is widened only to character
+boundaries of both texts (a few bytes at each end), so a replaced character is inside it whole even
+where the old and new characters share leading bytes (`é` to `è`), and no position lands inside a
+character. It is not widened to the line rules the ranged `didChange` keeps (`sync::span`, RFC-0044):
+those scan the lines the span touches.
+- A diagnostic outside that span is carried exactly: a line typed above moves it with its text.
+- One with an end strictly inside it (text between two edits far apart, or text a change replaced) is
+  mapped again from its published range against the current text, as every behind set was before #2355.
+- One whose non-empty range the change replaced whole is dropped, as the store drops one whose text is
+  deleted. A point is carried over the character the store anchors it over (`model::point_span`) and is
+  dropped when that character is deleted.
+
 **Progress (#2253).** A publish goes back to the pool once. When the edits outpace the worker (a paste,
-key repeat, a macro), that remap comes back behind too. It is then mapped against the current text on
-the loop and stored at once, so a publish is stored by the second drain of its conversions instead of
-being held back until input pauses. Only the remap runs on the loop, never the JSON decode, and only
+key repeat, a macro), that carry comes back behind too. It is then carried to the current text on the
+loop and stored at once, so a publish is stored by the second drain of its conversions instead of
+being held back until input pauses. Only the carry runs on the loop, never the JSON decode, and only
 within a budget per drain that every buffer in the drain shares: `LOOP_REMAP_BYTES` (1 MiB) of
-`Converted::remap_cost`. That cost is the bytes of each position's line plus 8 per position. The
-`lsp_dispatch` bench (2026-12-13, load average 27-42; PROVISIONAL, #2346) measures it:
-- `remap/16_diags_on_1mib_line`: 30.6 ms for 32 MiB of lines, ~0.91 ns per byte, so the budget is
-  about 1 ms, up to ~1.4 ms when positions sit at line ends (the cost charges a position's line, not the
-  decode up to its character);
-- `remap/100k_diags_on_short_lines`: 1.67 ms, ~8.4 ns per position;
-- `remap/10k_diags_on_10k_lines`: 0.61 ms, at a cost of ~0.94 MiB, within the budget.
+`Converted::remap_cost`. That cost is the bytes of each line a position is on, once, plus 8 per position.
+A set's positions are mapped in one walk (#2354): sorted by line and character, each line decoded once,
+from its start up to its last position, so the cost is an upper bound. The `lsp_dispatch` bench
+(2026-12-14, load average 25-37; PROVISIONAL, #2346) measures it:
+- `remap/16_diags_on_1mib_line`: 0.62 ms for one 1 MiB line, ~0.59 ns per byte, so the budget is
+  about 0.6 ms (before #2354 each position decoded its whole line: 33 ms, 32 MiB);
+- `remap/100k_diags_on_short_lines`: 1.09 ms, ~5 ns per position;
+- `remap/10k_diags_on_10k_lines`: 0.12 ms, at a cost of ~0.53 MiB, within the budget;
+- `convert/1k_diags_on_1mib_line` (on the pool): 1.02 ms, from 1.96 s before #2354.
+
+The carry charges its diff at one byte of `remap_cost` per 8 bytes of the longer text
+(`DIFF_BYTES_PER_COST`): the diff reads at most the shorter one, ~0.04 ns per byte
+(`carry/16_diags_on_16mib`: 0.65 ms), so the charge is about twice the cost. It also charges one position
+per diagnostic carried, and `remap_cost` for those it maps again. A point's span comes from the line
+index (`model::point_span`), so no line is scanned for it, here or when the store anchors it.
+`carry/10k_diags_on_10k_lines`, past a line typed above them, reads 53 us; `carry/16_diags_on_one_7mib_line`, a
+byte typed mid-line, reads 0.57 ms where the snapped span (`sync::span`) alone read 20.8 ms in the same
+run (load average ~210: the run's `remap/16_diags_on_1mib_line` read 4.15 ms, so the carry was charged
+~3.6 ms). A carry over the budget (a longer text past ~8 MiB, whose diff charge alone
+is over it) is mapped again from its published ranges instead, within what is left, as before #2355.
 
 A set over what is left of the budget goes back to the pool. A pathological set (many diagnostics on
 very long lines) therefore still waits for input to pause, as every set did before #2253.
+
+**The pool's fallbacks (#2357).** The loop never decodes a publish, and a carry runs on the loop only within
+the drain's budget, also when the pool fails:
+- **Refused** (its queue is full, no worker could start): the conversion is held, one per buffer (its
+  newest publish), and handed to the pool again at the next drain. Raw params go against the text they
+  were read at, and an edit made meanwhile is carried. A held carry is finished on the loop within the
+  budget, as a carry that fell behind twice is. A newer publish replaces what is held.
+- **Never ran** (its worker died on an earlier job, STAB-6): raw params go back to the pool, where the
+  next job starts a new worker. A carry is finished on the loop within the budget, or goes back to the pool.
+- A pool that cannot start a worker at all shows no new diagnostics until it can: every publish is held,
+  and a newer one only replaces it.
+- What a fallback lets go (the messages a refused job was to free, a held conversion a newer publish
+  replaces, a result superseded or for a wiped buffer) is handed to the next job to free on the worker.
+  A job that ran and panicked took its input with it and is not retried.
 
 **Stored diagnostics follow edits (#778, RFC-0039 slice 4).** A set is stored when it is `Current`. At that
 point each diagnostic gets two anchors in its document's anchor store (`lsp_coordinator/diag_store.rs`), as
@@ -520,11 +564,13 @@ Recorded deviations:
 - **The text a publish is read against.** nvim v0.13.0 converts a publish against the buffer's text
   when its handler runs (`diagnostic_lsp_to_vim`, `vim/lsp/diagnostic.lua`). Its extmarks then follow
   the later edits. It ignores the publish's `version` and advertises no `versionSupport`. ruse converts
-  on the pool and maps the set again against the text after the edits made during the conversion
-  (#2246, #2253). The two agree when the edits end before the publish is read (a macro, typeahead).
-  For a line typed above while the conversion runs, ruse's set sits a line off until the next publish.
-  ruse also shows the set one or two worker wakes after the publish is read, where nvim shows it on
-  arrival.
+  on the pool against the text the publish was read at and carries the set through the edits made
+  during the conversion (#2355). The two agree for edits at one place (a line typed above, a paste).
+  For edits far apart made during the conversion, a diagnostic between them is mapped again by its
+  published position against the text after them, and may sit a line off until the next publish
+  (ruse reads the edit from the two texts, one span; carrying each edit would need the core to keep
+  the edits since a revision). ruse also shows the set one or two worker wakes after the publish is
+  read, where nvim shows it on arrival.
 
 Still to come for slice 4:
 - advertising `publishDiagnostics.versionSupport`;

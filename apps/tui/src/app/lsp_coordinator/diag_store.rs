@@ -78,54 +78,14 @@ fn check_count(doc: &Document, set: Option<&Set>) {
     );
 }
 
-/// The end of the character at `at`, if one stands there on its line (not a line break, not the end).
-fn char_end(bytes: &[u8], at: usize) -> Option<usize> {
-    let b = *bytes.get(at)?;
-    if b == b'\n' || b == b'\r' {
-        return None;
-    }
-    let mut end = at + 1;
-    while bytes.get(end).is_some_and(|c| c & 0xC0 == 0x80) {
-        end += 1;
-    }
-    Some(end)
-}
-
-/// The span a point at `at` is anchored over (see the module doc) and its shape.
-fn point_span(bytes: &[u8], at: usize) -> (usize, usize, Shape) {
-    if let Some(end) = char_end(bytes, at) {
-        return (at, end, Shape::Point { at_end: false });
-    }
-    // At a line break or the end of the text: where the line's text ends (before a `\r\n`).
-    let brk = if bytes.get(at) == Some(&b'\n') && at > 0 && bytes[at - 1] == b'\r' {
-        at - 1
-    } else {
-        at
+/// The span a point at `at` is anchored over (see the module doc, [`lsp::model::point_span`]) and its shape.
+fn point_span(bytes: &[u8], line_starts: &[usize], at: usize) -> (usize, usize, Shape) {
+    let (a, b, at_end) = crate::lsp::model::point_span(bytes, line_starts, at);
+    let shape = match at_end {
+        Some(at_end) => Shape::Point { at_end },
+        None => Shape::Bare,
     };
-    let line_start = bytes[..brk]
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |i| i + 1);
-    if brk > line_start {
-        // A non-empty line: its last character.
-        let mut last = brk - 1;
-        while last > line_start && bytes[last] & 0xC0 == 0x80 {
-            last -= 1;
-        }
-        return (last, brk, Shape::Point { at_end: true });
-    }
-    match bytes.get(brk) {
-        // An empty line: its line break.
-        Some(&b) => {
-            let n = if b == b'\r' && bytes.get(brk + 1) == Some(&b'\n') {
-                2
-            } else {
-                1
-            };
-            (brk, brk + n, Shape::Point { at_end: false })
-        }
-        None => (brk, brk, Shape::Bare),
-    }
+    (a, b, shape)
 }
 
 /// Anchor `diags` (ranges in `doc`'s current text) in `doc`: the diagnostics clamped into the text, and
@@ -140,7 +100,7 @@ fn anchor(doc: &mut Document, diags: &[Diag]) -> (Vec<Diag>, Vec<Live>) {
         let start = d.start.min(len);
         let end = d.end.clamp(start, len);
         let (a, b, shape) = if start == end {
-            point_span(bytes, start)
+            point_span(bytes, doc.line_starts(), start)
         } else {
             (start, end, Shape::Range)
         };

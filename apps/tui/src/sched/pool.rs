@@ -6,7 +6,8 @@
 //! the loop after each result, as a pump does after a send.
 //!
 //! Both queues are bounded: at most [`JOBS`] jobs wait (a job past it is refused, and its submitter runs
-//! the work inline, as a failed thread spawn did before) and at most [`DONE`] results (a full queue holds
+//! the work inline, as a failed thread spawn did before; a diagnostics conversion waits for the next
+//! drain instead, #2357) and at most [`DONE`] results (a full queue holds
 //! the worker until the loop drains it, `NeverDrop`). A job whose token was tripped before it starts is
 //! skipped; its result slot still comes back, empty, so the `seq` order never waits on it.
 //!
@@ -22,10 +23,11 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 
 use super::{CancelToken, Waker};
 
-/// At most this many jobs wait for the worker; one more is refused (`RejectNewest`: the submitter runs
-/// it inline). The job kinds: one hash per large document opened, and per pass at most one
+/// At most this many jobs wait for the worker; one more is refused (`RejectNewest`: the journal hash runs
+/// inline in its submitter, a diagnostics conversion is held for the next drain). The job kinds: one hash per large document opened, and per pass at most one
 /// `publishDiagnostics` conversion and one job that frees the publishes it superseded, plus at most one
-/// remap per buffer whose result came back stale (#2246).
+/// carry per buffer whose result came back stale (#2355), and the conversions it refused before, held one
+/// per buffer and handed back at the next drain (#2357).
 pub(crate) const JOBS: usize = 64;
 
 /// At most this many results wait for the loop; a full queue holds the worker (`NeverDrop`).
