@@ -536,7 +536,10 @@ impl LspCoordinator {
     /// document open to it under one of them is sent again whole, at the next version, so a server that
     /// moved it to the ancestor and cleared its diagnostics (pyright) publishes them again with no edit.
     /// The text is the one the server holds (`sent`, else the buffer's when it has not moved since its
-    /// last sync); a copy another buffer displaced is skipped, as the server holds the other's.
+    /// last sync); a copy another buffer displaced is skipped, as the server holds the other's. An
+    /// unfocused document with edits not yet sent and no `sent` text (dropped by `note_documents`) is
+    /// skipped too: the server's text is not at hand, and the change still owed for those edits goes at
+    /// its next sync, which republishes the diagnostics as this resend would.
     pub(super) fn refresh_removed_folders(&mut self, ws: &Workspace) {
         let gone: Vec<(String, Vec<std::path::PathBuf>)> = self
             .lsp

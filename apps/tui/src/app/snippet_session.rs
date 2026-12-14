@@ -7,12 +7,14 @@
 //! they follow every edit (typing in a placeholder, an undo, an edit elsewhere). The session owns exactly
 //! the anchors of that namespace in its document: ending it clears the namespace.
 //!
-//! **The invariant.** After every key, each tabstop's range is exactly the text that belongs to it in
-//! snippet order: the current tabstop holds what was typed in it, every other occurrence of its number
+//! **The invariant.** For a flat snippet (placeholders, empty tabstops and mirrors, touching or apart; no
+//! nested tabstop, transform, second placeholder of one number, or undo within the session), after every
+//! key each tabstop's range is exactly the text that belongs to it in snippet order: the current tabstop holds what was typed in it, every other occurrence of its number
 //! holds a copy of that text, and every other tabstop keeps its own text and its place between its
 //! neighbours in the body. Where two ranges touch (`${1:a}$1$1`, `${1}${2:x}`, `${1:a}${2}$1`), text
 //! inserted at the shared offset belongs to the one the key was typed in, or the one the copy was made
-//! into, never to its neighbour. The model test (`snippet_keys::model`) checks it on random snippets.
+//! into, never to its neighbour. The model test (`snippet_keys::model`) checks it on random snippets of
+//! that shape; the shapes outside it follow the same rules without that guarantee.
 //!
 //! Two parts keep it:
 //! - **Gravity, for typing.** On each jump the anchors are made again with biases close to nvim's

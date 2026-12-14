@@ -311,7 +311,9 @@ One process serves each server kind, as before; what changed is what it is told 
   directory's folder is never removed. pyright then clears the moved file's diagnostics until its next
   `didChange` (#2363's probe), so each document open to the server under a removed folder is sent again
   whole, at its next version, in the pass that removed it (#2434; reason `folders`): the text the server
-  holds, so nothing changes but the version, and pyright publishes again. Each add logs `lsp.folder_added` (debug: the server, the marker group, the
+  holds, so nothing changes but the version, and pyright publishes again. A copy another buffer displaced
+  (#2323) is skipped, and so is an unfocused document with edits not yet sent and no last-sent text: its
+  owed change goes at its next sync and republishes the diagnostics then. Each add logs `lsp.folder_added` (debug: the server, the marker group, the
   root as a `path_id`).
 - **The walk** (`lsp/roots.rs`) runs over a probe of three operations (`exists`, `read_small`,
   `canonicalize`), so a test fakes the tree and a remote agent can run it where the files are. It starts at
@@ -1078,8 +1080,9 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     nvim's mapping then falls back to the key. A number with several occurrences lands on the first in the
     text. The completion pum keeps `<Tab>` while it is open (it accepts the item); nvim's mapping jumps even
     with its menu open, but nvim accepts with `<C-y>`, not `<Tab>`.
-  - **The range invariant (#2441, #2442).** After every key, each tabstop's range is exactly the text
-    that belongs to it in snippet order: the current tabstop holds what was typed in it, every other
+  - **The range invariant (#2441, #2442).** For a flat snippet (no nested tabstop, transform, repeated
+    placeholder of one number, or undo within the session), after every key each tabstop's range is
+    exactly the text that belongs to it in snippet order: the current tabstop holds what was typed in it, every other
     occurrence of its number a copy of that, and every other tabstop its own text, in its place between its
     neighbours. Text inserted at an offset two ranges share belongs to the one it was typed or copied into.
     Two parts keep it. *Gravity, for typing:* on each jump the anchors are made again with biases close to
@@ -1092,7 +1095,9 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     each copy the occurrences of the current number, and every tabstop with an edge where a copy starts
     or ends, are made again by snippet order (an edge where a copy ends goes past it; one where it starts
     stays before it unless its tabstop comes after that empty occurrence), and the cursor stays where the
-    text was typed. A model test (`snippet_keys::model`) drives random flat snippets (placeholders, empty
+    text was typed. Nesting, transforms, repeated placeholders and undo are outside what is checked:
+    their ranges follow the same rules but carry no such guarantee. A model test (`snippet_keys::model`)
+    drives random flat snippets (placeholders, empty
     tabstops, touching and separate mirrors, up to four numbers) with typed text, `<BS>`, `<Tab>` and
     `<S-Tab>`, and checks every occurrence against the text typed in its tabstop, and the cursor and mode.
   - **Mirrors (#2359).** A bare tabstop (`$N`, `${N}`) renders the text of the first placeholder (or

@@ -433,6 +433,20 @@ mod tests {
         h.assert_invariants();
     }
 
+    /// An empty tabstop after two touching empty occurrences of the current number stays after the copy
+    /// (`${2}${2}${3}p` with `a<Tab>` lands in `$3` after `aa`): an edge where an empty occurrence's copy
+    /// goes moves past it when its tabstop comes after that occurrence (the model test's shrunk input).
+    #[test]
+    fn a_tabstop_after_touching_empty_mirrors_lands_after_the_copies() {
+        let mut h = accepted("${2}${2}${3}p");
+        h.keys("a");
+        assert_eq!(h.text(), "keep\naap\n");
+        h.keys("<Tab>");
+        assert_eq!((h.mode(), h.cursor()), (Mode::Insert, "keep\naa".len()));
+        h.keys("q");
+        assert_eq!(h.text(), "keep\naaqp\n");
+    }
+
     /// #2442, nvim v0.13.0 (`vim.snippet.expand('${1}${2:x}')`, keys one at a time): text typed into the
     /// empty `$1` is not taken by `$2` (`a<Tab>q` gives `aq`, then `<S-Tab>z` gives `zq`).
     #[test]
