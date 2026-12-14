@@ -1163,3 +1163,45 @@ fn goroot_slash_routes_nothing_and_refuses_no_project_file() {
     assert!(edits(&c, &own) && edits(&c, &trusted));
     assert!(!edits(&c, &elsewhere));
 }
+
+/// #2434: pyright 1.1.414 clears the diagnostics of a file whose folder an ancestor add removed, and
+/// publishes them again only at its next `didChange` (#2363's probe). So `scripts/y.py`, open under the
+/// removed `proj/scripts`, is sent again whole at its next version (2) after the folder change; the other
+/// files are not.
+#[test]
+fn a_document_under_a_removed_folder_is_sent_again() {
+    const CHANGE: &str = "textDocument/didChange";
+    let (mut r, proj, p, scripts) = scripts_first("lsp-folders-refresh", false);
+    r.open("top.py");
+    let top = r.uri("top.py");
+    r.opened("pyright", &top);
+    let y = lsp::path_to_uri(&proj.join("scripts/y.py"));
+    r.open_path(proj.join("scripts/y.py"));
+    r.opened("pyright", &y);
+    let x = lsp::path_to_uri(&proj.join("pkg/x.py"));
+    r.open_path(proj.join("pkg/x.py"));
+    let sent = r.until("pyright", |s| s.iter().any(|m| method(m) == CHANGE));
+    let at = |pred: &dyn Fn(&Value) -> bool| sent.iter().position(pred).expect("sent");
+    let absorbed = at(&|m| method(m) == ADD && m["params"]["event"]["removed"] == json!([scripts]));
+    assert_eq!(
+        sent[absorbed]["params"]["event"]["added"],
+        json!([p]),
+        "the ancestor's add"
+    );
+    let changes: Vec<&Value> = sent.iter().filter(|m| method(m) == CHANGE).collect();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    let change = &changes[0]["params"];
+    assert_eq!(change["textDocument"], json!({"uri": y, "version": 2}));
+    assert_eq!(
+        change["contentChanges"],
+        json!([{"text": "fn main() {}\n"}]),
+        "the whole text"
+    );
+    assert!(absorbed < at(&|m| method(m) == CHANGE), "after the removal");
+    assert!(sent.iter().any(|m| is_open(m, &x)));
+    // A later pass sends nothing more for it.
+    r.pass();
+    r.until("pyright", |s| s.iter().any(|m| is_open(m, &x)));
+    let again = r.sent("pyright");
+    assert_eq!(again.iter().filter(|m| method(m) == CHANGE).count(), 1);
+}

@@ -466,6 +466,8 @@ impl LspCoordinator {
         if !became.is_empty() {
             self.sync_moved(ws, files, Some(pass.id));
         }
+        // #2434: the documents under a folder an absorbing add removed this pass are sent again.
+        self.refresh_removed_folders(ws);
         let publishes = pass.drained.take_publishes();
         let discard = std::mem::take(&mut pass.drained.discard);
         self.submit_publishes(ws, publishes, discard, sched);

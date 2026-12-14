@@ -309,7 +309,9 @@ One process serves each server kind, as before; what changed is what it is told 
   same `didChangeWorkspaceFolders` (`removed`); before `initialize` it takes the place of the first
   descendant add still held (so it still precedes that add's `didOpen`) and drops the others; the working
   directory's folder is never removed. pyright then clears the moved file's diagnostics until its next
-  `didChange` (#2363's probe). Each add logs `lsp.folder_added` (debug: the server, the marker group, the
+  `didChange` (#2363's probe), so each document open to the server under a removed folder is sent again
+  whole, at its next version, in the pass that removed it (#2434; reason `folders`): the text the server
+  holds, so nothing changes but the version, and pyright publishes again. Each add logs `lsp.folder_added` (debug: the server, the marker group, the
   root as a `path_id`).
 - **The walk** (`lsp/roots.rs`) runs over a probe of three operations (`exists`, `read_small`,
   `canonicalize`), so a test fakes the tree and a remote agent can run it where the files are. It starts at
