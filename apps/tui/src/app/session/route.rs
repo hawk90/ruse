@@ -204,6 +204,8 @@ impl Session {
             Feed::Repeat(r) => run_repeat(r, ws, files, recorded, status, quit, report),
             _ => {}
         }
+        // A paste changes the text as typing does: the snippet's mirrors follow it (#2359).
+        self.follow_snippet();
         self.readonly
             .warn(ro_watch, &self.ed.ws, &mut self.ed.status);
         self.trace_watch

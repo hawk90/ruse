@@ -18,12 +18,15 @@
 //! ```
 //!
 //! Rendering:
-//! - a tabstop renders nothing; a placeholder renders its body (which may nest); a choice renders its first
-//!   option.
-//! - a transform is parsed and DROPPED (#785): `${1/re/fmt/}` is a plain tabstop, `${VAR/re/fmt/}` the
-//!   variable's untransformed value. Applying one needs a JavaScript-regex engine (the spec's dialect, not
-//!   ruse's Vim-dialect C-REGEX), and nvim's `vim.snippet` drops variable transforms the same way; tabstop
-//!   transforms mirror while typing, which belongs to tabstop navigation (#1017).
+//! - a placeholder renders its body (which may nest); a choice renders its first option. A bare tabstop
+//!   (`$N`, `${N}`) renders the text of the first placeholder (or choice) numbered `N`, so `${1:foo} $1`
+//!   renders `foo foo`: a MIRROR (#2359), as nvim's `vim.snippet.expand` fills it; with no such
+//!   placeholder it renders nothing. The snippet session keeps the mirrors equal to the tabstop typed in.
+//! - a transform is parsed and DROPPED (#785): `${1/re/fmt/}` is a tabstop that renders nothing and is
+//!   never filled or kept equal ([`Tabstop::transform`]), `${VAR/re/fmt/}` the variable's untransformed
+//!   value. Applying one needs a JavaScript-regex engine (the spec's dialect, not ruse's Vim-dialect
+//!   C-REGEX); nvim's `vim.snippet` drops variable transforms the same way, and its grammar refuses a
+//!   tabstop transform.
 //! - a variable nvim's `vim.snippet` knows (the `TM_*` set, see [`Env::resolve`]) renders its value, or its
 //!   default when the value is empty. An unknown variable renders its default when it has one, else its NAME
 //!   as a placeholder tabstop (the spec's rule; nvim numbers it one past the highest tabstop seen so far).
@@ -38,6 +41,10 @@
 //!
 //! The text is capped at [`MAX_EXPANSION`] bytes (a variable such as `$TM_CURRENT_LINE` repeated over a
 //! long line multiplies the size); past it, the raw body is inserted instead.
+//!
+//! [`indent`] then lays the text out at the cursor line, as nvim's `vim.snippet.expand` does (#2359): every
+//! line after the first starts with the cursor line's leading whitespace, and with `'expandtab'` each Tab
+//! becomes `'shiftwidth'` spaces.
 //!
 //! Nesting is bounded: a `${` opened more than [`MAX_NESTING`] levels deep is kept as literal text, the way
 //! other malformed syntax is, so the recursive parser's depth (and stack use) stays fixed whatever the body.
@@ -62,8 +69,9 @@ pub struct Expansion {
     pub tabstops: Vec<Tabstop>,
 }
 
-/// One tabstop of an [`Expansion`]: its number and the BYTE range of `text` it covers (empty for a bare
-/// `$N`; a placeholder's default, a choice's first option or an unknown variable's name otherwise).
+/// One tabstop of an [`Expansion`]: its number and the BYTE range of `text` it covers (a placeholder's
+/// default, a choice's first option, an unknown variable's name, a mirror's copy of its placeholder; empty
+/// for a bare `$N` with no placeholder and for a transform).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tabstop {
     pub n: u32,
@@ -71,6 +79,9 @@ pub struct Tabstop {
     pub end: usize,
     /// A choice (`${N|a,b|}`), which shows its first option.
     pub choice: bool,
+    /// A tabstop transform (`${N/re/fmt/}`), whose transformed text is not computed (#785): it renders
+    /// nothing and is not kept equal to the other tabstops numbered `N`.
+    pub transform: bool,
 }
 
 /// The editor state snippet variables read, taken when the item is accepted (with the replaced prefix
@@ -117,16 +128,27 @@ impl Env<'_> {
 /// Expand an LSP snippet `body` into plain text + the first-tabstop cursor offset, reading variables from
 /// `env` (see the module docs).
 pub fn expand(body: &str, env: &Env<'_>) -> Expansion {
-    let mut p = Parser {
-        chars: body.chars().collect(),
-        i: 0,
-        out: String::new(),
-        tabs: Vec::new(),
-        max_tab: 0,
-        depth: 0,
-        env,
-    };
+    let chars: Vec<char> = body.chars().collect();
+    let mut p = Parser::new(chars, env, Vec::new());
     p.parse(false);
+    // Mirrors (#2359): a second pass fills each bare tabstop with the first pass's text of the first
+    // placeholder of its number. The fills are fixed before the pass, so it runs once.
+    let mut fills: Vec<(u32, String)> = Vec::new();
+    for &i in &p.placeholders {
+        let t = p.tabs[i];
+        if t.n > 0 && !fills.iter().any(|(n, _)| *n == t.n) {
+            fills.push((t.n, p.out[t.start..t.end].to_string()));
+        }
+    }
+    fills.retain(|(_, text)| !text.is_empty());
+    if p.out.len() <= MAX_EXPANSION
+        && p.bare
+            .iter()
+            .any(|&i| fills.iter().any(|(n, _)| *n == p.tabs[i].n))
+    {
+        p = Parser::new(p.chars, env, fills);
+        p.parse(false);
+    }
     if p.out.len() > MAX_EXPANSION {
         return Expansion {
             text: body.to_string(),
@@ -148,6 +170,12 @@ struct Parser<'e> {
     out: String,
     /// The tabstops so far; a placeholder's `end` is set once its body is parsed.
     tabs: Vec<Tabstop>,
+    /// The indexes in `tabs` of the placeholders and choices (the tabstops a mirror copies), and of the
+    /// bare tabstops (the mirrors), in body order.
+    placeholders: Vec<usize>,
+    bare: Vec<usize>,
+    /// The text a bare tabstop renders, by number (#2359); empty in the first pass.
+    fills: Vec<(u32, String)>,
     /// The highest number in `tabs` (0 when empty), kept so an unknown variable's number is O(1) (#785).
     max_tab: u32,
     /// How many `${...}` bodies enclose the current position.
@@ -159,7 +187,22 @@ fn is_var_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
 
-impl Parser<'_> {
+impl<'e> Parser<'e> {
+    fn new(chars: Vec<char>, env: &'e Env<'e>, fills: Vec<(u32, String)>) -> Parser<'e> {
+        Parser {
+            chars,
+            i: 0,
+            out: String::new(),
+            tabs: Vec::new(),
+            placeholders: Vec::new(),
+            bare: Vec::new(),
+            fills,
+            max_tab: 0,
+            depth: 0,
+            env,
+        }
+    }
+
     /// Record tabstop `n` at byte `at` of the output, empty; returns its index in `tabs`.
     fn push_tab(&mut self, n: u32, at: usize) -> usize {
         self.tabs.push(Tabstop {
@@ -167,9 +210,20 @@ impl Parser<'_> {
             start: at,
             end: at,
             choice: false,
+            transform: false,
         });
         self.max_tab = self.max_tab.max(n);
         self.tabs.len() - 1
+    }
+
+    /// A bare tabstop `n` at the current end of the output: a mirror, filled with its placeholder's text.
+    fn push_bare(&mut self, n: u32) {
+        let tab = self.push_tab(n, self.out.len());
+        self.bare.push(tab);
+        if let Some((_, text)) = self.fills.iter().find(|(f, _)| *f == n) {
+            self.out.push_str(text);
+            self.end_tab(tab);
+        }
     }
 
     /// Close tabstop `i` at the current end of the output.
@@ -187,6 +241,8 @@ impl Parser<'_> {
 
     fn tabs_reset(&mut self, (len, max): (usize, u32)) {
         self.tabs.truncate(len);
+        self.placeholders.retain(|&i| i < len);
+        self.bare.retain(|&i| i < len);
         self.max_tab = max;
     }
 
@@ -258,7 +314,7 @@ impl Parser<'_> {
             }
             Some(c) if c.is_ascii_digit() => {
                 let n = self.read_number().unwrap_or(0);
-                self.push_tab(n, self.out.len()); // zero-width tabstop
+                self.push_bare(n);
                 true
             }
             Some(c) if is_var_start(c) => {
@@ -284,11 +340,12 @@ impl Parser<'_> {
             match self.peek() {
                 Some('}') => {
                     self.i += 1;
-                    self.push_tab(n, at);
+                    self.push_bare(n);
                 }
                 Some(':') => {
                     self.i += 1;
                     let tab = self.push_tab(n, at); // cursor at the default's start
+                    self.placeholders.push(tab);
                     self.parse_nested(); // the default may itself contain tabstops/text
                     self.consume('}');
                     self.end_tab(tab);
@@ -302,10 +359,12 @@ impl Parser<'_> {
                     self.out.push_str(&first);
                     self.end_tab(tab);
                     self.tabs[tab].choice = true;
+                    self.placeholders.push(tab);
                 }
-                // A tabstop transform would mirror the tabstop while typing; it is dropped (#785, #1017).
+                // A tabstop transform would show the tabstop's text transformed; it is dropped (#785).
                 Some('/') if self.skip_transform() => {
-                    self.push_tab(n, at);
+                    let tab = self.push_tab(n, at);
+                    self.tabs[tab].transform = true;
                 }
                 _ => return false,
             }
@@ -507,6 +566,73 @@ impl Parser<'_> {
     }
 }
 
+/// Lay `e` out at a line indented by `base` (that line's leading whitespace), as nvim's
+/// `vim.snippet.expand` does (#2359): `base` goes at the start of every line after the first, and with
+/// `spaces` (`'expandtab'` on; its `'shiftwidth'`) each Tab of the text becomes that many spaces. The
+/// cursor and the tabstops move with their text: an offset at a line's start lands after its indent,
+/// except a non-empty tabstop's end there, which stays before it (it ends with the line break, as nvim's
+/// range does). A text this would grow past [`MAX_EXPANSION`] is returned as it is.
+#[must_use]
+pub fn indent(e: Expansion, base: &str, spaces: Option<usize>) -> Expansion {
+    // `(at, added, after_indent)`: bytes added at offset `at` of the old text; an offset equal to `at`
+    // moves past them only for an indent (`after_indent`) reached from the right side.
+    let mut added: Vec<(usize, usize, bool)> = Vec::new();
+    let mut len = e.text.len();
+    for (i, b) in e.text.bytes().enumerate() {
+        let grow = match b {
+            b'\n' if !base.is_empty() => Some((i + 1, base.len(), true)),
+            b'\t' => spaces.map(|n| (i, n.saturating_sub(1), false)),
+            _ => None,
+        };
+        if let Some(g @ (_, n, _)) = grow {
+            len = len.saturating_add(n);
+            if len > MAX_EXPANSION {
+                return e;
+            }
+            added.push(g);
+        }
+    }
+    if added.is_empty() {
+        return e;
+    }
+    let mut text = String::with_capacity(len);
+    for c in e.text.chars() {
+        match (c, spaces) {
+            ('\t', Some(n)) => text.extend(std::iter::repeat_n(' ', n)),
+            _ => text.push(c),
+        }
+        if c == '\n' {
+            text.push_str(base);
+        }
+    }
+    // `added` is in text order, an indent before a Tab at the same offset. An indent at `at` counts for an
+    // offset `o == at` when `past` (the offset stands after it); a Tab at `at` widens what is after it, so
+    // it counts for `o > at` only. Both are monotone over that order: a binary search per offset.
+    let mut sums = Vec::with_capacity(added.len() + 1);
+    sums.push(0usize);
+    for &(_, n, _) in &added {
+        sums.push(sums[sums.len() - 1] + n);
+    }
+    let map = |o: usize, past: bool| -> usize {
+        let k = added.partition_point(|&(at, _, indent)| at < o || (at == o && indent && past));
+        o + sums[k]
+    };
+    let tabstops = e
+        .tabstops
+        .iter()
+        .map(|t| Tabstop {
+            start: map(t.start, true),
+            end: map(t.end, t.start == t.end),
+            ..*t
+        })
+        .collect();
+    Expansion {
+        cursor: map(e.cursor, true),
+        text,
+        tabstops,
+    }
+}
+
 /// The cursor: the lowest positive tabstop's offset, else `$0`, else the end of the text.
 fn pick_cursor(tabs: &[Tabstop], end: usize) -> usize {
     tabs.iter()
@@ -598,8 +724,8 @@ mod tests {
             tabs("x $1 ${UNKNOWN}"),
             [(1, 2, 2, false), (2, 3, 10, false)]
         );
-        // A mirror is a tabstop of its own number, empty (it is not filled from the placeholder).
-        assert_eq!(tabs("${1:foo} $1"), [(1, 0, 3, false), (1, 4, 4, false)]);
+        // A mirror is a tabstop of its own number covering its copy of the placeholder.
+        assert_eq!(tabs("${1:foo} $1"), [(1, 0, 3, false), (1, 4, 7, false)]);
         // A variable's value replaces its default, and the default's tabstops with it.
         let env = Env {
             line: "ln",
@@ -631,7 +757,8 @@ mod tests {
                         n,
                         start: 0,
                         end: 1,
-                        choice: false
+                        choice: false,
+                        transform: false,
                     })
                     .collect(),
             }
@@ -670,6 +797,83 @@ mod tests {
     fn unresolved_variable_renders_default_or_empty() {
         assert_eq!(ex("$TM_FILENAME/x"), ("/x".to_string(), 2));
         assert_eq!(ex("${TM_SELECTED_TEXT:def}"), ("def".to_string(), 3));
+    }
+
+    /// #2359, nvim v0.13.0 (`vim.snippet.expand`): a bare tabstop renders the first placeholder of its
+    /// number, before or after it (`${1:foo} $1` and `$1 ${1:foo}` are both `foo foo`, the cursor on the
+    /// first); a choice fills its mirrors with the option it shows; with no placeholder, or an empty one, a
+    /// mirror renders nothing; `$0` is never filled.
+    #[test]
+    fn a_bare_tabstop_mirrors_its_placeholder() {
+        assert_eq!(ex("${1:foo} $1"), ("foo foo".to_string(), 0));
+        assert_eq!(tabs("$1 ${1:foo}"), [(1, 0, 3, false), (1, 4, 7, false)]);
+        assert_eq!(ex("a${1}b$1c${1:xy}"), ("axybxycxy".to_string(), 1));
+        assert_eq!(
+            tabs("${2:b} ${1|p,q|} $2 $1"),
+            [
+                (2, 0, 1, false),
+                (1, 2, 3, true),
+                (2, 4, 5, false),
+                (1, 6, 7, false)
+            ]
+        );
+        assert_eq!(ex("$1 $1 ${1:}."), ("  .".to_string(), 0));
+        assert_eq!(ex("${0:end} $0"), ("end ".to_string(), 0));
+        // The first placeholder of a number wins; a nested one counts once its placeholder is filled.
+        assert_eq!(ex("${1:a} ${1:b} $1"), ("a b a".to_string(), 0));
+        assert_eq!(ex("${1:x ${2:y}} $2"), ("x y y".to_string(), 0));
+        // A placeholder holding its own mirror copies the first pass's text once: no recursion.
+        assert_eq!(ex("${1:a$1}"), ("aa".to_string(), 0));
+        // A transform is neither filled nor a fill.
+        let e = expand("${1:v} ${1/v/w/}", &Env::default());
+        assert_eq!(e.text, "v ");
+        assert!(e.tabstops[1].transform && !e.tabstops[0].transform);
+    }
+
+    /// Mirrors count against [`MAX_EXPANSION`]: a body whose copies would pass it inserts its raw text.
+    #[test]
+    fn mirrors_past_the_cap_insert_the_raw_body() {
+        let big = "x".repeat(MAX_EXPANSION / 2);
+        let body = format!("${{1:{big}}}$1$1");
+        let e = expand(&body, &Env::default());
+        assert_eq!((e.text, e.tabstops.len()), (body, 0));
+    }
+
+    /// #2359, nvim v0.13.0 (`vim.snippet.expand('if x {\n\t$1\n}')` after `    foo`, with `A`): the later
+    /// lines take the line's indent (`    \t`, `    }`), and with `'expandtab'` each Tab is `'shiftwidth'`
+    /// spaces (`sw=2`: `      `); the cursor and the tabstops move with their text.
+    #[test]
+    fn indent_lays_the_later_lines_out_at_the_cursor_line() {
+        let e = indent(expand("if x {\n\t$1\n}", &Env::default()), "    ", None);
+        assert_eq!(e.text, "if x {\n    \t\n    }");
+        assert_eq!(e.cursor, "if x {\n    \t".len());
+        let e = indent(expand("if x {\n\t$1\n}", &Env::default()), "    ", Some(2));
+        assert_eq!(e.text, "if x {\n      \n    }");
+        assert_eq!(e.cursor, "if x {\n      ".len());
+        // The first line's Tab is expanded too; no indent and no expandtab change nothing.
+        let e = indent(expand("\t${1:a}\n$0", &Env::default()), "", Some(3));
+        assert_eq!((e.text.as_str(), e.cursor), ("   a\n", 3));
+        // A tabstop starting at an expanded Tab holds its spaces; one after it starts past them.
+        let e = indent(expand("${1:\tx}$2", &Env::default()), "", Some(4));
+        assert_eq!(e.text, "    x");
+        let r: Vec<_> = e.tabstops.iter().map(|t| (t.n, t.start, t.end)).collect();
+        assert_eq!(r, [(1, 0, 5), (2, 5, 5)]);
+        let plain = expand("a\n\t${1:b}", &Env::default());
+        assert_eq!(indent(plain.clone(), "", None), plain);
+        // A tabstop at a line's start starts after the indent; a placeholder ending with the line break
+        // ends before the next line's indent.
+        let e = indent(expand("${1:a\n}${2:b}\n$3", &Env::default()), "\t", None);
+        assert_eq!(e.text, "a\n\tb\n\t");
+        let r: Vec<_> = e.tabstops.iter().map(|t| (t.n, t.start, t.end)).collect();
+        assert_eq!(r, [(1, 0, 2), (2, 3, 4), (3, 6, 6)]);
+    }
+
+    /// An indent that would grow the text past [`MAX_EXPANSION`] leaves it as it is.
+    #[test]
+    fn indent_past_the_cap_leaves_the_text() {
+        let e = expand(&"x\n".repeat(1000), &Env::default());
+        let base = " ".repeat(MAX_EXPANSION / 999);
+        assert_eq!(indent(e.clone(), &base, None), e);
     }
 
     fn ex_in(body: &str, env: &Env<'_>) -> (String, usize) {
@@ -847,7 +1051,8 @@ mod tests {
         #![proptest_config(crate::test_cases(512))]
 
         /// Any body over the grammar's alphabet expands without panicking, the cursor lands on a char
-        /// boundary inside the text, and no transform syntax leaks: the text holds no more `/` than the body.
+        /// boundary inside the text, and no transform syntax leaks: besides what the tabstops of a
+        /// mirrored number hold, the text holds no more `/` than the body.
         #[test]
         fn expand_never_panics_and_the_cursor_is_in_range(
             body in "[${}:|,/\\\\a1_ ]{0,48}",
@@ -855,10 +1060,35 @@ mod tests {
             let e = expand(&body, &Env::default());
             proptest::prop_assert!(e.cursor <= e.text.len());
             proptest::prop_assert!(e.text.is_char_boundary(e.cursor));
-            proptest::prop_assert!(e.text.matches('/').count() <= body.matches('/').count());
+            let copied: usize = e
+                .tabstops
+                .iter()
+                .filter(|t| e.tabstops.iter().filter(|u| u.n == t.n).count() > 1)
+                .map(|t| e.text[t.start..t.end].matches('/').count())
+                .sum();
+            proptest::prop_assert!(e.text.matches('/').count() <= body.matches('/').count() + copied);
             for t in &e.tabstops {
                 proptest::prop_assert!(t.start <= t.end && t.end <= e.text.len());
                 proptest::prop_assert!(e.text.is_char_boundary(t.start) && e.text.is_char_boundary(t.end));
+            }
+        }
+
+        /// The indented text keeps every tabstop and the cursor on char boundaries over the same text: each
+        /// range holds what it held, with the indent and the Tab spaces added inside it.
+        #[test]
+        fn indent_keeps_the_ranges_on_their_text(
+            body in "[${}:\n\ta1 ]{0,40}",
+            base in "[ \t]{0,4}",
+            spaces in proptest::option::of(1usize..5),
+        ) {
+            let e = expand(&body, &Env::default());
+            let i = indent(e.clone(), &base, spaces);
+            let flat = |s: &str| s.replace(['\t', ' '], "");
+            proptest::prop_assert_eq!(flat(&i.text), flat(&e.text));
+            proptest::prop_assert!(i.cursor <= i.text.len() && i.text.is_char_boundary(i.cursor));
+            for (t, u) in e.tabstops.iter().zip(&i.tabstops) {
+                proptest::prop_assert!(u.start <= u.end && u.end <= i.text.len());
+                proptest::prop_assert_eq!(flat(&i.text[u.start..u.end]), flat(&e.text[t.start..t.end]));
             }
         }
 
@@ -872,7 +1102,10 @@ mod tests {
         ) {
             let with = format!("{pre}${{1/{regex}/{format}${{1:/upcase}}/g}}{post}");
             let bare = format!("{pre}${{1}}{post}");
-            proptest::prop_assert_eq!(expand(&with, &Env::default()), expand(&bare, &Env::default()));
+            let (with, bare) = (expand(&with, &Env::default()), expand(&bare, &Env::default()));
+            proptest::prop_assert_eq!((&with.text, with.cursor), (&bare.text, bare.cursor));
+            let range = |e: &Expansion| e.tabstops.iter().map(|t| (t.n, t.start, t.end)).collect::<Vec<_>>();
+            proptest::prop_assert_eq!(range(&with), range(&bare));
         }
     }
 }

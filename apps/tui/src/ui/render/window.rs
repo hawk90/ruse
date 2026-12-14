@@ -17,6 +17,8 @@ pub(crate) struct PaneInput<'a> {
     pub block: Option<&'a [(usize, usize)]>,
     /// The search / `:s///c` matches, also in reverse video.
     pub hl: &'a [(usize, usize)],
+    /// The active snippet's tabstops (#2359), sorted and disjoint, in reverse video as the selection is.
+    pub snippet: &'a [(usize, usize)],
     /// The diagnostic ranges (F-014), underlined.
     pub underline: &'a [(usize, usize)],
     /// Byte ranges HIDDEN from layout except on `caret_line` (F-031 reveal-at-point), with the text painted
@@ -536,7 +538,8 @@ fn cell_style(
     let inside = |&(s, e): &(usize, usize)| i >= s && i < e;
     let selected = p.sel.as_ref().is_some_and(inside)
         || p.block.is_some_and(|rows| rows.iter().any(inside))
-        || p.hl.iter().any(inside);
+        || p.hl.iter().any(inside)
+        || covered(p.snippet, i);
     let base = p.byte_style.get(i);
     let mut style = screen::CellStyle {
         reverse: selected,
@@ -547,6 +550,13 @@ fn cell_style(
         style.fg = DIM;
     }
     style
+}
+
+/// Whether byte `i` is in one of `ranges`, sorted and disjoint: a binary search, so a snippet with many
+/// tabstops (#2359) costs a painted cell O(log n).
+fn covered(ranges: &[(usize, usize)], i: usize) -> bool {
+    let k = ranges.partition_point(|&(s, _)| s <= i);
+    k > 0 && i < ranges[k - 1].1
 }
 
 /// Paint line `line`'s sign column and number column on screen row `srow` (#616): the sign (or blank),
@@ -655,6 +665,7 @@ pub(crate) fn paint_pane(
         sel,
         block,
         hl,
+        snippet: &[],
         underline,
         conceal,
         caret_line: Some(caret_line),
@@ -700,6 +711,7 @@ pub(super) struct DocPaint<'a> {
     pub(super) signs: Vec<(usize, char, crossterm::style::Color)>,
     pub(super) underline: Vec<(usize, usize)>,
     pub(super) search_hl: &'a [(usize, usize)],
+    pub(super) snippet_hl: &'a [(usize, usize)],
 }
 
 impl<'a> DocPaint<'a> {
@@ -727,6 +739,7 @@ impl<'a> DocPaint<'a> {
             signs,
             underline: d.diagnostics.iter().map(|g| (g.start, g.end)).collect(),
             search_hl: d.search_hl,
+            snippet_hl: d.snippet_hl,
         }
     }
 
@@ -962,6 +975,7 @@ pub(super) fn paint_windows(
             sel,
             block: block.as_deref(),
             hl,
+            snippet: doc.map_or(&[], |d| d.snippet_hl),
             underline: doc.map_or(&[], |d| &d.underline),
             conceal: doc.map_or(&[], |d| &d.conceal),
             caret_line: focused.then_some(f.caret_line),

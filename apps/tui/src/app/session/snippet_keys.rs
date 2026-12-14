@@ -6,8 +6,10 @@
 use ruse_core::SelectKind;
 
 use super::{place_cursor, Command, KeyCode, KeyEvent, KeyModifiers, Mode, Session};
+use crate::app::dispatch::run_ex;
 use crate::app::lsp_coordinator::AcceptedSnippet;
 use crate::app::snippet_session::{Dir, Landing, SnippetSession};
+use ruse_core::ExCmd;
 
 impl Session {
     /// Start the session over the snippet an accept just inserted, and jump to its first tabstop. A
@@ -40,12 +42,13 @@ impl Session {
         }
     }
 
-    /// After a key: end the session once it no longer holds (another buffer, Normal mode, the cursor off
-    /// its tabstops, its text gone).
+    /// After a key: copy the current tabstop's text to its mirrors (#2359), then end the session once it
+    /// no longer holds (another buffer, Normal mode, the cursor off its tabstops, its text gone).
     pub(super) fn follow_snippet(&mut self) {
         if self.snippet.is_none() {
             return;
         }
+        self.sync_mirrors();
         let one_shot = self.engine.in_one_shot();
         if self
             .snippet
@@ -54,6 +57,32 @@ impl Session {
         {
             self.end_snippet();
         }
+    }
+
+    /// Set the current tabstop's mirrors to its text, as nvim's `TextChanged`/`TextChangedI` handler does: a
+    /// recorded edit batch (so a trace replays it) with the workspace's origin, so it joins the undo step
+    /// of the text typed (no undo sync comes between a key and this).
+    fn sync_mirrors(&mut self) {
+        let Some(s) = self.snippet.as_ref() else {
+            return;
+        };
+        // The edits go to the focused window's buffer: only the session's own buffer may take them.
+        if self.ed.ws.focused_buffer() != s.doc() {
+            return;
+        }
+        let Some(doc) = self.ed.ws.document(s.doc()) else {
+            return;
+        };
+        let edits = s.mirror_edits(doc);
+        if edits.is_empty() {
+            return;
+        }
+        let origin = self.ed.ws.origin();
+        run_ex(
+            ExCmd::Edits { origin, edits },
+            &mut self.ed.ws,
+            &mut self.ed.recorded,
+        );
     }
 
     /// `<Tab>` / `<S-Tab>` in Insert or Select while a snippet is active in the focused buffer, with no
@@ -249,6 +278,234 @@ mod tests {
         assert!(!h.snippet_active());
         h.keys("<Tab><Esc>");
         assert_eq!(h.text(), "keep\nwrap()\t;\n");
+    }
+
+    /// #2359, nvim v0.13.0 (`vim.snippet.expand('${1:foo} $1')`, then keys one at a time): the mirror
+    /// shows the placeholder, follows each key typed over it (`bar` gives `bar bar`, `<BS>` too), and one
+    /// `u` after `<Esc>` takes back the typing and its copies together (`foo foo`); a second `u` the accept.
+    #[test]
+    fn a_mirror_follows_the_typed_text_and_undoes_with_it() {
+        let mut h = accepted("${1:foo} $1");
+        assert_eq!((h.text().as_str(), h.mode()), ("keep\nfoo foo\n", SELECT));
+        h.keys("b");
+        assert_eq!(h.text(), "keep\nb b\n");
+        h.keys("ar");
+        assert_eq!(
+            (h.text().as_str(), h.mode(), h.cursor()),
+            ("keep\nbar bar\n", Mode::Insert, "keep\nbar".len())
+        );
+        h.keys("<BS>");
+        assert_eq!(h.text(), "keep\nba ba\n");
+        h.keys("<Esc>");
+        assert!(!h.snippet_active());
+        h.assert_invariants();
+        let st = h.trace().replay(b"keep\n").expect("replay");
+        assert_eq!(
+            st.doc.bytes(),
+            h.text().as_bytes(),
+            "the copies are recorded"
+        );
+        h.keys("u");
+        assert_eq!(h.text(), "keep\nfoo foo\n");
+        h.keys("u");
+        assert_eq!(h.text(), "keep\nwr\n");
+    }
+
+    /// nvim v0.13.0: every mirror follows (`a${1}b$1c$1` with `xy` typed gives `axybxycxy`), a mirror
+    /// before its placeholder is the one landed on (`$1 ${1:foo}`), and after a jump the new tabstop's
+    /// mirrors follow it while the old ones keep their text (`${1:a} ${2:b} $1 $2` with
+    /// `X<Tab>Y<S-Tab>Z` gives `Z Y Z Y`).
+    #[test]
+    fn every_mirror_of_the_current_tabstop_follows_it() {
+        let mut h = accepted("a${1}b$1c$1");
+        h.keys("xy");
+        assert_eq!(h.text(), "keep\naxybxycxy\n");
+        assert_eq!(h.cursor(), "keep\naxy".len());
+
+        let mut h = accepted("$1 ${1:foo}");
+        assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\n".len()));
+        h.keys("zz");
+        assert_eq!(h.text(), "keep\nzz zz\n");
+
+        let mut h = accepted("${1:a} ${2:b} $1 $2");
+        h.keys("X<Tab>Y");
+        assert_eq!(h.text(), "keep\nX Y X Y\n");
+        h.keys("<S-Tab>Z");
+        assert_eq!(
+            (h.text().as_str(), h.mode()),
+            ("keep\nZ Y Z Y\n", Mode::Insert)
+        );
+        h.assert_invariants();
+
+        // A tabstop touching a mirror does not take the mirror's text, before it or after it (nvim:
+        // `bar xbar` and `bar barx`, `x` selected and typed over).
+        let mut h = accepted("${1:foo} ${2:x}$1");
+        h.keys("bar<Tab>");
+        assert_eq!(h.text(), "keep\nbar xbar\n");
+        assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\nbar ".len()));
+        h.keys("q");
+        assert_eq!(h.text(), "keep\nbar qbar\n");
+        let mut h = accepted("${1:foo} $1${2:x}");
+        h.keys("bar<Tab>");
+        assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\nbar bar".len()));
+        h.keys("q");
+        assert_eq!(h.text(), "keep\nbar barq\n");
+    }
+
+    /// #2359, nvim v0.13.0 (`vim.snippet.expand('if x {\n\t$1\n}')` on an indented line): the later lines
+    /// take the line's indent and the cursor lands in the indented body; with `'expandtab'` the body's Tab
+    /// is `'shiftwidth'` spaces.
+    #[test]
+    fn a_multi_line_snippet_takes_the_line_indent() {
+        let body = "if x {\n\t$1\n}";
+        let mut h = Headless::vim("keep\n");
+        h.keys(":set noet sts=0 sw=8<CR>o    wr");
+        h.offer_snippet("wrap", body);
+        h.keys("<CR>");
+        assert_eq!(h.text(), "keep\n    if x {\n    \t\n    }\n");
+        assert_eq!(
+            (h.mode(), h.cursor()),
+            (Mode::Insert, "keep\n    if x {\n    \t".len())
+        );
+        h.keys("y<Tab>z<Esc>");
+        assert_eq!(h.text(), "keep\n    if x {\n    \ty\n    }z\n");
+
+        let mut h = Headless::vim("keep\n");
+        h.keys(":set et sw=2<CR>o\twr");
+        h.offer_snippet("wrap", body);
+        h.keys("<CR>");
+        // The line's own indent is copied as it is (nvim: `\t  `).
+        assert_eq!(h.text(), "keep\n\tif x {\n\t  \n\t}\n");
+        assert_eq!(h.cursor(), "keep\n\tif x {\n\t  ".len());
+    }
+
+    /// #2359: a tabstop with more than `MAX_MIRRORS` mirrors is not kept in sync (a key's cost and undo
+    /// stay bounded whatever a server's item repeats), while one at the cap is.
+    #[test]
+    fn mirrors_past_the_cap_keep_their_text() {
+        use crate::app::snippet_session::MAX_MIRRORS;
+        // Mirrors apart (`x $1 $1 …`): adjacent ones are a separate case.
+        let body = |n: usize| format!("${{1:x}}{}", " $1".repeat(n));
+        let text = |first: &str, rest: &str, n: usize| {
+            format!("keep\n{first}{}\n", format!(" {rest}").repeat(n))
+        };
+        let mut h = accepted(&body(MAX_MIRRORS));
+        h.keys("y");
+        assert_eq!(h.text(), text("y", "y", MAX_MIRRORS));
+
+        let past = 20 * MAX_MIRRORS;
+        let mut h = accepted(&body(past));
+        let start = std::time::Instant::now();
+        h.keys("yz<BS>");
+        assert_eq!(h.text(), text("y", "x", past));
+        assert!(h.snippet_active());
+        h.keys("<Esc>u");
+        assert_eq!(
+            h.text(),
+            text("x", "x", past),
+            "one undo step, no copies in it"
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+    }
+
+    /// A jump onto a number with many occurrences among many other tabstops stays fast: each edge looks
+    /// the occurrences up by binary search (a linear scan made the jump quadratic, #2359).
+    #[test]
+    fn a_jump_among_many_tabstops_is_not_quadratic() {
+        let k = 40_000;
+        let empties: String = (3..k + 3).map(|n| format!("${{{n}}}")).collect();
+        // The empty tabstops sit apart from every `$2`, so none of their edges is an occurrence's start.
+        let body = format!("${{1:a}} {empties} ${{2:b}}{}", " $2".repeat(k));
+        let mut h = accepted(&body);
+        let start = std::time::Instant::now();
+        h.keys("<Tab>");
+        let took = start.elapsed();
+        assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\na  ".len()));
+        assert!(
+            took < std::time::Duration::from_secs(4),
+            "the jump took {took:?}"
+        );
+    }
+
+    /// A tabstop transform is never landed on: `${1/x/y/} ${1:foo}` selects `foo`, and typing there
+    /// leaves the transform empty (its text is not computed); a number with only a transform is skipped.
+    #[test]
+    fn a_transform_is_not_landed_on() {
+        let mut h = accepted("${1/x/y/} ${1:foo}");
+        assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\n ".len()));
+        h.keys("z");
+        assert_eq!(h.text(), "keep\n z\n");
+        let h = accepted("${1/x/y/}(${2:a})");
+        assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\n(".len()));
+    }
+
+    /// A bracketed paste changes the text as typing does, and the mirrors follow it (nvim's
+    /// `TextChangedI`).
+    #[test]
+    fn a_paste_is_copied_to_the_mirrors() {
+        let mut h = accepted("${1:foo} $1");
+        h.keys("b");
+        h.paste("ar");
+        assert_eq!(h.text(), "keep\nbar bar\n");
+        assert!(h.snippet_active());
+    }
+
+    /// The copies go to the snippet's buffer only: a key that changes the current tabstop and then
+    /// focuses another buffer (`<C-o>:s/…/|b2`) leaves that buffer alone, and ends the session.
+    #[test]
+    fn a_copy_never_lands_in_another_buffer() {
+        let mut h = Headless::vim("keep\n");
+        h.keys(
+            ":set hidden noet sts=0 sw=8<CR>:enew<CR>ithe other buffer, long enough<Esc>:b1<CR>",
+        );
+        h.keys("owr");
+        h.offer_snippet("wrap", "${1:foo} $1");
+        h.keys("<CR>b");
+        assert_eq!(h.text(), "keep\nb b\n");
+        h.keys("<C-o>:s/b/zz/|b2<CR>");
+        assert_eq!(h.text(), "the other buffer, long enough\n");
+        assert!(!h.snippet_active());
+        h.keys(":b1<CR>");
+        assert_eq!(h.text(), "keep\nzz b\n");
+    }
+
+    /// The style marks of screen row `row` in `h`'s screen golden, each mark replaced by whether its
+    /// style is reverse video (`r`) or not (`.`).
+    fn reverse_marks(h: &mut Headless, row: usize) -> String {
+        let screen = h.screen();
+        let (_, styles) = screen.split_once("styles\n").expect("a styles section");
+        let reverse: Vec<char> = styles
+            .lines()
+            .filter_map(|l| l.strip_prefix("  "))
+            .filter(|l| l.contains("reverse"))
+            .filter_map(|l| l.chars().next())
+            .collect();
+        let marks = styles
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{row:02}|")))
+            .unwrap_or("");
+        marks
+            .chars()
+            .map(|c| if reverse.contains(&c) { 'r' } else { '.' })
+            .collect::<String>()
+            .trim_end_matches('.')
+            .to_string()
+    }
+
+    /// #2359, nvim v0.13.0 (`hl-SnippetTabstop`, `hl-SnippetTabstopActive`, both linked to `Visual` by
+    /// default): every tabstop that covers text is painted as the selection is, the current one and the
+    /// others, and nothing once the session ends.
+    #[test]
+    fn the_tabstops_are_highlighted_while_the_session_lasts() {
+        let mut h = accepted("wrap(${1:alpha}, ${2:beta}) $1");
+        assert_eq!(h.text(), "keep\nwrap(alpha, beta) alpha\n");
+        assert_eq!(reverse_marks(&mut h, 1), ".....rrrrr..rrrr..rrrrr");
+        h.keys("ab");
+        assert_eq!(h.mode(), Mode::Insert);
+        assert_eq!(reverse_marks(&mut h, 1), ".....rr..rrrr..rr");
+        h.keys("<Esc>");
+        assert!(!h.snippet_active());
+        assert_eq!(reverse_marks(&mut h, 1), "");
     }
 
     /// Undoing the accept from Insert (`<C-o>u` at an empty `$1`, so no `<Esc>` ends the session first)
