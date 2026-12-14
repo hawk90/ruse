@@ -66,10 +66,14 @@ impl Session {
         let Some(s) = self.snippet.as_ref() else {
             return;
         };
+        // The edits go to the focused window's buffer: only the session's own buffer may take them.
         if self.ed.ws.focused_buffer() != s.doc() {
             return;
         }
-        let edits = s.mirror_edits(self.ed.ws.focused().doc);
+        let Some(doc) = self.ed.ws.document(s.doc()) else {
+            return;
+        };
+        let edits = s.mirror_edits(doc);
         if edits.is_empty() {
             return;
         }
@@ -373,6 +377,77 @@ mod tests {
         // The line's own indent is copied as it is (nvim: `\t  `).
         assert_eq!(h.text(), "keep\n\tif x {\n\t  \n\t}\n");
         assert_eq!(h.cursor(), "keep\n\tif x {\n\t  ".len());
+    }
+
+    /// #2359: a tabstop with more than `MAX_MIRRORS` mirrors is not kept in sync (a key's cost and undo
+    /// stay bounded whatever a server's item repeats), while one at the cap is.
+    #[test]
+    fn mirrors_past_the_cap_keep_their_text() {
+        use crate::app::snippet_session::MAX_MIRRORS;
+        // Mirrors apart (`x $1 $1 …`): adjacent ones are a separate case.
+        let body = |n: usize| format!("${{1:x}}{}", " $1".repeat(n));
+        let text = |first: &str, rest: &str, n: usize| {
+            format!("keep\n{first}{}\n", format!(" {rest}").repeat(n))
+        };
+        let mut h = accepted(&body(MAX_MIRRORS));
+        h.keys("y");
+        assert_eq!(h.text(), text("y", "y", MAX_MIRRORS));
+
+        let past = 20 * MAX_MIRRORS;
+        let mut h = accepted(&body(past));
+        let start = std::time::Instant::now();
+        h.keys("yz<BS>");
+        assert_eq!(h.text(), text("y", "x", past));
+        assert!(h.snippet_active());
+        h.keys("<Esc>u");
+        assert_eq!(
+            h.text(),
+            text("x", "x", past),
+            "one undo step, no copies in it"
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+    }
+
+    /// A tabstop transform is never landed on: `${1/x/y/} ${1:foo}` selects `foo`, and typing there
+    /// leaves the transform empty (its text is not computed); a number with only a transform is skipped.
+    #[test]
+    fn a_transform_is_not_landed_on() {
+        let mut h = accepted("${1/x/y/} ${1:foo}");
+        assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\n ".len()));
+        h.keys("z");
+        assert_eq!(h.text(), "keep\n z\n");
+        let h = accepted("${1/x/y/}(${2:a})");
+        assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\n(".len()));
+    }
+
+    /// A bracketed paste changes the text as typing does, and the mirrors follow it (nvim's
+    /// `TextChangedI`).
+    #[test]
+    fn a_paste_is_copied_to_the_mirrors() {
+        let mut h = accepted("${1:foo} $1");
+        h.keys("b");
+        h.paste("ar");
+        assert_eq!(h.text(), "keep\nbar bar\n");
+        assert!(h.snippet_active());
+    }
+
+    /// The copies go to the snippet's buffer only: a key that changes the current tabstop and then
+    /// focuses another buffer (`<C-o>:s/…/|b2`) leaves that buffer alone, and ends the session.
+    #[test]
+    fn a_copy_never_lands_in_another_buffer() {
+        let mut h = Headless::vim("keep\n");
+        h.keys(
+            ":set hidden noet sts=0 sw=8<CR>:enew<CR>ithe other buffer, long enough<Esc>:b1<CR>",
+        );
+        h.keys("owr");
+        h.offer_snippet("wrap", "${1:foo} $1");
+        h.keys("<CR>b");
+        assert_eq!(h.text(), "keep\nb b\n");
+        h.keys("<C-o>:s/b/zz/|b2<CR>");
+        assert_eq!(h.text(), "the other buffer, long enough\n");
+        assert!(!h.snippet_active());
+        h.keys(":b1<CR>");
+        assert_eq!(h.text(), "keep\nzz b\n");
     }
 
     /// The style marks of screen row `row` in `h`'s screen golden, each mark replaced by whether its

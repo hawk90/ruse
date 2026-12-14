@@ -229,7 +229,7 @@ pub(crate) struct DocDecor<'a> {
     /// Its hlsearch matches over the bytes its windows show, painted in every window on it but the
     /// focused one, which paints [`FrameInput::focus_hl`] (#2086).
     pub(crate) search_hl: &'a [(usize, usize)],
-    /// The active snippet's tabstops (#2359), painted as the Visual selection is (nvim's `SnippetTabstop`
+    /// The active snippet's tabstops (#2359), sorted and disjoint, painted as the Visual selection is (nvim's `SnippetTabstop`
     /// and `SnippetTabstopActive` link to `Visual`) in every window on it.
     pub(crate) snippet_hl: &'a [(usize, usize)],
 }

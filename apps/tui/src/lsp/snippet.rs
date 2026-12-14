@@ -853,6 +853,11 @@ mod tests {
         // The first line's Tab is expanded too; no indent and no expandtab change nothing.
         let e = indent(expand("\t${1:a}\n$0", &Env::default()), "", Some(3));
         assert_eq!((e.text.as_str(), e.cursor), ("   a\n", 3));
+        // A tabstop starting at an expanded Tab holds its spaces; one after it starts past them.
+        let e = indent(expand("${1:\tx}$2", &Env::default()), "", Some(4));
+        assert_eq!(e.text, "    x");
+        let r: Vec<_> = e.tabstops.iter().map(|t| (t.n, t.start, t.end)).collect();
+        assert_eq!(r, [(1, 0, 5), (2, 5, 5)]);
         let plain = expand("a\n\t${1:b}", &Env::default());
         assert_eq!(indent(plain.clone(), "", None), plain);
         // A tabstop at a line's start starts after the indent; a placeholder ending with the line break

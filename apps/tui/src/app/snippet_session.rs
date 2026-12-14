@@ -10,16 +10,18 @@
 //! **Gravity.** On each jump the anchors are made again with the biases nvim's `Session:set_gravity` gives
 //! its extmarks: every occurrence of the current number (the tabstop and its mirrors) grows from both ends
 //! (start [`Bias::Before`], end [`Bias::After`]), so typed text stays in it and a mirror's new text fills
-//! it. Another tabstop's edge where an occurrence starts keeps its place (`Before`), and one where a
-//! non-empty occurrence ends moves with the text (`After`), so neither takes the other's text; any other
-//! edge keeps its place before the current tabstop's start and moves after it. The snippet's own range
+//! it. Another tabstop's edge where an occurrence starts keeps its place (`Before`), so it never takes a
+//! copy's text; any other edge keeps its place up to the current tabstop's start and moves after it (an
+//! edge where an occurrence ends is after the current tabstop's start, the earliest occurrence's, so it
+//! moves with the text). The snippet's own range
 //! grows at both ends, as nvim's session extmark does.
 //!
 //! **Mirrors** (#2359). After each key that changed the text, every other occurrence of the current
 //! number is set to the current tabstop's text, as nvim's `TextChanged`/`TextChangedI` handler does: one
 //! recorded edit batch with the workspace's origin, so it joins the typed text's undo step (one `u`
 //! takes back both). An occurrence overlapping the current tabstop (a mirror inside its own placeholder)
-//! and a transform ([`Tabstop::transform`]) are left alone.
+//! and a transform ([`Tabstop::transform`]) are left alone; a transform is never landed on either. A
+//! tabstop with more than [`MAX_MIRRORS`] mirrors is not kept in sync at all, which bounds a key's cost.
 //!
 //! **Jumps.** Tabstops are visited by number, `$1`, `$2`, …, then `$0` (the snippet's end when the body
 //! has none), nvim's `get_dest_index`. A number with several occurrences lands on the first in the text. A
@@ -36,6 +38,13 @@ use ruse_core::{AnchorId, AnchorPolicy, Bias, BytePos, Document, DocumentId, Mod
 
 use crate::anchor_ns::SNIPPET;
 use crate::lsp::snippet::Tabstop;
+
+/// The most mirrors a tabstop is kept in sync with (#2359). Each key that changes the tabstop's text
+/// sets every mirror in one batch, which costs the key time and undo space in proportion to the mirrors
+/// (and the anchor sweep over the batch); a real snippet repeats a name a handful of times, while a
+/// server item may repeat `$1` up to the expansion cap (about 500 000 times). Past this many, the
+/// tabstop's mirrors keep the text they were expanded with.
+pub(crate) const MAX_MIRRORS: usize = 64;
 
 /// Which way a jump goes: `<Tab>` or `<S-Tab>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +84,7 @@ struct Live {
     start: usize,
     end: usize,
     choice: bool,
+    transform: bool,
 }
 
 /// An active snippet: its document, the anchors of its range and of each tabstop, and the tabstop the
@@ -163,6 +173,7 @@ impl SnippetSession {
                     start: s.offset.0,
                     end: e.offset.0.max(s.offset.0),
                     choice: st.choice,
+                    transform: st.transform,
                 })
             })
             .collect()
@@ -170,8 +181,14 @@ impl SnippetSession {
 
     /// The number a jump `dir` goes to: `Some(0)` for the final tabstop; `None` when there is none that way
     /// (`<S-Tab>` at the first), when the key is left to do what it does without a session.
+    /// A transform is never landed on (its text is not computed: typing there would overwrite the
+    /// placeholder through the mirror copy), so a number with only transforms is not visited.
     fn dest(&self, live: &[Live], dir: Dir) -> Option<u32> {
-        let mut numbers: Vec<u32> = live.iter().map(|l| l.n).filter(|&n| n > 0).collect();
+        let mut numbers: Vec<u32> = live
+            .iter()
+            .filter(|l| l.n > 0 && !l.transform)
+            .map(|l| l.n)
+            .collect();
         numbers.sort_unstable();
         numbers.dedup();
         match (dir, self.current) {
@@ -198,7 +215,7 @@ impl SnippetSession {
         }
         let dest = live
             .iter()
-            .filter(|l| l.n == n)
+            .filter(|l| l.n == n && !l.transform)
             .min_by_key(|l| (l.start, l.end))
             .copied()?;
         self.current = Some(n);
@@ -225,11 +242,13 @@ impl SnippetSession {
     /// them (see the module docs). A stop already dropped (its text deleted) keeps its old anchors, still
     /// flagged, so it stays skipped.
     fn regravitate(&mut self, doc: &mut Document, dest: Live) {
-        let group: Vec<(usize, usize)> = self
+        // Where each occurrence of the current number starts. The current tabstop is the earliest
+        // occurrence, so an edge at an occurrence's end is after its start and moves anyway.
+        let starts: Vec<usize> = self
             .live(doc)
             .iter()
             .filter(|l| l.i == dest.i || self.mirrors(l.i, dest.n))
-            .map(|l| (l.start, l.end))
+            .map(|l| l.start)
             .collect();
         let mut keep = Vec::new();
         let mut specs = Vec::new();
@@ -248,9 +267,9 @@ impl SnippetSession {
                     } else {
                         Bias::Before
                     }
-                } else if group.iter().any(|&(gs, _)| at == gs) {
+                } else if starts.contains(&at) {
                     Bias::Before
-                } else if group.iter().any(|&(gs, ge)| at == ge && gs < ge) || at > dest.start {
+                } else if at > dest.start {
                     Bias::After
                 } else {
                     Bias::Before
@@ -289,9 +308,12 @@ impl SnippetSession {
         let mut others: Vec<&Live> = live
             .iter()
             .filter(|l| l.i != cur && self.mirrors(l.i, c.n))
-            .filter(|l| l.start >= c.end || l.end <= c.start)
-            .filter(|l| bytes.get(l.start..l.end) != Some(text.as_bytes()))
             .collect();
+        if others.len() > MAX_MIRRORS {
+            return Vec::new();
+        }
+        others.retain(|l| l.start >= c.end || l.end <= c.start);
+        others.retain(|l| bytes.get(l.start..l.end) != Some(text.as_bytes()));
         others.sort_by_key(|l| (l.start, l.end));
         let mut edits: Vec<(BytePos, BytePos, String)> = Vec::new();
         for l in others {
@@ -304,13 +326,24 @@ impl SnippetSession {
     }
 
     /// The ranges nvim highlights (`SnippetTabstop`, the current one `SnippetTabstopActive`, #2359): every
-    /// tabstop whose text is still there and covers some, in no particular order.
+    /// tabstop whose text is still there and covers some. They come sorted and merged (disjoint, none
+    /// touching), so a painted cell finds its range by binary search whatever the number of tabstops.
     pub(crate) fn highlights(&self, doc: &Document) -> Vec<(usize, usize)> {
-        self.live(doc)
+        let mut ranges: Vec<(usize, usize)> = self
+            .live(doc)
             .iter()
             .filter(|l| l.start < l.end)
             .map(|l| (l.start, l.end))
-            .collect()
+            .collect();
+        ranges.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+        for (s, e) in ranges {
+            match merged.last_mut() {
+                Some(last) if s <= last.1 => last.1 = last.1.max(e),
+                _ => merged.push((s, e)),
+            }
+        }
+        merged
     }
 
     /// The range of the tabstop jumped to last, now: a [`Landing::Select`] re-read after the caller left
@@ -538,6 +571,14 @@ mod tests {
         s.jump(&mut doc, Dir::Next);
         edit(&mut doc, 2, 0, "z");
         assert!(s.mirror_edits(&doc).is_empty(), "the mirror is inside it");
+    }
+
+    /// The highlights come sorted and merged, a nested tabstop inside its placeholder's range.
+    #[test]
+    fn highlights_are_sorted_and_merged() {
+        let (doc, s) = setup("", "${2:b} ${1:a ${3:c}} $2", "");
+        assert_eq!(doc.bytes(), b"b a c b");
+        assert_eq!(s.highlights(&doc), [(0, 1), (2, 5), (6, 7)]);
     }
 
     /// A body with only `$0` (or none) starts no session, and makes no anchor.

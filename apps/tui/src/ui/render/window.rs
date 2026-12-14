@@ -17,7 +17,7 @@ pub(crate) struct PaneInput<'a> {
     pub block: Option<&'a [(usize, usize)]>,
     /// The search / `:s///c` matches, also in reverse video.
     pub hl: &'a [(usize, usize)],
-    /// The active snippet's tabstops (#2359), in reverse video as the selection is.
+    /// The active snippet's tabstops (#2359), sorted and disjoint, in reverse video as the selection is.
     pub snippet: &'a [(usize, usize)],
     /// The diagnostic ranges (F-014), underlined.
     pub underline: &'a [(usize, usize)],
@@ -539,7 +539,7 @@ fn cell_style(
     let selected = p.sel.as_ref().is_some_and(inside)
         || p.block.is_some_and(|rows| rows.iter().any(inside))
         || p.hl.iter().any(inside)
-        || p.snippet.iter().any(inside);
+        || covered(p.snippet, i);
     let base = p.byte_style.get(i);
     let mut style = screen::CellStyle {
         reverse: selected,
@@ -550,6 +550,13 @@ fn cell_style(
         style.fg = DIM;
     }
     style
+}
+
+/// Whether byte `i` is in one of `ranges`, sorted and disjoint: a binary search, so a snippet with many
+/// tabstops (#2359) costs a painted cell O(log n).
+fn covered(ranges: &[(usize, usize)], i: usize) -> bool {
+    let k = ranges.partition_point(|&(s, _)| s <= i);
+    k > 0 && i < ranges[k - 1].1
 }
 
 /// Paint line `line`'s sign column and number column on screen row `srow` (#616): the sign (or blank),
