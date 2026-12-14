@@ -1,7 +1,9 @@
 //! The language server supervisor through the real binary on a PTY: a server that crashes once (RFC-0046
 //! test 14) is reported with no key typed, started again, and a hover works against the new one; and
 //! `:lsp stop`, `disable` and `enable` (#2395) stop a server with `shutdown` and `exit`, keep it from
-//! starting, and start it again.
+//! starting, and start it again. A hover in flight when its server crashes (#1021, #2300, #2412) is
+//! forgotten with that server: the new one is never sent a `$/cancelRequest` for it, and `:checkhealth`
+//! lists no request left running.
 
 #![cfg(unix)]
 
@@ -50,6 +52,81 @@ exit 3
     ed.keys("K");
     ed.wait_for_after_within(mark, "HOVERMARK", HANG_GUARD);
     ed.keys(":qa!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// #1021 / #2300 (#2412): the first server exits at the first hover without answering it, so the hover is
+/// in flight when the server ends. The ended server's requests fail and their tasks are cancelled with it,
+/// so the restarted server is never sent a `$/cancelRequest` for an id it never saw (a supersede of a
+/// stale pending hover would send one), a hover works against it, and `:checkhealth` lists nothing
+/// running.
+#[test]
+fn a_hover_in_flight_when_its_server_crashes_is_forgotten_with_it() {
+    let dir = Scratch::new();
+    dir.file("a.rs", b"fn main() {}\n");
+    let scripted =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lsp/scripted_server.py");
+    let shim = format!(
+        r#"#!/bin/sh
+if [ -e crashed ]; then
+    exec python3 '{0}' --ready-file opened2 --message-log log2
+fi
+touch crashed
+exec python3 '{0}' --ready-file opened1 --exit-on-hover
+"#,
+        scripted.display()
+    );
+    std::fs::create_dir_all(dir.path("bin")).expect("bin dir");
+    let server = dir.file("bin/rust-analyzer", shim.as_bytes());
+    std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let root = std::fs::canonicalize(dir.path("")).expect("canonical");
+    let path = format!("PATH={}:/usr/bin:/bin", dir.path("bin").display());
+    let trusted = format!("RUSE_TRUSTED_WORKSPACES={}", root.display());
+    let mut ed = Editor::start_env(&dir, &[Path::new("a.rs")], &[&path, &trusted]);
+    assert!(
+        wait_until(HANG_GUARD, || dir.path("opened1").exists()),
+        "the first server never got didOpen"
+    );
+
+    let mark = ed.mark();
+    ed.send(b"K");
+    ed.wait_for_after_within(mark, "quit with exit code 3", HANG_GUARD);
+    assert!(
+        wait_until(HANG_GUARD, || dir.path("opened2").exists()),
+        "the server was not started again"
+    );
+    for _ in 0..2 {
+        let mark = ed.mark();
+        ed.send(b"K");
+        ed.wait_for_after_within(mark, "HOVERMARK", HANG_GUARD);
+    }
+    let methods: Vec<String> = std::fs::read_to_string(dir.path("log2"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter_map(|m| m["method"].as_str().map(str::to_string))
+        .collect();
+    assert!(
+        !methods.iter().any(|m| m == "$/cancelRequest"),
+        "the new server was sent a cancel for the old one's request: {methods:?}"
+    );
+    assert_eq!(
+        methods
+            .iter()
+            .filter(|m| *m == "textDocument/hover")
+            .count(),
+        2,
+        "{methods:?}"
+    );
+
+    let mark = ed.mark();
+    // The report opens in the message pager; its scheduler section is at the end (`G`).
+    ed.send(b":checkhealth\r");
+    ed.wait_for_after_within(mark, "-- More --", HANG_GUARD);
+    let mark = ed.mark();
+    ed.send(b"G");
+    ed.wait_for_after_within(mark, "tasks: none running", HANG_GUARD);
+    ed.keys("\u{1b}:qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
 
