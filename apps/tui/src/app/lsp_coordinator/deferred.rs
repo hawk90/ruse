@@ -14,6 +14,7 @@ use super::{apply_lsp_edits, GotoJump, LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters};
 use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp;
+use crate::lsp::protocol::WorkspaceEdit;
 
 /// Status shown when a reply is dropped because its buffer changed since the request (#1927).
 const STALE_FORMAT: &str = "formatting discarded: the buffer changed since the request";
@@ -109,65 +110,98 @@ impl LspCoordinator {
         // dropped whole when the buffer it was requested from changed since.
         if let Some(reply) = self.pending_rename.take() {
             let fresh = reply.freshness(ws);
-            let edit = reply.payload;
             if !self.admit(LspKind::Rename, fresh) {
                 status.warn(STALE_RENAME);
-            } else if !edit.is_empty() {
-                let done =
-                    apply_workspace_edit(edit, &self.edit_scope(), ws, files, highlighters, rec);
-                // #783: every file the rename changed, the focused one included, reaches its server now.
-                self.sync_moved(ws, files, None);
-                report_workspace_edit("renamed", &done, status);
+            } else {
+                match reply.payload {
+                    WorkspaceEdit::Text(edit) if !edit.is_empty() => {
+                        let done = apply_workspace_edit(
+                            edit,
+                            &self.edit_scope(),
+                            ws,
+                            files,
+                            highlighters,
+                            rec,
+                        );
+                        // #783: every file the rename changed, the focused one included, reaches its
+                        // server now.
+                        self.sync_moved(ws, files, None);
+                        report_workspace_edit("renamed", &done, status);
+                    }
+                    WorkspaceEdit::Text(_) => {}
+                    // RFC-0048: planned whole, then declined (slice 1).
+                    WorkspaceEdit::Resources(changes) => {
+                        self.decline_resource_ops(&changes, ws, files, status);
+                    }
+                }
             }
         }
         // Server-initiated `workspace/applyEdit`: applied only when it answers a user action (an
         // executeCommand the user triggered was pending, #1937); an unsolicited one is declined. The TEXT
-        // edits apply as one Lsp-origin transaction per file (one with file operations was
-        // declined at ingest, #1014), then the reply `{applied}` goes to the (blocked) server request. An entry
-        // naming a file that is not local, for a document that changed since, or for a file outside the
-        // trusted roots, is skipped, and the reply says it was not fully applied. An entry that names no
-        // version is judged by its own file against the version the server had when the command was sent
-        // (`Exact`, D-080, RFC-0039 R2, #2256): when one fails, the edit is declined whole and the user told.
+        // edits apply as one Lsp-origin transaction per file, then the reply `{applied}` goes to the
+        // (blocked) server request. An entry naming a file that is not local, for a document that changed
+        // since, or for a file outside the trusted roots, is skipped, and the reply says it was not fully
+        // applied. An entry that names no version is judged by its own file against the version the server
+        // had when the command was sent (`Exact`, D-080, RFC-0039 R2, #2256): when one fails, the edit is
+        // declined whole and the user told. One with file operations is planned whole, then declined
+        // (RFC-0048 slice 1), the reply naming the change that failed.
         for se in std::mem::take(&mut self.pending_server_edits) {
-            let done = match &se.sent {
+            let fresh = |c: &mut Self, sent| match &se.edit {
+                WorkspaceEdit::Text(edit) => c.admit_unversioned(edit, sent, ws),
+                WorkspaceEdit::Resources(changes) => {
+                    let text: Vec<_> = changes
+                        .iter()
+                        .filter_map(|c| match c {
+                            lsp::protocol::Change::Text(edit) => Some(edit.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    c.admit_unversioned(&text, sent, ws)
+                }
+            };
+            let reply = match &se.sent {
                 None => {
                     status.warn(UNSOLICITED_EDIT);
-                    Err(UNSOLICITED_REASON)
+                    server_edit_reply(Err(UNSOLICITED_REASON))
                 }
-                Some(sent) if !self.admit_unversioned(&se.edit, sent, ws) => {
+                Some(sent) if !fresh(self, sent) => {
                     status.give(Msg::coded(
                         Kind::Warning,
                         STALE_SERVER_EDIT,
                         crate::codes::LSP_EDIT_STALE,
                     ));
-                    Err(STALE_REASON)
+                    server_edit_reply(Err(STALE_REASON))
                 }
-                Some(_) if se.edit.is_empty() => Ok(EditOutcome::default()),
-                Some(_) => {
-                    let done = apply_workspace_edit(
-                        se.edit,
-                        &self.edit_scope(),
-                        ws,
-                        files,
-                        highlighters,
-                        rec,
-                    );
-                    // #783: every file it changed, the focused one included, reaches the server before the
-                    // reply.
-                    self.sync_moved(ws, files, None);
-                    if done.failure_reason().is_some() {
-                        report_workspace_edit("applied server edit", &done, status);
-                    } else {
-                        status.info("applied server edit");
+                Some(_) => match se.edit {
+                    WorkspaceEdit::Resources(changes) => {
+                        self.decline_resource_ops(&changes, ws, files, status)
                     }
-                    Ok(done)
-                }
+                    WorkspaceEdit::Text(edit) if edit.is_empty() => {
+                        server_edit_reply(Ok(&EditOutcome::default()))
+                    }
+                    WorkspaceEdit::Text(edit) => {
+                        let done = apply_workspace_edit(
+                            edit,
+                            &self.edit_scope(),
+                            ws,
+                            files,
+                            highlighters,
+                            rec,
+                        );
+                        // #783: every file it changed, the focused one included, reaches the server before
+                        // the reply.
+                        self.sync_moved(ws, files, None);
+                        if done.failure_reason().is_some() {
+                            report_workspace_edit("applied server edit", &done, status);
+                        } else {
+                            status.info("applied server edit");
+                        }
+                        server_edit_reply(Ok(&done))
+                    }
+                },
             };
             if let Some(client) = self.lsp.get_mut(&se.key) {
-                client.respond(
-                    se.reply_id,
-                    server_edit_reply(done.as_ref().map_err(|r| *r)),
-                );
+                client.respond(se.reply_id, reply);
             }
         }
     }

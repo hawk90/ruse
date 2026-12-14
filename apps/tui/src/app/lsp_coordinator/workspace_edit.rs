@@ -31,22 +31,14 @@ pub(super) fn to_byte_edits(
 }
 
 /// Status shown when a `WorkspaceEdit` (rename, code action, server `workspace/applyEdit`) creates, renames
-/// or deletes files (`lsp::protocol::FileOps`, #1014), with code `lsp.edit_refused`.
+/// or deletes files and every check of its plan passes (RFC-0048 slice 1: none is applied yet), followed by
+/// the operations it names, with code `lsp.edit_refused`.
 pub(super) const FILE_OPS_EDIT: &str =
-    "declined a server edit: it creates, renames or deletes files";
+    "declined a server edit: it creates, renames or deletes files, which ruse does not apply yet";
 
 /// The `failureReason` of a server `workspace/applyEdit` declined for its file operations (#1014).
 pub(super) const FILE_OPS_REASON: &str =
     "the edit creates, renames or deletes files, which this client does not apply";
-
-/// Tell the user a `WorkspaceEdit` with file operations was declined whole (#1014).
-pub(super) fn decline_file_ops(status: &mut Status) {
-    status.give(Msg::coded(
-        Kind::Warning,
-        FILE_OPS_EDIT,
-        crate::codes::LSP_EDIT_REFUSED,
-    ));
-}
 
 /// Status shown when a server `workspace/applyEdit` arrives with no user-triggered command pending (#1937).
 pub(super) const UNSOLICITED_EDIT: &str = "declined a server edit: no command you ran is pending";
@@ -205,9 +197,9 @@ pub(super) fn server_edit_reply(done: Result<&EditOutcome, &str>) -> lsp::Opaque
 /// trusted roots its files must lie in — the working directory and the user's trusted roots (#1937) —
 /// and the protected library set none of them may lie in (RFC-0045 R3), whatever the kill-switch.
 pub(super) struct EditScope<'a> {
-    lsp_docs: &'a HashMap<DocumentId, super::doc_sync::LspDoc>,
-    roots: Vec<PathBuf>,
-    protected: &'a lsp::libraries::Protected,
+    pub(super) lsp_docs: &'a HashMap<DocumentId, super::doc_sync::LspDoc>,
+    pub(super) roots: Vec<PathBuf>,
+    pub(super) protected: &'a lsp::libraries::Protected,
 }
 
 impl LspCoordinator {
@@ -224,7 +216,7 @@ impl LspCoordinator {
 }
 
 /// Which buffer holds the server's copy of the file at `target`.
-enum Holder<'a> {
+pub(super) enum Holder<'a> {
     /// The file is not open to the server.
     None,
     /// The buffer whose text the server holds: on a URI two buffers share, the one not displaced (#2323).
@@ -233,7 +225,7 @@ enum Holder<'a> {
     Nobody,
 }
 
-fn holder<'a>(
+pub(super) fn holder<'a>(
     lsp_docs: &'a HashMap<DocumentId, super::doc_sync::LspDoc>,
     target: &std::path::Path,
 ) -> Holder<'a> {
@@ -254,7 +246,7 @@ fn holder<'a>(
 /// an earlier one only a heal followed, which sent the same text again (#2318), and that buffer must be
 /// unchanged since that send. A file never opened to the server has no sent version to compare, and a
 /// version below 1 names none (the versions sent start at 1; nvim also leaves such a version unchecked).
-fn version_matches(held: &Holder<'_>, ws: &Workspace, version: i64) -> bool {
+pub(super) fn version_matches(held: &Holder<'_>, ws: &Workspace, version: i64) -> bool {
     if version < 1 {
         return true;
     }
@@ -266,6 +258,29 @@ fn version_matches(held: &Holder<'_>, ws: &Workspace, version: i64) -> bool {
                 && ruse_core::freshness(ws, *id, d.rev) == ruse_core::Freshness::Current
         }
     }
+}
+
+/// Why [`text_target`] skips a text entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Skip {
+    NotLocal,
+    Outside,
+}
+
+/// The file a text entry at `uri` edits, by the per-entry checks (#1936, #1937, RFC-0045 R3): a file that
+/// is not local is skipped, never resolved against the cwd; one outside every trusted root of `scope`, a
+/// dangling link or one under a missing directory included (`file_in_roots`), or in a dependency's source,
+/// even under a trusted root that holds its cache (a trusted `~`), counts as outside. The resource-operation
+/// planner's text check must refuse at least what this refuses (RFC-0048 R3).
+pub(super) fn text_target(uri: &str, scope: &EditScope<'_>) -> Result<PathBuf, Skip> {
+    let path = lsp::uri_to_path(uri).ok_or(Skip::NotLocal)?;
+    let target = std::fs::canonicalize(&path).unwrap_or(path);
+    if !crate::trust::file_in_roots(&target, scope.roots.iter().cloned())
+        || scope.protected.holds(&target)
+    {
+        return Err(Skip::Outside);
+    }
+    Ok(target)
 }
 
 /// Apply a `WorkspaceEdit` (per-file UTF-16 `TextEdit`s) across every affected file. Each file is focused
@@ -293,20 +308,17 @@ pub(super) fn apply_workspace_edit(
     }
     let orig = ws.focused_buffer();
     for (doc, ledits) in edit {
-        // A file that is not local (#1936) is skipped and counted, never resolved against the cwd.
-        let Some(path) = lsp::uri_to_path(&doc.uri) else {
-            done.not_local += 1;
-            continue;
+        let target = match text_target(&doc.uri, scope) {
+            Ok(target) => target,
+            Err(Skip::NotLocal) => {
+                done.not_local += 1;
+                continue;
+            }
+            Err(Skip::Outside) => {
+                done.outside += 1;
+                continue;
+            }
         };
-        let target = std::fs::canonicalize(&path).unwrap_or(path);
-        // A dependency's source is never edited, even under a trusted root that holds its cache (a
-        // trusted `~`; RFC-0045 R3): it counts as outside.
-        if !crate::trust::file_in_roots(&target, scope.roots.iter().cloned())
-            || scope.protected.holds(&target)
-        {
-            done.outside += 1;
-            continue;
-        }
         let held = holder(scope.lsp_docs, &target);
         if doc.version.is_some_and(|v| !version_matches(&held, ws, v)) {
             done.stale += 1;

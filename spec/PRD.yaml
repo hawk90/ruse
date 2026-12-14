@@ -1147,7 +1147,11 @@ features:
     # snippet items. Resolve stays off for detail (the pum's type column); additionalTextEdits came back
     # with accept-time resolve (#1018), and completion context with trigger characters. A WorkspaceEdit that
     # creates, renames or deletes files is declined whole and said so (lsp.edit_refused; applyEdit replies
-    # applied:false). Pinned by a test; the table is docs/design/lsp.md.
+    # applied:false). RFC-0048 slice 1 (#2365, D-090): such an edit is parsed in order and planned whole
+    # against the disk and the open buffers (trusted roots, protected set, symlink endpoints, the option
+    # semantics, modified buffers) and still declined, naming the change that fails (failedChange in the
+    # applyEdit reply) or the operations it would make; resourceOperations stays unadvertised until a slice
+    # applies a kind. Pinned by a test; the table is docs/design/lsp.md.
     # ENVIRONMENT (D-077, RFC-0035): a server inherits the editor's environment (nvim parity); ruse reports
     # the credential-shaped names each received (:checkhealth, a once-per-session notice, `lsp.env` counts)
     # and opt-in lsp.env.drop / lsp.env.pass (user/machine only) hold names back. The report and notice are

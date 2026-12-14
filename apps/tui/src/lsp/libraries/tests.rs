@@ -216,3 +216,37 @@ fn the_protected_set_carves_out_only_the_projects_inside_it() {
     );
     assert!(!Libraries::none().protected([cwd.as_path()]).holds(&other));
 }
+
+/// RFC-0048 R3.4: a file not created yet under a directory not created yet inside a registry crate is
+/// protected, placed by its nearest existing ancestor (`holds` answered "not protected" when the parent was
+/// missing, which only `file_in_roots`'s own refusal kept latent); `..` under the missing directory fails
+/// closed; a directory holding a location is `under`-checked, one inside a location is not.
+#[test]
+fn a_new_file_under_a_missing_directory_of_a_location_is_protected() {
+    let d = crate::TestDir::new("lsp-libs-walk-up");
+    let home = d.join("home");
+    let reg = home.join(".cargo/registry");
+    touch(&reg.join("src/x/src/lib.rs"));
+    let p = libs(&[("HOME", &home)]).protected([home.as_path()]);
+    assert!(p.holds(&reg.join("src/x/newdir/f.rs")), "the fail-open");
+    assert!(
+        p.holds(&reg.join("src/x/a/b/c.rs")),
+        "several levels missing"
+    );
+    assert!(
+        p.holds(&reg.join("src/x/missing/../../../../../../elsewhere.rs")),
+        "`..` under a missing directory fails closed"
+    );
+    assert!(
+        !p.holds(&home.join("proj/new/f.rs")),
+        "outside every location"
+    );
+    let placed = |q: &Path| crate::trust::PlacedPath::local(q).unwrap();
+    assert!(p.under(&placed(&home.join(".cargo"))), "holds the registry");
+    assert!(p.under(&placed(&reg)), "is the registry");
+    assert!(
+        !p.under(&placed(&reg.join("src/x"))),
+        "inside it: `holds` judges"
+    );
+    assert!(!p.under(&placed(&home.join("proj"))));
+}

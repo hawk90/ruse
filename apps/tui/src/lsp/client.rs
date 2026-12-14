@@ -2055,7 +2055,6 @@ mod tests {
             parse_workspace_edit(
                 &result_of(7, json!({"changes": {"file:///a.rs": [te.clone()]}})).into()
             )
-            .unwrap()
             .len(),
             1
         );
@@ -2144,8 +2143,12 @@ mod tests {
                 }
                 // Renaming `x` → `y` rewrites its binding (line 1) and its use (line 2): ≥2 edits, one file.
                 if Some(*id) == rename_id {
-                    let we = parse_workspace_edit(result).unwrap_or_default();
-                    if we.iter().map(|(_, e)| e.len()).sum::<usize>() >= 2 {
+                    let we = parse_workspace_edit(result);
+                    let edits = we.iter().map(|c| match c {
+                        crate::lsp::protocol::Change::Text((_, e)) => e.len(),
+                        _ => 0,
+                    });
+                    if edits.sum::<usize>() >= 2 {
                         got_rename = true;
                     }
                 }

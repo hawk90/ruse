@@ -3,7 +3,7 @@
 
 use ruse_core::Workspace;
 
-use super::workspace_edit::{apply_workspace_edit, decline_file_ops, report_workspace_edit};
+use super::workspace_edit::{apply_workspace_edit, report_workspace_edit};
 use super::{LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{Files, Highlighters};
 use crate::app::messages::Status;
@@ -160,14 +160,18 @@ impl LspCoordinator {
                 return;
             }
         }
-        // Its edit creates, renames or deletes files: declined whole, its command included (#1014).
-        if action.file_ops {
-            decline_file_ops(status);
-            return;
-        }
-        if !action.edit.is_empty() {
+        let edit = match &action.edit {
+            lsp::protocol::WorkspaceEdit::Text(edit) => edit,
+            // Its edit creates, renames or deletes files: planned whole, then declined, its command
+            // included (RFC-0048 slice 1).
+            lsp::protocol::WorkspaceEdit::Resources(changes) => {
+                self.decline_resource_ops(changes, ws, files, status);
+                return;
+            }
+        };
+        if !edit.is_empty() {
             let done = apply_workspace_edit(
-                action.edit.clone(),
+                edit.clone(),
                 &self.edit_scope(),
                 ws,
                 files,

@@ -148,7 +148,7 @@ a capability flips it in the code, this table and the pin together.
 | `general.positionEncodings` | `["utf-16"]` | positions are UTF-16 everywhere (`sync::lsp_pos`, `model::LineStarts::lsp_pos_to_byte`); the reply's `positionEncoding` is not read |
 | `workspace.applyEdit` | `true` | `client::classify` surfaces it; `deferred.rs` applies it when it answers a command the user ran (#1937) |
 | `workspace.workspaceEdit.documentChanges` | `true` | `protocol::parse_workspace_edit` reads the versioned form; `workspace_edit.rs` checks the version (#1927) |
-| `workspace.workspaceEdit.resourceOperations` | absent | ruse does not create, rename or delete files: an edit with such an entry is declined whole (`parse_workspace_edit` → `FileOps`), the user is warned (`lsp.edit_refused`) and a server `applyEdit` is replied `applied: false` with a `failureReason` |
+| `workspace.workspaceEdit.resourceOperations` | absent | ruse does not create, rename or delete files yet ([RFC-0048](../rfc/accepted/RFC-0048-lsp-resource-operations.md) slice 1): `parse_workspace_edit` keeps such an entry in order (`Change`), `resource_ops.rs` plans the edit whole (R3), and the edit is declined whole: the user is warned (`lsp.edit_refused`) with the change that failed a check, or the operations it names when none did, and a server `applyEdit` is replied `applied: false` with a `failureReason` (and `failedChange` when a check failed). Each kind is added by the slice that applies it (R7) |
 | `workspace.workspaceEdit.failureHandling` | absent | a skipped file does not stop the others (`apply_workspace_edit`), which is none of `abort`/`transactional`/`undo`/`textOnlyTransactional` |
 | `workspace.executeCommand` | `{}` (static) | `ex_requests.rs` sends it for a command-bearing code action |
 | `workspace.workspaceFolders` | `true` (absent under `RUSE_LSP_ROOT=cwd`) | `client::take_one` answers `workspace/workspaceFolders` with the client's folder list; `LspClient::add_folder` sends `didChangeWorkspaceFolders` adds (RFC-0045, § Workspace folders) |
@@ -906,7 +906,7 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   Verified end-to-end against real rust-analyzer (diagnostics + hover + formatting) in the `#[ignore]` smoke.
 - **Slice 4 (landed):** rename (`:rename {new}` / `:rn {new}`) — `textDocument/rename` at the cursor →
   a `WorkspaceEdit` (`parse_workspace_edit` reads both the `changes` map and the `documentChanges` array;
-  an edit with a create, rename or delete operation is declined whole, #1014) whose per-file edits are applied across **every**
+  an edit with a create, rename or delete operation is planned and declined whole, #1014, RFC-0048) whose per-file edits are applied across **every**
   affected buffer. Each file is focused in turn (an already-open buffer is reused, else opened — deferred
   after render, like goto, since opening mutates `highlighters`), its UTF-16 edits are mapped to byte offsets
   against **its own** bytes, and applied as one `TransactionOrigin::Lsp` undo group (per-file undo). Focus is
@@ -932,7 +932,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   `:rn|w` the `:w` runs after the answer; ruse's prompt does not block the `:` line, so the rest of the line
   (`|w`) runs before the prompt is answered. Resource operations in a rename (create,
   rename, delete a file) are still declined whole (#1014): applying them is decided by
-  [RFC-0048](../rfc/accepted/RFC-0048-lsp-resource-operations.md) (D-090), slices not yet shipped.
+  [RFC-0048](../rfc/accepted/RFC-0048-lsp-resource-operations.md) (D-090). Slice 1 (#2365) parses them in
+  order and plans the edit (see Resource operations below); slices 2-4 apply create, rename and delete.
 - **Slice 5 (landed):** completion — the first **floating** overlay (a cursor-anchored popup menu / pum, vs
   the bottom-panel overlays). In Vim/Native **Insert** mode `<C-x><C-o>` (authentic Vim omni; a frontend
   two-key prefix `pending_omni`, gated to non-Emacs) requests `textDocument/completion`; `parse_completion`
@@ -968,9 +969,10 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   `Severity::to_lsp` + `byte_to_lsp_pos`, so the server offers their quickfixes alongside assists) →
   `parse_code_actions` (see Command code actions) → an **action picker** (`ui/action_picker.rs`, a `Picker<CodeAction>`) listing titles;
   Enter applies the selected action's `WorkspaceEdit` via the shared multi-file `apply_workspace_edit` (the
-  same path as rename). An action whose edit creates, renames or deletes files stays in the picker (flagged
-  `file_ops`, its edit emptied): picking it runs neither its edit nor its command and warns `lsp.edit_refused`,
-  so the user learns why nothing happens (#1014). The live smoke asserts an actionable code action comes back.
+  same path as rename). An action whose edit creates, renames or deletes files stays in the picker (its edit
+  is `WorkspaceEdit::Resources`): picking it plans the edit, runs neither its edit nor its command and warns
+  `lsp.edit_refused` with the planner's reason, so the user learns why nothing happens (#1014, RFC-0048). The
+  live smoke asserts an actionable code action comes back.
 - **Coordinator (2026-08-20, #306):** all app-side LSP orchestration now lives in `app/lsp_coordinator.rs`
   (`LspCoordinator`) — the session loop just calls its methods. `lsp/` stays the pure client. Future LSP work
   goes in the coordinator. Module map (`app/lsp_coordinator/`, #2411): the root file holds the struct, its
@@ -982,7 +984,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   the moved-document check, the environment notice) and `sync_poll/ingest.rs` the reply dispatch and failure
   reports; `doc_sync.rs` the
   text sync; `supervisor.rs` server supervision; `completion.rs`, `diagnostics.rs` + `diag_store.rs`,
-  `navigation.rs`, `ex_requests.rs`, `workspace_edit.rs` and `deferred.rs` one reply family each.
+  `navigation.rs`, `ex_requests.rs`, `workspace_edit.rs` and `deferred.rs` one reply family each;
+  `resource_ops.rs` the resource-operation planner (RFC-0048).
 - **Diagnostics list (landed):** `:diagnostics` / `:diags` / `:diag` opens a picker (`ui/diag_picker.rs`) over
   the FOCUSED buffer's collected diagnostics — rows `line:col [E/W/I/H] message`; Enter jumps to the
   diagnostic's byte offset. No server round-trip (reads the already-stored model). *Workspace-wide* (all open
@@ -1200,7 +1203,7 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   returns as a server→client `workspace/applyEdit` request, which the client now SURFACES (`Incoming::ApplyEdit`)
   instead of null-replying: the coordinator stashes it, applies the TEXT edits (`apply_workspace_edit`, one
   `Lsp` transaction per file) in `apply_pending`, then `respond`s `{applied}`. **Trust posture:** apply text
-  edits only (an edit with file operations is declined whole, #1014), NO process execution, `executeCommand`
+  edits only (an edit with file operations is planned and declined whole, #1014, RFC-0048), NO process execution, `executeCommand`
   fired ONLY for a user-selected action (never auto). The edit scope is below.
 - **Server edit scope (#1937):** the client advertises `workspace.applyEdit: true` and applies a server
   `workspace/applyEdit` only when it answers a user action: an `executeCommand` the user triggered (a
@@ -1273,12 +1276,77 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   command the user ran and skips files outside the trusted roots, because the edited buffers become
   modified buffers a later `:wa` writes, and a server may compute edits from project configuration the
   user never reviewed.
+- **Resource operations (RFC-0048 slice 1, #2365):** `parse_workspace_edit` returns the edit's ordered
+  `Change`s (text, create, rename, delete with their options; an unknown `kind`, or an operation without its
+  URI, is `Change::Invalid`). A list with no resource operation is `WorkspaceEdit::Text` and takes the text
+  path above unchanged (#1937's per-entry skip). One with any is `WorkspaceEdit::Resources`: where a text
+  edit is applied today (a rename reply after its freshness check, a picked code action, a solicited server
+  `applyEdit` after its unversioned-entry check), `resource_ops.rs` plans it whole and declines it. The
+  planner walks the changes in order over a virtual view (the disk through an `FsProbe`, plus what earlier
+  changes create, move or remove, and the open buffers with their modified state, which a text change sets).
+  Each path must be local; placed by `trust::PlacedPath` (the nearest existing ancestor's canonical path plus
+  plain names, the final component not followed for a create, rename or delete); strictly inside the working
+  directory or a trusted root and neither a root nor an ancestor of one; outside the protected library set
+  (`Protected::holds_placed`, and for a rename source or a delete no location under it,
+  `Protected::under`); not a symbolic link. Then R3's option table: an existing target with no option
+  declines; `ignoreIfExists` is a no-op; `overwrite` declines on a modified buffer; a case-only (or NFC/NFD)
+  rename of the same file is no conflict, a hard link is; a delete of a modified buffer, of a directory that
+  is not empty without `recursive`, with a modified buffer under it, or past `DIR_DELETE_CAP` (10 000)
+  entries declines; a create or rename target held by an unwritten buffer declines; a text change into a
+  file that will not exist when it runs, or at a version the document no longer has, declines. The first
+  failure is shown as `declined a server edit: change N (rename a → b) is outside the trusted workspace`
+  (`lsp.edit_refused`) and replied with `failedChange: N` (sent although `failureHandling` is not
+  advertised: an optional field, RFC-0048's recorded deviation). When every check passes the edit is still
+  declined (slice 1 applies nothing), the status naming its operations. `Protected::holds` places a file
+  under a missing directory by its nearest existing ancestor, which fixed its fail-open (R3.4).
+  A path under a directory an earlier change renamed is placed by plain names (the new name is not on disk
+  yet), so the view reads the backing path's components one by one and reports a symbolic link met on the
+  way as a link: the change is refused, as the disk placement refuses the same path without the rename. A
+  text change must pass every check of the per-entry text path (`workspace_edit::text_target`): the
+  planner makes the same checks over its probe and overlay rather than calling it (it reads the real disk
+  and knows no earlier change), and a parity test runs both over the same hostile targets to hold them in
+  agreement. A dangling link is refused (#1933), and an unwritten buffer's file needs its directory. A NUL
+  byte in a name (`%00`) is not a plain name. The overlay is keyed by bytes, and file systems
+  differ in which spellings name one entry (case, Unicode normalization and more, by rules no client can
+  know), so a path could reach a directory an earlier change moved under another spelling and follow a
+  link inside it unseen. The planner folds no name, and does not ask `canonicalize` for a spelling (some
+  file systems, Linux casefold directories among them, return the name as queried). It respells instead:
+  a component strictly inside a root that is found on disk (directly, or inside a moved directory, where
+  `lstat` may fold) takes the name its directory lists: the name sent if listed, else the listed name
+  that is the same file (device and inode). Found but listed under no name (or its directory unreadable,
+  or over `SPELL_LIST_CAP` names without the one sent), it declines. So every location the planner keys,
+  walks or compares carries, per existing component, the listed spelling or an exact overlay key
+  (`a → B`, `c → B/sub/c`, then `B/SUB/c/link/x.rs` walks `B/sub/c` and meets the link). The cost is one
+  directory listing per existing component of each path the plan checks. Walking a path
+  from the root, each component exists (on disk or through the overlay) or matches an overlay node byte
+  for byte, until the first that does neither. Its parent is
+  then known exactly; if that parent has a planned child directory (created or moved) other than it, the
+  two might be one entry, and the change declines (`a → B` then `b/link/x.rs`; a moved directory inside a
+  created one). A missing component under a parent with no planned child directory can alias nothing
+  planned, since whatever exists was found: that holds on every file system, whatever its rules. Only
+  ancestors are checked: a clash of two planned files (`New.rs`, `new.rs`) can only fail as `EEXIST`. The
+  cost, on every platform and for ASCII names too: any two new sibling directories in one edit decline
+  (`[create d1/x.rs, create d2/x.rs]`, `가/a.rs` and `나/a.rs`), and so does a moved directory with a new
+  directory beside it (`[rename a → b, create c/x.rs]`). That is accepted: LSP edits rarely create two
+  sibling directories at once (a rename moves one file or one module; an extract creates one file), and
+  a declined edit changes nothing and names the change. New files beside each other, and paths inside a
+  planned directory, plan as before.
+  **Command window (#2249):** a solicited `applyEdit` with file operations uses up its command's window as
+  a text-only one does, so a later `applyEdit` for the same command is declined as unsolicited. Under R9 that
+  is the stricter and intended result: the server's intended state is not half applied.
+  **Slice 2 must recheck, on the live disk, right before each syscall** (the preflight is advice, not a
+  lock): a no-follow walk of every component from the held root, including inside a directory renamed
+  earlier in the edit; dangling links; each buffer's modified state after the prompt; `O_EXCL` creates; NUL
+  in names; names another spelling of an entry (the preflight declines a new directory beside a planned one,
+  but a clash of two planned files, or with an entry another process made since, is met only on the live
+  disk, as `EEXIST` or by the no-follow walk); and the cost on the UI thread (`DIR_DELETE_CAP` bounds a delete's walk, which is not measured).
 - **Later:** the snippet choice menu (see slice 2's Not done);
   a docs side-panel; signature help; trigger-character auto-popup; resource-op renames (applying a
   `WorkspaceEdit`'s create/rename/delete file operations; it needs a design first: the trust boundary for
   each path, nvim's `overwrite`/`ignoreIfExists`/`recursive`/`ignoreIfNotExists` semantics and the open
   buffers of a renamed or deleted file, #2365; decided in
-  [RFC-0048](../rfc/accepted/RFC-0048-lsp-resource-operations.md), D-090); `<C-o>`
+  [RFC-0048](../rfc/accepted/RFC-0048-lsp-resource-operations.md), D-090; slice 1, the parse and the
+  planner, shipped: § Resource operations); `<C-o>`
   back across files after a cross-file goto (jumplist entries that name a buffer, #946); picker jumps
   (references, lines, diagnostics, marks, positions) that push the jumplist as a goto does (#2322); merge LSP with tree-sitter/compiler diagnostics by namespace; a quickfix UI; more languages (config-driven); incremental `didChange` ([RFC-0044](../rfc/accepted/RFC-0044-incremental-didchange.md), D-085: slice 1 shipped, #1020; next the core's change hint, #2307, and `utf-8` position negotiation, #2308); remote (C-AGENT); `C-SCHEDULER`.
 

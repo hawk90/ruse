@@ -418,8 +418,9 @@ pub(in crate::lsp) fn client_capabilities(folders: bool) -> Value {
             "applyEdit": true,
             "workspaceEdit": {
                 // `parse_workspace_edit` reads the versioned `documentChanges` form (#1927). Resource
-                // operations (create/rename/delete) are dropped, so `resourceOperations` is not claimed; a
-                // skipped file does not stop the others, which matches no `failureHandling` kind.
+                // operations (create/rename/delete) are parsed and checked but not applied yet (RFC-0048
+                // slice 1), so `resourceOperations` is not claimed; each slice that applies a kind adds it
+                // (R7). A skipped file does not stop the others, which matches no `failureHandling` kind.
                 "documentChanges": true
             },
             "executeCommand": { "dynamicRegistration": false }
@@ -612,37 +613,108 @@ pub struct EditTarget {
 /// document's UTF-16 positions.
 pub type FileEdit = (EditTarget, Vec<LspTextEdit>);
 
-/// Parse a `WorkspaceEdit` (a rename response) into per-file edits. Handles both the
-/// `changes: { uri: TextEdit[] }` map and the `documentChanges: [{ textDocument: { uri, version }, edits }]`
-/// array forms, keeping each entry's version so the caller can skip one computed against a document state
-/// it no longer has. Empty / null → no edits.
-///
-/// A `documentChanges` entry with a `kind` (a create, rename or delete file operation) is not applied, so
-/// the whole edit is [`FileOps`] (#1014): applying only its text would leave the server's intended state
-/// half done (an edit into a file it meant to create), and the caller declines it and says so.
-pub fn parse_workspace_edit(result: &Opaque) -> Result<Vec<FileEdit>, FileOps> {
+/// One entry of a `WorkspaceEdit`, in the order the server sent it (LSP 3.17: `documentChanges` apply in
+/// order): text edits to one document, or a resource operation with its options (RFC-0048 R1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    Text(FileEdit),
+    Create {
+        uri: String,
+        overwrite: bool,
+        ignore_if_exists: bool,
+    },
+    Rename {
+        old: String,
+        new: String,
+        overwrite: bool,
+        ignore_if_exists: bool,
+    },
+    Delete {
+        uri: String,
+        recursive: bool,
+        ignore_if_not_exists: bool,
+    },
+    /// An entry with a `kind` that is none of the three, or a file operation without its URI(s): it can be
+    /// neither applied nor skipped without breaking the order, so it declines the edit.
+    Invalid {
+        kind: String,
+    },
+}
+
+impl Change {
+    /// Whether this entry creates, renames or deletes a file (or is [`Change::Invalid`]).
+    pub fn is_resource(&self) -> bool {
+        !matches!(self, Change::Text(_))
+    }
+}
+
+/// A parsed `WorkspaceEdit`, by how it is applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WorkspaceEdit {
+    /// Text edits only: applied per entry, a failing entry skipped and counted (#1937).
+    Text(Vec<FileEdit>),
+    /// At least one resource operation: the ordered changes, checked whole before any is applied
+    /// (RFC-0048 R3); any failure declines all of it.
+    Resources(Vec<Change>),
+}
+
+impl Default for WorkspaceEdit {
+    fn default() -> WorkspaceEdit {
+        WorkspaceEdit::Text(Vec::new())
+    }
+}
+
+impl From<Vec<FileEdit>> for WorkspaceEdit {
+    fn from(edit: Vec<FileEdit>) -> WorkspaceEdit {
+        WorkspaceEdit::Text(edit)
+    }
+}
+
+impl From<Vec<Change>> for WorkspaceEdit {
+    /// A list with no resource operation takes the text path, unchanged (RFC-0048 R1).
+    fn from(changes: Vec<Change>) -> WorkspaceEdit {
+        if changes.iter().any(Change::is_resource) {
+            return WorkspaceEdit::Resources(changes);
+        }
+        WorkspaceEdit::Text(
+            changes
+                .into_iter()
+                .filter_map(|c| match c {
+                    Change::Text(edit) => Some(edit),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+}
+
+impl WorkspaceEdit {
+    /// Whether it changes nothing.
+    pub fn is_empty(&self) -> bool {
+        match self {
+            WorkspaceEdit::Text(edit) => edit.is_empty(),
+            WorkspaceEdit::Resources(changes) => changes.is_empty(),
+        }
+    }
+}
+
+/// Parse a `WorkspaceEdit` (a rename response) into its ordered [`Change`]s (RFC-0048 R1). Handles both
+/// the `changes: { uri: TextEdit[] }` map (text only) and the `documentChanges` array, whose entries are
+/// `{ textDocument: { uri, version }, edits }` or a `CreateFile`/`RenameFile`/`DeleteFile` with a `kind`,
+/// keeping each text entry's version so the caller can skip one computed against a document state it no
+/// longer has. A text entry with no edits is dropped. `changeAnnotations` are ignored (no
+/// `changeAnnotationSupport` is advertised). Empty / null → no changes.
+pub fn parse_workspace_edit(result: &Opaque) -> Vec<Change> {
     parse_workspace_edit_value(&result.0)
 }
 
 /// [`parse_workspace_edit`] of a `WorkspaceEdit` inside a larger message.
-fn parse_workspace_edit_value(result: &Value) -> Result<Vec<FileEdit>, FileOps> {
+fn parse_workspace_edit_value(result: &Value) -> Vec<Change> {
     if let Some(dcs) = result.get("documentChanges").and_then(Value::as_array) {
-        if dcs.iter().any(|dc| dc.get("kind").is_some()) {
-            return Err(FileOps);
-        }
-        return Ok(dcs
-            .iter()
-            .filter_map(|dc| {
-                let doc = dc.get("textDocument")?;
-                let uri = doc.get("uri")?.as_str()?.to_string();
-                let version = doc.get("version").and_then(Value::as_i64);
-                let edits = parse_edit_array(dc.get("edits")?.as_array()?);
-                (!edits.is_empty()).then_some((EditTarget { uri, version }, edits))
-            })
-            .collect());
+        return dcs.iter().filter_map(parse_document_change).collect();
     }
     if let Some(map) = result.get("changes").and_then(Value::as_object) {
-        return Ok(map
+        return map
             .iter()
             .filter_map(|(uri, edits)| {
                 let edits = parse_edit_array(edits.as_array()?);
@@ -650,17 +722,64 @@ fn parse_workspace_edit_value(result: &Value) -> Result<Vec<FileEdit>, FileOps> 
                     uri: uri.clone(),
                     version: None,
                 };
-                (!edits.is_empty()).then_some((target, edits))
+                (!edits.is_empty()).then_some(Change::Text((target, edits)))
             })
-            .collect());
+            .collect();
     }
-    Ok(Vec::new())
+    Vec::new()
 }
 
-/// A `WorkspaceEdit` that creates, renames or deletes files, which ruse does not apply (#1014): the
-/// caller declines the whole edit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FileOps;
+/// One `documentChanges` entry: a text edit (none when it has no document or no edits) or a resource
+/// operation by its `kind`.
+fn parse_document_change(dc: &Value) -> Option<Change> {
+    let Some(kind) = dc.get("kind") else {
+        let doc = dc.get("textDocument")?;
+        let uri = doc.get("uri")?.as_str()?.to_string();
+        let version = doc.get("version").and_then(Value::as_i64);
+        let edits = parse_edit_array(dc.get("edits")?.as_array()?);
+        return (!edits.is_empty()).then_some(Change::Text((EditTarget { uri, version }, edits)));
+    };
+    let uri = |k: &str| dc.get(k).and_then(Value::as_str).map(str::to_string);
+    let opt = |k: &str| {
+        dc.get("options")
+            .and_then(|o| o.get(k))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    let invalid = || Change::Invalid {
+        kind: kind
+            .as_str()
+            .map_or_else(|| kind.to_string(), str::to_string),
+    };
+    Some(match kind.as_str() {
+        Some("create") => match uri("uri") {
+            Some(uri) => Change::Create {
+                uri,
+                overwrite: opt("overwrite"),
+                ignore_if_exists: opt("ignoreIfExists"),
+            },
+            None => invalid(),
+        },
+        Some("rename") => match (uri("oldUri"), uri("newUri")) {
+            (Some(old), Some(new)) => Change::Rename {
+                old,
+                new,
+                overwrite: opt("overwrite"),
+                ignore_if_exists: opt("ignoreIfExists"),
+            },
+            _ => invalid(),
+        },
+        Some("delete") => match uri("uri") {
+            Some(uri) => Change::Delete {
+                uri,
+                recursive: opt("recursive"),
+                ignore_if_not_exists: opt("ignoreIfNotExists"),
+            },
+            None => invalid(),
+        },
+        _ => invalid(),
+    })
+}
 
 /// `textDocument/completion` params: the position and the `context` saying how it was triggered (#1018,
 /// [`Trigger`]).
@@ -740,13 +859,22 @@ pub fn apply_edit_result(failure: Option<&str>) -> Opaque {
     })
 }
 
-/// The edit a server `workspace/applyEdit` request's `params` carry; none when they have no `edit`. One
-/// that creates, renames or deletes files is [`FileOps`] (#1014).
-pub fn parse_apply_edit(params: &Opaque) -> Result<Vec<FileEdit>, FileOps> {
+/// The result of a server `workspace/applyEdit` declined whole because of its change at index
+/// `failed_change` (RFC-0048 R4). LSP 3.17 ties `failedChange` to an advertised `failureHandling`, which
+/// ruse does not advertise; the field is optional, so it is sent anyway for the server's log (a recorded
+/// deviation).
+pub fn apply_edit_failed(reason: &str, failed_change: usize) -> Opaque {
+    Opaque(json!({ "applied": false, "failureReason": reason, "failedChange": failed_change }))
+}
+
+/// The edit a server `workspace/applyEdit` request's `params` carry; none when they have no `edit`.
+pub fn parse_apply_edit(params: &Opaque) -> WorkspaceEdit {
     params
         .0
         .get("edit")
-        .map_or(Ok(Vec::new()), parse_workspace_edit_value)
+        .map_or_else(WorkspaceEdit::default, |e| {
+            parse_workspace_edit_value(e).into()
+        })
 }
 
 /// One code action the picker shows/applies: its `title`, the inline `WorkspaceEdit` it makes, and/or a
@@ -755,13 +883,12 @@ pub fn parse_apply_edit(params: &Opaque) -> Result<Vec<FileEdit>, FileOps> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeAction {
     pub title: String,
-    pub edit: Vec<FileEdit>,
+    /// Its inline edit. One with resource operations ([`WorkspaceEdit::Resources`]) is checked whole when
+    /// picked (RFC-0048), and its command runs only if the edit applies.
+    pub edit: WorkspaceEdit,
     /// `(command id, arguments)` when the action runs a server command ([`execute_command_params`]);
     /// `None` for a pure edit.
     pub command: Option<(String, Opaque)>,
-    /// Its edit creates, renames or deletes files ([`FileOps`]): picking it declines it whole (its
-    /// command included) and says so, rather than applying only the text (#1014).
-    pub file_ops: bool,
 }
 
 /// Parse a `textDocument/codeAction` response (a `(Command | CodeAction)[]`) into actionable actions — those
@@ -774,11 +901,9 @@ pub fn parse_code_actions(result: &Opaque) -> Vec<CodeAction> {
     arr.iter()
         .filter_map(|a| {
             let title = a.get("title")?.as_str()?.to_string();
-            let (edit, file_ops) = match a.get("edit").map(parse_workspace_edit_value) {
-                Some(Err(FileOps)) => (Vec::new(), true),
-                Some(Ok(edit)) => (edit, false),
-                None => (Vec::new(), false),
-            };
+            let edit: WorkspaceEdit = a.get("edit").map_or_else(WorkspaceEdit::default, |e| {
+                parse_workspace_edit_value(e).into()
+            });
             // A CodeAction's `command` is an object; a bare `Command` action IS that object.
             let cmd_obj = a.get("command").filter(|c| c.is_object()).unwrap_or(a);
             let command = cmd_obj.get("command").and_then(Value::as_str).map(|id| {
@@ -789,12 +914,10 @@ pub fn parse_code_actions(result: &Opaque) -> Vec<CodeAction> {
                     .unwrap_or_default();
                 (id.to_string(), Opaque(Value::Array(args)))
             });
-            // A file-operation action stays listed, so picking it says why nothing happens.
-            (!edit.is_empty() || command.is_some() || file_ops).then_some(CodeAction {
+            (!edit.is_empty() || command.is_some()).then_some(CodeAction {
                 title,
                 edit,
                 command,
-                file_ops,
             })
         })
         .collect()
@@ -1021,8 +1144,15 @@ mod tests {
     fn parse_text_edits(v: &Value) -> Vec<LspTextEdit> {
         super::parse_text_edits(&Opaque(v.clone()))
     }
-    fn parse_workspace_edit(v: &Value) -> Result<Vec<FileEdit>, FileOps> {
+    fn parse_workspace_edit(v: &Value) -> Vec<Change> {
         super::parse_workspace_edit(&Opaque(v.clone()))
+    }
+    /// The text entries of a parse that has no resource operation.
+    fn text_only(v: &Value) -> Vec<FileEdit> {
+        match WorkspaceEdit::from(parse_workspace_edit(v)) {
+            WorkspaceEdit::Text(edit) => edit,
+            WorkspaceEdit::Resources(c) => panic!("resource operations: {c:?}"),
+        }
     }
     fn parse_code_actions(v: &Value) -> Vec<CodeAction> {
         super::parse_code_actions(&Opaque(v.clone()))
@@ -1137,28 +1267,94 @@ mod tests {
         assert_eq!(item.insert, "HashMap");
     }
 
-    /// #1014: a `WorkspaceEdit` with a create, rename or delete entry is reported as [`FileOps`], not
-    /// applied in part; a code action carrying one stays listed, flagged, with no edit.
+    /// RFC-0048 R1: the `documentChanges` entries are kept in order, text and resource operations alike,
+    /// with each operation's options (absent = false); an unknown `kind`, or an operation without its URI,
+    /// is [`Change::Invalid`]; an edit with any of them is [`WorkspaceEdit::Resources`], one without stays
+    /// on the text path; a code action carrying one stays listed with it.
     #[test]
-    fn workspace_edit_with_file_ops_is_reported() {
+    fn workspace_edit_resource_operations_are_parsed_in_order() {
         let te = json!({"range": {"start": {"line": 0, "character": 0},
                                    "end": {"line": 0, "character": 0}}, "newText": "mod m;\n"});
+        // rust-analyzer 1.99.0's measured module rename: the text edit, then the rename.
         let mixed = json!({"documentChanges": [
-            {"kind": "create", "uri": "file:///m.rs"},
+            {"textDocument": {"uri": "file:///a.rs", "version": 1}, "edits": [te]},
+            {"kind": "rename", "oldUri": "file:///foo.rs", "newUri": "file:///bar.rs"},
+            {"kind": "create", "uri": "file:///m.rs", "options": {"ignoreIfExists": true}},
+            {"kind": "delete", "uri": "file:///d", "options": {"recursive": true, "ignoreIfNotExists": true}},
+            {"kind": "rename", "oldUri": "file:///x.rs", "newUri": "file:///y.rs",
+             "options": {"overwrite": true}, "annotationId": "a"},
+            {"kind": "chmod", "uri": "file:///m.rs"},
+            {"kind": "create"}
+        ]});
+        let parsed = parse_workspace_edit(&mixed);
+        assert_eq!(parsed.len(), 7);
+        let text = || {
+            let at = EditTarget {
+                uri: "file:///a.rs".into(),
+                version: Some(1),
+            };
+            Change::Text((at, vec![((0, 0), (0, 0), "mod m;\n".to_string())]))
+        };
+        assert_eq!(
+            parsed,
+            vec![
+                text(),
+                Change::Rename {
+                    old: "file:///foo.rs".into(),
+                    new: "file:///bar.rs".into(),
+                    overwrite: false,
+                    ignore_if_exists: false
+                },
+                Change::Create {
+                    uri: "file:///m.rs".into(),
+                    overwrite: false,
+                    ignore_if_exists: true
+                },
+                Change::Delete {
+                    uri: "file:///d".into(),
+                    recursive: true,
+                    ignore_if_not_exists: true
+                },
+                Change::Rename {
+                    old: "file:///x.rs".into(),
+                    new: "file:///y.rs".into(),
+                    overwrite: true,
+                    ignore_if_exists: false
+                },
+                Change::Invalid {
+                    kind: "chmod".into()
+                },
+                Change::Invalid {
+                    kind: "create".into()
+                },
+            ]
+        );
+        assert!(matches!(
+            WorkspaceEdit::from(parsed),
+            WorkspaceEdit::Resources(c) if c.len() == 7
+        ));
+        let only_text = json!({"documentChanges": [
             {"textDocument": {"uri": "file:///a.rs", "version": 1}, "edits": [te]}
         ]});
-        assert_eq!(parse_workspace_edit(&mixed), Err(FileOps));
-        for kind in ["rename", "delete"] {
-            let op = json!({"documentChanges": [{"kind": kind, "uri": "file:///m.rs"}]});
-            assert_eq!(parse_workspace_edit(&op), Err(FileOps), "{kind}");
-        }
+        assert_eq!(text_only(&only_text).len(), 1, "no resource op: text path");
         let actions = parse_code_actions(&json!([
-            {"title": "Create module", "edit": mixed},
+            {"title": "Create module", "edit": {"documentChanges": [{"kind": "create", "uri": "file:///m.rs"}]}},
             {"title": "Fix", "edit": {"changes": {"file:///a.rs": [te]}}}
         ]));
         assert_eq!(actions.len(), 2);
-        assert!(actions[0].file_ops && actions[0].edit.is_empty());
-        assert!(!actions[1].file_ops && actions[1].edit.len() == 1);
+        assert!(matches!(&actions[0].edit, WorkspaceEdit::Resources(c) if c.len() == 1));
+        assert!(matches!(&actions[1].edit, WorkspaceEdit::Text(e) if e.len() == 1));
+        // A server `applyEdit` with one, and the reply naming the failing change.
+        let params =
+            Opaque(json!({"edit": {"documentChanges": [{"kind": "delete", "uri": "file:///d"}]}}));
+        assert!(matches!(
+            parse_apply_edit(&params),
+            WorkspaceEdit::Resources(_)
+        ));
+        assert_eq!(
+            apply_edit_failed("why", 2).0,
+            json!({"applied": false, "failureReason": "why", "failedChange": 2})
+        );
     }
 
     #[test]
@@ -1385,7 +1581,7 @@ mod tests {
         let te = |c1, c2, t: &str| json!({"range":{"start":{"line":0,"character":c1},"end":{"line":0,"character":c2}},"newText":t});
         // `changes` map form.
         let changes = json!({"changes": {"file:///a.rs": [te(4, 7, "bar")], "file:///b.rs": [te(0, 3, "bar")]}});
-        let mut parsed = parse_workspace_edit(&changes).unwrap();
+        let mut parsed = text_only(&changes);
         parsed.sort_by(|a, b| a.0.uri.cmp(&b.0.uri));
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].0.uri, "file:///a.rs");
@@ -1399,7 +1595,7 @@ mod tests {
         let docs = json!({"documentChanges": [
             {"textDocument": {"uri": "file:///a.rs", "version": 1}, "edits": [te(4, 7, "baz")]}
         ]});
-        let parsed = parse_workspace_edit(&docs).unwrap();
+        let parsed = text_only(&docs);
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].0.uri, "file:///a.rs");
         assert_eq!(parsed[0].0.version, Some(1), "the document version is kept");
@@ -1408,14 +1604,9 @@ mod tests {
         let unversioned = json!({"documentChanges": [
             {"textDocument": {"uri": "file:///a.rs", "version": null}, "edits": [te(4, 7, "baz")]}
         ]});
-        assert_eq!(
-            parse_workspace_edit(&unversioned).unwrap()[0].0.version,
-            None
-        );
-        // A resource operation declines the edit (#1014); null → empty.
-        let rename_op = json!({"documentChanges": [{"kind": "rename", "oldUri": "file:///a.rs", "newUri": "file:///c.rs"}]});
-        assert_eq!(parse_workspace_edit(&rename_op), Err(FileOps));
-        assert_eq!(parse_workspace_edit(&Value::Null), Ok(Vec::new()));
+        assert_eq!(text_only(&unversioned)[0].0.version, None);
+        // Null → empty.
+        assert_eq!(parse_workspace_edit(&Value::Null), Vec::new());
     }
 
     /// #2362: a list keeps its `isIncomplete`; a bare array and a list without it are complete.
@@ -1544,7 +1735,11 @@ mod tests {
             "edit-only + command-only(x2) kept; empty dropped"
         );
         assert_eq!(actions[0].title, "Import Foo");
-        assert_eq!(actions[0].edit[0].0.uri, "file:///a.rs");
+        assert!(
+            matches!(&actions[0].edit, WorkspaceEdit::Text(e) if e[0].0.uri == "file:///a.rs"),
+            "{:?}",
+            actions[0].edit
+        );
         assert!(actions[0].command.is_none());
         let (id, args) = actions[1].command.as_ref().unwrap();
         assert_eq!(id, "rust-analyzer.fmt");

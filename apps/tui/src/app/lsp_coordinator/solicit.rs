@@ -13,7 +13,7 @@ pub(super) struct ServerEdit {
     /// The server it came from (its reply goes back there).
     pub(super) key: String,
     pub(super) reply_id: lsp::Opaque,
-    pub(super) edit: Vec<lsp::protocol::FileEdit>,
+    pub(super) edit: lsp::protocol::WorkspaceEdit,
     /// The versions of its documents the server had when the command it answers was sent: `Some` when a
     /// command the user ran had its window open on that server when the edit arrived (#1937, #2249).
     /// An unsolicited edit (`None`) is declined; a solicited one's entries that name no version are

@@ -36,9 +36,9 @@ mod action_picker_tests {
                         version: None,
                     },
                     vec![((0, 0), (0, 0), "use x;\n".into())],
-                )],
+                )]
+                .into(),
                 command: None,
-                file_ops: false,
             },
             CodeAction {
                 title: "Add derive".into(),
@@ -48,9 +48,9 @@ mod action_picker_tests {
                         version: None,
                     },
                     vec![((1, 0), (1, 0), "#[derive(Debug)]\n".into())],
-                )],
+                )]
+                .into(),
                 command: None,
-                file_ops: false,
             },
         ];
         let p = open(actions);

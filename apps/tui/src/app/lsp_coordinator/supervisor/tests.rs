@@ -1350,7 +1350,7 @@ fn a_retired_servers_waiting_edits_are_dropped() {
     r.c.pending_server_edits.push(super::super::ServerEdit {
         key: RA.to_string(),
         reply_id: json!(7).into(),
-        edit: Vec::new(),
+        edit: Default::default(),
         sent: None,
     });
     let mut status = Status::default();
