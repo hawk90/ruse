@@ -714,7 +714,14 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     assert_eq!(hover, Some(2));
     let old = libc::pid_t::try_from(r.c.lsp[RA].pid()).expect("a pid");
     r.touch("go");
-    r.until("the crash was never settled", |r| r.c.lsp.is_empty());
+    // Both the EOF and the exit are in before the pass that settles the crash, so it is settled in one
+    // pass with the hover it failed, whatever the machine's load.
+    wait(
+        || r.c.lsp[RA].ended() && crate::lsp::process::exited(old).is_some(),
+        "the server never exited",
+    );
+    r.pass();
+    assert!(r.c.lsp.is_empty(), "the crash was settled in one pass");
     assert!(
         r.sched.lanes().is_empty(),
         "the old lanes closed in the crash pass"
@@ -726,15 +733,17 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
         crate::reap::peek(old).is_err(),
         "the old process was reaped"
     );
-    // One report, the crash first, when the exit is seen in the pass that saw the EOF; else the hover's
-    // message comes first, alone (#2326).
-    let mut shown = r.shown();
-    shown.sort();
+    // One report (#2326): the line shows the crash alone, one row, and `:messages` keeps the hover it
+    // failed behind it.
     assert_eq!(
-        shown,
+        r.status.text(),
+        "language server rust-analyzer quit with exit code 3 and signal 0"
+    );
+    assert_eq!(
+        r.shown(),
         [
-            "hover failed: language server exited",
-            "language server rust-analyzer quit with exit code 3 and signal 0"
+            "language server rust-analyzer quit with exit code 3 and signal 0",
+            "hover failed: language server exited"
         ]
     );
     r.until("the server was never restarted", |r| {
@@ -865,9 +874,10 @@ fn an_initialize_error_is_a_crash_shown_once_a_run() {
 }
 
 /// #2367, #2326: a server that sends a frame with a `Content-Length` that is not a number, and runs on, is
-/// ended at once (no exit grace: the pass's clock does not move) as a crash with its own cause, shown as
-/// one report: the malformed message first (`lsp.frame_error`), then the hover it failed, with that reason
-/// in place of "language server exited". Logged once, as `lsp.frame_error` with the shown code; no
+/// ended at once (no exit grace: the pass's clock does not move) as a crash with its own cause, one
+/// report: the line shows the malformed message alone (`lsp.frame_error`, one row, no hit-enter prompt),
+/// and `:messages` keeps the hover it failed behind it, with that reason in place of "language server
+/// exited". Logged once, as `lsp.frame_error` with the shown code; no
 /// `lsp.exited` and no `lsp.stopped`. The kind restarts as after any crash. The fake server sends the bad
 /// frame only once the test's cue file exists, after the hover is in flight.
 #[test]
@@ -904,8 +914,14 @@ fn a_malformed_frame_ends_the_server_at_once_with_its_cause() {
     );
     assert_eq!(
         r.status.text(),
-        "language server rust-analyzer sent a malformed message\n\
-         hover failed: language server sent a malformed message"
+        "language server rust-analyzer sent a malformed message"
+    );
+    assert_eq!(
+        r.shown(),
+        [
+            "language server rust-analyzer sent a malformed message",
+            "hover failed: language server sent a malformed message"
+        ]
     );
     assert_eq!(
         r.status.history().codes(),

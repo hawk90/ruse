@@ -16,7 +16,7 @@ use ruse_core::Workspace;
 use super::{ServerState, Supervised};
 use crate::app::dispatch::Files;
 use crate::app::lsp_coordinator::LspCoordinator;
-use crate::app::messages::{ErrorReport, Msg, Status};
+use crate::app::messages::{ErrorReport, Kind, Msg, Status};
 use crate::input::LspSub;
 use crate::lsp;
 use crate::sched::Scheduler;
@@ -49,10 +49,10 @@ impl LspCoordinator {
     }
 
     /// Restart each named kind, or the focused buffer's kind, now: its count goes to 0 and it is spawned
-    /// on the next pass (R6b), a live client first retired with its requests failed quietly. Accepted in
-    /// every state but disabled, as restarting a stopped or failed kind is the purpose. Untrusted, the
-    /// untrusted notice; a name with no state, or a disabled one, nvim 0.13's E5806; no name and none for
-    /// the focused buffer, E5805 (#2344).
+    /// on the next pass (R6b), a live client first retired with its requests failed quietly (the clients
+    /// stopped together, in one shared grace, #1016). Accepted in every state but disabled, as restarting
+    /// a stopped or failed kind is the purpose. Untrusted, the untrusted notice; a name with no state, or
+    /// a disabled one, nvim 0.13's E5806; no name and none for the focused buffer, E5805 (#2344).
     pub(crate) fn restart_cmd(
         &mut self,
         names: &[String],
@@ -76,49 +76,52 @@ impl LspCoordinator {
                 status.error(NO_CLIENT_HERE);
                 return;
             }
-            self.restart_manual(focused, Instant::now(), sched);
+            self.restart_kinds(&[focused.to_string()], Instant::now(), sched);
             return;
         }
-        let mut errors = Vec::new();
-        for name in names {
-            if restartable(self, name) {
-                self.restart_manual(name, Instant::now(), sched);
-            } else {
-                errors.push(no_client_named(name));
-            }
-        }
-        give(errors, status);
+        let (keys, errors): (Vec<&String>, Vec<&String>) =
+            names.iter().partition(|n| restartable(self, n));
+        let keys: Vec<String> = keys.into_iter().cloned().collect();
+        self.restart_kinds(&keys, Instant::now(), sched);
+        give(
+            errors
+                .into_iter()
+                .map(|n| no_client_named(n.as_str()))
+                .collect(),
+            status,
+        );
     }
 
-    /// R8's effect on kind `key` at `now`: a live client is retired as R6a steps 1-5 do, its requests
-    /// failed quietly (`language server restarted`, logged, not shown); then the kind is `Recovering` at
-    /// attempt 0, due now, with a count of 0, so the next pass starts it (`lsp.restarted` with
-    /// `manual = true`). A pending deadline is replaced. A spawn that fails shows N9 again.
-    pub(in crate::app::lsp_coordinator) fn restart_manual(
+    /// R8's effect on each kind of `keys` at `now`: a live client is retired as R6a steps 1-5 do, its
+    /// requests failed quietly (`language server restarted`, logged, not shown), the clients stopped
+    /// together; then the kind is `Recovering` at attempt 0, due now, with a count of 0, so the next pass
+    /// starts it (`lsp.restarted` with `manual = true`). A pending deadline is replaced. A spawn that fails
+    /// shows N9 again.
+    pub(in crate::app::lsp_coordinator) fn restart_kinds(
         &mut self,
-        key: &str,
+        keys: &[String],
         now: Instant,
         sched: &mut Scheduler,
     ) {
-        if self.lsp.contains_key(key) {
-            self.retire_client(key, "language server restarted", false, sched);
-        }
-        self.spawn_failure_shown.remove(key);
-        if let Some(s) = self.supervised.get_mut(key) {
-            s.crashes = 0;
-            s.state = ServerState::Recovering {
-                attempt: 0,
-                due: Some(now),
-            };
+        self.retire_together(keys, "language server restarted", sched);
+        for key in keys {
+            self.spawn_failure_shown.remove(key);
+            if let Some(s) = self.supervised.get_mut(key) {
+                s.crashes = 0;
+                s.state = ServerState::Recovering {
+                    attempt: 0,
+                    due: Some(now),
+                };
+            }
         }
     }
 
     /// `:lsp stop [name …]` (#2395): stop each named kind's server, or the focused buffer's, as `:lsp
-    /// restart` retires one (`shutdown`, then `exit`, bounded, #1016), its requests failing quietly
-    /// (`language server stopped`). The kind is then `Stopped`: a file of its kind loaded after it starts it
-    /// again (R6c), as a buffer nvim opens after a stop starts its client. A kind waiting out a backoff
-    /// stops too (its restart is cancelled). A name with no server is E5806; no name and no server for the
-    /// focused buffer, E5805.
+    /// restart` retires one (`shutdown`, then `exit`, the servers together in one bounded grace, #1016),
+    /// its requests failing quietly (`language server stopped`). The kind is then `Stopped`: a file of its
+    /// kind loaded after it starts it again (R6c), as a buffer nvim opens after a stop starts its client. A
+    /// kind waiting out a backoff stops too (its restart is cancelled). A name with no server is E5806; no
+    /// name and no server for the focused buffer, E5805.
     fn stop_cmd(
         &mut self,
         names: &[String],
@@ -128,20 +131,22 @@ impl LspCoordinator {
     ) {
         if names.is_empty() {
             match self.attached_kind(ws) {
-                Some(key) => self.stop_kind(&key, ServerState::Stopped, sched),
+                Some(key) => self.stop_kinds(&[key], ServerState::Stopped, sched),
                 None => status.error(NO_CLIENT_HERE),
             }
             return;
         }
-        let mut errors = Vec::new();
-        for name in names {
-            if self.running(name) {
-                self.stop_kind(name, ServerState::Stopped, sched);
-            } else {
-                errors.push(no_client_named(name));
-            }
-        }
-        give(errors, status);
+        let (keys, errors): (Vec<&String>, Vec<&String>) =
+            names.iter().partition(|n| self.running(n));
+        let keys: Vec<String> = keys.into_iter().cloned().collect();
+        self.stop_kinds(&keys, ServerState::Stopped, sched);
+        give(
+            errors
+                .into_iter()
+                .map(|n| no_client_named(n.as_str()))
+                .collect(),
+            status,
+        );
     }
 
     /// `:lsp disable [name …]` (#2395): keep each named kind, or the focused buffer's, from starting this
@@ -156,53 +161,64 @@ impl LspCoordinator {
     ) {
         if names.is_empty() {
             match self.attached_kind(ws) {
-                Some(key) => self.stop_kind(&key, ServerState::Disabled, sched),
+                Some(key) => self.stop_kinds(&[key], ServerState::Disabled, sched),
                 None => status.error("E5804: No configs with clients attached to current buffer"),
             }
             return;
         }
+        let mut keys = Vec::new();
         let mut errors = Vec::new();
         for name in names {
             match lsp::server_for_key(name) {
-                Some((key, _)) => self.stop_kind(key, ServerState::Disabled, sched),
+                Some((key, _)) => keys.push(key.to_string()),
                 None => errors.push(no_config_named(name)),
             }
         }
+        self.stop_kinds(&keys, ServerState::Disabled, sched);
         give(errors, status);
     }
 
     /// `:lsp enable [name …]` (#2395): let each named kind, or the focused buffer's, start again (nvim's
     /// `vim.lsp.enable(name)`), and start it as nvim starts an enabled config for the buffers of its
     /// filetype: a kind with no live server is restarted as `:lsp restart` does (its documents reopened to
-    /// it on the next pass, or the next sync of a file of its kind), while trusted. A kind that is running,
-    /// or that never ran (the next sync of one of its files starts it), is left alone. A name that is no
-    /// server kind is E5801; with no name, a buffer with no file extension is E5802 and one whose extension
-    /// no kind serves E5803.
+    /// it on the next pass, or the next sync of a file of its kind). A kind that is running, or that never
+    /// ran (the next sync of one of its files starts it), is left alone. Untrusted, the kinds are enabled
+    /// all the same, and the untrusted notice says nothing starts until `:trust`, as `:lsp restart` gives
+    /// it. A name that is no server kind is E5801; with no name, a buffer with no file extension is E5802
+    /// and one whose extension no kind serves E5803.
     fn enable_cmd(&mut self, names: &[String], ws: &Workspace, files: &Files, status: &mut Status) {
+        let mut keys = Vec::new();
+        let mut errors = Vec::new();
         if names.is_empty() {
             let ext = files
                 .get(&ws.focused_buffer())
                 .and_then(|bf| bf.path.extension())
                 .map(|e| e.to_string_lossy().into_owned())
                 .filter(|e| !e.is_empty());
-            let Some(ext) = ext else {
-                status.error("E5802: Current buffer has no filetype");
-                return;
-            };
-            match lsp::server_for_ext(&ext) {
-                Some((key, _, _)) => self.enable_kind(key),
-                None => status.error(format!("E5803: No configs for filetype: {ext}")),
+            match ext.as_deref().map(|e| (e, lsp::server_for_ext(e))) {
+                None => errors.push(Msg::error("E5802: Current buffer has no filetype")),
+                Some((_, Some((key, _, _)))) => keys.push(key),
+                Some((e, None)) => {
+                    errors.push(Msg::error(format!("E5803: No configs for filetype: {e}")));
+                }
             }
-            return;
-        }
-        let mut errors = Vec::new();
-        for name in names {
-            match lsp::server_for_key(name) {
-                Some((key, _)) => self.enable_kind(key),
-                None => errors.push(no_config_named(name)),
+        } else {
+            for name in names {
+                match lsp::server_for_key(name) {
+                    Some((key, _)) => keys.push(key),
+                    None => errors.push(no_config_named(name)),
+                }
             }
         }
-        give(errors, status);
+        for key in &keys {
+            self.enable_kind(key);
+        }
+        let mut links = Vec::new();
+        if !keys.is_empty() && !self.trusted {
+            links.push(Msg::new(Kind::Warning, self.refusal(ws, files).0));
+        }
+        links.extend(errors);
+        give(links, status);
     }
 
     /// Kind `key` starts again: with no live server and a state, it is due now at attempt 0, as `:lsp
@@ -226,19 +242,38 @@ impl LspCoordinator {
         }
     }
 
-    /// Stop kind `key`'s server, if it runs, and leave the kind in `state` (`Stopped` or `Disabled`), any
-    /// restart deadline cancelled. Its requests fail quietly; its documents and folders are kept for its
-    /// next start.
-    fn stop_kind(&mut self, key: &str, state: ServerState, sched: &mut Scheduler) {
-        if self.lsp.contains_key(key) {
-            self.retire_client(key, "language server stopped", false, sched);
+    /// Stop the servers of `keys` that run, together, and leave each kind in `state` (`Stopped` or
+    /// `Disabled`), any restart deadline cancelled. Their requests fail quietly; their documents and
+    /// folders are kept for their next start.
+    fn stop_kinds(&mut self, keys: &[String], state: ServerState, sched: &mut Scheduler) {
+        self.retire_together(keys, "language server stopped", sched);
+        for key in keys {
+            let s = self
+                .supervised
+                .entry(key.clone())
+                .or_insert_with(|| Supervised::new(state));
+            s.state = state;
+            s.stopped_at = crate::app::dispatch::last_load();
         }
-        let s = self
-            .supervised
-            .entry(key.to_string())
-            .or_insert_with(|| Supervised::new(state));
-        s.state = state;
-        s.stopped_at = crate::app::dispatch::last_load();
+    }
+
+    /// Retire the live clients of `keys` as `retire_client` does, their requests failing quietly with
+    /// `reason`, but stop them together (`shutdown` to each, one shared grace for the replies, then `exit`
+    /// and the end of each group: `lsp::client::stop_all`, #1016), so N hung servers cost one grace, not
+    /// N, on the loop's thread; and only then close their lanes (#2361).
+    fn retire_together(&mut self, keys: &[String], reason: &str, sched: &mut Scheduler) {
+        let mut stopped = Vec::new();
+        let mut clients = Vec::new();
+        for key in keys {
+            if let (_, Some(client)) = self.detach_client(key, reason, false) {
+                stopped.push(key);
+                clients.push(client);
+            }
+        }
+        lsp::client::stop_all(clients);
+        for key in stopped {
+            sched.close_lsp(key);
+        }
     }
 
     /// Kind `key` has a server to stop: a live client, or a restart pending after a crash.

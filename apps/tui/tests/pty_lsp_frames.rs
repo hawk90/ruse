@@ -17,6 +17,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use support::{wait_until, Editor, Scratch, HANG_GUARD};
 
+/// nvim's hit-enter prompt.
+const HIT_ENTER: &str = "Press ENTER or type command to continue";
+
 /// Install `shim` as `rust-analyzer` and start ruse on `a.rs` in a trusted scratch workspace, logging to
 /// `ruse.log` there.
 fn start(dir: &Scratch, shim: &str) -> Editor {
@@ -92,8 +95,9 @@ fn an_oversized_frame_is_skipped_logged_and_the_next_reply_shown() {
 }
 
 /// A `Content-Length` that is not a number ends the server's reader: the server, still running, is reported
-/// as having sent a malformed message, cause first, then the hover it failed (#2367, #2326), without
-/// waiting out the exit grace; it is ended and started again, and a hover then works.
+/// as having sent a malformed message, one row with no hit-enter prompt, and the hover it failed is kept
+/// behind it in `:messages` (#2367, #2326), without waiting out the exit grace; it is ended and started
+/// again, and a hover then works.
 #[test]
 fn an_unparsable_content_length_restarts_the_server() {
     let dir = Scratch::new();
@@ -116,12 +120,26 @@ exec python3 {s} --fault bad-length --ready-file opened1
         "language server rust-analyzer sent a malformed message",
         HANG_GUARD,
     );
-    ed.wait_for_after_within(
-        mark,
-        "hover failed: language server sent a malformed message",
-        HANG_GUARD,
+    // One row, given with the hover's failure in one frame: no prompt waits for a key.
+    let rows = ed.rows();
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.contains(HIT_ENTER) || r.contains("hover failed")),
+        "{rows:#?}"
     );
     assert!(ed.is_running());
+    ed.keys(":messages\r");
+    let rows = ed.wait_for_row(HIT_ENTER);
+    let at = |text: &str| rows.iter().position(|r| r.contains(text));
+    let (cause, hover) = (
+        at("language server rust-analyzer sent a malformed message"),
+        at("hover failed: language server sent a malformed message"),
+    );
+    assert!(
+        cause.is_some() && hover.is_some() && cause < hover,
+        "{rows:#?}"
+    );
     ed.keys("\r");
     wait_ready(&dir, &ed, "opened2");
     let mark = ed.mark();

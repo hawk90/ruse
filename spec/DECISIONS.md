@@ -1719,12 +1719,18 @@ related:
   never shown, as nvim does. `ErrorReport` and `lsp.frame_error` remain, as #2326 (v0.2.15); retiring a server
   after an `initialize` error ships with #963 (RFC-0046, D-087, v0.2.14).
 - **Amended 2026-12-14 (#2326, #2367) — `ErrorReport` and `lsp.frame_error`, as shipped.** `ErrorReport` (TUI,
-  `app/messages.rs`) holds the links (each a coded `Msg`), cause first; `Status::report_logged` shows them as
-  the rows of one message with the last link's kind and code and keeps one `:messages` entry per link.
-  `Status::give_logged` stays as the one-link form. Context fields are not built: every LSP failure is logged by
-  its owner's event, which carries them. Its first LSP use is a server's shown end followed by the request it
-  failed; a server that sends a malformed frame is a crash shown as `language server <key> sent a malformed
-  message` (Warning, code `lsp.frame_error`), logged once as `lsp.frame_error` with `server` and `error_code`.
+  `app/messages.rs`) holds the links (each a coded `Msg`), cause first, each kept as its own `:messages` entry.
+  How the line shows them depends on what gave them: a failure the user just typed (`:lsp stop x y`, one error
+  per name) shows every link as a row with the last link's kind and code (`Status::report`, one `message`
+  event with every code), as nvim does with its hit-enter prompt; a failure that happened on its own (a
+  server's end and the request it failed, in one pass) shows its cause alone, one row, with no prompt to take
+  the keys being typed, as nvim 0.13 shows one message there (`Status::report_cause_logged`, no `message`
+  event, as the owners log each link). `Status::give_logged` stays as the one-link form. Context fields are
+  not built: every LSP failure is logged by its owner's event, which carries them. A server that sends a
+  message that cannot be framed (no or a non-numeric `Content-Length`, an over-long header line, a
+  non-UTF-8 header; a header cut short by EOF is the stream's end) is a crash shown as
+  `language server <key> sent a malformed message` (Warning, code `lsp.frame_error`), logged once as
+  `lsp.frame_error` with `server` and `error_code`.
 - Refs: [RFC-0041](../docs/rfc/accepted/RFC-0041-error-codes-and-reports.md), D-016, D-017, D-034, D-039, D-040,
   D-041, D-006, RFC-0027, INV-ERR-CLASS, INV-STATUS, INV-ADDITIVE, STAB-002, ENG-ERR-001, F-014, #964, #773, #963,
   #2010, #949, #911, #2162, #2163.

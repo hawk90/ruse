@@ -72,6 +72,57 @@ fn lsp_stop_stops_the_server_until_a_load() {
     assert_eq!(r.spawns(), 2);
 }
 
+/// `:lsp stop a b` stops the named servers together (#1016): two servers that never answer `shutdown`
+/// share one grace, so the command takes less than two graces, where stopping them one by one takes two
+/// (each waits its whole grace). Their lanes close after they are stopped (#2361).
+#[test]
+fn lsp_stop_of_two_hung_servers_shares_one_grace() {
+    let mut r = Rig::new("lsp-stop-two");
+    // Reads stdin to its end and answers nothing: `shutdown` is never answered; `exit` and the closed
+    // stdin end it.
+    r.serve(&server(CHANGES, "cat >/dev/null"));
+    r.open("a.rs");
+    r.open("main.go");
+    r.until("never ready", |r| {
+        [RA, "gopls"]
+            .iter()
+            .all(|k| r.c.lsp.get(*k).is_some_and(crate::lsp::LspClient::ready))
+    });
+    let t = Instant::now();
+    let shown = run(&mut r, LspSub::Stop, &[RA, "gopls"]);
+    let took = t.elapsed();
+    assert_eq!(shown.text(), "");
+    assert!(
+        took < 2 * crate::lsp::client::SHUTDOWN_GRACE,
+        "the two stops took {took:?}"
+    );
+    assert!(r.c.lsp.is_empty());
+    assert!(r.sched.lanes().is_empty(), "both kinds' lanes closed");
+    for key in [RA, "gopls"] {
+        assert_eq!(r.c.supervised[key].state, ServerState::Stopped, "{key}");
+    }
+}
+
+/// `:lsp enable` untrusted enables the kind all the same and gives the untrusted notice, as `:lsp
+/// restart` does: nothing starts until `:trust`.
+#[test]
+fn lsp_enable_untrusted_says_so() {
+    let mut r = Rig::new("lsp-enable-untrusted");
+    r.serve(&server(CHANGES, "cat >/dev/null"));
+    run(&mut r, LspSub::Disable, &["gopls"]);
+    r.c.revoke_trust(&mut r.sched);
+    assert_eq!(r.c.supervised["gopls"].state, ServerState::Disabled);
+    let shown = run(&mut r, LspSub::Enable, &["gopls", "nope"]);
+    assert_eq!(
+        shown.text(),
+        format!(
+            "{}\nE5801: No client config named: nope",
+            crate::app::lsp_coordinator::UNTRUSTED_NOTICE
+        )
+    );
+    assert_ne!(r.c.supervised["gopls"].state, ServerState::Disabled);
+}
+
 /// `:lsp disable` stops the focused buffer's server and keeps it from starting: not by a load, not by
 /// `:lsp restart` (E5806), not after `:untrust` and `:trust`; a request says how to enable it, and the
 /// checkhealth row says it is disabled. `:lsp enable` starts it again and reopens the document.

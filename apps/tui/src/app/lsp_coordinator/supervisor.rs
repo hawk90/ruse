@@ -325,12 +325,13 @@ impl LspCoordinator {
                 failed = failed.or(Some(pass.failed.remove(i).1));
             }
             pass.drained.drop_publishes(&key);
-            // One message (RFC-0041 `ErrorReport`, #2326): the end, when it is shown, is the cause and the
-            // request it failed follows, so neither hides the other.
+            // One report (RFC-0041 `ErrorReport`, #2326): the end, when it is shown, is the cause and the
+            // only row on the line (nvim 0.13 shows one message; no hit-enter prompt takes the keys being
+            // typed), and the request it failed is kept in `:messages` behind it.
             let mut links = self.settle_state(&key, cause, pass.now);
             links.extend(failed);
             if let Some(report) = ErrorReport::of(links) {
-                status.report_logged(report);
+                status.report_cause_logged(report);
             }
         }
     }
@@ -349,6 +350,25 @@ impl LspCoordinator {
         show: bool,
         sched: &mut Scheduler,
     ) -> Option<Msg> {
+        let (failed, client) = self.detach_client(key, reason, show);
+        if let Some(client) = client {
+            // Stopped before its lanes close: a closed lane's writer thread drops what is still queued,
+            // and a live client (`:lsp restart`) is still owed `shutdown`/`exit` (#2361).
+            drop(client);
+            sched.close_lsp(key);
+        }
+        failed
+    }
+
+    /// [`LspCoordinator::retire_client`] but for the stop and the lanes: everything else is done for
+    /// kind `key`, and its client is handed back for the caller to stop (with others, in one shared
+    /// grace, `lsp::client::stop_all`, #1016) BEFORE it closes the kind's lanes (#2361).
+    pub(super) fn detach_client(
+        &mut self,
+        key: &str,
+        reason: &str,
+        show: bool,
+    ) -> (Option<Msg>, Option<LspClient>) {
         let failed = self.fail_requests_as(key, reason, show);
         self.tasks.cancel_server(key);
         self.pending_server_edits.retain(|se| se.key != key);
@@ -363,14 +383,10 @@ impl LspCoordinator {
             "nothing of an ended client survives it (RFC-0046 R6a step 2)"
         );
         let Some(client) = self.lsp.remove(key) else {
-            return failed;
+            return (failed, None);
         };
         let docs = self.docs_of(key, &client);
         let folders = client.folders().map(<[Folder]>::to_vec);
-        // Stopped before its lanes close: a closed lane's writer thread drops what is still queued, and a
-        // live client (`:lsp restart`) is still owed `shutdown`/`exit` (#2361).
-        drop(client);
-        sched.close_lsp(key);
         let s = self
             .supervised
             .entry(key.to_string())
@@ -393,7 +409,7 @@ impl LspCoordinator {
             self.diagnostics.remove(id);
             self.diag_jobs.forget(id);
         }
-        failed
+        (failed, Some(client))
     }
 
     /// The documents open to `client` of kind `key`, by id.

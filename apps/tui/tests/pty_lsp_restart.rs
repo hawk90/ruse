@@ -85,12 +85,16 @@ exec python3 '{}' --ready-file "opened$n" --method-log "methods$n"
     );
 
     ed.keys(":lsp stop\r");
+    let methods1 = || -> Vec<String> {
+        std::fs::read_to_string(dir.path("methods1"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
     assert!(
-        wait_until(HANG_GUARD, || {
-            std::fs::read_to_string(dir.path("methods1"))
-                .is_ok_and(|m| m.lines().any(|l| l == "shutdown") && m.lines().any(|l| l == "exit"))
-        }),
-        "the server was not sent shutdown and exit"
+        wait_until(HANG_GUARD, || methods1().iter().any(|m| m == "shutdown")),
+        "the server was not sent shutdown"
     );
     let mark = ed.mark();
     ed.keys(":lsp stop\r");
@@ -99,6 +103,8 @@ exec python3 '{}' --ready-file "opened$n" --method-log "methods$n"
         "E5805: No clients attached to current buffer",
         HANG_GUARD,
     );
+    // The first stop is over (the second found no server), so the server's log is final.
+    assert_shutdown_then_exit(&methods1());
 
     ed.keys(":lsp disable rust-analyzer\r:e\r");
     let mark = ed.mark();
@@ -120,4 +126,17 @@ exec python3 '{}' --ready-file "opened$n" --method-log "methods$n"
     ed.wait_for_after_within(mark, "HOVERMARK", HANG_GUARD);
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
+}
+
+/// What a server's log guarantees whatever the load: `shutdown` arrived, and `exit`, if it was read before
+/// the server was killed, came after it, last (as `pty_lsp_faults.rs` checks it).
+fn assert_shutdown_then_exit(got: &[String]) {
+    let shutdown = got.iter().position(|m| m == "shutdown");
+    assert!(shutdown.is_some(), "no shutdown: {got:?}");
+    if let Some(exit) = got.iter().position(|m| m == "exit") {
+        assert!(
+            exit > shutdown.unwrap_or(0) && exit + 1 == got.len(),
+            "{got:?}"
+        );
+    }
 }
