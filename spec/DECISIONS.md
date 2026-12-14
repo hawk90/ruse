@@ -2418,6 +2418,7 @@ related:
   - Q4: separate new IDs.
   - Q5: the smaller v0.2.16 (0a, 0b, 1a, 2, 3, then 1b-1e if there is time; 0c, 0d, 1f and 4-6 in
     v0.2.17).
-- **Rollout:** no slice shipped; the slice issues are filed after acceptance (RFC-0049 § Slices).
+- **Rollout:** slice 0a (#2466): the registry's ladder and markers, INV-TEXT-TERMINATED at RFC-0024 §4's scope,
+  INV-CHILD, INV-REPAINT and INV-WAKE. The other slices are filed (RFC-0049 § Slices).
 - Refs: D-022, D-041, D-065, D-076, D-077, D-079, D-080, D-081, D-089, #891, #983, #1045, #1927, #2204, #2288,
   #2415, #2446, #2462, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.

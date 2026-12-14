@@ -51,33 +51,55 @@ F-031 rich Markdown/Org rendering · F-032 buffer arena (D-057: the Workspace-ow
 
 ## Core invariants
 Registry: [reference-invariants.md](../docs/invariants/reference-invariants.md), whose markers win over this list.
-An unmarked ID holds in today's code. *not yet enforced* = the code has no mechanism yet: it binds new code,
-but no design may cite it as holding. *partly* = only part holds; the registry names which.
+An unmarked ID holds at a type or at one entry proven the only path by a gate, with a planted-violation test
+(D-091's ladder: T, C, then A, X; markers also use E, N and P, and every marker names its
+rung). *not yet enforced* =
+the code has no mechanism yet: it binds new code, but no design may cite it as holding. *partly* = only part
+holds, or it holds only below C; the registry names the rung and the gate.
 - Document does not depend on View; no single global mutable state; long-lived references are typed handles.
-  (INV-DOC-VIEW, INV-NO-GLOBAL-STATE, INV-HANDLE *partly*)
-- A Document's text is empty or ends in `\n`; the file's final newline is `'endofline'`. (INV-TEXT-TERMINATED)
+  (INV-DOC-VIEW; INV-NO-GLOBAL-STATE *not yet enforced*: holds by review, no gate; INV-HANDLE
+  *partly*)
+- A file's text as read is empty or ends in `\n`, and a Vim (caret-on-char) change keeps its final newline; the
+  file's final newline is `'endofline'`. (INV-TEXT-TERMINATED *partly*: kept by `Document::apply` when
+  `with_tracked` turns it on, checked by a property test; no assertion yet)
 - All document mutations go through Transactions with revision + origin, each undoable by logical unit;
-  ephemeral/streaming buffers are the stated exception. (INV-TXN, INV-ORIGIN, INV-UNDO;
+  ephemeral/streaming buffers are the stated exception. (INV-TXN *partly*: the
+  `Document` mutators are `pub`, #2475; INV-ORIGIN *partly*: no origin on a
+  whole-text replacement, #2476; INV-UNDO *partly*: the history check runs only under tests;
   INV-BUFFER-KIND *partly*: `BufferKind` on the Document; a `Terminal` replaces its text by snapshot, no undo)
-- Positions are typed; long-lived positions are anchors. (INV-POS-TYPED, INV-ANCHOR)
+- Positions are typed; long-lived positions are anchors. (INV-POS-TYPED; INV-ANCHOR *partly*: a
+  View's cursor and marks are tracked positions, not store anchors)
 - Commands are semantic IDs decoupled from keys; profiles never share a key space; key resolution is two axes
-  (scope, provenance). (INV-CMD-SEMANTIC, INV-PROFILE-ISOLATION,
+  (scope, provenance). (INV-CMD-SEMANTIC *partly*: stable ids only for the 28 registered no-argument
+  commands; INV-PROFILE-ISOLATION *partly*: a unit-test conflict check that does not cover the Vim grammar;
   INV-PRIORITY *partly*)
 - Plugins are isolated over a versioned protocol; never touch core types. All three *not yet enforced*: no
   plugin host exists (F-016 planned). (INV-PLUGIN-NO-CORE, INV-PLUGIN-ISOLATED, INV-PROTOCOL-VERSIONED)
 - Core is a single-threaded deterministic executor; stale async results dropped; one scheduler owns background
-  work. (INV-ASYNC-ORDER; INV-SCHED-1 *partly*: D-079's scheduler, RFC-0038 slices 1-3, owns the PTY and LSP
-  lanes and the CPU-job pool; nothing coalesces or cancels parses yet)
+  work. (INV-ASYNC-ORDER *partly*: each handler admits replies itself, #2481; INV-SCHED-1 *partly*: D-079's
+  scheduler, RFC-0038 slices 1-3, owns the PTY and LSP lanes and the CPU-job pool; nothing coalesces or cancels
+  parses yet)
+- The loop paints every screen change before it blocks, and never blocks while a wake or typed input is
+  ready. (INV-REPAINT *not yet enforced*: post-paint changes wait for the next key, #2446, #2469; INV-WAKE
+  *partly*: the wake flags are race-tested, tty readiness is not, #2288)
+- Every child process goes through one spawn policy (signals reset, own group, environment and stdio by class)
+  and one bounded teardown. (INV-CHILD *partly*: the environment, the signal reset and `reap` are entries
+  each site calls; the group and stdio by class have none; the gate is #2468)
 - Expected failures = typed errors; impossible states = asserts; log once at boundaries; blast radius is
-  bounded; status is a per-component state machine. (INV-ERR-CLASS *partly*, INV-FAIL-BOUNDED;
+  bounded; status is a per-component state machine. (INV-ERR-CLASS *partly*, INV-FAIL-BOUNDED
+  *partly*: no `catch_unwind`, one panic hook, external bounds per site;
   INV-STATUS *not yet enforced*: the Health Registry is deferred, D-040)
-- Capabilities/features degrade, they do not disappear. (INV-CAP-DEGRADE)
+- Capabilities/features degrade, they do not disappear. (INV-CAP-DEGRADE *partly*: the ledger is typed,
+  its use is not gated)
 - Contracts are independent of implementation types; evolution is additive; Stable needs ≥2 independent users.
-  (INV-CONTRACT-FIRST, INV-ADDITIVE; INV-PROMOTION *not yet enforced*: no API has a Stable tier yet)
+  (INV-CONTRACT-FIRST *partly* and INV-ADDITIVE *partly*: tests for the journal format only, review
+  otherwise; INV-PROMOTION *not yet enforced*: no API has a Stable tier yet)
 - Render target: one semantic Render Tree, a render profile pinned per client-view, queries return snapshots.
-  (INV-RENDER-PROFILE, INV-QUERY-SNAPSHOT; INV-RENDER-IR *not yet enforced*: there is no Render Tree, the
+  (INV-RENDER-PROFILE *partly*: pinned for one client; INV-QUERY-SNAPSHOT *partly*: `DocumentSnapshot`
+  is immutable, but no query boundary exists; INV-RENDER-IR *not yet enforced*: there is no Render Tree, the
   render IR is deferred by D-039)
-- No code executes before a workspace-trust decision. (INV-TRUST-1)
+- No code executes before a workspace-trust decision. (INV-TRUST-1 *partly*: predicates each consumer calls;
+  the `Trusted` token is #2477)
 - Deferred by D-039, kept for when it is re-earned: the client/remote type boundary. (INV-REMOTE-FIRST)
 - One fact, one home: state in spec/ YAML, prose in docs/, generated files not hand-edited. (ENG-DOC-001)
 
@@ -158,7 +180,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - LSP resource operations (create, rename, delete) apply only for an edit answering a user command: the whole edit is checked first (trusted roots strictly, the protected set, option semantics, open buffers) and declined whole on any failure, then applied in order with a per-change re-check and no-follow syscalls, stopping at the first I/O failure; renamed buffers keep document, undo and journal; modified buffers are never deleted or overwritten; a delete or overwrite asks; each kind is advertised by its slice. (D-090)
   Shipped: 1 (parse and plan; every resource operation still declined, #2365). Slices not yet shipped: 2 create, 3 rename, 4 delete (#2449); 5 remote with F-017.
 - Reference invariants are enforced at one choke point each: a type, or one entry proven the only path by a per-site gate (clippy `disallowed-methods` by default, `#[expect(reason = "INV-…")]` exemptions, one canary per banned path; a source scan only where clippy cannot express the rule); a correctness gate is not a count gate; a fix whose root cause is an invariant enforces it or files the enforcement in the same milestone. (D-091)
-  Slices not yet shipped: all (0a registry, 0b tools, 1a the INV-CHILD gate, 2 repaint, 3 the wake #2288 in v0.2.16; 1b-1f, 0c, 0d and 4-6 later).
+  Shipped: 0a, the registry ladder, markers and INV-CHILD/REPAINT/WAKE (#2466). Slices not yet shipped: 0b tools, 1a the INV-CHILD gate, 2 repaint, 3 the wake #2288 in v0.2.16; 1b-1f, 0c, 0d and 4-6 later.
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)

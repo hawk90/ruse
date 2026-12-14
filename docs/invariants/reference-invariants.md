@@ -27,110 +27,210 @@ IDs but must not privately define new ones — a new invariant is added here in 
 `spec validate`, D-022). Design docs' local "Reference Invariants" sections list the IDs they depend on;
 they do not mint new numbering.
 
-**Enforcement status.** An invariant with no marker is enforced by today's code (a test, an assert, or the
-type structure holds it). Otherwise an italic marker right after the ID says how far the code is from it, in
-the same shape as the `DEFERRED` marker: *(NOT YET ENFORCED — …)* means the code has no mechanism for it
-yet, so it binds new code but no design doc may cite it as enforced; *(PARTLY ENFORCED — …)* names the part
-that holds and the part that does not. The marker cites the evidence and the decision that scopes the gap;
-remove it in the change that closes the gap (#891).
+**Enforcement ladder (D-091, [RFC-0049](../rfc/accepted/RFC-0049-invariant-choke-points.md) R1).** An
+invariant is held by one of four rungs, strongest first:
+
+1. **T, a type.** Private fields with one constructor, an exhaustive match, a value the caller must `match`, a
+   token only the owning module can build.
+2. **C, one entry plus a gate.** A second path fails CI. The gate is the compiler first, otherwise clippy
+   `disallowed-methods`, whose exemptions are `#[expect(clippy::disallowed_methods, reason = "INV-…: …")]`
+   attributes on the sanctioned functions, with one canary per banned path; a source scan
+   (`spec/architecture.yaml`) only where clippy cannot express the rule. Such a gate is a yes/no rule per
+   site, not a D-076 count gate (RFC-0049 R4).
+3. **A, a runtime assertion** at the pass boundary, in debug builds, on driven paths.
+4. **X, a test** of the outcome.
+
+T and C are choke points; A and X are evidence that the rule holds, not proof that no path goes around it.
+Markers also use **E** (one entry, nothing proves it is the only path), **N** (no mechanism) and
+**P** (paper: the subsystem does not exist), as RFC-0049's inventory does.
+
+**Enforcement markers (RFC-0049 R2).** An italic marker right after the ID says how far the code is from the
+rule, in the same shape as the `DEFERRED` marker:
+
+- **No marker (enforced):** the rule holds at T or C, and a test plants a violation and sees it rejected (a
+  compile-fail doctest, a planted-violation case, a canary). The entry names the choke point and the gate.
+- ***(PARTLY ENFORCED — …)***: some paths hold at T or C and others do not, or the rule holds only below C
+  (E, A or X). The marker names the rung of what holds and the missing gate, with its issue when filed.
+- ***(NOT YET ENFORCED — …)***: no mechanism holds the rule, or its subsystem does not exist. It binds new
+  code, but no design doc may cite it as enforced. Once the subsystem exists, the marker names the
+  enforcement issue.
+
+A marker cites its evidence and the decision that scopes the gap; remove it in the change that closes the gap
+(#891). A fix whose root cause is an invariant names its `INV-*` and either
+enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7).
 
 ## State & Ownership
 
 - **INV-DOC-VIEW** — A Document must not know about a View. Document ≠ View ≠ Window ≠ File; the same
   Document is openable in multiple Views, and view-local state is never stored in the Document.
+  Gate (C): the `document` → `view` edge of `forbidden_module_edges` (`spec/architecture.yaml`), scanned by
+  `ruse arch deps`; its planted-violation case is `TestForbiddenEdgesPlanted` (`tools/tests/test_architecture.py`, #2467).
   *Guards:* CORE-4, UI-6/7/8.
-- **INV-NO-GLOBAL-STATE** — There is no single global mutable editor state; components own their state and
-  communicate by messages/handles, never by shared `Arc<Mutex<_>>` over everything.
+- **INV-NO-GLOBAL-STATE** — *(NOT YET ENFORCED — rung N: the rule holds today by review, and nothing stops a
+  new global. The process-level statics hold process state (signal flags in `apps/tui/src/signals.rs`, the log
+  sink in `log.rs`, the reaper in `reap.rs`, the exit status in `app/dispatch/quit.rs`), and the thread-locals
+  that carry editor state do so for one command or as a queue: the `'lisp'` scope of `%`
+  (`crates/core/src/findmatch.rs:22`), the typeahead queue and the profile flag of the break check
+  (`apps/tui/src/breakcheck.rs:21-24`). No gate is planned (RFC-0049 § Inventory).)* There is no single global
+  mutable editor state; components own their state and communicate by messages/handles, never by shared
+  `Arc<Mutex<_>>` over everything.
   *Guards:* CORE-2/3.
-- **INV-HANDLE** — *(PARTLY ENFORCED — `DocumentId` (`crates/core/src/document.rs`) and `ViewId`
-  (`crates/core/src/workspace/mod.rs`) count from 1 and are never reused, with private fields and declared
-  scopes (D-081 slice 4, #973): a retired one resolves to `None` (the arenas hold live entries only, slice 5,
-  #2186), and a typed buffer number becomes an id only through `Workspace::buffer`. `AnchorId` is generation-checked (`crates/core/src/anchor.rs`), and its
-  generations survive `Document::replacing` (slice 1, #2198) and `:e!`'s undoable re-read
-  (`Document::reread_undoable`, #2187), so an id from before `:e!` or a terminal snapshot never resolves after it. The `no_process_ids` scan (`apps/tui/tests/no_process_ids.rs`) keeps these ids out
-  of the journal, trace, LSP and remote code (ID-003). Not yet: windows are addressed by their index in the
-  window list, which shifts on a close, and no state is keyed by window (RFC-0040 R1); `WindowId` comes with
-  its first consumer (#2079).)* Long-lived references are stable IDs / typed
-  handles, either never reused in their scope or generation-checked (D-081), never raw pointers or offsets;
-  using a retired handle is an invariant violation (assert), never a different object.
+- **INV-HANDLE** — *(PARTLY ENFORCED — rung T for the ids, C for keeping them out of persisted and protocol
+  code (planted case at `apps/tui/tests/no_process_ids.rs:243`), N for windows. `DocumentId`
+  (`crates/core/src/document.rs`) and `ViewId` (`crates/core/src/workspace/mod.rs`) count from 1 and are never
+  reused, with private fields and declared scopes (D-081 slice 4, #973): a retired one resolves to `None` (the
+  arenas hold live entries only, slice 5, #2186), and a typed buffer number becomes an id only through
+  `Workspace::buffer`. `AnchorId` is generation-checked (`crates/core/src/anchor.rs`), and its generations
+  survive `Document::replacing` (slice 1, #2198) and `:e!`'s undoable re-read (`Document::reread_undoable`,
+  #2187), so an id from before `:e!` or a terminal snapshot never resolves after it. The `no_process_ids` scan
+  (`apps/tui/tests/no_process_ids.rs`) keeps these ids out of the journal, trace, LSP and remote code
+  (ID-003). Not yet: windows are addressed by their index in the window list, which shifts on a close, and no
+  state is keyed by window (RFC-0040 R1); `WindowId` comes with its first consumer (#2079).)* Long-lived
+  references are stable IDs / typed handles, either never reused in their scope or generation-checked (D-081),
+  never raw pointers or offsets; using a retired handle is an invariant violation (assert), never a different
+  object.
   *Guards:* CORE-14, and see [stability §1](../design/stability-and-observability.md).
 
 ## Text & Position
 
 - **INV-POS-TYPED** — Positions that cross the core's public API are typed by unit (byte / char / grapheme /
   UTF-16 column / screen cell); inside a function a position may be unwrapped for arithmetic. Line and column
-  indices are named indices, not untyped coordinates (D-063, RFC-0022). *Guards:* TEXT-1/2.
-- **INV-ANCHOR** — Long-lived positions (cursors, diagnostics, decorations) are anchors with a boundary
-  **bias** (`Before | After`, anchor-store D-023) that survive edits, never raw offsets; anchor update cost
-  is not O(anchors × edits).
+  indices are named indices, not untyped coordinates (D-063, RFC-0022). Gate (C):
+  `crates/core/tests/no_usize_coords.rs` scans the core's `pub` API with an empty allowlist; planted-violation
+  case at `:282`. *Guards:* TEXT-1/2.
+- **INV-ANCHOR** — *(PARTLY ENFORCED — rung T and X for the store: `AnchorStore`
+  (`crates/core/src/anchor.rs:167`) keeps its anchors private, `AnchorId` is generation-checked, and
+  `Document` carries every anchor through each change (`apply_change`, `:575`);
+  `AnchorStore::assert_invariants` (`:477`) runs only under tests (see INV-UNDO). Rung E for the rest: a
+  View's cursor and marks are `Tracked` byte positions (`anchor.rs:734`) that `EditorState::with_tracked`
+  carries through each change, not store anchors, and nothing stops code from keeping a raw offset across an
+  edit. The cost bound is not measured by any gate. Later: the store check at A in debug builds (RFC-0049 §
+  Inventory, not yet filed).)* Long-lived positions (cursors, diagnostics, decorations) are anchors with a
+  boundary **bias** (`Before | After`, anchor-store D-023) that survive edits, never raw offsets; anchor
+  update cost is not O(anchors × edits).
   *Guards:* TEXT-4/5/6, PERF-6.
-- **INV-TEXT-TERMINATED** — A Document's text is empty or ends in `\n`. The file's final newline is the
-  buffer's `'endofline'`, applied on read and when text leaves the buffer; a transaction never leaves non-empty
-  text without its final newline; the empty text is the emptied (`ML_EMPTY`) buffer (D-065, RFC-0024).
+- **INV-TEXT-TERMINATED** — *(PARTLY ENFORCED — rung E and X. `Document::apply` keeps the final newline
+  (`Document::keep_final_newline`, `crates/core/src/document.rs`) only while its flag is on; the flag is off
+  by default and `EditorState::with_tracked` (`crates/core/src/editor/mod.rs`) turns it on for one change from
+  a caret-on-char view, so nothing proves every Vim change takes that path. The property test
+  `vim_commands_keep_the_text_line_terminated` (`crates/core/tests/properties.rs`) checks the outcome. No
+  assertion: the missing rung is a debug assertion in `Document::apply` for transactions run with the flag on
+  (RFC-0049, a later slice, not yet filed). Scope reworded to RFC-0024 §4 by D-091 Q2.)* A file's text as read
+  (open, `:e`, a reload, a recovery) is empty or ends in `\n`: the file's final newline is the buffer's
+  `'endofline'`, applied on read and when text leaves the buffer. A change made through a caret-on-char view
+  (Vim's line model) never leaves text that ended in `\n` without its final newline: the same transaction adds
+  it back, so undo is exact. The Emacs profile (`BetweenChar` caret), whose buffer is bytes, and a change that
+  bypasses `EditorState::with_tracked` (`Document::replacing`, and `reload_tracked` on a buffer that is not focused:
+  `crates/core/src/workspace/buffers.rs:101`, `:207`, `:261`) keep their text as given. LSP and trace edits go
+  through `with_tracked` (`EditorState::apply_edits`, `crates/core/src/editor/line_cmds/batch.rs:23`), and on
+  the emptied buffer they end with the line's newline (`:60-68`, RFC-0024 §5). The empty text is the emptied
+  (`ML_EMPTY`) buffer (D-065, RFC-0024 §2-§5).
   *Guards:* TEXT-12/13 (line model), F-008 byte-preserve.
 
 ## Transaction & Undo
 
-- **INV-TXN** — Every mutation of an **editable Document** goes through a Transaction carrying
+- **INV-TXN** — *(PARTLY ENFORCED — rung C for building transactions and for the `*_tracked` family: the
+  `txn_only_mutation` scan (`spec/architecture.yaml:56-60`) allows them only in `document.rs`, `editor/mod.rs`
+  and `transaction.rs`, with a planted case in `tools/tests/test_architecture.py:62-66`. Rung T and A for each
+  application: the text is private (`crates/core/src/document.rs:99`), a stale base is refused
+  (`StaleBaseRevision`, `:514`), and a `debug_assert!` checks that the revision grows (`:577`). Not gated:
+  `Document::apply` (`:457`), `undo` and `redo` (`:705`, `:710`), `replacing` (`:163`), `reload_tracked`
+  (`:955`) and `reread_undoable` (`:975`) are `pub` and callable from anywhere; the whole-text replacements
+  are sanctioned exceptions (INV-BUFFER-KIND, D-081). The missing gate is clippy on those `Document` methods
+  (C, #2475).)* Every mutation of an **editable Document** goes through a Transaction carrying
   `base_revision`; applying a transaction strictly increases the Document revision. Direct insert/delete
-  scattered through the code is forbidden. *Guards:* TEXT-9/10; assert in [stability §1](../design/stability-and-observability.md).
-- **INV-UNDO** — Every Transaction on an editable Document is undoable while it is within the undo bound
-  (`'undolevels'` + 1 groups and the undo payload budget, D-067); the newest change always is, unless
-  `'undolevels'` is negative (no undo, as nvim). Undo is recorded by logical unit (not per keystroke), and the
-  undo history is itself consistent: one root (the oldest kept state), no orphaned parents, `seq` increasing
-  with creation and never renumbered. No state within the bound is lost; branching loses nothing.
+  scattered through the code is forbidden. *Guards:* TEXT-9/10; assert in [stability
+  §1](../design/stability-and-observability.md).
+- **INV-UNDO** — *(PARTLY ENFORCED — rung X, and A only under tests. `UndoHistory::assert_invariants`
+  (`crates/core/src/undo.rs`) checks the history's shape, but it is reached only from unit tests, the
+  `document_ops` and `key_session` fuzz targets and the headless test driver (`Headless::assert_invariants`,
+  `apps/tui/src/headless.rs`, through `Workspace::assert_invariants`); no editor path runs it. Property tests
+  (`crates/core/tests/properties.rs`) check undo round trips. The missing rung is that history check after each
+  closed group in debug builds, its cost measured first (RFC-0049, a later slice, not yet filed).)* Every
+  Transaction on an editable Document is undoable while it is within the undo bound (`'undolevels'` + 1 groups
+  and the undo payload budget, D-067); the newest change always is, unless `'undolevels'` is negative (no undo,
+  as nvim). Undo is recorded by logical unit (not per keystroke), and the undo history is itself consistent: one
+  root (the oldest kept state), no orphaned parents, `seq` increasing with creation and never renumbered. No
+  state within the bound is lost; branching loses nothing.
   *Guards:* TEXT-12/13.
-- **INV-BUFFER-KIND** — *(PARTLY ENFORCED — the kind is a field of the Document (`BufferKind`, nvim
-  `'buftype'` names: `Normal`, `NoFile`, `Terminal`; `crates/core/src/document.rs`, D-081). `Terminal` replaces
-  its text by snapshot, with no undo (`Workspace::replace_snapshot`), and the journal, the LSP coordinator and
-  `:wa` / save-some-buffers read the kind. Streaming, generated and read-only kinds, and the large-file mode as a
-  kind, are not built.)* **Ephemeral/append-only buffers** (terminal/PTY, streaming logs, generated output,
-  and large-file/degraded mode) are an explicit exception to INV-TXN/INV-UNDO: they use a bounded or absent
-  undo log and an append path that is not a full transaction. The large-file/degraded mode has no undo window
-  of its own: it keeps the bound of every buffer (D-067), the incremental journal and highlighting off. A buffer's kind
-  (editable / read-only / generated / streaming / interactive — see [parity/workspace.md](../parity/workspace.md))
-  determines which mutation contract applies. *Guards:* the INV-TXN↔INV-UNDO contradiction for F-011/WS-5/COM-12 (V-4).
-- **INV-ORIGIN** — Every mutation has an explicit origin (UserInput | Macro | Plugin | Lsp | AiAgent |
-  RemotePeer). *Guards:* observability, AI-review (SEC-15).
+- **INV-BUFFER-KIND** — *(PARTLY ENFORCED — rung T for the kinds that exist, N for the rest. the kind is a
+  field of the Document (`BufferKind`, nvim `'buftype'` names: `Normal`, `NoFile`, `Terminal`;
+  `crates/core/src/document.rs`, D-081). `Terminal` replaces its text by snapshot, with no undo
+  (`Workspace::replace_snapshot`), and the journal, the LSP coordinator and `:wa` / save-some-buffers read the
+  kind. Streaming, generated and read-only kinds, and the large-file mode as a kind, are not built.)*
+  **Ephemeral/append-only buffers** (terminal/PTY, streaming logs, generated output, and large-file/degraded
+  mode) are an explicit exception to INV-TXN/INV-UNDO: they use a bounded or absent undo log and an append
+  path that is not a full transaction. The large-file/degraded mode has no undo window of its own: it keeps
+  the bound of every buffer (D-067), the incremental journal and highlighting off. A buffer's kind (editable /
+  read-only / generated / streaming / interactive — see [parity/workspace.md](../parity/workspace.md))
+  determines which mutation contract applies. *Guards:* the INV-TXN↔INV-UNDO contradiction for
+  F-011/WS-5/COM-12 (V-4).
+- **INV-ORIGIN** — *(PARTLY ENFORCED — rung T for transactions: `Transaction::new` takes a
+  `TransactionOrigin`, and neither type has a `Default` (`crates/core/src/transaction.rs`). Not for every
+  record of a change: `ChangeMeta.origin` is an `Option` (`crates/core/src/cause.rs`), `None` for the
+  whole-text replacement of `Document::replacing`, and the undo and redo replay falls back to `UserInput` when
+  its node has no origin (`Document`'s re-apply, `crates/core/src/document.rs`). The missing rung is an origin
+  required in `ChangeMeta` (T, #2476).)* Every mutation has an explicit origin (UserInput | Macro | Plugin |
+  Lsp | AiAgent | RemotePeer | Reload).
+  *Guards:* observability, AI-review (SEC-15).
 
 ## Command & Input
 
-- **INV-CMD-SEMANTIC** — A Command is semantic: it has a stable, namespaced ID, typed arguments, and is
-  decoupled from any keybinding or command-line string. Keymaps resolve *onto* commands.
+- **INV-CMD-SEMANTIC** — *(PARTLY ENFORCED — rung T for typed arguments: the `Command` enum
+  (`crates/core/src/command/mod.rs:250`) and `ExCmd` (`crates/core/src/editor/ex_cmd/mod.rs:58`); rung C for
+  decoupling from keys: the `input` → `frontend` edge of `forbidden_module_edges` (`spec/architecture.yaml`),
+  its planted-violation case in `TestForbiddenEdgesPlanted` (`tools/tests/test_architecture.py`, #2467). Rung E for stable ids: the registry
+  (`crates/core/src/registry.rs:129`) names only no-argument commands (`:10-12`), 28 ids against 146 `Command`
+  variants and the Ex commands, with uniqueness tested (`:299`); nothing requires a command to have an id.)* A
+  Command is semantic: it has a stable, namespaced ID, typed arguments, and is decoupled from any keybinding
+  or command-line string. Keymaps resolve *onto* commands.
   *Guards:* CMD-1/6/7/8.
-- **INV-PROFILE-ISOLATION** — Bindings from different input profiles never share a key space; a real
+- **INV-PROFILE-ISOLATION** — *(PARTLY ENFORCED — rung X. The static conflict check
+  `LayerStack::conflicts` (`crates/core/src/keymap.rs`) runs only as a unit test,
+  `apps/tui/src/input/keymap_check.rs`, over the Vim namespace tables, the Emacs layer stack and its `C-x`
+  map, and the Native leader menu. The Vim Normal, Visual and operator-pending keys are a grammar in code, not
+  a table, so the check does not cover them (`chord_tests.rs` pins them per key instead). No gate is planned
+  (RFC-0049 § Inventory).)* Bindings from different input profiles never share a key space; a real
   conflict requires same profile + same sequence + overlapping context + same priority, and is detected
   statically. *Guards:* PROFILE-1/4/5.
-- **INV-PRIORITY** — *(PARTLY ENFORCED — the scope axis is the layer stack in
-  `crates/core/src/keymap.rs`; the provenance axis has nothing to order yet: only built-in bindings exist,
-  and the `keymap.*` config tables other than `keymap.lang` are read but not installed
-  (`spec/config-schema.yaml`).)* Key resolution follows two ordered axes, never one flat tier list (D-046).
-  **Scope** (decided, D-045): the key is offered to the active keymap **layers** by descending rank —
-  temporary state → active view → buffer-local — stopping at the first layer that binds, or at a `sealed`
-  layer, whose own `unmatched_key` policy then applies. **Provenance** (principle locked, ordering open per
-  D-008): among bindings *within the winning layer*, workspace → user → plugin-explicit → plugin-suggested
-  → built-in. Plugins cannot force global keys, and a plugin never installs a layer — only bindings into
-  one. *Guards:* PROFILE-3/6/7.
+- **INV-PRIORITY** — *(PARTLY ENFORCED — rung T and X for the scope axis (`LayerStack::push` keeps the stack
+  sorted by rank and refuses a duplicate rank or id, `crates/core/src/keymap.rs:249-268`), N for provenance.
+  the scope axis is the layer stack in `crates/core/src/keymap.rs`; the provenance axis has nothing to order
+  yet: only built-in bindings exist, and the `keymap.*` config tables other than `keymap.lang` are read but
+  not installed (`spec/config-schema.yaml`).)* Key resolution follows two ordered axes, never one flat tier
+  list (D-046). **Scope** (decided, D-045): the key is offered to the active keymap **layers** by descending
+  rank — temporary state → active view → buffer-local — stopping at the first layer that binds, or at a
+  `sealed` layer, whose own `unmatched_key` policy then applies. **Provenance** (principle locked, ordering
+  open per D-008): among bindings *within the winning layer*, workspace → user → plugin-explicit →
+  plugin-suggested → built-in. Plugins cannot force global keys, and a plugin never installs a layer — only
+  bindings into one. *Guards:* PROFILE-3/6/7.
 
 ## Plugin & Extension
 
-- **INV-PLUGIN-NO-CORE** — *(NOT YET ENFORCED — no plugin host or extension surface exists; F-016 is planned.)*
-  A Plugin cannot mutate Core state directly and never receives internal types
-  (Rope, View, slotmap, undo node, renderer). It sees only handles, snapshots, commands, events, typed UI
-  models, and capabilities. *Guards:* PLUGIN-1/2/3, CORE-15.
-- **INV-PLUGIN-ISOLATED** — *(NOT YET ENFORCED — no plugin host or extension surface exists; F-016 is planned.)*
-  A Plugin fails independently; a plugin panic/timeout never terminates the
-  editor and never crosses an FFI/host boundary. *Guards:* PLUGIN-4/5, [stability §6/§8](../design/stability-and-observability.md).
-- **INV-PROTOCOL-VERSIONED** — *(NOT YET ENFORCED — no plugin host or extension surface exists; F-016 is planned.)*
-  The extension surface is a versioned protocol (WASM/external process), never
-  a Rust dynamic-library ABI; API, command IDs, config schema, and profiles are all versioned with
-  deprecation windows. *Guards:* PLUGIN-1/14, ECO-2, CMD-6.
+- **INV-PLUGIN-NO-CORE** — *(NOT YET ENFORCED — rung P: no plugin host or extension surface exists; F-016 is
+  planned.)* A Plugin cannot mutate Core state directly and never receives internal types (Rope, View,
+  slotmap, undo node, renderer). It sees only handles, snapshots, commands, events, typed UI models, and
+  capabilities. *Guards:* PLUGIN-1/2/3, CORE-15.
+- **INV-PLUGIN-ISOLATED** — *(NOT YET ENFORCED — rung P: no plugin host or extension surface exists; F-016 is
+  planned.)* A Plugin fails independently; a plugin panic/timeout never terminates the editor and never
+  crosses an FFI/host boundary. *Guards:* PLUGIN-4/5, [stability
+  §6/§8](../design/stability-and-observability.md).
+- **INV-PROTOCOL-VERSIONED** — *(NOT YET ENFORCED — rung P: no plugin host or extension surface exists; F-016
+  is planned.)* The extension surface is a versioned protocol (WASM/external process), never a Rust
+  dynamic-library ABI; API, command IDs, config schema, and profiles are all versioned with deprecation
+  windows. *Guards:* PLUGIN-1/14, ECO-2, CMD-6.
 
 ## Capability, Remote, Terminal
 
-- **INV-CAP-DEGRADE** — An unsupported capability degrades (lower quality / fewer features), it does not
-  disappear; capability is a confidence ledger with user override, never a bare bool, and never inferred
-  from `TERM` alone. *Guards:* TERMOUT-11/15/17, TERMIN-1.
+- **INV-CAP-DEGRADE** — *(PARTLY ENFORCED — rung T for the ledger's shape: each row carries its value,
+  `Source` and `Confidence` (`apps/tui/src/caps/ledger.rs:87-121`), and a user override outranks a probe by
+  `Source`'s order. Rung E and X for its use: the ledger is built once (`detect_capabilities`,
+  `apps/tui/src/terminal/capabilities.rs:12`) with `TERM` only as a low-confidence hint (`:46`), tested in
+  `capabilities.rs:313-401`; nothing proves that a feature reads the ledger rather than the environment, and
+  each feature's fallback is its own code (`log::degrade`, `log.rs:552`). No gate is planned (RFC-0049 §
+  Inventory).)* An unsupported capability degrades (lower quality / fewer features), it does not disappear;
+  capability is a confidence ledger with user override, never a bare bool, and never inferred from `TERM`
+  alone. *Guards:* TERMOUT-11/15/17, TERMIN-1.
 - **INV-REMOTE-FIRST** — *(DEFERRED by [D-039] / RFC-0012 — downgraded from an active invariant to a deferred
   design commitment; ruse is a terminal modal editor first, and "remote-first from day one" is xi-editor's
   failed shape. Re-boundary trigger: ≥2 months of local dogfooding. Retained here for when it is re-earned as
@@ -140,80 +240,174 @@ remove it in the change that closes the gap (#891).
 
 ## Failure & Observability
 
-- **INV-ERR-CLASS** — *(PARTLY ENFORCED — typed `Result` errors vs `debug_assert!` is live and a merge
-  gate (D-040, D-041); the stable `ErrorCode` (D-082) exists since RFC-0041 slice 1 (`crates/core/src/code.rs`, #2207); context
-  chains and reports are later slices.)* Expected failures are typed errors (with stable `ErrorCode`); impossible states are
-  assertions; the two are never interchanged. Errors gain context while propagating and are logged once,
+- **INV-ERR-CLASS** — *(PARTLY ENFORCED — rung C for its gated parts (the crate-root clippy denies, the
+  `catch_unwind` ban in `clippy.toml`, `gov rust_discipline`), T for `ErrorCode`, N for context chains and
+  reports. typed `Result` errors vs `debug_assert!` is live and a merge gate (D-040, D-041); the stable
+  `ErrorCode` (D-082) exists since RFC-0041 slice 1 (`crates/core/src/code.rs`, #2207); context chains and
+  reports are later slices.)* Expected failures are typed errors (with stable `ErrorCode`); impossible states
+  are assertions; the two are never interchanged. Errors gain context while propagating and are logged once,
   at ownership boundaries. *Guards:* stability §1–§4; SEC.
-- **INV-FAIL-BOUNDED** — System stability means bounding each error's blast radius, not hiding errors.
-  Core-invariant failure triggers a recovery snapshot and safe shutdown; external failure degrades only.
+- **INV-FAIL-BOUNDED** — *(PARTLY ENFORCED — rung C for not hiding a panic: clippy bans
+  `std::panic::catch_unwind` (`clippy.toml`) and `gov rust_discipline` rejects `panic = "abort"` (D-041). Rung
+  E and X for the core-failure path: one panic hook (`apps/tui/src/recover.rs:132-150`) writes every modified
+  buffer to its recovery journal and restores the terminal before the previous hook runs, tested in
+  `recover.rs`. Rung N for external failure as one rule: each reader and lane bounds itself, and some
+  whole-file reads have no bound (`read_to_end` in `persist/journal.rs:333` and
+  `persist/journal/rescue.rs:34`; `fs::read_to_string` in `config/boot.rs:65` and `ui/file_picker.rs:81`).
+  Later, after measuring: bounded-read helpers (RFC-0049 § Inventory, not yet filed).)* System stability means
+  bounding each error's blast radius, not hiding errors. Core-invariant failure triggers a recovery snapshot
+  and safe shutdown; external failure degrades only.
   *Guards:* stability §6/§7.
-- **INV-STATUS** — *(NOT YET ENFORCED — the multi-component Health Registry is deferred by D-040; no
-  per-component status state machine exists. `:checkhealth` (`apps/tui/src/health.rs`) is a pure report
-  built from a snapshot, not a subscribed registry.)* Status is a per-component state machine with restricted transitions; overall health is an
-  aggregate; the UI (status bar) only renders a subscribed Health Registry and never owns the state.
+- **INV-STATUS** — *(NOT YET ENFORCED — rung P: the multi-component Health Registry is deferred by D-040; no
+  per-component status state machine exists. `:checkhealth` (`apps/tui/src/health.rs`) is a pure report built
+  from a snapshot, not a subscribed registry.)* Status is a per-component state machine with restricted
+  transitions; overall health is an aggregate; the UI (status bar) only renders a subscribed Health Registry
+  and never owns the state.
   *Guards:* UI, stability §11.
-- **INV-ASYNC-ORDER** — Observable ordering is preserved by a single-threaded deterministic executor;
-  arbitrary async events are never funneled directly into the state machine; every async response carries a
-  request ID + revision and stale results are dropped. Two exceptions (D-080): a `Show` payload with no
-  positions into the text (hover) is applied when behind, and a `Rebase` payload (a value that re-derives the
-  changed span, a syntax tree) is carried to the current text first; every other payload with positions is
-  `Exact` and is dropped when behind. *Guards:* ASYNC-1/6/9/17.
+- **INV-ASYNC-ORDER** — *(PARTLY ENFORCED — rung T for the policy: every `LspKind` declares its `Lag` in an
+  exhaustive match (`apps/tui/src/app/lsp_coordinator/requests.rs`), and D-080's rule is one function
+  (`freshness`, `crates/core/src/stamped.rs`). Rung E for its use: a request records its base revision when
+  sent (`send`, `send_at`), but `Stamped`'s fields are `pub`, the TUI builds every reply's `Stamped` with
+  `Stamped::new` (`sync_poll/ingest.rs`), each handler calls `LspCoordinator::admit` itself, and a picked code
+  action whose request left no origin skips the check (`ex_requests.rs`, `actions_origin`). The missing gate
+  is `Stamped::admit` as the one consuming accessor, with private fields (C, #2481).)* Observable ordering is
+  preserved by a single-threaded deterministic executor; arbitrary async events are never funneled directly
+  into the state machine; every async response carries a request ID + revision and stale results are dropped.
+  Two exceptions (D-080): a `Show` payload with no positions into the text (hover) is applied when behind, and
+  a `Rebase` payload (a value that re-derives the changed span, a syntax tree) is carried to the current text
+  first; every other payload with positions is `Exact` and is dropped when behind. *Guards:* ASYNC-1/6/9/17.
 
 ---
 
 ## Protocol & Evolution
 
-- **INV-CONTRACT-FIRST** — Contracts are defined independently of implementation types; changing an
-  internal Rust type is not, by itself, an API change. *Guards:* SPEC, ECO-1/17.
-- **INV-ADDITIVE** — Compatible evolution is additive; readers handle unknown variants/fields/capabilities
-  gracefully; breaking changes require a major bump. *Guards:* ECO-2/3, APIX.
-- **INV-PROMOTION** — *(NOT YET ENFORCED — no API has a Stable tier yet, so the rule has nothing to gate.)*
-  No API reaches Stable without ≥2 independent users and a migration strategy.
+- **INV-CONTRACT-FIRST** — *(PARTLY ENFORCED — rung X: of the three contracts in `spec/contracts/`, only
+  `CONTRACT-PERSISTENCE` is `active`, with conformance tests (`apps/tui/tests/journal_roundtrip.rs`,
+  `journal_torn_write.rs`); `gov contracts` (`tools/rusekit/gov/contracts.py`) checks each contract file's
+  integrity, not that a change to an internal type leaves a contract alone. That is review. No gate is planned
+  (RFC-0049 § Inventory).)* Contracts are defined independently of implementation types; changing an internal
+  Rust type is not, by itself, an API change. *Guards:* SPEC, ECO-1/17.
+- **INV-ADDITIVE** — *(PARTLY ENFORCED — rung X for the one versioned format: the RJ01 journal reader skips
+  fields and record kinds of a newer minor version and stops at an unknown major
+  (`apps/tui/src/persist/rj01.rs:1095`, `:1111`), and the legacy RJS0 journal is still read
+  (`persist/rjs0.rs`). Plugin and remote protocols are declared contracts only (`spec/contracts/`). Review
+  otherwise; no gate is planned (RFC-0049 § Inventory).)* Compatible evolution is additive; readers handle
+  unknown variants/fields/capabilities gracefully; breaking changes require a major bump. *Guards:* ECO-2/3,
+  APIX.
+- **INV-PROMOTION** — *(NOT YET ENFORCED — rung P: no API has a Stable tier yet, so the rule has nothing to
+  gate.)* No API reaches Stable without ≥2 independent users and a migration strategy.
   *Guards:* APIX-1.
 
 ## Render
 
-- **INV-RENDER-IR** — *(NOT YET ENFORCED — D-014 is deferred by D-039; there is no Render Tree. The TUI
-  paints a cell grid and diffs it to escape sequences (`apps/tui/src/screen.rs`); the semantic Render-Tree
-  IR is post-MVP (`spec/PRD.yaml` F-006 notes).)* All output is produced by lowering a single semantic Render Tree; no view or plugin
-  emits backend-specific bytes (escape sequences, GPU calls) directly. *Guards:* TERMOUT-10, PLUGIN-8/9,
-  RIR-*.
-- **INV-RENDER-PROFILE** — A render profile (compatibility | enhanced) is pinned per **client-view** and not
-  switched mid-session on probe noise; with multiple clients, each client-view lowers the shared Render
-  Tree at its own tier. *Guards:* RENDER-1/3.
-- **INV-QUERY-SNAPSHOT** — Queries return immutable snapshots/DTOs, never live mutable core objects; any
-  per-redraw decoration provider is bounded to a visible-range snapshot and runs outside the paint critical
-  section. *Guards:* CMD-14/15, PLUGIN-2.
+- **INV-RENDER-IR** — *(NOT YET ENFORCED — rung P: D-014 is deferred by D-039; there is no Render Tree. The
+  TUI paints a cell grid and diffs it to escape sequences (`apps/tui/src/screen.rs`); the semantic Render-Tree
+  IR is post-MVP (`spec/PRD.yaml` F-006 notes).)* All output is produced by lowering a single semantic Render
+  Tree; no view or plugin emits backend-specific bytes (escape sequences, GPU calls) directly. *Guards:*
+  TERMOUT-10, PLUGIN-8/9, RIR-*.
+- **INV-RENDER-PROFILE** — *(PARTLY ENFORCED — rung T for the pinned ledger with one client: it is a private
+  field of `TermGuard` (`apps/tui/src/terminal/guard.rs:14-16`), probed once when the terminal is entered
+  (`:170`), and the paint reads it once (`app/session/event_loop.rs:509`). Rung X: a suspend does not probe
+  again (`:56`), asserted by `a_suspend_restores_stops_and_enters_again` (`guard.rs:347-361`). Rung E for
+  "nothing else probes": `detect_capabilities` is `pub(crate)` (`terminal/capabilities.rs:12`) and only
+  convention keeps a second caller away. There is no compatibility or enhanced profile value and only one
+  client-view, so the multi-client half has nothing to hold (remote deferred, D-039). No gate is planned
+  (RFC-0049 § Inventory).)* A render profile (compatibility | enhanced) is pinned per **client-view** and not
+  switched mid-session on probe noise; with multiple clients, each client-view lowers the shared Render Tree
+  at its own tier. *Guards:* RENDER-1/3.
+- **INV-QUERY-SNAPSHOT** — *(PARTLY ENFORCED — rung T for `DocumentSnapshot` (`crates/core/src/snapshot.rs`,
+  from `Document::snapshot`, `crates/core/src/document.rs:1155`): only `&self` readers and no owned inner
+  buffer, tested in `crates/core/tests/properties.rs:872` and `vertical_slice.rs:384`. Not a boundary:
+  in-process code reads the live `Document` by shared borrow (`Workspace::document`), and no decoration
+  provider exists to bound. No gate is planned (RFC-0049 § Inventory).)* Queries return immutable
+  snapshots/DTOs, never live mutable core objects; any per-redraw decoration provider is bounded to a
+  visible-range snapshot and runs outside the paint critical section. *Guards:* CMD-14/15, PLUGIN-2.
+
+- **INV-REPAINT** — *(NOT YET ENFORCED — rung N: there is no dirty flag or type. A pass paints unless it is
+  held for typeahead or macro replay (`painter.due`, `apps/tui/src/app/session/event_loop.rs`).
+  `Session::post_render` (`apps/tui/src/app/session/frame.rs`) runs after the paint and applies LSP edit
+  batches, the `applyEdit` status and the references and code-action pickers; it returns a plain `bool` that
+  the loop uses only for a held completion accept (#1018), so its other changes wait for the next key, wake or
+  timer (#2446). The missing gate is a `Repaint` value every `post_render` caller must `match`, with
+  `clippy::let_underscore_must_use` denied in the loop's modules and a PTY test (T, #2469).)* A change to what
+  the screen shows is painted without waiting for further input: every step that runs after a frame's paint
+  reports whether it changed the screen, and the loop paints again before it blocks when it did.
+  *Guards:* SCHED-002 (screen refresh outranks background work).
 
 ## Scheduler
 
-- **INV-SCHED-1** — *(PARTLY ENFORCED — D-079's `sched` module (`apps/tui/src/sched.rs`, RFC-0038 slices 1-3)
-  owns each `:terminal`'s PTY reader and writer and each language server's reader and writer as lanes with
-  a bound, an overflow policy and a cancel token (a terminal's tripped by its buffer's wipe), wakes the loop
-  instead of a tick on Unix, and feeds their output within one per-pass ingest budget; the LSP requests in
-  flight are task records, cancelled when their buffer is wiped (`$/cancelRequest` is slice 4). CPU jobs run
-  on its worker pool (`sched/pool.rs`, one worker started by the first job), the journal's base hash first,
-  and come back through a bounded completion queue drained on the loop in `seq` order; a job whose buffer
-  is wiped is skipped, or its result dropped as stale. Slices 1-3 make it true for v0's scope (RFC-0038
-  § Reference Invariants) except its parse half: nothing coalesces or cancels parses yet (slice 5). Stale
-  LSP replies are dropped by revision (INV-ASYNC-ORDER).
-  v0 scope (D-079): "background work" is work the session starts that outlives the command that started it. Out of scope: process infrastructure (the signal watchdog, the child reaper), command-scoped
-  helpers joined or abandoned before their command returns (the shell filter's feeder and reader in
-  `apps/tui/src/shell.rs`, the non-Unix clipboard reader), and `ruse ssh`'s probe. "No unregistered thread"
-  is gated by `apps/tui/tests/no_unregistered_threads.rs` (#2204): a `thread::spawn` or `thread::Builder`
-  outside `sched/` fails unless its file is on the test's allowlist, which names each site and why; the
-  journal hash left it with slice 3, and the LSP reader and writer with #2221, which starts them through
-  `sched::Pump::spawn` on the lane's pump.)*
-  All background work is owned by a central scheduler; user input and screen refresh
-  always outrank background tasks; duplicate per-document index/parse requests are coalesced and superseded
-  requests cancelled. *Guards:* SCHED-1/3/4/8. (D-079 settles the v0 pass order, ingest budget and lane bounds; per-owner budgets, fairness weights and deadlines stay open — D-018.)
+- **INV-SCHED-1** — *(PARTLY ENFORCED — rung C for threads (`apps/tui/tests/no_unregistered_threads.rs`,
+  planted case at `:163`), T and X for the lanes and the pool, N for parse coalescing. D-079's `sched` module
+  (`apps/tui/src/sched.rs`, RFC-0038 slices 1-3) owns each `:terminal`'s PTY reader and writer and each
+  language server's reader and writer as lanes with a bound, an overflow policy and a cancel token (a
+  terminal's tripped by its buffer's wipe), wakes the loop instead of a tick on Unix, and feeds their output
+  within one per-pass ingest budget; the LSP requests in flight are task records, cancelled when their buffer
+  is wiped (`$/cancelRequest` is slice 4). CPU jobs run on its worker pool (`sched/pool.rs`, one worker
+  started by the first job), the journal's base hash first, and come back through a bounded completion queue
+  drained on the loop in `seq` order; a job whose buffer is wiped is skipped, or its result dropped as stale.
+  Slices 1-3 make it true for v0's scope (RFC-0038 § Reference Invariants) except its parse half: nothing
+  coalesces or cancels parses yet (slice 5). Stale LSP replies are dropped by revision (INV-ASYNC-ORDER). v0
+  scope (D-079): "background work" is work the session starts that outlives the command that started it. Out
+  of scope: process infrastructure (the signal watchdog, the child reaper), command-scoped helpers joined or
+  abandoned before their command returns (the shell filter's feeder and reader in `apps/tui/src/shell.rs`, the
+  non-Unix clipboard reader), and `ruse ssh`'s probe. "No unregistered thread" is gated by
+  `apps/tui/tests/no_unregistered_threads.rs` (#2204): a `thread::spawn` or `thread::Builder` outside `sched/`
+  fails unless its file is on the test's allowlist, which names each site and why; the journal hash left it
+  with slice 3, and the LSP reader and writer with #2221, which starts them through `sched::Pump::spawn` on
+  the lane's pump.)* All background work is owned by a central scheduler; user input and screen refresh always
+  outrank background tasks; duplicate per-document index/parse requests are coalesced and superseded requests
+  cancelled. *Guards:* SCHED-1/3/4/8. (D-079 settles the v0 pass order, ingest budget and lane bounds;
+  per-owner budgets, fairness weights and deadlines stay open — D-018.)
+
+- **INV-WAKE** — *(PARTLY ENFORCED — rung X for the wake flags: `Waker::wake` and `Scheduler::sleep`
+  (`apps/tui/src/sched.rs`) store one flag then load the other (`SeqCst`), so a pump's wake is either seen by
+  the loop before it blocks or signals it, and `a_wake_racing_the_sleep_is_never_lost`
+  (`apps/tui/src/sched/tests.rs`) races them. Rung N for tty readiness: the wake is a self-sent `SIGWINCH` on
+  crossterm's signal path, and with crossterm's edge-triggered registration it can swallow the tty's
+  readiness, leaving typed keys unread (#2288); the module doc still says no wake is lost (#2415). The choke
+  point is structural (a wake off crossterm's signal path, or a level-triggered tty check before each blocking
+  wait), proven by a deterministic collision test (X, RFC-0049 slice 3, #2288).)* The event loop never blocks
+  while there is work it must take: a wake from background work and the readiness of user input are each
+  either seen before the loop waits or end its wait, and neither hides the other.
+  *Guards:* SCHED-002 (user input outranks background work), INV-SCHED-1.
+
+## Child Processes
+
+- **INV-CHILD** — *(PARTLY ENFORCED — rung E for the environment: each of the six production spawn sites (the
+  `:terminal` fork in `apps/tui/src/pty.rs`, `shell.rs`, the clipboard tools and their `PATH` probe in
+  `clipboard.rs`, language servers in `lsp/client.rs`, the remote agent in `remote/client.rs` through
+  `remote/transport.rs`) names its class to `child_env` (`apps/tui/src/child_env.rs`, #1934). Rung E for the
+  signal reset and the teardown: one function each, called by hand per site (`child_signals::reset_in_child`,
+  or `child_signals::reset` in the PTY fork, `pty.rs:321`; `reap`'s `end`, `wait_or_end`, `end_group` and
+  `end_in_background`, `apps/tui/src/reap.rs`). Rung N for the own session or group (each site sets it its own
+  way: `child_signals::new_session` in `shell.rs`, an inline `process_group(0)` in `clipboard.rs:248` and
+  `lsp/process.rs:42`, `login_tty` in the PTY fork,
+  `pty.rs:322`) and for stdio by class (none exists). The clipboard probe
+  (`clipboard.rs`, `has`) has no signal reset, no group and an unbounded `.status()`; the agent has no group
+  of its own, and its `Drop` sends SIGKILL with no SIGTERM, then an unbounded `wait()`; language servers end
+  through their own escalation (`lsp/process.rs`, `end_all`), and `reap::signal` is called by pid outside
+  `reap.rs`. No gate: the clippy ban on spawning, signalling and reaping outside the sanctioned sites is
+  #2468, then `child::Spec` and `ChildHandle` (#2470, #2471, #2472, #2474).)* Every child process the editor
+  starts goes through one spawn policy and one teardown: it starts with every signal at its default action and
+  none blocked, leads its own session or process group, gets its environment and stdio by its class (D-077),
+  and is ended by SIGTERM to its group, then SIGKILL, then a reap bounded by a deadline. No other code spawns,
+  signals or reaps a child. Close-on-exec is not part of this rule: it is set where each fd is created
+  (RFC-0049 § Inventory).
+  *Guards:* XPLAT-003, SEC (a child inherits no signal state or terminal it should not).
 
 ## Trust
 
-- **INV-TRUST-1** — No code executes before a workspace-trust decision; principals (core/official-plugin/
-  third-party-plugin/workspace-repo/remote/terminal-output/AI) carry distinct trust levels; new permissions
-  are never auto-approved; side effects are capability-gated; AI changes are reviewed before apply.
+- **INV-TRUST-1** — *(PARTLY ENFORCED — rung E for the workspace: language servers start only once the
+  workspace is trusted (`trust::workspace_trusted` or `trust::is_trusted` at startup,
+  `apps/tui/src/app/session/event_loop.rs`, then `:trust`; `LspCoordinator`'s `trusted`), a buffer's file is
+  given to a server only inside a trusted root (`trust::file_in_roots`, `app/lsp_coordinator/trust.rs`), and
+  the `.ruse/` config layer loads only under a recorded trust hash (`config/load.rs`). Each is a predicate its
+  consumer calls; nothing proves a spawn passed one. The missing gate is a `Trusted` token only `trust.rs`
+  builds, required by the workspace child class (T, #2477). Plugin and AI principals, capability gating and AI
+  review have no subsystem yet (F-016, F-020).)* No code executes before a workspace-trust decision;
+  principals (core/official-plugin/third-party-plugin/workspace-repo/remote/terminal-output/AI) carry
+  distinct trust levels; new permissions are never auto-approved; side effects are capability-gated; AI
+  changes are reviewed before apply.
   *Guards:* TRUST-1/4/5/6, SEC-2/15.
 
 ## How Invariants Are Used
