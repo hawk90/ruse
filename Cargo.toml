@@ -10,7 +10,8 @@
 resolver = "2"
 members = ["crates/*", "apps/*"]
 # The cargo-fuzz targets (#920) are their own workspace: nightly + sanitizers, never in the default build.
-exclude = ["fuzz"]
+# tools/dupfind (RFC-0047, #2400) is too: an audit tool whose syn features stay out of the editor's graph.
+exclude = ["fuzz", "tools/dupfind"]
 
 [workspace.package]
 edition = "2021"

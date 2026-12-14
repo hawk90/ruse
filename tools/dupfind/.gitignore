@@ -1,0 +1,2 @@
+# `cargo run --manifest-path tools/dupfind/Cargo.toml` builds here: this crate is its own workspace.
+/target/
