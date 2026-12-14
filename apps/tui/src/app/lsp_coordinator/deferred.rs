@@ -257,6 +257,19 @@ impl LspCoordinator {
         admitted
     }
 
+    /// Whether a reply the ingest took in waits for after render (#2446): a goto jump, format edits, a
+    /// rename, a server's `workspace/applyEdit`, or a references or code-action list for a picker. Applying
+    /// it changes the screen after the frame that took it in was painted, so the loop paints again rather
+    /// than wait for a key or the next timer.
+    pub(crate) fn has_deferred(&self) -> bool {
+        self.goto_jump.is_some()
+            || self.pending_format.is_some()
+            || self.pending_rename.is_some()
+            || !self.pending_server_edits.is_empty()
+            || self.pending_refs.is_some()
+            || self.pending_actions.is_some()
+    }
+
     /// Whether [`LspCoordinator::apply_pending`] has an edit batch to apply (format edits, a rename, a
     /// server's `workspace/applyEdit`): the session syncs the journal before it (RFC-0023 §4).
     pub(crate) fn has_edit_batch(&self) -> bool {

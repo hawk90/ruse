@@ -6,7 +6,8 @@
 //!
 //! The scripted server (`tests/fixtures/lsp/scripted_server.py`, `--command-edit`) holds the command until
 //! the next hover and then sends its `workspace/applyEdit` (id `s1`) before the command's reply, so nothing
-//! is timed by sleeps. Every wait is a hang guard ([`HANG_GUARD`]).
+//! is timed by sleeps. The picker and the edit's report paint when the server's message wakes the loop, not
+//! at the next timer (#2446): see [`wake_paint_bound`]. Every other wait is a hang guard ([`HANG_GUARD`]).
 
 #![cfg(unix)]
 
@@ -14,9 +15,27 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 use support::{wait_until, Editor, Scratch, HANG_GUARD};
 
 const ESC: &str = "\u{1b}";
+
+/// Moves the idle disk check (debug builds only, #2289) past [`HANG_GUARD`], so only the server's wake can
+/// paint what its message brought.
+const NO_IDLE_CHECK: &str = "RUSE_DEBUG_DISK_IDLE_MS=600000";
+
+/// How long a paint driven by a server's message may take after the key that asked for it (#2446). In a
+/// debug build [`NO_IDLE_CHECK`] removes the idle check, so nothing but the wake can paint and the bound is
+/// only a hang guard. A release build ignores that variable and runs the disk check 4 s
+/// (`persist::journal::IDLE`) after the last key, which would paint too: there the bound is the assertion,
+/// a paint before that timer (as `pty_sched.rs` bounds a terminal's and a server's wake).
+fn wake_paint_bound() -> Duration {
+    if cfg!(debug_assertions) {
+        HANG_GUARD
+    } else {
+        Duration::from_millis(3500)
+    }
+}
 
 /// Every message the server read, in order (a line it is still writing is skipped).
 fn log(dir: &Scratch) -> Vec<serde_json::Value> {
@@ -45,16 +64,27 @@ fn run_command(between: Option<(&str, &str)>, report: &str) -> (serde_json::Valu
     let root = std::fs::canonicalize(dir.path("")).expect("canonical");
     let path = format!("PATH={}:/usr/bin:/bin", dir.path("bin").display());
     let trusted = format!("RUSE_TRUSTED_WORKSPACES={}", root.display());
-    let mut ed = Editor::start_env(&dir, &[Path::new("a.rs")], &[&path, &trusted]);
+    let mut ed = Editor::start_env(
+        &dir,
+        &[Path::new("a.rs")],
+        &[&path, &trusted, NO_IDLE_CHECK],
+    );
     let has = |method: &str| log(&dir).iter().any(|m| m["method"] == method);
     assert!(
         wait_until(HANG_GUARD, || has("textDocument/didOpen")),
         "the server never got didOpen"
     );
 
+    // The picker opens after the frame that took the reply in: that frame asks for the next (#2446).
     let mark = ed.mark();
+    let asked = Instant::now();
     ed.send(b":codeaction\r");
-    ed.wait_for_after_within(mark, "FIXMARK", HANG_GUARD);
+    ed.wait_for_after_within(mark, "FIXMARK", wake_paint_bound());
+    let took = asked.elapsed();
+    assert!(
+        took < wake_paint_bound(),
+        "the picker painted after {took:?}"
+    );
     ed.send(b"\r");
     assert!(
         wait_until(HANG_GUARD, || has("workspace/executeCommand")),
@@ -70,7 +100,9 @@ fn run_command(between: Option<(&str, &str)>, report: &str) -> (serde_json::Valu
         });
         assert!(typed, "{keys:?} was not typed:\n{}", ed.rows().join("\n"));
     }
-    // The hover releases the edit; what the editor says of it is shown in the hover's place.
+    // The hover releases the edit; what the editor says of it is shown in the hover's place, as soon as
+    // the edit is judged (#2446).
+    let asked = Instant::now();
     ed.send(b"K");
     let answer = || log(&dir).into_iter().find(|m| m["id"] == "s1");
     assert!(
@@ -78,8 +110,15 @@ fn run_command(between: Option<(&str, &str)>, report: &str) -> (serde_json::Valu
         "the edit was not answered: {:?}",
         log(&dir)
     );
-    let told = wait_until(HANG_GUARD, || ed.rows().iter().any(|r| r.contains(report)));
+    let told = wait_until(wake_paint_bound(), || {
+        ed.rows().iter().any(|r| r.contains(report))
+    });
+    let took = asked.elapsed();
     assert!(told, "no {report:?}:\n{}", ed.rows().join("\n"));
+    assert!(
+        took < wake_paint_bound(),
+        "{report:?} painted after {took:?}"
+    );
     // Past a hit-enter prompt, if the report needed one.
     ed.send(b"\r");
     let mark = ed.mark();

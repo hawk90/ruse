@@ -242,14 +242,15 @@ fn run_frames(
             // reads (#1142): a held pass reparses it here, as the headless key path does (#2184).
             s.refresh_focused_syntax(&frame);
         }
-        let accepted = s.post_render(&frame);
+        let stale = s.post_render(&frame);
         // The first frame is drawn: the config booted, so this start is no crash (`config::boot`).
         if let Some(b) = boot_armed.take() {
             b.clear();
         }
-        // An accept held for its item's resolve finished after the paint (#1018): paint it and build a
-        // fresh frame before the input held meanwhile runs against the changed buffer.
-        if accepted {
+        // What changed after the paint (a deferred LSP result, #2446, or an accept held for its item's
+        // resolve, #1018) is painted now, and a fresh frame built before the input held meanwhile runs
+        // against the changed buffer.
+        if stale {
             continue;
         }
         #[cfg(debug_assertions)]

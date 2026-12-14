@@ -693,7 +693,10 @@ Opaque)] }`; the session keys a pending map by `(serverKey, id)` to dispatch eac
 sends the cursor position; `parse_hover`/`parse_definition` normalize the cross-shape results. Hover renders in
 the bottom **overlay-rows panel** (dismissed on the next key); goto jumps the cursor (same file → move; other
 file → `open_file_into_buffer` then move), **deferred until after render** because opening a buffer mutates
-`highlighters` which the frame's live `spans` borrow forbids. Goto is a jump (#948), as nvim's
+`highlighters` which the frame's live `spans` borrow forbids. Every result left for after render (the goto, format
+edits, a rename, a server's `workspace/applyEdit` and its status, the references and code-action pickers) makes
+`post_render` ask the loop for another pass, which paints it at once: the frame that took the reply in was painted
+before it applied, and nothing else would paint it until the next key or timer (4 s later, #2446). Goto is a jump (#948), as nvim's
 `vim.lsp.buf.definition` is (its `:cfirst` sets the pcmark; an ad-hoc probe of nvim 0.13.0, the pinned
 oracle now): the cursor it leaves goes on the requesting View's jumplist through the core's
 `push_jump`, so `<C-o>` returns and `<C-i>` goes forward again, and the wanted column is set where it lands
