@@ -235,6 +235,79 @@ fn the_self_check_catches_a_wrong_span() {
     assert!(!self_check(old, new, (0, 5), (0, 6), "b"));
 }
 
+/// `raw_span`'s expected span for `old` → `new`, as `(a, old_end, new_end)`.
+fn raw(old: &[u8], new: &[u8]) -> Option<(usize, usize, usize)> {
+    raw_span(old, new).map(|s| (s.a, s.old_end, s.new_end))
+}
+
+#[test]
+fn raw_span_is_none_for_equal_texts() {
+    assert_eq!(raw(b"", b""), None);
+    assert_eq!(raw(b"abc", b"abc"), None);
+}
+
+#[test]
+fn raw_span_is_the_common_prefix_and_suffix() {
+    assert_eq!(raw(b"ab", b"aXb"), Some((1, 1, 2)), "a pure insert");
+    assert_eq!(raw(b"aXb", b"ab"), Some((1, 2, 1)), "a pure delete");
+    assert_eq!(
+        raw(b"xbc", b"ybc"),
+        Some((0, 1, 1)),
+        "a change at the start"
+    );
+    assert_eq!(raw(b"abx", b"aby"), Some((2, 3, 3)), "a change at the end");
+    assert_eq!(raw(b"", b"ab"), Some((0, 0, 2)), "into an empty text");
+    assert_eq!(raw(b"ab", b""), Some((0, 2, 0)), "down to an empty text");
+}
+
+#[test]
+fn raw_span_widens_to_unit_boundaries_of_both_texts() {
+    // `é` (C3 A9) and `ã` (C3 A3) share their leading byte: the start moves back over it.
+    assert_eq!(raw("aé".as_bytes(), "aã".as_bytes()), Some((1, 3, 3)));
+    assert_eq!(raw("éb".as_bytes(), "ãb".as_bytes()), Some((0, 2, 2)));
+    // `é` (C3 A9) and `˩` (CB A9) share their trailing byte: both ends move right together.
+    assert_eq!(raw("aé".as_bytes(), "a˩".as_bytes()), Some((1, 3, 3)));
+}
+
+#[test]
+fn raw_span_takes_an_invalid_byte_as_a_unit_of_its_own() {
+    assert_eq!(raw(b"a\xFFb", b"a\xFEb"), Some((1, 2, 2)));
+    assert_eq!(
+        raw(b"a\x80b", b"a\x81b"),
+        Some((1, 2, 2)),
+        "a stray continuation byte"
+    );
+}
+
+#[test]
+fn raw_span_widens_where_only_one_text_is_mid_character() {
+    // At the start: only `new` (or only `old`) has a continuation byte at the first difference.
+    assert_eq!(raw(b"a\xC3A", "aé".as_bytes()), Some((1, 3, 3)));
+    assert_eq!(raw("aé".as_bytes(), b"a\xC3A"), Some((1, 3, 3)));
+    // At the end: only `new` (or only `old`) is mid-character after the last difference.
+    assert_eq!(raw(b"A\xA9", "é".as_bytes()), Some((0, 2, 2)));
+    assert_eq!(raw("é".as_bytes(), b"A\xA9"), Some((0, 2, 2)));
+}
+
+#[test]
+fn raw_span_takes_stray_continuation_bytes_before_the_start_as_units() {
+    assert_eq!(raw(b"\x80\x81", b"\x80\x82"), Some((1, 2, 2)));
+}
+
+#[test]
+fn raw_span_suffix_never_overlaps_the_prefix() {
+    assert_eq!(raw(b"aa", b"aaa"), Some((2, 2, 3)));
+    assert_eq!(raw(b"aaa", b"aa"), Some((2, 3, 2)));
+}
+
+#[test]
+fn raw_span_keeps_no_line_rules() {
+    // `span` never splits a `\r\n` (Decision 4b); `raw_span` stops at the bytes that differ.
+    let (old, new) = (b"a\r\nb".as_slice(), b"a\rb".as_slice());
+    assert_eq!(raw(old, new), Some((2, 3, 2)));
+    assert!(span(old, new).unwrap().a < 2);
+}
+
 /// The pieces texts are drawn from: ASCII, `é`, `🦀`, `\r\n`, a lone `\r`, `\n` and lone invalid bytes.
 fn piece() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
