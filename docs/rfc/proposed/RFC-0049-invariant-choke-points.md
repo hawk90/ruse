@@ -32,7 +32,7 @@ related:
 
 # RFC-0049: Enforce reference invariants at one choke point each
 
-- **Status:** proposed (revision 4, after three independent review rounds, all NOT READY; every finding
+- **Status:** proposed (revision 5, after four independent review rounds, the last READY with nits; every finding
   checked and addressed; see [Changes since review](#changes-since-review))
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-15
@@ -542,11 +542,27 @@ Filed after acceptance. The milestone is v0.2.16 unless noted.
     - a cancellable `wait(deadline, breakcheck)` (`shell.rs:684`).
 
     Only the `fork` itself moves to `child::pty`.
+  - `LspClient`'s `#[cfg(not(unix))]` branches (`lsp/client.rs:605`, `try_wait`; `:1084-1085`, `kill` and
+    `wait`) also go through `ChildHandle`.
+  - `child_signals.rs` moves under `child/`: its production `pre_exec` calls (`:24`, the signal reset; `:46`,
+    `setsid`) are part of the spawn policy, and `pre_exec` is banned elsewhere. `child_env.rs` moves there
+    too, so the whole policy lives in one module.
   - A signal-safe registry of live process groups in `child/` replaces `lsp/process.rs`'s `LIVE`. Children
     register by class at spawn. `child::groups::{stop_all, continue_all, hang_up_all}` serve the suspend path
     (`signals.rs:229` → `stop_all`, then `SIGCONT`) and the watchdog (`signals.rs:179` → `hang_up_all`).
-    They stay as safe as `LIVE` from the watchdog thread: `try_lock` (`lsp/process.rs:66`), no allocation on
-    the signal path, and a group signalled only while its leader is unreaped.
+    They stay as safe as `LIVE` from the watchdog thread:
+    - **Ordering.** A leader leaves the registry, under its lock, before any reap of it. That covers
+      `ChildHandle::end`, `child::end_all`, the background reaper and `end_group`. The signalling side holds
+      the lock across both its check that the leader is still registered and the `kill`, so a pid is never
+      signalled after its reap could have freed it for reuse.
+    - **Contention.** A failed `try_lock` skips the signal, as `LIVE` does today (`lsp/process.rs:66`).
+    - **No allocation** on the signal path.
+  - **Membership, by class.**
+    - `stop_all` and `continue_all` cover the `Workspace` class (language servers) only, as today.
+    - `:terminal` jobs and `:!` shells keep running while the editor is suspended, which matches nvim.
+      Registering them would be a behaviour change, and this RFC does not make it.
+    - `hang_up_all` covers the same class: language servers, as today (#1923). A `:terminal` job is hung up
+      by its PTY master closing, and a `:!` shell runs within its command.
   - The sites move. Moving them onto `Spec::spawn(ChildClass)` already gives the clipboard probe
   and the agent their signal reset and own group, and the probe its bound. Platform-sensitive.
 - **1b.** INV-CHILD behaviour that the move does not give:
@@ -629,6 +645,10 @@ acting on it.
   - the marker count aligned with the committed study (11, 12 with DEFERRED; the first draft's "13" came
     from an earlier draft of the study);
   - `recs2.json` is no longer cited as evidence.
+
+Round 4 (independent review, READY with nits): slice 1a moves `child_signals.rs` (its `pre_exec` calls)
+and `child_env.rs` under `child/`, states the group registry's ordering and its class membership, and routes
+`LspClient`'s non-Unix branches through `ChildHandle`.
 
 Round 3 (independent review, NOT READY, two design blockers). Each finding was checked against the code:
 
