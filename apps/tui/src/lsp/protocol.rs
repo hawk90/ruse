@@ -130,6 +130,54 @@ fn map_ranges<'r>(
         .collect()
 }
 
+/// The cost of mapping `ranges` against `snap` in one walk: each line a position is on, once, plus
+/// [`POSITION_COST`] per position ([`Converted::remap_cost`]).
+fn ranges_cost<'r>(
+    snap: &ruse_core::DocumentSnapshot,
+    ranges: impl Iterator<Item = &'r [u32; 4]>,
+) -> usize {
+    let mut positions = 0;
+    let mut lines: Vec<u32> = ranges
+        .flat_map(|&[sl, _, el, _]| {
+            positions += 2;
+            [sl, el]
+        })
+        .collect();
+    lines.sort_unstable();
+    lines.dedup();
+    let line_len = |line: u32| {
+        let line = line as usize;
+        if line < snap.line_count() {
+            snap.nth_line_start(line + 1).0 - snap.nth_line_start(line).0
+        } else {
+            0
+        }
+    };
+    lines.into_iter().map(line_len).sum::<usize>() + POSITION_COST * positions
+}
+
+/// How many bytes of the two texts [`Converted::carry_within`] compares to find their edit for one byte
+/// of [`Converted::remap_cost`]: the diff compares 4 KiB slices (`sync::span`), ~0.04 ns per byte by the
+/// `lsp_dispatch` bench (`carry/16_diags_on_16mib`: 0.65 ms, against `remap/16_diags_on_1mib_line`'s
+/// ~0.57 ns per line byte in the same run, 2026-12-14 at load average 60-100; PROVISIONAL, #2346), so 8
+/// charges it about twice over. It is charged on the shorter text's length, an upper bound.
+pub const DIFF_BYTES_PER_COST: usize = 8;
+
+/// Where a byte `p` of the old text goes through the change `s` (the anchor rule, `ruse_core::Bias`:
+/// `after` for a start, which text typed at it goes before; a position at either end of a deleted span
+/// collapses to its start, then the insertion is placed by bias); `None` strictly inside the deleted span.
+fn carry_pos(p: usize, s: super::sync::Span, after: bool) -> Option<usize> {
+    if p < s.a {
+        Some(p)
+    } else if p > s.old_end {
+        Some(p - s.old_end + s.new_end)
+    } else if p == s.a || p == s.old_end {
+        Some(if after { s.new_end } else { s.a })
+    } else {
+        None
+    }
+}
+
 impl Converted {
     /// Read the raw `params` of a `publishDiagnostics` (consumed, so no message is copied) and map its
     /// ranges against `snap`; `None` when they are not a `PublishDiagnosticsParams`.
@@ -171,22 +219,100 @@ impl Converted {
     /// [`POSITION_COST`] per position. `O(N log N)` from its line starts. The `lsp_dispatch` bench's
     /// `remap/*` cases measure both terms.
     pub fn remap_cost(&self, snap: &ruse_core::DocumentSnapshot) -> usize {
-        let mut lines: Vec<u32> = self
-            .ranges
-            .iter()
-            .flat_map(|&[sl, _, el, _]| [sl, el])
-            .collect();
-        lines.sort_unstable();
-        lines.dedup();
-        let line_len = |line: u32| {
-            let line = line as usize;
-            if line < snap.line_count() {
-                snap.nth_line_start(line + 1).0 - snap.nth_line_start(line).0
-            } else {
-                0
+        ranges_cost(snap, self.ranges.iter())
+    }
+
+    /// Carry the set, mapped against `from`, to `to`, a later text of the same buffer (#2355): each
+    /// diagnostic's bytes go through the edit that took `from` to `to`, as its anchors would have (start
+    /// [`ruse_core::Bias::After`], end [`ruse_core::Bias::Before`]: `diag_store.rs`), so a line typed
+    /// above while the set was converted moves it with its text, as nvim's extmarks follow the edits made
+    /// after its handler ran.
+    ///
+    /// The edit is read from the two texts, as the ranged `didChange` is (`sync::span`, RFC-0044): their
+    /// common prefix and suffix, one span. Edits at one place (typing, a paste) carry exactly. A
+    /// diagnostic with an end strictly inside the span (text between two edits far apart, or text a
+    /// change replaced) is mapped again from its published range against `to`, as before #2355; one whose
+    /// non-empty range the change replaced whole is dropped, as the store drops one whose text is deleted.
+    pub fn carry(&mut self, from: &ruse_core::DocumentSnapshot, to: &ruse_core::DocumentSnapshot) {
+        self.carry_inner(from, to, None);
+    }
+
+    /// [`Converted::carry`] on the loop, within `budget` (in [`Converted::remap_cost`] bytes): the diff,
+    /// [`POSITION_COST`] per diagnostic carried and the remap of the rest are charged against it. Over
+    /// it, the set is left as it is and `false` returned. The diff is checked against the budget first,
+    /// from the texts' lengths; when it ran and the rest is over, it is charged all the same.
+    pub fn carry_within(
+        &mut self,
+        from: &ruse_core::DocumentSnapshot,
+        to: &ruse_core::DocumentSnapshot,
+        budget: &mut usize,
+    ) -> bool {
+        self.carry_inner(from, to, Some(budget))
+    }
+
+    fn carry_inner(
+        &mut self,
+        from: &ruse_core::DocumentSnapshot,
+        to: &ruse_core::DocumentSnapshot,
+        budget: Option<&mut usize>,
+    ) -> bool {
+        let (old, new) = (from.bytes(), to.bytes());
+        let diff = old.len().min(new.len()) / DIFF_BYTES_PER_COST;
+        if budget.as_ref().is_some_and(|b| diff > **b) {
+            return false;
+        }
+        let Some(span) = super::sync::span(old, new) else {
+            if let Some(b) = budget {
+                *b -= diff;
             }
+            return true; // the same text
         };
-        lines.into_iter().map(line_len).sum::<usize>() + 2 * POSITION_COST * self.ranges.len()
+        let carried: Vec<Option<(usize, usize)>> = self
+            .diags
+            .iter()
+            .map(|d| {
+                Some((
+                    carry_pos(d.start, span, true)?,
+                    carry_pos(d.end, span, false)?,
+                ))
+            })
+            .collect();
+        if let Some(b) = budget {
+            let inside = carried
+                .iter()
+                .zip(&self.ranges)
+                .filter_map(|(c, r)| c.is_none().then_some(r));
+            let moved = carried.iter().filter(|c| c.is_some()).count();
+            let cost = diff + ranges_cost(to, inside) + POSITION_COST * moved;
+            if cost > *b {
+                *b -= diff; // spent
+                return false;
+            }
+            *b -= cost;
+        }
+        let inside = carried
+            .iter()
+            .zip(&self.ranges)
+            .filter_map(|(c, r)| c.is_none().then_some(r));
+        let mut remapped = map_ranges(&LineStarts::new(to), inside).into_iter();
+        let mut keep = Vec::with_capacity(carried.len());
+        for (d, c) in self.diags.iter_mut().zip(carried) {
+            let (start, end) = match c {
+                Some(c) => c,
+                None => remapped.next().unwrap_or((d.start, d.end)),
+            };
+            // A non-empty range carried to nothing: the change replaced its text.
+            let gone = c.is_some() && d.start < d.end && end <= start;
+            (d.start, d.end) = (start, end.max(start));
+            keep.push(!gone);
+        }
+        if keep.contains(&false) {
+            let mut k = keep.iter();
+            self.diags.retain(|_| *k.next().unwrap_or(&true));
+            let mut k = keep.iter();
+            self.ranges.retain(|_| *k.next().unwrap_or(&true));
+        }
+        true
     }
 
     /// The heap bytes this holds: its diagnostics, their messages and the published ranges.
@@ -994,6 +1120,47 @@ mod tests {
         assert_eq!(ranges(&conv), [(13, 15), (6, 6), (1, 13), (3, 17)]);
         // Lines 0 (9 bytes) and 1 (8 bytes) once each; line 9 is past the end: 0. Eight positions.
         assert_eq!(conv.remap_cost(&snap), 9 + 8 + 8 * POSITION_COST);
+    }
+
+    /// #2355: a carry on the loop charges the diff, one position per diagnostic carried and the remap
+    /// of those inside the edit; over the budget it leaves the set as it was.
+    #[test]
+    fn a_carry_within_a_budget_charges_what_it_does() {
+        let doc = |b: &[u8]| ruse_core::Document::new(ruse_core::DocumentId::FIRST, b).snapshot();
+        let from = doc(b"aa\nbb\ncc\ndd\n");
+        let to = doc(b"aa\n//\nbb\ncc\nXdd\n");
+        let at = |l: u32, c: u32| json!({"line": l, "character": c});
+        let d = |l: u32| json!({"range": {"start": at(l, 0), "end": at(l, 2)}, "message": "m"});
+        let raw = json!({"uri": "file:///x.rs", "diagnostics": [d(0), d(2), d(3)]});
+        let set = Converted::from_value(raw.into(), &from).unwrap();
+        // The diff: 12 bytes / 8. Two carried, one (line 2) remapped: its 3-byte line, two positions.
+        let cost = 12 / DIFF_BYTES_PER_COST + 2 * POSITION_COST + (3 + 2 * POSITION_COST);
+        let mut short = cost - 1;
+        let mut over = set.clone();
+        assert!(!over.carry_within(&from, &to, &mut short));
+        assert_eq!(over, set, "left as it was");
+        assert_eq!(
+            short,
+            cost - 1 - 12 / DIFF_BYTES_PER_COST,
+            "the diff ran: charged"
+        );
+        let mut none = 0;
+        assert!(!over.carry_within(&from, &to, &mut none));
+        assert_eq!(none, 0, "no room for the diff: not run");
+        let mut budget = cost + 5;
+        let mut within = set.clone();
+        assert!(within.carry_within(&from, &to, &mut budget));
+        assert_eq!(budget, 5);
+        let mut free = set.clone();
+        free.carry(&from, &to);
+        assert_eq!(within, free);
+        let ranges: Vec<(usize, usize)> = free.diags().iter().map(|d| (d.start, d.end)).collect();
+        assert_eq!(ranges, [(0, 2), (6, 8), (13, 15)]);
+        // The same text: only the diff is charged, and nothing moves.
+        let mut budget = 100;
+        let mut same = set.clone();
+        assert!(same.carry_within(&from, &from, &mut budget));
+        assert_eq!((same, budget), (set, 100 - 12 / DIFF_BYTES_PER_COST));
     }
 
     #[test]

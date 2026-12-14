@@ -8,6 +8,7 @@
 //! publish for another file, or an older one of the same buffer); `decode` (parse the frame's JSON) runs
 //! on the reader thread. Before #2246 the loop ran `convert` and `drop` itself (~7 ms).
 //!
+//! `carry` (#2355) carries a converted set to a later text through the edit read from the two texts.
 //! `remap` (#2253) maps a converted set's ranges again against a text: on the pool, and on the loop for a
 //! remap that came back `Behind` twice, within `LOOP_REMAP_BYTES` of [`Converted::remap_cost`] per drain.
 //! Its cost is the bytes of the lines its positions are on, each line once (one sorted walk per line,
@@ -106,6 +107,41 @@ fn bench_lsp_dispatch(c: &mut Criterion) {
             || set.clone(),
             |mut s| {
                 s.remap(&snap);
+                s
+            },
+            BatchSize::LargeInput,
+        )
+    });
+    // `carry` (#2355): a set mapped against one text carried to a later one, through the edit the two
+    // texts' common prefix and suffix leave: on the pool, and on the loop within the same budget. A line
+    // typed above every diagnostic: the diff reads the whole text (~400 KB), each diagnostic is carried.
+    let typed = [b"// typed\n".as_slice(), &source()].concat();
+    let later = ruse_core::Document::new(ruse_core::DocumentId::FIRST, typed).snapshot();
+    g.bench_function("carry/10k_diags_on_10k_lines", |b| {
+        b.iter_batched(
+            || set.clone(),
+            |mut s| {
+                s.carry(&snap, &later);
+                s
+            },
+            BatchSize::LargeInput,
+        )
+    });
+    // 16 diagnostics on a 16 MiB text, a byte typed mid-text: the diff's cost per byte compared.
+    let big_text = "    let value = compute(x, y) + offset;\n".repeat((16 << 20) / 40);
+    let big = ruse_core::Document::new(ruse_core::DocumentId::FIRST, big_text.clone()).snapshot();
+    let mut edited = big_text.into_bytes();
+    edited.insert(edited.len() / 2, b'x');
+    let big_later = ruse_core::Document::new(ruse_core::DocumentId::FIRST, edited).snapshot();
+    let at = (0..16).map(|i| (i * 1000, 4));
+    let big_msg: Value = serde_json::from_str(&frame_at(at)).expect("the frame parses");
+    let big_job = ruse_tui::lsp_dispatch_diagnostics(big_msg, &big).expect("a publish");
+    let big_set = ruse_tui::lsp_convert_diagnostics(big_job).expect("the params parse");
+    g.bench_function("carry/16_diags_on_16mib", |b| {
+        b.iter_batched(
+            || big_set.clone(),
+            |mut s| {
+                s.carry(&big, &big_later);
                 s
             },
             BatchSize::LargeInput,
