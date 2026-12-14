@@ -44,6 +44,12 @@ pub(crate) fn vim_class(c: char) -> u32 {
     }
 }
 
+/// Whether `c` is a keyword char, Vim's `\k` with the default 'iskeyword': its class is 2 or more.
+#[must_use]
+pub fn is_keyword_char(c: char) -> bool {
+    vim_class(c) >= WORD
+}
+
 /// The class of the character at byte `pos` of `hay` as a line sees it: a line break or the end of
 /// the text is the line's NUL, so blank.
 fn class_at(hay: &str, pos: usize) -> u32 {

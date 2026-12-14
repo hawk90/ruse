@@ -42,6 +42,7 @@ mod sync_poll;
 mod trust;
 mod workspace_edit;
 
+pub use completion::open_menu_for_bench;
 pub(crate) use completion::AcceptedSnippet;
 use completion::CompletionMenu;
 pub(crate) use navigation::not_local_file;
@@ -70,10 +71,11 @@ pub(crate) fn apply_lsp_edits(
     rec(ws, ex) == ExOutcome::Applied(true)
 }
 
-/// The completion popup as the renderer paints it: the items, the selected one, and the first item it
-/// showed (#2059).
+/// The completion popup as the renderer paints it: every item of the reply, the indexes of those it shows
+/// (#2362), the selected one among them, and the first item it showed (#2059).
 pub(crate) type CompletionView<'a> = (
     &'a [lsp::protocol::CompletionItem],
+    &'a [usize],
     usize,
     &'a std::cell::Cell<usize>,
 );
@@ -212,6 +214,12 @@ pub(crate) struct LspCoordinator {
     pending_resolve: Option<usize>,
     /// Trigger characters and the accept that waits for a resolve (#1018).
     auto: completion::AutoState,
+    /// The latest completion reply being read on the pool (#2353).
+    parse_job: Option<completion::ParseJob>,
+    /// The pool tasks completion submitted (reads and frees) whose results the loop has not taken yet.
+    completion_tasks: HashSet<crate::sched::TaskId>,
+    /// What completion let go on the loop, for the pass to free on the pool (#2353).
+    trash: Vec<Box<dyn Send>>,
     // Deferred results — set while polling (inside the frame's `spans` borrow) and drained AFTER render.
     goto_jump: Option<Stamped<GotoJump>>,
     /// A formatting reply's edits (UTF-16 positions), mapped to bytes when applied after render.
@@ -304,6 +312,9 @@ impl LspCoordinator {
             resolve_req: None,
             pending_resolve: None,
             auto: completion::AutoState::default(),
+            parse_job: None,
+            completion_tasks: HashSet::new(),
+            trash: Vec::new(),
             goto_jump: None,
             pending_format: None,
             pending_rename: None,
@@ -790,11 +801,9 @@ mod tests {
     }
 
     fn menu(items: &[&str], selected: usize) -> CompletionMenu {
-        CompletionMenu {
-            items: items.iter().map(|l| item(l)).collect(),
-            selected,
-            top: std::cell::Cell::new(0),
-        }
+        let mut m = CompletionMenu::new(items.iter().map(|l| item(l)).collect());
+        m.selected = selected;
+        m
     }
 
     /// The live-filter contract (F-014), tested WITHOUT a server: `ingest_completion` applies a response only
@@ -840,7 +849,7 @@ mod tests {
             ins,
         );
         let m = c.completion.as_ref().expect("fresh response opens the pum");
-        assert_eq!(m.items.len(), 3);
+        assert_eq!(m.len(), 3);
 
         // SELECTION PRESERVED across a refilter when the selected label survives.
         c.completion = Some(menu(&["width", "window", "wibble"], 1)); // "window" selected
@@ -856,7 +865,8 @@ mod tests {
         );
         let m = c.completion.as_ref().unwrap();
         assert_eq!(
-            m.items[m.selected].label, "window",
+            m.item(m.selected).unwrap().label,
+            "window",
             "selection kept by label"
         );
 
@@ -879,7 +889,7 @@ mod tests {
         c.completion_req = Some(4);
         c.completion_doc = ins;
         c.ingest_completion(4, Freshness::Current, result.clone().into(), 1, b" ", ins);
-        assert_eq!(c.completion.as_ref().map(|m| m.items.len()), Some(3));
+        assert_eq!(c.completion.as_ref().map(|m| m.len()), Some(3));
     }
 
     /// #1921: a completion reply opens the pum only in the buffer it was requested for, while that buffer
@@ -989,16 +999,9 @@ mod tests {
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
         c.completion_req = Some(1);
         c.completion_doc = Some(ws.focused_buffer());
-        let result = json!({"items": [{"label": "width"}]});
         let ins = LspCoordinator::insert_doc(&ws);
-        c.ingest_completion(
-            1,
-            Freshness::Current,
-            result.clone().into(),
-            text.len(),
-            text.as_bytes(),
-            ins,
-        );
+        let (cur, bytes) = (text.len(), text.as_bytes());
+        c.ingest_completion(1, Freshness::Current, menu_reply().into(), cur, bytes, ins);
         assert!(c.completion.is_some(), "the reply opens the pum");
         (ws, c)
     }
@@ -1041,10 +1044,15 @@ mod tests {
         type_edit(&mut ws, 6, 6, "d");
         assert_eq!(accept(&mut ws, &mut c), "let width");
 
-        // `éwi` at the reply, then Backspace: `w` is replaced and the `é` stays whole.
-        let (mut ws, mut c) = open_menu("éwi");
+        // `·wi` at the reply, then Backspace: `w` is replaced and the `·` (not a keyword char) stays whole.
+        let (mut ws, mut c) = open_menu("·wi");
         type_edit(&mut ws, 3, 4, "");
-        assert_eq!(accept(&mut ws, &mut c), "éwidth");
+        assert_eq!(accept(&mut ws, &mut c), "·width");
+
+        // #2338: a non-ASCII keyword char is part of the word the accept replaces, as nvim's `\k*$`.
+        let (mut ws, mut c) = open_menu("x = wi");
+        type_edit(&mut ws, 6, 6, "한");
+        assert_eq!(accept(&mut ws, &mut c), "x = width");
     }
 
     /// Feed `<BS>` to the open pum as the session does: the pum sees the key first, then (unconsumed) it
@@ -1065,25 +1073,42 @@ mod tests {
             .rposition(|b| !(0x80..0xC0).contains(b))
             .expect("a char before the cursor");
         type_edit(ws, prev, cur, "");
-        if std::mem::take(&mut c.refilter) && c.completion.is_some() {
-            // The re-request sync_and_poll sends, and its reply.
+        refilter(ws, c);
+        c.completion.is_some()
+    }
+
+    /// The live filter's step in the pass after a key typed over the pum (`apply_drained`): a complete
+    /// list is filtered here; for an incomplete one the re-request is sent (no server here: it is not) and
+    /// its reply, the same items, ingested (#2362).
+    fn refilter(ws: &Workspace, c: &mut LspCoordinator) {
+        if !std::mem::take(&mut c.refilter) {
+            return;
+        }
+        let snap = ws.focused().doc.snapshot();
+        let rev = ws.focused().doc.revision();
+        c.refilter_completion(ws, &Files::new(), snap.bytes(), rev);
+        if c.completion.as_ref().is_some_and(|m| m.incomplete) {
             let rid = c.completion_req.map_or(1, |r| r + 1);
             c.completion_req = Some(rid);
-            let result =
-                json!({"items": [{"label": "width"}, {"label": "window"}, {"label": "fold"}]});
-            let snap = ws.focused().doc.snapshot();
+            let mut result = menu_reply();
+            result["isIncomplete"] = json!(true);
             let cur = ws.focused().view.cursor().0;
             let ins = LspCoordinator::insert_doc(ws);
             c.ingest_completion(
                 rid,
                 Freshness::Current,
-                result.clone().into(),
+                result.into(),
                 cur,
                 snap.bytes(),
                 ins,
             );
         }
-        c.completion.is_some()
+    }
+
+    /// The reply `open_menu` opens the pum on: `width`, `window` and `fold`, a complete list.
+    fn menu_reply() -> serde_json::Value {
+        json!({"isIncomplete": false,
+            "items": [{"label": "width"}, {"label": "window"}, {"label": "fold"}]})
     }
 
     /// #1998: Backspace with the pum open live-filters while the cursor stays at or after the completion's
@@ -1100,7 +1125,7 @@ mod tests {
         let (mut ws, mut c) = open_menu("wid");
         assert!(backspace(&mut ws, &mut c), "`wi`: the pum stays");
         let m = c.completion.as_ref().unwrap();
-        let labels: Vec<_> = m.items.iter().map(|it| it.label.as_str()).collect();
+        let labels: Vec<_> = m.labels();
         assert_eq!(labels, ["width", "window"], "re-filtered by `wi`");
         assert_eq!(accept(&mut ws, &mut c), "width");
 
@@ -1110,7 +1135,7 @@ mod tests {
         assert!(backspace(&mut ws, &mut c));
         assert!(backspace(&mut ws, &mut c));
         assert!(backspace(&mut ws, &mut c), "at the start: the pum stays");
-        assert_eq!(c.completion.as_ref().map(|m| m.items.len()), Some(3));
+        assert_eq!(c.completion.as_ref().map(|m| m.len()), Some(3));
         assert!(!backspace(&mut ws, &mut c), "before the start: closed");
         assert!(c.completion_req.is_none() && !c.refilter, "no re-request");
         assert_eq!(ws.focused().doc.bytes(), b"foo", "the text stays as typed");
@@ -1133,24 +1158,28 @@ mod tests {
         assert!(!c.refilter, "a closed pum sends no refilter");
 
         // Multi-byte text before the start: the pum stays at the start, then the Backspace before it
-        // closes the pum and deletes the `é` whole.
-        let (mut ws, mut c) = open_menu("éwid");
+        // closes the pum and deletes the `·` whole.
+        let (mut ws, mut c) = open_menu("·wid");
         assert!(backspace(&mut ws, &mut c));
         assert!(backspace(&mut ws, &mut c));
         assert!(backspace(&mut ws, &mut c), "at the start: the pum stays");
         assert!(!backspace(&mut ws, &mut c), "before the start: closed");
-        assert_eq!(ws.focused().doc.bytes(), b"", "the `é` is deleted whole");
+        assert_eq!(ws.focused().doc.bytes(), b"", "the `·` is deleted whole");
 
-        // A non-ASCII letter is not part of the identifier the pum replaces: it ends completion.
-        let (mut ws, mut c) = open_menu("wi");
+        // #2338: a non-ASCII keyword char (`\k`: `é`, `한`) live-filters, as an ASCII letter does; a
+        // non-ASCII char that is not one (`·`) ends completion.
         let (mut recorded, mut status) = (Vec::new(), Status::default());
-        let e_acute = KeyEvent::from(KeyCode::Char('é'));
-        assert!(
-            !c.on_completion_key(e_acute, &mut ws, &mut status, &mut |ws, ex| {
-                run_ex(ex, ws, &mut recorded)
-            })
-        );
-        assert!(c.completion.is_none());
+        for (ch, open) in [('é', true), ('한', true), ('·', false)] {
+            let (mut ws, mut c) = open_menu("wi");
+            let key = KeyEvent::from(KeyCode::Char(ch));
+            assert!(
+                !c.on_completion_key(key, &mut ws, &mut status, &mut |ws, ex| {
+                    run_ex(ex, ws, &mut recorded)
+                })
+            );
+            assert_eq!(c.completion.is_some(), open, "{ch:?}");
+            assert_eq!(c.refilter, open, "{ch:?}");
+        }
     }
 
     /// #774: an auto-import inserted where the completed word starts lands before the word, the caret after
@@ -1165,11 +1194,7 @@ mod tests {
             let mut c = LspCoordinator::new(PathBuf::from("/"), true);
             let mut hash = item("Hash");
             hash.additional = vec![extra];
-            c.completion = Some(CompletionMenu {
-                items: vec![hash],
-                selected: 0,
-                top: std::cell::Cell::new(0),
-            });
+            c.completion = Some(CompletionMenu::new(vec![hash]));
             let (mut recorded, mut status) = (Vec::new(), Status::default());
             let enter = KeyEvent::from(KeyCode::Enter);
             assert!(
@@ -1217,11 +1242,7 @@ mod tests {
         postfix.insert = "if x {\n    $0\n}".to_string();
         postfix.snippet = true;
         postfix.additional = vec![((0, 0), (0, 2), String::new())];
-        c.completion = Some(CompletionMenu {
-            items: vec![postfix],
-            selected: 0,
-            top: std::cell::Cell::new(0),
-        });
+        c.completion = Some(CompletionMenu::new(vec![postfix]));
         let (mut recorded, mut status) = (Vec::new(), Status::default());
         let enter = KeyEvent::from(KeyCode::Enter);
         assert!(
@@ -1236,10 +1257,10 @@ mod tests {
 
     proptest::proptest! {
         /// Whatever the text and the char boundary the cursor sits on, accepting never splits a UTF-8
-        /// sequence: the result is the text with the ASCII identifier run before the cursor replaced.
+        /// sequence: the result is the text with the keyword run (`\k*`, #2338) before the cursor replaced.
         #[test]
         fn accept_never_splits_a_utf8_sequence(
-            before in "[a-z_é한 ]{0,8}[ é한]wi",
+            before in "[a-z_é한 ]{0,8}[ ·…]wi",
             typed in "[a-zé한_ ]{0,3}",
             after in "[a-z é]{0,4}",
         ) {
@@ -1251,7 +1272,7 @@ mod tests {
             type_edit(&mut ws, after_at, after_at, &after);
             ws.place_focused_cursor(BytePos(after_at));
             let got = accept(&mut ws, &mut c);
-            let keep = text.trim_end_matches(|ch: char| ch.is_ascii_alphanumeric() || ch == '_');
+            let keep = text.trim_end_matches(ruse_core::is_keyword_char);
             proptest::prop_assert_eq!(got, format!("{keep}width{after}"));
         }
     }
@@ -1263,7 +1284,15 @@ mod tests {
         let resolved = json!({"detail": "struct HashMap"});
         let mut c = LspCoordinator::new(std::path::PathBuf::from("/"), true);
         c.completion = Some(menu(&["HashMap", "HashSet"], 0));
-        let detail0 = |c: &LspCoordinator| c.completion.as_ref().unwrap().items[0].detail.clone();
+        let detail0 = |c: &LspCoordinator| {
+            c.completion
+                .as_ref()
+                .unwrap()
+                .item(0)
+                .unwrap()
+                .detail
+                .clone()
+        };
 
         c.resolve_req = Some(9); // stale id
         c.ingest_resolve(1, Freshness::Current, 0, &resolved.clone().into());
@@ -1278,7 +1307,7 @@ mod tests {
 
         c.ingest_resolve(1, Freshness::Current, 0, &resolved.clone().into()); // fresh + valid → merged
         assert_eq!(detail0(&c).as_deref(), Some("struct HashMap"));
-        assert!(c.completion.as_ref().unwrap().items[0].resolved);
+        assert!(c.completion.as_ref().unwrap().item(0).unwrap().resolved);
     }
 
     /// #602: the coordinator claims only the `<C-o>` of `CTRL-X CTRL-O`, only while the engine's `CTRL-X`
@@ -2786,7 +2815,7 @@ mod tests {
             0,
             &json!({"detail": "struct HashMap"}).into(),
         );
-        assert_eq!(c.completion.as_ref().unwrap().items[0].detail, None);
+        assert_eq!(c.completion.as_ref().unwrap().item(0).unwrap().detail, None);
         for consumer in ["lsp.formatting", "lsp.rename", "lsp.code_action"] {
             assert_eq!(tally(&c, consumer), (0, 0, 1), "{consumer}");
         }
@@ -3627,15 +3656,15 @@ mod tests {
         );
     }
 
-    /// A buffer of `path` in `files`, as a file the user opened.
     /// Record buffer `doc`'s file as checked inside a trusted root, as a sync would (a test that stands a
     /// document up as opened without one).
-    fn inside(c: &mut LspCoordinator, doc: DocumentId, files: &Files) {
+    pub(super) fn inside(c: &mut LspCoordinator, doc: DocumentId, files: &Files) {
         let path = files[&doc].path.clone();
         c.file_trust.insert(doc, (path, Place::Root, false));
     }
 
-    fn opened_file(files: &mut Files, doc: DocumentId, path: &str) {
+    /// A buffer of `path` in `files`, as a file the user opened.
+    pub(super) fn opened_file(files: &mut Files, doc: DocumentId, path: &str) {
         files.insert(
             doc,
             crate::app::dispatch::BufferFile {

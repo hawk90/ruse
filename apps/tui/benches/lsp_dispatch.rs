@@ -251,6 +251,19 @@ fn bench_lsp_dispatch(c: &mut Criterion) {
     g.bench_function("drop/10k_completion", |b| {
         b.iter_batched(|| items.clone(), drop, BatchSize::LargeInput)
     });
+    // Since #2353 `parse` and `drop` run on the pool; the loop's part of a reply is `dispatch`, then
+    // `open`: the menu built on the read items and filtered by the typed prefix (`co` keeps them all;
+    // the menu is freed outside the timing, as the pool frees it). `open/` with `compute_value_9` keeps
+    // 1,111 of them.
+    for prefix in ["co", "compute_value_9"] {
+        g.bench_function(format!("open/10k_completion/{prefix}"), |b| {
+            b.iter_batched(
+                || items.clone(),
+                |items| ruse_tui::lsp_open_completion_menu(items, prefix),
+                BatchSize::LargeInput,
+            )
+        });
+    }
     g.finish();
 }
 

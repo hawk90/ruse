@@ -419,10 +419,17 @@ holds is freed on the worker too. The new set therefore paints on the worker's w
 33 ms tick on non-Unix targets and under `RUSE_SCHED=tick`), where the inline conversion painted it in the same
 frame. Any other message's slice moves what it keeps (a reply's result or
 error, a server request's id and params) out of the message without a copy (#2252), and a completion reply
-is read into the menu's items by moving each item's JSON into its item. A completion reply is still read, and its
-filtered-out items freed, on the loop during the ingest: for a 10,000-item reply that is ~4 ms to read and
-~6 ms to free the items (`lsp_dispatch`, load 38-57), past the ~2 ms bound (moving both to the pool is #2353);
-before #2252 it was ~39 ms, ~15 ms of it in the slice. Each request in flight is a scheduler task record (id, method, document, base revision, cancel token),
+is read into the menu's items by moving each item's JSON into its item. A completion reply that passes the
+checks of its kind (the latest request, `Exact`, its buffer in Insert mode) is read on the pool (#2353, task
+kind `lsp completion`), and the loop opens the menu on the read items when it drains the result, if the request
+is still the latest and its buffer in Insert mode, with the prefix typed by then: the menu shows one wake
+later. What completion lets go (a reply that is superseded, stale or answers a forgotten request, a menu a
+newer reply or a filter replaced, a closed menu, the items an accept left) goes to a trash the pass hands to
+the pool to free, so nothing of a large reply is freed on the loop. For a 10,000-item reply the read is
+~4.2 ms and the free ~6-11 ms on the worker; on the loop it is the slice (~2 µs) and the menu built and
+filtered on the read items (0.22 ms, 0.41 ms for a prefix that keeps 1,111 of them; `lsp_dispatch`
+`open/10k_completion`, load 20-25), under the ~2 ms bound. Before #2252 it was ~39 ms on the loop, ~15 ms
+of it in the slice. Each request in flight is a scheduler task record (id, method, document, base revision, cancel token),
 ended by its reply. **Cancellation (RFC-0038 slice 4, #1021).** A request is cancelled when a newer request
 of its kind supersedes it (`LspKind::supersedes`: completion, `completionItem/resolve`, hover, goto), when
 the completion menu it was for closes (dismissed, Insert mode left, another buffer focused), when it passes
@@ -442,9 +449,14 @@ whose own context check ignores it. ruse drops both, as nothing is pending. nvim
 (`lsp/completion.lua` `Context:cancel_pending`) and resolve, but not a superseded hover or goto, whose
 replies it shows in turn; ruse cancels those too (`scheduler.md` §4, `LatestWins`), so a slow first hover
 no longer flashes before the second. nvim sends no cancel when a buffer is wiped; ruse does, as the task
-record's owner is gone. Not built: a `didChange` debounce (nvim: 150 ms, `flags.debounce_text_changes`),
-the completion re-request only for an `isIncomplete` list, and the other kinds' deadlines; they moved to
-#2362 (v0.2.15), to be measured first.
+record's owner is gone. A completion is re-requested only for an `isIncomplete` list (#2362; Completion
+live-filter below). Not built: a `didChange` debounce (nvim: 150 ms, `flags.debounce_text_changes`), as
+measured against rust-analyzer (#2362; release build, a 40-key line typed through tmux on a loaded
+machine): ruse sends one ranged `didChange` per key, about 280 bytes each, so 9 a second at 10 keys a second
+and 17 at 20; a bracketed paste of 4.6 KB is one. rust-analyzer spent 1.7 s of CPU on the line typed at 10
+keys a second and 0.12 s on the same line typed as one burst (39 changes at 75 a second): its work follows
+the pauses it gets to analyse in, not the count of changes, so a debounce would save it little. The other
+kinds' deadlines stay open (a follow-up to #2362).
 `:checkhealth` lists the lanes, the bytes queued in them and the tasks. Render **underlines** the diagnostic ranges (via `paint_pane`'s new underline set +
 `CellStyle.underline` from the terminal slice) and appends an `[E:n W:n]` count to the status line.
 
@@ -887,17 +899,27 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   coordinator only has the focused snapshot today) — deferred, as is multi-SOURCE merge (LSP + tree-sitter +
   compiler) by namespace.
 - **Completion live-filter (landed):** while the pum is open, a word char / `<Backspace>` edits the buffer
-  AND keeps the pum open — the coordinator re-requests completion once the edit syncs (`refilter` flag →
-  `request_completion` in `sync_and_poll`). A response is applied only when it is the LATEST request
-  (`completion_req` id) at the CURRENT revision (`LspKind::Completion(Revision)`) — stale/out-of-order
-  responses are discarded; the pum refreshes preserving the selected item by label; no matches closes it,
-  and so does an empty prefix at the trigger unless it follows a server trigger character (#1018). A response also opens the pum only while the buffer it was
-  requested for (`completion_doc`) is focused and in Insert mode; leaving Insert (`<Esc>` before the reply)
-  or focusing another buffer drops the in-flight request on the next tick (#1921, as nvim's
-  `vim.lsp.completion` drops a reply outside Insert). `ingest_completion` is the pure core (mock-tested, no
-  server); `isIncomplete` is moot (we re-request on every input change). Non-word keys still dismiss.
+  AND keeps the pum open. Once the edit syncs (`refilter` flag → `refilter_completion` in the pass's apply
+  phase), a complete list is filtered by the new prefix on the client, from every item of the reply (a
+  `<Backspace>` brings back the items a longer prefix hid), and nothing is sent; an `isIncomplete` list is
+  asked for again (`triggerKind` 3, `TriggerForIncompleteCompletions`), one request per pass, which
+  cancels the one in flight (#2362, as nvim's `vim.lsp.completion`; nvim also debounces that re-request
+  by the server's round-trip time, which ruse does not: a typed burst already goes as one pass, #2184).
+  A response is taken (`take_completion`) only when it is the LATEST request (`completion_req` id), the
+  buffer is still at the revision it was requested at (D-080 `Exact`) and the buffer it was requested for
+  (`completion_doc`) is focused and in Insert mode; leaving Insert (`<Esc>` before the reply) or focusing
+  another buffer drops the in-flight request on the next tick (#1921, as nvim's `vim.lsp.completion` drops
+  a reply outside Insert). A taken response is read on the pool (#2353); when the loop takes the read
+  (`open_from`), the menu opens only if the request is still the latest, its buffer still focused in
+  Insert mode, and the cursor still in the word it completes (the keyword run before the cursor starts
+  where it did when the response was taken; keys typed into the word since refilter it, keys that left
+  it drop the reply). The pum then refreshes against the prefix typed by then, preserving the selected
+  item by label; no matches closes it, and so does an empty prefix at the trigger unless it follows a
+  server trigger character (#1018). `ingest_completion` is the same checks and open done at once, for
+  the tests without a pool. Non-word keys still dismiss.
 - **Backspace and the completion start (#1998, intentional divergence from nvim):** the completion's start
-  is the start of the identifier (ASCII `[A-Za-z0-9_]` run) before the cursor, the span an accepted item
+  is the start of the keyword run (`\k*`, Vim's keyword class: XID letters, CJK, Hangul, not only ASCII;
+  nvim's `\k*$` boundary, #2338) before the cursor, the span an accepted item
   replaces (recomputed from the bytes, #1932; `textEdit.range` is not used). `<Backspace>` live-filters
   while the cursor stays at or after that start: at the start itself the pum lists every item the server
   returns there, unfiltered. That is intentional, but a large server can return thousands of items at that
@@ -907,8 +929,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   (`ins_compl_bs`) ends completion earlier, on any Backspace into the text typed before the trigger:
   `wid<C-x><C-o><BS><CR>` gives `wi` and a new line in nvim and `width` in ruse. ruse keeps filtering
   there because the items still have a word to replace, as completion UIs that filter as you type do;
-  past the start both end completion. A non-ASCII letter is not part of that identifier, so it dismisses
-  like any other non-identifier key. Insert keyword completion (`i_CTRL-N`/`i_CTRL-P`, `<C-x><C-n>`,
+  past the start both end completion. A keyword char live-filters whatever its script (#2338); any
+  other key dismisses. Insert keyword completion (`i_CTRL-N`/`i_CTRL-P`, `<C-x><C-n>`,
   `<C-x><C-l>`) has no live filter: it is a cycle the engine ends on any key that is not a cycle key,
   Backspace included, so it never outlives a Backspace before the start, and the text a Backspace leaves
   matches nvim (fixtures `i1998_ctrl_n_bs*`). nvim keeps that completion going after a Backspace inside

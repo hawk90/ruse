@@ -141,3 +141,72 @@ pub(crate) fn keyword_before_cursor(b: &[u8], cur: usize) -> (usize, &[u8]) {
     }
     (start, &b[start..cur])
 }
+
+/// Where the run of keyword chars ending AT the caret starts: nvim's `match(line_to_cursor, '\k*$')`, the
+/// word boundary `vim.lsp.completion` filters and replaces by when an item has no `textEdit` (#2338). A
+/// keyword char is one of Vim class 2 or more ([`crate::charclass::vim_class`]), read per grapheme
+/// cluster (a composing char goes with its base) and, for a byte that is not UTF-8, by its Latin-1 char
+/// (#1243). Unlike [`keyword_before_cursor`] (`i_CTRL-N`'s base) the run does not stop where the class
+/// changes: `\k` matches the whole of "API를". `cur` when the char before the caret is not a keyword
+/// char or the caret is at a line start. The result is a char boundary.
+#[must_use]
+pub fn keyword_run_start(b: &[u8], cur: crate::BytePos) -> crate::BytePos {
+    let cur = cur.0.min(b.len());
+    let steps = Steps::new(b);
+    let mut start = cur;
+    while !at_bol(b, start) {
+        let p = steps.prev(start);
+        if cluster_class(b, p) < crate::charclass::WORD {
+            break;
+        }
+        start = p;
+    }
+    crate::BytePos(start)
+}
+
+#[cfg(test)]
+mod keyword_run_tests {
+    use super::keyword_run_start;
+    use crate::BytePos;
+
+    /// Ground truth, nvim 0.13.0 (`nvim --clean --headless -l`, `vim.fn.match(s, '\k*$')`, the boundary
+    /// `vim.lsp.completion` reads, #2338): the byte where the keyword run before the end of `s` starts.
+    #[test]
+    fn keyword_run_start_matches_nvim() {
+        for (s, want) in [
+            ("foo.한글".as_bytes(), 4),
+            ("let x = 변수".as_bytes(), 8),
+            ("API를".as_bytes(), 0),
+            ("x = café".as_bytes(), 4),
+            ("ab×".as_bytes(), 0),
+            ("a÷b".as_bytes(), 0),
+            ("日本語テキスト".as_bytes(), 0),
+            ("x = foo_bar1".as_bytes(), 4),
+            ("x =  ".as_bytes(), 5),
+            ("a.µs".as_bytes(), 2),
+            ("x 😀a".as_bytes(), 2),
+            ("x=αβγ".as_bytes(), 2),
+            ("a·b".as_bytes(), 3),
+            ("a\u{a0}b".as_bytes(), 3),
+            ("x e\u{301}".as_bytes(), 2),
+            ("x \u{301}a".as_bytes(), 4),
+            (b"x a\xffb".as_slice(), 2),
+            (b"x \xffb".as_slice(), 2),
+            ("x \u{200b}b".as_bytes(), 5),
+            ("x a\u{fe0f}".as_bytes(), 2),
+            ("x 👍🏽".as_bytes(), 2),
+        ] {
+            assert_eq!(
+                keyword_run_start(s, BytePos(s.len())).0,
+                want,
+                "{:?}",
+                String::from_utf8_lossy(s)
+            );
+        }
+        // A line start ends the run; the caret inside the text reads only what is before it.
+        assert_eq!(keyword_run_start(b"ab\ncd", BytePos(5)), BytePos(3));
+        assert_eq!(keyword_run_start(b"ab\ncd", BytePos(3)), BytePos(3));
+        assert_eq!(keyword_run_start(b"abc def", BytePos(2)), BytePos(0));
+        assert_eq!(keyword_run_start(b"", BytePos(0)), BytePos(0));
+    }
+}
