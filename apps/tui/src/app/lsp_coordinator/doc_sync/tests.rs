@@ -1474,7 +1474,13 @@ fn held_texts_converge_after_cancelled_completions() {
     let complete = |r: &mut Rig| {
         let snap = r.ws.focused().doc.bytes().to_vec();
         let rev = r.ws.focused().doc.revision();
-        r.c.request_completion(&r.ws, &r.files, &snap, rev, None);
+        r.c.request_completion(
+            &r.ws,
+            &r.files,
+            &snap,
+            rev,
+            crate::lsp::protocol::Trigger::Invoked,
+        );
     };
     r.edit(a, 0, 0, "a");
     complete(&mut r);
