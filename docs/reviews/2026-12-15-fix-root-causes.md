@@ -24,8 +24,6 @@ Read-only study. Population: **all 312 `fix` commits** on origin/main since 2026
 to its squash PR (679 merged PRs fetched in one `gh pr list` call) and to its closing issue(s)
 (1,228 issues fetched in four date-range `gh issue list` calls). Working data and scripts were kept outside the repository.
 
-
-
 ## Verdict
 
 **The code is not the main problem, and neither is the bar. The bugs come from the design method: rules are
@@ -107,10 +105,10 @@ Reading the table:
 **Explains:** most of the 108 (b) fixes; the dated audit alone produced 67 (b) fixes.
 
 **Evidence that the rule existed on paper while the code broke it:**
-- `AGENTS.md` says all mutation goes through transactions. Yet #1045 (fix #1045) records "Ex mutators
-  bypass commit, so stale offsets corrupt files and panic".
-- The anchor store existed, yet #1124 is titled "anchors have no production callers, so marks and cursors
-  go stale".
+- `AGENTS.md` says all mutation goes through transactions. Yet issue #691 (fixed by #1045) records "Ex
+  mutators bypass commit, so stale offsets corrupt files and panic".
+- The anchor store existed, yet issue #686 (fixed by #1124) is titled "anchors have no production callers, so
+  marks and cursors go stale".
 - INV-ASYNC-ORDER says "every async response carries request ID + revision and stale results are dropped".
   Yet #1927 records that only `Completion` and `Resolve` carried a revision. Related fixes: #2011, #2014,
   #2028, #2324, #2330, #2360, #2431, #2444 (8 LSP-staleness fixes).
@@ -121,7 +119,8 @@ Reading the table:
   #2446 (open) is an LSP code-action reply that paints about 4 s late.
 - 84 of the 460 audit issues have the form "Commitment: (doc) / Current state: (code differs)". The
   docs-versus-code audit produced 104 issues in total.
-- `docs/invariants/reference-invariants.md` marks 13 of its 30 invariants as NOT YET or PARTLY enforced.
+- `docs/invariants/reference-invariants.md` marks 11 of its 30 invariants as NOT YET or PARTLY enforced (four of the six NOT YET have no code yet
+  to break them: no plugin host, no Stable tier).
   `spec/design-requirements.yaml` has 69 `partial` and 11 `todo` entries against 31 `done`.
 
 **Remedy (design).** Move each rule from prose into one choke point:
@@ -143,7 +142,7 @@ design doc promises behaviour that has no test.
 
 | Cluster (missing rule) | Fixes | Chain, with dates |
 | --- | --- | --- |
-| Child-process lifecycle: one spawn policy for signals, session, cloexec, env, SIGTERM then SIGKILL, bounded reap | 21 | #1758 → #1784 → #1791 → #1826, #1916 (11-28..11-30); #1823 → #1864 ("every child … not only the PTY", 93% blame on #1823, same day); #1999 → #2008 → #2182 (cloexec, three tries); #2020 → #2425 |
+| Child-process lifecycle: one spawn policy for signals, session, cloexec, env, SIGTERM then SIGKILL, bounded reap | 21 | #1758 → #1784 → #1791 → #1826, #1916 (11-28..11-30); #1823 → #1864 ("every child … not only the PTY", 93% blame on #1823, the next day in UTC); #1999 → #2008 → #2182 (cloexec, three tries); #2020 → #2425 |
 | Display-row model: wrap, fold, conceal and image rows, plus per-window state | 15 | #2093/#2095 → #2105 → #2115 → #2119 → #2169; #2100 → #2137 → #2198; menus #2060 → #2125 → #2148 |
 | Cell-width integrity: wide glyphs and combining marks in two grids | 8 | #1749 → #1806 → #1824 → #1861 → #1871 (terminal grid, 11-28..11-29); the same rule again in the render grid, #2061 |
 | Invalid-UTF-8 byte tolerance | 10 | #1230 → #1242 → #1249 (11-05..11-06); #1266 → #1268, #1647, #1958 (perf regression from #1266), #1956, #2126, #1828 |
@@ -207,7 +206,7 @@ a burst, the next fix regularly corrects the previous one's lines:
 - 12-07: #2115 → #2119; #2060 → #2125 → #2148.
 
 Each issue is precise and well evidenced, and each fix makes its reproducer pass. The general rule is
-written down only in the third issue of the chain. #1864's title is literally "every child starts with
+written down only in a later PR of the chain (issue #1796 → PR #1823 → issue #1819 → PR #1864). #1864's title is literally "every child starts with
 default signals, not only the PTY".
 
 **Remedy (process).**
@@ -306,7 +305,7 @@ implementation's own outputs.
 | --- | --- | --- |
 | Whack-a-mole sequences | **Yes, strong** | The six chains in root cause 2; 30+ fixes per day on 11-28 and 11-29; 15% real fix-on-fix |
 | Tests that only confirm the implementation | **Yes, moderate** | 7 explicit audit statements (#602, #604, #692, #749, #756, #818, #907); later fixes needed oracle or PTY tests in 113 / 64 commits |
-| Overclaiming (doc or spec ahead of code, "done" features broken, unwired infrastructure) | **Yes, strong** | 84 "Commitment" issues; #1124, #1263, #1045, #2100; 13 of 30 invariants unenforced; review reports still log RA-LLM-026 "doc/code drift: partial" in v0.2.14 |
+| Overclaiming (doc or spec ahead of code, "done" features broken, unwired infrastructure) | **Yes, strong** | 84 "Commitment" issues; #1124, #1263, #1045, #2100; 11 of 30 invariants not or partly enforced; review reports still log RA-LLM-026 "doc/code drift: partial" in v0.2.14 |
 | Data-loss bugs in the initial bulk code | **Yes** | 75 critical/high issues filed by the 11-01 audit; for example #1038 (`:wq` exits after a failed write), #1039 (an unreadable file opens blank and `:w` destroys it), #1041, #1042, #1044 |
 | Duplicated logic diverging | Weak | See above |
 | Large modules grown by accretion causing bugs | Not found | LSP density is low; the hubs are the hotspots |
