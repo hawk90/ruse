@@ -38,7 +38,8 @@ fn framing_error(msg: String) -> io::Error {
 /// `Content-Length` framings (this LSP codec and `remote::protocol`); each caller applies its own over-limit
 /// policy to the returned length. Header names are matched case-insensitively, as base-protocol headers are.
 ///
-/// `Ok(None)` at EOF. A header line over 1 KiB, a `Content-Length` that is not a non-negative integer, or a
+/// `Ok(None)` at EOF, also when EOF cuts a header line short (a stream that ends inside its last header line
+/// ended, it did not send a malformed message, #2367). A header line over 1 KiB, a `Content-Length` that is not a non-negative integer, or a
 /// block with no `Content-Length` is an `InvalidData` framing error: without a length the body cannot be
 /// skipped, so every later frame would be misread.
 pub(crate) fn read_headers<R: BufRead>(r: &mut R) -> io::Result<Option<usize>> {
@@ -49,10 +50,13 @@ pub(crate) fn read_headers<R: BufRead>(r: &mut R) -> io::Result<Option<usize>> {
         if n == 0 {
             return Ok(None); // EOF
         }
-        if n as u64 == MAX_HEADER_LINE && !line.ends_with('\n') {
-            return Err(framing_error(format!(
-                "frame header line exceeds {MAX_HEADER_LINE} bytes"
-            )));
+        if !line.ends_with('\n') {
+            if n as u64 == MAX_HEADER_LINE {
+                return Err(framing_error(format!(
+                    "frame header line exceeds {MAX_HEADER_LINE} bytes"
+                )));
+            }
+            return Ok(None); // EOF inside the line
         }
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
@@ -254,6 +258,26 @@ pub(crate) mod tests {
             let err = read_frame(&mut Cursor::new(buf)).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{bad:?}");
         }
+    }
+
+    /// A header line that EOF cuts short is the end of the stream, not a malformed message (#2367): the
+    /// reader's end is then the server's exit, not a framing error.
+    #[test]
+    fn a_header_line_cut_by_eof_is_the_end() {
+        for bytes in [
+            &b"Content-Length: "[..],
+            b"Content-Length: 12",
+            b"Content-Le",
+        ] {
+            assert!(read_frame(&mut Cursor::new(bytes.to_vec()))
+                .unwrap()
+                .is_none());
+        }
+        let (tx, _rx) = crate::sched::byte_lane(1024, crate::sched::Pump::detached());
+        assert!(!forward_frames(
+            Cursor::new(b"Content-Length: ".to_vec()),
+            &tx
+        ));
     }
 
     /// A header block with no `Content-Length` at all is also a framing error.
