@@ -248,21 +248,7 @@ const CHUNK: usize = 4096;
 
 /// The span between two views, snapped (Decision 4b); `None` when they are equal.
 pub fn span(old: &[u8], new: &[u8]) -> Option<Span> {
-    let p = common_prefix(old, new);
-    if p == old.len() && p == new.len() {
-        return None;
-    }
-    let room = old.len().min(new.len()) - p;
-    let s = common_suffix(&old[old.len() - room..], &new[new.len() - room..]);
-    Some(snap(
-        old,
-        new,
-        Span {
-            a: p,
-            old_end: old.len() - s,
-            new_end: new.len() - s,
-        },
-    ))
+    bare_span(old, new).map(|s| snap(old, new, s))
 }
 
 /// The span between two texts: their common prefix and suffix, in bytes, widened only to the unit
@@ -273,17 +259,7 @@ pub fn span(old: &[u8], new: &[u8]) -> Option<Span> {
 /// caller that maps byte positions through the change (a diagnostics carry, #2355), which needs its
 /// positions on character boundaries but not the line rules a ranged `didChange` keeps.
 pub fn raw_span(old: &[u8], new: &[u8]) -> Option<Span> {
-    let p = common_prefix(old, new);
-    if p == old.len() && p == new.len() {
-        return None;
-    }
-    let room = old.len().min(new.len()) - p;
-    let s = common_suffix(&old[old.len() - room..], &new[new.len() - room..]);
-    let mut span = Span {
-        a: p,
-        old_end: old.len() - s,
-        new_end: new.len() - s,
-    };
+    let mut span = bare_span(old, new)?;
     while span.a > 0 && !(boundary(old, span.a) && boundary(new, span.a)) {
         span.a -= 1;
     }
@@ -294,6 +270,22 @@ pub fn raw_span(old: &[u8], new: &[u8]) -> Option<Span> {
         span.new_end += 1;
     }
     Some(span)
+}
+
+/// The bare span between two texts, before any widening: their common prefix and suffix, in bytes (the
+/// suffix never overlaps the prefix); `None` when they are equal. Both [`span`] and [`raw_span`] start here.
+fn bare_span(old: &[u8], new: &[u8]) -> Option<Span> {
+    let p = common_prefix(old, new);
+    if p == old.len() && p == new.len() {
+        return None;
+    }
+    let room = old.len().min(new.len()) - p;
+    let s = common_suffix(&old[old.len() - room..], &new[new.len() - room..]);
+    Some(Span {
+        a: p,
+        old_end: old.len() - s,
+        new_end: new.len() - s,
+    })
 }
 
 /// The common prefix's length: 4 KiB slices compared first, then bytes.
