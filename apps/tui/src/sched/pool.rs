@@ -6,7 +6,8 @@
 //! the loop after each result, as a pump does after a send.
 //!
 //! Both queues are bounded: at most [`JOBS`] jobs wait (a job past it is refused, and its submitter runs
-//! the work inline, as a failed thread spawn did before) and at most [`DONE`] results (a full queue holds
+//! the work inline, as a failed thread spawn did before; a diagnostics conversion waits for the next
+//! drain instead, #2357) and at most [`DONE`] results (a full queue holds
 //! the worker until the loop drains it, `NeverDrop`). A job whose token was tripped before it starts is
 //! skipped; its result slot still comes back, empty, so the `seq` order never waits on it.
 //!

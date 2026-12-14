@@ -483,6 +483,16 @@ is mapped again from its published ranges instead, within what is left, as befor
 A set over what is left of the budget goes back to the pool. A pathological set (many diagnostics on
 very long lines) therefore still waits for input to pause, as every set did before #2253.
 
+**The pool's fallbacks (#2357).** The loop never decodes a publish, and a carry runs on the loop only within
+the drain's budget, also when the pool fails:
+- **Refused** (its queue is full, no worker could start): the conversion is held, one per buffer (its
+  newest publish), and handed to the pool again at the next drain. Raw params go against the text they
+  were read at, and an edit made meanwhile is carried. A held carry is finished on the loop within the
+  budget, as a carry that fell behind twice is. A newer publish replaces what is held.
+- **Never ran** (its worker died on an earlier job, STAB-6): raw params go back to the pool, where the
+  next job starts a new worker. A carry is finished on the loop within the budget, or goes back to the pool.
+  A job that ran and panicked took its input with it and is not retried.
+
 **Stored diagnostics follow edits (#778, RFC-0039 slice 4).** A set is stored when it is `Current`. At that
 point each diagnostic gets two anchors in its document's anchor store (`lsp_coordinator/diag_store.rs`), as
 manual folds do:
