@@ -2,6 +2,7 @@
 //! focused buffer into plain line numbers, so the per-command parsers in `input::ex` only ever see `N`,
 //! `N,M` or `%`. This is the one place an address is read; every range-taking command goes through it.
 
+use crate::input::blank::{is_blank, Blanks};
 use ruse_core::{BytePos, SubRange, Workspace};
 
 /// An ex line whose leading range [`resolve_ex_range`] turned into plain line numbers.
@@ -149,7 +150,7 @@ fn resolve(
     folds: Option<&[crate::folds::Fold]>,
     side: &mut Side,
 ) -> Result<ExRange, ExRangeError> {
-    let rest = line.trim_start_matches([' ', ':']);
+    let rest = line.trim_start_matches(|c: char| is_blank(c) || c == ':');
     let (nlines, cur_line, visual) = line_context(ws);
     let mut p = Addrs {
         rest,
@@ -169,8 +170,14 @@ fn resolve(
         // Not a mark after `'`, or not a pattern after `\`: leave the line to the parser.
         return Ok(ExRange::Line(rest.to_string()));
     }
-    let tail = rest[p.i..].trim_start();
-    range_text(rest, tail, &p.addrs, p.cur_line, nlines, p.whole, folds)
+    let tail = rest[p.i..].skip_blanks();
+    // `:m`/`:t` take an address after the command too: it resolves here, with the same parser.
+    let Some(dest) = p.destination(tail)? else {
+        return range_text(rest, tail, &p.addrs, p.cur_line, nlines, p.whole, folds);
+    };
+    let line = format!("{}{dest}", &rest[..rest.len() - tail.len()]);
+    let tail = &line[line.len() - dest.len()..];
+    range_text(&line, tail, &p.addrs, p.cur_line, nlines, p.whole, folds)
 }
 
 /// The focused buffer's line count, the cursor's line and the last Visual selection's lines, from the
@@ -193,10 +200,17 @@ fn line_context(ws: &Workspace) -> (i64, i64, Option<(i64, i64)>) {
     (nlines, cur, visual)
 }
 
-impl Addrs<'_> {
+impl<'a> Addrs<'a> {
     /// The byte `off` past the current position.
     fn at(&self, off: usize) -> Option<&u8> {
         self.rest.as_bytes().get(self.i + off)
+    }
+
+    /// Step over the blanks at the current position: a space or a tab (`blank`, nvim's `skipwhite`).
+    fn skip_blanks(&mut self) {
+        while self.at(0).is_some_and(|&b| is_blank(char::from(b))) {
+            self.i += 1;
+        }
     }
 
     /// A run of digits at the current position, if any (saturating at `i64::MAX`).
@@ -212,9 +226,7 @@ impl Addrs<'_> {
     /// (a `'` that is no mark, a `\` that is no pattern).
     fn parse(&mut self) -> Result<bool, ExRangeError> {
         loop {
-            while self.at(0) == Some(&b' ') {
-                self.i += 1;
-            }
+            self.skip_blanks();
             let start = self.i;
             let Some(base) = self.base()? else {
                 return Ok(false);
@@ -231,9 +243,7 @@ impl Addrs<'_> {
                 break;
             }
             self.addrs.push(v);
-            while self.at(0) == Some(&b' ') {
-                self.i += 1;
-            }
+            self.skip_blanks();
             match self.at(0) {
                 Some(b',') => self.i += 1,
                 Some(b';') => {
@@ -260,6 +270,7 @@ impl Addrs<'_> {
                         | b'+'
                         | b'-'
                         | b' '
+                        | b'\t'
                 )
             ) {
                 self.addrs.push(self.cur_line);
@@ -354,11 +365,71 @@ impl Addrs<'_> {
         }))
     }
 
+    /// `tail` (the command after the range) with its `:m`/`:co`/`:t` destination resolved to a line number,
+    /// or `None` when it is no such command or has no destination that starts an address (the command's
+    /// parser reports it). The destination is an address like those of the range, from the cursor's line:
+    /// `:m'a`, `:m 'a+1`, `:m /pat/`, `:m ?pat?` (nvim's `ex_copymove` → `get_address`). An unset mark is
+    /// E20, a line before 0 or past the end E16, and text after the address E488 naming that text.
+    fn destination(&mut self, tail: &'a str) -> Result<Option<String>, ExRangeError> {
+        let word_len = tail
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(tail.len());
+        let word = &tail[..word_len];
+        if word != "t" && !matches!(crate::input::full_command_name(word), Some("move" | "copy")) {
+            return Ok(None);
+        }
+        let arg = tail[word_len..].skip_blanks();
+        if arg.is_empty() {
+            return Ok(None);
+        }
+        let (rest, i) = (self.rest, self.i);
+        let addrs = std::mem::take(&mut self.addrs);
+        self.rest = arg;
+        self.i = 0;
+        let found = self.one_address();
+        let after = arg[self.i..].skip_blanks();
+        self.rest = rest;
+        self.i = i;
+        self.addrs = addrs;
+        let Some(v) = found? else {
+            return Ok(None);
+        };
+        if !after.is_empty() {
+            return Err(ExRangeError::Trailing(after.to_string()));
+        }
+        if v < 0 || v > self.nlines {
+            return Err(ExRangeError::InvalidRange);
+        }
+        Ok(Some(format!("{word} {v}")))
+    }
+
+    /// One address at the current position: its line, or `None` when there is none.
+    fn one_address(&mut self) -> Result<Option<i64>, ExRangeError> {
+        let Some(base) = self.base()? else {
+            return Ok(None);
+        };
+        let (v, have) = self.offsets(base.unwrap_or(self.cur_line), base.is_some());
+        Ok(have.then_some(v))
+    }
+
     /// The `+N`/`-N` offsets after a base `v` (`have` = a base was given); the address and whether there
-    /// is one.
+    /// is one. As in nvim's `get_address`, blanks may come before each offset, and a number after the base
+    /// is a `+N` offset (`:.5`, `:2 1`, `:2<Tab>+<Tab>1`).
     fn offsets(&mut self, mut v: i64, mut have: bool) -> (i64, bool) {
-        while let Some(&sign @ (b'+' | b'-')) = self.at(0) {
-            self.i += 1;
+        loop {
+            let before = self.i;
+            self.skip_blanks();
+            let sign = match self.at(0) {
+                Some(&sign @ (b'+' | b'-')) => {
+                    self.i += 1;
+                    sign
+                }
+                Some(b'0'..=b'9') => b'+',
+                _ => {
+                    self.i = before;
+                    break;
+                }
+            };
             // An offset in an address after the first counts from the end of the closed fold the line
             // is in (nvim's `get_address`): `:2;+1d` on a fold of lines 2-4 reaches line 5.
             if !self.addrs.is_empty() {
@@ -649,7 +720,7 @@ fn counted(tail: &str, line2: i64, nlines: i64) -> Result<Option<Canonical>, ExR
         _ if verb.starts_with(['>', '<']) || prints => false,
         _ => return Ok(None),
     };
-    let mut a = crate::input::comment_free(args).trim();
+    let mut a = crate::input::comment_free(args).trim_blanks();
     if a.is_empty() {
         // Nothing but a comment (`:d " why`) is the bare command; nothing at all is the caller's line.
         return Ok((a.len() != args.len()).then(|| (None, verb.to_string())));
@@ -662,7 +733,7 @@ fn counted(tail: &str, line2: i64, nlines: i64) -> Result<Option<Canonical>, ExR
             .filter(|c| c.is_ascii_alphabetic() || matches!(c, '-' | '_' | '*' | '+' | '#'))
         {
             reg = Some(c);
-            a = a[1..].trim_start();
+            a = a[1..].skip_blanks();
         }
     }
     let digits = a.find(|c: char| !c.is_ascii_digit()).unwrap_or(a.len());
@@ -671,7 +742,7 @@ fn counted(tail: &str, line2: i64, nlines: i64) -> Result<Option<Canonical>, ExR
         if n == 0 {
             return Err(ExRangeError::PositiveCount);
         }
-        a = a[digits..].trim_start();
+        a = a[digits..].skip_blanks();
         Some(n)
     } else {
         None
@@ -679,7 +750,7 @@ fn counted(tail: &str, line2: i64, nlines: i64) -> Result<Option<Canonical>, ExR
     let mut flags = "";
     if prints {
         let end = a.find(|c: char| !"lp# \t".contains(c)).unwrap_or(a.len());
-        flags = a[..end].trim_end();
+        flags = a[..end].trim_end_blanks();
         a = &a[end..];
     }
     if !a.is_empty() {
@@ -935,7 +1006,8 @@ mod tests {
             resolve(0, "dl x y"),
             Err(ExRangeError::Trailing("y".into()))
         );
-        assert_eq!(resolve(0, "co2"), line("co2"), "`:co` reads an address");
+        // `:co` reads an address, which resolves here (#2436).
+        assert_eq!(resolve(0, "co2"), line("co 2"), "`:co` reads an address");
     }
 
     /// #1141: a range grows to the closed folds it starts or ends in, for two addresses or a command that
@@ -982,5 +1054,85 @@ mod tests {
             ..fold
         };
         assert_eq!(resolve(0, "3d", Some(&[open][..])), line("3d"));
+    }
+
+    /// #2436: every blank in a range may be a tab (nvim's `skipwhite`), blanks may come before an offset, and
+    /// a number after an address is a `+N` offset (nvim's `get_address`).
+    #[test]
+    fn a_tab_is_a_blank_anywhere_in_a_range() {
+        let resolve = |line: &str| {
+            let mut ws = Workspace::new(b"one\ntwo\nthree\nfour\nfive\n".to_vec());
+            resolve_in(&mut ws, line)
+        };
+        let line = |s: &str| Ok(ExRange::Line(s.to_string()));
+        assert_eq!(resolve("\t2\t,\t3\td"), line("2,3d"));
+        assert_eq!(resolve("2,\t3d"), line("2,3d"));
+        assert_eq!(resolve("2\t,3d"), line("2,3d"));
+        assert_eq!(resolve("2;\t+1d"), line("2,3d"));
+        assert_eq!(resolve("2\t;\t+\t1d"), line("2,4d"));
+        assert_eq!(resolve("2\t+\t1,4d"), line("4,4d"));
+        assert_eq!(resolve("2 1d"), line("3d"));
+        assert_eq!(resolve(".2d"), line("3d"));
+        assert_eq!(resolve("2,3\tj"), line("2,3j"));
+        // A count after the command: a tab is a blank, a NO-BREAK SPACE trailing (nvim 0.13 E488).
+        assert_eq!(resolve("d\t2"), line("1,2d"));
+        assert_eq!(
+            resolve("d 2\u{a0}"),
+            Err(ExRangeError::Trailing("\u{a0}".into()))
+        );
+    }
+
+    /// #2436: the `:m`/`:t` destination is an address like the range's (nvim 0.13 `ex_copymove`): a mark, a
+    /// mark with an offset, a pattern either way; an unset mark is E20, a line before 1 E16, and what
+    /// follows the address E488 naming only it.
+    #[test]
+    fn a_move_destination_is_an_address() {
+        let run = |keys: &str| {
+            let mut h = crate::headless::Headless::vim("one\ntwo\nthree\nfour\nfive");
+            h.keys(keys);
+            (h.text(), h.emsg().to_string())
+        };
+        let text = |t: &str| t.replace(' ', "\n");
+        assert_eq!(
+            run("jjma:1m'a<CR>"),
+            (text("two three one four five"), String::new())
+        );
+        assert_eq!(
+            run("jjma:1m 'a+1<CR>"),
+            (text("two three four one five"), String::new())
+        );
+        assert_eq!(
+            run(":1m /four/<CR>"),
+            (text("two three four one five"), String::new())
+        );
+        assert_eq!(
+            run("G:m ?one?<CR>"),
+            (text("one five two three four"), String::new())
+        );
+        assert_eq!(
+            run(":1t<C-v><Tab>0<CR>"),
+            (text("one one two three four five"), String::new())
+        );
+        assert_eq!(
+            run(":m 'z<CR>"),
+            (text("one two three four five"), "E20".to_string())
+        );
+        assert_eq!(
+            run(":m 1-2<CR>"),
+            (text("one two three four five"), "E16".to_string())
+        );
+        assert_eq!(
+            run(":m+x<CR>"),
+            (text("one two three four five"), "E488".to_string())
+        );
+        assert_eq!(
+            run(":t$ x<CR>"),
+            (text("one two three four five"), "E488".to_string())
+        );
+        let mut ws = Workspace::new(b"one\ntwo\n".to_vec());
+        assert_eq!(
+            resolve_in(&mut ws, "m+x"),
+            Err(ExRangeError::Trailing("x".into()))
+        );
     }
 }

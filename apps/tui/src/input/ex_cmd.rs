@@ -8,6 +8,7 @@
 //! names a command ruse does not implement (`:s` is `:substitute`, `:ca` is `:cabbrev`) stays as typed, so
 //! it ends unknown (E492) instead of reaching another command's parser.
 
+use super::blank::Blanks;
 use std::borrow::Cow;
 
 use super::ex_resolve;
@@ -360,7 +361,7 @@ pub fn strip_modifiers(line: &str) -> (ExModifiers, &str) {
             Modifier::KeepAlt => mods.keep_alt = true,
             Modifier::Confirm => mods.confirm = true,
             Modifier::Filter => {
-                let (pattern, next) = filter_pattern(after.trim_start());
+                let (pattern, next) = filter_pattern(after.skip_blanks());
                 mods.filter = Some((pattern, bang));
                 after = next;
             }

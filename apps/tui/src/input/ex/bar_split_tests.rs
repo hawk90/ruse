@@ -53,6 +53,62 @@ const INTENDED: &[(&str, &str)] = &[
         "N9: `\\|` is part of `:d`'s argument, which it ignores",
     ),
     (
+        "\u{85}d",
+        "#2436: a leading Unicode blank starts an unknown command",
+    ),
+    (
+        "\u{85}sil ",
+        "#2436: a leading Unicode blank starts an unknown command",
+    ),
+    (
+        "\u{a0}\"x",
+        "#2436: a leading Unicode blank starts an unknown command",
+    ),
+    (
+        "\u{a0}d",
+        "#2436: a leading Unicode blank starts an unknown command",
+    ),
+    (
+        "\u{a0}sil ",
+        "#2436: a leading Unicode blank starts an unknown command",
+    ),
+    (
+        "\u{a0}sil d",
+        "#2436: a leading Unicode blank starts an unknown command",
+    ),
+    (
+        "\u{a0}|d",
+        "#2436: a leading Unicode blank starts an unknown command",
+    ),
+    (
+        "\u{3000}d",
+        "#2436: a leading Unicode blank starts an unknown command",
+    ),
+    (
+        "2d|\u{85}sil d",
+        "#2436: a Unicode blank after `|` starts an unknown command",
+    ),
+    (
+        "2d|\u{a0}sil d",
+        "#2436: a Unicode blank after `|` starts an unknown command",
+    ),
+    (
+        "2d|\u{3000}sil d",
+        "#2436: a Unicode blank after `|` starts an unknown command",
+    ),
+    (
+        "d|\u{85}d",
+        "#2436: a Unicode blank after `|` starts an unknown command",
+    ),
+    (
+        "d|\u{a0}d",
+        "#2436: a Unicode blank after `|` starts an unknown command",
+    ),
+    (
+        "d|\u{3000}d",
+        "#2436: a Unicode blank after `|` starts an unknown command",
+    ),
+    (
         "$iput ='a\\|b'",
         "N9: `\\|` is a `|` in the `=` expression (`:iput` is still unknown)",
     ),
@@ -64,7 +120,9 @@ fn parsed(pieces: Vec<String>) -> Vec<(ExModifiers, Ex)> {
     pieces
         .iter()
         .map(|p| strip_modifiers(p))
-        .filter(|(m, c)| !c.trim().is_empty() || m.filter.is_some())
+        .filter(|(m, c)| {
+            !c.trim_matches(|c: char| c.is_ascii_whitespace()).is_empty() || m.filter.is_some()
+        })
         .map(|(m, c)| (m, parse_ex(c)))
         .collect()
 }
@@ -119,6 +177,67 @@ fn the_data_changing_rows_are_fixed() {
         let mut h = crate::headless::Headless::vim(text);
         h.keys(keys);
         assert_eq!(h.text().trim_end_matches('\n'), want, "{keys}");
+    }
+}
+
+/// nvim skips only ASCII blanks and `:` before a command (`skipwhite`), so a leading NO-BREAK SPACE, U+0085
+/// or IDEOGRAPHIC SPACE starts an unknown command: E492, the line unchanged, and the rest of the line is the
+/// unknown command's (#2298, #2436; nvim 0.13 in `tools/parity/fixtures/nvim/i2436.jsonl`).
+#[test]
+fn a_leading_unicode_blank_is_no_blank() {
+    for lead in ["\u{a0}", "\u{85}", "\u{3000}"] {
+        assert_eq!(
+            next_command(&format!("{lead}sil |d")),
+            (format!("{lead}sil |d"), None)
+        );
+        for cmd in ["sil ", "d", "sil d", "", "|d", "\"x"] {
+            let keys = format!("{}{lead}{cmd}<CR>", ":");
+            let mut h = crate::headless::Headless::vim("a\nb");
+            h.keys(&keys);
+            assert_eq!(h.text().trim_end_matches('\n'), "a\nb", "{keys:?}");
+            assert!(h.status().starts_with("E492"), "{keys:?}: {:?}", h.status());
+        }
+    }
+    // ASCII blanks and `:` are still skipped.
+    for keys in [": d<CR>", ":<C-v><Tab>d<CR>", ":  :d<CR>"] {
+        let mut h = crate::headless::Headless::vim("a\nb");
+        h.keys(keys);
+        assert_eq!(h.text().trim_end_matches('\n'), "b", "{keys:?}");
+    }
+}
+
+/// The same rule inside a line (nvim 0.13, `i2436.jsonl`): a Unicode blank in a range or after `|` is an
+/// unknown command (E492), after a command name or between its arguments a trailing char (E488), and
+/// `:normal` takes it as its first key, which fails and ends the keys.
+#[test]
+fn a_unicode_blank_inside_a_line_is_no_blank() {
+    let cases = [
+        ("1@,2d", "E492", "a\nb\nc\nd"),
+        ("1,@2d", "E492", "a\nb\nc\nd"),
+        ("2@d", "E492", "a\nb\nc\nd"),
+        ("d@", "E488", "a\nb\nc\nd"),
+        ("d@x", "E488", "a\nb\nc\nd"),
+        ("d x@2", "E488", "a\nb\nc\nd"),
+        ("j@", "E488", "a\nb\nc\nd"),
+        (">@", "E488", "a\nb\nc\nd"),
+        ("pu@", "E488", "a\nb\nc\nd"),
+        ("m@0", "E488", "a\nb\nc\nd"),
+        ("m0@", "E488", "a\nb\nc\nd"),
+        ("2t@0", "E488", "a\nb\nc\nd"),
+        ("y@a", "E488", "a\nb\nc\nd"),
+        ("s/a/x/g@", "E488", "a\nb\nc\nd"),
+        ("norm@x", "", "a\nb\nc\nd"),
+        ("d|@d", "E492", "b\nc\nd"),
+        ("2d|@sil d", "E492", "a\nc\nd"),
+    ];
+    for (pat, emsg, text) in cases {
+        for blank in ["\u{a0}", "\u{85}", "\u{3000}"] {
+            let keys = format!("{}{}<CR>", ":", pat.replace('@', blank));
+            let mut h = crate::headless::Headless::vim("a\nb\nc\nd");
+            h.keys(&keys);
+            assert_eq!(h.text().trim_end_matches('\n'), text, "{keys:?}");
+            assert_eq!(h.emsg(), emsg, "{keys:?}");
+        }
     }
 }
 
@@ -223,7 +342,14 @@ proptest! {
             prop_assert!(line.ends_with(rest.as_str()), "rest {rest:?} of {line:?}");
         }
         prop_assert!(piece.len() <= line.len() + 2);
+        // The legacy split skips any Unicode blank before a command, nvim only ASCII ones (#2298, #2436):
+        // a line that starts with a NO-BREAK SPACE or U+0085 is not plain.
+        let lead = |unicode: bool| {
+            line.trim_start_matches(|c: char| c == ':' || if unicode { c.is_whitespace() } else { c.is_ascii_whitespace() })
+                .len()
+        };
         let plain = !line.trim().is_empty() && !line.contains(['|', '"', '\\', '\u{16}'])
+            && lead(true) == lead(false)
             && strip_modifiers(&line).1.len() == line.trim_start_matches([' ', '\t', ':']).len();
         if plain {
             prop_assert_eq!(parsed(split_bar(&line)), legacy_parsed(&line));

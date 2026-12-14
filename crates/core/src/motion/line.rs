@@ -137,20 +137,31 @@ pub(super) fn last_non_blank(b: &[u8], pos: usize) -> usize {
     ls
 }
 
-/// Byte start of the `n`-th line (1-based), clamped to the last line.
+/// Byte start of the `n`-th line (1-based), clamped to the last line. Through the vectorised, metered
+/// [`crate::pos::raw::nth_line_start`] rather than a walk one line at a time (#2335); the planner resolves a
+/// bare `{count}G` / `{count}%` through the document's line index instead ([`line_jump_line`]).
 pub(crate) fn nth_line_start(b: &[u8], n: u32) -> usize {
-    let target = n.max(1) - 1; // 0-based
-    let mut seen = 0u32;
-    let mut ls = 0usize;
-    while seen < target {
-        let le = line_end(b, ls);
-        if le >= content_end(b) {
-            break; // no more content lines; clamp to the last real one (never the trailing phantom)
-        }
-        ls = le + 1;
-        seen += 1;
+    let s = crate::pos::raw::nth_line_start(b, (n.max(1) - 1) as usize);
+    if s >= b.len() && s > 0 {
+        // Past the last line, or on the trailing phantom after a final `\n`: the last real line.
+        last_line_start(b)
+    } else {
+        s
     }
-    ls
+}
+
+/// The 1-based line a `{count}G` or `{count}%` jumps to, in a buffer of `line_count` lines (Vim's count:
+/// a final `\n` ends the last line rather than starting another). `{count}%` is line
+/// `(count * line_count + 99) / 100` (Vim). `n` is `count.max(1)`.
+pub(crate) fn line_jump_line(m: Motion, n: u32, line_count: usize) -> usize {
+    let line_count = line_count.max(1);
+    match m {
+        Motion::GotoLine => (n as usize).min(line_count),
+        Motion::GotoPercent => ((n as usize) * line_count)
+            .div_ceil(100)
+            .clamp(1, line_count),
+        _ => unreachable!("{m:?} is not a counted line jump"),
+    }
 }
 
 /// Byte start of the last content line (the trailing phantom slot after a final `\n` is not a line).
@@ -191,16 +202,8 @@ pub(super) fn line_jump_target(b: &[u8], m: Motion, count: u32, n: u32) -> usize
         // non-blank. `line_count` follows the terminator model (a trailing `\n` is not a new line).
         Motion::GotoPercent => {
             let nl = crate::pos::count_newlines(b);
-            let line_count = if b.is_empty() {
-                1
-            } else if b.last() == Some(&b'\n') {
-                nl
-            } else {
-                nl + 1
-            };
-            let line = ((n as usize) * line_count)
-                .div_ceil(100)
-                .clamp(1, line_count) as u32;
+            let line_count = nl + 1 - usize::from(b.last() == Some(&b'\n'));
+            let line = line_jump_line(m, n, line_count) as u32;
             first_non_blank(b, nth_line_start(b, line))
         }
         _ => unreachable!("{m:?} is not a line jump"),
@@ -420,5 +423,35 @@ mod line_first_non_blank_motion_tests {
             10,
             "3_ -> two lines down"
         );
+    }
+}
+
+#[cfg(test)]
+mod nth_line_start_tests {
+    use proptest::prelude::*;
+
+    fn text() -> impl Strategy<Value = Vec<u8>> {
+        prop::collection::vec(prop::sample::select(vec![b'a', b'\n']), 0..40)
+    }
+
+    proptest! {
+        /// The motion layer's `nth_line_start`, now a chunked count, starts where the old per-line walk did.
+        #[test]
+        fn nth_line_start_matches_the_line_walk(b in text(), n in 0u32..60) {
+            let walk = {
+                let (mut seen, mut ls) = (0u32, 0usize);
+                let content_end = if b.last() == Some(&b'\n') { b.len() - 1 } else { b.len() };
+                while seen < n.max(1) - 1 {
+                    let le = b[ls..].iter().position(|&c| c == b'\n').map_or(b.len(), |i| ls + i);
+                    if le >= content_end {
+                        break;
+                    }
+                    ls = le + 1;
+                    seen += 1;
+                }
+                ls
+            };
+            prop_assert_eq!(super::nth_line_start(&b, n), walk);
+        }
     }
 }

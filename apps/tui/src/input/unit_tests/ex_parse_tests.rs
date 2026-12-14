@@ -180,8 +180,11 @@ fn parse_put() {
     );
     // The register must be separated by whitespace — `:puta` is not `:put a` (Vim E492) → Unknown.
     assert!(matches!(parse_ex("puta"), Ex::Unknown(_)));
-    // A two-char register argument is not the single-char form → Unknown.
-    assert!(matches!(parse_ex("put ab"), Ex::Unknown(_)));
+    // A register is one char: what follows is trailing (nvim 0.13 E488, #2436).
+    assert_eq!(
+        parse_ex("put ab"),
+        Ex::Fail("E488: Trailing characters: b".into())
+    );
 }
 
 /// #1342: `:put ={expr}` takes the rest of the line as the expression, as nvim v0.12.6 reads it (the
@@ -274,6 +277,14 @@ fn parse_whole_word_command_names() {
             ":{line}"
         );
     }
+    // The command word ends at the first char that is not a letter, a tab included (nvim 0.13, #2436).
+    assert_eq!(
+        parse_ex("2ma\ta"),
+        Ex::Mark {
+            range: SubRange::Lines(2, 2),
+            name: 'a'
+        }
+    );
     let (_, rest) = strip_modifiers("kee d");
     assert_eq!(rest, "d");
     let (_, rest) = strip_modifiers("keepmarks 2d");

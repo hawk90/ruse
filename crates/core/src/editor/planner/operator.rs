@@ -283,7 +283,7 @@ fn plan_move(
         // `beginline(BL_SOL)`).
         Motion::GotoLine | Motion::LastLine | Motion::GotoPercent => want_col(
             b,
-            line_start(b, motion::target(b, cur, *m, *count)),
+            line_start(b, *memo.get_or_init(|| motion::target(b, cur, *m, *count))),
             st.view.curswant.get(),
             ts,
         ),

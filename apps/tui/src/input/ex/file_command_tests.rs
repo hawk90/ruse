@@ -46,6 +46,15 @@ fn write_forms_parse() {
         parse_ex("w a b"),
         Ex::Fail("E172: Only one file name allowed".into())
     );
+    // Only a space or a tab separates (nvim's `skipwhite`, #2436): a NO-BREAK SPACE is part of the name.
+    assert_eq!(
+        write("w a\u{a0}b").target,
+        WriteTarget::File(Some("a\u{a0}b".into()))
+    );
+    assert_eq!(
+        write("w\ta.txt\t").target,
+        WriteTarget::File(Some("a.txt".into()))
+    );
     assert_eq!(write("w ++ff=mac a").opts.ff, Some(FileFormatOpt::Mac));
     assert_eq!(write("w ++bin a").opts.bin, Some(true));
     assert_eq!(write("w ++nobin a").opts.bin, Some(false));
@@ -122,6 +131,14 @@ fn saveas_wall_and_edit_parse() {
         panic!("not an edit")
     };
     assert_eq!(plus.cmd.as_deref(), Some(""));
+    // `+cmd` ends at a space or a tab only (#2436): a NO-BREAK SPACE is part of it.
+    let Ex::Edit(plus) = parse_ex("e +a\u{a0}b\tf.txt") else {
+        panic!("not an edit")
+    };
+    assert_eq!(
+        (plus.cmd.as_deref(), plus.file.as_deref()),
+        (Some("a\u{a0}b"), Some("f.txt"))
+    );
     assert_eq!(
         split_bar("w !a | b"),
         ["w !a | b"],

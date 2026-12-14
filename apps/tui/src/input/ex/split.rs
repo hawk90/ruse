@@ -8,9 +8,11 @@
 //! [`EX_TABLE`]: super::super::ex_table::EX_TABLE
 
 use super::super::ex_resolve::{self, flag};
+use super::blank::{is_blank, Blanks};
 
 /// The first command of the `:`-line `line` and the text after the `|` that ends it, if one does:
-/// - leading blanks and `:` are skipped;
+/// - leading blanks and `:` are skipped: ASCII blanks only, as nvim's `skipwhite`, so a NO-BREAK SPACE or
+///   U+0085 starts an unknown command (#2298, #2436);
 /// - an unknown command owns the whole line, `|` included (nvim cannot know where its argument ends);
 /// - `:g`/`:v`, `:normal`, the `!` and `:terminal` forms, `:w !`/`:r !`, `:folddo*`, `:append`/`:insert`/
 ///   `:change` and every other command without nvim's `TRLBAR` flag own the rest of the line;
@@ -26,7 +28,7 @@ use super::super::ex_resolve::{self, flag};
 /// bytes: a raw byte on the command line is its Latin-1 char (#1642) and ends a command word.
 #[must_use]
 pub fn next_command(line: &str) -> (String, Option<String>) {
-    let cmd = line.trim_start_matches(|c: char| c.is_whitespace() || c == ':');
+    let cmd = line.trim_start_matches(|c: char| is_blank(c) || c == ':');
     // Command modifiers (`:silent normal x|y`) come before the range; the command after them decides.
     let mut i = cmd.len() - super::ex_cmd::strip_modifiers(cmd).1.len();
     i += range_len(&cmd[i..]);
@@ -36,7 +38,7 @@ pub fn next_command(line: &str) -> (String, Option<String>) {
         None => return (cmd.to_string(), None),
         // `:3|…` prints line 3, `:|` the current line (`ex_range_without_command`).
         Some('|') => {
-            let head = head.trim_end();
+            let head = head.trim_end_blanks();
             let piece = if head.is_empty() {
                 "p".to_string()
             } else {
@@ -45,7 +47,7 @@ pub fn next_command(line: &str) -> (String, Option<String>) {
             return (piece, Some(after_range[1..].to_string()));
         }
         // `:"…` is a comment; after a range the range still moves the cursor.
-        Some('"') => return (head.trim_end().to_string(), None),
+        Some('"') => return (head.trim_end_blanks().to_string(), None),
         _ => {}
     }
     // ruse's own commands (`:fmt`, `:trace save`, …) end at the first unescaped `|`, as they always did.
@@ -81,12 +83,10 @@ pub fn next_command(line: &str) -> (String, Option<String>) {
         // `:append`/`:change`/`:insert` never split (`separate_nextcmd`).
         "append" | "change" | "insert" => (cmd.to_string(), None),
         // `:w !cmd` / `:up !cmd` / `:r !cmd` / `:r!cmd` pipe through a shell command (`usefilter`).
-        "write" | "update"
-            if arg.starts_with(char::is_whitespace) && arg.trim_start().starts_with('!') =>
-        {
+        "write" | "update" if arg.starts_with(is_blank) && arg.skip_blanks().starts_with('!') => {
             (cmd.to_string(), None)
         }
-        "read" if arg.trim_start().starts_with('!') => (cmd.to_string(), None),
+        "read" if arg.skip_blanks().starts_with('!') => (cmd.to_string(), None),
         // `:@"` runs the unnamed register: that `"` is no comment.
         "@" if arg.starts_with('"') => separate_nextcmd(cmd, arg_at + 1, flags),
         _ if flags & flag::TRLBAR != 0 => separate_nextcmd(cmd, arg_at, flags),
@@ -213,7 +213,7 @@ fn separate_nextcmd(cmd: &str, arg_at: usize, flags: u32) -> (String, Option<Str
     let expr_register = flags & flag::REGSTR != 0
         && cmd[arg_at..]
             .trim_start_matches('!')
-            .trim_start()
+            .skip_blanks()
             .starts_with('=');
     let takes_text = flags & flag::EXTRA != 0 || expr_register;
     let mut piece = cmd[..arg_at].to_string();

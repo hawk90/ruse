@@ -628,6 +628,20 @@ pub fn plan(st: &EditorState, cmd: &Command) -> Plan {
     leave_autoindent(st, st.view.cursor, p, hint)
 }
 
+/// A bare `{count}G` / `{count}%`'s [`motion::target`], found through the document's line index (#2335):
+/// the line count and the target line's start cost no scan of the text before it, once the index is made
+/// (a frame makes it). The motion layer, which sees only bytes, would count the lines up to the target.
+fn indexed_line_jump(st: &EditorState, cmd: &Command) -> Option<usize> {
+    let Command::Move(count, m @ (Motion::GotoLine | Motion::GotoPercent)) = *cmd else {
+        return None;
+    };
+    let line = motion::line_jump_line(m, count.max(1), st.doc.buffer_lines());
+    Some(motion::first_non_blank(
+        st.bytes(),
+        st.doc.nth_line_start(line - 1).0,
+    ))
+}
+
 /// `target`, when given, is the bare motion's [`motion::target`], already found ([`display_columns`]).
 fn plan_cmd(st: &EditorState, cmd: &Command, target: Option<usize>) -> Plan {
     let b = st.bytes();
@@ -638,7 +652,9 @@ fn plan_cmd(st: &EditorState, cmd: &Command, target: Option<usize>) -> Plan {
         GroupHint::BreakBefore
     };
     // The bare motion's target, shared by the failure check and the `Move` arm (#1231).
-    let memo = target.map_or_else(std::cell::OnceCell::new, std::cell::OnceCell::from);
+    let memo = target
+        .or_else(|| indexed_line_jump(st, cmd))
+        .map_or_else(std::cell::OnceCell::new, std::cell::OnceCell::from);
     if let Some(p) = failed_motion(st, b, cur, cmd, &memo) {
         return p;
     }

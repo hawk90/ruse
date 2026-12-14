@@ -13,6 +13,7 @@
 //! BOTTOM` note, `--No lines in buffer--`, the output of `:ls`, `:p`, `:g`, `:reg`, `:!` and `:messages`,
 //! and anything under `:silent`.
 
+use crate::input::blank::Blanks;
 use std::collections::VecDeque;
 
 use ruse_core::ErrorCode;
@@ -578,15 +579,15 @@ pub(crate) fn parse_messages(line: &str) -> Option<Result<MessagesCmd, MessagesE
     let n = digits(rest);
     if n > 0 {
         let mut last = &rest[..n];
-        rest = rest[n..].trim_start();
+        rest = rest[n..].skip_blanks();
         if let Some(r) = rest.strip_prefix(',') {
-            let r = r.trim_start();
+            let r = r.skip_blanks();
             let m = digits(r);
             if m == 0 {
                 return None;
             }
             last = &r[..m];
-            rest = r[m..].trim_start();
+            rest = r[m..].skip_blanks();
         }
         count = Some(last.parse::<usize>().unwrap_or(usize::MAX).max(1));
     }
@@ -597,12 +598,14 @@ pub(crate) fn parse_messages(line: &str) -> Option<Result<MessagesCmd, MessagesE
     }
     let rest = &rest[word..];
     if rest.starts_with('!') {
-        return Some(Err(MessagesError::NoBang(line.trim_end().to_string())));
+        return Some(Err(MessagesError::NoBang(
+            line.trim_end_blanks().to_string(),
+        )));
     }
     if !rest.is_empty() && !rest.starts_with([' ', '\t', '|', '"']) {
         return None;
     }
-    let arg = rest.trim();
+    let arg = rest.trim_blanks();
     Some(match arg {
         "" => Ok(MessagesCmd {
             count,
@@ -918,6 +921,12 @@ mod tests {
         assert_eq!(parse_messages("1,2messages"), ok(Some(2), false));
         assert_eq!(parse_messages("messages clear"), ok(None, true));
         assert_eq!(parse_messages("2mes clear"), ok(Some(2), true));
+        // Only a space or a tab is a blank (#2436): nvim 0.13 refuses `clear<NBSP>` (E474).
+        assert_eq!(parse_messages("messages\tclear\t"), ok(None, true));
+        assert_eq!(
+            parse_messages("messages clear\u{a0}"),
+            Some(Err(MessagesError::InvalidArgument))
+        );
         assert_eq!(
             parse_messages("messages foo"),
             Some(Err(MessagesError::InvalidArgument))

@@ -1,5 +1,6 @@
 //! The file commands (`:w`, `:sav`, `:e`, `:r`) and their `++opt` options. Split from `ex.rs` (#1385).
 
+use super::blank::{is_blank, Blanks};
 use super::{
     parse_line_addr, parse_sub_range, BadOpt, EditSpec, EncName, Ex, FileFormatOpt, FileOpts,
     LineAddr, ReadSource, WriteSpec, WriteTarget, ARGUMENT_REQUIRED,
@@ -74,7 +75,7 @@ const INVALID_ARGUMENT: &str = "E474: Invalid argument";
 fn parse_file_opts(mut rest: &str) -> Result<(FileOpts, &str), Ex> {
     let mut opts = FileOpts::default();
     while let Some(opt) = rest.strip_prefix("++") {
-        let end = opt.find(char::is_whitespace).unwrap_or(opt.len());
+        let end = opt.find(is_blank).unwrap_or(opt.len());
         let word = &opt[..end];
         if let Some(name) = word
             .strip_prefix("enc=")
@@ -83,7 +84,7 @@ fn parse_file_opts(mut rest: &str) -> Result<(FileOpts, &str), Ex> {
             let enc = EncName::new(name)
                 .ok_or_else(|| Ex::Fail(format!("{INVALID_ARGUMENT}: fenc={name}")))?;
             opts.enc = Some(enc);
-            rest = opt[end..].trim_start();
+            rest = opt[end..].skip_blanks();
             continue;
         }
         if let Some(arg) = word.strip_prefix("bad=") {
@@ -94,18 +95,18 @@ fn parse_file_opts(mut rest: &str) -> Result<(FileOpts, &str), Ex> {
                 _ => return Err(Ex::Fail(format!("{INVALID_ARGUMENT}: ++{word}"))),
             };
             opts.bad = Some(bad);
-            rest = opt[end..].trim_start();
+            rest = opt[end..].skip_blanks();
             continue;
         }
         match word {
             "bin" | "binary" => {
                 opts.bin = Some(true);
-                rest = opt[end..].trim_start();
+                rest = opt[end..].skip_blanks();
                 continue;
             }
             "nobin" | "nobinary" => {
                 opts.bin = Some(false);
-                rest = opt[end..].trim_start();
+                rest = opt[end..].skip_blanks();
                 continue;
             }
             _ => {}
@@ -119,7 +120,7 @@ fn parse_file_opts(mut rest: &str) -> Result<(FileOpts, &str), Ex> {
             Some("mac") => FileFormatOpt::Mac,
             _ => return Err(Ex::Fail(INVALID_ARGUMENT.into())),
         });
-        rest = opt[end..].trim_start();
+        rest = opt[end..].skip_blanks();
     }
     Ok((opts, rest))
 }
@@ -127,7 +128,7 @@ fn parse_file_opts(mut rest: &str) -> Result<(FileOpts, &str), Ex> {
 /// Read one file-name argument: `\ ` is a space in the name, and an unescaped blank before more text is
 /// `E172`, as in Vim. Other backslashes stay for the `%`/`#` expansion (`\%`). `None` for no argument.
 fn file_arg(rest: &str) -> Result<Option<String>, Ex> {
-    let rest = rest.trim();
+    let rest = rest.trim_blanks();
     if rest.is_empty() {
         return Ok(None);
     }
@@ -135,10 +136,8 @@ fn file_arg(rest: &str) -> Result<Option<String>, Ex> {
     let mut chars = rest.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
-            '\\' if chars.peek().is_some_and(|c| c.is_whitespace()) => name.extend(chars.next()),
-            c if c.is_whitespace() => {
-                return Err(Ex::Fail("E172: Only one file name allowed".into()))
-            }
+            '\\' if chars.peek().is_some_and(|c| is_blank(*c)) => name.extend(chars.next()),
+            c if is_blank(c) => return Err(Ex::Fail("E172: Only one file name allowed".into())),
             c => name.push(c),
         }
     }
@@ -161,7 +160,7 @@ pub(super) fn parse_file_command(line: &str) -> Option<Ex> {
     let verb = file_verb(&rest[..verb_len])?;
     let rest = &rest[verb_len..];
     // The verb ends at a `!`, a blank, `>>`/`+` (`:w>>f`, `:e+5 f`), or the line's end.
-    if !(rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || "!>+".contains(c))) {
+    if !(rest.is_empty() || rest.starts_with(|c: char| is_blank(c) || "!>+".contains(c))) {
         return None;
     }
     let (bang, rest) = match rest.strip_prefix('!') {
@@ -184,7 +183,7 @@ pub(super) fn parse_file_command(line: &str) -> Option<Ex> {
     if range.is_some() && !ranged {
         return Some(Ex::Fail("E481: No range allowed".into()));
     }
-    let (opts, rest) = match parse_file_opts(rest.trim_start()) {
+    let (opts, rest) = match parse_file_opts(rest.skip_blanks()) {
         Ok(r) => r,
         Err(fail) => return Some(fail),
     };
@@ -196,7 +195,7 @@ pub(super) fn parse_file_command(line: &str) -> Option<Ex> {
                     Err(fail) => return Some(fail),
                 }
             } else if let Some(cmd) = rest.strip_prefix('!') {
-                WriteTarget::Command(cmd.trim_start().to_string())
+                WriteTarget::Command(cmd.skip_blanks().to_string())
             } else {
                 match file_arg(rest) {
                     Ok(f) => WriteTarget::File(f),
@@ -218,10 +217,10 @@ pub(super) fn parse_file_command(line: &str) -> Option<Ex> {
             Err(fail) => fail,
         },
         FileVerb::WriteAll { quit } => {
-            if !rest.trim().is_empty() {
+            if !rest.trim_blanks().is_empty() {
                 return Some(Ex::Fail(format!(
                     "E488: Trailing characters: {}",
-                    rest.trim()
+                    rest.trim_blanks()
                 )));
             }
             Ex::WriteAll { quit }
@@ -235,10 +234,10 @@ pub(super) fn parse_file_command(line: &str) -> Option<Ex> {
                     let mut end = after.len();
                     while let Some((i, c)) = chars.next() {
                         match c {
-                            '\\' if chars.peek().is_some_and(|(_, c)| c.is_whitespace()) => {
+                            '\\' if chars.peek().is_some_and(|(_, c)| is_blank(*c)) => {
                                 cmd.extend(chars.next().map(|(_, c)| c));
                             }
-                            c if c.is_whitespace() => {
+                            c if is_blank(c) => {
                                 end = i;
                                 break;
                             }
@@ -249,7 +248,7 @@ pub(super) fn parse_file_command(line: &str) -> Option<Ex> {
                 }
                 None => (None, rest),
             };
-            let (more, rest) = match parse_file_opts(rest.trim_start()) {
+            let (more, rest) = match parse_file_opts(rest.skip_blanks()) {
                 Ok(r) => r,
                 Err(fail) => return Some(fail),
             };
@@ -306,16 +305,16 @@ pub(super) fn parse_read(line: &str) -> Option<Ex> {
         .find_map(|v| rest.strip_prefix(v))?;
     // A verb must be followed by whitespace + an argument, or directly by the `!` of a command read
     // (#809). A bare `:r` (re-read the current file) is a documented non-goal and falls through.
-    if !rest.starts_with(|c: char| c.is_whitespace() || c == '!') {
+    if !rest.starts_with(|c: char| is_blank(c) || c == '!') {
         return None;
     }
-    let arg = rest.trim();
+    let arg = rest.trim_blanks();
     if arg.is_empty() {
         return None;
     }
     let source = match arg.strip_prefix('!') {
         Some(cmd) => {
-            let cmd = cmd.trim_start();
+            let cmd = cmd.skip_blanks();
             if cmd.is_empty() {
                 return None; // `:r !` with no command is not a valid read
             }
@@ -326,7 +325,7 @@ pub(super) fn parse_read(line: &str) -> Option<Ex> {
     let addr = if addr_str.is_empty() {
         LineAddr::Current
     } else {
-        parse_line_addr(addr_str.trim())?
+        parse_line_addr(addr_str.trim_blanks())?
     };
     Some(Ex::Read { addr, source })
 }

@@ -1,0 +1,112 @@
+# nvim oracle fixture inputs for #2436 and #2298: nvim skips only a space, a tab and `:` before an Ex command
+# (`do_one_cmd`, `skipwhite`), so a leading NO-BREAK SPACE, NEXT LINE (U+0085) or IDEOGRAPHIC SPACE is the
+# start of an unknown command (E492), never a blank. One JSON object per line.
+{"name": "i2436_nel_then_silent", "lines": ["a", "b"], "keys": ":\u0085sil <CR>"}
+{"name": "i2436_nbsp_then_silent", "lines": ["a", "b"], "keys": ":\u00a0sil <CR>"}
+{"name": "i2436_nel_then_delete", "lines": ["a", "b"], "keys": ":\u0085d<CR>"}
+{"name": "i2436_nbsp_then_delete", "lines": ["a", "b"], "keys": ":\u00a0d<CR>"}
+{"name": "i2436_ideographic_space_then_delete", "lines": ["a", "b"], "keys": ":\u3000d<CR>"}
+{"name": "i2436_nbsp_then_silent_delete", "lines": ["a", "b"], "keys": ":\u00a0sil d<CR>"}
+{"name": "i2436_nbsp_alone", "lines": ["a", "b"], "keys": ":\u00a0<CR>"}
+{"name": "i2436_nel_alone", "lines": ["a", "b"], "keys": ":\u0085<CR>"}
+{"name": "i2436_nbsp_then_bar", "lines": ["a", "b"], "keys": ":\u00a0|d<CR>"}
+{"name": "i2436_nbsp_then_comment", "lines": ["a", "b"], "keys": ":\u00a0\"x<CR>"}
+{"name": "i2436_tab_then_delete", "lines": ["a", "b"], "keys": ":<C-v><Tab>d<CR>"}
+{"name": "i2436_blanks_and_colon_then_delete", "lines": ["a", "b"], "keys": ":  :d<CR>"}
+# The same rule inside a line: a Unicode blank in a range, after a command name, between arguments and
+# after `|` is no blank either (E492 in a range or before a command, E488 after one); `:normal` takes it as
+# its first key.
+{"name": "i2436_range_start_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":1\u00a0,2d<CR>"}
+{"name": "i2436_range_start_nel", "lines": ["a", "b", "c", "d"], "keys": ":1\u0085,2d<CR>"}
+{"name": "i2436_range_start_ideo", "lines": ["a", "b", "c", "d"], "keys": ":1\u3000,2d<CR>"}
+{"name": "i2436_range_end_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":1,\u00a02d<CR>"}
+{"name": "i2436_range_end_nel", "lines": ["a", "b", "c", "d"], "keys": ":1,\u00852d<CR>"}
+{"name": "i2436_range_end_ideo", "lines": ["a", "b", "c", "d"], "keys": ":1,\u30002d<CR>"}
+{"name": "i2436_range_then_cmd_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":2\u00a0d<CR>"}
+{"name": "i2436_range_then_cmd_nel", "lines": ["a", "b", "c", "d"], "keys": ":2\u0085d<CR>"}
+{"name": "i2436_range_then_cmd_ideo", "lines": ["a", "b", "c", "d"], "keys": ":2\u3000d<CR>"}
+{"name": "i2436_after_delete_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":d\u00a0<CR>"}
+{"name": "i2436_after_delete_nel", "lines": ["a", "b", "c", "d"], "keys": ":d\u0085<CR>"}
+{"name": "i2436_after_delete_ideo", "lines": ["a", "b", "c", "d"], "keys": ":d\u3000<CR>"}
+{"name": "i2436_after_join_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":j\u00a0<CR>"}
+{"name": "i2436_after_join_nel", "lines": ["a", "b", "c", "d"], "keys": ":j\u0085<CR>"}
+{"name": "i2436_after_join_ideo", "lines": ["a", "b", "c", "d"], "keys": ":j\u3000<CR>"}
+{"name": "i2436_after_shift_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":>\u00a0<CR>"}
+{"name": "i2436_after_shift_nel", "lines": ["a", "b", "c", "d"], "keys": ":>\u0085<CR>"}
+{"name": "i2436_after_shift_ideo", "lines": ["a", "b", "c", "d"], "keys": ":>\u3000<CR>"}
+{"name": "i2436_after_put_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":pu\u00a0<CR>"}
+{"name": "i2436_after_put_nel", "lines": ["a", "b", "c", "d"], "keys": ":pu\u0085<CR>"}
+{"name": "i2436_after_put_ideo", "lines": ["a", "b", "c", "d"], "keys": ":pu\u3000<CR>"}
+{"name": "i2436_after_move_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":m\u00a00<CR>"}
+{"name": "i2436_after_move_nel", "lines": ["a", "b", "c", "d"], "keys": ":m\u00850<CR>"}
+{"name": "i2436_after_move_ideo", "lines": ["a", "b", "c", "d"], "keys": ":m\u30000<CR>"}
+{"name": "i2436_after_copy_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":2t\u00a00<CR>"}
+{"name": "i2436_after_copy_nel", "lines": ["a", "b", "c", "d"], "keys": ":2t\u00850<CR>"}
+{"name": "i2436_after_copy_ideo", "lines": ["a", "b", "c", "d"], "keys": ":2t\u30000<CR>"}
+{"name": "i2436_after_yank_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":y\u00a0a<CR>"}
+{"name": "i2436_after_yank_nel", "lines": ["a", "b", "c", "d"], "keys": ":y\u0085a<CR>"}
+{"name": "i2436_after_yank_ideo", "lines": ["a", "b", "c", "d"], "keys": ":y\u3000a<CR>"}
+{"name": "i2436_after_normal_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":norm\u00a0x<CR>"}
+{"name": "i2436_after_normal_nel", "lines": ["a", "b", "c", "d"], "keys": ":norm\u0085x<CR>"}
+{"name": "i2436_after_normal_ideo", "lines": ["a", "b", "c", "d"], "keys": ":norm\u3000x<CR>"}
+{"name": "i2436_after_normal_dd_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":norm\u00a0dd<CR>"}
+{"name": "i2436_after_normal_dd_nel", "lines": ["a", "b", "c", "d"], "keys": ":norm\u0085dd<CR>"}
+{"name": "i2436_after_normal_dd_ideo", "lines": ["a", "b", "c", "d"], "keys": ":norm\u3000dd<CR>"}
+{"name": "i2436_delete_register_count_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":d x\u00a02<CR>"}
+{"name": "i2436_delete_register_count_nel", "lines": ["a", "b", "c", "d"], "keys": ":d x\u00852<CR>"}
+{"name": "i2436_delete_register_count_ideo", "lines": ["a", "b", "c", "d"], "keys": ":d x\u30002<CR>"}
+{"name": "i2436_delete_register_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":d\u00a0x<CR>"}
+{"name": "i2436_delete_register_nel", "lines": ["a", "b", "c", "d"], "keys": ":d\u0085x<CR>"}
+{"name": "i2436_delete_register_ideo", "lines": ["a", "b", "c", "d"], "keys": ":d\u3000x<CR>"}
+{"name": "i2436_substitute_flags_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":s/a/x/g\u00a0<CR>"}
+{"name": "i2436_substitute_flags_nel", "lines": ["a", "b", "c", "d"], "keys": ":s/a/x/g\u0085<CR>"}
+{"name": "i2436_substitute_flags_ideo", "lines": ["a", "b", "c", "d"], "keys": ":s/a/x/g\u3000<CR>"}
+{"name": "i2436_move_dest_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":m0\u00a0<CR>"}
+{"name": "i2436_move_dest_nel", "lines": ["a", "b", "c", "d"], "keys": ":m0\u0085<CR>"}
+{"name": "i2436_move_dest_ideo", "lines": ["a", "b", "c", "d"], "keys": ":m0\u3000<CR>"}
+{"name": "i2436_after_bar_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":d|\u00a0d<CR>"}
+{"name": "i2436_after_bar_nel", "lines": ["a", "b", "c", "d"], "keys": ":d|\u0085d<CR>"}
+{"name": "i2436_after_bar_ideo", "lines": ["a", "b", "c", "d"], "keys": ":d|\u3000d<CR>"}
+{"name": "i2436_after_bar_modifier_nbsp", "lines": ["a", "b", "c", "d"], "keys": ":2d|\u00a0sil d<CR>"}
+{"name": "i2436_after_bar_modifier_nel", "lines": ["a", "b", "c", "d"], "keys": ":2d|\u0085sil d<CR>"}
+{"name": "i2436_after_bar_modifier_ideo", "lines": ["a", "b", "c", "d"], "keys": ":2d|\u3000sil d<CR>"}
+# The command word ends at the first char that is not a letter: a `:m` destination that is no address is
+# E488, one before line 1 is E16.
+{"name": "i2436_move_dest_not_an_address", "lines": ["a", "b", "c", "d"], "keys": ":m+x<CR>"}
+{"name": "i2436_move_dest_before_line_one", "lines": ["a", "b", "c", "d"], "keys": ":m 1-2<CR>"}
+# Review round: a tab is a blank everywhere in a range and before a count, offset or destination; the
+# `:m`/`:t` destination is a full address (marks, patterns); the `:normal` verb ends at the first non-letter;
+# what follows a register or a count is trailing (E488).
+{"name": "i2436_dest_mark", "lines": ["one", "two", "three", "four", "five"], "keys": "jjma:1m'a<CR>"}
+{"name": "i2436_dest_mark_offset", "lines": ["one", "two", "three", "four", "five"], "keys": "jjma:1m 'a+1<CR>"}
+{"name": "i2436_dest_pattern", "lines": ["one", "two", "three", "four", "five"], "keys": ":1m /four/<CR>"}
+{"name": "i2436_dest_pattern_back", "lines": ["one", "two", "three", "four", "five"], "keys": "G:m ?one?<CR>"}
+{"name": "i2436_dest_unset_mark", "lines": ["one", "two", "three", "four", "five"], "keys": ":m 'z<CR>"}
+{"name": "i2436_dest_tab", "lines": ["one", "two", "three", "four", "five"], "keys": ":1t<C-v><Tab>0<CR>"}
+{"name": "i2436_dest_then_text", "lines": ["one", "two", "three", "four", "five"], "keys": ":t$ x<CR>"}
+{"name": "i2436_dest_number_then_text", "lines": ["one", "two", "three", "four", "five"], "keys": ":m 0x<CR>"}
+{"name": "i2436_normal_dollar", "lines": ["one", "two", "three", "four", "five"], "keys": ":norm$x<CR>"}
+{"name": "i2436_normal_zero", "lines": ["one", "two", "three", "four", "five"], "keys": ":norm0x<CR>"}
+{"name": "i2436_normal_register", "lines": ["one", "two", "three", "four", "five"], "keys": ":norm\"ayy<CR>"}
+{"name": "i2436_normal_bang_dollar", "lines": ["one", "two", "three", "four", "five"], "keys": ":normal!$x<CR>"}
+{"name": "i2436_norm_bang_dollar", "lines": ["one", "two", "three", "four", "five"], "keys": ":norm!$x<CR>"}
+{"name": "i2436_normal_e_acute", "lines": ["one", "two", "three", "four", "five"], "keys": ":norm\u00e9x<CR>"}
+{"name": "i2436_normal_two_spaces", "lines": ["one", "two", "three", "four", "five"], "keys": ":norm  ix<CR>"}
+{"name": "i2436_normal_tab", "lines": ["one", "two", "three", "four", "five"], "keys": ":norm<C-v><Tab>ix<CR>"}
+{"name": "i2436_normal_glued_letter", "lines": ["one", "two", "three", "four", "five"], "keys": ":normx<CR>"}
+{"name": "i2436_global_normal_two_spaces", "lines": ["one", "two", "three", "four", "five"], "keys": ":g/two/norm  ix<CR>"}
+{"name": "i2436_global_normal_dollar", "lines": ["one", "two", "three", "four", "five"], "keys": ":g/two/norm$x<CR>"}
+{"name": "i2436_range_tab_after_comma", "lines": ["one", "two", "three", "four", "five"], "keys": ":2,<C-v><Tab>3d<CR>"}
+{"name": "i2436_range_tab_before_comma", "lines": ["one", "two", "three", "four", "five"], "keys": ":2<C-v><Tab>,3d<CR>"}
+{"name": "i2436_range_tabs_everywhere", "lines": ["one", "two", "three", "four", "five"], "keys": ":<C-v><Tab>2<C-v><Tab>,<C-v><Tab>3<C-v><Tab>d<CR>"}
+{"name": "i2436_range_tab_after_semicolon", "lines": ["one", "two", "three", "four", "five"], "keys": ":2;<C-v><Tab>+1d<CR>"}
+{"name": "i2436_range_tab_in_offset", "lines": ["one", "two", "three", "four", "five"], "keys": ":2<C-v><Tab>;<C-v><Tab>+<C-v><Tab>1d<CR>"}
+{"name": "i2436_range_tab_between_patterns", "lines": ["one", "two", "three", "four", "five"], "keys": ":/two/<C-v><Tab>,<C-v><Tab>/four/d<CR>"}
+{"name": "i2436_range_tab_before_command", "lines": ["one", "two", "three", "four", "five"], "keys": ":2,3<C-v><Tab>j<CR>"}
+{"name": "i2436_range_number_after_address", "lines": ["one", "two", "three", "four", "five"], "keys": ":2 1d<CR>"}
+{"name": "i2436_range_dot_number", "lines": ["one", "two", "three", "four", "five"], "keys": ":.2d<CR>"}
+{"name": "i2436_mark_tab", "lines": ["one", "two", "three", "four", "five"], "keys": ":2ma<C-v><Tab>a<CR>:'ad<CR>"}
+{"name": "i2436_put_register_then_nbsp", "lines": ["one", "two", "three", "four", "five"], "keys": ":pu a\u00a0<CR>"}
+{"name": "i2436_put_two_chars", "lines": ["one", "two", "three", "four", "five"], "keys": ":pu ab<CR>"}
+{"name": "i2436_messages_clear_nbsp", "lines": ["one", "two", "three", "four", "five"], "keys": ":messages clear\u00a0<CR>"}
+{"name": "i2436_delete_count_nbsp", "lines": ["one", "two", "three", "four", "five"], "keys": ":d 2\u00a0<CR>"}

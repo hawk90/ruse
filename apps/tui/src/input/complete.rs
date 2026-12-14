@@ -13,6 +13,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::blank::Blanks;
+
 /// One completion candidate.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Item {
@@ -271,7 +273,7 @@ pub fn context(line: &str) -> Option<(usize, Expand<'static>)> {
             j += 1;
         }
         let rest = &seg[j..];
-        let arg_off = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        let arg_off = rest.len() - rest.skip_blanks().len();
         if arg_off == 0 {
             return None; // `:b2`, `:s/a/`: no blank before an argument
         }
@@ -292,7 +294,7 @@ pub fn context(line: &str) -> Option<(usize, Expand<'static>)> {
         } else if name == "set" {
             return set_context(&arg[piece..]).map(|(off, e)| (at + off, e));
         } else if name == "lsp" {
-            let mut words = arg[..piece].split_whitespace();
+            let mut words = arg[..piece].split_blanks();
             match words.next() {
                 None => Expand::LspSub,
                 Some(sub) => match crate::input::LspSub::from_name(sub) {
@@ -849,6 +851,11 @@ mod tests {
             Some(vec!["gopls".into(), "rust-analyzer".into()])
         );
         assert_eq!(texts("lsp restart ru"), Some(vec!["rust-analyzer".into()]));
+        // A NO-BREAK SPACE is no blank (#2436): `restart<NBSP>x` is one word, no subcommand, as the parser reads it.
+        assert!(matches!(
+            context("lsp restart\u{a0}x "),
+            Some((_, Expand::Arg { command: "lsp" }))
+        ));
     }
 
     #[test]

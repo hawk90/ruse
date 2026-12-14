@@ -8,6 +8,7 @@ use super::{
     KeyCode, KeyEvent, KeyModifiers, Mode, Overlay, ReadSource, Session, Silence, SplitDir,
     SwapPrompt, WriteSpec, WriteTarget,
 };
+use crate::input::blank::{is_blank, Blanks};
 
 impl Session {
     /// Run a finished `:`-line (F-026) one command at a time ([`Session::run_ex_line`]). As in Vim, a
@@ -90,7 +91,8 @@ impl Session {
             // message but not an error; `:silent!` hides the error too, and the line goes on after it. The
             // hidden error is still the last error (Vim's `v:errmsg`).
             let (mods, cmd) = crate::input::strip_modifiers(&cmd);
-            if cmd.trim().is_empty() {
+            // ASCII blanks only: a line of NO-BREAK SPACEs is an unknown command in nvim (#2298).
+            if cmd.trim_matches(is_blank).is_empty() {
                 if mods.filter.is_some() {
                     self.ed.status.error("E476: Invalid command");
                     break;
@@ -189,7 +191,7 @@ impl Session {
     pub(super) fn run_ex_rests(&mut self, rests: Vec<String>, frame: &FrameCtx) {
         let mut rests = rests.into_iter();
         while let Some(line) = rests.next() {
-            if !line.trim().is_empty() {
+            if !line.trim_blanks().is_empty() {
                 self.run_ex_line(line, frame);
             }
             if self.hand_rests_to_prompt(rests.by_ref())
