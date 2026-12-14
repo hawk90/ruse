@@ -375,6 +375,45 @@ mod tests {
         assert_eq!(h.cursor(), "keep\n\tif x {\n\t  ".len());
     }
 
+    /// The style marks of screen row `row` in `h`'s screen golden, each mark replaced by whether its
+    /// style is reverse video (`r`) or not (`.`).
+    fn reverse_marks(h: &mut Headless, row: usize) -> String {
+        let screen = h.screen();
+        let (_, styles) = screen.split_once("styles\n").expect("a styles section");
+        let reverse: Vec<char> = styles
+            .lines()
+            .filter_map(|l| l.strip_prefix("  "))
+            .filter(|l| l.contains("reverse"))
+            .filter_map(|l| l.chars().next())
+            .collect();
+        let marks = styles
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{row:02}|")))
+            .unwrap_or("");
+        marks
+            .chars()
+            .map(|c| if reverse.contains(&c) { 'r' } else { '.' })
+            .collect::<String>()
+            .trim_end_matches('.')
+            .to_string()
+    }
+
+    /// #2359, nvim v0.13.0 (`hl-SnippetTabstop`, `hl-SnippetTabstopActive`, both linked to `Visual` by
+    /// default): every tabstop that covers text is painted as the selection is, the current one and the
+    /// others, and nothing once the session ends.
+    #[test]
+    fn the_tabstops_are_highlighted_while_the_session_lasts() {
+        let mut h = accepted("wrap(${1:alpha}, ${2:beta}) $1");
+        assert_eq!(h.text(), "keep\nwrap(alpha, beta) alpha\n");
+        assert_eq!(reverse_marks(&mut h, 1), ".....rrrrr..rrrr..rrrrr");
+        h.keys("ab");
+        assert_eq!(h.mode(), Mode::Insert);
+        assert_eq!(reverse_marks(&mut h, 1), ".....rr..rrrr..rr");
+        h.keys("<Esc>");
+        assert!(!h.snippet_active());
+        assert_eq!(reverse_marks(&mut h, 1), "");
+    }
+
     /// Undoing the accept from Insert (`<C-o>u` at an empty `$1`, so no `<Esc>` ends the session first)
     /// takes the snippet's text away, which ends the session (nvim's `TextChanged`).
     #[test]

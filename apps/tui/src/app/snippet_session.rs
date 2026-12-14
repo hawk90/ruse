@@ -303,6 +303,16 @@ impl SnippetSession {
         edits
     }
 
+    /// The ranges nvim highlights (`SnippetTabstop`, the current one `SnippetTabstopActive`, #2359): every
+    /// tabstop whose text is still there and covers some, in no particular order.
+    pub(crate) fn highlights(&self, doc: &Document) -> Vec<(usize, usize)> {
+        self.live(doc)
+            .iter()
+            .filter(|l| l.start < l.end)
+            .map(|l| (l.start, l.end))
+            .collect()
+    }
+
     /// The range of the tabstop jumped to last, now: a [`Landing::Select`] re-read after the caller left
     /// Insert to select it (leaving Insert may edit the text).
     pub(crate) fn current_range(&self, doc: &Document) -> Option<(usize, usize)> {

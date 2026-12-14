@@ -1048,6 +1048,13 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     the text becomes `'shiftwidth'` spaces (nvim's `append_to_snippet`; `if x {\n\t$1\n}` after `    foo`
     gives `    \t` and `    }`). The cursor and the tabstops move with their text: a tabstop at a line's
     start starts after the indent. A text the indent would grow past `MAX_EXPANSION` is inserted as it is.
+  - **Highlights (#2359).** While the session lasts, every tabstop that covers text (placeholders,
+    choices, mirrors) is painted in reverse video, the Visual selection's look, in every window on its
+    buffer: nvim's `SnippetTabstop` and `SnippetTabstopActive` both link to `Visual` by default, so the
+    current tabstop looks like the others there too. ruse has no `:highlight` groups to restyle them by;
+    when it gets them, the two names are the ones to add. An empty tabstop shows nothing, as an empty
+    extmark range does. The frame gathers the ranges from the session (`SnippetSession::highlights`) into
+    the buffer's `DocDecor::snippet_hl`.
   - **End.** Besides `$0`, the session ends after a key that leaves it not holding (nvim's autocommands): the
     focused buffer is another one (`BufLeave`), the mode is Normal outside an `i_CTRL-O` command
     (`ModeChanged` `i:n`/`s:n`: `<Esc>`, and a `<BS>` over a selected placeholder), in Insert or Select
@@ -1064,7 +1071,8 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
     active ends the outer session; nvim stacks sessions and resumes the outer one.
   - **Not done.** Tabstop transforms (`${1/re/fmt/}`), which show the tabstop's text through a
     JavaScript regex, stay dropped: they render nothing and are not copied to (nvim's grammar refuses them);
-    the tabstop highlights (`SnippetTabstop`, `SnippetTabstopActive`); the choice menu.
+    the choice menu; nested sessions (see Deviations); and `<Tab>`/`<S-Tab>` yielding to a user mapping,
+    which waits on user `:imap`/`:smap` (nvim's jump keys are default mappings a user can replace).
   - **Profiles.** Vim and Native only. The Emacs profile has no completion trigger (`<C-x><C-o>` is not an
     Emacs key and `on_omni_key` refuses it), so no snippet is ever accepted there and its `TAB` is
     unchanged. An Emacs snippet binding (yasnippet's `TAB`/`S-TAB` over fields) waits on
@@ -1208,7 +1216,7 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   command the user ran and skips files outside the trusted roots, because the edited buffers become
   modified buffers a later `:wa` writes, and a server may compute edits from project configuration the
   user never reviewed.
-- **Later:** snippet tabstop highlights and the choice menu (see slice 2's Not done);
+- **Later:** the snippet choice menu (see slice 2's Not done);
   a docs side-panel; signature help; trigger-character auto-popup; resource-op renames (applying a
   `WorkspaceEdit`'s create/rename/delete file operations; it needs a design first: the trust boundary for
   each path, nvim's `overwrite`/`ignoreIfExists`/`recursive`/`ignoreIfNotExists` semantics and the open

@@ -42,6 +42,7 @@ fn window_rows(
         sel: None,
         block: None,
         hl: &[],
+        snippet: &[],
         underline: &[],
         conceal: &[],
         caret_line: Some(cursor),

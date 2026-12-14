@@ -65,6 +65,12 @@ impl Session {
             .collect();
         // Each shown buffer's spans and blocks (read now: the refresh above needed the highlighters
         // mutably) and diagnostics.
+        // The active snippet's tabstops (#2359), painted in every window on its buffer as nvim's extmark
+        // highlights are.
+        let snippet_hl = self.snippet.as_ref().and_then(|s| {
+            let doc = self.ed.ws.document(s.doc())?;
+            Some((s.doc(), s.highlights(doc)))
+        });
         let docs: Vec<crate::ui::render::DocDecor<'_>> = shown
             .iter()
             .zip(plain_spans.iter().zip(&search_spans))
@@ -81,6 +87,10 @@ impl Session {
                     virt_lines,
                     diagnostics: self.lsp.diagnostics_for(id),
                     search_hl,
+                    snippet_hl: snippet_hl
+                        .as_ref()
+                        .filter(|(doc, _)| *doc == id)
+                        .map_or(&[], |(_, hl)| hl.as_slice()),
                 }
             })
             .collect();
