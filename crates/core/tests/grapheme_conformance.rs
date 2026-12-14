@@ -1,8 +1,8 @@
 //! Unicode grapheme-cluster conformance through ruse's own motions and edits (#909, F-002).
 //!
-//! `tests/unicode/GraphemeBreakTest-17.0.0.txt` is the Unicode Character Database's conformance file
-//! (<https://www.unicode.org/Public/17.0.0/ucd/auxiliary/GraphemeBreakTest.txt>, committed byte for byte;
-//! Unicode 17.0.0 is the version of the pinned `unicode-segmentation` tables). Each line is a string with
+//! `tests/unicode/GraphemeBreakTest-18.0.0.txt` is the Unicode Character Database's conformance file
+//! (<https://www.unicode.org/Public/18.0.0/ucd/auxiliary/GraphemeBreakTest.txt>, committed byte for byte;
+//! Unicode 18.0.0 is the version of the pinned `unicode-segmentation` tables). Each line is a string with
 //! its extended grapheme cluster boundaries marked `÷` (break) and `×` (no break). The segmentation crate
 //! is tested against it upstream; this file checks that ruse's own layers above it never split one of
 //! those clusters: the position conversions, `l`/`h` stepping, `$`, and `x` deleting one cluster at a
@@ -19,7 +19,7 @@ struct Case {
 }
 
 fn cases() -> Vec<Case> {
-    let data = include_str!("../../../tests/unicode/GraphemeBreakTest-17.0.0.txt");
+    let data = include_str!("../../../tests/unicode/GraphemeBreakTest-18.0.0.txt");
     let mut out = Vec::new();
     for (i, raw) in data.lines().enumerate() {
         let body = raw.split('#').next().unwrap_or("").trim();
@@ -53,7 +53,7 @@ fn cases() -> Vec<Case> {
 fn the_data_matches_the_pinned_segmenter() {
     use unicode_segmentation::UnicodeSegmentation;
     let all = cases();
-    assert_eq!(all.len(), 766, "GraphemeBreakTest-17.0.0 has 766 cases");
+    assert_eq!(all.len(), 853, "GraphemeBreakTest-18.0.0 has 853 cases");
     for c in &all {
         let mut got: Vec<usize> = c.text.grapheme_indices(true).map(|(i, _)| i).collect();
         got.push(c.text.len());

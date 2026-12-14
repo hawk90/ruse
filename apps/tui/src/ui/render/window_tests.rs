@@ -705,14 +705,14 @@ fn a_placeholder_names_the_path_as_written() {
     assert_eq!(rows[1], "╰─ 640×480 PNG ────────────────────────╯");
 }
 
-/// #909: every case of Unicode's GraphemeBreakTest (17.0.0, `tests/unicode/`) paints one cell group per
+/// #909: every case of Unicode's GraphemeBreakTest (18.0.0, `tests/unicode/`) paints one cell group per
 /// extended grapheme cluster, in order, and the caret column of each cluster start is where the painter
 /// put it: the layout never splits a cluster or drifts from the caret. Cases holding a CR are left out:
 /// the painter prints a buffer CR raw and treats a CR LF cluster as no line break (#821).
 #[test]
 fn grapheme_break_test_clusters_paint_whole() {
     use unicode_segmentation::UnicodeSegmentation;
-    let data = include_str!("../../../../../tests/unicode/GraphemeBreakTest-17.0.0.txt");
+    let data = include_str!("../../../../../tests/unicode/GraphemeBreakTest-18.0.0.txt");
     let mut n = 0;
     for (i, raw) in data.lines().enumerate() {
         let body = raw.split('#').next().unwrap_or("").trim();

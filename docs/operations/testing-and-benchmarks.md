@@ -308,7 +308,7 @@ test had missed:
 - **Unicode.** The cursor rests on an extended grapheme cluster boundary after any motion and after `x`,
   `<BS>`, typing and undo over wide, combining, ZWJ, flag and jamo text (`properties.rs`); `session_fuzz`
   types and starts from the same pieces. It found `e`/`E`/`de`, `t`/`T`, `g_`, `<BS>` and the phantom-line
-  clamp stepping by code point (fixed with oracle fixtures, #909). The UCD's `GraphemeBreakTest-17.0.0.txt`
+  clamp stepping by code point (fixed with oracle fixtures, #909). The UCD's `GraphemeBreakTest-18.0.0.txt`
   (`tests/unicode/`) runs through the position conversions, `l`/`h`/`$`, `x`, the word motions and `f`/`t`
   (`grapheme_conformance.rs`) and through the painter and caret column (`render.rs`); it found `f` landing
   on a combining mark inside a cluster (#909).
