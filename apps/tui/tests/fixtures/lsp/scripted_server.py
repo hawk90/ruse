@@ -49,6 +49,23 @@ For the shutdown tests (#2368, #1016):
   group first;
 - `--ignore-shutdown`: never answer `shutdown` (it keeps reading, so a later `exit` still ends it).
 
+For the integration tests of #2412 (pty_lsp_cancel.rs, pty_lsp_restart.rs, pty_lsp_trust.rs,
+pty_lsp_roots.rs, pty_lsp_diagnostics.rs, pty_lsp_command_edits.rs):
+
+- `--message-log NAME` appends each message it receives, whole, as one JSON line to the file NAME in the
+  working directory, as it reads it (the ids of requests and of `$/cancelRequest`s, `didOpen` texts,
+  `initialize` params);
+- `--hold-hover`: never answer a hover (it stays in flight until the client cancels or forgets it);
+- `--folders`: declare `workspace.workspaceFolders` with `supported` and `changeNotifications`, so the
+  client sends `workspace/didChangeWorkspaceFolders`;
+- `--diagnose`: at each hover, before its reply, publish for every document opened to it one error,
+  `DIAGMARK`, over the first two characters of its first line (so the publish for a document the editor
+  does not show is timed by a hover in another one);
+- `--command-edit`: offer one code action, `FIXMARK`, whose command (`fix.it`) is held until the next
+  hover; at that hover, before its reply, send `workspace/applyEdit` (id `s1`) with one unversioned edit
+  that inserts `// fixed` above the first line of the document the action was asked for, then answer the
+  command (the client's answer to `s1` goes to `--message-log`).
+
 Standard library only. Exits when stdin closes or on `exit`.
 """
 
@@ -174,6 +191,33 @@ def log_method(path, method):
         f.write(method + "\n")
 
 
+def publish_diagnostic(stream, uri):
+    """Publish for `uri` one error, `DIAGMARK`, over the first two characters of its first line."""
+    span = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 2}}
+    params = {"uri": uri, "diagnostics": [{"range": span, "severity": 1, "message": "DIAGMARK"}]}
+    write_message(
+        stream,
+        {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params},
+    )
+
+
+def send_command_edit(stream, uri):
+    """Ask the client (`workspace/applyEdit`, id `s1`) to insert `// fixed` above the first line of `uri`,
+    with no version."""
+    start = {"line": 0, "character": 0}
+    edit = {"changes": {uri: [{"range": {"start": start, "end": start}, "newText": "// fixed\n"}]}}
+    write_message(
+        stream,
+        {"jsonrpc": "2.0", "id": "s1", "method": "workspace/applyEdit", "params": {"edit": edit}},
+    )
+
+
+def log_message(path, message):
+    """Append `message` to the file at `path` as one JSON line, written at once and closed."""
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(message) + "\n")
+
+
 def hang():
     """Stop reading and writing, with both pipes left open, until the parent (the editor) is gone; then
     exit, so a test that fails before the editor ends its server leaves no process behind (the server runs
@@ -201,6 +245,13 @@ def main():
     if method_log:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     ignore_shutdown = "--ignore-shutdown" in sys.argv[1:]
+    message_log = option("--message-log")
+    hold_hover = "--hold-hover" in sys.argv[1:]
+    folders = "--folders" in sys.argv[1:]
+    diagnose = "--diagnose" in sys.argv[1:]
+    command_edit = "--command-edit" in sys.argv[1:]
+    action_uri = None
+    held_command = None
     if "--hang-at-initialize" in sys.argv[1:]:
         hang()
     provider = {}
@@ -220,6 +271,10 @@ def main():
         rid = message.get("id")
         if method_log and method:
             log_method(method_log, method)
+        if message_log:
+            log_message(message_log, message)
+        if method is None:
+            continue  # the client's answer to a request of ours (`s1`)
         if method == "initialize":
             capabilities = {
                 "completionProvider": provider,
@@ -229,6 +284,13 @@ def main():
             }
             if full_sync:
                 capabilities["textDocumentSync"] = 1
+            if command_edit:
+                capabilities["codeActionProvider"] = True
+                capabilities["executeCommandProvider"] = {"commands": ["fix.it"]}
+            if folders:
+                capabilities["workspace"] = {
+                    "workspaceFolders": {"supported": True, "changeNotifications": True}
+                }
             reply(stdout, rid, {"capabilities": capabilities})
         elif method == "textDocument/completion":
             completions += 1
@@ -255,6 +317,15 @@ def main():
             resolved["additionalTextEdits"] = [edit]
             reply(stdout, rid, resolved)
         elif method == "textDocument/hover":
+            if hold_hover:
+                continue
+            if diagnose:
+                for uri in opened:
+                    publish_diagnostic(stdout, uri)
+            if held_command is not None:
+                send_command_edit(stdout, action_uri)
+                reply(stdout, held_command, None)
+                held_command = None
             if fault:
                 answer = write_fault(stdout, fault)
                 fault = None
@@ -281,6 +352,12 @@ def main():
                 for r in word_ranges(opened.get(uri, ""))
             ]
             reply(stdout, rid, {"changes": {uri: edits}})
+        elif method == "textDocument/codeAction" and command_edit:
+            action_uri = message["params"]["textDocument"]["uri"]
+            command = {"title": "FIXMARK", "command": "fix.it", "arguments": []}
+            reply(stdout, rid, [{"title": "FIXMARK", "command": command}])
+        elif method == "workspace/executeCommand" and command_edit:
+            held_command = rid
         elif method == "shutdown":
             if not ignore_shutdown:
                 reply(stdout, rid, None)
