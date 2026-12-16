@@ -12,7 +12,10 @@ summary: >
   that carry an INV reason and move with the code; a source scan is used only where clippy cannot express
   the rule. It explains why a per-site correctness gate is not the count gate that D-076 and RFC-0047 R8
   forbid, orders the work (child spawn, repaint, the lost wake first), and adds a process rule for fixes
-  whose root cause is an unenforced invariant. Records D-091 (decided).
+  whose root cause is an unenforced invariant. Records D-091 (decided). Amended 2026-12-17 (#2501, after the
+  blind re-investigation #2492): 108 is a class label, and the expected benefit is the inventory's own
+  total, ~44 fixes stopped (14%); two recurring rules (the frontend command path, one width model), a
+  brief-side clause in R7 and a two-rater re-evaluation condition are added.
 audience: [maintainers, contributors, llm-agents]
 status: accepted
 related:
@@ -20,6 +23,7 @@ related:
   - ../../../spec/DECISIONS.md
   - ../../../spec/architecture.yaml
   - ../../../spec/design-requirements.yaml
+  - ../../reviews/2026-12-17-root-cause-reinvestigation.md
   - ../../contributing/ai-assisted-development.md
   - ../accepted/RFC-0024-line-terminated-text.md
   - ../accepted/RFC-0035-child-process-environment.md
@@ -33,7 +37,8 @@ related:
 # RFC-0049: Enforce reference invariants at one choke point each
 
 - **Status:** accepted 2026-12-15 by the maintainer, Q1-Q5 decided as recommended (revision 6, after four
-  independent review rounds and a double-check review; see [Changes since review](#changes-since-review))
+  independent review rounds and a double-check review; see [Changes since review](#changes-since-review));
+  amended 2026-12-17 by #2501 ([Amendments](#amendments))
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-15
 - **Decision link:** [D-091](../../../spec/DECISIONS.md) (decided)
@@ -48,6 +53,10 @@ related:
 Most are enforced, if at all, by each caller remembering them. The root-cause study
 (`docs/reviews/2026-12-15-fix-root-causes.md`, added by #2462) traces 108 of 312 fixes since 2026-11-01 to
 such rules. About 70 of them form clusters in which a rule was patched one consumer at a time.
+
+**Amended by #2501** ([§ Amendments](#amendments)): 108 is the study's class label, not the share these
+choke points address. The expected benefit is the inventory's own total: about 44 fixes (14% of 312) that
+a choke point would have stopped.
 
 This RFC decides five things:
 
@@ -99,6 +108,8 @@ This RFC decides five things:
 
 - **108 of 312 fixes (35%) are class (b), "missing architectural invariant"** (the study's cause table).
   Every (b) fix maps to a row of the [inventory](#inventory) or to the unmapped list below it.
+  **Amended by #2501** ([§ Amendments](#amendments)): 108 is a class label; the choke points would have
+  stopped about 44 (14%) by the inventory's own count.
 - **The rule existed on paper while the code broke it.**
   - #1045: Ex edits bypassed the commit path.
   - #1124: anchors had no production callers.
@@ -238,6 +249,9 @@ SDK headers declare only `posix_spawn`'s `POSIX_SPAWN_CLOEXEC_DEFAULT`, which st
 use. The rule stays at fd creation, as `pty.rs:467` (`O_CLOEXEC`) and `signals.rs:162` (`FD_CLOEXEC`) do. A
 candidate gate, clippy on `libc::pipe`/`libc::dup`/`libc::open` in favour of close-on-exec forms, is left for
 a later study.
+
+**Amended by #2501** ([§ Amendments](#amendments)): two recurring rules are added, the frontend command path
+(`INV-CMD-PATH`) and one width model (`INV-WIDTH`).
 
 ## Reference-level explanation
 
@@ -426,6 +440,8 @@ the same milestone". This RFC adds:
   - already enforced; the fix is at the choke point.
 - **The reviewer brief** asks for that line and checks it against the registry.
 - **The milestone review** reports RA-ARCH-037 as a count per rung, report-only (RFC-0047 R8).
+- **The brief** (amended by #2501, [§ Amendments](#amendments)) states the rule and its scope, and a file
+  fence never excludes a site of the rule: the author lists the fenced sites and the lead resolves them.
 
 ## Whole-project check
 
@@ -568,6 +584,8 @@ Options A, B, D, E and F above. For the mechanism:
   scan.
 - **macOS gains `closefrom`, or std spawns through `posix_spawn` with `POSIX_SPAWN_CLOEXEC_DEFAULT`:** revisit
   close-on-exec at spawn.
+- **The next fix study** (added by #2501) counts "fixes stopped" with two raters on a shared sample; the
+  inventory's counts are re-judged against it.
 
 ## Slices
 
@@ -592,6 +610,8 @@ when they are filed. Milestones follow Q5.
 | 5a | #2479 `refactor(tui): key intercepts return a decision finished in one place (RFC-0049 slice 5a)` | v0.2.17 |
 | 5b | #2480 `fix(tui): enforce INV-KEY-ROUTE with a scan, and route paste through it (RFC-0049 slice 5b)` | v0.2.17 |
 | 6 | #2481 `fix(lsp): Stamped::admit as the one consuming accessor (RFC-0049 slice 6)` | v0.2.17 |
+| 7 | #2502 `fix(tui): enforce INV-CMD-PATH at dispatch_resolved (RFC-0049 slice 7)` (added by #2501) | v0.2.17 |
+| 8 | #2503 `fix(core): enforce INV-WIDTH with one width model in cells (RFC-0049 slice 8)` (added by #2501) | v0.2.17 |
 
 The slices in detail:
 
@@ -810,6 +830,54 @@ Round 2 (independent review, NOT READY, short edits). Each finding was checked a
 - **LOW-3.** The INV-SCHED-1 registration of a future stderr drain is noted.
 - **Counts.** CELL, ROWS and BYTES now show their ranges and the fixes that depend on the slice design.
 
+## Amendments
+
+### #2501: the expected benefit, two recurring rules, the brief (2026-12-17)
+
+**Found** by the blind root-cause re-investigation
+([2026-12-17-root-cause-reinvestigation.md](../../reviews/2026-12-17-root-cause-reinvestigation.md), #2492),
+measured at `b2ad0270`. It re-classified fixes on five independent axes without reading this RFC (its
+Method lists the breaches of that blindness). The accepted text above is unchanged except for the marked
+pointers; this section is normative where it differs.
+
+1. **The expected benefit (Summary, Motivation).** 108 (35%) is the first study's class label for "missing
+   architectural invariant", not the share these choke points address. The inventory's own total of
+   "Stopped" is about 44 fixes in the accepted inventory, 14% of 312 (37 at the low ends of the CELL, ROWS
+   and BYTES ranges); INV-WIDTH below adds 3 on one rater's reading. The
+   second study's sequence count is 13-15%, and it puts all design causes at 20-30% of product fixes
+   (moderate confidence). The order (R6) and the decision are unchanged: they were ranked by fixes stopped,
+   not by 108.
+2. **New recurring rule: the frontend command path (`INV-CMD-PATH`, proposed).** A row of its own, not a
+   scope extension of INV-KEY-ROUTE: INV-KEY-ROUTE is about how a key reaches the engine, this is about
+   how a resolved `Command` reaches the editor once the engine has produced it.
+
+   | Rule (proposed ID) | Today | Evidence | Stopped | Choke point (target) and gate |
+   | --- | --- | --- | --- | --- |
+   | A resolved command runs through one finishing function, which applies the rewrite chain and the side effects every command path needs (special registers, `.` repeat) (`INV-CMD-PATH`) | E | `dispatch_resolved` (`app/session/commands.rs:205`) has one caller; 46 direct `ed.run` calls in 13 `app/session*` files bypass it (not every bypass is a defect). The `"/` register is synced on one path only (`cmdline_ctx.rs:108`); `.` re-implements fold and indent steps (`keys.rs:819-846`) | Not counted (the second study gives evidence, not a count): 0db6be1f (#2176); open #2271 (Ex commands that search leave `"/` stale) | `dispatch_resolved` (or its successor) as the one path; the gate is designed in its slice, beside INV-KEY-ROUTE's intercept scan (5b). Slice 7: #2502 (v0.2.17) |
+
+3. **New recurring rule: one width model (`INV-WIDTH`, proposed).** The display width of text is computed
+   at five or more sites: `cells.rs`, `editor/range.rs::cluster_cells`, `input/display_opts.rs`,
+   `term_grid` (`UnicodeWidthChar`), and the stale public `pos.rs::byte_to_cell` (`:108`, unused in
+   production, documented as the renderer's). #1266 declared one model; #2072, #2083 and #2124 then fixed
+   sites one at a time. INV-CELL's row lists those three under "Not" (width model), so a row of its own:
+
+   | Rule (proposed ID) | Today | Evidence | Stopped | Choke point (target) and gate |
+   | --- | --- | --- | --- | --- |
+   | Every display-width computation uses core's one width model (`INV-WIDTH`) | E | Five or more sites, above | 3: #2072 #2083 #2124 (the second study's reading, one rater) | Core `cells` as the only width function; `byte_to_cell` removed or routed through it. INV-CELL's single `put` (slice 4) consumes it. Gate designed in its slice. Slice 8: #2503 (v0.2.17) |
+
+   For items 2 and 3: each ID enters the registry (docs/invariants/reference-invariants.md), with its
+   marker, in its slice (#2502, #2503).
+
+4. **R7, a brief-side clause.** The brief states the rule and its scope, and a file fence never excludes a
+   site of the rule: the author lists the fenced sites and the lead resolves them. The second study found 9
+   of 17 sampled fix briefs never ask for other sites and 38 of 114 fence files off. The rule is
+   [ai-assisted-development.md § How agent work is run](../../contributing/ai-assisted-development.md#how-agent-work-is-run),
+   harness rule 1.
+5. **Re-evaluation.** The next fix study counts "fixes stopped" with two raters on a shared sample: the two
+   raters of the second study agreed on 2 of 7 shared commits, and its shares are ±10 points at best.
+6. **R6, the order: no change.** INV-CHILD first is supported by the second study (#1823 → #1864 in its
+   random sample).
+
 ## D-record draft
 
-See D-091 in `spec/DECISIONS.md` (open).
+See D-091 in `spec/DECISIONS.md` (decided; amended 2026-12-17).

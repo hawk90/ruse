@@ -38,6 +38,12 @@ python3 tools/ruse.py verify --full                     # what pre-push (lefthoo
 - Fix the rule, not the reproducer: find every site of the rule, name the invariant and enforce it or file
   its enforcement, test where the bug lives, and show a mutant the test kills
   ([docs/contributing/ai-assisted-development.md](docs/contributing/ai-assisted-development.md), #2462).
+- Agent-run work ([§ How agent work is run](docs/contributing/ai-assisted-development.md#how-agent-work-is-run), #2501):
+  briefs state the rule and its scope, and the author lists every site (fenced files included) before editing;
+  a low-rated or untested correctness finding gets a probe before READY, a deferral an issue (current or next
+  milestone) and a PR-body line; at most 2 agents run cargo build/test at once (`CARGO_BUILD_JOBS`,
+  `RUST_TEST_THREADS` ≤ ncpu/2), and each fix round runs the affected suites; each review round is logged in
+  the PR body.
 - One feature per PR. Design-first for anything touching scope or a hard-to-reverse boundary: RFC +
   `D-*` record in `spec/DECISIONS.md`, landing before or with the first implementation PR.
 - A user-visible feature updates `spec/PRD.yaml`, `spec/capabilities.yaml`, and `spec/config-schema.yaml`
