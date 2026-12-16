@@ -2420,5 +2420,15 @@ related:
     v0.2.17).
 - **Rollout:** slice 0a (#2466): the registry's ladder and markers, INV-TEXT-TERMINATED at RFC-0024 §4's scope,
   INV-CHILD, INV-REPAINT and INV-WAKE. The other slices are filed (RFC-0049 § Slices).
+- **Amended 2026-12-17 (#2501, after the blind re-investigation #2492) — the expected benefit, two rows, the
+  brief; the rest is unchanged.** "108 (35%)" above is the first study's class label, not the share the choke
+  points address: the accepted inventory's own total is about 44 fixes stopped (14%; ~44-47 with INV-WIDTH's
+  3 on one rater's reading), and the second study puts all design causes at 20-30% (moderate confidence).
+  Two recurring rules are proposed, with slices in v0.2.17: the frontend command path (`INV-CMD-PATH`: 46
+  direct `ed.run` calls beside `dispatch_resolved`; #2176, #2271; slice 7, #2502) and one width model
+  (`INV-WIDTH`: #2072, #2083, #2124; slice 8, #2503). Process: the brief states the rule and its scope, and
+  a file fence never excludes a site of the rule (the author lists fenced sites; the lead resolves them).
+  Re-evaluate also when the next fix study counts "fixes stopped" with two raters on a shared sample. The
+  order is unchanged. RFC-0049 § Amendments.
 - Refs: D-022, D-041, D-065, D-076, D-077, D-079, D-080, D-081, D-089, #891, #983, #1045, #1927, #2204, #2288,
-  #2415, #2446, #2462, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.
+  #2415, #2446, #2462, #2492, #2501, #2502, #2503, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.
