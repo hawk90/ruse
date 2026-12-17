@@ -45,6 +45,9 @@ pub struct LspClient {
     degraded: bool,
     /// The server's messages: the reader thread's scheduler lane (RFC-0038 B4), bounded by frame bytes.
     rx: LaneRx<Value>,
+    /// How many messages [`LspClient::take_one`] took off the lane: the arrival index of the next one
+    /// (#2432).
+    taken: u64,
     reader: Option<JoinHandle<()>>,
     /// Set by the reader thread when it ends (EOF on the server's stdout, or a framing error, which it
     /// marks as malformed, #2367), before it wakes the loop: every message the server wrote is in the lane
@@ -206,6 +209,7 @@ impl LspClient {
             writer,
             degraded: false,
             rx,
+            taken: 0,
             reader: Some(reader),
             reader_end,
             next_id: 1,
@@ -641,6 +645,8 @@ impl LspClient {
         let Some(mut msg) = self.rx.try_recv() else {
             return false;
         };
+        let arrival = self.taken;
+        self.taken += 1;
         match classify(&mut msg, self.init_id) {
             // A server→client REQUEST: reply with a null result so the server proceeds (we advertise no
             // dynamic capabilities / config).
@@ -656,7 +662,10 @@ impl LspClient {
             }
             // A `workspace/applyEdit` server→client request: surfaced so the coordinator applies the
             // edit and replies `{applied}` (we do NOT auto-reply — the reply must follow the apply).
-            Incoming::ApplyEdit(id, params) => out.apply_edits.push((Opaque(id), Opaque(params))),
+            // It carries its arrival index, which ties it to the commands sent before it came (#2432).
+            Incoming::ApplyEdit(id, params) => {
+                out.apply_edits.push((Opaque(id), Opaque(params), arrival));
+            }
             Incoming::Diagnostics => out.diagnostics.extend(Published::take(&mut msg)),
             Incoming::Response(id, result) => out.responses.push((id, Opaque(result))),
             Incoming::ErrorResponse(id, error) => out.errors.push((id, RpcError::read(&error))),
@@ -671,6 +680,14 @@ impl LspClient {
             Incoming::Other => {}
         }
         true
+    }
+
+    /// How many messages the server's reader has put in the ingest lane so far (#2432). Read just before a
+    /// request is sent, it bounds what can answer it: a message whose arrival index (`Polled::apply_edits`)
+    /// is below it was read off the server's stdout before the request was queued, so the server wrote it
+    /// before it could have read the request.
+    pub fn arrived(&self) -> u64 {
+        self.rx.pushed()
     }
 
     /// The frame bytes queued in the ingest lane, and the bytes queued for the writer (`:checkhealth`).
@@ -843,9 +860,10 @@ pub struct Polled {
     /// `(request id, error)` for each error reply to one of our requests, so the caller retires the
     /// request it answers.
     pub errors: Vec<(i64, RpcError)>,
-    /// `(request id, applyEdit params)` for each `workspace/applyEdit` the server issued (F-014). The
-    /// coordinator applies the edit then `respond`s `{applied}`.
-    pub apply_edits: Vec<(Opaque, Opaque)>,
+    /// `(request id, applyEdit params, arrival index)` for each `workspace/applyEdit` the server issued
+    /// (F-014): the index is the message's place among everything the server sent this client, from 0
+    /// ([`LspClient::arrived`], #2432). The coordinator applies the edit then `respond`s `{applied}`.
+    pub apply_edits: Vec<(Opaque, Opaque, u64)>,
     /// The error the server answered `initialize` with, if it refused it (#773).
     pub init_error: Option<RpcError>,
 }
@@ -1236,7 +1254,7 @@ impl LspClient {
             {
                 return true;
             }
-            for (edit, _) in std::mem::take(&mut out.apply_edits) {
+            for (edit, ..) in std::mem::take(&mut out.apply_edits) {
                 self.respond(edit, super::protocol::apply_edit_result(Some(STOPPING)));
             }
             out = Polled::default();

@@ -213,6 +213,8 @@ impl LspCoordinator {
             self.cancel_kind(kind, "superseded");
         }
         let client = self.lsp.get_mut(key)?;
+        // Read before the send (#2432): what the server sent up to here cannot answer this request.
+        let arrived = client.arrived();
         // A request the client did not send gets no reply: it is neither pending nor a task (#2248).
         let rid = client.request(method, params)?;
         self.seq += 1;
@@ -229,7 +231,7 @@ impl LspCoordinator {
             },
         );
         if matches!(kind, LspKind::ExecuteCommand) {
-            self.open_solicit(key, rid, seq, deadline);
+            self.open_solicit(key, rid, seq, deadline, arrived);
         }
         self.open_task(key, rid, method, doc, base);
         Some(rid)

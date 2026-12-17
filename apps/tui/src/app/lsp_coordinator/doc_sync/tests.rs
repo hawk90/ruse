@@ -578,7 +578,7 @@ fn a_heal_does_not_make_a_fresh_server_edit_stale() {
     r.edit(a, 3, 4, "start");
     r.pass();
     assert_eq!(r.entry(a).version, 2);
-    r.c.open_solicit(KEY, 1, 1, None);
+    r.c.open_solicit(KEY, 1, 1, None, 0);
     let sent = r.c.solicits[&(KEY.to_string(), 1)].sent.clone();
     r.ws.document_mut(a).unwrap().mark_saved();
     r.pass();
@@ -1523,7 +1523,7 @@ fn a_shared_uri_is_judged_by_the_buffer_the_server_holds() {
     r.ws.focus_buffer(twin);
     r.pass();
     assert!(r.entry(a).displaced && !r.entry(twin).displaced);
-    r.c.open_solicit(KEY, 1, 1, None);
+    r.c.open_solicit(KEY, 1, 1, None, 0);
     let sent = r.c.solicits[&(KEY.to_string(), 1)].sent.clone();
     let path = crate::lsp::uri_to_path(&r.entry(twin).uri).unwrap();
     assert_eq!(sent, [(path, 2)], "one entry, the holder's version");

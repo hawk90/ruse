@@ -12,6 +12,9 @@ struct Queue<T> {
     bytes: usize,
     /// The receiving half is gone: the sender stops.
     closed: bool,
+    /// How many items were ever queued: the k-th item taken (FIFO, from 0) was the k-th queued, so a
+    /// consumer that counts what it takes knows each item's place in arrival order (#2432).
+    pushed: u64,
     /// Producers waiting for room (a test seam, #2297: a test sees a held producer, not a quiet period).
     #[cfg(test)]
     waiting: usize,
@@ -52,6 +55,7 @@ pub(crate) fn byte_lane<T>(bound: usize, pump: Pump) -> (LaneTx<T>, LaneRx<T>) {
             items: VecDeque::new(),
             bytes: 0,
             closed: false,
+            pushed: 0,
             #[cfg(test)]
             waiting: 0,
         }),
@@ -97,6 +101,7 @@ impl<T> LaneTx<T> {
             }
         }
         q.bytes += bytes;
+        q.pushed += 1;
         q.items.push_back((item, bytes));
         drop(q);
         self.pump.wake();
@@ -127,6 +132,12 @@ impl<T> LaneRx<T> {
         drop(q);
         self.shared.space.notify_one();
         Some(item)
+    }
+
+    /// How many items the producer has queued so far, taken or not (#2432): an item whose arrival index
+    /// is below the count read at some moment was queued before that moment.
+    pub(crate) fn pushed(&self) -> u64 {
+        self.shared.lock().pushed
     }
 
     /// The bytes queued now (`:checkhealth`).

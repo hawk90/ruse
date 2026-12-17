@@ -481,7 +481,11 @@ mod wire {
         );
 
         let polled = crate::lsp::client::Polled {
-            apply_edits: vec![(json!("s1").into(), json!({"edit": {"changes": {}}}).into())],
+            apply_edits: vec![(
+                json!("s1").into(),
+                json!({"edit": {"changes": {}}}).into(),
+                0,
+            )],
             ..Default::default()
         };
         let mut drained = sync_poll::Drained::default();

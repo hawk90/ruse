@@ -1233,9 +1233,16 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   selected code action) has its window open on that server. **The window (#2249)** is per command and
   per client, kept on the coordinator across passes (`LspCoordinator::solicits`): it opens when the command
   is sent and outlives the command's reply, because a server may send the edit after its reply and the
-  ingest budget (8 ms a pass, RFC-0038) may end a pass between the two. An edit answers the oldest open
-  window of its server not yet replied to (servers send a command's edit before its reply), else the
-  oldest replied to without an edit. A window closes after the poll (one message under the scheduler, every
+  ingest budget (8 ms a pass, RFC-0038) may end a pass between the two. An edit is tied to the commands
+  sent before it arrived (#2432): `applyEdit` names no request, so the tie is wire order. Each window
+  records the count of messages the server's reader had queued when the command was sent
+  (`Solicit::after`, `LspClient::arrived`, read before the send), and each edit carries its arrival index
+  (`Polled::apply_edits`); an edit that arrived before a command was sent was written before the server
+  could read it, so it never answers that command. A late edit of command A, still queued when the user
+  runs command B, is judged by A's window and versions, not B's. Among the windows it can answer, an edit
+  answers the oldest of its server not yet replied to (servers send a command's edit before its reply),
+  else the oldest replied to without an edit. An edit that arrives after B was sent, while A's replied
+  window is still open, is attributed by that order: nothing on the wire says which command it answers. A window closes after the poll (one message under the scheduler, every
   queued message under the `RUSE_SCHED=tick` drain-all ingest) in which both its reply (a result) has come
   and an edit has been taken in, in either order; after the poll that took an error reply (`Polled.errors`,
   which retires the request and reports a failed command: a failed command solicits nothing more); when

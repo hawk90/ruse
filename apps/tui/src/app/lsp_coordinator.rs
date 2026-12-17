@@ -1923,7 +1923,7 @@ mod tests {
         ]});
         let mut c = LspCoordinator::new(cwd.clone(), true);
         let polled = crate::lsp::client::Polled {
-            apply_edits: vec![(json!("s1").into(), json!({ "edit": ops.clone() }).into())],
+            apply_edits: vec![(json!("s1").into(), json!({ "edit": ops.clone() }).into(), 0)],
             ..Default::default()
         };
         let mut status = Status::default();
@@ -2089,7 +2089,11 @@ mod tests {
     fn an_edit_answers_the_user_only_while_its_command_is_pending() {
         let ws = Workspace::new(&b"let x = 1;\n"[..]);
         let focus = (ws.focused_buffer(), None);
-        let apply_edit = (json!("s1").into(), json!({"edit": {"changes": {}}}).into());
+        let apply_edit = (
+            json!("s1").into(),
+            json!({"edit": {"changes": {}}}).into(),
+            0,
+        );
         let solicited = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
@@ -2113,7 +2117,7 @@ mod tests {
                     deadline: None,
                 },
             );
-            c.open_solicit("fake", 99, 0, None);
+            c.open_solicit("fake", 99, 0, None, 0);
         };
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
 
@@ -2179,7 +2183,11 @@ mod tests {
         let ws = Workspace::new(&b"let x = 1;\n"[..]);
         let doc = ws.focused_buffer();
         let focus = (doc, None);
-        let apply_edit = (json!("s1").into(), json!({"edit": {"changes": {}}}).into());
+        let apply_edit = (
+            json!("s1").into(),
+            json!({"edit": {"changes": {}}}).into(),
+            0,
+        );
         let ingest = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
@@ -2364,7 +2372,11 @@ mod tests {
         };
         let solicited = |c: &mut LspCoordinator| {
             let polled = crate::lsp::client::Polled {
-                apply_edits: vec![(json!("s").into(), json!({"edit": {"changes": {}}}).into())],
+                apply_edits: vec![(
+                    json!("s").into(),
+                    json!({"edit": {"changes": {}}}).into(),
+                    0,
+                )],
                 ..Default::default()
             };
             poll(c, polled);
@@ -2446,9 +2458,9 @@ mod tests {
         let mut d = doc_sync::LspDoc::opened(&lsp::path_to_uri(&path), 1, rev);
         d.server = key;
         c.lsp_docs.insert(doc, d);
-        c.open_solicit(key, 1, 1, None);
+        c.open_solicit(key, 1, 1, None, 0);
         c.lsp_docs.get_mut(&doc).unwrap().version = 2;
-        c.open_solicit(key, 2, 2, None);
+        c.open_solicit(key, 2, 2, None, 0);
         let poll = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
@@ -2461,7 +2473,11 @@ mod tests {
         };
         poll(&mut c, polled);
         let polled = crate::lsp::client::Polled {
-            apply_edits: vec![(json!("s").into(), json!({"edit": {"changes": {}}}).into())],
+            apply_edits: vec![(
+                json!("s").into(),
+                json!({"edit": {"changes": {}}}).into(),
+                0,
+            )],
             ..Default::default()
         };
         poll(&mut c, polled);
@@ -2496,14 +2512,18 @@ mod tests {
         );
         let key = "rust-analyzer";
         // A window with no pending request and no deadline: only the retire can close it.
-        c.open_solicit(key, 50, 1, None);
+        c.open_solicit(key, 50, 1, None, 0);
         assert!(c.pending.is_empty());
         c.lsp.get_mut(key).unwrap().degrade_for_test();
         let mut status = Status::default();
         pass(&mut c, &mut ws, &mut sched, &mut status);
         assert!(c.solicits.is_empty(), "the retire closed the window");
         let polled = crate::lsp::client::Polled {
-            apply_edits: vec![(json!("s").into(), json!({"edit": {"changes": {}}}).into())],
+            apply_edits: vec![(
+                json!("s").into(),
+                json!({"edit": {"changes": {}}}).into(),
+                0,
+            )],
             ..Default::default()
         };
         let mut drained = sync_poll::Drained::default();
@@ -2533,7 +2553,7 @@ mod tests {
         let mut d = doc_sync::LspDoc::opened(&uri, 1, ws.document(a).unwrap().revision());
         d.server = key;
         c.lsp_docs.insert(a, d);
-        c.open_solicit(key, 1, 1, None);
+        c.open_solicit(key, 1, 1, None, 0);
         let sent = c.solicits[&(key.to_string(), 1)].sent.clone();
         assert_eq!(sent, [(path.clone(), 1)]);
         // The user types after the command; the change is synced as version 2.
@@ -2730,6 +2750,85 @@ mod tests {
         (status, ws.document(doc).unwrap().bytes().to_vec(), read)
     }
 
+    /// #2432: a server edit is judged by the command that solicited it, not by the newest window. Command A
+    /// is replied to and its edit, written right behind the reply, is still queued when the pass ends; the
+    /// user then edits and runs command B. In the next pass A's edit is taken in: it arrived before B was
+    /// sent, so it answers A and carries the version A was sent against, and B's window stays open for its
+    /// own edit.
+    #[cfg(unix)]
+    #[test]
+    fn a_late_edit_answers_its_own_command_not_a_newer_one() {
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        // `initialize` is request 1, command A 2: A's reply, then the edit A caused.
+        let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
+        let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
+        let script = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{reply}' '{edit}'; \
+             exec 3>&1; exec cat >/dev/null",
+            reply.len(),
+            edit.len(),
+        );
+        fake_server(
+            &mut c,
+            &mut sched,
+            &script,
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let key = "rust-analyzer";
+        c.lsp.get_mut(key).unwrap().assume_ready();
+        let path = PathBuf::from("/nonexistent-ruse-exit/a.rs");
+        let command = |c: &mut LspCoordinator| {
+            c.send(
+                key,
+                "workspace/executeCommand",
+                json!({}).into(),
+                LspKind::ExecuteCommand,
+                doc,
+            )
+        };
+        assert_eq!(command(&mut c), Some(2), "A, sent at version 1");
+        // Both frames in the lane (the reader thread's event), none read yet.
+        let both = reply.len() + edit.len();
+        let begun = Instant::now();
+        while c.queued(key).map(|q| q.0) != Some(both) {
+            assert!(begun.elapsed() < HANG_GUARD, "the frames never queued");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut status = Status::default();
+        let none = Files::new();
+        let snap = ws.focused().doc.snapshot();
+        // The pass ends after A's reply: A's window stays open, its edit still queued.
+        let mut pass = c.begin_pass(&ws, &none, &snap, Instant::now(), &mut status, &mut sched);
+        assert_eq!(
+            c.take_one(&ws, key, &mut pass, &mut status),
+            crate::sched::Step::Fed
+        );
+        c.end_pass(&mut ws, &none, &snap, pass, &mut status, &mut sched);
+        assert!(
+            c.pending_server_edits.is_empty(),
+            "the edit is still queued"
+        );
+        // The user's edit reached the server as version 2; then command B.
+        c.lsp_docs.get_mut(&doc).unwrap().version = 2;
+        assert_eq!(command(&mut c), Some(3), "B, sent at version 2");
+        let snap = ws.focused().doc.snapshot();
+        let mut pass = c.begin_pass(&ws, &none, &snap, Instant::now(), &mut status, &mut sched);
+        while c.take_one(&ws, key, &mut pass, &mut status) == crate::sched::Step::Fed {}
+        c.end_pass(&mut ws, &none, &snap, pass, &mut status, &mut sched);
+        let se = c.pending_server_edits.pop().expect("the edit is stashed");
+        assert_eq!(se.sent, Some(vec![(path, 1)]), "A's versions, not B's");
+        let open: Vec<i64> = c.solicits.keys().map(|(_, rid)| *rid).collect();
+        assert_eq!(
+            open,
+            [3],
+            "A answered and closed; B still waits for its edit"
+        );
+    }
+
     /// #2010: the pass expires a command due before it takes the commands that solicit an edit, and the
     /// loop's timer wakes it for the deadline while nothing else would.
     #[test]
@@ -2841,7 +2940,7 @@ mod tests {
         };
         c.pending.insert(("fake".to_string(), rid), pending);
         if matches!(kind, LspKind::ExecuteCommand) {
-            c.open_solicit("fake", rid, seq, deadline);
+            c.open_solicit("fake", rid, seq, deadline, 0);
         }
     }
 
