@@ -62,6 +62,10 @@ const POLL: Duration = Duration::from_millis(2);
 /// group id stay reserved for it until it is reaped, so neither id can then name anyone else's process.
 /// A pid that is no longer ours (already reaped, here or by the kernel) is left alone. The child must lead
 /// its own group.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown; move into child/ (#2470)"
+)]
 pub(crate) fn signal(pid: libc::pid_t, sig: libc::c_int) {
     let held = held(pid);
     #[cfg(test)]
@@ -94,6 +98,10 @@ fn held(pid: libc::pid_t) -> bool {
 
 /// Reap `pid` if it has exited, without blocking. `Ok(None)` while it runs; `Err` when it is not (or no
 /// longer) our child.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: reap's pid functions, the sanctioned teardown; move into child/ (#2470)"
+)]
 fn try_reap(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
     loop {
         let mut status = 0;

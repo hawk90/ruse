@@ -51,6 +51,10 @@ impl AgentClient {
     }
 
     /// [`AgentClient::spawn`] with an explicit per-call deadline (the handshake and every later call).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: remote agent spawn site; moves onto child::Spec (#2471)"
+    )]
     pub fn spawn_with_timeout(
         mut command: Command,
         want: &[&str],
@@ -284,6 +288,10 @@ fn write_loop(mut writer: impl Write, rx: &Receiver<Vec<u8>>) {
 }
 
 impl Drop for AgentClient {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: remote agent teardown (SIGKILL, unbounded wait); bounded escalation in #2474"
+    )]
     fn drop(&mut self) {
         // Best-effort graceful shutdown on a live connection, then ensure the child is gone (closing its
         // pipes, which also ends the reader and writer threads).

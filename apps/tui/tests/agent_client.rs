@@ -2,6 +2,11 @@
 //! subprocess (no SSH) — spawn it, handshake (version + capability negotiation with degradation), and read a
 //! file THROUGH the agent (execution on the agent side, driven by the local client).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: the test starts the agent (`ruse agent`) as its own child"
+)]
+
 mod support;
 
 use ruse_tui::remote::client::AgentClient;

@@ -395,26 +395,38 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 ## Child Processes
 
-- **INV-CHILD** — *(PARTLY ENFORCED — rung E for the environment: each of the six production spawn sites (the
-  `:terminal` fork in `apps/tui/src/pty.rs`, `shell.rs`, the clipboard tools and their `PATH` probe in
-  `clipboard.rs`, language servers in `lsp/client.rs`, the remote agent in `remote/client.rs` through
-  `remote/transport.rs`) names its class to `child_env` (`apps/tui/src/child_env.rs`, #1934). Rung E for the
-  signal reset and the teardown: one function each, called by hand per site (`child_signals::reset_in_child`,
-  or `child_signals::reset` in the PTY fork, `pty.rs:321`; `reap`'s `end`, `wait_or_end`, `end_group` and
+- **INV-CHILD** — *(PARTLY ENFORCED — rung C for "no other code spawns, signals or reaps a child" (#2468):
+  clippy bans `std::process::Command::{new, spawn, output, status}`, `std::process::Child::{kill, wait,
+  try_wait, wait_with_output}`, `CommandExt::pre_exec` and `libc::{fork, vfork, forkpty, execve, execvp,
+  posix_spawn, posix_spawnp, kill, killpg, waitpid, clone}` (`clippy.toml:17-41`; denied at
+  `apps/tui/src/lib.rs:13`, `crates/core/src/lib.rs:21`). Today's sanctioned functions carry
+  `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]`: the spawn sites (`pty.rs:266`,
+  `shell.rs:586`, `clipboard.rs:244` and its `PATH` probe `:489`, `lsp/client.rs:174` with its command from
+  `lsp/mod.rs:37`, `remote/client.rs:58` with its commands from `remote/transport.rs:24`, `:42`), the
+  teardown (`reap.rs:69`, `:105`; the agent's `Drop`, `remote/client.rs:295`), the spawn policy's `pre_exec`
+  (`child_signals.rs:23`, `:53`), and three kinds of signal that reach no child: self-signals
+  (`signals.rs:42`, `:119`, `sched.rs:163`), the own-group stop (`signals.rs:241`) and the journal owner's
+  liveness probe (`persist/journal/owner.rs:121`). Unit tests are exempt at the crate root
+  (`apps/tui/src/lib.rs:21-27`), and ten integration-test and bench files by a file-level `allow`. One canary
+  per banned path (`apps/tui/src/child/canary.rs`) is the planted violation and fails the build when a path
+  stops resolving. Not proven: the `cfg(not(unix))` sites (`clipboard.rs:459`, `:478`, `lsp/client.rs:621`,
+  `:1092`), as no CI job runs clippy on Windows. Rung E for the environment: each of the six production spawn
+  sites names its class to `child_env` (`apps/tui/src/child_env.rs`, #1934). Rung E for the signal reset and
+  the teardown: one function each, called by hand per site (`child_signals::reset_in_child`, or
+  `child_signals::reset` in the PTY fork, `pty.rs:325`; `reap`'s `end`, `wait_or_end`, `end_group` and
   `end_in_background`, `apps/tui/src/reap.rs`). Rung N for the own session or group (each site sets it its own
-  way: `child_signals::new_session` in `shell.rs`, an inline `process_group(0)` in `clipboard.rs:248` and
-  `lsp/process.rs:42`, `login_tty` in the PTY fork,
-  `pty.rs:322`) and for stdio by class (none exists). The clipboard probe
-  (`clipboard.rs`, `has`) has no signal reset, no group and an unbounded `.status()`; the agent has no group
-  of its own, and its `Drop` sends SIGKILL with no SIGTERM, then an unbounded `wait()`; language servers end
-  through their own escalation (`lsp/process.rs`, `end_all`), and `reap::signal` is called by pid outside
-  `reap.rs`. No gate: the clippy ban on spawning, signalling and reaping outside the sanctioned sites is
-  #2468, then `child::Spec` and `ChildHandle` (#2470, #2471, #2472, #2474).)* Every child process the editor
-  starts goes through one spawn policy and one teardown: it starts with every signal at its default action and
-  none blocked, leads its own session or process group, gets its environment and stdio by its class (D-077),
-  and is ended by SIGTERM to its group, then SIGKILL, then a reap bounded by a deadline. No other code spawns,
-  signals or reaps a child. Close-on-exec is not part of this rule: it is set where each fd is created
-  (RFC-0049 § Inventory).
+  way: `child_signals::new_session` in `shell.rs`, an inline `process_group(0)` in `clipboard.rs:252` and
+  `lsp/process.rs:42`, `login_tty` in the PTY fork, `pty.rs:326`) and for stdio by class (none exists). The
+  clipboard probe (`clipboard.rs`, `has`) has no signal reset, no group and an unbounded `.status()`; the agent
+  has no group of its own, and its `Drop` sends SIGKILL with no SIGTERM, then an unbounded `wait()`; language
+  servers end through their own escalation (`lsp/process.rs`, `end_all`), and `reap::signal` is called by pid
+  outside `reap.rs` (`lsp/process.rs:74`), which the ban does not see until `reap`'s pid functions are
+  private to `child/`. Next: `child::Spec` and `ChildHandle` (#2470, #2471, #2472, #2474).)* Every child
+  process the editor starts goes through one spawn policy and one teardown: it starts with every signal at its
+  default action and none blocked, leads its own session or process group, gets its environment and stdio by
+  its class (D-077), and is ended by SIGTERM to its group, then SIGKILL, then a reap bounded by a deadline. No
+  other code spawns, signals or reaps a child. Close-on-exec is not part of this rule: it is set where each fd
+  is created (RFC-0049 § Inventory).
   *Guards:* XPLAT-003, SEC (a child inherits no signal state or terminal it should not).
 
 ## Trust

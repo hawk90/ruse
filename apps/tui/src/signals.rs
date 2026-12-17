@@ -35,6 +35,10 @@ static EXIT: Mutex<()> = Mutex::new(());
 const GRACE: std::time::Duration = std::time::Duration::from_millis(1000);
 
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: self-signal, SIGWINCH to this process only; signals no child"
+)]
 extern "C" fn on_signal(sig: libc::c_int) {
     // Async-signal-safe only: atomics, getpid, kill and write. The first signal wins.
     let _ = PENDING.compare_exchange(0, sig, Ordering::SeqCst, Ordering::SeqCst);
@@ -108,6 +112,10 @@ static STOP_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 static STOP_HANDLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: self-signal, SIGWINCH to this process only; signals no child"
+)]
 extern "C" fn on_stop(_: libc::c_int) {
     // Async-signal-safe only: an atomic, getpid and kill. The SIGWINCH wakes the loop, as in `on_signal`.
     STOP_ASKED.store(true, Ordering::SeqCst);
@@ -223,6 +231,13 @@ pub fn pending() -> Option<i32> {
 /// once, and the servers are continued at once too. The caller has restored the terminal first: raw mode
 /// keeps the terminal from sending the signal itself. While ruse handles SIGTSTP itself (#1793), it goes
 /// back to its default action for the stop and is handled again once continued.
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: own-group stop, `kill(0, SIGTSTP)` of the editor's own group; signals no child"
+    )
+)]
 pub fn stop_process_group() {
     #[cfg(unix)]
     {

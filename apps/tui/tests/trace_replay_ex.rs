@@ -5,6 +5,11 @@
 //! replay `ruse --replay` uses. The replayed document and cursor must equal the live ones. Before RFC-0020
 //! the Ex edits were missing from the trace, so these replays printed the document without them.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: the test runs the `ruse` binary under test as its own child"
+)]
+
 use proptest::prelude::*;
 use ruse_core::Trace;
 use ruse_tui::headless::{Headless, Profile};

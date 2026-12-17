@@ -4,6 +4,10 @@
 //! command `transport::ssh_command` builds is used unchanged; only `PATH` differs. The live smoke against a
 //! real host stays in `agent_ssh.rs` (ignored).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: the test runs its mock ssh as its own child"
+)]
 #![cfg(unix)]
 
 mod support;
