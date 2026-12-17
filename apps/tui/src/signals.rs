@@ -7,9 +7,10 @@
 //! ends. The caller journals every modified buffer (`crate::recover::rescue_on_exit`), the terminal guard
 //! restores the terminal on the way out, and [`reraise`] exits with the conventional killed-by-signal status.
 //!
-//! The watchdog (#897) covers a main thread that does not get back to the loop: after a hang-up crossterm
-//! 0.29 spins forever inside `event::read` on a TTY read that returns EOF / EIO (its read loop only stops
-//! on `WouldBlock`), and a long-running command can hold the loop too. If the exit path has not started
+//! The watchdog (#897) covers a main thread that does not get back to the loop: a long-running command can
+//! hold the loop, and after a hang-up crossterm's read can spin (its mio source, before #2288, spun forever
+//! on a tty read that returns EOF / EIO; the `poll(2)` source ruse uses now returns the EIO as an error and
+//! spins on EOF only until the handler's `SIGWINCH` makes it return a resize). If the exit path has not started
 //! [`GRACE`] after the signal, the watchdog journals every modified buffer itself, restores what it can of
 //! the terminal and re-raises.
 //!

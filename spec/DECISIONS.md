@@ -1511,10 +1511,24 @@ related:
   (a command keeps 120 s). A request past it is cancelled and reported once per unresponsive server;
   completion and resolve silently. The `didChange` debounce was measured and not built. RFC-0038's budget
   table.
+- **Amended 2026-12-18 (#2288, #2415, RFC-0049 slice 3) — the event source behind the wake; the rest is
+  unchanged.** "So no wake is lost" above now also holds for the tty: the loop waits for keys and wakes in
+  crossterm's level-triggered Unix source (the `use-dev-tty` feature: `poll(2)`, on macOS `select(2)` through
+  the `filedescriptor` crate, on the tty and the `SIGWINCH` pipe at every wait) instead of its edge-triggered
+  mio source, which returned `Resize` for a signal reported first in a batch and dropped the tty's readiness,
+  so a typed key, `:q!` included, sat unread until another byte (#2288; #2220 above only narrowed it). The
+  wake is still the self-sent `SIGWINCH`; when it and a key are ready in one wait, the key is read first and
+  the wake at the next wait, which then does not block. That source never polls at a zero timeout, so terminal
+  events go through `apps/tui/src/terminal/events.rs` (a non-blocking check waits 50 µs; `clippy.toml` bans
+  `crossterm::event::{poll, read}` elsewhere), and rule 1's input check (and #2184's paint hold) reads
+  `FIONREAD`, asking crossterm only while a read may have left decoded events. One new transitive crate, `filedescriptor` (with `thiserror`; DEP-CROSSTERM). Proven by
+  `pty_sched.rs` `a_key_ready_with_a_wake_in_one_wait_is_read`, which forces the collision through a
+  debug-build hook (`RUSE_DEBUG_COLLIDE_DIR`) and fails on the mio source. INV-WAKE; scheduler.md
+  § Waking and tty readiness.
 - Refs: [RFC-0038](../docs/rfc/accepted/RFC-0038-central-scheduler.md), D-002, D-018, D-019, D-034, D-039,
   INV-SCHED-1, INV-ASYNC-ORDER, INV-QUERY-SNAPSHOT, SCHED-001, SCHED-002, SCHED-003, MULTI-005, F-011, F-014,
   #968, #1870, #770, #1740, #1805, #1021, #2010, #1012, #1118, #970, #971, #972, #2220, #2237, #2184, #2270,
-  #2205, #2204, #2362.
+  #2205, #2204, #2362, #2288, #2415.
 
 ## D-080 — The query layer for v0: the core snapshot carries the line index, one freshness rule stamps every async result, caches are inventoried; the Query engine waits for a boundary · decided (design)
 - **Context:** #970, #971, #972, #975. query-and-snapshot.md promises a `Query` trait with a six-entry

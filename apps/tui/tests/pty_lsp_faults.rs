@@ -18,7 +18,6 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::{Duration, Instant};
 use support::{wait_until, Editor, Scratch, HANG_GUARD};
 
 const ESC: &str = "\u{1b}";
@@ -66,9 +65,7 @@ fn save(ed: &mut Editor) {
     type_until(ed, ":w\r", "written");
 }
 
-/// Type `:qa!` and wait for the exit (a hang guard), returning its status. A typed key can sit unread until
-/// the next byte arrives (#2288, a lost tty wake with its own test); an Esc every 2 s wakes such a reader
-/// and does nothing once `:qa!` has run, so only an editor blocked behind the server reaches the guard.
+/// Type `:qa!` and wait for the exit (a hang guard), returning its status.
 fn quit(ed: &mut Editor) -> Option<i32> {
     quit_by(ed, ":qa!\r")
 }
@@ -76,16 +73,7 @@ fn quit(ed: &mut Editor) -> Option<i32> {
 /// [`quit`] with the command `cmd`.
 fn quit_by(ed: &mut Editor, cmd: &str) -> Option<i32> {
     ed.send(cmd.as_bytes());
-    let start = Instant::now();
-    loop {
-        if let Some(status) = ed.exit_within(Duration::from_secs(2)) {
-            return Some(status);
-        }
-        if start.elapsed() >= HANG_GUARD {
-            return None;
-        }
-        ed.send(ESC.as_bytes());
-    }
+    ed.exit_within(HANG_GUARD)
 }
 
 /// The pid a shim wrote to `name` (`echo $$` before `exec`, so the server's own pid).

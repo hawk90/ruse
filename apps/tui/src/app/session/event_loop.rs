@@ -5,9 +5,8 @@
 #![deny(clippy::let_underscore_must_use)]
 
 use super::{
-    ct_terminal, event, graphics, highlight, io, persist, render, DocumentId, Event, FrameCtx,
-    HashMap, KeyEvent, KeyEventKind, PaintState, PathBuf, Session, SessionInit, TermGuard,
-    TermInfo,
+    ct_terminal, graphics, highlight, io, persist, render, DocumentId, Event, FrameCtx, HashMap,
+    KeyEvent, KeyEventKind, PaintState, PathBuf, Session, SessionInit, TermGuard, TermInfo,
 };
 use crate::app::repaint::Repaint;
 use crate::ui::render::Shown;
@@ -26,11 +25,7 @@ pub(crate) fn run(
     // Create crossterm's event source now, so its SIGWINCH registration exists before a fatal signal can
     // arrive: the signal handler wakes a blocked read through it (#857). Installed before the recovery
     // prompt, so a signal there also unwinds through the guard (#897).
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "INV-REPAINT: no Repaint; only the event source is wanted, not whether an event is ready"
-    )]
-    let _ = event::poll(std::time::Duration::ZERO);
+    crate::terminal::events::open();
     crate::signals::install();
 
     let Some(opening) = ask_recovery(&mut out, offer, path.as_deref(), &disk, fmt)? else {
@@ -798,13 +793,55 @@ fn wait_event(s: &mut Session, may_block: bool) -> io::Result<Option<Event>> {
     } else {
         wait
     };
-    let ev = match wait {
-        Some(ms) => event::poll(std::time::Duration::from_millis(ms))
-            .and_then(|ready| ready.then(event::read).transpose()),
-        None => event::read().map(Some),
-    };
+    #[cfg(all(unix, debug_assertions))]
+    if wait != Some(0) {
+        debug_collide(s);
+    }
+    let ev = crate::terminal::events::next(wait.map(std::time::Duration::from_millis));
     s.sched.woke();
     ev
+}
+
+/// A debug build's forced collision of a scheduler wake and a typed key in one wait, for the INV-WAKE test
+/// (#2288): when `RUSE_DEBUG_COLLIDE_DIR` is set and the file `arm` exists in it at a blocking wait, the
+/// loop removes `arm`, wakes itself as a pump does ([`crate::sched::Pump::wake`]: it holds the sleep
+/// [`crate::sched::Scheduler::sleep`] just marked, so it signals), raises `SIGWINCH` on this thread too,
+/// writes `woke`, and waits until input is queued on the terminal (a level-triggered `poll(2)` of stdin, at
+/// most 10 s) before it enters the wait. The wake's `kill` may run its handler on another thread, later;
+/// `raise` returns only after the handler ran, so the signal is ready before the test sends the key, and
+/// when the event source next polls both are ready, the signal first. Not compiled into a release build.
+#[cfg(all(unix, debug_assertions))]
+fn debug_collide(s: &Session) {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    let Some(dir) = DIR.get_or_init(|| std::env::var_os("RUSE_DEBUG_COLLIDE_DIR").map(Into::into))
+    else {
+        return;
+    };
+    if std::fs::remove_file(dir.join("arm")).is_err() {
+        return;
+    }
+    s.sched.pump().wake();
+    // SAFETY: `raise` with a valid signal number; crossterm's handler for it is installed (`run`).
+    unsafe {
+        libc::raise(libc::SIGWINCH);
+    }
+    if std::fs::write(dir.join("woke"), b"").is_err() {
+        return;
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut pfd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // A signal can end a wait early (EINTR): wait again for what is left.
+    while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+        let ms = libc::c_int::try_from(left.as_millis()).unwrap_or(libc::c_int::MAX);
+        // SAFETY: `pfd` is one valid, initialised `pollfd`; `poll` reads and writes only it.
+        if unsafe { libc::poll(&mut pfd, 1, ms) } != -1 {
+            return;
+        }
+    }
 }
 
 /// How often the event loop repaints while a macro replay runs (see `run`).
@@ -877,8 +914,8 @@ enum Hold {
 /// show (a new one may need the hit-enter or `-- More --` prompt that the paint decides,
 /// [`crate::ui::message::Pager`], and the next key answers), and it laid out no prompt (a key that keeps
 /// the prompt up changes no message). Ready input is what ends an ingest (rule 1 of RFC-0038's #2237
-/// amendment): the split Alt chord's key half, an event the CTRL-C check read ahead, or `tty` (crossterm's
-/// zero-timeout poll).
+/// amendment): the split Alt chord's key half, an event the CTRL-C check read ahead, or `tty`
+/// (`terminal::events::input_waiting`: unread bytes on the tty, or an event crossterm already decoded).
 fn hold_for(
     s: &Session,
     painted: Option<Painted>,

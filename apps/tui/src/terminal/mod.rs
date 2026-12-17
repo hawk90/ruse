@@ -3,4 +3,5 @@
 //! private detail behind it.
 
 pub(crate) mod capabilities;
+pub(crate) mod events;
 pub(crate) mod guard;

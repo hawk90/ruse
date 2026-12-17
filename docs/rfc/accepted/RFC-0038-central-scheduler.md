@@ -759,6 +759,25 @@ crossterm's poll, and a level-triggered `poll(2)` of ruse's own on the tty and a
 `SIGWINCH` handler chained ahead of crossterm's (a new direct dependency or raw `sigaction` chaining):
 larger than this fix, and RFC-0030 replaces both. The 8 ms budget and one key per pass are unchanged.
 
+### #2288: the event source is level-triggered (2026-12-18)
+
+**Found** as a hang under load (#2070, #2288): typed keys, `:q!` included, sat unread for over 60 s until
+one more byte arrived. **Cause** (confirmed): the collision #2220 narrowed but could not close. crossterm's
+mio source returns `Resize` for the signal token and drops the rest of that poll's batch, and the tty's
+edge-triggered registration (kqueue `EV_CLEAR`, epoll `EPOLLET`) never reports it again. A debug-build hook
+that puts a wake and a key into one wait (`RUSE_DEBUG_COLLIDE_DIR`, `apps/tui/tests/pty_sched.rs`
+`a_key_ready_with_a_wake_in_one_wait_is_read`) failed in each of four runs on the mio source (macOS).
+
+**Rule now.** ruse builds crossterm with `use-dev-tty` on Unix: its other event source, which waits in
+`poll(2)` (macOS: `select(2)`) on the tty and the `SIGWINCH` pipe at every wait, level-triggered. The waker,
+its flag protocol and the self-sent `SIGWINCH` are unchanged; a wake and a key in one wait are both read,
+the key first. The two windows #2220 left are closed by the same change, and so is a real resize's. That
+source never polls at a zero timeout, so terminal events go through `apps/tui/src/terminal/events.rs`
+(clippy bans the crossterm calls elsewhere; a non-blocking check waits 50 µs) and rule 1's input check
+(#2237) reads the tty's `FIONREAD`, asking crossterm only while a read may have left decoded events. #2220's "Not done" weighed ruse's own
+`poll(2)` beside crossterm's; crossterm's own `poll(2)` source needs no handler of ruse's. Options weighed:
+scheduler.md § Waking and tty readiness. D-079 amended.
+
 ### #2237: ready input ends the ingest; the pass after a typed key ingests one step (2026-12-11)
 
 **Found** by D-079's own trigger. The latency harness (#2204) records key-to-paint p99 of 18.0-19.8 ms under a

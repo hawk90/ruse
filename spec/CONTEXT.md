@@ -82,8 +82,9 @@ holds, or it holds only below C; the registry names the rung and the gate.
 - The loop paints every screen change before it blocks, and never blocks while a wake or typed input is
   ready. (INV-REPAINT *partly*: every post-paint step returns a `Repaint` each caller matches, #2469; the layout
   before the gather's ingest is laid out again, without blocking, when the ingest changes one of the inputs
-  `LayoutInputs` names, and nothing makes a new input join them; INV-WAKE
-  *partly*: the wake flags are race-tested, tty readiness is not, #2288)
+  `LayoutInputs` names, and nothing makes a new input join them; INV-WAKE: the wake flags are race-tested,
+  and the wake and the tty share one level-triggered event source, crossterm's `use-dev-tty`, reached only
+  through `terminal::events` (clippy gate), with a forced-collision test, #2288)
 - Every child process goes through one spawn policy (signals reset, own group, environment and stdio by class)
   and one bounded teardown. (INV-CHILD *partly*: the environment, the signal reset and `reap` are entries
   each site calls; the group and stdio by class have none; the gate is #2468)
@@ -182,7 +183,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - LSP resource operations (create, rename, delete) apply only for an edit answering a user command: the whole edit is checked first (trusted roots strictly, the protected set, option semantics, open buffers) and declined whole on any failure, then applied in order with a per-change re-check and no-follow syscalls, stopping at the first I/O failure; renamed buffers keep document, undo and journal; modified buffers are never deleted or overwritten; a delete or overwrite asks; each kind is advertised by its slice. (D-090)
   Shipped: 1 (parse and plan; every resource operation still declined, #2365). Slices not yet shipped: 2 create, 3 rename, 4 delete (#2449); 5 remote with F-017.
 - Reference invariants are enforced at one choke point each: a type, or one entry proven the only path by a per-site gate (clippy `disallowed-methods` by default, `#[expect(reason = "INV-…")]` exemptions, one canary per banned path; a source scan only where clippy cannot express the rule); a correctness gate is not a count gate; a fix whose root cause is an invariant enforces it or files the enforcement in the same milestone, and its brief states the rule and its scope with no file fence excluding a site (amended #2501: the expected benefit is ~44 fixes stopped (14%) in the accepted inventory). (D-091)
-  Shipped: 0a, the registry ladder, markers and INV-CHILD/REPAINT/WAKE (#2466); 0b tools (#2467); 1a the INV-CHILD gate (#2468); 2 repaint (#2469). Slices not yet shipped: 3 the wake #2288 in v0.2.16; 1b-1f, 0c, 0d and 4-8 later (7 #2502, 8 #2503).
+  Shipped: 0a, the registry ladder, markers and INV-CHILD/REPAINT/WAKE (#2466); 0b tools (#2467); 1a the INV-CHILD gate (#2468); 2 repaint (#2469); 3 the wake (#2288). Slices not yet shipped: 1b-1f, 0c, 0d and 4-8 later (7 #2502, 8 #2503).
 - Document ≠ View ownership; positions are anchor-based; one positions-history model. (D-003, D-023, D-027)
 - Command IDs are stable, namespaced contracts; Stable API needs 2 independent users. (D-006, D-010)
 - Parity levels are graded and weighted; the Emacs census baseline is its scope list. (D-007, D-044)
