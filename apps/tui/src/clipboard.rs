@@ -505,9 +505,9 @@ mod tests {
             return;
         }
         let tool: Tool = ("perl", &["-e", DISPOSITIONS_PL]);
-        let out =
-            with_usr2_ignored_and_usr1_blocked(|| read_bounded(tool, Duration::from_secs(5), 4096))
-                .expect("perl runs");
+        // perl exits by itself, so a hang guard, not a deadline load can outlast, bounds it (#2297).
+        let out = with_usr2_ignored_and_usr1_blocked(|| read_bounded(tool, HANG_GUARD, 4096))
+            .expect("perl runs");
         let report = String::from_utf8_lossy(&out);
         assert!(!ignored_in(&report).contains(&"USR2"), "{report}");
         assert!(report.contains("blk=[]"), "{report}");
@@ -645,17 +645,20 @@ mod tests {
         ended_at_the_timeout(start.elapsed(), timeout);
     }
 
+    /// The bound is a hang guard, not the product's 1 s `READ_TIMEOUT`, which load can outlast: these
+    /// check the bytes and the exit status, and a timeout also yields `None`, so under the short bound a
+    /// slow `false` would pass whatever the status did (#2297). The `..._is_bounded` tests check the timeout.
     #[cfg(unix)]
     #[test]
     fn a_prompt_reader_returns_its_bytes() {
-        let got = read_bounded(("printf", &["hello"]), READ_TIMEOUT, MAX_READ);
+        let got = read_bounded(("printf", &["hello"]), HANG_GUARD, MAX_READ);
         assert_eq!(got.as_deref(), Some(&b"hello"[..]));
     }
 
     #[cfg(unix)]
     #[test]
     fn a_failing_reader_yields_none() {
-        assert_eq!(read_bounded(("false", &[]), READ_TIMEOUT, MAX_READ), None);
+        assert_eq!(read_bounded(("false", &[]), HANG_GUARD, MAX_READ), None);
     }
 
     #[cfg(unix)]
@@ -716,17 +719,17 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_read_past_the_cap_yields_none() {
-        // `yes` never ends by itself, so only the cap can end the read before this timeout. It is far above
-        // the cap's normal end under any load, yet finite: a broken cap buffers `yes` until it, and the
-        // hang guard (60 s) could hold many GB.
-        const CAP_TIMEOUT: Duration = Duration::from_secs(10);
+        // The tool writes twice the cap, then holds stdout open past the hang guard, so only the cap can
+        // end the read before it: a broken cap waits out the guard (buffering just those bytes) and fails
+        // here, while load cannot stretch a cap-ended read that far (#2297).
         let start = Instant::now();
-        assert_eq!(read_bounded(("yes", &[]), CAP_TIMEOUT, 1000), None);
+        let tool: Tool = ("sh", &["-c", "printf '%2000s' ''; sleep 300"]);
+        assert_eq!(read_bounded(tool, HANG_GUARD, 1000), None);
         assert!(
-            start.elapsed() < CAP_TIMEOUT,
+            start.elapsed() < HANG_GUARD,
             "the cap, not the clock, ended it"
         );
-        let got = read_bounded(("printf", &["abc"]), READ_TIMEOUT, 3);
+        let got = read_bounded(("printf", &["abc"]), HANG_GUARD, 3);
         assert_eq!(got.as_deref(), Some(&b"abc"[..]));
     }
 
@@ -738,42 +741,49 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ruse-clip-1735-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let pidfile = dir.join("pid");
-        let script = format!("sleep 30 & echo $! > '{}'; printf x", pidfile.display());
+        // The grandchild sleeps past the hang guard, so only the group's end can make it go in time.
+        let script = format!("sleep 300 & echo $! > '{}'; printf x", pidfile.display());
         // A `Tool` holds `'static` args; leaking one test string is fine.
         let script: &'static str = Box::leak(script.into_boxed_str());
         let args: &'static [&'static str] = Box::leak(vec!["-c", script].into_boxed_slice());
-        // On a loaded machine the bound can end the shell before it forks the job, leaving no grandchild
-        // to check (#2283): retry with a longer bound until the shell got that far.
+        // On a loaded machine the bound can end the shell before it forks the job (or writes its pid),
+        // leaving no grandchild to check (#2283): retry with a longer bound until the shell got that far,
+        // for at most the hang guard in all (#2297).
+        let tries = Instant::now();
         let mut bound = Duration::from_millis(200);
         let pid: libc::pid_t = loop {
             let start = Instant::now();
             let got = read_bounded(("sh", args), bound, MAX_READ);
+            let took = start.elapsed();
             assert_eq!(got, None);
+            // A read that waited for the grandchild's EOF would take its whole 300 s sleep.
             assert!(
-                start.elapsed() < bound + Duration::from_secs(2),
-                "took {:?} for a {bound:?} bound",
-                start.elapsed()
+                took < bound + HANG_GUARD,
+                "took {took:?} for a {bound:?} bound"
             );
-            if let Ok(pid) = std::fs::read_to_string(&pidfile) {
-                break pid.trim().parse().unwrap();
+            let written = std::fs::read_to_string(&pidfile).ok();
+            if let Some(pid) = written.and_then(|p| p.trim().parse().ok()) {
+                break pid;
             }
             assert!(
-                bound < Duration::from_secs(10),
+                tries.elapsed() < HANG_GUARD,
                 "the shell never forked its job"
             );
             bound *= 4;
         };
-        let until = Instant::now() + Duration::from_secs(2);
+        // Killed, the grandchild is reaped by its new parent (init), not by us: wait for that, bounded.
+        let until = Instant::now() + HANG_GUARD;
         // SAFETY: signal 0 only probes whether `pid` exists.
         while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
         // SAFETY: as above.
-        assert_ne!(
-            unsafe { libc::kill(pid, 0) },
-            0,
-            "the grandchild outlived the read"
-        );
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        if alive {
+            // SAFETY: `pid` is the test's own grandchild; do not leak it past a failure.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
         let _ = std::fs::remove_dir_all(&dir);
+        assert!(!alive, "the grandchild outlived the read");
     }
 }

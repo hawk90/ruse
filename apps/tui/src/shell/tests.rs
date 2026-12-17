@@ -392,8 +392,9 @@ fn filter_streams_input_larger_than_the_pipe_buffers() {
     std::thread::spawn(move || {
         let _ = tx.send(filter(&SH, "cat", sent.as_bytes()).map_err(|e| e.to_string()));
     });
+    // A deadlock never ends, so the bound is the hang guard, not a deadline load can outlast (#2297).
     let out = rx
-        .recv_timeout(std::time::Duration::from_secs(10))
+        .recv_timeout(HANG_GUARD)
         .expect("`cat` filter of 1 MiB deadlocked")
         .expect("cat runs");
     assert_eq!(out.text.len(), input.len());

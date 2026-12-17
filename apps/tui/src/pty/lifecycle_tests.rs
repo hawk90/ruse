@@ -23,8 +23,10 @@ use super::{finish_reaping, inject_fault, FaultPoint, Pty, UnixPty, HANGUP};
 
 /// Set (to the probe's name) in the isolated child test process that runs one counting probe.
 const PROBE_ENV: &str = "RUSE_PTY_LEAK_PROBE";
-/// Generous upper bound for anything that should happen promptly, so a loaded CI runner cannot flake.
-const PATIENCE: Duration = Duration::from_secs(10);
+/// A liveness bound: how long a wait for something that must happen goes on before the test calls it hung.
+/// Generous enough that no load reaches it, so a failure means "never", not "slow"; a wait that succeeds
+/// returns at once (#2297). The LSP lifecycle probes share it through [`settles_to`].
+const HANG_GUARD: Duration = Duration::from_secs(60);
 
 /// Run `probe` (a test fn in this module) alone in a fresh copy of this test binary and require it passed.
 fn run_isolated(probe: &str) {
@@ -107,9 +109,9 @@ pub(crate) fn thread_count() -> Option<usize> {
     None
 }
 
-/// Poll `read` until it returns `want` or [`PATIENCE`] passes; the last value read.
+/// Poll `read` until it returns `want` or [`HANG_GUARD`] passes; the last value read.
 pub(crate) fn settles_to<T: PartialEq + Copy>(want: T, read: impl Fn() -> T) -> T {
-    let deadline = Instant::now() + PATIENCE;
+    let deadline = Instant::now() + HANG_GUARD;
     loop {
         let got = read();
         if got == want || Instant::now() >= deadline {
@@ -135,9 +137,9 @@ pub(crate) fn gone(pid: libc::pid_t) -> bool {
     r == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
-/// Read `rx` until the output contains `needle` or [`PATIENCE`] passes; whether it was seen.
+/// Read `rx` until the output contains `needle` or [`HANG_GUARD`] passes; whether it was seen.
 fn saw(rx: &Receiver<Vec<u8>>, needle: &str) -> bool {
-    let deadline = Instant::now() + PATIENCE;
+    let deadline = Instant::now() + HANG_GUARD;
     let mut out = Vec::new();
     while Instant::now() < deadline {
         match rx.recv_timeout(Duration::from_millis(50)) {
@@ -154,10 +156,10 @@ fn saw(rx: &Receiver<Vec<u8>>, needle: &str) -> bool {
     false
 }
 
-/// Drain `rx` until the reader thread hangs up (it drops its sender as it ends) or [`PATIENCE`] passes;
+/// Drain `rx` until the reader thread hangs up (it drops its sender as it ends) or [`HANG_GUARD`] passes;
 /// whether it hung up.
 fn disconnects(rx: &Receiver<Vec<u8>>) -> bool {
-    let deadline = Instant::now() + PATIENCE;
+    let deadline = Instant::now() + HANG_GUARD;
     while Instant::now() < deadline {
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
@@ -600,9 +602,13 @@ fn resize_reaches_the_child() {
 /// input buffer filled, and with it the event loop. Now each write returns at once: the bytes queue up to
 /// [`super::WRITE_QUEUE`], and past that the write is refused with `WouldBlock`. The child is in raw mode,
 /// so the kernel throttles the master instead of discarding input as a canonical-mode line can.
+///
+/// #2297: no write is timed on the wall clock: the `WouldBlock` refusal shows the bytes queued, and a write
+/// that blocked would hold the writing thread past the hang guard (the child sleeps past it, so it cannot
+/// unblock the write by exiting).
 #[test]
 fn a_child_that_never_reads_does_not_block_writes() {
-    let script = "stty raw -echo; echo READY; sleep 100";
+    let script = "stty raw -echo; echo READY; sleep 300";
     let Ok((pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", script], 24, 80) else {
         return; // no PTY available (sandbox)
     };
@@ -612,32 +618,24 @@ fn a_child_that_never_reads_does_not_block_writes() {
     std::thread::spawn(move || {
         let mut pty = pty;
         let chunk = [b'x'; 1024];
-        let mut slowest = std::time::Duration::ZERO;
         let mut refused = None;
         for i in 0..(16 * 1024) {
-            let t = std::time::Instant::now();
-            let r = pty.write(&chunk);
-            slowest = slowest.max(t.elapsed());
-            if let Err(e) = r {
+            if let Err(e) = pty.write(&chunk) {
                 refused = Some((i, e.kind()));
                 break;
             }
         }
-        let _ = done_tx.send((slowest, refused));
+        let _ = done_tx.send(refused);
         drop(pty); // a full queue and a child that never reads must not hold Drop up either
     });
-    let (slowest, refused) = done_rx
-        .recv_timeout(std::time::Duration::from_secs(10))
+    let refused = done_rx
+        .recv_timeout(HANG_GUARD)
         .expect("a write to a child that never reads blocked");
     let (at, kind) = refused.expect("16 MiB went to a child that never reads");
     assert_eq!(
         kind,
         std::io::ErrorKind::WouldBlock,
         "refused after {at} KiB"
-    );
-    assert!(
-        slowest < std::time::Duration::from_millis(100),
-        "a write took {slowest:?}"
     );
 }
 
@@ -651,7 +649,8 @@ fn queued_writes_reach_a_child_that_reads_later() {
     assert!(saw(&rx, "READY"), "child did not start");
     let payload: Vec<u8> = (0..200_000u32).map(|i| b'a' + (i % 26) as u8).collect();
     let mut sent = 0;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    // The child reads everything in the end, so the drain is bounded by the hang guard only (#2297).
+    let deadline = std::time::Instant::now() + HANG_GUARD;
     while sent < payload.len() && std::time::Instant::now() < deadline {
         let end = (sent + 1000).min(payload.len());
         match pty.write(&payload[sent..end]) {
@@ -715,10 +714,27 @@ fn exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe() {
         took >= term_grace - Duration::from_millis(50),
         "SIGKILLed after {took:?}, before the SIGTERM grace ran out"
     );
-    // The old schedule waited out the hangup grace first: 4 s. Leave a loaded runner some slack.
+    // #2297: the cut is judged by when the reaper sent SIGTERM, from its trace, not by how long the whole
+    // quit took (which load stretches at every step): uncut, SIGTERM comes no sooner than the hangup grace
+    // after `Drop`. The reap is waited for by its event, bounded by the hang guard.
+    let (end, events) = crate::reap::trace::wait_end(pid, start, HANG_GUARD);
+    assert!(end.is_some(), "the child was never reaped: {events:?}");
+    let term = events
+        .iter()
+        .find_map(|&(at, e)| {
+            matches!(
+                e,
+                crate::reap::trace::Event::Signal {
+                    sig: libc::SIGTERM,
+                    sent: true
+                }
+            )
+            .then_some(at)
+        })
+        .unwrap_or_else(|| panic!("no SIGTERM was sent: {events:?}"));
     assert!(
-        took < term_grace + Duration::from_millis(900),
-        "the quit waited {took:?}"
+        term < HANGUP[0].grace,
+        "SIGTERM came {term:?} after Drop: the hangup grace was not cut ({events:?})"
     );
     assert!(gone(pid), "the child outlived finish_reaping");
 }
