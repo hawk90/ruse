@@ -1858,12 +1858,17 @@ mod tests {
             assert!(Instant::now() < until, "the lane never filled");
             std::thread::sleep(Duration::from_millis(10));
         }
+        // Held is an event (#2297): the reader waits on the full lane, so nothing more can be queued and
+        // the server is held back for as long as the loop takes nothing.
+        let until = Instant::now() + HANG_GUARD;
+        while c.rx.waiting() != 1 {
+            assert!(
+                Instant::now() < until,
+                "the reader was never held at the bound"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let full = c.queued().0;
-        // Only a chance for a broken bound to show: nothing here waits for an event, so a slow reader makes
-        // the two checks below pass without proving anything, never fail. They hold by the bound itself
-        // (64 frames are far past it plus the pipe's buffer), and the drain below proves nothing was lost
-        // (#2297).
-        std::thread::sleep(Duration::from_millis(300));
         assert_eq!(c.queued().0, full, "the lane grew past its bound");
         assert!(
             full <= BOUND,
