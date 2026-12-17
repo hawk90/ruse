@@ -617,17 +617,23 @@ fn a_key_ready_with_a_wake_in_one_wait_is_read() {
     let file = dir.file("a.txt", b"\n");
     let hook = format!("RUSE_DEBUG_COLLIDE_DIR={}", dir.path("").display());
     let mut ed = Editor::start_env(&dir, &[&file], &[&hook]);
+    // The hook is armed one key ahead: `arm` exists before the key that ends the current pass is sent, so
+    // it fires at the blocking wait right after that pass, not at a later one some timer happens to end.
+    let woke = dir.path("woke");
+    dir.file("arm", b"");
     ed.keys_then_wait_for("i", "INSERT");
     let shown = |ed: &Editor, typed: &str| ed.rows().iter().any(|row| row.contains(typed));
+    let keys: Vec<char> = "abcdefghijklmnopqrst".chars().collect();
     let mut typed = String::new();
-    for c in "abcdefghijklmnopqrst".chars() {
-        dir.file("arm", b"");
-        let woke = dir.path("woke");
+    for (k, &c) in keys.iter().enumerate() {
         assert!(
             support::wait_until(support::HANG_GUARD, || woke.exists()),
             "the loop never reached a blocking wait with the hook armed"
         );
         std::fs::remove_file(&woke).expect("remove woke");
+        if k + 1 < keys.len() {
+            dir.file("arm", b"");
+        }
         ed.send(c.to_string().as_bytes());
         typed.push(c);
         if !support::wait_until(support::HANG_GUARD, || shown(&ed, &typed)) {
