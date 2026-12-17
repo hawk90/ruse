@@ -81,14 +81,22 @@ fn interrupt_then_wq(ed: &mut Editor) -> Option<Duration> {
 const BUSY: Duration = Duration::from_millis(100);
 
 /// Wait until the editor has spent [`BUSY`] of CPU since now, bounded by [`support::HANG_GUARD`], and
-/// return true. Where the platform gives no CPU reading, return false at once: nothing then shows the work
-/// runs, and a fixed wait would only guess it (#2297), so the caller skips the test.
+/// return true. Only on a platform that gives no CPU reading at all does it return false at once: nothing
+/// then shows the work runs, and a fixed wait would only guess it (#2297), so the caller skips the test.
+/// An editor that exited (a crash on the command) fails here, never skips.
 #[must_use]
 fn wait_until_busy(ed: &mut Editor) -> bool {
-    let Some(base) = ed.cpu_now() else {
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
         return false;
+    }
+    let Some(base) = ed.cpu_now() else {
+        panic!(
+            "no CPU reading: the editor exited on the command ({:?})",
+            ed.try_status()
+        );
     };
     let busy = support::wait_until(support::HANG_GUARD, || {
+        assert!(ed.is_running(), "the editor exited on the command");
         ed.cpu_now()
             .is_some_and(|now| now.saturating_sub(base) >= BUSY)
     });
