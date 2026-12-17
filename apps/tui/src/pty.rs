@@ -438,8 +438,20 @@ impl Drop for UnixPty {
         // 3. Hang up the child's process group (`login_tty` made the child a session leader, so its pgid is
         //    its pid) and hand it to the reaper, which sends the group SIGTERM and then SIGKILL as each grace
         //    runs out, and reaps it (#1774, #1788). `trap '' HUP` does not survive this.
-        crate::reap::end_in_background(self.child_pid, HANGUP);
+        #[cfg(test)]
+        let escalation = TEST_HANGUP.with(std::cell::Cell::get).unwrap_or(HANGUP);
+        #[cfg(not(test))]
+        let escalation = HANGUP;
+        crate::reap::end_in_background(self.child_pid, escalation);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The escalation a PTY dropped on this thread is ended by, in place of [`HANGUP`]: a test seam
+    /// (#2297), so a probe can give the hangup a grace no load outlasts and cut it once `Drop` returned.
+    static TEST_HANGUP: std::cell::Cell<Option<&'static crate::reap::Escalation>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// At exit, how long a child hung up by [`HANGUP`]'s first step still gets before `SIGTERM` (#1910): just
@@ -713,6 +725,9 @@ fn spawn_reader(
     pump: Pump,
 ) -> io::Result<JoinHandle<()>> {
     fault(FaultPoint::SpawnReader)?;
+    // A new child: drop what an earlier child with the same pid left in the probe.
+    #[cfg(test)]
+    reader_probe::reset(pid);
     std::thread::Builder::new()
         .name("pty-reader".into())
         .spawn(move || {
@@ -899,6 +914,14 @@ mod reader_probe {
             }
         };
         f(&mut all[i]);
+    }
+
+    /// Forget the reader of an earlier child that had `pid` (a reused pid starts from nothing).
+    pub(super) fn reset(pid: libc::pid_t) {
+        READERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|e| e.0 != pid);
     }
 
     /// The reader of `pid`'s PTY read `n` bytes.
@@ -1299,28 +1322,97 @@ mod tests {
         t.gone("");
     }
 
-    /// #1775: closing a terminal whose child ignores SIGHUP returns at once; the hangup grace and the
-    /// SIGKILL run on the reaper thread, which still kills and reaps the child once the grace runs out.
+    /// Set (to the probe's name) in the isolated copy of the test binary that runs one probe of this module.
+    const PROBE_ENV: &str = "RUSE_PTY_DROP_PROBE";
+
+    /// Outer half of [`drop_returns_at_once_and_the_reaper_kills_a_child_that_ignores_sighup_probe`].
     #[test]
     fn drop_returns_at_once_and_the_reaper_kills_a_child_that_ignores_sighup() {
-        let Some(t) = drop_after_ready("trap '' HUP; echo READY; sleep 300") else {
+        if std::env::var_os(PROBE_ENV).is_some() {
+            return; // this copy runs only its probe
+        }
+        lifecycle_tests::run_probe(
+            "pty::tests",
+            PROBE_ENV,
+            "drop_returns_at_once_and_the_reaper_kills_a_child_that_ignores_sighup_probe",
+        );
+    }
+
+    /// #1775: closing a terminal whose child ignores SIGHUP returns at once; the hangup grace and the
+    /// SIGKILL run on the reaper thread, which still ends and reaps the child.
+    ///
+    /// #2297: the PTY is dropped with a [`HANG_GUARD`]-long hangup grace ([`TEST_HANGUP`]), so a `Drop` that
+    /// waited out the grace takes at least that long, whatever the load, and one that hands the child off
+    /// returns long before. Only once `Drop` returned is the grace cut ([`crate::reap::hurry_background`]),
+    /// and the reaper's SIGTERM comes no sooner than the cut's floor after it. The cut is process-wide, so
+    /// this runs alone in a fresh copy of the test binary.
+    #[test]
+    fn drop_returns_at_once_and_the_reaper_kills_a_child_that_ignores_sighup_probe() {
+        if !std::env::var(PROBE_ENV).is_ok_and(|v| {
+            v == "drop_returns_at_once_and_the_reaper_kills_a_child_that_ignores_sighup_probe"
+        }) {
+            return;
+        }
+        const PATIENT_HANGUP: &crate::reap::Escalation = &[
+            crate::reap::Step {
+                signal: libc::SIGHUP,
+                grace: HANG_GUARD,
+            },
+            crate::reap::Step {
+                signal: libc::SIGTERM,
+                grace: Duration::from_secs(2),
+            },
+            crate::reap::Step {
+                signal: libc::SIGKILL,
+                grace: Duration::from_secs(2),
+            },
+        ];
+        // An inherited ignored SIGCHLD would make Linux reap the child by itself (#1905).
+        crate::signals::reset_child_reaping();
+        let Ok((pty, rx)) = UnixPty::spawn_detached(
+            &["/bin/sh", "-c", "trap '' HUP; echo READY; sleep 300"],
+            24,
+            80,
+        ) else {
             return; // no PTY available (sandbox)
         };
-        let gone = t.gone("");
-        // #2297: judged by the order of events, not by a wall-clock latency: `Drop` returned before the
-        // reaper ended the child, which it does no sooner than the hangup grace after `Drop`, so `Drop`
-        // did not wait out the grace. (The window is that grace, 2 s, not a hang guard: see #2297.)
+        assert!(wait_for(&rx, "READY", HANG_GUARD), "child never got ready");
+        let pid = pty.child_pid;
+        TEST_HANGUP.with(|t| t.set(Some(PATIENT_HANGUP)));
+        let start = Instant::now();
+        drop(pty);
+        let took = start.elapsed();
+        TEST_HANGUP.with(|t| t.set(None));
         assert!(
-            t.took < gone,
-            "Drop blocked for {:?}, past the child's end at {gone:?}\n{}",
-            t.took,
-            t.trace
+            took < HANG_GUARD,
+            "Drop took {took:?}: it waited out the hangup grace"
         );
-        // It ignored SIGHUP, so only the SIGTERM after the hangup grace ended it.
+        let floor = Duration::from_millis(100);
+        let hurried = start.elapsed();
+        crate::reap::hurry_background(libc::SIGHUP, floor);
+        let (end, events) = crate::reap::trace::wait_end(pid, start, REAP_CEILING);
+        let trace = format!("Drop took {took:?}, hurried at {hurried:?}; events: {events:?}");
         assert!(
-            gone >= HANGUP[0].grace - Duration::from_millis(50),
-            "the child went after {gone:?}, before the hangup grace"
+            matches!(end, Some((_, crate::reap::trace::Event::Reaped(_)))),
+            "the reaper never reaped the child: {trace}"
         );
+        let term = events.iter().find_map(|(at, e)| {
+            matches!(
+                e,
+                crate::reap::trace::Event::Signal {
+                    sig: libc::SIGTERM,
+                    sent: true,
+                    ..
+                }
+            )
+            .then_some(*at)
+        });
+        let term = term.unwrap_or_else(|| panic!("no SIGTERM was sent: {trace}"));
+        assert!(
+            term >= hurried + floor,
+            "the SIGTERM came before the cut grace ran out: {trace}"
+        );
+        drop(rx);
     }
 
     /// #1788: as in nvim, a closed terminal's child that ignores SIGHUP gets SIGTERM after the hangup grace,
