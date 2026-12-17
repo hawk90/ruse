@@ -56,13 +56,13 @@ fn emacs_auto_save_default_off_keeps_no_journal() {
     ed.wait_for_row("f.txt");
     ed.keys("X");
     ed.wait_for_row("f.txt [+]");
-    // Past the 4 s idle sync a journaled buffer would have its journal.
-    std::thread::sleep(std::time::Duration::from_millis(4500));
-    ed.keys("\x02");
-    ed.settle();
-    assert!(!dir.journals().path_for(&file).exists());
+    // A journaled buffer is synced by the first pass at least the idle interval after its change was taken
+    // in (before the paint just seen). The sleep is that lower bound; the pass is the one that paints the
+    // exit question, so the check below comes after it, not after a quiet period (#2297).
+    std::thread::sleep(ruse_tui::persist::journal::IDLE);
     ed.keys("\x18\x03n");
     ed.wait_for_row("exit anyway?");
+    assert!(!dir.journals().path_for(&file).exists());
     ed.keys("yes\r");
     assert_eq!(ed.exit_status(), 0);
 }

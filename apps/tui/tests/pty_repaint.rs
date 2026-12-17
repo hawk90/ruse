@@ -6,10 +6,10 @@
 //! apply what was left for after render (a server's edit, the references picker). Unless the loop runs
 //! another pass on the `Repaint` it returns, that change waits for the next key or timer (#2446).
 //!
-//! The bound is [`wake_paint_bound`], as in `pty_sched.rs`. In a debug build [`NO_IDLE_CHECK`] moves the
-//! only idle timer away, so without the repaint nothing paints at all and the bound is only a hang guard. A
-//! release build ignores that variable and runs its idle disk check 4 s after the last key, which paints
-//! too: there the bound, 3.5 s, is the assertion.
+//! [`NO_IDLE_CHECK`] moves the only idle timer away, so without the repaint nothing paints at all and the
+//! bound is only a hang guard. A release build ignores that variable and runs its idle disk check 4 s after
+//! the last key, which paints too; a wall-clock race against that timer is no proof (#2297), so these tests
+//! run in debug builds only.
 
 #![cfg(unix)]
 
@@ -17,20 +17,7 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::{Duration, Instant};
 use support::{wait_until, Editor, Scratch, HANG_GUARD};
-
-/// How long a change made after the paint may take to reach the screen. In a debug build [`NO_IDLE_CHECK`]
-/// removes the idle check, so nothing but the repaint can paint and the bound is only a hang guard. A
-/// release build ignores that variable and runs the disk check 4 s after the last key: there the bound is
-/// the assertion, a paint before that timer.
-fn wake_paint_bound() -> Duration {
-    if cfg!(debug_assertions) {
-        HANG_GUARD
-    } else {
-        Duration::from_millis(3500)
-    }
-}
 
 /// Moves the idle disk check (debug builds only, #2289) past [`HANG_GUARD`], so only the repaint can paint
 /// what the post-render changed.
@@ -76,18 +63,19 @@ fn start(text: &str, args: &str) -> (Scratch, Editor) {
 /// declined after the paint of the pass that took it in; the status saying so is painted by the next pass
 /// at once.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the idle-check override (RUSE_DEBUG_DISK_IDLE_MS) exists only in debug builds"
+)]
 fn a_server_edit_declined_after_the_paint_is_painted_without_a_key() {
     let (dir, mut ed) = start("fn main() {}\n", "--push-edit-on go");
     let mark = ed.mark();
-    let sent = Instant::now();
     dir.file("go", b"");
     ed.wait_for_after_within(
         mark,
         "declined a server edit: no command you ran is pending",
-        wake_paint_bound(),
+        HANG_GUARD,
     );
-    let took = sent.elapsed();
-    assert!(took < wake_paint_bound(), "painted after {took:?}");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -98,14 +86,15 @@ fn a_server_edit_declined_after_the_paint_is_painted_without_a_key() {
 /// review saw the mutant that drops the step's `Now` pass 2 runs of 4. The gate is the unit test
 /// `a_picker_opened_after_the_paint_asks_for_another_pass` (`app/session.rs`).
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the idle-check override (RUSE_DEBUG_DISK_IDLE_MS) exists only in debug builds"
+)]
 fn the_references_picker_is_painted_without_another_key() {
     let (_dir, mut ed) = start("fn foo() {}\n    foo();\n", "");
     let mark = ed.mark();
-    let sent = Instant::now();
     ed.send(b":references\r");
-    ed.wait_for_after_within(mark, "a.rs:2:5: foo();", wake_paint_bound());
-    let took = sent.elapsed();
-    assert!(took < wake_paint_bound(), "painted after {took:?}");
+    ed.wait_for_after_within(mark, "a.rs:2:5: foo();", HANG_GUARD);
     ed.send(b"\x1b");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
@@ -115,14 +104,15 @@ fn the_references_picker_is_painted_without_another_key() {
 /// after that ingest, so the pass the reply wakes paints the panel, with no further key (the panel was read
 /// before the ingest and waited for the next key or timer).
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the idle-check override (RUSE_DEBUG_DISK_IDLE_MS) exists only in debug builds"
+)]
 fn a_hover_is_painted_by_the_pass_that_takes_it_in() {
     let (_dir, mut ed) = start("fn foo() {}\n", "");
     let mark = ed.mark();
-    let sent = Instant::now();
     ed.send(b"K");
-    ed.wait_for_after_within(mark, "HOVERMARK", wake_paint_bound());
-    let took = sent.elapsed();
-    assert!(took < wake_paint_bound(), "painted after {took:?}");
+    ed.wait_for_after_within(mark, "HOVERMARK", HANG_GUARD);
     ed.send(b"\x1b");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
@@ -133,21 +123,19 @@ fn a_hover_is_painted_by_the_pass_that_takes_it_in() {
 /// not counted, and the `E` sign waited for the next key. The ingest reports the stale layout, and the next
 /// pass paints the sign. Under the hover panel the status line is hidden, so the sign is what shows.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the idle-check override (RUSE_DEBUG_DISK_IDLE_MS) exists only in debug builds"
+)]
 fn a_sign_column_the_ingest_brings_is_painted_without_a_key() {
     let (_dir, mut ed) = start("fn foo() {}\n", "--diagnose");
     let mark = ed.mark();
-    let sent = Instant::now();
     ed.send(b"K");
-    ed.wait_for_after_within(mark, "HOVERMARK", wake_paint_bound());
-    let signed = wait_until(wake_paint_bound(), || {
+    ed.wait_for_after_within(mark, "HOVERMARK", HANG_GUARD);
+    let signed = wait_until(HANG_GUARD, || {
         ed.rows().iter().any(|r| r.starts_with("E fn foo() {}"))
     });
-    let took = sent.elapsed();
-    assert!(
-        signed && took < wake_paint_bound(),
-        "no sign after {took:?}:\n{}",
-        ed.rows().join("\n")
-    );
+    assert!(signed, "no sign:\n{}", ed.rows().join("\n"));
     ed.send(b"\x1b");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
@@ -156,28 +144,33 @@ fn a_sign_column_the_ingest_brings_is_painted_without_a_key() {
 /// Output that reaches a terminal in Terminal-Normal is taken into its lines before the layout
 /// (`refresh_terminal_lines`), but the output arrives in the gather's ingest, after it. The ingest reports
 /// the shown terminal whose grid changed, and the next pass takes the output in and paints it, with no key.
+/// The output waits for a file the test creates once Terminal-Normal shows, so it arrives there by order,
+/// not because a `sleep 2` outlasted the mode switch (#2297).
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the idle-check override (RUSE_DEBUG_DISK_IDLE_MS) exists only in debug builds"
+)]
 fn terminal_normal_output_is_painted_without_a_key() {
     let dir = Scratch::new();
     let mut ed = Editor::start_env(&dir, &[], &[NO_IDLE_CHECK]);
     ed.keys_then_wait_for(":terminal\r", "$");
     // The typed line echoes `ruse_$((6*7))`; only the shell's output reads `ruse_42`. CTRL-\ CTRL-N right
-    // behind it: Terminal-Normal, its lines taken from the grid while the sleep runs.
-    ed.send(b"sleep 2; echo ruse_$((6*7))\r\x1c\x0e");
+    // behind it: Terminal-Normal, its lines taken from the grid while the shell waits for `go`.
+    ed.send(b"until [ -e go ]; do sleep 0.05; done; echo ruse_$((6*7))\r\x1c\x0e");
     let typed = wait_until(HANG_GUARD, || {
         ed.rows().iter().any(|r| r.contains("echo ruse_$((6*7))"))
     });
     assert!(typed, "the line was not typed:\n{}", ed.rows().join("\n"));
-    let sent = Instant::now();
-    let shown = wait_until(wake_paint_bound(), || {
+    let normal = wait_until(HANG_GUARD, || {
+        ed.rows().iter().any(|r| r.starts_with("T-NORMAL  "))
+    });
+    assert!(normal, "no Terminal-Normal:\n{}", ed.rows().join("\n"));
+    dir.file("go", b"");
+    let shown = wait_until(HANG_GUARD, || {
         ed.rows().iter().any(|r| r.contains("ruse_42"))
     });
-    let took = sent.elapsed();
-    assert!(
-        shown && took < wake_paint_bound(),
-        "not painted after {took:?}:\n{}",
-        ed.rows().join("\n")
-    );
+    assert!(shown, "not painted:\n{}", ed.rows().join("\n"));
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }

@@ -618,8 +618,9 @@ impl Editor {
     }
 
     /// After the child exited: wait (bounded) for the reader thread to reach the end of the stream, so
-    /// everything the child wrote is in `output`.
-    fn drain_after_exit(&mut self) {
+    /// everything the child wrote is in `output`. Use this, not [`Editor::settle`], before reading the
+    /// last bytes of an exited child: a quiet period does not show the reader has them (#2297).
+    pub fn drain_after_exit(&mut self) {
         let start = Instant::now();
         while start.elapsed() < HANG_GUARD && self.reader.as_ref().is_some_and(|r| !r.is_finished())
         {

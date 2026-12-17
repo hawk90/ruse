@@ -42,7 +42,18 @@ fn a_server_that_stops_reading_does_not_block_editing_or_quit() {
     ed.keys("ihello\u{1b}");
     ed.keys("oworld\u{1b}");
     ed.keys("xu");
-    assert!(ed.is_running());
+    // Every key is handled and the session still runs: the reply to a later `:set ts?` shows (an ordered
+    // event, not a quiet period; #2297). The Esc poke is the one the quit below uses (#2288).
+    ed.keys(":set ts?\r");
+    let start = Instant::now();
+    let replied = |ed: &Editor| ed.rows().iter().any(|r| r.contains("tabstop="));
+    while !wait_until(Duration::from_secs(2), || replied(&ed)) {
+        assert!(
+            ed.is_running() && start.elapsed() < HANG_GUARD,
+            "the keys are handled while the server stops reading"
+        );
+        ed.send(b"\x1b");
+    }
     ed.keys(":q!\r");
     // A writer blocked on the full pipe would hang the editor for good, so a hang guard is the check. How
     // fast it gets there is not this test's contract: under load each key's full 2 MiB didChange (#1020)

@@ -9,7 +9,7 @@
 mod support;
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use support::{Editor, Scratch};
 
@@ -109,13 +109,22 @@ fn the_idle_timer_notices_a_change() {
 }
 
 /// A focus gain looks again (nvim's `:checktime` on FocusGained, #1220): ruse asks the terminal for focus
-/// reports (mode 1004) on entry and turns them off on exit. A key every 200 ms keeps the idle timer from
-/// running, so only the focus report can find the change.
+/// reports (mode 1004) on entry and turns them off on exit. The idle check is moved past the hang guard
+/// (`RUSE_DEBUG_DISK_IDLE_MS`, debug builds only), so only the focus report can find the change. A key
+/// every 200 ms used to hold that timer off, which a test thread stalled for 4 s could not (#2297).
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the idle-check override (RUSE_DEBUG_DISK_IDLE_MS) exists only in debug builds"
+)]
 fn a_focus_gain_notices_a_change() {
     let dir = Scratch::new();
     let file = dir.file("f.txt", b"one\n");
-    let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
+    let mut ed = Editor::start_env(
+        &dir,
+        &[Path::new("f.txt")],
+        &["RUSE_DEBUG_DISK_IDLE_MS=600000"],
+    );
     // W11 is what nvim says without 'autoread' (#619).
     ed.keys(":set noar\r");
     ed.sync();
@@ -127,15 +136,10 @@ fn a_focus_gain_notices_a_change() {
     std::fs::write(&file, b"two, longer\n").unwrap();
     ed.send(b"\x1b[I");
     let start = Instant::now();
-    while !ed.rows().iter().any(|r| r.contains(W11)) {
-        assert!(
-            start.elapsed() < support::HANG_GUARD,
-            "{}",
-            ed.report("no W11 after a focus gain", start)
-        );
-        std::thread::sleep(Duration::from_millis(200));
-        ed.send(b"0");
-    }
+    let warned = support::wait_until(support::HANG_GUARD, || {
+        ed.rows().iter().any(|r| r.contains(W11))
+    });
+    assert!(warned, "{}", ed.report("no W11 after a focus gain", start));
     // W11 fits the message row; `:` works whatever is shown.
     ed.keys(":q\r");
     assert_eq!(ed.exit_status(), 0);

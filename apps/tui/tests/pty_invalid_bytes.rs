@@ -9,6 +9,13 @@ use std::path::Path;
 
 use support::{Editor, Scratch};
 
+/// Wait (bounded by [`support::HANG_GUARD`]) until the terminal's cursor is at `want`: `keys` returns
+/// once the output has been quiet a moment, which does not show the redraw has come (#2297).
+fn cursor_at(ed: &mut Editor, want: (u16, u16)) {
+    support::wait_until(support::HANG_GUARD, || ed.cursor() == want);
+    assert_eq!(ed.cursor(), want);
+}
+
 #[test]
 fn an_invalid_byte_shows_as_hex_and_the_cursor_counts_its_four_cells() {
     let dir = Scratch::new();
@@ -19,19 +26,19 @@ fn an_invalid_byte_shows_as_hex_and_the_cursor_counts_its_four_cells() {
     // A stray continuation byte and a cut 3-byte char: each byte is its own `<xx>`.
     assert_eq!(rows[1], "x<80><ea><b0>yz");
     // On the invalid byte the cursor shows on its first cell; after it, on the next char's.
-    assert_eq!(ed.cursor(), (0, 0));
+    cursor_at(&mut ed, (0, 0));
     ed.keys("l");
-    assert_eq!(ed.cursor(), (0, 4));
+    cursor_at(&mut ed, (0, 4));
     ed.keys("$");
-    assert_eq!(ed.cursor(), (0, 6));
+    cursor_at(&mut ed, (0, 6));
     // `b` is at virtual column 5; below it, cells 5-8 are `<ea>`, and below that `f`.
     ed.keys("0llj");
-    assert_eq!(ed.cursor(), (1, 5));
+    cursor_at(&mut ed, (1, 5));
     ed.keys("j");
-    assert_eq!(ed.cursor(), (2, 5));
+    cursor_at(&mut ed, (2, 5));
     // `10|` on the second line lands on `<b0>` (cells 9-12).
     ed.keys("k10|");
-    assert_eq!(ed.cursor(), (1, 9));
+    cursor_at(&mut ed, (1, 9));
     ed.keys(":q!\r");
     assert_eq!(ed.exit_status(), 0);
 }
