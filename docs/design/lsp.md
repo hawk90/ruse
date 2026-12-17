@@ -1012,8 +1012,13 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   ruse does not: a typed burst already goes as one pass, #2184, a deviation recorded in
   [parity/neovim.md](../parity/neovim.md)). Until the reply replaces it, the menu shows the old items the
   new prefix keeps (#2459, as nvim v0.13.0's pum narrows while the re-request is in flight); a key that
-  leaves none hides the menu with the request still in flight (a `<Backspace>` shows them again, the
-  reply opens it, a key that is not a live filter ends it), as nvim hides its pum until the reply.
+  leaves none hides the menu with the request still in flight (a `<Backspace>` shows them again and the
+  reply opens it), as nvim hides its pum until the reply. On the hidden menu, a plain keyword char or
+  `<Backspace>` live-filters it; every other key closes it and goes on as typed. That matches nvim for
+  `<CR>`, `<Esc>`, `<Down>`/`<Up>`, `<C-y>` and keyword chars, but not for `<C-n>`/`<C-p>` (a no-op in
+  nvim, `i_CTRL-N` in ruse), `<C-e>` (nvim ends completion inserting nothing; ruse inserts the char
+  below), or `<Tab>`, space, `.`, `<C-h>` and `<C-w>` (nvim re-requests and shows the pum again); a
+  deviation recorded in [parity/neovim.md](../parity/neovim.md), to align in #2522.
   A response is taken (`take_completion`) only when it is the LATEST request (`completion_req` id), the
   buffer is still at the revision it was requested at (D-080 `Exact`) and the buffer it was requested for
   (`completion_doc`) is focused and in Insert mode; leaving Insert (`<Esc>` before the reply) or focusing
