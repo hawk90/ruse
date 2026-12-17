@@ -861,14 +861,14 @@ fn parity_generated_corpus_report() {
                 break;
             };
             let (once_tx, once_rx) = mpsc::channel();
+            // A panic drops the sender unsent, so the receiver sees the channel disconnect.
             std::thread::spawn(move || {
-                let got = std::panic::catch_unwind(|| fixture_diffs(&fx));
-                let _ = once_tx.send(got);
+                let _ = once_tx.send(fixture_diffs(&fx));
             });
             let diffs = match once_rx.recv_timeout(Duration::from_secs(10)) {
-                Ok(Ok(diffs)) => json!(diffs),
-                Ok(Err(_)) => json!(["panic"]),
-                Err(_) => json!(["timeout"]),
+                Ok(diffs) => json!(diffs),
+                Err(mpsc::RecvTimeoutError::Disconnected) => json!(["panic"]),
+                Err(mpsc::RecvTimeoutError::Timeout) => json!(["timeout"]),
             };
             let _ = tx.send((i, diffs));
         }));
