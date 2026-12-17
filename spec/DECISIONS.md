@@ -1518,7 +1518,8 @@ related:
   mio source, which returned `Resize` for a signal reported first in a batch and dropped the tty's readiness,
   so a typed key, `:q!` included, sat unread until another byte (#2288; #2220 above only narrowed it). The
   wake is still the self-sent `SIGWINCH`; when it and a key are ready in one wait, the key is read first and
-  the wake at the next wait, which then does not block. That source never polls at a zero timeout, so terminal
+  the wake at the next wait, which then does not block. Not covered: a lone partial escape sequence (`ESC [`,
+  `ESC O`) still blocks crossterm's read of the tty until the next byte, wakes included (#2525). That source never polls at a zero timeout, so terminal
   events go through `apps/tui/src/terminal/events.rs` (a non-blocking check waits 50 µs; `clippy.toml` bans
   `crossterm::event::{poll, read}` elsewhere), and rule 1's input check (and #2184's paint hold) reads
   `FIONREAD`, asking crossterm only while a read may have left decoded events. One new transitive crate, `filedescriptor` (with `thiserror`; DEP-CROSSTERM). Proven by

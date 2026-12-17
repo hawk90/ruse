@@ -26,6 +26,13 @@ use crossterm::event::{self, Event};
 /// `select(2)` for at most this, Linux rounds a `poll(2)` timeout below 1 ms down to 0 and asks again until
 /// it is spent. Only a thread stalled for longer than this inside crossterm skips the look; the caller then
 /// sees "nothing ready" once and finds the input at its next check or wait, which is level-triggered.
+///
+/// On Linux `filedescriptor` passes `poll(2)` the timeout in whole milliseconds, rounded down, so a NOW check
+/// that finds nothing busy-polls for the whole 50 µs (about one syscall a microsecond); macOS's `select(2)`
+/// sleeps it instead. How often one runs: the CTRL-C check, once per `ruse_core::interrupt::POLL_INTERVAL`
+/// (20 ms) of a long command (≤ 0.25 %); the loop's non-blocking read, at most once per pass that does not
+/// block (a flood's pass ingests 8 ms, so ≤ ~0.6 %); [`input_waiting`], at most once per event read (the
+/// empty answer clears its mark). An idle loop blocks and runs none.
 pub(crate) const NOW: Duration = Duration::from_micros(50);
 
 /// Create crossterm's event source, so its `SIGWINCH` handler exists before the scheduler or a fatal-signal

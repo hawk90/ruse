@@ -397,7 +397,9 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   wake and a key into one wait through a debug-build hook (`RUSE_DEBUG_COLLIDE_DIR`,
   `app/session/event_loop.rs:814`) and fails on the mio source; `a_key_right_behind_a_sigwinch_is_read`
   (`:567`) does it with real signals under load. No static check sees the Cargo feature; the test is the gate
-  RFC-0049 R3 chose for this rule (slice 3, #2288). Off Unix there is no waker (tick mode).)* The event loop
+  RFC-0049 R3 chose for this rule (slice 3, #2288). Off Unix there is no waker (tick mode). Not held: crossterm
+  reads the tty fd blocking, so a lone partial escape sequence (`ESC [`, `ESC O`) blocks its `read` until the
+  next byte, and a wake meanwhile waits for it (#2525).)* The event loop
   never blocks while there is work it must take: a wake from background work and the readiness of user input
   are each either seen before the loop waits or end its wait, and neither hides the other.
   *Guards:* SCHED-002 (user input outranks background work), INV-SCHED-1.

@@ -771,7 +771,9 @@ that puts a wake and a key into one wait (`RUSE_DEBUG_COLLIDE_DIR`, `apps/tui/te
 **Rule now.** ruse builds crossterm with `use-dev-tty` on Unix: its other event source, which waits in
 `poll(2)` (macOS: `select(2)`) on the tty and the `SIGWINCH` pipe at every wait, level-triggered. The waker,
 its flag protocol and the self-sent `SIGWINCH` are unchanged; a wake and a key in one wait are both read,
-the key first. The two windows #2220 left are closed by the same change, and so is a real resize's. That
+the key first. Not covered: crossterm reads the tty fd blocking, so a lone partial escape sequence (`ESC [`,
+`ESC O`) holds its `read` until the next byte, and a wake meanwhile is served only then (#2525, older than
+#2288). The two windows #2220 left are closed by the same change, and so is a real resize's. That
 source never polls at a zero timeout, so terminal events go through `apps/tui/src/terminal/events.rs`
 (clippy bans the crossterm calls elsewhere; a non-blocking check waits 50 µs) and rule 1's input check
 (#2237) reads the tty's `FIONREAD`, asking crossterm only while a read may have left decoded events. #2220's "Not done" weighed ruse's own
