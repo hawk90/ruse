@@ -81,6 +81,20 @@ const _: () = {
         <Command as std::os::unix::process::CommandExt>::pre_exec::<fn() -> std::io::Result<()>>;
 };
 
+#[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: canary for `std::os::unix::process::CommandExt::before_exec`"
+)]
+#[allow(
+    deprecated,
+    reason = "the canary names the deprecated alias of `pre_exec` on purpose"
+)]
+const _: () = {
+    let _ =
+        <Command as std::os::unix::process::CommandExt>::before_exec::<fn() -> std::io::Result<()>>;
+};
+
 /// The libc paths. Like the ones above, each canary names the function item and no pointer type: the
 /// signatures differ between platforms (`forkpty` on macOS and Linux, for one).
 #[cfg(unix)]
@@ -148,8 +162,71 @@ mod libc_paths {
     const _: () = {
         let _ = libc::waitpid;
     };
-    // `vfork` and `clone` resolve on Linux only (`clippy.toml` marks both `allow-invalid`), so their
-    // canaries are Linux-only too.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::system`"
+    )]
+    const _: () = {
+        let _ = libc::system;
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::popen`"
+    )]
+    const _: () = {
+        let _ = libc::popen;
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::execv`"
+    )]
+    const _: () = {
+        let _ = libc::execv;
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::execl`"
+    )]
+    const _: () = {
+        let _ = libc::execl;
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::execle`"
+    )]
+    const _: () = {
+        let _ = libc::execle;
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::execlp`"
+    )]
+    const _: () = {
+        let _ = libc::execlp;
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::wait`"
+    )]
+    const _: () = {
+        let _ = libc::wait;
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::waitid`"
+    )]
+    const _: () = {
+        let _ = libc::waitid;
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::wait4`"
+    )]
+    const _: () = {
+        let _ = libc::wait4;
+    };
+    // `vfork`, `clone`, `execvpe`, `fexecve` and `sigqueue` resolve on Linux only (`clippy.toml` marks them
+    // `allow-invalid`), so their canaries are Linux-only too.
     #[cfg(target_os = "linux")]
     #[expect(
         clippy::disallowed_methods,
@@ -165,5 +242,29 @@ mod libc_paths {
     )]
     const _: () = {
         let _ = libc::clone;
+    };
+    #[cfg(target_os = "linux")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::execvpe`"
+    )]
+    const _: () = {
+        let _ = libc::execvpe;
+    };
+    #[cfg(target_os = "linux")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::fexecve`"
+    )]
+    const _: () = {
+        let _ = libc::fexecve;
+    };
+    #[cfg(target_os = "linux")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::sigqueue`"
+    )]
+    const _: () = {
+        let _ = libc::sigqueue;
     };
 }

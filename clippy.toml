@@ -16,9 +16,11 @@ disallowed-methods = [
     { path = "std::panic::catch_unwind", reason = "swallows panics + hides corruption; use the recovery hook (STAB-6, D-041)" },
     # INV-CHILD (RFC-0049 R3, slice 1a #2468): spawning, signalling and reaping a child. Each sanctioned site
     # carries `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]` on its function; one canary per
-    # path (`apps/tui/src/child/canary.rs`) fails the build if a path stops resolving. `libc::vfork` and
-    # `libc::clone` resolve on Linux only: `allow-invalid` keeps macOS from warning, and their canaries are
-    # cfg'd to Linux, where a path that stops resolving still fails the build.
+    # path (`apps/tui/src/child/canary.rs`) fails the build if a path stops resolving. `libc::vfork`,
+    # `clone`, `execvpe`, `fexecve` and `sigqueue` resolve on Linux only: `allow-invalid` keeps macOS from
+    # warning, and their canaries are cfg'd to Linux, where a path that stops resolving still fails the build.
+    # `CommandExt::exec` is not banned: it replaces this process and makes no child. libc 0.2.191 has no
+    # `wait3`.
     { path = "std::process::Command::new", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "std::process::Command::spawn", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "std::process::Command::output", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
@@ -28,15 +30,28 @@ disallowed-methods = [
     { path = "std::process::Child::try_wait", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "std::process::Child::wait_with_output", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "std::os::unix::process::CommandExt::pre_exec", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "std::os::unix::process::CommandExt::before_exec", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::fork", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
-    { path = "libc::vfork", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::forkpty", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
-    { path = "libc::execve", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
-    { path = "libc::execvp", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::posix_spawn", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::posix_spawnp", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::system", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::popen", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::execve", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::execvp", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::execv", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::execl", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::execle", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::execlp", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::kill", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::killpg", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::waitpid", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::wait", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::waitid", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::wait4", reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::vfork", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::clone", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::execvpe", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::fexecve", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    { path = "libc::sigqueue", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
 ]

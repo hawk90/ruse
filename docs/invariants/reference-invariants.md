@@ -397,15 +397,18 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
 
 - **INV-CHILD** — *(PARTLY ENFORCED — rung C for "no other code spawns, signals or reaps a child" (#2468):
   clippy bans `std::process::Command::{new, spawn, output, status}`, `std::process::Child::{kill, wait,
-  try_wait, wait_with_output}`, `CommandExt::pre_exec` and `libc::{fork, vfork, forkpty, execve, execvp,
-  posix_spawn, posix_spawnp, kill, killpg, waitpid, clone}` (`clippy.toml:17-41`; denied at
-  `apps/tui/src/lib.rs:13`, `crates/core/src/lib.rs:21`). Today's sanctioned functions carry
-  `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]`: the spawn sites (`pty.rs:266`,
-  `shell.rs:586`, `clipboard.rs:244` and its `PATH` probe `:489`, `lsp/client.rs:174` with its command from
-  `lsp/mod.rs:37`, `remote/client.rs:58` with its commands from `remote/transport.rs:24`, `:42`), the
-  teardown (`reap.rs:69`, `:105`; the agent's `Drop`, `remote/client.rs:295`), the spawn policy's `pre_exec`
-  (`child_signals.rs:23`, `:53`), and three kinds of signal that reach no child: self-signals
-  (`signals.rs:42`, `:119`, `sched.rs:163`), the own-group stop (`signals.rs:241`) and the journal owner's
+  try_wait, wait_with_output}`, `CommandExt::{pre_exec, before_exec}` and `libc::{fork, forkpty,
+  posix_spawn, posix_spawnp, system, popen, execve, execvp, execv, execl, execle, execlp, kill, killpg,
+  waitpid, wait, waitid, wait4}`, plus the Linux-only `libc::{vfork, clone, execvpe, fexecve, sigqueue}`
+  (`clippy.toml:17-56`; denied at `apps/tui/src/lib.rs:13`, `crates/core/src/lib.rs:21`).
+  `CommandExt::exec` is not banned: it replaces this process and makes no child. Today's sanctioned
+  functions carry `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]`: the spawn sites
+  (`pty.rs:266`, `shell.rs:586`, `clipboard.rs:244` and its `PATH` probe `:489`, `lsp/client.rs:174` with its
+  command from `lsp/mod.rs:37`, `remote/client.rs:58` with its commands from `remote/transport.rs:24`, `:42`),
+  the teardown (`reap.rs:69`, `:105`, `:166`; the agent's `Drop`, `remote/client.rs:295`), the spawn
+  policy's `pre_exec` (`child_signals.rs:23`, `:53`), self-signals (`signals.rs:42`, `:119`, `sched.rs:163`),
+  the own-group stop (`signals.rs:241`: the editor's own group, which today includes the agent and any
+  in-flight clipboard probe, since neither has a group of its own until #2471) and the journal owner's
   liveness probe (`persist/journal/owner.rs:121`). Unit tests are exempt at the crate root
   (`apps/tui/src/lib.rs:21-27`), and ten integration-test and bench files by a file-level `allow`. One canary
   per banned path (`apps/tui/src/child/canary.rs`) is the planted violation and fails the build when a path

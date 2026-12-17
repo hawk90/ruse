@@ -15,7 +15,9 @@ summary: >
   whose root cause is an unenforced invariant. Records D-091 (decided). Amended 2026-12-17 (#2501, after the
   blind re-investigation #2492): 108 is a class label, and the expected benefit is the inventory's own
   total, ~44 fixes stopped (14%); two recurring rules (the frontend command path, one width model), a
-  brief-side clause in R7 and a two-rater re-evaluation condition are added.
+  brief-side clause in R7 and a two-rater re-evaluation condition are added. Amended 2026-12-18 (#2468):
+  slice 1a errata, and the INV-CHILD ban list extended (`system`, `popen`, the `exec*` and `wait*`
+  families, `before_exec`).
 audience: [maintainers, contributors, llm-agents]
 status: accepted
 related:
@@ -877,6 +879,29 @@ pointers; this section is normative where it differs.
    raters of the second study agreed on 2 of 7 shared commits, and its shares are ±10 points at best.
 6. **R6, the order: no change.** INV-CHILD first is supported by the second study (#1823 → #1864 in its
    random sample).
+
+### #2468: slice 1a errata and the INV-CHILD ban list (2026-12-18)
+
+**Found** while landing slice 1a (#2468) and in its independent review, against the code at `171f14a3` and
+`libc` 0.2.191. Normative where it differs from the text above.
+
+1. **R3, the test allows.** Ten integration-test and bench files take INV-CHILD's file-level allow, not nine:
+   `apps/tui/tests/system_replay.rs` also spawns (it imports `Command as Proc` and runs the binary).
+2. **R3, Linux-only paths.** `libc::vfork` is Linux-only, like `libc::clone` (it does not resolve on macOS).
+   Linux-only entries carry `allow-invalid = true` in `clippy.toml` and a Linux-only canary.
+3. **Changes since review, Round 4.** The move of `child_signals.rs` and `child_env.rs` under `child/` is
+   slice 1b (#2470), as § Slices says, not 1a.
+4. **R3, the INV-CHILD ban list, extended.** The list above left spawn and reap paths open. Added:
+   `CommandExt::before_exec` (the deprecated alias of `pre_exec`); `libc::{system, popen, execv, execl,
+   execle, execlp, wait, waitid, wait4}`; and, Linux-only, `libc::{execvpe, fexecve, sigqueue}`. `reap::peek`
+   (`libc::waitid`) takes an `#[expect]` with `reap`'s other pid functions. `CommandExt::exec` stays unbanned:
+   it replaces the process and makes no child. `libc` 0.2.191 has no `wait3`.
+5. **R3, the own-group stop.** `kill(0, SIGTSTP)` (`signals.rs`) reaches the editor's whole group, which
+   today includes the agent and any in-flight clipboard probe (neither has a group of its own until #2471);
+   it is a sanctioned exemption, but not "signalling no child".
+6. **1a, `lsp/process.rs`'s signalling.** It has no banned call (it goes through `reap::signal`), so it takes
+   no `#[expect]`, which would be unfulfilled; the gap closes when `reap`'s pid functions are private to
+   `child/` (#2471).
 
 ## D-record draft
 
