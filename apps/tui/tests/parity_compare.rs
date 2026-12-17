@@ -829,7 +829,7 @@ fn ratchet_rejects_new_stale_and_unknown_entries() {
 /// Not a gate: run by hand with `--ignored`. A fixture that panics or runs past 10 s is reported as such;
 /// a `setup` that ruse refuses also panics (in `ruse_setup`), so it is reported as `panic` too.
 #[test]
-#[ignore = "a measurement over a generated corpus (#2505), run by hand"]
+#[ignore = "a measurement over a generated corpus (#2505), run by hand until the nightly job (#904)"]
 fn parity_generated_corpus_report() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{mpsc, Arc};
