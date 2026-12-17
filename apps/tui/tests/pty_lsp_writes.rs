@@ -1,6 +1,10 @@
 //! A language server that stops reading its stdin (#1930), through the real binary on a PTY: editing a
 //! file far larger than the pipe buffer and `:q!` still work, and the editor exits promptly.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: `kill(pid, 0)` checks whether the editor's language server is gone"
+)]
 #![cfg(unix)]
 
 mod support;

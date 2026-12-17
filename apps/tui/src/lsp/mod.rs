@@ -72,6 +72,10 @@ use percent_encoding::{percent_decode_str, percent_encode, AsciiSet, NON_ALPHANU
 /// e.g. `.ts` and `.js` share `typescript-language-server`, `.c`/`.cpp`/`.h` share `clangd`. A missing binary
 /// is a silent no-op (`LspClient::spawn` → `None`), so an unavailable server never breaks the editor. This
 /// hard-coded map is the seam a config-driven `language-servers` registry replaces later.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: builds the language server's command for its spawn site; moves onto child::Spec (#2471)"
+)]
 pub fn server_for_ext(ext: &str) -> Option<(&'static str, Command, &'static str)> {
     let (key, bin, args, lang): (_, _, &[&str], _) = match ext {
         "rs" => ("rust-analyzer", "rust-analyzer", &[], "rust"),

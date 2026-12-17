@@ -156,6 +156,10 @@ impl Waker {
 /// Wake the event loop's blocked `event::poll`/`event::read`: a `SIGWINCH` at this process only (a child
 /// learns of a size through `TIOCSWINSZ`, never through ruse's own signal).
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: self-signal, SIGWINCH to this process only; signals no child"
+)]
 fn signal() {
     // SAFETY: getpid and kill have no preconditions; the signal goes to this process alone.
     unsafe {

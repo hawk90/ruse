@@ -167,6 +167,10 @@ impl LspClient {
 
     /// Start the configured `command` as server `server`, its reader on an ingest lane of `bound` bytes
     /// woken through `pump`, and send `initialize` with `roots` (`rootUri`, folders).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: language server spawn site; moves onto child::Spec (#2471)"
+    )]
     fn start(
         mut command: Command,
         server: String,
@@ -607,6 +611,13 @@ impl LspClient {
     /// leader's zombie keeps its group id ours until `Drop` has ended whatever is left of the group. The
     /// status is kept for the coordinator ([`LspClient::end`]), which decides what the user is shown and
     /// writes the `lsp.exited` record (RFC-0046 R5).
+    #[cfg_attr(
+        not(unix),
+        expect(
+            clippy::disallowed_methods,
+            reason = "INV-CHILD: non-Unix server exit check; moves onto ChildHandle (#2471)"
+        )
+    )]
     pub fn check_exit(&mut self, now: Instant) {
         if !self.exited {
             #[cfg(unix)]
@@ -1071,6 +1082,13 @@ pub fn stop_all(clients: impl IntoIterator<Item = LspClient>) {
 ///   queue closes the server's stdin once they are written (#1923), awaited up to `writer::FLUSH_GRACE`
 ///   so the exit grace starts with `exit` in the pipe; a write still blocked then fails when the server is
 ///   killed, which ends the writer thread.
+#[cfg_attr(
+    not(unix),
+    expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: non-Unix server teardown; moves onto ChildHandle (#2471)"
+    )
+)]
 fn stop(clients: &mut [&mut LspClient], grace: Duration) {
     let mut stops: Vec<Stopping> = clients
         .iter_mut()

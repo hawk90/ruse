@@ -4,6 +4,10 @@
 //! `fg`) enters raw mode and the alternate screen again, pushes the same modes and redraws the whole screen.
 //! What the session does before (the `'autowrite'`, the operator dropped) is `tests/suspend.rs`.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: the test stops the editor under test (a job of its harness) with SIGTSTP"
+)]
 #![cfg(unix)]
 
 mod support;

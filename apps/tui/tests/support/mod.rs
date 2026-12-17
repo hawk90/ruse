@@ -4,6 +4,10 @@
 //! Isolation: the child gets an explicit environment with a scratch `HOME` and no inherited `TMUX` or
 //! `COLORTERM`. Safety: every wait is bounded, and `Drop` kills and reaps only this harness's own child.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: the PTY harness forks, signals and reaps the `ruse` binary under test, its own child"
+)]
 #![cfg(unix)]
 #![allow(dead_code)] // Each test binary uses a subset.
 

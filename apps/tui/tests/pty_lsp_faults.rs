@@ -8,6 +8,10 @@
 //! The tests write with [`Editor::send`] and synchronize on screen text, not on quiet output, as
 //! `pty_lsp_completion.rs` does.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: `kill(pid, 0)` checks whether the editor's language server is gone"
+)]
 #![cfg(unix)]
 
 mod support;

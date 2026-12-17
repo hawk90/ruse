@@ -4,6 +4,10 @@
 //! on the original file. The replay must print exactly the bytes the session wrote, and exit 0. A session
 //! the trace cannot follow (`:e!`, commands in another buffer) must refuse the save and write no trace.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: the test runs the `ruse` binary under test as its own child"
+)]
 #![cfg(unix)]
 
 mod support;

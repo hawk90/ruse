@@ -13,6 +13,13 @@
 use std::process::Command;
 
 /// Make `command`'s child start with default signal dispositions and an empty signal mask. A no-op off unix.
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: the spawn policy's signal reset (`pre_exec`); moves into child/ (#2470)"
+    )
+)]
 pub(crate) fn reset_in_child(command: &mut Command) {
     #[cfg(unix)]
     {
@@ -36,6 +43,13 @@ pub(crate) fn reset_in_child(command: &mut Command) {
 /// SIGTTIN. A new session is a new process group too, led by the child, so its pid names the group for
 /// `killpg` as with `process_group(0)` (do not combine the two: `setsid` fails in a group leader). A
 /// no-op off unix.
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: the spawn policy's own session (`pre_exec`, `setsid`); moves into child/ (#2470)"
+    )
+)]
 pub(crate) fn new_session(command: &mut Command) {
     #[cfg(unix)]
     {

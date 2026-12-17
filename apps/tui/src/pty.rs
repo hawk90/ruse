@@ -259,6 +259,10 @@ impl UnixPty {
     /// PTY sized `rows × cols`, returning the handle and the receiver its reader thread streams output
     /// chunks into. The channel disconnects (reader thread ends) once the child has closed the tty (EOF)
     /// and exited. The reader and writer threads run on `pump` (`crate::sched`, RFC-0038).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: the `:terminal` fork and exec; moves into child::pty (#2471)"
+    )]
     pub fn spawn(
         argv: &[&str],
         rows: u16,

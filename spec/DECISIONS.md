@@ -2430,5 +2430,10 @@ related:
   a file fence never excludes a site of the rule (the author lists fenced sites; the lead resolves them).
   Re-evaluate also when the next fix study counts "fixes stopped" with two raters on a shared sample. The
   order is unchanged. RFC-0049 § Amendments.
+- **Amended 2026-12-18 (#2468, slice 1a) — the INV-CHILD ban list and errata.** The ban adds
+  `CommandExt::before_exec` and `libc::{system, popen, execv, execl, execle, execlp, wait, waitid, wait4}`,
+  plus Linux-only `libc::{execvpe, fexecve, sigqueue, daemon}` and macOS-only `libc::execvP` (`vfork` is
+  Linux-only too); `CommandExt::exec` is not banned (no child). Eleven test files take the allow, not nine.
+  RFC-0049 § Amendments.
 - Refs: D-022, D-041, D-065, D-076, D-077, D-079, D-080, D-081, D-089, #891, #983, #1045, #1927, #2204, #2288,
-  #2415, #2446, #2462, #2492, #2501, #2502, #2503, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.
+  #2415, #2446, #2462, #2468, #2492, #2501, #2502, #2503, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.
