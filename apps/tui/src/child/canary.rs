@@ -232,6 +232,10 @@ mod libc_paths {
         clippy::disallowed_methods,
         reason = "INV-CHILD: canary for `libc::vfork`"
     )]
+    #[allow(
+        deprecated,
+        reason = "libc deprecates `vfork` (rust-lang/libc#1596); the canary names it on purpose"
+    )]
     const _: () = {
         let _ = libc::vfork;
     };
