@@ -844,9 +844,12 @@ is E471, another subcommand `E5800: Invalid :lsp subcommand: <sub>` (#2344). A s
 nvim. Each name that fails gives its own error, and they show as the rows of one message (RFC-0041
 `ErrorReport`), as nvim echoes one per name (`supervisor/command.rs`).
 
-- **`restart`.** Untrusted, the untrusted notice. A name with no state this session, or a disabled one, is
+- **`restart`.** A name with no state this session, or a disabled one, is
   `E5806: No active clients matching name: <key>`; no name and no state for the focused buffer's kind,
-  `E5805: No clients attached to current buffer`. Unlike nvim, a recovering, stopped or failed kind is
+  `E5805: No clients attached to current buffer`. Untrusted, no server runs, which is nvim's case of no
+  client: the untrusted notice says why, then E5805 or E5806 for each name, as the rows of one message
+  (#2460; as `enable` gives the notice before its errors). `stop` and `disable`, which start nothing, give
+  their errors alone, untrusted as trusted. Unlike nvim, a recovering, stopped or failed kind is
   accepted, as restarting it is the purpose. The count goes to 0; a live client is retired at once as the
   settle above does, its requests failing quietly (`language server restarted`, logged, not shown); a pending
   deadline is replaced; and the next pass starts the kind and reopens its documents (`lsp.restarted` with

@@ -51,8 +51,10 @@ impl LspCoordinator {
     /// Restart each named kind, or the focused buffer's kind, now: its count goes to 0 and it is spawned
     /// on the next pass (R6b), a live client first retired with its requests failed quietly (the clients
     /// stopped together, in one shared grace, #1016). Accepted in every state but disabled, as restarting
-    /// a stopped or failed kind is the purpose. Untrusted, the untrusted notice; a name with no state, or
-    /// a disabled one, nvim 0.13's E5806; no name and none for the focused buffer, E5805 (#2344).
+    /// a stopped or failed kind is the purpose. A name with no state, or a disabled one, nvim 0.13's
+    /// E5806; no name and none for the focused buffer, E5805 (#2344). Untrusted, no server runs, which is
+    /// nvim's case of no client (#2460): the untrusted notice says why, then E5805 or E5806 for each name,
+    /// as the rows of one message (as `:lsp enable` gives the notice before its errors).
     pub(crate) fn restart_cmd(
         &mut self,
         names: &[String],
@@ -62,7 +64,12 @@ impl LspCoordinator {
         sched: &mut Scheduler,
     ) {
         if !self.trusted {
-            status.warn(self.refusal(ws, files).0.to_string());
+            let mut links = vec![Msg::new(Kind::Warning, self.refusal(ws, files).0)];
+            if names.is_empty() {
+                links.push(Msg::error(NO_CLIENT_HERE));
+            }
+            links.extend(names.iter().map(|n| no_client_named(n)));
+            give(links, status);
             return;
         }
         let restartable = |c: &LspCoordinator, k: &str| {

@@ -1204,7 +1204,8 @@ fn lsp_restart_during_a_backoff_spawns_once() {
 }
 
 /// RFC-0046 test 12, the errors: an unknown key, no server for the focused buffer, another subcommand,
-/// each with its code; untrusted, the untrusted notice.
+/// each with its code; untrusted (#2460), the untrusted notice, then nvim 0.13's E5805 or E5806 for each
+/// name, as nvim gives with no client, one row each.
 #[test]
 fn lsp_restart_errors_give_their_codes() {
     let mut r = Rig::new("lsp-restart-errors");
@@ -1247,15 +1248,28 @@ fn lsp_restart_errors_give_their_codes() {
     assert_eq!(status.text(), "E5800: Invalid :lsp subcommand: foo");
     assert_eq!(status.code(), Some(crate::codes::E5800));
     r.c.revoke_trust(&mut r.sched);
+    let notice = super::super::UNTRUSTED_NOTICE;
     let mut status = Status::default();
-    r.c.restart_cmd(
-        &[RA.to_string()],
-        &r.ws,
-        &r.files,
-        &mut status,
-        &mut r.sched,
+    let names = [RA.to_string(), "gopls".to_string()];
+    r.c.restart_cmd(&names, &r.ws, &r.files, &mut status, &mut r.sched);
+    assert_eq!(
+        status.text(),
+        format!(
+            "{notice}\n\
+             E5806: No active clients matching name: rust-analyzer\n\
+             E5806: No active clients matching name: gopls"
+        )
     );
-    assert_eq!(status.text(), super::super::UNTRUSTED_NOTICE);
+    assert_eq!(status.code(), Some(crate::codes::E5806));
+    assert_eq!(status.history().len(), 3, "one :messages entry per row");
+    let mut status = Status::default();
+    r.c.restart_cmd(&[], &r.ws, &r.files, &mut status, &mut r.sched);
+    assert_eq!(
+        status.text(),
+        format!("{notice}\nE5805: No clients attached to current buffer")
+    );
+    assert_eq!(status.code(), Some(crate::codes::E5805));
+    assert_eq!(r.spawns(), 1, "nothing started");
 }
 
 /// RFC-0046 test 5, without timing: in the pass that settles a crash, a publish the ingest stashed from

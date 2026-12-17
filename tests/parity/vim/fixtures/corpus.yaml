@@ -236409,6 +236409,60 @@
         "failed": true,
         "mode": "n"
       }
+    },
+    {
+      "name": "lsp_restart_no_client_e5805",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp restart<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5805",
+        "failed": true,
+        "mode": "n"
+      }
+    },
+    {
+      "name": "lsp_restart_names_no_client_e5806",
+      "lines": [
+        "a"
+      ],
+      "keys": ":lsp restart rust-analyzer gopls<CR>",
+      "expect": {
+        "text": [
+          "a"
+        ],
+        "cursor": [
+          1,
+          0
+        ],
+        "reg_unnamed": {
+          "text": "",
+          "type": ""
+        },
+        "reg0": {
+          "text": "",
+          "type": ""
+        },
+        "emsg": "E5806",
+        "failed": true,
+        "mode": "n"
+      }
     }
   ]
 }
