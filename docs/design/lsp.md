@@ -1003,9 +1003,14 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   AND keeps the pum open. Once the edit syncs (`refilter` flag → `refilter_completion` in the pass's apply
   phase), a complete list is filtered by the new prefix on the client, from every item of the reply (a
   `<Backspace>` brings back the items a longer prefix hid), and nothing is sent; an `isIncomplete` list is
-  asked for again (`triggerKind` 3, `TriggerForIncompleteCompletions`), one request per pass, which
-  cancels the one in flight (#2362, as nvim's `vim.lsp.completion`; nvim also debounces that re-request
-  by the server's round-trip time, which ruse does not: a typed burst already goes as one pass, #2184).
+  filtered the same way on each key and also asked for again (`triggerKind` 3,
+  `TriggerForIncompleteCompletions`), one request per pass, which cancels the one in flight (#2362, as
+  nvim's `vim.lsp.completion`; nvim also debounces that re-request by the server's round-trip time, which
+  ruse does not: a typed burst already goes as one pass, #2184, a deviation recorded in
+  [parity/neovim.md](../parity/neovim.md)). Until the reply replaces it, the menu shows the old items the
+  new prefix keeps (#2459, as nvim v0.13.0's pum narrows while the re-request is in flight); a key that
+  leaves none hides the menu with the request still in flight (a `<Backspace>` shows them again, the
+  reply opens it, a key that is not a live filter ends it), as nvim hides its pum until the reply.
   A response is taken (`take_completion`) only when it is the LATEST request (`completion_req` id), the
   buffer is still at the revision it was requested at (D-080 `Exact`) and the buffer it was requested for
   (`completion_doc`) is focused and in Insert mode; leaving Insert (`<Esc>` before the reply) or focusing

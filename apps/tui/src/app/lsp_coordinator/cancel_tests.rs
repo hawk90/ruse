@@ -284,8 +284,10 @@ fn goto_and_resolve_supersede_their_kind_and_esc_cancels_the_resolve() {
     );
     assert_eq!(command, Some(6));
 
-    // `<Esc>` on the open menu dismisses it and cancels resolve 5.
-    c.completion = Some(super::CompletionMenu::new(Vec::new()));
+    // `<Esc>` on the open menu dismisses it and cancels resolve 5. The menu shows an item: one that shows
+    // none is hidden, and `<Esc>` there goes on as typed (#2459).
+    let item = crate::lsp::protocol::parse_completion(json!([{ "label": "x" }]).into());
+    c.completion = Some(super::CompletionMenu::new(item));
     c.resolve_req = Some(5);
     let (mut recorded, mut status) = (Vec::new(), Status::default());
     let esc = crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc);
