@@ -760,7 +760,9 @@ fn interrupted_taken<T>(markers: &[&std::path::Path], f: impl FnOnce() -> T) -> 
 
 /// #1747: an interrupted filter keeps what the command wrote before CTRL-C, through a pipe and through
 /// `'shelltemp'`'s temp file alike, as nvim v0.12.6's `do_filter` does (it reads that output and deletes
-/// the lines); what it would have written later is not there, and no `shell returned` note is given.
+/// the lines), and no `shell returned` note is given. The `c` after the `wait` never comes: the shell is
+/// stopped in the `wait`. What a group member that survives the stop writes later is not kept either
+/// (`an_interrupted_filter_keeps_nothing_written_after_the_stop`).
 #[test]
 fn an_interrupted_filter_keeps_its_partial_output() {
     let dir = Scratch::new("1747f");
@@ -786,8 +788,7 @@ fn an_interrupted_filter_keeps_its_partial_output() {
     }
 }
 
-/// Wait (at most [`HANG_GUARD`]) until `file` exists: a command's readiness marker, read off the test
-/// thread.
+/// Wait (at most [`HANG_GUARD`]) until `file` exists: a command's marker, awaited off the interrupt hook.
 fn await_file(file: &std::path::Path) {
     let until = Instant::now() + HANG_GUARD;
     while !file.exists() && Instant::now() < until {
@@ -795,66 +796,116 @@ fn await_file(file: &std::path::Path) {
     }
 }
 
-/// #2507: an interrupted filter reads its output to the pipe's EOF, however late its reader gets to it: no
-/// fixed window decides that the reader has nothing left. The reader is held back (a stand-in for a
-/// starved thread) until the reaper has SIGKILLed and reaped the stopped shell, an event at least the 2 s
-/// grace after the stop, so a drain that gave up after a quiet window would return before any byte was read.
-/// The liveness bound is lifted past [`HANG_GUARD`], so only the EOF can end the drain.
+/// #2507: an interrupted filter keeps the output its reader thread never got to: the reader is held back
+/// (a stand-in for a thread starved under load) until the filter has returned, so every byte kept was
+/// taken from the pipe by the interrupt itself, not handed over by the reader within some window.
 #[test]
-fn an_interrupted_filter_reads_its_output_to_the_end_of_the_pipe() {
-    let dir = Scratch::new("2507");
-    let (shell, ready) = (dir.path("shell"), dir.path("ready"));
+fn an_interrupted_filter_keeps_output_its_reader_never_got_to() {
+    let dir = Scratch::new("2507s");
+    let ready = dir.path("ready");
     let cmd = format!(
-        "echo $$ > '{}'; printf 'a\\nb\\n'; {NAP} & : > '{}'; wait; echo c",
-        shell.display(),
+        "printf 'a\\nb\\n'; {NAP} & : > '{}'; wait; echo c",
         ready.display()
     );
-    let since = Instant::now();
-    let (marker, pidfile) = (ready.clone(), shell.clone());
-    READER_GATE.with(|g| {
-        *g.borrow_mut() = Some(Box::new(move || {
-            await_file(&marker);
-            let _ = crate::reap::trace::wait_end(pid_in(&pidfile), since, HANG_GUARD);
-        }));
-    });
-    DRAIN_BOUND.with(|b| b.set(Some(HANG_GUARD * 2)));
-    let (out, _) = interrupted_taken(&[&ready], || filter(&SH, &cmd, b"one\n"));
-    DRAIN_BOUND.with(|b| b.set(None));
-    let out = out.expect("partial output");
-    let (end, events) = crate::reap::trace::wait_end(pid_in(&shell), since, HANG_GUARD);
-    assert!(end.is_some(), "the shell was never reaped: {events:?}");
-    assert!(out.interrupted, "{out:?}");
-    assert_eq!(
-        out.raw, b"a\nb\n",
-        "the drain stopped before the pipe's EOF"
-    );
-    assert!(!out.incomplete, "{out:?}");
-    assert_eq!(out.failure(), None);
-}
-
-/// #2507: a drain that reaches its liveness bound before the pipe's EOF (a process still holds it) says
-/// the output is incomplete, never drops it silently. The bound is already past and the reader is held
-/// back until the filter returned, so nothing reached the drain: the loss is certain, not timed.
-#[test]
-fn a_drain_past_its_bound_says_the_output_is_incomplete() {
-    let dir = Scratch::new("2507b");
-    let ready = dir.path("ready");
-    let cmd = format!("printf 'a\\n'; {NAP} & : > '{}'; wait", ready.display());
     let (release, held) = std::sync::mpsc::channel::<()>();
     READER_GATE.with(|g| {
         *g.borrow_mut() = Some(Box::new(move || {
             let _ = held.recv_timeout(HANG_GUARD);
         }));
     });
-    DRAIN_BOUND.with(|b| b.set(Some(Duration::ZERO)));
     let (out, _) = interrupted_taken(&[&ready], || filter(&SH, &cmd, b"one\n"));
-    DRAIN_BOUND.with(|b| b.set(None));
     let _ = release.send(());
     let out = out.expect("partial output");
-    assert!(out.interrupted && out.incomplete, "{out:?}");
-    assert!(out.raw.is_empty(), "{out:?}");
-    let note = out.failure().expect("the loss is reported");
-    assert!(note.contains("incomplete"), "{note}");
+    assert!(out.interrupted, "{out:?}");
+    assert_eq!(out.raw, b"a\nb\n");
+}
+
+/// A stop whose `SIGTERM` grace no load outlasts: a group member that ignores `SIGTERM` lives until the
+/// test is done with it.
+static LONG_STOP: &crate::reap::Escalation = &[
+    crate::reap::Step {
+        signal: libc::SIGTERM,
+        grace: HANG_GUARD,
+    },
+    crate::reap::Step {
+        signal: libc::SIGKILL,
+        grace: crate::reap::KILL_GRACE,
+    },
+];
+
+/// #2507: an interrupted filter keeps what the command wrote before it was stopped and nothing a group
+/// member that survives the stop (one that ignores `SIGTERM`) writes after it, as nvim keeps `a b` and not
+/// the `late` of `printf 'a\nb\n'; (trap '' TERM; sleep 1; echo late) &` (probed on v0.13.0). The member
+/// writes only once the interrupt has taken the output (the seam's event) and says when it has; the stop's
+/// grace is lifted so it cannot be killed first.
+#[test]
+fn an_interrupted_filter_keeps_nothing_written_after_the_stop() {
+    let dir = Scratch::new("2507l");
+    let (trapped, ready, go, wrote) = (
+        dir.path("trapped"),
+        dir.path("ready"),
+        dir.path("go"),
+        dir.path("wrote"),
+    );
+    let cmd = format!(
+        "printf 'a\\nb\\n'; (trap '' TERM; : > '{0}'; while [ ! -e '{2}' ]; do sleep 0.01; done; \
+         echo late; : > '{3}') & : > '{1}'; wait; echo c",
+        trapped.display(),
+        ready.display(),
+        go.display(),
+        wrote.display()
+    );
+    let (go_at, wrote_at) = (go.clone(), wrote.clone());
+    TAKEN.with(|t| {
+        *t.borrow_mut() = Some(Box::new(move || {
+            std::fs::write(&go_at, b"").expect("the go marker");
+            await_file(&wrote_at);
+        }));
+    });
+    STOP_ESCALATION.with(|e| e.set(Some(LONG_STOP)));
+    let (out, _) = interrupted_taken(&[&trapped, &ready], || filter(&SH, &cmd, b"one\n"));
+    STOP_ESCALATION.with(|e| e.set(None));
+    TAKEN.with(|t| t.borrow_mut().take());
+    let out = out.expect("partial output");
+    assert!(wrote.exists(), "the member never wrote after the stop");
+    assert!(out.interrupted, "{out:?}");
+    assert_eq!(out.raw, b"a\nb\n", "output written after the stop was kept");
+}
+
+/// #2507 with #1787: an interrupted filter whose group has a member that ignores `SIGTERM` and holds the
+/// pipe returns once the shell exits, before the group's SIGKILL at the end of the grace: the cancel waits
+/// for neither that member nor the pipe's EOF. Judged by the order of the recorded events, not a clock.
+#[test]
+fn an_interrupted_filter_does_not_wait_for_a_member_that_ignores_sigterm() {
+    let dir = Scratch::new("2507w");
+    let (shell, trapped, pidfile, ready) = (
+        dir.path("shell"),
+        dir.path("trapped"),
+        dir.path("pid"),
+        dir.path("ready"),
+    );
+    let cmd = format!(
+        "echo $$ > '{}'; printf 'a\\n'; (trap '' TERM; : > '{}'; exec {NAP}) & echo $! > '{}'; : > '{}'; wait",
+        shell.display(),
+        trapped.display(),
+        pidfile.display(),
+        ready.display()
+    );
+    let since = Instant::now();
+    let (out, _) = interrupted_taken(&[&trapped, &ready], || filter(&SH, &cmd, b"one\n"));
+    let returned = Instant::now();
+    let early = returned_before_the_kill(pid_in(&shell), since, returned);
+    let pid = pid_in(&pidfile);
+    if !gone(pid) {
+        // SAFETY: `pid` is the test's own grandchild; do not leak it past a failure.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    let out = out.expect("partial output");
+    assert_eq!(out.raw, b"a\n", "{out:?}");
+    assert!(
+        early,
+        "the cancel waited for the member that ignores SIGTERM"
+    );
 }
 
 /// #2201: an interrupted `'shelltemp'` filter or read takes the interrupt even when the shell never made
