@@ -8,7 +8,8 @@
 //!
 //! The counting only holds with nothing else running, so the probe runs alone in a fresh copy of the test
 //! binary, as the PTY probes do ([`run_probe`]). The writer thread is detached and ends only once its
-//! `Writer` drops or its lane is closed (#2361), so the counts are awaited with a bound, never read once.
+//! `Writer` drops or its lane is closed (#2361), so the probe keeps every detached pump thread
+//! (`lsp::detached`) and joins them before it counts (#2297).
 //!
 //! The fake servers end on their own once the test process is gone, so a failed probe leaks nothing: the
 //! long-lived ones read their stdin (`cat`) and end at its EOF, which the client's `Drop` or the process's
@@ -28,10 +29,9 @@ use crate::pty::lifecycle_tests::{
 /// Set (to the probe's name) in the isolated child test process that runs one counting probe.
 const PROBE_ENV: &str = "RUSE_LSP_LEAK_PROBE";
 const RA: &str = "rust-analyzer";
-/// Upper bound for anything that should happen promptly, as the PTY probes use.
-const PATIENCE: Duration = Duration::from_secs(10);
-/// How long the counts must hold still before they count as a baseline.
-const STEADY: Duration = Duration::from_millis(200);
+/// How long the probe waits for a pump thread to end before it calls the wait a hang. Only a deadline:
+/// nothing asserted depends on how fast a thread ends.
+const HANG_GUARD: Duration = Duration::from_secs(60);
 
 /// A server that answers `initialize`, then reads its stdin to EOF. `exec 3>&1` keeps its stdout open:
 /// `cat`'s own stdout is /dev/null, and a server whose stdout closes early ends its client at once.
@@ -133,24 +133,11 @@ fn round(n: usize, how: Ending) {
     );
 }
 
-/// This process's fd and thread counts once they hold still: two reads [`STEADY`] apart agree (polled
-/// every 50 ms, for at most [`PATIENCE`]), so a detached writer thread still ending does not
-/// inflate a baseline.
+/// This process's fd and thread counts once every detached pump thread kept so far has ended and been
+/// joined (an event, #2297), so a writer thread still ending does not inflate a baseline.
 fn settled_counts() -> (usize, Option<usize>) {
-    let read = || (open_fds().len(), thread_count());
-    let deadline = Instant::now() + PATIENCE;
-    let mut last = read();
-    let mut since = Instant::now();
-    while Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-        let now = read();
-        if now != last {
-            (last, since) = (now, Instant::now());
-        } else if since.elapsed() >= STEADY {
-            return now;
-        }
-    }
-    panic!("the fd and thread counts never held still: last {last:?}");
+    crate::lsp::detached::join_all(HANG_GUARD);
+    (open_fds().len(), thread_count())
 }
 
 /// Outer half of [`fds_threads_and_children_return_to_baseline_probe`].
@@ -178,6 +165,8 @@ fn fds_threads_and_children_return_to_baseline_probe() {
     // An inherited ignored SIGCHLD makes Linux reap every child by itself, and the reap checks would prove
     // nothing; the binary's startup resets it, a test binary does not (#1905).
     crate::signals::reset_child_reaping();
+    // Every pump thread that would run detached is kept from here on, to be joined before a count.
+    crate::lsp::detached::keep_from_now();
     // A warm-up round starts whatever the first one starts lazily (the log, the scheduler's state); its
     // servers are reaped on this thread (`lsp::process::end_all`), but its detached writer threads may still
     // be ending, so the baseline is taken once the counts hold still.
@@ -196,6 +185,7 @@ fn fds_threads_and_children_return_to_baseline_probe() {
         }
     }
 
+    crate::lsp::detached::join_all(HANG_GUARD);
     let after = settles_to(fds, || open_fds().len());
     assert_eq!(after, fds, "fds leaked: {fds} open before, {after} after");
     if let Some(before) = threads {

@@ -1379,11 +1379,12 @@ fn a_library_document_restarts_no_server() {
     r.c.inject_libraries(crate::lsp::libraries::Libraries::from_vars(|k| {
         (k == "CARGO_HOME").then(|| cargo.clone())
     }));
-    // The first server crashes on cue (or after 10 s on its own); the second records what it reads.
+    // The first server crashes on cue (or after about 300 s on its own, past any stall before the cue:
+    // #2297; dropping its client ends it sooner); the second records what it reads.
     r.serve(&server(
         CHANGES,
         "if [ -e '{d}/crashed' ]; then exec 3<&0; cat <&3 > '{d}/second.log'; exit 0; fi; \
-         touch '{d}/crashed'; i=0; while [ ! -e '{d}/go' ] && [ $i -lt 1000 ]; do sleep 0.01; \
+         touch '{d}/crashed'; i=0; while [ ! -e '{d}/go' ] && [ $i -lt 30000 ]; do sleep 0.01; \
          i=$((i+1)); done; exit 3",
     ));
     let main = r.open("src/main.rs");

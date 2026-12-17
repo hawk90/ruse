@@ -1087,7 +1087,10 @@ fn stop(clients: &mut [&mut LspClient], grace: Duration) {
         s.client.writer.close();
         s.client.stopped = true;
     }
-    await_flush(&stops, Instant::now() + super::writer::FLUSH_GRACE);
+    let flush = super::writer::FLUSH_GRACE;
+    #[cfg(test)]
+    let flush = FLUSH_WAIT.with(std::cell::Cell::get).unwrap_or(flush);
+    await_flush(&stops, Instant::now() + flush);
     #[cfg(unix)]
     super::process::end_all(
         &stops
@@ -1116,6 +1119,10 @@ thread_local! {
     /// The size of each batch [`stop`] stopped on this thread, in order: a test seam (#1016).
     pub(crate) static STOP_BATCHES: std::cell::RefCell<Vec<usize>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// A longer flush wait for [`stop`] on this thread, in place of `writer::FLUSH_GRACE`: a test seam
+    /// (#2297), so a test can have the stop wait for the writer's flush (an event) before it ends the
+    /// group, instead of racing the two.
+    static FLUSH_WAIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
 /// One client being stopped by [`stop`].
@@ -1176,9 +1183,13 @@ fn join_readers(stops: &mut [Stopping]) {
         while !h.is_finished() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
         }
-        if h.is_finished() {
-            let _ = h.join();
+        if !h.is_finished() {
+            // Detached; a leak probe keeps it to wait for its end (#2297).
+            #[cfg(test)]
+            super::detached::keep(h);
+            continue;
         }
+        let _ = h.join();
     }
 }
 
@@ -1340,8 +1351,12 @@ mod tests {
             let (client, report) =
                 LspClient::spawn_with(cmd, ("file:///", None), policy, outer(), Pump::detached());
             let client = client.expect("sh starts");
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while !out.exists() && Instant::now() < deadline {
+            let deadline = Instant::now() + HANG_GUARD;
+            while !out.exists() {
+                assert!(
+                    Instant::now() < deadline,
+                    "the server never wrote its environment"
+                );
                 std::thread::sleep(Duration::from_millis(5));
             }
             drop(client);
@@ -1401,7 +1416,7 @@ mod tests {
         ])
         .arg(&pid_file);
         let c = LspClient::spawn(cmd, "file:///").expect("sh starts");
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + HANG_GUARD;
         let helper = loop {
             if let Some(pid) = std::fs::read_to_string(&pid_file)
                 .ok()
@@ -1417,10 +1432,11 @@ mod tests {
         (c, helper)
     }
 
-    /// Whether `pid` no longer exists, waiting up to 5 s (an orphaned helper is reaped by init).
+    /// Whether `pid` no longer exists, waiting up to [`HANG_GUARD`] (an orphaned helper is reaped by init,
+    /// however late, #2297).
     #[cfg(unix)]
     fn gone(pid: libc::pid_t) -> bool {
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + HANG_GUARD;
         loop {
             // SAFETY: signal 0 only probes whether the pid exists.
             if unsafe { libc::kill(pid, 0) } != 0 {
@@ -1480,10 +1496,19 @@ mod tests {
             .collect()
     }
 
+    /// [`stop`] with its flush wait raised to [`HANG_GUARD`]: it ends the servers' groups only once each
+    /// writer thread wrote what was queued (`exit` last) and closed the pipe, however late it runs (#2297).
+    #[cfg(unix)]
+    fn stop_flushed(clients: &mut [&mut LspClient], grace: Duration) {
+        FLUSH_WAIT.with(|f| f.set(Some(HANG_GUARD)));
+        stop(clients, grace);
+        FLUSH_WAIT.with(|f| f.set(None));
+    }
+
     /// Wait (a hang guard) for `c`'s writer thread to end, and check that every write succeeded: `exit`,
-    /// queued last, reached the server's stdin pipe. Bounded, not load-proof: `stop` has already killed the
-    /// group, so a writer thread not scheduled within about 300 ms of `close()` (the flush grace plus the exit
-    /// and term graces) meets EPIPE and fails this.
+    /// queued last, reached the server's stdin pipe. Load-proof only after [`stop_flushed`], which ends the
+    /// group once the writer finished; after a plain `stop` a writer not scheduled within the flush grace
+    /// meets EPIPE.
     #[cfg(unix)]
     fn assert_exit_written(c: &LspClient) {
         let until = Instant::now() + HANG_GUARD;
@@ -1522,7 +1547,7 @@ mod tests {
         ];
         let mut clients: Vec<LspClient> = dirs.iter().map(|d| scripted(d, &[])).collect();
         let start = Instant::now();
-        stop(&mut clients.iter_mut().collect::<Vec<_>>(), HANG_GUARD);
+        stop_flushed(&mut clients.iter_mut().collect::<Vec<_>>(), HANG_GUARD);
         assert!(
             start.elapsed() < HANG_GUARD / 2,
             "the replies ended the wait: {:?}",
@@ -1551,7 +1576,7 @@ mod tests {
             .map(|d| scripted(d, &["--ignore-shutdown"]))
             .collect();
         let start = Instant::now();
-        stop(&mut clients.iter_mut().collect::<Vec<_>>(), grace);
+        stop_flushed(&mut clients.iter_mut().collect::<Vec<_>>(), grace);
         let took = start.elapsed();
         assert!(took >= grace, "stopped before the grace ran out: {took:?}");
         assert!(took < HANG_GUARD, "never stopped: {took:?}");
@@ -1572,7 +1597,7 @@ mod tests {
         cmd.args(["-c", "trap '' TERM; exec cat >\"$1\"", "sh"])
             .arg(&log);
         let mut c = LspClient::spawn(cmd, "file:///").expect("sh starts");
-        stop(&mut [&mut c], HANG_GUARD);
+        stop_flushed(&mut [&mut c], HANG_GUARD);
         assert_exit_written(&c);
         drop(c);
         let got = std::fs::read_to_string(&log).expect("the server's stdin");
@@ -1581,8 +1606,9 @@ mod tests {
         assert!(!got.contains(exit) || got.ends_with(exit), "{got}");
     }
 
-    /// #1923: a helper the server started keeps its stdout open. Dropping the client still returns
-    /// promptly (the reader join is bounded and the group is ended), and the helper is gone.
+    /// #1923: a helper the server started keeps its stdout open. Dropping the client still returns (the
+    /// reader join is bounded and the group is ended; the helper blocks forever, so an unbounded join would
+    /// hang, which the [`HANG_GUARD`] catches, #2297), and the helper is gone.
     #[cfg(unix)]
     #[test]
     fn drop_is_prompt_and_ends_a_helper_holding_stdout() {
@@ -1591,7 +1617,7 @@ mod tests {
         let start = Instant::now();
         drop(c);
         assert!(
-            start.elapsed() < Duration::from_secs(2),
+            start.elapsed() < HANG_GUARD,
             "drop took {:?}",
             start.elapsed()
         );
@@ -1612,7 +1638,7 @@ mod tests {
         assert!(is_live(server), "the server group is registered");
         let stopped = |pid| state(pid).starts_with('T');
         signal_each(&[server], libc::SIGTSTP);
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + HANG_GUARD;
         while !(stopped(server) && stopped(helper)) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1623,7 +1649,7 @@ mod tests {
             server_state.starts_with('T') && helper_state.starts_with('T'),
             "server {server_state:?}, helper {helper_state:?}"
         );
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + HANG_GUARD;
         while (stopped(server) || stopped(helper)) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1758,21 +1784,21 @@ mod tests {
     }
 
     /// #1930: a server that answers `initialize` and then never reads its stdin does not block the editor:
-    /// sending documents far larger than the pipe buffer, and dropping the client, finish well before the
-    /// server would exit on its own (a blocking write would wait the full 60 s; the bound leaves room for a
-    /// loaded runner serializing 1 MiB messages in a debug build).
+    /// sending documents far larger than the pipe buffer, and dropping the client, finish. The server
+    /// outlives any [`HANG_GUARD`] (`sleep 300`, ended by the drop), so a blocking write would hang past the
+    /// guard; how fast the sends go decides nothing (#2297).
     #[cfg(unix)]
     #[test]
     fn a_server_that_stops_reading_never_blocks_the_editor() {
         let reply = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
         let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'; exec sleep 60",
+            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{reply}'; exec sleep 300",
             reply.len()
         );
         let mut stalled = Command::new("sh");
         stalled.args(["-c", &script]);
         let mut c = LspClient::spawn(stalled, "file:///").expect("sh starts");
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + HANG_GUARD;
         while !c.ready && std::time::Instant::now() < until {
             c.poll(Instant::now());
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1786,7 +1812,7 @@ mod tests {
             c.poll(Instant::now());
         }
         assert!(
-            start.elapsed() < std::time::Duration::from_secs(10),
+            start.elapsed() < HANG_GUARD,
             "sending blocked for {:?}",
             start.elapsed()
         );
@@ -1794,7 +1820,7 @@ mod tests {
         let start = std::time::Instant::now();
         drop(c);
         assert!(
-            start.elapsed() < std::time::Duration::from_secs(10),
+            start.elapsed() < HANG_GUARD,
             "drop blocked for {:?}",
             start.elapsed()
         );
@@ -1827,12 +1853,16 @@ mod tests {
 
         // The loop takes nothing: the lane fills until the next frame would not fit, and stays there.
         let frame = PAD + 120;
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + HANG_GUARD;
         while c.queued().0 + frame <= BOUND {
             assert!(Instant::now() < until, "the lane never filled");
             std::thread::sleep(Duration::from_millis(10));
         }
         let full = c.queued().0;
+        // Only a chance for a broken bound to show: nothing here waits for an event, so a slow reader makes
+        // the two checks below pass without proving anything, never fail. They hold by the bound itself
+        // (64 frames are far past it plus the pipe's buffer), and the drain below proves nothing was lost
+        // (#2297).
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(c.queued().0, full, "the lane grew past its bound");
         assert!(
@@ -1843,7 +1873,7 @@ mod tests {
 
         // The loop takes messages again: all of them arrive, in order, and the server finishes.
         let mut uris = Vec::new();
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + HANG_GUARD;
         while !(uris.len() == FRAMES && done.exists()) && Instant::now() < until {
             let mut out = Polled::default();
             while c.take_one(&mut out) {}
@@ -1868,7 +1898,7 @@ mod tests {
             let mut dies = Command::new("sh");
             dies.args(["-c", "exit 3"]);
             let mut c = LspClient::spawn(dies, "file:///").expect("sh starts");
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let until = std::time::Instant::now() + HANG_GUARD;
             while !c.exited && std::time::Instant::now() < until {
                 c.poll(Instant::now());
                 std::thread::sleep(std::time::Duration::from_millis(5));

@@ -1054,10 +1054,12 @@ mod tests {
         let (mut ws, mut c) = insert_at_end("Ha");
         resolvable(&mut c, &ws, 7);
         let mut rec = |ws: &mut Workspace, ex| run_ex(ex, ws, &mut recorded);
+        // Read before the key holds the accept, so `now` is before the wait runs out however late the
+        // check below runs (#2297).
+        let now = Instant::now();
         assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
         assert!(c.accept_held(), "the accept waits");
         assert_eq!(text(&ws), "Ha", "nothing is inserted yet");
-        let now = Instant::now();
         assert!(!c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
         c.pending.clear(); // the reply took the request off the pending map
         c.ingest_resolve(7, Freshness::Current, 0, &import.clone().into());
@@ -1126,6 +1128,8 @@ mod tests {
         assert!(super::apply_lsp_edits(&mut ws, &mut rec, edit)); // a key: R+1
         ws.place_focused_cursor(BytePos(2));
         let enter = KeyEvent::from(KeyCode::Enter);
+        // Read before the key holds the accept, so `now` is before the wait runs out (#2297).
+        let now = Instant::now();
         assert!(c.on_completion_key(enter, &mut ws, &mut status, &mut rec));
         assert!(c.accept_held());
         assert_eq!(c.pending_resolve, Some(0), "resolved again at R+1");
@@ -1134,7 +1138,6 @@ mod tests {
         c.pending.clear();
         in_flight(&mut c, &ws, 8);
         c.ingest_resolve(7, Freshness::Behind, 0, &import.clone().into());
-        let now = Instant::now();
         assert!(!c.finish_held_accept(now, false, &mut ws, &mut status, &mut rec));
         c.pending.clear();
         c.ingest_resolve(8, Freshness::Current, 0, &import.clone().into());
