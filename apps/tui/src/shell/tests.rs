@@ -785,6 +785,25 @@ fn an_interrupted_filter_keeps_its_partial_output() {
     }
 }
 
+/// #2201: an interrupted `'shelltemp'` filter or read takes the interrupt even when the shell never made
+/// its output file (CTRL-C before the redirect, as a slow shell startup allows): the result is E485,
+/// and, as `do_filter` resets `got_int` right after the shell, the interrupt is not left raised.
+#[test]
+fn an_interrupted_filter_with_no_output_file_still_takes_the_interrupt() {
+    let dir = Scratch::new("2201");
+    // This `'shellredir'` makes the output file only once the command is done, so never here.
+    let sh = temp_sh("; : >%s");
+    let ready = dir.path("ready-filter");
+    let cmd = format!("{NAP} & : > '{}'; wait", ready.display());
+    let (got, took) = interrupted_taken(&[&ready], || filter(&sh, &cmd, b"one\n"));
+    assert!(took < HANG_GUARD, "{took:?}");
+    assert!(matches!(got, Err(ShellError::NoOutputFile(_))), "{got:?}");
+    let ready = dir.path("ready-read");
+    let cmd = format!("{NAP} & : > '{}'; wait", ready.display());
+    let (got, _) = interrupted_taken(&[&ready], || read(&sh, &cmd));
+    assert!(matches!(got, Err(ShellError::NoOutputFile(_))), "{got:?}");
+}
+
 /// #1747: an interrupted `:r !` read keeps its partial output too (nvim's `do_filter` with no input).
 #[test]
 fn an_interrupted_read_keeps_its_partial_output() {
