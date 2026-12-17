@@ -6,6 +6,10 @@
 //! paint when they arrive, an idle server costs no passes, and the kill-switch brings the 100 ms tick back.
 //! And the worker pool (slice 3): an idle session has two threads, and a large open starts the one worker.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: the test signals the terminal's shell (a child of the editor under test) to order its SIGWINCH count"
+)]
 #![cfg(unix)]
 
 mod support;

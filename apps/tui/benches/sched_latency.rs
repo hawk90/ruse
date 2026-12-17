@@ -37,6 +37,11 @@
 //!
 //! Runs only under `cargo bench` (cargo passes `--bench`); a name argument filters the cases.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: the bench forks, kills and reaps the `ruse` binary it measures, its own child"
+)]
+
 #[cfg(unix)]
 mod unix {
     use std::ffi::CString;

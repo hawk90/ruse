@@ -17,6 +17,10 @@ pub const DEFAULT_REMOTE_AGENT_CMD: &[&str] = &["ruse", "agent"];
 
 /// A LOCAL subprocess transport: run this binary's own `agent` subcommand over a pipe (the slice-1 proof
 /// path, and the fallback when no host is given).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: builds the local agent's command for its spawn site; moves onto child::Spec (#2471)"
+)]
 pub fn local_command(exe: impl AsRef<OsStr>) -> Command {
     let mut c = Command::new(exe);
     c.arg("agent");
@@ -31,6 +35,10 @@ pub fn local_command(exe: impl AsRef<OsStr>) -> Command {
 /// **Option injection guard:** `host` is user input, so it is placed after a `--` end-of-options marker, and
 /// a host that is empty or starts with `-` is rejected outright (`InvalidInput`) — `-oProxyCommand=…` must
 /// never reach ssh(1) as an option, whatever its argument parser does with `--`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: builds the ssh agent's command for its spawn site; moves onto child::Spec (#2471)"
+)]
 pub fn ssh_command(host: &str, remote_cmd: &[&str]) -> io::Result<Command> {
     if host.is_empty() || host.starts_with('-') {
         return Err(io::Error::new(

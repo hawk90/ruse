@@ -583,6 +583,10 @@ fn read_capped(path: &std::path::Path, limit: usize) -> std::io::Result<Vec<u8>>
 /// produced and only reports `shell returned {n}` — unless the shell could not be spawned. stderr must not
 /// be inherited: it would land on the editor's own terminal, under the TUI.
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: `:!` shell spawn site; moves onto child::Spec (#2471)"
+)]
 fn run(
     sh: &Shell,
     cmd: &str,

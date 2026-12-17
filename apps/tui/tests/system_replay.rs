@@ -9,6 +9,11 @@
 //! onto — must exit FAILURE and say so on stderr, never silently emit a wrong document. A replay engine
 //! that "succeeds" against the wrong base is the exact class of bug this contract exists to forbid.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: the test runs the `ruse` binary under test as its own child"
+)]
+
 use ruse_core::{Command, Trace};
 use std::path::PathBuf;
 use std::process::Command as Proc;

@@ -237,6 +237,10 @@ impl Clipboard for SystemClipboard {
 
 /// Spawn `tool` in its own process group (so ending it also ends what it started) with the given stdin
 /// and stdout; stderr is discarded.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: clipboard tool spawn site; moves onto child::Spec (#2471)"
+)]
 fn spawn((prog, args): Tool, stdin: Stdio, stdout: Stdio) -> Option<Child> {
     let mut command = Command::new(prog);
     command
@@ -448,6 +452,10 @@ fn write_bounded(tool: Tool, bytes: &[u8], timeout: Duration) -> bool {
 
 /// Wait for `child` until `deadline`; past it, kill and reap it and return `None`.
 #[cfg(not(unix))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: non-Unix clipboard reap; moves onto ChildHandle (#2471)"
+)]
 fn wait_until(child: &mut Child, deadline: Instant) -> Option<std::process::ExitStatus> {
     loop {
         match child.try_wait() {
@@ -463,6 +471,10 @@ fn wait_until(child: &mut Child, deadline: Instant) -> Option<std::process::Exit
 
 /// Kill and reap `child`, ignoring errors (it may already have exited).
 #[cfg(not(unix))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: non-Unix clipboard teardown; moves onto ChildHandle (#2471)"
+)]
 fn kill(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
@@ -470,6 +482,10 @@ fn kill(child: &mut Child) {
 
 /// Whether `program` resolves on `PATH` — a cheap `command -v` (POSIX) / `where` (Windows) probe, so we
 /// never spawn a clipboard tool that does not exist.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "INV-CHILD: clipboard PATH probe spawn site (no reset, no group, unbounded status); moves onto child::Spec (#2471)"
+)]
 fn has(program: &str) -> bool {
     let mut cmd = if cfg!(target_os = "windows") {
         let mut c = Command::new("where");

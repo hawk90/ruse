@@ -111,6 +111,13 @@ pub(super) fn read_head(path: &Path) -> Option<Result<(rj01::Record, usize), rj0
 const HEADER_MAX: u64 = 64 << 10;
 
 /// Whether `pid` is a running process (`kill(pid, 0)`). An unknown answer counts as alive.
+#[cfg_attr(
+    unix,
+    expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: liveness probe, `kill(pid, 0)` of another session's journal owner; signals no child"
+    )
+)]
 pub(crate) fn alive(pid: u32) -> bool {
     #[cfg(unix)]
     {

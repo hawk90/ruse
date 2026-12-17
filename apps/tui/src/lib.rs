@@ -16,6 +16,15 @@
     clippy::unwrap_used,
     clippy::disallowed_methods
 )]
+// INV-CHILD (RFC-0049 R3): unit tests spawn, signal and reap their own children directly; the lib pass
+// still flags production code, where each sanctioned site carries its own `#[expect]`.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: unit tests spawn, signal and reap their own test children"
+    )
+)]
 
 // Public surface: the binary entry (`run`) plus the modules the integration tests and benches import
 // directly. Everything else is crate-internal.
@@ -47,6 +56,8 @@ pub(crate) mod app;
 pub(crate) mod anchor_ns;
 // CTRL-C during a long command: the terminal side of `ruse_core::interrupt` (#682, #898).
 pub(crate) mod breakcheck;
+// INV-CHILD's sanctioned child path (RFC-0049): today the clippy gate's canaries (#2468).
+pub(crate) mod child;
 // The environment every spawned child starts with, by child class, built in one place (#1934).
 pub(crate) mod child_env;
 // Every spawned child starts with default signal dispositions and an empty mask (#1796, #1819).
