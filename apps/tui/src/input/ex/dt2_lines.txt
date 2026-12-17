@@ -931,6 +931,7 @@ lsp enable
 lsp enable x
 lsp foo
 lsp restart
+lsp restart rust-analyzer gopls
 lsp stop
 lsp stop gopls	clangd
 lsp stop x
