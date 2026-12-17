@@ -893,7 +893,8 @@ pointers; this section is normative where it differs.
    slice 1b (#2470), as § Slices says, not 1a.
 4. **R3, the INV-CHILD ban list, extended.** The list above left spawn and reap paths open. Added:
    `CommandExt::before_exec` (the deprecated alias of `pre_exec`); `libc::{system, popen, execv, execl,
-   execle, execlp, wait, waitid, wait4}`; and, Linux-only, `libc::{execvpe, fexecve, sigqueue}`. `reap::peek`
+   execle, execlp, wait, waitid, wait4}`; Linux-only, `libc::{execvpe, fexecve, sigqueue, daemon}`; and,
+   macOS-only, `libc::execvP`. `reap::peek`
    (`libc::waitid`) takes an `#[expect]` with `reap`'s other pid functions. `CommandExt::exec` stays unbanned:
    it replaces the process and makes no child. `libc` 0.2.191 has no `wait3`.
 5. **R3, the own-group stop.** `kill(0, SIGTSTP)` (`signals.rs`) reaches the editor's whole group, which

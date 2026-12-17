@@ -225,8 +225,8 @@ mod libc_paths {
     const _: () = {
         let _ = libc::wait4;
     };
-    // `vfork`, `clone`, `execvpe`, `fexecve` and `sigqueue` resolve on Linux only (`clippy.toml` marks them
-    // `allow-invalid`), so their canaries are Linux-only too.
+    // `vfork`, `clone`, `execvpe`, `fexecve`, `sigqueue` and `daemon` resolve on Linux only (`clippy.toml`
+    // marks them `allow-invalid`), so their canaries are Linux-only too.
     #[cfg(target_os = "linux")]
     #[expect(
         clippy::disallowed_methods,
@@ -266,5 +266,22 @@ mod libc_paths {
     )]
     const _: () = {
         let _ = libc::sigqueue;
+    };
+    #[cfg(target_os = "linux")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::daemon`"
+    )]
+    const _: () = {
+        let _ = libc::daemon;
+    };
+    // `execvP` resolves on macOS only (`clippy.toml` marks it `allow-invalid`).
+    #[cfg(target_vendor = "apple")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: canary for `libc::execvP`"
+    )]
+    const _: () = {
+        let _ = libc::execvP;
     };
 }

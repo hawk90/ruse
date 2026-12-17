@@ -399,8 +399,8 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   clippy bans `std::process::Command::{new, spawn, output, status}`, `std::process::Child::{kill, wait,
   try_wait, wait_with_output}`, `CommandExt::{pre_exec, before_exec}` and `libc::{fork, forkpty,
   posix_spawn, posix_spawnp, system, popen, execve, execvp, execv, execl, execle, execlp, kill, killpg,
-  waitpid, wait, waitid, wait4}`, plus the Linux-only `libc::{vfork, clone, execvpe, fexecve, sigqueue}`
-  (`clippy.toml:17-56`; denied at `apps/tui/src/lib.rs:13`, `crates/core/src/lib.rs:21`).
+  waitpid, wait, waitid, wait4}`, plus the Linux-only `libc::{vfork, clone, execvpe, fexecve, sigqueue,
+  daemon}` and the macOS-only `libc::execvP` (`clippy.toml:17-59`; denied at `apps/tui/src/lib.rs:13`, `crates/core/src/lib.rs:21`).
   `CommandExt::exec` is not banned: it replaces this process and makes no child. Today's sanctioned
   functions carry `#[expect(clippy::disallowed_methods, reason = "INV-CHILD: …")]`: the spawn sites
   (`pty.rs:266`, `shell.rs:586`, `clipboard.rs:244` and its `PATH` probe `:489`, `lsp/client.rs:174` with its
