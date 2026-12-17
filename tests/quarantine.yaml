@@ -39,3 +39,8 @@ quarantine:
     issue: 916
     owner: maintainer
     expires: 2027-03-01
+  - test: apps/tui/tests/parity_compare.rs::parity_generated_corpus_report
+    reason: Measurement over a generated corpus named by RUSE_PARITY_CORPUS (spike #2505); run by hand, needs a corpus captured from the pinned nvim.
+    issue: 904
+    owner: maintainer
+    expires: 2027-03-01
