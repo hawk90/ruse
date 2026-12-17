@@ -49,26 +49,47 @@ pub(crate) fn run(
             binary,
         },
     );
-    run_frames(
+    let ran = run_frames(
         &mut s,
         &mut out,
         &guard,
         &mut painter,
         osc52.as_ref(),
         boot_armed,
-    )?;
-    // A normal quit lets every buffer's unsaved changes go (#862): `:q` only gets here with none, and
-    // `:q!` / `:qa!` / `:cq` discard them on purpose. nvim deletes its swap files on each of these exits, so
-    // the next start offers nothing. A signal ends the loop without `quit`, and its journals are kept.
-    if s.ed.quit && crate::signals::pending().is_none() {
-        s.discard_journals();
+    );
+    if ran.is_ok() {
+        // A normal quit lets every buffer's unsaved changes go (#862): `:q` only gets here with none, and
+        // `:q!` / `:qa!` / `:cq` discard them on purpose. nvim deletes its swap files on each of these
+        // exits, so the next start offers nothing. A signal ends the loop without `quit`, and its journals
+        // are kept.
+        if s.ed.quit && crate::signals::pending().is_none() {
+            s.discard_journals();
+        }
+        // A copy made by the key that quit (`"+yy:q` in one mapping) still reaches the terminal.
+        if let Some(q) = &osc52 {
+            q.flush_to(&mut out);
+        }
+        painter.clear_images(&mut out);
     }
-    // A copy made by the key that quit (`"+yy:q` in one mapping) still reaches the terminal.
-    if let Some(q) = &osc52 {
-        q.flush_to(&mut out);
-    }
-    painter.clear_images(&mut out);
-    Ok(())
+    teardown(guard, s);
+    ran
+}
+
+/// The end of a session that drew its frames, whatever ended the loop (a quit, a fatal signal, an I/O
+/// error), in this order, never by the drop order of `run`'s locals (#2421):
+/// 1. the terminal is restored (the pushed modes popped, the alternate screen left, raw mode off), so no
+///    wait below runs on a frozen editor screen;
+/// 2. the language servers are stopped: `shutdown`, its grace, `exit` and the end of each group (#1016),
+///    up to a few seconds for a server that ignores `shutdown`;
+/// 3. the rest of the session drops: its terminals hand their children to the reaper, which `cli::run`
+///    awaits (`pty::finish_reaping`) after the journals are rescued.
+///
+/// A panic never gets here: the panic hook restores the terminal before the unwind drops the session
+/// (#866). A suspend restores the terminal before it stops the process (`TermGuard::suspend`).
+fn teardown(guard: TermGuard, mut s: Session) {
+    drop(guard);
+    s.lsp.stop_servers();
+    drop(s);
 }
 
 /// What [`start_session`] starts from: `run`'s arguments, the start file's bytes on disk and how the

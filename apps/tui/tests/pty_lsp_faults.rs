@@ -251,3 +251,71 @@ fn quit_sends_exit_to_a_server_that_never_answers_shutdown() {
     let got = quit_and_log("--ignore-shutdown");
     assert_shutdown_then_exit(&got);
 }
+
+/// What the server writes to the terminal when it reads `shutdown` (`--tty-mark`).
+const SHUTDOWN_MARK: &str = "<server-read-shutdown>";
+
+/// Start a server that never answers `shutdown` and marks the terminal when it reads it, wait for its
+/// `didOpen`, end the editor with `end`, check the server was sent `shutdown`, and return the terminal's
+/// whole output and the exit status.
+fn end_with_a_slow_server(end: impl FnOnce(&mut Editor) -> Option<i32>) -> (String, Option<i32>) {
+    let shim = format!(
+        "#!/bin/sh\nexec python3 '{{server}}' --ready-file opened --method-log methods \
+         --ignore-shutdown --tty-mark '{SHUTDOWN_MARK}'\n"
+    );
+    let (dir, mut ed) = start(b"fn main() {}\n", &shim);
+    assert!(
+        wait_until(HANG_GUARD, || dir.path("opened").exists()),
+        "the server never got didOpen:\n{}",
+        ed.rows().join("\n")
+    );
+    let status = end(&mut ed);
+    ed.drain_after_exit();
+    let got = methods(&dir);
+    assert!(
+        got.iter().any(|m| m == "shutdown"),
+        "the server was sent shutdown: {got:?}"
+    );
+    (ed.screen_bytes(), status)
+}
+
+/// Where the terminal output left the alternate screen, and where the server's mark is: the restore came
+/// before the server read `shutdown`, so before the stop's wait began, not after it ended.
+fn assert_restored_before_the_stop(out: &str) {
+    const LEAVE_ALT: &str = "\u{1b}[?1049l";
+    let left = out.find(LEAVE_ALT);
+    let marked = out.find(SHUTDOWN_MARK);
+    assert!(left.is_some(), "the editor left the alternate screen");
+    assert!(
+        marked.is_some(),
+        "the server marked the terminal when it read shutdown"
+    );
+    assert!(
+        left < marked,
+        "the alternate screen was left only after the server was sent shutdown (left at {left:?}, \
+         shutdown read at {marked:?}): the stop's wait ran on a frozen editor screen"
+    );
+}
+
+/// #2421: `:q` restores the terminal (the alternate screen left) before it stops the language servers,
+/// so the wait for a server that ignores `shutdown` (#1016) is not spent on a frozen editor screen. Proved
+/// by order in one stream, not by time: the server writes its mark to the same terminal when it reads
+/// `shutdown`, the first step of the stop, and the mark comes after `ESC [?1049l`.
+#[test]
+fn quit_restores_the_terminal_before_it_stops_the_servers() {
+    let (out, status) = end_with_a_slow_server(|ed| quit_by(ed, ":q\r"));
+    assert_eq!(status, Some(0));
+    assert_restored_before_the_stop(&out);
+}
+
+/// #2421: a fatal signal takes the same teardown: the terminal is restored before the servers are
+/// stopped, and the editor exits as killed by the signal.
+#[test]
+fn sigterm_restores_the_terminal_before_it_stops_the_servers() {
+    let (out, status) = end_with_a_slow_server(|ed| {
+        ed.signal(libc::SIGTERM);
+        ed.exit_within(HANG_GUARD)
+    });
+    assert_eq!(status, Some(-libc::SIGTERM));
+    assert_restored_before_the_stop(&out);
+}

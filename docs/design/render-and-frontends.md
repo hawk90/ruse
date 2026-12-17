@@ -186,6 +186,20 @@ on explicit events (resize to a new terminal, user override change, reconnect).
 > Known gap, not part of #1908: ruse does not set `'readonly'` when it opens a file it cannot write, as nvim
 > does, so that autowrite reports E505 and suspends where nvim skips the buffer without a message.
 
+> **Exit teardown order (#2421):** the session's end is one function, `teardown` in
+> `apps/tui/src/app/session/event_loop.rs`, called whatever ended the loop (a quit: `:q`, `:qa`, `:wq`, `ZZ`,
+> `:cq`, Emacs `C-x C-c`; a fatal signal; an I/O error), in a fixed order rather than the drop order of
+> `run`'s locals: (1) the terminal guard restores the terminal (modes popped, the alternate screen left, raw
+> mode off); (2) the language servers are stopped (`LspCoordinator::stop_servers`: `shutdown`, its grace,
+> `exit`, the end of each group, up to a few seconds for a server that ignores `shutdown`, #1016); (3) the rest
+> of the session drops, its terminals handing their children to the reaper that `cli::run` awaits after the
+> journals are rescued. So no wait runs on a frozen editor screen. A panic restores the terminal in its hook
+> before the unwind drops the session (#866); a suspend restores it before it stops (above); `:!` never
+> leaves the alternate screen. Tested by order in one output stream, not by time
+> (`apps/tui/tests/pty_lsp_faults.rs`: a server marks the terminal when it reads `shutdown`, after
+> `ESC [?1049l`). A server stopped inside the session (`:lsp stop`/`restart`/`disable`, `:untrust`) still
+> waits on the loop's thread with the screen up: a follow-up of #2421.
+
 ## 5. The Transformation Pipeline (each stage dumpable)
 
 The editor is a multi-stage transformation system; every intermediate result must be inspectable:
