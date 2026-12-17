@@ -439,7 +439,12 @@ pub enum CancelReason { Superseded, DeadlineMissed, Shutdown, BudgetRevoked, Deg
    `:r !` keeps what the command wrote before CTRL-C, as nvim's `do_filter` does with `'shelltemp'` on and
    off (the filtered lines are replaced by that partial output, removed when there was none, and one `u`
    restores them), and takes the interrupt as `do_filter` resets `got_int`, so a macro or `:g` running
-   the filter goes on (#1747). **Deliberate improvement over nvim (#1787):** nvim stops at the shell, so a
+   the filter goes on (#1747). That output is read to the pipe's EOF, never for a fixed quiet window: a
+   starved reader thread loses nothing, and a group member that ignores `SIGTERM` and holds the pipe is
+   waited for up to the group's SIGKILL. A liveness bound (the whole `reap::SHELL` escalation, from the
+   shell's exit) stops only a wait on a process that left the group; reaching it marks the output
+   incomplete and says so on the status line (`ShellOutput::incomplete`, #2507). `:!` and `:w !` show no
+   output on an interrupt, so they read none. **Deliberate improvement over nvim (#1787):** nvim stops at the shell, so a
    process in its group that ignores `SIGTERM` (`trap '' TERM`, a daemon-like helper) outlives the cancel
    (`children_kill_cb` skips a job that has exited). ruse watches the shell's exit with `waitid(WNOWAIT)`
    (Linux and macOS), returns as soon as it exits, and keeps its zombie unreaped until the 2 s grace runs

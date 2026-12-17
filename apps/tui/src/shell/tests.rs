@@ -430,7 +430,7 @@ fn output_past_the_limit_is_cut_off_and_the_command_killed() {
         eprintln!("skipping: `yes` not on PATH");
         return;
     }
-    let out = run(&SH, "yes", None, 1000).expect("yes runs");
+    let out = run(&SH, "yes", None, 1000, Partial::Keep).expect("yes runs");
     assert!(out.truncated);
     assert_eq!(out.raw.len(), 1000);
     assert!(
@@ -448,7 +448,7 @@ fn output_past_the_limit_is_cut_off_and_the_command_killed() {
     );
     assert!(err.to_string().contains("buffer unchanged"), "{err}");
     // Output that fits is whole.
-    let out = run(&SH, "printf abc", None, 3).expect("printf runs");
+    let out = run(&SH, "printf abc", None, 3, Partial::Keep).expect("printf runs");
     assert!(!out.truncated);
     assert_eq!(out.raw, b"abc");
 }
@@ -784,6 +784,77 @@ fn an_interrupted_filter_keeps_its_partial_output() {
         let out = out.expect("no output");
         assert!(out.interrupted && out.raw.is_empty(), "{out:?}");
     }
+}
+
+/// Wait (at most [`HANG_GUARD`]) until `file` exists: a command's readiness marker, read off the test
+/// thread.
+fn await_file(file: &std::path::Path) {
+    let until = Instant::now() + HANG_GUARD;
+    while !file.exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// #2507: an interrupted filter reads its output to the pipe's EOF, however late its reader gets to it: no
+/// fixed window decides that the reader has nothing left. The reader is held back (a stand-in for a
+/// starved thread) until the reaper has SIGKILLed and reaped the stopped shell, an event at least the 2 s
+/// grace after the stop, so a drain that gave up after a quiet window would return before any byte was read.
+/// The liveness bound is lifted past [`HANG_GUARD`], so only the EOF can end the drain.
+#[test]
+fn an_interrupted_filter_reads_its_output_to_the_end_of_the_pipe() {
+    let dir = Scratch::new("2507");
+    let (shell, ready) = (dir.path("shell"), dir.path("ready"));
+    let cmd = format!(
+        "echo $$ > '{}'; printf 'a\\nb\\n'; {NAP} & : > '{}'; wait; echo c",
+        shell.display(),
+        ready.display()
+    );
+    let since = Instant::now();
+    let (marker, pidfile) = (ready.clone(), shell.clone());
+    READER_GATE.with(|g| {
+        *g.borrow_mut() = Some(Box::new(move || {
+            await_file(&marker);
+            let _ = crate::reap::trace::wait_end(pid_in(&pidfile), since, HANG_GUARD);
+        }));
+    });
+    DRAIN_BOUND.with(|b| b.set(Some(HANG_GUARD * 2)));
+    let (out, _) = interrupted_taken(&[&ready], || filter(&SH, &cmd, b"one\n"));
+    DRAIN_BOUND.with(|b| b.set(None));
+    let out = out.expect("partial output");
+    let (end, events) = crate::reap::trace::wait_end(pid_in(&shell), since, HANG_GUARD);
+    assert!(end.is_some(), "the shell was never reaped: {events:?}");
+    assert!(out.interrupted, "{out:?}");
+    assert_eq!(
+        out.raw, b"a\nb\n",
+        "the drain stopped before the pipe's EOF"
+    );
+    assert!(!out.incomplete, "{out:?}");
+    assert_eq!(out.failure(), None);
+}
+
+/// #2507: a drain that reaches its liveness bound before the pipe's EOF (a process still holds it) says
+/// the output is incomplete, never drops it silently. The bound is already past and the reader is held
+/// back until the filter returned, so nothing reached the drain: the loss is certain, not timed.
+#[test]
+fn a_drain_past_its_bound_says_the_output_is_incomplete() {
+    let dir = Scratch::new("2507b");
+    let ready = dir.path("ready");
+    let cmd = format!("printf 'a\\n'; {NAP} & : > '{}'; wait", ready.display());
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    READER_GATE.with(|g| {
+        *g.borrow_mut() = Some(Box::new(move || {
+            let _ = held.recv_timeout(HANG_GUARD);
+        }));
+    });
+    DRAIN_BOUND.with(|b| b.set(Some(Duration::ZERO)));
+    let (out, _) = interrupted_taken(&[&ready], || filter(&SH, &cmd, b"one\n"));
+    DRAIN_BOUND.with(|b| b.set(None));
+    let _ = release.send(());
+    let out = out.expect("partial output");
+    assert!(out.interrupted && out.incomplete, "{out:?}");
+    assert!(out.raw.is_empty(), "{out:?}");
+    let note = out.failure().expect("the loss is reported");
+    assert!(note.contains("incomplete"), "{note}");
 }
 
 /// #2201: an interrupted `'shelltemp'` filter or read takes the interrupt even when the shell never made

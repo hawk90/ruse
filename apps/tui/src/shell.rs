@@ -17,7 +17,11 @@
 //! after 2 s, as in nvim (#1748), and is reaped ([`crate::reap::SHELL`]). Unlike nvim, a group member
 //! that outlives the shell (one that ignores `SIGTERM`) is SIGKILLed when the grace runs out, without the
 //! cancel waiting for it ([`crate::reap::end_group`], #1787). A cancelled filter or `:r !` read keeps what
-//! the command wrote before it was stopped, as nvim's `do_filter` does (#1747): a filter's lines are
+//! the command wrote before it was stopped, as nvim's `do_filter` does (#1747), and reads it to the pipe's
+//! EOF, not for a fixed window (#2507): it waits for every group member holding the output to be gone (so
+//! for one that ignores `SIGTERM`, up to the group's `SIGKILL`), bounded by the escalation; a process that
+//! still holds the pipe past that bound (one that left the group) is reported, never dropped silently
+//! ([`ShellOutput::incomplete`]). A filter's lines are
 //! replaced by that partial output (removed when there was none), one undo step brings them back, and the
 //! interrupt is taken, as `do_filter` resets `got_int`, so a macro or `:g` running the filter goes on.
 //! `:!` and `:w !` return [`ShellError::Interrupted`] and leave the interrupt raised. The captured
@@ -335,6 +339,10 @@ pub struct ShellOutput {
     /// The user interrupted the command (CTRL-C): it was killed, and `text` / `raw` hold what it wrote
     /// before that (#1747). `code` is then `None`.
     pub interrupted: bool,
+    /// An interrupted command's output was still held open by a process past the drain's liveness bound
+    /// (one that left the command's group): what it wrote later is missing, and [`ShellOutput::failure`]
+    /// says so (#2507).
+    pub incomplete: bool,
 }
 
 impl ShellOutput {
@@ -344,7 +352,9 @@ impl ShellOutput {
     #[must_use]
     pub fn failure(&self) -> Option<String> {
         if self.interrupted {
-            return None;
+            return self
+                .incomplete
+                .then(|| "output incomplete: a process still held it open".to_string());
         }
         if self.truncated {
             return Some(format!(
@@ -385,7 +395,13 @@ impl ShellOutput {
 /// Returns [`ShellError`] when the shell cannot be spawned/awaited, is interrupted, or on a non-unix
 /// platform.
 pub fn capture(sh: &Shell, cmd: &str) -> Result<ShellOutput, ShellError> {
-    refuse_interrupted(run(sh, &sh.ex_line(cmd, None, None), None, MAX_OUTPUT)?)
+    refuse_interrupted(run(
+        sh,
+        &sh.ex_line(cmd, None, None),
+        None,
+        MAX_OUTPUT,
+        Partial::Discard,
+    )?)
 }
 
 /// `:!` and `:w !`: an interrupted command is an error the caller reports, with the interrupt left raised.
@@ -418,7 +434,13 @@ pub fn read(sh: &Shell, cmd: &str) -> Result<ShellOutput, ShellError> {
     let out = if sh.temp {
         through_temp(sh, cmd, None, true, MAX_OUTPUT)?
     } else {
-        run(sh, &sh.ex_line(cmd, None, None), None, MAX_OUTPUT)?
+        run(
+            sh,
+            &sh.ex_line(cmd, None, None),
+            None,
+            MAX_OUTPUT,
+            Partial::Keep,
+        )?
     };
     Ok(keep_interrupted(out))
 }
@@ -434,7 +456,13 @@ pub fn pipe(sh: &Shell, cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellErr
     refuse_interrupted(if sh.temp {
         through_temp(sh, cmd, Some(input), false, MAX_OUTPUT)?
     } else {
-        run(sh, &sh.ex_line(cmd, None, None), Some(input), MAX_OUTPUT)?
+        run(
+            sh,
+            &sh.ex_line(cmd, None, None),
+            Some(input),
+            MAX_OUTPUT,
+            Partial::Discard,
+        )?
     })
 }
 
@@ -454,7 +482,13 @@ pub fn filter(sh: &Shell, cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellE
     let out = if sh.temp {
         through_temp(sh, cmd, Some(input), true, limit)?
     } else {
-        keep_interrupted(run(sh, &sh.ex_line(cmd, None, None), Some(input), limit)?)
+        keep_interrupted(run(
+            sh,
+            &sh.ex_line(cmd, None, None),
+            Some(input),
+            limit,
+            Partial::Keep,
+        )?)
     };
     if out.truncated {
         return Err(ShellError::TooLarge(limit));
@@ -494,7 +528,12 @@ fn through_temp(
     let out_path = read_output.then(&mut file);
     let shown = |p: &Option<std::path::PathBuf>| p.as_ref().map(|p| p.display().to_string());
     let line = sh.ex_line(cmd, shown(&in_path).as_deref(), shown(&out_path).as_deref());
-    let piped = run(sh, &line, None, limit)?;
+    let partial = if read_output {
+        Partial::Keep
+    } else {
+        Partial::Discard
+    };
+    let piped = run(sh, &line, None, limit, partial)?;
     let Some(out_path) = out_path else {
         return Ok(piped);
     };
@@ -515,6 +554,7 @@ fn through_temp(
         code: piped.code,
         truncated,
         interrupted: piped.interrupted,
+        incomplete: piped.incomplete,
     })
 }
 
@@ -579,7 +619,7 @@ fn read_capped(path: &std::path::Path, limit: usize) -> std::io::Result<Vec<u8>>
 /// pipe, optionally feed `input` to stdin from a writer thread (dropping it to send EOF), drain the output
 /// from a reader thread, and wait, polling the interrupt checkpoint all along: CTRL-C ends the group
 /// (`SIGTERM`, then `SIGKILL`) and returns what it wrote so far, marked interrupted (the interrupt stays
-/// raised). Output past `limit` bytes ends the group too and comes back cut to `limit`, marked truncated. A non-zero exit is still `Ok` — Vim inserts / filters whatever the command
+/// raised): with [`Partial::Keep`] read to the pipe's EOF ([`drain`]), with [`Partial::Discard`] not read. Output past `limit` bytes ends the group too and comes back cut to `limit`, marked truncated. A non-zero exit is still `Ok` — Vim inserts / filters whatever the command
 /// produced and only reports `shell returned {n}` — unless the shell could not be spawned. stderr must not
 /// be inherited: it would land on the editor's own terminal, under the TUI.
 #[cfg(unix)]
@@ -592,6 +632,7 @@ fn run(
     cmd: &str,
     input: Option<&[u8]>,
     limit: usize,
+    partial: Partial,
 ) -> Result<ShellOutput, ShellError> {
     use std::sync::mpsc::{self, RecvTimeoutError};
 
@@ -643,7 +684,13 @@ fn run(
     // The reader hands chunks over so this thread stays free to poll for CTRL-C. It ends at EOF, on a read
     // error, or once this side stops listening (after an interrupt or at the cap).
     let (tx, rx) = mpsc::channel::<std::io::Result<Vec<u8>>>();
+    #[cfg(test)]
+    let gate = READER_GATE.with(std::cell::RefCell::take);
     std::thread::spawn(move || {
+        #[cfg(test)]
+        if let Some(gate) = gate {
+            gate();
+        }
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let sent = match reader.read(&mut buf) {
@@ -679,9 +726,18 @@ fn run(
         }
         if ruse_core::interrupt::breakcheck() {
             stop(pid);
-            // The shell is gone; keep what reached the pipe before it was stopped (#1747).
-            truncated = drain(&rx, &mut out, limit);
-            return Ok(partial(out, truncated));
+            if partial == Partial::Discard {
+                // `:!` and `:w !` report the interrupt and show none of the output.
+                return Ok(interrupted(Vec::new(), Drained::default()));
+            }
+            // The shell is gone; keep what reached the pipe before it was stopped (#1747), all of it (#2507).
+            let drained = drain(
+                &rx,
+                &mut out,
+                limit,
+                std::time::Instant::now() + drain_bound(),
+            );
+            return Ok(interrupted(out, drained));
         }
     }
     // The output is closed, but the shell may still run (`exec >&-; sleep 9`), so the wait polls too.
@@ -693,7 +749,8 @@ fn run(
             .map_err(ShellError::Wait)?;
         let Some(status) = waited else {
             stop(pid);
-            return Ok(partial(out, false));
+            // The output is already at EOF: nothing is left to read.
+            return Ok(interrupted(out, Drained::default()));
         };
         status.code()
     };
@@ -708,47 +765,101 @@ fn run(
         code,
         truncated,
         interrupted: false,
+        incomplete: false,
     })
 }
 
-/// How long an interrupted command's output is still read after the shell is gone: what it wrote before
-/// it was stopped may still sit in the pipe, and a group member that ignores `SIGTERM` may hold the pipe
-/// open until the grace runs out, so the read does not wait for EOF.
-#[cfg(unix)]
-const DRAIN: std::time::Duration = std::time::Duration::from_millis(100);
+/// Whether an interrupted command's output is kept (a filter, `:r !`) or only reported as interrupted
+/// (`:!`, `:w !`), which reads none of it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Partial {
+    Keep,
+    Discard,
+}
 
-/// Add the output the reader hands over until EOF or [`DRAIN`] to `out`, up to `limit` bytes; whether any
-/// was cut.
+/// The liveness bound on an interrupted command's [`drain`], from the moment its shell is gone: the whole
+/// [`crate::reap::SHELL`] escalation. By then every member of the command's group has been SIGKILLed and
+/// given the kill grace, so a pipe still open is held by a process that left the group (`setsid`, a
+/// daemon) or one stuck past SIGKILL. It is never a quiet window: the drain ends at EOF, and this bound
+/// only stops a wait that would otherwise never end (#2507).
+#[cfg(unix)]
+fn drain_bound() -> std::time::Duration {
+    #[cfg(test)]
+    if let Some(bound) = DRAIN_BOUND.with(std::cell::Cell::get) {
+        return bound;
+    }
+    crate::reap::SHELL.iter().map(|step| step.grace).sum()
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    /// Run by the next [`run`]'s reader thread before its first read: a test seam (#2507) that holds the
+    /// reader back until an event, so the output is still in the pipe when the drain starts.
+    static READER_GATE: std::cell::RefCell<Option<Box<dyn FnOnce() + Send>>> =
+        const { std::cell::RefCell::new(None) };
+    /// [`drain_bound`] for a [`run`] on this thread: a test seam (#2507), so a test can make the bound one
+    /// no load reaches, or one already past.
+    static DRAIN_BOUND: std::cell::Cell<Option<std::time::Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// How a [`drain`] ended.
+#[cfg(unix)]
+#[derive(Clone, Copy, Default, Debug)]
+struct Drained {
+    /// The output passed the limit and was cut to it.
+    truncated: bool,
+    /// The bound ran out (or a read failed) before the pipe's EOF: output may be missing.
+    incomplete: bool,
+}
+
+/// Add the output the reader hands over to `out`, up to `limit` bytes, until the pipe's EOF (the reader
+/// thread ends, dropping its sender): every byte the command wrote is read, however late the reader gets
+/// to it. `until` is a liveness bound, not a quiet window: reaching it means a process still holds the
+/// pipe, and the result says the output is incomplete.
 #[cfg(unix)]
 fn drain(
     rx: &std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
     out: &mut Vec<u8>,
     limit: usize,
-) -> bool {
-    let until = std::time::Instant::now() + DRAIN;
-    while let Ok(Ok(chunk)) =
-        rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
-    {
-        let room = limit - out.len();
-        if chunk.len() > room {
-            out.extend_from_slice(&chunk[..room]);
-            return true;
+    until: std::time::Instant,
+) -> Drained {
+    use std::sync::mpsc::RecvTimeoutError;
+    loop {
+        match rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+            Ok(Ok(chunk)) => {
+                let room = limit - out.len();
+                if chunk.len() > room {
+                    out.extend_from_slice(&chunk[..room]);
+                    return Drained {
+                        truncated: true,
+                        incomplete: false,
+                    };
+                }
+                out.extend_from_slice(&chunk);
+            }
+            Err(RecvTimeoutError::Disconnected) => return Drained::default(),
+            Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => {
+                return Drained {
+                    truncated: false,
+                    incomplete: true,
+                };
+            }
         }
-        out.extend_from_slice(&chunk);
     }
-    false
 }
 
-/// What an interrupted command wrote before it was stopped (#1747).
+/// What an interrupted command wrote before it was stopped (#1747), as [`drain`] left it.
 #[cfg(unix)]
-fn partial(out: Vec<u8>, truncated: bool) -> ShellOutput {
+fn interrupted(out: Vec<u8>, drained: Drained) -> ShellOutput {
     ShellOutput {
         text: String::from_utf8_lossy(&out).into_owned(),
         raw: out,
         shown: String::new(),
         code: None,
-        truncated,
+        truncated: drained.truncated,
         interrupted: true,
+        incomplete: drained.incomplete,
     }
 }
 
@@ -767,6 +878,7 @@ fn run(
     _cmd: &str,
     _input: Option<&[u8]>,
     _limit: usize,
+    _partial: Partial,
 ) -> Result<ShellOutput, ShellError> {
     Err(ShellError::Unsupported)
 }
