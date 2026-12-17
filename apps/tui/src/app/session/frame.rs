@@ -835,7 +835,8 @@ mod tests {
         // A spent budget stops each pass after one slice, so any queued flood leaves a backlog.
         s.sched.set_budget(Duration::ZERO);
         let start = std::time::Instant::now();
-        while s.poll_ms() != Some(0) && start.elapsed() < Duration::from_secs(5) {
+        // A hang guard: the backlog must build; only "never" fails (#2297).
+        while s.poll_ms() != Some(0) && start.elapsed() < Duration::from_secs(60) {
             super::super::frame_gather::ingest_lanes(
                 &mut s.sched,
                 &mut s.terminals,

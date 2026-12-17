@@ -263,8 +263,8 @@ mod terminal_close_tests {
         line.starts_with('/').then_some(line)
     }
 
-    /// Start `:terminal{arg}` under `'shell'` `shell`, from a buffer `a` with a split if `split`, then give
-    /// the child up to 3 s to exit, running a frame now and then. The buffers each window shows, and
+    /// Start `:terminal{arg}` under `'shell'` `shell`, from a buffer `a` with a split if `split`, then wait
+    /// for the child to exit and run a frame after it. The buffers each window shows, and
     /// whether the terminal buffer is still there.
     fn run(shell: &str, arg: &str, split: bool) -> (Vec<String>, bool) {
         let mut h = Headless::vim("a\n");
@@ -287,11 +287,23 @@ mod terminal_close_tests {
         if live(&h) {
             h.keys("<C-\\><C-n>");
         }
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while live(&h) && Instant::now() < deadline {
+        // Wait for the child's exit itself (bounded by a hang guard), then run one more frame, which is
+        // where an exited terminal closes or stays. A 3 s window stood in for the exit: under load it made a
+        // kept terminal pass without its exit seen (#2297).
+        let exited = |h: &Headless| {
+            term.and_then(|t| h.session().terminals.get(&t))
+                .is_none_or(|x| !x.is_running())
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !exited(&h) {
+            assert!(
+                Instant::now() < deadline,
+                "the terminal's child never exited"
+            );
             std::thread::sleep(Duration::from_millis(20));
             h.keys("<Esc>");
         }
+        h.keys("<Esc>");
         let ws = h.workspace();
         let shown = ws
             .window_buffers()
