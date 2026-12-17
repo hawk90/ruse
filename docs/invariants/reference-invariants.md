@@ -382,18 +382,18 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   per-owner budgets, fairness weights and deadlines stay open — D-018.)
 
 - **INV-WAKE** — *(PARTLY ENFORCED — rung X for the wake flags: `Waker::wake` and `Scheduler::sleep`
-  (`apps/tui/src/sched.rs:142`, `:697`) store one flag then load the other (`SeqCst`), so a pump's wake is
+  (`apps/tui/src/sched.rs:147`, `:706`) store one flag then load the other (`SeqCst`), so a pump's wake is
   either seen by the loop before it blocks or signals it, and `a_wake_racing_the_sleep_is_never_lost`
   (`apps/tui/src/sched/tests.rs:283`) races them. Rung C for the entry: every terminal event is asked for
   through `apps/tui/src/terminal/events.rs` (`next` `:62`, `read` `:50`, `open` `:37`; `input_waiting` `:90`,
   asked by the ingest's input check and the typeahead paint hold, reads `FIONREAD` and asks crossterm only
-  after a read may have left decoded events), and `clippy.toml:19-20` bans `crossterm::event::{poll, read}`
-  everywhere else, with a canary each (`events.rs:139`); the entry never
+  after a read may have left decoded events), and `clippy.toml:62-63` bans `crossterm::event::{poll, read}`
+  everywhere else, with a canary each (`events.rs:146`); the entry never
   asks with a zero timeout, which the level-triggered source would answer without looking. Rung X for the
   source: the wake (a self-sent `SIGWINCH`) and the tty are reported by crossterm's level-triggered Unix
   source (`use-dev-tty`, `apps/tui/Cargo.toml:65`: `poll(2)`, on macOS `select(2)`, at every wait), so a
   readiness one wait leaves unread the next reports; the edge-triggered mio source dropped the tty behind a
-  signal (#2288). `a_key_ready_with_a_wake_in_one_wait_is_read` (`apps/tui/tests/pty_sched.rs:611`) forces a
+  signal (#2288). `a_key_ready_with_a_wake_in_one_wait_is_read` (`apps/tui/tests/pty_sched.rs:615`) forces a
   wake and a key into one wait through a debug-build hook (`RUSE_DEBUG_COLLIDE_DIR`,
   `app/session/event_loop.rs:814`) and fails on the mio source; `a_key_right_behind_a_sigwinch_is_read`
   (`:567`) does it with real signals under load. No static check sees the Cargo feature; the test is the gate
