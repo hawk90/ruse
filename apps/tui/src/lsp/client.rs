@@ -1285,6 +1285,16 @@ mod tests {
         c.exited = false;
     }
 
+    /// A server that reads everything and answers nothing, and keeps its stdout open for its life: fd 3
+    /// holds it, as `exec cat >/dev/null` alone closes it, which is the server's EOF, and an ended client
+    /// sends no request (#2248). Without fd 3 a test raced the reader thread to that EOF (#2497).
+    #[cfg(unix)]
+    fn silent() -> Command {
+        let mut silent = Command::new("sh");
+        silent.args(["-c", "exec 3>&1; exec cat >/dev/null"]);
+        silent
+    }
+
     /// The full text `text` as a change.
     fn full(text: &str) -> Change {
         Change::Full {
@@ -1633,9 +1643,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn pending_changes_keep_one_entry_per_document() {
-        let mut silent = Command::new("sh");
-        silent.args(["-c", "exec cat >/dev/null"]);
-        let mut c = LspClient::spawn(silent, "file:///").expect("sh starts");
+        let mut c = LspClient::spawn(silent(), "file:///").expect("sh starts");
         let text = "x".repeat(64 * 1024);
         assert!(open(&mut c, "file:///a.rs", &text));
         assert!(open(&mut c, "file:///b.rs", &text));
@@ -1676,9 +1684,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_request_before_initialize_is_held_behind_the_changes_before_it() {
-        let mut silent = Command::new("sh");
-        silent.args(["-c", "exec cat >/dev/null"]);
-        let mut c = LspClient::spawn(silent, "file:///").expect("sh starts");
+        let mut c = LspClient::spawn(silent(), "file:///").expect("sh starts");
         assert!(open(&mut c, "file:///a.rs", "a"));
         c.did_change("file:///a.rs", 2, full("ab"));
         let hover = c.request("textDocument/hover", json!({}).into());
@@ -1713,9 +1719,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn cancelled_held_requests_merge_the_changes_they_kept_apart() {
-        let mut silent = Command::new("sh");
-        silent.args(["-c", "exec cat >/dev/null"]);
-        let mut c = LspClient::spawn(silent, "file:///").expect("sh starts");
+        let mut c = LspClient::spawn(silent(), "file:///").expect("sh starts");
         assert!(open(&mut c, "file:///a.rs", "a"));
         c.did_change("file:///a.rs", 2, full("ab"));
         let a = c

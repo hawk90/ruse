@@ -1064,7 +1064,8 @@ fn untrust_during_a_backoff_cancels_the_restart() {
 #[test]
 fn a_server_started_after_trust_is_not_hung() {
     let mut r = Rig::new("lsp-2362-trust-hung");
-    r.serve("echo $$ >> '{d}/spawns'; exec cat >/dev/null");
+    // fd 3 keeps its stdout open: a closed one is an EOF, ended as silent after the grace (#2497).
+    r.serve("echo $$ >> '{d}/spawns'; exec 3>&1; exec cat >/dev/null");
     r.open("a.rs");
     r.until("never spawned", |r| r.spawns() == 1);
     r.c.hung.insert(RA.to_string());

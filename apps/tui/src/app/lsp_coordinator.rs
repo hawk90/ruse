@@ -3982,7 +3982,9 @@ mod tests {
     }
 
     /// #773, RFC-0046 R2: a server that answers `initialize` with an error never becomes ready; it is retired
-    /// as a crash, and the user is told, with the server's message. The fake server ends on EOF on its stdin (#2311).
+    /// as a crash, and the user is told, with the server's message. The fake server ends on EOF on its stdin
+    /// (#2311); fd 3 keeps its stdout open, so a pass that comes late finds no silent end to report first
+    /// (#2497).
     #[cfg(unix)]
     #[test]
     fn an_initialize_error_is_reported() {
@@ -3993,7 +3995,7 @@ mod tests {
         let rev = ws.focused().doc.revision();
         let body = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"no workspace"}}"#;
         let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; exec cat >/dev/null",
+            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; exec 3>&1; exec cat >/dev/null",
             body.len()
         );
         fake_server(&mut c, &mut sched, &script, doc, rev);
