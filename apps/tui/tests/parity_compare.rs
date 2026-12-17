@@ -826,7 +826,8 @@ fn ratchet_rejects_new_stale_and_unknown_entries() {
 
 /// #2505 (spike): replay a corpus named by `RUSE_PARITY_CORPUS` (one `tools/parity/gen_sessions.py`
 /// captured) and write every fixture's divergences to `RUSE_PARITY_REPORT` as JSON, instead of failing.
-/// Not a gate: run by hand with `--ignored`. A fixture that panics or runs past 10 s is reported as such.
+/// Not a gate: run by hand with `--ignored`. A fixture that panics or runs past 10 s is reported as such;
+/// a `setup` that ruse refuses also panics (in `ruse_setup`), so it is reported as `panic` too.
 #[test]
 #[ignore = "a measurement over a generated corpus (#2505), run by hand"]
 fn parity_generated_corpus_report() {

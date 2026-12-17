@@ -406,20 +406,18 @@ def candidates(fx: dict, fine: bool = False) -> list[dict]:
     one word of a line dropped instead."""
     out = []
     units, lines = fx["units"], fx["lines"]
-    for i in range(len(units)):
+    for i in range(len(units) if not fine else 0):
         if len(units) > 1:
             out.append({**fx, "units": units[:i] + units[i + 1:]})
-    for i in range(len(lines)):
+    for i in range(len(lines) if not fine else 0):
         if len(lines) > 1:
             out.append({**fx, "lines": lines[:i] + lines[i + 1:]})
-    for i, (k, kind) in enumerate(units):
+    for i, (k, kind) in enumerate(units if not fine else []):
         if k[:1].isdigit() and k[:1] != "0":
             j = 0
             while j < len(k) and k[j].isdigit():
                 j += 1
             out.append({**fx, "units": units[:i] + [[k[j:], kind]] + units[i + 1:]})
-    if fine:
-        out = []
     for i, line in enumerate(lines if fine else []):
         words = line.split(" ")
         if len(words) > 1:
@@ -533,13 +531,11 @@ def cmd_buckets(args: argparse.Namespace) -> int:
     print(f"{len(rows)} divergent sessions, {len(groups)} buckets")
     for key, members in sorted(groups.items(), key=lambda kv: -len(kv[1])):
         members.sort(key=size)
-        ex = members[0]
         print(f"\n[{len(members)}] {key}")
         for m in members[: args.examples]:
             print(f"    lines={json.dumps(m['lines'], ensure_ascii=False)} keys={json.dumps(m['keys'], ensure_ascii=False)}")
             for d in m["diffs"][:4]:
                 print(f"        - {d}")
-        del ex
     sigs = Counter(" + ".join(r["sig"]) for r in rows)
     print("\nby field set:", dict(sigs.most_common()))
     return 0
