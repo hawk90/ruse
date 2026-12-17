@@ -587,12 +587,23 @@ fn woken_within(wake: RawFd, limit: Duration) -> bool {
 /// Queue `chunk` on the bounded channel, blocking while it is full (the backpressure, #770) but never past
 /// a wake from `Drop` or a tripped lane token. `false` when the reader should stop: woken, cancelled, or the
 /// receiver is gone.
-fn send_chunk(tx: &SyncSender<Vec<u8>>, mut chunk: Vec<u8>, wake: RawFd, pump: &Pump) -> bool {
+/// `pid` is the child's, for a test's [`reader_probe`].
+fn send_chunk(
+    tx: &SyncSender<Vec<u8>>,
+    mut chunk: Vec<u8>,
+    wake: RawFd,
+    pump: &Pump,
+    pid: libc::pid_t,
+) -> bool {
+    #[cfg(not(test))]
+    let _ = pid;
     loop {
         match tx.try_send(chunk) {
             Ok(()) => return true,
             Err(TrySendError::Disconnected(_)) => return false,
             Err(TrySendError::Full(c)) => {
+                #[cfg(test)]
+                reader_probe::full(pid);
                 if woken_within(wake, FULL_RETRY) || pump.cancelled() {
                     return false;
                 }
@@ -722,7 +733,9 @@ fn spawn_reader(
                     Ok(Woke::Ready) => match fd.read(&mut buf) {
                         Ok(0) => eof = true, // the child closed the tty
                         Ok(n) => {
-                            if !send_chunk(&tx, buf[..n].to_vec(), wake.as_raw_fd(), &pump) {
+                            #[cfg(test)]
+                            reader_probe::read(pid, n);
+                            if !send_chunk(&tx, buf[..n].to_vec(), wake.as_raw_fd(), &pump, pid) {
                                 return; // woken by Drop, cancelled, or the receiver is gone
                             }
                             pump.wake();
@@ -859,6 +872,55 @@ fn fault(point: FaultPoint) -> io::Result<()> {
 #[inline]
 fn fault(_point: FaultPoint) -> io::Result<()> {
     Ok(())
+}
+
+/// What each PTY's reader thread did, by child pid (a test seam, #1894): the bytes it read so far, and how
+/// many it had read each time it found the channel full. A reader that holds to the bound reads nothing
+/// between two of those, so a test sees the bound as a count, with no wait standing in for it.
+#[cfg(test)]
+mod reader_probe {
+    use std::sync::{Mutex, PoisonError};
+
+    /// One reader: its child, the bytes it read, and the bytes read at each full channel (the first few).
+    type Entry = (libc::pid_t, usize, Vec<usize>);
+
+    static READERS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+
+    /// The full channels kept per reader: a parked reader finds it full every retry, for as long as it waits.
+    const KEPT: usize = 8;
+
+    fn with(pid: libc::pid_t, f: impl FnOnce(&mut Entry)) {
+        let mut all = READERS.lock().unwrap_or_else(PoisonError::into_inner);
+        let i = match all.iter().position(|e| e.0 == pid) {
+            Some(i) => i,
+            None => {
+                all.push((pid, 0, Vec::new()));
+                all.len() - 1
+            }
+        };
+        f(&mut all[i]);
+    }
+
+    /// The reader of `pid`'s PTY read `n` bytes.
+    pub(super) fn read(pid: libc::pid_t, n: usize) {
+        with(pid, |e| e.1 += n);
+    }
+
+    /// The reader of `pid`'s PTY found the channel full.
+    pub(super) fn full(pid: libc::pid_t) {
+        with(pid, |e| {
+            if e.2.len() < KEPT {
+                e.2.push(e.1);
+            }
+        });
+    }
+
+    /// The bytes read at each full channel the reader of `pid`'s PTY found so far.
+    pub(super) fn fulls(pid: libc::pid_t) -> Vec<usize> {
+        let mut out = Vec::new();
+        with(pid, |e| out.clone_from(&e.2));
+        out
+    }
 }
 
 #[cfg(test)]
@@ -1042,6 +1104,24 @@ mod tests {
         }
     }
 
+    /// A liveness bound: how long a test waits for something that must happen before it calls the run
+    /// hung. Generous enough that no load reaches it, so a failure means "never", not "slow" (#2297).
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    /// Wait (bounded by `limit`) until `cond` holds; whether it did.
+    fn wait_until(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + limit;
+        loop {
+            if cond() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Read `rx` until the output contains `needle` or `limit` passes; whether it was seen.
     fn wait_for(rx: &Receiver<Vec<u8>>, needle: &str, limit: Duration) -> bool {
         let deadline = Instant::now() + limit;
@@ -1088,10 +1168,12 @@ mod tests {
     ///
     /// The flood is finite: twice what the channel holds in full chunks, more than the channel and a
     /// kernel PTY buffer (tens of KiB) can take in, and the child marks a file once all of it is written.
-    /// With nobody draining, the reader stops reading at the bound, so the child never gets to the mark. That holds at every moment, so the check cannot fail on a slow
-    /// machine; the wait before it only gives a reader that ignored the bound the time to show it (#2094).
-    /// Counting the chunks by draining them could not measure the bound: every chunk taken frees a slot
-    /// the reader refills on its next retry, as often as the draining thread is preempted.
+    /// The bound is checked by count, never by a wait (#1894, #2297): the reader's [`reader_probe`] shows it
+    /// found the channel full, then found it full again with nothing read in between (it waits on the
+    /// channel rather than reading on), and that by then it had read no more than the channel holds plus
+    /// the chunk in its hand. With nobody draining, it stays parked, so the child can never finish. Counting
+    /// the chunks by draining them could not measure the bound: every chunk taken frees a slot the reader
+    /// refills on its next retry, as often as the draining thread is preempted.
     #[test]
     fn a_flood_fills_the_bounded_channel_and_then_blocks() {
         let flood = 2 * CHANNEL_CHUNKS * READ_CHUNK;
@@ -1101,24 +1183,36 @@ mod tests {
         let Ok((pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", &script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
+        let pid = pty.child_pid;
+        let mut fulls = Vec::new();
+        let parked = wait_until(HANG_GUARD, || {
+            fulls = reader_probe::fulls(pid);
+            fulls.len() >= 2
+        });
         assert!(
-            rx.recv_timeout(Duration::from_secs(10)).is_ok(),
-            "the flood produced nothing"
+            parked,
+            "the reader never found the channel full twice: {fulls:?}"
         );
-        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            fulls.iter().all(|&n| n == fulls[0]),
+            "the reader read on while the channel was full: {fulls:?}"
+        );
+        let bound = (CHANNEL_CHUNKS + 1) * READ_CHUNK;
+        assert!(
+            fulls[0] <= bound,
+            "{} bytes read with the channel full, against {bound}",
+            fulls[0]
+        );
         let finished = marker.exists();
         let _ = std::fs::remove_file(&marker);
         assert!(
             !finished,
             "the child wrote all {flood} bytes with nobody draining: the reader read past the bound"
         );
-        // Drop with the receiver still alive and the reader parked on (or about to park on) the full channel.
+        // Drop with the receiver still alive and the reader parked on the full channel: a liveness bound.
         let start = Instant::now();
         drop(pty);
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "Drop hung on a full channel"
-        );
+        assert!(start.elapsed() < HANG_GUARD, "Drop hung on a full channel");
         drop(rx);
     }
 
