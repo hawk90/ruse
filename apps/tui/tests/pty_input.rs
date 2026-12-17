@@ -281,14 +281,13 @@ fn paste_start_cut_after_its_esc_is_not_a_paste_yet() {
     // write the start code in one write, so this takes a slow link cutting right after the ESC. When the
     // key timeout lands this becomes `aPPbc\n`.
     //
-    // The harness can only space the two writes by `CHUNK_GAP`; on a loaded machine the editor may first
-    // read after both landed, and then one read holds the whole paste and the result is already nvim's
-    // `aPPbc\n` (#2285). Either outcome is allowed; anything else is a bug.
+    // The harness writes the rest only once the editor has read the ESC (`raw_chunks`), so the cut is
+    // proven, not timed: one outcome, whatever the load (#2001, #1946, #2297).
     let got = vim(b"abc\n", &[b"\x1b", b"[200~PP\x1b[201~"]);
-    assert!(
-        got == b"Abc\n" || got == b"aPPbc\n",
-        "a cut paste start gives the known gap or nvim's result, got {:?}",
-        String::from_utf8_lossy(&got)
+    assert_eq!(
+        String::from_utf8_lossy(&got),
+        "Abc\n",
+        "a paste start cut after its ESC gives the known gap"
     );
 }
 

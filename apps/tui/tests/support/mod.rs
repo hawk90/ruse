@@ -240,6 +240,9 @@ pub fn wait_for_file(path: &Path, want: &[u8]) -> Vec<u8> {
     }
 }
 
+/// `ptsname` returns a static buffer: one caller at a time.
+static PTSNAME: Mutex<()> = Mutex::new(());
+
 /// The real binary, running on a PTY.
 pub struct Editor {
     master: File,
@@ -388,11 +391,55 @@ impl Editor {
         (editor, job)
     }
 
+    /// The bytes written to the editor's terminal that it has not read yet (`FIONREAD` on the slave side),
+    /// or `None` when the slave cannot be opened (the child is gone and the terminal revoked).
+    fn input_pending(&self) -> Option<libc::c_int> {
+        use std::os::unix::io::AsRawFd;
+        let _one = PTSNAME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // SAFETY: a valid master fd; the name is copied before the lock is released; the slave fd is
+        // opened without becoming a controlling terminal, queried and closed here; `n` is a valid
+        // out-pointer.
+        unsafe {
+            let name = libc::ptsname(self.master.as_raw_fd());
+            if name.is_null() {
+                return None;
+            }
+            let name = std::ffi::CStr::from_ptr(name).to_owned();
+            let fd = libc::open(
+                name.as_ptr(),
+                libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK,
+            );
+            if fd < 0 {
+                return None;
+            }
+            let mut n: libc::c_int = 0;
+            let got = libc::ioctl(fd, libc::FIONREAD, &mut n);
+            libc::close(fd);
+            (got == 0).then_some(n)
+        }
+    }
+
+    /// Wait (bounded by [`HANG_GUARD`]) until the editor has read every byte written to its terminal, so
+    /// the next write reaches it in a read of its own: a split that is proven, not timed (#2297). Returns
+    /// at once when the child is gone. In canonical mode (before the editor sets raw mode) the count can
+    /// read 0 early; every split that matters is typed in raw mode.
+    fn wait_input_taken(&mut self) {
+        let start = Instant::now();
+        while start.elapsed() < HANG_GUARD {
+            match self.input_pending() {
+                Some(0) | None => return,
+                Some(_) if !self.is_running() => return,
+                Some(_) => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
+        panic!("{}", self.report("ruse stopped reading its input", start));
+    }
+
     /// The termios of the editor's terminal, read from the slave side.
     pub fn slave_termios(&self) -> libc::termios {
         use std::os::unix::io::AsRawFd;
-        // `ptsname` returns a static buffer.
-        static PTSNAME: Mutex<()> = Mutex::new(());
         let _one = PTSNAME.lock().unwrap();
         // SAFETY: a valid master fd; the name is copied before the lock is released; the slave fd is
         // opened without becoming a controlling terminal, read and closed here; `t` is a valid out-pointer.
@@ -740,12 +787,18 @@ impl Editor {
     }
 
     /// Type `keys`, then settle. A lone ESC followed at once by another byte would decode as Alt, so the
-    /// input is split after each ESC the way a person's typing is.
+    /// input is split after each ESC the way a person's typing is: the next chunk is written only once the
+    /// editor has read the ESC ([`Editor::wait_input_taken`]), never after a quiet period alone (#2297).
+    /// The settle after the last chunk proves nothing: a caller that reads state waits for it.
     pub fn keys(&mut self, keys: &str) {
-        for chunk in keys.split_inclusive('\u{1b}') {
+        let mut chunks = keys.split_inclusive('\u{1b}').peekable();
+        while let Some(chunk) = chunks.next() {
             // A write error means the child already exited; `exit_status` reports that outcome.
             let _ = self.master.write_all(chunk.as_bytes());
             let _ = self.master.flush();
+            if chunks.peek().is_some() {
+                self.wait_input_taken();
+            }
             self.settle();
         }
     }
@@ -835,22 +888,20 @@ impl Drop for Editor {
     }
 }
 
-/// Gap between raw chunks: long enough that the child reads each one separately, so a sequence split
-/// across chunks reaches the decoder split.
-const CHUNK_GAP: Duration = Duration::from_millis(40);
-
 impl Editor {
     /// Start `ruse <args>` in `scratch` with the default environment.
     pub fn start(scratch: &Scratch, args: &[&Path]) -> Self {
         Self::start_env(scratch, args, &[])
     }
 
-    /// Write each chunk as its own read for the child (pausing between them), then settle. Unlike
-    /// [`Editor::keys`], nothing is split at ESC: the bytes arrive exactly as chunked here.
+    /// Write each chunk as its own read for the child, then settle: the next chunk is written only once
+    /// the editor has read the one before ([`Editor::wait_input_taken`]), so a sequence split across
+    /// chunks reaches the decoder split whatever the load (#2297; a 40 ms gap used to stand in for it).
+    /// Unlike [`Editor::keys`], nothing is split at ESC: the bytes arrive exactly as chunked here.
     pub fn raw_chunks(&mut self, chunks: &[&[u8]]) {
         for (i, chunk) in chunks.iter().enumerate() {
             if i > 0 {
-                std::thread::sleep(CHUNK_GAP);
+                self.wait_input_taken();
             }
             self.write_bounded(chunk);
         }
