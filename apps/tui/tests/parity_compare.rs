@@ -823,3 +823,76 @@ fn ratchet_rejects_new_stale_and_unknown_entries() {
         "duplicates are rejected"
     );
 }
+
+/// #2505 (spike): replay a corpus named by `RUSE_PARITY_CORPUS` (one `tools/parity/gen_sessions.py`
+/// captured) and write every fixture's divergences to `RUSE_PARITY_REPORT` as JSON, instead of failing.
+/// Not a gate: run by hand with `--ignored`. A fixture that panics or runs past 10 s is reported as such;
+/// a `setup` that ruse refuses also panics (in `ruse_setup`), so it is reported as `panic` too.
+#[test]
+#[ignore = "a measurement over a generated corpus (#2505), run by hand until the nightly job (#904)"]
+fn parity_generated_corpus_report() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+
+    let (Ok(corpus_path), Ok(report_path)) = (
+        std::env::var("RUSE_PARITY_CORPUS"),
+        std::env::var("RUSE_PARITY_REPORT"),
+    ) else {
+        panic!("set RUSE_PARITY_CORPUS and RUSE_PARITY_REPORT");
+    };
+    let raw = std::fs::read_to_string(&corpus_path)
+        .unwrap_or_else(|e| panic!("cannot read {corpus_path}: {e}"));
+    let corpus: Value = serde_json::from_str(&raw).expect("corpus is JSON");
+    let fixtures: Arc<Vec<Value>> =
+        Arc::new(corpus["fixtures"].as_array().expect("fixtures").clone());
+    let workers = std::env::var("RUST_TEST_THREADS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(4usize)
+        .max(1);
+    let next = Arc::new(AtomicUsize::new(0));
+    let (tx, rx) = mpsc::channel::<(usize, Value)>();
+    let mut pool = Vec::new();
+    for _ in 0..workers {
+        let (fixtures, next, tx) = (Arc::clone(&fixtures), Arc::clone(&next), tx.clone());
+        pool.push(std::thread::spawn(move || loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(fx) = fixtures.get(i).cloned() else {
+                break;
+            };
+            let (once_tx, once_rx) = mpsc::channel();
+            // A panic drops the sender unsent, so the receiver sees the channel disconnect.
+            std::thread::spawn(move || {
+                let _ = once_tx.send(fixture_diffs(&fx));
+            });
+            let diffs = match once_rx.recv_timeout(Duration::from_secs(10)) {
+                Ok(diffs) => json!(diffs),
+                Err(mpsc::RecvTimeoutError::Disconnected) => json!(["panic"]),
+                Err(mpsc::RecvTimeoutError::Timeout) => json!(["timeout"]),
+            };
+            let _ = tx.send((i, diffs));
+        }));
+    }
+    drop(tx);
+    let mut out = vec![Value::Null; fixtures.len()];
+    for (i, diffs) in rx {
+        out[i] = json!({"name": fixtures[i]["name"], "diffs": diffs});
+    }
+    for w in pool {
+        w.join().expect("worker");
+    }
+    let divergent = out
+        .iter()
+        .filter(|r| r["diffs"].as_array().is_some_and(|d| !d.is_empty()))
+        .count();
+    std::fs::write(
+        &report_path,
+        serde_json::to_string_pretty(&out).expect("json"),
+    )
+    .expect("write the report");
+    println!(
+        "{divergent}/{} divergent; report at {report_path}",
+        out.len()
+    );
+}
