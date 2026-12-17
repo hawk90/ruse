@@ -281,14 +281,23 @@ fn paste_start_cut_after_its_esc_is_not_a_paste_yet() {
     // write the start code in one write, so this takes a slow link cutting right after the ESC. When the
     // key timeout lands this becomes `aPPbc\n`.
     //
-    // The harness writes the rest only once the editor has read the ESC (`raw_chunks`), so the cut is
-    // proven, not timed: one outcome, whatever the load (#2001, #1946, #2297).
+    // The harness writes the rest only once the editor has read the ESC (`raw_chunks`). Where that is
+    // proven (`SPLIT_IS_PROVEN`, macOS) there is one outcome whatever the load (#2001, #1946, #2297). On
+    // Linux the pty's flip buffer can still merge the two writes into one read, and then the whole paste is
+    // read at once and the result is already nvim's `aPPbc\n`: both are allowed there, nothing else.
     let got = vim(b"abc\n", &[b"\x1b", b"[200~PP\x1b[201~"]);
-    assert_eq!(
-        String::from_utf8_lossy(&got),
-        "Abc\n",
-        "a paste start cut after its ESC gives the known gap"
-    );
+    let got = String::from_utf8_lossy(&got);
+    if support::SPLIT_IS_PROVEN {
+        assert_eq!(
+            got, "Abc\n",
+            "a paste start cut after its ESC gives the known gap"
+        );
+    } else {
+        assert!(
+            got == "Abc\n" || got == "aPPbc\n",
+            "a cut paste start gives the known gap or nvim's result, got {got:?}"
+        );
+    }
 }
 
 /// In a `:terminal` (the child is `/bin/sh`), run `setup` on the screen, then `cmd` writing `out.txt`; paste

@@ -240,6 +240,15 @@ pub fn wait_for_file(path: &Path, want: &[u8]) -> Vec<u8> {
     }
 }
 
+/// Whether [`Editor::raw_chunks`] and [`Editor::keys`] prove each split (the editor read one part before
+/// the next was written): on macOS, where a master write is in the slave's queue when it returns. On Linux
+/// the flip buffer can hold it outside `FIONREAD`, so a split there is likely, not proven (#2297).
+pub const SPLIT_IS_PROVEN: bool = !cfg!(target_os = "linux");
+
+/// On Linux, the pause after the slave's queue reads empty, for the flip buffer's workqueue to deliver
+/// what it still holds: a best effort, not a proof (the 40 ms the harness used before #2297).
+const LINUX_SPLIT_GAP: Duration = Duration::from_millis(40);
+
 /// `ptsname` returns a static buffer: one caller at a time.
 static PTSNAME: Mutex<()> = Mutex::new(());
 
@@ -422,14 +431,26 @@ impl Editor {
     }
 
     /// Wait (bounded by [`HANG_GUARD`]) until the editor has read every byte written to its terminal, so
-    /// the next write reaches it in a read of its own: a split that is proven, not timed (#2297). Returns
-    /// at once when the child is gone. In canonical mode (before the editor sets raw mode) the count can
-    /// read 0 early; every split that matters is typed in raw mode.
+    /// the next write reaches it in a read of its own (#2297). Returns at once when the child is gone. In
+    /// canonical mode (before the editor sets raw mode) the count can read 0 early; every split that
+    /// matters is typed in raw mode.
+    ///
+    /// On macOS a write to the master reaches the slave's queue before it returns, so an empty queue
+    /// proves the read: the split is proven, not timed. On Linux it does not: `pty_write` leaves the bytes
+    /// in the flip buffer for a workqueue to hand to the line discipline, outside `FIONREAD`, so an empty
+    /// queue can come before the bytes do. There [`LINUX_SPLIT_GAP`] follows as well, a best effort only:
+    /// a test whose outcome depends on the split accepts the merged outcome on Linux (see
+    /// [`SPLIT_IS_PROVEN`]).
     fn wait_input_taken(&mut self) {
         let start = Instant::now();
         while start.elapsed() < HANG_GUARD {
             match self.input_pending() {
-                Some(0) | None => return,
+                Some(0) | None => {
+                    if !SPLIT_IS_PROVEN {
+                        std::thread::sleep(LINUX_SPLIT_GAP);
+                    }
+                    return;
+                }
                 Some(_) if !self.is_running() => return,
                 Some(_) => std::thread::sleep(Duration::from_millis(2)),
             }
