@@ -172,7 +172,8 @@ mod tests {
         let done = s.sched.wait(blocker.expect("the pool takes it"));
         s.sched.requeue(done);
         s.apply_pool_results();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // A hang guard: the job must come back; only "never" fails (#2297).
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while s.sched.pool_stats().1 > 0 {
             assert!(
                 std::time::Instant::now() < until,

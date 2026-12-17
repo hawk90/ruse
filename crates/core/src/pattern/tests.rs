@@ -253,7 +253,8 @@ fn find_all_zero_width_never_hangs() {
         let _ = tx.send(n);
     });
     assert!(
-        rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+        // A hang guard: an infinite loop never answers; a slow healthy run does (#2297).
+        rx.recv_timeout(Duration::from_secs(60)).is_ok(),
         "find_all did not terminate (zero-width-at-EOL infinite loop regressed)"
     );
 }

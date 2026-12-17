@@ -1,5 +1,21 @@
 use super::*;
 
+/// A liveness bound: how long a test waits for something that must happen before it calls the run hung,
+/// so a failure means "never", not "slow" (#2297).
+const HANG_GUARD: Duration = Duration::from_secs(60);
+
+/// Wait (bounded by [`HANG_GUARD`]) until `cond` holds; whether it did.
+fn wait_until(mut cond: impl FnMut() -> bool) -> bool {
+    let until = std::time::Instant::now() + HANG_GUARD;
+    while !cond() {
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
 /// Buffer number `n`, issued the only way outside the core can: by a workspace.
 fn doc(n: u64) -> DocumentId {
     let mut ws = ruse_core::Workspace::new("");
@@ -453,7 +469,11 @@ fn a_byte_lane_holds_its_producer_at_the_bound_and_drops_nothing() {
             }
         })
     };
-    std::thread::sleep(Duration::from_millis(100));
+    // Held is an event, not a quiet period (#2297): wait for the producer to wait for room.
+    assert!(
+        wait_until(|| rx.waiting() == 1),
+        "the producer was never held"
+    );
     assert_eq!(sent.load(Ordering::SeqCst), 2, "held at the bound");
     let mut got = Vec::new();
     while got.len() < 6 {
@@ -469,7 +489,10 @@ fn a_byte_lane_holds_its_producer_at_the_bound_and_drops_nothing() {
     let (tx, rx) = byte_lane::<&str>(10, s.pump());
     tx.send("big", 1000).unwrap();
     let held = std::thread::spawn(move || tx.send("next", 1));
-    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        wait_until(|| rx.waiting() == 1),
+        "the producer was never held"
+    );
     assert_eq!(
         rx.queued_bytes(),
         1000,

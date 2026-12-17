@@ -106,13 +106,12 @@ fn a_failed_write_keeps_the_records_for_the_retry() {
     step(&mut w, &mut d);
     fs::set_permissions(w.journal(), fs::Permissions::from_mode(0o400)).unwrap();
     insert(&mut d, 0, "2");
-    w.absorb(&mut d, FileFormat::default(), Instant::now());
+    // One instant for both: a stall past the idle time between two clock reads would make it due (#2297).
+    let t = Instant::now();
+    w.absorb(&mut d, FileFormat::default(), t);
     assert!(w.flush(&d).is_err());
     assert!(w.unsynced(), "the records stay");
-    assert!(
-        !w.due(Instant::now()),
-        "the retry waits for the next trigger"
-    );
+    assert!(!w.due(t), "the retry waits for the next trigger");
     fs::set_permissions(w.journal(), fs::Permissions::from_mode(0o600)).unwrap();
     insert(&mut d, 0, "3");
     step(&mut w, &mut d);

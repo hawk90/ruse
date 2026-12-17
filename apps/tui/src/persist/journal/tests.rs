@@ -219,8 +219,9 @@ fn a_live_owner_makes_the_file_in_use() {
     let file = dir.join("f.txt");
     fs::write(&file, b"disk\n").unwrap();
     // A live process other than this one: a child that waits.
+    // It outlives any stall of the test, so it is alive at every check (#2297); killed below.
     let mut child = std::process::Command::new("sleep")
-        .arg("30")
+        .arg("300")
         .spawn()
         .unwrap();
     let pid = child.id();
@@ -499,7 +500,8 @@ fn a_journal_that_is_not_a_regular_file_is_refused_without_blocking() {
     assert!(w.flush(&d).is_err());
     j.discard(Some(&file));
     w.discard();
-    assert!(t.elapsed() < Duration::from_secs(2), "blocked");
+    // A hang guard: an open that blocked on the FIFO would never return; only "never" fails (#2297).
+    assert!(t.elapsed() < Duration::from_secs(60), "blocked");
     assert!(fs::symlink_metadata(&jp).unwrap().file_type().is_fifo());
     let _ = fs::remove_dir_all(&dir);
 }

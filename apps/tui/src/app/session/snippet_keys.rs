@@ -503,7 +503,8 @@ mod tests {
 
         let past = 20 * MAX_MIRRORS;
         let mut h = accepted(&body(past));
-        let start = std::time::Instant::now();
+        // The work is bounded in this thread's CPU time, which load barely stretches (#2297).
+        let start = crate::thread_cpu();
         h.keys("yz<BS>");
         assert_eq!(h.text(), text("y", "x", past));
         assert!(h.snippet_active());
@@ -513,7 +514,8 @@ mod tests {
             text("x", "x", past),
             "one undo step, no copies in it"
         );
-        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+        let cost = crate::thread_cpu() - start;
+        assert!(cost < std::time::Duration::from_secs(30), "{cost:?} CPU");
     }
 
     /// A jump onto a number with many occurrences among many other tabstops stays fast: each edge looks
@@ -525,13 +527,13 @@ mod tests {
         // The empty tabstops sit apart from every `$2`, so none of their edges is an occurrence's start.
         let body = format!("${{1:a}} {empties} ${{2:b}}{}", " $2".repeat(k));
         let mut h = accepted(&body);
-        let start = std::time::Instant::now();
+        let start = crate::thread_cpu();
         h.keys("<Tab>");
-        let took = start.elapsed();
+        let took = crate::thread_cpu() - start;
         assert_eq!((h.mode(), h.cursor()), (SELECT, "keep\na  ".len()));
         assert!(
             took < std::time::Duration::from_secs(4),
-            "the jump took {took:?}"
+            "the jump took {took:?} CPU"
         );
     }
 

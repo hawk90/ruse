@@ -335,8 +335,9 @@ mod tests {
     }
 
     const SHORT: Duration = Duration::from_millis(150);
-    /// A generous upper bound for "returned within the deadline" on a loaded CI machine.
-    const PROMPT: Duration = Duration::from_secs(5);
+    /// A liveness bound, never a latency check: a call that must end (by its own short deadline, an
+    /// error, or a reply) and has not by now never will; a 5 s bound failed slow healthy runs (#2297).
+    const HANG_GUARD: Duration = Duration::from_secs(60);
 
     #[test]
     fn a_silent_peer_times_out_and_the_connection_is_unusable() {
@@ -347,7 +348,7 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert!(err.to_string().contains("did not respond"), "{err}");
         assert!(
-            t.elapsed() >= SHORT && t.elapsed() < PROMPT,
+            t.elapsed() >= SHORT && t.elapsed() < HANG_GUARD,
             "{:?}",
             t.elapsed()
         );
@@ -365,7 +366,7 @@ mod tests {
         let t = Instant::now();
         let err = c.call("initialize", json!({})).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-        assert!(t.elapsed() < PROMPT, "{:?}", t.elapsed());
+        assert!(t.elapsed() < HANG_GUARD, "{:?}", t.elapsed());
     }
 
     /// The normal path is unchanged: a handshake and a service call round-trip against the real serve loop
@@ -377,7 +378,7 @@ mod tests {
         let agent = thread::spawn(move || {
             super::super::agent::serve(BufReader::new(agent_in), agent_out).unwrap();
         });
-        let mut c = AgentClient::connect(None, client_in, client_out, PROMPT).unwrap();
+        let mut c = AgentClient::connect(None, client_in, client_out, HANG_GUARD).unwrap();
         c.handshake(&["fs.stat", "search"]).unwrap();
         assert_eq!(c.protocol_version(), PROTOCOL_VERSION);
         assert_eq!(c.capabilities(), ["fs.stat".to_string()]);
@@ -393,11 +394,12 @@ mod tests {
     fn a_framing_error_fails_the_call_and_breaks_the_connection() {
         let mut bytes = b"Content-Length: abc\r\n\r\n{\"id\":1,\"result\":{}}".to_vec();
         write_message(&mut bytes, &json!({ "id": 1, "result": {} })).unwrap();
-        let mut c = AgentClient::connect(None, io::Cursor::new(bytes), io::sink(), PROMPT).unwrap();
+        let mut c =
+            AgentClient::connect(None, io::Cursor::new(bytes), io::sink(), HANG_GUARD).unwrap();
         let t = Instant::now();
         let err = c.call("initialize", json!({})).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{err}");
-        assert!(t.elapsed() < PROMPT, "{:?}", t.elapsed());
+        assert!(t.elapsed() < HANG_GUARD, "{:?}", t.elapsed());
         let again = c.call("fs/stat", json!({ "path": "/" })).unwrap_err();
         assert_eq!(again.kind(), io::ErrorKind::NotConnected);
     }

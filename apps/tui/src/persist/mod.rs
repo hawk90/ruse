@@ -262,10 +262,16 @@ mod tests {
         let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
         // SAFETY: `c` is a valid NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        let t = std::time::Instant::now();
-        let e = read_file(&fifo).unwrap_err();
-        assert_eq!(e.to_string(), "is a FIFO with no writer");
-        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+        // A blocked open never returns: run it aside and bound it by a hang guard, not a latency (#2297).
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_file(&path).map_err(|e| e.to_string()));
+        });
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the open of a FIFO with no writer blocked");
+        assert_eq!(got.unwrap_err(), "is a FIFO with no writer");
 
         // A writer holding the FIFO open (as `<(cmd)` does) is read through to EOF.
         // A placeholder reader lets the write-open return at once; the bytes wait in the pipe buffer.
@@ -279,8 +285,24 @@ mod tests {
         };
         let mut w = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
         std::io::Write::write_all(&mut w, b"piped\n").unwrap();
+        // EOF only once `read_file` has the bytes (the pipe is empty again), never after a fixed delay: a
+        // writer gone before the open would leave a FIFO with no writer (#2297).
+        let queued = {
+            use std::os::unix::io::AsRawFd;
+            let fd = placeholder.as_raw_fd();
+            move || {
+                let mut n: libc::c_int = 0;
+                // SAFETY: `fd` is the placeholder's open fd, alive until after the join; `n` is valid.
+                let rc = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut n) };
+                assert_eq!(rc, 0, "FIONREAD");
+                n
+            }
+        };
         let writer = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while queued() > 0 && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
             drop(w); // EOF for the reader
         });
         assert_eq!(read_file(&fifo).unwrap(), b"piped\n");
