@@ -885,7 +885,7 @@ pointers; this section is normative where it differs.
 **Found** while landing slice 1a (#2468) and in its independent review, against the code at `171f14a3` and
 `libc` 0.2.191. Normative where it differs from the text above.
 
-1. **R3, the test allows.** Ten integration-test and bench files take INV-CHILD's file-level allow, not nine:
+1. **R3, the test allows.** Eleven integration-test and bench files take INV-CHILD's file-level allow, not nine (`pty_sched.rs` joined when #2511 added a `kill` to order its SIGWINCH count):
    `apps/tui/tests/system_replay.rs` also spawns (it imports `Command as Proc` and runs the binary).
 2. **R3, Linux-only paths.** `libc::vfork` is Linux-only, like `libc::clone` (it does not resolve on macOS).
    Linux-only entries carry `allow-invalid = true` in `clippy.toml` and a Linux-only canary.

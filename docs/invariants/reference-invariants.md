@@ -410,7 +410,7 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   the own-group stop (`signals.rs:241`: the editor's own group, which today includes the agent and any
   in-flight clipboard probe, since neither has a group of its own until #2471) and the journal owner's
   liveness probe (`persist/journal/owner.rs:121`). Unit tests are exempt at the crate root
-  (`apps/tui/src/lib.rs:21-27`), and ten integration-test and bench files by a file-level `allow`. One canary
+  (`apps/tui/src/lib.rs:21-27`), and eleven integration-test and bench files by a file-level `allow`. One canary
   per banned path (`apps/tui/src/child/canary.rs`) is the planted violation and fails the build when a path
   stops resolving. Not proven: the `cfg(not(unix))` sites (`clipboard.rs:459`, `:478`, `lsp/client.rs:621`,
   `:1092`), as no CI job runs clippy on Windows. Rung E for the environment: each of the six production spawn
