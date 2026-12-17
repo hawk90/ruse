@@ -585,10 +585,11 @@ mod tests {
         (child, pid, lines)
     }
 
-    /// Spawn `sleep 30` in process group `group` (0: a new group it leads).
+    /// Spawn `sleep 300` in process group `group` (0: a new group it leads). It sleeps past [`HANG_GUARD`],
+    /// so it cannot end by itself while a test still counts on it running (#2297); each test kills it.
     fn spawn_sleep(group: libc::pid_t) -> (Child, libc::pid_t) {
         let child = Command::new("sleep")
-            .arg("30")
+            .arg("300")
             .stdin(Stdio::null())
             .process_group(group)
             .spawn()
@@ -604,15 +605,37 @@ mod tests {
         r == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
     }
 
+    /// Wait (at most [`HANG_GUARD`]) until `ps` shows `pid` stopped (`stopped`) or no longer stopped. A
+    /// stop takes effect only once the child is scheduled, so a fixed sleep could look too early and find
+    /// it still running, which `peek` rightly calls running too (#2297).
+    fn await_stopped(pid: libc::pid_t, stopped: bool) {
+        let until = Instant::now() + HANG_GUARD;
+        loop {
+            let out = Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .expect("ps runs");
+            let stat = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            if stat.starts_with('T') == stopped {
+                return;
+            }
+            assert!(
+                Instant::now() < until,
+                "{pid} never got to stopped = {stopped}: {stat:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// #1923: a stopped (then continued) child is still running: `peek` does not report the stop as an exit.
     #[test]
     fn a_stopped_child_has_not_exited() {
         let (mut child, pid) = spawn_sleep(0);
         signal(pid, libc::SIGSTOP);
-        std::thread::sleep(Duration::from_millis(50));
+        await_stopped(pid, true);
         let stopped = peek(pid);
         signal(pid, libc::SIGCONT);
-        std::thread::sleep(Duration::from_millis(50));
+        await_stopped(pid, false);
         let continued = peek(pid);
         let _ = child.kill();
         let _ = child.wait();
@@ -668,7 +691,9 @@ mod tests {
     #[test]
     fn a_child_that_exits_in_time_keeps_its_status() {
         let (_child, pid) = spawn_ready("echo READY; exit 3");
-        let got = wait_or_end(pid, Duration::from_secs(5), QUICK);
+        // The child exits by itself, so the wait is bounded by the hang guard, not a timeout load can
+        // outlast and end it by (#2297).
+        let got = wait_or_end(pid, HANG_GUARD, QUICK);
         assert_eq!(got.and_then(|s| s.code()), Some(3));
     }
 
@@ -739,30 +764,87 @@ mod tests {
     #[test]
     fn a_reaped_child_is_not_signalled() {
         let (mut leader, pid) = spawn_sleep(0);
-        let (mut member, member_pid) = spawn_sleep(pid);
+        let (mut member, _) = spawn_sleep(pid);
         let _ = leader.kill();
-        let status = wait(pid, Some(Instant::now() + Duration::from_secs(5)), || false);
+        let status = wait(pid, Some(Instant::now() + HANG_GUARD), || false);
         assert!(matches!(status, Ok(Some(_))), "{status:?}");
         // SAFETY: signal 0 only probes whether the group has a member.
         let group_alive = unsafe { libc::kill(-pid, 0) } == 0;
         assert!(group_alive, "the group id no longer names a process");
+        let since = Instant::now();
         signal(pid, libc::SIGTERM);
-        std::thread::sleep(Duration::from_millis(100));
-        let survived = matches!(try_reap(member_pid), Ok(None));
+        // #2297: judged by what `signal` recorded as it ran, and by how the member ended, not by whether a
+        // member that was sent SIGTERM had died by the end of a sleep.
+        let (_, events) = trace::wait_end(pid, since, Duration::ZERO);
         let _ = member.kill();
-        let _ = member.wait();
-        assert!(survived, "the reaped leader's pid was still signalled");
+        let ended = member.wait();
+        assert!(
+            events.iter().any(|&(_, e)| matches!(
+                e,
+                trace::Event::Signal {
+                    sig: libc::SIGTERM,
+                    sent: false
+                }
+            )),
+            "the signal was not skipped: {events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|&(_, e)| matches!(e, trace::Event::Signal { sent: true, .. })),
+            "the reaped leader's pid was still signalled: {events:?}"
+        );
+        // Only the test's own SIGKILL ended the member (a SIGTERM sent first would show here on Linux).
+        let ended = ended.expect("the member was reaped");
+        assert_eq!(
+            ended.signal(),
+            Some(libc::SIGKILL),
+            "the member was signalled: {ended:?}"
+        );
+    }
+
+    /// Set (to the probe's name) in the isolated copy of the test binary that runs one probe of this module.
+    const PROBE_ENV: &str = "RUSE_REAP_PROBE";
+
+    /// Whether this process is the isolated copy that should run `probe`.
+    fn probing(probe: &str) -> bool {
+        std::env::var(PROBE_ENV).is_ok_and(|v| v == probe)
+    }
+
+    /// Outer half of [`a_background_end_returns_at_once_and_the_reaper_kills_probe`].
+    #[test]
+    fn a_background_end_returns_at_once_and_the_reaper_kills() {
+        if std::env::var_os(PROBE_ENV).is_some() {
+            return; // this copy runs only its probe
+        }
+        crate::pty::lifecycle_tests::run_probe(
+            "reap::tests",
+            PROBE_ENV,
+            "a_background_end_returns_at_once_and_the_reaper_kills_probe",
+        );
     }
 
     /// #1775: a background end returns at once and the reaper still runs the escalation to the end.
+    ///
+    /// #2297: the child is handed off with a [`HANG_GUARD`]-long SIGTERM grace, and only once the call
+    /// returned is that grace cut short ([`hurry_background`]), so a call that waited for the child would
+    /// return after the reaper's SIGKILL whatever the load, and one that did not returns before it however
+    /// late the test thread runs. The cut is process-wide and stays in force, so this runs alone in a
+    /// fresh copy of the test binary (as the PTY exit probes do), where it reaches no other test's child.
     #[test]
-    fn a_background_end_returns_at_once_and_the_reaper_kills() {
+    fn a_background_end_returns_at_once_and_the_reaper_kills_probe() {
+        if !probing("a_background_end_returns_at_once_and_the_reaper_kills_probe") {
+            return;
+        }
+        // An inherited ignored SIGCHLD would make Linux reap the child by itself (#1905).
+        crate::signals::reset_child_reaping();
         let (_child, pid) = spawn_ready("trap '' TERM; echo READY; sleep 300");
         let since = Instant::now();
-        end_in_background(pid, QUICK);
+        end_in_background(pid, PATIENT);
         let returned = Instant::now();
-        // #2290: judged by the trace's events, not a clock load stretches: the call returned before the
-        // SIGKILL that ends the grace, so it did not wait for the child.
+        let floor = QUICK[0].grace;
+        let hurried = Instant::now();
+        hurry_background(libc::SIGTERM, floor);
         let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
         assert!(
             matches!(end, Some((_, trace::Event::Reaped(Some(s)))) if s.signal() == Some(libc::SIGKILL)),
@@ -772,11 +854,12 @@ mod tests {
             signal_at(&events, libc::SIGTERM),
             signal_at(&events, libc::SIGKILL),
         );
+        assert!(term < kill, "SIGKILL before SIGTERM: {events:?}");
         assert!(returned < since + kill, "blocked on the child: {events:?}");
-        // The grace is the contract: load can only lengthen it, so the lower bound is strict.
+        // The cut grace is still a grace: load can only lengthen it, so the lower bound is strict.
         assert!(
-            kill - term >= QUICK[0].grace,
-            "killed before the grace: {events:?}"
+            since + kill >= hurried + floor,
+            "killed before the cut grace ran out: {events:?}"
         );
         assert!(gone(pid), "the reaper never ended the child");
     }

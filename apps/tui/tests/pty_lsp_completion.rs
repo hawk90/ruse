@@ -14,7 +14,6 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
 use support::{Editor, Scratch};
 
 const ESC: &str = "\u{1b}";
@@ -104,8 +103,9 @@ fn a_snippet_item_tabs_through_its_placeholders() {
 }
 
 /// [`start`] with the scripted server's `--auto` items (#1018), `lsp.completion.autotrigger` set to
-/// `autotrigger` in the user config, and the accept's wait for a resolve raised far past the server's
-/// reply delay, so a loaded machine cannot run it out.
+/// `autotrigger` in the user config, and the accept's wait for a resolve raised past
+/// [`support::HANG_GUARD`], so a loaded machine cannot run it out and its timer cannot paint the accept.
+/// The idle disk check is moved past the guard too (#2289), so nothing but the reply's wake can paint it.
 fn start_auto(text: &str, autotrigger: bool, server_args: &str) -> (Scratch, Editor) {
     let dir = Scratch::new();
     std::fs::create_dir_all(dir.path("home/ruse")).unwrap();
@@ -126,8 +126,14 @@ fn start_auto(text: &str, autotrigger: bool, server_args: &str) -> (Scratch, Edi
     let root = std::fs::canonicalize(dir.path("")).unwrap();
     let path_env = format!("PATH={}:/usr/bin:/bin", bin.display());
     let trust_env = format!("RUSE_TRUSTED_WORKSPACES={}", root.display());
-    let wait_env = "RUSE_DEBUG_RESOLVE_WAIT_MS=20000";
-    let env = [path_env.as_str(), trust_env.as_str(), wait_env];
+    let wait_env = "RUSE_DEBUG_RESOLVE_WAIT_MS=600000";
+    let no_idle_check = "RUSE_DEBUG_DISK_IDLE_MS=600000";
+    let env = [
+        path_env.as_str(),
+        trust_env.as_str(),
+        wait_env,
+        no_idle_check,
+    ];
     let ed = Editor::start_env(&dir, &[Path::new("a.rs")], &env);
     (dir, ed)
 }
@@ -137,7 +143,8 @@ fn start_auto(text: &str, autotrigger: bool, server_args: &str) -> (Scratch, Edi
 /// request saying `triggerKind` 2 with the character; the selected item's documentation shows beside it.
 /// Accepting `width` waits for its resolve, whose auto-import lands with the word, and is painted as
 /// soon as the reply is in: the server answers the resolve 1 s after it is sent, and the screen shows the
-/// accept well within 2.5 s of a lone `<CR>`, with no other key or timer to wake the loop.
+/// accept after a lone `<CR>` with no other key or timer to wake the loop ([`start_auto`] moves both
+/// timers past the guard), so a hang guard is the bound, not a wall-clock 2.5 s (#2297).
 #[test]
 #[cfg_attr(
     not(debug_assertions),
@@ -150,7 +157,7 @@ fn a_trigger_character_opens_the_menu_with_the_items_documentation() {
     type_until(&mut ed, "ifoo.", "DOCMARK: the width in cells");
     let mark = ed.mark();
     ed.send(b"\r");
-    ed.wait_for_after_within(mark, "completed: width", Duration::from_millis(2500));
+    ed.wait_for_after_within(mark, "completed: width", support::HANG_GUARD);
     type_until(&mut ed, ESC, "NORMAL");
     type_until(&mut ed, "K", r#""triggerCharacter": ".""#);
     assert_eq!(finish(&dir, ed), "use crate::width;\nfoo.width\n");

@@ -997,7 +997,7 @@ mod tests {
     /// stop at the next `/`, `$` or `}`) and give the literal text back.
     #[test]
     fn failing_constructs_do_not_rescan_the_body() {
-        let started = thread_cpu();
+        let started = crate::thread_cpu();
         for unit in ["${1/", "${A/", "${1|a", "${1/${1/"] {
             let body = unit.repeat(20_000);
             assert_eq!(ex(&body).0, body, "{unit:?}");
@@ -1009,22 +1009,8 @@ mod tests {
         let (text, cursor) = ex(&"$U".repeat(200_000));
         assert_eq!((text.len(), cursor), (200_000, 0));
         // Linear work is milliseconds even unoptimized; a quadratic pass is tens of seconds.
-        let cost = thread_cpu() - started;
+        let cost = crate::thread_cpu() - started;
         assert!(cost < std::time::Duration::from_secs(5), "{cost:?} CPU");
-    }
-
-    /// This thread's CPU time (immune to a loaded machine, unlike wall time).
-    fn thread_cpu() -> std::time::Duration {
-        let mut ts = libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        // SAFETY: `ts` is a valid, writable timespec.
-        let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
-        assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
-        let secs = u64::try_from(ts.tv_sec).unwrap_or(0);
-        let nanos = u32::try_from(ts.tv_nsec).unwrap_or(0);
-        std::time::Duration::new(secs, nanos)
     }
 
     /// A body expanding past `MAX_EXPANSION` (a line variable repeated over a long line) inserts its raw

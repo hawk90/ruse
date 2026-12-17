@@ -371,10 +371,12 @@ mod tests {
             for a in &args {
                 let line = format!("{v} {a}");
                 if let Ok(c) = Command::from_line(&line) {
-                    let t = std::time::Instant::now();
+                    // The cost is this thread's CPU time, which load barely stretches (#2297).
+                    let t = work_clock();
                     let _ = Trace::record(b"ab\nc d", vec![c]).replay(b"ab\nc d");
-                    if t.elapsed() > std::time::Duration::from_millis(500) {
-                        slow.push(format!("{line:?}: {:?}", t.elapsed()));
+                    let took = work_clock() - t;
+                    if took > std::time::Duration::from_millis(500) {
+                        slow.push(format!("{line:?}: {took:?}"));
                     }
                 }
             }
@@ -456,14 +458,11 @@ mod tests {
         .iter()
         .map(|l| Command::from_line(l).unwrap())
         .collect();
-        let started = std::time::Instant::now();
+        let started = work_clock();
         let st = fuzz_replay(b"ab\nc d", cmds).unwrap();
+        let took = work_clock() - started;
         assert!(st.bytes().len() > FUZZ_DOC_LIMIT, "the put ran");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(30),
-            "{:?}",
-            started.elapsed()
-        );
+        assert!(took < std::time::Duration::from_secs(30), "{took:?}");
     }
 
     /// The `trace_parse` fuzz input of #1906, kept in the fuzz corpus: a `set_indents` line of level
@@ -475,20 +474,17 @@ mod tests {
     #[test]
     fn the_indent_growth_fuzz_input_parses_and_replays_in_bounded_time() {
         let text = String::from_utf8_lossy(INDENT_GROWTH);
-        let started = std::time::Instant::now();
+        let started = work_clock();
         let trace = Trace::from_text(&text).unwrap();
-        let parsed = started.elapsed();
+        let parsed = work_clock() - started;
         assert!(parsed < std::time::Duration::from_secs(1), "{parsed:?}");
         assert_eq!(trace.commands.len(), 70);
         let initial = b"ab\ncd\n";
-        let started = std::time::Instant::now();
+        let started = work_clock();
         let st = fuzz_replay(initial, trace.commands).unwrap();
+        let took = work_clock() - started;
         assert!(st.bytes().len() > FUZZ_DOC_LIMIT, "the indent ran");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(10),
-            "{:?}",
-            started.elapsed()
-        );
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
     }
 
     /// The CPU time this thread has used: `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`, declared here because
@@ -524,6 +520,26 @@ mod tests {
             u64::try_from(t.tv_sec).unwrap(),
             u32::try_from(t.tv_nsec).unwrap(),
         )
+    }
+
+    /// The clock a test bounds work by (#2297): this thread's CPU time where [`thread_cpu`] exists, so load
+    /// does not fail a cheap step; elsewhere wall time since the first call, the best there is.
+    fn work_clock() -> std::time::Duration {
+        #[cfg(all(
+            any(target_os = "macos", target_os = "linux"),
+            target_pointer_width = "64"
+        ))]
+        {
+            thread_cpu()
+        }
+        #[cfg(not(all(
+            any(target_os = "macos", target_os = "linux"),
+            target_pointer_width = "64"
+        )))]
+        {
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            START.get_or_init(std::time::Instant::now).elapsed()
+        }
     }
 
     /// #1906, #2195: parse cost grows linearly with the trace. Eight times the lines cost about eight times

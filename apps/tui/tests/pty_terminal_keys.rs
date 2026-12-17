@@ -278,9 +278,10 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &[PROMPT]);
     ed.keys(":set scbk=5\r");
     keys_then_row(&mut ed, ":terminal\r", "P>");
-    // One command line, so no echo scrolls the screen once `MARK` is drawn. A live terminal never goes
-    // quiet, so `keys` would settle past the sleep: send without settling.
-    ed.send(b"seq 1 50; echo MA''RK; sleep 2; seq 100 102\r");
+    // One command line, so no echo scrolls the screen once `MARK` is drawn. The last `seq` waits for `go`,
+    // which the test creates once it has read where `30` is: the drop comes after, by order rather than
+    // because a `sleep 2` outlasted the keys (#2297).
+    ed.send(b"seq 1 50; echo MA''RK; until [ -e go ]; do sleep 0.05; done; seq 100 102\r");
     wait_rows(&ed, "no `MARK`", |rows| {
         rows.iter().any(|r| r.contains("MARK"))
     });
@@ -299,7 +300,8 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
         ed.rows()
     );
     // The window follows the cursor, so `102` is never drawn: ask `:.=` until the drop has moved the
-    // cursor up 3 lines, rather than sleeping past the shell's `sleep 2`.
+    // cursor up 3 lines.
+    dir.file("go", b"");
     let want = (found - 3).to_string();
     // The 500 ms is only how long one ask waits before asking again, not a gate: a late answer is
     // re-asked, and only the hang guard fails the test (#2297).
@@ -331,7 +333,8 @@ fn a_change_in_terminal_normal_is_e21() {
 }
 
 /// Output that arrives in Terminal-Normal reaches its lines: `?^LATE` finds it and `"ayy` yanks it. Then
-/// `i` resumes Terminal mode at the prompt.
+/// `i` resumes Terminal mode at the prompt. `LATE` waits for a file the test creates once Terminal-Normal
+/// shows, so it arrives there by order, not because a `sleep 1` outlasted the mode switch (#2297).
 #[test]
 fn output_keeps_arriving_in_terminal_normal() {
     let dir = Scratch::new();
@@ -339,7 +342,13 @@ fn output_keeps_arriving_in_terminal_normal() {
     let out = dir.path("out.txt");
     let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &[PROMPT]);
     keys_then_row(&mut ed, ":terminal\r", "P>");
-    ed.keys(&format!("sleep 1; echo LA''TE\r{TO_NORMAL}"));
+    ed.keys(&format!(
+        "until [ -e go ]; do sleep 0.05; done; echo LA''TE\r{TO_NORMAL}"
+    ));
+    wait_rows(&ed, "no Terminal-Normal", |rows| {
+        rows.iter().any(|r| r.starts_with("T-NORMAL  "))
+    });
+    dir.file("go", b"");
     wait_rows(&ed, "no `LATE`", |rows| {
         rows.iter().any(|r| r.contains("LATE"))
     });

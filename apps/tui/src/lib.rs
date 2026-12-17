@@ -117,6 +117,22 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     s
 }
 
+/// The CPU time the calling thread has used so far: what a test bounds to check work is cheap, since a
+/// loaded machine stretches wall time but barely this (#2297).
+#[cfg(test)]
+pub(crate) fn thread_cpu() -> std::time::Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable timespec.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
+    let secs = u64::try_from(ts.tv_sec).unwrap_or(0);
+    let nanos = u32::try_from(ts.tv_nsec).unwrap_or(0);
+    std::time::Duration::new(secs, nanos)
+}
+
 /// A temp dir of one test: empty when made and removed when dropped, so no later run, even one whose
 /// process gets the same pid, sees its files (#1366). It derefs to its [`Path`](std::path::Path).
 #[cfg(test)]

@@ -454,7 +454,7 @@ pub fn filter(sh: &Shell, cmd: &str, input: &[u8]) -> Result<ShellOutput, ShellE
     let out = if sh.temp {
         through_temp(sh, cmd, Some(input), true, limit)?
     } else {
-        run(sh, &sh.ex_line(cmd, None, None), Some(input), limit)?
+        keep_interrupted(run(sh, &sh.ex_line(cmd, None, None), Some(input), limit)?)
     };
     if out.truncated {
         return Err(ShellError::TooLarge(limit));
@@ -498,6 +498,10 @@ fn through_temp(
     let Some(out_path) = out_path else {
         return Ok(piped);
     };
+    // A filter or read takes the interrupt before its output file is read, as `do_filter` resets
+    // `got_int` right after the shell: a file the interrupted shell never made is an error, and the
+    // interrupt is still taken (#2201).
+    let piped = keep_interrupted(piped);
     let Ok(raw) = read_capped(&out_path, limit) else {
         return Err(ShellError::NoOutputFile(out_path));
     };

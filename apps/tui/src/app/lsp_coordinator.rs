@@ -2305,7 +2305,7 @@ mod tests {
 
         // Both frames queued (the reader thread's event), none read yet.
         let both = edit.len() + reply.len();
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + HANG_GUARD;
         while c.queued("rust-analyzer").map(|q| q.0) != Some(both) {
             assert!(Instant::now() < until, "the frames never queued");
             std::thread::sleep(Duration::from_millis(5));
@@ -2752,6 +2752,12 @@ mod tests {
             .wake_ms(Instant::now())
             .expect("a timer for the deadlines");
         assert!((1..=10_000).contains(&ms), "{ms}");
+        // The pass below runs on the wall clock: the hover's deadline goes past any stall before it, so
+        // only the command's explicit one is due (#2297).
+        c.pending
+            .get_mut(&("fake".to_string(), 8))
+            .unwrap()
+            .deadline = Some(Instant::now() + 2 * HANG_GUARD);
 
         // Already due when the pass begins: the pass retires it.
         c.pending
@@ -3211,7 +3217,7 @@ mod tests {
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         let snap = ws.focused().doc.snapshot();
         let mut pass = c.begin_pass(&ws, &files, &snap, Instant::now(), &mut status, &mut sched);
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + HANG_GUARD;
         while c.take_one(&ws, "rust-analyzer", &mut pass, &mut status) == crate::sched::Step::Dry {
             assert!(std::time::Instant::now() < until, "the reply never came");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -3292,9 +3298,22 @@ mod tests {
         sched: &mut crate::sched::Scheduler,
         status: &mut Status,
     ) {
+        wake_pass_at(c, ws, sched, status, Instant::now());
+    }
+
+    /// [`wake_pass`] begun at the caller's `now`, so a stall before it cannot carry the pass past a grace
+    /// or deadline the test reckons from `now` (#2297).
+    #[cfg(unix)]
+    fn wake_pass_at(
+        c: &mut LspCoordinator,
+        ws: &mut Workspace,
+        sched: &mut crate::sched::Scheduler,
+        status: &mut Status,
+        now: Instant,
+    ) {
         let files = Files::new();
         let snap = ws.focused().doc.snapshot();
-        let mut pass = c.begin_pass(ws, &files, &snap, Instant::now(), status, sched);
+        let mut pass = c.begin_pass(ws, &files, &snap, now, status, sched);
         let start = std::time::Instant::now();
         sched.ingest(&mut || start.elapsed(), &mut |key| match key {
             crate::sched::LaneKey::Lsp(server) => c.take_one(ws, server, &mut pass, status),
@@ -3305,7 +3324,8 @@ mod tests {
 
     /// Run passes as the event loop does while no key is typed, until `done`: after each pass the loop
     /// waits for a scheduler wake or for the coordinator's timer (`wake_ms`, which `Session::poll_ms`
-    /// adds); with neither it would block for good, which fails the test.
+    /// adds); with neither it would block for good, which fails the test. Both waits are bounded by
+    /// [`HANG_GUARD`] only: how fast a wake comes decides nothing (#2297).
     #[cfg(unix)]
     pub(super) fn run_without_keys(
         c: &mut LspCoordinator,
@@ -3321,13 +3341,13 @@ mod tests {
             if done(c, sched) {
                 return;
             }
-            assert!(begun.elapsed() < Duration::from_secs(30), "never done");
+            assert!(begun.elapsed() < HANG_GUARD, "never done");
             let timer = c.wake_ms(Instant::now()).map(Duration::from_millis);
             let asleep = Instant::now();
             while !sched.woken() && timer.is_none_or(|t| asleep.elapsed() < t) {
                 assert!(
-                    asleep.elapsed() < Duration::from_secs(10),
-                    "the loop would block: no wake and no timer"
+                    asleep.elapsed() < HANG_GUARD,
+                    "the loop would block: no wake and no timer due ({timer:?})"
                 );
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -3455,6 +3475,10 @@ mod tests {
             doc,
         );
         assert_eq!(hover, Some(2));
+        // The passes run on the wall clock: the hover's deadline goes past any stall before its reply is
+        // read, so only the EOF can retire it (#2297).
+        let far = Instant::now() + 2 * HANG_GUARD;
+        c.pending.get_mut(&(key.to_string(), 2)).unwrap().deadline = Some(far);
         std::fs::write(&go, b"").unwrap();
         let mut status = Status::default();
         run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, sched| {
@@ -3478,7 +3502,7 @@ mod tests {
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
         // Waits for the test's hover, then exits, leaving a process that holds its stdout and writes nothing.
         let script = format!(
-            "while [ ! -e '{}' ]; do sleep 0.01; done; (sleep 20) & exit 0",
+            "while [ ! -e '{}' ]; do sleep 0.01; done; (sleep 300) & exit 0",
             go.display()
         );
         let rev = ws.focused().doc.revision();
@@ -3492,28 +3516,35 @@ mod tests {
             doc,
         );
         assert_eq!(hover, Some(2));
+        // The hover's deadline goes past any stall in this test, so only the exit grace retires it; the
+        // child `sleep 300` outlives the test and ends with the server's group when it is retired (#2297).
+        let sent = Instant::now();
+        c.pending.get_mut(&(key.to_string(), 2)).unwrap().deadline = Some(sent + 2 * HANG_GUARD);
         // While the server runs, the only timer is the hover's deadline (#2362), past any exit grace.
-        let ms = c.wake_ms(Instant::now());
+        let ms = c.wake_ms(sent);
         assert!(ms.is_some_and(|ms| ms > 2000), "{ms:?}");
         std::fs::write(&go, b"").unwrap();
-        // The pass a key makes sees the exit.
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // The pass a key makes sees the exit, on the clock it then runs on: a stall between the two cannot
+        // run out the grace (#2297).
+        let until = std::time::Instant::now() + HANG_GUARD;
+        let mut seen = Instant::now();
         while !c.lsp[key].ended() {
             assert!(std::time::Instant::now() < until, "the exit was never seen");
             std::thread::sleep(std::time::Duration::from_millis(5));
-            c.lsp.get_mut(key).unwrap().check_exit(Instant::now());
+            seen = Instant::now();
+            c.lsp.get_mut(key).unwrap().check_exit(seen);
         }
         let mut status = Status::default();
-        wake_pass(&mut c, &mut ws, &mut sched, &mut status);
+        wake_pass_at(&mut c, &mut ws, &mut sched, &mut status, seen);
         assert_eq!(
             c.pending.len(),
             1,
             "within the grace the request waits for EOF"
         );
         assert!(
-            c.wake_ms(Instant::now()).is_some_and(|ms| ms <= 2000),
+            c.wake_ms(seen).is_some_and(|ms| ms <= 2000),
             "{:?}",
-            c.wake_ms(Instant::now())
+            c.wake_ms(seen)
         );
         run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, sched| {
             c.pending.is_empty() && sched.lanes().is_empty()
@@ -3982,7 +4013,9 @@ mod tests {
     }
 
     /// #773, RFC-0046 R2: a server that answers `initialize` with an error never becomes ready; it is retired
-    /// as a crash, and the user is told, with the server's message. The fake server ends on EOF on its stdin (#2311).
+    /// as a crash, and the user is told, with the server's message. The fake server ends on EOF on its stdin
+    /// (#2311); fd 3 keeps its stdout open, so a pass that comes late finds no silent end to report first
+    /// (#2497).
     #[cfg(unix)]
     #[test]
     fn an_initialize_error_is_reported() {
@@ -3993,7 +4026,7 @@ mod tests {
         let rev = ws.focused().doc.revision();
         let body = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"no workspace"}}"#;
         let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; exec cat >/dev/null",
+            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{body}'; exec 3>&1; exec cat >/dev/null",
             body.len()
         );
         fake_server(&mut c, &mut sched, &script, doc, rev);

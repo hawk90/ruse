@@ -43,11 +43,12 @@ fn thread_cpu_time() -> Duration {
     )
 }
 
-/// No thread CPU clock off Unix: fall back to wall time (the bound is as load-sensitive as before there).
+/// No thread CPU clock off Unix: no reading, so every measured cost is zero and only the wall-clock
+/// [`HANG_GUARD`] applies there. Wall time standing in for CPU would make [`BOUNDED`] a load-sensitive
+/// deadline (#2297).
 #[cfg(not(unix))]
 fn thread_cpu_time() -> Duration {
-    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    START.get_or_init(Instant::now).elapsed()
+    Duration::ZERO
 }
 
 /// Feed `keys` to `h` and return the CPU time it took on this thread, failing past [`HANG_GUARD`] of wall

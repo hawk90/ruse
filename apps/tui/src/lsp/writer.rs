@@ -271,11 +271,13 @@ impl Writer {
         let out = Arc::new(Outgoing::default());
         let shared = Arc::clone(&out);
         let lane = pump.clone();
-        pump.spawn("lsp-writer", move || {
+        let _thread = pump.spawn("lsp-writer", move || {
             drain(&shared, &lane, &mut w);
             drop(w); // the server's stdin: closed before `finished` says so
             shared.finished.store(true, Ordering::Release);
         });
+        #[cfg(test)]
+        super::detached::keep(_thread);
         Writer { out, limit }
     }
 

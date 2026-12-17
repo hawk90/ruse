@@ -438,8 +438,20 @@ impl Drop for UnixPty {
         // 3. Hang up the child's process group (`login_tty` made the child a session leader, so its pgid is
         //    its pid) and hand it to the reaper, which sends the group SIGTERM and then SIGKILL as each grace
         //    runs out, and reaps it (#1774, #1788). `trap '' HUP` does not survive this.
-        crate::reap::end_in_background(self.child_pid, HANGUP);
+        #[cfg(test)]
+        let escalation = TEST_HANGUP.with(std::cell::Cell::get).unwrap_or(HANGUP);
+        #[cfg(not(test))]
+        let escalation = HANGUP;
+        crate::reap::end_in_background(self.child_pid, escalation);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The escalation a PTY dropped on this thread is ended by, in place of [`HANGUP`]: a test seam
+    /// (#2297), so a probe can give the hangup a grace no load outlasts and cut it once `Drop` returned.
+    static TEST_HANGUP: std::cell::Cell<Option<&'static crate::reap::Escalation>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// At exit, how long a child hung up by [`HANGUP`]'s first step still gets before `SIGTERM` (#1910): just
@@ -587,12 +599,23 @@ fn woken_within(wake: RawFd, limit: Duration) -> bool {
 /// Queue `chunk` on the bounded channel, blocking while it is full (the backpressure, #770) but never past
 /// a wake from `Drop` or a tripped lane token. `false` when the reader should stop: woken, cancelled, or the
 /// receiver is gone.
-fn send_chunk(tx: &SyncSender<Vec<u8>>, mut chunk: Vec<u8>, wake: RawFd, pump: &Pump) -> bool {
+/// `pid` is the child's, for a test's [`reader_probe`].
+fn send_chunk(
+    tx: &SyncSender<Vec<u8>>,
+    mut chunk: Vec<u8>,
+    wake: RawFd,
+    pump: &Pump,
+    pid: libc::pid_t,
+) -> bool {
+    #[cfg(not(test))]
+    let _ = pid;
     loop {
         match tx.try_send(chunk) {
             Ok(()) => return true,
             Err(TrySendError::Disconnected(_)) => return false,
             Err(TrySendError::Full(c)) => {
+                #[cfg(test)]
+                reader_probe::full(pid);
                 if woken_within(wake, FULL_RETRY) || pump.cancelled() {
                     return false;
                 }
@@ -702,6 +725,9 @@ fn spawn_reader(
     pump: Pump,
 ) -> io::Result<JoinHandle<()>> {
     fault(FaultPoint::SpawnReader)?;
+    // A new child: drop what an earlier child with the same pid left in the probe.
+    #[cfg(test)]
+    reader_probe::reset(pid);
     std::thread::Builder::new()
         .name("pty-reader".into())
         .spawn(move || {
@@ -722,7 +748,9 @@ fn spawn_reader(
                     Ok(Woke::Ready) => match fd.read(&mut buf) {
                         Ok(0) => eof = true, // the child closed the tty
                         Ok(n) => {
-                            if !send_chunk(&tx, buf[..n].to_vec(), wake.as_raw_fd(), &pump) {
+                            #[cfg(test)]
+                            reader_probe::read(pid, n);
+                            if !send_chunk(&tx, buf[..n].to_vec(), wake.as_raw_fd(), &pump, pid) {
                                 return; // woken by Drop, cancelled, or the receiver is gone
                             }
                             pump.wake();
@@ -859,6 +887,63 @@ fn fault(point: FaultPoint) -> io::Result<()> {
 #[inline]
 fn fault(_point: FaultPoint) -> io::Result<()> {
     Ok(())
+}
+
+/// What each PTY's reader thread did, by child pid (a test seam, #1894): the bytes it read so far, and how
+/// many it had read each time it found the channel full. A reader that holds to the bound reads nothing
+/// between two of those, so a test sees the bound as a count, with no wait standing in for it.
+#[cfg(test)]
+mod reader_probe {
+    use std::sync::{Mutex, PoisonError};
+
+    /// One reader: its child, the bytes it read, and the bytes read at each full channel (the first few).
+    type Entry = (libc::pid_t, usize, Vec<usize>);
+
+    static READERS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+
+    /// The full channels kept per reader: a parked reader finds it full every retry, for as long as it waits.
+    const KEPT: usize = 8;
+
+    fn with(pid: libc::pid_t, f: impl FnOnce(&mut Entry)) {
+        let mut all = READERS.lock().unwrap_or_else(PoisonError::into_inner);
+        let i = match all.iter().position(|e| e.0 == pid) {
+            Some(i) => i,
+            None => {
+                all.push((pid, 0, Vec::new()));
+                all.len() - 1
+            }
+        };
+        f(&mut all[i]);
+    }
+
+    /// Forget the reader of an earlier child that had `pid` (a reused pid starts from nothing).
+    pub(super) fn reset(pid: libc::pid_t) {
+        READERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|e| e.0 != pid);
+    }
+
+    /// The reader of `pid`'s PTY read `n` bytes.
+    pub(super) fn read(pid: libc::pid_t, n: usize) {
+        with(pid, |e| e.1 += n);
+    }
+
+    /// The reader of `pid`'s PTY found the channel full.
+    pub(super) fn full(pid: libc::pid_t) {
+        with(pid, |e| {
+            if e.2.len() < KEPT {
+                e.2.push(e.1);
+            }
+        });
+    }
+
+    /// The bytes read at each full channel the reader of `pid`'s PTY found so far.
+    pub(super) fn fulls(pid: libc::pid_t) -> Vec<usize> {
+        let mut out = Vec::new();
+        with(pid, |e| out.clone_from(&e.2));
+        out
+    }
 }
 
 #[cfg(test)]
@@ -1042,6 +1127,24 @@ mod tests {
         }
     }
 
+    /// A liveness bound: how long a test waits for something that must happen before it calls the run
+    /// hung. Generous enough that no load reaches it, so a failure means "never", not "slow" (#2297).
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    /// Wait (bounded by `limit`) until `cond` holds; whether it did.
+    fn wait_until(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + limit;
+        loop {
+            if cond() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Read `rx` until the output contains `needle` or `limit` passes; whether it was seen.
     fn wait_for(rx: &Receiver<Vec<u8>>, needle: &str, limit: Duration) -> bool {
         let deadline = Instant::now() + limit;
@@ -1060,27 +1163,39 @@ mod tests {
     /// RFC-0038: the reader wakes the loop when the child exits, also while a process the child left
     /// behind still holds the PTY open, so no EOF comes (Linux; macOS revokes the tty when the session
     /// leader exits). There is no tick left to notice the exit (`closes_on_exit`, #1818).
+    ///
+    /// #2297: the shell exits when the test says so, not after a sleep the test thread could outlast, and
+    /// the output's wake is waited for, not slept for: a wake landing after the clear would pass the test
+    /// with no exit wake at all. The echo is off, so the go line itself is no output to wake the loop. The
+    /// background `sleep` outlives every wait here and is hung up with the shell's group on `Drop`.
     #[test]
     fn a_child_exit_wakes_the_loop_without_eof() {
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
-        let script = "sleep 30 & echo ruse_up; sleep 1; exit 0";
-        let Ok((pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80, sched.pump()) else {
+        let script = "stty -echo; sleep 300 & echo ruse_up; read go; exit 0";
+        let Ok((mut pty, rx)) = UnixPty::spawn(&["/bin/sh", "-c", script], 24, 80, sched.pump())
+        else {
             return; // no PTY available (sandbox)
         };
-        assert!(wait_for(&rx, "ruse_up", Duration::from_secs(10)));
-        // Let the output's wake land, then clear it: only the exit may wake the loop from here on.
-        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            wait_for(&rx, "ruse_up\r\n", HANG_GUARD),
+            "the shell never started"
+        );
+        // The reader wakes the loop after it queues the output: wait for that wake, then clear it, so only
+        // the exit may wake the loop from here on.
+        assert!(
+            wait_until(HANG_GUARD, || sched.woken()),
+            "the output never woke the loop"
+        );
         sched.ingest(&mut || Duration::ZERO, &mut |_| crate::sched::Step::Dry);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !pty.has_exited() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(pty.has_exited(), "the shell never exited");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !sched.woken() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(sched.woken(), "the exit never woke the loop");
+        pty.write(b"go\n").expect("the go line queues");
+        assert!(
+            wait_until(HANG_GUARD, || pty.has_exited()),
+            "the shell never exited"
+        );
+        assert!(
+            wait_until(HANG_GUARD, || sched.woken()),
+            "the exit never woke the loop"
+        );
     }
 
     /// #770: a child that floods output while nobody drains fills the bounded channel and then blocks,
@@ -1088,10 +1203,12 @@ mod tests {
     ///
     /// The flood is finite: twice what the channel holds in full chunks, more than the channel and a
     /// kernel PTY buffer (tens of KiB) can take in, and the child marks a file once all of it is written.
-    /// With nobody draining, the reader stops reading at the bound, so the child never gets to the mark. That holds at every moment, so the check cannot fail on a slow
-    /// machine; the wait before it only gives a reader that ignored the bound the time to show it (#2094).
-    /// Counting the chunks by draining them could not measure the bound: every chunk taken frees a slot
-    /// the reader refills on its next retry, as often as the draining thread is preempted.
+    /// The bound is checked by count, never by a wait (#1894, #2297): the reader's [`reader_probe`] shows it
+    /// found the channel full, then found it full again with nothing read in between (it waits on the
+    /// channel rather than reading on), and that by then it had read no more than the channel holds plus
+    /// the chunk in its hand. With nobody draining, it stays parked, so the child can never finish. Counting
+    /// the chunks by draining them could not measure the bound: every chunk taken frees a slot the reader
+    /// refills on its next retry, as often as the draining thread is preempted.
     #[test]
     fn a_flood_fills_the_bounded_channel_and_then_blocks() {
         let flood = 2 * CHANNEL_CHUNKS * READ_CHUNK;
@@ -1101,32 +1218,46 @@ mod tests {
         let Ok((pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", &script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
+        let pid = pty.child_pid;
+        let mut fulls = Vec::new();
+        let parked = wait_until(HANG_GUARD, || {
+            fulls = reader_probe::fulls(pid);
+            fulls.len() >= 2
+        });
         assert!(
-            rx.recv_timeout(Duration::from_secs(10)).is_ok(),
-            "the flood produced nothing"
+            parked,
+            "the reader never found the channel full twice: {fulls:?}"
         );
-        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            fulls.iter().all(|&n| n == fulls[0]),
+            "the reader read on while the channel was full: {fulls:?}"
+        );
+        let bound = (CHANNEL_CHUNKS + 1) * READ_CHUNK;
+        assert!(
+            fulls[0] <= bound,
+            "{} bytes read with the channel full, against {bound}",
+            fulls[0]
+        );
         let finished = marker.exists();
         let _ = std::fs::remove_file(&marker);
         assert!(
             !finished,
             "the child wrote all {flood} bytes with nobody draining: the reader read past the bound"
         );
-        // Drop with the receiver still alive and the reader parked on (or about to park on) the full channel.
+        // Drop with the receiver still alive and the reader parked on the full channel: a liveness bound.
         let start = Instant::now();
         drop(pty);
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "Drop hung on a full channel"
-        );
+        assert!(start.elapsed() < HANG_GUARD, "Drop hung on a full channel");
         drop(rx);
     }
 
     /// How the drop of one PTY went: how long `Drop` itself took, when (after `Drop` began) the reaper
-    /// thread reaped the child, if it did, and what was done to the child, for a failure message (#2143).
+    /// thread reaped the child, if it did, with what status, and what was done to the child, for a failure
+    /// message (#2143).
     struct Teardown {
         took: Duration,
         gone_after: Option<Duration>,
+        status: Option<std::process::ExitStatus>,
         trace: String,
     }
 
@@ -1148,18 +1279,15 @@ mod tests {
     /// environment denies a PTY.
     fn drop_after_ready(script: &str) -> Option<Teardown> {
         let (pty, rx) = UnixPty::spawn_detached(&["/bin/sh", "-c", script], 24, 80).ok()?;
-        assert!(
-            wait_for(&rx, "READY", Duration::from_secs(5)),
-            "child never got ready"
-        );
+        assert!(wait_for(&rx, "READY", HANG_GUARD), "child never got ready");
         let pid = pty.child_pid;
         let start = Instant::now();
         drop(pty);
         let took = start.elapsed();
         let (end, events) = crate::reap::trace::wait_end(pid, start, REAP_CEILING);
-        let gone_after = match end {
-            Some((at, crate::reap::trace::Event::Reaped(_))) => Some(at - start),
-            _ => None,
+        let (gone_after, status) = match end {
+            Some((at, crate::reap::trace::Event::Reaped(status))) => (Some(at - start), status),
+            _ => (None, None),
         };
         let mut trace = format!(
             "pid {pid}, Drop took {took:?}, waited {:?}; events since Drop:",
@@ -1175,44 +1303,124 @@ mod tests {
         Some(Teardown {
             took,
             gone_after,
+            status,
             trace,
         })
     }
 
     /// #771: a child that ignores SIGHUP no longer hangs `Drop` in a blocking `waitpid`: it is ended after
     /// the grace period (SIGTERM since #1788) and reaped.
+    ///
+    /// The bound on `Drop` is a hang guard, and the child sleeps past it, so a `Drop` that waited for the
+    /// child could not return in time by the child's own exit (#2297).
     #[test]
     fn drop_kills_a_child_that_ignores_sighup() {
-        let Some(t) = drop_after_ready("trap '' HUP; echo READY; sleep 30") else {
+        let Some(t) = drop_after_ready("trap '' HUP; echo READY; sleep 300") else {
             return; // no PTY available (sandbox)
         };
-        assert!(t.took < Duration::from_secs(5), "Drop took {:?}", t.took);
+        assert!(t.took < HANG_GUARD, "Drop took {:?}", t.took);
         t.gone("");
     }
 
-    /// #1775: closing a terminal whose child ignores SIGHUP returns at once; the hangup grace and the
-    /// SIGKILL run on the reaper thread, which still kills and reaps the child once the grace runs out.
+    /// Set (to the probe's name) in the isolated copy of the test binary that runs one probe of this module.
+    const PROBE_ENV: &str = "RUSE_PTY_DROP_PROBE";
+
+    /// Outer half of [`drop_returns_at_once_and_the_reaper_kills_a_child_that_ignores_sighup_probe`].
     #[test]
     fn drop_returns_at_once_and_the_reaper_kills_a_child_that_ignores_sighup() {
-        let Some(t) = drop_after_ready("trap '' HUP; echo READY; sleep 30") else {
+        if std::env::var_os(PROBE_ENV).is_some() {
+            return; // this copy runs only its probe
+        }
+        lifecycle_tests::run_probe(
+            "pty::tests",
+            PROBE_ENV,
+            "drop_returns_at_once_and_the_reaper_kills_a_child_that_ignores_sighup_probe",
+        );
+    }
+
+    /// #1775: closing a terminal whose child ignores SIGHUP returns at once; the hangup grace and the
+    /// SIGKILL run on the reaper thread, which still ends and reaps the child.
+    ///
+    /// #2297: the PTY is dropped with a [`HANG_GUARD`]-long hangup grace ([`TEST_HANGUP`]), so a `Drop` that
+    /// waited out the grace takes at least that long, whatever the load, and one that hands the child off
+    /// returns long before. Only once `Drop` returned is the grace cut ([`crate::reap::hurry_background`]),
+    /// and the reaper's SIGTERM comes no sooner than the cut's floor after it. The cut is process-wide, so
+    /// this runs alone in a fresh copy of the test binary.
+    #[test]
+    fn drop_returns_at_once_and_the_reaper_kills_a_child_that_ignores_sighup_probe() {
+        if !std::env::var(PROBE_ENV).is_ok_and(|v| {
+            v == "drop_returns_at_once_and_the_reaper_kills_a_child_that_ignores_sighup_probe"
+        }) {
+            return;
+        }
+        const PATIENT_HANGUP: &crate::reap::Escalation = &[
+            crate::reap::Step {
+                signal: libc::SIGHUP,
+                grace: HANG_GUARD,
+            },
+            crate::reap::Step {
+                signal: libc::SIGTERM,
+                grace: Duration::from_secs(2),
+            },
+            crate::reap::Step {
+                signal: libc::SIGKILL,
+                grace: Duration::from_secs(2),
+            },
+        ];
+        // An inherited ignored SIGCHLD would make Linux reap the child by itself (#1905).
+        crate::signals::reset_child_reaping();
+        let Ok((pty, rx)) = UnixPty::spawn_detached(
+            &["/bin/sh", "-c", "trap '' HUP; echo READY; sleep 300"],
+            24,
+            80,
+        ) else {
             return; // no PTY available (sandbox)
         };
+        assert!(wait_for(&rx, "READY", HANG_GUARD), "child never got ready");
+        let pid = pty.child_pid;
+        TEST_HANGUP.with(|t| t.set(Some(PATIENT_HANGUP)));
+        let start = Instant::now();
+        drop(pty);
+        let took = start.elapsed();
+        TEST_HANGUP.with(|t| t.set(None));
         assert!(
-            t.took < Duration::from_millis(50),
-            "Drop blocked for {:?}",
-            t.took
+            took < HANG_GUARD,
+            "Drop took {took:?}: it waited out the hangup grace"
         );
-        let gone = t.gone("");
-        // It ignored SIGHUP, so only the SIGTERM after the hangup grace ended it.
+        let floor = Duration::from_millis(100);
+        let hurried = start.elapsed();
+        crate::reap::hurry_background(libc::SIGHUP, floor);
+        let (end, events) = crate::reap::trace::wait_end(pid, start, REAP_CEILING);
+        let trace = format!("Drop took {took:?}, hurried at {hurried:?}; events: {events:?}");
         assert!(
-            gone >= HANGUP[0].grace - Duration::from_millis(50),
-            "the child went after {gone:?}, before the hangup grace"
+            matches!(end, Some((_, crate::reap::trace::Event::Reaped(_)))),
+            "the reaper never reaped the child: {trace}"
         );
+        let term = events.iter().find_map(|(at, e)| {
+            matches!(
+                e,
+                crate::reap::trace::Event::Signal {
+                    sig: libc::SIGTERM,
+                    sent: true,
+                    ..
+                }
+            )
+            .then_some(*at)
+        });
+        let term = term.unwrap_or_else(|| panic!("no SIGTERM was sent: {trace}"));
+        assert!(
+            term >= hurried + floor,
+            "the SIGTERM came before the cut grace ran out: {trace}"
+        );
+        drop(rx);
     }
 
     /// #1788: as in nvim, a closed terminal's child that ignores SIGHUP gets SIGTERM after the hangup grace,
     /// not SIGKILL, so its TERM handler runs and it cleans up. Outside exit the full 2 s hangup grace still
     /// runs: only `finish_reaping` cuts it short (#1910).
+    ///
+    /// "Not SIGKILLed" is judged by the child's own exit status (its trap's `exit 0`), not by a wall-clock
+    /// upper bound on when it went (#2297).
     #[test]
     fn a_child_that_ignores_sighup_gets_sigterm_and_cleans_up() {
         assert_eq!(HANGUP[0].signal, libc::SIGHUP);
@@ -1237,22 +1445,43 @@ mod tests {
             gone >= HANGUP[0].grace - Duration::from_millis(50),
             "the child went after {gone:?}, before the hangup grace"
         );
-        assert!(
-            gone < HANGUP[0].grace + HANGUP[1].grace,
-            "the child went after {gone:?}: SIGKILLed, not let to clean up"
+        assert_eq!(
+            t.status.and_then(|s| s.code()),
+            Some(0),
+            "the child ended as {:?}, not by its trap: SIGKILLed, not let to clean up\n{}",
+            t.status,
+            t.trace
         );
     }
 
     /// #771: a background job in its own process group that ignores SIGHUP keeps the slave open after the
     /// shell dies, so the master never reaches EOF (on Linux a read only fails once every slave fd is
     /// closed). The reader is woken by `Drop` instead, so the join cannot hang.
+    ///
+    /// The job sleeps past the hang guard that bounds `Drop`, so a join that waited for the job's EOF could
+    /// not end in time by the job's own exit (#2297). The job is in its own group, out of the hangup's
+    /// reach, so the test kills it by the pid it wrote.
     #[test]
     fn drop_returns_while_a_background_job_holds_the_slave() {
-        let script = "set -m; (trap '' HUP; sleep 10) & trap '' HUP; echo READY; wait";
-        let Some(t) = drop_after_ready(script) else {
+        let pidfile = std::env::temp_dir().join(format!("ruse-771-{}", std::process::id()));
+        let _ = std::fs::remove_file(&pidfile);
+        let script = format!(
+            "set -m; (trap '' HUP; exec sleep 300) & echo $! > '{}'; trap '' HUP; echo READY; wait",
+            pidfile.display()
+        );
+        let Some(t) = drop_after_ready(&script) else {
             return; // no PTY available (sandbox)
         };
-        assert!(t.took < Duration::from_secs(5), "Drop took {:?}", t.took);
+        let job: Option<libc::pid_t> = std::fs::read_to_string(&pidfile)
+            .ok()
+            .and_then(|p| p.trim().parse().ok());
+        let _ = std::fs::remove_file(&pidfile);
+        if let Some(job) = job {
+            // SAFETY: `job` is the test's own grandchild, leading its own group; do not leak it.
+            unsafe { libc::kill(-job, libc::SIGKILL) };
+        }
+        assert!(job.is_some(), "the shell never wrote its job's pid");
+        assert!(t.took < HANG_GUARD, "Drop took {:?}", t.took);
         t.gone("");
     }
 
@@ -1279,7 +1508,8 @@ mod tests {
         let Ok((_pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
-        let out = read_all(&rx, Duration::from_secs(5));
+        // `read_all` returns at the hangup, so the bound is only a hang guard (#2297).
+        let out = read_all(&rx, HANG_GUARD);
         assert!(out.contains("DONE"), "yes | head -n1 did not end: {out:?}");
         let status = 128 + libc::SIGPIPE;
         assert!(
@@ -1305,7 +1535,7 @@ mod tests {
         let Ok((_pty, rx)) = spawned else {
             return; // no PTY available (sandbox)
         };
-        let out = read_all(&rx, Duration::from_secs(5));
+        let out = read_all(&rx, HANG_GUARD);
         let line = out
             .lines()
             .find(|l| l.starts_with("ign="))

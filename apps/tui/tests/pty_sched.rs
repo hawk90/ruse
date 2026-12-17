@@ -66,36 +66,32 @@ fn terminal(dir: &Scratch, env: &[&str]) -> (Editor, std::path::PathBuf) {
 }
 
 /// Moves the idle disk check (debug builds only, #2289) past [`support::HANG_GUARD`], so in a test that
-/// waits for a paint without a key only the wake can paint.
+/// waits for a paint without a key only the wake can paint. A release build ignores the variable and runs
+/// the disk check 4 s (`persist::journal::IDLE`) after the last key, which would paint too; a wall-clock
+/// race against that timer is no proof (#2297), so the tests that need this are debug-only.
 const NO_IDLE_CHECK: &str = "RUSE_DEBUG_DISK_IDLE_MS=600000";
 
-/// How long a paint driven by a wake may take. In a debug build [`NO_IDLE_CHECK`] removes the idle check, so
-/// nothing but the wake can paint and the bound is only a hang guard. A release build ignores that variable
-/// and runs the disk check 4 s (`persist::journal::IDLE`) after the last key, which would paint too: there
-/// the bound is the assertion, a paint before that timer.
-fn wake_paint_bound() -> Duration {
-    if cfg!(debug_assertions) {
-        support::HANG_GUARD
-    } else {
-        Duration::from_millis(3500)
-    }
-}
-
-/// Output that arrives a second after the last key is painted without another key: the PTY reader wakes
-/// the loop (on Unix there is no tick left to pick it up). The first idle timer (the disk check,
-/// `persist::journal::IDLE` = 4 s after the last key) would paint it too, so see [`wake_paint_bound`].
+/// Output that arrives after the last key is painted without another key: the PTY reader wakes the loop
+/// (on Unix there is no tick left to pick it up). With [`NO_IDLE_CHECK`] no idle timer can paint it, so
+/// the bound is only a hang guard. The output waits for a file the test creates once the shell has shown
+/// it read the line, so "after the last key" is an order, not a 1 s sleep (#2297).
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the idle-check override (RUSE_DEBUG_DISK_IDLE_MS) exists only in debug builds"
+)]
 fn terminal_output_paints_without_a_key() {
     for env in [&[][..], &["RUSE_SCHED=tick"][..]] {
         let dir = Scratch::new();
         let env: Vec<&str> = env.iter().copied().chain([NO_IDLE_CHECK]).collect();
         let (mut ed, _) = terminal(&dir, &env);
-        // The typed line echoes `ruse_$((6*7))`; only the shell's output reads `ruse_42`.
-        let typed = Instant::now();
-        ed.keys("sleep 1; echo ruse_$((6*7))\r");
-        ed.wait_for_after_within(0, "ruse_42", wake_paint_bound());
-        let took = typed.elapsed();
-        assert!(took < wake_paint_bound(), "{env:?}: painted after {took:?}");
+        // The typed line echoes `s$((1+2))t` and `ruse_$((6*7))`; only the shell's output reads `s3t` (the
+        // line was read) and `ruse_42` (after `go`).
+        ed.keys("echo s$((1+2))t; until [ -e go ]; do sleep 0.05; done; echo ruse_$((6*7))\r");
+        ed.wait_for_after_within(0, "s3t", support::HANG_GUARD);
+        let mark = ed.mark();
+        dir.file("go", b"");
+        ed.wait_for_after_within(mark, "ruse_42", support::HANG_GUARD);
         ed.keys("\u{1c}\u{e}:qa!\r");
         assert_eq!(ed.exit_status(), 0, "{env:?}");
     }
@@ -116,25 +112,60 @@ fn an_idle_terminal_makes_no_passes() {
     ed.keys("\u{1c}\u{e}:qa!\r");
     assert_eq!(ed.exit_status(), 0);
 
+    // The kill-switch's tick passes with no input. With the idle check moved away nothing else passes, so
+    // reaching 10 shows the tick; how many land in a wall-clock second is load, not the contract (#2297).
     let dir = Scratch::new();
-    let (mut ed, file) = terminal(&dir, &["RUSE_SCHED=tick"]);
-    ed.settle();
+    let (mut ed, file) = terminal(&dir, &["RUSE_SCHED=tick", NO_IDLE_CHECK]);
     let before = passes(&file);
-    std::thread::sleep(Duration::from_secs(1));
-    let ticked = passes(&file) - before;
-    assert!(ticked >= 10, "the kill-switch ticked only {ticked} times");
+    let ticked = support::wait_until(support::HANG_GUARD, || passes(&file) - before >= 10);
+    assert!(
+        ticked,
+        "the kill-switch ticked only {} times",
+        passes(&file) - before
+    );
     ed.keys("\u{1c}\u{e}:qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
 
-/// A shell script that counts the `SIGWINCH`s it gets in `winch.txt` (written once at start), says `ready`,
-/// and stays idle.
+/// A shell script that counts the `SIGWINCH`s it gets, writes its pid to `pid.txt`, says `ready`, and stays
+/// idle. Each `SIGUSR1` writes `<how many USR1s> <how many WINCHes>` to `sync.txt` (see [`winches`]).
 const WINCH_COUNTER: &str = r#"n=0
-echo 0 > winch.txt
-trap 'n=$((n+1)); echo $n > winch.txt' WINCH
+u=0
+trap 'n=$((n+1))' WINCH
+trap 'u=$((u+1)); echo "$u $n" > sync.txt' USR1
+echo $$ > pid.txt
 echo ready
 while :; do sleep 0.1; done
 "#;
+
+/// How many `SIGWINCH`s the [`WINCH_COUNTER`] shell `pid` in `dir` has taken, counting every one sent
+/// before this call: an ordering event, not a quiet second (#2297). A `SIGWINCH` still pending when the
+/// first `SIGUSR1` arrives can have its trap run after that one's, so a second `SIGUSR1` is sent once the
+/// first is answered; its answer comes from a later trap point, after every such `SIGWINCH`.
+fn winches(dir: &Scratch, pid: libc::pid_t, sent: &mut u64) -> u64 {
+    let mut n = 0;
+    for _ in 0..2 {
+        *sent += 1;
+        // SAFETY: `pid` is the terminal's shell, alive until the editor quits.
+        unsafe {
+            libc::kill(pid, libc::SIGUSR1);
+        }
+        let want = *sent;
+        let answered = support::wait_until(support::HANG_GUARD, || {
+            let line = std::fs::read_to_string(dir.path("sync.txt")).unwrap_or_default();
+            let mut it = line.split_whitespace().map(|w| w.parse::<u64>().ok());
+            match (it.next().flatten(), it.next().flatten()) {
+                (Some(u), Some(got)) if u == want => {
+                    n = got;
+                    true
+                }
+                _ => false,
+            }
+        });
+        assert!(answered, "the shell answered no SIGUSR1 #{want}");
+    }
+    n
+}
 
 /// #2469: an idle Terminal-Normal terminal shown in two windows of different sizes makes the loop pass at
 /// most once a second, and its child gets no `SIGWINCH` while nothing changes. The terminal used to be
@@ -158,15 +189,23 @@ fn an_idle_terminal_in_two_windows_makes_no_passes() {
     ed.keys(":split\r");
     let idle = fewest_passes_in_a_second(&file);
     assert!(idle <= 1, "{idle} passes in the idlest second");
-    let winches = || std::fs::read_to_string(dir.path("winch.txt")).unwrap_or_default();
-    let before = winches();
-    assert_ne!(
-        before.trim(),
-        "0",
-        "the split's resize never reached the child"
+    let pid: libc::pid_t = std::fs::read_to_string(dir.path("pid.txt"))
+        .expect("pid.txt")
+        .trim()
+        .parse()
+        .expect("a pid");
+    let mut sent = 0;
+    let before = winches(&dir, pid, &mut sent);
+    assert_ne!(before, 0, "the split's resize never reached the child");
+    // The idle window is measured by the pass counter, and every SIGWINCH sent in it is counted by the
+    // ordered read after it.
+    let idle = fewest_passes_in_a_second(&file);
+    assert!(idle <= 1, "{idle} passes in the idlest second");
+    assert_eq!(
+        winches(&dir, pid, &mut sent),
+        before,
+        "the child got a SIGWINCH while idle"
     );
-    std::thread::sleep(Duration::from_secs(1));
-    assert_eq!(winches(), before, "the child got a SIGWINCH while idle");
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -270,19 +309,21 @@ fn with_server(dir: &Scratch, env: &[&str]) -> (Editor, std::path::PathBuf) {
 }
 
 /// A language server's diagnostics are painted when they arrive, with no key: its reader wakes the loop
-/// (RFC-0038 slice 2). With the kill-switch the 100 ms LSP tick paints them too.
+/// (RFC-0038 slice 2). With the kill-switch the 100 ms LSP tick paints them too. With [`NO_IDLE_CHECK`] no
+/// idle timer can paint them, so the bound is only a hang guard.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the idle-check override (RUSE_DEBUG_DISK_IDLE_MS) exists only in debug builds"
+)]
 fn diagnostics_paint_without_a_key() {
     for env in [&[][..], &["RUSE_SCHED=tick"][..]] {
         let dir = Scratch::new();
         let env: Vec<&str> = env.iter().copied().chain([NO_IDLE_CHECK]).collect();
         let (mut ed, _) = with_server(&dir, &env);
         let mark = ed.mark();
-        let sent = Instant::now();
         dir.file("go", b"");
-        ed.wait_for_after_within(mark, "[E:1 W:0]", wake_paint_bound());
-        let took = sent.elapsed();
-        assert!(took < wake_paint_bound(), "{env:?}: painted after {took:?}");
+        ed.wait_for_after_within(mark, "[E:1 W:0]", support::HANG_GUARD);
         ed.keys(":qa!\r");
         assert_eq!(ed.exit_status(), 0, "{env:?}");
     }
@@ -304,12 +345,17 @@ fn an_idle_language_server_makes_no_passes() {
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 
+    // As in `an_idle_terminal_makes_no_passes`: with the idle check moved away only the tick passes, and
+    // reaching 5 shows it; a count per wall-clock second would measure the load (#2297).
     let dir = Scratch::new();
-    let (mut ed, file) = with_server(&dir, &["RUSE_SCHED=tick"]);
+    let (mut ed, file) = with_server(&dir, &["RUSE_SCHED=tick", NO_IDLE_CHECK]);
     let before = passes(&file);
-    std::thread::sleep(Duration::from_secs(1));
-    let ticked = passes(&file) - before;
-    assert!(ticked >= 5, "the kill-switch ticked only {ticked} times");
+    let ticked = support::wait_until(support::HANG_GUARD, || passes(&file) - before >= 5);
+    assert!(
+        ticked,
+        "the kill-switch ticked only {} times",
+        passes(&file) - before
+    );
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
@@ -351,11 +397,12 @@ fn an_idle_session_has_two_threads_and_a_large_open_starts_the_worker() {
     *big.last_mut().unwrap() = b'\n';
     let big_path = dir.file("big.txt", &big);
     let mut ed = Editor::start(&dir, &[&small]);
-    ed.settle();
-    let Some(idle) = threads(ed.pid()) else {
+    if threads(ed.pid()).is_none() {
         return; // no thread count on this platform
-    };
-    assert_eq!(idle, 2, "an idle session");
+    }
+    // Waited for, not read after a quiet period: a thread of the startup can still be ending (#2297).
+    let idle = support::wait_until(support::HANG_GUARD, || threads(ed.pid()) == Some(2));
+    assert!(idle, "an idle session: {:?}", threads(ed.pid()));
     ed.keys(":e big.txt\r");
     let started = support::wait_until(support::HANG_GUARD, || threads(ed.pid()) == Some(3));
     assert!(started, "the worker started: {:?}", threads(ed.pid()));
@@ -392,6 +439,7 @@ fn an_idle_session_has_two_threads_and_a_large_open_starts_the_worker() {
     let ended = support::wait_until(support::HANG_GUARD, || threads(ed.pid()) == Some(3));
     assert!(ended, "the :! reader ended: {:?}", threads(ed.pid()));
     ed.keys(":e a.txt\r");
+    ed.sync(); // the open has run
     assert_eq!(
         threads(ed.pid()),
         Some(3),

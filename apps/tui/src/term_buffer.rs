@@ -446,6 +446,10 @@ pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// A liveness bound: how long a test waits for something that must happen before it calls the run
+    /// hung. Generous enough that no load reaches it, so a failure means "never", not "slow" (#2297).
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
     #[test]
     fn a_paste_is_bracketed_only_when_the_child_asked_and_carries_no_escape() {
         assert_eq!(paste_bytes("ls\nx", false), b"ls\nx");
@@ -744,15 +748,15 @@ mod tests {
     #[test]
     fn keys_for_a_child_that_never_reads_are_dropped_and_flagged() {
         let Ok(mut term) =
-            Terminal::spawn_detached(&["/bin/sh", "-c", "stty raw -echo; sleep 100"], 24, 80)
+            Terminal::spawn_detached(&["/bin/sh", "-c", "stty raw -echo; sleep 300"], 24, 80)
         else {
             return; // no PTY available (sandbox)
         };
         let start = Instant::now();
         let chunk = [b'x'; 1024];
         let mut sends = 0;
-        while !term.dropped_input && sends < 16 * 1024 && start.elapsed() < Duration::from_secs(10)
-        {
+        // The count bounds the loop; the hang guard only ends a run that never got there (#2297).
+        while !term.dropped_input && sends < 16 * 1024 && start.elapsed() < HANG_GUARD {
             term.send(&chunk);
             sends += 1;
         }
@@ -794,7 +798,7 @@ mod tests {
         let Ok(mut term) = Terminal::spawn_detached(&["sh", "-c", script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + HANG_GUARD;
         while !term.out.exited && Instant::now() < deadline {
             term.drain();
             std::thread::sleep(Duration::from_millis(10));
@@ -820,7 +824,7 @@ mod tests {
             let Ok(mut term) = Terminal::spawn_detached(&["/bin/sh", "-c", script], 24, 80) else {
                 return; // no PTY available (sandbox)
             };
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + HANG_GUARD;
             while !term.out.exited && Instant::now() < deadline {
                 term.drain();
                 std::thread::sleep(Duration::from_millis(10));
@@ -866,14 +870,13 @@ mod tests {
         };
         term.send(b"echo ruse_pty_ok\n");
         term.send(b"exit\n");
-        let mut waited = 0;
-        while waited < 4000 {
+        let deadline = Instant::now() + HANG_GUARD;
+        while Instant::now() < deadline {
             term.drain();
             if grid_contains(term.grid(), "ruse_pty_ok") {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
-            waited += 50;
         }
         assert!(
             grid_contains(term.grid(), "ruse_pty_ok"),
@@ -907,11 +910,12 @@ mod tests {
             snapshot_dropped: 0,
             snapshots: 0,
         };
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + HANG_GUARD;
         while term.is_running() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!term.is_running(), "the child never exited");
+        let deadline = Instant::now() + HANG_GUARD;
         assert!(
             !term.out.exited,
             "nothing was drained, so the output is queued and no notice drawn"

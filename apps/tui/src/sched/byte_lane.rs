@@ -12,6 +12,9 @@ struct Queue<T> {
     bytes: usize,
     /// The receiving half is gone: the sender stops.
     closed: bool,
+    /// Producers waiting for room (a test seam, #2297: a test sees a held producer, not a quiet period).
+    #[cfg(test)]
+    waiting: usize,
 }
 
 struct Shared<T> {
@@ -49,6 +52,8 @@ pub(crate) fn byte_lane<T>(bound: usize, pump: Pump) -> (LaneTx<T>, LaneRx<T>) {
             items: VecDeque::new(),
             bytes: 0,
             closed: false,
+            #[cfg(test)]
+            waiting: 0,
         }),
         space: Condvar::new(),
         bound,
@@ -77,11 +82,19 @@ impl<T> LaneTx<T> {
             if q.items.is_empty() || q.bytes.saturating_add(bytes) <= self.shared.bound {
                 break;
             }
+            #[cfg(test)]
+            {
+                q.waiting += 1;
+            }
             q = self
                 .shared
                 .space
                 .wait(q)
                 .unwrap_or_else(PoisonError::into_inner);
+            #[cfg(test)]
+            {
+                q.waiting -= 1;
+            }
         }
         q.bytes += bytes;
         q.items.push_back((item, bytes));
@@ -100,6 +113,12 @@ impl<T> LaneTx<T> {
 }
 
 impl<T> LaneRx<T> {
+    /// How many producers are waiting for room (a test).
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> usize {
+        self.shared.lock().waiting
+    }
+
     /// Take the oldest item, if any, making room for the producer.
     pub(crate) fn try_recv(&self) -> Option<T> {
         let mut q = self.shared.lock();

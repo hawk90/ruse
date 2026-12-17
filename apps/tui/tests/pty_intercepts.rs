@@ -95,7 +95,7 @@ fn ctrl_w_q_quits_on_the_last_window() {
     assert_eq!(ed.exit_status(), 0);
 
     let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
-    ed.keys(&format!("x{CTRL_W}q"));
+    ed.keys_then_wait_for(&format!("x{CTRL_W}q"), "E37");
     assert!(ed.is_running(), "`C-w q` dropped unsaved changes");
     ed.keys(":q!\r");
     assert_eq!(ed.exit_status(), 0);

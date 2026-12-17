@@ -98,9 +98,9 @@ fn lsp_stop_of_two_hung_servers_shares_one_grace() {
         vec![2],
         "one batch of two, not one per server"
     );
-    // A sanity bound only: the batch is the claim; the waits after the grace stretch under load.
+    // A hang bound only: the batch is the claim, and the waits after the grace stretch under load (#2297).
     assert!(
-        took < 6 * crate::lsp::client::SHUTDOWN_GRACE,
+        took < crate::app::lsp_coordinator::HANG_GUARD,
         "the stop took {took:?}"
     );
     assert!(r.c.lsp.is_empty());

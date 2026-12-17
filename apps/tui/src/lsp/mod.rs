@@ -16,6 +16,48 @@ pub mod snippet;
 pub mod sync;
 pub(crate) mod writer;
 
+/// Test seam (#2297): once [`detached::keep_from_now`] is called, the pump threads that would otherwise
+/// run detached (every writer thread, and a reader not joined within its grace) are kept here, so a leak
+/// probe can wait for each to end (an event) instead of for the counts to look still for a while.
+#[cfg(test)]
+pub(crate) mod detached {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, PoisonError};
+    use std::thread::JoinHandle;
+    use std::time::{Duration, Instant};
+
+    static KEEP: AtomicBool = AtomicBool::new(false);
+    static KEPT: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+    /// Keep every pump thread detached from now on. Only for a probe in its own process: the handles
+    /// are held until [`join_all`].
+    pub(crate) fn keep_from_now() {
+        KEEP.store(true, Ordering::SeqCst);
+    }
+
+    /// Keep `handle` if [`keep_from_now`] was called; else drop it, detaching its thread.
+    pub(crate) fn keep(handle: JoinHandle<()>) {
+        if KEEP.load(Ordering::SeqCst) {
+            KEPT.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(handle);
+        }
+    }
+
+    /// Join every kept thread, failing if one still runs `guard` from now (a hang, not a slow end).
+    pub(crate) fn join_all(guard: Duration) {
+        let deadline = Instant::now() + guard;
+        let kept = std::mem::take(&mut *KEPT.lock().unwrap_or_else(PoisonError::into_inner));
+        for handle in kept {
+            while !handle.is_finished() {
+                assert!(Instant::now() < deadline, "an LSP pump thread never ended");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let _ = handle.join();
+        }
+    }
+}
+
 pub use client::LspClient;
 pub use model::{counts, Diag};
 pub use protocol::{Opaque, RpcError};

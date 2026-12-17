@@ -178,12 +178,10 @@ fn a_second_live_session_gets_the_in_use_prompt() {
     let journal = dir.journals().path_for(&file);
     let theirs = std::fs::read(&journal).unwrap();
 
-    // `q`, after keys that are not choices (the recovery prompt's `r`, `k`).
+    // `q`.
     let mut b = Editor::start(&dir, &[f_txt()]);
     let screen = wait_for_all(&mut b, 0, &[IN_USE, IN_USE_KEYS]);
     assert!(!screen.contains(PROMPT), "not offered for recovery");
-    b.keys("rkd\r");
-    assert!(b.is_running());
     b.keys("q");
     assert_eq!(b.exit_status(), 0);
     let mut b = Editor::start(&dir, &[f_txt()]);
@@ -191,9 +189,12 @@ fn a_second_live_session_gets_the_in_use_prompt() {
     b.keys(ESC);
     assert_eq!(b.exit_status(), 0, "Esc is q");
 
-    // `o`: read-only.
+    // `o`: read-only, after keys that are not choices (the recovery prompt's `r`, `k`). They do nothing:
+    // the `o` typed after them still finds the prompt, so E45 below is the ordered proof, not a quiet
+    // period after them (#2297).
     let mut b = Editor::start(&dir, &[f_txt()]);
     b.wait_for(IN_USE_KEYS);
+    b.keys("rkd\r");
     b.keys("o");
     b.keys_then_wait_for(&format!("iB {ESC}:w\r"), "E45");
     assert_eq!(std::fs::read(&file).unwrap(), b"disk\n");

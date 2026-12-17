@@ -352,7 +352,8 @@ mod tests {
         }
         start_ignored();
         let (_child, pid) = spawn_sh("exit 3");
-        let got = crate::reap::wait(pid, Some(Instant::now() + Duration::from_secs(10)), || {
+        // A hang guard on the child's exit, which must come (#2297).
+        let got = crate::reap::wait(pid, Some(Instant::now() + Duration::from_secs(60)), || {
             false
         });
         assert_eq!(
@@ -373,7 +374,8 @@ mod tests {
         super::reset_child_reaping();
         assert!(!sigchld_ignored());
         let (_child, pid) = spawn_sh("exit 3");
-        let got = crate::reap::wait(pid, Some(Instant::now() + Duration::from_secs(10)), || {
+        // A hang guard on the child's exit, which must come (#2297).
+        let got = crate::reap::wait(pid, Some(Instant::now() + Duration::from_secs(60)), || {
             false
         });
         assert_eq!(
@@ -381,7 +383,8 @@ mod tests {
             Some(3),
             "{got:?}"
         );
-        let (_child, pid) = spawn_sh("exec sleep 30");
+        // It outlives any stall, so only the SIGTERM can end it (#2297).
+        let (_child, pid) = spawn_sh("exec sleep 300");
         let status = crate::reap::end(pid, crate::reap::SHELL).expect("signalled and reaped");
         assert_eq!(
             std::os::unix::process::ExitStatusExt::signal(&status),

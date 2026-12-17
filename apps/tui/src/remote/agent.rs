@@ -297,7 +297,9 @@ mod tests {
         let t = Instant::now();
         let mut out = Vec::new();
         serve(Cursor::new(input), &mut out).unwrap();
-        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        // A hang guard: a read blocked on the FIFO or running on `/dev/zero` never ends; the error
+        // replies below prove the refusals, so no latency is asserted (#2297).
+        assert!(t.elapsed() < Duration::from_secs(60), "{:?}", t.elapsed());
 
         let mut r = Cursor::new(out);
         for p in &paths {

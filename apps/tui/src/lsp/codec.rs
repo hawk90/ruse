@@ -364,8 +364,12 @@ pub(crate) mod tests {
         assert!(!lines.join("\n").contains("not-json"));
     }
 
+    /// How long a test waits for the reader thread before it calls the wait a hang. Only a deadline: no
+    /// assertion depends on how fast the thread is (#2297).
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(60);
+
     /// A reader held on a full lane (RFC-0038 B4) waits on the lane, not on its input, so closing the loop's
-    /// half (as `LspClient`'s `Drop` does before its bounded join) must end it promptly.
+    /// half (as `LspClient`'s `Drop` does before its bounded join) must end it.
     #[test]
     fn closing_a_full_lane_ends_its_blocked_reader() {
         let mut buf = Vec::new();
@@ -374,15 +378,16 @@ pub(crate) mod tests {
         }
         let (tx, rx) = crate::sched::byte_lane(100, crate::sched::Pump::detached());
         let reader = spawn_reader(Cursor::new(buf), tx, Arc::default());
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + HANG_GUARD;
         while rx.queued_bytes() == 0 {
             assert!(std::time::Instant::now() < until, "nothing was queued");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Held by construction: the 8 frames are far past the 100-byte lane, which nothing drains, so the
+        // reader cannot finish before the close (no wait is needed to show it, #2297).
         assert!(!reader.is_finished(), "the reader is held by the full lane");
         rx.close();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let until = std::time::Instant::now() + HANG_GUARD;
         while !reader.is_finished() {
             assert!(
                 std::time::Instant::now() < until,

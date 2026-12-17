@@ -38,8 +38,9 @@ fn opened_without_offer(ed: &mut Editor, text: &str, what: &str) {
 }
 
 /// The terminal teardown is the last thing the child wrote: it left the alt screen and showed the cursor.
+/// Only after the child exited: the reader thread is drained to the end of the stream first.
 fn assert_restored(ed: &mut Editor, what: &str) {
-    ed.settle();
+    ed.drain_after_exit();
     let screen = ed.screen_bytes();
     let leave = screen.rfind(LEAVE_ALT);
     assert!(leave.is_some(), "{what}: leaves the alt screen");
@@ -128,8 +129,16 @@ fn sigkill_after_an_idle_sync_recovers_the_synced_edits() {
     let journals = dir.journals();
     let journal = journals.path_for(&file);
     let mut ed = Editor::start(&dir, &[f_txt()]);
+    // A sync is allowed only once the session has been idle for the journal's IDLE since the last key: a
+    // stall of the test thread past it makes an early sync indistinguishable, so it is not asserted then
+    // (#2297).
+    let typed = std::time::Instant::now();
     ed.keys(&format!("iabc{ESC}"));
-    assert!(!journal.exists(), "nothing is synced at once");
+    let synced = journal.exists();
+    assert!(
+        !synced || typed.elapsed() >= ruse_tui::persist::journal::IDLE,
+        "nothing is synced at once"
+    );
     assert!(
         support::wait_until(support::HANG_GUARD, || journals
             .replay(Some(&file))

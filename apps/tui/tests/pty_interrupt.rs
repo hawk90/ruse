@@ -80,18 +80,28 @@ fn interrupt_then_wq(ed: &mut Editor) -> Option<Duration> {
 /// here runs for seconds, far past this.
 const BUSY: Duration = Duration::from_millis(100);
 
-/// Wait until the editor has spent [`BUSY`] of CPU since now, bounded by [`support::HANG_GUARD`]. Where
-/// the platform gives no CPU reading, fall back to a fixed wait.
-fn wait_until_busy(ed: &mut Editor) {
+/// Wait until the editor has spent [`BUSY`] of CPU since now, bounded by [`support::HANG_GUARD`], and
+/// return true. Only on a platform that gives no CPU reading at all does it return false at once: nothing
+/// then shows the work runs, and a fixed wait would only guess it (#2297), so the caller skips the test.
+/// An editor that exited (a crash on the command) fails here, never skips.
+#[must_use]
+fn wait_until_busy(ed: &mut Editor) -> bool {
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        return false;
+    }
     let Some(base) = ed.cpu_now() else {
-        std::thread::sleep(Duration::from_millis(300));
-        return;
+        panic!(
+            "no CPU reading: the editor exited on the command ({:?})",
+            ed.try_status()
+        );
     };
     let busy = support::wait_until(support::HANG_GUARD, || {
+        assert!(ed.is_running(), "the editor exited on the command");
         ed.cpu_now()
             .is_some_and(|now| now.saturating_sub(base) >= BUSY)
     });
     assert!(busy, "the work never ran {BUSY:?} of CPU");
+    true
 }
 
 /// [`interrupt_then_wq`] with the post-CTRL-C CPU checked against [`CPU_BUDGET`].
@@ -113,7 +123,9 @@ fn ctrl_c_stops_a_self_invoking_macro() {
     // fails, so only the 100,000-key cap (20,000 runs of its 5 keys) or CTRL-C ends it.
     ed.keys("qaqqaix\x1b@aq");
     ed.send(b"@a");
-    wait_until_busy(&mut ed);
+    if !wait_until_busy(&mut ed) {
+        return; // no CPU reading on this platform
+    }
     interrupt_then_wq_within_budget(&mut ed);
     let text = std::fs::read(dir.path("f.txt")).unwrap();
     let xs = text.iter().filter(|&&c| c == b'x').count();
@@ -129,7 +141,9 @@ fn ctrl_c_stops_a_huge_count_insert_and_leaves_insert() {
     // 999999999 copies would be a gigabyte; the repeat is lazy and stops on CTRL-C (#683), and the
     // `<Esc>` that ends it still runs, so `:wq` is read in Normal mode.
     ed.send(b"999999999ix\x1b");
-    wait_until_busy(&mut ed);
+    if !wait_until_busy(&mut ed) {
+        return; // no CPU reading on this platform
+    }
     let cpu = interrupt_then_wq(&mut ed);
     let text = std::fs::read(dir.path("f.txt")).unwrap();
     assert!(text.len() < 100_000_000, "{} bytes", text.len());
@@ -151,7 +165,9 @@ fn ctrl_c_stops_a_global_normal_over_many_lines() {
     dir.file("f.txt", "a\n".repeat(lines).as_bytes());
     let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
     ed.send(b":g/a/normal Ab\r");
-    wait_until_busy(&mut ed);
+    if !wait_until_busy(&mut ed) {
+        return; // no CPU reading on this platform
+    }
     interrupt_then_wq_within_budget(&mut ed);
     let text = String::from_utf8(std::fs::read(dir.path("f.txt")).unwrap()).unwrap();
     assert_eq!(text.lines().count(), lines);

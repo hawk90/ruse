@@ -105,6 +105,9 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
             doc,
         )
     };
+    // Every request below is sent after `t0`, so its own deadline (#2362) is at least `t0` + 10 s: the
+    // passes and the expiry run on `t0`, and no stall between them retires one early (#2297).
+    let t0 = Instant::now();
     assert_eq!(complete(&mut c), Some(2));
     c.completion_doc = Some(doc);
     c.completion_req = complete(&mut c);
@@ -134,7 +137,7 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
     let mut status = Status::default();
     let files = Files::new();
     let snap = ws.focused().doc.snapshot();
-    let mut pass = c.begin_pass(&ws, &files, &snap, Instant::now(), &mut status, &mut sched);
+    let mut pass = c.begin_pass(&ws, &files, &snap, t0, &mut status, &mut sched);
     c.take_all(&ws, &mut pass, &mut status);
     c.end_pass(&mut ws, &files, &snap, pass, &mut status, &mut sched);
     assert_eq!(
@@ -174,10 +177,9 @@ fn superseded_and_wiped_requests_are_cancelled_and_their_replies_dropped() {
         doc,
     );
     assert_eq!(command, Some(9));
-    // Brought forward, so the earlier requests' own deadlines (#2362) are not yet due.
-    let deadline = Instant::now();
-    c.pending.get_mut(&(KEY.to_string(), 9)).unwrap().deadline = Some(deadline);
-    c.expire(deadline, &mut status);
+    // Brought forward to `t0`, before the earlier requests' own deadlines (#2362).
+    c.pending.get_mut(&(KEY.to_string(), 9)).unwrap().deadline = Some(t0);
+    c.expire(t0, &mut status);
     assert!(
         status.text().contains("command timed out"),
         "{}",
