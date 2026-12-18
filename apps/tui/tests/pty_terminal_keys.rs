@@ -15,7 +15,7 @@ use support::{Editor, Scratch, HANG_GUARD};
 const TO_NORMAL: &str = "\u{1c}\u{e}";
 
 /// Wait (up to [`HANG_GUARD`]) until the screen ([`Editor::rows`]) satisfies `ok`, and return it; fail with
-/// `what` and the screen.
+/// `what`, the screen and the cursor (some waits are on the cursor too).
 fn wait_rows(ed: &Editor, what: &str, mut ok: impl FnMut(&[String]) -> bool) -> Vec<String> {
     let start = Instant::now();
     loop {
@@ -25,8 +25,9 @@ fn wait_rows(ed: &Editor, what: &str, mut ok: impl FnMut(&[String]) -> bool) -> 
         }
         assert!(
             start.elapsed() < HANG_GUARD,
-            "{what} after {:.1?}: {rows:#?}",
-            start.elapsed()
+            "{what} after {:.1?}, the cursor at {:?}: {rows:#?}",
+            start.elapsed(),
+            ed.cursor()
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -104,11 +105,19 @@ fn a_key_after_exit_closes_the_terminal_and_is_used_up() {
     ed.keys("i");
     ed.keys("ay\u{1b}");
     assert_eq!(written(&mut ed, &file), b"oyne\n");
-    keys_then_row(&mut ed, ":ls\r", "f.txt");
+    // The listing's absence of the terminal is read once the listing's last row is painted (#2530): the
+    // message row, which a frame paints below the rest, holds the one listed buffer, or the hit-enter
+    // prompt below two.
+    let before = ed.rows();
+    ed.keys(":ls\r");
+    let rows = wait_rows(&ed, "no `:ls` listing", |rows| {
+        rows[23] != before[23] && (rows[23].contains("f.txt") || rows[23].contains("Press ENTER"))
+    });
+    // A terminal buffer is named `term://{cwd}//{pid}:{cmd}` (#628); no buffer is named `[terminal]`, the
+    // text this used to look for, so the check could not fail.
     assert!(
-        !ed.rows().concat().contains("[terminal]"),
-        "the terminal buffer is gone: {:#?}",
-        ed.rows()
+        !rows.concat().contains("term://"),
+        "the terminal buffer is gone: {rows:#?}"
     );
     ed.keys(":q\r");
     assert_eq!(quit_status(&mut ed), 0);
@@ -264,13 +273,22 @@ fn lowering_scrollback_drops_the_oldest_lines() {
 }
 
 /// `:set scbk=5` before `:terminal` gives it 5 rows: after `seq 1 50` and `MARK`, about `26`..`30`. The
-/// cursor goes to `30` by searching for it, then the 3 rows `100`..`102` scroll off drop 3 lines and the
-/// cursor stays on `30`, 3 lines higher (it would be on `33` were it kept on its line number).
+/// cursor goes to `30` by searching for it, then the rows `100`..`102` scroll off drop lines and the
+/// cursor stays on `30`, as many lines higher (it would be on `33` were it kept on its line number).
 ///
 /// Where `30` sits depends on how many rows had scrolled by the time Terminal-Normal took its snapshot
 /// (the shell's first prompt, the terminal's resize to its window, how the PTY output was chunked), so
-/// the test reads the line it found and waits for that line minus 3, rather than assuming line 5
-/// (#2110: a run read `31` after `gg4j`, the scrollback one row further along).
+/// the test reads the line it found rather than assuming line 5 (#2110: a run read `31` after `gg4j`,
+/// the scrollback one row further along). How many lines drop after it is the child's to say, not the
+/// test's: a loaded run dropped 4, `30` reaching line 1 (#2530).
+///
+/// Every read is tied to the event it observes (#2530). `gg` puts line 1 on the window's top row, and a
+/// drop moves the top line up with the text, so line `n` is row `n - 1` throughout: the `:.=` number
+/// counts only on the frame whose row `n - 1` holds `30` with the cursor on it, and the drop is seen as
+/// `30` on a higher row with the cursor on it. The yank after it is ordered behind the keys, so it reads
+/// the cursor wherever later output has moved it. The test used to take any number on the message row (a
+/// stale one was taken as the answer), and to re-ask `:.=` every 500 ms until one read `n - 3`: a
+/// wall-clock step in place of the drop, and a count of drops the shell's output did not promise.
 #[test]
 fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     let dir = Scratch::new();
@@ -285,41 +303,29 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     wait_rows(&ed, "no `MARK`", |rows| {
         rows.iter().any(|r| r.contains("MARK"))
     });
-    ed.send(format!("{TO_NORMAL}gg/^30\r").as_bytes());
-    // The line `30` is on, as `:.=` reports it on the message row (bounded, #1913).
-    ed.send(b":.=\r");
-    let mut found = None;
-    support::wait_until(HANG_GUARD, || {
-        found = ed.rows()[23].trim_end().parse::<usize>().ok();
-        found.is_some()
+    ed.send(format!("{TO_NORMAL}gg/^30\r:.=\r").as_bytes());
+    let mut found = 0;
+    wait_rows(&ed, "no `:.=` reply on the row of `30`", |rows| {
+        found = rows[23].trim_end().parse().unwrap_or(0);
+        on_row(&ed, rows, found, "30")
     });
-    let found = found.unwrap_or_else(|| panic!("no `:.=` line: {:#?}", ed.rows()));
-    assert!(
-        found > 3,
-        "`30` is on line {found}: the 3 drops would take it: {:#?}",
-        ed.rows()
-    );
-    // The window follows the cursor, so `102` is never drawn: ask `:.=` until the drop has moved the
-    // cursor up 3 lines.
+    assert!(found > 3, "`30` is on line {found}: 3 drops would take it");
+    // The window follows the cursor, so `102` is never drawn; a drop shows as `30` on a higher row.
     dir.file("go", b"");
-    let want = (found - 3).to_string();
-    // The 500 ms is only how long one ask waits before asking again, not a gate: a late answer is
-    // re-asked, and only the hang guard fails the test (#2297).
-    let moved = support::wait_until(HANG_GUARD, || {
-        ed.send(b":.=\r");
-        support::wait_until(Duration::from_millis(500), || {
-            ed.rows()[23].trim_end() == want
-        })
+    wait_rows(&ed, "the cursor did not follow `30` up", |rows| {
+        (1..found).any(|line| on_row(&ed, rows, line, "30"))
     });
-    assert!(
-        moved,
-        "the cursor never reached line {}: {:#?}",
-        found - 3,
-        ed.rows()
-    );
     yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\n30\n");
     ed.keys(":qa!\r");
     assert_eq!(quit_status(&mut ed), 0);
+}
+
+/// Whether line `line` (1-based) of a window whose top row shows line 1 holds `text`, with the cursor at
+/// its start. The cursor is placed last in a frame, so the row and the cursor are of one painted frame.
+fn on_row(ed: &Editor, rows: &[String], line: usize, text: &str) -> bool {
+    (1..=22).contains(&line)
+        && rows[line - 1].trim_end() == text
+        && ed.cursor() == (u16::try_from(line - 1).unwrap_or(u16::MAX), 0)
 }
 
 /// The terminal's lines are 'nomodifiable': `x` is E21 and changes nothing.
@@ -403,12 +409,9 @@ fn a_paste_after_exit_is_dropped_and_keeps_the_terminal() {
     let dir = Scratch::new();
     let (mut ed, file) = exited_terminal(&dir, "one\n");
     ed.raw_chunks(&[PASTE_XY]);
-    assert!(
-        ed.rows().concat().contains("[Process exited 1]"),
-        "the paste closed the terminal: {:#?}",
-        ed.rows()
-    );
-    // `i` closes the terminal; were it closed already, `i` would insert `ay` before `one`.
+    // No key can ask whether the terminal is still open without closing it, so the screen is not read
+    // here: a read after the paste's settle proves nothing (#2530). The file does: `i` closes the
+    // terminal; were it closed already, `i` would insert `ay` before `one`.
     ed.keys("i");
     ed.keys("ay\u{1b}");
     assert_eq!(written(&mut ed, &file), b"oyne\n");
