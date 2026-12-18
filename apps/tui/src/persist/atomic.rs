@@ -243,12 +243,13 @@ pub fn save(target: &Path, bytes: &[u8]) -> io::Result<()> {
     write(target, bytes, true).map(|_| ()).map_err(Into::into)
 }
 
-/// [`save`] for a file only its owner may read (the recovery journal). A `target` that does not exist is
-/// created by renaming an owner-only (`0600`) temp to it, so its name never shows before its bytes (#2541: a
-/// placeholder made first was an empty journal, whose owner a second session could not read) and never with
-/// a wider mode. An existing one keeps its mode, as [`save`] does.
+/// [`save`] for a file only its owner may read (the recovery journal, the archive sweep stamp). A `target`
+/// that does not exist, or is a symbolic link, is replaced by renaming an owner-only (`0600`) temp to it: its
+/// name never shows before its bytes (#2541: a placeholder made first was an empty journal, whose owner a
+/// second session could not read), never with a wider mode, and a planted link is replaced, not written
+/// through. An existing file keeps its mode, as [`save`] does; anything else (a FIFO) is refused by it.
 pub fn save_private(target: &Path, bytes: &[u8]) -> io::Result<()> {
-    if fs::symlink_metadata(target).is_ok() {
+    if fs::symlink_metadata(target).is_ok_and(|m| !m.file_type().is_symlink()) {
         return save(target, bytes);
     }
     sweep_stale_temps(target);

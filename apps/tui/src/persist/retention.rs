@@ -20,8 +20,8 @@
 //!   `:checkhealth` shows. A stamp in the future (the clock went back) counts as due.
 
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -192,17 +192,11 @@ pub fn sweep_if_due(journals: &Journals, now_ms: u64) -> Option<Swept> {
     Some(swept)
 }
 
-/// Replace the stamp. The old one is removed first, so a symlink planted there is replaced, not followed.
+/// Replace the stamp whole ([`super::atomic::save_private`]): a second session never reads it empty (it
+/// was removed, then created empty, then written, #2541), and a symlink planted there is replaced, not
+/// followed.
 fn write_stamp(path: &Path, now_ms: u64) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
-    }
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    opts.open(path)?.write_all(format!("{now_ms}\n").as_bytes())
+    super::atomic::save_private(path, format!("{now_ms}\n").as_bytes())
 }
 
 /// The archive's count, size and last sweep, for `:checkhealth`.
@@ -233,7 +227,7 @@ mod tests {
     /// A file at `path` whose modification time is `ms`.
     fn put(path: &Path, ms: u64) {
         fs::write(path, b"x").unwrap();
-        let f = OpenOptions::new().write(true).open(path).unwrap();
+        let f = fs::OpenOptions::new().write(true).open(path).unwrap();
         f.set_modified(UNIX_EPOCH + Duration::from_millis(ms))
             .unwrap();
     }
@@ -447,6 +441,20 @@ mod tests {
         want.extend(["archive".into(), STAMP.into()]);
         want.sort();
         assert_eq!(names(j.dir()), want);
+    }
+
+    /// The sweep stamp is replaced whole or not at all (#2541's review, F5): a write stopped at its fsync
+    /// leaves the last stamp, so a second session never reads it missing or empty and sweeps again.
+    #[test]
+    fn the_stamp_is_replaced_whole() {
+        use crate::persist::atomic::{inject, Step};
+        let (j, _dir) = scratch("stamp-whole");
+        write_stamp(&stamp_path(&j), NOW).unwrap();
+        inject(Some(Step::SyncFile));
+        let stopped = write_stamp(&stamp_path(&j), NOW + 1);
+        inject(None);
+        assert!(stopped.is_err(), "the fsync was stopped");
+        assert_eq!(last_sweep(&j), Some(NOW), "the last stamp stays");
     }
 
     /// A symlink in the archive is neither followed nor removed, and a symlinked archive directory is not

@@ -672,6 +672,59 @@ fn the_stamp_sees_each_layer_file() {
     assert!(s.changed(&p), "gone");
 }
 
+/// F1 of #2542's review: the stamp sees what the loader reads. A user config that is a symlink (a dotfile
+/// manager's) is read through the link, so an edit of its target is a change; a workspace layer that is a
+/// symlink is never loaded, so its target's edits are not.
+#[cfg(unix)]
+#[test]
+fn the_stamp_follows_a_symlinked_user_config() {
+    let d = Dirs::new("stamp-link");
+    let p = d.paths();
+    d.write("dotfiles/ruse.toml", "editor.tab_width = 4\n");
+    std::os::unix::fs::symlink(d.base.join("dotfiles/ruse.toml"), d.base.join("user.toml"))
+        .unwrap();
+    let (mut s, cfg) = stamp_and_load(&p, None);
+    assert_eq!(value(&cfg, "editor.tab_width"), Some(Value::Int(4)));
+    d.write("dotfiles/ruse.toml", "editor.tab_width = 8 # eight\n");
+    assert_eq!(
+        value(&load(&p), "editor.tab_width"),
+        Some(Value::Int(8)),
+        "the loader follows it"
+    );
+    assert!(s.changed(&p), "the target was edited");
+    d.write("ws/real.toml", "editor.shift_width = 2\n");
+    std::fs::create_dir_all(d.base.join("ws/.ruse")).unwrap();
+    let ws_link = d.base.join("ws/.ruse/config.toml");
+    std::os::unix::fs::symlink(d.base.join("ws/real.toml"), ws_link).unwrap();
+    let mut s = Stamp::of(&p);
+    d.write("ws/real.toml", "editor.shift_width = 3 # three\n");
+    assert!(
+        !s.changed(&p),
+        "a workspace link is not read, so its target is not watched"
+    );
+}
+
+/// F4 of #2542's review: a layer that stays unreadable is no change, so a look does not reload it (and
+/// warn again) while its stat is fresh.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_layer_is_not_a_change_at_every_look() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid has no preconditions. Root reads a mode-000 file.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let d = Dirs::new("stamp-unreadable");
+    let p = d.paths();
+    d.write("user.toml", "editor.tab_width = 4\n");
+    let file = d.base.join("user.toml");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let mut s = Stamp::of(&p);
+    assert!(!s.changed(&p), "still unreadable");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(s.changed(&p), "readable again");
+}
+
 /// #2542: a write the stat cannot show is still a change. The same length written in place within the
 /// file's timestamp tick (its modification time put back, as a coarse clock leaves it) keeps every stat
 /// field; and a write that lands while the layers are read, after the stamp, is found by the next look.

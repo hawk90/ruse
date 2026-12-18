@@ -787,6 +787,8 @@ features:
     # the 4000 ms idle timer, after a shell command, on `:checkt[ime]` and before a save; W11/W12 once
     # per change (no reload offer); a save without `!` into a changed file is refused. #1221: a deleted
     # file gives nvim's E211 once (no flag), and `:w >> %` is ruse's own write, not a disk change.
+    # #2542: an equal stat decides only once it has settled (taken 2 s past the mtime, racily clean), so a
+    # same-length in-place rewrite within the mtime tick is found; nvim v0.13.0's `:checktime` misses it.
     # v0.1.9 #619 write path (persist/backup.rs, app/write_opts.rs, tests/pty_backup.rs, tests/write_options.rs):
     # one backup engine under both profiles. Vim/Native (nvim v0.12.6): 'backup', 'writebackup' (guards an
     # in-place write; a rename needs none), 'backupdir' (`.`, `//` whole-path names, created 0700),

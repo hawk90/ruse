@@ -402,8 +402,10 @@ the reason, `:inspect config` lists the user and workspace layers as `safe-mode`
   polling. No layer is re-parsed unless its file changed (watcher-driven, with a full-reparse fallback).
 - As built (#1152): the session looks at the layer files, the `.ruse/` directory and the trust record when it
   looks at its files anyway (idle, focus gain, after an Ex command, `:checktime`), and reloads when one
-  changed; `:config-reload` reloads at once. A look is an `lstat` each; an entry whose stat moved, or whose
-  stat is too recent to vouch for its bytes, is read and compared by content (`persist::disk`, #2542). The
+  changed; `:config-reload` reloads at once. A look is a stat each, of what the loader reads (the machine
+  and user layers and the trust record through a link, the workspace layer and `.ruse/` as entries); an
+  entry whose stat moved, or whose stat cannot vouch for its bytes, is read and compared by content
+  (`persist::disk`, #2542). The
   stamp is taken before the layers are read, so a write that lands during the read is the next look's
   reload. A reload installs
   only the keys whose effective value changed (an option typed with `:set` keeps its value), says which on the
