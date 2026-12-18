@@ -37,10 +37,11 @@ pub(super) struct Solicit {
     pub(super) sent: SentVersions,
     /// The order it was sent in (`solicit_edit`).
     pub(super) seq: u64,
-    /// How many messages its server had sent when it was sent ([`LspClient::arrived`], #2432): an edit
-    /// that arrived before that was written before the server could read this command, so it answers an
-    /// older one, never this.
-    pub(super) after: u64,
+    /// How many messages its server had sent when the command was written to it (`Polled::written`,
+    /// #2432, #2526), not when it was queued: held behind `initialize` or behind other messages, it may be
+    /// written later. An edit that arrived before that was written before the server could read this
+    /// command, so it answers an older one, never this. `None` until it is written: nothing answers it.
+    pub(super) after: Option<u64>,
     pub(super) deadline: Option<Instant>,
     /// Its reply (a result) was taken in.
     pub(super) replied: bool,
@@ -52,15 +53,16 @@ pub(super) struct Solicit {
 
 impl LspCoordinator {
     /// Open the window of command `rid` sent to server `key` (#2249), recording the version of each
-    /// document open to that client instance (#2256) and `after`, the server's message count read before
-    /// the command was sent (#2432).
+    /// document open to that client instance (#2256) and `after`, the server's message count when the
+    /// command was written, if it was (#2432, #2526): a command is opened with `None` and stamped by
+    /// [`LspCoordinator::note_written`].
     pub(super) fn open_solicit(
         &mut self,
         key: &str,
         rid: i64,
         seq: u64,
         deadline: Option<Instant>,
-        after: u64,
+        after: Option<u64>,
     ) {
         let generation = self.lsp.get(key).map(LspClient::generation);
         // One entry per file: on a URI two buffers share (#2323), the version of the one whose text the
@@ -95,6 +97,16 @@ impl LspCoordinator {
         self.solicits.insert((key.to_string(), rid), solicit);
     }
 
+    /// Server `key` wrote the stamped commands of `written`, each with its server's message count then
+    /// (`Polled::written`, #2526): their windows count from there.
+    pub(super) fn note_written(&mut self, key: &str, written: &[(i64, u64)]) {
+        for &(rid, at) in written {
+            if let Some(s) = self.solicits.get_mut(&(key.to_string(), rid)) {
+                s.after = Some(at);
+            }
+        }
+    }
+
     /// Command `rid` of server `key` was answered: a result marks its window replied, an error fails it
     /// (both close it at the end of the poll that took them in when they are due, `close_solicits`).
     pub(super) fn note_command_reply(&mut self, key: &str, rid: i64, failed: bool) {
@@ -106,8 +118,8 @@ impl LspCoordinator {
 
     /// The command a server `workspace/applyEdit` from `key` answers, marked as answered, and the versions
     /// it was sent against; `None` when no window is open (the edit is unsolicited). `arrival` is the
-    /// edit's place among the server's messages (#2432): only a command sent before the edit arrived can
-    /// be answered by it, so a late edit of command A, queued before the user ran command B, is judged by
+    /// edit's place among the server's messages (#2432): only a command written to the server before the
+    /// edit arrived can be answered by it (#2526), so a late edit of command A, queued before the user ran command B, is judged by
     /// A's window, never by B's. Among those, the oldest command not yet replied to, as servers send a
     /// command's edit before its reply; else the oldest replied to without an edit yet (an edit sent after
     /// its reply, #2249).
@@ -115,7 +127,7 @@ impl LspCoordinator {
         let s = self
             .solicits
             .iter_mut()
-            .filter(|((k, _), s)| k == key && s.after <= arrival)
+            .filter(|((k, _), s)| k == key && s.after.is_some_and(|a| a <= arrival))
             .min_by_key(|(_, s)| (s.replied, s.seq))
             .map(|(_, s)| s)?;
         s.edited = true;

@@ -4,6 +4,8 @@
 //! per slice. An empty lane takes one item of any size, so the reader never waits on an item that could
 //! never fit.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Pump, VecDeque};
 
 struct Queue<T> {
@@ -12,9 +14,6 @@ struct Queue<T> {
     bytes: usize,
     /// The receiving half is gone: the sender stops.
     closed: bool,
-    /// How many items were ever queued: the k-th item taken (FIFO, from 0) was the k-th queued, so a
-    /// consumer that counts what it takes knows each item's place in arrival order (#2432).
-    pushed: u64,
     /// Producers waiting for room (a test seam, #2297: a test sees a held producer, not a quiet period).
     #[cfg(test)]
     waiting: usize,
@@ -25,6 +24,11 @@ struct Shared<T> {
     /// Signalled when the loop takes an item or drops its half.
     space: Condvar,
     bound: usize,
+    /// How many items were ever queued, raised under the queue's lock as each is queued: the k-th item
+    /// taken (FIFO, from 0) was the k-th queued, so a consumer that counts what it takes knows each
+    /// item's place in arrival order, and another thread can read the count at a moment of its own
+    /// ([`LaneRx::counter`], #2432, #2526).
+    pushed: Arc<AtomicU64>,
 }
 
 impl<T> Shared<T> {
@@ -55,12 +59,12 @@ pub(crate) fn byte_lane<T>(bound: usize, pump: Pump) -> (LaneTx<T>, LaneRx<T>) {
             items: VecDeque::new(),
             bytes: 0,
             closed: false,
-            pushed: 0,
             #[cfg(test)]
             waiting: 0,
         }),
         space: Condvar::new(),
         bound,
+        pushed: Arc::new(AtomicU64::new(0)),
     });
     let rx = LaneRx {
         shared: Arc::clone(&shared),
@@ -101,7 +105,7 @@ impl<T> LaneTx<T> {
             }
         }
         q.bytes += bytes;
-        q.pushed += 1;
+        self.shared.pushed.fetch_add(1, Ordering::SeqCst);
         q.items.push_back((item, bytes));
         drop(q);
         self.pump.wake();
@@ -134,10 +138,10 @@ impl<T> LaneRx<T> {
         Some(item)
     }
 
-    /// How many items the producer has queued so far, taken or not (#2432): an item whose arrival index
-    /// is below the count read at some moment was queued before that moment.
-    pub(crate) fn pushed(&self) -> u64 {
-        self.shared.lock().pushed
+    /// The count of items the producer has queued so far, taken or not, shared (#2432, #2526): an item
+    /// whose arrival index is below the count read at some moment was queued before that moment.
+    pub(crate) fn counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.shared.pushed)
     }
 
     /// The bytes queued now (`:checkhealth`).

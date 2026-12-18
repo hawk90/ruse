@@ -1247,11 +1247,14 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   per client, kept on the coordinator across passes (`LspCoordinator::solicits`): it opens when the command
   is sent and outlives the command's reply, because a server may send the edit after its reply and the
   ingest budget (8 ms a pass, RFC-0038) may end a pass between the two. An edit is tied to the commands
-  sent before it arrived (#2432): `applyEdit` names no request, so the tie is wire order. Each window
-  records the count of messages the server's reader had queued when the command was sent
-  (`Solicit::after`, `LspClient::arrived`, read before the send), and each edit carries its arrival index
-  (`Polled::apply_edits`); an edit that arrived before a command was sent was written before the server
-  could read it, so it never answers that command. A late edit of command A, still queued when the user
+  written to the server before it arrived (#2432): `applyEdit` names no request, so the tie is wire
+  order. Each window records the count of messages the server's reader had queued when the command was
+  written to the server's stdin, not when it was queued (#2526): a command is held until `initialize` is
+  answered (#2366) and may wait in the write queue, so the writer thread reads the count just before it
+  writes the command (`LspClient::request_stamped`, `Polled::written`, `Solicit::after`, which is unset,
+  and answered by nothing, until then). Each edit carries its arrival index (`Polled::apply_edits`); an
+  edit that arrived before a command was written was written by the server before it could read the
+  command, so it never answers that command. A late edit of command A, still queued when the user
   runs command B, is judged by A's window and versions, not B's. Among the windows it can answer, an edit
   answers the oldest of its server not yet replied to (servers send a command's edit before its reply),
   else the oldest replied to without an edit. An edit that arrives after B was sent, while A's replied

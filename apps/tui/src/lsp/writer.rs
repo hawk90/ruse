@@ -129,6 +129,9 @@ struct Queued {
     doc: Option<String>,
     kind: Kind,
     body: Body,
+    /// The id of a request whose write is stamped with the server's message count ([`Writer::stamped`],
+    /// #2526).
+    stamp: Option<i64>,
 }
 
 impl Queued {
@@ -218,10 +221,10 @@ impl OutQueue {
         self.bytes = 0;
     }
 
-    fn pop(&mut self) -> Option<Body> {
+    fn pop(&mut self) -> Option<(Body, Option<i64>)> {
         let item = self.items.pop_front()?;
         self.bytes -= item.frame_len();
-        Some(item.body)
+        Some((item.body, item.stamp))
     }
 }
 
@@ -235,6 +238,11 @@ struct Outgoing {
     built_bytes: AtomicU64,
     /// Set by the thread as it ends, once it has let go of the server's stdin.
     finished: AtomicBool,
+    /// The count of messages the server has sent (its ingest lane's, [`crate::sched::LaneRx::counter`]),
+    /// read by the thread just before it writes a stamped request (#2526).
+    arrived: Option<Arc<AtomicU64>>,
+    /// `(request id, count)` for each stamped request written since [`Writer::take_stamps`] last ran.
+    stamps: Mutex<Vec<(i64, u64)>>,
 }
 
 impl Outgoing {
@@ -262,13 +270,38 @@ pub(crate) struct Writer {
 
 impl Writer {
     /// Start the writer thread for `w` (the server's stdin) on the egress lane's `pump`, with the default
-    /// bound.
+    /// bound and no stamps (a test's).
+    #[cfg(test)]
     pub(crate) fn spawn<W: Write + Send + 'static>(w: W, pump: &Pump) -> Writer {
         Self::with_limit(w, WRITE_QUEUE_BYTES, pump)
     }
 
-    fn with_limit<W: Write + Send + 'static>(mut w: W, limit: usize, pump: &Pump) -> Writer {
-        let out = Arc::new(Outgoing::default());
+    /// Start the writer thread for `w` (the server's stdin) on the egress lane's `pump`, with the default
+    /// bound, stamping each request queued with [`Writer::stamped`] with the count `arrived` holds when
+    /// the request is written (#2526).
+    pub(crate) fn spawn_stamping<W: Write + Send + 'static>(
+        w: W,
+        pump: &Pump,
+        arrived: Arc<AtomicU64>,
+    ) -> Writer {
+        Self::start(w, WRITE_QUEUE_BYTES, pump, Some(arrived))
+    }
+
+    #[cfg(test)]
+    fn with_limit<W: Write + Send + 'static>(w: W, limit: usize, pump: &Pump) -> Writer {
+        Self::start(w, limit, pump, None)
+    }
+
+    fn start<W: Write + Send + 'static>(
+        mut w: W,
+        limit: usize,
+        pump: &Pump,
+        arrived: Option<Arc<AtomicU64>>,
+    ) -> Writer {
+        let out = Arc::new(Outgoing {
+            arrived,
+            ..Outgoing::default()
+        });
         let shared = Arc::clone(&out);
         let lane = pump.clone();
         let _thread = pump.spawn("lsp-writer", move || {
@@ -286,6 +319,28 @@ impl Writer {
     /// `didChange` items, whose text the server is about to drop. A request ends every document's
     /// generation (#2318).
     pub(in crate::lsp) fn send(&self, msg: &Value) -> Sent {
+        self.queue(msg, None)
+    }
+
+    /// [`Writer::send`] for request `id`, whose write is stamped (#2526): just before the thread writes
+    /// it, it records the count of messages the server had sent by then, which [`Writer::take_stamps`]
+    /// hands on. A message counted there was written by the server before it could read the request.
+    pub(in crate::lsp) fn stamped(&self, msg: &Value, id: i64) -> Sent {
+        self.queue(msg, Some(id))
+    }
+
+    /// The stamps of the requests written since the last call, `(id, count)`, in write order.
+    pub(in crate::lsp) fn take_stamps(&self) -> Vec<(i64, u64)> {
+        std::mem::take(
+            &mut *self
+                .out
+                .stamps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    fn queue(&self, msg: &Value, stamp: Option<i64>) -> Sent {
         let mut frame = Vec::new();
         if super::codec::write_message(&mut frame, msg).is_err() {
             return Sent::Closed; // not serializable: nothing a server could read
@@ -317,6 +372,7 @@ impl Writer {
             doc,
             kind,
             body: Body::Frame(frame),
+            stamp,
         });
         drop(q);
         self.out.ready.notify_one();
@@ -333,6 +389,7 @@ impl Writer {
             doc: Some(d.uri.clone()),
             kind: Kind::Open,
             body: Body::Text(Box::new(d)),
+            stamp: None,
         };
         // It backs the last-sent record, so it adds nothing to the tally.
         if !q.fits(0, 0, 0, self.limit) {
@@ -398,6 +455,7 @@ impl Writer {
                     doc: Some(uri.to_string()),
                     kind: Kind::Ranged,
                     body: Body::Frame(frame),
+                    stamp: None,
                 });
                 drop(q);
                 self.out.ready.notify_one();
@@ -421,6 +479,7 @@ impl Writer {
                 eol,
                 cr,
             })),
+            stamp: None,
         });
         drop(q);
         self.out.ready.notify_one();
@@ -487,7 +546,7 @@ impl Drop for Writer {
 /// The writer thread's loop: write each item as it comes, until the queue is closed and drained, broken, or
 /// its lane cancelled; a failed write breaks the queue off.
 fn drain(out: &Outgoing, lane: &Pump, w: &mut impl Write) {
-    while let Some(body) = next_body(out, lane) {
+    while let Some((body, stamp)) = next_body(out, lane) {
         let frame = match body {
             Body::Frame(f) => f,
             Body::Text(d) => {
@@ -497,6 +556,14 @@ fn drain(out: &Outgoing, lane: &Pump, w: &mut impl Write) {
                 f
             }
         };
+        // A stamped request: the server's message count now, before the server can read it (#2526).
+        if let (Some(id), Some(arrived)) = (stamp, &out.arrived) {
+            let at = arrived.load(Ordering::SeqCst);
+            out.stamps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((id, at));
+        }
         if w.write_all(&frame).and_then(|()| w.flush()).is_err() {
             out.lock().break_off();
             return;
@@ -506,14 +573,14 @@ fn drain(out: &Outgoing, lane: &Pump, w: &mut impl Write) {
 
 /// The writer thread's next item: waits while the queue is empty and open; `None` once it is closed and
 /// drained, broken, or drained with its lane's cancel tripped (which breaks it off, #2361).
-fn next_body(out: &Outgoing, lane: &Pump) -> Option<Body> {
+fn next_body(out: &Outgoing, lane: &Pump) -> Option<(Body, Option<i64>)> {
     let mut q = out.lock();
     loop {
         if q.broken {
             return None;
         }
-        if let Some(body) = q.pop() {
-            return Some(body);
+        if let Some(item) = q.pop() {
+            return Some(item);
         }
         if lane.cancelled() {
             q.break_off();

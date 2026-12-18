@@ -2117,7 +2117,7 @@ mod tests {
                     deadline: None,
                 },
             );
-            c.open_solicit("fake", 99, 0, None, 0);
+            c.open_solicit("fake", 99, 0, None, Some(0));
         };
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
 
@@ -2462,9 +2462,9 @@ mod tests {
         let mut d = doc_sync::LspDoc::opened(&lsp::path_to_uri(&path), 1, rev);
         d.server = key;
         c.lsp_docs.insert(doc, d);
-        c.open_solicit(key, 1, 1, None, 0);
+        c.open_solicit(key, 1, 1, None, Some(0));
         c.lsp_docs.get_mut(&doc).unwrap().version = 2;
-        c.open_solicit(key, 2, 2, None, 0);
+        c.open_solicit(key, 2, 2, None, Some(0));
         let poll = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
@@ -2516,7 +2516,7 @@ mod tests {
         );
         let key = "rust-analyzer";
         // A window with no pending request and no deadline: only the retire can close it.
-        c.open_solicit(key, 50, 1, None, 0);
+        c.open_solicit(key, 50, 1, None, Some(0));
         assert!(c.pending.is_empty());
         c.lsp.get_mut(key).unwrap().degrade_for_test();
         let mut status = Status::default();
@@ -2557,7 +2557,7 @@ mod tests {
         let mut d = doc_sync::LspDoc::opened(&uri, 1, ws.document(a).unwrap().revision());
         d.server = key;
         c.lsp_docs.insert(a, d);
-        c.open_solicit(key, 1, 1, None, 0);
+        c.open_solicit(key, 1, 1, None, Some(0));
         let sent = c.solicits[&(key.to_string(), 1)].sent.clone();
         assert_eq!(sent, [(path.clone(), 1)]);
         // The user types after the command; the change is synced as version 2.
@@ -2756,6 +2756,59 @@ mod tests {
         (status, ws.document(doc).unwrap().bytes().to_vec(), read)
     }
 
+    /// #2432, #2526: a command's window counts from when the command is written to the server, not from
+    /// when it is queued. A command sent before `initialize` is answered is held (#2366) and written only
+    /// when the answer comes; an edit the server wrote before that, right behind its `initialize` result,
+    /// was written before the server could read the command, so it does not answer it.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_written_before_a_held_command_is_written_is_unsolicited() {
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let dir = crate::TestDir::new("lsp-2526-held");
+        let cue = dir.join("cue");
+        // Once cued: the `initialize` result, then an edit, both before the server read anything else.
+        let init = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+        let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
+        let script = format!(
+            "while [ ! -e '{}' ]; do sleep 0.01; done; \
+             printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{init}' '{edit}'; \
+             exec 3>&1; exec cat >/dev/null",
+            cue.display(),
+            init.len(),
+            edit.len(),
+        );
+        fake_server(
+            &mut c,
+            &mut sched,
+            &script,
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let key = "rust-analyzer";
+        let command = c.send(
+            key,
+            "workspace/executeCommand",
+            json!({}).into(),
+            LspKind::ExecuteCommand,
+            doc,
+        );
+        assert_eq!(command, Some(2), "held behind `initialize`");
+        std::fs::write(&cue, b"").unwrap();
+        let both = init.len() + edit.len();
+        let begun = Instant::now();
+        while c.queued(key).map(|q| q.0) != Some(both) {
+            assert!(begun.elapsed() < HANG_GUARD, "the frames never queued");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut status = Status::default();
+        pass(&mut c, &mut ws, &mut sched, &mut status);
+        let se = c.pending_server_edits.pop().expect("the edit is stashed");
+        assert_eq!(se.sent, None, "written before the command was: unsolicited");
+    }
+
     /// #2432: a server edit is judged by the command that solicited it, not by the newest window. Command A
     /// is replied to and its edit, written right behind the reply, is still queued when the pass ends; the
     /// user then edits and runs command B. In the next pass A's edit is taken in: it arrived before B was
@@ -2948,7 +3001,7 @@ mod tests {
         };
         c.pending.insert(("fake".to_string(), rid), pending);
         if matches!(kind, LspKind::ExecuteCommand) {
-            c.open_solicit("fake", rid, seq, deadline, 0);
+            c.open_solicit("fake", rid, seq, deadline, Some(0));
         }
     }
 
@@ -3357,11 +3410,15 @@ mod tests {
     /// tells an edit written before the request apart from one it caused. The script then runs until its
     /// stdin closes. Its stdin goes to the background `cat` by an explicit redirection (a non-interactive
     /// shell gives a background command `/dev/null` otherwise). dash (Linux) and macOS `sh` both run it.
+    /// The method is matched as a fixed string, quoted, so it may not hold a `'`. A wait that is never met
+    /// (the request is not sent) does not outlive the test: dropping the client ends the server's whole
+    /// process group, the waiting loop with it, and the test's own wait for the frames is bounded.
     #[cfg(unix)]
     pub(super) fn after_request(log: &std::path::Path, method: &str, then: &str) -> String {
+        debug_assert!(!method.contains('\''), "{method}");
         let log = log.display();
         format!(
-            "exec 4<&0; cat <&4 >'{log}' & while ! grep -q '\"{method}\"' '{log}' 2>/dev/null; do sleep 0.01; done; \
+            "exec 4<&0; cat <&4 >'{log}' & while ! grep -qF '\"{method}\"' '{log}' 2>/dev/null; do sleep 0.01; done; \
              {then}; wait"
         )
     }

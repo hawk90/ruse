@@ -48,6 +48,9 @@ pub struct LspClient {
     /// How many messages [`LspClient::take_one`] took off the lane: the arrival index of the next one
     /// (#2432).
     taken: u64,
+    /// The requests whose write is stamped (#2526, [`LspClient::request_stamped`]), held or not yet
+    /// queued.
+    stamped: std::collections::HashSet<i64>,
     reader: Option<JoinHandle<()>>,
     /// Set by the reader thread when it ends (EOF on the server's stdout, or a framing error, which it
     /// marks as malformed, #2367), before it wakes the loop: every message the server wrote is in the lane
@@ -197,7 +200,7 @@ impl LspClient {
         let (tx, rx) = byte_lane(bound, pump);
         let reader_end = Arc::new(ReaderEnd::default());
         let reader = spawn_reader(BufReader::new(stdout), tx, Arc::clone(&reader_end));
-        let writer = Writer::spawn(stdin, &egress);
+        let writer = Writer::spawn_stamping(stdin, &egress, rx.counter());
         let mut client = LspClient {
             child,
             server,
@@ -210,6 +213,7 @@ impl LspClient {
             degraded: false,
             rx,
             taken: 0,
+            stamped: std::collections::HashSet::new(),
             reader: Some(reader),
             reader_end,
             next_id: 1,
@@ -239,7 +243,15 @@ impl LspClient {
         if self.degraded {
             return false;
         }
-        match self.writer.send(msg) {
+        let stamp = msg
+            .get("id")
+            .and_then(Value::as_i64)
+            .filter(|id| self.stamped.remove(id));
+        let sent = match stamp {
+            Some(id) => self.writer.stamped(msg, id),
+            None => self.writer.send(msg),
+        };
+        match sent {
             Sent::Queued => true,
             Sent::Full => {
                 self.degraded = true;
@@ -270,6 +282,20 @@ impl LspClient {
         self.send(&msg).then_some(id)
     }
 
+    /// [`LspClient::request`], with its write stamped (#2526): when the writer thread writes it, held
+    /// behind `initialize` or queued behind other messages as it may be, it records the count of messages
+    /// the server had sent by then, which [`Polled::written`] hands on. That count, not the one when the
+    /// request was made, bounds what can answer it.
+    pub fn request_stamped(&mut self, method: &str, params: Opaque) -> Option<i64> {
+        let id = self.next_id;
+        self.stamped.insert(id);
+        let sent = self.request(method, params);
+        if sent.is_none() {
+            self.stamped.remove(&id);
+        }
+        sent
+    }
+
     /// Tell the server request `id` is no longer wanted (`$/cancelRequest`, RFC-0038 slice 4, #1021). The
     /// server still replies (a result, or a `RequestCancelled` error); the caller has already forgotten
     /// the request, so the reply is dropped unseen. Nothing goes to a server that has ended or a degraded
@@ -281,6 +307,7 @@ impl LspClient {
             self.pending
                 .retain(|h| !matches!(h, Held::Request(held, _) if *held == id));
             if self.pending.len() != before {
+                self.stamped.remove(&id);
                 self.merge_held_changes();
             }
             return;
@@ -647,6 +674,9 @@ impl LspClient {
         };
         let arrival = self.taken;
         self.taken += 1;
+        // The requests written so far, taken after the message: one written before the server could
+        // send this message has its stamp in by now (#2526).
+        out.written.extend(self.writer.take_stamps());
         match classify(&mut msg, self.init_id) {
             // A server→client REQUEST: reply with a null result so the server proceeds (we advertise no
             // dynamic capabilities / config).
@@ -680,14 +710,6 @@ impl LspClient {
             Incoming::Other => {}
         }
         true
-    }
-
-    /// How many messages the server's reader has put in the ingest lane so far (#2432). Read just before a
-    /// request is sent, it bounds what can answer it: a message whose arrival index (`Polled::apply_edits`)
-    /// is below it was read off the server's stdout before the request was queued, so the server wrote it
-    /// before it could have read the request.
-    pub fn arrived(&self) -> u64 {
-        self.rx.pushed()
     }
 
     /// The frame bytes queued in the ingest lane, and the bytes queued for the writer (`:checkhealth`).
@@ -862,8 +884,12 @@ pub struct Polled {
     pub errors: Vec<(i64, RpcError)>,
     /// `(request id, applyEdit params, arrival index)` for each `workspace/applyEdit` the server issued
     /// (F-014): the index is the message's place among everything the server sent this client, from 0
-    /// ([`LspClient::arrived`], #2432). The coordinator applies the edit then `respond`s `{applied}`.
+    /// (#2432). The coordinator applies the edit then `respond`s `{applied}`.
     pub apply_edits: Vec<(Opaque, Opaque, u64)>,
+    /// `(request id, count)` for each stamped request ([`LspClient::request_stamped`]) the writer thread
+    /// wrote: the count of messages the server had sent when it was written (#2526). A message whose
+    /// arrival index is below the count was written before the server could read the request.
+    pub written: Vec<(i64, u64)>,
     /// The error the server answered `initialize` with, if it refused it (#773).
     pub init_error: Option<RpcError>,
 }
