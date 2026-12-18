@@ -88,9 +88,10 @@ impl LspCoordinator {
         self.hover_panel = None;
         self.close_completion();
         // Cut off in this pass and stopped together in one record (`shutdown`, its reply, `exit`, the
-        // end of each process group, #1016), without blocking the loop (RFC-0050): nothing but `shutdown`
-        // and `exit` is written to them again, and nothing they send is applied or shown (their lanes
-        // are routed to the record, which closes them once the stop is done, #2361). The reaper ends
+        // end of each process group, #1016), without blocking the loop (RFC-0050): the editor sends them
+        // nothing of its own but `shutdown` and `exit` (their requests are still answered: an applyEdit
+        // declined, others `null`), and nothing they send is applied or shown (their lanes are routed to
+        // the record, which closes them once the stop is done, #2361). The reaper ends
         // each process on its own clock, whatever the loop does next.
         let clients: Vec<(String, lsp::LspClient)> = self.lsp.drain().collect();
         let stopping = clients.len();

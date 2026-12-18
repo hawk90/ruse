@@ -253,8 +253,9 @@ before); the protected placement and the edit rule stay on under it, as they onl
 Revoking trust stops the servers (#2005). `:untrust` takes back the session grant and shuts down every running
 server: each was started with the working directory as `rootUri`, so each lost its trust with it. The clients
 are cut off in the command's own pass and stopped together in one stop record (RFC-0050): from then on
-nothing but `shutdown` and `exit` is written to them, and what they send is taken by the record (a
-`workspace/applyEdit` declined, `applied: false`; the rest dropped), never applied or shown. Their scheduler
+the editor sends them nothing of its own but `shutdown` and `exit`, and what they send is taken by the
+record (a `workspace/applyEdit` declined, `applied: false`; other requests answered `null`, or the folder
+list for `workspace/workspaceFolders`; notifications and other replies dropped), never applied or shown. Their scheduler
 lanes close once the stop is done. Their requests in flight are dropped and their tasks cancelled, and what
 the coordinator kept for them goes: the documents opened to them, their diagnostics, the completion pum, the
 listed code actions, the replies not yet applied (goto, format, rename, references), stashed server
@@ -864,14 +865,16 @@ each move the client into a stop record (`stopping.rs`) and return at once; type
 server takes its time. The record is a `ServerStop` begun with an unregistered scheduler pump, so the
 reaper's wake at the job's end survives the close of the server's lanes. It is stepped first in each pass
 (`begin_pass`, before the restarts), on its server's lane traffic (its lanes stay open, routed to the record:
-the `shutdown` reply is noted, a `workspace/applyEdit` declined, the rest dropped, nothing reaches a buffer
-or the screen), and at its deadlines, which `wake_ms` adds to the loop's timer. A record that ends in the
+the `shutdown` reply is noted, a `workspace/applyEdit` declined, other requests answered `null` (the folder
+list for `workspace/workspaceFolders`), notifications and other replies dropped, nothing reaches a buffer or
+the screen), and at its deadlines, which `wake_ms` adds to the loop's timer. A record that ends in the
 ingest asks for the next pass at once (`released`). The pass that sees a record done closes its kinds'
 lanes (#2361: only now, once `shutdown` and `exit` were written) and starts what waited on it. A kind a
 record holds is *held* (D-087: one live process per kind, lanes keyed by kind): its restart is neither due
 nor timed (`Supervised::due`/`wake`; the deadline is kept, not spent, so it is neither lost nor busy-waited),
-a sync that would start it (R6c) notes the start on the record instead, and `spawn_server` refuses it as a
-backstop (`lsp.spawn_held`, a warning that one of the gates was missed). The debug build asserts in
+a sync that would start it (R6c) notes the start on the record instead (with the file's load stamp: at the
+record's end the start runs only if R6c still allows it, `may_spawn`, so a `:lsp stop` or `:lsp disable`
+after the load is the user's last word), and `spawn_server` refuses it as a backstop (`lsp.spawn_held`, a warning that one of the gates was missed). The debug build asserts in
 `Scheduler::register_lane` that no two lanes of a key and direction are open, and in `LspClient`'s `Drop`
 that a client dropped inside the session was stopped first. The quit (`stop_servers`, after the terminal is
 restored, #2421) finishes every record still in flight with the live servers, blocking and bounded; a
@@ -886,7 +889,8 @@ is E471, another subcommand `E5800: Invalid :lsp subcommand: <sub>` (#2344). A s
 nvim. Each name that fails gives its own error, and they show as the rows of one message (RFC-0041
 `ErrorReport`), as nvim echoes one per name (`supervisor/command.rs`).
 
-- **`restart`.** A name with no state this session, or a disabled one, is
+- **`restart`.** A name with no state this session (unless its old server is still being stopped: after
+  `:untrust` and `:trust` the restart hurries that stop, RFC-0050 Q3), or a disabled one, is
   `E5806: No active clients matching name: <key>`; no name and no state for the focused buffer's kind,
   `E5805: No clients attached to current buffer`. Untrusted, no server runs, which is nvim's case of no
   client: the untrusted notice says why, then E5805 or E5806 for each name, as the rows of one message

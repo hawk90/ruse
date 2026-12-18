@@ -355,6 +355,11 @@ escalation, and it lives in the sanctioned teardown module.
     accepted.
   - When `:untrust` has removed the kind's entry meanwhile, `then_start`'s `supervised.get_mut` finds nothing
     and does nothing. That is harmless: after `:trust`, the next sync starts the kind.
+  - Amended in slice 2 (review): the note carries the load stamp that asked, and at `Done` the start runs only
+    if `may_spawn(K, load)` still holds. A `:lsp stop` of K after the load (also one after `:untrust` and
+    `:trust`, which recreates a `Stopped` entry) stamps `stopped_at` at or past it, and stays the last word.
+    A held kind with no state (after `:untrust` and `:trust`) is restartable: `:lsp restart K` hurries its
+    stop instead of giving E5806.
 - `spawn_server` keeps a backstop that refuses a held kind and logs it. The debug assertion that proves one
   process per kind sits in `Scheduler::register_lane` (see Reference Invariants), not in `spawn_server`, where
   it would be tautological.
