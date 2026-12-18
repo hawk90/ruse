@@ -540,6 +540,12 @@ and the next focus spawns as at startup.
     100 reader join; 900 ms with its stdin full), and up to about 2.9 s with `reap::KILL_GRACE`. One that
     answers costs its reply time plus at most about 300 ms. Servers stopped together (quit, `:untrust`)
     share each bound, so N servers cost one, not N.
+  - *Amended 2026-12-19 (RFC-0050, D-092, #2528):* no stop inside the session blocks the loop any more. A
+    retired client moves into a stop record that the loop steps (its `shutdown` reply read off its lane, its
+    graces as timer deadlines), and the reaper thread ends its process on its own schedule; the bounds above
+    are now how long the server may live, not how long the loop waits. Only the quit waits, after the terminal
+    is restored (#2421). The kind's restart waits for the old stop, so the two invariants below hold as
+    before.
 - **No overlap across a restart:** no `pending`, `solicits` or `LspRequest` task entry of *K* survives the old
   client's drop (debug-asserted), and *K*'s old lanes are closed before its new lanes register.
 - **INV-TRUST-1:** no restart while untrusted, and no document outside the trusted roots is reopened. `:untrust`

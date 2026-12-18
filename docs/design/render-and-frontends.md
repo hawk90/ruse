@@ -202,9 +202,9 @@ on explicit events (resize to a new terminal, user override change, reconnect).
 > (#866); a suspend restores it before it stops (above); `:!` never leaves the alternate screen. Tested by
 > order in one output stream, not by time (`apps/tui/tests/pty_lsp_faults.rs`: a server marks the terminal
 > when it reads `shutdown`, after `ESC [?1049l`; CTRL-C and `CTRL-\` typed while the stop is held on the
-> server's reply, debug-only `RUSE_DEBUG_SHUTDOWN_GRACE_MS`, leave `:q!`'s status 0 and no journal).
-> A server stopped inside the session (`:lsp stop`/`restart`/`disable`,
-> `:untrust`) still waits on the loop's thread with the screen up (#2528).
+> server's reply, debug-only `RUSE_DEBUG_SHUTDOWN_GRACE_MS`, leave `:q!`'s status 0 and no journal). A
+> server stopped inside the session (`:lsp stop`/`restart`/`disable`, `:untrust`) does not wait on the loop at
+> all (RFC-0050, `docs/design/lsp.md`); a stop still in flight at the quit is finished after the restore.
 
 ## 5. The Transformation Pipeline (each stage dumpable)
 
