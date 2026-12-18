@@ -728,3 +728,18 @@ fn a_pump_starts_its_thread_named() {
         .expect("the pump thread ran");
     assert_eq!(name.as_deref(), Some("lsp-reader"));
 }
+
+/// RFC-0050 (D-087's one live process per kind): a kind's lanes register again only once its old ones
+/// closed (accepted after `close_lsp`); a second registration while they are open trips the debug assertion.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "registered while one is open")]
+fn a_second_lane_of_a_key_and_direction_is_refused_while_one_is_open() {
+    let mut s = Scheduler::new(Mode::Wake);
+    let p = s.pump();
+    s.register_lsp("rust-analyzer", &p);
+    s.close_lsp("rust-analyzer");
+    let q = s.pump();
+    s.register_lsp("rust-analyzer", &q);
+    s.register_lsp("rust-analyzer", &p);
+}

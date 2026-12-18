@@ -2037,6 +2037,34 @@ mod tests {
         assert!(stop_is_reaped(&c), "the server was not reaped");
     }
 
+    /// RFC-0050 (R2-5, the `:untrust | !make` case): once `exit` is written, the job's watch is cut to the
+    /// flush and the exit grace, so a caller that never steps the stop again (its loop blocked) does not
+    /// keep the server alive: the job ends a server that ignores `exit`, its stdin's end and SIGTERM within
+    /// the hang guard, though the shutdown grace given at `begin` is twice that.
+    #[cfg(unix)]
+    #[test]
+    fn a_caller_blocked_after_exit_does_not_keep_the_server_alive() {
+        let mut keep = Command::new("sh");
+        keep.args(["-c", "exec 3>&1; trap '' TERM; exec sleep 300"]);
+        // Not initialized: `exit` alone is written at the first step.
+        let mut c = LspClient::spawn(keep, "file:///").expect("sh starts");
+        let pid = server_pid(&c.child);
+        let since = Instant::now();
+        let mut stop = ServerStop::begin([&mut c], 2 * HANG_GUARD, since, None);
+        stop.step(Instant::now());
+        assert!(
+            !matches!(stop.phase(), Phase::Asking { .. }),
+            "{:?}",
+            stop.phase()
+        );
+        // No more steps: the reaper alone ends the server.
+        let (end, events) = crate::reap::trace::wait_end(pid, since, HANG_GUARD);
+        assert!(
+            matches!(end, Some((_, crate::reap::trace::Event::Reaped(Some(_))))),
+            "the server outlived the cut watch: {events:?}"
+        );
+    }
+
     /// Whether `c`'s server was reaped (it is no longer our child).
     #[cfg(unix)]
     fn stop_is_reaped(c: &LspClient) -> bool {
