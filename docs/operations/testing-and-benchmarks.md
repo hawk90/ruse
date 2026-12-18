@@ -425,14 +425,22 @@ generalize to any oracle:
   observation): feed keys with `nvim_feedkeys(...,'xt')` then read state via the API AFTER — never through a
   call that itself mutates. The `t` feeds the keys **as typed** (#901): untyped keys are flushed after a
   failed command, never reach a `q` recording, and an untyped `<Esc>` runs a command line instead of
-  abandoning it, so an untyped oracle records behaviour no user sees. `oracle.py --selftest` (identity + determinism + hand-verified known ops) GATES
+  abandoning it, so an untyped oracle records behaviour no user sees. **The typed feed (#1622):** fed in one
+  batch, nvim sees every later key as typeahead, and where that changes the answer the batch result is an
+  oracle artifact (an Insert takes typeahead as one run, so `'.` lands on the run's first char; a command
+  that leaves `State` stale reads as `mode i`). Such a fixture carries `"feed": "typed"`: its keys are typed
+  one per event-loop turn (`nvim_input`, with 'inccommand' off, a preview ruse does not have) and read once
+  nvim waits for input again. An artifact is fixed there, never listed in `known-divergences.txt`:
+  `oracle.py --selftest` and `--generate` fail on a listed batch fixture whose typed answer differs and on a
+  typed fixture whose batch answer is the same, and the ratchet fails on an entry whose reason calls itself
+  an artifact. `oracle.py --selftest` (identity + determinism + hand-verified known ops) GATES
   the corpus; `gov parity_oracle` runs it when a pinned nvim is present and otherwise verifies corpus
   integrity only (nvim-optional, so CI without nvim stays green). The weekly `oracle.yml` workflow (#904)
   closes that gap. It installs the nvim and Emacs pinned in `spec/parity/upstreams.yaml` (release URL and
   sha256), runs both selftests, recaptures both corpora and fails on any difference from the committed
   ones. It is not a required check.
 - **Fixture inputs are data, not code (#1590).** The human-authored half of each fixture (`name`, `lines`,
-  `keys`, and optional `setup`, `file`, `observe`, `folds`, `topline`, `bytes`) lives in
+  `keys`, and optional `setup`, `file`, `observe`, `folds`, `topline`, `bytes`, `feed`) lives in
   `tools/parity/fixtures/nvim/*.jsonl`: one JSON object per line, `#` comment lines and blank lines allowed.
   JSON strings keep tabs, ESC and other control bytes, trailing spaces and a `bytes` fixture's Latin-1 chars
   exactly; write control and invisible chars as `\uXXXX`. **Append rule:** new fixtures go to

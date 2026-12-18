@@ -58,6 +58,43 @@ class OracleFixturesTest(unittest.TestCase):
             with self.assertRaisesRegex(oracle.OracleError, r"i1\.jsonl:1"):
                 oracle.load_fixtures(d)
 
+    def test_feed_is_typed_or_absent(self):
+        base = {"name": "f", "lines": ["a"], "keys": "x"}
+        ok = self._dir({"i1.jsonl": json.dumps({**base, "feed": "typed"}) + "\n"})
+        self.assertTrue(oracle.feeds_typed(oracle.load_fixtures(ok)[0]))
+        self.assertFalse(oracle.feeds_typed(base))
+        d = self._dir({"i1.jsonl": json.dumps({**base, "feed": "batch"}) + "\n"})
+        with self.assertRaisesRegex(oracle.OracleError, r"i1\.jsonl:1"):
+            oracle.load_fixtures(d)
+
+    def test_feed_problems_keep_artifacts_out_of_the_divergence_list(self):
+        """#1622, offline: `run` stands in for nvim, giving each fixture's answer under the other feed."""
+        settled, other, insert = {"mode": "n", "text": ["a"]}, {"mode": "n", "text": ["b"]}, {"mode": "i"}
+        specs = [
+            {"name": "listed_artifact"},                     # listed; typed, nvim answers otherwise
+            {"name": "listed_real"},                         # listed; the same answer either way
+            {"name": "listed_ends_in_insert"},               # listed; typed, the keys end in Insert
+            {"name": "unlisted_artifact"},                   # not listed: the comparator decides
+            {"name": "typed_artifact", "feed": "typed"},     # typed; the batch answer differs
+            {"name": "typed_for_nothing", "feed": "typed"},  # typed; the batch answer is the same
+            {"name": "typed_unsettled", "feed": "typed"},    # typed; the keys end in Insert
+        ]
+        expects = {s["name"]: settled for s in specs}
+        expects["typed_unsettled"] = insert
+        under_other_feed = {"listed_artifact": other, "listed_real": settled, "listed_ends_in_insert": insert,
+                            "unlisted_artifact": other, "typed_artifact": other,
+                            "typed_for_nothing": settled, "typed_unsettled": insert}
+        listed = {"listed_artifact", "listed_real", "listed_ends_in_insert"}
+        problems = oracle.feed_problems(specs, expects, listed, run=lambda spec, typed: under_other_feed[spec["name"]])
+        named = sorted(p.split("`")[1] for p in problems)
+        self.assertEqual(named, ["listed_artifact", "typed_for_nothing", "typed_unsettled"], problems)
+        self.assertIn("oracle artifact", next(p for p in problems if "listed_artifact" in p))
+
+    def test_committed_known_divergences_parse(self):
+        listed = oracle.listed_divergences()
+        self.assertGreater(len(listed), 100)
+        self.assertNotIn("cm_insert_typed_run", listed)
+
     def test_committed_fixtures_load_with_unique_names(self):
         names = [f["name"] for f in oracle.FIXTURES]
         self.assertGreater(len(names), 5000)

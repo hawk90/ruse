@@ -11,7 +11,8 @@
 //!
 //! So the list can only shrink unless someone edits it in review. File format: one fixture name per line;
 //! `#` starts a comment; blank lines are ignored. Each entry is `name # #<issue>: reason`, citing the open
-//! issue that fixes it (#1583, `check_issue_refs`).
+//! issue that fixes it (#1583, `check_issue_refs`), and none is an oracle artifact (#1622,
+//! `check_not_artifacts`).
 
 use std::collections::BTreeSet;
 
@@ -65,6 +66,30 @@ pub fn check_issue_refs(body: &str) -> Result<(), String> {
     }
 }
 
+/// Check that no entry of a known-divergences body is an oracle artifact (#1622): an entry whose reason
+/// calls it one. The list holds ruse's divergences only; an answer the oracle gives only because of how it
+/// feeds the keys is fixed in the oracle (`"feed": "typed"`, `tools/parity/oracle.py`), whose `--selftest`
+/// also fails on a listed fixture whose typed answer differs.
+pub fn check_not_artifacts(body: &str) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for (i, line) in body.lines().enumerate() {
+        let (name, reason) = line.split_once('#').unwrap_or((line, ""));
+        let name = name.trim();
+        if !name.is_empty() && reason.to_ascii_lowercase().contains("artifact") {
+            errors.push(format!(
+                "line {}: `{name}` is an oracle artifact, not a divergence; type its fixture's keys \
+                 (`\"feed\": \"typed\"` in tools/parity/fixtures/nvim) and delete the line",
+                i + 1
+            ));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
 /// Check one comparator run against the allowed list. `fixtures` is every fixture name in the corpus,
 /// `divergent` the ones that diverged in this run. Returns every violation, one per line.
 pub fn check(allowed: &[String], fixtures: &[&str], divergent: &[String]) -> Result<(), String> {
@@ -105,6 +130,9 @@ pub fn enforce(path: &str, fixtures: &[&str], divergent: &[String]) {
     let allowed = parse(&body).unwrap_or_else(|e| panic!("{path}: {e}"));
     if let Err(e) = check_issue_refs(&body) {
         panic!("{path}: every entry names its open issue (#1583):\n{e}");
+    }
+    if let Err(e) = check_not_artifacts(&body) {
+        panic!("{path}: an oracle artifact is not a divergence (#1622):\n{e}");
     }
     if let Err(e) = check(&allowed, fixtures, divergent) {
         panic!("parity ratchet failed against {path}:\n{e}");

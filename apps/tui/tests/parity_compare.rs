@@ -232,7 +232,8 @@ fn ruse_reg(h: &mut Headless, name: char, raw: bool) -> (String, String) {
 /// The name nvim's `nvim_get_mode().mode` gives ruse's mode after the keys (#900). The oracle feeds the
 /// keys with `nvim_feedkeys(.., 'x')`, which ends Insert mode and drops an armed operator once the keys run
 /// out, so those read as `n` here too: what is left to compare is Normal, Visual, Select and the command
-/// line.
+/// line. A fixture whose keys are typed one by one (`"feed": "typed"`, #1622) ends in one of those, which
+/// `oracle.py` checks (`SETTLED_MODES`), so this reads it too.
 fn ruse_mode(h: &Headless) -> String {
     let kind = |k: SelectKind, c: &str, l: &str, b: &str| match k {
         SelectKind::Charwise => c.to_string(),
@@ -773,6 +774,22 @@ fn every_known_divergence_names_an_issue() {
     if let Err(e) = parity_ratchet::check_issue_refs(body) {
         panic!("tests/parity/vim/known-divergences.txt:\n{e}");
     }
+    if let Err(e) = parity_ratchet::check_not_artifacts(body) {
+        panic!("tests/parity/vim/known-divergences.txt:\n{e}");
+    }
+}
+
+#[test]
+fn ratchet_rejects_an_oracle_artifact() {
+    assert!(parity_ratchet::check_not_artifacts("# an artifact in a comment\na # #1: r\n").is_ok());
+    let artifact =
+        parity_ratchet::check_not_artifacts("a # #1: r\nb # #2: an oracle Artifact: typeahead\n")
+            .unwrap_err();
+    assert!(
+        artifact.contains("line 2: `b` is an oracle artifact"),
+        "{artifact}"
+    );
+    assert!(!artifact.contains("`a`"), "{artifact}");
 }
 
 #[test]

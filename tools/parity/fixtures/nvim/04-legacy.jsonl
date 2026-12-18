@@ -503,7 +503,7 @@
 {"name": "vb_shift_right_redo", "lines": ["abc def", "ghi jkl"], "keys": ":set ts=8 sw=4 et<CR>w<C-v>j>u<C-r>", "setup": "let &undolevels = &undolevels"}
 {"name": "vb_shift_left_undo", "lines": ["ab      cd", "ef      gh", "ij      kl"], "keys": ":set ts=8 sw=4 et<CR>3l<C-v>jj<u", "setup": "let &undolevels = &undolevels"}
 {"name": "vb_shift_right_from_bottom_right", "lines": ["abc def", "ghi jkl", "mno pqr"], "keys": ":set ts=8 sw=4 et<CR>jjwl<C-v>kkh>"}
-{"name": "vb_shift_right_ragged_middle", "lines": ["abcdefgh", "", "ab", "abcdefgh"], "keys": ":set ts=8 sw=4 et<CR>4l<C-v>3j>"}
+{"name": "vb_shift_right_ragged_middle", "lines": ["abcdefgh", "", "ab", "abcdefgh"], "keys": ":set ts=8 sw=4 et<CR>4l<C-v>3j>", "feed": "typed"}
 {"name": "vb_shift_left_last_line_blank", "lines": ["ab    cd", "ab    "], "keys": ":set ts=8 sw=4 et<CR>2l<C-v>j<"}
 {"name": "vb_shift_right_gv", "lines": ["abc def", "ghi jkl"], "keys": ":set ts=8 sw=4 et<CR>w<C-v>j>gvy"}
 # --- #1302 (part 2) --- the change marks of the other Visual-block operators: '[ '] on the block's
@@ -570,7 +570,7 @@
 {"name": "cm_yank_empty_line_newline", "lines": ["abc", "", "x"], "keys": "jv$y", "observe": ["marks"]}
 {"name": "cm_insert_one_char", "lines": ["abcd"], "keys": "liZ<Esc>", "observe": ["marks"]}
 {"name": "cm_insert_cr", "lines": ["abcd"], "keys": "lli<CR><Esc>", "observe": ["marks"]}
-{"name": "cm_insert_typed_run", "lines": ["abcd"], "keys": "lixyz<Esc>", "observe": ["marks"]}
+{"name": "cm_insert_typed_run", "lines": ["abcd"], "keys": "lixyz<Esc>", "observe": ["marks"], "feed": "typed"}
 {"name": "cm_join_dot_jump_past_end", "lines": ["a", "b"], "keys": "J`.x", "observe": ["marks"]}
 {"name": "cm_join_dot_line_jump_past_end", "lines": ["a", "b"], "keys": "J'.x", "observe": ["marks"]}
 {"name": "cm_join_change_list_past_end", "lines": ["a", "b"], "keys": "Jg;x", "observe": ["marks"]}

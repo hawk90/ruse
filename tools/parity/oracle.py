@@ -21,6 +21,9 @@ THE NON-CORRUPTION TECHNIQUE (this harness's answer to that hazard):
        command is itself an editing command (the `vim -es` / `execute-kbd-macro` trap). 't' feeds
        the keys AS TYPED (#901): untyped keys are flushed after a failed command, never reach a `q`
        recording, and an untyped `<Esc>` runs a command line instead of abandoning it.
+       A fixture marked `"feed": "typed"` (#1622) instead has its keys typed one per event-loop turn with
+       `nvim_input`, and is read once nvim waits for input again: in one batch, nvim sees the keys after
+       the current one as typeahead, which gives answers no user who types sees (see THE FEED below).
     2. One fresh `nvim` PROCESS per fixture — `-u NONE -i NONE` (no user config, no shada). State
        cannot leak between fixtures because there is no shared process to leak through.
     3. The pin is VERIFIED, not assumed. `nvim --version` is parsed and asserted equal to the
@@ -120,8 +123,7 @@ if input.probe_failed then
   answer({ failed = not _G.ruse_reached })
   return
 end
--- 't': as typed, the way a user's keys arrive, so a failed command does not swallow the keys after it.
-vim.api.nvim_feedkeys(tc, 'xt', false)
+local function observe()
 -- #900: a mark as {line, byte col}, or nil when unset.
 local function pos(m)
   local p = vim.fn.getpos(m)
@@ -181,6 +183,68 @@ if input.undo then
   state.undo = undo
 end
 answer(state)
+end
+if input.typed then
+  -- No 'inccommand' preview: typed key by key, a `:s` being typed runs as a preview after each key, and
+  -- what the preview leaves is no command's: its silent errors set v:errmsg, and it resets the flags a
+  -- later `:s///&` reuses. ruse has no such preview; fed in one batch, nvim never shows one either.
+  vim.o.inccommand = ''
+  -- One key per event-loop turn (#1622), as a user types: each key is queued with `nvim_input` (typed
+  -- input) from a callback, and the next callback runs only once nvim waits for input again, so no key
+  -- is ever typeahead for the one before it. Fed in one batch, nvim sees the keys after the current one
+  -- as typeahead, and an Insert takes `xyz` as one run, which no user who types sees. The probe returns
+  -- now; the last callback observes and quits.
+  local keys, i = {}, 1
+  while i <= #input.keys do
+    local tok
+    local s, e = input.keys:find('^<[^<>]+>', i)
+    if s ~= nil then
+      local cand = input.keys:sub(s, e)
+      if vim.api.nvim_replace_termcodes(cand, true, true, true) ~= cand then
+        tok = cand
+        i = e + 1
+      end
+    end
+    if tok == nil then
+      local c = input.keys:match('^[%%z\1-\127\194-\244][\128-\191]*', i)
+      tok = c == '<' and '<lt>' or c
+      i = i + #c
+    end
+    keys[#keys + 1] = tok
+  end
+  -- nvim waits for a key in one of two ways, and the next key goes in only while it waits, so the key
+  -- before has been taken. In its main loop (Normal, Insert, the command line) it runs scheduled callbacks
+  -- only when no key is waiting, so a scheduled callback types the next key and schedules itself again. A
+  -- command that reads its next key itself (a count, `f{char}`, a register name, an operator's motion) runs
+  -- no scheduled callback; there nvim is `blocking` (`nvim_get_mode`), and a timer's callback, which runs
+  -- there, types the key. `nvim_input` and `nvim_get_mode` are fast API functions, safe in a timer.
+  local n = 0
+  local function type_next()
+    n = n + 1
+    if n <= #keys then vim.api.nvim_input(keys[n]) end
+  end
+  local timer = assert(vim.uv.new_timer())
+  timer:start(0, 1, function()
+    if n < #keys and vim.api.nvim_get_mode().blocking then type_next() end
+  end)
+  local function step()
+    if n >= #keys then
+      -- Every key is taken and nvim is back in its main loop: the keys have settled.
+      timer:stop()
+      timer:close()
+      observe()
+      vim.cmd('qa!')
+      return
+    end
+    type_next()
+    vim.schedule(step)
+  end
+  vim.schedule(step)
+  return
+end
+-- 't': as typed, the way a user's keys arrive, so a failed command does not swallow the keys after it.
+vim.api.nvim_feedkeys(tc, 'xt', false)
+observe()
 """
 
 
@@ -292,10 +356,12 @@ def _nvim(payload: dict) -> dict:
         try:
             proc = subprocess.run(
                 [nvim_binary(), "--headless", "-u", "NONE", "-i", "NONE", "-n", "-V1",
-                 "-c", "lua dofile(os.getenv('RUSE_ORACLE_PROBE'))", "-c", "qa!"],
+                 "-c", "lua dofile(os.getenv('RUSE_ORACLE_PROBE'))",
+                 # A typed feed (#1622) runs in the event loop after the startup commands, and quits itself.
+                 *([] if payload.get("typed") else ["-c", "qa!"])],
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=int(os.environ.get("RUSE_ORACLE_TIMEOUT", "30")),
                 stdin=subprocess.DEVNULL,
                 env={**os.environ, "RUSE_ORACLE_PROBE": str(script)},
             )
@@ -343,6 +409,7 @@ def run_neovim(
     raw: bool = False,
     undo: bool = False,
     disk: str = "",
+    typed: bool = False,
 ) -> dict:
     """Run the pinned Neovim on `lines`, feed `keys` in Normal mode, and return the settled state.
 
@@ -367,12 +434,13 @@ def run_neovim(
     (in Visual mode, `[mode, [line, col0]]` of the end the cursor is not on) and, when `undo` is asked
     for, `undo`: the text after each `:undo` back to where the keys started.
     """
-    payload = {"lines": lines, "keys": keys, "setup": setup, "file": file, "undo": undo, "disk": disk}
+    payload = {"lines": lines, "keys": keys, "setup": setup, "file": file, "undo": undo, "disk": disk,
+               "typed": typed}
     if raw:
         # `raw`: the lines are Latin-1 spellings of bytes (a `bytes` fixture, #1232); they travel as hex.
         payload = {**payload, "lines": _latin1_lines(lines), "hex": True}
     got = _nvim(payload)
-    failed = _nvim({**payload, "probe_failed": True})["failed"]
+    failed = _nvim({**payload, "typed": False, "probe_failed": True})["failed"]
     ru_text, ru_type = got["reg_unnamed"]
     r0_text, r0_type = got["reg0"]
     text = got["text"]
@@ -416,7 +484,7 @@ def run_neovim(
 #
 # WHERE FIXTURES LIVE (#1590): not in this script but in FIXTURE_DIR, as JSON Lines. Each line is blank, a
 # `#` comment, or one fixture as a JSON object on one line (`name`, `lines`, `keys`, and optionally `setup`,
-# `file`, `disk`, `observe`, `folds`, `topline`, `bytes`). JSON strings carry tabs, ESC, CTRL chars, trailing spaces
+# `file`, `disk`, `observe`, `folds`, `topline`, `bytes`, `feed`). JSON strings carry tabs, ESC, CTRL chars, trailing spaces
 # and the Latin-1 chars of a `bytes` fixture exactly; write control and invisible chars as `\uXXXX` escapes.
 #
 # THE APPEND RULE: add new fixtures to `i<issue>.jsonl` (e.g. `i1590.jsonl`) for the issue they belong to,
@@ -440,6 +508,21 @@ UNDO_SETUP = "let &undolevels = &undolevels"
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "nvim"
 _LEGACY_FILE = re.compile(r"\d\d-[a-z0-9-]+\.jsonl")
 _ISSUE_FILE = re.compile(r"i([1-9][0-9]*)\.jsonl")
+
+# THE FEED (#1622). By default a fixture's keys go in as ONE batch (`nvim_feedkeys(.., 'xt')`): nvim sees every
+# key after the current one as typeahead. Where that changes the answer, the batch result is an ORACLE ARTIFACT,
+# not what nvim does for a user: an Insert takes typeahead as one run (`'.` on the run's first char, not the last
+# typed one), and a `State` a command leaves stale is read before the main loop resets it (`mode i` after a block
+# `>` that skips a short line). A fixture with `"feed": "typed"` has its keys typed one per event-loop turn
+# instead (`nvim_input`, see the probe), which is what a user's keys are. An artifact is fixed here, in the feed,
+# never listed in known-divergences.txt: that list holds ruse's divergences only. `feed_problems` enforces both
+# ways round, in --generate and --selftest.
+FEEDS = ("typed",)
+KNOWN_DIVERGENCES = REPO_ROOT / "tests" / "parity" / "vim" / "known-divergences.txt"
+# The modes the comparator compares as they are (tests/parity_compare.rs `ruse_mode`). In any other (Insert,
+# Replace, an armed operator) the batch feed's end, which ends Insert and drops the operator like `:normal`,
+# differs from a typed run's by that contract, not by an artifact.
+SETTLED_MODES = ("n", "v", "V", "\x16", "s", "S", "\x13", "c")
 
 
 def fixture_files(directory: Path = FIXTURE_DIR) -> list[Path]:
@@ -472,6 +555,8 @@ def load_fixtures(directory: Path = FIXTURE_DIR) -> list[dict]:
                 raise OracleError(f"{path}:{n}: a fixture is an object with name, lines and keys")
             if problem := disk_problem(spec):
                 raise OracleError(f"{path}:{n}: {problem}")
+            if "feed" in spec and spec["feed"] not in FEEDS:
+                raise OracleError(f"{path}:{n}: `feed` {spec['feed']!r} is not one of {', '.join(FEEDS)}")
             fixtures.append(spec)
     return fixtures
 
@@ -516,6 +601,116 @@ def _observes(spec: dict) -> set[str]:
     return got
 
 
+def feeds_typed(spec: dict) -> bool:
+    """Whether `spec`'s keys are typed one per event-loop turn (`"feed": "typed"`), not fed in one batch."""
+    return spec.get("feed") == "typed"
+
+
+def listed_divergences(path: Path = KNOWN_DIVERGENCES) -> set[str]:
+    """The fixture names known-divergences.txt lists (its ratchet: apps/tui/tests/parity_ratchet/mod.rs)."""
+    names = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name = line.split("#", 1)[0].strip()
+        if name:
+            names.add(name)
+    return names
+
+
+def feed_problems(specs: list[dict], expects: dict[str, dict], listed: set[str], run=None) -> list[str]:
+    """Where an oracle artifact and a ruse divergence are mixed up (#1622), one string each. `expects` is each
+    fixture's recorded `expect` (under its own feed); `run(spec, typed)` captures it under the other feed.
+
+    - A fixture known-divergences.txt lists, fed in one batch, whose typed run ends settled with another answer:
+      the listed difference is the batch feed's, an artifact; type its keys (`"feed": "typed"`) instead.
+    - A typed fixture whose batch run gives the same answer: there is no artifact to remove; drop `feed`.
+    - A typed fixture whose keys end unsettled (Insert, an armed operator): the comparator reads that end as
+      the batch feed leaves it, so the typed answer cannot be compared."""
+    if run is None:
+        run = lambda spec, typed: capture(spec, typed)["expect"]  # noqa: E731
+    problems = []
+    for spec in specs:
+        name = spec["name"]
+        mine = expects[name]
+        if feeds_typed(spec):
+            if mine["mode"] not in SETTLED_MODES:
+                problems.append(f"`{name}` is typed but its keys end in mode {mine['mode']!r}: end it settled "
+                                f"(Normal, Visual, Select or the command line)")
+            elif run(spec, False) == mine:
+                problems.append(f"`{name}` is typed, but fed in one batch it gives the same answer: no "
+                                f"artifact to remove; drop its `feed`")
+        elif name in listed:
+            other = run(spec, True)
+            if other["mode"] in SETTLED_MODES and other != mine:
+                diff = sorted(k for k in set(mine) | set(other) if mine.get(k) != other.get(k))
+                problems.append(f"`{name}` is a known divergence, but typed key by key nvim answers otherwise "
+                                f"({', '.join(diff)}): the listed answer is an oracle artifact of the batch "
+                                f"feed. Give the fixture `\"feed\": \"typed\"`, regenerate, and re-check "
+                                f"its entry")
+    return problems
+
+
+def capture(spec: dict, typed: bool | None = None) -> dict:
+    """One fixture's corpus entry, its `expect` captured from the oracle. `typed` overrides the
+    fixture's own feed (see `feeds_typed`); None keeps it."""
+    if typed is None:
+        typed = feeds_typed(spec)
+    setup = spec.get("setup", "")
+    file = spec.get("file", "")
+    raw = bool(spec.get("bytes"))
+    observe = _observes(spec)
+    disk = spec.get("disk", "")
+    state = run_neovim(spec["lines"], spec["keys"], setup, file, raw, "undo" in observe, disk, typed)
+    entry = {
+        "name": spec["name"],
+        "lines": spec["lines"],
+        "keys": spec["keys"],
+    }
+    # `bytes`: the lines, text and register texts spell bytes in Latin-1, one char per byte (#1232).
+    if raw:
+        entry["bytes"] = True
+    # Emit `setup` only for the fixtures that carry one, so the corpus records exactly which runs were
+    # config-matched (and stays byte-identical for the config-independent majority).
+    if setup:
+        entry["setup"] = setup
+    # Likewise `file`: the buffer's file name, which picks its type (and indent) on both sides.
+    if file:
+        entry["file"] = file
+    # And `disk`: the file in a scratch directory that holds the lines and is edited (#2187).
+    if disk:
+        entry["disk"] = disk
+    # And `feed`: the keys were typed one per event-loop turn, not fed in one batch (#1622).
+    if typed:
+        entry["feed"] = "typed"
+    return (
+        {
+            **entry,
+            "expect": {
+                "text": state["text"],
+                "cursor": state["cursor"],
+                "reg_unnamed": state["reg_unnamed"],
+                "reg0": state["reg0"],
+                "emsg": state["emsg"],
+                "failed": state["failed"],
+                # The mode the keys end in, for every fixture (#900).
+                "mode": state["mode"],
+                # Only the fixtures about folds record them, so the rest stay byte-identical.
+                **({"folds": state["folds"]} if spec.get("folds") else {}),
+                # And only those about the view record its top line (#1141).
+                **({"topline": state["topline"]} if spec.get("topline") else {}),
+                # And the #900 observables only for the fixtures that observe them (`_observes`).
+                **(
+                    {"marks": state["marks"], "vmode": state["vmode"]}
+                    if "marks" in observe
+                    else {}
+                ),
+                **({"regs": state["regs"]} if "regs" in observe else {}),
+                **({"visual": state["visual"]} if "visual" in observe else {}),
+                **({"undo": state["undo"]} if "undo" in observe else {}),
+            },
+        }
+    )
+
+
 def generate(path: Path) -> int:
     """Capture every fixture's `expect` from the oracle and write the corpus as JSON-in-YAML."""
     pin = read_pin()
@@ -528,60 +723,10 @@ def generate(path: Path) -> int:
         # The ratchet (known-divergences.txt) names fixtures, so a name must pick out one fixture.
         raise OracleError(f"duplicate fixture names: {', '.join(dupes)}")
 
-    fixtures = []
-    for spec in FIXTURES:
-        setup = spec.get("setup", "")
-        file = spec.get("file", "")
-        raw = bool(spec.get("bytes"))
-        observe = _observes(spec)
-        disk = spec.get("disk", "")
-        state = run_neovim(spec["lines"], spec["keys"], setup, file, raw, "undo" in observe, disk)
-        entry = {
-            "name": spec["name"],
-            "lines": spec["lines"],
-            "keys": spec["keys"],
-        }
-        # `bytes`: the lines, text and register texts spell bytes in Latin-1, one char per byte (#1232).
-        if raw:
-            entry["bytes"] = True
-        # Emit `setup` only for the fixtures that carry one, so the corpus records exactly which runs were
-        # config-matched (and stays byte-identical for the config-independent majority).
-        if setup:
-            entry["setup"] = setup
-        # Likewise `file`: the buffer's file name, which picks its type (and indent) on both sides.
-        if file:
-            entry["file"] = file
-        # And `disk`: the file in a scratch directory that holds the lines and is edited (#2187).
-        if disk:
-            entry["disk"] = disk
-        fixtures.append(
-            {
-                **entry,
-                "expect": {
-                    "text": state["text"],
-                    "cursor": state["cursor"],
-                    "reg_unnamed": state["reg_unnamed"],
-                    "reg0": state["reg0"],
-                    "emsg": state["emsg"],
-                    "failed": state["failed"],
-                    # The mode the keys end in, for every fixture (#900).
-                    "mode": state["mode"],
-                    # Only the fixtures about folds record them, so the rest stay byte-identical.
-                    **({"folds": state["folds"]} if spec.get("folds") else {}),
-                    # And only those about the view record its top line (#1141).
-                    **({"topline": state["topline"]} if spec.get("topline") else {}),
-                    # And the #900 observables only for the fixtures that observe them (`_observes`).
-                    **(
-                        {"marks": state["marks"], "vmode": state["vmode"]}
-                        if "marks" in observe
-                        else {}
-                    ),
-                    **({"regs": state["regs"]} if "regs" in observe else {}),
-                    **({"visual": state["visual"]} if "visual" in observe else {}),
-                    **({"undo": state["undo"]} if "undo" in observe else {}),
-                },
-            }
-        )
+    fixtures = [capture(spec) for spec in FIXTURES]
+    expects = {entry["name"]: entry["expect"] for entry in fixtures}
+    if problems := feed_problems(FIXTURES, expects, listed_divergences()):
+        raise OracleError("oracle artifacts and divergences are mixed up (#1622):\n  " + "\n  ".join(problems))
 
     corpus = {
         "version": 1,
@@ -623,7 +768,11 @@ def generate(path: Path) -> int:
                 "a fixture with bytes: true spells its lines, text and register texts in Latin-1, one "
                 "char per byte, so a line can hold bytes that are not UTF-8."
             ),
-            "feed": "nvim_feedkeys(keys, 'xt'): as typed, so keys after a failed command still run",
+            "feed": (
+                "nvim_feedkeys(keys, 'xt'): as typed, so keys after a failed command still run. A fixture "
+                "with feed: typed has its keys typed one per event-loop turn (nvim_input, 'inccommand' off), "
+                "where the one batch would leave an oracle artifact (#1622)."
+            ),
             "error_note": (
                 "emsg is the E-number of the last error message the keys raised (v:errmsg), or ''. "
                 "failed is whether any command failed (an error, or a Normal-mode beep), observed as "
@@ -752,6 +901,39 @@ def selftest() -> int:
         state = run_neovim(lines, keys, UNDO_SETUP if undo else "", undo=undo)
         if not ok(state):
             _fail(f"observable disagreement: {label} — got {state}")
+            failures += 1
+
+    # 5. The typed feed (#1622). Keys a command reads itself (a count, `f{char}`, a register name, `<lt>`) reach
+    #    it typed one per turn as in one batch; and typed, an Insert run puts `'.` on the last char typed,
+    #    where the one batch puts it on the run's first (the artifact the typed feed exists to remove).
+    for label, lines, keys in [
+        ("a count, f<, a register and an operator", ["a<b c", "d"], '2lF<lt>"ayw"ap'),
+        ("a command line and a search", ["abc", "abc"], ":2<CR>/c<CR>x"),
+        ("an Insert ended by <Esc>", ["abcd"], "lixyz<Esc>"),
+    ]:
+        batch = run_neovim(lines, keys)
+        typed = run_neovim(lines, keys, typed=True)
+        same = ("text", "cursor", "reg_unnamed", "regs", "mode", "emsg")
+        if [batch[k] for k in same] != [typed[k] for k in same]:
+            _fail(f"typed feed: {label} — batch {[batch[k] for k in same]} != typed {[typed[k] for k in same]}")
+            failures += 1
+    typed = run_neovim(["abcd"], "lixyz<Esc>", typed=True)
+    if typed["marks"].get(".") != [1, 3]:
+        _fail(f"typed feed: '. after a typed Insert run is on its last char [1, 3] — got {typed['marks']}")
+        failures += 1
+
+    # 6. No oracle artifact is listed as a divergence, and no typed fixture is typed for nothing (#1622),
+    #    checked against the committed corpus.
+    try:
+        corpus = json.loads(DEFAULT_CORPUS.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _fail(f"feed check: cannot read {DEFAULT_CORPUS}: {exc}")
+        failures += 1
+    else:
+        expects = {fx["name"]: fx["expect"] for fx in corpus["fixtures"]}
+        specs = [spec for spec in FIXTURES if spec["name"] in expects]
+        for problem in feed_problems(specs, expects, listed_divergences()):
+            _fail(f"feed check: {problem}")
             failures += 1
 
     if failures:
