@@ -64,6 +64,23 @@ class TestFailureExcerpt(unittest.TestCase):
         self.assertEqual(len(lines), run.TEST_REPORT_LINES + 1)
         self.assertTrue(lines[-1].startswith("... (381 more lines"))
 
+    def test_every_failing_binary_is_named_past_the_bounds(self):
+        # #2197: with --no-fail-fast each failing binary prints its report; the bounds (report lines, stderr head
+        # and tail) must not hide that later binaries failed too. Past 40 rerun lines the head cuts them.
+        out = "".join(f"---- t{i} stdout ----\n" + "\n".join(f"l{j}" for j in range(200)) + "\nfailures:\n"
+                      for i in range(3))
+        err = [f"error: test failed, to rerun pass `-p ruse-tui --test b{i}`" for i in range(60)]
+        # Cargo's own stderr shape (probed on cargo 1.100 with three failing binaries).
+        err += ["error: 60 targets failed:"] + [f"    `-p ruse-tui --test b{i}`" for i in range(60)]
+        text = "\n".join(run.failure_excerpt(out, "\n".join(err)))
+        for i in range(60):
+            self.assertIn(f"error: test failed, to rerun pass `-p ruse-tui --test b{i}`", text)
+
+    def test_a_single_failing_binary_is_not_listed_twice(self):
+        lines = run.failure_excerpt(CARGO_TEST_STDOUT, CARGO_TEST_STDERR)
+        self.assertEqual(sum("to rerun pass" in ln for ln in lines), 1)
+        self.assertNotIn("failing test binaries:", lines)
+
 
 class TestStepTimeout(unittest.TestCase):
     """#2279: the per-step limit scales with how oversubscribed the machine is."""
