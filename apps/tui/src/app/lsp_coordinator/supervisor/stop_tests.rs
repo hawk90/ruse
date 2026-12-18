@@ -376,3 +376,38 @@ fn quit_finishes_a_stop_in_flight_and_the_live_servers() {
     }
     assert!(r.c.stopping.is_empty() && r.c.lsp.is_empty());
 }
+
+/// INV-WAKE: a stop that ends outside a pass start (in the ingest, where the scheduler is busy and its
+/// lanes cannot close) asks for the next pass at once (`released`: `wake_ms` is `Some(0)`), and that pass
+/// collects it, closes its lanes and clears the ask.
+#[test]
+fn a_stop_done_in_the_ingest_asks_for_the_next_pass_at_once() {
+    hold_shutdown(None);
+    let mut r = Rig::new("stop-released");
+    r.serve(&answers_shutdown_on("go"));
+    r.open("a.rs");
+    r.until("never ready", ready);
+    r.touch("go");
+    assert_eq!(run(&mut r, LspSub::Stop, &[]).text(), "");
+    let until = Instant::now() + HANG_GUARD;
+    while !r.c.stopping[0].stop.is_done() {
+        assert!(Instant::now() < until, "the stop never ended");
+        r.c.stopping[0].stop.step(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(r.c.wake_ms(Instant::now()), None, "nothing asked yet");
+    // The ingest's slice of its lane finds it done.
+    assert_eq!(
+        r.c.take_stopping(RA, Instant::now()),
+        crate::sched::Step::Dry
+    );
+    assert_eq!(
+        r.c.wake_ms(Instant::now()),
+        Some(0),
+        "the next pass at once"
+    );
+    assert!(!r.sched.lanes().is_empty());
+    r.pass();
+    assert!(r.c.stopping.is_empty() && r.sched.lanes().is_empty());
+    assert_eq!(r.c.wake_ms(Instant::now()), None, "asked once");
+}
