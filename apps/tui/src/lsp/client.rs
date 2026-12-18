@@ -243,8 +243,11 @@ impl LspClient {
         if self.degraded {
             return false;
         }
+        // Only a request of ours (a `method` and an `id`) carries a stamp: a reply to a server's request
+        // has an `id` from the server's numbering, which may equal one of ours (#2526).
         let stamp = msg
             .get("id")
+            .filter(|_| msg.get("method").is_some())
             .and_then(Value::as_i64)
             .filter(|id| self.stamped.remove(id));
         let sent = match stamp {

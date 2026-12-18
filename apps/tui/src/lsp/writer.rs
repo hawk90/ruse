@@ -243,6 +243,9 @@ struct Outgoing {
     arrived: Option<Arc<AtomicU64>>,
     /// `(request id, count)` for each stamped request written since [`Writer::take_stamps`] last ran.
     stamps: Mutex<Vec<(i64, u64)>>,
+    /// Set after a stamp is pushed, before its request is written: [`Writer::take_stamps`] takes the
+    /// lock only when it is set (it runs once per message the client takes).
+    stamped: AtomicBool,
 }
 
 impl Outgoing {
@@ -331,6 +334,9 @@ impl Writer {
 
     /// The stamps of the requests written since the last call, `(id, count)`, in write order.
     pub(in crate::lsp) fn take_stamps(&self) -> Vec<(i64, u64)> {
+        if !self.out.stamped.swap(false, Ordering::AcqRel) {
+            return Vec::new();
+        }
         std::mem::take(
             &mut *self
                 .out
@@ -563,6 +569,7 @@ fn drain(out: &Outgoing, lane: &Pump, w: &mut impl Write) {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push((id, at));
+            out.stamped.store(true, Ordering::Release);
         }
         if w.write_all(&frame).and_then(|()| w.flush()).is_err() {
             out.lock().break_off();
