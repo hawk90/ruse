@@ -820,6 +820,42 @@ fn an_interrupted_filter_keeps_output_its_reader_never_got_to() {
     assert_eq!(out.raw, b"a\nb\n");
 }
 
+/// #2507: an interrupted filter keeps the output its reader thread already handed over that the wait
+/// loop had not received yet. The loop is held off the channel (a seam) from the start, and the interrupt
+/// can come only once the reader said it handed a chunk over, so at least one chunk is still in the
+/// channel when the interrupt takes the output.
+#[test]
+fn an_interrupted_filter_keeps_output_its_reader_handed_over() {
+    let dir = Scratch::new("2507h");
+    let ready = dir.path("ready");
+    let cmd = format!(
+        "printf 'a\\nb\\n'; {NAP} & : > '{}'; wait; echo c",
+        ready.display()
+    );
+    let (sent, chunk_sent) = std::sync::mpsc::channel::<()>();
+    CHUNK_SENT.with(|c| *c.borrow_mut() = Some(sent));
+    let mut first = true;
+    HOLD_CHUNKS.with(|h| {
+        *h.borrow_mut() = Some(Box::new(move || {
+            if first {
+                first = false;
+                assert!(
+                    chunk_sent.recv_timeout(HANG_GUARD).is_ok(),
+                    "the reader never handed a chunk over"
+                );
+            } else {
+                // The loop no longer waits in the channel: pace it while it polls for the interrupt.
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            true
+        }));
+    });
+    let (out, _) = interrupted_taken(&[&ready], || filter(&SH, &cmd, b"one\n"));
+    let out = out.expect("partial output");
+    assert!(out.interrupted, "{out:?}");
+    assert_eq!(out.raw, b"a\nb\n", "a chunk left in the channel was lost");
+}
+
 /// A stop whose `SIGTERM` grace no load outlasts: a group member that ignores `SIGTERM` lives until the
 /// test is done with it.
 static LONG_STOP: &crate::reap::Escalation = &[
@@ -835,9 +871,12 @@ static LONG_STOP: &crate::reap::Escalation = &[
 
 /// #2507: an interrupted filter keeps what the command wrote before it was stopped and nothing a group
 /// member that survives the stop (one that ignores `SIGTERM`) writes after it, as nvim keeps `a b` and not
-/// the `late` of `printf 'a\nb\n'; (trap '' TERM; sleep 1; echo late) &` (probed on v0.13.0). The member
-/// writes only once the interrupt has taken the output (the seam's event) and says when it has; the stop's
-/// grace is lifted so it cannot be killed first.
+/// the `late` of `printf 'a\\nb\\n'; (trap '' TERM; sleep 1; echo late) &` (probed on v0.13.0). The member
+/// writes `late` at the `COUNTED` seam: inside the take, after it counted what the pipe holds and before it
+/// reads that, and says when it has; the stop's grace is lifted so it cannot be killed first. So any read
+/// past the count fails here: to `EAGAIN`, or to EOF, bounded or not. A take replaced outright by some
+/// other drain never runs the seam, so `late` is never written and the test fails on that instead; what
+/// it does not check is how such a drain would treat output written later, without the seam.
 #[test]
 fn an_interrupted_filter_keeps_nothing_written_after_the_stop() {
     let dir = Scratch::new("2507l");
@@ -856,7 +895,7 @@ fn an_interrupted_filter_keeps_nothing_written_after_the_stop() {
         wrote.display()
     );
     let (go_at, wrote_at) = (go.clone(), wrote.clone());
-    TAKEN.with(|t| {
+    COUNTED.with(|t| {
         *t.borrow_mut() = Some(Box::new(move || {
             std::fs::write(&go_at, b"").expect("the go marker");
             await_file(&wrote_at);
@@ -865,7 +904,7 @@ fn an_interrupted_filter_keeps_nothing_written_after_the_stop() {
     STOP_ESCALATION.with(|e| e.set(Some(LONG_STOP)));
     let (out, _) = interrupted_taken(&[&trapped, &ready], || filter(&SH, &cmd, b"one\n"));
     STOP_ESCALATION.with(|e| e.set(None));
-    TAKEN.with(|t| t.borrow_mut().take());
+    COUNTED.with(|t| t.borrow_mut().take());
     let out = out.expect("partial output");
     assert!(wrote.exists(), "the member never wrote after the stop");
     assert!(out.interrupted, "{out:?}");

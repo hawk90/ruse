@@ -18,11 +18,11 @@
 //! that outlives the shell (one that ignores `SIGTERM`) is SIGKILLed when the grace runs out, without the
 //! cancel waiting for it ([`crate::reap::end_group`], #1787). A cancelled filter or `:r !` read keeps what
 //! the command wrote before it was stopped, as nvim's `do_filter` does (#1747): through a pipe, exactly the
-//! bytes in it once the shell is gone, taken at once, whatever the reader thread has got to, and nothing a
-//! surviving group member writes after that (#2507); under `'shelltemp'`, the output file as it is then. A
-//! filter's lines are
-//! replaced by that partial output (removed when there was none), one undo step brings them back, and the
-//! interrupt is taken, as `do_filter` resets `got_int`, so a macro or `:g` running the filter goes on.
+//! bytes in it once the shell is gone (plus one reap poll of at most 2 ms), taken at once, whatever the
+//! reader thread has got to, and nothing a surviving group member writes after that (#2507), as nvim: what
+//! such a member writes before the shell exits (up to the 2 s grace if the shell traps `SIGTERM`) is
+//! kept; under `'shelltemp'`, the output file as it is then. A filter's lines are replaced by that
+//! partial output (removed when there was none), one undo step brings them back, and the interrupt is taken, as `do_filter` resets `got_int`, so a macro or `:g` running the filter goes on.
 //! `:!` and `:w !` return [`ShellError::Interrupted`] and leave the interrupt raised. The captured
 //! output is bounded too: past [`MAX_OUTPUT`] the command is killed and its output kept up to the cap,
 //! reported as truncated; a filter, whose output replaces lines, refuses a truncated result instead.
@@ -692,6 +692,8 @@ fn run(
     let (tx, rx) = mpsc::channel::<std::io::Result<Vec<u8>>>();
     #[cfg(test)]
     let gate = READER_GATE.with(std::cell::RefCell::take);
+    #[cfg(test)]
+    let sent_to_test = CHUNK_SENT.with(std::cell::RefCell::take);
     std::thread::spawn(move || {
         #[cfg(test)]
         if let Some(gate) = gate {
@@ -730,12 +732,27 @@ fn run(
             if sent.is_err() {
                 return;
             }
+            #[cfg(test)]
+            if let Some(to_test) = &sent_to_test {
+                let _ = to_test.send(());
+            }
         }
     });
     let mut out = Vec::new();
     let mut truncated = false;
+    #[cfg(test)]
+    let mut hold = HOLD_CHUNKS.with(std::cell::RefCell::take);
     loop {
-        match rx.recv_timeout(ruse_core::interrupt::POLL_INTERVAL) {
+        #[cfg(test)]
+        let held = hold.as_mut().is_some_and(|hold| hold());
+        #[cfg(not(test))]
+        let held = false;
+        let got = if held {
+            Err(RecvTimeoutError::Timeout)
+        } else {
+            rx.recv_timeout(ruse_core::interrupt::POLL_INTERVAL)
+        };
+        match got {
             Ok(Ok(chunk)) => {
                 let room = limit - out.len();
                 if chunk.len() > room {
@@ -761,10 +778,6 @@ fn run(
             // The shell is gone; keep what it wrote before it was stopped (#1747), all of it and no more
             // (#2507), without waiting on the reader thread or on a group member still holding the pipe.
             truncated = take_rest(&output, &rx, &mut out, limit);
-            #[cfg(test)]
-            if let Some(taken) = TAKEN.with(std::cell::RefCell::take) {
-                taken();
-            }
             drop(wake_tx);
             return Ok(interrupted(out, truncated));
         }
@@ -819,13 +832,21 @@ thread_local! {
     /// the reader back (a stand-in for a starved thread) until an event.
     static READER_GATE: std::cell::RefCell<Option<Box<dyn FnOnce() + Send>>> =
         const { std::cell::RefCell::new(None) };
-    /// Run on this thread once an interrupted [`run`] has taken its output ([`take_rest`]): a test seam
-    /// (#2507), so a test can have the command write more only after that, as an event.
-    static TAKEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+    /// Run on this thread by an interrupted [`run`]'s [`take_rest`] once it has counted what the pipe holds
+    /// and before it reads that: a test seam (#2507), so a test can have the command write more right
+    /// then, as an event, and see that it is not kept.
+    static COUNTED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Told by the next [`run`]'s reader thread each time it has handed a chunk over: a test seam (#2507).
+    static CHUNK_SENT: std::cell::RefCell<Option<std::sync::mpsc::Sender<()>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Asked by the next [`run`]'s wait loop before each receive; `true` skips it, leaving what the reader
+    /// handed over in the channel: a test seam (#2507), so an interrupt finds chunks still there.
+    static HOLD_CHUNKS: std::cell::RefCell<Option<Box<dyn FnMut() -> bool>>> =
         const { std::cell::RefCell::new(None) };
     /// The escalation [`stop`] ends a command with on this thread, in place of [`crate::reap::SHELL`]: a
     /// test seam (#2507), so a group member that ignores `SIGTERM` outlives any load until the test is done.
-    pub(super) static STOP_ESCALATION: std::cell::Cell<Option<&'static crate::reap::Escalation>> =
+    static STOP_ESCALATION: std::cell::Cell<Option<&'static crate::reap::Escalation>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -893,8 +914,10 @@ fn keep(out: &mut Vec<u8>, chunk: &[u8], limit: usize) -> bool {
 /// gone (#2507): stop the reader thread at a read boundary, add what it already handed over, then read
 /// exactly the bytes the pipe holds now, without waiting. That is every byte the command wrote before it
 /// was stopped, however far behind the reader thread was, and nothing that a group member still running
-/// (one that ignores `SIGTERM`) writes after this: it is not waited for, neither by a quiet window nor
-/// until EOF. Whether the output was cut at `limit`.
+/// (one that ignores `SIGTERM`) writes after the count: it is not waited for, neither by a quiet window
+/// nor until EOF. What such a member writes before the shell's exit (plus one reap poll of at most 2 ms;
+/// up to the 2 s grace when the shell traps `SIGTERM`) is kept, as in nvim. Whether the output was cut at
+/// `limit`.
 #[cfg(unix)]
 fn take_rest(
     output: &Output,
@@ -918,6 +941,10 @@ fn take_rest(
     }
     let fd = output.pipe.as_raw_fd();
     let mut left = pending(fd).unwrap_or(0);
+    #[cfg(test)]
+    if let Some(counted) = COUNTED.with(std::cell::RefCell::take) {
+        counted();
+    }
     let mut buf = vec![0u8; 64 * 1024];
     while left > 0 {
         let want = left.min(buf.len());

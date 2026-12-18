@@ -442,7 +442,9 @@ pub enum CancelReason { Superseded, DeadlineMissed, Shutdown, BudgetRevoked, Deg
    the filter goes on (#1747). Through a pipe, that output is exactly what the pipe holds once the shell
    is gone, taken at once by the interrupt itself (`FIONREAD`, under the lock the reader thread reads
    behind), so a starved reader thread loses nothing and a group member that ignores `SIGTERM` adds
-   nothing it writes later, as in nvim v0.13.0 (#2507); under `'shelltemp'` it is the output file as it is
+   nothing it writes after that, as in nvim v0.13.0 (#2507). Like nvim, what such a member writes until
+   the shell's exit (plus one reap poll of at most 2 ms; up to the 2 s grace when the shell traps
+   `SIGTERM`) is kept; under `'shelltemp'` it is the output file as it is
    then. Neither a quiet window nor the pipe's EOF is waited for. **Deliberate improvement over nvim (#1787):** nvim stops at the shell, so a
    process in its group that ignores `SIGTERM` (`trap '' TERM`, a daemon-like helper) outlives the cancel
    (`children_kill_cb` skips a job that has exited). ruse watches the shell's exit with `waitid(WNOWAIT)`
