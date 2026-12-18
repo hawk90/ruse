@@ -459,6 +459,13 @@ impl LspClient {
         std::mem::take(&mut self.removed)
     }
 
+    /// Whether request `id` is held until `initialize` is answered (#2366): not written yet.
+    pub(crate) fn holds(&self, id: i64) -> bool {
+        self.pending
+            .iter()
+            .any(|h| matches!(h, Held::Request(held, _) if *held == id))
+    }
+
     /// Whether the writer thread has taken every queued item (a test waits for it rather than racing it).
     #[cfg(test)]
     pub(crate) fn writer_idle(&self) -> bool {

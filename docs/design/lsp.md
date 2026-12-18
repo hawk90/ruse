@@ -513,7 +513,8 @@ out leaves the held queue unsent. Each pass, before its ingest, `LspCoordinator:
 requests: each is cancelled as above (`$/cancelRequest` if it went, reason `deadline`). A server whose
 ingest lane still holds messages, which may hold the reply, keeps its due requests until the lane empties,
 or until `LANE_GRACE` (5 s) past the deadline, so a flood that never lets the lane empty cannot hold a
-timeout off for ever. A command's edit window (#2249) closes by the same rule (one helper decides both), so
+timeout off for ever. A request still held was never written, so nothing queued can answer it: it expires
+at its deadline whatever the lane holds, and is never written when the `initialize` reply is read (#2526). A command's edit window (#2249) closes by the same rule (one helper decides both), so
 it closes in the pass that tells the user the command timed out: a `workspace/applyEdit` still queued then
 is declined, as the message says. The user is shown `{label} timed out: no reply from <server> in <n> s`, a warning
 with code `lsp.request_timeout`, for the newest due request of a server, once: a server shown as hung shows
@@ -1276,7 +1277,7 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   the due ones (`LspCoordinator::expire`, `sync_poll.rs`), cancels their tasks (`sched.task.cancelled`,
   reason `deadline`), closes their windows, and shows `command timed out: no reply from <server> in 120 s;
   a later edit from it is declined` as an error with code `lsp.request_timeout` (D-082, RFC-0041). The
-  deadline applies only to a command never replied to. A command of a server whose
+  deadline applies only to a command never replied to. A command written to a server whose
   ingest lane still holds messages is not retired: its reply or edit may be queued there, arrived in time
   but unread (the shared ingest budget, a blocked or stopped loop); it expires in the first pass that finds
   the lane empty. An applyEdit taken in after that is unsolicited and declined; a late reply finds no
