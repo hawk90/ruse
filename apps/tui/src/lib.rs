@@ -156,6 +156,8 @@ pub(crate) fn thread_cpu() -> std::time::Duration {
 mod hygiene;
 #[cfg(test)]
 pub(crate) use hygiene::{TestDir, UNTIL_ORPHANED};
+#[cfg(all(test, unix))]
+mod hygiene_tests;
 
 /// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920), with the reject
 /// budget scaled alike so a filtering test does not abort a long run.
