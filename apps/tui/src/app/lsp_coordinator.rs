@@ -40,6 +40,7 @@ mod navigation;
 mod requests;
 mod resource_ops;
 mod solicit;
+mod stopping;
 mod supervisor;
 mod sync_poll;
 mod trust;
@@ -171,6 +172,11 @@ pub(crate) struct LspCoordinator {
     /// One client per server (keyed by server command); the buffers opened into them; the normalized
     /// diagnostics.
     lsp: HashMap<String, LspClient>,
+    /// The servers being stopped inside the session (RFC-0050): each record's kinds are held, not started,
+    /// until it is done, and their lanes stay open until then.
+    stopping: Vec<stopping::StopRecord>,
+    /// A record ended outside a pass start: the next pass is asked for at once (`wake_ms`), and clears it.
+    released: bool,
     /// The documents opened to a server, with the text each server holds (RFC-0044).
     lsp_docs: HashMap<DocumentId, doc_sync::LspDoc>,
     /// `RUSE_LSP_SYNC=full`, read at startup: every `didChange` carries the whole text (RFC-0044).
@@ -308,6 +314,8 @@ impl LspCoordinator {
             env_notice_shown: false,
             env_reports: std::collections::BTreeMap::new(),
             lsp: HashMap::new(),
+            stopping: Vec::new(),
+            released: false,
             lsp_docs: HashMap::new(),
             sync_full: doc_sync::kill_switch_from_env(),
             moved_budget: doc_sync::MOVED_RANGED_BUDGET,
@@ -503,7 +511,10 @@ impl LspCoordinator {
     /// Per server, the frame bytes queued in its ingest lane and the bytes queued for its writer
     /// (`:checkhealth`).
     pub(crate) fn queued(&self, server: &str) -> Option<(usize, usize)> {
-        self.lsp.get(server).map(LspClient::queued)
+        self.lsp
+            .get(server)
+            .map(LspClient::queued)
+            .or_else(|| self.stopping_queued(server))
     }
 
     /// `:checkhealth`'s folder rows (RFC-0045): per started server with a folder list, its folders,
@@ -547,11 +558,12 @@ impl LspCoordinator {
 
 impl LspCoordinator {
     /// The editor quits (#1016): every running server is stopped together, so quitting with N servers
-    /// costs one shutdown grace, not N. The terminal session calls this after it restored the terminal
-    /// (`event_loop::teardown`, #2421); the `Drop` below stops what is left on any other path (a panic's
-    /// unwind, whose hook restored the terminal first, a headless session).
+    /// costs one shutdown grace, not N, and every stop still in flight inside the session is finished
+    /// with them (RFC-0050), each on its own deadlines. The terminal session calls this after it restored
+    /// the terminal (`event_loop::teardown`, #2421); the `Drop` below stops what is left on any other path
+    /// (a panic's unwind, whose hook restored the terminal first, a headless session).
     pub(crate) fn stop_servers(&mut self) {
-        lsp::client::stop_all(self.lsp.drain().map(|(_, c)| c));
+        self.finish_stops();
     }
 }
 
@@ -3848,8 +3860,9 @@ mod tests {
             "{:?}",
             c.wake_ms(seen)
         );
+        // With no key typed, the passes its stop's timers and its reaper job wake end it (RFC-0050).
         run_without_keys(&mut c, &mut ws, &mut sched, &mut status, |c, sched| {
-            c.pending.is_empty() && sched.lanes().is_empty()
+            c.pending.is_empty() && sched.lanes().is_empty() && c.stopping.is_empty()
         });
         assert_eq!(c.tasks().running().count(), 0);
         assert_eq!(c.tasks().ended(), (0, 1));
@@ -4000,6 +4013,7 @@ mod tests {
         // `:untrust`: the server is shut down and reaped, its lanes and its request go.
         assert_eq!(c.revoke_trust(&mut sched), 1);
         assert!(c.lsp.is_empty() && c.supervised.is_empty() && c.lsp_docs.is_empty());
+        c.settle_stops(&mut sched);
         assert!(!crate::lsp::process::is_live(pid), "the server was ended");
         assert!(crate::reap::peek(pid).is_err(), "the server was reaped");
         assert!(sched.lanes().is_empty(), "its lanes closed");

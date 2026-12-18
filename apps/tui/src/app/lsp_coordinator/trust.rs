@@ -61,11 +61,12 @@ impl LspCoordinator {
     /// `:untrust` — take back the session's trust (#2005): no language server starts from now on, and
     /// every running one is shut down, as each was started for the working directory whose trust went (a
     /// server runs workspace code on its own, so refusing its requests alone would not stop it). Its lanes
-    /// on `sched` close, its requests in flight are dropped (their tasks cancelled), and what the
+    /// on `sched` close once its stop is done (RFC-0050), its requests in flight are dropped (their tasks cancelled), and what the
     /// coordinator holds for it goes: the documents opened to it, its diagnostics, the completion pum, the
     /// code actions, the replies not yet applied (goto, format, rename, references), the windows of its
     /// commands, its stashed server edits, its `:checkhealth` environment report and its supervised state
-    /// (RFC-0046 R10). `:trust` starts the servers again, afresh. How many servers were stopped.
+    /// (RFC-0046 R10). `:trust` starts the servers again, afresh, each once its old one is gone. How many
+    /// servers are being stopped.
     pub(crate) fn revoke_trust(&mut self, sched: &mut crate::sched::Scheduler) -> usize {
         self.trusted = false;
         self.trust_notice_shown = false;
@@ -86,15 +87,18 @@ impl LspCoordinator {
         self.pending_refs = None;
         self.hover_panel = None;
         self.close_completion();
-        let keys: Vec<String> = self.lsp.keys().cloned().collect();
-        // Stopped together (`shutdown`, its reply, `exit`, the end of each process group, #1016) before
-        // their lanes close: a closed lane's writer thread drops what is still queued (#2361).
-        lsp::client::stop_all(self.lsp.drain().map(|(_, c)| c));
-        for key in &keys {
+        // Cut off in this pass and stopped together in one record (`shutdown`, its reply, `exit`, the
+        // end of each process group, #1016), without blocking the loop (RFC-0050): nothing but `shutdown`
+        // and `exit` is written to them again, and nothing they send is applied or shown (their lanes
+        // are routed to the record, which closes them once the stop is done, #2361). The reaper ends
+        // each process on its own clock, whatever the loop does next.
+        let clients: Vec<(String, lsp::LspClient)> = self.lsp.drain().collect();
+        let stopping = clients.len();
+        for (key, _) in &clients {
             self.tasks.cancel_server(key);
-            sched.close_lsp(key);
             self.env_reports.remove(key);
         }
+        self.begin_stop(clients, sched);
         // A kind the user disabled stays disabled (#2395); every other state goes.
         self.supervised
             .retain(|_, s| s.state == super::supervisor::ServerState::Disabled);
@@ -103,7 +107,7 @@ impl LspCoordinator {
             s.folders = None;
         }
         self.spawn_failure_shown.clear();
-        keys.len()
+        stopping
     }
 
     /// Why an LSP command on the focused buffer cannot run, and whether the reason is the trust gate

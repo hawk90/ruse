@@ -49,6 +49,8 @@ fn lsp_stop_stops_the_server_until_a_load() {
         assert_eq!(shown.text(), "");
     });
     assert!(r.c.lsp.is_empty() && r.c.pending.is_empty());
+    // RFC-0050: the stop runs on; its lanes close once it is done.
+    r.c.settle_stops(&mut r.sched);
     assert!(r.sched.lanes().is_empty());
     assert!(crate::reap::peek(pid).is_err(), "ended and reaped");
     assert!(crate::log::tests::line(&lines, "lsp.request_failed").contains("lsp.hover"));
@@ -104,6 +106,7 @@ fn lsp_stop_of_two_hung_servers_shares_one_grace() {
         "the stop took {took:?}"
     );
     assert!(r.c.lsp.is_empty());
+    r.c.settle_stops(&mut r.sched);
     assert!(r.sched.lanes().is_empty(), "both kinds' lanes closed");
     for key in [RA, "gopls"] {
         assert_eq!(r.c.supervised[key].state, ServerState::Stopped, "{key}");
@@ -138,6 +141,7 @@ fn lsp_disable_keeps_the_server_off_until_enable() {
     let (mut r, a) = running("lsp-disable");
     assert_eq!(run(&mut r, LspSub::Disable, &[]).text(), "");
     assert!(r.c.lsp.is_empty());
+    r.c.settle_stops(&mut r.sched);
     assert_eq!(r.c.supervised[RA].state, ServerState::Disabled);
     r.reload(a);
     r.pass();
@@ -239,6 +243,8 @@ fn lsp_untrusted_gives_nvims_no_client_errors() {
     let (mut r, _) = running("lsp-untrusted");
     r.c.revoke_trust(&mut r.sched);
     assert!(r.c.lsp.is_empty());
+    // Once its stop is done: a second stop during it would hurry it (RFC-0050 Q3).
+    r.c.settle_stops(&mut r.sched);
     let shown = run(&mut r, LspSub::Stop, &[]);
     assert_eq!(shown.text(), NO_CLIENT_HERE);
     assert_eq!(shown.code(), Some(crate::codes::E5805));

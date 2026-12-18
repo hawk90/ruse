@@ -110,6 +110,8 @@ impl LspCoordinator {
         now: Instant,
         sched: &mut Scheduler,
     ) {
+        // Q3 (RFC-0050): a kind already being stopped is hurried; the restart waits for its end.
+        self.hurry_stops(keys, now);
         self.retire_together(keys, "language server restarted", sched);
         for key in keys {
             self.spawn_failure_shown.remove(key);
@@ -253,6 +255,8 @@ impl LspCoordinator {
     /// `Disabled`), any restart deadline cancelled. Their requests fail quietly; their documents and
     /// folders are kept for their next start.
     fn stop_kinds(&mut self, keys: &[String], state: ServerState, sched: &mut Scheduler) {
+        // Q3 (RFC-0050): a second stop of a kind being stopped skips the rest of its shutdown grace.
+        self.hurry_stops(keys, Instant::now());
         self.retire_together(keys, "language server stopped", sched);
         for key in keys {
             let s = self
@@ -265,27 +269,24 @@ impl LspCoordinator {
     }
 
     /// Retire the live clients of `keys` as `retire_client` does, their requests failing quietly with
-    /// `reason`, but stop them together (`shutdown` to each, one shared grace for the replies, then `exit`
-    /// and the end of each group: `lsp::client::stop_all`, #1016), so N hung servers cost one grace, not
-    /// N, on the loop's thread; and only then close their lanes (#2361).
+    /// `reason`, but stop them together in one record (`shutdown` to each, one shared grace for the
+    /// replies, then `exit` and the end of each group, #1016), so N hung servers cost one grace, not N, and
+    /// none of it on the loop's thread (RFC-0050): the record closes their lanes once it is done (#2361).
     fn retire_together(&mut self, keys: &[String], reason: &str, sched: &mut Scheduler) {
-        let mut stopped = Vec::new();
         let mut clients = Vec::new();
         for key in keys {
             if let (_, Some(client)) = self.detach_client(key, reason, false) {
-                stopped.push(key);
-                clients.push(client);
+                clients.push((key.clone(), client));
             }
         }
-        lsp::client::stop_all(clients);
-        for key in stopped {
-            sched.close_lsp(key);
-        }
+        self.begin_stop(clients, sched);
     }
 
-    /// Kind `key` has a server to stop: a live client, or a restart pending after a crash.
+    /// Kind `key` has a server to stop: a live client, one still being stopped (RFC-0050 Q3: a second stop
+    /// hurries it), or a restart pending after a crash.
     fn running(&self, key: &str) -> bool {
         self.lsp.contains_key(key)
+            || self.held(key)
             || self
                 .supervised
                 .get(key)

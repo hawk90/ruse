@@ -140,15 +140,20 @@ impl Supervised {
         }
     }
 
-    /// Whether a restart is due at `now`.
-    pub(super) fn due(&self, now: Instant) -> bool {
-        matches!(self.state, ServerState::Recovering { due: Some(d), .. } if d <= now)
+    /// Whether a restart is due at `now`. Never while the kind is `held`, its old server still being
+    /// stopped (RFC-0050, D-087: one live process per kind): the deadline is kept, not spent, so the
+    /// restart runs in the pass that sees the stop end.
+    pub(super) fn due(&self, now: Instant, held: bool) -> bool {
+        !held && matches!(self.state, ServerState::Recovering { due: Some(d), .. } if d <= now)
     }
 
-    /// How long until the restart is due (zero once it is), for the loop's timer.
-    pub(super) fn wake(&self, now: Instant) -> Option<Duration> {
+    /// How long until the restart is due (zero once it is), for the loop's timer; none while the kind is
+    /// `held` (its stop's own deadlines and its reaper job wake the loop, so a held restart never spins it).
+    pub(super) fn wake(&self, now: Instant, held: bool) -> Option<Duration> {
         match self.state {
-            ServerState::Recovering { due: Some(d), .. } => Some(d.saturating_duration_since(now)),
+            ServerState::Recovering { due: Some(d), .. } if !held => {
+                Some(d.saturating_duration_since(now))
+            }
             _ => None,
         }
     }
@@ -261,7 +266,10 @@ impl LspCoordinator {
     /// How long until the next restart is due, for `wake_ms` (zero once one is: the next pass runs at
     /// once, R3).
     pub(super) fn restart_wake(&self, now: Instant) -> Option<Duration> {
-        self.supervised.values().filter_map(|s| s.wake(now)).min()
+        self.supervised
+            .iter()
+            .filter_map(|(k, s)| s.wake(now, self.held(k)))
+            .min()
     }
 
     /// Document `id` was wiped: it is no longer reopened to any kind.
@@ -352,10 +360,9 @@ impl LspCoordinator {
     ) -> Option<Msg> {
         let (failed, client) = self.detach_client(key, reason, show);
         if let Some(client) = client {
-            // Stopped before its lanes close: a closed lane's writer thread drops what is still queued,
-            // and a live client (`:lsp restart`) is still owed `shutdown`/`exit` (#2361).
-            drop(client);
-            sched.close_lsp(key);
+            // Stopped without blocking the loop (RFC-0050): its record closes its lanes once the stop is
+            // done, as a closed lane's writer thread drops what is still queued (#2361).
+            self.begin_stop(vec![(key.to_string(), client)], sched);
         }
         failed
     }
@@ -519,7 +526,7 @@ impl LspCoordinator {
         let mut due: Vec<String> = self
             .supervised
             .iter()
-            .filter(|(_, s)| s.due(now))
+            .filter(|(k, s)| s.due(now, self.held(k)))
             .map(|(k, _)| k.clone())
             .collect();
         due.sort_unstable();
@@ -713,6 +720,12 @@ impl LspCoordinator {
                         true,
                     ),
                 };
+                // RFC-0050: its old server is still being stopped; what follows waits for that.
+                let detail = if self.held(key) {
+                    format!("stopping; then {detail}")
+                } else {
+                    detail
+                };
                 crate::health::LspServer {
                     server: key.clone(),
                     detail,
@@ -720,6 +733,16 @@ impl LspCoordinator {
                 }
             })
             .collect();
+        // A kind being stopped with no state left (`:untrust` cleared it).
+        for key in self.stopping_kinds() {
+            if !self.supervised.contains_key(&key) {
+                rows.push(crate::health::LspServer {
+                    server: key,
+                    detail: "stopping".to_string(),
+                    warn: false,
+                });
+            }
+        }
         rows.sort_by(|a, b| a.server.cmp(&b.server));
         rows
     }
@@ -728,5 +751,7 @@ impl LspCoordinator {
 mod command;
 #[cfg(all(test, unix))]
 mod lifecycle_tests;
+#[cfg(all(test, unix))]
+mod stop_tests;
 #[cfg(test)]
 mod tests;

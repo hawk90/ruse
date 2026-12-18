@@ -84,8 +84,8 @@ impl Session {
         };
         let servers = match stopped {
             0 => String::new(),
-            1 => "; 1 language server stopped".to_string(),
-            n => format!("; {n} language servers stopped"),
+            1 => "; 1 language server stopping".to_string(),
+            n => format!("; {n} language servers stopping"),
         };
         let paths = self.config_paths.clone();
         let target = paths.as_ref().and_then(|p| {

@@ -1123,6 +1123,10 @@ pub(crate) const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 /// end-to-end test holds the quit's stop on its server's reply (#2421), free of how loaded the machine is.
 /// Not in a release build.
 fn shutdown_grace() -> Duration {
+    #[cfg(test)]
+    if let Some(grace) = SHUTDOWN_WAIT.with(std::cell::Cell::get) {
+        return grace;
+    }
     #[cfg(debug_assertions)]
     if let Some(ms) = std::env::var("RUSE_DEBUG_SHUTDOWN_GRACE_MS")
         .ok()
@@ -1133,10 +1137,63 @@ fn shutdown_grace() -> Duration {
     SHUTDOWN_GRACE
 }
 
-/// Stop `clients` together (#1016), blocking until they are gone: [`ServerStop`] driven on this thread, so
-/// N servers cost one of each grace, not N. Dropping a stopped client does nothing more.
-pub fn stop_all(clients: impl IntoIterator<Item = LspClient>) {
-    ServerStop::begin(clients, shutdown_grace(), Instant::now(), None).finish();
+/// Start stopping the `(kind, client)` pairs together at `now` with the shutdown grace (debug-raised by
+/// `RUSE_DEBUG_SHUTDOWN_GRACE_MS`): the loop's records (RFC-0050 slice 2), woken by `wake`, an unregistered
+/// `Scheduler::pump`; `None` for a blocking driver.
+pub(crate) fn begin_stop(
+    clients: impl IntoIterator<Item = (String, LspClient)>,
+    now: Instant,
+    wake: Option<Pump>,
+) -> ServerStop {
+    ServerStop::begin_for(clients, shutdown_grace(), now, wake)
+}
+
+/// Drive every stop in `stops` to its end on this thread together, sleeping between looks (the quit's
+/// blocking driver, after the terminal is restored, #2421): records begun at different times keep their own
+/// deadlines, so one already past its shutdown grace does not wait it again.
+pub(crate) fn finish_all<'a>(stops: impl IntoIterator<Item = &'a mut ServerStop>) {
+    let _driving = Driving::open();
+    let mut stops: Vec<&mut ServerStop> = stops.into_iter().collect();
+    loop {
+        let now = Instant::now();
+        stops.iter_mut().for_each(|s| s.step(now));
+        let Some(next) = stops.iter().filter_map(|s| s.next_deadline()).min() else {
+            return;
+        };
+        std::thread::sleep(
+            next.saturating_duration_since(Instant::now())
+                .min(DRIVE_POLL),
+        );
+    }
+}
+
+thread_local! {
+    /// How many blocking drivers are open on this thread ([`Driving`]).
+    static DRIVING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A blocking driver's scope (RFC-0050): while one is open on a thread, a client dropped there unstopped is
+/// expected ([`finish_all`], a [`ServerStop`]'s `Drop`); anywhere else, in a debug build, it is
+/// a stop the loop would block on, and `LspClient`'s `Drop` asserts against it.
+pub(crate) struct Driving(());
+
+impl Driving {
+    pub(crate) fn open() -> Driving {
+        DRIVING.with(|d| d.set(d.get() + 1));
+        Driving(())
+    }
+
+    /// Whether a blocking driver is open on this thread.
+    #[cfg(not(test))]
+    fn open_here() -> bool {
+        DRIVING.with(std::cell::Cell::get) > 0
+    }
+}
+
+impl Drop for Driving {
+    fn drop(&mut self) {
+        DRIVING.with(|d| d.set(d.get().saturating_sub(1)));
+    }
 }
 
 /// How often a blocking driver ([`ServerStop::finish`]) looks at its stop again.
@@ -1161,7 +1218,7 @@ const DRIVE_POLL: Duration = Duration::from_millis(2);
 /// [done](ServerStop::is_done) once every job ended and the reader threads were joined (or detached after
 /// [`READER_GRACE`]).
 ///
-/// `C` is how the stop holds its clients: owned (the loop's records, [`stop_all`]) or borrowed (a client's
+/// `C` is how the stop holds its clients: owned (the loop's records, the quit's [`finish_all`]) or borrowed (a client's
 /// own `Drop`). A stop dropped before it is done is finished on the spot, blocking and bounded.
 pub(crate) struct ServerStop<C: BorrowMut<LspClient> = LspClient> {
     stops: Vec<Stopping<C>>,
@@ -1198,6 +1255,9 @@ pub(crate) enum Phase {
 
 /// One client in a [`ServerStop`].
 struct Stopping<C> {
+    /// Its server kind (the coordinator's key, its lanes' `LaneKey::Lsp`); empty for a stop that is not the
+    /// loop's.
+    kind: String,
     client: C,
     /// Its `shutdown` request, while its reply is awaited.
     shutdown: Option<i64>,
@@ -1227,14 +1287,30 @@ impl<C: BorrowMut<LspClient>> ServerStop<C> {
         now: Instant,
         wake: Option<Pump>,
     ) -> ServerStop<C> {
+        ServerStop::begin_for(
+            clients.into_iter().map(|c| (String::new(), c)),
+            grace,
+            now,
+            wake,
+        )
+    }
+
+    /// [`ServerStop::begin`] for clients each of a server kind: the loop's records, whose lane traffic is
+    /// routed by kind ([`ServerStop::take_one`]).
+    pub(crate) fn begin_for(
+        clients: impl IntoIterator<Item = (String, C)>,
+        grace: Duration,
+        now: Instant,
+        wake: Option<Pump>,
+    ) -> ServerStop<C> {
         let flush = super::writer::FLUSH_GRACE;
         #[cfg(test)]
         let flush = FLUSH_WAIT.with(std::cell::Cell::get).unwrap_or(flush);
         let (watch, look) = schedule(now, grace, flush);
         let stops: Vec<Stopping<C>> = clients
             .into_iter()
-            .filter(|c| !c.borrow().stopped)
-            .map(|c| Stopping::ask(c, watch, wake.clone()))
+            .filter(|(_, c)| !c.borrow().stopped)
+            .map(|(kind, c)| Stopping::ask(kind, c, watch, wake.clone()))
             .collect();
         #[cfg(test)]
         if !stops.is_empty() {
@@ -1315,13 +1391,77 @@ impl<C: BorrowMut<LspClient>> ServerStop<C> {
         self.phase == Phase::Done
     }
 
+    /// The server kinds this stop holds (RFC-0050: each is held, not spawned, until the stop is done).
+    pub(crate) fn kinds(&self) -> impl Iterator<Item = &str> {
+        self.stops
+            .iter()
+            .map(|s| s.kind.as_str())
+            .filter(|k| !k.is_empty())
+    }
+
+    /// Whether this stop holds kind `kind`.
+    pub(crate) fn holds(&self, kind: &str) -> bool {
+        self.kinds().any(|k| k == kind)
+    }
+
+    /// One scheduler slice of kind `kind`'s ingest lane while its server stops: take one message and
+    /// handle it as the wait for `shutdown`'s reply does. The reply is noted; a `workspace/applyEdit` is
+    /// declined (`applied: false`); any other request is answered as [`LspClient::take_one`] answers it (a
+    /// null result, the folder list), so the server never waits on the editor; a notification and any
+    /// other reply are dropped. Nothing reaches the coordinator. `Dry` once the lane is empty or closed.
+    /// The caller steps the stop after it.
+    pub(crate) fn take_one(&mut self, kind: &str) -> crate::sched::Step {
+        use crate::sched::Step;
+        if self.phase == Phase::Done {
+            return Step::Dry;
+        }
+        let Some(s) = self.stops.iter_mut().find(|s| s.kind == kind) else {
+            return Step::Dry;
+        };
+        let shutdown = s.shutdown;
+        let c = s.client.borrow_mut();
+        let mut out = Polled::default();
+        if !c.take_one(&mut out) {
+            return Step::Dry;
+        }
+        if let Some(id) = shutdown {
+            if out.responses.iter().any(|(r, _)| *r == id)
+                || out.errors.iter().any(|(r, _)| *r == id)
+            {
+                s.shutdown = None;
+            }
+        }
+        for (edit, ..) in out.apply_edits {
+            c.respond(edit, super::protocol::apply_edit_result(Some(STOPPING)));
+        }
+        Step::Fed
+    }
+
+    /// The frame bytes queued in kind `kind`'s ingest lane and for its writer (`:checkhealth`), while it
+    /// stops.
+    pub(crate) fn queued(&self, kind: &str) -> Option<(usize, usize)> {
+        self.stops
+            .iter()
+            .find(|s| s.kind == kind)
+            .map(|s| s.client.borrow().queued())
+    }
+
+    /// Skip the rest of the shutdown grace (RFC-0050 Q3: a second stop or restart of a stopping kind):
+    /// `exit` is written now and each job's watch is cut, so the escalation follows at once. Past the
+    /// grace it does nothing: the processes are already on their schedule.
+    pub(crate) fn hurry(&mut self, now: Instant) {
+        if let Phase::Asking { .. } = self.phase {
+            self.write_exit(now);
+        }
+    }
+
     /// The phase (a test).
     #[cfg(test)]
     pub(crate) fn phase(&self) -> Phase {
         self.phase
     }
 
-    /// Drive the stop to its end on this thread, sleeping between looks (a blocking driver: [`stop_all`],
+    /// Drive the stop to its end on this thread, sleeping between looks (a blocking driver:
     /// a client's `Drop`, a stop dropped before it was done). Bounded by its graces and the jobs' schedule.
     pub(crate) fn finish(&mut self) {
         loop {
@@ -1389,6 +1529,7 @@ impl<C: BorrowMut<LspClient>> Drop for ServerStop<C> {
     /// depend on this: the reaper's jobs end them regardless.
     fn drop(&mut self) {
         if !self.is_done() {
+            let _driving = Driving::open();
             self.finish();
         }
     }
@@ -1413,7 +1554,7 @@ fn schedule(now: Instant, grace: Duration, flush: Duration) -> (Instant, Instant
 impl<C: BorrowMut<LspClient>> Stopping<C> {
     /// Start stopping `client`: note whether its end is the editor's to report, ask `shutdown`, mark it
     /// stopped, and hand its process to the reaper with a watch until `watch`.
-    fn ask(mut client: C, watch: Instant, wake: Option<Pump>) -> Stopping<C> {
+    fn ask(kind: String, mut client: C, watch: Instant, wake: Option<Pump>) -> Stopping<C> {
         #[cfg(not(unix))]
         let _ = (watch, wake); // the reaper's, which only Unix has
         let c = client.borrow_mut();
@@ -1423,6 +1564,7 @@ impl<C: BorrowMut<LspClient>> Stopping<C> {
         #[cfg(unix)]
         let job = crate::reap::end_server(server_pid(&c.child), watch, wake);
         Stopping {
+            kind,
             client,
             shutdown,
             report,
@@ -1518,6 +1660,16 @@ thread_local! {
     /// test seam (#2297), so a test can have the stop wait for the writer's flush (an event) before the
     /// exit grace starts, instead of racing the two.
     static FLUSH_WAIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+    /// A shutdown grace for the stops begun on this thread, in place of [`shutdown_grace`]'s: a test seam,
+    /// so a test holds a stop on its server's reply (an event), free of the machine's load (#2297).
+    static SHUTDOWN_WAIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// Give the stops begun on this thread the shutdown grace `grace` (`None`: the usual one): a test holds a
+/// stop on its server's reply, and the reaper's watch with it.
+#[cfg(test)]
+pub(crate) fn hold_shutdown(grace: Option<Duration>) {
+    SHUTDOWN_WAIT.with(|w| w.set(grace));
 }
 
 impl LspClient {
@@ -1566,6 +1718,14 @@ impl Drop for LspClient {
     /// thread (`shutdown`, its reply within [`SHUTDOWN_GRACE`], `exit`, the reaper's end of the group,
     /// then a bounded join of the reader thread).
     fn drop(&mut self) {
+        // RFC-0050: no stop inside the session blocks the loop. A client the session drops was stopped by
+        // a record or a blocking driver first; only an unwind, or a driver's own scope, drops one live.
+        #[cfg(not(test))]
+        debug_assert!(
+            self.stopped || Driving::open_here() || std::thread::panicking(),
+            "language server {} dropped unstopped outside a blocking driver: its stop would block the loop",
+            self.server
+        );
         if !self.stopped {
             ServerStop::begin([&mut *self], shutdown_grace(), Instant::now(), None).finish();
         }
