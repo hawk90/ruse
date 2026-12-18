@@ -410,7 +410,12 @@ def main():
             if tty_mark:
                 write_tty(tty_mark)
             if answer_shutdown_on:
+                # Exit once the editor is gone, as `hang` does: a test that fails before it creates the
+                # file must leave no server behind (its own process group escapes the test's cleanup).
+                parent = os.getppid()
                 while not os.path.exists(answer_shutdown_on):
+                    if os.getppid() != parent:
+                        sys.exit(0)
                     time.sleep(0.01)
             if not ignore_shutdown:
                 reply(stdout, rid, None)
