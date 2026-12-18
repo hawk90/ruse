@@ -153,9 +153,22 @@ pub(crate) struct TestDir(std::path::PathBuf);
 impl TestDir {
     /// A fresh `ruse-{tag}-{pid}-{n}` under the OS temp dir.
     pub(crate) fn new(tag: &str) -> TestDir {
+        Self::new_in(&std::env::temp_dir(), tag)
+    }
+
+    /// A fresh `/tmp/ruse-{tag}-{pid}-{n}`: for a path whose length is bounded, such as a UNIX socket's
+    /// (`sun_path`: 104 bytes on macOS, 108 on Linux), which a dir under TMPDIR, as long as the environment
+    /// makes it, can exceed (#2498). The pid and a per-process counter make the name unique across the
+    /// test threads of one process and across processes, so parallel tests never share it.
+    #[cfg(unix)]
+    pub(crate) fn short(tag: &str) -> TestDir {
+        Self::new_in(std::path::Path::new("/tmp"), tag)
+    }
+
+    fn new_in(base: &std::path::Path, tag: &str) -> TestDir {
         use std::sync::atomic::{AtomicU32, Ordering};
         static N: AtomicU32 = AtomicU32::new(0);
-        let d = std::env::temp_dir().join(format!(
+        let d = base.join(format!(
             "ruse-{tag}-{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
