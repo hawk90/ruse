@@ -111,6 +111,8 @@ fn an_ended_client_leaves_no_lane_request_window_or_process() {
     assert!(sched.lanes().is_empty(), "its lanes closed");
     assert!(c.pending.is_empty() && c.solicits.is_empty());
     assert_eq!(c.tasks().running().count(), 0);
+    // The group is ended by its stop record, which runs on after the pass (RFC-0050).
+    c.settle_stops(&mut sched);
     assert!(!crate::lsp::process::is_live(pid), "its group was ended");
     assert!(crate::reap::peek(pid).is_err(), "and reaped");
     let shown: Vec<&str> = status.history().last(None).collect();
@@ -731,6 +733,8 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     assert!(r.c.pending.is_empty() && r.c.solicits.is_empty());
     assert_eq!(r.c.tasks().running().count(), 0);
     assert!(r.c.diagnostics_for(a).is_empty(), "its diagnostics went");
+    // The process is ended by its stop record, which runs on after the pass (RFC-0050).
+    r.c.settle_stops(&mut r.sched);
     assert!(
         crate::reap::peek(old).is_err(),
         "the old process was reaped"
