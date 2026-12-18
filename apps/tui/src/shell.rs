@@ -22,7 +22,8 @@
 //! reader thread has got to, and nothing a surviving group member writes after that (#2507), as nvim: what
 //! such a member writes before the shell exits (up to the 2 s grace if the shell traps `SIGTERM`) is
 //! kept; under `'shelltemp'`, the output file as it is then. A filter's lines are replaced by that
-//! partial output (removed when there was none), one undo step brings them back, and the interrupt is taken, as `do_filter` resets `got_int`, so a macro or `:g` running the filter goes on.
+//! partial output (removed when there was none), one undo step brings them back, and the interrupt is
+//! taken, as `do_filter` resets `got_int`, so a macro or `:g` running the filter goes on.
 //! `:!` and `:w !` return [`ShellError::Interrupted`] and leave the interrupt raised. The captured
 //! output is bounded too: past [`MAX_OUTPUT`] the command is killed and its output kept up to the cap,
 //! reported as truncated; a filter, whose output replaces lines, refuses a truncated result instead.
@@ -713,6 +714,9 @@ fn run(
                 .taken
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // The lock, held by `take_rest` for the whole take, is what keeps the take exact; this flag only
+            // ends the thread early once the take is done (without it the next read would go to a channel
+            // nobody drains, and the thread would end at the wake).
             if *taken {
                 return; // the interrupt took the rest
             }
