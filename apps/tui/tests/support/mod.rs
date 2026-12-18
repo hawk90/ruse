@@ -822,7 +822,8 @@ impl Editor {
     /// The screen as one string: every row's whole 80 cells, in order. A line the terminal wrapped reads
     /// back whole, wherever its wrap fell: joining [`Editor::rows`] instead loses a blank that lands on a
     /// row's last cell, and where a wrap falls depends on the width of what precedes it, such as a path
-    /// under TMPDIR (#2498).
+    /// under TMPDIR (#2498). Narrow text only: a wide glyph pushed off a row's last column leaves a padding
+    /// cell there, which reads back as a blank.
     pub fn screen_joined(&self) -> String {
         full_rows(&self.output.lock().unwrap()).concat()
     }
