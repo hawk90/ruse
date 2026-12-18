@@ -167,9 +167,9 @@ fn fds_threads_and_children_return_to_baseline_probe() {
     crate::signals::reset_child_reaping();
     // Every pump thread that would run detached is kept from here on, to be joined before a count.
     crate::lsp::detached::keep_from_now();
-    // A warm-up round starts whatever the first one starts lazily (the log, the scheduler's state); its
-    // servers are reaped on this thread (`lsp::process::end_all`), but its detached writer threads may still
-    // be ending, so the baseline is taken once the counts hold still.
+    // A warm-up round starts whatever the first one starts lazily (the log, the scheduler's state, the
+    // reaper thread); its servers are reaped before the stop returns (`reap::end_server`), but its detached
+    // writer threads may still be ending, so the baseline is taken once the counts hold still.
     round(0, Ending::ManualRestart);
     let (fds, threads) = settled_counts();
 

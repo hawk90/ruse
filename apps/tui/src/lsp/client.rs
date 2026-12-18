@@ -3,6 +3,7 @@
 //! `initialize`→`initialized`→`didOpen` handshake, and surfaces `publishDiagnostics`. Notifications sent before
 //! the server is ready are queued and flushed on `initialized`.
 
+use std::borrow::BorrowMut;
 use std::io::BufReader;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -89,7 +90,7 @@ pub struct LspClient {
     removed: Vec<std::path::PathBuf>,
     /// The sync counters (`:checkhealth`).
     pub(crate) stats: SyncStats,
-    /// [`stop_all`] (or the drop) stopped the server: the drop has nothing left to do.
+    /// A [`ServerStop`] took the server (at its `begin`): the drop has nothing left to do.
     stopped: bool,
 }
 
@@ -1129,154 +1130,391 @@ fn shutdown_grace() -> Duration {
     SHUTDOWN_GRACE
 }
 
-/// Stop `clients` together (#1016): ask each `shutdown`, wait for the replies within one shared
-/// [`SHUTDOWN_GRACE`], then send each `exit` and end every server's group together (`process::end_all`),
-/// so N servers cost one of each grace, not N. Dropping a stopped client does nothing more.
+/// Stop `clients` together (#1016), blocking until they are gone: [`ServerStop`] driven on this thread, so
+/// N servers cost one of each grace, not N. Dropping a stopped client does nothing more.
 pub fn stop_all(clients: impl IntoIterator<Item = LspClient>) {
-    let mut clients: Vec<LspClient> = clients.into_iter().collect();
-    let mut each: Vec<&mut LspClient> = clients.iter_mut().collect();
-    stop(&mut each, shutdown_grace());
+    ServerStop::begin(clients, shutdown_grace(), Instant::now(), None).finish();
 }
 
-/// [`stop_all`] on borrowed clients, waiting up to `grace` for the `shutdown` replies. A client already
-/// stopped is skipped.
+/// How often a blocking driver ([`ServerStop::finish`]) looks at its stop again.
+const DRIVE_POLL: Duration = Duration::from_millis(2);
+
+/// The servers' stop in flight (RFC-0050, #2528), a state machine that never sleeps. Its protocol half runs
+/// in [`ServerStop::step`], on the caller's clock:
 ///
 /// - `shutdown` goes only to a server that answered `initialize` and has not ended (nvim's rule); one not
 ///   yet initialized is sent `exit` alone, which the protocol lets a server take before `initialize`.
-/// - `exit` follows the reply (a result or an error), the server's end, or the end of `grace`. nvim sends
-///   no `exit` after an error reply or its bound and goes straight to the force-stop; ruse sends it anyway,
-///   and the group's teardown bounds what follows.
+/// - `exit` follows the reply (a result or an error), the server's end, or the end of the shared grace.
+///   nvim sends no `exit` after an error reply or its bound and goes straight to the force-stop; ruse sends
+///   it anyway, and the process half bounds what follows.
 /// - The messages are only queued (#1930): a server that stopped reading cannot block this. Closing each
-///   queue closes the server's stdin once they are written (#1923), awaited up to `writer::FLUSH_GRACE`
-///   so the exit grace starts with `exit` in the pipe; a write still blocked then fails when the server is
-///   killed, which ends the writer thread.
-#[cfg_attr(
-    not(unix),
-    expect(
-        clippy::disallowed_methods,
-        reason = "INV-CHILD: non-Unix server teardown; moves onto ChildHandle (#2471)"
-    )
-)]
-fn stop(clients: &mut [&mut LspClient], grace: Duration) {
-    let mut stops: Vec<Stopping> = clients
-        .iter_mut()
-        .filter(|c| !c.stopped)
-        .map(|c| Stopping::ask(c))
-        .collect();
-    #[cfg(test)]
-    if !stops.is_empty() {
-        STOP_BATCHES.with(|b| b.borrow_mut().push(stops.len()));
-    }
-    await_shutdown(&mut stops, Instant::now() + grace);
-    for s in &mut stops {
-        s.client.send(&json!({"jsonrpc":"2.0","method":"exit"}));
-        s.client.writer.close();
-        s.client.stopped = true;
-    }
-    let flush = super::writer::FLUSH_GRACE;
-    #[cfg(test)]
-    let flush = FLUSH_WAIT.with(std::cell::Cell::get).unwrap_or(flush);
-    await_flush(&stops, Instant::now() + flush);
-    #[cfg(unix)]
-    super::process::end_all(
-        &stops
-            .iter()
-            .map(|s| server_pid(&s.client.child))
-            .collect::<Vec<_>>(),
-    );
-    #[cfg(not(unix))]
-    for s in &mut stops {
-        let _ = s.client.child.kill();
-        let _ = s.client.child.wait();
-    }
-    for s in &mut stops {
-        if s.report {
-            crate::log::lsp_stopped(&s.client.server);
-        }
-        // A reader blocked on a full ingest lane waits on the lane, not on the pipe, so ending the server
-        // does not end it: close the lane first, so its send fails and it returns (RFC-0038 B4).
-        s.client.rx.close();
-    }
-    join_readers(&mut stops);
+///   queue closes the server's stdin once they are written (#1923); the flush is awaited up to
+///   `writer::FLUSH_GRACE`.
+///
+/// Its process half is each server's `reap::end_server` job, handed to the reaper thread at
+/// [`ServerStop::begin`] with an absolute schedule: no blocking step of the caller can keep a server alive.
+/// The job's watch is cut when `exit` is written and again when the flush is over, so a free caller keeps
+/// the old timing (`SIGTERM` [`super::process::EXIT_GRACE`] after the flush). The stop is
+/// [done](ServerStop::is_done) once every job ended and the reader threads were joined (or detached after
+/// [`READER_GRACE`]).
+///
+/// `C` is how the stop holds its clients: owned (the loop's records, [`stop_all`]) or borrowed (a client's
+/// own `Drop`). A stop dropped before it is done is finished on the spot, blocking and bounded.
+pub(crate) struct ServerStop<C: BorrowMut<LspClient> = LspClient> {
+    stops: Vec<Stopping<C>>,
+    phase: Phase,
+    /// The flush wait (`writer::FLUSH_GRACE`, or a test's).
+    flush: Duration,
+    /// When `Ending` first looks without a wake: the end of the schedule the jobs were given, plus
+    /// [`READER_GRACE`].
+    look: Instant,
 }
 
-#[cfg(test)]
-thread_local! {
-    /// The size of each batch [`stop`] stopped on this thread, in order: a test seam (#1016).
-    pub(crate) static STOP_BATCHES: std::cell::RefCell<Vec<usize>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-    /// A longer flush wait for [`stop`] on this thread, in place of `writer::FLUSH_GRACE`: a test seam
-    /// (#2297), so a test can have the stop wait for the writer's flush (an event) before it ends the
-    /// group, instead of racing the two.
-    static FLUSH_WAIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+/// Where a [`ServerStop`] stands. Each phase but `Done` carries its deadline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// `shutdown` queued; the replies are awaited until the shared grace ends.
+    Asking {
+        until: Instant,
+    },
+    /// `exit` queued and each writer closed; the flush is awaited until then.
+    Flushing {
+        until: Instant,
+    },
+    /// The process half: left only once every job is done. `look` is a wake only, re-armed every
+    /// [`READER_GRACE`] while a job runs.
+    Ending {
+        look: Instant,
+    },
+    /// Every job is done: the reader threads are given until then to end.
+    Joining {
+        until: Instant,
+    },
+    Done,
 }
 
-/// One client being stopped by [`stop`].
-struct Stopping<'a> {
-    client: &'a mut LspClient,
+/// One client in a [`ServerStop`].
+struct Stopping<C> {
+    client: C,
     /// Its `shutdown` request, while its reply is awaited.
     shutdown: Option<i64>,
     /// The editor ends the server (it did not end on its own, and the coordinator did not log its end):
     /// logged as `lsp.stopped`.
     report: bool,
+    /// The reaper's job that ends its process.
+    #[cfg(unix)]
+    job: crate::reap::ServerJob,
+    /// The process was killed (off Unix, in `Ending`).
+    #[cfg(not(unix))]
+    killed: bool,
+    /// Its exit was seen (off Unix).
+    #[cfg(not(unix))]
+    gone: bool,
 }
 
-impl<'a> Stopping<'a> {
-    /// Start stopping `client`: note whether its end is the editor's to report, then ask `shutdown`.
-    fn ask(client: &'a mut LspClient) -> Stopping<'a> {
-        let report = !client.exited && !client.end_logged;
-        let shutdown = client.ask_shutdown();
+impl<C: BorrowMut<LspClient>> ServerStop<C> {
+    /// Start stopping `clients` (one already stopped is left out) at `now`: queue each `shutdown` (or
+    /// `exit` alone), mark each stopped, and hand each process to the reaper with a watch until
+    /// `now + grace + flush + process::EXIT_GRACE`. `wake` is the pump the jobs wake the loop through when
+    /// they end: an unregistered `Scheduler::pump`, which no lane's close can cancel; `None` for a blocking
+    /// driver, which looks at the jobs itself.
+    pub(crate) fn begin(
+        clients: impl IntoIterator<Item = C>,
+        grace: Duration,
+        now: Instant,
+        wake: Option<Pump>,
+    ) -> ServerStop<C> {
+        let flush = super::writer::FLUSH_GRACE;
+        #[cfg(test)]
+        let flush = FLUSH_WAIT.with(std::cell::Cell::get).unwrap_or(flush);
+        let (watch, look) = schedule(now, grace, flush);
+        let stops: Vec<Stopping<C>> = clients
+            .into_iter()
+            .filter(|c| !c.borrow().stopped)
+            .map(|c| Stopping::ask(c, watch, wake.clone()))
+            .collect();
+        #[cfg(test)]
+        if !stops.is_empty() {
+            STOP_BATCHES.with(|b| b.borrow_mut().push(stops.len()));
+        }
+        let phase = if stops.is_empty() {
+            Phase::Done
+        } else {
+            Phase::Asking { until: now + grace }
+        };
+        ServerStop {
+            stops,
+            phase,
+            flush,
+            look,
+        }
+    }
+
+    /// Move the stop on as far as it can go at `now`, without sleeping: a reply or the end of the grace
+    /// writes `exit`; a finished flush or its end hands over to the jobs; the jobs' end closes the lanes
+    /// and logs `lsp.stopped`; the readers' end (or [`READER_GRACE`]) makes it done.
+    pub(crate) fn step(&mut self, now: Instant) {
+        loop {
+            let before = self.phase;
+            match self.phase {
+                Phase::Asking { until } => {
+                    self.stops.iter_mut().for_each(|s| s.settle(now));
+                    if now >= until || self.stops.iter().all(|s| s.shutdown.is_none()) {
+                        self.write_exit(now);
+                    }
+                }
+                Phase::Flushing { until } => {
+                    let flushed = self
+                        .stops
+                        .iter()
+                        .all(|s| s.client.borrow().writer.finished());
+                    if flushed || now >= until {
+                        self.end_processes(now);
+                    }
+                }
+                Phase::Ending { look } => {
+                    if self.stops.iter_mut().all(|s| s.ended()) {
+                        self.close(now);
+                    } else if now >= look {
+                        self.phase = Phase::Ending {
+                            look: now + READER_GRACE,
+                        };
+                    }
+                }
+                Phase::Joining { until } => {
+                    let joined = self.stops.iter_mut().all(Stopping::join);
+                    if joined || now >= until {
+                        self.stops.iter_mut().for_each(Stopping::detach);
+                        self.phase = Phase::Done;
+                    }
+                }
+                Phase::Done => {}
+            }
+            if self.phase == before {
+                return;
+            }
+        }
+    }
+
+    /// When the stop next needs a look though nothing wakes the caller: the open phase's deadline.
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        match self.phase {
+            Phase::Asking { until } | Phase::Flushing { until } | Phase::Joining { until } => {
+                Some(until)
+            }
+            Phase::Ending { look } => Some(look),
+            Phase::Done => None,
+        }
+    }
+
+    /// Every server is gone and its reader joined or detached.
+    pub(crate) fn is_done(&self) -> bool {
+        self.phase == Phase::Done
+    }
+
+    /// The phase (a test).
+    #[cfg(test)]
+    pub(crate) fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// Drive the stop to its end on this thread, sleeping between looks (a blocking driver: [`stop_all`],
+    /// a client's `Drop`, a stop dropped before it was done). Bounded by its graces and the jobs' schedule.
+    pub(crate) fn finish(&mut self) {
+        loop {
+            self.step(Instant::now());
+            let Some(next) = self.next_deadline() else {
+                return;
+            };
+            // A reply, a flush, a job's end or a reader's end comes with no wake here: look every
+            // `DRIVE_POLL`, and at the deadline if it is sooner.
+            std::thread::sleep(
+                next.saturating_duration_since(Instant::now())
+                    .min(DRIVE_POLL),
+            );
+        }
+    }
+
+    /// Queue `exit` to each server, close each writer (its stdin closes once the queue is written), and cut
+    /// each job's watch to the flush and the exit grace from `now`.
+    fn write_exit(&mut self, now: Instant) {
+        for s in &mut self.stops {
+            let c = s.client.borrow_mut();
+            c.send(&json!({"jsonrpc":"2.0","method":"exit"}));
+            c.writer.close();
+            #[cfg(unix)]
+            s.job.hurry(now + self.flush + super::process::EXIT_GRACE);
+        }
+        self.phase = Phase::Flushing {
+            until: now + self.flush,
+        };
+    }
+
+    /// The flush is over (or ran out): the exit grace is the server's own from `now`. Off Unix the
+    /// process is killed now and polled for its exit at each step.
+    fn end_processes(&mut self, now: Instant) {
+        #[cfg(not(unix))]
+        let _ = now; // the jobs' cut, which only Unix has
+        for s in &mut self.stops {
+            #[cfg(unix)]
+            s.job.hurry(now + super::process::EXIT_GRACE);
+            #[cfg(not(unix))]
+            s.kill();
+        }
+        self.phase = Phase::Ending { look: self.look };
+    }
+
+    /// Every job is done: log the stops, close each ingest lane, and give the readers [`READER_GRACE`].
+    fn close(&mut self, now: Instant) {
+        for s in &mut self.stops {
+            let c = s.client.borrow_mut();
+            if s.report {
+                crate::log::lsp_stopped(&c.server);
+            }
+            // A reader blocked on a full ingest lane waits on the lane, not on the pipe, so ending the
+            // server does not end it: close the lane, so its send fails and it returns (RFC-0038 B4).
+            c.rx.close();
+        }
+        self.phase = Phase::Joining {
+            until: now + READER_GRACE,
+        };
+    }
+}
+
+impl<C: BorrowMut<LspClient>> Drop for ServerStop<C> {
+    /// A stop dropped before it is done is finished here, blocking and bounded. Its processes do not
+    /// depend on this: the reaper's jobs end them regardless.
+    fn drop(&mut self) {
+        if !self.is_done() {
+            self.finish();
+        }
+    }
+}
+
+/// The jobs' watch deadline and `Ending`'s first look for a stop that begins at `now` with shutdown grace
+/// `grace` and flush wait `flush`.
+fn schedule(now: Instant, grace: Duration, flush: Duration) -> (Instant, Instant) {
+    #[cfg(unix)]
+    {
+        let watch = now + grace + flush + super::process::EXIT_GRACE;
+        let end = watch + super::process::TERM_GRACE + crate::reap::KILL_GRACE;
+        (watch, end + READER_GRACE)
+    }
+    #[cfg(not(unix))]
+    {
+        let watch = now + grace + flush;
+        (watch, watch + READER_GRACE)
+    }
+}
+
+impl<C: BorrowMut<LspClient>> Stopping<C> {
+    /// Start stopping `client`: note whether its end is the editor's to report, ask `shutdown`, mark it
+    /// stopped, and hand its process to the reaper with a watch until `watch`.
+    fn ask(mut client: C, watch: Instant, wake: Option<Pump>) -> Stopping<C> {
+        #[cfg(not(unix))]
+        let _ = (watch, wake); // the reaper's, which only Unix has
+        let c = client.borrow_mut();
+        let report = !c.exited && !c.end_logged;
+        let shutdown = c.ask_shutdown();
+        c.stopped = true;
+        #[cfg(unix)]
+        let job = crate::reap::end_server(server_pid(&c.child), watch, wake);
         Stopping {
             client,
             shutdown,
             report,
+            #[cfg(unix)]
+            job,
+            #[cfg(not(unix))]
+            killed: false,
+            #[cfg(not(unix))]
+            gone: false,
         }
     }
-}
 
-/// Wait until `deadline` for each client's reply to its `shutdown` request, ending early once every one
-/// has replied or ended.
-fn await_shutdown(stops: &mut [Stopping], deadline: Instant) {
-    loop {
-        for s in stops.iter_mut() {
-            if s.shutdown.is_some_and(|id| s.client.shutdown_settled(id)) {
-                s.shutdown = None;
-            }
-        }
-        if stops.iter().all(|s| s.shutdown.is_none()) || Instant::now() >= deadline {
+    /// Note `shutdown`'s reply, or the server's end, at `now`.
+    fn settle(&mut self, now: Instant) {
+        let Some(id) = self.shutdown else {
             return;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
-/// Wait until `deadline` for every writer thread to write what is queued (`exit` last) and close the
-/// server's stdin, so the exit grace that follows is the server's own.
-fn await_flush(stops: &[Stopping], deadline: Instant) {
-    while !stops.iter().all(|s| s.client.writer.finished()) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
-/// Join the stopped clients' reader threads within one shared [`READER_GRACE`]; a reader still running
-/// then is detached: it ends when the last holder of the server's stdout closes it.
-fn join_readers(stops: &mut [Stopping]) {
-    let deadline = Instant::now() + READER_GRACE;
-    for s in stops {
-        let Some(h) = s.client.reader.take() else {
-            continue;
         };
-        while !h.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(2));
+        // Once the job reaped the pid, it is not looked at again: it may name another process by now.
+        #[cfg(unix)]
+        let reaped = self.job.is_done();
+        #[cfg(not(unix))]
+        let reaped = self.gone;
+        if reaped || self.client.borrow_mut().shutdown_settled(id, now) {
+            self.shutdown = None;
         }
-        if !h.is_finished() {
-            // Detached; a leak probe keeps it to wait for its end (#2297).
-            #[cfg(test)]
-            super::detached::keep(h);
-            continue;
-        }
-        let _ = h.join();
     }
+
+    /// The process half is over: the job reaped the server or gave up on it (run here first when there is
+    /// no reaper thread). Off Unix: its exit was seen.
+    #[cfg(unix)]
+    fn ended(&mut self) -> bool {
+        self.job.run_here();
+        self.job.is_done()
+    }
+
+    /// Off Unix: whether the killed process's exit was seen, looked at once per step (INV-CHILD's stated
+    /// exception: the bound is counted in steps).
+    #[cfg(not(unix))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: non-Unix server teardown, one try_wait per pass (RFC-0050); moves onto ChildHandle (#2471)"
+    )]
+    fn ended(&mut self) -> bool {
+        if !self.gone {
+            let c = self.client.borrow_mut();
+            self.gone = !matches!(c.child.try_wait(), Ok(None));
+        }
+        self.gone
+    }
+
+    /// Off Unix: kill the process once.
+    #[cfg(not(unix))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "INV-CHILD: non-Unix server teardown, one kill (RFC-0050); moves onto ChildHandle (#2471)"
+    )]
+    fn kill(&mut self) {
+        if !self.killed {
+            self.killed = true;
+            let _ = self.client.borrow_mut().child.kill();
+        }
+    }
+
+    /// Join the reader thread if it has ended; whether there is none left to wait for.
+    fn join(&mut self) -> bool {
+        let c = self.client.borrow_mut();
+        match c.reader.take_if(|h| h.is_finished()) {
+            Some(h) => {
+                let _ = h.join();
+                true
+            }
+            None => c.reader.is_none(),
+        }
+    }
+
+    /// Detach a reader still running at the end of [`READER_GRACE`]: it ends when the last holder of the
+    /// server's stdout closes it.
+    fn detach(&mut self) {
+        if let Some(_h) = self.client.borrow_mut().reader.take() {
+            // A leak probe keeps it to wait for its end (#2297).
+            #[cfg(test)]
+            super::detached::keep(_h);
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The size of each batch a [`ServerStop`] began on this thread, in order: a test seam (#1016).
+    pub(crate) static STOP_BATCHES: std::cell::RefCell<Vec<usize>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// A longer flush wait for a [`ServerStop`] begun on this thread, in place of `writer::FLUSH_GRACE`: a
+    /// test seam (#2297), so a test can have the stop wait for the writer's flush (an event) before the
+    /// exit grace starts, instead of racing the two.
+    static FLUSH_WAIT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
 impl LspClient {
@@ -1292,11 +1530,12 @@ impl LspClient {
             .then_some(id)
     }
 
-    /// Whether the wait for the reply to `shutdown` request `id` is over: the reply (a result or an error)
-    /// arrived, or the server ended. Takes every message queued meanwhile, so a server that asks something
-    /// before it replies is not left waiting: `take_one` answers its requests, and a `workspace/applyEdit`
-    /// is declined (`applied: false`), as nothing is applied once the editor stops the server.
-    fn shutdown_settled(&mut self, id: i64) -> bool {
+    /// Whether the wait for the reply to `shutdown` request `id` is over at `now`: the reply (a result or
+    /// an error) arrived, or the server ended. Takes every message queued meanwhile, so a server that asks
+    /// something before it replies is not left waiting: `take_one` answers its requests, and a
+    /// `workspace/applyEdit` is declined (`applied: false`), as nothing is applied once the editor stops the
+    /// server.
+    fn shutdown_settled(&mut self, id: i64, now: Instant) -> bool {
         let mut out = Polled::default();
         while self.take_one(&mut out) {
             if out.responses.iter().any(|(r, _)| *r == id)
@@ -1309,7 +1548,7 @@ impl LspClient {
             }
             out = Polled::default();
         }
-        self.check_exit(Instant::now());
+        self.check_exit(now);
         self.ended()
     }
 }
@@ -1318,10 +1557,13 @@ impl LspClient {
 const STOPPING: &str = "the language server is being stopped";
 
 impl Drop for LspClient {
-    /// Stop the server unless [`stop_all`] already did: `shutdown`, its reply within [`SHUTDOWN_GRACE`],
-    /// `exit`, a bounded end of the server's group, then a bounded join of the reader thread.
+    /// Stop the server unless a [`ServerStop`] already did: the same machine, driven blocking on this
+    /// thread (`shutdown`, its reply within [`SHUTDOWN_GRACE`], `exit`, the reaper's end of the group,
+    /// then a bounded join of the reader thread).
     fn drop(&mut self) {
-        stop(&mut [self], shutdown_grace());
+        if !self.stopped {
+            ServerStop::begin([&mut *self], shutdown_grace(), Instant::now(), None).finish();
+        }
     }
 }
 
@@ -1552,6 +1794,12 @@ mod tests {
     /// receives to `dir/methods` (#2368), with `extra` arguments; ready (it answered `initialize`).
     #[cfg(unix)]
     fn scripted(dir: &std::path::Path, extra: &[&str]) -> LspClient {
+        scripted_on(dir, extra, Pump::detached())
+    }
+
+    /// [`scripted`] with its lanes on `pump`.
+    #[cfg(unix)]
+    fn scripted_on(dir: &std::path::Path, extra: &[&str], pump: Pump) -> LspClient {
         let script =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lsp/scripted_server.py");
         let mut cmd = Command::new("python3");
@@ -1559,7 +1807,10 @@ mod tests {
             .args(["--method-log", "methods"])
             .args(extra)
             .current_dir(dir);
-        let mut c = LspClient::spawn(cmd, "file:///").expect("python3 starts");
+        let policy = crate::child_env::EnvPolicy::default();
+        let (c, _) =
+            LspClient::spawn_with(cmd, ("file:///", None), &policy, std::env::vars_os(), pump);
+        let mut c = c.expect("python3 starts");
         let until = Instant::now() + HANG_GUARD;
         while !c.ready() {
             assert!(
@@ -1582,12 +1833,13 @@ mod tests {
             .collect()
     }
 
-    /// [`stop`] with its flush wait raised to [`HANG_GUARD`]: it ends the servers' groups only once each
-    /// writer thread wrote what was queued (`exit` last) and closed the pipe, however late it runs (#2297).
+    /// A blocking [`ServerStop`] with its flush wait raised to [`HANG_GUARD`]: the exit grace starts only
+    /// once each writer thread wrote what was queued (`exit` last) and closed the pipe, however late it runs
+    /// (#2297).
     #[cfg(unix)]
-    fn stop_flushed(clients: &mut [&mut LspClient], grace: Duration) {
+    fn stop_flushed<'a>(clients: impl IntoIterator<Item = &'a mut LspClient>, grace: Duration) {
         FLUSH_WAIT.with(|f| f.set(Some(HANG_GUARD)));
-        stop(clients, grace);
+        ServerStop::begin(clients, grace, Instant::now(), None).finish();
         FLUSH_WAIT.with(|f| f.set(None));
     }
 
@@ -1633,7 +1885,7 @@ mod tests {
         ];
         let mut clients: Vec<LspClient> = dirs.iter().map(|d| scripted(d, &[])).collect();
         let start = Instant::now();
-        stop_flushed(&mut clients.iter_mut().collect::<Vec<_>>(), HANG_GUARD);
+        stop_flushed(&mut clients, HANG_GUARD);
         assert!(
             start.elapsed() < HANG_GUARD / 2,
             "the replies ended the wait: {:?}",
@@ -1647,7 +1899,7 @@ mod tests {
     }
 
     /// #1016: servers that never answer `shutdown` are waited for up to the grace, then each still gets
-    /// `exit`. That the wait is shared (one deadline for both, not one each) is held by `stop`'s structure,
+    /// `exit`. That the wait is shared (one deadline for both, not one each) is held by `ServerStop`'s structure,
     /// not measured here: a wall-clock upper bound would flake under load.
     #[cfg(unix)]
     #[test]
@@ -1662,7 +1914,7 @@ mod tests {
             .map(|d| scripted(d, &["--ignore-shutdown"]))
             .collect();
         let start = Instant::now();
-        stop_flushed(&mut clients.iter_mut().collect::<Vec<_>>(), grace);
+        stop_flushed(&mut clients, grace);
         let took = start.elapsed();
         assert!(took >= grace, "stopped before the grace ran out: {took:?}");
         assert!(took < HANG_GUARD, "never stopped: {took:?}");
@@ -1671,6 +1923,173 @@ mod tests {
         for d in &dirs {
             assert_shutdown_then_exit(&methods(d));
         }
+    }
+
+    /// RFC-0050 T1: on the caller's clock, a stop whose server does not answer stays `Asking` (no `exit`,
+    /// the writer open) for every `now` short of the grace; at the grace it queues `exit` and closes the
+    /// writer, whose thread then ends.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_asks_until_the_grace_then_writes_exit() {
+        let mut c = LspClient::spawn(silent(), "file:///").expect("sh starts");
+        c.assume_ready();
+        let t0 = Instant::now();
+        let mut stop = ServerStop::begin([&mut c], HANG_GUARD, t0, None);
+        assert!(stop.stops[0].shutdown.is_some(), "no shutdown was asked");
+        for at in [
+            t0,
+            t0 + HANG_GUARD / 2,
+            t0 + HANG_GUARD - Duration::from_millis(1),
+        ] {
+            stop.step(at);
+            assert_eq!(
+                stop.phase(),
+                Phase::Asking {
+                    until: t0 + HANG_GUARD
+                }
+            );
+            assert!(
+                !stop.stops[0].client.writer.finished(),
+                "the writer was closed before the grace ran out"
+            );
+        }
+        stop.step(t0 + HANG_GUARD);
+        assert!(
+            !matches!(stop.phase(), Phase::Asking { .. }),
+            "{:?}",
+            stop.phase()
+        );
+        let until = Instant::now() + HANG_GUARD;
+        while !stop.stops[0].client.writer.finished() {
+            assert!(Instant::now() < until, "the writer was never closed");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            !stop.stops[0].client.writer.broken(),
+            "`exit` was not written"
+        );
+    }
+
+    /// RFC-0050 T1: a reply to `shutdown` moves the stop on at the next step whatever `now` is: the clock
+    /// never reaches the grace here.
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_to_shutdown_moves_the_stop_on_before_the_grace() {
+        let dir = crate::TestDir::new("lsp-stop-reply");
+        let mut c = scripted(&dir, &[]);
+        let t0 = Instant::now();
+        let mut stop = ServerStop::begin([&mut c], HANG_GUARD, t0, None);
+        let until = Instant::now() + HANG_GUARD;
+        while matches!(stop.phase(), Phase::Asking { .. }) {
+            assert!(Instant::now() < until, "the reply never moved the stop on");
+            stop.step(t0);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(stop);
+        assert_shutdown_then_exit(&methods(&dir));
+    }
+
+    /// RFC-0050 T3: `next_deadline` is the open phase's deadline: the shutdown grace, the flush, then
+    /// `Ending`'s look (the end of the jobs' schedule plus `READER_GRACE`), re-armed every `READER_GRACE`
+    /// while a job runs. The server stays alive (it ignores its stdin's end and SIGTERM), and the job's
+    /// watch is a hang guard away, so the job cannot end while the clock is the test's.
+    #[cfg(unix)]
+    #[test]
+    fn the_next_deadline_is_the_open_phases() {
+        let mut keep = Command::new("sh");
+        keep.args(["-c", "exec 3>&1; trap '' TERM; exec sleep 300"]);
+        let mut c = LspClient::spawn(keep, "file:///").expect("sh starts");
+        c.assume_ready();
+        let t0 = Instant::now();
+        let grace = HANG_GUARD;
+        let mut stop = ServerStop::begin([&mut c], grace, t0, None);
+        let flush = super::super::writer::FLUSH_GRACE;
+        assert_eq!(stop.next_deadline(), Some(t0 + grace));
+        stop.step(t0 + grace);
+        if let Phase::Flushing { until } = stop.phase() {
+            assert_eq!(until, t0 + grace + flush);
+            assert_eq!(stop.next_deadline(), Some(until));
+            let wait = Instant::now() + HANG_GUARD;
+            while !stop.stops[0].client.writer.finished() {
+                assert!(Instant::now() < wait, "the writer never finished");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            stop.step(t0 + grace);
+        }
+        let look = t0
+            + grace
+            + flush
+            + super::super::process::EXIT_GRACE
+            + super::super::process::TERM_GRACE
+            + crate::reap::KILL_GRACE
+            + READER_GRACE;
+        assert_eq!(stop.phase(), Phase::Ending { look });
+        assert_eq!(stop.next_deadline(), Some(look));
+        stop.step(look);
+        assert_eq!(
+            stop.next_deadline(),
+            Some(look + READER_GRACE),
+            "not re-armed"
+        );
+        // End it now: the job's watch is cut to the present.
+        stop.stops[0].job.hurry(Instant::now());
+        drop(stop);
+        assert!(stop_is_reaped(&c), "the server was not reaped");
+    }
+
+    /// Whether `c`'s server was reaped (it is no longer our child).
+    #[cfg(unix)]
+    fn stop_is_reaped(c: &LspClient) -> bool {
+        crate::reap::peek(server_pid(&c.child)).is_err()
+    }
+
+    /// RFC-0050 T14: a stop dropped mid-flight (`Asking`) is finished by its drop: when the drop returns the
+    /// server was written `exit` after `shutdown` and its pid was reaped (the trace's end event is already
+    /// there).
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_dropped_mid_flight_is_finished_by_its_drop() {
+        let dir = crate::TestDir::new("lsp-stop-drop");
+        let mut c = scripted(&dir, &[]);
+        let pid = server_pid(&c.child);
+        let since = Instant::now();
+        let stop = ServerStop::begin([&mut c], HANG_GUARD, since, None);
+        assert!(matches!(stop.phase(), Phase::Asking { .. }));
+        drop(stop);
+        let (end, events) = crate::reap::trace::wait_end(pid, since, Duration::ZERO);
+        assert!(
+            matches!(end, Some((_, crate::reap::trace::Event::Reaped(_)))),
+            "the drop returned before the reap: {events:?}"
+        );
+        let got = methods(&dir);
+        assert!(got.iter().any(|m| m == "exit"), "no exit: {got:?}");
+        assert_shutdown_then_exit(&got);
+    }
+
+    /// RFC-0050 T17: the job wakes the loop through its own unregistered pump, which survives the close of
+    /// the server's lanes (as `end_pass` closes them before it retires an ended server): with the lanes
+    /// closed and the wake flag cleared, the job's end sets the flag.
+    #[cfg(unix)]
+    #[test]
+    fn the_jobs_wake_survives_the_lane_close() {
+        use crate::sched::{Mode, Scheduler, Step};
+        let dir = crate::TestDir::new("lsp-stop-wake");
+        let mut sched = Scheduler::new(Mode::Wake);
+        let lane = sched.pump();
+        let c = scripted_on(&dir, &[], lane.clone());
+        sched.register_lsp("t17", &lane);
+        let mut stop = ServerStop::begin([c], HANG_GUARD, Instant::now(), Some(sched.pump()));
+        sched.close_lsp("t17");
+        // Clear the flag (no lane is left to ingest): only a wake from here on sets it.
+        sched.ingest(&mut || Duration::ZERO, &mut |_| Step::Dry);
+        assert!(!sched.woken(), "the flag was not cleared");
+        let until = Instant::now() + HANG_GUARD;
+        while !stop.stops[0].job.is_done() {
+            assert!(Instant::now() < until, "the job never ended");
+            stop.step(Instant::now());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(sched.woken(), "the job's end woke nobody");
     }
 
     /// A server that has not answered `initialize` is written `exit` alone, with no wait for a reply.
@@ -1683,7 +2102,7 @@ mod tests {
         cmd.args(["-c", "trap '' TERM; exec cat >\"$1\"", "sh"])
             .arg(&log);
         let mut c = LspClient::spawn(cmd, "file:///").expect("sh starts");
-        stop_flushed(&mut [&mut c], HANG_GUARD);
+        stop_flushed([&mut c], HANG_GUARD);
         assert_exit_written(&c);
         drop(c);
         let got = std::fs::read_to_string(&log).expect("the server's stdin");

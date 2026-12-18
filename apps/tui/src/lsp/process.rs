@@ -2,10 +2,13 @@
 //! group (`process_group(0)`), so everything it starts (a wrapper script's real server, helpers that inherit
 //! its stdout) can be signalled together:
 //!
-//! - **Teardown** ([`end_all`]): once its stdin is closed, the server gets [`EXIT_GRACE`] to exit; then its
-//!   group is sent `SIGTERM`, given [`TERM_GRACE`], and sent `SIGKILL`, and the leader is reaped. Quit is
-//!   bounded whatever the server spawned, and no helper outlives the editor holding the server's stdout
-//!   open. Servers ended together share each grace, so N servers cost one of each, not N (#1016).
+//! - **Teardown** (`reap::end_server`, RFC-0050): the reaper thread watches for the leader's exit until an
+//!   absolute deadline (the shutdown grace, the flush and [`EXIT_GRACE`] after the stop began, cut to
+//!   [`EXIT_GRACE`] after `exit` is written and flushed); then the group is sent `SIGTERM`, given
+//!   [`TERM_GRACE`], and sent `SIGKILL`, and the leader is reaped. A leader that exits during the watch has
+//!   what is left of its group `SIGKILL`ed and is reaped at once. Quit is bounded whatever the server
+//!   spawned, and no helper outlives the editor holding the server's stdout open. Servers stopped together
+//!   share each grace, so N servers cost one of each, not N (#1016).
 //! - **Suspend** ([`stop_all`] / [`continue_all`]): a server in its own group no longer stops with ruse's
 //!   foreground job, so `signals::stop_process_group` forwards `SIGTSTP` to every live server group before
 //!   stopping its own group and `SIGCONT` once continued, keeping #988's rule that CTRL-Z stops the servers
@@ -16,15 +19,16 @@
 //!   sent `SIGHUP`, as the terminal's hangup reaches a foreground job.
 //!
 //! A server's group is signalled only while its leader is unreaped (`reap::signal`), so the editor never
-//! signals a recycled id: `LspClient::poll` watches for the leader's exit without reaping it, and [`end`]
-//! reaps it last. Off Unix the server is killed and waited for directly.
+//! signals a recycled id: `LspClient::poll` watches for the leader's exit without reaping it, and the
+//! reaper's job takes the pid out of [`LIVE`] ([`unregister`]) just before it reaps it. Off Unix the server
+//! is killed and polled for its exit directly.
 
 #[cfg(unix)]
 use std::sync::{Mutex, PoisonError};
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// How long a server whose stdin was closed (after `shutdown`/`exit` were queued) gets to exit on its own.
+/// How long a server whose stdin was closed (after `exit` was written) gets to exit on its own.
 #[cfg(unix)]
 pub(crate) const EXIT_GRACE: Duration = Duration::from_millis(100);
 
@@ -32,7 +36,8 @@ pub(crate) const EXIT_GRACE: Duration = Duration::from_millis(100);
 #[cfg(unix)]
 pub(crate) const TERM_GRACE: Duration = Duration::from_millis(100);
 
-/// The live server group leaders, for suspend and fatal-signal forwarding.
+/// The live server group leaders, for suspend and fatal-signal forwarding. Written by the loop's thread
+/// ([`register`]) and the reaper thread ([`unregister`]), which holds it only for the `retain`.
 #[cfg(unix)]
 static LIVE: Mutex<Vec<libc::pid_t>> = Mutex::new(Vec::new());
 
@@ -52,17 +57,29 @@ pub(crate) fn register(pid: libc::pid_t) {
         .push(pid);
 }
 
+/// Take `pid` out of the live servers: the reaper's server job calls it just before it reaps the leader, so
+/// suspend and the watchdog never signal a reaped (and perhaps reused) pid. The guard is held for the
+/// `retain` alone, never across a signal or a reap, which bounds [`stop_all`]'s and [`continue_all`]'s
+/// wait for it.
 #[cfg(unix)]
-fn unregister(pid: libc::pid_t) {
+pub(crate) fn unregister(pid: libc::pid_t) {
     LIVE.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .retain(|&p| p != pid);
 }
 
-/// Send `sig` to every live server group. Never blocks on the registry (the fatal-signal watchdog calls it
-/// while the main thread may be stuck).
+/// Send `sig` to every live server group, waiting for the registry: the reaper thread holds it only for a
+/// `retain`, and a suspend that skipped its `SIGTSTP` (or its `SIGCONT`) would break #988.
 #[cfg(unix)]
 fn signal_all(sig: libc::c_int) {
+    let live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    signal_each(&live, sig);
+}
+
+/// [`signal_all`] that never blocks on the registry: the fatal-signal watchdog calls it while the main
+/// thread may be stuck holding it.
+#[cfg(unix)]
+fn signal_all_now(sig: libc::c_int) {
     let Ok(live) = LIVE.try_lock() else { return };
     signal_each(&live, sig);
 }
@@ -99,42 +116,11 @@ pub(crate) fn continue_all() {
 /// teardown.
 pub(crate) fn hang_up_all() {
     #[cfg(unix)]
-    signal_all(libc::SIGHUP);
+    signal_all_now(libc::SIGHUP);
 }
 
 /// Whether the server `pid` has exited, without reaping it (its zombie keeps the group id ours).
 #[cfg(unix)]
 pub(crate) fn exited(pid: libc::pid_t) -> Option<std::process::ExitStatus> {
     crate::reap::peek(pid).ok().flatten()
-}
-
-/// End the servers `pids` and their whole groups, together and bounded (see the module docs), and reap
-/// them. Their stdin must already be closed (or about to be) so a server that exits on EOF can do so
-/// within [`EXIT_GRACE`].
-#[cfg(unix)]
-pub(crate) fn end_all(pids: &[libc::pid_t]) {
-    wait_exit(pids, EXIT_GRACE);
-    signal_each(pids, libc::SIGTERM);
-    wait_exit(pids, TERM_GRACE);
-    // Always: helpers left in a group after its leader exited are ended too.
-    signal_each(pids, libc::SIGKILL);
-    let deadline = Instant::now() + crate::reap::KILL_GRACE;
-    for &pid in pids {
-        unregister(pid);
-        let _ = crate::reap::wait(pid, Some(deadline), || false);
-    }
-}
-
-/// Wait up to `grace` for every one of `pids` to exit, without reaping them.
-#[cfg(unix)]
-fn wait_exit(pids: &[libc::pid_t], grace: Duration) {
-    let deadline = Instant::now() + grace;
-    // Exited (or not ours).
-    let gone = |pid| !matches!(crate::reap::peek(pid), Ok(None));
-    while Instant::now() < deadline {
-        if pids.iter().all(|&pid| gone(pid)) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
 }
