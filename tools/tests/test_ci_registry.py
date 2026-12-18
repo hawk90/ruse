@@ -20,9 +20,15 @@ REGISTRY = os.path.join(ROOT, "spec", "verification.yaml")
 WORKFLOWS = ("ci.yml", "spec-check.yml")
 
 
+# Flags that change only what a run reports, never whether it passes: `-q` prints less, and
+# `--no-fail-fast` goes on past a failing test binary to report the rest (#2197). A step that differs
+# from its CI command only by these still proves the same thing.
+_REPORT_ONLY = {"-q", "--no-fail-fast"}
+
+
 def _norm(argv: list[str]) -> tuple[str, ...]:
-    """A command for comparison: `-q` only changes how much is printed."""
-    return tuple(a for a in argv if a != "-q")
+    """A command for comparison, without the report-only flags."""
+    return tuple(a for a in argv if a not in _REPORT_ONLY)
 
 
 def _steps(workflow: str) -> list[dict]:
