@@ -654,19 +654,56 @@ fn a_reload_diffs_the_effective_values() {
 fn the_stamp_sees_each_layer_file() {
     let d = Dirs::new("stamp");
     let p = d.paths();
-    let s0 = Stamp::of(&p);
-    assert_eq!(s0, Stamp::of(&p), "nothing changed");
+    let mut s = Stamp::of(&p);
+    assert!(!s.changed(&p), "nothing changed");
     d.write("user.toml", "editor.tab_width = 4\n");
-    let s1 = Stamp::of(&p);
-    assert_ne!(s0, s1);
+    assert!(s.changed(&p), "appeared");
+    let mut s = Stamp::of(&p);
     d.write("user.toml", "editor.tab_width = 4 # four\n");
-    let s2 = Stamp::of(&p);
-    assert_ne!(s1, s2);
+    assert!(s.changed(&p), "written");
+    let mut s = Stamp::of(&p);
     d.write("ws/.ruse/config.toml", "editor.shift_width = 2\n");
-    let s3 = Stamp::of(&p);
-    assert_ne!(s2, s3);
+    assert!(s.changed(&p), "the workspace layer");
+    let mut s = Stamp::of(&p);
     d.trust();
-    assert_ne!(s3, Stamp::of(&p), "the trust record is watched too");
+    assert!(s.changed(&p), "the trust record is watched too");
+    let mut s = Stamp::of(&p);
+    std::fs::remove_file(d.base.join("user.toml")).unwrap();
+    assert!(s.changed(&p), "gone");
+}
+
+/// #2542: a write the stat cannot show is still a change. The same length written in place within the
+/// file's timestamp tick (its modification time put back, as a coarse clock leaves it) keeps every stat
+/// field; and a write that lands while the layers are read, after the stamp, is found by the next look.
+#[test]
+fn the_stamp_sees_a_write_its_stat_cannot_show() {
+    let d = Dirs::new("stamp-tick");
+    let p = d.paths();
+    d.write("user.toml", "editor.tab_width = 4\n");
+    let file = d.base.join("user.toml");
+    let mtime = std::fs::metadata(&file).unwrap().modified().unwrap();
+    let mut s = Stamp::of(&p);
+    let f = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+    std::io::Write::write_all(&mut &f, b"editor.tab_width = 8\n").unwrap();
+    f.set_modified(mtime).unwrap();
+    drop(f);
+    assert!(s.changed(&p), "the same stat, other bytes");
+    // A write after the layers were read, before the stamp could have been taken.
+    let (mut s, cfg) = super::reload::stamp_then(&p, || {
+        let cfg = load(&p);
+        d.write("user.toml", "editor.tab_width = 2\n");
+        cfg
+    });
+    assert_eq!(
+        value(&cfg, "editor.tab_width"),
+        Some(Value::Int(8)),
+        "the load read the old bytes"
+    );
+    assert!(s.changed(&p), "written while the layers were read");
+    // Content decides, not a recent stat: the same bytes again are no change.
+    let mut s = Stamp::of(&p);
+    std::fs::write(&file, "editor.tab_width = 2\n").unwrap();
+    assert!(!s.changed(&p), "the same bytes");
 }
 
 /// A list key whose items must be non-empty and hold no `=` (the shape of RFC-0035's name patterns).

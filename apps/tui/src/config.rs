@@ -42,7 +42,7 @@ pub use inspect::{health_issue, inspect_all, inspect_key, reads_user_layers, sta
 pub use load::load_mode;
 pub use migrate::{Migrations, MIGRATIONS};
 pub use paths::{short_path, ConfigPaths};
-pub use reload::{changed_keys, reloads_live, Stamp};
+pub use reload::{changed_keys, reloads_live, stamp_and_load, Stamp};
 pub use schema::{key_def, KeyDef, LayerKind, Merge, Scope, Ty, SCHEMA};
 
 /// A config value.
