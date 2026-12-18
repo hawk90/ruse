@@ -319,3 +319,59 @@ fn sigterm_restores_the_terminal_before_it_stops_the_servers() {
     assert_eq!(status, Some(-libc::SIGTERM));
     assert_restored_before_the_stop(&out);
 }
+
+/// #2421: the exit is decided when the loop ends. With the terminal restored (cooked, so the tty turns a
+/// typed CTRL-C into SIGINT and CTRL-\ into SIGQUIT) while a server that ignores `shutdown` is stopped,
+/// neither changes anything: `:q!` on a modified buffer still exits 0 and leaves no journal (it discards
+/// on purpose, #862). The key is typed once the server has read `shutdown`, inside the stop's wait; the
+/// tty's echo (`^C`, `^\`) shows it was taken as a signal key while the editor still held the terminal, so
+/// the probe is not vacuous.
+#[test]
+fn a_signal_key_during_the_server_stop_changes_no_exit() {
+    for (key, echo) in [("\u{3}", "^C"), ("\u{1c}", "^\\")] {
+        signal_key_during_the_stop(key, echo);
+    }
+}
+
+fn signal_key_during_the_stop(key: &str, echo: &str) {
+    let shim = format!(
+        "#!/bin/sh\nexec python3 '{{server}}' --ready-file opened --method-log methods \
+         --ignore-shutdown --tty-mark '{SHUTDOWN_MARK}'\n"
+    );
+    let (dir, mut ed) = start(b"fn main() {}\n", &shim);
+    assert!(
+        wait_until(HANG_GUARD, || dir.path("opened").exists()),
+        "the server never got didOpen:\n{}",
+        ed.rows().join("\n")
+    );
+    type_until(&mut ed, "oEDITED", "EDITED");
+    type_until(&mut ed, ESC, "NORMAL");
+    let journal = dir.journals().path_for(&dir.path("a.rs"));
+    assert!(
+        wait_until(HANG_GUARD, || journal.exists()),
+        "the edit is journaled"
+    );
+    ed.send(b":q!\r");
+    let stopping = |ed: &Editor| ed.screen_bytes().contains(SHUTDOWN_MARK);
+    let start = Instant::now();
+    while !stopping(&ed) && ed.is_running() && start.elapsed() < HANG_GUARD {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(stopping(&ed), "{echo}: the server read shutdown");
+    ed.send(key.as_bytes());
+    let status = ed.exit_within(HANG_GUARD);
+    ed.drain_after_exit();
+    let out = ed.screen_bytes();
+    let stopped_at = out.find(SHUTDOWN_MARK).unwrap_or(0);
+    assert!(
+        out[stopped_at..].contains(echo),
+        "{echo}: the key reached the editor's cooked terminal while it stopped the server (no echo: the \
+         probe proved nothing)"
+    );
+    assert_eq!(
+        status,
+        Some(0),
+        "{echo}: :q! exits 0, not by the late signal"
+    );
+    assert!(!journal.exists(), "{echo}: :q! leaves no journal to offer");
+}

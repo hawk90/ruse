@@ -8,16 +8,19 @@ use super::{
     ct_terminal, graphics, highlight, io, persist, render, DocumentId, Event, FrameCtx, HashMap,
     KeyEvent, KeyEventKind, PaintState, PathBuf, Session, SessionInit, TermGuard, TermInfo,
 };
+use crate::app::exit::Exit;
 use crate::app::repaint::Repaint;
 use crate::ui::render::Shown;
 
-/// `read_only_mode` is `ruse -R` (#1211).
+/// `read_only_mode` is `ruse -R` (#1211). A session that drew its frames decides the exit into `exit` when
+/// its loop ends (#2421); a run that returns before that leaves it `None` for the caller to decide.
 pub(crate) fn run(
     path: Option<PathBuf>,
     raw: Vec<u8>,
     read_only_mode: bool,
     safe_mode: bool,
     binary: bool,
+    exit: &mut Option<Exit>,
 ) -> io::Result<()> {
     let (fmt, disk, offer) = open_offer(path.as_deref(), &raw, binary, safe_mode);
     let guard = TermGuard::enter()?;
@@ -57,12 +60,15 @@ pub(crate) fn run(
         osc52.as_ref(),
         boot_armed,
     );
+    // The exit is decided now, as the loop ended: a signal that arrives during the teardown changes it no
+    // more (#2421).
+    let exit = exit.insert(Exit::decide());
     if ran.is_ok() {
         // A normal quit lets every buffer's unsaved changes go (#862): `:q` only gets here with none, and
         // `:q!` / `:qa!` / `:cq` discard them on purpose. nvim deletes its swap files on each of these
         // exits, so the next start offers nothing. A signal ends the loop without `quit`, and its journals
         // are kept.
-        if s.ed.quit && crate::signals::pending().is_none() {
+        if s.ed.quit && exit.signal().is_none() {
             s.discard_journals();
         }
         // A copy made by the key that quit (`"+yy:q` in one mapping) still reaches the terminal.
@@ -71,23 +77,26 @@ pub(crate) fn run(
         }
         painter.clear_images(&mut out);
     }
-    teardown(guard, s);
+    teardown(guard, s, exit, ran.is_err());
     ran
 }
 
 /// The end of a session that drew its frames, whatever ended the loop (a quit, a fatal signal, an I/O
-/// error), in this order, never by the drop order of `run`'s locals (#2421):
+/// error, `io_error`), with its `exit` already decided, in this order, never by the drop order of `run`'s
+/// locals (#2421):
 /// 1. the terminal is restored (the pushed modes popped, the alternate screen left, raw mode off), so no
 ///    wait below runs on a frozen editor screen;
-/// 2. the language servers are stopped: `shutdown`, its grace, `exit` and the end of each group (#1016),
+/// 2. a signal or an I/O error journals every modified buffer (`Exit::rescue`), before any wait;
+/// 3. the language servers are stopped: `shutdown`, its grace, `exit` and the end of each group (#1016),
 ///    up to a few seconds for a server that ignores `shutdown`;
-/// 3. the rest of the session drops: its terminals hand their children to the reaper, which `cli::run`
-///    awaits (`pty::finish_reaping`) after the journals are rescued.
+/// 4. the rest of the session drops: its terminals hand their children to the reaper, which `cli::run`
+///    awaits (`pty::finish_reaping`).
 ///
 /// A panic never gets here: the panic hook restores the terminal before the unwind drops the session
 /// (#866). A suspend restores the terminal before it stops the process (`TermGuard::suspend`).
-fn teardown(guard: TermGuard, mut s: Session) {
+fn teardown(guard: TermGuard, mut s: Session, exit: &mut Exit, io_error: bool) {
     drop(guard);
+    exit.rescue(io_error);
     s.lsp.stop_servers();
     drop(s);
 }

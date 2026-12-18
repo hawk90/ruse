@@ -188,17 +188,22 @@ on explicit events (resize to a new terminal, user override change, reconnect).
 
 > **Exit teardown order (#2421):** the session's end is one function, `teardown` in
 > `apps/tui/src/app/session/event_loop.rs`, called whatever ended the loop (a quit: `:q`, `:qa`, `:wq`, `ZZ`,
-> `:cq`, Emacs `C-x C-c`; a fatal signal; an I/O error), in a fixed order rather than the drop order of
-> `run`'s locals: (1) the terminal guard restores the terminal (modes popped, the alternate screen left, raw
-> mode off); (2) the language servers are stopped (`LspCoordinator::stop_servers`: `shutdown`, its grace,
-> `exit`, the end of each group, up to a few seconds for a server that ignores `shutdown`, #1016); (3) the rest
-> of the session drops, its terminals handing their children to the reaper that `cli::run` awaits after the
-> journals are rescued. So no wait runs on a frozen editor screen. A panic restores the terminal in its hook
-> before the unwind drops the session (#866); a suspend restores it before it stops (above); `:!` never
-> leaves the alternate screen. Tested by order in one output stream, not by time
-> (`apps/tui/tests/pty_lsp_faults.rs`: a server marks the terminal when it reads `shutdown`, after
-> `ESC [?1049l`). A server stopped inside the session (`:lsp stop`/`restart`/`disable`, `:untrust`) still
-> waits on the loop's thread with the screen up: a follow-up of #2421.
+> `:cq`, Emacs `C-x C-c`; a fatal signal; an I/O error). The exit kind is decided first, as the loop ends
+> (`app::exit::Exit::decide`): normal, or by the fatal signal pending then. Deciding takes the exit lock, so
+> the signal watchdog stands down for the whole teardown, and a signal that arrives later (a CTRL-C typed
+> while the servers stop, the terminal cooked again) neither journals nor re-raises; `CTRL-\` is ignored from
+> then on. A `:q!` stays a normal exit that writes no journal, and `:cq N` keeps its status. Then, in a fixed
+> order rather than the drop order of `run`'s locals: (1) the terminal guard restores the terminal (modes
+> popped, the alternate screen left, raw mode off); (2) a signal or an I/O error journals every modified
+> buffer; (3) the language servers are stopped (`LspCoordinator::stop_servers`: `shutdown`, its grace, `exit`,
+> the end of each group, up to a few seconds for a server that ignores `shutdown`, #1016); (4) the rest of the
+> session drops, its terminals handing their children to the reaper that `cli::run` awaits. So no wait runs on
+> a frozen editor screen. A panic restores the terminal in its hook before the unwind drops the session
+> (#866); a suspend restores it before it stops (above); `:!` never leaves the alternate screen. Tested by
+> order in one output stream, not by time (`apps/tui/tests/pty_lsp_faults.rs`: a server marks the terminal
+> when it reads `shutdown`, after `ESC [?1049l`; CTRL-C and `CTRL-\` typed after the mark leave `:q!`'s
+> status 0 and no journal). A server stopped inside the session (`:lsp stop`/`restart`/`disable`,
+> `:untrust`) still waits on the loop's thread with the screen up (#2528).
 
 ## 5. The Transformation Pipeline (each stage dumpable)
 

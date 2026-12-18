@@ -195,28 +195,31 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let result = session_run(path, raw, flags.read_only, flags.safe_mode, flags.binary);
-    // From here this thread ends the process; the signal watchdog stands down (#897).
-    let _exiting = crate::signals::begin_exit();
-    // The terminal guard has already restored the terminal. A fatal signal or an I/O error ended the session
-    // with unsaved work possibly unjournaled (#857): write every modified buffer's journal. A normal quit
+    let mut decided = None;
+    let result = session_run(
+        path,
+        raw,
+        flags.read_only,
+        flags.safe_mode,
+        flags.binary,
+        &mut decided,
+    );
+    // From here this thread ends the process, the way decided when the session's loop ended (#2421), or now
+    // for a run that ended before it: the signal watchdog has stood down (#897), and a signal arriving from
+    // here on changes nothing. The terminal guard has already restored the terminal. A fatal signal or an
+    // I/O error ended the session with unsaved work possibly unjournaled (#857): every modified buffer's
+    // journal is written, by the session's teardown before it stopped the servers, else here. A normal quit
     // (including `:q!`, which discards on purpose) leaves nothing to rescue.
-    let signal = crate::signals::pending();
-    if signal.is_some() || result.is_err() {
-        crate::recover::rescue_on_exit(if signal.is_some() {
-            "signal"
-        } else {
-            "io_error"
-        });
-    }
+    let mut exit = decided.unwrap_or_else(crate::app::exit::Exit::decide);
+    exit.rescue(result.is_err());
     // The session dropped its terminals, handing their children to the PTY reaper thread (#1775); let it
     // finish the HUP, TERM, KILL escalation (#1788), cut to about 2 s at exit (#1910), so no child outlives
-    // the editor. After the watchdog stood down (`begin_exit` holds its lock, so a signal arriving during
+    // the editor. After the watchdog stood down (the decided exit holds its lock, so a signal arriving during
     // this wait of up to a few seconds cannot make it end the process under us) and after the journals are
     // written, so this wait can neither race the watchdog nor delay the rescue.
     #[cfg(unix)]
     crate::pty::finish_reaping();
-    if let Some(sig) = signal {
+    if let Some(sig) = exit.signal() {
         crate::signals::reraise(sig);
     }
     match result {

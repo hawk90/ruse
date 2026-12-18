@@ -7,6 +7,7 @@ pub(crate) mod dispatch;
 pub(crate) mod ex_more;
 pub(crate) mod ex_print;
 pub(crate) mod ex_range;
+pub(crate) mod exit;
 pub(crate) mod file_cmds;
 pub(crate) mod fold_cmds;
 pub(crate) mod indent_keys;
