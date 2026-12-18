@@ -138,27 +138,47 @@ fn a_crash_without_user_config_is_not_counted() {
     assert!(!dir.path("home/ruse/config-boot").exists());
 }
 
+/// Write the user config where only the next look will find it, and return the output mark to wait after.
+/// Every Ex command looks at the files once it has run, the `:w` of [`shift_and_read`] too, after its
+/// write is already on disk: a config written before that look is that look's reload, whose report the next
+/// keys may replace before it is drawn (#2542). `sync` waits for the looks of the commands typed so far.
+/// The idle look is moved out of the way at the start ([`NO_IDLE_CHECK`]); the mark is taken before the
+/// write, so a reload's report counts whichever look found it.
+fn change_config(ed: &mut Editor, dir: &Scratch, text: &str) -> usize {
+    ed.sync();
+    let mark = ed.mark();
+    user_config(dir, text);
+    mark
+}
+
+/// The idle look at the files (4 s without a key) moved out of a test that writes the config itself, so
+/// the look that finds the change is the one the test types (debug builds; #2289).
+const NO_IDLE_CHECK: &str = "RUSE_DEBUG_DISK_IDLE_MS=600000";
+
 #[test]
 fn a_changed_user_config_reloads_and_a_broken_one_keeps_the_last() {
     let dir = Scratch::new();
     user_config(&dir, "editor.shift_width = 2\n");
     let file = dir.file("f.txt", b"x\n");
-    let mut ed = Editor::start(&dir, &[Path::new("f.txt")]);
+    let mut ed = Editor::start_env(&dir, &[Path::new("f.txt")], &[NO_IDLE_CHECK]);
     assert_eq!(shift_and_read(&mut ed, &file, "  x\n"), "  x\n");
     // `:checktime` looks at the files now instead of after the idle wait.
-    user_config(&dir, "# three\neditor.shift_width = 3\n");
+    let mark = change_config(&mut ed, &dir, "# three\neditor.shift_width = 3\n");
     ed.keys(":checktime\r");
-    ed.wait_for("config reloaded: 1 key(s) changed (editor.shift_width)");
+    ed.wait_for_after(
+        mark,
+        "config reloaded: 1 key(s) changed (editor.shift_width)",
+    );
     assert_eq!(
         shift_and_read(&mut ed, &file, "     x\n"),
         "     x\n",
         "2 + 3"
     );
     // A file that no longer parses keeps the previous config and says so.
-    user_config(&dir, "[editor\nshift_width = 7\n");
+    let mark = change_config(&mut ed, &dir, "[editor\nshift_width = 7\n");
     ed.keys(":checktime\r");
     // The message is longer than the line: it waits for ENTER, as nvim's does.
-    ed.wait_for("config not reloaded, the previous one stays");
+    ed.wait_for_after(mark, "config not reloaded, the previous one stays");
     ed.keys("\r");
     assert_eq!(
         shift_and_read(&mut ed, &file, "        x\n"),
@@ -167,9 +187,13 @@ fn a_changed_user_config_reloads_and_a_broken_one_keeps_the_last() {
     );
     // A typed `:set` wins over a reload; `input.profile` waits for the next start.
     ed.keys(":set sw=1\r");
-    user_config(&dir, "editor.shift_width = 6\ninput.profile = \"emacs\"\n");
+    let mark = change_config(
+        &mut ed,
+        &dir,
+        "editor.shift_width = 6\ninput.profile = \"emacs\"\n",
+    );
     ed.keys(":config-reload\r");
-    ed.wait_for("(editor.shift_width); at the next start: input");
+    ed.wait_for_after(mark, "(editor.shift_width); at the next start: input");
     ed.keys("\r");
     assert_eq!(
         shift_and_read(&mut ed, &file, "         x\n"),
@@ -200,14 +224,13 @@ fn render_conceal_reloads_live() {
     let dir = Scratch::new();
     user_config(&dir, "render.conceal = true\n");
     dir.file("n.md", b"top\n# Title\n");
-    let mut ed = Editor::start(&dir, &[Path::new("n.md")]);
+    let mut ed = Editor::start_env(&dir, &[Path::new("n.md")], &[NO_IDLE_CHECK]);
     assert_eq!(ed.wait_for_row("Title")[1], "Title");
-    user_config(&dir, "# off\nrender.conceal = false\n");
+    let mark = change_config(&mut ed, &dir, "# off\nrender.conceal = false\n");
     ed.keys(":checktime\r");
-    ed.wait_for("config reloaded: 1 key(s) changed (render.conceal)");
+    ed.wait_for_after(mark, "config reloaded: 1 key(s) changed (render.conceal)");
     assert_eq!(ed.wait_for_row("# Title")[1], "# Title");
-    user_config(&dir, "render.conceal = true # on again\n");
-    let mark = ed.mark();
+    let mark = change_config(&mut ed, &dir, "render.conceal = true # on again\n");
     ed.keys(":checktime\r");
     // The same report again: wait for it after the mark, then read the redrawn screen.
     ed.wait_for_after(mark, "config reloaded: 1 key(s) changed (render.conceal)");

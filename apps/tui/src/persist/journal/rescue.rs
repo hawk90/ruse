@@ -26,10 +26,16 @@ pub fn rescue(
     if let Some(dir) = journal.parent() {
         make_private_dir(dir)?;
     }
-    let mut f = open_regular(
-        &journal,
-        OpenOptions::new().read(true).write(true).create(true),
-    )?;
+    // A journal not there yet is written whole: never created empty first (#2541), which a session starting
+    // meanwhile would read as a journal nobody owns.
+    let mut f = match open_regular(&journal, OpenOptions::new().read(true).write(true)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            write_private(&journal, &whole(canon, format, text, revision, node)?)?;
+            return Ok(journal);
+        }
+        Err(e) => return Err(e),
+    };
     let mut raw = Vec::new();
     f.read_to_end(&mut raw)?;
     let r = rj01::replay(&raw, None);

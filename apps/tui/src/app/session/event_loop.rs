@@ -147,6 +147,7 @@ fn start_session(guard: &TermGuard, args: StartArgs) -> Started {
         cwd,
         config,
         config_paths,
+        config_stamp,
         boot_record,
         boot_armed,
         status,
@@ -181,7 +182,7 @@ fn start_session(guard: &TermGuard, args: StartArgs) -> Started {
     let (policy, acknowledged) = lsp_env_policy(&config);
     s.lsp.set_env_policy(policy, acknowledged);
     s.config = config;
-    s.config_stamp = crate::config::Stamp::of(&config_paths);
+    s.config_stamp = config_stamp;
     s.config_paths = Some(config_paths);
     s.boot_record = boot_record;
     s.apply_config(true);
@@ -411,6 +412,8 @@ struct Startup {
     cwd: PathBuf,
     config: crate::config::Config,
     config_paths: crate::config::ConfigPaths,
+    /// The layer files as they were before `config` read them (#2542).
+    config_stamp: crate::config::Stamp,
     boot_record: Option<crate::config::boot::BootRecord>,
     boot_armed: Option<crate::config::boot::BootRecord>,
     /// The start-up status line, with the config notice.
@@ -435,7 +438,7 @@ fn load_startup(safe_mode: bool, status: String) -> Startup {
             .as_ref()
             .map_or(0, crate::config::boot::BootRecord::failed),
     );
-    let config = crate::config::load_mode(&config_paths, safe);
+    let (config_stamp, config) = crate::config::stamp_and_load(&config_paths, safe);
     // Safe mode is a degrade: the user and workspace layers are not read (#966).
     if let Some(mode) = safe {
         crate::log::degrade(
@@ -470,6 +473,7 @@ fn load_startup(safe_mode: bool, status: String) -> Startup {
         cwd,
         config,
         config_paths,
+        config_stamp,
         boot_record,
         boot_armed,
         status,

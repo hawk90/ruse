@@ -115,8 +115,8 @@ impl Session {
             })
         };
         if let Some(paths) = paths {
-            self.config = crate::config::load_mode(&paths, self.config.safe_mode);
-            self.config_stamp = crate::config::Stamp::of(&paths);
+            (self.config_stamp, self.config) =
+                crate::config::stamp_and_load(&paths, self.config.safe_mode);
             self.apply_config(false);
         }
         let workspace_loaded = self.config.layers.iter().any(|l| {
@@ -143,7 +143,7 @@ impl Session {
         let Some(paths) = &self.config_paths else {
             return;
         };
-        if crate::config::Stamp::of(paths) != self.config_stamp {
+        if self.config_stamp.changed(paths) {
             self.reload_config(false);
         }
     }
@@ -169,8 +169,8 @@ impl Session {
         } else {
             self.config.safe_mode
         };
-        let mut new = crate::config::load_mode(&paths, safe);
-        self.config_stamp = crate::config::Stamp::of(&paths);
+        let (stamp, mut new) = crate::config::stamp_and_load(&paths, safe);
+        self.config_stamp = stamp;
         for d in &new.diagnostics {
             crate::log::config_diagnostic(d.code);
         }

@@ -400,9 +400,14 @@ the reason, `:inspect config` lists the user and workspace layers as `safe-mode`
   of authored config), not O(document).
 - Reload recomputes the merge and diffs the snapshot; consumers subscribe to change events rather than
   polling. No layer is re-parsed unless its file changed (watcher-driven, with a full-reparse fallback).
-- As built (#1152): the session stats the layer files, the `.ruse/` directory and the trust record (a few
-  `lstat`s: length, modification time, inode) when it looks at its files anyway (idle, focus gain, after an
-  Ex command, `:checktime`), and reloads when one moved; `:config-reload` reloads at once. A reload installs
+- As built (#1152): the session looks at the layer files, the `.ruse/` directory and the trust record when it
+  looks at its files anyway (idle, focus gain, after an Ex command, `:checktime`), and reloads when one
+  changed; `:config-reload` reloads at once. A look is a stat each, of what the loader reads (the machine
+  and user layers and the trust record through a link, the workspace layer and `.ruse/` as entries); an
+  entry whose stat moved, or whose stat cannot vouch for its bytes, is read and compared by content
+  (`persist::disk`, #2542). The
+  stamp is taken before the layers are read, so a write that lands during the read is the next look's
+  reload. A reload installs
   only the keys whose effective value changed (an option typed with `:set` keeps its value), says which on the
   status line, and is silent when none did. A layer that loaded before and now does not parse keeps the whole
   previous config, with the error. `input.profile` and the `security_locked` keys keep their running value

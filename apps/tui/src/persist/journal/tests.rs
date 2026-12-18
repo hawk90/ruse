@@ -526,3 +526,37 @@ fn an_orphaned_unnamed_journal_is_offered_and_adopted() {
     assert_eq!(j.offer(None, b""), Recovery::None);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// #2541: a fresh journal's name never shows before its Header. A session that starts while the first sync
+/// is under way reads who owns the journal, or finds none; an empty file there was a journal nobody owns,
+/// and a second session opened the file without the in-use prompt. The write is stopped at its fsync, the
+/// window the old empty placeholder stood in: no file is left at the name, by the writer or by the rescue,
+/// and once a write goes through the journal is owner-only and names its owner.
+#[cfg(unix)]
+#[test]
+fn a_fresh_journal_never_shows_before_its_header() {
+    use crate::persist::atomic::{inject, Step};
+    use std::os::unix::fs::PermissionsExt;
+    let (j, dir) = scratch("fresh-name");
+    let file = dir.join("f.txt");
+    fs::write(&file, b"disk\n").unwrap();
+    let journal = j.path_for(&file);
+    let mut d = opened(b"disk\n");
+    let mut w = Writer::new(&j, &file, FileFormat::default());
+    insert(&mut d, 0, "x");
+    w.absorb(&mut d, FileFormat::default(), Instant::now());
+    inject(Some(Step::SyncFile));
+    let failed = w.flush(&d);
+    let rescued = rescue(&journal, None, FileFormat::default(), b"x\n", 0, 0);
+    inject(None);
+    assert!(failed.is_err() && rescued.is_err(), "the fsync was stopped");
+    assert!(
+        fs::symlink_metadata(&journal).is_err(),
+        "no journal at the name before its bytes"
+    );
+    w.flush(&d).unwrap();
+    assert_eq!(read_owner(&journal).as_ref(), Some(owner()));
+    let mode = fs::metadata(&journal).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "owner-only");
+    let _ = fs::remove_dir_all(&dir);
+}

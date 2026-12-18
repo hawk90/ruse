@@ -2,11 +2,19 @@
 //! ruse last read from it or saved to it. A stat (size, modification time, inode, device) is the cheap
 //! hint; when it differs, the file's bytes are hashed and compared, so a `touch` or an mtime that moved
 //! without a change never counts. The modification time alone is never trusted.
+//!
+//! An unchanged stat is not trusted either while it is recent ([`Look`], #2542): a write in the same
+//! timestamp tick as the stat, of the same length and in place, leaves the stat as it was, and so does a
+//! write between a read and the stat taken after it. Such a stat makes the next look hash the bytes, until
+//! one is taken [`RACY`] after the modification time (git's "racily clean" entries). Every check of a file
+//! against what ruse holds goes through here: the buffers' files ([`check`]) and the config layers
+//! (`config::Stamp`).
 
 use std::fs;
 use std::hash::Hasher;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// The parts of a file's metadata that change when it is written or replaced.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -19,18 +27,90 @@ struct Stat {
     dev: u64,
 }
 
-fn stat(path: &Path) -> Option<Stat> {
-    let m = fs::metadata(path).ok()?;
+fn stat_of(m: &fs::Metadata) -> Stat {
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
-    Some(Stat {
+    Stat {
         len: m.len(),
         modified: m.modified().ok(),
         #[cfg(unix)]
         ino: m.ino(),
         #[cfg(unix)]
         dev: m.dev(),
-    })
+    }
+}
+
+/// How long after a file's modification time a stat of it still cannot vouch for its bytes: a write that
+/// soon after may leave the same modification time. Filesystems keep it to a tick: HFS+ in whole seconds,
+/// FAT in two (covered exactly), Linux from a coarse clock (a scheduler tick, while the field shows
+/// nanoseconds).
+///
+/// The rule assumes the file's timestamps come from the same clock as [`SystemTime::now`]. A network
+/// filesystem stamps with the server's clock: one ahead of this host's is covered by the future side of
+/// [`Look::vouches_for`]; one behind it by more than `RACY` makes a fresh write look settled, and the
+/// check degrades to plain stat equality (what it was before #2542).
+pub const RACY: Duration = Duration::from_secs(2);
+
+/// A stat of a path and when it was taken: what tells, without reading the file, that it was not written
+/// since.
+#[derive(Clone, Copy, Debug)]
+pub struct Look {
+    stat: Option<Stat>,
+    /// Taken before the stat, so a write after the stat is later than this.
+    at: SystemTime,
+}
+
+impl Look {
+    /// `path` as it is now, through a symbolic link.
+    #[must_use]
+    pub fn of(path: &Path) -> Look {
+        let at = SystemTime::now();
+        Look {
+            stat: fs::metadata(path).ok().map(|m| stat_of(&m)),
+            at,
+        }
+    }
+
+    /// `path` as `probe` looks at it.
+    #[must_use]
+    pub fn by(path: &Path, probe: Probe) -> Look {
+        probe.look(path)
+    }
+
+    /// `path` itself, a symbolic link not followed.
+    #[must_use]
+    pub fn of_entry(path: &Path) -> Look {
+        let at = SystemTime::now();
+        Look {
+            stat: fs::symlink_metadata(path).ok().map(|m| stat_of(&m)),
+            at,
+        }
+    }
+
+    /// Whether the path existed.
+    #[must_use]
+    pub fn exists(&self) -> bool {
+        self.stat.is_some()
+    }
+
+    /// Whether this look, taken before `later`, shows that the path was not written in between: the same
+    /// stat, and a modification time no write between the two looks can share (#2542). A write between them
+    /// is stamped between `self.at` and `later.at`, give or take a tick, so the stat vouches when its
+    /// modification time is [`RACY`] before `self.at` (the earliest such write) or `RACY` after `later.at`
+    /// (the latest). A recent stat does not vouch: a write within the timestamp tick, of the same length and
+    /// in place, leaves it unchanged. A modification time far in the future (an unpacked tarball, `touch
+    /// -d`, a server clock ahead) does, so such a file is not hashed at every look. A missing one never does.
+    #[must_use]
+    pub fn vouches_for(&self, later: &Look) -> bool {
+        let settled = |s: &Stat| {
+            s.modified.is_some_and(|m| {
+                let past = m.checked_add(RACY).is_some_and(|m| m <= self.at);
+                let future = later.at.checked_add(RACY).is_some_and(|t| t <= m);
+                past || future
+            })
+        };
+        self.stat == later.stat && self.stat.as_ref().is_none_or(settled)
+    }
 }
 
 /// A content hash for change detection (not a security boundary): SipHash with fixed keys, so equal
@@ -52,25 +132,122 @@ pub enum State {
     Gone,
 }
 
+/// What a [`Seen`] compares: a file's bytes through a link, or a path's own entry. A caller probes what
+/// it reads: a buffer, or a config layer the loader reads through a link, is a `File`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Probe {
+    /// The file a path names, through a symbolic link: its bytes ([`crate::persist::read_file`]). A
+    /// buffer, the machine and user config layers, and the trust record.
+    File,
+    /// The path itself, a link not followed ([`entry_bytes`]): what the loader refuses to follow (the
+    /// workspace layer, the `.ruse/` directory).
+    Entry,
+}
+
+impl Probe {
+    fn look(self, path: &Path) -> Look {
+        match self {
+            Probe::File => Look::of(path),
+            Probe::Entry => Look::of_entry(path),
+        }
+    }
+
+    fn bytes(self, path: &Path) -> std::io::Result<Vec<u8>> {
+        match self {
+            Probe::File => crate::persist::read_file(path),
+            Probe::Entry => entry_bytes(path),
+        }
+    }
+
+    /// The hash of what this probe reads at `path`. A read that fails hashes its error's kind, so a file
+    /// that stays unreadable compares the same, and never as the bytes ruse read.
+    fn hash(self, path: &Path) -> u64 {
+        match self.bytes(path) {
+            Ok(b) => hash(&b),
+            Err(e) => hash(format!("\0unreadable: {:?}", e.kind()).as_bytes()),
+        }
+    }
+}
+
+/// The most of a regular file [`entry_bytes`] reads: a config layer is refused well below it.
+const ENTRY_MAX: u64 = 4 << 20;
+
+/// What [`Probe::Entry`] compares of `path`, a link not followed: a regular file's bytes (at most
+/// [`ENTRY_MAX`]), a link's target, or a directory's entries (each name, type and inode, sorted). A FIFO or
+/// a device is never read.
+pub fn entry_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    let m = fs::symlink_metadata(path)?;
+    let ft = m.file_type();
+    let mut out = Vec::new();
+    if ft.is_symlink() {
+        out.push(b'L');
+        out.extend(crate::persist::journal::path_bytes(&fs::read_link(path)?));
+    } else if ft.is_dir() {
+        out.push(b'D');
+        let mut names = Vec::new();
+        for e in fs::read_dir(path)? {
+            let e = e?;
+            let m = e.metadata()?;
+            let mut n = crate::persist::journal::path_bytes(Path::new(&e.file_name()));
+            n.push(0);
+            n.push(u8::from(m.is_dir()) | u8::from(m.file_type().is_symlink()) << 1);
+            #[cfg(unix)]
+            n.extend(std::os::unix::fs::MetadataExt::ino(&m).to_be_bytes());
+            names.push(n);
+        }
+        names.sort();
+        out.extend(names.concat());
+    } else if ft.is_file() {
+        out.push(b'F');
+        fs::File::open(path)?
+            .take(ENTRY_MAX)
+            .read_to_end(&mut out)?;
+    } else {
+        out.push(b'O');
+    }
+    Ok(out)
+}
+
 /// What ruse last read from or saved to a file, and whether the file still holds it.
 #[derive(Clone, Debug)]
 pub struct Seen {
     /// The hash of the bytes ruse read or wrote.
     hash: u64,
-    /// The stat the last check saw (the read or save first).
-    last: Option<Stat>,
+    /// The look the last check took (the read or save first).
+    last: Look,
     state: State,
+    probe: Probe,
 }
 
 impl Seen {
-    /// `path` as ruse just read or wrote it: `bytes` are the file's bytes, as they are on disk.
+    /// `path` as ruse just read or wrote it: `bytes` are the file's bytes, as they are on disk. The stat is
+    /// taken after them: a write in between leaves a recent stat, which the next check does not trust.
     #[must_use]
     pub fn of(path: &Path, bytes: &[u8]) -> Seen {
+        Seen::of_probe(path, bytes, Probe::File)
+    }
+
+    /// [`Seen::of`] for what `probe` compares: `bytes` as [`Probe::Entry`] gives them, for an entry.
+    #[must_use]
+    pub fn of_probe(path: &Path, bytes: &[u8], probe: Probe) -> Seen {
         Seen {
             hash: hash(bytes),
-            last: stat(path),
+            last: probe.look(path),
             state: State::Same,
+            probe,
         }
+    }
+
+    /// `path` as it is now, read by `probe`; `None` when there is nothing at it.
+    #[must_use]
+    pub fn now(path: &Path, probe: Probe) -> Option<Seen> {
+        let look = probe.look(path);
+        look.exists().then(|| Seen {
+            hash: probe.hash(path),
+            last: look,
+            state: State::Same,
+            probe,
+        })
     }
 
     /// How the file compared at the last [`Seen::check`].
@@ -79,25 +256,24 @@ impl Seen {
         self.state
     }
 
-    /// Look at `path` again and compare it with what ruse read or saved. Only a stat that moved reads and
-    /// hashes the file. A file that comes back after it was gone is compared by content again, so one
-    /// restored as ruse saw it is the same (nvim forgets a deleted file's timestamp and never notices).
+    /// Look at `path` again and compare it with what ruse read or saved. Only a stat that moved, or one too
+    /// recent to vouch for the bytes ([`Look::vouches_for`]), reads and hashes the file. A file that comes
+    /// back after it was gone is compared by content again, so one restored as ruse saw it is the same (nvim
+    /// forgets a deleted file's timestamp and never notices).
     pub fn check(&mut self, path: &Path) -> State {
-        self.check_stat(path, stat(path))
+        self.check_look(path, self.probe.look(path))
     }
 
-    /// [`Seen::check`] with `now`, the stat of `path` the caller just took.
-    fn check_stat(&mut self, path: &Path, now: Option<Stat>) -> State {
-        if now == self.last {
+    /// [`Seen::check`] with `now`, the look at `path` the caller just took.
+    fn check_look(&mut self, path: &Path, now: Look) -> State {
+        if self.last.vouches_for(&now) {
             return self.state;
         }
         self.last = now;
-        self.state = match now {
+        self.state = match now.stat {
             None => State::Gone,
-            Some(_) => match crate::persist::read_file(path) {
-                Ok(b) if hash(&b) == self.hash => State::Same,
-                _ => State::Changed,
-            },
+            Some(_) if self.probe.hash(path) == self.hash => State::Same,
+            Some(_) => State::Changed,
         };
         self.state
     }
@@ -156,19 +332,21 @@ pub fn saw(path: &Path, bytes: &[u8]) {
 /// [`Seen::check`] for `path`; [`State::Same`] for a file ruse has not read or written. When `path` still
 /// names the file its entry last saw, this is one stat and no canonicalization ([`Registry::keys`]).
 pub fn check(path: &Path) -> State {
-    let now = stat(path);
+    let now = Look::of(path);
     let Ok(mut r) = registry().lock() else {
         return State::Same;
     };
-    if now.is_some() {
-        if let Some(k) = r.keys.get(path) {
-            if let Some(s) = r.seen.get(k).filter(|s| s.last == now) {
-                return s.state;
+    if now.exists() {
+        // The cached key holds while the stat names the same file; whether its bytes need a hash is the
+        // entry's own question ([`Seen::check`]).
+        if let Some(k) = r.keys.get(path).cloned() {
+            if let Some(s) = r.seen.get_mut(&k).filter(|s| s.last.stat == now.stat) {
+                return s.check_look(path, now);
             }
         }
     }
     let k = key(path);
-    let Some(state) = r.seen.get_mut(&k).map(|s| s.check_stat(path, now)) else {
+    let Some(state) = r.seen.get_mut(&k).map(|s| s.check_look(path, now)) else {
         r.keys.remove(path); // never read or written: nothing to remember
         return State::Same;
     };
@@ -390,6 +568,155 @@ mod tests {
         fs::write(&f, b"theirs\none\n").unwrap();
         appended(&f, before);
         assert_eq!(check(&f), State::Changed, "their change stays visible");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// #2542: a stat that cannot show a write does not hide it. Bytes of the same length written in place
+    /// with the modification time put back (what a write within one timestamp tick of a coarse clock
+    /// leaves) keep every stat field; and a write between ruse's read and the stat taken after it leaves the
+    /// stat of the new bytes beside the hash of the old. Both stats are recent, so the check hashes.
+    #[test]
+    fn a_write_the_stat_cannot_show_is_a_change() {
+        let dir = crate::TestDir::new("disk-tick");
+        let f = dir.join("f.txt");
+        fs::write(&f, b"one\n").unwrap();
+        let mtime = fs::metadata(&f).unwrap().modified().unwrap();
+        let mut seen = Seen::of(&f, b"one\n");
+        let w = fs::OpenOptions::new().write(true).open(&f).unwrap();
+        std::io::Write::write_all(&mut &w, b"two\n").unwrap();
+        w.set_modified(mtime).unwrap();
+        drop(w);
+        assert_eq!(seen.check(&f), State::Changed, "same stat, other bytes");
+        // Read "one", then the file became "two" before the stat was taken.
+        let mut seen = Seen::of(&f, b"one\n");
+        assert_eq!(
+            seen.check(&f),
+            State::Changed,
+            "written between read and stat"
+        );
+        // Through the registry, as the session's sweep looks.
+        fs::write(&f, b"one\n").unwrap();
+        saw(&f, b"one\n");
+        assert_eq!(check(&f), State::Same);
+        let mtime = fs::metadata(&f).unwrap().modified().unwrap();
+        let w = fs::OpenOptions::new().write(true).open(&f).unwrap();
+        std::io::Write::write_all(&mut &w, b"two\n").unwrap();
+        w.set_modified(mtime).unwrap();
+        drop(w);
+        assert_eq!(check(&f), State::Changed, "the sweep sees it too");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A settled stat vouches: a file last written well before the look is not read again while its stat
+    /// holds, and a recent one is. A modification time far in the future vouches too (F3 of #2542's review):
+    /// no write between the looks can be stamped with it, and such a file is not hashed at every look.
+    #[test]
+    fn only_a_settled_stat_vouches() {
+        let dir = crate::TestDir::new("disk-settled");
+        let f = dir.join("f.txt");
+        fs::write(&f, b"one\n").unwrap();
+        let recent = Look::of(&f);
+        assert!(!recent.vouches_for(&Look::of(&f)), "written just now");
+        let old = SystemTime::now() - 3 * RACY;
+        fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let settled = Look::of(&f);
+        assert!(settled.vouches_for(&Look::of(&f)), "settled");
+        let future = SystemTime::now() + 3 * RACY;
+        fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(future)
+            .unwrap();
+        let ahead = Look::of(&f);
+        assert!(ahead.vouches_for(&Look::of(&f)), "far in the future");
+        assert!(!settled.vouches_for(&ahead), "another stat");
+        let gone = dir.join("none");
+        assert!(
+            Look::of(&gone).vouches_for(&Look::of(&gone)),
+            "absent twice"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Rewrite `f` in place with `bytes` (the same length) and put its modification time back to `mtime`:
+    /// what a write within one timestamp tick leaves.
+    fn rewrite_in_tick(f: &Path, bytes: &[u8], mtime: SystemTime) {
+        let w = fs::OpenOptions::new().write(true).open(f).unwrap();
+        std::io::Write::write_all(&mut &w, bytes).unwrap();
+        w.set_modified(mtime).unwrap();
+    }
+
+    /// Which look's clock each side of the rule reads (F2, F3 of #2542's review). The past side is the
+    /// earlier look's: a stat recent at that look stays unproven however late the next look comes. The
+    /// future side is the later look's: once the clock reaches a future mtime, a write can share it.
+    #[test]
+    fn each_side_reads_the_right_clock() {
+        let dir = crate::TestDir::new("disk-clocks");
+        let f = dir.join("f.txt");
+        // Past side: recent at the first look, the next look 3 RACY later.
+        fs::write(&f, b"one\n").unwrap();
+        let mtime = fs::metadata(&f).unwrap().modified().unwrap();
+        let mut seen = Seen::of(&f, b"one\n");
+        rewrite_in_tick(&f, b"two\n", mtime);
+        let later = Look {
+            at: SystemTime::now() + 3 * RACY,
+            ..Look::of(&f)
+        };
+        assert_eq!(
+            seen.check_look(&f, later),
+            State::Changed,
+            "late look, recent stat"
+        );
+        // Future side: an mtime 3 RACY ahead, and the next look taken when the clock has reached it.
+        let ahead = SystemTime::now() + 3 * RACY;
+        fs::write(&f, b"one\n").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(ahead)
+            .unwrap();
+        let mut seen = Seen::of(&f, b"one\n");
+        rewrite_in_tick(&f, b"two\n", ahead);
+        let later = Look {
+            at: ahead,
+            ..Look::of(&f)
+        };
+        assert_eq!(
+            seen.check_look(&f, later),
+            State::Changed,
+            "the clock reached the mtime"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A file that stays unreadable compares the same (F4 of #2542's review): the read's error is what is
+    /// hashed, so a fresh or future stat does not make every look a change.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_stays_unreadable_is_the_same() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: geteuid has no preconditions. Root reads a mode-000 file.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let dir = crate::TestDir::new("disk-unreadable");
+        let f = dir.join("f.txt");
+        fs::write(&f, b"one\n").unwrap();
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o000)).unwrap();
+        for probe in [Probe::File, Probe::Entry] {
+            let mut seen = Seen::now(&f, probe).unwrap();
+            assert_eq!(seen.check(&f), State::Same, "{probe:?}: still unreadable");
+        }
+        let mut seen = Seen::of(&f, b"one\n");
+        assert_eq!(seen.check(&f), State::Changed, "not the bytes ruse read");
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o600)).unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 

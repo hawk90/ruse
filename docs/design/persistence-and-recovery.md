@@ -537,7 +537,16 @@ using both the cheap hint and the authoritative hash:
   plus an explicit re-stat on focus-gain, before-save, and before-reload. The watcher only *arms* a check; the
   stat+hash *decides* (mtime alone is untrusted: touch-without-change, mtime granularity, clock skew).
 - **Decision:** if `stat` differs, hash the disk bytes; if `content_hash` differs from our last `OurSave` hash,
-  set `disk_observed.provenance = ExternalObserved` → `disk_changed_externally` becomes true.
+  set `disk_observed.provenance = ExternalObserved` → `disk_changed_externally` becomes true. An equal `stat`
+  decides only once it was taken `RACY` (2 s) after the file's mtime (#2542): a write of the same length in
+  place within the mtime tick, or between a read and the stat after it, leaves the stat unchanged, so a
+  recent stat makes the next check hash the bytes (git's "racily clean" rule). An mtime `RACY` past the later
+  check's clock also decides: no write between the checks can carry it (a tarball's or a server's future
+  mtime is not hashed at every check). The rule assumes the file's timestamps share this host's clock: FAT's
+  2 s granularity is covered exactly; a network server whose clock is ahead is covered by the future side;
+  one behind by more than 2 s makes a fresh write look settled, and the check degrades to plain stat
+  equality. nvim v0.13.0's `:checktime` misses a same-length in-place rewrite with its mtime restored; ruse
+  finds it.
 
 **Surfacing (INV-STATUS, typed event):**
 - Buffer *not* modified locally (`!is_modified`): offer/auto-reload is safe *only* if user opted in; default is
