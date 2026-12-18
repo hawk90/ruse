@@ -59,6 +59,10 @@ encoding_rs = { version = "0.8.44", default-features = false, features = ["alloc
 # to the env/default ledger. Already in the tree via crossterm — no new transitive weight.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
+# INV-WAKE (#2288): crossterm's level-triggered Unix event source (`poll(2)` on the tty and its SIGWINCH
+# pipe) instead of its edge-triggered mio one, which drops the tty's readiness when a SIGWINCH (a scheduler
+# wake, a real resize) is reported in the same poll. Adds `filedescriptor`; see DEP-CROSSTERM.
+crossterm = { version = "0.29", features = ["use-dev-tty"] }
 
 [dev-dependencies]
 # Benchmarking harness (D-042). Lean features: keep cargo-bench integration, drop rayon + plotters/gnuplot.

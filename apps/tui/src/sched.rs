@@ -16,13 +16,19 @@
 //! or the loop finds `pending` set and does not block. No wake is lost, and only the swap that takes
 //! `sleeping` signals: **at most one signal per wait, and none to a loop marked busy.**
 //!
-//! Why the signal waits for the loop to sleep (#2220): crossterm reports a `SIGWINCH` from a poll that also
-//! saw the tty ready without reading the tty, and its edge-triggered registration (mio: `EV_CLEAR`,
-//! `EPOLLET`) does not report that tty again until more input arrives. A signal sent while the loop was busy
-//! is pending when the loop next polls, so a key typed during that pass came out behind it and was lost
-//! until the next key: under a flood that drains dry every pass (a macOS PTY), every pass. What is left is
-//! the race a real resize has always had, in narrow windows (a key landing as a signal reaches a waiting
-//! loop; a wake taking `sleeping` as the wait ends for a key): RFC-0038 § Amendments.
+//! **Neither hides the other at the wait (INV-WAKE, #2288).** The wake and the tty are both reported by one
+//! event source, and it is level-triggered (`crate::terminal::events`: crossterm's `use-dev-tty` source, `poll(2)`
+//! or `select(2)` on the tty and the `SIGWINCH` pipe at every wait). When a wake and a key are ready in the
+//! same wait, the source returns one of them (the key first) and reports the other at the next wait, which
+//! then does not block. So a key that has arrived is read without another byte behind it, and a wake is
+//! not lost behind a key, at the wait. crossterm's default (mio) source was edge-triggered and returned from
+//! the middle of a batch: a signal reported first dropped the tty's readiness until the next byte (#2288;
+//! #2220 made the collision rarer by signalling only a waiting loop, and could not close it). A real resize
+//! goes the same way.
+//!
+//! **Not yet covered (#2525):** crossterm reads the tty fd blocking, so a lone partial escape sequence
+//! (`ESC [`, `ESC O`) holds the loop inside crossterm's `read` until the next byte; a wake or a resize that
+//! comes meanwhile is served only then. This predates #2288.
 //!
 //! **The signal, Unix only.** Until ruse owns its tty reader (RFC-0030, unmerged), the signal is the
 //! self-sent `SIGWINCH` the fatal-signal handlers already use (`crate::signals`): crossterm's event source

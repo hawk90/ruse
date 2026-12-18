@@ -17,7 +17,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::style::Print;
 use crossterm::terminal::{self, ClearType};
 use crossterm::{cursor, queue};
@@ -460,7 +460,7 @@ fn next_key() -> io::Result<Option<Option<KeyEvent>>> {
     }
     let ev = match crate::breakcheck::pop() {
         Some(ev) => ev,
-        None => event::read()?,
+        None => crate::terminal::events::read()?,
     };
     Ok(Some(match ev {
         // Act on the press, not its release (kitty/Windows send both).

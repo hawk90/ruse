@@ -13,7 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 /// At most this many events are kept while a command runs; more typeahead than this is dropped.
 const MAX_TYPEAHEAD: usize = 4096;
@@ -44,8 +44,7 @@ fn poll() -> bool {
     }
     let emacs = EMACS.with(Cell::get);
     let mut interrupted = false;
-    while matches!(event::poll(Duration::ZERO), Ok(true)) {
-        let Ok(ev) = event::read() else { break };
+    while let Ok(Some(ev)) = crate::terminal::events::next(Some(Duration::ZERO)) {
         if matches!(ev, Event::Key(k) if is_interrupt_key(k, emacs)) {
             // nvim's `process_ctrl_c`: the typeahead before the CTRL-C goes, the CTRL-C itself stays and
             // is then read as a key (so an interrupted Insert ends as `i_CTRL-C` ends it).
@@ -84,11 +83,11 @@ pub(crate) fn input_ready(tty: fn() -> bool) -> bool {
     TYPEAHEAD.with(|t| !t.borrow().is_empty()) || tty()
 }
 
-/// Whether crossterm's zero-timeout `poll` reports an event. crossterm keeps an event it parsed for the
-/// next `read`, so asking loses, reorders and duplicates nothing. A failed `poll` counts as ready: the
-/// ingest ends, and the loop's own poll meets the error.
+/// Whether terminal input waits ([`crate::terminal::events::input_waiting`]: unread bytes on the tty, or an
+/// event crossterm already decoded; asking loses, reorders and duplicates nothing). A failed check counts as
+/// ready: the ingest ends, and the loop's own read meets the error.
 pub(crate) fn tty_ready() -> bool {
-    !matches!(event::poll(Duration::ZERO), Ok(false))
+    crate::terminal::events::input_waiting()
 }
 
 #[cfg(test)]

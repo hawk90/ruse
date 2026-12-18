@@ -62,8 +62,8 @@ token) and registered as a lane with an owner, a direction, a bound and an overf
 | Built (slice) | What |
 | --- | --- |
 | Lanes (1, 2) | `Pty(DocumentId)` × {ingest, egress}, owner = the terminal's buffer; `Lsp(server)` × {ingest, egress}, owner = the server (slice 2): its messages in a lane of 128 MiB of frame bytes, `NeverDrop` (the reader waits, the server's stdout fills), its writes `CoalesceLatest` |
-| Wake-up (1, 2) | Unix: a pump sends, then sets a shared flag and self-sends `SIGWINCH` only if the loop waits for a key, at most once per wait (#2220: a signal pending while the loop is busy is read ahead of a key typed meanwhile, which crossterm then does not report again); the loop clears the flag before it ingests and does not block while it is set; no tick, the loop blocks when nothing is queued and no timer is due. A language server's reader wakes the loop as a terminal's does; an exited server whose stdout is still open adds a timer for the rest of its 2 s retirement grace (#2213); a server whose stdout reached EOF while its exit is unseen adds a timer to look for the exit (and report a crash), 20 ms first and then backing off (the time since the EOF), for up to 2 s after that EOF, once per server (#773). Off Unix: the ticks stay (33 ms with a terminal, 100 ms with only a language server) |
-| Ingest budget (1, 2, #2237) | 8 ms per pass shared by every lane, checked between slices (a PTY slice is 256 bytes, ended early once its escape sequences wrote 64 Ki cells (#2205); an LSP slice one message), round-robin from a cursor that advances one lane per pass, FIFO within a lane. Wake mode, once armed (the TUI loop; never headless), cuts it short after at least one step (RFC-0038 § Amendments, #2237): ready input (the CTRL-C check's read-ahead or a zero-timeout crossterm `poll`, asked at most every 250 µs; a `poll` error counts) ends the ingest, and the painted pass after a typed key (not a Release, not replayed; or a bracketed paste) ingests one step. Neither applies while a macro replay is pending. One key per pass is unchanged; a cut pass leaves the backlog set, so the next pass follows at once with the full budget |
+| Wake-up (1, 2) | Unix: a pump sends, then sets a shared flag and self-sends `SIGWINCH` only if the loop waits for a key, at most once per wait (#2220); the signal and the tty are reported by one level-triggered event source, so neither hides the other at the wait (a lone partial escape sequence still blocks crossterm's read until the next byte, #2525) (INV-WAKE, #2288, [below](#waking-and-tty-readiness-inv-wake-2288)); the loop clears the flag before it ingests and does not block while it is set; no tick, the loop blocks when nothing is queued and no timer is due. A language server's reader wakes the loop as a terminal's does; an exited server whose stdout is still open adds a timer for the rest of its 2 s retirement grace (#2213); a server whose stdout reached EOF while its exit is unseen adds a timer to look for the exit (and report a crash), 20 ms first and then backing off (the time since the EOF), for up to 2 s after that EOF, once per server (#773). Off Unix: the ticks stay (33 ms with a terminal, 100 ms with only a language server) |
+| Ingest budget (1, 2, #2237) | 8 ms per pass shared by every lane, checked between slices (a PTY slice is 256 bytes, ended early once its escape sequences wrote 64 Ki cells (#2205); an LSP slice one message), round-robin from a cursor that advances one lane per pass, FIFO within a lane. Wake mode, once armed (the TUI loop; never headless), cuts it short after at least one step (RFC-0038 § Amendments, #2237): ready input (the CTRL-C check's read-ahead or unread bytes on the tty, `FIONREAD`, or an event crossterm already decoded after a read, asked at most every 250 µs; a failed check counts) ends the ingest, and the painted pass after a typed key (not a Release, not replayed; or a bracketed paste) ingests one step. Neither applies while a macro replay is pending. One key per pass is unchanged; a cut pass leaves the backlog set, so the next pass follows at once with the full budget |
 | `wait_hint` (1) | zero while a pass left output queued, else the nearest timer, else block |
 | Cancel tokens (1, 2) | tripped when the owner goes: a terminal's buffer wipe (the lifecycle drain); a window close does not end a terminal's job (nvim). A language server's lanes close when its stdout reaches EOF, or 2 s after its exit was seen while something else holds that stdout open (#2213) |
 | Task records (2) | each LSP request in flight: id, kind (`lsp {method}`), document, base revision, cancel token; opened only for a request the client sent (#2248); ended by its reply, cancelled (token tripped, `sched.task.cancelled`) when its buffer is wiped (a command's, `workspace/executeCommand`, aside, #1021) or its server can no longer answer (it ended, or its client degraded, #1930), its pending request then retired as an error reply would be (#2213). The LSP coordinator holds them in a `sched::Tasks` |
@@ -76,6 +76,48 @@ token) and registered as a lane with an owner, a direction, a bound and an overf
 | Completion read (#2353) | a completion reply that passes its kind's checks is read on the pool (task kind `lsp completion`), as the diagnostics conversion is: a 10,000-item reply cost ~4 ms to read and ~6-11 ms to free on the loop. The loop opens the menu on the read items when it drains the result, if the request is still the latest and its buffer in Insert mode, against the prefix typed by then (the menu shows one wake later); a newer reply cancels the older read. What completion lets go on the loop (a superseded or stale reply, a replaced or closed menu, the items an accept left) is moved to a trash that the pass hands to the pool as one job to free. A read returns its list as the pool result `Output::Completion`; the loop picks the completion jobs out by task before the diagnostics apply. The reply waits in the job's slot until the worker takes it, so a refused read, or one whose worker died before it ran, is read inline. |
 | Completion queue (3) | bounded (64, `NeverDrop`: a full queue holds the worker); the worker wakes the loop after each result; the loop drains it after the lanes, in `seq` order (a result waits for every older one). A result whose task was cancelled, or whose consumer has moved on (the journal writer let that text go), is dropped as stale (`sched.completion.stale`). A risky operation's journal sync waits for a base hash still running (`Scheduler::wait`). Under the kill-switch and off Unix the tick runs while a job is in flight |
 | Parse off the loop (5); watcher lane (6) | later |
+
+#### Waking and tty readiness (INV-WAKE, #2288)
+
+The loop waits for a key and a wake in one call, crossterm's event source, so the source decides whether one
+can hide the other. crossterm 0.29's default Unix source (mio) registers the tty and its `SIGWINCH` pipe
+edge-triggered (kqueue `EV_CLEAR`, epoll `EPOLLET`) and returns from the middle of a poll's batch: when a
+`SIGWINCH` (a scheduler wake, a fatal-signal wake or a real resize) is reported before the tty, it returns
+`Resize` and the tty's readiness is gone until another byte arrives, so a typed key, `:q!` included, sits
+unread (#2288; RFC-0038's #2220 amendment only narrowed the window). A deterministic test forces the
+collision (`pty_sched.rs`, `a_key_ready_with_a_wake_in_one_wait_is_read`, through a debug-build hook).
+
+**Chosen:** crossterm's other Unix source, `use-dev-tty`: it waits in `poll(2)` (on macOS `select(2)`,
+through the `filedescriptor` crate, which avoids macOS `poll(2)` on character devices) on the same tty and pipe
+at every wait, level-triggered, so whatever a wait leaves unread the next wait reports. One more crate
+(`filedescriptor`, with `thiserror`; DEP-CROSSTERM); the wake path, the flag protocol and the event types are
+unchanged. That source never polls at a zero timeout, so every terminal-event call goes through
+`apps/tui/src/terminal/events.rs` (`clippy.toml` bans `crossterm::event::{poll, read}` elsewhere), which asks
+a non-blocking check with 50 µs instead. The ingest's input check (every 250 µs) and the typeahead paint hold
+read the tty's `FIONREAD` first and ask crossterm (50 µs) only while a read may have left decoded events
+behind it, so an idle check costs one `ioctl`.
+
+**Weighed and not chosen:**
+- A level-triggered check of the tty before each blocking wait, with crossterm's mio source kept: the check
+  can see the unread key but nothing makes crossterm read it, since its tty edge never fires again (re-arming
+  it needs its private registry; re-injecting the bytes with `TIOCSTI` can be turned off on Linux 6.2+, `dev.tty.legacy_tiocsti`); and its
+  tty arm reads at most 1024 bytes per edge, which leaves the same hole with no signal at all.
+- A waker off crossterm's signal path (a pipe in ruse's own `poll(2)` wait, with crossterm only reading):
+  a real `SIGWINCH` still reaches crossterm's mio source, so the collision stays for resizes and fatal
+  signals, and the 1024-byte hole stays.
+- Patching crossterm (upstream PR or `[patch]`): declined by the maintainer for now (#2288, 2026-12-12).
+- Ruse's own tty reader (RFC-0030, #1118): it would close this too, but it is the larger boundary that spike
+  #1867 weighs; the source used here is crossterm's own and goes with it.
+
+**What is guaranteed now.** When a wake and a key are ready in one wait, the source returns the key first and
+the resize at the next wait, which then does not block; a key reported first no longer drops the signal
+either. Linux (epoll) had the same loss: mio registers `EPOLLET` there, and crossterm runs the same
+`try_read`; the `poll(2)` source is level-triggered on both kernels.
+
+**What is not guaranteed (#2525).** The guarantee is about the wait. crossterm reads the tty fd blocking, so
+when the bytes ready are a lone partial escape sequence (`ESC [`, `ESC O`), its `read` blocks inside the
+decoder until the next byte, and a wake or a resize that comes meanwhile is served only then. This predates
+#2288 (the mio source does the same) and is filed for v0.2.17.
 
 Designed here but not built for v0: per-owner CPU/memory/IO/bandwidth budgets (§5), fairness weights, aging
 and priority-inversion detection (§7), the degrade controller (§11), the WASM epoch hook (§8). The pass order
@@ -456,7 +498,7 @@ policy. There is no unbounded queue anywhere (design-requirements §5; architect
 
 | Lane | Producer | Bound | Overflow policy | Rationale |
 |---|---|---|---|---|
-| **Input** | terminal reader | large ring | **NeverDrop** (back-pressures the tty, drops nothing; a paste is one bulk event) | key input is never lost |
+| **Input** | terminal reader | large ring | **NeverDrop** (back-pressures the tty, drops nothing; a paste is one bulk event) | key input is never lost, and a key that has arrived is read without another byte behind it (INV-WAKE, #2288), except a lone partial escape sequence, which waits for its next byte (#2525) |
 | **PTY output** (built, D-079) | a `:terminal`'s reader thread | 64 chunks × 4 KiB | **NeverDrop** (the reader stops reading, the child blocks on a full PTY, #770) | a terminal's screen must not lose bytes |
 | **PTY keys** (built, D-079) | the loop, for a `:terminal`'s writer thread | 64 KiB | **RejectNewest** (the keys are dropped with a notice; a grid reply silently, #1805) | a child that stopped reading never blocks the loop |
 | **LSP in** (built, D-079) | a language server's reader thread | 128 MiB of frame bytes (2 × the largest frame) | **NeverDrop** (the reader waits; the server's stdout fills) | a dropped message desynchronises diagnostics and replies |

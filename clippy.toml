@@ -57,4 +57,8 @@ disallowed-methods = [
     { path = "libc::sigqueue", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::daemon", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
     { path = "libc::execvP", allow-invalid = true, reason = "INV-CHILD: spawn, signal and reap children only through the sanctioned child path (RFC-0049, D-091)" },
+    # INV-WAKE (RFC-0049 slice 3, #2288): every terminal event goes through `terminal::events`, which never asks
+    # crossterm's level-triggered source with a zero timeout (that source then looks at nothing).
+    { path = "crossterm::event::poll", reason = "INV-WAKE: ask for terminal events through terminal::events (no zero timeout, #2288)" },
+    { path = "crossterm::event::read", reason = "INV-WAKE: ask for terminal events through terminal::events (no zero timeout, #2288)" },
 ]

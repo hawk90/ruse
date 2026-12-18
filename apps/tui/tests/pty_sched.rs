@@ -561,3 +561,91 @@ fn a_burst_indents_by_the_tree_it_typed() {
     ed.keys(":qa!\r");
     assert_eq!(ed.exit_status(), 0);
 }
+
+/// A key that arrives right behind a `SIGWINCH` is read without another key (#2288). The scheduler's wake
+/// is a self-sent `SIGWINCH` (RFC-0038 § Waking), and crossterm 0.29 returns `Resize` for a poll that
+/// reports the signal first without reading the tty, whose edge-triggered registration (mio: `EV_CLEAR`,
+/// `EPOLLET`) does not report it again until more input arrives. The first signal makes the loop do a
+/// pass; the second and the key land during it, in that order, so the next poll sees both, signal first.
+#[test]
+fn a_key_right_behind_a_sigwinch_is_read() {
+    let dir = Scratch::new();
+    let file = dir.file("a.txt", b"\n");
+    let mut ed = Editor::start(&dir, &[&file]);
+    ed.keys_then_wait_for("i", "INSERT");
+    let shown = |ed: &Editor, typed: &str| ed.rows().iter().any(|row| row.contains(typed));
+    // Three lines of 50 keys, each shorter than the 80-column screen.
+    for line in 0..3 {
+        let mut typed = String::new();
+        for c in "abcdefghijklmnopqrstuvwxyz".chars().cycle().take(50) {
+            ed.signal(libc::SIGWINCH);
+            ed.signal(libc::SIGWINCH);
+            ed.send(c.to_string().as_bytes());
+            typed.push(c);
+            if !support::wait_until(Duration::from_secs(5), || shown(&ed, &typed)) {
+                // Stuck, not slow: one more byte brings it out at once.
+                ed.send(b"!");
+                let later = support::wait_until(Duration::from_secs(5), || shown(&ed, &typed));
+                panic!(
+                    "line {line}, key {}: `{c}` was not read behind a SIGWINCH for 5 s; one more \
+                     byte read it: {later}",
+                    typed.len()
+                );
+            }
+        }
+        ed.send(b"\r");
+    }
+    ed.send(b"\x1b");
+    ed.keys(":q!\r");
+    assert_eq!(ed.exit_status(), 0);
+}
+
+/// INV-WAKE (#2288, RFC-0049 slice 3): a key that is ready in the same wait as a scheduler wake is read
+/// without another byte. The debug build's collision hook (`RUSE_DEBUG_COLLIDE_DIR`) makes the collision
+/// instead of waiting for load to: at the loop's next blocking wait it wakes itself as a pump does (the
+/// self-sent `SIGWINCH`), says so with `woke`, and enters the wait only once the key is queued, so the
+/// event source finds the wake and then the key ready in one poll. crossterm's edge-triggered mio source
+/// returned the resize and dropped the tty's readiness, so the key sat unread until the next byte: stuck,
+/// not slow, which the extra byte shows.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the collision hook (RUSE_DEBUG_COLLIDE_DIR) exists only in debug builds"
+)]
+fn a_key_ready_with_a_wake_in_one_wait_is_read() {
+    let dir = Scratch::new();
+    let file = dir.file("a.txt", b"\n");
+    let hook = format!("RUSE_DEBUG_COLLIDE_DIR={}", dir.path("").display());
+    let mut ed = Editor::start_env(&dir, &[&file], &[&hook]);
+    // The hook is armed one key ahead: `arm` exists before the key that ends the current pass is sent, so
+    // it fires at the blocking wait right after that pass, not at a later one some timer happens to end.
+    let woke = dir.path("woke");
+    dir.file("arm", b"");
+    ed.keys_then_wait_for("i", "INSERT");
+    let shown = |ed: &Editor, typed: &str| ed.rows().iter().any(|row| row.contains(typed));
+    let keys: Vec<char> = "abcdefghijklmnopqrst".chars().collect();
+    let mut typed = String::new();
+    for (k, &c) in keys.iter().enumerate() {
+        assert!(
+            support::wait_until(support::HANG_GUARD, || woke.exists()),
+            "the loop never reached a blocking wait with the hook armed"
+        );
+        std::fs::remove_file(&woke).expect("remove woke");
+        if k + 1 < keys.len() {
+            dir.file("arm", b"");
+        }
+        ed.send(c.to_string().as_bytes());
+        typed.push(c);
+        if !support::wait_until(support::HANG_GUARD, || shown(&ed, &typed)) {
+            ed.send(b"!");
+            let later = support::wait_until(support::HANG_GUARD, || shown(&ed, &typed));
+            panic!(
+                "key {}: `{c}` was not read after a wake in the same wait; one more byte read it: {later}",
+                typed.len()
+            );
+        }
+    }
+    ed.send(b"\x1b");
+    ed.keys(":q!\r");
+    assert_eq!(ed.exit_status(), 0);
+}

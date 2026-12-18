@@ -382,15 +382,26 @@ enforces it (T or C) or files the enforcement in the same milestone (RFC-0049 R7
   per-owner budgets, fairness weights and deadlines stay open — D-018.)
 
 - **INV-WAKE** — *(PARTLY ENFORCED — rung X for the wake flags: `Waker::wake` and `Scheduler::sleep`
-  (`apps/tui/src/sched.rs`) store one flag then load the other (`SeqCst`), so a pump's wake is either seen by
-  the loop before it blocks or signals it, and `a_wake_racing_the_sleep_is_never_lost`
-  (`apps/tui/src/sched/tests.rs`) races them. Rung N for tty readiness: the wake is a self-sent `SIGWINCH` on
-  crossterm's signal path, and with crossterm's edge-triggered registration it can swallow the tty's
-  readiness, leaving typed keys unread (#2288); the module doc still says no wake is lost (#2415). The choke
-  point is structural (a wake off crossterm's signal path, or a level-triggered tty check before each blocking
-  wait), proven by a deterministic collision test (X, RFC-0049 slice 3, #2288).)* The event loop never blocks
-  while there is work it must take: a wake from background work and the readiness of user input are each
-  either seen before the loop waits or end its wait, and neither hides the other.
+  (`apps/tui/src/sched.rs:147`, `:706`) store one flag then load the other (`SeqCst`), so a pump's wake is
+  either seen by the loop before it blocks or signals it, and `a_wake_racing_the_sleep_is_never_lost`
+  (`apps/tui/src/sched/tests.rs:283`) races them. Rung C for the entry: every terminal event is asked for
+  through `apps/tui/src/terminal/events.rs` (`next` `:62`, `read` `:50`, `open` `:37`; `input_waiting` `:90`,
+  asked by the ingest's input check and the typeahead paint hold, reads `FIONREAD` and asks crossterm only
+  after a read may have left decoded events), and `clippy.toml:62-63` bans `crossterm::event::{poll, read}`
+  everywhere else, with a canary each (`events.rs:146`); the entry never
+  asks with a zero timeout, which the level-triggered source would answer without looking. Rung X for the
+  source: the wake (a self-sent `SIGWINCH`) and the tty are reported by crossterm's level-triggered Unix
+  source (`use-dev-tty`, `apps/tui/Cargo.toml:65`: `poll(2)`, on macOS `select(2)`, at every wait), so a
+  readiness one wait leaves unread the next reports; the edge-triggered mio source dropped the tty behind a
+  signal (#2288). `a_key_ready_with_a_wake_in_one_wait_is_read` (`apps/tui/tests/pty_sched.rs:615`) forces a
+  wake and a key into one wait through a debug-build hook (`RUSE_DEBUG_COLLIDE_DIR`,
+  `app/session/event_loop.rs:814`) and fails on the mio source; `a_key_right_behind_a_sigwinch_is_read`
+  (`:567`) does it with real signals under load. No static check sees the Cargo feature; the test is the gate
+  RFC-0049 R3 chose for this rule (slice 3, #2288). Off Unix there is no waker (tick mode). Not held: crossterm
+  reads the tty fd blocking, so a lone partial escape sequence (`ESC [`, `ESC O`) blocks its `read` until the
+  next byte, and a wake meanwhile waits for it (#2525).)* The event loop
+  never blocks while there is work it must take: a wake from background work and the readiness of user input
+  are each either seen before the loop waits or end its wait, and neither hides the other.
   *Guards:* SCHED-002 (user input outranks background work), INV-SCHED-1.
 
 ## Child Processes

@@ -11,7 +11,6 @@ mod support;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::{Duration, Instant};
 use support::{wait_until, Editor, Scratch, HANG_GUARD};
 
 /// A fake `rust-analyzer`: records its pid, answers `initialize` (id 1, the client's first request), then
@@ -47,36 +46,24 @@ fn a_server_that_stops_reading_does_not_block_editing_or_quit() {
     ed.keys("oworld\u{1b}");
     ed.keys("xu");
     // Every key is handled and the session still runs: the reply to a later `:set ts?` shows (an ordered
-    // event, not a quiet period; #2297). The Esc poke is the one the quit below uses (#2288).
+    // event, not a quiet period; #2297). No key needs another byte behind it to be read (INV-WAKE, #2288).
     ed.keys(":set ts?\r");
-    let start = Instant::now();
-    let replied = |ed: &Editor| ed.rows().iter().any(|r| r.contains("tabstop="));
-    while !wait_until(Duration::from_secs(2), || replied(&ed)) {
-        assert!(
-            ed.is_running() && start.elapsed() < HANG_GUARD,
-            "the keys are handled while the server stops reading"
-        );
-        ed.send(b"\x1b");
-    }
+    assert!(
+        wait_until(HANG_GUARD, || ed
+            .rows()
+            .iter()
+            .any(|r| r.contains("tabstop="))),
+        "the keys are handled while the server stops reading"
+    );
     ed.keys(":q!\r");
     // A writer blocked on the full pipe would hang the editor for good, so a hang guard is the check. How
     // fast it gets there is not this test's contract: under load each key's full 2 MiB didChange (#1020)
     // made the exit 0.6-16 s late without ever hanging (#2070).
-    //
-    // A typed key can also sit unread until the next byte arrives (#2288, a lost tty wake with its own
-    // test). An Esc every 2 s wakes such a reader and does nothing once `:q!` has run, so only a writer
-    // blocked behind the server can still reach the guard.
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = ed.exit_within(Duration::from_secs(2)) {
-            break Some(status);
-        }
-        if start.elapsed() >= HANG_GUARD {
-            break None;
-        }
-        ed.send(b"\x1b");
-    };
-    assert_eq!(status, Some(0), ":q! exits (no hang behind the server)");
+    assert_eq!(
+        ed.exit_within(HANG_GUARD),
+        Some(0),
+        ":q! exits (no hang behind the server)"
+    );
 
     let pid: libc::pid_t = std::fs::read_to_string(dir.path("server.pid"))
         .expect("server.pid")
