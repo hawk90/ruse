@@ -332,6 +332,31 @@ fn a_second_stop_after_a_held_load_keeps_it_stopped() {
     hold_shutdown(None);
 }
 
+/// The note keeps the latest load that asked (review R2-1): a load noted before a second `:lsp stop`, then
+/// one after it (newer than its `stopped_at`), all while the kind is held. With the focus moved away, no
+/// sync follows the stop's end, so only the later note can start the kind, and it does, with no key.
+#[test]
+fn the_latest_noted_load_starts_the_kind_after_a_second_stop() {
+    let (mut r, a) = held_rig("stop-load-stop-load");
+    assert_eq!(run(&mut r, LspSub::Stop, &[]).text(), "");
+    r.reload(a);
+    r.pass();
+    // The second stop hurries the first and stamps `stopped_at` at the first load.
+    assert_eq!(run(&mut r, LspSub::Stop, &[RA]).text(), "");
+    r.reload(a);
+    r.pass();
+    assert!(
+        r.c.held(RA),
+        "the hurried stop ended before the second load was noted"
+    );
+    r.open("notes.txt");
+    assert_eq!(r.spawns(), 1, "held: nothing started");
+    r.touch("go");
+    run_without_keys(&mut r, "the later noted load never started it", ready);
+    assert_eq!(r.spawns(), 2);
+    hold_shutdown(None);
+}
+
 /// The same rule across `:untrust`: `:untrust`, then `:trust`, leaves the kind held with no state, and the
 /// sync of its file notes a start; a `:lsp stop` of it then (accepted: its old server still runs) makes it
 /// `Stopped`, and the noted start does not override that when the stop is done.
