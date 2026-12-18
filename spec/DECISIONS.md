@@ -2457,7 +2457,7 @@ related:
   #2415, #2446, #2462, #2468, #2492, #2501, #2502, #2503, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.
 
 ## D-092 — Stop language servers without blocking the loop: the loop drives the protocol, the reaper ends the process · open
-- **Context:** #2528, [RFC-0050](../docs/rfc/proposed/RFC-0050-async-server-stop.md) (revision 3, after two
+- **Context:** #2528, [RFC-0050](../docs/rfc/proposed/RFC-0050-async-server-stop.md) (revision 4, after three
   independent review rounds). The rule comes from #2421: the user never stares at a frozen screen while the editor
   does slow work. Every in-session stop runs `lsp::client::stop` on the loop's thread, freezing an unpainted
   screen. The stops are `:lsp stop`, `:lsp restart`, `:lsp disable`, `M-x eglot-reconnect`, `:untrust`, and
