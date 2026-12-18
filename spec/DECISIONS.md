@@ -2491,9 +2491,10 @@ related:
     and `restart_kinds`).
   - Q4: v0.2.16, after #2421. Slice 2 lands as one PR, and if it is not ready at the cut, all of slice 2 moves
     to v0.2.17.
-- **Rollout:** slice 1 is the `ServerStop` machine and the `reap::end_server` job (no site changes). Slice 2 is
-  the coordinator, the sites S1, S2 and S4, the gate and the tests. Both are #2528, in v0.2.16.
-- **Amends:** RFC-0046's blocking-cost note (D-087), when slice 2 lands.
+- **Rollout:** slice 1 is the `ServerStop` machine and the `reap::end_server` job (no site changes; #2546,
+  v0.2.16, shipped). Slice 2 is the coordinator, the sites S1, S2 and S4, the gate and the tests (#2528,
+  v0.2.16, shipped).
+- **Amends:** RFC-0046's blocking-cost note (D-087, amended 2026-12-19 with slice 2).
 - **Re-evaluate:** when `ChildHandle` lands (#2471/#2472), when a wake on a child's exit lands, or with
   remote language servers (RFC-0006).
 - Refs: D-079, D-086, D-087, D-088, D-091, #1016, #1923, #2005, #2288, #2361, #2421, #2528, INV-WAKE,
