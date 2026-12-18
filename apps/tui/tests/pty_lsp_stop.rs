@@ -232,6 +232,9 @@ fn quit_during_a_held_stop_restores_then_finishes_it() {
     assert!(ed.is_running(), "the quit waits for the held stop");
     std::fs::write(dir.path("go"), b"").expect("go");
     assert_eq!(ed.exit_within(HANG_GUARD), Some(0));
+    // The stop was finished, not abandoned: the server was sent `exit` (an abandoned one only sees its
+    // stdin close when the editor exits).
+    assert_eq!(methods(&dir, 1).last().map(String::as_str), Some("exit"));
     assert!(
         wait_until(HANG_GUARD, || gone_now(server)),
         "the server outlived the editor"
@@ -246,7 +249,12 @@ fn quit_during_a_held_stop_restores_then_finishes_it() {
     ignore = "the raised shutdown grace (RUSE_DEBUG_SHUTDOWN_GRACE_MS) exists only in debug builds"
 )]
 fn a_second_stop_sends_exit_at_once() {
-    let (dir, mut ed) = start("--ignore-shutdown", &[&held_grace()]);
+    // The grace is held past three guards, so the `exit` the wait below sees is the hurried one.
+    let grace = format!(
+        "RUSE_DEBUG_SHUTDOWN_GRACE_MS={}",
+        3 * HANG_GUARD.as_millis()
+    );
+    let (dir, mut ed) = start("--ignore-shutdown", &[&grace]);
     ed.send(b":lsp stop\r");
     read(&dir, 1, "shutdown");
     ed.send(b":lsp stop\r");
@@ -406,7 +414,8 @@ while kill -0 "$editor" 2>/dev/null; do sleep 0.05; done
 "#,
         server.display()
     );
-    let (dir, mut ed) = shim_start(dir, &shim, &[]);
+    // No idle disk check: only the stop's own wake or look may bring the pass.
+    let (dir, mut ed) = shim_start(dir, &shim, &["RUSE_DEBUG_DISK_IDLE_MS=600000"]);
     let first = pid(&dir, 1);
     ed.wait_for_after_within(0, "closed its output and did not exit", HANG_GUARD);
     // No key from here on.
