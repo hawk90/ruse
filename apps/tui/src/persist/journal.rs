@@ -347,20 +347,11 @@ fn discard_file(path: &Path) {
 pub const GONE_PID: u32 = 2_147_483_646;
 
 /// Durably replace `path` with `bytes` (temp, fsync, rename, directory fsync), owner-only: a missing target
-/// is created `0600` first, and the atomic save carries its mode over to the replacement.
+/// is the `0600` temp renamed to it, and an existing one's mode carries over. A journal's name never shows
+/// before its Header ([`super::atomic::save_private`], #2541): a session that starts meanwhile reads who
+/// owns it, or finds no journal.
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if fs::symlink_metadata(path).is_err() {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        match opts.open(path) {
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e),
-        }
-    }
-    super::atomic::save(path, bytes)
+    super::atomic::save_private(path, bytes)
 }
 
 /// Whether `doc` was modified on disk after its journal was last written (#897), so recovering would replace

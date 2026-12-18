@@ -243,6 +243,22 @@ pub fn save(target: &Path, bytes: &[u8]) -> io::Result<()> {
     write(target, bytes, true).map(|_| ()).map_err(Into::into)
 }
 
+/// [`save`] for a file only its owner may read (the recovery journal). A `target` that does not exist is
+/// created by renaming an owner-only (`0600`) temp to it, so its name never shows before its bytes (#2541: a
+/// placeholder made first was an empty journal, whose owner a second session could not read) and never with
+/// a wider mode. An existing one keeps its mode, as [`save`] does.
+pub fn save_private(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    if fs::symlink_metadata(target).is_ok() {
+        return save(target, bytes);
+    }
+    sweep_stale_temps(target);
+    match replace(target, bytes, None, true, true) {
+        Ok(_) => Ok(()),
+        Err(Attempt::Fail(e)) => Err(e.into()),
+        Err(Attempt::InPlace) => Err(io::Error::other("no file to write in place")),
+    }
+}
+
 /// Durably write `bytes` to `path` (through any symlink): by rename where that keeps the file's identity,
 /// else in place. `force` (`:w!`) writes a file the user may not write (`E505` otherwise). Returns only after
 /// every fsync succeeded; see [`SaveError`] for what each failure leaves on disk.
@@ -376,7 +392,7 @@ pub fn write_with(path: &Path, bytes: &[u8], opts: &Opts<'_>) -> Result<Written,
     }
     let result = match &existing {
         Some(m) if in_place => in_place_write(&target, bytes, m, force, opts.fsync),
-        _ => match replace(&target, bytes, existing.as_ref(), opts.fsync) {
+        _ => match replace(&target, bytes, existing.as_ref(), opts.fsync, false) {
             Ok(true) => Ok(Method::Renamed),
             Ok(false) => Ok(Method::RenamedDirSyncUnsupported),
             Err(Attempt::Fail(e)) => Err(e),
@@ -434,14 +450,16 @@ fn hard_linked(_: &fs::Metadata) -> bool {
     false
 }
 
-/// Rename a filled temp over `target`; `Ok(false)` when the directory fsync is not supported here.
+/// Rename a filled temp over `target`; `Ok(false)` when the directory fsync is not supported here. The temp
+/// is owner-only when it will take `existing`'s mode, or when `private` asks.
 fn replace(
     target: &Path,
     bytes: &[u8],
     existing: Option<&fs::Metadata>,
     sync: bool,
+    private: bool,
 ) -> Result<bool, Attempt> {
-    let (tmp, mut f) = match create_temp(target, existing.is_some()) {
+    let (tmp, mut f) = match create_temp(target, existing.is_some() || private) {
         Ok(t) => t,
         // The directory is not writable (or read-only): the file itself may still be.
         Err(e)
