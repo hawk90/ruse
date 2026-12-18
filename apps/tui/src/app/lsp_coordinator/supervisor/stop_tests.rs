@@ -63,7 +63,9 @@ fn run_without_keys(r: &mut Rig, what: &str, done: impl Fn(&Rig) -> bool) {
         assert!(begun.elapsed() < HANG_GUARD, "{what}: never done");
         let timer = r.c.wake_ms(Instant::now()).map(Duration::from_millis);
         let asleep = Instant::now();
-        while !r.sched.woken() && timer.is_none_or(|t| asleep.elapsed() < t) {
+        // `done` may watch what the server wrote (a file), which lands after the pass that sent it and
+        // wakes nothing: it is checked while the loop would sleep, too.
+        while !r.sched.woken() && timer.is_none_or(|t| asleep.elapsed() < t) && !done(r) {
             assert!(
                 asleep.elapsed() < HANG_GUARD,
                 "{what}: the loop would block (no wake, timer {timer:?})"
