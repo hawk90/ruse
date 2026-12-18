@@ -51,8 +51,8 @@ impl LspCoordinator {
     /// Restart each named kind, or the focused buffer's kind, now: its count goes to 0 and it is spawned
     /// on the next pass (R6b), a live client first retired with its requests failed quietly (the clients
     /// stopped together, in one shared grace, #1016). Accepted in every state but disabled, as restarting
-    /// a stopped or failed kind is the purpose. A name with no state, or a disabled one, nvim 0.13's
-    /// E5806; no name and none for the focused buffer, E5805 (#2344). Untrusted, no server runs, which is
+    /// a stopped or failed kind is the purpose. A name with no state (and no old server still being
+    /// stopped), or a disabled one, nvim 0.13's E5806; no name and none for the focused buffer, E5805 (#2344). Untrusted, no server runs, which is
     /// nvim's case of no client (#2460): the untrusted notice says why, then E5805 or E5806 for each name,
     /// as the rows of one message (as `:lsp enable` gives the notice before its errors).
     pub(crate) fn restart_cmd(
@@ -72,10 +72,12 @@ impl LspCoordinator {
             give(links, status);
             return;
         }
-        let restartable = |c: &LspCoordinator, k: &str| {
-            c.supervised
-                .get(k)
-                .is_some_and(|s| s.state != ServerState::Disabled)
+        // A kind with no state whose old server is still being stopped (`:untrust`, then `:trust`, cleared
+        // its state) is restartable too: the restart hurries the stop (RFC-0050 Q3), and the next sync of a
+        // file of the kind starts it, as `:trust` starts a kind with no state.
+        let restartable = |c: &LspCoordinator, k: &str| match c.supervised.get(k) {
+            Some(s) => s.state != ServerState::Disabled,
+            None => c.held(k),
         };
         if names.is_empty() {
             let focused = focused_kind(ws, files).unwrap_or_default();

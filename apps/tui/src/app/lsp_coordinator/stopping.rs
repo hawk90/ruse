@@ -24,8 +24,10 @@ use crate::sched::{Scheduler, Step};
 /// One in-session stop the loop drives, and the kinds a sync asked to start meanwhile.
 pub(super) struct StopRecord {
     pub(super) stop: ServerStop,
-    /// The kinds whose start a sync asked for while this record held them (R6c): made due when it is done.
-    then_start: Vec<String>,
+    /// The kinds whose start a sync asked for while this record held them (R6c), each with the latest load
+    /// stamp that asked: started when it is done if the stamp may still spawn the kind then
+    /// (`may_spawn`), so a `:lsp stop` after the load (its `stopped_at` at or past the stamp) wins.
+    then_start: Vec<(String, u64)>,
 }
 
 impl LspCoordinator {
@@ -48,11 +50,13 @@ impl LspCoordinator {
         self.stopping.iter().any(|r| r.stop.holds(key))
     }
 
-    /// A sync asked to start held kind `key` (R6c): noted on its record, applied when the record is done.
-    pub(super) fn note_then_start(&mut self, key: &str) {
+    /// A sync of a file with load stamp `load` asked to start held kind `key` (R6c): noted on its record
+    /// (the latest stamp kept), applied when the record is done.
+    pub(super) fn note_then_start(&mut self, key: &str, load: u64) {
         if let Some(r) = self.stopping.iter_mut().find(|r| r.stop.holds(key)) {
-            if !r.then_start.iter().any(|k| k == key) {
-                r.then_start.push(key.to_string());
+            match r.then_start.iter_mut().find(|(k, _)| k == key) {
+                Some((_, at)) => *at = (*at).max(load),
+                None => r.then_start.push((key.to_string(), load)),
             }
         }
     }
@@ -83,14 +87,18 @@ impl LspCoordinator {
             for key in r.stop.kinds() {
                 sched.close_lsp(key);
             }
-            for key in &r.then_start {
-                self.start_released(key, now);
+            // R6c is checked again at the end, not only at the note: a stop or disable of the kind since
+            // the load (`stopped_at` at or past its stamp) is the user's last word.
+            for (key, load) in &r.then_start {
+                if self.may_spawn(key, *load) {
+                    self.start_released(key, now);
+                }
             }
         }
     }
 
-    /// Held kind `key`'s start, asked for by a sync while it was held, now that its stop is done: a stopped
-    /// kind is due now at attempt 0 (logged as a manual restart), and a recovering one waiting for a sync is
+    /// Held kind `key`'s start, asked for by a sync while it was held and still allowed (`may_spawn` of the
+    /// noted load), now that its stop is done: a stopped kind is due now at attempt 0 (logged as a manual restart), and a recovering one waiting for a sync is
     /// due now. A kind whose state went meanwhile (`:untrust`) is left alone: the next sync starts it.
     fn start_released(&mut self, key: &str, now: Instant) {
         let Some(s) = self.supervised.get_mut(key) else {

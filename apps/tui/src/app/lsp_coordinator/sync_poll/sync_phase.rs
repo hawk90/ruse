@@ -91,7 +91,7 @@ impl LspCoordinator {
         let start = !self.lsp.contains_key(key) && self.may_spawn(key, bf.load);
         if start && self.held(key) {
             // Its old server is still being stopped (RFC-0050, D-087): the start waits for the stop's end.
-            self.note_then_start(key);
+            self.note_then_start(key, bf.load);
         } else if start {
             let recovering = matches!(
                 self.supervised.get(key).map(|s| s.state),
@@ -259,7 +259,7 @@ impl LspCoordinator {
         // (`Supervised::due`, the sync's check) keep any caller from getting here.
         if self.held(key) {
             crate::log::lsp_spawn_held(key);
-            self.note_then_start(key);
+            self.note_then_start(key, crate::app::dispatch::last_load());
             return;
         }
         #[cfg(test)]

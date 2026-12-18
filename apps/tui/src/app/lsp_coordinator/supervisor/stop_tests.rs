@@ -279,6 +279,103 @@ fn a_load_during_a_stop_starts_the_kind_once_it_is_done() {
     hold_shutdown(None);
 }
 
+/// R6c's note is what starts it: a load during the stop, then the focus moved to a buffer of no kind, so
+/// no sync of the loaded file follows the stop's end; the kind starts with no key all the same, from the
+/// start noted on the record.
+#[test]
+fn a_noted_load_starts_the_kind_with_no_sync_after_the_stop() {
+    let (mut r, a) = held_rig("stop-load-away");
+    assert_eq!(run(&mut r, LspSub::Stop, &[]).text(), "");
+    r.reload(a);
+    r.pass();
+    r.open("notes.txt");
+    for _ in 0..3 {
+        r.pass();
+    }
+    assert_eq!(r.spawns(), 1, "held: nothing started");
+    r.touch("go");
+    run_without_keys(&mut r, "the noted load never started it", ready);
+    assert_eq!(r.spawns(), 2);
+    hold_shutdown(None);
+}
+
+/// R6c at the stop's end (review F1): a load during a stop notes a start, but a later `:lsp stop` of the
+/// kind is the user's last word: once the stop is done the kind stays stopped and nothing starts, as it
+/// would with no stop in flight (and in nvim).
+#[test]
+fn a_second_stop_after_a_held_load_keeps_it_stopped() {
+    let (mut r, a) = held_rig("stop-load-stop");
+    assert_eq!(run(&mut r, LspSub::Stop, &[]).text(), "");
+    r.reload(a);
+    for _ in 0..3 {
+        r.pass();
+    }
+    assert_eq!(r.spawns(), 1, "held: nothing started");
+    // The user stops it again (Q3 hurries the stop).
+    assert_eq!(run(&mut r, LspSub::Stop, &[RA]).text(), "");
+    r.touch("go");
+    run_without_keys(&mut r, "the stop never ended", |r| !r.c.held(RA));
+    for _ in 0..5 {
+        r.pass();
+    }
+    assert_eq!(
+        r.c.supervised[RA].state,
+        ServerState::Stopped,
+        "{:?}",
+        r.c.supervised[RA].state
+    );
+    assert_eq!(
+        r.spawns(),
+        1,
+        "a second :lsp stop was overridden by the noted start"
+    );
+    hold_shutdown(None);
+}
+
+/// The same rule across `:untrust`: `:untrust`, then `:trust`, leaves the kind held with no state, and the
+/// sync of its file notes a start; a `:lsp stop` of it then (accepted: its old server still runs) makes it
+/// `Stopped`, and the noted start does not override that when the stop is done.
+#[test]
+fn a_stop_after_untrust_and_trust_keeps_a_held_kind_stopped() {
+    let (mut r, _) = held_rig("stop-untrust-stop");
+    assert_eq!(r.c.revoke_trust(&mut r.sched), 1);
+    let mut status = Status::default();
+    r.c.grant_trust(&mut status);
+    for _ in 0..3 {
+        r.pass();
+    }
+    assert!(r.c.held(RA) && !r.c.supervised.contains_key(RA));
+    assert_eq!(r.spawns(), 1, "held: nothing started");
+    assert_eq!(run(&mut r, LspSub::Stop, &[RA]).text(), "");
+    r.touch("go");
+    run_without_keys(&mut r, "the stop never ended", |r| !r.c.held(RA));
+    for _ in 0..5 {
+        r.pass();
+    }
+    assert_eq!(r.c.supervised[RA].state, ServerState::Stopped);
+    assert_eq!(r.spawns(), 1, "the noted start overrode the stop");
+    hold_shutdown(None);
+}
+
+/// RFC-0050 Q3 for a held kind with no state (`:untrust`, then `:trust`, cleared it): `:lsp restart` of it
+/// is accepted (not E5806) and hurries its stop, which ends with no reply to `shutdown`; the sync of its
+/// file then starts it.
+#[test]
+fn a_restart_of_a_held_kind_with_no_state_hurries_its_stop() {
+    let (mut r, _) = held_rig("stop-untrust-restart");
+    assert_eq!(r.c.revoke_trust(&mut r.sched), 1);
+    let mut status = Status::default();
+    r.c.grant_trust(&mut status);
+    r.pass();
+    assert!(r.c.held(RA) && !r.c.supervised.contains_key(RA));
+    let shown = run(&mut r, LspSub::Restart, &[RA]);
+    assert_eq!(shown.text(), "", "{}", shown.text());
+    // No cue: only the hurry ends the stop before the held grace.
+    run_without_keys(&mut r, "the restart never ran", ready);
+    assert_eq!(r.spawns(), 2);
+    hold_shutdown(None);
+}
+
 /// T11 (Q3): a second `:lsp stop` of a kind being stopped is accepted and skips the rest of its grace:
 /// `exit` goes out at once and the stop ends with no reply to `shutdown` and no key.
 #[test]
