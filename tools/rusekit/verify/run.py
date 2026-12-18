@@ -144,8 +144,8 @@ def failure_excerpt(out: str, err: str) -> list[str]:
         if head_end < tail_from:
             lines.append("...")
     lines += err_lines[tail_from:]
-    # Under `--no-fail-fast` (#2197) every failing binary is named on stderr, one "rerun pass" line each
-    # and a closing "N targets failed:" list; the bounded excerpt above may cut some, so each name is kept.
+    # Under `--no-fail-fast` (#2197) every failing binary is named on stderr by its "rerun pass" line; the
+    # bounded excerpt above may cut some, so each name is kept.
     named = [ln for ln in _failed_targets(err_lines) if ln not in lines]
     if named:
         lines.append("failing test binaries:")
@@ -154,21 +154,10 @@ def failure_excerpt(out: str, err: str) -> list[str]:
 
 
 def _failed_targets(err_lines: list[str]) -> list[str]:
-    """Stderr lines that name a failing test binary: cargo's per-binary "rerun pass" line and the
-    indented entries of its closing "N targets failed:" list."""
-    names: list[str] = []
-    in_list = False
-    for ln in err_lines:
-        if ln.startswith("error: test failed, to rerun pass"):
-            names.append(ln)
-            in_list = False
-        elif ln.startswith("error: ") and ln.rstrip().endswith("targets failed:"):
-            in_list = True
-        elif in_list and ln.startswith(" "):
-            names.append(ln)
-        else:
-            in_list = False
-    return list(dict.fromkeys(names))
+    """Stderr lines that name a failing test binary. Cargo prints one "rerun pass" line per failing
+    target, then repeats them as a closing "N targets failed:" list (probed on cargo 1.100), so the
+    rerun lines alone name every binary."""
+    return list(dict.fromkeys(ln for ln in err_lines if ln.startswith("error: test failed, to rerun pass")))
 
 
 STEP_TIMEOUT_S = 600
