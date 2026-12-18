@@ -70,7 +70,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   `exit`, written and the stdin closed (awaited up to the writer's `FLUSH_GRACE`, 100 ms, so the exit grace
   starts with `exit` in the pipe), the end of the server's process group (`process.rs`), and a join of the reader thread bounded to
   100 ms (detached after that). Servers stopped together (quit, `:untrust`) share each bound, so N servers
-  cost one, not N (#1016). At quit the stop runs after the terminal is restored (`event_loop::teardown`, #2421),
+  cost one, not N (#1016). A debug build reads `RUSE_DEBUG_SHUTDOWN_GRACE_MS` in place of the
+  shutdown grace, so an end-to-end test holds the stop on its server's reply (#2421). At quit the stop runs after the terminal is restored (`event_loop::teardown`, #2421),
   so its wait is not spent on a frozen editor screen. nvim 0.13 does not wait at quit (`exit_timeout` defaults to `false`) and leaves a
   detached server to end on its own; ruse ends the group before it exits (#1923), so it waits up front,
   bounded. Deviations: a server not yet initialized gets `exit` alone (nvim kills it at once), and `exit`

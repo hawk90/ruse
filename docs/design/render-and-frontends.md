@@ -201,8 +201,9 @@ on explicit events (resize to a new terminal, user override change, reconnect).
 > a frozen editor screen. A panic restores the terminal in its hook before the unwind drops the session
 > (#866); a suspend restores it before it stops (above); `:!` never leaves the alternate screen. Tested by
 > order in one output stream, not by time (`apps/tui/tests/pty_lsp_faults.rs`: a server marks the terminal
-> when it reads `shutdown`, after `ESC [?1049l`; CTRL-C and `CTRL-\` typed after the mark leave `:q!`'s
-> status 0 and no journal). A server stopped inside the session (`:lsp stop`/`restart`/`disable`,
+> when it reads `shutdown`, after `ESC [?1049l`; CTRL-C and `CTRL-\` typed while the stop is held on the
+> server's reply, debug-only `RUSE_DEBUG_SHUTDOWN_GRACE_MS`, leave `:q!`'s status 0 and no journal).
+> A server stopped inside the session (`:lsp stop`/`restart`/`disable`,
 > `:untrust`) still waits on the loop's thread with the screen up (#2528).
 
 ## 5. The Transformation Pipeline (each stage dumpable)

@@ -50,7 +50,10 @@ For the shutdown tests (#2368, #1016):
 - `--tty-mark TEXT` (#2421): on `shutdown`, as it reads it, write TEXT to the editor's terminal (`/dev/tty`:
   the server shares the editor's session, in a group of its own, and a background write is allowed while
   `TOSTOP` is off), so where TEXT lands in the terminal's output shows what the editor wrote before it
-  sent `shutdown`.
+  sent `shutdown`;
+- `--answer-shutdown-on NAME` (#2421): answer `shutdown` only once the file NAME exists in the working
+  directory (polled), so a test holds the editor's stop until it has observed what it waits for; with the
+  editor's debug `RUSE_DEBUG_SHUTDOWN_GRACE_MS` raised, the editor waits for this reply.
 
 For the integration tests of #2412 (pty_lsp_cancel.rs, pty_lsp_restart.rs, pty_lsp_trust.rs,
 pty_lsp_roots.rs, pty_lsp_diagnostics.rs, pty_lsp_command_edits.rs):
@@ -284,6 +287,7 @@ def main():
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     ignore_shutdown = "--ignore-shutdown" in sys.argv[1:]
     tty_mark = option("--tty-mark")
+    answer_shutdown_on = option("--answer-shutdown-on")
     message_log = option("--message-log")
     hold_hover = "--hold-hover" in sys.argv[1:]
     folders = "--folders" in sys.argv[1:]
@@ -405,6 +409,9 @@ def main():
         elif method == "shutdown":
             if tty_mark:
                 write_tty(tty_mark)
+            if answer_shutdown_on:
+                while not os.path.exists(answer_shutdown_on):
+                    time.sleep(0.01)
             if not ignore_shutdown:
                 reply(stdout, rid, None)
         elif method == "exit":

@@ -1,5 +1,10 @@
 //! How the process ends, decided once (#2421): when the session's loop ends, or, for a run that never got
 //! that far (the recovery prompt quit, the terminal could not be entered), when `cli::run` takes over.
+//!
+//! A fatal signal that comes after the decision (a late SIGTERM, a second one, a SIGHUP) is recorded and
+//! not acted on: the process exits as decided once the teardown ends. That wait is bounded: the servers' stop by its
+//! graces (#1016) and the reap of the terminals' children by its cut (#1910), about 5 s at most. nvim does
+//! not wait for its servers at quit; ruse ends each server's group before it exits (#1923), so it waits.
 
 use std::sync::MutexGuard;
 

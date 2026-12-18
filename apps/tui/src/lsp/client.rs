@@ -1115,13 +1115,27 @@ fn server_pid(child: &Child) -> libc::pid_t {
 /// then can corrupt a server's index files) and stays short for a key that quits.
 pub(crate) const SHUTDOWN_GRACE: Duration = Duration::from_millis(500);
 
+/// [`SHUTDOWN_GRACE`]. A debug build reads `RUSE_DEBUG_SHUTDOWN_GRACE_MS` instead when it is set, so an
+/// end-to-end test holds the quit's stop on its server's reply (#2421), free of how loaded the machine is.
+/// Not in a release build.
+fn shutdown_grace() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("RUSE_DEBUG_SHUTDOWN_GRACE_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    SHUTDOWN_GRACE
+}
+
 /// Stop `clients` together (#1016): ask each `shutdown`, wait for the replies within one shared
 /// [`SHUTDOWN_GRACE`], then send each `exit` and end every server's group together (`process::end_all`),
 /// so N servers cost one of each grace, not N. Dropping a stopped client does nothing more.
 pub fn stop_all(clients: impl IntoIterator<Item = LspClient>) {
     let mut clients: Vec<LspClient> = clients.into_iter().collect();
     let mut each: Vec<&mut LspClient> = clients.iter_mut().collect();
-    stop(&mut each, SHUTDOWN_GRACE);
+    stop(&mut each, shutdown_grace());
 }
 
 /// [`stop_all`] on borrowed clients, waiting up to `grace` for the `shutdown` replies. A client already
@@ -1307,7 +1321,7 @@ impl Drop for LspClient {
     /// Stop the server unless [`stop_all`] already did: `shutdown`, its reply within [`SHUTDOWN_GRACE`],
     /// `exit`, a bounded end of the server's group, then a bounded join of the reader thread.
     fn drop(&mut self) {
-        stop(&mut [self], SHUTDOWN_GRACE);
+        stop(&mut [self], shutdown_grace());
     }
 }
 

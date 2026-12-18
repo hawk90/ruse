@@ -25,6 +25,11 @@ const ESC: &str = "\u{1b}";
 /// Start ruse on `a.rs` (holding `text`) in a trusted scratch workspace whose `rust-analyzer` is `shim`, a
 /// shell script run in the scratch directory; `{server}` in it is replaced by the scripted server's path.
 fn start(text: &[u8], shim: &str) -> (Scratch, Editor) {
+    start_with(text, shim, &[])
+}
+
+/// [`start`] with the extra environment `env` (`NAME=value` each).
+fn start_with(text: &[u8], shim: &str, env: &[&str]) -> (Scratch, Editor) {
     let dir = Scratch::new();
     dir.file("a.rs", text);
     let server =
@@ -36,7 +41,9 @@ fn start(text: &[u8], shim: &str) -> (Scratch, Editor) {
     let root = std::fs::canonicalize(dir.path("")).expect("canonical");
     let path_env = format!("PATH={}:/usr/bin:/bin", dir.path("bin").display());
     let trust_env = format!("RUSE_TRUSTED_WORKSPACES={}", root.display());
-    let ed = Editor::start_env(&dir, &[Path::new("a.rs")], &[&path_env, &trust_env]);
+    let mut envs = vec![path_env.as_str(), trust_env.as_str()];
+    envs.extend_from_slice(env);
+    let ed = Editor::start_env(&dir, &[Path::new("a.rs")], &envs);
     (dir, ed)
 }
 
@@ -321,12 +328,17 @@ fn sigterm_restores_the_terminal_before_it_stops_the_servers() {
 }
 
 /// #2421: the exit is decided when the loop ends. With the terminal restored (cooked, so the tty turns a
-/// typed CTRL-C into SIGINT and CTRL-\ into SIGQUIT) while a server that ignores `shutdown` is stopped,
-/// neither changes anything: `:q!` on a modified buffer still exits 0 and leaves no journal (it discards
-/// on purpose, #862). The key is typed once the server has read `shutdown`, inside the stop's wait; the
-/// tty's echo (`^C`, `^\`) shows it was taken as a signal key while the editor still held the terminal, so
-/// the probe is not vacuous.
+/// typed CTRL-C into SIGINT and CTRL-\ into SIGQUIT) while a server is stopped, neither changes anything:
+/// `:q!` on a modified buffer still exits 0 and leaves no journal (it discards on purpose, #862). Held by
+/// events, not time: the editor's shutdown grace is raised past the hang guard (debug-only
+/// `RUSE_DEBUG_SHUTDOWN_GRACE_MS`) and the server answers `shutdown` only once the test creates `go`. The
+/// key is typed once the server has read `shutdown`, and `go` is created only once the tty has echoed the
+/// key (`^C`, `^\`): the key was taken as a signal key while the editor held the terminal, in its stop.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the raised shutdown grace (RUSE_DEBUG_SHUTDOWN_GRACE_MS) exists only in debug builds"
+)]
 fn a_signal_key_during_the_server_stop_changes_no_exit() {
     for (key, echo) in [("\u{3}", "^C"), ("\u{1c}", "^\\")] {
         signal_key_during_the_stop(key, echo);
@@ -336,9 +348,16 @@ fn a_signal_key_during_the_server_stop_changes_no_exit() {
 fn signal_key_during_the_stop(key: &str, echo: &str) {
     let shim = format!(
         "#!/bin/sh\nexec python3 '{{server}}' --ready-file opened --method-log methods \
-         --ignore-shutdown --tty-mark '{SHUTDOWN_MARK}'\n"
+         --answer-shutdown-on go --tty-mark '{SHUTDOWN_MARK}'\n"
     );
-    let (dir, mut ed) = start(b"fn main() {}\n", &shim);
+    let (dir, mut ed) = start_with(
+        b"fn main() {}\n",
+        &shim,
+        &[&format!(
+            "RUSE_DEBUG_SHUTDOWN_GRACE_MS={}",
+            HANG_GUARD.as_millis()
+        )],
+    );
     assert!(
         wait_until(HANG_GUARD, || dir.path("opened").exists()),
         "the server never got didOpen:\n{}",
@@ -352,24 +371,22 @@ fn signal_key_during_the_stop(key: &str, echo: &str) {
         "the edit is journaled"
     );
     ed.send(b":q!\r");
-    let stopping = |ed: &Editor| ed.screen_bytes().contains(SHUTDOWN_MARK);
-    let start = Instant::now();
-    while !stopping(&ed) && ed.is_running() && start.elapsed() < HANG_GUARD {
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert!(stopping(&ed), "{echo}: the server read shutdown");
-    ed.send(key.as_bytes());
-    let status = ed.exit_within(HANG_GUARD);
-    ed.drain_after_exit();
-    let out = ed.screen_bytes();
-    let stopped_at = out.find(SHUTDOWN_MARK).unwrap_or(0);
     assert!(
-        out[stopped_at..].contains(echo),
-        "{echo}: the key reached the editor's cooked terminal while it stopped the server (no echo: the \
-         probe proved nothing)"
+        wait_until(HANG_GUARD, || ed.screen_bytes().contains(SHUTDOWN_MARK)),
+        "{echo}: the server read shutdown"
     );
+    ed.send(key.as_bytes());
+    let echoed = |out: &str| {
+        out.find(SHUTDOWN_MARK)
+            .is_some_and(|at| out[at..].contains(echo))
+    };
+    assert!(
+        wait_until(HANG_GUARD, || echoed(&ed.screen_bytes())),
+        "{echo}: the tty echoed the key while the editor stopped the server"
+    );
+    std::fs::write(dir.path("go"), b"").expect("go");
     assert_eq!(
-        status,
+        ed.exit_within(HANG_GUARD),
         Some(0),
         "{echo}: :q! exits 0, not by the late signal"
     );
