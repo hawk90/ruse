@@ -315,12 +315,14 @@ impl LspCoordinator {
             self.cancel_kind(LspKind::Resolve(0), "superseded");
             self.resolve_req = None;
         }
-        self.filter_completion(cur, snapshot, keep);
+        self.filter_completion(cur, snapshot, keep, false);
     }
 
-    /// A key typed over the open menu, now synced (#2362): a complete list is filtered here by the new
-    /// prefix, as nvim's pum filters it; an incomplete one is asked for again (`triggerKind` 3), the
-    /// request superseding one still in flight (#1021).
+    /// A key typed over the open menu, now synced (#2362): the menu is filtered here by the new prefix,
+    /// as nvim's pum filters it, and an incomplete list is also asked for again (`triggerKind` 3), the
+    /// request superseding one still in flight (#1021). Until its reply replaces the menu, the menu shows
+    /// the old items the prefix keeps (#2459), as nvim v0.13.0's pum narrows while the re-request is in
+    /// flight.
     pub(super) fn refilter_completion(
         &mut self,
         ws: &Workspace,
@@ -331,14 +333,14 @@ impl LspCoordinator {
         let Some(menu) = &self.completion else {
             return;
         };
-        if menu.incomplete {
-            let again = lsp::protocol::Trigger::Incomplete;
-            self.request_completion(ws, files, snapshot, revision, again);
-            return;
-        }
+        let incomplete = menu.incomplete;
         let cur = ws.focused().view.cursor().0.min(snapshot.len());
         let keep = self.selected_label();
-        self.filter_completion(cur, snapshot, keep);
+        self.filter_completion(cur, snapshot, keep, true);
+        if incomplete {
+            let again = lsp::protocol::Trigger::Incomplete;
+            self.request_completion(ws, files, snapshot, revision, again);
+        }
     }
 
     /// The label of the menu's selected item.
@@ -349,9 +351,11 @@ impl LspCoordinator {
 
     /// Filter the open menu by the typed prefix before `cur` (#2362): the items whose label starts with
     /// it are shown, the one labelled `keep` (the selection before) selected when it is among them, else
-    /// the first. No item left closes the menu and forgets the request. Run on a reply and, for a complete
-    /// list, on each key typed over it instead of asking the server again.
-    fn filter_completion(&mut self, cur: usize, snapshot: &[u8], keep: Option<String>) {
+    /// the first. No item left closes the menu and forgets the request, except for an incomplete list
+    /// filtered by a `key` typed over it (#2459): its re-request is about to go, so the menu stays, showing nothing
+    /// ([`LspCoordinator::completion_view`] hides it), and the reply opens it again, as nvim hides the pum
+    /// and its reply shows it. Run on a reply and on each key typed over the menu.
+    fn filter_completion(&mut self, cur: usize, snapshot: &[u8], keep: Option<String>, key: bool) {
         let Some(menu) = self.completion.as_mut() else {
             return;
         };
@@ -359,6 +363,9 @@ impl LspCoordinator {
         let prefix_len = identifier_prefix_len(snapshot, cur);
         let prefix = String::from_utf8_lossy(&snapshot[cur - prefix_len..cur]);
         if !menu.filter(&prefix, keep) {
+            if key && menu.incomplete {
+                return;
+            }
             if let Some(menu) = self.completion.take() {
                 self.trash(menu);
             }
@@ -425,6 +432,19 @@ impl LspCoordinator {
         status: &mut Status,
         rec: Record<'_>,
     ) -> bool {
+        // An incomplete list filtered to nothing while its re-request is in flight is hidden (#2459): a
+        // word char or a Backspace still live-filters it (below), and any other key ends it and goes on
+        // as typed, as with no menu shown.
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let live = plain
+            && (matches!(key.code, KeyCode::Char(c) if ruse_core::is_keyword_char(c))
+                || key.code == KeyCode::Backspace);
+        if !live && self.completion.as_ref().is_some_and(|m| m.len() == 0) {
+            self.close_completion();
+            return false;
+        }
         let Some(menu) = self.completion.as_mut() else {
             return false;
         };
@@ -756,8 +776,10 @@ impl LspCoordinator {
     /// The completion pum view for the renderer: `(every item, those shown, selected, the first item
     /// shown)`.
     pub(crate) fn completion_view(&self) -> Option<super::CompletionView<'_>> {
+        // A menu that shows nothing (an incomplete list waiting for its reply, #2459) is not drawn.
         self.completion
             .as_ref()
+            .filter(|m| m.len() > 0)
             .map(|m| (m.all.as_slice(), m.shown.as_slice(), m.selected, &m.top))
     }
 }
@@ -986,6 +1008,116 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         };
         assert_eq!(context, json!({"triggerKind": 3}));
+    }
+
+    /// #2459: while an incomplete list is asked for again, each key filters the menu here at once, as
+    /// nvim v0.13.0's pum narrows before the reply; the reply then replaces it. A key that leaves no item
+    /// hides the menu with its request still in flight (a Backspace shows the items again), and a key
+    /// that is not a live filter ends it.
+    #[cfg(unix)]
+    #[test]
+    fn an_incomplete_list_narrows_on_each_key_before_its_reply() {
+        use crate::app::dispatch::Files;
+        use crate::app::lsp_coordinator::tests::{fake_server, inside, opened_file};
+        let (mut ws, mut c) = insert_at_end("let wi");
+        let doc = ws.focused_buffer();
+        let mut files = Files::new();
+        opened_file(&mut files, doc, "/nonexistent-ruse-exit/a.rs");
+        inside(&mut c, doc, &files);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let rev = ws.focused().doc.revision();
+        fake_server(
+            &mut c,
+            &mut sched,
+            "exec 3>&1; exec cat >/dev/null",
+            doc,
+            rev,
+        );
+        c.lsp.get_mut("rust-analyzer").unwrap().assume_ready();
+        let (mut recorded, mut status) = (Vec::new(), Status::default());
+        let mut rec = |ws: &mut Workspace, ex| run_ex(ex, ws, &mut recorded);
+        let ingest = |c: &mut LspCoordinator, ws: &Workspace, reply: serde_json::Value| {
+            let rid = c.completion_req.expect("a request in flight");
+            let snap = ws.focused().doc.snapshot();
+            let (cur, ins) = (ws.focused().view.cursor().0, LspCoordinator::insert_doc(ws));
+            c.ingest_completion(
+                rid,
+                Freshness::Current,
+                reply.into(),
+                cur,
+                snap.bytes(),
+                ins,
+            );
+        };
+        let mut key = |c: &mut LspCoordinator, ws: &mut Workspace, code: KeyCode| {
+            assert!(!c.on_completion_key(KeyEvent::from(code), ws, &mut status, &mut rec));
+            let at = ws.focused().view.cursor().0;
+            let edit = match code {
+                KeyCode::Char(ch) => (BytePos(at), BytePos(at), ch.to_string()),
+                _ => (BytePos(at - 1), BytePos(at), String::new()),
+            };
+            let end = edit.0 .0 + edit.2.len();
+            assert!(super::apply_lsp_edits(ws, &mut rec, vec![edit]));
+            ws.place_focused_cursor(BytePos(end));
+            assert!(std::mem::take(&mut c.refilter), "the key live-filters");
+            let snap = ws.focused().doc.snapshot();
+            let rev = ws.focused().doc.revision();
+            c.refilter_completion(ws, &files, snap.bytes(), rev);
+        };
+        let shown = |c: &LspCoordinator| {
+            c.completion_view()
+                .map(|(all, shown, ..)| {
+                    let labels: Vec<&str> = shown.iter().map(|&k| all[k].label.as_str()).collect();
+                    labels.join(" ")
+                })
+                .unwrap_or_default()
+        };
+        let asked = |c: &LspCoordinator| {
+            let n = c
+                .pending
+                .values()
+                .filter(|p| matches!(p.kind, LspKind::Completion))
+                .count();
+            (n, c.completion_req)
+        };
+
+        c.completion_req = Some(1);
+        c.completion_doc = Some(doc);
+        ingest(
+            &mut c,
+            &ws,
+            json!({"isIncomplete": true, "items": [{"label": "width"}, {"label": "window"},
+                {"label": "wibble"}, {"label": "fold"}]}),
+        );
+        assert_eq!(shown(&c), "width window wibble");
+        key(&mut c, &mut ws, KeyCode::Char('n'));
+        assert_eq!(shown(&c), "window", "narrowed before the reply");
+        let (n, first) = asked(&c);
+        assert!(n == 1 && first.is_some_and(|r| r != 1), "asked again");
+        key(&mut c, &mut ws, KeyCode::Char('d'));
+        assert_eq!(shown(&c), "window");
+        let (n, second) = asked(&c);
+        assert!(n == 1 && second != first, "the newer request supersedes");
+        // No item left: hidden, its request still in flight; a Backspace shows the items again.
+        key(&mut c, &mut ws, KeyCode::Char('z'));
+        assert_eq!(shown(&c), "", "hidden");
+        assert!(c.completion.is_some(), "still live");
+        assert_eq!(asked(&c).0, 1, "asked again");
+        key(&mut c, &mut ws, KeyCode::Backspace);
+        assert_eq!(shown(&c), "window");
+        // The reply replaces the menu.
+        ingest(
+            &mut c,
+            &ws,
+            json!({"isIncomplete": true, "items": [{"label": "windmill"}, {"label": "window"}]}),
+        );
+        assert_eq!(shown(&c), "windmill window", "the reply's items");
+        // Hidden, a key that does not live-filter ends the menu and goes on as typed.
+        key(&mut c, &mut ws, KeyCode::Char('q'));
+        assert_eq!(shown(&c), "");
+        let esc = KeyEvent::from(KeyCode::Esc);
+        assert!(!c.on_completion_key(esc, &mut ws, &mut status, &mut rec));
+        assert!(c.completion.is_none() && c.completion_req.is_none());
     }
 
     /// A reply that replaces the open menu forgets the resolve in flight for the old menu's item, so its

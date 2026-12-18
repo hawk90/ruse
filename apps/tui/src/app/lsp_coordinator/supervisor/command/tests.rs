@@ -230,3 +230,32 @@ fn lsp_errors_by_the_focused_buffer() {
     assert_eq!(shown.code(), Some(crate::codes::E5804));
     assert_eq!(run(&mut r, LspSub::Restart, &[]).text(), NO_CLIENT_HERE);
 }
+
+/// #2460: untrusted, no server runs, which is nvim 0.13's case of no client (probed with `nvim -u NONE`):
+/// `:lsp stop` gives E5805 and `:lsp stop {name}` E5806, as there; `:lsp restart`, which would start one,
+/// gives the untrusted notice first, then the same errors. Nothing starts.
+#[test]
+fn lsp_untrusted_gives_nvims_no_client_errors() {
+    let (mut r, _) = running("lsp-untrusted");
+    r.c.revoke_trust(&mut r.sched);
+    assert!(r.c.lsp.is_empty());
+    let shown = run(&mut r, LspSub::Stop, &[]);
+    assert_eq!(shown.text(), NO_CLIENT_HERE);
+    assert_eq!(shown.code(), Some(crate::codes::E5805));
+    let shown = run(&mut r, LspSub::Stop, &[RA]);
+    assert_eq!(
+        shown.text(),
+        "E5806: No active clients matching name: rust-analyzer"
+    );
+    let notice = crate::app::lsp_coordinator::UNTRUSTED_NOTICE;
+    let shown = run(&mut r, LspSub::Restart, &[]);
+    assert_eq!(shown.text(), format!("{notice}\n{NO_CLIENT_HERE}"));
+    assert_eq!(shown.code(), Some(crate::codes::E5805));
+    let shown = run(&mut r, LspSub::Restart, &[RA]);
+    assert_eq!(
+        shown.text(),
+        format!("{notice}\nE5806: No active clients matching name: rust-analyzer")
+    );
+    r.pass();
+    assert_eq!(r.spawns(), 1, "nothing started");
+}

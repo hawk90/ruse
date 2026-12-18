@@ -291,19 +291,91 @@ mod wire {
     /// clears the server's hung mark, so its first timeout at work is shown.
     #[test]
     fn a_request_held_before_initialize_times_out_and_is_never_sent() {
-        let dir = crate::TestDir::new("lsp-2362-held");
+        held_request_times_out("lsp-2362-held", false);
+    }
+
+    /// #2526: the same with the `initialize` reply already in the lane at the deadline, unread. The lane
+    /// grace is for a reply that may be queued; a held request was never written, so none is: it expires
+    /// at its deadline all the same, and is never written once the reply is read.
+    #[test]
+    fn a_held_request_expires_with_the_initialize_reply_queued() {
+        held_request_times_out("lsp-2526-held-queued", true);
+    }
+
+    /// #2526: a command held behind `initialize` has its window closed with its timeout at the deadline,
+    /// though the `initialize` reply waits in the lane: nothing queued can answer a command not written.
+    #[test]
+    fn a_held_command_closes_its_window_with_the_initialize_reply_queued() {
+        let dir = crate::TestDir::new("lsp-2526-held-command");
+        let ws = Workspace::new(&b"fn main() {}\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let init = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+        let cue = dir.join("cue");
+        let script = format!(
+            "while [ ! -e '{}' ]; do sleep 0.01; done; \
+             printf 'Content-Length: {}\\r\\n\\r\\n%s' '{init}'; exec 3>&1; exec cat >/dev/null",
+            cue.display(),
+            init.len(),
+        );
+        fake_server(
+            &mut c,
+            &mut sched,
+            &script,
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let command = c.send(
+            KEY,
+            "workspace/executeCommand",
+            json!({}).into(),
+            LspKind::ExecuteCommand,
+            doc,
+        );
+        assert_eq!(command, Some(2), "held");
+        std::fs::write(&cue, b"").unwrap();
+        let begun = Instant::now();
+        while c.queued(KEY).map(|q| q.0) != Some(init.len()) {
+            assert!(begun.elapsed() < HANG_GUARD, "the reply never queued");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut status = Status::default();
+        c.expire(due(&c, KEY, 2), &mut status);
+        assert!(c.pending.is_empty(), "the command expired");
+        assert!(c.solicits.is_empty(), "and its window closed with it");
+        assert!(
+            status.text().starts_with("command timed out"),
+            "{}",
+            status.text()
+        );
+    }
+
+    /// The server answers `initialize` once the test writes `cue`: after the deadline is checked, or, with
+    /// `queued_first`, before it, the reply then waited for in the lane. The order is an event either way.
+    fn held_request_times_out(name: &str, queued_first: bool) {
+        let dir = crate::TestDir::new(name);
         let log = dir.join("in.log");
+        let cue = dir.join("cue");
         let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
         let doc = ws.focused_buffer();
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
-        // It answers `initialize` at once; the client reads that only in the pass below.
         let init = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
         let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%s' '{init}'; exec 3>&1; exec cat >'{}'",
+            "while [ ! -e '{}' ]; do sleep 0.01; done; \
+             printf 'Content-Length: {}\\r\\n\\r\\n%s' '{init}'; exec 3>&1; exec cat >'{}'",
+            cue.display(),
             init.len(),
             log.display()
         );
+        let queued = |c: &LspCoordinator| {
+            let begun = Instant::now();
+            while c.queued(KEY).map(|q| q.0) != Some(init.len()) {
+                assert!(begun.elapsed() < HANG_GUARD, "the reply never queued");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
         fake_server(
             &mut c,
             &mut sched,
@@ -319,6 +391,10 @@ mod wire {
             doc,
         );
         assert_eq!(hover, Some(2));
+        if queued_first {
+            std::fs::write(&cue, b"").unwrap();
+            queued(&c);
+        }
         let mut status = Status::default();
         c.expire(due(&c, KEY, 2), &mut status);
         assert!(c.pending.is_empty());
@@ -329,11 +405,9 @@ mod wire {
         assert!(c.hung.contains(KEY));
 
         // The `initialize` reply is taken in: the held queue is flushed, and the server is not hung.
+        std::fs::write(&cue, b"").unwrap();
+        queued(&c);
         let begun = Instant::now();
-        while c.queued(KEY).map(|q| q.0) != Some(init.len()) {
-            assert!(begun.elapsed() < HANG_GUARD, "the reply never queued");
-            std::thread::sleep(Duration::from_millis(1));
-        }
         let files = crate::app::dispatch::Files::new();
         let snap = ws.focused().doc.snapshot();
         let mut pass = c.begin_pass(&ws, &files, &snap, Instant::now(), &mut status, &mut sched);
@@ -481,7 +555,11 @@ mod wire {
         );
 
         let polled = crate::lsp::client::Polled {
-            apply_edits: vec![(json!("s1").into(), json!({"edit": {"changes": {}}}).into())],
+            apply_edits: vec![(
+                json!("s1").into(),
+                json!({"edit": {"changes": {}}}).into(),
+                0,
+            )],
             ..Default::default()
         };
         let mut drained = sync_poll::Drained::default();

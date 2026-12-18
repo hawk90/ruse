@@ -2196,6 +2196,9 @@ related:
   as nvim starts an enabled config for its buffers. Recorded deviations: `restart` refuses a disabled kind but
   still takes a recovering, stopped or failed one; `stop` takes a kind waiting out a backoff and cancels the
   restart; `enable` with no name reads the file extension for nvim's `'filetype'`.
+- **Amended 2026-12-18 (#2460) — `restart` untrusted.** Untrusted, no server runs, nvim's case of no client:
+  `restart` gives the untrusted notice (R8) and then nvim 0.13's E5805 or E5806 for each name, as the rows of
+  one message, where it gave the notice alone. `stop` and `disable` start nothing and give their errors alone.
 - Refs: [RFC-0046](../docs/rfc/accepted/RFC-0046-language-server-supervision.md), RFC-0010, RFC-0041, RFC-0044,
   RFC-0045, D-040, D-082, D-086, D-077, D-058, F-014, INV-FAIL-BOUNDED, INV-TRUST-1, INV-STATUS, INV-ERR-CLASS,
   #963, #773, #2326, #2010, #2213, #2248, #2249.

@@ -257,7 +257,8 @@ impl LspCoordinator {
     /// A request of a server whose ingest lane still holds messages is not retired yet: its reply, or the
     /// edit it caused, may be queued there, having arrived in time but not been read (the shared ingest
     /// budget left it, or the loop was blocked or stopped). It expires in the first pass that finds the
-    /// lane empty.
+    /// lane empty. A request still held behind `initialize` (#2366) was never written, so nothing queued
+    /// can answer it: it expires at its deadline, lane or not, and is never written later (#2526).
     ///
     /// Also closes the windows of server edits (#2249), by the same lane rule: a command's window closes
     /// at its deadline, and a command replied to without an edit closes at once, whatever the time. Run
@@ -268,21 +269,25 @@ impl LspCoordinator {
     /// lane empty in between, and is declined.
     pub(super) fn expire(&mut self, now: Instant, status: &mut Status) {
         let queued = |key: &str| self.lsp.get(key).is_some_and(|c| c.queued().0 > 0);
-        let lanes: HashMap<String, bool> = self
+        // Whether request `rid` of `key` may have its reply queued: it was written and the lane holds
+        // messages. A held request was not written.
+        let lane =
+            |key: &str, rid: i64| queued(key) && !self.lsp.get(key).is_some_and(|c| c.holds(rid));
+        let lanes: HashMap<(String, i64), bool> = self
             .solicits
             .keys()
-            .map(|(k, _)| (k.clone(), queued(k)))
+            .map(|(k, rid)| ((k.clone(), *rid), lane(k, *rid)))
             .collect();
         // A command's window and its pending entry expire by the same rule, so the user is never told a
         // later edit is declined while its window still takes one.
-        self.solicits.retain(|(k, _), s| {
-            let answered = s.replied && !s.edited && !lanes[k];
-            !answered && !expired(s.deadline, now, lanes[k])
+        self.solicits.retain(|id, s| {
+            let answered = s.replied && !s.edited && !lanes[id];
+            !answered && !expired(s.deadline, now, lanes[id])
         });
         let mut due: Vec<(u64, String, i64, LspKind)> = self
             .pending
             .iter()
-            .filter(|((k, _), p)| expired(p.deadline, now, queued(k)))
+            .filter(|((k, rid), p)| expired(p.deadline, now, lane(k, *rid)))
             .map(|((k, rid), p)| (p.seq, k.clone(), *rid, p.kind))
             .collect();
         due.sort_unstable_by_key(|(seq, ..)| *seq);

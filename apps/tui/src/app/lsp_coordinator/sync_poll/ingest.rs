@@ -179,9 +179,11 @@ impl LspCoordinator {
         // Server `workspace/applyEdit` requests: stash them to apply (or decline) + reply after render
         // (applying needs `&mut ws`, and one that creates, renames or deletes files is planned against the
         // open buffers, RFC-0048), with the versions the command they answer was sent against (#2256).
-        for (reply_id, params) in polled.apply_edits {
+        // The commands written to the server so far: their windows count from their write (#2526).
+        self.note_written(key, &polled.written);
+        for (reply_id, params, arrival) in polled.apply_edits {
             let edit = lsp::protocol::parse_apply_edit(&params);
-            let sent = self.solicit_edit(key);
+            let sent = self.solicit_edit(key, arrival);
             self.pending_server_edits.push(ServerEdit {
                 key: key.to_string(),
                 reply_id,

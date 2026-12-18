@@ -1923,7 +1923,7 @@ mod tests {
         ]});
         let mut c = LspCoordinator::new(cwd.clone(), true);
         let polled = crate::lsp::client::Polled {
-            apply_edits: vec![(json!("s1").into(), json!({ "edit": ops.clone() }).into())],
+            apply_edits: vec![(json!("s1").into(), json!({ "edit": ops.clone() }).into(), 0)],
             ..Default::default()
         };
         let mut status = Status::default();
@@ -2089,7 +2089,11 @@ mod tests {
     fn an_edit_answers_the_user_only_while_its_command_is_pending() {
         let ws = Workspace::new(&b"let x = 1;\n"[..]);
         let focus = (ws.focused_buffer(), None);
-        let apply_edit = (json!("s1").into(), json!({"edit": {"changes": {}}}).into());
+        let apply_edit = (
+            json!("s1").into(),
+            json!({"edit": {"changes": {}}}).into(),
+            0,
+        );
         let solicited = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
@@ -2113,7 +2117,7 @@ mod tests {
                     deadline: None,
                 },
             );
-            c.open_solicit("fake", 99, 0, None);
+            c.open_solicit("fake", 99, 0, None, Some(0));
         };
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
 
@@ -2179,7 +2183,11 @@ mod tests {
         let ws = Workspace::new(&b"let x = 1;\n"[..]);
         let doc = ws.focused_buffer();
         let focus = (doc, None);
-        let apply_edit = (json!("s1").into(), json!({"edit": {"changes": {}}}).into());
+        let apply_edit = (
+            json!("s1").into(),
+            json!({"edit": {"changes": {}}}).into(),
+            0,
+        );
         let ingest = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
@@ -2271,18 +2279,22 @@ mod tests {
         let rev = ws.focused().doc.revision();
         let files = Files::new();
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-deadline"), true);
+        let dir = crate::TestDir::new("lsp-2010-queued");
         // `initialize` is request 1; the commands below are 2 (answered, after its edit) and 3 (never).
+        // Both frames are written once the server has read command 2, which caused them (#2526).
         let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
-        let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{edit}' '{reply}'; \
-             exec 3>&1; exec cat >/dev/null",
+        let frames = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{edit}' '{reply}'",
             edit.len(),
             reply.len()
         );
+        let script = after_request(&dir.join("in.log"), "workspace/executeCommand", &frames);
         let mut fake = std::process::Command::new("sh");
         fake.args(["-c", &script]);
-        let client = LspClient::spawn(fake, "file:///").expect("sh starts");
+        let mut client = LspClient::spawn(fake, "file:///").expect("sh starts");
+        // It answers no `initialize`: taken as past it, so the commands are written at once (#2366).
+        client.assume_ready();
         c.lsp.insert("rust-analyzer".to_string(), client);
         c.lsp_docs.insert(
             doc,
@@ -2364,7 +2376,11 @@ mod tests {
         };
         let solicited = |c: &mut LspCoordinator| {
             let polled = crate::lsp::client::Polled {
-                apply_edits: vec![(json!("s").into(), json!({"edit": {"changes": {}}}).into())],
+                apply_edits: vec![(
+                    json!("s").into(),
+                    json!({"edit": {"changes": {}}}).into(),
+                    0,
+                )],
                 ..Default::default()
             };
             poll(c, polled);
@@ -2446,9 +2462,9 @@ mod tests {
         let mut d = doc_sync::LspDoc::opened(&lsp::path_to_uri(&path), 1, rev);
         d.server = key;
         c.lsp_docs.insert(doc, d);
-        c.open_solicit(key, 1, 1, None);
+        c.open_solicit(key, 1, 1, None, Some(0));
         c.lsp_docs.get_mut(&doc).unwrap().version = 2;
-        c.open_solicit(key, 2, 2, None);
+        c.open_solicit(key, 2, 2, None, Some(0));
         let poll = |c: &mut LspCoordinator, polled: crate::lsp::client::Polled| {
             let mut status = Status::default();
             let mut drained = sync_poll::Drained::default();
@@ -2461,7 +2477,11 @@ mod tests {
         };
         poll(&mut c, polled);
         let polled = crate::lsp::client::Polled {
-            apply_edits: vec![(json!("s").into(), json!({"edit": {"changes": {}}}).into())],
+            apply_edits: vec![(
+                json!("s").into(),
+                json!({"edit": {"changes": {}}}).into(),
+                0,
+            )],
             ..Default::default()
         };
         poll(&mut c, polled);
@@ -2496,14 +2516,18 @@ mod tests {
         );
         let key = "rust-analyzer";
         // A window with no pending request and no deadline: only the retire can close it.
-        c.open_solicit(key, 50, 1, None);
+        c.open_solicit(key, 50, 1, None, Some(0));
         assert!(c.pending.is_empty());
         c.lsp.get_mut(key).unwrap().degrade_for_test();
         let mut status = Status::default();
         pass(&mut c, &mut ws, &mut sched, &mut status);
         assert!(c.solicits.is_empty(), "the retire closed the window");
         let polled = crate::lsp::client::Polled {
-            apply_edits: vec![(json!("s").into(), json!({"edit": {"changes": {}}}).into())],
+            apply_edits: vec![(
+                json!("s").into(),
+                json!({"edit": {"changes": {}}}).into(),
+                0,
+            )],
             ..Default::default()
         };
         let mut drained = sync_poll::Drained::default();
@@ -2533,7 +2557,7 @@ mod tests {
         let mut d = doc_sync::LspDoc::opened(&uri, 1, ws.document(a).unwrap().revision());
         d.server = key;
         c.lsp_docs.insert(a, d);
-        c.open_solicit(key, 1, 1, None);
+        c.open_solicit(key, 1, 1, None, Some(0));
         let sent = c.solicits[&(key.to_string(), 1)].sent.clone();
         assert_eq!(sent, [(path.clone(), 1)]);
         // The user types after the command; the change is synced as version 2.
@@ -2652,14 +2676,14 @@ mod tests {
         let edit = format!(
             r#"{{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{{"edit":{{"changes":{{"{uri}":[{{"range":{range},"newText":"y"}}]}}}}}}}}"#
         );
-        // dash's `printf` (Linux CI) and macOS's both take `%s` arguments verbatim.
-        let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{reply}' '{edit}'; \
-             exec 3>&1; exec cat >'{}'",
+        // dash's `printf` (Linux CI) and macOS's both take `%s` arguments verbatim. Both frames are written
+        // once the server has read the command, which caused them (#2526).
+        let frames = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{reply}' '{edit}'",
             reply.len(),
             edit.len(),
-            log.display()
         );
+        let script = after_request(&log, "workspace/executeCommand", &frames);
         fake_server(
             &mut c,
             &mut sched,
@@ -2667,6 +2691,8 @@ mod tests {
             doc,
             ws.focused().doc.revision(),
         );
+        // It answers no `initialize`: taken as past it, so the command is written at once (#2366).
+        c.lsp.get_mut("rust-analyzer").unwrap().assume_ready();
         let generation = c.lsp["rust-analyzer"].generation();
         let entry = c.lsp_docs.get_mut(&doc).unwrap();
         (entry.uri, entry.client_gen) = (uri, generation);
@@ -2728,6 +2754,255 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         };
         (status, ws.document(doc).unwrap().bytes().to_vec(), read)
+    }
+
+    /// #2432, #2526: a command's window counts from when the command is written to the server, not from
+    /// when it is queued. A command sent before `initialize` is answered is held (#2366) and written only
+    /// when the answer comes; an edit the server wrote before that, right behind its `initialize` result,
+    /// was written before the server could read the command, so it does not answer it.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_written_before_a_held_command_is_written_is_unsolicited() {
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let dir = crate::TestDir::new("lsp-2526-held");
+        let cue = dir.join("cue");
+        // Once cued: the `initialize` result, then an edit, both before the server read anything else.
+        let init = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+        let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
+        let script = format!(
+            "while [ ! -e '{}' ]; do sleep 0.01; done; \
+             printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{init}' '{edit}'; \
+             exec 3>&1; exec cat >/dev/null",
+            cue.display(),
+            init.len(),
+            edit.len(),
+        );
+        fake_server(
+            &mut c,
+            &mut sched,
+            &script,
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let key = "rust-analyzer";
+        let command = c.send(
+            key,
+            "workspace/executeCommand",
+            json!({}).into(),
+            LspKind::ExecuteCommand,
+            doc,
+        );
+        assert_eq!(command, Some(2), "held behind `initialize`");
+        std::fs::write(&cue, b"").unwrap();
+        let both = init.len() + edit.len();
+        let begun = Instant::now();
+        while c.queued(key).map(|q| q.0) != Some(both) {
+            assert!(begun.elapsed() < HANG_GUARD, "the frames never queued");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut status = Status::default();
+        pass(&mut c, &mut ws, &mut sched, &mut status);
+        let se = c.pending_server_edits.pop().expect("the edit is stashed");
+        assert_eq!(se.sent, None, "written before the command was: unsolicited");
+    }
+
+    /// #2526: a command never written to the server answers no edit. Held behind an `initialize` the server
+    /// never answers, the command is never written, so an edit the server sends meanwhile is unsolicited.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_while_the_command_is_never_written_is_unsolicited() {
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let dir = crate::TestDir::new("lsp-2526-unwritten");
+        let cue = dir.join("cue");
+        let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
+        let script = format!(
+            "while [ ! -e '{}' ]; do sleep 0.01; done; \
+             printf 'Content-Length: {}\\r\\n\\r\\n%s' '{edit}'; exec 3>&1; exec cat >/dev/null",
+            cue.display(),
+            edit.len(),
+        );
+        fake_server(
+            &mut c,
+            &mut sched,
+            &script,
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let key = "rust-analyzer";
+        let command = c.send(
+            key,
+            "workspace/executeCommand",
+            json!({}).into(),
+            LspKind::ExecuteCommand,
+            doc,
+        );
+        assert_eq!(command, Some(2), "held: `initialize` is never answered");
+        std::fs::write(&cue, b"").unwrap();
+        let begun = Instant::now();
+        while c.queued(key).map(|q| q.0) != Some(edit.len()) {
+            assert!(begun.elapsed() < HANG_GUARD, "the edit never queued");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut status = Status::default();
+        pass(&mut c, &mut ws, &mut sched, &mut status);
+        assert_eq!(c.solicits.len(), 1, "the command's window is open");
+        let se = c.pending_server_edits.pop().expect("the edit is stashed");
+        assert_eq!(se.sent, None, "the command was never written: unsolicited");
+    }
+
+    /// #2526: a stamp belongs to the client's request, never to its reply to a server request with the
+    /// same id (the two directions number their requests apart). The server asks the client something
+    /// (`window/showMessageRequest`, id 2) before it answers `initialize`, while command 2 is held; once
+    /// it has read the client's reply, it sends the `initialize` result and an edit, both before it can
+    /// read the command. The reply does not take the command's stamp: the edit is unsolicited.
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_to_a_server_request_does_not_take_a_commands_stamp() {
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let dir = crate::TestDir::new("lsp-2526-reply-id");
+        let log = dir.join("in.log");
+        let cue = dir.join("cue");
+        let ask = r#"{"jsonrpc":"2.0","id":2,"method":"window/showMessageRequest","params":{"type":3,"message":"?"}}"#;
+        let init = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
+        let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
+        // The client's reply to `ask`, as serde_json writes it (keys sorted).
+        let reply = r#""id":2,"jsonrpc":"2.0","result""#;
+        let script = format!(
+            "while [ ! -e '{cue}' ]; do sleep 0.01; done; \
+             printf 'Content-Length: {}\\r\\n\\r\\n%s' '{ask}'; \
+             exec 4<&0; cat <&4 >'{log}' & \
+             while ! grep -qF '{reply}' '{log}' 2>/dev/null; do sleep 0.01; done; \
+             printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{init}' '{edit}'; \
+             wait",
+            ask.len(),
+            init.len(),
+            edit.len(),
+            cue = cue.display(),
+            log = log.display(),
+        );
+        fake_server(
+            &mut c,
+            &mut sched,
+            &script,
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let key = "rust-analyzer";
+        let command = c.send(
+            key,
+            "workspace/executeCommand",
+            json!({}).into(),
+            LspKind::ExecuteCommand,
+            doc,
+        );
+        assert_eq!(command, Some(2), "held behind `initialize`, as id 2");
+        std::fs::write(&cue, b"").unwrap();
+        let wait = |c: &LspCoordinator, bytes: usize, what: &str| {
+            let begun = Instant::now();
+            while c.queued(key).map(|q| q.0) != Some(bytes) {
+                assert!(begun.elapsed() < HANG_GUARD, "{what} never queued");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        wait(&c, ask.len(), "the server's request");
+        // A pass takes the server's request and replies to it.
+        let mut status = Status::default();
+        pass(&mut c, &mut ws, &mut sched, &mut status);
+        // The server read the reply and sent the rest; the next pass takes it.
+        wait(&c, init.len() + edit.len(), "the result and the edit");
+        pass(&mut c, &mut ws, &mut sched, &mut status);
+        let se = c.pending_server_edits.pop().expect("the edit is stashed");
+        assert_eq!(se.sent, None, "written before the command was: unsolicited");
+    }
+
+    /// #2432: a server edit is judged by the command that solicited it, not by the newest window. Command A
+    /// is replied to and its edit, written right behind the reply, is still queued when the pass ends; the
+    /// user then edits and runs command B. In the next pass A's edit is taken in: it arrived before B was
+    /// sent, so it answers A and carries the version A was sent against, and B's window stays open for its
+    /// own edit.
+    #[cfg(unix)]
+    #[test]
+    fn a_late_edit_answers_its_own_command_not_a_newer_one() {
+        let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
+        let doc = ws.focused_buffer();
+        let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
+        let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
+        let dir = crate::TestDir::new("lsp-2432-late");
+        // `initialize` is request 1, command A 2: A's reply, then the edit A caused, written once the
+        // server has read A (#2526).
+        let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
+        let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
+        let frames = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{reply}' '{edit}'",
+            reply.len(),
+            edit.len(),
+        );
+        let script = after_request(&dir.join("in.log"), "workspace/executeCommand", &frames);
+        fake_server(
+            &mut c,
+            &mut sched,
+            &script,
+            doc,
+            ws.focused().doc.revision(),
+        );
+        let key = "rust-analyzer";
+        c.lsp.get_mut(key).unwrap().assume_ready();
+        let path = PathBuf::from("/nonexistent-ruse-exit/a.rs");
+        let command = |c: &mut LspCoordinator| {
+            c.send(
+                key,
+                "workspace/executeCommand",
+                json!({}).into(),
+                LspKind::ExecuteCommand,
+                doc,
+            )
+        };
+        assert_eq!(command(&mut c), Some(2), "A, sent at version 1");
+        // Both frames in the lane (the reader thread's event), none read yet.
+        let both = reply.len() + edit.len();
+        let begun = Instant::now();
+        while c.queued(key).map(|q| q.0) != Some(both) {
+            assert!(begun.elapsed() < HANG_GUARD, "the frames never queued");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut status = Status::default();
+        let none = Files::new();
+        let snap = ws.focused().doc.snapshot();
+        // The pass ends after A's reply: A's window stays open, its edit still queued.
+        let mut pass = c.begin_pass(&ws, &none, &snap, Instant::now(), &mut status, &mut sched);
+        assert_eq!(
+            c.take_one(&ws, key, &mut pass, &mut status),
+            crate::sched::Step::Fed
+        );
+        c.end_pass(&mut ws, &none, &snap, pass, &mut status, &mut sched);
+        assert!(
+            c.pending_server_edits.is_empty(),
+            "the edit is still queued"
+        );
+        // The user's edit reached the server as version 2; then command B.
+        c.lsp_docs.get_mut(&doc).unwrap().version = 2;
+        assert_eq!(command(&mut c), Some(3), "B, sent at version 2");
+        let snap = ws.focused().doc.snapshot();
+        let mut pass = c.begin_pass(&ws, &none, &snap, Instant::now(), &mut status, &mut sched);
+        while c.take_one(&ws, key, &mut pass, &mut status) == crate::sched::Step::Fed {}
+        c.end_pass(&mut ws, &none, &snap, pass, &mut status, &mut sched);
+        let se = c.pending_server_edits.pop().expect("the edit is stashed");
+        assert_eq!(se.sent, Some(vec![(path, 1)]), "A's versions, not B's");
+        let open: Vec<i64> = c.solicits.keys().map(|(_, rid)| *rid).collect();
+        assert_eq!(
+            open,
+            [3],
+            "A answered and closed; B still waits for its edit"
+        );
     }
 
     /// #2010: the pass expires a command due before it takes the commands that solicit an edit, and the
@@ -2841,7 +3116,7 @@ mod tests {
         };
         c.pending.insert(("fake".to_string(), rid), pending);
         if matches!(kind, LspKind::ExecuteCommand) {
-            c.open_solicit("fake", rid, seq, deadline);
+            c.open_solicit("fake", rid, seq, deadline, Some(0));
         }
     }
 
@@ -3242,6 +3517,25 @@ mod tests {
         c.forget_buffer(doc);
         assert_eq!(c.tasks().running().count(), 0);
         assert_eq!(c.tasks().ended(), (1, 1));
+    }
+    /// A fake server's `sh` script that records what it reads to `log` and runs `then` (the `printf` of its
+    /// frames) only once a request of `method` has reached it (#2526): a reply, or an edit a request
+    /// causes, is written after the server read that request, as a real server writes it, so the order
+    /// the test relies on is an event, not a race with the reader thread. The arrival watermark of #2432
+    /// tells an edit written before the request apart from one it caused. The script then runs until its
+    /// stdin closes. Its stdin goes to the background `cat` by an explicit redirection (a non-interactive
+    /// shell gives a background command `/dev/null` otherwise). dash (Linux) and macOS `sh` both run it.
+    /// The method is matched as a fixed string, quoted, so it may not hold a `'`. A wait that is never met
+    /// (the request is not sent) does not outlive the test: dropping the client ends the server's whole
+    /// process group, the waiting loop with it, and the test's own wait for the frames is bounded.
+    #[cfg(unix)]
+    pub(super) fn after_request(log: &std::path::Path, method: &str, then: &str) -> String {
+        debug_assert!(!method.contains('\''), "{method}");
+        let log = log.display();
+        format!(
+            "exec 4<&0; cat <&4 >'{log}' & while ! grep -qF '\"{method}\"' '{log}' 2>/dev/null; do sleep 0.01; done; \
+             {then}; wait"
+        )
     }
 
     /// Start `script` under `sh` as server `rust-analyzer` for `doc`, its lanes registered with `sched`

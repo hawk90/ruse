@@ -4,6 +4,8 @@
 //! per slice. An empty lane takes one item of any size, so the reader never waits on an item that could
 //! never fit.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Pump, VecDeque};
 
 struct Queue<T> {
@@ -22,6 +24,11 @@ struct Shared<T> {
     /// Signalled when the loop takes an item or drops its half.
     space: Condvar,
     bound: usize,
+    /// How many items were ever queued, raised under the queue's lock as each is queued: the k-th item
+    /// taken (FIFO, from 0) was the k-th queued, so a consumer that counts what it takes knows each
+    /// item's place in arrival order, and another thread can read the count at a moment of its own
+    /// ([`LaneRx::counter`], #2432, #2526).
+    pushed: Arc<AtomicU64>,
 }
 
 impl<T> Shared<T> {
@@ -57,6 +64,7 @@ pub(crate) fn byte_lane<T>(bound: usize, pump: Pump) -> (LaneTx<T>, LaneRx<T>) {
         }),
         space: Condvar::new(),
         bound,
+        pushed: Arc::new(AtomicU64::new(0)),
     });
     let rx = LaneRx {
         shared: Arc::clone(&shared),
@@ -97,6 +105,7 @@ impl<T> LaneTx<T> {
             }
         }
         q.bytes += bytes;
+        self.shared.pushed.fetch_add(1, Ordering::SeqCst);
         q.items.push_back((item, bytes));
         drop(q);
         self.pump.wake();
@@ -127,6 +136,12 @@ impl<T> LaneRx<T> {
         drop(q);
         self.shared.space.notify_one();
         Some(item)
+    }
+
+    /// The count of items the producer has queued so far, taken or not, shared (#2432, #2526): an item
+    /// whose arrival index is below the count read at some moment was queued before that moment.
+    pub(crate) fn counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.shared.pushed)
     }
 
     /// The bytes queued now (`:checkhealth`).

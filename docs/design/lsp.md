@@ -513,7 +513,8 @@ out leaves the held queue unsent. Each pass, before its ingest, `LspCoordinator:
 requests: each is cancelled as above (`$/cancelRequest` if it went, reason `deadline`). A server whose
 ingest lane still holds messages, which may hold the reply, keeps its due requests until the lane empties,
 or until `LANE_GRACE` (5 s) past the deadline, so a flood that never lets the lane empty cannot hold a
-timeout off for ever. A command's edit window (#2249) closes by the same rule (one helper decides both), so
+timeout off for ever. A request still held was never written, so nothing queued can answer it: it expires
+at its deadline whatever the lane holds, and is never written when the `initialize` reply is read (#2526). A command's edit window (#2249) closes by the same rule (one helper decides both), so
 it closes in the pass that tells the user the command timed out: a `workspace/applyEdit` still queued then
 is declined, as the message says. The user is shown `{label} timed out: no reply from <server> in <n> s`, a warning
 with code `lsp.request_timeout`, for the newest due request of a server, once: a server shown as hung shows
@@ -844,9 +845,12 @@ is E471, another subcommand `E5800: Invalid :lsp subcommand: <sub>` (#2344). A s
 nvim. Each name that fails gives its own error, and they show as the rows of one message (RFC-0041
 `ErrorReport`), as nvim echoes one per name (`supervisor/command.rs`).
 
-- **`restart`.** Untrusted, the untrusted notice. A name with no state this session, or a disabled one, is
+- **`restart`.** A name with no state this session, or a disabled one, is
   `E5806: No active clients matching name: <key>`; no name and no state for the focused buffer's kind,
-  `E5805: No clients attached to current buffer`. Unlike nvim, a recovering, stopped or failed kind is
+  `E5805: No clients attached to current buffer`. Untrusted, no server runs, which is nvim's case of no
+  client: the untrusted notice says why, then E5805 or E5806 for each name, as the rows of one message
+  (#2460; as `enable` gives the notice before its errors). `stop` and `disable`, which start nothing, give
+  their errors alone, untrusted as trusted. Unlike nvim, a recovering, stopped or failed kind is
   accepted, as restarting it is the purpose. The count goes to 0; a live client is retired at once as the
   settle above does, its requests failing quietly (`language server restarted`, logged, not shown); a pending
   deadline is replaced; and the next pass starts the kind and reopens its documents (`lsp.restarted` with
@@ -1003,9 +1007,19 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   AND keeps the pum open. Once the edit syncs (`refilter` flag → `refilter_completion` in the pass's apply
   phase), a complete list is filtered by the new prefix on the client, from every item of the reply (a
   `<Backspace>` brings back the items a longer prefix hid), and nothing is sent; an `isIncomplete` list is
-  asked for again (`triggerKind` 3, `TriggerForIncompleteCompletions`), one request per pass, which
-  cancels the one in flight (#2362, as nvim's `vim.lsp.completion`; nvim also debounces that re-request
-  by the server's round-trip time, which ruse does not: a typed burst already goes as one pass, #2184).
+  filtered the same way on each key and also asked for again (`triggerKind` 3,
+  `TriggerForIncompleteCompletions`), one request per pass, which cancels the one in flight (#2362, as
+  nvim's `vim.lsp.completion`; nvim also debounces that re-request by the server's round-trip time, which
+  ruse does not: a typed burst already goes as one pass, #2184, a deviation recorded in
+  [parity/neovim.md](../parity/neovim.md)). Until the reply replaces it, the menu shows the old items the
+  new prefix keeps (#2459, as nvim v0.13.0's pum narrows while the re-request is in flight); a key that
+  leaves none hides the menu with the request still in flight (a `<Backspace>` shows them again and the
+  reply opens it), as nvim hides its pum until the reply. On the hidden menu, a plain keyword char or
+  `<Backspace>` live-filters it; every other key closes it and goes on as typed. That matches nvim for
+  `<CR>`, `<Esc>`, `<Down>`/`<Up>`, `<C-y>` and keyword chars, but not for `<C-n>`/`<C-p>` (a no-op in
+  nvim, `i_CTRL-N` in ruse), `<C-e>` (nvim ends completion inserting nothing; ruse inserts the char
+  below), or `<Tab>`, space, `.`, `<C-h>` and `<C-w>` (nvim re-requests and shows the pum again); a
+  deviation recorded in [parity/neovim.md](../parity/neovim.md), to align in #2522.
   A response is taken (`take_completion`) only when it is the LATEST request (`completion_req` id), the
   buffer is still at the revision it was requested at (D-080 `Exact`) and the buffer it was requested for
   (`completion_doc`) is focused and in Insert mode; leaving Insert (`<Esc>` before the reply) or focusing
@@ -1233,9 +1247,19 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   selected code action) has its window open on that server. **The window (#2249)** is per command and
   per client, kept on the coordinator across passes (`LspCoordinator::solicits`): it opens when the command
   is sent and outlives the command's reply, because a server may send the edit after its reply and the
-  ingest budget (8 ms a pass, RFC-0038) may end a pass between the two. An edit answers the oldest open
-  window of its server not yet replied to (servers send a command's edit before its reply), else the
-  oldest replied to without an edit. A window closes after the poll (one message under the scheduler, every
+  ingest budget (8 ms a pass, RFC-0038) may end a pass between the two. An edit is tied to the commands
+  written to the server before it arrived (#2432): `applyEdit` names no request, so the tie is wire
+  order. Each window records the count of messages the server's reader had queued when the command was
+  written to the server's stdin, not when it was queued (#2526): a command is held until `initialize` is
+  answered (#2366) and may wait in the write queue, so the writer thread reads the count just before it
+  writes the command (`LspClient::request_stamped`, `Polled::written`, `Solicit::after`, which is unset,
+  and answered by nothing, until then). Each edit carries its arrival index (`Polled::apply_edits`); an
+  edit that arrived before a command was written was written by the server before it could read the
+  command, so it never answers that command. A late edit of command A, still queued when the user
+  runs command B, is judged by A's window and versions, not B's. Among the windows it can answer, an edit
+  answers the oldest of its server not yet replied to (servers send a command's edit before its reply),
+  else the oldest replied to without an edit. An edit that arrives after B was sent, while A's replied
+  window is still open, is attributed by that order: nothing on the wire says which command it answers. A window closes after the poll (one message under the scheduler, every
   queued message under the `RUSE_SCHED=tick` drain-all ingest) in which both its reply (a result) has come
   and an edit has been taken in, in either order; after the poll that took an error reply (`Polled.errors`,
   which retires the request and reports a failed command: a failed command solicits nothing more); when
@@ -1253,7 +1277,7 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   the due ones (`LspCoordinator::expire`, `sync_poll.rs`), cancels their tasks (`sched.task.cancelled`,
   reason `deadline`), closes their windows, and shows `command timed out: no reply from <server> in 120 s;
   a later edit from it is declined` as an error with code `lsp.request_timeout` (D-082, RFC-0041). The
-  deadline applies only to a command never replied to. A command of a server whose
+  deadline applies only to a command never replied to. A command written to a server whose
   ingest lane still holds messages is not retired: its reply or edit may be queued there, arrived in time
   but unread (the shared ingest budget, a blocked or stopped loop); it expires in the first pass that finds
   the lane empty. An applyEdit taken in after that is unsolicited and declined; a late reply finds no

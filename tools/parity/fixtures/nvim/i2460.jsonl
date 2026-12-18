@@ -1,0 +1,9 @@
+# #2460 (follows #2344): `:lsp restart` with no client. The comparator's workspace is untrusted, where no server
+# runs, nvim's no-client case: ruse gives the untrusted notice, then nvim 0.13's E5805 (no name) or E5806 per
+# name as the rows of one message (RFC-0046 R8); `emsg` (the last E-number) compares those. nvim v0.13.0
+# `-u NONE -i NONE`, `:messages`:
+#   :lsp restart          E5805: No clients attached to current buffer
+#   :lsp restart a b      E5806: No active clients matching name: a, then … b
+#   (`:lsp stop` is fixtured in i2395.jsonl: E5805/E5806 there and in ruse's untrusted case, with no notice.)
+{"name": "lsp_restart_no_client_e5805", "lines": ["a"], "keys": ":lsp restart<CR>"}
+{"name": "lsp_restart_names_no_client_e5806", "lines": ["a"], "keys": ":lsp restart rust-analyzer gopls<CR>"}
