@@ -17,8 +17,15 @@
 //!   with `foldmethod=indent` (its 4,000 folds closed), which recomputes the folds on every edit and
 //!   carries their open/closed state through it by three anchors each (#2081).
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this bench uses only its TestDir"
+)]
+#[path = "../tests/support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestDir;
 use std::hint::black_box;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use ruse_tui::headless::{Headless, Profile};
@@ -27,9 +34,8 @@ const COLS: u16 = 160;
 const ROWS: u16 = 50;
 
 /// The fixture directory, with the four files written.
-fn fixtures() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ruse-bench-frame-panes-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("fixture dir");
+fn fixtures() -> TestDir {
+    let dir = TestDir::new("bench-frame-panes");
     let rust = "/// A block comment line.\nfn f(a: u32) -> u32 {\n    let b = a * 2; // twice\n    b + 1\n}\n"
         .repeat(4_000);
     let md = "# Heading\n\nSome **bold** and `code` text.\n\n![a picture](pic.png)\n".repeat(1_000);
@@ -103,7 +109,6 @@ fn bench_frame_panes(c: &mut Criterion) {
         });
     }
     g.finish();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 criterion_group!(benches, bench_frame_panes);

@@ -2,16 +2,21 @@
 //! wildmenu keys, and `c_CTRL-D`. Expected lines are nvim v0.12.6's (probed headless with `-u NONE`
 //! over the same tree); command and option completion are pinned by the `wild_*` oracle fixtures.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestDir"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestDir;
 use ruse_tui::headless::Headless;
-use std::path::PathBuf;
 
 /// A temp tree like the probe's: `dir/{fo o.md,foo.txt,foobar.rs,bar.c,food/}` and `sub/{a1,a2}`.
-struct Tree(PathBuf);
+struct Tree(TestDir);
 
 impl Tree {
     fn new(tag: &str) -> Tree {
-        let root = std::env::temp_dir().join(format!("ruse-wild-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = TestDir::new(&format!("wild-{tag}"));
         for d in ["dir/food", "sub"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
@@ -31,12 +36,6 @@ impl Tree {
     /// The tree's root as typed on the command line, with its trailing `/`.
     fn at(&self) -> String {
         format!("{}/", self.0.display())
-    }
-}
-
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

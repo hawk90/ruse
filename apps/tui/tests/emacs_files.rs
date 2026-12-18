@@ -3,27 +3,25 @@
 //! `save-some-buffers` and `Modified buffers exist; exit anyway?`, `C-x s`, `revert-buffer` and
 //! `C-x x g`, `C-x C-q`, and `C-x C-f` of a file changed on disk.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestDir"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestDir;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use ruse_tui::headless::{Headless, Profile};
 
 const SAVE_KEYS: &str = "(y, n, !, ., q, M-~, C-r, C-f, d or C-h) ";
 
-/// A scratch directory with `f.txt` holding `text`.
-fn file(text: &str) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!(
-        "ruse-emacs-files-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    // A reused pid may find a dir an earlier run left behind (#2199): start empty.
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    let f = std::path::absolute(d.join("f.txt")).unwrap();
-    std::fs::write(&f, text).unwrap();
-    f
+/// A fresh scratch directory with `f.txt` holding `text` (#2199: never one an earlier run left), and the
+/// file. The directory goes when the returned [`TestDir`] drops.
+fn file(text: &str) -> (TestDir, PathBuf) {
+    let d = TestDir::new("emacs-files");
+    let f = d.file("f.txt", text);
+    (d, f)
 }
 
 fn emacs(f: &Path) -> Headless {
@@ -36,7 +34,7 @@ fn read(f: &Path) -> String {
 
 #[test]
 fn kill_terminal_offers_to_save_then_exits() {
-    let f = file("one\n");
+    let (_dir, f) = file("one\n");
     let mut h = emacs(&f);
     h.keys("x<C-x><C-c>");
     assert_eq!(
@@ -51,7 +49,7 @@ fn kill_terminal_offers_to_save_then_exits() {
 
 #[test]
 fn kill_terminal_asks_about_unsaved_buffers_in_full_words() {
-    let f = file("one\n");
+    let (_dir, f) = file("one\n");
     let mut h = emacs(&f);
     h.keys("x<C-x><C-c>n");
     assert_eq!(
@@ -80,7 +78,7 @@ fn kill_terminal_asks_about_unsaved_buffers_in_full_words() {
 
 #[test]
 fn save_some_buffers_answers() {
-    let f = file("one\n");
+    let (_dir, f) = file("one\n");
     let mut h = emacs(&f);
     h.keys("<C-x>s");
     assert_eq!(h.status(), "(No files need saving)");
@@ -104,7 +102,7 @@ fn save_some_buffers_answers() {
 
 #[test]
 fn revert_buffer_and_revert_buffer_quick() {
-    let f = file("one\n");
+    let (_dir, f) = file("one\n");
     let shown = f.display().to_string();
     let mut h = emacs(&f);
     h.keys("x<M-x>revert-buffer<CR>");
@@ -141,7 +139,7 @@ fn revert_buffer_and_revert_buffer_quick() {
 
 #[test]
 fn read_only_mode_refuses_changes() {
-    let f = file("one\n");
+    let (_dir, f) = file("one\n");
     let mut h = emacs(&f);
     h.keys("<C-x><C-q>");
     assert_eq!(h.status(), "Read-Only mode enabled in current buffer");
@@ -156,7 +154,7 @@ fn read_only_mode_refuses_changes() {
 
 #[test]
 fn find_file_of_a_changed_file_asks_to_reread() {
-    let f = file("one\n");
+    let (_dir, f) = file("one\n");
     let mut h = emacs(&f);
     std::fs::write(&f, "outside\n").unwrap();
     h.keys("<C-x><C-f>");
@@ -182,7 +180,7 @@ fn answer_file(h: &mut Headless, prompt: &str, name: &str) {
 /// not exist says `(New file)`; another name of a visited file says they are the same file.
 #[test]
 fn find_file_wildcards_new_files_and_same_file() {
-    let f = file("one\n");
+    let (_dir, f) = file("one\n");
     let dir = f.parent().unwrap().to_path_buf();
     std::fs::write(dir.join("a.txt"), "a\n").unwrap();
     std::fs::write(dir.join("b.txt"), "b\n").unwrap();
@@ -218,7 +216,7 @@ fn find_file_wildcards_new_files_and_same_file() {
 /// `File x exists; overwrite? (y or n)`.
 #[test]
 fn write_file_asks_before_overwriting() {
-    let f = file("one\n");
+    let (_dir, f) = file("one\n");
     let dir = f.parent().unwrap().to_path_buf();
     let mut h = emacs(&f);
     h.keys("<C-x><C-w>");
@@ -246,7 +244,7 @@ fn find_sibling_file_errors() {
     let mut h = Headless::emacs("a\n");
     h.keys("<M-x>find-sibling-file<CR>");
     assert_eq!(h.status(), "Not visiting a file");
-    let f = file("one\n");
+    let (_dir, f) = file("one\n");
     let mut h = emacs(&f);
     h.keys("<M-x>find-sibling-file<CR>");
     assert_eq!(

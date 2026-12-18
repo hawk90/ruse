@@ -283,21 +283,13 @@ mod tests {
         }
     }
 
-    struct Dir(std::path::PathBuf);
+    struct Dir(crate::TestDir);
     impl Dir {
         fn new(tag: &str) -> Dir {
-            let d = std::env::temp_dir().join(format!("ruse-img-{tag}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&d);
-            fs::create_dir_all(&d).unwrap();
-            Dir(d)
+            Dir(crate::TestDir::new(&format!("img-{tag}")))
         }
         fn path(&self, name: &str) -> String {
             self.0.join(name).to_string_lossy().into_owned()
-        }
-    }
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 

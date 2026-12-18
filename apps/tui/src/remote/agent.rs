@@ -184,9 +184,8 @@ mod tests {
     /// temp file both round-trip, and an unknown method is an error reply — the protocol contract, mock-tested.
     #[test]
     fn serve_handshakes_reads_a_file_and_errors_unknown() {
-        let dir = std::env::temp_dir();
-        let path = dir.join("ruse_agent_serve_test.txt");
-        std::fs::write(&path, b"hello agent").unwrap();
+        let dir = crate::TestDir::new("agent-serve");
+        let path = dir.file("a.txt", b"hello agent");
 
         let mut input = Vec::new();
         write_message(&mut input, &request(1, "initialize", json!({}))).unwrap();
@@ -199,7 +198,6 @@ mod tests {
 
         let mut out = Vec::new();
         serve(Cursor::new(input), &mut out).unwrap();
-        let _ = std::fs::remove_file(&path);
 
         let mut r = Cursor::new(out);
         let init = read_message(&mut r).unwrap().unwrap();

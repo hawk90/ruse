@@ -436,8 +436,8 @@ fn a_failure_after_fork_reaps_the_child_probe() {
     let fds = open_fds().len();
     for point in [FaultPoint::CloneMaster, FaultPoint::SpawnReader] {
         inject_fault(point);
-        let spawned =
-            UnixPty::spawn_detached(&["/bin/sh", "-c", "trap '' HUP TERM; sleep 30"], 24, 80);
+        let script = format!("trap '' HUP TERM; {}", crate::UNTIL_ORPHANED);
+        let spawned = UnixPty::spawn_detached(&["/bin/sh", "-c", &script], 24, 80);
         let err = spawned.err().expect("the injected fault fails the spawn");
         assert!(
             err.to_string().contains("injected fault"),
@@ -702,7 +702,8 @@ fn exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe() {
     if !probing("exit_ends_a_child_that_ignores_hup_and_term_within_2_s_probe") {
         return;
     }
-    let Some((pty, pid)) = spawn_ready("trap '' HUP TERM; echo READY; sleep 30") else {
+    let script = format!("trap '' HUP TERM; echo READY; {}", crate::UNTIL_ORPHANED);
+    let Some((pty, pid)) = spawn_ready(&script) else {
         return; // no PTY available (sandbox)
     };
     let start = Instant::now();
@@ -755,12 +756,12 @@ fn exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe() {
     if !probing("exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe") {
         return;
     }
-    let marker = std::env::temp_dir().join(format!("ruse-1910-{}", std::process::id()));
-    let _ = std::fs::remove_file(&marker);
+    let dir = crate::TestDir::new("1910");
+    let marker = dir.path("signals");
     let script = format!(
-        "trap 'echo hup >> {m}; exit 0' HUP; trap 'echo term >> {m}' TERM; echo READY; \
-         while :; do sleep 0.05; done",
-        m = marker.display()
+        "trap 'echo hup >> {m}; exit 0' HUP; trap 'echo term >> {m}' TERM; echo READY; {w}",
+        m = marker.display(),
+        w = crate::UNTIL_ORPHANED
     );
     let Some((pty, pid)) = spawn_ready(&script) else {
         return; // no PTY available (sandbox)
@@ -770,7 +771,6 @@ fn exit_leaves_a_child_that_exits_on_sighup_to_sighup_probe() {
     finish_reaping();
     let took = start.elapsed();
     let seen = std::fs::read_to_string(&marker).unwrap_or_default();
-    let _ = std::fs::remove_file(&marker);
     assert!(gone(pid), "the child outlived finish_reaping");
     assert!(seen.contains("hup"), "the child never saw SIGHUP: {seen:?}");
     assert!(

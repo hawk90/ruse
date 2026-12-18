@@ -862,6 +862,20 @@ transformation pipeline stays dumpable (§3.2).
   [ci-cd-and-release.md §1](ci-cd-and-release.md), #899).
 - **Golden/protocol payloads are frozen once published** — a changed byte is a signal, reviewed as a
   breaking change, not silently re-recorded.
+- **A test leaves nothing behind** (#2023, #2311). One owner: `apps/tui/tests/support/hygiene.rs`, shared by
+  the unit tests (`crate::TestDir`), the integration tests and the benches.
+  - Every scratch directory is a `TestDir` (or a `TestFile`, one file in its own). It is fresh (made with
+    `create_dir`, so a leftover of an earlier run with the same pid is never reused), short
+    (`/tmp/ruse-{tag}-{pid}-{n}` on Unix, so a socket in it fits `sun_path` and its width is the same in
+    every environment), and removed on drop, also when a test left it read-only.
+  - A test script that ignores SIGHUP (`trap '' HUP`), or would wait forever, waits with `UNTIL_ORPHANED`,
+    which ends when the process that started it dies, so a killed run (a step timeout, a fail-fast abort,
+    Ctrl-C) does not leave it running. A script on a PTY that keeps SIGHUP's default dies with the hangup a
+    dead test's PTY gives it; one on pipes gets no hangup, so its waits watch the parent too.
+  - Gate: `apps/tui/tests/no_stray_scratch_dirs.rs` fails a hand-built temp base (`temp_dir()`, `"TMPDIR"`,
+    `"/tmp…"`) outside its allow-list, and a script that ignores SIGHUP or loops forever (`while :;`)
+    without `UNTIL_ORPHANED`. Python tools
+    use the standard `tempfile` module, which is fresh by construction; each use removes what it made.
 
 ### Test quarantine — `tests/quarantine.yaml` (#1320)
 

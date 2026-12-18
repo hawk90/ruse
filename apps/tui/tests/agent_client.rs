@@ -8,14 +8,14 @@
 )]
 
 mod support;
+use support::hygiene::{TestDir, TestFile};
 
 use ruse_tui::remote::client::AgentClient;
 use std::process::Command;
 
 #[test]
 fn client_handshakes_and_reads_a_file_over_the_agent() {
-    let path = std::env::temp_dir().join(format!("ruse_agent_it_{}.txt", std::process::id()));
-    std::fs::write(&path, b"remote bytes").unwrap();
+    let path = TestFile::new("agent-it", "a.txt", b"remote bytes");
 
     // Spawn the real agent binary (`ruse agent`). The client WANTS more than the agent offers, so the
     // extra capability must degrade away rather than fail the connection.
@@ -42,14 +42,11 @@ fn client_handshakes_and_reads_a_file_over_the_agent() {
         content, "remote bytes",
         "the client reads a file through the agent"
     );
-
-    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
 fn client_writes_stats_and_lists_through_the_agent() {
-    let dir = std::env::temp_dir().join(format!("ruse_agent_fs_it_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TestDir::new("agent-fs-it");
 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ruse"));
     cmd.arg("agent");
@@ -87,8 +84,6 @@ fn client_writes_stats_and_lists_through_the_agent() {
         .map(|e| e.name)
         .collect();
     assert!(names.contains(&"hello.txt".to_string()));
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A transport that starts but never runs the agent (here `sleep`, standing in for an `ssh` session whose

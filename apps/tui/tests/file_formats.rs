@@ -1,22 +1,20 @@
 //! Line endings, `'binary'` and large files (#619), against nvim v0.12.6 (`nvim --clean --headless` on the
 //! same files, the bytes read back with `od`) and Emacs 31.1 (`emacs -Q --batch`).
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestFile"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestFile;
+use std::path::Path;
 
 use ruse_tui::headless::{Headless, Profile};
 
-fn scratch(name: &str, bytes: &[u8]) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!(
-        "ruse-formats-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&d).unwrap();
-    let f = std::path::absolute(d.join(name)).unwrap();
-    std::fs::write(&f, bytes).unwrap();
-    f
+/// `name` holding `bytes`, alone in a fresh scratch directory that goes with it.
+fn scratch(name: &str, bytes: &[u8]) -> TestFile {
+    TestFile::new("formats", name, bytes)
 }
 
 fn vim(f: &Path) -> Headless {
@@ -237,6 +235,11 @@ fn a_forced_read_format_keeps_the_files_final_line_break() {
 /// nothing leaves the buffer emptied (it writes nothing), and one `u` goes back to it.
 #[test]
 fn the_emptied_buffer_keeps_its_line_for_commands_that_add_lines() {
+    // `:cd` moves this process's working directory. Each case's directory is kept until the loop is done
+    // and the process goes back to where it was before they are removed: a `:cd` out of a removed working
+    // directory fails in ruse (nvim does it; follow-up to #2023).
+    let home = std::env::current_dir().expect("the working directory");
+    let mut dirs = Vec::new();
     for (keys, want) in [
         ("ggdGo", &b"\n\n"[..]),
         ("ggdGO", b"\n\n"),
@@ -274,7 +277,10 @@ fn the_emptied_buffer_keeps_its_line_for_commands_that_add_lines() {
         h.keys(keys);
         h.keys("<Esc>:w!<CR>");
         assert_eq!(read(&f), want, "{keys}");
+        dirs.push(f);
     }
+    std::env::set_current_dir(home).expect("back to the working directory");
+    drop(dirs);
 }
 
 /// RFC-0024 §5: a command that adds nothing to the emptied buffer leaves no trace, inside an outer undo

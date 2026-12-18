@@ -9,6 +9,13 @@
 //! The corpus is `tests/parity/vim/fixtures/corpus.yaml` — JSON-in-YAML (a subset of YAML 1.2),
 //! captured by `tools/parity/oracle.py`. Run with `-- --nocapture` to see the tally.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestDir"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestDir;
 use ruse_core::{BytePos, Command, Mode, SelectKind};
 use ruse_tui::headless::{Headless, Profile, SetRefused};
 use serde_json::{json, Value};
@@ -49,8 +56,8 @@ fn drive_ruse(
                 !raw && file.is_none(),
                 "a `disk` fixture takes neither `bytes` nor `file`"
             );
-            let dir = Scratch::new();
-            let path = dir.0.join(plain_file_name(disk));
+            let dir = TestDir::new("parity");
+            let path = dir.join(plain_file_name(disk));
             std::fs::write(&path, &text).expect("the fixture's file");
             scratch = Some(dir);
             Headless::visiting(Profile::Vim, &path)
@@ -170,26 +177,6 @@ fn plain_file_name(name: &str) -> &str {
 /// Whether `name` is a plain file name: no directory part, not `.` or `..`.
 fn is_plain_file_name(name: &str) -> bool {
     !matches!(name, "" | "." | "..") && !name.contains(['/', '\\'])
-}
-
-/// A `disk` fixture's scratch directory under the system's temporary one, removed when dropped (also when
-/// the run panics): each run makes its own, so concurrent runs never share a file.
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new() -> Scratch {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("ruse-parity-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("a scratch directory");
-        Scratch(dir)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 /// Whether the fixture opens as a terminated buffer (see [`drive_ruse`]): every fixture with a line does.
@@ -687,8 +674,8 @@ fn a_disk_fixture_is_a_plain_file_in_a_scratch_directory() {
     for bad in ["", ".", "..", "../f.txt", "a/b", "a\\b"] {
         assert!(!is_plain_file_name(bad), "{bad:?} is refused");
     }
-    let dir = Scratch::new();
-    let path = dir.0.clone();
+    let dir = TestDir::new("parity");
+    let path = dir.to_path_buf();
     assert!(path.is_dir());
     drop(dir);
     assert!(!path.exists(), "dropped with the run");

@@ -7,6 +7,7 @@
 //! results match Neovim 0.12.6 unless a comment pins a known divergence by its issue.
 
 mod support;
+use support::hygiene::TestDir;
 
 use ruse_core::{Mode, SelectKind};
 use ruse_tui::headless::Headless;
@@ -68,9 +69,7 @@ fn focused_name(h: &Headless) -> String {
 /// closes the new window again (`do_exedit`).
 #[test]
 fn split_with_a_file_opens_it_in_the_new_window() {
-    let dir = std::env::temp_dir().join(format!("ruse-split-file-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TestDir::new("split-file");
     let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
     std::fs::write(&a, "a1\na2\na3\n").unwrap();
     std::fs::write(&b, "b1\nb2\nb3\n").unwrap();
@@ -106,7 +105,6 @@ fn split_with_a_file_opens_it_in_the_new_window() {
         "the failed edit closes the new window"
     );
     assert_eq!(focused_name(&h), "a.txt");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1189,8 +1187,7 @@ fn closing_a_window_drops_its_folds_and_keeps_the_others() {
 /// lines. Before, the folds stayed past the end of a shorter file and the invariant walker panicked.
 #[test]
 fn a_reread_drops_the_folds_of_every_window_on_the_buffer() {
-    let dir = std::env::temp_dir().join(format!("ruse-i2077-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TestDir::new("i2077");
     for (name, lines, cmd) in [
         ("same.txt", 20, ":e!<CR>"),
         ("short.txt", 4, ":e!<CR>"),
@@ -1214,15 +1211,12 @@ fn a_reread_drops_the_folds_of_every_window_on_the_buffer() {
             "{name}: the other window"
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A file `name` holding `numbered(lines)` in a fresh directory for test `tag`, and the directory.
-fn numbered_file(tag: &str, name: &str, lines: usize) -> (std::path::PathBuf, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("ruse-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let f = std::path::absolute(dir.join(name)).unwrap();
-    std::fs::write(&f, numbered(lines)).unwrap();
+fn numbered_file(tag: &str, name: &str, lines: usize) -> (TestDir, std::path::PathBuf) {
+    let dir = TestDir::new(tag);
+    let f = dir.file(name, numbered(lines));
     (dir, f)
 }
 
@@ -1262,7 +1256,6 @@ fn a_reread_keeps_the_folds_of_a_hidden_view_that_fit() {
     h.keys("<C-w>w:b1<CR>");
     h.assert_invariants();
     assert_eq!(folds_shown(&h), ["2-3c"], "F2: 6-7 is past the new end");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// RFC-0040 R2: a hidden View's kept folds are anchored at the re-read, so they follow later edits. It
@@ -1270,7 +1263,7 @@ fn a_reread_keeps_the_folds_of_a_hidden_view_that_fit() {
 /// on a one-line buffer with no fold (unanchored, 2-3 would lie past the end: #2077's walker).
 #[test]
 fn a_hidden_views_kept_folds_follow_edits_after_a_reread() {
-    let (dir, f) = numbered_file("i2074-r2", "r2.txt", 20);
+    let (_dir, f) = numbered_file("i2074-r2", "r2.txt", 20);
     let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
     h.keys(":2,3fold<CR>:6,7fold<CR>:split<CR>:enew<CR><C-w>w");
     std::fs::write(&f, numbered(3)).unwrap();
@@ -1279,7 +1272,6 @@ fn a_hidden_views_kept_folds_follow_edits_after_a_reread() {
     h.keys("<C-w>w:b1<CR>");
     h.assert_invariants();
     assert_eq!(folds_shown(&h), Vec::<String>::new());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// RFC-0040 R2 step 1: before a re-read a hidden View's folds follow the edits made through another
@@ -1287,14 +1279,13 @@ fn a_hidden_views_kept_folds_follow_edits_after_a_reread() {
 /// then `:e!` of the unchanged file: the fold is kept at 3-4, not at the stale 5-6.
 #[test]
 fn a_hidden_view_follows_its_folds_before_a_reread() {
-    let (dir, f) = numbered_file("i2074-follow", "follow.txt", 20);
+    let (_dir, f) = numbered_file("i2074-follow", "follow.txt", 20);
     let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
     h.keys(":5,6fold<CR>:split<CR>:enew<CR><C-w>w:1,2d<CR>:e!<CR>");
     assert_eq!(h.text(), numbered(20));
     h.keys("<C-w>w:b1<CR>");
     h.assert_invariants();
     assert_eq!(folds_shown(&h), ["3-4c"]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// RFC-0040 R2 step 1 runs before every `:e`, also one that does not re-read: following and
@@ -1312,7 +1303,6 @@ fn an_edit_of_another_file_keeps_a_hidden_views_folds() {
     h.keys("<C-w>w:b1<CR>");
     h.assert_invariants();
     assert_eq!(folds_shown(&h), ["1-2c", "3-4c"]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// RFC-0040 slice 2 (#945): the re-read's fold drop runs on the drained `Replaced` event, and the drain
@@ -1321,7 +1311,7 @@ fn an_edit_of_another_file_keeps_a_hidden_views_folds() {
 /// `assert_invariants`).
 #[test]
 fn a_plus_cmd_after_a_reread_runs_after_the_fold_drop() {
-    let (dir, f) = numbered_file("i945-plus", "plus.txt", 20);
+    let (_dir, f) = numbered_file("i945-plus", "plus.txt", 20);
     let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
     h.keys(":2,3fold<CR>:e! +5,6fold<CR>");
     h.assert_invariants();
@@ -1329,7 +1319,6 @@ fn a_plus_cmd_after_a_reread_runs_after_the_fold_drop() {
     h.keys(":enew<CR>:b1<CR>:bd<CR>");
     h.assert_invariants();
     assert_eq!(h.workspace().buffers().len(), 1, "{}", h.status());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// RFC-0037 slice 2: an edit in one window moves the other window's fold at once, without focusing it,

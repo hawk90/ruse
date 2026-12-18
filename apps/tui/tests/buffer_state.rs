@@ -3,6 +3,13 @@
 //! `'modified'`, `'hidden'` off (E37 when a command would leave a changed buffer no other window shows,
 //! E445 for `:only`), and the `'confirm'` / `:confirm` dialog.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestFile"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestFile;
 use ruse_tui::headless::Headless;
 
 const E21: &str = "E21: Cannot make changes, 'modifiable' is off";
@@ -150,11 +157,7 @@ fn modifiable_and_modified_replay_from_the_trace() {
     ] {
         let mut h = Headless::vim("one\ntwo\n");
         h.keys(keys);
-        let path = std::env::temp_dir().join(format!(
-            "ruse-bufstate-{}-{}.trace",
-            std::process::id(),
-            keys.len()
-        ));
+        let path = TestFile::unwritten("bufstate", "t.trace");
         h.keys(&format!("<Esc>:trace save {}<CR>", path.display()));
         assert!(
             h.status().starts_with("trace saved"),
@@ -162,7 +165,6 @@ fn modifiable_and_modified_replay_from_the_trace() {
             h.status()
         );
         let saved = std::fs::read_to_string(&path).unwrap();
-        let _ = std::fs::remove_file(&path);
         assert!(
             saved.contains("ex_modifiable") || saved.contains("ex_modified"),
             "{saved}"

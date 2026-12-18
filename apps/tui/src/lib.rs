@@ -144,62 +144,18 @@ pub(crate) fn thread_cpu() -> std::time::Duration {
     std::time::Duration::new(secs, nanos)
 }
 
-/// A temp dir of one test: empty when made and removed when dropped, so no later run, even one whose
-/// process gets the same pid, sees its files (#1366). It derefs to its [`Path`](std::path::Path).
+/// A test's scratch directory (#1366, #2023), and the wait a test script that ignores SIGHUP uses so it
+/// dies with a killed test run (#2311): one helper for the unit tests, the integration tests and the
+/// benches (`tests/support/hygiene.rs`).
 #[cfg(test)]
-pub(crate) struct TestDir(std::path::PathBuf);
-
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: unit tests use its TestDir and UNTIL_ORPHANED, not TestFile"
+)]
+#[path = "../tests/support/hygiene.rs"]
+mod hygiene;
 #[cfg(test)]
-impl TestDir {
-    /// A fresh `ruse-{tag}-{pid}-{n}` under the OS temp dir.
-    pub(crate) fn new(tag: &str) -> TestDir {
-        Self::new_in(&std::env::temp_dir(), tag)
-    }
-
-    /// A fresh `/tmp/ruse-{tag}-{pid}-{n}`: for a path whose length is bounded, such as a UNIX socket's
-    /// (`sun_path`: 104 bytes on macOS, 108 on Linux), which a dir under TMPDIR, as long as the environment
-    /// makes it, can exceed (#2498). The pid and a per-process counter make the name unique across the
-    /// test threads of one process and across processes, so parallel tests never share it.
-    #[cfg(unix)]
-    pub(crate) fn short(tag: &str) -> TestDir {
-        Self::new_in(std::path::Path::new("/tmp"), tag)
-    }
-
-    fn new_in(base: &std::path::Path, tag: &str) -> TestDir {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static N: AtomicU32 = AtomicU32::new(0);
-        let d = base.join(format!(
-            "ruse-{tag}-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).expect("create the test dir");
-        TestDir(d)
-    }
-}
-
-#[cfg(test)]
-impl std::ops::Deref for TestDir {
-    type Target = std::path::Path;
-    fn deref(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-#[cfg(test)]
-impl AsRef<std::path::Path> for TestDir {
-    fn as_ref(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-#[cfg(test)]
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+pub(crate) use hygiene::{TestDir, UNTIL_ORPHANED};
 
 /// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920), with the reject
 /// budget scaled alike so a filtering test does not abort a long run.

@@ -5,24 +5,22 @@
 //! terminal side (modes popped, the process stopped, the modes pushed again on SIGCONT) is
 //! `tests/pty_suspend.rs`.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestFile"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestFile;
+use std::path::Path;
 
 use ruse_core::Mode;
 use ruse_tui::headless::{Headless, Profile};
 
-/// A scratch directory with `a.txt` holding `text`.
-fn file(text: &str) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!(
-        "ruse-suspend-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&d).unwrap();
-    let f = std::path::absolute(d.join("a.txt")).unwrap();
-    std::fs::write(&f, text).unwrap();
-    f
+/// `a.txt` holding `text`, alone in a fresh scratch directory that goes with it, also when a test left it
+/// read-only (#2000).
+fn file(text: &str) -> TestFile {
+    TestFile::new("suspend", "a.txt", text)
 }
 
 /// Whether the focused buffer counts as changed.

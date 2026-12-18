@@ -869,11 +869,8 @@ pub(crate) mod tests {
 
     /// A scratch directory of the test's own.
     #[cfg(unix)]
-    fn scratch(tag: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("ruse-log-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).expect("scratch dir");
-        d
+    fn scratch(tag: &str) -> crate::TestDir {
+        crate::TestDir::new(&format!("log-{tag}"))
     }
 
     /// #1928: a new log file is owner-only whatever the umask leaves (`0644` under the usual `022`).
@@ -886,7 +883,6 @@ pub(crate) mod tests {
         drop(open_log(&p).expect("open"));
         let mode = std::fs::metadata(&p).expect("stat").permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "{mode:o}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #1928: a symlink at the log path is refused, and its target is left untouched.
@@ -900,7 +896,6 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(&target, &link).expect("symlink");
         assert!(open_log(&link).is_err(), "the log followed a symlink");
         assert_eq!(std::fs::read(&target).expect("read"), b"keep");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

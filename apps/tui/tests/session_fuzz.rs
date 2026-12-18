@@ -17,7 +17,14 @@
 //!     mid-way (it can end at an interior node with an orphaned redo), which is why it is a separate test
 //!     over a restricted alphabet rather than an assertion on the general one.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestFile"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use hygiene::TestFile;
 use proptest::prelude::*;
 use ruse_core::{Command, Workspace};
 use ruse_tui::headless::Headless;
@@ -482,10 +489,7 @@ proptest! {
     fn buffer_and_window_lifetimes_leave_no_stale_ids(
         keys in prop::collection::vec(proptest::sample::select(LIFETIME_KEYS), 0..40),
     ) {
-        let dir = std::env::temp_dir().join(format!("ruse-i945-fuzz-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let f = std::path::absolute(dir.join("f.txt")).expect("absolute");
-        std::fs::write(&f, "a\nb\nc\nd\ne\nf\n").expect("write");
+        let f = TestFile::new("i945-fuzz", "f.txt", "a\nb\nc\nd\ne\nf\n");
         let mut h = Headless::visiting(ruse_tui::headless::Profile::Vim, &f);
         for k in keys {
             h.keys(k);
