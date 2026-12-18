@@ -17,7 +17,8 @@ fn emacs(dir: &Scratch, config: &str) -> Editor {
         format!("[emacs]\n{config}"),
     )
     .unwrap();
-    Editor::start_env(dir, &[Path::new("f.txt")], &["RUSE_PROFILE=emacs"])
+    let home = support::home_at_cwd(dir);
+    Editor::start_env(dir, &[Path::new("f.txt")], &["RUSE_PROFILE=emacs", &home])
 }
 
 #[test]
@@ -68,7 +69,7 @@ fn query_about_changed_file_off_only_tells() {
     let mut ed = emacs(&dir, "query_about_changed_file = false\n");
     {
         ed.keys("\x18\x06");
-        ed.wait_for_row("ile: /");
+        ed.wait_for_row(support::FIND_FILE_PROMPT);
     }
     std::fs::write(&file, b"two\n").unwrap();
     {
@@ -86,7 +87,7 @@ fn revert_without_query_rereads_silently() {
     let mut ed = emacs(&dir, "revert_without_query = [\"f\\\\.txt\"]\n");
     {
         ed.keys("\x18\x06");
-        ed.wait_for_row("ile: /");
+        ed.wait_for_row(support::FIND_FILE_PROMPT);
     }
     std::fs::write(&file, b"two\n").unwrap();
     {

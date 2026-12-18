@@ -17,7 +17,8 @@ fn emacs(dir: &Scratch, file: &str, config: &str) -> Editor {
         format!("[emacs]\n{config}"),
     )
     .unwrap();
-    let mut ed = Editor::start_env(dir, &[Path::new(file)], &["RUSE_PROFILE=emacs"]);
+    let home = support::home_at_cwd(dir);
+    let mut ed = Editor::start_env(dir, &[Path::new(file)], &["RUSE_PROFILE=emacs", &home]);
     ed.wait_for_row(file);
     ed
 }
@@ -52,7 +53,7 @@ fn confirm_nonexistent_file_asks_for_a_second_return() {
         "confirm_nonexistent_file_or_buffer = \"t\"\n",
     );
     ed.keys("\x18\x06");
-    ed.wait_for_row("ile: /");
+    ed.wait_for_row(support::FIND_FILE_PROMPT);
     ed.keys("new.txt\r");
     ed.wait_for_row("new.txt [Confirm]");
     ed.keys("\r");
@@ -77,9 +78,9 @@ fn directory_abbrev_alist_and_truename_shape_the_name() {
     );
     // The abbreviation turns a name under a directory that does not exist into the scratch directory.
     ed.keys("\x18\x06");
-    ed.wait_for_row("ile: /");
-    let back = "\x7f".repeat(400);
-    ed.keys(&format!("{back}/nonexistent-ruse-abbrev/link.txt\r"));
+    ed.wait_for_row(support::FIND_FILE_PROMPT);
+    // Erase the default directory, `~/`: the wait above showed it whole.
+    ed.keys("\x7f\x7f/nonexistent-ruse-abbrev/link.txt\r");
     // The true name of the link is g.txt.
     let rows = ed.wait_for_row("two");
     assert!(!rows.iter().any(|r| r.contains("link.txt")), "{rows:?}");

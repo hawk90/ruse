@@ -485,11 +485,14 @@ fn non_regular_target_is_refused_and_kept() {
     let e = save(&fifo, b"x").unwrap_err();
     assert!(e.to_string().contains("is not a regular file"), "{e}");
     assert!(fs::metadata(&fifo).unwrap().file_type().is_fifo());
-    let sock = dir.join("s");
+    // A socket's path must fit `sun_path`, which a dir under a long TMPDIR does not: bind it in a short one.
+    let short = crate::TestDir::short("atomic-sock");
+    let sock = short.join("s");
     let _l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
     let e = write(&sock, b"x", true).unwrap_err();
     assert!(matches!(e, SaveError::NotRegular(_)), "{e:?}");
     assert!(fs::metadata(&sock).unwrap().file_type().is_socket());
+    assert!(temps(&short).is_empty());
     let sub = dir.join("sub");
     fs::create_dir(&sub).unwrap();
     assert!(save(&sub, b"x").is_err());
