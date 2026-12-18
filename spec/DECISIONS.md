@@ -2456,13 +2456,13 @@ related:
 - Refs: D-022, D-041, D-065, D-076, D-077, D-079, D-080, D-081, D-089, #891, #983, #1045, #1927, #2204, #2288,
   #2415, #2446, #2462, #2468, #2492, #2501, #2502, #2503, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.
 
-## D-092 — Stop language servers without blocking the loop: the loop drives the protocol, the reaper ends the process · open
-- **Context:** #2528, [RFC-0050](../docs/rfc/proposed/RFC-0050-async-server-stop.md) (revision 4, after three
+## D-092 — Stop language servers without blocking the loop: the loop drives the protocol, the reaper ends the process · decided
+- **Context:** #2528, [RFC-0050](../docs/rfc/accepted/RFC-0050-async-server-stop.md) (revision 4, after three
   independent review rounds). The rule comes from #2421: the user never stares at a frozen screen while the editor
   does slow work. Every in-session stop runs `lsp::client::stop` on the loop's thread, freezing an unpainted
   screen. The stops are `:lsp stop`, `:lsp restart`, `:lsp disable`, `M-x eglot-reconnect`, `:untrust`, and
   the retirement of an ended server. The freeze is 0.51 s and 0.71 s measured, and up to about 2.9-3.0 s.
-- **Direction (proposed):**
+- **Decision (accepted by the maintainer 2026-12-18, Q1-Q4 decided as recommended):**
   - The protocol half becomes a non-blocking `ServerStop` stepped by the loop. The `shutdown` reply arrives on
     the server's ingest lane, and each grace is a `wake_ms` timer.
   - The process half (watching for the exit, then `SIGTERM`, `SIGKILL` and the reap) is handed at `begin` to
@@ -2478,8 +2478,16 @@ related:
     nvim's never-restart consequence); a second stop force-stops (Q3).
   - Rejected from nvim: a hung server left running (`exit_timeout=false`); a second process during a stop.
   - Eglot's synchronous shutdown is a recorded deviation.
-- **Open:** Q1 (A, or a painted blocking stop), Q2 (`:untrust` keeps the shutdown grace), Q3 (a second stop
-  escalates), Q4 (v0.2.16 after #2421, or v0.2.17). Each has a recommended answer in the RFC.
+- **Decided by the maintainer (2026-12-18):**
+  - Q1: option A (the loop drives the protocol, the reaper ends the process).
+  - Q2: `:untrust` keeps the 500 ms shutdown grace.
+  - Q3: a second stop or restart of a stopping kind escalates at once (`ServerStop::hurry` in `stop_kinds`
+    and `restart_kinds`).
+  - Q4: v0.2.16, after #2421. Slice 2 lands as one PR, and if it is not ready at the cut, all of slice 2 moves
+    to v0.2.17.
+- **Rollout:** slice 1 is the `ServerStop` machine and the `reap::end_server` job (no site changes). Slice 2 is
+  the coordinator, the sites S1, S2 and S4, the gate and the tests. Both are #2528, in v0.2.16.
+- **Amends:** RFC-0046's blocking-cost note (D-087), when slice 2 lands.
 - **Re-evaluate:** when `ChildHandle` lands (#2471/#2472), when a wake on a child's exit lands, or with
   remote language servers (RFC-0006).
 - Refs: D-079, D-086, D-087, D-088, D-091, #1016, #1923, #2005, #2288, #2361, #2421, #2528, INV-WAKE,

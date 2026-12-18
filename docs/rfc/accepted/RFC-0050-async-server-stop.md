@@ -14,10 +14,10 @@ summary: >
   extend. A kind's restart waits until its old stop is done, because D-087 allows one live process per kind
   and lanes are keyed by kind. That gate sits where restarts are scheduled, so it neither loses a restart nor
   spins the loop. `:untrust` cuts the server off at once and bounds its process at 2.8 s of wall time.
-  The quit path of #2421 finishes any stop still in flight. Records D-092 (open). Revision 4, after three
+  The quit path of #2421 finishes any stop still in flight. Records D-092 (decided 2026-12-18). Revision 4, after three
   independent review rounds (NOT READY: 14, 8, then 2 findings).
 audience: [maintainers, contributors, llm-agents]
-status: proposed
+status: accepted
 related:
   - ../../design/lsp.md
   - ../../design/scheduler.md
@@ -33,10 +33,11 @@ related:
 
 # RFC-0050: Stop a language server without blocking the loop
 
-- **Status:** proposed (revision 4)
+- **Status:** accepted 2026-12-18 by the maintainer, Q1-Q4 decided as recommended (revision 4, after four
+  independent review rounds; see [Changes since review](#changes-since-review))
 - **Author(s):** design agent for #2528 (Claude Opus 5.5), for the maintainer
 - **Created:** 2026-12-18
-- **Decision link:** [D-092](../../../spec/DECISIONS.md) (open)
+- **Decision link:** [D-092](../../../spec/DECISIONS.md) (decided)
 - **Issue:** #2528 (milestone v0.2.16). It builds on #2421 (branch `fix/2421-quit-teardown-order`, not yet
   on `main`) and on #1016, #2361 and #2288 (INV-WAKE, merged in #2534).
 - **Kind:** a fix of an existing rule, not a feature (the feature freeze holds). The rule comes from
@@ -729,19 +730,16 @@ events instead, as `reap.rs`'s own tests are.
 
 ## Open questions
 
-Each answer below is the recommendation. The reviewer's view agrees with each one, and each is still the
-maintainer's decision.
+None. All four were decided by the maintainer on 2026-12-18, each as recommended:
 
-- **Q1. (A) or (B)?** Recommended: (A).
-- **Q2. Should `:untrust` keep the 500 ms shutdown grace, or send `exit` at once** (bound about 0.2 s for a
-  stubborn server)? Recommended: keep it. The server is already cut off, the bound now holds in wall time
-  (review finding 6), and the grace protects the server's index files (N2's note). Choose "at once" if trust
-  revocation should outrank the server's own files.
-- **Q3. Should a second stop or restart of a stopping kind escalate at once (nvim N5)?** Recommended: yes,
-  wired as `ServerStop::hurry` in `stop_kinds` and `restart_kinds`, since `retire_together` finds no live
-  client. The alternative is E5806, which says the server is gone while it still runs.
-- **Q4. Milestone.** Recommended: v0.2.16, after #2421 merges, with slice 2 as one PR. Otherwise all of it
-  moves to v0.2.17.
+- **Q1 (decided by the maintainer, 2026-12-18):** option (A). The loop drives the protocol half, and the reaper
+  ends the process.
+- **Q2 (decided by the maintainer, 2026-12-18):** `:untrust` keeps the 500 ms shutdown grace. Its process bound
+  holds in wall time through the reaper's schedule.
+- **Q3 (decided by the maintainer, 2026-12-18):** a second stop or restart of a stopping kind escalates at once,
+  wired as `ServerStop::hurry` in `stop_kinds` and `restart_kinds`.
+- **Q4 (decided by the maintainer, 2026-12-18):** v0.2.16, after #2421 merges. Slice 2 lands as one PR, and if
+  it is not ready at the cut, all of slice 2 moves to v0.2.17.
 
 ## Changes since review
 
@@ -800,3 +798,7 @@ The round-4 review of `5679f9ae` returned READY, with three low findings. They a
 - `begin` and `end_server` take an `Option<Pump>`, and the blocking drivers pass `None`.
 - The superseded parts of the round-2 row are marked.
 - In slice 1 the reaper's `LIVE` guard covers only the `retain`.
+
+### Accepted
+
+The maintainer accepted the RFC on 2026-12-18, deciding Q1-Q4 as recommended (see [Open questions](#open-questions)).
