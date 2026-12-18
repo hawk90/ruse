@@ -9,25 +9,27 @@ mod support;
 
 use std::path::Path;
 use std::time::{Duration, Instant};
-use support::{Editor, Scratch, HANG_GUARD};
+use support::{Editor, Scratch, Screen, HANG_GUARD};
 
 /// `CTRL-\ CTRL-N` in the legacy key encoding (0x1c 0x0e).
 const TO_NORMAL: &str = "\u{1c}\u{e}";
 
-/// Wait (up to [`HANG_GUARD`]) until the screen ([`Editor::rows`]) satisfies `ok`, and return it; fail with
-/// `what`, the screen and the cursor (some waits are on the cursor too).
-fn wait_rows(ed: &Editor, what: &str, mut ok: impl FnMut(&[String]) -> bool) -> Vec<String> {
+/// Wait (up to [`HANG_GUARD`]) until the screen satisfies `ok`, and return its rows; fail with `what`, the
+/// rows and the cursor. `ok` gets the rows and the cursor of one parse ([`Editor::screen`]), so a condition
+/// on both is met by one output prefix, never by the rows of one and the cursor of a later one (#2532).
+fn wait_rows(ed: &Editor, what: &str, mut ok: impl FnMut(&Screen) -> bool) -> Vec<String> {
     let start = Instant::now();
     loop {
-        let rows = ed.rows();
-        if ok(&rows) {
-            return rows;
+        let screen = ed.screen();
+        if ok(&screen) {
+            return screen.rows;
         }
         assert!(
             start.elapsed() < HANG_GUARD,
-            "{what} after {:.1?}, the cursor at {:?}: {rows:#?}",
+            "{what} after {:.1?}, the cursor at {:?}: {:#?}",
             start.elapsed(),
-            ed.cursor()
+            screen.cursor,
+            screen.rows
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -213,11 +215,11 @@ fn entering_terminal_normal_keeps_the_screen_in_view() {
     wait_rows(
         &ed,
         "Terminal-Normal does not show `30`..`50` with the cursor on the prompt row",
-        |rows| {
-            rows.iter().any(|r| r.contains("NORMAL"))
-                && rows[0].trim_end() == "30"
-                && rows[21].trim_end() == "P>"
-                && ed.cursor().0 == 21
+        |screen| {
+            screen.iter().any(|r| r.contains("NORMAL"))
+                && screen[0].trim_end() == "30"
+                && screen[21].trim_end() == "P>"
+                && screen.cursor.0 == 21
         },
     );
     ed.keys(":qa!\r");
@@ -238,11 +240,11 @@ fn counts_and_motions_in_terminal_normal_walk_the_lines() {
     wait_rows(
         &ed,
         "`gg` does not show the command line and `1` at the top",
-        |rows| {
-            rows.iter().any(|r| r.contains("NORMAL"))
-                && rows[0].trim_end() == "P> seq 1 50"
-                && rows[1].trim_end() == "1"
-                && ed.cursor().0 == 0
+        |screen| {
+            screen.iter().any(|r| r.contains("NORMAL"))
+                && screen[0].trim_end() == "P> seq 1 50"
+                && screen[1].trim_end() == "1"
+                && screen.cursor.0 == 0
         },
     );
     yank_in_terminal_normal(&mut ed, &file, "4j\"a2yy", b"one\n4\n5\n");
@@ -305,16 +307,16 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
     });
     ed.send(format!("{TO_NORMAL}gg/^30\r:.=\r").as_bytes());
     let mut found = 0;
-    wait_rows(&ed, "no `:.=` reply on the row of `30`", |rows| {
-        found = rows[23].trim_end().parse().unwrap_or(0);
-        on_row(&ed, rows, found, "30")
+    wait_rows(&ed, "no `:.=` reply on the row of `30`", |screen| {
+        found = screen[23].trim_end().parse().unwrap_or(0);
+        on_row(screen, found, "30")
     });
     // `seq 100 102` scrolls 3 rows after the snapshot, so `30` must start below line 3 to stay in the buffer.
     assert!(found > 3, "`30` is on line {found}: 3 drops would take it");
     // The window follows the cursor, so `102` is never drawn; a drop shows as `30` on a higher row.
     dir.file("go", b"");
-    wait_rows(&ed, "the cursor did not follow `30` up", |rows| {
-        (1..found).any(|line| on_row(&ed, rows, line, "30"))
+    wait_rows(&ed, "the cursor did not follow `30` up", |screen| {
+        (1..found).any(|line| on_row(screen, line, "30"))
     });
     yank_in_terminal_normal(&mut ed, &file, "\"ayy", b"one\n30\n");
     ed.keys(":qa!\r");
@@ -322,12 +324,11 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
 }
 
 /// Whether line `line` (1-based) of a window whose top row shows line 1 holds `text`, with the cursor at
-/// its start. The cursor is read after the rows, from the same or a later output; a cursor that never sits
-/// on the row of `text` fails the wait either way (#2532 makes the two one read).
-fn on_row(ed: &Editor, rows: &[String], line: usize, text: &str) -> bool {
+/// its start, in one parse of the output ([`Screen`], #2532).
+fn on_row(screen: &Screen, line: usize, text: &str) -> bool {
     (1..=22).contains(&line)
-        && rows[line - 1].trim_end() == text
-        && ed.cursor() == (u16::try_from(line - 1).unwrap_or(u16::MAX), 0)
+        && screen[line - 1].trim_end() == text
+        && screen.cursor == (u16::try_from(line - 1).unwrap_or(u16::MAX), 0)
 }
 
 /// The terminal's lines are 'nomodifiable': `x` is E21 and changes nothing.
@@ -488,8 +489,10 @@ fn a_shorter_window_on_a_terminal_keeps_its_prompt_in_view() {
     let rows = wait_rows(
         &ed,
         "the 6-row window does not end on `END_2` and the prompt with the caret after it",
-        |rows| {
-            rows[20].trim_end() == "END_2" && rows[21].trim_end() == "P>" && ed.cursor() == (21, 3)
+        |screen| {
+            screen[20].trim_end() == "END_2"
+                && screen[21].trim_end() == "P>"
+                && screen.cursor == (21, 3)
         },
     );
     assert_eq!(

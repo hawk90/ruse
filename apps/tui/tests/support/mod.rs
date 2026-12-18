@@ -38,9 +38,34 @@ pub fn contains(hay: &[u8], needle: &[u8]) -> bool {
 
 /// The screen `bytes` leave on the PTY's 24x80 through a VT grid, one string per row.
 fn grid_rows(bytes: &[u8]) -> Vec<String> {
+    screen_of(bytes).rows
+}
+
+/// The screen as one parse of one output prefix shows it: its rows and where its cursor is.
+///
+/// A check that asserts rows and the cursor together reads them from one [`Screen`] (#2532): two reads
+/// ([`Editor::rows`] then [`Editor::cursor`]) lock and parse the output twice, so the rows can be of one
+/// frame and the cursor of a later one, and a condition no frame ever met can pass. It derefs to the rows,
+/// so `screen[0]` and `screen.iter()` read them.
+pub struct Screen {
+    /// One string per row, trailing blanks trimmed.
+    pub rows: Vec<String>,
+    /// `(row, col)`, 0-based.
+    pub cursor: (u16, u16),
+}
+
+impl std::ops::Deref for Screen {
+    type Target = [String];
+    fn deref(&self) -> &[String] {
+        &self.rows
+    }
+}
+
+/// `bytes` through a VT grid of the PTY's 24x80: the rows and the cursor of that one parse.
+fn screen_of(bytes: &[u8]) -> Screen {
     let mut grid = ruse_tui::term_grid::Grid::new(24, 80);
     vte::Parser::new().advance(&mut grid, bytes);
-    (0..24)
+    let rows = (0..24)
         .map(|r| {
             (0..80)
                 .filter_map(|c| grid.cell(r, c))
@@ -49,7 +74,11 @@ fn grid_rows(bytes: &[u8]) -> Vec<String> {
                 .trim_end()
                 .to_string()
         })
-        .collect()
+        .collect();
+    Screen {
+        rows,
+        cursor: grid.cursor(),
+    }
 }
 
 /// Terminal output as rough text for a failure message: CSI and OSC sequences dropped, cursor
@@ -766,10 +795,14 @@ impl Editor {
     }
 
     /// Where the terminal's cursor is now, `(row, col)`, 0-based, through the same VT grid as [`Editor::rows`].
+    /// Alone only: a check that also reads rows takes both from one [`Editor::screen`] (#2532).
     pub fn cursor(&self) -> (u16, u16) {
-        let mut grid = ruse_tui::term_grid::Grid::new(24, 80);
-        vte::Parser::new().advance(&mut grid, &self.output.lock().unwrap());
-        grid.cursor()
+        self.screen().cursor
+    }
+
+    /// The rows and the cursor now, from one lock and one parse of the output ([`Screen`], #2532).
+    pub fn screen(&self) -> Screen {
+        screen_of(&self.output.lock().unwrap())
     }
 
     /// Wait (bounded by [`MAX_WAIT`]) until the screen ([`Editor::rows`]) has a row holding `text`; return
