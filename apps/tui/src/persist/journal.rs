@@ -90,20 +90,37 @@ pub struct Journals {
 }
 
 /// The journal directory resolved from the environment once per process; `None` when there is no usable
-/// state directory (journaling is then off). Under `cfg(test)` it is a per-process temp directory, so a unit
-/// test never writes the user's real one.
+/// state directory (journaling is then off). Under `cfg(test)` it is the process's own [`crate::TestDir`]
+/// ([`test_state_home`]), so a unit test never writes the user's real one.
 pub fn current() -> Option<&'static Journals> {
     static CURRENT: OnceLock<Option<Journals>> = OnceLock::new();
     CURRENT
         .get_or_init(|| {
-            if cfg!(test) {
-                let d =
-                    std::env::temp_dir().join(format!("ruse-test-state-{}", std::process::id()));
-                return Some(Journals::in_state_home(&d));
-            }
+            #[cfg(test)]
+            return Some(Journals::in_state_home(&test_state_home()));
+            #[cfg(not(test))]
             Journals::from_env()
         })
         .as_ref()
+}
+
+/// The unit tests' state home: one fresh [`crate::TestDir`] for the whole process (#2554). A static is
+/// never dropped, so it is removed at exit instead: the test harness returns from `main`, which runs the
+/// `atexit` handlers.
+#[cfg(test)]
+fn test_state_home() -> PathBuf {
+    static DIR: OnceLock<crate::TestDir> = OnceLock::new();
+    extern "C" fn remove() {
+        if let Some(d) = DIR.get() {
+            let _ = std::fs::remove_dir_all(&**d);
+        }
+    }
+    DIR.get_or_init(|| {
+        // SAFETY: `remove` is a plain `extern "C"` function with no arguments, as `atexit` takes.
+        unsafe { libc::atexit(remove) };
+        crate::TestDir::new("test-state")
+    })
+    .to_path_buf()
 }
 
 impl Journals {

@@ -244,12 +244,45 @@ mod tests {
         assert!(!path.exists(), "{} stayed", path.display());
     }
 
+    /// A symlink in a tree whose removal needs the read-only retry is not followed: the retry makes only
+    /// the tree's own dirs writable, never what a link points at outside it (review round 1, #2023).
+    #[test]
+    fn the_read_only_retry_never_follows_a_link_out() {
+        let outside = TestDir::new("outside");
+        let kept = outside.file("kept", b"keep");
+        std::fs::set_permissions(&*outside, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+        let dir = TestDir::new("link-out");
+        let sub = dir.path("sub");
+        std::fs::create_dir(&sub).expect("sub");
+        std::os::unix::fs::symlink(&*outside, sub.join("link")).expect("symlink");
+        // Read-only, so the first removal fails and the retry walks the tree.
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+        let path = dir.to_path_buf();
+        drop(dir);
+        assert!(!path.exists(), "{} stayed", path.display());
+        let mode = std::fs::metadata(&*outside)
+            .expect("stat")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            mode, 0o500,
+            "the retry changed a linked dir outside the tree: {mode:o}"
+        );
+        assert_eq!(std::fs::read(&kept).expect("read"), b"keep");
+    }
+
     /// #2498: with the longest tag the path leaves room in `sun_path` (104 bytes on macOS) for a socket name,
-    /// whatever `$TMPDIR` the environment sets, and it is owner-only.
+    /// whatever `$TMPDIR` the environment sets, and it is owner-only. Under `/tmp` (no override) it is at
+    /// most 61 bytes.
     #[test]
     fn a_test_dir_is_short_and_owner_only() {
         let dir = TestDir::new(&"t".repeat(32));
-        assert!(dir.as_os_str().len() <= 61, "{}", dir.display());
+        let len = dir.as_os_str().len();
+        assert!(len <= super::hygiene::MAX_PATH, "{}", dir.display());
+        if std::env::var_os(super::hygiene::BASE_ENV).is_none() {
+            assert!(len <= 61, "{}", dir.display());
+        }
         let mode = std::fs::metadata(&*dir).expect("stat").permissions().mode() & 0o777;
         assert_eq!(mode, 0o700, "{mode:o}");
     }

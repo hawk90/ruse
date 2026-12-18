@@ -867,14 +867,18 @@ transformation pipeline stays dumpable (§3.2).
   - Every scratch directory is a `TestDir` (or a `TestFile`, one file in its own). It is fresh (made with
     `create_dir`, so a leftover of an earlier run with the same pid is never reused), short
     (`/tmp/ruse-{tag}-{pid}-{n}` on Unix, so a socket in it fits `sun_path` and its width is the same in
-    every environment), and removed on drop, also when a test left it read-only.
+    every environment), and removed on drop, also when a test left it read-only. Where `/tmp` is not a
+    writable dir it falls back to the OS temp dir; `RUSE_TEST_TMP` names another base (a host whose `/tmp` is
+    noexec). Any base must keep the path within 80 bytes, which `TestDir::new` asserts.
   - A test script that ignores SIGHUP (`trap '' HUP`), or would wait forever, waits with `UNTIL_ORPHANED`,
     which ends when the process that started it dies, so a killed run (a step timeout, a fail-fast abort,
     Ctrl-C) does not leave it running. A script on a PTY that keeps SIGHUP's default dies with the hangup a
     dead test's PTY gives it; one on pipes gets no hangup, so its waits watch the parent too.
-  - Gate: `apps/tui/tests/no_stray_scratch_dirs.rs` fails a hand-built temp base (`temp_dir()`, `"TMPDIR"`,
-    `"/tmp…"`) outside its allow-list, and a script that ignores SIGHUP or loops forever (`while :;`)
-    without `UNTIL_ORPHANED`. Python tools
+  - Gate: `apps/tui/tests/no_stray_scratch_dirs.rs` scans every `.rs` file in the repository. It fails a
+    hand-built temp base (`temp_dir`, `CARGO_TARGET_TMPDIR`, `"TMPDIR"`, `"TMP"`, `"TEMP"`, `"/tmp…"`,
+    `"/private/tmp…"`, `"/var/tmp…"`) outside its allow-list. It also fails a script that ignores SIGHUP
+    (`trap '' … HUP`, by name or number, or `nohup`) or loops forever (`while :`, `while true`,
+    `until false`) without `UNTIL_ORPHANED`. Python tools
     use the standard `tempfile` module, which is fresh by construction; each use removes what it made.
 
 ### Test quarantine — `tests/quarantine.yaml` (#1320)

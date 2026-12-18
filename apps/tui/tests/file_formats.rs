@@ -238,8 +238,16 @@ fn the_emptied_buffer_keeps_its_line_for_commands_that_add_lines() {
     // `:cd` moves this process's working directory. Each case's directory is kept until the loop is done
     // and the process goes back to where it was before they are removed: a `:cd` out of a removed working
     // directory fails in ruse (nvim does it; follow-up to #2023).
-    let home = std::env::current_dir().expect("the working directory");
+    /// Moves the process back to `home` when dropped: declared after `dirs`, it drops first, also when an
+    /// assert unwinds, so the cwd is never a removed dir.
+    struct Back(std::path::PathBuf);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let _ = std::env::set_current_dir(&self.0);
+        }
+    }
     let mut dirs = Vec::new();
+    let _back = Back(std::env::current_dir().expect("the working directory"));
     for (keys, want) in [
         ("ggdGo", &b"\n\n"[..]),
         ("ggdGO", b"\n\n"),
@@ -279,8 +287,6 @@ fn the_emptied_buffer_keeps_its_line_for_commands_that_add_lines() {
         assert_eq!(read(&f), want, "{keys}");
         dirs.push(f);
     }
-    std::env::set_current_dir(home).expect("back to the working directory");
-    drop(dirs);
 }
 
 /// RFC-0024 §5: a command that adds nothing to the emptied buffer leaves no trace, inside an outer undo

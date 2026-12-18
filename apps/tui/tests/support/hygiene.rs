@@ -15,16 +15,23 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// A shell loop that runs while the process that started the shell lives, and ends at once (within one
 /// 50 ms nap) when it dies, however it died: SIGKILL, a fail-fast abort, a step timeout (#2311). `$PPID` is
 /// fixed when the shell starts, also in a `( … ) &` subshell, so it names the test process. `kill -0` is a
-/// builtin, so a wait costs no fork per round.
+/// builtin, but `sleep` is `/bin/sleep`: each 50 ms round forks once, and only while the test runs.
 ///
 /// For a script that ignores SIGHUP: the hangup of a dead test's PTY would end any other script, and a long
 /// `sleep` it is waiting in would outlive the run. Put it where the script waits: `{UNTIL_ORPHANED}`.
 pub const UNTIL_ORPHANED: &str = "while kill -0 $PPID 2>/dev/null; do sleep 0.05; done";
 
-/// The longest tag [`TestDir::new`] takes: the path is then at most 61 bytes (`/tmp/ruse-`, the tag, a
-/// 7-digit pid, a 10-digit counter), so a socket a test binds in it fits `sun_path` (104 bytes on macOS,
-/// 108 on Linux) with 43 bytes to spare.
+/// The longest tag [`TestDir::new`] takes: under `/tmp` the path is then at most 61 bytes (`/tmp/ruse-`, the
+/// tag, a 7-digit pid, a 10-digit counter).
 const MAX_TAG: usize = 32;
+
+/// The longest path [`TestDir::new`] returns, whatever its base: a socket a test binds in it fits `sun_path`
+/// (104 bytes with its NUL on macOS, 108 on Linux) with a 23-byte name.
+pub const MAX_PATH: usize = 80;
+
+/// Names the base of every [`TestDir`], overriding `/tmp`: for a host whose `/tmp` is noexec (a test
+/// running a script from its dir fails there) or not writable. It must be short: see [`MAX_PATH`].
+pub const BASE_ENV: &str = "RUSE_TEST_TMP";
 
 /// A test's scratch directory: fresh when made and removed (also a read-only tree) when dropped. It derefs
 /// to its [`Path`].
@@ -33,20 +40,54 @@ const MAX_TAG: usize = 32;
 ///   leftover of an earlier run whose process had the same pid (#2199, #2000); the next `n` is tried then.
 ///   So two tests, two threads or two processes never share one, and none starts with another's files.
 /// - **Short.** Under `/tmp` on Unix, not under `$TMPDIR`, whose length is the environment's (#2498): the
-///   path fits `sun_path`, and a prompt or `:ls` line that shows it is as wide in every environment.
+///   path fits `sun_path`, and a prompt or `:ls` line that shows it is as wide in every environment. Where
+///   `/tmp` is no writable dir the OS temp dir is the fallback, and [`BASE_ENV`] overrides both; any base
+///   must keep the path within [`MAX_PATH`].
 /// - **Owner-only** (`0700`) on Unix, as the base is shared.
 pub struct TestDir(PathBuf);
 
 impl TestDir {
-    /// A fresh `/tmp/ruse-{tag}-{pid}-{n}` (the OS temp dir off Unix). `tag` names the test, at most
+    /// A fresh `/tmp/ruse-{tag}-{pid}-{n}` (see [`TestDir`] for the base). `tag` names the test, at most
     /// [`MAX_TAG`] bytes.
     pub fn new(tag: &str) -> TestDir {
         assert!(
             tag.len() <= MAX_TAG && !tag.contains('/'),
             "a TestDir tag is a short name: {tag:?}"
         );
+        let mut failed = Vec::new();
+        for base in Self::bases() {
+            match Self::fresh_in(&base, tag) {
+                Ok(dir) => {
+                    assert!(
+                        dir.as_os_str().len() <= MAX_PATH,
+                        "{} is longer than {MAX_PATH} bytes: a socket in it may not fit `sun_path`; \
+                         set {BASE_ENV} to a short dir",
+                        dir.display()
+                    );
+                    return TestDir(dir);
+                }
+                Err(e) => failed.push(format!("{}: {e}", base.display())),
+            }
+        }
+        panic!("no test dir for {tag:?}: {}", failed.join("; "));
+    }
+
+    /// The bases to try in turn: [`BASE_ENV`] alone when set, else `/tmp` then the OS temp dir.
+    fn bases() -> Vec<PathBuf> {
+        if let Some(b) = std::env::var_os(BASE_ENV) {
+            return vec![PathBuf::from(b)];
+        }
+        let mut out = Vec::new();
+        if cfg!(unix) {
+            out.push(PathBuf::from("/tmp"));
+        }
+        out.push(std::env::temp_dir());
+        out
+    }
+
+    /// A fresh dir for `tag` in `base`, or why `base` takes none.
+    fn fresh_in(base: &Path, tag: &str) -> std::io::Result<PathBuf> {
         static N: AtomicU32 = AtomicU32::new(0);
-        let base = Self::base();
         let pid = std::process::id();
         for _ in 0..1000 {
             let dir = base.join(format!(
@@ -54,19 +95,13 @@ impl TestDir {
                 N.fetch_add(1, Ordering::Relaxed)
             ));
             match Self::create(&dir) {
-                Ok(()) => return TestDir(dir),
+                Ok(()) => return Ok(dir),
                 // A leftover of an earlier process with this pid: never reuse it, take the next name.
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => panic!("create the test dir {}: {e}", dir.display()),
+                Err(e) => return Err(e),
             }
         }
-        panic!("no fresh test dir under {} for {tag:?}", base.display());
-    }
-
-    /// The same as [`TestDir::new`]: every test dir is short since #2023. Kept for callers in files another
-    /// open change owns (`persist/atomic/tests.rs`).
-    pub fn short(tag: &str) -> TestDir {
-        Self::new(tag)
+        Err(std::io::Error::other("1000 names taken"))
     }
 
     /// `name` in this dir.
@@ -79,16 +114,6 @@ impl TestDir {
         let p = self.path(name);
         std::fs::write(&p, bytes).expect("write a test file");
         p
-    }
-
-    #[cfg(unix)]
-    fn base() -> PathBuf {
-        PathBuf::from("/tmp")
-    }
-
-    #[cfg(not(unix))]
-    fn base() -> PathBuf {
-        std::env::temp_dir()
     }
 
     #[cfg(unix)]
