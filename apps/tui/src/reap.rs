@@ -114,6 +114,8 @@ fn try_reap(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
         // SAFETY: `status` is a valid out-pointer; WNOHANG never blocks.
         let r = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
         if r == pid {
+            #[cfg(test)]
+            trace::record(pid, trace::Event::Waited);
             return Ok(Some(ExitStatus::from_raw(status)));
         }
         if r == 0 {
@@ -476,6 +478,12 @@ pub(crate) mod trace {
         Reaped(Option<ExitStatus>),
         /// The reaper thread outlived the last step and gave up on it.
         GaveUp,
+        /// `waitpid` reaped it, at that moment (the `Reaped` that ends a reaper's job comes after).
+        Waited,
+        /// The server pid left `lsp::process`'s registry (RFC-0050: just before its reap).
+        Unregistered,
+        /// The loop looked at the server pid's exit (`lsp::process::exited`).
+        Peeked,
     }
 
     /// The events for one child, each with how long after the wait's `since` it happened.
@@ -486,7 +494,7 @@ pub(crate) mod trace {
     /// Signalled on every new event.
     static CHANGED: Condvar = Condvar::new();
 
-    pub(super) fn record(pid: libc::pid_t, event: Event) {
+    pub(crate) fn record(pid: libc::pid_t, event: Event) {
         LOG.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((pid, Instant::now(), event));
@@ -643,6 +651,12 @@ mod reaper {
         let _ = IDLE
             .wait_timeout_while(pending, limit, |n| *n > 0)
             .unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// How many children and servers are pending (a test).
+    #[cfg(test)]
+    pub(super) fn pending() -> usize {
+        *PENDING.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// One child handed off: reaped, or given up on.
@@ -1094,6 +1108,52 @@ mod tests {
         assert!(gone(pid), "the reaper never ended the child");
     }
 
+    /// Outer half of [`a_server_hurry_never_counts_as_pending_probe`].
+    #[test]
+    fn a_server_hurry_never_counts_as_pending() {
+        if std::env::var_os(PROBE_ENV).is_some() {
+            return;
+        }
+        crate::pty::lifecycle_tests::run_probe(
+            "reap::tests",
+            PROBE_ENV,
+            "a_server_hurry_never_counts_as_pending_probe",
+        );
+    }
+
+    /// RFC-0050: a hurry is a message, not a job, so it never raises `PENDING` and `finish_background`
+    /// never waits for it. Run alone in a fresh copy of the test binary, where no other test's job counts.
+    #[test]
+    fn a_server_hurry_never_counts_as_pending_probe() {
+        if !probing("a_server_hurry_never_counts_as_pending_probe") {
+            return;
+        }
+        crate::signals::reset_child_reaping();
+        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; exec sleep 300");
+        let since = Instant::now();
+        let mut job = end_server(pid, since + 2 * HANG_GUARD, None);
+        job.hurry(since + 2 * HANG_GUARD); // a cut that changes nothing: still a message
+        job.hurry(Instant::now());
+        let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
+        assert!(
+            matches!(end, Some((_, trace::Event::Reaped(Some(_))))),
+            "{events:?}"
+        );
+        // A hurry after the end is a message to a job that is gone.
+        while !job.done.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        job.done.store(false, Ordering::Release); // force the send path
+        job.hurry(Instant::now());
+        let t = Instant::now();
+        finish_background(Duration::from_secs(5));
+        assert!(
+            reaper::pending() == 0,
+            "a hurry counted as pending (waited {:?})",
+            t.elapsed()
+        );
+    }
+
     /// Whether the trace holds a sent `sig`.
     fn sent(events: &trace::Trace, sig: libc::c_int) -> bool {
         events
@@ -1144,6 +1204,13 @@ mod tests {
         assert!(
             !alive,
             "the member that ignores SIGTERM survived the group's SIGKILL"
+        );
+        let at = |want: fn(&trace::Event) -> bool| events.iter().position(|(_, e)| want(e));
+        let unregistered = at(|e| matches!(e, trace::Event::Unregistered));
+        let reaped = at(|e| matches!(e, trace::Event::Waited));
+        assert!(
+            unregistered.is_some() && reaped.is_some() && unregistered < reaped,
+            "the pid left the registry after its reap: {events:?}"
         );
         assert!(
             !crate::lsp::process::is_live(pid),

@@ -653,6 +653,9 @@ impl LspClient {
     /// leader's zombie keeps its group id ours until `Drop` has ended whatever is left of the group. The
     /// status is kept for the coordinator ([`LspClient::end`]), which decides what the user is shown and
     /// writes the `lsp.exited` record (RFC-0046 R5).
+    ///
+    /// Nothing once a [`ServerStop`] took the server: from its `begin` the reaper's job owns the pid and may
+    /// reap it at any moment, after which the pid can name another process (RFC-0050).
     #[cfg_attr(
         not(unix),
         expect(
@@ -661,7 +664,7 @@ impl LspClient {
         )
     )]
     pub fn check_exit(&mut self, now: Instant) {
-        if !self.exited {
+        if !self.exited && !self.stopped {
             #[cfg(unix)]
             let status = super::process::exited(server_pid(&self.child));
             #[cfg(not(unix))]
@@ -1258,7 +1261,7 @@ impl<C: BorrowMut<LspClient>> ServerStop<C> {
             let before = self.phase;
             match self.phase {
                 Phase::Asking { until } => {
-                    self.stops.iter_mut().for_each(|s| s.settle(now));
+                    self.stops.iter_mut().for_each(Stopping::settle);
                     if now >= until || self.stops.iter().all(|s| s.shutdown.is_none()) {
                         self.write_exit(now);
                     }
@@ -1432,17 +1435,17 @@ impl<C: BorrowMut<LspClient>> Stopping<C> {
         }
     }
 
-    /// Note `shutdown`'s reply, or the server's end, at `now`.
-    fn settle(&mut self, now: Instant) {
+    /// Note `shutdown`'s reply, or the server's end.
+    fn settle(&mut self) {
         let Some(id) = self.shutdown else {
             return;
         };
-        // Once the job reaped the pid, it is not looked at again: it may name another process by now.
+        // The pid is never looked at from here on (the job owns it): its end is the job's done flag.
         #[cfg(unix)]
         let reaped = self.job.is_done();
         #[cfg(not(unix))]
         let reaped = self.gone;
-        if reaped || self.client.borrow_mut().shutdown_settled(id, now) {
+        if reaped || self.client.borrow_mut().shutdown_settled(id) {
             self.shutdown = None;
         }
     }
@@ -1530,12 +1533,13 @@ impl LspClient {
             .then_some(id)
     }
 
-    /// Whether the wait for the reply to `shutdown` request `id` is over at `now`: the reply (a result or
-    /// an error) arrived, or the server ended. Takes every message queued meanwhile, so a server that asks
+    /// Whether the wait for the reply to `shutdown` request `id` is over: the reply (a result or an error)
+    /// arrived, or the server ended as its client last saw it (its stdout's EOF, or an exit seen before the
+    /// stop began). Takes every message queued meanwhile, so a server that asks
     /// something before it replies is not left waiting: `take_one` answers its requests, and a
     /// `workspace/applyEdit` is declined (`applied: false`), as nothing is applied once the editor stops the
     /// server.
-    fn shutdown_settled(&mut self, id: i64, now: Instant) -> bool {
+    fn shutdown_settled(&mut self, id: i64) -> bool {
         let mut out = Polled::default();
         while self.take_one(&mut out) {
             if out.responses.iter().any(|(r, _)| *r == id)
@@ -1548,7 +1552,8 @@ impl LspClient {
             }
             out = Polled::default();
         }
-        self.check_exit(now);
+        // Not `check_exit`: once a stop began, the job owns the pid (it may reap it at any moment, after
+        // which the pid can name another process), so only what the server's own pipes say is looked at.
         self.ended()
     }
 }
@@ -2063,6 +2068,35 @@ mod tests {
             matches!(end, Some((_, crate::reap::trace::Event::Reaped(Some(_))))),
             "the server outlived the cut watch: {events:?}"
         );
+    }
+
+    /// RFC-0050: once a stop began, the loop never looks at the server's pid (the reaper's job may reap it
+    /// at any moment, and a reaped pid can name another process): stepping the stop and polling the client
+    /// record no look, while the job runs (the watch is a hang guard away).
+    #[cfg(unix)]
+    #[test]
+    fn a_stopping_servers_pid_is_never_peeked_by_the_loop() {
+        let mut c = LspClient::spawn(silent(), "file:///").expect("sh starts");
+        c.assume_ready();
+        let pid = server_pid(&c.child);
+        c.check_exit(Instant::now());
+        let since = Instant::now();
+        let t0 = Instant::now();
+        let mut stop = ServerStop::begin([&mut c], HANG_GUARD, t0, None);
+        for _ in 0..5 {
+            stop.step(t0);
+            stop.stops[0].client.check_exit(t0);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(matches!(stop.phase(), Phase::Asking { .. }));
+        let (_, events) = crate::reap::trace::wait_end(pid, since, Duration::ZERO);
+        assert!(
+            !events
+                .iter()
+                .any(|&(_, e)| matches!(e, crate::reap::trace::Event::Peeked)),
+            "the loop peeked a stopping server's pid: {events:?}"
+        );
+        stop.stops[0].job.hurry(Instant::now());
     }
 
     /// Whether `c`'s server was reaped (it is no longer our child).

@@ -66,6 +66,8 @@ pub(crate) fn unregister(pid: libc::pid_t) {
     LIVE.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .retain(|&p| p != pid);
+    #[cfg(test)]
+    crate::reap::trace::record(pid, crate::reap::trace::Event::Unregistered);
 }
 
 /// Send `sig` to every live server group, waiting for the registry: the reaper thread holds it only for a
@@ -122,5 +124,7 @@ pub(crate) fn hang_up_all() {
 /// Whether the server `pid` has exited, without reaping it (its zombie keeps the group id ours).
 #[cfg(unix)]
 pub(crate) fn exited(pid: libc::pid_t) -> Option<std::process::ExitStatus> {
+    #[cfg(test)]
+    crate::reap::trace::record(pid, crate::reap::trace::Event::Peeked);
     crate::reap::peek(pid).ok().flatten()
 }
