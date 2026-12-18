@@ -2279,18 +2279,22 @@ mod tests {
         let rev = ws.focused().doc.revision();
         let files = Files::new();
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-deadline"), true);
+        let dir = crate::TestDir::new("lsp-2010-queued");
         // `initialize` is request 1; the commands below are 2 (answered, after its edit) and 3 (never).
+        // Both frames are written once the server has read command 2, which caused them (#2526).
         let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
-        let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{edit}' '{reply}'; \
-             exec 3>&1; exec cat >/dev/null",
+        let frames = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{edit}' '{reply}'",
             edit.len(),
             reply.len()
         );
+        let script = after_request(&dir.join("in.log"), "workspace/executeCommand", &frames);
         let mut fake = std::process::Command::new("sh");
         fake.args(["-c", &script]);
-        let client = LspClient::spawn(fake, "file:///").expect("sh starts");
+        let mut client = LspClient::spawn(fake, "file:///").expect("sh starts");
+        // It answers no `initialize`: taken as past it, so the commands are written at once (#2366).
+        client.assume_ready();
         c.lsp.insert("rust-analyzer".to_string(), client);
         c.lsp_docs.insert(
             doc,
@@ -2672,14 +2676,14 @@ mod tests {
         let edit = format!(
             r#"{{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{{"edit":{{"changes":{{"{uri}":[{{"range":{range},"newText":"y"}}]}}}}}}}}"#
         );
-        // dash's `printf` (Linux CI) and macOS's both take `%s` arguments verbatim.
-        let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{reply}' '{edit}'; \
-             exec 3>&1; exec cat >'{}'",
+        // dash's `printf` (Linux CI) and macOS's both take `%s` arguments verbatim. Both frames are written
+        // once the server has read the command, which caused them (#2526).
+        let frames = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{reply}' '{edit}'",
             reply.len(),
             edit.len(),
-            log.display()
         );
+        let script = after_request(&log, "workspace/executeCommand", &frames);
         fake_server(
             &mut c,
             &mut sched,
@@ -2687,6 +2691,8 @@ mod tests {
             doc,
             ws.focused().doc.revision(),
         );
+        // It answers no `initialize`: taken as past it, so the command is written at once (#2366).
+        c.lsp.get_mut("rust-analyzer").unwrap().assume_ready();
         let generation = c.lsp["rust-analyzer"].generation();
         let entry = c.lsp_docs.get_mut(&doc).unwrap();
         (entry.uri, entry.client_gen) = (uri, generation);
@@ -2762,15 +2768,17 @@ mod tests {
         let doc = ws.focused_buffer();
         let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-exit"), true);
         let mut sched = crate::sched::Scheduler::new(crate::sched::Mode::Wake);
-        // `initialize` is request 1, command A 2: A's reply, then the edit A caused.
+        let dir = crate::TestDir::new("lsp-2432-late");
+        // `initialize` is request 1, command A 2: A's reply, then the edit A caused, written once the
+        // server has read A (#2526).
         let reply = r#"{"jsonrpc":"2.0","id":2,"result":null}"#;
         let edit = r#"{"jsonrpc":"2.0","id":"s1","method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}"#;
-        let script = format!(
-            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{reply}' '{edit}'; \
-             exec 3>&1; exec cat >/dev/null",
+        let frames = format!(
+            "printf 'Content-Length: {}\\r\\n\\r\\n%sContent-Length: {}\\r\\n\\r\\n%s' '{reply}' '{edit}'",
             reply.len(),
             edit.len(),
         );
+        let script = after_request(&dir.join("in.log"), "workspace/executeCommand", &frames);
         fake_server(
             &mut c,
             &mut sched,
@@ -3341,6 +3349,21 @@ mod tests {
         c.forget_buffer(doc);
         assert_eq!(c.tasks().running().count(), 0);
         assert_eq!(c.tasks().ended(), (1, 1));
+    }
+    /// A fake server's `sh` script that records what it reads to `log` and runs `then` (the `printf` of its
+    /// frames) only once a request of `method` has reached it (#2526): a reply, or an edit a request
+    /// causes, is written after the server read that request, as a real server writes it, so the order
+    /// the test relies on is an event, not a race with the reader thread. The arrival watermark of #2432
+    /// tells an edit written before the request apart from one it caused. The script then runs until its
+    /// stdin closes. Its stdin goes to the background `cat` by an explicit redirection (a non-interactive
+    /// shell gives a background command `/dev/null` otherwise). dash (Linux) and macOS `sh` both run it.
+    #[cfg(unix)]
+    pub(super) fn after_request(log: &std::path::Path, method: &str, then: &str) -> String {
+        let log = log.display();
+        format!(
+            "exec 4<&0; cat <&4 >'{log}' & while ! grep -q '\"{method}\"' '{log}' 2>/dev/null; do sleep 0.01; done; \
+             {then}; wait"
+        )
     }
 
     /// Start `script` under `sh` as server `rust-analyzer` for `doc`, its lanes registered with `sched`
