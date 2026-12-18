@@ -309,6 +309,7 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
         found = rows[23].trim_end().parse().unwrap_or(0);
         on_row(&ed, rows, found, "30")
     });
+    // `seq 100 102` scrolls 3 rows after the snapshot, so `30` must start below line 3 to stay in the buffer.
     assert!(found > 3, "`30` is on line {found}: 3 drops would take it");
     // The window follows the cursor, so `102` is never drawn; a drop shows as `30` on a higher row.
     dir.file("go", b"");
@@ -321,7 +322,8 @@ fn a_cursor_stays_on_its_text_while_a_full_scrollback_drops_lines() {
 }
 
 /// Whether line `line` (1-based) of a window whose top row shows line 1 holds `text`, with the cursor at
-/// its start. The cursor is placed last in a frame, so the row and the cursor are of one painted frame.
+/// its start. The cursor is read after the rows, from the same or a later output; a cursor that never sits
+/// on the row of `text` fails the wait either way (#2532 makes the two one read).
 fn on_row(ed: &Editor, rows: &[String], line: usize, text: &str) -> bool {
     (1..=22).contains(&line)
         && rows[line - 1].trim_end() == text
