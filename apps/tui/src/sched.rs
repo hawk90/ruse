@@ -453,6 +453,9 @@ impl Scheduler {
     }
 
     /// Record a lane fed or drained by `pump`'s producer. Registration order is the round-robin order.
+    ///
+    /// No open lane may have the same key and direction (RFC-0050, D-087's one live process per kind): a
+    /// language server's new lanes register only once its old ones closed, at the end of its stop.
     pub(crate) fn register_lane(
         &mut self,
         key: LaneKey,
@@ -461,6 +464,11 @@ impl Scheduler {
         bound: Bound,
         pump: &Pump,
     ) {
+        debug_assert!(
+            !self.lanes.iter().any(|l| l.key == key && l.dir == dir),
+            "lane {key} ({}) registered while one is open (one producer per key)",
+            dir.name()
+        );
         crate::log::sched_lane_opened(key.kind(), dir.name(), policy.name());
         self.lanes.push(Lane {
             key,

@@ -575,7 +575,7 @@ record theirs.
 
 ```rust
 // lsp/client.rs (slice 1). Names are illustrative.
-pub(crate) struct ServerStop { stops: Vec<Stopping>, phase: Phase, jobs: Vec<reap::ServerJob> }
+pub(crate) struct ServerStop { stops: Vec<Stopping>, phase: Phase, flush: Duration, look: Instant } // each Stopping owns its reap::ServerJob
 impl ServerStop {
     pub(crate) fn begin(clients: Vec<LspClient>, grace: Duration, now: Instant, wake: Option<Pump>) -> ServerStop; // None: a blocking driver
     pub(crate) fn step(&mut self, now: Instant);          // never sleeps

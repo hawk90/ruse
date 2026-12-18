@@ -15,7 +15,9 @@
 //! [`finish_background`] waits for that thread at exit, and [`hurry_background`] first cuts short the
 //! graces that only wait on a hangup (#1910). [`end_group`] (a cancelled `:!`, #1787) returns
 //! once the group leader exits and leaves the SIGKILL of what is left of its group, at the end of the grace,
-//! to that thread.
+//! to that thread. [`end_server`] hands that thread a language server's whole end (RFC-0050, #2528): it
+//! watches for the leader's exit to an absolute deadline, then sends its group `SIGTERM` and `SIGKILL`, and
+//! reaps it, whatever the event loop is doing meanwhile.
 //!
 //! The waits poll `waitpid(pid, WNOHANG)` on the raw pid, so they also serve a [`std::process::Child`]:
 //! once a helper here has reaped it, the caller must not wait on that `Child` again.
@@ -25,7 +27,11 @@
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use crate::sched::Pump;
 
 /// One escalation step: send `signal`, then wait up to `grace` for the child to exit.
 #[derive(Clone, Copy, Debug)]
@@ -108,6 +114,8 @@ fn try_reap(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
         // SAFETY: `status` is a valid out-pointer; WNOHANG never blocks.
         let r = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
         if r == pid {
+            #[cfg(test)]
+            trace::record(pid, trace::Event::Waited);
             return Ok(Some(ExitStatus::from_raw(status)));
         }
         if r == 0 {
@@ -282,6 +290,172 @@ pub(crate) fn finish_background(limit: Duration) {
     reaper::wait_idle(limit);
 }
 
+/// A language server's end handed to the reaper thread ([`end_server`], RFC-0050): the caller's handle on it.
+/// The job owns every signal and the reap of its pid; the caller only reads [`ServerJob::is_done`] and may
+/// cut the watch short ([`ServerJob::hurry`]).
+pub(crate) struct ServerJob {
+    /// Which job a hurry is for (a pid could be reused once the job reaped it).
+    id: u64,
+    /// Set once the server is reaped or given up on.
+    done: Arc<AtomicBool>,
+    /// No reaper thread could be started: the job is run on the caller's thread by
+    /// [`ServerJob::run_here`], bounded by the same schedule.
+    here: Option<ServerEnd>,
+}
+
+impl ServerJob {
+    /// The server was reaped or given up on.
+    pub(crate) fn is_done(&self) -> bool {
+        self.done.load(Ordering::Acquire)
+    }
+
+    /// Cut the watch for the leader's exit to end no later than `until` (`exit` was written, or the flush
+    /// is over): a cut never lengthens it, and one after the watch ended does nothing. Sent to the reaper
+    /// as a message that is not a job, so it never counts as pending ([`finish_background`]).
+    pub(crate) fn hurry(&mut self, until: Instant) {
+        if self.is_done() {
+            return;
+        }
+        match &mut self.here {
+            Some(end) => end.cut(until),
+            None => reaper::hurry_server(self.id, until),
+        }
+    }
+
+    /// With no reaper thread, run the job to its end on this thread (bounded by its schedule); otherwise
+    /// nothing. The caller runs it once `exit` was written and flushed, so the watch is the server's own.
+    pub(crate) fn run_here(&mut self) {
+        let Some(mut end) = self.here.take() else {
+            return;
+        };
+        while !end.step(Instant::now()) {
+            std::thread::sleep(POLL);
+        }
+    }
+}
+
+/// The next [`ServerJob`]'s id.
+static NEXT_SERVER: AtomicU64 = AtomicU64::new(1);
+
+/// Hand language server `pid`'s end to the reaper thread (RFC-0050): until `watch_until` it watches for
+/// the leader's exit without signalling, and on that exit SIGKILLs what is left of its group and reaps it;
+/// when the watch runs out it sends the group `SIGTERM`, then after `lsp::process::TERM_GRACE` (or at the
+/// leader's exit) `SIGKILL`, and reaps the leader within [`KILL_GRACE`], else gives up on it (the zombie
+/// leaks). Just before the `SIGKILL`'s reap the pid leaves `lsp::process`'s registry, so suspend and the
+/// watchdog never signal a reaped pid. When it ends, the job sets its done flag and wakes the loop through
+/// `wake`, a pump no lane owns (`None`: a blocking driver, which looks at the flag). When no reaper thread
+/// can be started the job runs on the caller's thread instead ([`ServerJob::run_here`]), and that is
+/// logged.
+pub(crate) fn end_server(pid: libc::pid_t, watch_until: Instant, wake: Option<Pump>) -> ServerJob {
+    let done = Arc::new(AtomicBool::new(false));
+    let id = NEXT_SERVER.fetch_add(1, Ordering::Relaxed);
+    let end = ServerEnd {
+        id,
+        pid,
+        phase: EndPhase::Watch(watch_until),
+        done: Arc::clone(&done),
+        wake,
+    };
+    let here = if reaper::hand_off_server(&end) {
+        None
+    } else {
+        crate::log::degrade("lsp", "no_reaper_thread", "");
+        Some(end)
+    };
+    ServerJob { id, done, here }
+}
+
+/// Where a language server's end stands, on the reaper thread.
+#[derive(Clone)]
+struct ServerEnd {
+    id: u64,
+    pid: libc::pid_t,
+    phase: EndPhase,
+    done: Arc<AtomicBool>,
+    wake: Option<Pump>,
+}
+
+/// A [`ServerEnd`]'s step and when it runs out.
+#[derive(Clone, Copy, Debug)]
+enum EndPhase {
+    /// Watching for the leader's exit, no signal sent yet.
+    Watch(Instant),
+    /// The group was sent `SIGTERM`.
+    Term(Instant),
+    /// The group was sent `SIGKILL`: reaping the leader.
+    Kill(Instant),
+}
+
+impl ServerEnd {
+    /// Cut the watch to end no later than `until`.
+    fn cut(&mut self, until: Instant) {
+        if let EndPhase::Watch(w) = &mut self.phase {
+            *w = (*w).min(until);
+        }
+    }
+
+    /// One look at the server at `now`. Whether its end is over (reaped or given up on): its done flag is
+    /// then set and the loop woken.
+    fn step(&mut self, now: Instant) -> bool {
+        if let EndPhase::Watch(until) | EndPhase::Term(until) = self.phase {
+            match peek(self.pid) {
+                // Exited: what is left of its group goes now (`end_all`'s rule before RFC-0050).
+                Ok(Some(_)) => self.kill(now),
+                Ok(None) if now < until => return false,
+                Ok(None) => {
+                    if let EndPhase::Watch(_) = self.phase {
+                        signal(self.pid, libc::SIGTERM);
+                        self.phase = EndPhase::Term(now + crate::lsp::process::TERM_GRACE);
+                        return false;
+                    }
+                    self.kill(now);
+                }
+                // Not (or no longer) our child: nothing to signal or reap.
+                Err(_) => {
+                    crate::lsp::process::unregister(self.pid);
+                    #[cfg(test)]
+                    trace::record(self.pid, trace::Event::Reaped(None));
+                    return self.finish();
+                }
+            }
+        }
+        let EndPhase::Kill(until) = self.phase else {
+            return false;
+        };
+        let reaped = try_reap(self.pid);
+        if matches!(reaped, Ok(None)) && now < until {
+            return false;
+        }
+        #[cfg(test)]
+        trace::record(
+            self.pid,
+            match reaped {
+                Ok(None) => trace::Event::GaveUp, // the zombie leaks
+                // `Err` is ECHILD: nothing left to reap.
+                done => trace::Event::Reaped(done.ok().flatten()),
+            },
+        );
+        self.finish()
+    }
+
+    /// `SIGKILL` the group, take the pid out of the server registry (its guard held only for that), and
+    /// start the reap's grace.
+    fn kill(&mut self, now: Instant) {
+        signal(self.pid, libc::SIGKILL);
+        crate::lsp::process::unregister(self.pid);
+        self.phase = EndPhase::Kill(now + KILL_GRACE);
+    }
+
+    /// The end is over: set the done flag, then wake the loop. Always `true`.
+    fn finish(&mut self) -> bool {
+        self.done.store(true, Ordering::Release);
+        if let Some(wake) = &self.wake {
+            wake.wake();
+        }
+        true
+    }
+}
+
 /// Test-only record of what was done to each child (#2143): every [`signal`] (sent, or skipped because
 /// [`peek`] no longer held the pid, with its error), and the reaper thread's reap or give-up. A test waits
 /// on the end event itself instead of polling the pid against wall time, and prints the trace when the
@@ -304,6 +478,12 @@ pub(crate) mod trace {
         Reaped(Option<ExitStatus>),
         /// The reaper thread outlived the last step and gave up on it.
         GaveUp,
+        /// `waitpid` reaped it, at that moment (the `Reaped` that ends a reaper's job comes after).
+        Waited,
+        /// The server pid left `lsp::process`'s registry (RFC-0050: just before its reap).
+        Unregistered,
+        /// The loop looked at the server pid's exit (`lsp::process::exited`).
+        Peeked,
     }
 
     /// The events for one child, each with how long after the wait's `since` it happened.
@@ -314,7 +494,7 @@ pub(crate) mod trace {
     /// Signalled on every new event.
     static CHANGED: Condvar = Condvar::new();
 
-    pub(super) fn record(pid: libc::pid_t, event: Event) {
+    pub(crate) fn record(pid: libc::pid_t, event: Event) {
         LOG.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((pid, Instant::now(), event));
@@ -355,14 +535,15 @@ pub(crate) mod trace {
 }
 
 /// The one reaper thread (#1775): [`end_in_background`] hands it each signalled child, and it runs the rest
-/// of each escalation for all of them at once. Started on the first hand-off and kept for the life of the
-/// process, so ending any number of children costs one thread.
+/// of each escalation for all of them at once; [`end_server`] hands it a language server's whole end.
+/// Started on the first hand-off and kept for the life of the process, so ending any number of children
+/// costs one thread.
 mod reaper {
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
     use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
     use std::time::{Duration, Instant};
 
-    use super::{signal, try_reap, Escalation};
+    use super::{signal, try_reap, Escalation, ServerEnd};
 
     /// How often the reaper polls `waitpid` while it has children in hand.
     const POLL: Duration = Duration::from_millis(5);
@@ -381,9 +562,19 @@ mod reaper {
         grace: super::KILL_GRACE,
     }];
 
+    /// What the reaper's inbox carries.
+    enum Msg {
+        /// A child to end (counted in `PENDING`).
+        Child(Job),
+        /// A language server to end (counted in `PENDING`).
+        Server(ServerEnd),
+        /// Cut server job `id`'s watch to end no later than this (not a job: never counted).
+        Hurry(u64, Instant),
+    }
+
     /// The reaper's inbox, or `None` when its thread could not be started.
-    static INBOX: OnceLock<Option<Sender<Job>>> = OnceLock::new();
-    /// Children handed off and not yet reaped or given up on.
+    static INBOX: OnceLock<Option<Sender<Msg>>> = OnceLock::new();
+    /// Children and servers handed off and not yet reaped or given up on.
     static PENDING: Mutex<usize> = Mutex::new(0);
     /// Signalled whenever `PENDING` drops.
     static IDLE: Condvar = Condvar::new();
@@ -414,8 +605,27 @@ mod reaper {
         })
     }
 
+    /// Give the reaper language server `end` (a copy: the caller keeps `end` to run it itself when this
+    /// is `false`, there is no reaper thread).
+    pub(super) fn hand_off_server(end: &ServerEnd) -> bool {
+        counted(Msg::Server(end.clone()))
+    }
+
+    /// Cut server job `id`'s watch (see `ServerJob::hurry`). Not a job: `PENDING` is untouched, so
+    /// `wait_idle` never waits for a message that ends nothing.
+    pub(super) fn hurry_server(id: u64, until: Instant) {
+        if let Some(Some(tx)) = INBOX.get() {
+            let _ = tx.send(Msg::Hurry(id, until));
+        }
+    }
+
     /// Queue `job` for the reaper thread, starting it on first use.
     fn send(job: Job) -> bool {
+        counted(Msg::Child(job))
+    }
+
+    /// Queue `msg`, a job, for the reaper thread (starting it on first use) and count it pending.
+    fn counted(msg: Msg) -> bool {
         let inbox = INBOX.get_or_init(|| {
             let (tx, rx) = mpsc::channel();
             std::thread::Builder::new()
@@ -428,7 +638,7 @@ mod reaper {
             return false;
         };
         *PENDING.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        if tx.send(job).is_ok() {
+        if tx.send(msg).is_ok() {
             return true;
         }
         done(); // the reaper is gone (it never exits, but never leak the count)
@@ -441,6 +651,12 @@ mod reaper {
         let _ = IDLE
             .wait_timeout_while(pending, limit, |n| *n > 0)
             .unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// How many children and servers are pending (a test).
+    #[cfg(test)]
+    pub(super) fn pending() -> usize {
+        *PENDING.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// One child handed off: reaped, or given up on.
@@ -464,17 +680,26 @@ mod reaper {
 
     /// The reaper loop: take new children, SIGKILL the groups of held leaders whose hold ran out, reap the
     /// ones that exited, move the ones whose grace ran out to their next step, and give up on the ones that
-    /// outlast the last step.
-    fn run(inbox: &Receiver<Job>) {
+    /// outlast the last step; and step each language server's end.
+    fn run(inbox: &Receiver<Msg>) {
         let mut children: Vec<Child> = Vec::new();
+        let mut servers: Vec<ServerEnd> = Vec::new();
         loop {
-            let next = if children.is_empty() {
+            let idle = children.is_empty() && servers.is_empty();
+            let next = if idle {
                 inbox.recv().map_err(|_| RecvTimeoutError::Disconnected)
             } else {
                 inbox.recv_timeout(POLL)
             };
             match next {
-                Ok(job) => children.push(Child {
+                Ok(Msg::Server(end)) => servers.push(end),
+                Ok(Msg::Hurry(id, until)) => {
+                    servers
+                        .iter_mut()
+                        .filter(|s| s.id == id)
+                        .for_each(|s| s.cut(until));
+                }
+                Ok(Msg::Child(job)) => children.push(Child {
                     pid: job.pid,
                     escalation: job.escalation,
                     step: 0,
@@ -484,7 +709,7 @@ mod reaper {
                     held: job.hold.is_some(),
                 }),
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) if children.is_empty() => return,
+                Err(RecvTimeoutError::Disconnected) if idle => return,
                 Err(RecvTimeoutError::Disconnected) => std::thread::sleep(POLL),
             }
             let now = Instant::now();
@@ -524,6 +749,13 @@ mod reaper {
                 };
                 signal(c.pid, step.signal);
                 c.deadline = now + step.grace;
+                true
+            });
+            servers.retain_mut(|s| {
+                if s.step(now) {
+                    done();
+                    return false;
+                }
                 true
             });
         }
@@ -874,6 +1106,160 @@ mod tests {
             "killed before the cut grace ran out: {events:?}"
         );
         assert!(gone(pid), "the reaper never ended the child");
+    }
+
+    /// Outer half of [`a_server_hurry_never_counts_as_pending_probe`].
+    #[test]
+    fn a_server_hurry_never_counts_as_pending() {
+        if std::env::var_os(PROBE_ENV).is_some() {
+            return;
+        }
+        crate::pty::lifecycle_tests::run_probe(
+            "reap::tests",
+            PROBE_ENV,
+            "a_server_hurry_never_counts_as_pending_probe",
+        );
+    }
+
+    /// RFC-0050: a hurry is a message, not a job, so it never raises `PENDING` and `finish_background`
+    /// never waits for it. Run alone in a fresh copy of the test binary, where no other test's job counts.
+    #[test]
+    fn a_server_hurry_never_counts_as_pending_probe() {
+        if !probing("a_server_hurry_never_counts_as_pending_probe") {
+            return;
+        }
+        crate::signals::reset_child_reaping();
+        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; exec sleep 300");
+        let since = Instant::now();
+        let mut job = end_server(pid, since + 2 * HANG_GUARD, None);
+        job.hurry(since + 2 * HANG_GUARD); // a cut that changes nothing: still a message
+        job.hurry(Instant::now());
+        let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
+        assert!(
+            matches!(end, Some((_, trace::Event::Reaped(Some(_))))),
+            "{events:?}"
+        );
+        // A hurry after the end is a message to a job that is gone.
+        while !job.done.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        job.done.store(false, Ordering::Release); // force the send path
+        job.hurry(Instant::now());
+        let t = Instant::now();
+        finish_background(Duration::from_secs(5));
+        assert!(
+            reaper::pending() == 0,
+            "a hurry counted as pending (waited {:?})",
+            t.elapsed()
+        );
+    }
+
+    /// Whether the trace holds a sent `sig`.
+    fn sent(events: &trace::Trace, sig: libc::c_int) -> bool {
+        events
+            .iter()
+            .any(|&(_, e)| matches!(e, trace::Event::Signal { sig: s, sent: true } if s == sig))
+    }
+
+    /// RFC-0050 T2: a language server whose leader exits during the watch has what is left of its group
+    /// SIGKILLed (a member that ignores SIGTERM does not survive it) and is reaped, with no SIGTERM; the pid
+    /// leaves the server registry. The watch is a hang guard, so only the exit can end it.
+    #[test]
+    fn a_server_that_exits_in_the_watch_has_its_group_killed_and_no_sigterm() {
+        let (_child, pid, lines) = spawn_lines(
+            "(trap '' TERM; echo READY; exec sleep 300) & echo $!; exit 0",
+            2,
+        );
+        assert!(lines.iter().any(|l| l.trim() == "READY"), "{lines:?}");
+        let member: libc::pid_t = lines
+            .iter()
+            .find(|l| l.trim() != "READY")
+            .and_then(|l| l.trim().parse().ok())
+            .unwrap_or_else(|| panic!("the member's pid: {lines:?}"));
+        crate::lsp::process::register(pid);
+        let since = Instant::now();
+        let job = end_server(pid, since + HANG_GUARD, None);
+        let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
+        let until = Instant::now() + HANG_GUARD;
+        while !gone(member) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let alive = !gone(member);
+        if alive {
+            // SAFETY: `member` is the test's own grandchild; do not leak it past a failure.
+            unsafe { libc::kill(member, libc::SIGKILL) };
+        }
+        assert!(
+            matches!(end, Some((_, trace::Event::Reaped(Some(_))))),
+            "never reaped: {events:?}"
+        );
+        assert!(
+            sent(&events, libc::SIGKILL),
+            "the group was not killed: {events:?}"
+        );
+        assert!(
+            !sent(&events, libc::SIGTERM),
+            "SIGTERM in the watch: {events:?}"
+        );
+        assert!(
+            !alive,
+            "the member that ignores SIGTERM survived the group's SIGKILL"
+        );
+        let at = |want: fn(&trace::Event) -> bool| events.iter().position(|(_, e)| want(e));
+        let unregistered = at(|e| matches!(e, trace::Event::Unregistered));
+        let reaped = at(|e| matches!(e, trace::Event::Waited));
+        assert!(
+            unregistered.is_some() && reaped.is_some() && unregistered < reaped,
+            "the pid left the registry after its reap: {events:?}"
+        );
+        assert!(
+            !crate::lsp::process::is_live(pid),
+            "the reaped pid is still registered"
+        );
+        drop(job);
+    }
+
+    /// RFC-0050 T2: a leader that outlives the watch (here already over) and ignores SIGTERM gets SIGTERM
+    /// to its group, then SIGKILL, and is reaped.
+    #[test]
+    fn a_server_that_outlives_the_watch_gets_sigterm_then_sigkill() {
+        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; exec sleep 300");
+        let since = Instant::now();
+        let job = end_server(pid, since, None);
+        let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
+        assert!(
+            matches!(end, Some((_, trace::Event::Reaped(Some(s)))) if s.signal() == Some(libc::SIGKILL)),
+            "never killed and reaped: {events:?}"
+        );
+        let (term, kill) = (
+            signal_at(&events, libc::SIGTERM),
+            signal_at(&events, libc::SIGKILL),
+        );
+        assert!(term < kill, "SIGKILL before SIGTERM: {events:?}");
+        // The SIGTERM grace is the contract: load can only lengthen it, so the lower bound is strict.
+        assert!(
+            kill - term >= crate::lsp::process::TERM_GRACE,
+            "killed before the SIGTERM grace ran out: {events:?}"
+        );
+        assert!(gone(pid));
+        drop(job);
+    }
+
+    /// RFC-0050 T2: a hurry moves the first signal up: with a watch past the hang guard, only the cut can
+    /// bring the SIGTERM (then the SIGKILL and the reap) within it.
+    #[test]
+    fn a_hurry_moves_the_servers_first_signal_up() {
+        let (_child, pid) = spawn_ready("trap '' TERM; echo READY; exec sleep 300");
+        let since = Instant::now();
+        let mut job = end_server(pid, since + 2 * HANG_GUARD, None);
+        job.hurry(Instant::now());
+        let (end, events) = trace::wait_end(pid, since, HANG_GUARD);
+        assert!(
+            matches!(end, Some((_, trace::Event::Reaped(Some(_))))),
+            "the hurry did not end the watch: {events:?}"
+        );
+        assert!(sent(&events, libc::SIGTERM), "{events:?}");
+        assert!(gone(pid));
     }
 
     /// When the trace's first sent `sig` came, after its wait's `since`.
