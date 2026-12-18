@@ -355,6 +355,11 @@ escalation, and it lives in the sanctioned teardown module.
     accepted.
   - When `:untrust` has removed the kind's entry meanwhile, `then_start`'s `supervised.get_mut` finds nothing
     and does nothing. That is harmless: after `:trust`, the next sync starts the kind.
+  - Amended in slice 2 (review): the note carries the load stamp that asked, and at `Done` the start runs only
+    if `may_spawn(K, load)` still holds. A `:lsp stop` of K after the load (also one after `:untrust` and
+    `:trust`, which recreates a `Stopped` entry) stamps `stopped_at` at or past it, and stays the last word.
+    A held kind with no state (after `:untrust` and `:trust`) is restartable: `:lsp restart K` hurries its
+    stop instead of giving E5806.
 - `spawn_server` keeps a backstop that refuses a held kind and logs it. The debug assertion that proves one
   process per kind sits in `Scheduler::register_lane` (see Reference Invariants), not in `spawn_server`, where
   it would be tautological.
@@ -578,13 +583,15 @@ record theirs.
 pub(crate) struct ServerStop { stops: Vec<Stopping>, phase: Phase, flush: Duration, look: Instant } // each Stopping owns its reap::ServerJob
 impl ServerStop {
     pub(crate) fn begin(clients: Vec<LspClient>, grace: Duration, now: Instant, wake: Option<Pump>) -> ServerStop; // None: a blocking driver
+    pub(crate) fn begin_for(clients: Vec<(String, LspClient)>, grace: Duration, now: Instant, wake: Option<Pump>) -> ServerStop; // slice 2: each client with its kind
     pub(crate) fn step(&mut self, now: Instant);          // never sleeps
     pub(crate) fn next_deadline(&self) -> Option<Instant>;
-    pub(crate) fn take_one(&mut self, key: &str) -> Step; // lane traffic while stopping
-    pub(crate) fn queued(&self, key: &str) -> Option<(usize, usize)>;
+    pub(crate) fn take_one(&mut self, kind: &str) -> Step; // lane traffic while stopping
+    pub(crate) fn queued(&self, kind: &str) -> Option<(usize, usize)>;
+    pub(crate) fn holds(&self, kind: &str) -> bool;       // slice 2: the held gate
     pub(crate) fn hurry(&mut self, now: Instant);         // Q3 and quit: `exit` now, the job's watch cut
     pub(crate) fn is_done(&self) -> bool;
-    pub(crate) fn kinds(&self) -> impl Iterator<Item = &'static str>;
+    pub(crate) fn kinds(&self) -> impl Iterator<Item = &str>;
 }
 impl Drop for ServerStop { fn drop(&mut self) { /* drive to Done, blocking, bounded */ } }
 
@@ -608,7 +615,8 @@ pub(crate) fn end_server(pid: libc::pid_t, watch_until: Instant, wake: Option<Pu
   runs on the caller's thread, bounded. That is today's blocking cost, and it is logged.
 
 Coordinator (slice 2):
-- `stopping: Vec<ServerStop>`.
+- `stopping: Vec<StopRecord>`, each a `ServerStop` and its `then_start` kinds (as built in slice 2,
+  `app/lsp_coordinator/stopping.rs`).
 - `begin_pass` steps every record first, before `restart_due`. A record that reaches `Done` closes its kinds'
   lanes, applies its `then_start` (the kind becomes due now) and is dropped.
 - `LaneKey::Lsp(k)` traffic goes to the live client of *k*, else to the record holding *k*. `queued(k)`

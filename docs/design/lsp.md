@@ -65,12 +65,16 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   reports it once, `lsp.spawn_failed`, #773); the `initialize`→`initialized`→`didOpen` handshake (notifications before ready are
   queued); `take_one()` takes one message off the reader's lane (one scheduler slice) and `poll()` all of
   them (the kill-switch), each via the pure `classify`, **replying to server→client requests** so the
-  server never blocks, and returns diagnostics; `did_open`/`did_change`; stopping (`stop_all`, and `Drop` for a client not
-  stopped yet) = `shutdown` to an initialized server, its reply awaited up to `SHUTDOWN_GRACE` (500 ms), then
-  `exit`, written and the stdin closed (awaited up to the writer's `FLUSH_GRACE`, 100 ms, so the exit grace
-  starts with `exit` in the pipe), the end of the server's process group (`process.rs`), and a join of the reader thread bounded to
-  100 ms (detached after that). Servers stopped together (quit, `:untrust`) share each bound, so N servers
-  cost one, not N (#1016). A debug build reads `RUSE_DEBUG_SHUTDOWN_GRACE_MS` in place of the
+  server never blocks, and returns diagnostics; `did_open`/`did_change`; stopping is `ServerStop` (RFC-0050,
+  D-092), a state machine that never sleeps. Its protocol half runs on the caller: `shutdown` to an
+  initialized server, its reply awaited up to `SHUTDOWN_GRACE` (500 ms), then `exit`, written and the stdin
+  closed (awaited up to the writer's `FLUSH_GRACE`, 100 ms, so the exit grace starts with `exit` in the pipe).
+  Its process half is handed at `begin` to the reaper thread (`reap::end_server`, an absolute schedule; see
+  `process.rs`). Last comes a join of the reader thread bounded to 100 ms (detached after that). Inside the
+  session the coordinator steps each stop as a record without blocking (*Stopping a server inside the
+  session*, below); the quit (`finish_all`) and the `Drop` of a client not stopped yet drive the same machine
+  blocking. Servers stopped together (quit, `:untrust`, one `:lsp stop` of several) share each bound, so N
+  servers cost one, not N (#1016). A debug build reads `RUSE_DEBUG_SHUTDOWN_GRACE_MS` in place of the
   shutdown grace, so an end-to-end test holds the stop on its server's reply (#2421). At quit the stop runs after the terminal is restored (`event_loop::teardown`, #2421),
   so its wait is not spent on a frozen editor screen. nvim 0.13 does not wait at quit (`exit_timeout` defaults to `false`) and leaves a
   detached server to end on its own; ruse ends the group before it exits (#1923), so it waits up front,
@@ -114,9 +118,15 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   read it), and refuses later messages; a client is stopped before its lanes close.
 - **`process.rs`** — the server's process group (#1923). On Unix each server leads its own group
   (`process_group(0)`), so a wrapper script's real server and helpers that inherit its stdout are signalled
-  with it. Teardown (`end_all`, every server stopped together sharing each wait): stdin closed, up to 100 ms for the server to exit, `SIGTERM` to the group, 100 ms more,
-  then `SIGKILL` to the group (always, so no helper survives) and the leader is reaped. `poll()` notices the
-  server's exit without reaping it, so the group id stays ours until teardown. The rule for suspend (#988):
+  with it. Teardown is the reaper thread's `reap::end_server` job (RFC-0050), on a schedule fixed when the stop
+  begins, so no blocking step of the loop keeps a server alive: until the stop's watch ends (its shutdown,
+  flush and exit graces; cut short once `exit` is written) it watches for the leader's exit without a
+  signal, and at that exit sends `SIGKILL` to the group (so no helper survives) and reaps the leader;
+  otherwise `SIGTERM` to the group, 100 ms (`TERM_GRACE`), `SIGKILL`, and the reap within `reap::KILL_GRACE`
+  (2 s), else the zombie leaks. The job alone signals and reaps the pid; it takes the pid out of the registry
+  just before the reap, and its end wakes the loop through a pump no lane owns. `check_exit` notices the
+  server's exit without reaping it, so the group id stays ours until teardown, and never looks at a pid once
+  its stop began. The rule for suspend (#988):
   servers are not in the editor's foreground job any more, so `signals::stop_process_group` sends `SIGTSTP` to
   every live server group before stopping its own group and `SIGCONT` once continued; they stop and continue
   with the editor as nvim's servers (which share its group) do. When the signal watchdog ends a stuck
@@ -242,11 +252,15 @@ before); the protected placement and the edit rule stay on under it, as they onl
 
 Revoking trust stops the servers (#2005). `:untrust` takes back the session grant and shuts down every running
 server: each was started with the working directory as `rootUri`, so each lost its trust with it. The clients
-are stopped together by the normal teardown (`shutdown`, its reply within the shared grace, `exit`, end the
-process groups, reap; see `client.rs` and `process.rs`), then the servers' scheduler lanes close, its requests in flight are dropped and their tasks cancelled, and what the
-coordinator kept for it goes: the documents opened to it, its diagnostics, the completion pum, the listed code
-actions, the replies not yet applied (goto, format, rename, references), stashed server
-`workspace/applyEdit`s and its `:checkhealth` environment report. The status says how many servers stopped.
+are cut off in the command's own pass and stopped together in one stop record (RFC-0050): from then on
+the editor sends them nothing of its own but `shutdown` and `exit`, and what they send is taken by the
+record (a `workspace/applyEdit` declined, `applied: false`; other requests answered `null`, or the folder
+list for `workspace/workspaceFolders`; notifications and other replies dropped), never applied or shown. Their scheduler
+lanes close once the stop is done. Their requests in flight are dropped and their tasks cancelled, and what
+the coordinator kept for them goes: the documents opened to them, their diagnostics, the completion pum, the
+listed code actions, the replies not yet applied (goto, format, rename, references), stashed server
+`workspace/applyEdit`s and their `:checkhealth` environment reports. The status says how many servers are
+stopping (`…; 1 language server stopping`).
 From then on no request reaches a server: `K`, `<C-]>`, `<C-x><C-o>`, `:fmt`, `:rename`, `:references` and
 `:codeaction` each show the untrusted notice and send nothing (`focused_server` is `None` while untrusted),
 and a code action picked from a list made before `:untrust` is refused whole, its edit as well as its
@@ -259,12 +273,14 @@ being asked (rust-analyzer re-runs `build.rs` and proc-macros when files change)
 leave that code running under a revoked grant; stopping the server is the only state equal to never having
 trusted the workspace, the reading of INV-TRUST-1 adopted here. With no client left, a request path added
 later has no server to reach, whether or not it checks the gate. The cost is that the servers' state
-(indexes, caches) is lost and rebuilt on `:trust`; trust changes are rare and user-initiated. The teardown is
-synchronous and bounded as at quit, and every server stopped shares each bound (#1016): the shutdown
-grace (500 ms, spent only while a server has not answered `shutdown`), the flush grace (100 ms, spent only
-while a server's stdin is full), then the exit, `SIGTERM` and reader graces (100 ms each). A server that
-ignores both `shutdown` and `exit` costs about 800 ms (900 ms with its stdin full), whatever the number of
-servers; one that answers costs its reply time plus at most about 300 ms. A remote language server (F-017, through the agent) will need the revocation carried to
+(indexes, caches) is lost and rebuilt on `:trust`; trust changes are rare and user-initiated. The teardown
+does not block the loop (RFC-0050), and every server stopped shares each bound (#1016): the shutdown grace
+(500 ms, spent only while a server has not answered `shutdown`), the flush grace (100 ms, spent only while a
+server's stdin is full), then the exit and `SIGTERM` graces (100 ms each). The process half runs on the
+reaper's own clock, so a server that ignores both `shutdown` and `exit` is gone within about 0.8 s of wall
+time (0.7 s if it exits on `exit`; 2.8 s if `SIGKILL`'s delivery stalls) whatever the loop does next (a
+`:untrust | !make`); one that answers is gone within its reply time plus at most about 300 ms. A `:trust`
+during the stop starts each kind only once its old server is gone. A remote language server (F-017, through the agent) will need the revocation carried to
 the agent, which must stop the servers it started for the root.
 
 This gate is root-bound. The workspace *config* layer is additionally content-bound (D-062): the user-side
@@ -800,8 +816,9 @@ process and lose the exit status. The coordinator, not `check_exit`, decides wha
 in the lane, fails the requests with one message and cancels their tasks, so no `pending`, `solicits` or
 `LspRequest` task entry of the server survives (debug-asserted; a new client's request ids start at 1
 against empty maps); it closes the server's lanes before any later pass registers a new client's under the
-same `LaneKey`; it drops the client, which ends and reaps its process group (a silent end is logged once,
-as `lsp.exited`, not again as `lsp.stopped`); and it clears the diagnostics of every document the kind may
+same `LaneKey` (once its stop is done); it moves the client into a stop record, which ends and reaps its
+process group without blocking the loop (RFC-0050; a silent end is logged once, as `lsp.exited`, not again as
+`lsp.stopped`); and it clears the diagnostics of every document the kind may
 have published for (each of its `lsp_docs` entries, whichever client opened it, and the documents waiting
 to be reopened), with their conversions in flight on the pool and the publishes the pass stashed from it
 (nvim and Eglot clear them too). The edits the server asked for (`workspace/applyEdit`) that wait to be
@@ -832,7 +849,8 @@ read) does, with the old folders; `Failed` is never started by a load. A program
 with state: `starting`; `ready; crash count <n> (<m> this session)`; `recovering: attempt <a>, next start in
 <t>` or `recovering: attempt <a>, starting` (warn); `stopped: exited cleanly; :lsp restart <key>`; `failed:
 disabled after 5 crashes (lsp.server_disabled); :lsp restart <key>` or `failed: <program> is not installed,
-not on PATH, or not executable (lsp.spawn_failed)` (warn). The clock is the pass's, so tests drive the
+not on PATH, or not executable (lsp.spawn_failed)` (warn). While a kind's old server is being stopped the
+row reads `stopping; then <state>` (not a warning), and a kind with no state left (`:untrust`) `stopping`. The clock is the pass's, so tests drive the
 backoff and the decay without waiting. `:untrust` clears the states, the reopen lists and the command windows
 (`solicits`) with the servers, so nothing restarts while untrusted. A server that sends a malformed message
 (one that cannot be framed: no or a non-numeric `Content-Length`, an over-long header line, a non-UTF-8
@@ -841,13 +859,38 @@ whether or not its process still runs: `language server <key> sent a malformed m
 `lsp.frame_error`) for the first crash of a run, its requests in flight failing with `language server sent
 a malformed message`, logged once as `lsp.frame_error` (server, `error_code`) in place of `lsp.exited`.
 
+**Stopping a server inside the session (RFC-0050, D-092).** No stop blocks the loop: `:lsp stop`,
+`:lsp restart`, `:lsp disable`, `M-x eglot-reconnect`, `:untrust` and the retirement of a server that ended
+each move the client into a stop record (`stopping.rs`) and return at once; typed keys paint while the
+server takes its time. The record is a `ServerStop` begun with an unregistered scheduler pump, so the
+reaper's wake at the job's end survives the close of the server's lanes. It is stepped first in each pass
+(`begin_pass`, before the restarts), on its server's lane traffic (its lanes stay open, routed to the record:
+the `shutdown` reply is noted, a `workspace/applyEdit` declined, other requests answered `null` (the folder
+list for `workspace/workspaceFolders`), notifications and other replies dropped, nothing reaches a buffer or
+the screen), and at its deadlines, which `wake_ms` adds to the loop's timer. A record that ends in the
+ingest asks for the next pass at once (`released`). The pass that sees a record done closes its kinds'
+lanes (#2361: only now, once `shutdown` and `exit` were written) and starts what waited on it. A kind a
+record holds is *held* (D-087: one live process per kind, lanes keyed by kind): its restart is neither due
+nor timed (`Supervised::due`/`wake`; the deadline is kept, not spent, so it is neither lost nor busy-waited),
+a sync that would start it (R6c) notes the start on the record instead (with the file's load stamp: at the
+record's end the start runs only if R6c still allows it, `may_spawn`, so a `:lsp stop` or `:lsp disable`
+after the load is the user's last word), and `spawn_server` refuses it as a backstop (`lsp.spawn_held`, a warning that one of the gates was missed). The debug build asserts in
+`Scheduler::register_lane` that no two lanes of a key and direction are open, and in `LspClient`'s `Drop`
+that a client dropped inside the session was stopped first. The quit (`stop_servers`, after the terminal is
+restored, #2421) finishes every record still in flight with the live servers, blocking and bounded; a
+record keeps its own deadlines, so one past its shutdown grace does not wait it again. Deviations, judged
+per D-088: nvim leaves a server that ignores `shutdown` running (`exit_timeout=false`) and starts a second
+process for a buffer opened during a stop; ruse ends it on the reaper's schedule and holds the kind. Eglot's
+`eglot-shutdown` is synchronous; ruse's `M-x eglot-reconnect` is not.
+
 **`:lsp {sub} [name …]` (RFC-0046 R8, #2395).** nvim 0.13's four subcommands, each with any number of
 names (server kinds, split at white space as nvim's `fargs`) or none for the focused buffer's; `:lsp` alone
 is E471, another subcommand `E5800: Invalid :lsp subcommand: <sub>` (#2344). A success says nothing, as in
 nvim. Each name that fails gives its own error, and they show as the rows of one message (RFC-0041
 `ErrorReport`), as nvim echoes one per name (`supervisor/command.rs`).
 
-- **`restart`.** A name with no state this session, or a disabled one, is
+- **`restart`.** A name with no state this session (unless its old server is still being stopped: after
+  `:untrust` and `:trust` the restart hurries that stop, RFC-0050 Q3), or a disabled one, is
   `E5806: No active clients matching name: <key>`; no name and no state for the focused buffer's kind,
   `E5805: No clients attached to current buffer`. Untrusted, no server runs, which is nvim's case of no
   client: the untrusted notice says why, then E5805 or E5806 for each name, as the rows of one message
@@ -855,14 +898,17 @@ nvim. Each name that fails gives its own error, and they show as the rows of one
   their errors alone, untrusted as trusted. Unlike nvim, a recovering, stopped or failed kind is
   accepted, as restarting it is the purpose. The count goes to 0; a live client is retired at once as the
   settle above does, its requests failing quietly (`language server restarted`, logged, not shown); a pending
-  deadline is replaced; and the next pass starts the kind and reopens its documents (`lsp.restarted` with
-  `attempt = 0`, `manual = true`). A spawn that fails shows N9 again.
+  deadline is replaced; and the pass that sees the old server's stop done starts the kind and reopens its
+  documents (`lsp.restarted` with `attempt = 0`, `manual = true`), with no key typed (RFC-0050). A spawn
+  that fails shows N9 again.
 - **`stop`.** The server is retired as `restart` retires it (`shutdown`, its reply, `exit`, bounded, #1016;
   the named servers stopped together, sharing one grace, before their lanes close, #2361; requests fail quietly with `language server stopped`) and the kind is `Stopped`: a file of its kind read
   after it starts it again (R6c), as a buffer nvim opens after a stop starts its client. With no name, the
   kind of the server the focused buffer is open to (nvim's clients attached to the buffer). A name with no
   server is E5806, no name with none E5805. Unlike nvim, a kind waiting out a restart backoff counts as
-  running: stopping it cancels the restart.
+  running: stopping it cancels the restart. A kind whose server is still being stopped counts as running
+  too, as nvim lists a stopping client: a second `stop`, `disable` or `restart` of it skips the rest of its
+  shutdown grace (`exit` at once, RFC-0050 Q3, nvim's force-stop on a second `stop()`).
 - **`disable`.** As `stop`, but the kind is `Disabled` (nvim's `vim.lsp.enable(name, false)`): nothing
   starts it this session, not a load, a sync, `:lsp restart` (E5806) nor `:untrust` and `:trust` (the one
   state `:untrust` keeps); a request says `language server disabled; :lsp enable <key>`, and `:checkhealth`

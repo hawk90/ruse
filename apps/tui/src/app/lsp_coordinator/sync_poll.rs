@@ -168,6 +168,9 @@ impl LspCoordinator {
         sched: &mut Scheduler,
     ) -> LspPass {
         let id = ws.focused_buffer();
+        // RFC-0050: the servers being stopped first, so the pass that sees a stop end also closes its
+        // lanes and starts what waited on it (`restart_due` below, or the sync).
+        self.step_stops(now, sched);
         // #783: the unfocused documents whose text moved (a `:bufdo`, an edit applied elsewhere) first.
         self.sync_moved(ws, files, Some(id));
         self.note_documents(ws, id);
@@ -362,7 +365,9 @@ impl LspCoordinator {
         status: &mut Status,
     ) -> Step {
         let Some(client) = self.lsp.get_mut(server) else {
-            return Step::Dry;
+            // A server being stopped keeps its lanes until its stop is done (RFC-0050): its record
+            // takes what it sends, and nothing reaches a buffer or the screen.
+            return self.take_stopping(server, pass.now);
         };
         let mut polled = Polled::default();
         if !client.take_one(&mut polled) {
@@ -378,6 +383,7 @@ impl LspCoordinator {
     pub(crate) fn take_all(&mut self, ws: &Workspace, pass: &mut LspPass, status: &mut Status) {
         let focus = (pass.id, pass.focused_path.as_deref());
         self.poll_clients(ws, focus, pass.now, status, &mut pass.drained);
+        self.take_all_stopping(pass.now);
         let stopped: Vec<String> = self
             .lsp
             .iter()
@@ -390,8 +396,9 @@ impl LspCoordinator {
     }
 
     /// How long the loop may wait before an exited server whose stdout is still open must be retired
-    /// anyway (`LspClient::grace_left`, #2213), a pending request reaches its deadline (#2010), or a server
-    /// whose stdout ended is looked at again for its exit (`LspClient::exit_poll`, #773), in ms:
+    /// anyway (`LspClient::grace_left`, #2213), a pending request reaches its deadline (#2010), a server
+    /// whose stdout ended is looked at again for its exit (`LspClient::exit_poll`, #773), or a server being
+    /// stopped needs its next step (its grace's end, RFC-0050), in ms:
     /// `Session::poll_ms`'s timer for them. `now` is the session's clock, a test's own (RFC-0046 R11).
     pub(crate) fn wake_ms(&self, now: Instant) -> Option<u64> {
         let deadlines = self
@@ -399,8 +406,9 @@ impl LspCoordinator {
             .values()
             .filter_map(|p| p.deadline)
             .map(|d| d.saturating_duration_since(now));
-        // A restart already due runs on the next pass, at once (RFC-0046 R3).
-        if self.restart_wake(now).is_some_and(|d| d.is_zero()) {
+        // A restart already due runs on the next pass, at once (RFC-0046 R3), as does the pass a stop
+        // that ended outside a pass start asked for (RFC-0050 `released`).
+        if self.restart_wake(now).is_some_and(|d| d.is_zero()) || self.released {
             return Some(0);
         }
         let exits = self.lsp.values().filter_map(|c| c.exit_poll(now));
@@ -412,6 +420,7 @@ impl LspCoordinator {
             .chain(exits)
             .chain(self.restart_wake(now))
             .chain(self.held_wake(now))
+            .chain(self.stopping_wake(now))
             .min()?;
         // Round up: a timer that fires before the grace or the deadline has run out finds nothing due
         // and costs another pass.

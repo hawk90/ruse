@@ -139,9 +139,10 @@ exec python3 '{0}' --ready-file opened1 --exit-on-hover
     assert_eq!(ed.exit_status(), 0);
 }
 
-/// #2395: `:lsp stop` sends the focused buffer's server `shutdown` then `exit` and says nothing; a second
-/// `:lsp stop` has no server left (E5805). `:lsp disable rust-analyzer` keeps `:e` from starting it, so a
-/// hover says how to enable it; `:lsp enable` starts it again for the buffer and a hover works.
+/// #2395: `:lsp stop` sends the focused buffer's server `shutdown` then `exit` and says nothing; once that
+/// stop is done, a second `:lsp stop` has no server left (E5805). `:lsp disable rust-analyzer` keeps `:e`
+/// from starting it, so a hover says how to enable it; `:lsp enable` starts it again for the buffer and a
+/// hover works.
 #[test]
 fn lsp_stop_disable_and_enable_stop_gate_and_start_the_server() {
     let dir = Scratch::new();
@@ -164,7 +165,11 @@ exec python3 '{}' --ready-file "opened$n" --method-log "methods$n"
     let root = std::fs::canonicalize(dir.path("")).expect("canonical");
     let path = format!("PATH={}:/usr/bin:/bin", dir.path("bin").display());
     let trusted = format!("RUSE_TRUSTED_WORKSPACES={}", root.display());
-    let mut ed = Editor::start_env(&dir, &[Path::new("a.rs")], &[&path, &trusted]);
+    let mut ed = Editor::start_env(
+        &dir,
+        &[Path::new("a.rs")],
+        &[&path, &trusted, "RUSE_LOG=ruse.log"],
+    );
     assert!(
         wait_until(HANG_GUARD, || dir.path("opened1").exists()),
         "the server never got didOpen"
@@ -182,6 +187,14 @@ exec python3 '{}' --ready-file "opened$n" --method-log "methods$n"
         wait_until(HANG_GUARD, || methods1().iter().any(|m| m == "shutdown")),
         "the server was not sent shutdown"
     );
+    // The stop runs on after the command (RFC-0050); its lanes close once it is done, and only then has
+    // the kind no server left (a second stop during it would hurry it, Q3).
+    let closed = || {
+        std::fs::read_to_string(dir.path("ruse.log"))
+            .unwrap_or_default()
+            .contains("reason=\"server_gone\"")
+    };
+    assert!(wait_until(HANG_GUARD, closed), "the stop never ended");
     let mark = ed.mark();
     ed.keys(":lsp stop\r");
     ed.wait_for_after_within(

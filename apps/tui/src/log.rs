@@ -411,6 +411,13 @@ pub(crate) fn lsp_stopped(server: &str) {
     tracing::info!(event = "lsp.stopped", server);
 }
 
+/// `lsp.spawn_held`: a start of language server kind `server` was refused because its old server is still
+/// being stopped (RFC-0050, D-087: one live process per kind). A backstop: the coordinator's gates keep
+/// every caller from asking, so this record means one of them was missed. The start waits for the stop.
+pub(crate) fn lsp_spawn_held(server: &str) {
+    tracing::warn!(event = "lsp.spawn_held", server);
+}
+
 /// `lsp.frame_dropped`: a message from a language server was over the size limit and was skipped.
 pub(crate) fn lsp_frame_dropped(len: usize, limit: usize) {
     tracing::warn!(event = "lsp.frame_dropped", len, limit);

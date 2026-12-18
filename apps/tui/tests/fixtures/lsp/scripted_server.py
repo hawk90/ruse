@@ -53,7 +53,10 @@ For the shutdown tests (#2368, #1016):
   sent `shutdown`;
 - `--answer-shutdown-on NAME` (#2421): answer `shutdown` only once the file NAME exists in the working
   directory (polled), so a test holds the editor's stop until it has observed what it waits for; with the
-  editor's debug `RUSE_DEBUG_SHUTDOWN_GRACE_MS` raised, the editor waits for this reply.
+  editor's debug `RUSE_DEBUG_SHUTDOWN_GRACE_MS` raised, the editor waits for this reply;
+- `--exit-log NAME` (#2528): on `exit`, as it reads it and before it exits, append `exit <pid>` to the file
+  NAME in the working directory (a shim appends `start <pid>` to the same file before it execs the
+  server), so the file shows the order of the starts and the ends.
 
 For the integration tests of #2412 (pty_lsp_cancel.rs, pty_lsp_restart.rs, pty_lsp_trust.rs,
 pty_lsp_roots.rs, pty_lsp_diagnostics.rs, pty_lsp_command_edits.rs):
@@ -289,6 +292,7 @@ def main():
     tty_mark = option("--tty-mark")
     answer_shutdown_on = option("--answer-shutdown-on")
     message_log = option("--message-log")
+    exit_log = option("--exit-log")
     hold_hover = "--hold-hover" in sys.argv[1:]
     folders = "--folders" in sys.argv[1:]
     diagnose = "--diagnose" in sys.argv[1:]
@@ -420,6 +424,9 @@ def main():
             if not ignore_shutdown:
                 reply(stdout, rid, None)
         elif method == "exit":
+            if exit_log:
+                with open(exit_log, "a") as f:
+                    f.write(f"exit {os.getpid()}\n")
             return
         elif rid is not None:
             reply(stdout, rid, None)

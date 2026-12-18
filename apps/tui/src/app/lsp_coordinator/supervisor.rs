@@ -5,8 +5,9 @@
 //! lane ([`LspClient::end`]): its exit was seen, or its stdout reached EOF and no exit followed within the
 //! exit grace; or it answered `initialize` with an error. The pass's `end_pass` then retires it whole
 //! ([`LspCoordinator::settle_ends`]): its requests fail and their tasks are cancelled, so nothing keyed by
-//! its server outlives it; its lanes close before any later pass registers a new client's under the same
-//! key; it is dropped, which ends and reaps its process group; and the diagnostics of the documents open
+//! its server outlives it; it moves into a stop record, which ends and reaps its process group without
+//! blocking the loop and closes its lanes once it is done, before any later pass registers a new client's
+//! under the same key (RFC-0050); and the diagnostics of the documents open
 //! to it go, with their conversions in flight and the publishes the pass stashed. Then the kind's state is
 //! set: a crash is restarted on the next pass, then after 1 s, 5 s and 15 s ([`BACKOFF`]), and the fifth
 //! fails the kind for the session ([`FAIL_AT`]); the count decays by one per 3 minutes Ready ([`DECAY`]).
@@ -140,15 +141,20 @@ impl Supervised {
         }
     }
 
-    /// Whether a restart is due at `now`.
-    pub(super) fn due(&self, now: Instant) -> bool {
-        matches!(self.state, ServerState::Recovering { due: Some(d), .. } if d <= now)
+    /// Whether a restart is due at `now`. Never while the kind is `held`, its old server still being
+    /// stopped (RFC-0050, D-087: one live process per kind): the deadline is kept, not spent, so the
+    /// restart runs in the pass that sees the stop end.
+    pub(super) fn due(&self, now: Instant, held: bool) -> bool {
+        !held && matches!(self.state, ServerState::Recovering { due: Some(d), .. } if d <= now)
     }
 
-    /// How long until the restart is due (zero once it is), for the loop's timer.
-    pub(super) fn wake(&self, now: Instant) -> Option<Duration> {
+    /// How long until the restart is due (zero once it is), for the loop's timer; none while the kind is
+    /// `held` (its stop's own deadlines and its reaper job wake the loop, so a held restart never spins it).
+    pub(super) fn wake(&self, now: Instant, held: bool) -> Option<Duration> {
         match self.state {
-            ServerState::Recovering { due: Some(d), .. } => Some(d.saturating_duration_since(now)),
+            ServerState::Recovering { due: Some(d), .. } if !held => {
+                Some(d.saturating_duration_since(now))
+            }
             _ => None,
         }
     }
@@ -261,7 +267,10 @@ impl LspCoordinator {
     /// How long until the next restart is due, for `wake_ms` (zero once one is: the next pass runs at
     /// once, R3).
     pub(super) fn restart_wake(&self, now: Instant) -> Option<Duration> {
-        self.supervised.values().filter_map(|s| s.wake(now)).min()
+        self.supervised
+            .iter()
+            .filter_map(|(k, s)| s.wake(now, self.held(k)))
+            .min()
     }
 
     /// Document `id` was wiped: it is no longer reopened to any kind.
@@ -285,7 +294,7 @@ impl LspCoordinator {
 
     /// Settle every client whose end `pass` recorded (RFC-0046 R6a, steps 1-6), in `end_pass` once the
     /// ingest gave the client map back: take in what is left in its lane, fail its requests and cancel
-    /// their tasks, close its lanes, drop it (which ends and reaps its process group), clear the
+    /// their tasks, stop it without blocking the loop (its lanes close once the stop is done), clear the
     /// diagnostics of the documents open to it (with their conversions in flight and the publishes
     /// stashed this pass), and set the kind's state.
     pub(super) fn settle_ends(
@@ -339,8 +348,8 @@ impl LspCoordinator {
     /// R6a steps 1-5 for kind `key`'s client, shared by a settled end and a restart the user asked for
     /// (R8): fail its requests with `reason` (one message when `show`, else logged only; handed back for
     /// the caller to give) and cancel their tasks; drop the edits it asked for that wait to be applied, as nothing could answer them; close its
-    /// lanes before any later pass registers a new client's under the same key; drop it, which ends and
-    /// reaps its process group; keep its folders and the documents open to it for the restart; and clear
+    /// lanes, once its stop is done, before any later pass registers a new client's under the same key (it
+    /// moves into a stop record, which ends and reaps its process group, RFC-0050); keep its folders and the documents open to it for the restart; and clear
     /// the diagnostics, with their conversions in flight, of every document the kind may have published
     /// for (any of its `lsp_docs` entries, whichever client opened it, and its reopen list).
     pub(super) fn retire_client(
@@ -352,17 +361,16 @@ impl LspCoordinator {
     ) -> Option<Msg> {
         let (failed, client) = self.detach_client(key, reason, show);
         if let Some(client) = client {
-            // Stopped before its lanes close: a closed lane's writer thread drops what is still queued,
-            // and a live client (`:lsp restart`) is still owed `shutdown`/`exit` (#2361).
-            drop(client);
-            sched.close_lsp(key);
+            // Stopped without blocking the loop (RFC-0050): its record closes its lanes once the stop is
+            // done, as a closed lane's writer thread drops what is still queued (#2361).
+            self.begin_stop(vec![(key.to_string(), client)], sched);
         }
         failed
     }
 
     /// [`LspCoordinator::retire_client`] but for the stop and the lanes: everything else is done for
-    /// kind `key`, and its client is handed back for the caller to stop (with others, in one shared
-    /// grace, `lsp::client::stop_all`, #1016) BEFORE it closes the kind's lanes (#2361).
+    /// kind `key`, and its client is handed back for the caller to stop (with others, in one
+    /// stop record sharing each grace, #1016), whose end closes the kind's lanes (#2361).
     pub(super) fn detach_client(
         &mut self,
         key: &str,
@@ -519,7 +527,7 @@ impl LspCoordinator {
         let mut due: Vec<String> = self
             .supervised
             .iter()
-            .filter(|(_, s)| s.due(now))
+            .filter(|(k, s)| s.due(now, self.held(k)))
             .map(|(k, _)| k.clone())
             .collect();
         due.sort_unstable();
@@ -713,6 +721,12 @@ impl LspCoordinator {
                         true,
                     ),
                 };
+                // RFC-0050: its old server is still being stopped; what follows waits for that.
+                let detail = if self.held(key) {
+                    format!("stopping; then {detail}")
+                } else {
+                    detail
+                };
                 crate::health::LspServer {
                     server: key.clone(),
                     detail,
@@ -720,6 +734,16 @@ impl LspCoordinator {
                 }
             })
             .collect();
+        // A kind being stopped with no state left (`:untrust` cleared it).
+        for key in self.stopping_kinds() {
+            if !self.supervised.contains_key(&key) {
+                rows.push(crate::health::LspServer {
+                    server: key,
+                    detail: "stopping".to_string(),
+                    warn: false,
+                });
+            }
+        }
         rows.sort_by(|a, b| a.server.cmp(&b.server));
         rows
     }
@@ -728,5 +752,7 @@ impl LspCoordinator {
 mod command;
 #[cfg(all(test, unix))]
 mod lifecycle_tests;
+#[cfg(all(test, unix))]
+mod stop_tests;
 #[cfg(test)]
 mod tests;

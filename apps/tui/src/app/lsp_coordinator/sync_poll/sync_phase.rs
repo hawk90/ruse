@@ -88,7 +88,11 @@ impl LspCoordinator {
         // Spawn the server once per the kind's state (RFC-0046 R7: a kind that failed is not retried each
         // frame, one waiting out its backoff waits, a stopped one starts for a file loaded since).
         // Its reader and writer are the scheduler's lanes for it (RFC-0038 slice 2).
-        if !self.lsp.contains_key(key) && self.may_spawn(key, bf.load) {
+        let start = !self.lsp.contains_key(key) && self.may_spawn(key, bf.load);
+        if start && self.held(key) {
+            // Its old server is still being stopped (RFC-0050, D-087): the start waits for the stop's end.
+            self.note_then_start(key, bf.load);
+        } else if start {
             let recovering = matches!(
                 self.supervised.get(key).map(|s| s.state),
                 Some(ServerState::Recovering { .. })
@@ -250,6 +254,14 @@ impl LspCoordinator {
         status: &mut Status,
         sched: &mut Scheduler,
     ) {
+        // A backstop (RFC-0050): a kind whose old server is still being stopped is never started over it
+        // (D-087: one live process per kind; its lanes are still registered). The gates before this one
+        // (`Supervised::due`, the sync's check) keep any caller from getting here.
+        if self.held(key) {
+            crate::log::lsp_spawn_held(key);
+            self.note_then_start(key, crate::app::dispatch::last_load());
+            return;
+        }
         #[cfg(test)]
         let cmd = self.fake_server.as_ref().map_or(cmd, |script| {
             let mut fake = std::process::Command::new("sh");

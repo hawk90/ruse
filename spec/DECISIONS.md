@@ -2214,6 +2214,12 @@ related:
 - **Amended 2026-12-18 (#2460) — `restart` untrusted.** Untrusted, no server runs, nvim's case of no client:
   `restart` gives the untrusted notice (R8) and then nvim 0.13's E5805 or E5806 for each name, as the rows of
   one message, where it gave the notice alone. `stop` and `disable` start nothing and give their errors alone.
+- **Amended 2026-12-19 (#2528, D-092) — the blocking cost.** No stop inside the session blocks the loop: a
+  retired, stopped, restarted, disabled or untrusted server moves into a stop record the loop steps, and the
+  reaper ends its process. The kind is held from starting until its old stop is done, so there is still never
+  more than one live process per kind and *K*'s old lanes still close before its new ones register. A second
+  `stop`, `disable` or `restart` of a stopping kind skips the rest of its shutdown grace. Only the quit still
+  waits, after the terminal is restored (#2421).
 - Refs: [RFC-0046](../docs/rfc/accepted/RFC-0046-language-server-supervision.md), RFC-0010, RFC-0041, RFC-0044,
   RFC-0045, D-040, D-082, D-086, D-077, D-058, F-014, INV-FAIL-BOUNDED, INV-TRUST-1, INV-STATUS, INV-ERR-CLASS,
   #963, #773, #2326, #2010, #2213, #2248, #2249.
@@ -2485,9 +2491,10 @@ related:
     and `restart_kinds`).
   - Q4: v0.2.16, after #2421. Slice 2 lands as one PR, and if it is not ready at the cut, all of slice 2 moves
     to v0.2.17.
-- **Rollout:** slice 1 is the `ServerStop` machine and the `reap::end_server` job (no site changes). Slice 2 is
-  the coordinator, the sites S1, S2 and S4, the gate and the tests. Both are #2528, in v0.2.16.
-- **Amends:** RFC-0046's blocking-cost note (D-087), when slice 2 lands.
+- **Rollout:** slice 1 is the `ServerStop` machine and the `reap::end_server` job (no site changes; #2546,
+  v0.2.16, shipped). Slice 2 is the coordinator, the sites S1, S2 and S4, the gate and the tests (#2528,
+  v0.2.16, shipped).
+- **Amends:** RFC-0046's blocking-cost note (D-087, amended 2026-12-19 with slice 2).
 - **Re-evaluate:** when `ChildHandle` lands (#2471/#2472), when a wake on a child's exit lands, or with
   remote language servers (RFC-0006).
 - Refs: D-079, D-086, D-087, D-088, D-091, #1016, #1923, #2005, #2288, #2361, #2421, #2528, INV-WAKE,

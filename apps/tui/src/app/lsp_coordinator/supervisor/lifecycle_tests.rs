@@ -233,6 +233,8 @@ fn a_live_server_receives_shutdown_then_exit() {
         r.until("never ready", ready);
         if untrust {
             assert_eq!(r.c.revoke_trust(&mut r.sched), 1, "one server stopped");
+            // The stop runs on after the command (RFC-0050): finish it as the loop would.
+            r.c.settle_stops(&mut r.sched);
         } else {
             let fresh = LspCoordinator::new(r.cwd.clone(), true);
             drop(std::mem::replace(&mut r.c, fresh));

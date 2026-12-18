@@ -111,6 +111,8 @@ fn an_ended_client_leaves_no_lane_request_window_or_process() {
     assert!(sched.lanes().is_empty(), "its lanes closed");
     assert!(c.pending.is_empty() && c.solicits.is_empty());
     assert_eq!(c.tasks().running().count(), 0);
+    // The group is ended by its stop record, which runs on after the pass (RFC-0050).
+    c.settle_stops(&mut sched);
     assert!(!crate::lsp::process::is_live(pid), "its group was ended");
     assert!(crate::reap::peek(pid).is_err(), "and reaped");
     let shown: Vec<&str> = status.history().last(None).collect();
@@ -265,7 +267,8 @@ fn a_server_that_closes_its_output_and_runs_on_is_ended_after_the_grace() {
         );
     });
     assert!(c.lsp.is_empty(), "ended at the grace");
-    // Logged once, as `lsp.exited`: the drop that ends it adds no `lsp.stopped`.
+    c.settle_stops(&mut sched);
+    // Logged once, as `lsp.exited`: the stop that ends it adds no `lsp.stopped`.
     assert!(crate::log::tests::line(&lines, "lsp.exited").contains("crashed=true"));
     assert!(
         !lines.iter().any(|l| l.contains("event=\"lsp.stopped\"")),
@@ -302,8 +305,9 @@ fn the_schedule_restarts_after_its_backoff_and_fails_at_the_fifth() {
         let due = Some(t + Duration::from_secs(secs));
         assert_eq!(s.state, ServerState::Recovering { attempt, due });
         if attempt == 2 {
-            assert!(!s.due(t + Duration::from_millis(999)));
-            assert!(s.due(t + Duration::from_secs(1)));
+            assert!(!s.due(t + Duration::from_millis(999), false));
+            assert!(s.due(t + Duration::from_secs(1), false));
+            assert!(!s.due(t + Duration::from_secs(1), true), "never while held");
         }
     }
     let crash = s.on_crash(t);
@@ -321,7 +325,7 @@ fn the_schedule_restarts_after_its_backoff_and_fails_at_the_fifth() {
         }
     );
     assert_eq!((s.crashes, s.session_crashes), (5, 5));
-    assert_eq!(s.wake(t), None, "a failed kind wakes nothing");
+    assert_eq!(s.wake(t, false), None, "a failed kind wakes nothing");
 
     // The coordinator's timer is zero for a restart due, and the backoff's for one waiting.
     let mut c = LspCoordinator::new(PathBuf::from("/nonexistent-ruse-schedule"), true);
@@ -729,6 +733,8 @@ fn a_crashed_server_is_restarted_with_its_folders_and_documents() {
     assert!(r.c.pending.is_empty() && r.c.solicits.is_empty());
     assert_eq!(r.c.tasks().running().count(), 0);
     assert!(r.c.diagnostics_for(a).is_empty(), "its diagnostics went");
+    // The process is ended by its stop record, which runs on after the pass (RFC-0050).
+    r.c.settle_stops(&mut r.sched);
     assert!(
         crate::reap::peek(old).is_err(),
         "the old process was reaped"
@@ -908,6 +914,7 @@ fn a_malformed_frame_ends_the_server_at_once_with_its_cause() {
     let lines = crate::log::tests::Capture::run(|| r.pass_at(t));
     assert!(r.c.lsp.is_empty(), "ended in the pass that saw it");
     assert!(r.c.pending.is_empty());
+    r.c.settle_stops(&mut r.sched);
     assert!(
         crate::reap::peek(pid).is_err(),
         "its group was ended and reaped"
@@ -1090,6 +1097,8 @@ fn lsp_restart_re_enables_a_failed_kind() {
         |r| matches!(r.c.supervised[RA].state, ServerState::Failed { .. }),
     );
     assert_eq!(r.spawns(), 5);
+    // The last crash's stop is done (a restart waits for it, RFC-0050).
+    r.c.settle_stops(&mut r.sched);
     r.serve(&server("{}", "cat >/dev/null"));
     let mut status = Status::default();
     r.c.restart_cmd(
@@ -1154,6 +1163,7 @@ fn lsp_restart_replaces_a_live_server_quietly() {
         "logged, not shown: {failed}"
     );
     assert!(r.c.lsp.is_empty() && r.c.pending.is_empty());
+    r.c.settle_stops(&mut r.sched);
     assert!(r.sched.lanes().is_empty());
     assert!(
         crate::reap::peek(old).is_err(),
@@ -1182,6 +1192,8 @@ fn lsp_restart_during_a_backoff_spawns_once() {
         )
     });
     assert_eq!(r.spawns(), 2);
+    // The last crash's stop is done (a restart waits for it, RFC-0050).
+    r.c.settle_stops(&mut r.sched);
     r.serve(&server("{}", "cat >/dev/null"));
     let mut status = Status::default();
     r.c.restart_cmd(
@@ -1248,6 +1260,7 @@ fn lsp_restart_errors_give_their_codes() {
     assert_eq!(status.text(), "E5800: Invalid :lsp subcommand: foo");
     assert_eq!(status.code(), Some(crate::codes::E5800));
     r.c.revoke_trust(&mut r.sched);
+    r.c.settle_stops(&mut r.sched);
     let notice = super::super::UNTRUSTED_NOTICE;
     let mut status = Status::default();
     let names = [RA.to_string(), "gopls".to_string()];
