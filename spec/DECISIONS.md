@@ -2455,3 +2455,32 @@ related:
   RFC-0049 § Amendments.
 - Refs: D-022, D-041, D-065, D-076, D-077, D-079, D-080, D-081, D-089, #891, #983, #1045, #1927, #2204, #2288,
   #2415, #2446, #2462, #2468, #2492, #2501, #2502, #2503, RA-ARCH-037, SPEC-002, SCHED-002, DET-002, XPLAT-003.
+
+## D-092 — Stop language servers without blocking the loop: the loop drives the protocol, the reaper ends the process · open
+- **Context:** #2528, [RFC-0050](../docs/rfc/proposed/RFC-0050-async-server-stop.md) (revision 2, after one
+  independent review). The rule comes from #2421: the user never stares at a frozen screen while the editor
+  does slow work. Every in-session stop runs `lsp::client::stop` on the loop's thread, freezing an unpainted
+  screen. The stops are `:lsp stop`, `:lsp restart`, `:lsp disable`, `M-x eglot-reconnect`, `:untrust`, and
+  the retirement of an ended server. The freeze is 0.51 s and 0.71 s measured, and up to about 2.9-3.0 s.
+- **Direction (proposed):**
+  - The protocol half becomes a non-blocking `ServerStop` stepped by the loop. The `shutdown` reply arrives on
+    the server's ingest lane, and each grace is a `wake_ms` timer.
+  - The process half (watching for the exit, then `SIGTERM`, `SIGKILL` and the reap) is handed at `begin` to
+    `reap`'s reaper thread, on an absolute schedule. It replaces `process::end_all`.
+  - `stop_all` and `Drop` drive the same machine blocking, for quit, unwinding and tests.
+  - A kind is held while its stop is in flight. The gate is at `Supervised::due`/`wake`, so a restart is
+    neither lost nor timed. The records are stepped first in each pass, and a one-shot wake follows a `Done`
+    seen elsewhere. This keeps D-087's one process per kind, with old lanes closing before new ones register.
+  - `:untrust` cuts the server off in its own pass. Its process bound holds in wall time.
+  - Quit finishes every in-flight stop after #2421's terminal restore.
+- **nvim 0.13 and Eglot, judged per D-088:**
+  - Adopted from nvim: the stop is async and silent; the restart waits for the old process's exit (without
+    nvim's never-restart consequence); a second stop force-stops (Q3).
+  - Rejected from nvim: a hung server left running (`exit_timeout=false`); a second process during a stop.
+  - Eglot's synchronous shutdown is a recorded deviation.
+- **Open:** Q1 (A, or a painted blocking stop), Q2 (`:untrust` keeps the shutdown grace), Q3 (a second stop
+  escalates), Q4 (v0.2.16 after #2421, or v0.2.17). Each has a recommended answer in the RFC.
+- **Re-evaluate:** when `ChildHandle` lands (#2471/#2472), when a wake on a child's exit lands, or with
+  remote language servers (RFC-0006).
+- Refs: D-079, D-086, D-087, D-088, D-091, #1016, #1923, #2005, #2288, #2361, #2421, #2528, INV-WAKE,
+  INV-REPAINT, INV-CHILD, INV-TRUST-1.

@@ -211,6 +211,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - The spec-context generator that will replace this digest. (D-022, #982)
 - Remote protocol version-skew policy. (D-024)
 - Debugger backend detail. (D-032)
+- Language-server stops without blocking the loop: async protocol on the loop, process end on the reaper, restart held per kind; Q1-Q4 open (RFC-0050, #2528). (D-092)
 - Open details inside decided records: keymap provenance order (D-008), per-owner scheduler budgets, fairness and
   aging (D-079; D-079 settled D-018's v0 budgets), editing grammar details (D-025).
 
