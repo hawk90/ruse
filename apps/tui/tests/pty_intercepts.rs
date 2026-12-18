@@ -497,7 +497,8 @@ fn terminal_with_a_command_runs_it_through_the_shell() {
     let mut ed = Editor::start(&dir, &[]);
     ed.keys_then_wait_for(":terminal echo ruse_$((6*7)); sleep 300\r", "ruse_42");
     ed.keys_then_wait_for("\u{1c}\u{e}:ls\r", "Press ENTER");
-    let listing = ed.rows().concat();
+    // The `:ls` row wraps where the cwd's length puts it: read it whole.
+    let listing = ed.screen_joined();
     let cwd = std::fs::canonicalize(dir.path(""))
         .unwrap()
         .display()

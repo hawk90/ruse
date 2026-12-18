@@ -36,7 +36,8 @@ pub fn contains(hay: &[u8], needle: &[u8]) -> bool {
     needle.is_empty() || hay.windows(needle.len()).any(|w| w == needle)
 }
 
-/// The screen `bytes` leave on the PTY's 24x80 through a VT grid, one string per row.
+/// The screen `bytes` leave on the PTY's 24x80 through a VT grid, one string per row, its trailing blanks
+/// trimmed.
 fn grid_rows(bytes: &[u8]) -> Vec<String> {
     screen_of(bytes).rows
 }
@@ -61,8 +62,23 @@ impl std::ops::Deref for Screen {
     }
 }
 
-/// `bytes` through a VT grid of the PTY's 24x80: the rows and the cursor of that one parse.
+/// `bytes` through a VT grid of the PTY's 24x80: the rows (trailing blanks trimmed) and the cursor of that
+/// one parse.
 fn screen_of(bytes: &[u8]) -> Screen {
+    let (rows, cursor) = parse_grid(bytes);
+    Screen {
+        rows: rows.into_iter().map(|r| r.trim_end().to_string()).collect(),
+        cursor,
+    }
+}
+
+/// As [`grid_rows`], every row its whole 80 cells, blanks included.
+fn full_rows(bytes: &[u8]) -> Vec<String> {
+    parse_grid(bytes).0
+}
+
+/// One parse of `bytes` through a VT grid of the PTY's 24x80: every row's whole 80 cells, and the cursor.
+fn parse_grid(bytes: &[u8]) -> (Vec<String>, (u16, u16)) {
     let mut grid = ruse_tui::term_grid::Grid::new(24, 80);
     vte::Parser::new().advance(&mut grid, bytes);
     let rows = (0..24)
@@ -71,14 +87,9 @@ fn screen_of(bytes: &[u8]) -> Screen {
                 .filter_map(|c| grid.cell(r, c))
                 .map(|(t, _)| if t.is_empty() { " " } else { t })
                 .collect::<String>()
-                .trim_end()
-                .to_string()
         })
         .collect();
-    Screen {
-        rows,
-        cursor: grid.cursor(),
-    }
+    (rows, grid.cursor())
 }
 
 /// Terminal output as rough text for a failure message: CSI and OSC sequences dropped, cursor
@@ -151,6 +162,20 @@ impl Scratch {
         ruse_tui::persist::journal::Journals::in_state_home(&self.0.join("home"))
     }
 }
+
+/// `HOME=` the scratch directory itself (its canonical path, as the child's `getcwd` reports it), for
+/// [`Editor::start_env`]: a prompt that shows the cwd then shows `~/`, as Emacs abbreviates it. The full
+/// cwd lies under TMPDIR, so its length is the environment's: past 79 cells the Emacs profile's
+/// minibuffer cuts its start (`<…`) and Emacs's grows and wraps it, so a wait on text around it holds for
+/// some TMPDIRs only (#2498). With this a test waits for the whole prompt, the same in every environment.
+/// The config and state stay in the scratch `home` (`XDG_CONFIG_HOME`, `XDG_STATE_HOME`).
+pub fn home_at_cwd(scratch: &Scratch) -> String {
+    let cwd = std::fs::canonicalize(&scratch.0).expect("canonical scratch");
+    format!("HOME={}", cwd.display())
+}
+
+/// The Emacs profile's `C-x C-f` prompt in a scratch started with [`home_at_cwd`]: whole, and fixed.
+pub const FIND_FILE_PROMPT: &str = "Find file: ~/";
 
 /// A liveness bound: how long a test waits for something that must happen before it calls the run hung.
 /// A hang guard, not a latency check: generous enough that no load makes a healthy run reach it, so a
@@ -792,6 +817,14 @@ impl Editor {
     /// contiguous in the raw output.
     pub fn rows(&self) -> Vec<String> {
         grid_rows(&self.output.lock().unwrap())
+    }
+
+    /// The screen as one string: every row's whole 80 cells, in order. A line the terminal wrapped reads
+    /// back whole, wherever its wrap fell: joining [`Editor::rows`] instead loses a blank that lands on a
+    /// row's last cell, and where a wrap falls depends on the width of what precedes it, such as a path
+    /// under TMPDIR (#2498).
+    pub fn screen_joined(&self) -> String {
+        full_rows(&self.output.lock().unwrap()).concat()
     }
 
     /// Where the terminal's cursor is now, `(row, col)`, 0-based, through the same VT grid as [`Editor::rows`].
