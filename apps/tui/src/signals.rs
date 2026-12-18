@@ -208,6 +208,18 @@ pub fn begin_exit() -> MutexGuard<'static, ()> {
     EXIT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The exit is decided (#2421, `app::exit::Exit`): the terminal is restored, so cooked, while the language
+/// servers stop, and `CTRL-\` now raises SIGQUIT at the editor, whose default action would end it with
+/// a core dump in the middle of the teardown. Ignored from here; a late SIGINT, SIGTERM or SIGHUP is only
+/// recorded by its handler, and the decided exit no longer reads it.
+pub fn ignore_late_quit() {
+    #[cfg(unix)]
+    // SAFETY: sets this process's SIGQUIT disposition to a valid constant.
+    unsafe {
+        libc::signal(libc::SIGQUIT, libc::SIG_IGN);
+    }
+}
+
 /// The fatal signal received, if any.
 pub fn pending() -> Option<i32> {
     #[cfg(unix)]

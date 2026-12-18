@@ -545,11 +545,19 @@ impl LspCoordinator {
     }
 }
 
-impl Drop for LspCoordinator {
+impl LspCoordinator {
     /// The editor quits (#1016): every running server is stopped together, so quitting with N servers
-    /// costs one shutdown grace, not N.
-    fn drop(&mut self) {
+    /// costs one shutdown grace, not N. The terminal session calls this after it restored the terminal
+    /// (`event_loop::teardown`, #2421); the `Drop` below stops what is left on any other path (a panic's
+    /// unwind, whose hook restored the terminal first, a headless session).
+    pub(crate) fn stop_servers(&mut self) {
         lsp::client::stop_all(self.lsp.drain().map(|(_, c)| c));
+    }
+}
+
+impl Drop for LspCoordinator {
+    fn drop(&mut self) {
+        self.stop_servers();
     }
 }
 

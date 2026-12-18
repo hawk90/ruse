@@ -46,7 +46,14 @@ For the shutdown tests (#2368, #1016):
   server ignores `SIGTERM`, so it ends only at the EOF of its stdin, on `exit`, or by `SIGKILL`: whatever
   the client wrote before closing the pipe is read and logged even when the editor's teardown signals the
   group first;
-- `--ignore-shutdown`: never answer `shutdown` (it keeps reading, so a later `exit` still ends it).
+- `--ignore-shutdown`: never answer `shutdown` (it keeps reading, so a later `exit` still ends it);
+- `--tty-mark TEXT` (#2421): on `shutdown`, as it reads it, write TEXT to the editor's terminal (`/dev/tty`:
+  the server shares the editor's session, in a group of its own, and a background write is allowed while
+  `TOSTOP` is off), so where TEXT lands in the terminal's output shows what the editor wrote before it
+  sent `shutdown`;
+- `--answer-shutdown-on NAME` (#2421): answer `shutdown` only once the file NAME exists in the working
+  directory (polled), so a test holds the editor's stop until it has observed what it waits for; with the
+  editor's debug `RUSE_DEBUG_SHUTDOWN_GRACE_MS` raised, the editor waits for this reply.
 
 For the integration tests of #2412 (pty_lsp_cancel.rs, pty_lsp_restart.rs, pty_lsp_trust.rs,
 pty_lsp_roots.rs, pty_lsp_diagnostics.rs, pty_lsp_command_edits.rs):
@@ -243,6 +250,15 @@ def log_message(path, message):
         f.write(json.dumps(message) + "\n")
 
 
+def write_tty(text):
+    """Write `text` to the controlling terminal, at once."""
+    fd = os.open("/dev/tty", os.O_WRONLY | os.O_NOCTTY)
+    try:
+        os.write(fd, text.encode())
+    finally:
+        os.close(fd)
+
+
 def hang():
     """Stop reading and writing, with both pipes left open, until the parent (the editor) is gone; then
     exit, so a test that fails before the editor ends its server leaves no process behind (the server runs
@@ -270,6 +286,8 @@ def main():
     if method_log:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     ignore_shutdown = "--ignore-shutdown" in sys.argv[1:]
+    tty_mark = option("--tty-mark")
+    answer_shutdown_on = option("--answer-shutdown-on")
     message_log = option("--message-log")
     hold_hover = "--hold-hover" in sys.argv[1:]
     folders = "--folders" in sys.argv[1:]
@@ -389,6 +407,16 @@ def main():
         elif method == "workspace/executeCommand" and command_edit:
             held_command = rid
         elif method == "shutdown":
+            if tty_mark:
+                write_tty(tty_mark)
+            if answer_shutdown_on:
+                # Exit once the editor is gone, as `hang` does: a test that fails before it creates the
+                # file must leave no server behind (its own process group escapes the test's cleanup).
+                parent = os.getppid()
+                while not os.path.exists(answer_shutdown_on):
+                    if os.getppid() != parent:
+                        sys.exit(0)
+                    time.sleep(0.01)
             if not ignore_shutdown:
                 reply(stdout, rid, None)
         elif method == "exit":
