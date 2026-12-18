@@ -2154,6 +2154,38 @@ mod tests {
         assert_shutdown_then_exit(&methods(&dir));
     }
 
+    /// RFC-0050: a `shutdown` reply the loop's lane slice takes (`take_one`, the ingest) before any step is
+    /// noted there, since the step's own look at the client finds nothing left to read: the first step
+    /// then writes `exit` at once (`Flushing`), the clock short of the grace. A slice that took the reply
+    /// without noting it would leave the stop asking until the grace ran out.
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_taken_by_the_lane_slice_moves_the_stop_on() {
+        let dir = crate::TestDir::new("lsp-stop-slice");
+        let mut c = scripted(&dir, &[]);
+        let t0 = Instant::now();
+        let mut stop = ServerStop::begin_for([("k".to_string(), &mut c)], HANG_GUARD, t0, None);
+        let until = Instant::now() + HANG_GUARD;
+        while stop.stops[0].shutdown.is_some() {
+            assert!(
+                Instant::now() < until,
+                "the slice never noted the reply to `shutdown`"
+            );
+            if stop.take_one("k") == crate::sched::Step::Dry {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        stop.step(t0);
+        assert!(
+            matches!(stop.phase(), Phase::Flushing { .. }),
+            "{:?}",
+            stop.phase()
+        );
+        assert_exit_written(stop.stops[0].client);
+        drop(stop);
+        assert_shutdown_then_exit(&methods(&dir));
+    }
+
     /// RFC-0050 T3: `next_deadline` is the open phase's deadline: the shutdown grace, the flush, then
     /// `Ending`'s look (the end of the jobs' schedule plus `READER_GRACE`), re-armed every `READER_GRACE`
     /// while a job runs. The server stays alive (it ignores its stdin's end and SIGTERM), and the job's
