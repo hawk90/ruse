@@ -136,10 +136,11 @@ pub enum State {
 /// it reads: a buffer, or a config layer the loader reads through a link, is a `File`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Probe {
-    /// The file a path names, through a symbolic link: its bytes ([`crate::persist::read_file`]).
+    /// The file a path names, through a symbolic link: its bytes ([`crate::persist::read_file`]). A
+    /// buffer, the machine and user config layers, and the trust record.
     File,
     /// The path itself, a link not followed ([`entry_bytes`]): what the loader refuses to follow (the
-    /// workspace layer, the `.ruse/` directory, the trust record).
+    /// workspace layer, the `.ruse/` directory).
     Entry,
 }
 
