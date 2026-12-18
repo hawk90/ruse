@@ -571,6 +571,8 @@ record theirs.
 
 ## Reference-level explanation
 
+<!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
+
 ```rust
 // lsp/client.rs (slice 1). Names are illustrative.
 pub(crate) struct ServerStop { stops: Vec<Stopping>, phase: Phase, jobs: Vec<reap::ServerJob> }
