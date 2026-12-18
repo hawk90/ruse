@@ -2156,8 +2156,9 @@ mod tests {
 
     /// RFC-0050: a `shutdown` reply the loop's lane slice takes (`take_one`, the ingest) before any step is
     /// noted there, since the step's own look at the client finds nothing left to read: the first step
-    /// then writes `exit` at once (`Flushing`), the clock short of the grace. A slice that took the reply
-    /// without noting it would leave the stop asking until the grace ran out.
+    /// then writes `exit` at once (`Flushing`, or `Ending` if the flush is done too), the clock short of
+    /// the grace. A slice that took the reply without noting it would leave the stop asking until the grace
+    /// ran out.
     #[cfg(unix)]
     #[test]
     fn a_reply_taken_by_the_lane_slice_moves_the_stop_on() {
@@ -2176,8 +2177,10 @@ mod tests {
             }
         }
         stop.step(t0);
+        // Past `Asking` on the first step: `Flushing`, or already `Ending` when the writer drained the
+        // `exit` within that same step (seen on Linux CI).
         assert!(
-            matches!(stop.phase(), Phase::Flushing { .. }),
+            matches!(stop.phase(), Phase::Flushing { .. } | Phase::Ending { .. }),
             "{:?}",
             stop.phase()
         );
