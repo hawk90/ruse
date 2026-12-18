@@ -526,7 +526,7 @@ Adopt **(A)**.
 | Slice | Scope | Files | Milestone |
 | --- | --- | --- | --- |
 | 0 | #2421 merges, bringing `RUSE_DEBUG_SHUTDOWN_GRACE_MS` and `scripted_server.py --answer-shutdown-on`. Prerequisite. | — | v0.2.16 |
-| 1 | `ServerStop`, the protocol state machine with an injected clock, and its `Drop`. The `reap::end_server` job (watch step, group kill on exit, per-pid hurry, `LIVE` removal before the reap, completion flag and a wake through an unregistered `sched.pump()`; hurries kept out of `PENDING`) and `lock()` for `LIVE` in `process::stop_all`/`continue_all` (`hang_up_all` keeps `try_lock`). `stop_all` and `LspClient::drop` become blocking drivers. `process::end_all` is removed. The non-Unix `try_wait` `Ending`. The `register_lane` debug assertion. Tests T1-T3, T14, T17. No site changes, so every stop still blocks, but three things move: the quit's escalation runs on the job's absolute schedule (the same bounds); a pid leaves `LIVE` at the reaper's reap; and LSP jobs now count in the reaper's pending count that `finish_background` waits for. `reap.rs` and the quit path are platform-sensitive (github-workflow.md §6), so the merge waits for `rust-macos`. | `lsp/client.rs`, `lsp/process.rs`, `reap.rs`, `sched.rs` | v0.2.16 |
+| 1 | `ServerStop`, the protocol state machine with an injected clock, and its `Drop`. The `reap::end_server` job (watch step, group kill on exit, per-pid hurry, `LIVE` removal before the reap, completion flag and a wake through an unregistered `sched.pump()`; hurries kept out of `PENDING`) and `lock()` for `LIVE` in `process::stop_all`/`continue_all` (`hang_up_all` keeps `try_lock`). The reaper's `LIVE` guard covers only the `retain`, through a scoped helper `process::unregister` called from `reap`, and it is dropped before any `signal` or `try_reap`. Suspend's `lock()` bound depends on this, and the slice-1 review checks it. `stop_all` and `LspClient::drop` become blocking drivers. `process::end_all` is removed. The non-Unix `try_wait` `Ending`. The `register_lane` debug assertion. Tests T1-T3, T14, T17. No site changes, so every stop still blocks, but three things move: the quit's escalation runs on the job's absolute schedule (the same bounds); a pid leaves `LIVE` at the reaper's reap; and LSP jobs now count in the reaper's pending count that `finish_background` waits for. `reap.rs` and the quit path are platform-sensitive (github-workflow.md §6), so the merge waits for `rust-macos`. | `lsp/client.rs`, `lsp/process.rs`, `reap.rs`, `sched.rs` | v0.2.16 |
 | 2 | The coordinator's `stopping` records: stepped first in `begin_pass`; routing in `take_one`, `take_all` and `queued`; `wake_ms` and the `released` one-shot; the `held` gate in `Supervised::due`/`wake`; `then_start`; the `spawn_server` backstop. Sites S1, S2 and S4 call `begin`. `stop_servers()` finishes every record. `:checkhealth` `stopping`. `:untrust`'s "stopping". Q3's hurry in `stop_kinds`/`restart_kinds`. The `LspClient::drop` debug assertion, which lands with the S4 switch: in slice 1 it would fire on `retire_client`'s `drop(client)` (`supervisor.rs:357`). Tests T4-T13, T15, T16. Docs: `docs/design/lsp.md` (stop section); `render-and-frontends.md` (drop the "(#2528)" sentence); RFC-0046's blocking-cost amendment line; the D-087 amendment line; `spec/CONTEXT.md`. | `app/lsp_coordinator/{supervisor.rs, supervisor/command.rs, trust.rs, sync_poll.rs, sync_poll/sync_phase.rs, sync_poll/ingest.rs, lsp_coordinator.rs}`, `app/session/config_apply.rs`, `tests/pty_lsp_*.rs`, `tests/fixtures/lsp/scripted_server.py` | v0.2.16 |
 
 Slice 2 is one PR because the rule is one rule. Switching some sites and not others would leave the rule
@@ -574,7 +574,7 @@ record theirs.
 // lsp/client.rs (slice 1). Names are illustrative.
 pub(crate) struct ServerStop { stops: Vec<Stopping>, phase: Phase, jobs: Vec<reap::ServerJob> }
 impl ServerStop {
-    pub(crate) fn begin(clients: Vec<LspClient>, grace: Duration, now: Instant, sched: &Scheduler) -> ServerStop; // mints the jobs' pumps
+    pub(crate) fn begin(clients: Vec<LspClient>, grace: Duration, now: Instant, wake: Option<Pump>) -> ServerStop; // None: a blocking driver
     pub(crate) fn step(&mut self, now: Instant);          // never sleeps
     pub(crate) fn next_deadline(&self) -> Option<Instant>;
     pub(crate) fn take_one(&mut self, key: &str) -> Step; // lane traffic while stopping
@@ -586,8 +586,14 @@ impl ServerStop {
 impl Drop for ServerStop { fn drop(&mut self) { /* drive to Done, blocking, bounded */ } }
 
 // reap.rs (slice 1): the job owns every signal and the reap of `pid`.
-pub(crate) fn end_server(pid: libc::pid_t, watch_until: Instant, wake: Pump) -> ServerJob;   // an unregistered pump // done flag + hurry
+pub(crate) fn end_server(pid: libc::pid_t, watch_until: Instant, wake: Option<Pump>) -> ServerJob; // unregistered pump, or None // done flag + hurry
 ```
+
+- **Where the pump comes from.** The loop's sites (S1, S2, S4) pass `Some(sched.pump())`, which is never
+  registered.
+- **The blocking drivers pass `None`.** These are `stop_all`, `LspClient::drop`, `Drop for ServerStop`, and
+  #2421's `stop_servers` and the coordinator's `Drop`. They have no `Scheduler`, and `Pump::detached` exists
+  only under `cfg(test)`. They wait on the job's done flag instead of a wake.
 
 - The client's `stopped` flag is set at `begin`, so a `Drop` after it does nothing. The processes do not
   depend on that drop: the job ends them.
@@ -766,7 +772,7 @@ split.
 
 | # | Finding | Outcome |
 | --- | --- | --- |
-| R2-1 | COR high (INV-WAKE): for S4 the job's wake goes nowhere, because `end_pass` cancels the lanes' pumps before `settle_ends`, and `Ending` has no deadline | The job wakes through a `Waker` clone that no lane owns (`Scheduler::waker()`). `Ending` has a fallback deadline at the end of the job's schedule. T16: a crash whose leader keeps running reaches `Done` and restarts with no key typed. |
+| R2-1 | COR high (INV-WAKE): for S4 the job's wake goes nowhere, because `end_pass` cancels the lanes' pumps before `settle_ends`, and `Ending` has no deadline | The job wakes through a `Waker` clone that no lane owns (`Scheduler::waker()`). `Ending` has a fallback deadline at the end of the job's schedule. T16: a crash whose leader keeps running reaches `Done` and restarts with no key typed. (superseded in revision 4: an unregistered `sched.pump()`; a look deadline that only wakes) |
 | R2-2 | COR med-high: an early return in `enable_kind` loses `:lsp enable` | The held clause is removed from `enable_kind`, and the `held` gate on `due` covers it. The premise sentence is reworded. T5's mutant is now "the `held` gate removed from `due`". |
 | R2-3 | COR (process) medium: slice 1's `LspClient::drop` assertion fires on S4 | The assertion moves to slice 2, with the S4 switch. |
 | R2-4 | COR medium: a reaped pid stays in `LIVE` | The job removes the pid from `LIVE` just before it reaps it, as `end_all` does. The sentences are corrected. |
@@ -787,3 +793,10 @@ an ordering finding and two API notes.
 | R3-3 | TG low: a test for the wake on its own | T17: after `close_lsp`, the job's end sets the scheduler's wake flag. |
 | R3-4 | PTY test order | T15 now comes before T16. |
 | API | `Waker::wake` is private; a hurry must not raise `PENDING` | The job uses an unregistered `sched.pump()`; `Waker::wake` stays private. Hurries are inbox messages that are not jobs and do not count in `PENDING`. Both are folded into slice 1. |
+
+### Round 4: READY
+
+The round-4 review of `5679f9ae` returned READY, with three low findings. They are folded in:
+- `begin` and `end_server` take an `Option<Pump>`, and the blocking drivers pass `None`.
+- The superseded parts of the round-2 row are marked.
+- In slice 1 the reaper's `LIVE` guard covers only the `retain`.
