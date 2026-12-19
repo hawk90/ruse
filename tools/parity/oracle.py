@@ -218,35 +218,84 @@ if input.typed then
   -- command that reads its next key itself (a count, `f{char}`, a register name, an operator's motion) runs
   -- no scheduled callback; there nvim is `blocking` (`nvim_get_mode`), and a timer's callback, which runs
   -- there, types the key. `nvim_input` and `nvim_get_mode` are fast API functions, safe in a timer.
+  -- A command that runs the event loop itself (`:sleep`, `wait()`) also runs scheduled callbacks while it
+  -- runs, so the callback types or observes only once every key typed so far is taken (`getchar(1)` peeks,
+  -- taking nothing), and observes only once nvim is idle (`state()` empty, or an operator armed: the end
+  -- of keys the batch contract covers); else it tries again later.
   local n = 0
+  local unsettled = false
   local function type_next()
     n = n + 1
     if n <= #keys then vim.api.nvim_input(keys[n]) end
   end
+  -- How long nvim may wait on the last key before the keys count as unsettled: a key that starts a longer
+  -- mapping is waited on for 'timeoutlen' and then runs, as for a user who stops typing; past that (with a
+  -- margin for a loaded machine), a command waits for a key that never comes. Read once, before the keys.
+  local patience = (vim.o.timeout and vim.o.timeoutlen or 0) + 1000
+  local since, escapes = nil, 0
   local timer = assert(vim.uv.new_timer())
   timer:start(0, 1, function()
-    if not vim.api.nvim_get_mode().blocking then return end
+    if not vim.api.nvim_get_mode().blocking then
+      since = nil
+      return
+    end
     if n < #keys then
       type_next()
       return
     end
-    -- Every key is taken, yet a command still waits for its next one (`f` with no char, a register name):
-    -- the keys end unsettled, and the main loop, which would observe them, never comes. Say so and quit.
-    timer:stop()
-    answer({ unsettled = true })
-    vim.uv.kill(vim.uv.os_getpid(), 'sigkill')
+    if unsettled then
+      -- Back out of the waiting command with <Esc>, so the main loop comes and quits nvim cleanly (its
+      -- tempdir, and a `disk` fixture's directory in it, removed); nothing is observed.
+      if escapes < 100 then
+        escapes = escapes + 1
+        vim.api.nvim_input('<Esc>')
+      end
+      return
+    end
+    since = since or vim.uv.now()
+    if vim.uv.now() - since >= patience then
+      -- Every key is taken, yet a command still waits for its next one (`f` with no char, a register
+      -- name): the keys end unsettled. Say so; the main loop, once <Esc> brings it, quits.
+      unsettled = true
+      answer({ unsettled = true })
+    end
   end)
+  local idle_since = nil
   local function step()
-    if n >= #keys then
-      -- Every key is taken and nvim is back in its main loop: the keys have settled.
+    if unsettled then
+      timer:stop()
+      vim.cmd('qa!')
+      return
+    end
+    if vim.fn.getchar(1) ~= 0 then
+      vim.defer_fn(step, 1)
+      return
+    end
+    if n < #keys then
+      type_next()
+      vim.schedule(step)
+      return
+    end
+    local st = vim.fn.state()
+    if st == '' or st:find('o') then
+      -- Every key is taken and nvim is idle in its main loop: the keys have settled.
       timer:stop()
       timer:close()
       observe()
       vim.cmd('qa!')
       return
     end
-    type_next()
-    vim.schedule(step)
+    -- Still busy (`:sleep` runs on) or waiting on a pending command that runs callbacks (`g`, CTRL-W):
+    -- the same patience as for the timer.
+    idle_since = idle_since or vim.uv.now()
+    if vim.uv.now() - idle_since >= patience then
+      unsettled = true
+      answer({ unsettled = true })
+      timer:stop()
+      vim.cmd('qa!')
+      return
+    end
+    vim.defer_fn(step, 1)
   end
   vim.schedule(step)
   _G.ruse_typing = true
@@ -382,9 +431,15 @@ def _nvim(payload: dict) -> dict:
                 env={**os.environ, "RUSE_ORACLE_PROBE": str(script)},
             )
         except subprocess.TimeoutExpired as exc:
+            if answer.exists() and json.loads(answer.read_text(encoding="utf-8")).get("unsettled"):
+                raise Unsettled(f"typed, the keys {payload['keys']!r} end inside a command that waits "
+                                "for a key") from exc
             raise OracleError(f"nvim timed out on keys={payload['keys']!r}") from exc
         got = answer.read_text(encoding="utf-8") if answer.exists() else ""
     if got and json.loads(got).get("unsettled"):
+        if proc.returncode != 0:
+            # Quit cleanly, so nvim removes its tempdir (and a `disk` fixture's directory in it).
+            raise OracleError(f"an unsettled typed run did not quit cleanly (rc={proc.returncode})")
         raise Unsettled(f"typed, the keys {payload['keys']!r} end inside a command that waits for a key")
     if proc.returncode != 0 or not got:
         raise OracleError(
@@ -534,7 +589,11 @@ _ISSUE_FILE = re.compile(r"i([1-9][0-9]*)\.jsonl")
 # `>` that skips a short line). A fixture with `"feed": "typed"` has its keys typed one per event-loop turn
 # instead (`nvim_input`, see the probe), which is what a user's keys are. An artifact is fixed here, in the feed,
 # never listed in known-divergences.txt: that list holds ruse's divergences only. `feed_problems` enforces both
-# ways round, in --generate and --selftest.
+# ways round, in --generate and --selftest. A typed run is read once every key is taken and nvim is idle; a
+# last key that starts a longer mapping runs it after 'timeoutlen'. Keys that leave nvim waiting longer than
+# 'timeoutlen' plus 1 s (a command that wants one more key) end UNSETTLED (`Unsettled`): nothing is read, and
+# on a machine too loaded to keep that margin a run can be judged unsettled wrongly, which fails loudly
+# (`--generate`) or skips the check (a listed fixture), never records a wrong answer.
 FEEDS = ("typed",)
 KNOWN_DIVERGENCES = REPO_ROOT / "tests" / "parity" / "vim" / "known-divergences.txt"
 # The modes the comparator compares as they are (tests/parity_compare.rs `ruse_mode`). In any other (Insert,
@@ -638,10 +697,11 @@ def feed_problems(specs: list[dict], expects: dict[str, dict], listed: set[str],
     """Where an oracle artifact and a ruse divergence are mixed up (#1622), one string each. `expects` is each
     fixture's recorded `expect` (under its own feed); `run(spec, typed)` captures it under the other feed.
 
-    - A fixture known-divergences.txt lists, fed in one batch, whose typed run ends settled with another answer,
-      or ends in Insert or with an operator armed with another text: the listed difference is the batch
-      feed's, an artifact; type its keys (`"feed": "typed"`) instead. One whose typed keys end inside a
-      command still waiting for a key (`Unsettled`) has no typed answer to compare, and is skipped.
+    - A fixture known-divergences.txt lists, fed in one batch, whose typed run ends settled with another answer:
+      the listed difference is the batch feed's, an artifact; type its keys (`"feed": "typed"`) instead. One
+      whose typed run ends unsettled (Insert, an armed operator, or a command still waiting for a key,
+      `Unsettled`) is skipped: its end differs by the batch feed's contract, and such a fixture could not be
+      typed anyway (below).
     - A typed fixture whose batch run gives the same answer: there is no artifact to remove; drop `feed`.
     - A typed fixture whose keys end unsettled (Insert, an armed operator): the comparator reads that end as
       the batch feed leaves it, so the typed answer cannot be compared."""
@@ -664,10 +724,10 @@ def feed_problems(specs: list[dict], expects: dict[str, dict], listed: set[str],
             except Unsettled:
                 continue  # typed, a command still waits for a key: there is no typed answer to compare
             # Typed keys that end in Insert or with an operator armed differ from the batch run's end by
-            # contract (the batch feed ends Insert and drops the operator), but neither changes the text.
-            compared = other if other["mode"] in SETTLED_MODES else {"text": other.get("text")}
-            if any(mine.get(k) != v for k, v in compared.items()):
-                diff = sorted(k for k in compared if mine.get(k) != compared[k])
+            # contract: the batch feed ends Insert, which can change the text too (a count repeats the
+            # insert, an abbreviation expands, autoindent goes), and drops the operator. Not compared.
+            if other["mode"] in SETTLED_MODES and other != mine:
+                diff = sorted(k for k in set(mine) | set(other) if mine.get(k) != other.get(k))
                 problems.append(f"`{name}` is a known divergence, but typed key by key nvim answers otherwise "
                                 f"({', '.join(diff)}): the listed answer is an oracle artifact of the batch "
                                 f"feed. Give the fixture `\"feed\": \"typed\"`, regenerate, and re-check "
@@ -953,8 +1013,28 @@ def selftest() -> int:
         _fail(f"typed feed: '. after a typed Insert run is on its last char [1, 3] — got {typed['marks']}")
         failures += 1
 
-    # Typed keys that end inside a command still waiting for a key are reported as such at once, and a
-    # probe that fails before it types (a `setup` error) quits: neither waits out the timeout.
+    # A command that runs the event loop itself (`:sleep`, `wait()`) does not let the probe type or observe
+    # before the keys after it are taken; a last key that starts a longer mapping runs its mapping after
+    # 'timeoutlen', as for a user who stops typing.
+    for label, lines, keys, setup, want in [
+        (":sleep, then x", ["abc"], ":sleep 100m<CR>x", "", ["bc"]),
+        (":sleep, then xx", ["abc"], ":sleep 100m<CR>xx", "", ["c"]),
+        ("wait(), then x", ["abc"], ":call wait(50, 0)<CR>x", "", ["bc"]),
+        ("x after :sleep in the last command", ["abc"], ":sleep 100m | normal x<CR>", "", ["bc"]),
+        # Typed during the :sleep, `xy` would be typeahead, taken as one Insert run: '. on its first char.
+        ("an Insert run after :sleep", ["abc"], ":sleep 100m<CR>ixy<Esc>:call setline(2, string(getpos(\"'.\")))<CR>",
+         "", ["xyabc", "[0, 1, 2, 0]"]),
+        ("a last key that starts a longer mapping", ["a", "b"], "x", "nnoremap x dd | nnoremap xy yy", ["b"]),
+    ]:
+        try:
+            got = run_neovim(lines, keys, setup, typed=True)["text"]
+        except OracleError as exc:
+            got = exc
+        if got != want:
+            _fail(f"typed feed: {label} — want {want}, got {got}")
+            failures += 1
+    # Typed keys that end inside a command still waiting for a key are reported as such, and a probe that
+    # fails before it types (a `setup` error) quits: neither waits out the timeout.
     for label, keys, setup, want in [
         ("`f` with no char", "lf", "", Unsettled),
         ("a register name with no command", 'l"', "", Unsettled),

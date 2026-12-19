@@ -79,8 +79,9 @@ class OracleFixturesTest(unittest.TestCase):
             "listed_mark_artifact": (None, settled, other_mark, True),
             "listed_mode_artifact": (None, settled, other_mode, True),
             "listed_real": (None, settled, settled, False),
-            "listed_ends_in_insert": (None, settled, insert_same_text, False),  # the end-of-keys contract
-            "listed_insert_other_text": (None, settled, insert_other_text, True),
+            # The end-of-keys contract: ending Insert can change the text too (`3ix`, an abbreviation).
+            "listed_ends_in_insert": (None, settled, insert_same_text, False),
+            "listed_insert_other_text": (None, settled, insert_other_text, False),
             "listed_unsettled": (None, settled, oracle.Unsettled("waits"), False),
             "unlisted_artifact": (None, settled, other_mark, False),  # not listed: the comparator decides
             "typed_artifact": ("typed", settled, other_mark, False),
