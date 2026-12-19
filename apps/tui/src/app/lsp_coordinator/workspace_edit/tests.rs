@@ -180,9 +180,11 @@ fn a_buffer_that_may_not_change_declines_the_edit_wherever_it_is() {
     assert_eq!(r.texts(), ["Aa\n", "Bb\n"]);
 }
 
-/// D-093: a `'readonly'` buffer does not decline the edit: it is applied, and W10 is given for it as nvim
-/// gives it (probed, v0.13.0): once per buffer the edit changes that was unmodified and had not warned,
-/// whether it is focused or not, and for a file the edit opens under `ruse -R`; not again while modified.
+/// D-093: a `'readonly'` buffer does not decline the edit: it is applied, and W10 is given once per buffer
+/// the edit changes that was unmodified and had not warned, focused or not, and for a file the edit opens
+/// under `ruse -R`; not again while modified (nvim v0.13.0, probed, while its current buffer is unmodified).
+/// Judged by the edited buffer: b.rs warns though entry 0 modified the focused a.rs first, where nvim's
+/// `curbufIsChanged()` gives none (a recorded deviation, D-093).
 #[test]
 fn a_readonly_buffer_takes_the_edit_and_warns_once() {
     let mut r = Rig::new("lsp-2418-readonly", "a\n", &[("b.rs", "b\n")]);
@@ -292,6 +294,54 @@ fn a_key_whose_edit_warned_does_not_warn_again() {
     let before = status.serial();
     ro.warn(watched, &r.ws, &mut status);
     assert_eq!(status.serial(), before, "no second W10");
+}
+
+/// A third entry for one file is checked against the text the first two leave, not the first alone: the
+/// scratch copy takes each entry it checks, so the check sees what the apply will (review, #2418).
+#[test]
+fn a_third_entry_for_a_file_is_checked_against_the_text_the_second_leaves() {
+    let mut r = Rig::new("lsp-2418-third", "aa", &[]);
+    let edit = vec![
+        r.entry("a.rs", &[((0, 0), (0, 0), String::new())]),
+        r.entry("a.rs", &[insert("a")]),
+        r.entry("a.rs", &[((0, 0), (0, 3), String::new())]),
+    ];
+    let done = r.apply(edit, &mut ReadOnly::default());
+    assert_eq!(
+        done,
+        Ok(Applied {
+            files: 1,
+            edits: 3,
+            warned: 0,
+            aborted: None
+        })
+    );
+    assert_eq!(
+        r.texts(),
+        [""],
+        "the third deletes the three characters the second leaves"
+    );
+}
+
+/// An entry with no edits changes nothing and is not checked: an edit with one beside a valid entry applies
+/// (`applied: true`), as nvim takes it.
+#[test]
+fn an_entry_with_no_edits_does_not_decline_the_edit() {
+    let mut r = Rig::new("lsp-2418-empty-entry", "a\n", &[]);
+    let outside = lsp::path_to_uri(Path::new("/nonexistent-ruse-2418/o.rs"));
+    let edit = vec![
+        (
+            EditTarget {
+                uri: outside,
+                version: None,
+            },
+            Vec::new(),
+        ),
+        r.entry("a.rs", &[insert("A")]),
+    ];
+    let done = r.apply(edit, &mut ReadOnly::default());
+    assert_eq!(server_edit_reply(Ok(&done)), json!({"applied": true}));
+    assert_eq!(r.texts(), ["Aa\n"]);
 }
 
 /// B3: a server `workspace/applyEdit` with one malformed `TextEdit` in an entry is declined whole: the
@@ -456,4 +506,89 @@ fn a_code_action_whose_edit_is_declined_runs_no_command() {
     );
     assert_eq!(r.texts(), ["a\n"]);
     assert!(r.c.pending.is_empty() && r.c.tasks().running().count() == 0);
+}
+
+/// The check phase is exact (the review's probe, #2418). For random multi-entry edits over two
+/// files (the focused one and an opened one), in both caret gravities, with multibyte, astral, CR and
+/// empty texts: a checked edit never aborts in the apply, a declined one changes nothing, and the outcome
+/// equals a per-entry apply that maps each entry's UTF-16 positions against the live text at that moment.
+mod check_is_exact {
+    use super::*;
+    use proptest::prelude::*;
+    use ruse_core::{CaretGravity, TransactionOrigin};
+
+    fn chunk() -> impl Strategy<Value = String> {
+        proptest::collection::vec(
+            prop_oneof![Just("a"), Just("é"), Just("\n"), Just("\r"), Just("😀")],
+            0..6,
+        )
+        .prop_map(|v| v.concat())
+    }
+
+    fn ledit() -> impl Strategy<Value = LspTextEdit> {
+        (0u32..3, 0u32..5, 0u32..3, 0u32..5, chunk())
+            .prop_map(|(sl, sc, el, ec, t)| ((sl, sc), (el, ec), t))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
+        #[test]
+        fn a_checked_edit_applies_as_entries_applied_in_turn(
+            a_text in chunk(),
+            b_text in chunk(),
+            emacs in any::<bool>(),
+            entries in proptest::collection::vec(
+                (any::<bool>(), proptest::collection::vec(ledit(), 0..3)), 1..4),
+        ) {
+            let mut r = Rig::new("lsp-2418-exact", &a_text, &[("b.rs", &b_text)]);
+            if emacs {
+                r.ws.set_caret_gravity(CaretGravity::BetweenChar);
+            }
+            let b = r.open("b.rs");
+            let a = r.a;
+            // The reference: the same buffers, each entry applied against the live text.
+            let mut refw = Workspace::new(r.ws.document(a).unwrap().bytes());
+            if emacs {
+                refw.set_caret_gravity(CaretGravity::BetweenChar);
+            }
+            let ra = refw.focused_buffer();
+            let rb = refw.add_buffer(r.ws.document(b).unwrap().bytes().to_vec(), Some("b.rs".into()));
+            let before = r.texts();
+            let mut ref_ok = true;
+            for (on_a, edits) in &entries {
+                if edits.is_empty() {
+                    continue;
+                }
+                refw.focus_buffer(if *on_a { ra } else { rb });
+                let snap = refw.focused().doc.snapshot();
+                let be = super::super::to_byte_edits(&snap, edits.clone());
+                refw.focused_doc_mut().sync_undo();
+                if !refw.apply_edits(&be, TransactionOrigin::Lsp) {
+                    ref_ok = false;
+                    break;
+                }
+            }
+            let edit: Vec<_> = entries
+                .iter()
+                .map(|(on_a, e)| r.entry(if *on_a { "a.rs" } else { "b.rs" }, e))
+                .collect();
+            let done = r.apply(edit, &mut ReadOnly::default());
+            match &done {
+                Ok(applied) => {
+                    prop_assert!(applied.aborted.is_none(), "aborted after the check: {done:?}");
+                    prop_assert!(ref_ok, "checked, but a per-entry apply refuses");
+                    let want = vec![
+                        String::from_utf8_lossy(refw.document(ra).unwrap().bytes()).into_owned(),
+                        String::from_utf8_lossy(refw.document(rb).unwrap().bytes()).into_owned(),
+                    ];
+                    prop_assert_eq!(r.texts(), want);
+                }
+                Err(refusal) => {
+                    prop_assert_eq!(r.texts(), before, "declined, yet changed");
+                    prop_assert_eq!(refusal.cause, Cause::Refused);
+                    prop_assert!(!ref_ok, "declined, yet a per-entry apply takes it: {refusal:?}");
+                }
+            }
+        }
+    }
 }
