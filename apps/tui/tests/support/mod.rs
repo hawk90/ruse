@@ -11,6 +11,9 @@
 #![cfg(unix)]
 #![allow(dead_code)] // Each test binary uses a subset.
 
+pub mod hygiene;
+pub use hygiene::TestDir;
+
 use std::ffi::CString;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -18,7 +21,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::io::FromRawFd;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -132,19 +135,15 @@ fn screen_text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A unique scratch directory, removed on drop.
-pub struct Scratch(pub PathBuf);
+/// A PTY test's scratch directory: a [`TestDir`] (fresh, short, removed on drop) with a `home` in it for the
+/// child's config and state. `.0` is its path.
+pub struct Scratch(pub PathBuf, TestDir);
 
 impl Scratch {
     pub fn new() -> Self {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "ruse-pty-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(dir.join("home")).expect("create scratch dir");
-        Scratch(dir)
+        let dir = TestDir::new("pty");
+        std::fs::create_dir(dir.join("home")).expect("create scratch home");
+        Scratch(dir.to_path_buf(), dir)
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -276,12 +275,6 @@ pub fn wait_until(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {
             return false;
         }
         std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

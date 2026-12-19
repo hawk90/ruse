@@ -495,30 +495,6 @@ fn ctrl_c_once_ready() -> bool {
     ready || hung
 }
 
-/// A scratch directory for one test's markers and pidfiles, removed on drop.
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("ruse-shell-{tag}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("the scratch directory");
-        Self(dir)
-    }
-
-    fn path(&self, name: &str) -> std::path::PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Run `f` with [`ctrl_c_once_ready`], waiting for `markers`, as this thread's interrupt hook. Returns what
 /// `f` returned and how long after the interrupt it did; panics when the markers never appeared.
 fn interrupt_when<T>(markers: &[&std::path::Path], f: impl FnOnce() -> T) -> (T, Duration) {
@@ -598,7 +574,7 @@ fn returned_before_the_kill(shell: libc::pid_t, since: Instant, returned: Instan
 /// group is killed, a background job included, and `:!` gets `Interrupted`, not the output.
 #[test]
 fn an_interrupt_kills_the_running_command_and_its_group() {
-    let dir = Scratch::new("855");
+    let dir = crate::TestDir::new("shell-855");
     let (pidfile, ready) = (dir.path("pid"), dir.path("ready"));
     let cmd = format!(
         "{NAP} & echo $! > '{}'; : > '{}'; wait",
@@ -618,7 +594,7 @@ fn an_interrupt_kills_the_running_command_and_its_group() {
 /// exit within the grace, before any SIGKILL; nvim's `proc_stop` does the same.
 #[test]
 fn an_interrupt_lets_the_command_clean_up_on_sigterm() {
-    let dir = Scratch::new("1748");
+    let dir = crate::TestDir::new("shell-1748");
     let (cleaned, shell, ready) = (dir.path("cleaned"), dir.path("shell"), dir.path("ready"));
     // The grace is the product's 2 s, so the trap must run within it even under load: it forks nothing
     // (a builtin redirect, not `rm`), and the shell waits in `wait`, which a trapped signal ends at once,
@@ -644,7 +620,7 @@ fn an_interrupt_lets_the_command_clean_up_on_sigterm() {
 /// #1748: a command that ignores SIGTERM is still ended: SIGKILL follows once the grace runs out.
 #[test]
 fn an_interrupt_kills_a_command_that_ignores_sigterm() {
-    let dir = Scratch::new("1748k");
+    let dir = crate::TestDir::new("shell-1748k");
     let (shell, ready) = (dir.path("shell"), dir.path("ready"));
     let cmd = format!(
         "echo $$ > '{}'; trap '' TERM; : > '{}'; {NAP}",
@@ -674,7 +650,7 @@ fn an_interrupt_kills_a_command_that_ignores_sigterm() {
 /// out. nvim leaves such a process running; ruse does not.
 #[test]
 fn an_interrupt_kills_a_grandchild_that_ignores_sigterm() {
-    let dir = Scratch::new("1787");
+    let dir = crate::TestDir::new("shell-1787");
     let (shell, trapped, pidfile, ready) = (
         dir.path("shell"),
         dir.path("trapped"),
@@ -713,7 +689,7 @@ fn an_interrupt_kills_a_grandchild_that_ignores_sigterm() {
 /// #855: the wait after the command closed its output is interruptible too.
 #[test]
 fn an_interrupt_ends_a_command_that_closed_its_output() {
-    let dir = Scratch::new("855c");
+    let dir = crate::TestDir::new("shell-855c");
     let (shell, ready) = (dir.path("shell"), dir.path("ready"));
     let cmd = format!(
         "echo $$ > '{}'; exec >&- 2>&-; {NAP} & : > '{}'; wait",
@@ -765,7 +741,7 @@ fn interrupted_taken<T>(markers: &[&std::path::Path], f: impl FnOnce() -> T) -> 
 /// (`an_interrupted_filter_keeps_nothing_written_after_the_stop`).
 #[test]
 fn an_interrupted_filter_keeps_its_partial_output() {
-    let dir = Scratch::new("1747f");
+    let dir = crate::TestDir::new("shell-1747f");
     for sh in [SH.clone(), temp_sh(">%s 2>&1")] {
         // The marker comes after the output, so the interrupt cannot land before it is written.
         let ready = dir.path(&format!("ready-{}", sh.temp));
@@ -801,7 +777,7 @@ fn await_file(file: &std::path::Path) {
 /// taken from the pipe by the interrupt itself, not handed over by the reader within some window.
 #[test]
 fn an_interrupted_filter_keeps_output_its_reader_never_got_to() {
-    let dir = Scratch::new("2507s");
+    let dir = crate::TestDir::new("shell-2507s");
     let ready = dir.path("ready");
     let cmd = format!(
         "printf 'a\\nb\\n'; {NAP} & : > '{}'; wait; echo c",
@@ -826,7 +802,7 @@ fn an_interrupted_filter_keeps_output_its_reader_never_got_to() {
 /// channel when the interrupt takes the output.
 #[test]
 fn an_interrupted_filter_keeps_output_its_reader_handed_over() {
-    let dir = Scratch::new("2507h");
+    let dir = crate::TestDir::new("shell-2507h");
     let ready = dir.path("ready");
     let cmd = format!(
         "printf 'a\\nb\\n'; {NAP} & : > '{}'; wait; echo c",
@@ -879,7 +855,7 @@ static LONG_STOP: &crate::reap::Escalation = &[
 /// it does not check is how such a drain would treat output written later, without the seam.
 #[test]
 fn an_interrupted_filter_keeps_nothing_written_after_the_stop() {
-    let dir = Scratch::new("2507l");
+    let dir = crate::TestDir::new("shell-2507l");
     let (trapped, ready, go, wrote) = (
         dir.path("trapped"),
         dir.path("ready"),
@@ -916,7 +892,7 @@ fn an_interrupted_filter_keeps_nothing_written_after_the_stop() {
 /// for neither that member nor the pipe's EOF. Judged by the order of the recorded events, not a clock.
 #[test]
 fn an_interrupted_filter_does_not_wait_for_a_member_that_ignores_sigterm() {
-    let dir = Scratch::new("2507w");
+    let dir = crate::TestDir::new("shell-2507w");
     let (shell, trapped, pidfile, ready) = (
         dir.path("shell"),
         dir.path("trapped"),
@@ -952,7 +928,7 @@ fn an_interrupted_filter_does_not_wait_for_a_member_that_ignores_sigterm() {
 /// and, as `do_filter` resets `got_int` right after the shell, the interrupt is not left raised.
 #[test]
 fn an_interrupted_filter_with_no_output_file_still_takes_the_interrupt() {
-    let dir = Scratch::new("2201");
+    let dir = crate::TestDir::new("shell-2201");
     // This `'shellredir'` makes the output file only once the command is done, so never here.
     let sh = temp_sh("; : >%s");
     let ready = dir.path("ready-filter");
@@ -969,7 +945,7 @@ fn an_interrupted_filter_with_no_output_file_still_takes_the_interrupt() {
 /// #1747: an interrupted `:r !` read keeps its partial output too (nvim's `do_filter` with no input).
 #[test]
 fn an_interrupted_read_keeps_its_partial_output() {
-    let dir = Scratch::new("1747r");
+    let dir = crate::TestDir::new("shell-1747r");
     for sh in [SH.clone(), temp_sh(">%s 2>&1")] {
         let ready = dir.path(&format!("ready-{}", sh.temp));
         let cmd = format!("echo a; {NAP} & : > '{}'; wait", ready.display());
@@ -983,7 +959,7 @@ fn an_interrupted_read_keeps_its_partial_output() {
 /// #1747: `:w !` still reports the interrupt as an error and leaves it raised for the caller.
 #[test]
 fn an_interrupted_write_pipe_is_an_error() {
-    let dir = Scratch::new("1747w");
+    let dir = crate::TestDir::new("shell-1747w");
     for sh in [SH.clone(), temp_sh(">%s 2>&1")] {
         let ready = dir.path(&format!("ready-{}", sh.temp));
         let cmd = format!("echo a; {NAP} & : > '{}'; wait", ready.display());

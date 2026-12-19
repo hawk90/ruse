@@ -890,8 +890,11 @@ mod tests {
     /// #1748: a child that traps SIGTERM gets to clean up and exit within the grace; it is not SIGKILLed.
     #[test]
     fn a_child_that_traps_sigterm_cleans_up_and_exits_in_the_grace() {
-        let (_child, pid) =
-            spawn_ready("trap 'exit 7' TERM; echo READY; while :; do sleep 0.05; done");
+        // #2311: it loops only while the test runs, so a killed run does not leave it behind.
+        let (_child, pid) = spawn_ready(&format!(
+            "trap 'exit 7' TERM; echo READY; {}",
+            crate::UNTIL_ORPHANED
+        ));
         let status = end(pid, PATIENT).expect("reaped");
         assert_eq!(
             status.code(),

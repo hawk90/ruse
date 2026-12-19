@@ -10,20 +10,20 @@
     reason = "INV-CHILD: the test runs the `ruse` binary under test as its own child"
 )]
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestFile"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestFile;
 use proptest::prelude::*;
 use ruse_core::Trace;
 use ruse_tui::headless::{Headless, Profile};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 
-/// A unique scratch path per call (parallel-test safe).
-fn scratch(name: &str) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    std::env::temp_dir().join(format!(
-        "ruse-trace-ex-{}-{}-{name}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ))
+/// `name`, not yet created, alone in a fresh scratch directory that goes with it.
+fn scratch(name: &str) -> TestFile {
+    TestFile::unwritten("trace-ex", name)
 }
 
 /// Run `keys` on `text`, save the trace with `:trace save`, and return the session and the saved trace.

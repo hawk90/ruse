@@ -2,15 +2,20 @@
 //! every file buffer after every Ex command, on `:checktime`, on FocusGained and on the idle timer. One
 //! iteration checks N unchanged files ruse has read, as that loop does: the common path.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this bench uses only its TestDir"
+)]
+#[path = "../tests/support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestDir;
 use std::path::PathBuf;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use ruse_tui::persist::disk::{self, State};
 
-fn setup(n: usize) -> (PathBuf, Vec<PathBuf>) {
-    let dir = std::env::temp_dir().join(format!("ruse-bench-disk-{n}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn setup(n: usize) -> (TestDir, Vec<PathBuf>) {
+    let dir = TestDir::new(&format!("bench-disk-{n}"));
     let files = (0..n)
         .map(|i| {
             let f = dir.join(format!("f{i}.txt"));
@@ -35,7 +40,7 @@ fn bench_disk_check(c: &mut Criterion) {
                 }
             })
         });
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(dir);
     }
     g.finish();
 }

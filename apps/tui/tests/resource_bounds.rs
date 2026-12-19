@@ -11,6 +11,13 @@
 //! does not inflate the way it inflates wall time. A far looser wall-clock deadline stays only as a guard
 //! against a command that blocks without computing.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestDir"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestDir;
 use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
@@ -300,8 +307,7 @@ fn an_interrupt_stops_a_ranged_normal() {
 #[cfg(unix)]
 #[test]
 fn an_interrupted_filter_keeps_its_empty_output_and_undoes_in_one_step() {
-    let dir = std::env::temp_dir().join(format!("ruse-2116-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("marker dir");
+    let dir = TestDir::new("2116");
     for opt in ["noshelltemp", "shelltemp"] {
         let marker = dir.join(opt);
         let _ = std::fs::remove_file(&marker);
@@ -327,7 +333,6 @@ fn an_interrupted_filter_keeps_its_empty_output_and_undoes_in_one_step() {
         h.keys("u");
         assert_eq!(h.text(), "one\ntwo\nthree\nfour\n", "{opt}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(unix)]

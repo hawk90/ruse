@@ -14,21 +14,19 @@
     reason = "INV-CHILD: the test runs the `ruse` binary under test as its own child"
 )]
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestFile"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestFile;
 use ruse_core::{Command, Trace};
-use std::path::PathBuf;
 use std::process::Command as Proc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
-/// A unique scratch path per call (parallel-test safe): pid + a process-local counter.
-fn scratch(name: &str) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let mut d = std::env::temp_dir();
-    d.push(format!(
-        "ruse-systest-{}-{}-{name}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    d
+/// `name`, not yet created, alone in a fresh scratch directory that goes with it.
+fn scratch(name: &str) -> TestFile {
+    TestFile::unwritten("systest", name)
 }
 
 /// The compiled binary under test (Cargo exports its path to integration tests).
@@ -36,11 +34,9 @@ fn ruse() -> Proc {
     Proc::new(env!("CARGO_BIN_EXE_ruse"))
 }
 
-/// Write `bytes` to a fresh scratch file and return its path.
-fn file_with(name: &str, bytes: &[u8]) -> PathBuf {
-    let p = scratch(name);
-    std::fs::write(&p, bytes).expect("write scratch file");
-    p
+/// `name` holding `bytes`, alone in a fresh scratch directory that goes with it.
+fn file_with(name: &str, bytes: &[u8]) -> TestFile {
+    TestFile::new("systest", name, bytes)
 }
 
 #[test]

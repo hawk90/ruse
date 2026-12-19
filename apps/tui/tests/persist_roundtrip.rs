@@ -4,21 +4,20 @@
 //! The narrative is the acceptance list: open a CRLF file, edit, crash with unsaved work, reopen and
 //! recover, then save durably and confirm the journal is cleared and the line-endings preserved.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestFile"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestFile;
 use ruse_tui::persist::encoding::{Eol, FileFormat};
 use ruse_tui::persist::{atomic, journal, Recovery};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::path::Path;
 
-fn scratch(name: &str) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let mut d = std::env::temp_dir();
-    d.push(format!(
-        "ruse-persist-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&d).unwrap();
-    d.join(name)
+/// `name`, not yet created, alone in a fresh scratch directory that goes with it.
+fn scratch(name: &str) -> TestFile {
+    TestFile::unwritten("persist", name)
 }
 
 #[test]

@@ -3,8 +3,14 @@
 //! garbage and never an error; and the crash path's next write cuts the torn tail before appending, so the
 //! journal replays again. Runs over a real file system, in a state home of its own.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestDir"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestDir;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use ruse_core::{BytePos, Document, DocumentId, Edit, EditList, Transaction, TransactionOrigin};
@@ -13,16 +19,9 @@ use ruse_tui::persist::journal::{self, Journals, Writer};
 use ruse_tui::persist::rj01;
 use ruse_tui::persist::Recovery;
 
-fn scratch() -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!(
-        "ruse-journal-torn-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+/// A fresh scratch directory, removed when it drops.
+fn scratch() -> TestDir {
+    TestDir::new("journal-torn")
 }
 
 fn insert(d: &mut Document, at: usize, s: &str) {

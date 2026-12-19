@@ -3,22 +3,20 @@
 //! expectations are nvim v0.12.6's (`nvim --clean --headless`, `:set shm=`, the written bytes read back),
 //! probed for #1673, except where RFC-0025 records a divergence (named at each test).
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestFile"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestFile;
+use std::path::Path;
 
 use ruse_tui::headless::{Headless, Profile};
 
-fn scratch(name: &str, bytes: &[u8]) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!(
-        "ruse-fenc-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&d).unwrap();
-    let f = std::path::absolute(d.join(name)).unwrap();
-    std::fs::write(&f, bytes).unwrap();
-    f
+/// `name` holding `bytes`, alone in a fresh scratch directory that goes with it.
+fn scratch(name: &str, bytes: &[u8]) -> TestFile {
+    TestFile::new("fenc", name, bytes)
 }
 
 /// A session visiting `f`, with `'shortmess'` `-=F` so `:e` gives its file message (nvim's default `F`

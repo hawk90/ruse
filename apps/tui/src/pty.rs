@@ -1216,8 +1216,8 @@ mod tests {
     #[test]
     fn a_flood_fills_the_bounded_channel_and_then_blocks() {
         let flood = 2 * CHANNEL_CHUNKS * READ_CHUNK;
-        let marker = std::env::temp_dir().join(format!("ruse-2094-{}", std::process::id()));
-        let _ = std::fs::remove_file(&marker);
+        let dir = crate::TestDir::new("2094");
+        let marker = dir.path("done");
         let script = format!("yes | head -c {flood}; touch '{}'", marker.display());
         let Ok((pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", &script], 24, 80) else {
             return; // no PTY available (sandbox)
@@ -1243,7 +1243,6 @@ mod tests {
             fulls[0]
         );
         let finished = marker.exists();
-        let _ = std::fs::remove_file(&marker);
         assert!(
             !finished,
             "the child wrote all {flood} bytes with nobody draining: the reader read past the bound"
@@ -1315,11 +1314,14 @@ mod tests {
     /// #771: a child that ignores SIGHUP no longer hangs `Drop` in a blocking `waitpid`: it is ended after
     /// the grace period (SIGTERM since #1788) and reaped.
     ///
-    /// The bound on `Drop` is a hang guard, and the child sleeps past it, so a `Drop` that waited for the
-    /// child could not return in time by the child's own exit (#2297).
+    /// The bound on `Drop` is a hang guard, and the child waits past it (as long as the test runs, #2311), so
+    /// a `Drop` that waited for the child could not return in time by the child's own exit (#2297).
     #[test]
     fn drop_kills_a_child_that_ignores_sighup() {
-        let Some(t) = drop_after_ready("trap '' HUP; echo READY; sleep 300") else {
+        let Some(t) = drop_after_ready(&format!(
+            "trap '' HUP; echo READY; {}",
+            crate::UNTIL_ORPHANED
+        )) else {
             return; // no PTY available (sandbox)
         };
         assert!(t.took < HANG_GUARD, "Drop took {:?}", t.took);
@@ -1373,11 +1375,8 @@ mod tests {
         ];
         // An inherited ignored SIGCHLD would make Linux reap the child by itself (#1905).
         crate::signals::reset_child_reaping();
-        let Ok((pty, rx)) = UnixPty::spawn_detached(
-            &["/bin/sh", "-c", "trap '' HUP; echo READY; sleep 300"],
-            24,
-            80,
-        ) else {
+        let script = format!("trap '' HUP; echo READY; {}", crate::UNTIL_ORPHANED);
+        let Ok((pty, rx)) = UnixPty::spawn_detached(&["/bin/sh", "-c", &script], 24, 80) else {
             return; // no PTY available (sandbox)
         };
         assert!(wait_for(&rx, "READY", HANG_GUARD), "child never got ready");
@@ -1432,17 +1431,18 @@ mod tests {
         assert_eq!(HANGUP[2].signal, libc::SIGKILL);
         assert_eq!(HANGUP[0].grace, Duration::from_secs(2), "KILL_TIMEOUT_MS");
         assert_eq!(HANGUP[1].grace, Duration::from_secs(2), "KILL_TIMEOUT_MS");
-        let marker = std::env::temp_dir().join(format!("ruse-1788-{}", std::process::id()));
-        let _ = std::fs::remove_file(&marker);
+        let dir = crate::TestDir::new("1788");
+        let marker = dir.path("cleaned");
+        // #2311: the child waits only while the test runs, so a killed run does not leave it behind.
         let script = format!(
-            "trap '' HUP; trap 'echo cleaned > {}; exit 0' TERM; echo READY; while :; do sleep 0.05; done",
-            marker.display()
+            "trap '' HUP; trap 'echo cleaned > {}; exit 0' TERM; echo READY; {}",
+            marker.display(),
+            crate::UNTIL_ORPHANED
         );
         let Some(t) = drop_after_ready(&script) else {
             return; // no PTY available (sandbox)
         };
         let cleaned = std::fs::read_to_string(&marker).unwrap_or_default();
-        let _ = std::fs::remove_file(&marker);
         let gone = t.gone(&format!(" (TERM handler marker: {:?})", cleaned.trim()));
         assert_eq!(cleaned.trim(), "cleaned", "the TERM handler never ran");
         assert!(
@@ -1462,15 +1462,16 @@ mod tests {
     /// shell dies, so the master never reaches EOF (on Linux a read only fails once every slave fd is
     /// closed). The reader is woken by `Drop` instead, so the join cannot hang.
     ///
-    /// The job sleeps past the hang guard that bounds `Drop`, so a join that waited for the job's EOF could
-    /// not end in time by the job's own exit (#2297). The job is in its own group, out of the hangup's
-    /// reach, so the test kills it by the pid it wrote.
+    /// The job waits past the hang guard that bounds `Drop` (as long as the test runs, #2311), so a join
+    /// that waited for the job's EOF could not end in time by the job's own exit (#2297). The job is in its
+    /// own group, out of the hangup's reach, so the test kills it by the pid it wrote.
     #[test]
     fn drop_returns_while_a_background_job_holds_the_slave() {
-        let pidfile = std::env::temp_dir().join(format!("ruse-771-{}", std::process::id()));
-        let _ = std::fs::remove_file(&pidfile);
+        let dir = crate::TestDir::new("771");
+        let pidfile = dir.path("job");
         let script = format!(
-            "set -m; (trap '' HUP; exec sleep 300) & echo $! > '{}'; trap '' HUP; echo READY; wait",
+            "set -m; (trap '' HUP; {}) & echo $! > '{}'; trap '' HUP; echo READY; wait",
+            crate::UNTIL_ORPHANED,
             pidfile.display()
         );
         let Some(t) = drop_after_ready(&script) else {
@@ -1479,7 +1480,6 @@ mod tests {
         let job: Option<libc::pid_t> = std::fs::read_to_string(&pidfile)
             .ok()
             .and_then(|p| p.trim().parse().ok());
-        let _ = std::fs::remove_file(&pidfile);
         if let Some(job) = job {
             // SAFETY: `job` is the test's own grandchild, leading its own group; do not leak it.
             unsafe { libc::kill(-job, libc::SIGKILL) };

@@ -6,6 +6,13 @@
 //! insert-session undo grouping, blockwise-insert replication, and multi-window buffer sharing — each as
 //! a readable regression guard.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestFile"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestFile;
 use ruse_tui::headless::Headless;
 
 /// Feed a Vim-notation keystroke script (`<Esc>`, `<CR>`, `<BS>`, `<C-x>`, …) through the session's real
@@ -98,8 +105,7 @@ fn ex_zero_put_inserts_at_the_top() {
 fn ex_read_file_inserts_below_addressed_line() {
     // Write a real temp file and read it in with `:2r {path}` — the whole parse→dispatch→core path, driven
     // from keystrokes exactly as a user types it. The cursor lands on the first inserted line (nvim quirk).
-    let path = std::env::temp_dir().join(format!("ruse_read_it_{}.txt", std::process::id()));
-    std::fs::write(&path, b"X1\nX2\n").expect("write temp file");
+    let path = TestFile::new("read-it", "r.txt", b"X1\nX2\n");
 
     let mut h = session("alpha\nbeta\ngamma\n");
     feed_str(&mut h, &format!(":2r {}<CR>", path.display()));
@@ -110,14 +116,11 @@ fn ex_read_file_inserts_below_addressed_line() {
     );
     // Cursor on the first inserted line (X1 = line index 2, byte offset 11).
     assert_eq!(h.cursor(), 11, "cursor on the first inserted line");
-
-    std::fs::remove_file(&path).ok();
 }
 
 #[test]
 fn ex_zero_read_inserts_at_the_top() {
-    let path = std::env::temp_dir().join(format!("ruse_read0_it_{}.txt", std::process::id()));
-    std::fs::write(&path, b"top1\ntop2\n").expect("write temp file");
+    let path = TestFile::new("read0-it", "r.txt", b"top1\ntop2\n");
 
     let mut h = session("alpha\nbeta\n");
     feed_str(&mut h, &format!(":0r {}<CR>", path.display()));
@@ -126,8 +129,6 @@ fn ex_zero_read_inserts_at_the_top() {
         "top1\ntop2\nalpha\nbeta\n",
         ":0r lands the file at the very top"
     );
-
-    std::fs::remove_file(&path).ok();
 }
 
 #[test]
@@ -1370,15 +1371,11 @@ fn special_colon_and_percent_registers_resolve_and_empty_when_unnamed() {
     assert_eq!(buf(&h), "xnoh\n", "<C-r>: inserts the last Ex line");
 
     // `"%p` pastes the file name after the caret.
-    let dir = std::env::temp_dir().join(format!("ruse-scenarios-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("percent.txt");
-    std::fs::write(&file, "x\n").unwrap();
+    let file = TestFile::new("scenarios", "percent.txt", "x\n");
     let name = file.display().to_string();
     let mut h = session("");
     feed_str(&mut h, &format!(":e {name}<CR>\"%p"));
     assert_eq!(buf(&h), format!("x{name}\n"), "\"%p pastes the file name");
-    std::fs::remove_dir_all(&dir).unwrap();
 
     // Unnamed buffer: "% is empty, so "%p is a no-op.
     let mut h = session("x\n");

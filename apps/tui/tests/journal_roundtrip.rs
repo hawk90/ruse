@@ -3,8 +3,14 @@
 //! schema version, and each Edit record's stored inverse takes the text back, record by record, to the base
 //! it began from (INV-UNDO). Runs the real writer over a real file system, in a state home of its own.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestDir"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestDir;
+use std::path::Path;
 use std::time::Instant;
 
 use proptest::prelude::*;
@@ -14,16 +20,9 @@ use ruse_tui::persist::journal::{self, Journals, Writer};
 use ruse_tui::persist::rj01::{self, Record};
 use ruse_tui::persist::Recovery;
 
-fn scratch() -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let d = std::env::temp_dir().join(format!(
-        "ruse-journal-rt-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+/// A fresh scratch directory, removed when it drops.
+fn scratch() -> TestDir {
+    TestDir::new("journal-rt")
 }
 
 fn opened(text: &[u8]) -> Document {

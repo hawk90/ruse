@@ -132,14 +132,15 @@ fn an_idle_terminal_makes_no_passes() {
 }
 
 /// A shell script that counts the `SIGWINCH`s it gets, writes its pid to `pid.txt`, says `ready`, and stays
-/// idle. Each `SIGUSR1` writes `<how many USR1s> <how many WINCHes>` to `sync.txt` (see [`winches`]).
+/// idle while the editor that started it lives (#2311). Each `SIGUSR1` writes `<how many USR1s> <how many
+/// WINCHes>` to `sync.txt` (see [`winches`]).
 const WINCH_COUNTER: &str = r#"n=0
 u=0
 trap 'n=$((n+1))' WINCH
 trap 'u=$((u+1)); echo "$u $n" > sync.txt' USR1
 echo $$ > pid.txt
 echo ready
-while :; do sleep 0.1; done
+while kill -0 $PPID 2>/dev/null; do sleep 0.1; done
 "#;
 
 /// How many `SIGWINCH`s the [`WINCH_COUNTER`] shell `pid` in `dir` has taken, counting every one sent
@@ -266,14 +267,16 @@ fn keys_paint_while_a_terminal_floods() {
 
 /// A fake `rust-analyzer` (RFC-0038 slice 2): copies its stdin to `stdin.log`, answers `initialize` (the
 /// client's first request, id 1), then once the file `go` exists publishes one error for `main.rs` in its
-/// working directory (the editor's), and stays idle.
+/// working directory (the editor's), and stays idle. It waits for `go` only while the editor that started
+/// it lives: on pipes, no hangup reaches it, so a killed run (or a removed scratch, where `go` never comes)
+/// left it looping for days (#2311).
 const FAKE_SERVER: &str = r#"#!/bin/sh
 # fd 3: dash gives an asynchronous command /dev/null as stdin, before its own redirections.
 exec 3<&0
 cat <&3 >stdin.log &
 send() { printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"; }
 send '{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'
-while [ ! -f go ]; do sleep 0.05; done
+until [ -f go ]; do kill -0 $PPID 2>/dev/null || exit 0; sleep 0.05; done
 uri="file://$(pwd -P)/main.rs"
 send '{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"'"$uri"'","diagnostics":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":2}},"severity":1,"message":"boom"}]}}'
 wait

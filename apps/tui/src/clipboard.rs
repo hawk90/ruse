@@ -754,8 +754,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_grandchild_holding_stdout_is_ended_with_the_group() {
-        let dir = std::env::temp_dir().join(format!("ruse-clip-1735-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::TestDir::new("clip-1735");
         let pidfile = dir.join("pid");
         // The grandchild sleeps past the hang guard, so only the group's end can make it go in time.
         let script = format!("sleep 300 & echo $! > '{}'; printf x", pidfile.display());
@@ -799,7 +798,6 @@ mod tests {
             // SAFETY: `pid` is the test's own grandchild; do not leak it past a failure.
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(!alive, "the grandchild outlived the read");
     }
 }

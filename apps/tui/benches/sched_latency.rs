@@ -43,13 +43,21 @@
 )]
 
 #[cfg(unix)]
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this bench uses only its TestDir"
+)]
+#[path = "../tests/support/hygiene.rs"]
+mod hygiene;
+
+#[cfg(unix)]
 mod unix {
+    use super::hygiene::TestDir;
     use std::ffi::CString;
     use std::fs::File;
     use std::io::{Read, Write};
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::io::{AsRawFd, FromRawFd};
-    use std::path::PathBuf;
     use std::ptr;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Receiver};
@@ -87,17 +95,14 @@ mod unix {
         reader: Option<std::thread::JoinHandle<()>>,
         grid: Grid,
         parser: ChunkParser,
-        scratch: PathBuf,
+        _scratch: TestDir,
     }
 
     impl Session {
         fn start(rows: u16, cols: u16, tick: bool) -> Session {
-            let scratch = std::env::temp_dir().join(format!(
-                "ruse-sched-latency-{}-{rows}x{cols}-{tick}",
-                std::process::id()
-            ));
+            let scratch = TestDir::new("sched-latency");
             let home = scratch.join("home");
-            std::fs::create_dir_all(&home).expect("scratch dir");
+            std::fs::create_dir(&home).expect("scratch home");
             // Build everything before the fork: nothing may allocate between fork and exec.
             let exe = cstring(env!("CARGO_BIN_EXE_ruse").as_bytes());
             let argv = [exe.as_ptr(), ptr::null()];
@@ -185,7 +190,7 @@ mod unix {
                 reader: Some(reader),
                 grid: Grid::new(rows, cols),
                 parser: ChunkParser::new(),
-                scratch,
+                _scratch: scratch,
             }
         }
 
@@ -256,7 +261,6 @@ mod unix {
             if let Some(r) = self.reader.take() {
                 let _ = r.join();
             }
-            let _ = std::fs::remove_dir_all(&self.scratch);
         }
     }
 

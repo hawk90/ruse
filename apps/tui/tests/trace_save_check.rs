@@ -6,20 +6,20 @@
 //! saves a trace that replays to the start buffer's text, and one that stays in the start buffer is never
 //! refused.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this file uses only its TestFile"
+)]
+#[path = "support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestFile;
 use proptest::prelude::*;
 use ruse_core::{DocumentId, Trace};
 use ruse_tui::headless::Headless;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 
-/// A unique scratch path per call (parallel-test safe).
-fn scratch(name: &str) -> PathBuf {
-    static N: AtomicU32 = AtomicU32::new(0);
-    std::env::temp_dir().join(format!(
-        "ruse-trace-check-{}-{}-{name}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ))
+/// `name`, not yet created, alone in a fresh scratch directory that goes with it.
+fn scratch(name: &str) -> TestFile {
+    TestFile::unwritten("trace-check", name)
 }
 
 /// The start buffer's text (the trace follows it, whichever buffer is focused now).

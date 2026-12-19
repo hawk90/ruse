@@ -4,6 +4,13 @@
 //! long typing session), and a 33 MiB document journaled against its disk text (RFC-0023 §5: the scan
 //! hashes the disk text) with 1,000 edits.
 
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: this bench uses only its TestDir"
+)]
+#[path = "../tests/support/hygiene.rs"]
+mod hygiene;
+use hygiene::TestDir;
 use std::path::{Path, PathBuf};
 
 use criterion::{criterion_group, criterion_main, Criterion};
@@ -65,10 +72,8 @@ fn journal(doc: &Path, disk: &[u8], edits: u64, large: bool) -> Vec<u8> {
     j
 }
 
-fn setup(tag: &str, disk_len: usize, edits: u64, large: bool) -> (Journals, PathBuf, Vec<u8>) {
-    let dir = std::env::temp_dir().join(format!("ruse-bench-journal-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn setup(disk_len: usize, edits: u64, large: bool) -> (TestDir, Journals, PathBuf, Vec<u8>) {
+    let dir = TestDir::new("bench-journal");
     let doc = dir.join("doc.txt");
     let disk: Vec<u8> = b"some text on a line\n"
         .iter()
@@ -80,7 +85,7 @@ fn setup(tag: &str, disk_len: usize, edits: u64, large: bool) -> (Journals, Path
     let j = Journals::in_state_home(&dir.join("state"));
     j.ensure_dir().unwrap();
     std::fs::write(j.path_for(&doc), journal(&doc, &disk, edits, large)).unwrap();
-    (j, doc, disk)
+    (dir, j, doc, disk)
 }
 
 fn bench_recovery_scan(c: &mut Criterion) {
@@ -90,7 +95,7 @@ fn bench_recovery_scan(c: &mut Criterion) {
         ("checkpoint_1MiB_10000_edits", 1 << 20, 10_000, false),
         ("disk_base_33MiB_1000_edits", 33 << 20, 1_000, true),
     ] {
-        let (j, doc, disk) = setup(name, disk_len, edits, large);
+        let (dir, j, doc, disk) = setup(disk_len, edits, large);
         g.bench_function(name, |b| {
             b.iter(|| match j.offer(Some(&doc), &disk) {
                 Recovery::Available(a) => {
@@ -99,7 +104,7 @@ fn bench_recovery_scan(c: &mut Criterion) {
                 other => panic!("{other:?}"),
             })
         });
-        let _ = std::fs::remove_dir_all(doc.parent().unwrap());
+        drop(dir);
     }
     g.finish();
 }

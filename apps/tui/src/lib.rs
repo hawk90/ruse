@@ -144,62 +144,18 @@ pub(crate) fn thread_cpu() -> std::time::Duration {
     std::time::Duration::new(secs, nanos)
 }
 
-/// A temp dir of one test: empty when made and removed when dropped, so no later run, even one whose
-/// process gets the same pid, sees its files (#1366). It derefs to its [`Path`](std::path::Path).
+/// A test's scratch directory (#1366, #2023), and the wait a test script that ignores SIGHUP uses so it
+/// dies with a killed test run (#2311): one helper for the unit tests, the integration tests and the
+/// benches (`tests/support/hygiene.rs`).
 #[cfg(test)]
-pub(crate) struct TestDir(std::path::PathBuf);
-
+#[allow(
+    dead_code,
+    reason = "the shared test hygiene module: unit tests use its TestDir and UNTIL_ORPHANED, not TestFile"
+)]
+#[path = "../tests/support/hygiene.rs"]
+mod hygiene;
 #[cfg(test)]
-impl TestDir {
-    /// A fresh `ruse-{tag}-{pid}-{n}` under the OS temp dir.
-    pub(crate) fn new(tag: &str) -> TestDir {
-        Self::new_in(&std::env::temp_dir(), tag)
-    }
-
-    /// A fresh `/tmp/ruse-{tag}-{pid}-{n}`: for a path whose length is bounded, such as a UNIX socket's
-    /// (`sun_path`: 104 bytes on macOS, 108 on Linux), which a dir under TMPDIR, as long as the environment
-    /// makes it, can exceed (#2498). The pid and a per-process counter make the name unique across the
-    /// test threads of one process and across processes, so parallel tests never share it.
-    #[cfg(unix)]
-    pub(crate) fn short(tag: &str) -> TestDir {
-        Self::new_in(std::path::Path::new("/tmp"), tag)
-    }
-
-    fn new_in(base: &std::path::Path, tag: &str) -> TestDir {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static N: AtomicU32 = AtomicU32::new(0);
-        let d = base.join(format!(
-            "ruse-{tag}-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).expect("create the test dir");
-        TestDir(d)
-    }
-}
-
-#[cfg(test)]
-impl std::ops::Deref for TestDir {
-    type Target = std::path::Path;
-    fn deref(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-#[cfg(test)]
-impl AsRef<std::path::Path> for TestDir {
-    fn as_ref(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-#[cfg(test)]
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+pub(crate) use hygiene::{TestDir, UNTIL_ORPHANED};
 
 /// `n` proptest cases, scaled by `RUSE_PROPTEST_SCALE` for the scheduled deep tier (#920), with the reject
 /// budget scaled alike so a filtering test does not abort a long run.
@@ -215,5 +171,168 @@ pub(crate) fn test_cases(n: u32) -> proptest::prelude::ProptestConfig {
         cases: n.saturating_mul(scale),
         max_global_rejects: base.max_global_rejects.saturating_mul(scale),
         ..base
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    //! The shared test hygiene helper (`tests/support/hygiene.rs`, #2023, #2311): a `TestDir` is fresh, short
+    //! and removed whatever a test left in it, and `UNTIL_ORPHANED` ends when the process that started it dies.
+
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    use crate::{TestDir, UNTIL_ORPHANED};
+
+    /// A liveness bound: what must happen is waited for up to this long, never slept for.
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    /// #2199, #2000: a leftover of an earlier run whose process had this pid is never reused, whatever it
+    /// holds: the next free name is taken. Leftovers are planted at the names this process's next dirs would
+    /// take (the counter is per process, so an earlier dir's name shows where it stands).
+    #[test]
+    fn a_leftover_with_the_same_name_is_never_reused() {
+        let probe = TestDir::new("fresh");
+        let name = probe.file_name().unwrap().to_string_lossy().into_owned();
+        let (stem, n) = name.rsplit_once('-').expect("ruse-fresh-{pid}-{n}");
+        let n: u64 = n.parse().expect("a counter");
+        let base = probe.parent().unwrap().to_path_buf();
+        // Other tests of this binary take names too: plant leftovers past where they reach, fewer than the
+        // names `TestDir::new` tries. A name a parallel test took first is skipped: only what this test made
+        // is a leftover, and it goes when `Planted` drops, also on a failure.
+        struct Planted(Vec<std::path::PathBuf>);
+        impl Drop for Planted {
+            fn drop(&mut self) {
+                for p in &self.0 {
+                    let _ = std::fs::remove_dir_all(p);
+                }
+            }
+        }
+        let planted = Planted(
+            (n + 1..n + 500)
+                .map(|k| base.join(format!("{stem}-{k}")))
+                .filter(|p| std::fs::create_dir(p).is_ok())
+                .collect(),
+        );
+        for p in &planted.0 {
+            std::fs::write(p.join("stale"), b"an earlier run's file").expect("plant a file");
+        }
+        let dir = TestDir::new("fresh");
+        assert!(
+            !planted.0.iter().any(|p| p == &dir.to_path_buf()),
+            "{} is a leftover",
+            dir.display()
+        );
+        assert_eq!(
+            std::fs::read_dir(&*dir).expect("list").count(),
+            0,
+            "{} holds an earlier run's files",
+            dir.display()
+        );
+    }
+
+    /// #2000: a tree a test left read-only goes with its `TestDir` all the same.
+    #[test]
+    fn a_read_only_tree_is_removed_on_drop() {
+        let dir = TestDir::new("read-only");
+        let sub = dir.path("sub");
+        std::fs::create_dir(&sub).expect("sub");
+        std::fs::write(sub.join("f"), b"x").expect("file");
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+        let path = dir.to_path_buf();
+        drop(dir);
+        assert!(!path.exists(), "{} stayed", path.display());
+    }
+
+    /// A symlink in a tree whose removal needs the read-only retry is not followed: the retry makes only
+    /// the tree's own dirs writable, never what a link points at outside it (review round 1, #2023).
+    #[test]
+    fn the_read_only_retry_never_follows_a_link_out() {
+        let outside = TestDir::new("outside");
+        let kept = outside.file("kept", b"keep");
+        std::fs::set_permissions(&*outside, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+        let dir = TestDir::new("link-out");
+        let sub = dir.path("sub");
+        std::fs::create_dir(&sub).expect("sub");
+        std::os::unix::fs::symlink(&*outside, sub.join("link")).expect("symlink");
+        // Read-only, so the first removal fails and the retry walks the tree.
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+        let path = dir.to_path_buf();
+        drop(dir);
+        assert!(!path.exists(), "{} stayed", path.display());
+        let mode = std::fs::metadata(&*outside)
+            .expect("stat")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            mode, 0o500,
+            "the retry changed a linked dir outside the tree: {mode:o}"
+        );
+        assert_eq!(std::fs::read(&kept).expect("read"), b"keep");
+    }
+
+    /// #2498: with the longest tag the path leaves room in `sun_path` (104 bytes on macOS) for a socket name,
+    /// whatever `$TMPDIR` the environment sets, and it is owner-only. Under `/tmp` it is at most 61 bytes;
+    /// under the fallback or an override, [`super::hygiene::MAX_PATH`] (review round 2).
+    #[test]
+    fn a_test_dir_is_short_and_owner_only() {
+        let dir = TestDir::new(&"t".repeat(32));
+        let len = dir.as_os_str().len();
+        assert!(len <= super::hygiene::MAX_PATH, "{}", dir.display());
+        if dir.parent() == Some(std::path::Path::new(super::hygiene::UNIX_BASE)) {
+            assert!(len <= 61, "{}", dir.display());
+        }
+        let mode = std::fs::metadata(&*dir).expect("stat").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{mode:o}");
+    }
+
+    /// A relative `RUSE_TEST_TMP` is refused, not taken against whatever the working directory is
+    /// (review round 2); an absolute one is the base.
+    #[test]
+    #[should_panic(expected = "is not an absolute path")]
+    fn a_relative_base_override_is_refused() {
+        super::hygiene::TestDir::override_base("scratch".into());
+    }
+
+    #[test]
+    fn an_absolute_base_override_is_the_base() {
+        assert_eq!(
+            super::hygiene::TestDir::override_base("/var/t".into()),
+            std::path::Path::new("/var/t")
+        );
+    }
+
+    /// #2311: a script waiting with `UNTIL_ORPHANED` ends once the process that started it is gone, as a
+    /// test's child does when the test is killed. Its parent here is a shell that starts it and exits at
+    /// once; the end is waited for by its event (the pid is gone), never slept for.
+    #[test]
+    fn until_orphaned_ends_when_its_parent_dies() {
+        let inner = format!("trap '' HUP; {UNTIL_ORPHANED}");
+        let out = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "sh -c \"$1\" </dev/null >/dev/null 2>&1 & echo $!",
+                "sh",
+                &inner,
+            ])
+            .output()
+            .expect("run the parent shell");
+        let pid: libc::pid_t = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .expect("the waiter's pid");
+        let deadline = Instant::now() + HANG_GUARD;
+        // SAFETY: signal 0 only probes whether `pid` (the test's orphaned grandchild) exists.
+        while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // SAFETY: as above.
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        if alive {
+            // SAFETY: `pid` is this test's own grandchild; do not leak it past a failure.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        assert!(!alive, "the waiter outlived its parent");
     }
 }
