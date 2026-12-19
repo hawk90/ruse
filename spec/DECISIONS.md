@@ -2557,8 +2557,8 @@ related:
 
 ## D-094 — The document keeps the edits since a revision: a bounded ring, read by the diagnostics carry · open
 - **Status:** Proposed (pending RFC-0051 acceptance).
-- **Context:** #2428, [RFC-0051](../docs/rfc/proposed/RFC-0051-edits-since-a-revision.md) (revision 3, after
-  independent review rounds 1 and 2). A
+- **Context:** #2428, [RFC-0051](../docs/rfc/proposed/RFC-0051-edits-since-a-revision.md) (revision 4, after
+  independent review rounds 1-3; round 3 READY). A
   diagnostics publish whose conversion comes back `Behind` is carried through one span, the two texts' common
   prefix and suffix (#2355). With edits far apart during one conversion, a diagnostic between them is mapped
   again by its published position and lands a line off. This was probed in three scenarios; nvim 0.13.0 moves
@@ -2568,11 +2568,13 @@ related:
 - **Direction (proposed):**
   - Each `Document` keeps a ring of the edit lists it applied, one per revision bump. The revision and the
     ring live in one private type, `RevisionLog`, whose `advance` is the only way a log moves and always
-    pushes. No constructor takes an arbitrary revision: `new()` starts at `Revision::ZERO` and `successor()`
-    serves `replacing`. The bump sites (`apply_inner`, both paths, after `keep_final_newline`; `reapply`,
+    pushes. No constructor takes an arbitrary revision: `new()` starts at `Revision::ZERO` (in
+    `Document::new`) and `successor(self)` consumes the old log (in `replacing`); it derives neither `Clone`
+    nor `Default`, so no stale copy can step a revision backwards. The bump sites (`apply_inner`, both paths, after `keep_final_newline`; `reapply`,
     which serves undo, redo, `g-`/`g+`, `:earlier`/`:later` and `retract_tracked`) call `advance`.
   - The choke point is at rung C on D-091's ladder: a source-scan test (like `no_usize_coords.rs`) allows a
-    new log only in `Document::starting_at` and `replacing`, with a planted fixture. Rung T is not claimed,
+    new log only in `Document::new` and `Document::replacing` (it also flags `log.successor(`, any `&mut
+    <expr>.log` and a `Clone`/`Default` on the type), with a planted fixture. Rung T is not claimed,
     because `Document` could replace its whole log; a `compile_fail` doctest was rejected (it fails on the
     `pub(crate)` path and plants nothing).
   - It is bounded at 256 entries and 1 MiB of `EditList::payload_bytes` (40 bytes per edit plus inserted

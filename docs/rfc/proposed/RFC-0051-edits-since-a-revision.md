@@ -28,8 +28,8 @@ related:
 
 # RFC-0051: The edits since a revision, kept by the document
 
-- **Status:** proposed (revision 3, after independent review rounds 1 and 2: NOT READY with 12, then 5
-  findings, all addressed; see [Changes since review](#changes-since-review))
+- **Status:** proposed (revision 4, after independent review rounds 1-3: NOT READY with 12, then 5
+  findings, then READY with 3 low findings folded in; see [Changes since review](#changes-since-review))
 - **Author(s):** author agent for #2428 (Claude Opus 5.5), for the maintainer
 - **Created:** 2026-12-19
 - **Decision link:** [D-094](../../../spec/DECISIONS.md) (open: Proposed, pending RFC-0051 acceptance)
@@ -66,7 +66,7 @@ This RFC proposes the following:
 
 The ring records about 62 ns per transaction, which is 0.01-0.6% of an apply, measured. It holds at most
 256 entries and 1 MiB of edit payload per document. It adds no mutation path, does not depend on View, and
-is never persisted. Revision 3 answers independent review rounds 1 and 2 (12 and 5 findings; see
+is never persisted. Revision 4 answers independent review rounds 1-3 (12, 5 and 3 findings, the last READY; see
 [Changes since review](#changes-since-review)); Q1-Q7 are open.
 
 ## Motivation / Problem
@@ -399,7 +399,8 @@ its own RFC.
 /// A document's revision and the edit lists that advanced it. The fields are private to this module,
 /// and no constructor takes an arbitrary revision: a log starts at `Revision::ZERO` (`new`) or one past
 /// another log (`successor`), and only `advance` moves it after that (the choke point; its rung is C,
-/// see below).
+/// see below). It derives neither `Clone` nor `Default`: a copy or a default would be a second way to
+/// make a log.
 pub(crate) struct RevisionLog {
     revision: Revision,
     /// The oldest base the ring can answer from: the start revision, or where it was last cleared.
@@ -412,8 +413,9 @@ impl RevisionLog {
     /// A log at `Revision::ZERO` with nothing kept (`Document::new`).
     pub(crate) fn new() -> RevisionLog;
     /// An empty log one revision past this one, `floor` at its start (`Document::replacing`), as
-    /// `AnchorStore::successor` is for the anchors.
-    pub(crate) fn successor(&self) -> RevisionLog;
+    /// `AnchorStore::successor` is for the anchors. It consumes the old log, as `replacing` consumes
+    /// `prev`, so no stale copy can step a revision backwards.
+    pub(crate) fn successor(self) -> RevisionLog;
     pub(crate) fn revision(&self) -> Revision;
     /// Bump the revision by one and keep `applied` (the list as applied, empty for an empty
     /// transaction). The size is checked before the clone; past the cap the oldest lists leave,
@@ -456,7 +458,14 @@ The fixed rules:
   - `reapply`: `advance(edits)` (every `replay` step and `retract_tracked`);
   - `replacing`: `prev.log.successor()`, an empty log one past `prev`'s revision, `floor` at its start.
 
+  Today `starting_at(id, initial, revision, anchors)` serves both `Document::new` and `replacing`
+  (`document.rs:153-192`). It takes the log as a parameter instead: `Document::new` passes
+  `RevisionLog::new()`, and `replacing` passes `prev.log.successor()`. So each log is made at one of those two
+  public constructors, which are the scan's allowed sites.
+
   What the type gives, and what it does not:
+  - `RevisionLog` derives neither `Clone` nor `Default`, and `successor` takes `self`, so no copy of an old
+    log exists to step a revision backwards.
   - The fields are private to the `revision_log` module, so nothing in `Document` can assign
     `log.revision` or push without bumping: `advance` does both, and it bumps by `next()`. INV-TXN's "a
     successful apply strictly advances the revision", a `debug_assert!` at each site today
@@ -468,9 +477,16 @@ The fixed rules:
     the invariant's rung is **C**, not T.
 
   **The gate** is a source-scan test in `crates/core/tests`, modelled on `no_usize_coords.rs` and its shared
-  `source_scan` module (blanking literals and test spans). Over `crates/core/src`, it fails on any
-  `RevisionLog::new(` or `.successor(` of a log, and any assignment to a `log` field, outside the allowed
-  sites: `RevisionLog::new()` in `Document`'s opening constructor (`starting_at`) and `successor()` in
+  `source_scan` module (blanking literals and test spans). Over `crates/core/src`, outside the allowed sites,
+  it fails on:
+  - any `RevisionLog::new(`;
+  - any `log.successor(` (not a bare `.successor(`, which would also match `anchors.successor()` at
+    `document.rs:996` and in `replacing`);
+  - any assignment to a `log` field, and any explicit `&mut <expr>.log` (which covers
+    `std::mem::swap(&mut a.log, &mut b.log)` and `mem::replace`);
+  - a `Clone` or `Default` on `RevisionLog`: a `derive` naming either, or an `impl` of either for it.
+
+  The allowed sites are `RevisionLog::new()` in `Document::new` and `prev.log.successor()` in
   `Document::replacing`. Its `ALLOWED` list can only shrink, as `no_usize_coords.rs`'s does. The planted
   violation is a unit test of the scanner: a fixture source with one more `RevisionLog::new()` in another
   function must fail. A `compile_fail` doctest was considered and rejected: a doctest compiles as an
@@ -676,7 +692,8 @@ nvim. Nothing else is visible: no option, no command, no message.
 - **Introduced (proposed, Q4).** "`edits_since(b)` composes": applying its lists to the text at `b` gives
   the current text, for every `b` it answers. Its choke point is `RevisionLog::advance`, at rung C on D-091's
   ladder: private fields and the constructors leave `advance` as the only way to move a log, and the
-  source-scan test allows a new log only in `starting_at` and `replacing`, with a planted fixture; acceptance
+  source-scan test allows a new log only in `Document::new` and `Document::replacing`, with a planted
+  fixture; acceptance
   criteria 1 and 2 are the property tests.
 
 ## Failure modes & Recovery
@@ -790,9 +807,10 @@ Slices 1 and 2 can be one PR (one feature, about 400 lines).
   Recommended: drop. That is the store's rule and nvim's `invalid`. Mapping it again would put P3's L0 on
   `bb`, which is today's wrong answer.
 - **Q4. The composition rule's home and rung.** Recommended: a clause of INV-TXN at rung C: `RevisionLog`'s
-  private fields and constructors (`new` at zero, `successor`) leave `advance` as the only way a log
-  moves, and a source-scan test (like `no_usize_coords.rs`) allows a new log only in `starting_at` and
-  `replacing`, with a planted fixture as D-091's violation; acceptance criteria 1-2 are the property tests.
+  private fields, its constructors (`new` at zero, a consuming `successor`) and no `Clone`/`Default` leave
+  `advance` as the only way a log
+  moves, and a source-scan test (like `no_usize_coords.rs`) allows a new log only in `Document::new` and
+  `Document::replacing`, with a planted fixture as D-091's violation; acceptance criteria 1-2 are the property tests.
   Rung T is not claimed: `Document` could still replace its whole log, which only the scan catches. The
   alternative is a new
   `INV-EDITS-SINCE` at the same rung. It is a property of how the revision moves, not a new boundary.
@@ -842,6 +860,14 @@ the restart at `:e!` confirmed on `origin/main`).**
 | 3 | Where the pool job's edits live | In the job's closure beside `now`, never in `DiagInput`; T1 and T4 drop them and read them again through the helper |
 | 4 | The over-budget replay drops a P4 diagnostic that today's remap keeps; Q7 omits "send to the pool" | The exception is in the "No regression" criterion; Q7 names the pool alternative and rejects it (#2253: a second `Behind` finishes on the loop) |
 | 5 | Rebase onto `origin/main`; D-094 after D-093 | Rebased onto `949bd684`; D-094 follows D-093; "lands after #2418" now says #2418 has merged |
+
+**Round 3 (READY, 3 low findings folded in).**
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | The scan misses `mem::swap(&mut a.log, …)`; `.successor(` also matches `anchors.successor()` | The scan flags any `&mut <expr>.log` and matches `log.successor(`; `RevisionLog` derives neither `Clone` nor `Default`, and the scan checks that |
+| 2 | `successor(&self)` with a `Clone` lets a stale copy step backwards | `successor(self)` consumes the log, as `replacing` consumes `prev` |
+| 3 | `starting_at` serves both constructors, so it is not a precise allowed site | `starting_at` takes the log; the allowed sites are `Document::new` and `Document::replacing` |
 
 ## Appendix A: the nvim probe
 
