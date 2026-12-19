@@ -1311,12 +1311,12 @@ fn hostile_edits_are_declined_and_touch_nothing() {
 }
 
 /// Review H2's audit: the same hostile text targets through today's per-entry text path
-/// (`text_target`) and the planner's text check, on the real file system, with a clean buffer on each
+/// (`text_target_in` over the local file system) and the planner's text check, on the real file system, with a clean buffer on each
 /// target so that existence alone does not decide: whatever the text path refuses, the planner refuses.
 #[cfg(unix)]
 #[test]
 fn the_planner_refuses_every_text_target_the_text_path_refuses() {
-    use super::super::workspace_edit::text_target;
+    use super::super::workspace_edit::text_target_in;
     use super::LocalFs;
     let dir = crate::TestDir::new("lsp-2365-text-agree");
     let ws = dir.join("ws");
@@ -1358,7 +1358,7 @@ fn the_planner_refuses_every_text_target_the_text_path_refuses() {
         ("untitled:a".to_string(), false),
     ];
     for (uri, allowed) in targets {
-        let today = text_target(&uri, &scope).is_ok();
+        let today = text_target_in(&uri, &scope, &LocalFs).is_ok();
         assert_eq!(today, allowed, "today's text path on {uri}");
         let bufs = crate::lsp::uri_to_path(&uri)
             .and_then(|p| crate::trust::PlacedPath::local(&p).ok())

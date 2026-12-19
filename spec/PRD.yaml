@@ -1154,7 +1154,13 @@ features:
     # against the disk and the open buffers (trusted roots, protected set, symlink endpoints, the option
     # semantics, modified buffers) and still declined, naming the change that fails (failedChange in the
     # applyEdit reply) or the operations it would make; resourceOperations stays unadvertised until a slice
-    # applies a kind. Pinned by a test; the table is docs/design/lsp.md.
+    # applies a kind. #2418 (D-093): failureHandling is "textOnlyTransactional": a WorkspaceEdit with text
+    # only (rename, code action, solicited applyEdit) is checked whole (local, trusted root, protected set,
+    # version, the file opens, 'modifiable', well-formed edits that apply) before any buffer changes, then
+    # applied whole; the first failing entry declines it (lsp.edit_refused; applyEdit replies failedChange,
+    # the wire index) and a declined code action runs no command. Was a per-entry skip. A 'readonly' buffer
+    # is edited with W10 once per unwarned, unmodified buffer, as nvim (judged per edited buffer, D-093).
+    # Pinned by a test; the table is docs/design/lsp.md.
     # ENVIRONMENT (D-077, RFC-0035): a server inherits the editor's environment (nvim parity); ruse reports
     # the credential-shaped names each received (:checkhealth, a once-per-session notice, `lsp.env` counts)
     # and opt-in lsp.env.drop / lsp.env.pass (user/machine only) hold names back. The report and notice are

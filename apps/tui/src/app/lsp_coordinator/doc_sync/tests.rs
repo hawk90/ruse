@@ -609,7 +609,7 @@ fn a_heal_does_not_make_a_fresh_server_edit_stale() {
     // Applied: the entry naming version 2 edits the buffer.
     let mut highlighters = crate::app::dispatch::Highlighters::new();
     let mut recorded = Vec::new();
-    let done = super::super::workspace_edit::apply_workspace_edit(
+    let done = super::super::workspace_edit::apply_edit_for_test(
         edit(Some(2)),
         &scope,
         ws,
@@ -617,7 +617,7 @@ fn a_heal_does_not_make_a_fresh_server_edit_stale() {
         &mut highlighters,
         &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
     );
-    assert_eq!((done.files, done.stale), (1, 0), "{done:?}");
+    assert_eq!(done.map(|d| d.files), Ok(1));
 }
 
 /// #2184: a request goes after the focused buffer's changes, even when no pass synced them (typed keys
@@ -997,6 +997,7 @@ fn a_code_action_syncs_its_inline_edit_before_its_command() {
         &mut r.ws,
         &mut r.files,
         &mut highlighters,
+        &mut crate::app::dispatch::ReadOnly::default(),
         &mut status,
         &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
     );
@@ -1204,6 +1205,7 @@ fn a_rename_syncs_the_unfocused_buffers_it_changed_at_once() {
         &mut r.ws,
         &mut r.files,
         &mut highlighters,
+        &mut crate::app::dispatch::ReadOnly::default(),
         &shown,
         &mut status,
         &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
@@ -1540,7 +1542,7 @@ fn a_shared_uri_is_judged_by_the_buffer_the_server_holds() {
     let mut highlighters = crate::app::dispatch::Highlighters::new();
     let mut recorded = Vec::new();
     let mut apply = |version| {
-        super::super::workspace_edit::apply_workspace_edit(
+        super::super::workspace_edit::apply_edit_for_test(
             edit(version),
             &scope,
             ws,
@@ -1549,8 +1551,16 @@ fn a_shared_uri_is_judged_by_the_buffer_the_server_holds() {
             &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
         )
     };
-    assert_eq!(apply(1).stale, 1, "the displaced buffer's version is stale");
-    assert_eq!(apply(2).files, 1, "the holder's version applies");
+    assert_eq!(
+        apply(1).map_err(|r| r.cause),
+        Err(super::super::resource_ops::Cause::Stale),
+        "the displaced buffer's version is stale"
+    );
+    assert_eq!(
+        apply(2).map(|d| d.files),
+        Ok(1),
+        "the holder's version applies"
+    );
     let text = |id| ws.document(id).unwrap().bytes().to_vec();
     assert!(
         text(twin).starts_with(b"// x\nfn twin() {}"),

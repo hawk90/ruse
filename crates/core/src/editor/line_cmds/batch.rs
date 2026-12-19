@@ -25,33 +25,16 @@ impl EditorState {
         edits: &[(BytePos, BytePos, String)],
         origin: TransactionOrigin,
     ) -> bool {
-        let b = self.doc.bytes();
-        let boundary = |p: usize| p == b.len() || (p < b.len() && (b[p] & 0xC0) != 0x80);
-        let text_bytes = edits
-            .iter()
-            .map(|(_, _, t)| t.len())
-            .fold(0usize, usize::saturating_add);
-        if edits.is_empty()
-            || edits.len() > MAX_APPLY_EDITS
-            || text_bytes > MAX_APPLY_EDIT_BYTES
-            || !edits
-                .iter()
-                .all(|(s, e, _)| s <= e && e.0 <= b.len() && boundary(s.0) && boundary(e.0))
-        {
+        // `'nomodifiable'` (#619, #2418): no batch changes the text, whichever buffer it targets and
+        // whatever its origin. The Ex path (`apply_ex`) and the typed path (`commit`) check it themselves;
+        // this is the one a frontend reaches for a buffer that is not focused by a typed command.
+        if !self.doc.is_modifiable() {
             return false;
         }
-        let Some(mut es) = join_same_start(
-            edits
-                .iter()
-                .map(|(s, e, t)| Edit::replace(*s, e.0 - s.0, t.clone().into_bytes()))
-                .collect(),
-        ) else {
-            return false; // two edits remove text from one start: they overlap
+        let Some((mut es, given)) = batch(self.doc.bytes(), edits) else {
+            return false;
         };
         // The cursor follows the edits as given: it stays before the newline added below.
-        let Ok(given) = EditList::new(es.clone()) else {
-            return false; // overlapping edits — refuse rather than corrupt the buffer
-        };
         let cursor = crate::anchor::map_byte(
             &given,
             BytePos(self.view.cursor),
@@ -78,6 +61,46 @@ impl EditorState {
         self.settle_offsets();
         true
     }
+}
+
+/// Whether [`EditorState::apply_edits`] takes the batch `edits` against the text `bytes` (#2418): none
+/// reversed, past the end or splitting a UTF-8 character, no two overlapping, and within
+/// [`MAX_APPLY_EDITS`] and [`MAX_APPLY_EDIT_BYTES`]. It is the check `apply_edits` makes, split out so a
+/// frontend can judge a whole multi-file edit before it changes any buffer; `apply_edits` also refuses a
+/// `'nomodifiable'` buffer, which this does not see.
+#[must_use]
+pub fn batch_applies(bytes: &[u8], edits: &[(BytePos, BytePos, String)]) -> bool {
+    batch(bytes, edits).is_some()
+}
+
+/// The checks of [`batch_applies`]: the edits joined at shared starts ([`join_same_start`]) and the
+/// [`EditList`] they make as given, or `None` when the batch is refused.
+fn batch(bytes: &[u8], edits: &[(BytePos, BytePos, String)]) -> Option<(Vec<Edit>, EditList)> {
+    let b = bytes;
+    let boundary = |p: usize| p == b.len() || (p < b.len() && (b[p] & 0xC0) != 0x80);
+    let text_bytes = edits
+        .iter()
+        .map(|(_, _, t)| t.len())
+        .fold(0usize, usize::saturating_add);
+    if edits.is_empty()
+        || edits.len() > MAX_APPLY_EDITS
+        || text_bytes > MAX_APPLY_EDIT_BYTES
+        || !edits
+            .iter()
+            .all(|(s, e, _)| s <= e && e.0 <= b.len() && boundary(s.0) && boundary(e.0))
+    {
+        return None;
+    }
+    // Two edits that remove text from one start overlap: `None`.
+    let es = join_same_start(
+        edits
+            .iter()
+            .map(|(s, e, t)| Edit::replace(*s, e.0 - s.0, t.clone().into_bytes()))
+            .collect(),
+    )?;
+    // Overlapping edits are refused rather than corrupt the buffer.
+    let given = EditList::new(es.clone()).ok()?;
+    Some((es, given))
 }
 
 /// Join the edits that share a start into one, so a batch the LSP allows passes [`EditList::new`]'s
@@ -117,6 +140,7 @@ fn join_same_start(mut edits: Vec<Edit>) -> Option<Vec<Edit>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::strategy::Just;
 
     fn batch(text: &str, edits: &[(usize, usize, &str)]) -> Option<String> {
         let mut st = EditorState::new(text.as_bytes().to_vec());
@@ -193,6 +217,47 @@ mod tests {
             batch("abc\n", &[(0, 2, "X"), (2, 2, "I")]).as_deref(),
             Some("XIc\n")
         );
+    }
+
+    /// #2418 (B2): a `'nomodifiable'` buffer is never changed by a batch, whatever its origin; the batch
+    /// that it refuses applies once the buffer is modifiable again.
+    #[test]
+    fn a_nomodifiable_buffer_refuses_every_batch() {
+        let mut st = EditorState::new(b"x\n".to_vec());
+        st.doc.set_modifiable(false);
+        let ins = [(BytePos(0), BytePos(0), "A".to_string())];
+        for origin in [TransactionOrigin::Lsp, TransactionOrigin::UserInput] {
+            assert!(!st.apply_edits(&ins, origin), "{origin:?}");
+            assert_eq!(st.doc.bytes(), b"x\n");
+        }
+        assert!(
+            batch_applies(st.doc.bytes(), &ins),
+            "the batch itself is valid"
+        );
+        st.doc.set_modifiable(true);
+        assert!(st.apply_edits(&ins, TransactionOrigin::Lsp));
+        assert_eq!(st.doc.bytes(), b"Ax\n");
+    }
+
+    proptest::proptest! {
+        /// #2418: [`batch_applies`] judges a batch exactly as [`EditorState::apply_edits`] does, so a
+        /// frontend that checks every file of an edit first never meets a refusal when it applies them.
+        #[test]
+        fn batch_applies_agrees_with_apply_edits(
+            text in proptest::collection::vec(
+                proptest::prop_oneof![Just(b'a'), Just(b'\n'), Just(0xC3u8), Just(0xA9u8)],
+                0..12,
+            ),
+            edits in proptest::collection::vec((0usize..14, 0usize..14, "[xy]{0,2}"), 0..5),
+        ) {
+            let edits: Vec<_> = edits
+                .into_iter()
+                .map(|(s, e, t)| (BytePos(s), BytePos(e), t))
+                .collect();
+            let mut st = EditorState::new(text.clone());
+            let judged = batch_applies(&text, &edits);
+            proptest::prop_assert_eq!(st.apply_edits(&edits, TransactionOrigin::Lsp), judged);
+        }
     }
 
     proptest::proptest! {

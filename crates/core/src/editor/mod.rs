@@ -559,6 +559,7 @@ use search::{
 };
 
 mod line_cmds;
+pub use line_cmds::batch_applies;
 mod substitute;
 
 pub(crate) use substitute::{

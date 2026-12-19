@@ -272,6 +272,7 @@ impl Session {
             journal_writers,
             journal_failed,
             sched,
+            readonly,
             ..
         } = self;
         // A picker owns the keystream while open (F-004 / F-013 NAT-3): its transient keymap filters/moves,
@@ -341,6 +342,7 @@ impl Session {
                         ws,
                         files,
                         highlighters,
+                        readonly,
                         status,
                         &mut |ws, ex| run_ex(ex, ws, recorded),
                     );

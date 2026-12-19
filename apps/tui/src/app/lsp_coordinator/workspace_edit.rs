@@ -1,14 +1,17 @@
-//! Applying a server `WorkspaceEdit` (rename, code action, server `workspace/applyEdit`) across files:
-//! the per-entry checks (inside a trusted root, at the document version last sent, #1927/#1937), the
-//! multi-file apply, and the reply to a server `workspace/applyEdit`.
+//! Applying a server `WorkspaceEdit` with text only (rename, code action, server `workspace/applyEdit`)
+//! across files, whole or not at all (`textOnlyTransactional`, #2418, D-093): every check of every entry
+//! (local, inside a trusted root, at the document version last sent, a buffer that opens and may change,
+//! edits that apply, #1927/#1936/#1937) before any buffer changes, then the multi-file apply, and the
+//! reply to a server `workspace/applyEdit`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use ruse_core::{BytePos, DocumentId, TransactionOrigin, Workspace};
+use ruse_core::{BytePos, DocumentId, EditorState, TransactionOrigin, Workspace};
 
+use super::resource_ops::{show, Cause, Entry, FsProbe, LocalFs, Refusal};
 use super::{apply_lsp_edits, LspCoordinator, Record};
-use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters};
+use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters, ReadOnly, W10};
 use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp;
 
@@ -69,8 +72,9 @@ pub(super) fn unversioned_fresh(
     ws: &Workspace,
 ) -> Option<bool> {
     let mut judged = false;
-    for (doc, _) in edit {
-        if doc.version.is_some_and(|v| v >= 1) {
+    for (doc, edits) in edit {
+        // An entry with no edits changes nothing, so it is not judged (#2418).
+        if edits.is_empty() || doc.version.is_some_and(|v| v >= 1) {
             continue;
         }
         let Some(path) = lsp::uri_to_path(&doc.uri) else {
@@ -88,109 +92,101 @@ pub(super) fn unversioned_fresh(
     judged.then_some(true)
 }
 
-/// What [`apply_workspace_edit`] did: files edited and edits applied, and the files skipped for each
-/// cause — a URI that does not name a local file (#1936), a versioned entry whose document changed since
-/// the edit was computed (#1927), a file outside every trusted root (#1937), or a file whose edits the
-/// batch apply refused whole (overlapping, out of range or splitting a character, #774).
+/// What applying a checked text-only `WorkspaceEdit` did: the files it edited and the edits applied, the
+/// `'readonly'` buffers it gave W10 (nvim applies an edit to a `'readonly'` buffer, and warns as for any
+/// first change to it, D-093), and `aborted` when an entry did not apply after every check passed (the
+/// checks are exactly the apply's, so this is not expected; the entries before it stay applied, as `abort`
+/// allows).
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct EditOutcome {
+pub(super) struct Applied {
     pub(super) files: usize,
     pub(super) edits: usize,
-    pub(super) not_local: usize,
-    pub(super) stale: usize,
-    pub(super) outside: usize,
-    pub(super) refused: usize,
+    pub(super) warned: usize,
+    pub(super) aborted: Option<Refusal>,
 }
 
-impl EditOutcome {
-    /// A status suffix naming the skipped files by cause, empty when none were.
-    pub(super) fn skipped_note(&self) -> String {
-        let mut note = String::new();
-        if self.not_local > 0 {
-            note += &format!(
-                "; skipped {} file(s) not on the local file system",
-                self.not_local
-            );
-        }
-        if self.stale > 0 {
-            note += &format!(
-                "; skipped {} file(s) changed since the edit was computed",
-                self.stale
-            );
-        }
-        if self.outside > 0 {
-            note += &format!(
-                "; skipped {} file(s) outside the trusted workspace",
-                self.outside
-            );
-        }
-        if self.refused > 0 {
-            note += &format!(
-                "; could not apply the edits to {} file(s) (overlapping, out of range or too large)",
-                self.refused
-            );
-        }
-        note
-    }
+/// What a text-only `WorkspaceEdit` came to (#2418): applied whole, or declined whole by the first entry
+/// that failed a check, nothing changed.
+pub(super) type TextOutcome = Result<Applied, Refusal>;
 
-    /// The `failureReason` of a server `workspace/applyEdit` reply that skipped files, naming each cause;
-    /// `None` when no entry was skipped.
-    pub(super) fn failure_reason(&self) -> Option<String> {
-        let mut reasons = Vec::new();
-        if self.not_local > 0 {
-            reasons.push(format!("{} edited file(s) not local", self.not_local));
-        }
-        if self.stale > 0 {
-            reasons.push(format!(
-                "{} document(s) changed since the edit was computed",
-                self.stale
-            ));
-        }
-        if self.outside > 0 {
-            reasons.push(format!("{} outside the trusted workspace", self.outside));
-        }
-        if self.refused > 0 {
-            reasons.push(format!(
-                "the edits to {} file(s) could not be applied (overlapping, out of range or too large)",
-                self.refused
-            ));
-        }
-        (!reasons.is_empty()).then(|| reasons.join("; "))
-    }
-}
-
-/// Report a [`apply_workspace_edit`] result on the status line as `<verb>: N edit(s) across M file(s)`,
-/// followed by a note for each cause of skipped files; a warning when any URI was not a local file
-/// (#1936), coded `lsp.edit_refused` when a file's edits were refused (#774).
-pub(super) fn report_workspace_edit(verb: &str, done: &EditOutcome, status: &mut Status) {
-    let msg = format!(
-        "{verb}: {} edit(s) across {} file(s){}",
-        done.edits,
-        done.files,
-        done.skipped_note()
-    );
-    if done.refused > 0 {
-        status.give(Msg::coded(
-            Kind::Warning,
-            msg,
+/// Report a text-only `WorkspaceEdit` on the status line: `<verb>: N edit(s) across M file(s)`, or, coded
+/// `lsp.edit_refused`, the entry that declined it and why; then W10 for each `'readonly'` buffer it
+/// changed ([`warn_read_only`]).
+pub(super) fn report_workspace_edit(verb: &str, done: &TextOutcome, status: &mut Status) {
+    match done {
+        Ok(Applied {
+            files,
+            edits,
+            aborted: None,
+            ..
+        }) => status.info(format!("{verb}: {edits} edit(s) across {files} file(s)")),
+        Ok(Applied {
+            files,
+            edits,
+            aborted: Some(r),
+            ..
+        }) => status.give(Msg::coded(
+            Kind::Error,
+            format!("{verb}: {edits} edit(s) across {files} file(s), then stopped: {r}"),
             crate::codes::LSP_EDIT_REFUSED,
-        ));
-    } else if done.not_local > 0 {
-        status.warn(msg);
-    } else {
-        status.info(msg);
+        )),
+        Err(r) => status.give(Msg::coded(
+            Kind::Warning,
+            format!("{DECLINED}: {r}"),
+            crate::codes::LSP_EDIT_REFUSED,
+        )),
+    }
+    warn_read_only(done, status);
+}
+
+/// W10 once for each `'readonly'` buffer an applied edit changed, after the edit's own report, so the
+/// status shows it (nvim gives W10 per buffer as the edit changes it, D-093).
+pub(super) fn warn_read_only(done: &TextOutcome, status: &mut Status) {
+    if let Ok(applied) = done {
+        for _ in 0..applied.warned {
+            status.warn(W10);
+        }
     }
 }
 
-/// The reply to a server `workspace/applyEdit`: `Err(reason)` for one declined whole (unsolicited, or
-/// stale), else what applying it did. `applied` is true only when no entry was skipped; otherwise
-/// `failureReason` says why.
-pub(super) fn server_edit_reply(done: Result<&EditOutcome, &str>) -> lsp::Opaque {
-    let reason = match done {
-        Err(reason) => Some(reason.to_string()),
-        Ok(d) => d.failure_reason(),
+/// Decline a text-only edit whose entry at `index` cannot be read (#2418): the status names it, and the
+/// reply for a server `workspace/applyEdit` (the callers that answer no request drop it).
+pub(super) fn malformed_edit(
+    index: usize,
+    uri: Option<String>,
+    cwd: &std::path::Path,
+    status: &mut Status,
+) -> lsp::Opaque {
+    let change = match uri {
+        Some(uri) => format!("edit {}", show(&uri, cwd, &LocalFs)),
+        None => "edit with no document".into(),
     };
-    lsp::protocol::apply_edit_result(reason.as_deref())
+    let done = Err(Refusal {
+        index,
+        change,
+        cause: Cause::Malformed,
+    });
+    report_workspace_edit("", &done, status);
+    server_edit_reply(Ok(&done))
+}
+
+/// The prefix of the status that names the entry declining an edit (as `decline_resource_ops` words it).
+pub(super) const DECLINED: &str = "declined a server edit";
+
+/// The reply to a server `workspace/applyEdit`: `Err(reason)` for one declined whole before its entries
+/// were checked (unsolicited, or stale), else what the text-only edit came to: `applied: true` only when
+/// every entry applied; a declined one names the entry (`failedChange`, the index the server sent) and why.
+pub(super) fn server_edit_reply(done: Result<&TextOutcome, &str>) -> lsp::Opaque {
+    match done {
+        Err(reason) => lsp::protocol::apply_edit_result(Some(reason)),
+        Ok(Ok(Applied { aborted: None, .. })) => lsp::protocol::apply_edit_result(None),
+        Ok(
+            Ok(Applied {
+                aborted: Some(r), ..
+            })
+            | Err(r),
+        ) => lsp::protocol::apply_edit_failed(&r.to_string(), r.index),
+    }
 }
 
 /// What a `WorkspaceEdit` may touch: the versions last sent per document (for the version check) and the
@@ -200,6 +196,8 @@ pub(super) struct EditScope<'a> {
     pub(super) lsp_docs: &'a HashMap<DocumentId, super::doc_sync::LspDoc>,
     pub(super) roots: Vec<PathBuf>,
     pub(super) protected: &'a lsp::libraries::Protected,
+    /// The working directory, to show an entry's path relative to it.
+    pub(super) cwd: &'a std::path::Path,
 }
 
 impl LspCoordinator {
@@ -211,6 +209,7 @@ impl LspCoordinator {
                 .chain(self.trusted_roots.iter().cloned())
                 .collect(),
             protected: &self.protected,
+            cwd: &self.cwd,
         }
     }
 }
@@ -260,102 +259,259 @@ pub(super) fn version_matches(held: &Holder<'_>, ws: &Workspace, version: i64) -
     }
 }
 
-/// Why [`text_target`] skips a text entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Skip {
-    NotLocal,
-    Outside,
-}
-
-/// The file a text entry at `uri` edits, by the per-entry checks (#1936, #1937, RFC-0045 R3): a file that
-/// is not local is skipped, never resolved against the cwd; one outside every trusted root of `scope`, a
-/// dangling link or one under a missing directory included (`file_in_roots`), or in a dependency's source,
-/// even under a trusted root that holds its cache (a trusted `~`), counts as outside. The resource-operation
-/// planner's text check must refuse at least what this refuses (RFC-0048 R3).
-pub(super) fn text_target(uri: &str, scope: &EditScope<'_>) -> Result<PathBuf, Skip> {
-    let path = lsp::uri_to_path(uri).ok_or(Skip::NotLocal)?;
-    let target = std::fs::canonicalize(&path).unwrap_or(path);
-    if !crate::trust::file_in_roots(&target, scope.roots.iter().cloned())
-        || scope.protected.holds(&target)
-    {
-        return Err(Skip::Outside);
+/// The file a text entry at `uri` edits, by the checks that need no buffer (#1936, #1937, RFC-0045 R3), over
+/// the file system as `probe` sees it (#2418, RFC-0048 R11: a remote agent runs it where the files are): a
+/// file that is not local is refused ([`Cause::NotLocal`]), never resolved against the cwd; one outside every
+/// trusted root of `scope`, a dangling link or one under a missing directory included (`file_in_roots`), is
+/// [`Cause::Outside`]; one in a dependency's source, even under a trusted root that holds its cache (a
+/// trusted `~`), is [`Cause::Protected`]. The resource-operation planner's text check must refuse at least
+/// what this refuses (RFC-0048 R3).
+pub(super) fn text_target_in(
+    uri: &str,
+    scope: &EditScope<'_>,
+    probe: &dyn FsProbe,
+) -> Result<PathBuf, Cause> {
+    let path = lsp::uri_to_path(uri).ok_or(Cause::NotLocal)?;
+    let canon = |p: &std::path::Path| probe.canonicalize(p);
+    let target = canon(&path).unwrap_or(path);
+    let is_link = |p: &std::path::Path| probe.entry(p) == Some(Entry::Link);
+    if !crate::trust::file_in_roots_with(&target, scope.roots.iter().cloned(), &canon, &is_link) {
+        return Err(Cause::Outside);
+    }
+    if scope.protected.holds_with(&target, &canon) {
+        return Err(Cause::Protected);
     }
     Ok(target)
 }
 
-/// Apply a `WorkspaceEdit` (per-file UTF-16 `TextEdit`s) across every affected file. Each file is focused
-/// in turn (reuse an open buffer, else open it), its edits are mapped to byte offsets against ITS OWN bytes,
-/// and applied as one `Lsp`-origin undo group; then the original buffer is refocused. An entry whose URI
-/// does not name a local file is skipped and counted, as is an entry for a file outside every trusted root
-/// of `scope` or under a library location (RFC-0045 R3; it is never opened), as is a versioned
-/// entry whose version no longer matches the document (`version_matches`), and a file whose edits the batch
-/// apply refused whole is counted as refused, not edited (#774). Opened files
-/// are modified buffers the user saves. Shared by rename and code-action apply. Must run AFTER render
-/// (opening a buffer mutates `highlighters`). The edits to the buffer that was focused go through `rec`
-/// (the trace, RFC-0020 R6); a trace follows one document, so the edits to other files are applied without
-/// a record, as a cursor placed there is.
+/// A text-only `WorkspaceEdit` that passed every check ([`check_workspace_edit`]): per entry with edits, in
+/// order, the buffer it edits and its edits in that buffer's bytes as they will be when it applies.
+pub(super) struct Checked {
+    entries: Vec<Ready>,
+}
+
+struct Ready {
+    index: usize,
+    doc: DocumentId,
+    edits: Vec<(BytePos, BytePos, String)>,
+}
+
+/// Where the check phase opens and reads the buffers of an edit.
+pub(super) struct Buffers<'a> {
+    pub(super) ws: &'a mut Workspace,
+    pub(super) files: &'a mut Files,
+    pub(super) highlighters: &'a mut Highlighters,
+    pub(super) read_only: &'a mut ReadOnly,
+}
+
+/// Check a text-only `WorkspaceEdit` whole before any buffer changes (#2418, `textOnlyTransactional`). The
+/// checks that need no buffer run on every entry first, so an edit declined by one opens no file: a local
+/// file (#1936), inside a trusted root and outside the protected set (#1937, RFC-0045 R3), through `probe`;
+/// a versioned entry at the version last sent (#1927). Then each entry's buffer is found (the one whose text
+/// the server holds, #2323) or its file opened (#848), and checked: opened, `'modifiable'` (a `'readonly'`
+/// buffer is edited, with W10, as nvim does, D-093), and its edits a batch the core takes ([`ruse_core::batch_applies`]) against the text they
+/// will meet: the buffer's, or for a file named by an earlier entry too, the text those entries leave
+/// (applied to a scratch copy with the same caret gravity). The first entry that fails declines the edit:
+/// no buffer is changed, though a file opened before the failing entry stays open. An entry with no edits
+/// changes nothing and is not checked. The original buffer is focused again either way.
+pub(super) fn check_workspace_edit(
+    edit: Vec<lsp::protocol::FileEdit>,
+    scope: &EditScope<'_>,
+    probe: &dyn FsProbe,
+    bufs: &mut Buffers<'_>,
+) -> Result<Checked, Refusal> {
+    let refusal = |index: usize, uri: &str, cause| Refusal {
+        index,
+        change: format!("edit {}", show(uri, scope.cwd, probe)),
+        cause,
+    };
+    let mut targets = Vec::with_capacity(edit.len());
+    for (index, (doc, ledits)) in edit.into_iter().enumerate() {
+        if ledits.is_empty() {
+            continue;
+        }
+        let target =
+            text_target_in(&doc.uri, scope, probe).map_err(|c| refusal(index, &doc.uri, c))?;
+        let holds = holder(scope.lsp_docs, &target);
+        if doc
+            .version
+            .is_some_and(|v| !version_matches(&holds, bufs.ws, v))
+        {
+            return Err(refusal(index, &doc.uri, Cause::Stale));
+        }
+        // The edit lands in the buffer whose text the server holds, the one it was computed against (on a
+        // URI two buffers share, not merely the first buffer on the path, #2323).
+        let held = match holds {
+            Holder::Buffer(id, _) => Some(id),
+            _ => None,
+        };
+        targets.push((index, doc.uri, target, held, ledits));
+    }
+    let orig = bufs.ws.focused_buffer();
+    let checked = check_buffers(targets, bufs, &refusal);
+    bufs.ws.focus_buffer(orig);
+    checked
+}
+
+/// An entry past the checks that need no buffer: its index, URI, file, the buffer whose text the server
+/// holds (if any) and its edits.
+type Target = (
+    usize,
+    String,
+    PathBuf,
+    Option<DocumentId>,
+    Vec<lsp::protocol::LspTextEdit>,
+);
+
+/// The buffer half of [`check_workspace_edit`]: each entry's buffer focused (opened when no buffer holds
+/// it), then checked.
+fn check_buffers(
+    targets: Vec<Target>,
+    bufs: &mut Buffers<'_>,
+    refusal: &dyn Fn(usize, &str, Cause) -> Refusal,
+) -> Result<Checked, Refusal> {
+    let mut entries: Vec<Ready> = Vec::with_capacity(targets.len());
+    // A copy of each buffer named by more than one entry, with the entries checked so far applied.
+    let mut scratch: HashMap<DocumentId, EditorState> = HashMap::new();
+    for (index, uri, target, held, ledits) in targets {
+        let ws = &mut *bufs.ws;
+        let focused = held.is_some_and(|id| ws.focus_buffer(id));
+        if !focused
+            && open_file_into_buffer(
+                &target.display().to_string(),
+                ws,
+                bufs.files,
+                bufs.highlighters,
+            )
+            .id
+            .is_none()
+        {
+            return Err(refusal(index, &uri, Cause::Unopenable));
+        }
+        let id = ws.focused_buffer();
+        let pane = ws.focused();
+        if !pane.doc.is_modifiable() {
+            return Err(refusal(index, &uri, Cause::NotModifiable));
+        }
+        let earlier: Vec<&Ready> = entries.iter().filter(|r| r.doc == id).collect();
+        let edits = if earlier.is_empty() {
+            let edits = to_byte_edits(&pane.doc.snapshot(), ledits);
+            if !ruse_core::batch_applies(pane.doc.bytes(), &edits) {
+                return Err(refusal(index, &uri, Cause::Refused));
+            }
+            edits
+        } else {
+            let st = scratch.entry(id).or_insert_with(|| {
+                let mut st = EditorState::new(pane.doc.bytes().to_vec());
+                st.set_caret_gravity(pane.view.caret_gravity());
+                for r in &earlier {
+                    st.apply_edits(&r.edits, TransactionOrigin::Lsp);
+                }
+                st
+            });
+            let edits = to_byte_edits(&st.doc.snapshot(), ledits);
+            if !ruse_core::batch_applies(st.doc.bytes(), &edits) {
+                return Err(refusal(index, &uri, Cause::Refused));
+            }
+            st.apply_edits(&edits, TransactionOrigin::Lsp);
+            edits
+        };
+        entries.push(Ready {
+            index,
+            doc: id,
+            edits,
+        });
+    }
+    Ok(Checked { entries })
+}
+
+/// Apply a [`Checked`] edit, each entry as one `Lsp`-origin undo step in its own buffer (as before #2418:
+/// no cross-buffer undo step), then focus the original buffer again. Opened files are modified buffers the
+/// user saves. The edits to the buffer that was focused go through `rec` (the trace, RFC-0020 R6); a trace
+/// follows one document, so the edits to other files are applied without a record, as a cursor placed
+/// there is. Must run AFTER render (opening a buffer mutates `highlighters`).
+pub(super) fn apply_checked(checked: Checked, ws: &mut Workspace, rec: Record<'_>) -> Applied {
+    let orig = ws.focused_buffer();
+    let mut done = Applied::default();
+    let mut files: Vec<DocumentId> = Vec::new();
+    for Ready { index, doc, edits } in checked.entries {
+        ws.focus_buffer(doc);
+        let n = edits.len();
+        let applied = if doc == orig {
+            apply_lsp_edits(ws, rec, edits)
+        } else {
+            // An undo step of its own, as `apply_lsp_edits` makes one (#2350).
+            ws.focused_doc_mut().sync_undo();
+            ws.apply_edits(&edits, TransactionOrigin::Lsp)
+        };
+        if !applied {
+            done.aborted = Some(Refusal {
+                index,
+                change: "edit".into(),
+                cause: Cause::Refused,
+            });
+            break;
+        }
+        done.edits += n;
+        if !files.contains(&doc) {
+            files.push(doc);
+        }
+    }
+    done.files = files.len();
+    ws.focus_buffer(orig);
+    done
+}
+
+/// Check, then apply, a text-only `WorkspaceEdit` (rename, code action, server `workspace/applyEdit`): all
+/// of it, or none of it ([`check_workspace_edit`], [`apply_checked`]) against the local file system. Each
+/// `'readonly'` buffer it changes that was unmodified and had not warned yet gives W10 ([`Applied::warned`],
+/// the rule a key's change follows, `ReadOnly::watch`), as nvim warns on a workspace edit (D-093).
 pub(super) fn apply_workspace_edit(
+    edit: Vec<lsp::protocol::FileEdit>,
+    scope: &EditScope<'_>,
+    bufs: &mut Buffers<'_>,
+    rec: Record<'_>,
+) -> TextOutcome {
+    let checked = check_workspace_edit(edit, scope, &LocalFs, bufs)?;
+    // Each buffer the edit names, with whether it was modified and its revision before the apply.
+    let mut before: Vec<(DocumentId, bool, ruse_core::Revision)> = Vec::new();
+    for r in &checked.entries {
+        if let (false, Some(doc)) = (
+            before.iter().any(|(id, ..)| *id == r.doc),
+            bufs.ws.document(r.doc),
+        ) {
+            before.push((r.doc, doc.is_modified(), doc.revision()));
+        }
+    }
+    let mut done = apply_checked(checked, bufs.ws, rec);
+    for (id, modified, rev) in before {
+        let changed = bufs.ws.document(id).is_some_and(|d| d.revision() != rev);
+        if changed && bufs.read_only.warns_on_change(bufs.files, id, modified) {
+            done.warned += 1;
+        }
+    }
+    Ok(done)
+}
+
+/// [`apply_workspace_edit`] with no buffer `'readonly'`, for a test.
+#[cfg(test)]
+pub(super) fn apply_edit_for_test(
     edit: Vec<lsp::protocol::FileEdit>,
     scope: &EditScope<'_>,
     ws: &mut Workspace,
     files: &mut Files,
     highlighters: &mut Highlighters,
     rec: Record<'_>,
-) -> EditOutcome {
-    let mut done = EditOutcome::default();
-    if edit.is_empty() {
-        return done;
-    }
-    let orig = ws.focused_buffer();
-    for (doc, ledits) in edit {
-        let target = match text_target(&doc.uri, scope) {
-            Ok(target) => target,
-            Err(Skip::NotLocal) => {
-                done.not_local += 1;
-                continue;
-            }
-            Err(Skip::Outside) => {
-                done.outside += 1;
-                continue;
-            }
-        };
-        let held = holder(scope.lsp_docs, &target);
-        if doc.version.is_some_and(|v| !version_matches(&held, ws, v)) {
-            done.stale += 1;
-            continue;
-        }
-        // The edit lands in the buffer whose text the server holds, the one it was computed against (on
-        // a URI two buffers share, not merely the first buffer on the path, #2323). Otherwise the open
-        // helper reuses a buffer already holding the file (#848); a file it could not open (read error,
-        // or a recovery journal the user kept) is skipped rather than having its edits land in whatever
-        // buffer happens to be focused.
-        let focused = matches!(held, Holder::Buffer(id, _) if ws.focus_buffer(id));
-        if !focused
-            && open_file_into_buffer(&target.display().to_string(), ws, files, highlighters)
-                .id
-                .is_none()
-        {
-            continue;
-        }
-        let byte_edits = to_byte_edits(&ws.focused().doc.snapshot(), ledits);
-        let n = byte_edits.len();
-        if n == 0 {
-            continue;
-        }
-        let applied = if ws.focused_buffer() == orig {
-            apply_lsp_edits(ws, rec, byte_edits)
-        } else {
-            // An undo step of its own, as `apply_lsp_edits` makes one (#2350).
-            ws.focused_doc_mut().sync_undo();
-            ws.apply_edits(&byte_edits, TransactionOrigin::Lsp)
-        };
-        if applied {
-            done.edits += n;
-            done.files += 1;
-        } else {
-            done.refused += 1;
-        }
-    }
-    ws.focus_buffer(orig);
-    done
+) -> TextOutcome {
+    let mut read_only = ReadOnly::default();
+    let mut bufs = Buffers {
+        ws,
+        files,
+        highlighters,
+        read_only: &mut read_only,
+    };
+    apply_workspace_edit(edit, scope, &mut bufs, rec)
 }
+
+#[cfg(test)]
+mod tests;

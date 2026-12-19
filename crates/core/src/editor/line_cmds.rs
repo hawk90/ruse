@@ -20,6 +20,8 @@ mod relocate;
 mod retab;
 mod sort;
 
+pub use batch::batch_applies;
+
 #[cfg(test)]
 pub(super) use relocate::relocated_by_lines;
 

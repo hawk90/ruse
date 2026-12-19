@@ -143,7 +143,8 @@ reader thread + `mpsc` + the gated `event::poll` loop) — but over stdio **pipe
   `uri_to_path` accepts only a local file (#1936): the `file` scheme, an empty or exactly `localhost`
   authority, then an absolute path. Any other URI is rejected: a goto or references jump to it reports
   "not a local file", the references picker leaves it out, and a rename, code action or server
-  `workspace/applyEdit` skips that file and says so on the status line (`applyEdit` replies `applied: false`).
+  `workspace/applyEdit` that names such a file is declined whole and says so on the status line (`applyEdit`
+  replies `applied: false` with `failedChange`; § Text-only edits apply whole, #2418).
 
 ## Client capabilities (#1014)
 
@@ -161,7 +162,7 @@ a capability flips it in the code, this table and the pin together.
 | `workspace.applyEdit` | `true` | `client::classify` surfaces it; `deferred.rs` applies it when it answers a command the user ran (#1937) |
 | `workspace.workspaceEdit.documentChanges` | `true` | `protocol::parse_workspace_edit` reads the versioned form; `workspace_edit.rs` checks the version (#1927) |
 | `workspace.workspaceEdit.resourceOperations` | absent | ruse does not create, rename or delete files yet ([RFC-0048](../rfc/accepted/RFC-0048-lsp-resource-operations.md) slice 1): `parse_workspace_edit` keeps such an entry in order (`Change`), `resource_ops.rs` plans the edit whole (R3), and the edit is declined whole: the user is warned (`lsp.edit_refused`) with the change that failed a check, or the operations it names when none did, and a server `applyEdit` is replied `applied: false` with a `failureReason` (and `failedChange` when a check failed). Each kind is added by the slice that applies it (R7) |
-| `workspace.workspaceEdit.failureHandling` | absent | a skipped file does not stop the others (`apply_workspace_edit`), which is none of `abort`/`transactional`/`undo`/`textOnlyTransactional` |
+| `workspace.workspaceEdit.failureHandling` | `"textOnlyTransactional"` | an edit with text only is checked whole, then applied whole or declined whole (`workspace_edit::check_workspace_edit`, then `apply_checked`, #2418, D-093); one with resource operations is checked whole, then runs in order and stops at the first failure with no rollback (RFC-0048 R4), the `abort` half. A declined edit replies `failedChange` with the index the server sent |
 | `workspace.executeCommand` | `{}` (static) | `ex_requests.rs` sends it for a command-bearing code action |
 | `workspace.workspaceFolders` | `true` (absent under `RUSE_LSP_ROOT=cwd`) | `client::take_one` answers `workspace/workspaceFolders` with the client's folder list; `LspClient::add_folder` sends `didChangeWorkspaceFolders` adds (RFC-0045, § Workspace folders) |
 | `workspace.configuration`, `workDoneProgress`, `showMessage` | absent | `client::classify` answers other server requests with `null`, which is not a configuration result |
@@ -238,8 +239,8 @@ that is not a library file (another crate of a registry whose location holds the
 file in a crate) is outside the trusted workspace even under a trusted root that holds it: no server start,
 no walk, no folder add. So a trusted `~` does not make a dependency start a server or add its crate as a
 folder, and a carved-out project keeps the trusted-root rule. A server edit (`workspace/applyEdit`, rename,
-code action) never touches a file in the protected set: the entry is skipped unopened and counted as outside
-the trusted workspace (`EditScope`). `RUSE_LSP_ROOT=cwd` turns the routing off (a library file is refused as
+code action) never touches a file in the protected set: such an entry declines the edit whole, its file never
+opened (`EditScope`, `Cause::Protected`, #2418). `RUSE_LSP_ROOT=cwd` turns the routing off (a library file is refused as
 before); the protected placement and the edit rule stay on under it, as they only refuse.
 
 - `:lsp restart` with only library documents open retires the server and starts none; the kind waits, due,
@@ -752,9 +753,10 @@ jumplist entry. Every outcome is counted per kind (`FreshnessCounts`), and each 
 `query.stale_dropped` (debug). Within a `WorkspaceEdit`
 (rename, code action, server `workspace/applyEdit`), a `documentChanges` entry whose
 `textDocument.version` differs from the version last sent for that document (or whose buffer changed after
-that send) is skipped and counted in the status; a server `workspace/applyEdit` with a skipped entry replies
-`{applied: false, failureReason}`. A null or non-positive version (or the `changes` map form) names no
-version and is not checked, as in nvim.
+that send) declines the whole edit (#2418; it was skipped before): the status names the entry, and a server
+`workspace/applyEdit` is replied `{applied: false, failureReason, failedChange}`. Every entry's version is
+checked against the documents as they are before the edit, a second entry for the same document included. A
+null or non-positive version (or the `changes` map form) names no version and is not checked, as in nvim.
 
 **Failures the user is told about (#773, part of RFC-0041 slice 2's LSP codes).** A request the user made
 (hover, goto, `:fmt`, `:rename`, `:references`, `:codeaction`, a picked action's command; `LspKind::label`)
@@ -958,9 +960,10 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   overlap, refuse the file's whole batch (atomic, #716) — an explicit refusal, never an implied order
   (anti-patterns #15). A refusal (also out of range, a split UTF-8 character, or past the `MAX_APPLY_*`
   bounds) is not reported as success: a `WorkspaceEdit` (rename, code action, server `workspace/applyEdit`)
-  counts the file as refused and names it in a warning with code `lsp.edit_refused` (`could not apply the
-  edits to N file(s) (overlapping, out of range or too large)`), a server `workspace/applyEdit` is replied
-  `{applied: false, failureReason}`, and a refused format or completion says `formatting refused` /
+  with such a file is declined whole before any file changes (#2418), named in a warning with code
+  `lsp.edit_refused` (`declined a server edit: change N (edit b.rs) has edits that overlap, run backwards,
+  split a character or are too large`), a server `workspace/applyEdit` is replied `{applied: false,
+  failureReason, failedChange}`, and a refused format or completion says `formatting refused` /
   `completion refused` with the same code.
   Verified end-to-end against real rust-analyzer (diagnostics + hover + formatting) in the `#[ignore]` smoke.
 - **Slice 4 (landed):** rename (`:rename {new}` / `:rn {new}`) — `textDocument/rename` at the cursor →
@@ -1343,7 +1346,7 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   the user is shown `declined a server edit: the buffer changed since the command was run; run it again`
   as a warning with code `lsp.edit_stale`. An unversioned entry for a file the server did not have open
   (not open in ruse, or opened after the command) is not judged, as nvim leaves it. A versioned entry is
-  judged per entry by its version (#1927), so an edit the server computed after the user's later changes
+  judged by its version (#1927), so an edit the server computed after the user's later changes
   still applies. A code action with an inline edit and a command syncs every document open to that server
   whose text moved (each file the inline edit changed, focused or not) before it sends the command (as
   nvim's `Client:request` flushes pending changes), so the command is computed against, and its window
@@ -1360,21 +1363,54 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   failureReason}` and a one-line status notice — and nothing is opened. There is no confirm prompt yet
   (a follow-up). Every `WorkspaceEdit` (server applyEdit, rename, code action) also has a root check: an
   entry for a file outside the working directory and the user's trusted roots (`trust::file_in_roots`, the
-  roots of the trust gate) is skipped before the file is opened and counted in the status; an applyEdit
-  with any skipped entry replies `applied: false` with the reason. **No command allowlist:** the command a
+  roots of the trust gate) declines the edit whole before any file is opened (#2418); an applyEdit so
+  declined replies `applied: false` with the reason and `failedChange`. **No command allowlist:** the command a
   server offers in a code action is the server's own, run only when the user picks that action, so an
   allowlist of command names would only restate the server's list (and need upkeep per server) without
   narrowing what an edit may touch; the scope that matters — when an edit may arrive and which files it may
   change — is enforced by the user-action correlation and the root check instead. **Divergence from nvim
   0.12.6:** nvim's `workspace/applyEdit` handler applies every server edit, solicited or not, to any file
   the URI names, and replies `applied: true` unless applying throws. ruse declines an edit that answers no
-  command the user ran and skips files outside the trusted roots, because the edited buffers become
+  command the user ran and declines one that names a file outside the trusted roots, because the edited buffers become
   modified buffers a later `:wa` writes, and a server may compute edits from project configuration the
   user never reviewed.
+- **Text-only edits apply whole (#2418, D-093, `failureHandling: "textOnlyTransactional"`):** a
+  `WorkspaceEdit` with text only (a rename reply, a picked code action's inline edit, a solicited server
+  `applyEdit`) is checked whole before any buffer changes, then applied whole. `check_workspace_edit` first
+  runs the checks that need no buffer on every entry, so an edit they decline opens no file: a local file, inside
+  a trusted root and outside the protected set (`text_target_in`, over the `FsProbe` the resource planner reads,
+  so a remote agent can run it where the files are), and a versioned entry at the version last sent. Then each
+  entry's buffer is found (the one whose text the server holds, #2323) or its file opened, and checked: it
+  opened, it is `'modifiable'`, and its edits are a batch the core takes (`ruse_core::batch_applies`, the check `EditorState::apply_edits`
+  makes, split out) against the text they will meet. For a file named by two entries, the second is checked
+  against the text the first leaves, applied to a scratch `EditorState` with the same caret gravity. The first
+  entry that fails declines the edit: nothing changes (a file opened before the failing entry stays open, as a
+  buffer), the status says `declined a server edit: change N (edit src/b.rs) <why>` (`lsp.edit_refused`),
+  and a server `applyEdit` is replied `{applied: false, failureReason, failedChange: N}`. A declined code
+  action's command is not run. The apply phase (`apply_checked`) cannot meet a check-phase failure, as
+  nothing else runs on the loop between the two; if it ever did, it stops there and says so (`abort`). An
+  entry with no edits changes nothing and is not checked. A `TextEdit` without a `range` of whole-number
+  positions or a string `newText` makes its entry unreadable (`Change::Malformed`), which declines the edit;
+  a formatting reply with one is refused whole too. Every `documentChanges` entry keeps its place in the
+  parse, so `failedChange` is the index the server sent (the `changes` map has no order: its URIs are taken
+  sorted). Undo is unchanged: each entry is one `Lsp`-origin undo step in its own buffer, no step spans
+  buffers. A `'readonly'` buffer does not decline the edit, as in nvim: it is edited, and each such buffer the
+  edit changes that was itself unmodified and had not warned yet gives W10 (`ReadOnly::warns_on_change`, the rule a
+  key's change follows; a file opened by the edit under `ruse -R` counts at once), after the edit's own report,
+  so the status shows it; the key that picked a code action does not warn again. `'nomodifiable'` is also
+  enforced in the core: `EditorState::apply_edits` refuses a batch to a
+  buffer that is not modifiable, whichever buffer it targets. **Divergence from nvim v0.13.0:** nvim aborts on
+  a thrown error (a `'nomodifiable'` buffer, a malformed edit) with earlier entries kept, skips a stale first
+  entry and checks no later one, and judges W10 by the current buffer (`change_warning` tests
+  `curbufIsChanged()`, so a non-current `'readonly'` buffer gives none once the current one is modified, also
+  by an earlier entry of the same edit), where ruse judges the edited buffer; Eglot advertises `abort` and
+  keeps earlier entries. ruse changes nothing unless it can change everything, as vscode-languageclient
+  advertises. When `:untrust` cuts the servers off, each server `applyEdit` still queued is replied declined
+  before its server is stopped.
 - **Resource operations (RFC-0048 slice 1, #2365):** `parse_workspace_edit` returns the edit's ordered
   `Change`s (text, create, rename, delete with their options; an unknown `kind`, or an operation without its
-  URI, is `Change::Invalid`). A list with no resource operation is `WorkspaceEdit::Text` and takes the text
-  path above unchanged (#1937's per-entry skip). One with any is `WorkspaceEdit::Resources`: where a text
+  URI, is `Change::Invalid`; an unreadable text entry is `Change::Malformed`). A list with no resource operation
+  is `WorkspaceEdit::Text` and takes the text path above. One with any is `WorkspaceEdit::Resources`: where a text
   edit is applied today (a rename reply after its freshness check, a picked code action, a solicited server
   `applyEdit` after its unversioned-entry check), `resource_ops.rs` plans it whole and declines it. The
   planner walks the changes in order over a virtual view (the disk through an `FsProbe`, plus what earlier
@@ -1390,14 +1426,13 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   entries declines; a create or rename target held by an unwritten buffer declines; a text change into a
   file that will not exist when it runs, or at a version the document no longer has, declines. The first
   failure is shown as `declined a server edit: change N (rename a → b) is outside the trusted workspace`
-  (`lsp.edit_refused`) and replied with `failedChange: N` (sent although `failureHandling` is not
-  advertised: an optional field, RFC-0048's recorded deviation). When every check passes the edit is still
+  (`lsp.edit_refused`) and replied with `failedChange: N` (the index the server sent, #2418). When every check passes the edit is still
   declined (slice 1 applies nothing), the status naming its operations. `Protected::holds` places a file
   under a missing directory by its nearest existing ancestor, which fixed its fail-open (R3.4).
   A path under a directory an earlier change renamed is placed by plain names (the new name is not on disk
   yet), so the view reads the backing path's components one by one and reports a symbolic link met on the
   way as a link: the change is refused, as the disk placement refuses the same path without the rename. A
-  text change must pass every check of the per-entry text path (`workspace_edit::text_target`): the
+  text change must pass every check of the text path (`workspace_edit::text_target_in`): the
   planner makes the same checks over its probe and overlay rather than calling it (it reads the real disk
   and knows no earlier change), and a parity test runs both over the same hostile targets to hold them in
   agreement. A dangling link is refused (#1933), and an unwritten buffer's file needs its directory. A NUL

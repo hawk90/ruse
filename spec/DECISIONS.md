@@ -2363,7 +2363,7 @@ related:
   - **Confirmation:** none for a create or a rename; one `y/n` per edit for a delete or an overwrite.
   - **Capabilities:** each kind is advertised by the slice that applies it (create, then rename, then
     delete); `failureHandling` stays absent (unifying text-only edits under the preflight is a v0.2.16
-    follow-up).
+    follow-up). *Amended by D-093 (2026-12-19): `failureHandling` is `"textOnlyTransactional"`.*
   - **Bounds:** a directory delete is refused past 10 000 entries (unmeasured default); `EXDEV` fails with a
     report; no undo command for file operations; `workspace.fileOperations` and `didChangeWatchedFiles` are
     out of scope.
@@ -2499,3 +2499,58 @@ related:
   remote language servers (RFC-0006).
 - Refs: D-079, D-086, D-087, D-088, D-091, #1016, #1923, #2005, #2288, #2361, #2421, #2528, INV-WAKE,
   INV-REPAINT, INV-CHILD, INV-TRUST-1.
+
+## D-093 — A text-only LSP workspace edit applies whole or not at all; `failureHandling` is `textOnlyTransactional` · decided
+- **Context:** #2418, the follow-up of [RFC-0048](../docs/rfc/accepted/RFC-0048-lsp-resource-operations.md) Q1
+  (D-090). A `WorkspaceEdit` with text only (a rename reply, a picked code action's inline edit, a solicited
+  server `applyEdit`) skipped a failing entry and applied the rest; an edit with resource operations is
+  declined whole by the RFC-0048 preflight. A partial apply was replied `applied: false`, which says nothing
+  changed. Four bugs sat on the path: a file that could not be opened was skipped and replied `applied: true`
+  (B1); `'nomodifiable'` held only on the focused buffer (B2); a malformed `TextEdit` was dropped and the rest
+  of its entry applied (B3); `failedChange` could name the wrong entry, as entries were dropped before they
+  were numbered (B4). Evidence (probed 2026-12-19): nvim v0.13.0 advertises no `failureHandling`, aborts on a
+  thrown error (a `'nomodifiable'` buffer, a malformed edit) with earlier entries kept, checks the version of
+  the first entry only, and applies to a `'readonly'` buffer with W10; Eglot (emacs-31.1) advertises `abort`
+  and keeps earlier entries; vscode-languageclient advertises `textOnlyTransactional`.
+- **Decision (option C, chosen by the maintainer 2026-12-19):**
+  - A text-only edit is checked whole before any buffer changes: a local file, inside a trusted root and
+    outside the protected set (through the `FsProbe` seam, so a remote agent can run them), the document
+    version, a file that opens, a buffer that is `'modifiable'`, every `TextEdit`
+    well-formed, and edits the core batch takes against the text they will meet (`ruse_core::batch_applies`,
+    split out of `EditorState::apply_edits`; for a file named twice, the text the earlier entry leaves). Then
+    it is applied whole. The apply phase cannot meet a check-phase failure, so nothing is rolled back.
+  - The first entry that fails declines the edit: nothing changes, the status names the entry and its cause
+    (`lsp.edit_refused`), a server `applyEdit` is replied `{applied: false, failureReason, failedChange}`, and
+    a declined code action's command does not run. A file the check opened before the failing entry stays open
+    as a buffer.
+  - An edit with resource operations keeps D-090: the whole-edit preflight, then an in-order run that stops at
+    the first I/O failure. With the text half, that is `textOnlyTransactional`, which is advertised.
+    `failedChange` is the index the server sent (`documentChanges` order; the `changes` map's URIs sorted).
+  - A `'readonly'` buffer (also by `ruse -R`, and a file the edit opens under it) does not decline the edit,
+    as in nvim (the maintainer's ruling, 2026-12-19): it is edited, and W10 is given for each such buffer the
+    edit changes that was itself unmodified and had not warned yet (the rule a key's change follows, judged
+    per edited buffer), after the edit's own report so the status shows it. A key that picked the edit does
+    not warn again.
+  - `'nomodifiable'` is enforced in the core too: `EditorState::apply_edits` refuses a batch to a buffer that is
+    not modifiable, whichever buffer it targets (B2).
+  - A formatting reply with a malformed edit is refused whole (B3's rule); a completion's
+    `additionalTextEdits` keep dropping a malformed edit (a follow-up).
+  - `:untrust` answers each queued server `applyEdit` (declined) before it stops the server.
+  - **Undo is unchanged:** each entry is one `Lsp`-origin undo step in its own buffer, no undo step spans
+    buffers, and two entries for one file are two steps.
+- **Reason:** every check that can fail is known before anything is mutated, so whole-or-nothing costs no
+  rollback; it extends D-090's reason ("a whole-edit decline never leaves the server's intended state half
+  applied") to text, makes `applied: false` mean nothing changed, and retires RFC-0048's recorded
+  `failedChange` deviation. `abort` would promise less than ruse does; `transactional` would promise a rollback
+  of file operations D-090 rejected.
+- **Deviations from nvim v0.13.0 (D-088):** stricter: an edit nvim applies in part (an entry it aborts on,
+  a stale first entry it skips) changes nothing here. A `'readonly'` buffer is edited with W10, as in nvim,
+  but W10 is judged by the edited buffer: nvim's `change_warning` (`change.c`) tests `curbufIsChanged()`, the
+  current buffer, so it gives no W10 for a non-current `'readonly'` buffer once the current one is modified,
+  by the user or by an earlier entry of the same edit (probed: `[a, b(ro)]` with `a` current, no W10). That
+  quirk is not followed.
+- **Amends:** D-090's capability bullet; RFC-0048 R1, R7 and Q1, and its recorded deviation.
+- **Re-evaluate if:** a server is seen to send an edit with an entry ruse must decline as a habit; a
+  cross-buffer undo step for a workspace edit is wanted; remote LSP (F-017) lands (the checks run in the
+  agent).
+- Refs: D-058, D-080, D-088, D-090, #774, #1927, #1936, #1937, #2256, #2323, #2365, #2418, APIX-003, SPEC-003.

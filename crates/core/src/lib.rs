@@ -102,11 +102,11 @@ pub use command::{
 pub use document::{BufferKind, Document, DocumentId, TxnError, E21};
 pub use edit::{Edit, EditError, EditList};
 pub use editor::{
-    apply_command, commit, plan, CaretGravity, CinKey, CinOptions, EditorOption, EditorState,
-    ExCmd, ExOutcome, GlobalCmd, GroupKind, IndentStyle, LineAddr, Mode, Plan, SortKind,
-    SortOptions, SubAnswer, SubFlags, SubOutcome, SubRange, Substitution, View, DEFAULT_CINKEYS,
-    DEFAULT_CINSCOPEDECLS, DEFAULT_LISPWORDS, MAX_APPLY_EDITS, MAX_APPLY_EDIT_BYTES,
-    MAX_SHIFT_LEVELS,
+    apply_command, batch_applies, commit, plan, CaretGravity, CinKey, CinOptions, EditorOption,
+    EditorState, ExCmd, ExOutcome, GlobalCmd, GroupKind, IndentStyle, LineAddr, Mode, Plan,
+    SortKind, SortOptions, SubAnswer, SubFlags, SubOutcome, SubRange, Substitution, View,
+    DEFAULT_CINKEYS, DEFAULT_CINSCOPEDECLS, DEFAULT_LISPWORDS, MAX_APPLY_EDITS,
+    MAX_APPLY_EDIT_BYTES, MAX_SHIFT_LEVELS,
 };
 pub use effect::Effect;
 pub use expr::{eval as eval_expr, eval_or_empty as eval_expr_or_empty, ExprError};

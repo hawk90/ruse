@@ -2864,8 +2864,8 @@ mod tests {
         );
         // formatting (TextEdit[])
         assert_eq!(
-            parse_text_edits(&result_of(6, json!([te.clone()])).into()).len(),
-            1
+            parse_text_edits(&result_of(6, json!([te.clone()])).into()).map(|e| e.len()),
+            Some(1)
         );
         // rename (WorkspaceEdit, changes form)
         assert_eq!(
@@ -2955,7 +2955,7 @@ mod tests {
                 if Some(*id) == hover_id && parse_hover(result).is_some() {
                     got_hover = true;
                 }
-                if Some(*id) == fmt_id && !parse_text_edits(result).is_empty() {
+                if Some(*id) == fmt_id && parse_text_edits(result).is_some_and(|e| !e.is_empty()) {
                     got_fmt = true;
                 }
                 // Renaming `x` → `y` rewrites its binding (line 1) and its use (line 2): ≥2 edits, one file.

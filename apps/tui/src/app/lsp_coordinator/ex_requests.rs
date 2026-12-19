@@ -3,9 +3,11 @@
 
 use ruse_core::Workspace;
 
-use super::workspace_edit::{apply_workspace_edit, report_workspace_edit};
+use super::workspace_edit::{
+    apply_workspace_edit, malformed_edit, report_workspace_edit, Applied, Buffers,
+};
 use super::{LspCoordinator, LspKind, Record};
-use crate::app::dispatch::{Files, Highlighters};
+use crate::app::dispatch::{Files, Highlighters, ReadOnly};
 use crate::app::messages::Status;
 use crate::input::Ex;
 use crate::lsp::{self, LspClient};
@@ -132,17 +134,22 @@ impl LspCoordinator {
     }
 
     /// Run a selected code action (from the action picker's accept, past the `spans` borrow): apply its
-    /// inline `WorkspaceEdit` (multi-file, like rename), THEN — if it carries a `command` — fire
-    /// `workspace/executeCommand` for it (its result is ignored; the effect returns as a server
-    /// `workspace/applyEdit`, applied in `apply_pending` while this request is pending). Executing only a
-    /// user-SELECTED action's command (never auto) is the trust boundary; there is no command allowlist
-    /// (docs/design/lsp.md, #1937).
+    /// inline `WorkspaceEdit` (multi-file, like rename; whole or not at all, #2418), THEN — if it carries a
+    /// `command` and its edit was not declined — fire `workspace/executeCommand` for it (its result is
+    /// ignored; the effect returns as a server `workspace/applyEdit`, applied in `apply_pending` while this
+    /// request is pending). Executing only a user-SELECTED action's command (never auto) is the trust
+    /// boundary; there is no command allowlist (docs/design/lsp.md, #1937).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the session's state, lent field by field past the frame's borrows"
+    )]
     pub(crate) fn apply_code_action(
         &mut self,
         action: &lsp::protocol::CodeAction,
         ws: &mut Workspace,
         files: &mut Files,
         highlighters: &mut Highlighters,
+        read_only: &mut ReadOnly,
         status: &mut Status,
         rec: Record<'_>,
     ) {
@@ -161,29 +168,39 @@ impl LspCoordinator {
             }
         }
         let edit = match &action.edit {
-            lsp::protocol::WorkspaceEdit::Text(edit) => edit,
+            edit if edit.is_empty() => None,
+            lsp::protocol::WorkspaceEdit::Text(edit) => Some(edit),
             // Its edit creates, renames or deletes files: planned whole, then declined, its command
             // included (RFC-0048 slice 1).
             lsp::protocol::WorkspaceEdit::Resources(changes) => {
                 self.decline_resource_ops(changes, ws, files, status);
                 return;
             }
+            // An entry of its edit cannot be read: declined whole, its command included (#2418).
+            lsp::protocol::WorkspaceEdit::Malformed { index, uri } => {
+                malformed_edit(*index, uri.clone(), &self.cwd, status);
+                return;
+            }
         };
-        if !edit.is_empty() {
-            let done = apply_workspace_edit(
-                edit.clone(),
-                &self.edit_scope(),
+        if let Some(edit) = edit {
+            let mut bufs = Buffers {
                 ws,
                 files,
                 highlighters,
-                rec,
-            );
+                read_only,
+            };
+            let done = apply_workspace_edit(edit.clone(), &self.edit_scope(), &mut bufs, rec);
             // #783, #2256: every file the edit changed, the focused one included, reaches its server now,
             // before the action's command (nvim flushes its pending changes before every request), so the
             // command and the edit it causes are computed against the text the user sees, and the
             // command's window records those versions.
             self.sync_moved(ws, files, None);
             report_workspace_edit("applied", &done, status);
+            // A declined edit runs no command: the command expects the edit's text (#2418), as an
+            // edit with file operations declined runs none (RFC-0048).
+            if !matches!(done, Ok(Applied { aborted: None, .. })) {
+                return;
+            }
         }
         if let Some((command, arguments)) = &action.command {
             if let Some((key_s, _uri)) = self.request_target(ws, files) {

@@ -420,8 +420,12 @@ pub(in crate::lsp) fn client_capabilities(folders: bool) -> Value {
                 // `parse_workspace_edit` reads the versioned `documentChanges` form (#1927). Resource
                 // operations (create/rename/delete) are parsed and checked but not applied yet (RFC-0048
                 // slice 1), so `resourceOperations` is not claimed; each slice that applies a kind adds it
-                // (R7). A skipped file does not stop the others, which matches no `failureHandling` kind.
-                "documentChanges": true
+                // (R7).
+                "documentChanges": true,
+                // An edit with text only is checked whole, then applied whole or not at all; one with
+                // resource operations is checked whole, then runs in order and stops at the first failure
+                // (RFC-0048 R4). That is `textOnlyTransactional` (#2418, D-093).
+                "failureHandling": "textOnlyTransactional"
             },
             "executeCommand": { "dynamicRegistration": false }
         },
@@ -558,37 +562,36 @@ pub fn formatting_params(uri: &str, tab_size: u32, insert_spaces: bool) -> Opaqu
 /// One parsed `TextEdit`: `((start_line, start_char), (end_line, end_char), newText)` in LSP UTF-16 positions.
 pub type LspTextEdit = ((u32, u32), (u32, u32), String);
 
-/// Parse a formatting response (a `TextEdit[]`) into [`LspTextEdit`]s the session maps to byte ranges. Empty /
-/// non-array → no edits.
-pub fn parse_text_edits(result: &Opaque) -> Vec<LspTextEdit> {
-    result
-        .0
-        .as_array()
-        .map(|a| parse_edit_array(a))
-        .unwrap_or_default() // `map(parse_edit_array)` won't coerce &Vec<Value> → &[Value] here
+/// Parse a formatting response (a `TextEdit[]`) into [`LspTextEdit`]s the session maps to byte ranges. Null
+/// / non-array → no edits. `None` when any edit is malformed ([`parse_edit_array`]): the batch is refused
+/// whole, never applied without it (#2418).
+pub fn parse_text_edits(result: &Opaque) -> Option<Vec<LspTextEdit>> {
+    match result.0.as_array() {
+        Some(arr) => parse_edit_array(arr),
+        None => Some(Vec::new()),
+    }
 }
 
-/// Parse a `TextEdit[]` JSON array into [`LspTextEdit`]s (shared by formatting and rename).
-fn parse_edit_array(arr: &[Value]) -> Vec<LspTextEdit> {
-    arr.iter()
-        .filter_map(|e| {
-            let range = e.get("range")?;
-            let s = range.get("start")?;
-            let end = range.get("end")?;
-            let text = e.get("newText")?.as_str()?.to_string();
-            Some((
-                (
-                    s.get("line")?.as_u64()? as u32,
-                    s.get("character")?.as_u64()? as u32,
-                ),
-                (
-                    end.get("line")?.as_u64()? as u32,
-                    end.get("character")?.as_u64()? as u32,
-                ),
-                text,
-            ))
-        })
-        .collect()
+/// Parse a `TextEdit[]` JSON array into [`LspTextEdit`]s (shared by formatting and workspace edits): `None`
+/// when any element lacks a `range` with two whole-number positions or a string `newText` (#2418). One
+/// malformed edit makes the batch unreadable: applying the rest would leave a change the server never
+/// meant.
+fn parse_edit_array(arr: &[Value]) -> Option<Vec<LspTextEdit>> {
+    arr.iter().map(parse_text_edit).collect()
+}
+
+/// One `TextEdit`, `None` when malformed.
+fn parse_text_edit(e: &Value) -> Option<LspTextEdit> {
+    let range = e.get("range")?;
+    let s = range.get("start")?;
+    let end = range.get("end")?;
+    let text = e.get("newText")?.as_str()?.to_string();
+    let pos = |p: &Value, k: &str| u32::try_from(p.get(k)?.as_u64()?).ok();
+    Some((
+        (pos(s, "line")?, pos(s, "character")?),
+        (pos(end, "line")?, pos(end, "character")?),
+        text,
+    ))
 }
 
 /// `textDocument/rename` params: the symbol position + the new name.
@@ -639,23 +642,34 @@ pub enum Change {
     Invalid {
         kind: String,
     },
+    /// A text entry (no `kind`) that cannot be read: no `textDocument.uri`, `edits` not an array, or an
+    /// edit in it malformed ([`parse_edit_array`]). Kept in its place, so the entries after it keep their
+    /// wire index (`failedChange`, #2418), and it declines the edit. `uri` is the one it names, if any.
+    Malformed {
+        uri: Option<String>,
+    },
 }
 
 impl Change {
     /// Whether this entry creates, renames or deletes a file (or is [`Change::Invalid`]).
     pub fn is_resource(&self) -> bool {
-        !matches!(self, Change::Text(_))
+        !matches!(self, Change::Text(_) | Change::Malformed { .. })
     }
 }
 
 /// A parsed `WorkspaceEdit`, by how it is applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceEdit {
-    /// Text edits only: applied per entry, a failing entry skipped and counted (#1937).
+    /// Text edits only, every entry in wire order (one with no edits included, so the index of each is the
+    /// index the server sent): checked whole, then applied whole, or declined whole when any check fails
+    /// (`textOnlyTransactional`, #2418).
     Text(Vec<FileEdit>),
     /// At least one resource operation: the ordered changes, checked whole before any is applied
     /// (RFC-0048 R3); any failure declines all of it.
     Resources(Vec<Change>),
+    /// Text edits only, with the entry at `index` unreadable ([`Change::Malformed`]): declined whole
+    /// (#2418).
+    Malformed { index: usize, uri: Option<String> },
 }
 
 impl Default for WorkspaceEdit {
@@ -671,29 +685,31 @@ impl From<Vec<FileEdit>> for WorkspaceEdit {
 }
 
 impl From<Vec<Change>> for WorkspaceEdit {
-    /// A list with no resource operation takes the text path, unchanged (RFC-0048 R1).
+    /// A list with no resource operation takes the text path (RFC-0048 R1), unless an entry of it is
+    /// malformed.
     fn from(changes: Vec<Change>) -> WorkspaceEdit {
         if changes.iter().any(Change::is_resource) {
             return WorkspaceEdit::Resources(changes);
         }
-        WorkspaceEdit::Text(
-            changes
-                .into_iter()
-                .filter_map(|c| match c {
-                    Change::Text(edit) => Some(edit),
-                    _ => None,
-                })
-                .collect(),
-        )
+        let mut text = Vec::with_capacity(changes.len());
+        for (index, change) in changes.into_iter().enumerate() {
+            match change {
+                Change::Text(edit) => text.push(edit),
+                Change::Malformed { uri } => return WorkspaceEdit::Malformed { index, uri },
+                _ => unreachable!("no resource operation: checked above"),
+            }
+        }
+        WorkspaceEdit::Text(text)
     }
 }
 
 impl WorkspaceEdit {
-    /// Whether it changes nothing.
+    /// Whether it changes nothing: no entry with an edit (a malformed edit is something to decline).
     pub fn is_empty(&self) -> bool {
         match self {
-            WorkspaceEdit::Text(edit) => edit.is_empty(),
+            WorkspaceEdit::Text(edit) => edit.iter().all(|(_, e)| e.is_empty()),
             WorkspaceEdit::Resources(changes) => changes.is_empty(),
+            WorkspaceEdit::Malformed { .. } => false,
         }
     }
 }
@@ -701,8 +717,12 @@ impl WorkspaceEdit {
 /// Parse a `WorkspaceEdit` (a rename response) into its ordered [`Change`]s (RFC-0048 R1). Handles both
 /// the `changes: { uri: TextEdit[] }` map (text only) and the `documentChanges` array, whose entries are
 /// `{ textDocument: { uri, version }, edits }` or a `CreateFile`/`RenameFile`/`DeleteFile` with a `kind`,
-/// keeping each text entry's version so the caller can skip one computed against a document state it no
-/// longer has. A text entry with no edits is dropped. `changeAnnotations` are ignored (no
+/// keeping each text entry's version so the caller can decline one computed against a document state it no
+/// longer has. Every entry keeps its place, one with no edits or one that cannot be read
+/// ([`Change::Malformed`]) included, so an entry's index is the one the server sent (`failedChange`, #2418);
+/// the `changes` map has no order, so its entries are in URI order (serde_json's map is a `BTreeMap` while its
+/// `preserve_order` feature is off in the runtime graph, pinned by
+/// `the_changes_map_is_taken_in_uri_order_whatever_the_wire_order`). `changeAnnotations` are ignored (no
 /// `changeAnnotationSupport` is advertised). Empty / null → no changes.
 pub fn parse_workspace_edit(result: &Opaque) -> Vec<Change> {
     parse_workspace_edit_value(&result.0)
@@ -711,33 +731,47 @@ pub fn parse_workspace_edit(result: &Opaque) -> Vec<Change> {
 /// [`parse_workspace_edit`] of a `WorkspaceEdit` inside a larger message.
 fn parse_workspace_edit_value(result: &Value) -> Vec<Change> {
     if let Some(dcs) = result.get("documentChanges").and_then(Value::as_array) {
-        return dcs.iter().filter_map(parse_document_change).collect();
+        return dcs.iter().map(parse_document_change).collect();
     }
     if let Some(map) = result.get("changes").and_then(Value::as_object) {
         return map
             .iter()
-            .filter_map(|(uri, edits)| {
-                let edits = parse_edit_array(edits.as_array()?);
+            .map(|(uri, edits)| {
                 let target = EditTarget {
                     uri: uri.clone(),
                     version: None,
                 };
-                (!edits.is_empty()).then_some(Change::Text((target, edits)))
+                text_change(target, edits)
             })
             .collect();
     }
     Vec::new()
 }
 
-/// One `documentChanges` entry: a text edit (none when it has no document or no edits) or a resource
-/// operation by its `kind`.
-fn parse_document_change(dc: &Value) -> Option<Change> {
+/// A text entry for `target` with the `TextEdit[]` `edits`: [`Change::Malformed`] when they cannot be read.
+fn text_change(target: EditTarget, edits: &Value) -> Change {
+    match edits.as_array().and_then(|a| parse_edit_array(a)) {
+        Some(edits) => Change::Text((target, edits)),
+        None => Change::Malformed {
+            uri: Some(target.uri),
+        },
+    }
+}
+
+/// One `documentChanges` entry: a text edit ([`Change::Malformed`] when it names no document or its edits
+/// cannot be read) or a resource operation by its `kind`.
+fn parse_document_change(dc: &Value) -> Change {
     let Some(kind) = dc.get("kind") else {
-        let doc = dc.get("textDocument")?;
-        let uri = doc.get("uri")?.as_str()?.to_string();
-        let version = doc.get("version").and_then(Value::as_i64);
-        let edits = parse_edit_array(dc.get("edits")?.as_array()?);
-        return (!edits.is_empty()).then_some(Change::Text((EditTarget { uri, version }, edits)));
+        let doc = dc.get("textDocument");
+        let Some(uri) = doc.and_then(|d| d.get("uri")).and_then(Value::as_str) else {
+            return Change::Malformed { uri: None };
+        };
+        let version = doc.and_then(|d| d.get("version")).and_then(Value::as_i64);
+        let target = EditTarget {
+            uri: uri.to_string(),
+            version,
+        };
+        return text_change(target, dc.get("edits").unwrap_or(&Value::Null));
     };
     let uri = |k: &str| dc.get(k).and_then(Value::as_str).map(str::to_string);
     let opt = |k: &str| {
@@ -751,7 +785,7 @@ fn parse_document_change(dc: &Value) -> Option<Change> {
             .as_str()
             .map_or_else(|| kind.to_string(), str::to_string),
     };
-    Some(match kind.as_str() {
+    match kind.as_str() {
         Some("create") => match uri("uri") {
             Some(uri) => Change::Create {
                 uri,
@@ -778,7 +812,7 @@ fn parse_document_change(dc: &Value) -> Option<Change> {
             None => invalid(),
         },
         _ => invalid(),
-    })
+    }
 }
 
 /// `textDocument/completion` params: the position and the `context` saying how it was triggered (#1018,
@@ -851,7 +885,7 @@ pub fn execute_command_params(command: &str, arguments: &Opaque) -> Opaque {
     Opaque(json!({ "command": command, "arguments": arguments.0 }))
 }
 
-/// The result of a server `workspace/applyEdit`: applied, or `failure` says why not (whole or in part).
+/// The result of a server `workspace/applyEdit`: applied, or `failure` says why it was declined whole.
 pub fn apply_edit_result(failure: Option<&str>) -> Opaque {
     Opaque(match failure {
         None => json!({ "applied": true }),
@@ -860,9 +894,9 @@ pub fn apply_edit_result(failure: Option<&str>) -> Opaque {
 }
 
 /// The result of a server `workspace/applyEdit` declined whole because of its change at index
-/// `failed_change` (RFC-0048 R4). LSP 3.17 ties `failedChange` to an advertised `failureHandling`, which
-/// ruse does not advertise; the field is optional, so it is sent anyway for the server's log (a recorded
-/// deviation).
+/// `failed_change` (RFC-0048 R4, #2418): the index the server sent (`documentChanges` order; the `changes`
+/// map's URIs in order). LSP 3.17 sends `failedChange` with an advertised `failureHandling`, which is
+/// `textOnlyTransactional` (D-093).
 pub fn apply_edit_failed(reason: &str, failed_change: usize) -> Opaque {
     Opaque(json!({ "applied": false, "failureReason": reason, "failedChange": failed_change }))
 }
@@ -1020,11 +1054,12 @@ fn documentation_text(item: &Value) -> Option<String> {
 }
 
 /// The `additionalTextEdits` of a completion/resolve item: a `TextEdit[]` in the completed document (LSP
-/// 3.17 gives them no URI). Absent → none.
+/// 3.17 gives them no URI). Absent → none. A malformed one is dropped and the rest kept: the accept applies
+/// them with the completed word, and refusing that accept whole is its own decision (#2418's follow-up).
 pub(in crate::lsp) fn parse_additional_text_edits(item: &Value) -> Vec<LspTextEdit> {
     item.get("additionalTextEdits")
         .and_then(Value::as_array)
-        .map(|arr| parse_edit_array(arr))
+        .map(|arr| arr.iter().filter_map(parse_text_edit).collect())
         .unwrap_or_default()
 }
 
@@ -1141,7 +1176,7 @@ mod tests {
     fn parse_locations(v: &Value) -> Vec<(String, u32, u32)> {
         super::parse_locations(&Opaque(v.clone()))
     }
-    fn parse_text_edits(v: &Value) -> Vec<LspTextEdit> {
+    fn parse_text_edits(v: &Value) -> Option<Vec<LspTextEdit>> {
         super::parse_text_edits(&Opaque(v.clone()))
     }
     fn parse_workspace_edit(v: &Value) -> Vec<Change> {
@@ -1151,7 +1186,7 @@ mod tests {
     fn text_only(v: &Value) -> Vec<FileEdit> {
         match WorkspaceEdit::from(parse_workspace_edit(v)) {
             WorkspaceEdit::Text(edit) => edit,
-            WorkspaceEdit::Resources(c) => panic!("resource operations: {c:?}"),
+            other => panic!("not text only: {other:?}"),
         }
     }
     fn parse_code_actions(v: &Value) -> Vec<CodeAction> {
@@ -1172,7 +1207,7 @@ mod tests {
           "general": {"positionEncodings": ["utf-16"]},
           "workspace": {
             "applyEdit": true,
-            "workspaceEdit": {"documentChanges": true},
+            "workspaceEdit": {"documentChanges": true, "failureHandling": "textOnlyTransactional"},
             "executeCommand": {"dynamicRegistration": false}
           },
           "textDocument": {
@@ -1569,11 +1604,33 @@ mod tests {
             {"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":4}},"newText":"fn "},
             {"range":{"start":{"line":1,"character":2},"end":{"line":1,"character":2}},"newText":"    "}
         ]);
-        let parsed = parse_text_edits(&edits);
+        let parsed = parse_text_edits(&edits).expect("well-formed");
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0], ((0, 0), (0, 4), "fn ".to_string()));
         assert_eq!(parsed[1], ((1, 2), (1, 2), "    ".to_string()));
-        assert!(parse_text_edits(&Value::Null).is_empty());
+        assert_eq!(parse_text_edits(&Value::Null), Some(Vec::new()));
+    }
+
+    /// #2418 (B3): one malformed `TextEdit` (no `newText`, no `end`, a position that is not a whole number
+    /// or past `u32`) makes the batch unreadable: `None`, never the rest without it.
+    #[test]
+    fn a_malformed_text_edit_makes_the_batch_unreadable() {
+        let ok = json!({"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"newText":"x"});
+        for bad in [
+            json!({"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}}),
+            json!({"range":{"start":{"line":0,"character":0}},"newText":"x"}),
+            json!({"range":{"start":{"line":-1,"character":0},"end":{"line":0,"character":1}},"newText":"x"}),
+            json!({"range":{"start":{"line":0,"character":0.5},"end":{"line":0,"character":1}},"newText":"x"}),
+            json!({"range":{"start":{"line":4_294_967_296u64,"character":0},"end":{"line":0,"character":1}},"newText":"x"}),
+            json!({"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"newText":7}),
+        ] {
+            assert_eq!(
+                parse_text_edits(&json!([ok.clone(), bad.clone()])),
+                None,
+                "{bad}"
+            );
+        }
+        assert_eq!(parse_text_edits(&json!([ok])).map(|e| e.len()), Some(1));
     }
 
     #[test]
@@ -1607,6 +1664,82 @@ mod tests {
         assert_eq!(text_only(&unversioned)[0].0.version, None);
         // Null → empty.
         assert_eq!(parse_workspace_edit(&Value::Null), Vec::new());
+    }
+
+    /// #2418 (B4): every `documentChanges` entry keeps its wire index: one with no edits stays as an empty
+    /// text entry, and one that cannot be read (no document, `edits` not an array, a malformed edit) stays
+    /// as [`Change::Malformed`]; a text-only edit with one is [`WorkspaceEdit::Malformed`] at that index.
+    #[test]
+    fn every_document_change_keeps_its_wire_index() {
+        let te = json!({"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"x"});
+        let doc = |uri: &str| json!({"uri": uri, "version": null});
+        let wire = json!({"documentChanges": [
+            {"textDocument": doc("file:///a.rs"), "edits": []},
+            {"edits": [te.clone()]},
+            {"textDocument": doc("file:///b.rs"), "edits": {}},
+            {"textDocument": doc("file:///c.rs"), "edits": [te.clone(), {"newText": "y"}]},
+            {"kind": "create", "uri": "file:///d.rs"},
+            {"textDocument": doc("file:///e.rs"), "edits": [te.clone()]}
+        ]});
+        let parsed = parse_workspace_edit(&wire);
+        assert_eq!(parsed.len(), 6, "{parsed:?}");
+        assert!(
+            matches!(&parsed[0], Change::Text((t, e)) if t.uri == "file:///a.rs" && e.is_empty())
+        );
+        assert_eq!(parsed[1], Change::Malformed { uri: None });
+        assert_eq!(
+            parsed[2],
+            Change::Malformed {
+                uri: Some("file:///b.rs".into())
+            }
+        );
+        assert_eq!(
+            parsed[3],
+            Change::Malformed {
+                uri: Some("file:///c.rs".into())
+            }
+        );
+        assert!(matches!(&parsed[5], Change::Text((t, _)) if t.uri == "file:///e.rs"));
+        // Without the create, a text-only edit: declined at its first unreadable entry.
+        let mut text: Vec<Change> = parsed.clone();
+        text.remove(4);
+        assert_eq!(
+            WorkspaceEdit::from(text),
+            WorkspaceEdit::Malformed {
+                index: 1,
+                uri: None
+            }
+        );
+        // An edit whose entries all have no edits changes nothing.
+        let empty =
+            json!({"documentChanges": [{"textDocument": doc("file:///a.rs"), "edits": []}]});
+        assert!(WorkspaceEdit::from(parse_workspace_edit(&empty)).is_empty());
+        // The `changes` map: a malformed entry too.
+        let map = json!({"changes": {"file:///a.rs": [te], "file:///b.rs": [{"newText": "y"}]}});
+        assert_eq!(
+            WorkspaceEdit::from(parse_workspace_edit(&map)),
+            WorkspaceEdit::Malformed {
+                index: 1,
+                uri: Some("file:///b.rs".into())
+            }
+        );
+    }
+
+    /// #2418: the `changes` map's entries, so its `failedChange` indexes, are in URI order whatever order the
+    /// server wrote them in. Fails if serde_json's `preserve_order` feature reaches the runtime graph.
+    #[test]
+    fn the_changes_map_is_taken_in_uri_order_whatever_the_wire_order() {
+        let te = r#"{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "x"}"#;
+        let wire = format!(r#"{{"changes": {{"file:///b.rs": [{te}], "file:///a.rs": [{te}]}}}}"#);
+        let v: Value = serde_json::from_str(&wire).unwrap();
+        let uris: Vec<String> = parse_workspace_edit(&Opaque(v))
+            .into_iter()
+            .map(|c| match c {
+                Change::Text((t, _)) => t.uri,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(uris, ["file:///a.rs", "file:///b.rs"]);
     }
 
     /// #2362: a list keeps its `isIncomplete`; a bare array and a list without it are complete.

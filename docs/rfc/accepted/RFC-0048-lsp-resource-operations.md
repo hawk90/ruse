@@ -27,7 +27,8 @@ related:
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
 - **Status:** accepted 2026-12-13 by the maintainer, Q1-Q6 decided as recommended
-  ([§ Open questions](#open-questions)).
+  ([§ Open questions](#open-questions)). R1, R7 and Q1 amended 2026-12-19 by D-093
+  ([§ Amendment](#amendment-text-only-edits-apply-whole-d-093-2418)).
 - **Author(s):** Claude Opus 5.5, for maintainer review
 - **Created:** 2026-12-13
 - **Decision link:** [D-090](../../../spec/DECISIONS.md) (decided)
@@ -206,6 +207,8 @@ overwrite, ignore_if_exists }`, `Change::Delete { uri, recursive, ignore_if_not_
 change cannot be applied, nor skipped without breaking the order). `changeAnnotations` are ignored:
 `changeAnnotationSupport` is not advertised. The `changes` map form carries text only and is unchanged. A
 `Change` list with no resource operation takes today's text path, unchanged (#1937 per-entry skip); see Q1.
+*Amended by D-093 (#2418):* that path is now whole or nothing, and every entry keeps its wire index (an entry
+with no edits, or one that cannot be read, `Change::Malformed`, is no longer dropped).
 
 ### R2. When an edit with resource operations is applied
 
@@ -346,7 +349,9 @@ answered by this edit). The prompt is a new message-line prompt beside `:s///c`'
 `["create", "rename"]`, then all three. `failureHandling` stays absent (Q1): text-only edits still skip a
 failing entry and apply the rest, which is none of the four kinds, and the capability is per client, not per
 edit. The pin `client_capabilities_are_pinned` and the table in `docs/design/lsp.md` § Client capabilities
-change with each slice.
+change with each slice. *Amended by D-093 (#2418):* text-only edits now apply whole or not at all, so
+`failureHandling` is `"textOnlyTransactional"`, advertised from v0.2.16: the resource path's preflight followed by
+an in-order run that stops at the first I/O failure (R4) is its `abort` half.
 
 ### R8. Journal, undo and swap files
 
@@ -481,9 +486,9 @@ proposed until a user asks, because the root check and the prompt already bound 
 - Stricter than both oracles: an edit that nvim would apply partly is declined whole. A server that sends a
   rename onto an existing file without an option is refused where nvim skips silently.
 - No rollback: a mid-way I/O failure needs the user's hand, as in nvim and Eglot.
-- **Spec deviation:** the reply sends `failedChange` while `failureHandling` is not advertised (Q1). LSP 3.17
-  says the field "is only available if the client signals a failureHandling strategy". It is optional, so a
-  server that does not expect it ignores it; ruse sends it so the index reaches the server's log.
+- **Spec deviation (retired by D-093):** the reply sent `failedChange` while `failureHandling` was not
+  advertised (Q1). LSP 3.17 says the field "is only available if the client signals a failureHandling
+  strategy". Since #2418 ruse advertises `textOnlyTransactional`, so the field is sanctioned.
 - One prompt for destructive changes is one more interaction than nvim, fewer than Eglot's default.
 
 ## Re-evaluation conditions
@@ -542,7 +547,8 @@ All six decided by the maintainer at acceptance (2026-12-13), each as recommende
 
 1. **`failureHandling` and text-only edits: decided, unadvertised.** Text-only edits keep today's per-entry skip
    (#1937). Unifying every edit under the preflight and advertising `abort` is its own decision: a follow-up
-   issue in v0.2.16 (#2418).
+   issue in v0.2.16 (#2418). *Amended by D-093 (2026-12-19):* text-only edits apply whole or not at all, and
+   `textOnlyTransactional` is advertised (not `abort`, which promises less than a whole-edit preflight does).
 2. **Prompt for create and rename: decided, none** (nvim); only a delete or an overwrite asks (R6).
 3. **`DIR_DELETE_CAP`: decided, 10 000 entries,** refused above; an unmeasured default with a re-evaluation
    trigger (§ Re-evaluation conditions).
@@ -555,6 +561,22 @@ All six decided by the maintainer at acceptance (2026-12-13), each as recommende
 
 - #2418 (v0.2.16): judge unifying text-only edits under the whole-edit preflight and advertising `failureHandling:
   abort` (Q1).
+
+## Amendment: text-only edits apply whole (D-093, #2418)
+
+Decided by the maintainer on 2026-12-19 (option C of the #2418 memo). It amends R1, R7 and Q1:
+
+- A `WorkspaceEdit` with text only is checked whole before any buffer changes, then applied whole. The checks:
+  a local file, inside a trusted root, outside the protected set (through the `FsProbe`, as R11 asks of the
+  planner), the version, a file that opens, a buffer that is `'modifiable'`, every
+  `TextEdit` well-formed, and a batch the core takes against the text it will meet. The first entry that fails
+  declines the edit: `{applied: false, failureReason, failedChange}` and `lsp.edit_refused`. A declined code
+  action's command does not run. A `'readonly'` buffer does not decline it: it is edited with W10, as in nvim.
+- An edit with resource operations keeps R3 and R4: the whole-edit preflight, then an in-order run that stops at
+  the first I/O failure with no rollback.
+- Together that is `textOnlyTransactional`, which R7 now advertises. `failedChange` is the index the server sent
+  (B4: entries are no longer dropped at parse), so the deviation recorded under Trade-offs is retired.
+- Undo is unchanged: one `Lsp` undo step per entry in its own buffer, none across buffers (R5).
 
 ## D-record draft
 

@@ -241,7 +241,8 @@ pub(crate) struct LspCoordinator {
     // Deferred results — set while polling (inside the frame's `spans` borrow) and drained AFTER render.
     goto_jump: Option<Stamped<GotoJump>>,
     /// A formatting reply's edits (UTF-16 positions), mapped to bytes when applied after render.
-    pending_format: Option<Stamped<Vec<lsp::protocol::LspTextEdit>>>,
+    /// A formatting reply's edits; `None` when one of them cannot be read (#2418).
+    pending_format: Option<Stamped<Option<Vec<lsp::protocol::LspTextEdit>>>>,
     pending_rename: Option<Stamped<lsp::protocol::WorkspaceEdit>>,
     pending_refs: Option<Vec<(String, u32, u32)>>,
     pending_actions: Option<Vec<lsp::protocol::CodeAction>>,
@@ -580,7 +581,7 @@ const HANG_GUARD: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 mod tests {
-    use super::workspace_edit::{server_edit_reply, EditOutcome};
+    use super::workspace_edit::{server_edit_reply, Applied, TextOutcome};
     use super::*;
     use crate::app::dispatch::{run_ex, Highlighters};
     use crate::input::Ex;
@@ -588,103 +589,103 @@ mod tests {
     use ruse_core::Mode;
     use serde_json::{json, Value};
 
-    /// #1936: a rename whose edits name files that are not local (another host, an authority that only
-    /// starts with `localhost`, another scheme, a bare path) opens and edits no buffer; the edit to a local
-    /// file in the same rename still applies, and the status line reports the skipped files.
+    /// #1936, #2418: a rename whose edit names a file that is not local (another host, an authority that
+    /// only starts with `localhost`, another scheme, a bare path) is declined whole: the edit to a local file
+    /// in the same rename is not applied either, no buffer is opened, and the status names the entry.
     #[test]
-    fn rename_skips_edits_to_files_that_are_not_local() {
+    fn a_rename_with_a_file_that_is_not_local_is_declined_whole() {
         let dir = crate::TestDir::new("lsp-rename-uri");
         let local = dir.join("a.rs");
         std::fs::write(&local, "old\n").unwrap();
         let edit = |text: &str| vec![((0, 0), (0, 3), text.to_string())];
-        let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
-        let mut files = Files::new();
-        let mut highlighters = Highlighters::new();
-        let mut status = Status::default();
-        let mut c = LspCoordinator::new(dir.to_path_buf(), true);
         let at = |uri: &str| lsp::protocol::EditTarget {
             uri: uri.to_string(),
             version: None,
         };
-        c.pending_rename = Some(stamped(
-            &ws,
-            ws.focused_buffer(),
-            vec![
-                (at("file://host/a.rs"), edit("bad")),
-                (at("file://localhostfoo/a.rs"), edit("bad")),
-                (at("http://a/b"), edit("bad")),
-                (at("a.rs"), edit("bad")),
-                (at(&lsp::path_to_uri(&local)), edit("new")),
-            ]
-            .into(),
-        ));
-        let snapshot = ws.focused().doc.bytes().to_vec();
-        let mut recorded = 0;
-        let repaint = c.apply_pending(
-            &mut ws,
-            &mut files,
-            &mut highlighters,
-            &snapshot,
-            &mut status,
-            &mut |_, _| {
-                recorded += 1;
-                ExOutcome::Done
-            },
-        );
-        assert_eq!(
-            repaint,
-            crate::app::repaint::Repaint::Now,
-            "a reply was taken in"
-        );
-        assert_eq!(recorded, 0, "the focused buffer is not edited");
-        assert_eq!(ws.focused().doc.bytes(), b"fn main() {}\n");
-        let docs: Vec<Vec<u8>> = ws
-            .buffers()
-            .iter()
-            .map(|b| ws.document(b.id).unwrap().bytes().to_vec())
-            .collect();
-        assert_eq!(docs.len(), 2, "only the local file was opened: {docs:?}");
-        assert!(docs.contains(&b"new\n".to_vec()), "{docs:?}");
-        assert_eq!(
-            status.text(),
-            "renamed: 1 edit(s) across 1 file(s); skipped 4 file(s) not on the local file system"
-        );
+        for bad in [
+            "file://host/a.rs",
+            "file://localhostfoo/a.rs",
+            "http://a/b",
+            "a.rs",
+        ] {
+            let mut ws = Workspace::new(&b"fn main() {}\n"[..]);
+            let mut files = Files::new();
+            let mut highlighters = Highlighters::new();
+            let mut status = Status::default();
+            let mut c = LspCoordinator::new(dir.to_path_buf(), true);
+            c.pending_rename = Some(stamped(
+                &ws,
+                ws.focused_buffer(),
+                vec![
+                    (at(&lsp::path_to_uri(&local)), edit("new")),
+                    (at(bad), edit("bad")),
+                ]
+                .into(),
+            ));
+            let snapshot = ws.focused().doc.bytes().to_vec();
+            let mut recorded = 0;
+            let repaint = c.apply_pending(
+                &mut ws,
+                &mut files,
+                &mut highlighters,
+                &mut crate::app::dispatch::ReadOnly::default(),
+                &snapshot,
+                &mut status,
+                &mut |_, _| {
+                    recorded += 1;
+                    ExOutcome::Done
+                },
+            );
+            assert_eq!(
+                repaint,
+                crate::app::repaint::Repaint::Now,
+                "a reply was taken in"
+            );
+            assert_eq!(recorded, 0, "the focused buffer is not edited");
+            assert_eq!(ws.buffers().len(), 1, "no file was opened ({bad})");
+            assert_eq!(std::fs::read_to_string(&local).unwrap(), "old\n");
+            assert_eq!(
+                status.text(),
+                format!(
+                    "declined a server edit: change 1 (edit {bad}) is not a file on the local file system"
+                )
+            );
+            assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
+        }
     }
 
-    /// #1927 + #1936 + #1937: files skipped for each cause are counted apart and each cause is named, in the
-    /// status note and in a server applyEdit's `failureReason`.
+    /// #2418: a declined text-only edit names its entry and cause in the status (`lsp.edit_refused`) and in a
+    /// server `applyEdit` reply (`failedChange`, the wire index); an applied one replies `applied: true`.
     #[test]
-    fn edit_outcome_names_each_skip_cause() {
-        let all = EditOutcome {
-            files: 1,
-            edits: 2,
-            not_local: 3,
-            stale: 4,
-            outside: 5,
-            refused: 6,
-        };
+    fn a_declined_edit_names_its_entry_in_the_status_and_the_reply() {
+        use super::resource_ops::{Cause, Refusal};
+        let declined: TextOutcome = Err(Refusal {
+            index: 3,
+            change: "edit src/b.rs".into(),
+            cause: Cause::NotModifiable,
+        });
+        let mut status = Status::default();
+        workspace_edit::report_workspace_edit("renamed", &declined, &mut status);
         assert_eq!(
-            all.skipped_note(),
-            "; skipped 3 file(s) not on the local file system; \
-             skipped 4 file(s) changed since the edit was computed; \
-             skipped 5 file(s) outside the trusted workspace; \
-             could not apply the edits to 6 file(s) (overlapping, out of range or too large)"
+            status.text(),
+            "declined a server edit: change 3 (edit src/b.rs) edits a buffer that is not 'modifiable'"
         );
+        assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
         assert_eq!(
-            all.failure_reason().as_deref(),
-            Some(
-                "3 edited file(s) not local; 4 document(s) changed since the edit was computed; \
-                 5 outside the trusted workspace; \
-                 the edits to 6 file(s) could not be applied (overlapping, out of range or too large)"
-            )
+            server_edit_reply(Ok(&declined)),
+            json!({"applied": false, "failedChange": 3,
+                   "failureReason": "change 3 (edit src/b.rs) edits a buffer that is not 'modifiable'"})
         );
-        let clean = EditOutcome {
-            files: 1,
-            edits: 2,
-            ..EditOutcome::default()
-        };
-        assert_eq!(clean.skipped_note(), "");
-        assert_eq!(clean.failure_reason(), None);
+        let applied: TextOutcome = Ok(Applied {
+            files: 2,
+            edits: 3,
+            warned: 0,
+            aborted: None,
+        });
+        let mut status = Status::default();
+        workspace_edit::report_workspace_edit("renamed", &applied, &mut status);
+        assert_eq!(status.text(), "renamed: 3 edit(s) across 2 file(s)");
+        assert_eq!(server_edit_reply(Ok(&applied)), json!({"applied": true}));
     }
 
     /// #2350: two `WorkspaceEdit`s with no key between them are two undo steps in every file they edit,
@@ -712,7 +713,7 @@ mod tests {
                 };
                 (target, edits.clone())
             };
-            let done = workspace_edit::apply_workspace_edit(
+            let done = workspace_edit::apply_edit_for_test(
                 vec![entry(&path_a), entry(&path_b)],
                 &c.edit_scope(),
                 &mut ws,
@@ -720,7 +721,7 @@ mod tests {
                 &mut highlighters,
                 &mut |ws, ex| run_ex(ex, ws, &mut recorded),
             );
-            assert_eq!(done.files, 2);
+            assert_eq!(done.map(|d| d.files), Ok(2));
         }
         let ids: Vec<DocumentId> = ws.buffers().iter().map(|b| b.id).collect();
         let mut after = Vec::new();
@@ -732,17 +733,18 @@ mod tests {
         assert_eq!(after, ["1x\n", "1y\n"], "one undo step per edit");
     }
 
-    /// #774: inserts at one position are valid LSP and apply in array order, through every path a
-    /// `WorkspaceEdit` takes (the focused buffer through the trace, another file directly); a batch the
-    /// core refuses (overlapping ranges) is counted as refused, not edited, and the server's
-    /// `workspace/applyEdit` reply is `applied: false` with a `failureReason`.
+    /// #774, #2418: inserts at one position are valid LSP and apply in array order, through every path a
+    /// `WorkspaceEdit` takes (the focused buffer through the trace, another file directly). A batch the core
+    /// refuses (overlapping ranges) in the second of three files declines the whole edit: the first and the
+    /// third file are not edited, and the server's `workspace/applyEdit` reply names that entry.
     #[test]
-    fn same_position_inserts_apply_and_a_refused_batch_is_not_success() {
+    fn same_position_inserts_apply_and_a_refused_batch_declines_the_edit() {
         let base = crate::TestDir::new("lsp-774-same-position");
         let cwd = base.join("cwd");
         std::fs::create_dir_all(&cwd).unwrap();
-        let (path_a, path_b) = (cwd.join("a.rs"), cwd.join("b.rs"));
+        let (path_a, path_b, path_c) = (cwd.join("a.rs"), cwd.join("b.rs"), cwd.join("c.rs"));
         std::fs::write(&path_b, "y\n").unwrap();
+        std::fs::write(&path_c, "z\n").unwrap();
         let mut ws = Workspace::new(&b"x\n"[..]);
         let a = ws.focused_buffer();
         let mut files = Files::new();
@@ -761,8 +763,12 @@ mod tests {
         let inserts = [edit((0, 0), (0, 0), "A"), edit((0, 0), (0, 0), "B")];
         let overlap = [edit((0, 0), (0, 2), "X"), edit((0, 1), (0, 2), "Y")];
 
-        let done = workspace_edit::apply_workspace_edit(
-            vec![entry(&path_a, &inserts), entry(&path_b, &inserts)],
+        let done = workspace_edit::apply_edit_for_test(
+            vec![
+                entry(&path_a, &inserts),
+                entry(&path_b, &inserts),
+                entry(&path_c, &inserts),
+            ],
             &c.edit_scope(),
             &mut ws,
             &mut files,
@@ -771,11 +777,12 @@ mod tests {
         );
         assert_eq!(
             done,
-            EditOutcome {
-                files: 2,
-                edits: 4,
-                ..EditOutcome::default()
-            }
+            Ok(Applied {
+                files: 3,
+                edits: 6,
+                warned: 0,
+                aborted: None
+            })
         );
         assert_eq!(server_edit_reply(Ok(&done)), json!({"applied": true}));
         let docs: Vec<Vec<u8>> = ws
@@ -783,45 +790,42 @@ mod tests {
             .iter()
             .map(|b| ws.document(b.id).unwrap().bytes().to_vec())
             .collect();
-        assert_eq!(docs, [b"ABx\n".to_vec(), b"ABy\n".to_vec()]);
+        assert_eq!(
+            docs,
+            [b"ABx\n".to_vec(), b"ABy\n".to_vec(), b"ABz\n".to_vec()]
+        );
 
-        let done = workspace_edit::apply_workspace_edit(
-            vec![entry(&path_a, &overlap), entry(&path_b, &overlap)],
+        let done = workspace_edit::apply_edit_for_test(
+            vec![
+                entry(&path_a, &inserts),
+                entry(&path_b, &overlap),
+                entry(&path_c, &inserts),
+            ],
             &c.edit_scope(),
             &mut ws,
             &mut files,
             &mut highlighters,
             &mut |ws, ex| run_ex(ex, ws, &mut recorded),
         );
+        let refusal = done.as_ref().expect_err("declined");
         assert_eq!(
-            done,
-            EditOutcome {
-                refused: 2,
-                ..EditOutcome::default()
-            }
+            (refusal.index, refusal.cause),
+            (1, super::resource_ops::Cause::Refused)
         );
         let reply = server_edit_reply(Ok(&done));
         assert_eq!(reply["applied"], json!(false), "{reply:?}");
+        assert_eq!(reply["failedChange"], json!(1), "{reply:?}");
         assert_eq!(
             reply["failureReason"],
-            json!(
-                "the edits to 2 file(s) could not be applied (overlapping, out of range or too large)"
-            )
+            json!("change 1 (edit b.rs) has edits that overlap, run backwards, split a character or are too large")
         );
         let after: Vec<Vec<u8>> = ws
             .buffers()
             .iter()
             .map(|b| ws.document(b.id).unwrap().bytes().to_vec())
             .collect();
-        assert_eq!(after, docs, "a refused batch changes nothing");
-        let mut status = Status::default();
-        workspace_edit::report_workspace_edit("applied", &done, &mut status);
-        assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
-        assert_eq!(
-            status.text(),
-            "applied: 0 edit(s) across 0 file(s); could not apply the edits to 2 file(s) \
-             (overlapping, out of range or too large)"
-        );
+        assert_eq!(after, docs, "a declined edit changes no file");
+        assert_eq!(ws.focused_buffer(), a, "the original buffer stays focused");
     }
 
     /// #774: a solicited server `workspace/applyEdit`, a rename and a formatting reply whose batch the core
@@ -860,7 +864,9 @@ mod tests {
             "{status}"
         );
         assert!(
-            status.text().starts_with("applied server edit: 0 edit(s)"),
+            status
+                .text()
+                .starts_with("declined a server edit: change 0 (edit a.rs) has edits that overlap"),
             "{status}"
         );
 
@@ -871,9 +877,14 @@ mod tests {
             Some(crate::codes::LSP_EDIT_REFUSED),
             "{status}"
         );
-        assert!(status.text().starts_with("renamed: 0 edit(s)"), "{status}");
+        assert!(
+            status
+                .text()
+                .starts_with("declined a server edit: change 0"),
+            "{status}"
+        );
 
-        c.pending_format = Some(stamped(&ws, a, overlap));
+        c.pending_format = Some(stamped(&ws, a, Some(overlap)));
         let status = apply(&mut c, &mut ws, &mut files);
         assert_eq!(
             status.code(),
@@ -1670,6 +1681,7 @@ mod tests {
             ws,
             files,
             &mut highlighters,
+            &mut crate::app::dispatch::ReadOnly::default(),
             &snapshot,
             &mut status,
             &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
@@ -1707,6 +1719,7 @@ mod tests {
                 ws,
                 &mut Files::new(),
                 &mut Highlighters::new(),
+                &mut crate::app::dispatch::ReadOnly::default(),
                 &snapshot,
                 &mut Status::default(),
                 &mut |_, _| ExOutcome::Done,
@@ -1723,7 +1736,7 @@ mod tests {
                     };
                     c.goto_jump = Some(stamped(&ws, a, goto));
                 }
-                1 => c.pending_format = Some(stamped(&ws, a, Vec::new())),
+                1 => c.pending_format = Some(stamped(&ws, a, Some(Vec::new()))),
                 2 => {
                     c.pending_rename = Some(stamped(
                         &ws,
@@ -1766,7 +1779,7 @@ mod tests {
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
         let edit = vec![((0, 0), (0, 0), "// f\n".to_string())];
 
-        c.pending_format = Some(stamped(&ws, a, edit.clone()));
+        c.pending_format = Some(stamped(&ws, a, Some(edit.clone())));
         ws.focus_buffer(b);
         assert!(c.has_edit_batch());
         let status = apply(&mut c, &mut ws, &mut files);
@@ -1776,7 +1789,7 @@ mod tests {
 
         // Control: the reply applies to the buffer it was computed for while that buffer is unchanged.
         ws.focus_buffer(a);
-        c.pending_format = Some(stamped(&ws, a, edit));
+        c.pending_format = Some(stamped(&ws, a, Some(edit)));
         let status = apply(&mut c, &mut ws, &mut files);
         assert_eq!(status, "formatted");
         assert_eq!(ws.document(a).unwrap().bytes(), b"// f\nfn a() {}\n");
@@ -1791,7 +1804,11 @@ mod tests {
         let a = ws.focused_buffer();
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
         // The server's reply replaces `main` (bytes 3..7) — computed before the user typed.
-        c.pending_format = Some(stamped(&ws, a, vec![((0, 3), (0, 7), "start".to_string())]));
+        c.pending_format = Some(stamped(
+            &ws,
+            a,
+            Some(vec![((0, 3), (0, 7), "start".to_string())]),
+        ));
         let typed = vec![(BytePos(0), BytePos(0), "pub ".to_string())];
         assert!(ws.apply_edits(&typed, TransactionOrigin::UserInput));
         let status = apply(&mut c, &mut ws, &mut files);
@@ -1799,11 +1816,12 @@ mod tests {
         assert_eq!(ws.focused().doc.bytes(), b"pub fn main() {}\n");
     }
 
-    /// #1927: a rename reply whose `documentChanges` entry names a version other than the one last sent for
-    /// that document skips that entry (and says so), while an entry at the current version applies; a rename
-    /// reply computed before an edit to its buffer, and a code action picked after one, are dropped whole.
+    /// #1927, #2418: a rename reply whose `documentChanges` entry names a version other than the one last
+    /// sent for that document is declined whole (and says so), its entry at the current version included;
+    /// without that entry it applies. A rename reply computed before an edit to its buffer, and a code
+    /// action picked after one, are dropped whole.
     #[test]
-    fn stale_document_changes_entries_and_replies_are_skipped() {
+    fn stale_document_changes_entries_and_replies_are_declined() {
         let mut ws = Workspace::new(&b"let x = 1;\n"[..]);
         let mut files = Files::new();
         let a = ws.focused_buffer();
@@ -1836,14 +1854,25 @@ mod tests {
 
         c.pending_rename = Some(stamped(&ws, a, edit.clone().into()));
         let status = apply(&mut c, &mut ws, &mut files);
-        assert!(status.contains("skipped 1 file(s)"), "{status}");
-        assert_eq!(ws.document(a).unwrap().bytes(), b"let y = 1;\n");
-        assert_eq!(
-            ws.document(b).unwrap().bytes(),
-            b"use x;\n",
-            "stale entry skipped"
+        assert!(
+            status.contains(
+                "change 1 (edit b.rs) edits a document that changed since the edit was computed"
+            ),
+            "{status}"
         );
+        assert_eq!(status.code(), Some(crate::codes::LSP_EDIT_REFUSED));
+        assert_eq!(
+            ws.document(a).unwrap().bytes(),
+            b"let x = 1;\n",
+            "declined whole"
+        );
+        assert_eq!(ws.document(b).unwrap().bytes(), b"use x;\n");
         assert_eq!(ws.focused_buffer(), a, "the original buffer stays focused");
+        // Without the stale entry, the edit applies.
+        c.pending_rename = Some(stamped(&ws, a, vec![edit[0].clone()].into()));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(status.text(), "renamed: 1 edit(s) across 1 file(s)");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let y = 1;\n");
 
         // A rename reply requested before the buffer changed is dropped whole.
         let before = origin_of(&ws, a);
@@ -1869,6 +1898,7 @@ mod tests {
             &mut ws,
             &mut files,
             &mut highlighters,
+            &mut crate::app::dispatch::ReadOnly::default(),
             &mut status,
             &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
         );
@@ -1901,6 +1931,7 @@ mod tests {
             &mut ws,
             &mut files,
             &mut Highlighters::new(),
+            &mut crate::app::dispatch::ReadOnly::default(),
             &mut status,
             &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
         );
@@ -2028,45 +2059,39 @@ mod tests {
         assert!(status.contains("declined a server edit"), "{status}");
         assert_eq!(ws.document(a).unwrap().bytes(), b"let x = 1;\n");
 
-        // Solicited: the in-root entry applies, the out-of-root one is skipped and never opened.
+        // Solicited, with an out-of-root entry: declined whole (#2418), the outside file never opened.
         c.pending_server_edits.push(server_edit(
             vec![rename_x_in(&uri_a), rename_x_in(&uri_out)],
-            command,
+            command.clone(),
         ));
         let status = apply(&mut c, &mut ws, &mut files);
-        assert!(status.contains("applied server edit"), "{status}");
         assert!(
-            status.contains("skipped 1 file(s) outside the trusted workspace"),
+            status.contains("declined a server edit: change 1 (edit ")
+                && status.contains("o.rs) is outside the trusted workspace"),
             "{status}"
         );
-        assert_eq!(ws.document(a).unwrap().bytes(), b"let y = 1;\n");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let x = 1;\n");
         assert_eq!(files.len(), 1, "the outside file was not opened");
         assert_eq!(ws.focused_buffer(), a);
+
+        // Solicited, inside the roots: applied.
+        c.pending_server_edits
+            .push(server_edit(vec![rename_x_in(&uri_a)], command));
+        let status = apply(&mut c, &mut ws, &mut files);
+        assert_eq!(status.text(), "applied server edit");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let y = 1;\n");
 
         // The replies.
         assert_eq!(
             server_edit_reply(Err(workspace_edit::UNSOLICITED_REASON)),
             json!({"applied": false, "failureReason": "no user-triggered command is pending"})
         );
-        let all = EditOutcome {
-            files: 1,
-            edits: 1,
-            ..EditOutcome::default()
-        };
-        assert_eq!(server_edit_reply(Ok(&all)), json!({"applied": true}));
-        let partial = EditOutcome { outside: 1, ..all };
-        let reply = server_edit_reply(Ok(&partial));
-        assert_eq!(reply["applied"], json!(false));
-        assert!(reply["failureReason"]
-            .as_str()
-            .unwrap()
-            .contains("1 outside"));
     }
 
-    /// #1937: the root check covers every `WorkspaceEdit`: a rename entry for a file outside the working
-    /// directory and every trusted root is skipped and counted, until that root is trusted.
+    /// #1937, #2418: the root check covers every `WorkspaceEdit`: a rename entry for a file outside the
+    /// working directory and every trusted root declines the rename whole, until that root is trusted.
     #[test]
-    fn rename_skips_files_outside_the_trusted_roots() {
+    fn a_rename_into_a_file_outside_the_trusted_roots_is_declined_whole() {
         let base = crate::TestDir::new("lsp-1937-rename");
         let (cwd, other) = (base.join("cwd"), base.join("other"));
         std::fs::create_dir_all(&cwd).unwrap();
@@ -2086,18 +2111,20 @@ mod tests {
         c.pending_rename = Some(stamped(&ws, a, edit.clone().into()));
         let status = apply(&mut c, &mut ws, &mut files);
         assert!(
-            status.contains("across 1 file(s); skipped 1 file(s) outside the trusted workspace"),
+            status.contains("change 1 (edit ")
+                && status.contains("is outside the trusted workspace"),
             "{status}"
         );
         assert_eq!(files.len(), 1, "the outside file was not opened");
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let x = 1;\n");
 
-        // Once its root is trusted, the same entry applies.
+        // Once its root is trusted, the same edit applies whole.
         c.set_trusted_roots(vec![other.clone()]);
-        c.pending_rename = Some(stamped(&ws, a, vec![edit[1].clone()].into()));
+        c.pending_rename = Some(stamped(&ws, a, edit.into()));
         let status = apply(&mut c, &mut ws, &mut files);
-        assert!(status.contains("across 1 file(s)"), "{status}");
-        assert!(!status.contains("skipped"), "{status}");
+        assert_eq!(status.text(), "renamed: 2 edit(s) across 2 file(s)");
         assert_eq!(files.len(), 2);
+        assert_eq!(ws.document(a).unwrap().bytes(), b"let y = 1;\n");
     }
 
     /// #1937: a server may reply to the user's `executeCommand` in the same poll as the
@@ -2603,6 +2630,9 @@ mod tests {
         assert_eq!(judged(&c, &ws, &[entry(None)]), Some(false));
         assert_eq!(judged(&c, &ws, &[entry(Some(0))]), Some(false));
         assert_eq!(judged(&c, &ws, &[entry(Some(2)), entry(None)]), Some(false));
+        // An entry with no edits changes nothing and is not judged (#2418: it keeps its index now).
+        let (empty, _) = entry(None);
+        assert_eq!(judged(&c, &ws, &[(empty, Vec::new())]), None);
 
         let server_edit = |edit: Vec<lsp::protocol::FileEdit>| ServerEdit {
             key: key.into(),
@@ -3241,7 +3271,7 @@ mod tests {
         let mut files = Files::new();
         let mut c = LspCoordinator::new(PathBuf::from("/"), true);
         let rename = vec![rename_x_in("file:///a.rs")];
-        let format = stamped(&ws, a, vec![((0, 0), (0, 0), "x".to_string())]);
+        let format = stamped(&ws, a, Some(vec![((0, 0), (0, 0), "x".to_string())]));
         let rename = stamped(&ws, a, rename.into());
         c.actions_origin = Some(origin_of(&ws, a));
         age(&mut ws, a, Freshness::Gone);
@@ -3263,6 +3293,7 @@ mod tests {
             &mut ws,
             &mut files,
             &mut Highlighters::new(),
+            &mut crate::app::dispatch::ReadOnly::default(),
             &mut status,
             &mut |ws, ex| run_ex(ex, ws, &mut recorded),
         );
@@ -3399,6 +3430,7 @@ mod tests {
                 ws,
                 files,
                 &mut highlighters,
+                &mut crate::app::dispatch::ReadOnly::default(),
                 &snapshot,
                 &mut status,
                 &mut |ws, ex| run_ex(ex, ws, &mut recorded),
@@ -4004,11 +4036,21 @@ mod tests {
             &mut ws,
             &mut files,
             &mut Highlighters::new(),
+            &mut crate::app::dispatch::ReadOnly::default(),
             &mut status,
             &mut |ws, ex| run_ex(ex, ws, &mut recorded),
         );
         let applied: &[u8] = b"// fn main() {}\n";
         assert_eq!(ws.document(doc).unwrap().bytes(), applied, "{status}");
+
+        // A server `workspace/applyEdit` still queued is answered (declined) before the cut, not dropped
+        // with its server waiting on it (#2418).
+        c.pending_server_edits.push(ServerEdit {
+            key: "rust-analyzer".into(),
+            reply_id: json!("q1").into(),
+            edit: comment().into(),
+            sent: Some(Vec::new()),
+        });
 
         // `:untrust`: the server is shut down and reaped, its lanes and its request go.
         assert_eq!(c.revoke_trust(&mut sched), 1);
@@ -4019,6 +4061,28 @@ mod tests {
         assert!(sched.lanes().is_empty(), "its lanes closed");
         assert!(c.pending.is_empty());
         assert_eq!(c.tasks().running().count(), 0);
+        assert!(c.pending_server_edits.is_empty());
+        // Framed messages, one after another: the reply is the body that names `q1`.
+        let sent = read();
+        let at = sent
+            .find(r#""id":"q1""#)
+            .expect("the queued applyEdit was answered");
+        let start = sent[..at].rfind("\r\n\r\n").expect("its header") + 4;
+        let answer: Value = serde_json::Deserializer::from_str(&sent[start..])
+            .into_iter()
+            .next()
+            .expect("a body")
+            .expect("JSON");
+        assert_eq!(
+            answer["result"],
+            json!({"applied": false, "failureReason": trust::UNTRUSTED_REASON}),
+            "{sent}"
+        );
+        assert_eq!(
+            ws.document(doc).unwrap().bytes(),
+            applied,
+            "the queued edit was not applied"
+        );
 
         // Every LSP command is refused with the reason, and opens no request.
         let ctrl_bracket =
@@ -4054,6 +4118,7 @@ mod tests {
             &mut ws,
             &mut files,
             &mut Highlighters::new(),
+            &mut crate::app::dispatch::ReadOnly::default(),
             &mut status,
             &mut |ws, ex| run_ex(ex, ws, &mut recorded),
         );
