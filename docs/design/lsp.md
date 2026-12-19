@@ -1395,13 +1395,15 @@ name) for the focused buffer's kind, the first of the `eglot-*` names (#2339).
   parse, so `failedChange` is the index the server sent (the `changes` map has no order: its URIs are taken
   sorted). Undo is unchanged: each entry is one `Lsp`-origin undo step in its own buffer, no step spans
   buffers. A `'readonly'` buffer does not decline the edit, as in nvim: it is edited, and each such buffer the
-  edit changes that was unmodified and had not warned yet gives W10 (`ReadOnly::warns_on_change`, the rule a
+  edit changes that was itself unmodified and had not warned yet gives W10 (`ReadOnly::warns_on_change`, the rule a
   key's change follows; a file opened by the edit under `ruse -R` counts at once), after the edit's own report,
   so the status shows it; the key that picked a code action does not warn again. `'nomodifiable'` is also
   enforced in the core: `EditorState::apply_edits` refuses a batch to a
   buffer that is not modifiable, whichever buffer it targets. **Divergence from nvim v0.13.0:** nvim aborts on
   a thrown error (a `'nomodifiable'` buffer, a malformed edit) with earlier entries kept, skips a stale first
-  entry and checks no later one; Eglot advertises `abort` and
+  entry and checks no later one, and judges W10 by the current buffer (`change_warning` tests
+  `curbufIsChanged()`, so a non-current `'readonly'` buffer gives none once the current one is modified, also
+  by an earlier entry of the same edit), where ruse judges the edited buffer; Eglot advertises `abort` and
   keeps earlier entries. ruse changes nothing unless it can change everything, as vscode-languageclient
   advertises. When `:untrust` cuts the servers off, each server `applyEdit` still queued is replied declined
   before its server is stopped.

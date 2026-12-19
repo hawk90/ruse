@@ -1159,7 +1159,7 @@ features:
     # version, the file opens, 'modifiable', well-formed edits that apply) before any buffer changes, then
     # applied whole; the first failing entry declines it (lsp.edit_refused; applyEdit replies failedChange,
     # the wire index) and a declined code action runs no command. Was a per-entry skip. A 'readonly' buffer
-    # is edited with W10 once per unwarned buffer, as nvim.
+    # is edited with W10 once per unwarned, unmodified buffer, as nvim (judged per edited buffer, D-093).
     # Pinned by a test; the table is docs/design/lsp.md.
     # ENVIRONMENT (D-077, RFC-0035): a server inherits the editor's environment (nvim parity); ruse reports
     # the credential-shaped names each received (:checkhealth, a once-per-session notice, `lsp.env` counts)

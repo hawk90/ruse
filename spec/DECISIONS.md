@@ -2528,9 +2528,9 @@ related:
     `failedChange` is the index the server sent (`documentChanges` order; the `changes` map's URIs sorted).
   - A `'readonly'` buffer (also by `ruse -R`, and a file the edit opens under it) does not decline the edit,
     as in nvim (the maintainer's ruling, 2026-12-19): it is edited, and W10 is given for each such buffer the
-    edit changes that was unmodified and had not warned yet (nvim's `b_did_warn` rule, the one a key's change
-    follows), after the edit's own report so the status shows it. A key that picked the edit does not warn
-    again.
+    edit changes that was itself unmodified and had not warned yet (the rule a key's change follows, judged
+    per edited buffer), after the edit's own report so the status shows it. A key that picked the edit does
+    not warn again.
   - `'nomodifiable'` is enforced in the core too: `EditorState::apply_edits` refuses a batch to a buffer that is
     not modifiable, whichever buffer it targets (B2).
   - A formatting reply with a malformed edit is refused whole (B3's rule); a completion's
@@ -2544,7 +2544,11 @@ related:
   `failedChange` deviation. `abort` would promise less than ruse does; `transactional` would promise a rollback
   of file operations D-090 rejected.
 - **Deviations from nvim v0.13.0 (D-088):** stricter: an edit nvim applies in part (an entry it aborts on,
-  a stale first entry it skips) changes nothing here. A `'readonly'` buffer is edited with W10, as in nvim.
+  a stale first entry it skips) changes nothing here. A `'readonly'` buffer is edited with W10, as in nvim,
+  but W10 is judged by the edited buffer: nvim's `change_warning` (`change.c`) tests `curbufIsChanged()`, the
+  current buffer, so it gives no W10 for a non-current `'readonly'` buffer once the current one is modified,
+  by the user or by an earlier entry of the same edit (probed: `[a, b(ro)]` with `a` current, no W10). That
+  quirk is not followed.
 - **Amends:** D-090's capability bullet; RFC-0048 R1, R7 and Q1, and its recorded deviation.
 - **Re-evaluate if:** a server is seen to send an edit with an entry ruse must decline as a habit; a
   cross-buffer undo step for a workspace edit is wanted; remote LSP (F-017) lands (the checks run in the
