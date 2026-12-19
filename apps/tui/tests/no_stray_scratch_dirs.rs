@@ -591,6 +591,8 @@ fn the_scan_finds_planted_violations() {
             "let x = 1; /* std::env::temp_dir()\n \"/tmp\" /* nested */ */ let y = 2;",
             0,
         ),
+        // A site between the inner and the outer close is still inside the comment.
+        ("/* a /* b */ std::env::temp_dir() */ let y = 2;", 0),
         ("let u = \"http://a\"; let t = std::env::temp_dir();", 1),
         ("let q = '\\''; let t = std::env::temp_dir();", 1),
         ("fn f<'a>(s: &'a str) { std::env::temp_dir(); }", 1),
