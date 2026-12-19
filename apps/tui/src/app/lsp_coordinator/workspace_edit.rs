@@ -72,8 +72,9 @@ pub(super) fn unversioned_fresh(
     ws: &Workspace,
 ) -> Option<bool> {
     let mut judged = false;
-    for (doc, _) in edit {
-        if doc.version.is_some_and(|v| v >= 1) {
+    for (doc, edits) in edit {
+        // An entry with no edits changes nothing, so it is not judged (#2418).
+        if edits.is_empty() || doc.version.is_some_and(|v| v >= 1) {
             continue;
         }
         let Some(path) = lsp::uri_to_path(&doc.uri) else {

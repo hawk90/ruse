@@ -2628,6 +2628,9 @@ mod tests {
         assert_eq!(judged(&c, &ws, &[entry(None)]), Some(false));
         assert_eq!(judged(&c, &ws, &[entry(Some(0))]), Some(false));
         assert_eq!(judged(&c, &ws, &[entry(Some(2)), entry(None)]), Some(false));
+        // An entry with no edits changes nothing and is not judged (#2418: it keeps its index now).
+        let (empty, _) = entry(None);
+        assert_eq!(judged(&c, &ws, &[(empty, Vec::new())]), None);
 
         let server_edit = |edit: Vec<lsp::protocol::FileEdit>| ServerEdit {
             key: key.into(),
