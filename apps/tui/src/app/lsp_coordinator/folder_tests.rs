@@ -1042,7 +1042,7 @@ fn a_server_edit_never_touches_a_library_file() {
         };
         (target, vec![((0, 4), (0, 5), "y".to_string())])
     };
-    let done = super::workspace_edit::apply_workspace_edit(
+    let done = super::workspace_edit::apply_edit_for_test(
         vec![rename(&libs.registry), rename(&own)],
         &r.c.edit_scope(),
         &mut ws,
@@ -1050,17 +1050,21 @@ fn a_server_edit_never_touches_a_library_file() {
         &mut highlighters,
         &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
     );
-    assert_eq!((done.files, done.outside), (1, 1), "{done:?}");
-    assert!(
-        files.values().all(|bf| bf.path != libs.registry),
-        "the library file was not opened"
+    // Declined whole (#2418): the library entry fails, so the project's file is not edited either.
+    let refusal = done.as_ref().expect_err("declined");
+    assert_eq!(
+        (refusal.index, refusal.cause),
+        (0, super::resource_ops::Cause::Protected),
+        "{done:?}"
     );
+    assert_eq!(files.len(), 0, "no file was opened");
     assert_eq!(
         std::fs::read_to_string(&libs.registry).unwrap(),
         "fn f() {}\n"
     );
     let reply = super::workspace_edit::server_edit_reply(Ok(&done));
     assert_eq!(reply["applied"], json!(false), "{reply:?}");
+    assert_eq!(reply["failedChange"], json!(0), "{reply:?}");
 }
 
 /// Apply a rename of `x` on line 0 in the file at `path` through coordinator `c`'s edit scope: whether it
@@ -1074,7 +1078,7 @@ fn edits(c: &LspCoordinator, path: &Path) -> bool {
         uri: lsp::path_to_uri(path),
         version: None,
     };
-    let done = super::workspace_edit::apply_workspace_edit(
+    let done = super::workspace_edit::apply_edit_for_test(
         vec![(target, vec![((0, 4), (0, 5), "y".to_string())])],
         &c.edit_scope(),
         &mut ws,
@@ -1082,8 +1086,19 @@ fn edits(c: &LspCoordinator, path: &Path) -> bool {
         &mut highlighters,
         &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
     );
-    assert_eq!(done.files + done.outside, 1, "{done:?}");
-    done.files == 1
+    match done {
+        Ok(applied) => applied.files == 1,
+        Err(r) => {
+            assert!(
+                matches!(
+                    r.cause,
+                    super::resource_ops::Cause::Outside | super::resource_ops::Cause::Protected
+                ),
+                "{r:?}"
+            );
+            false
+        }
+    }
 }
 
 /// The places of `paths`, each checked as a fresh buffer.

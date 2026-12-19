@@ -124,6 +124,17 @@ pub(super) enum Cause {
     Invalid,
     CaseConflict,
     Unspelled,
+    /// A text entry that cannot be read ([`Change::Malformed`], #2418).
+    Malformed,
+    /// A text entry's file could not be opened into a buffer (a read error, a recovery journal kept).
+    Unopenable,
+    /// A text entry's buffer is `'nomodifiable'`.
+    NotModifiable,
+    /// A text entry's buffer is `'readonly'`.
+    ReadOnly,
+    /// A text entry's edits would not apply to its buffer: reversed, overlapping, splitting a character,
+    /// or past the batch bounds ([`ruse_core::batch_applies`]).
+    Refused,
 }
 
 impl Cause {
@@ -157,6 +168,13 @@ impl Cause {
             }
             Cause::Unspelled => {
                 "names an existing entry by a spelling its directory does not list".into()
+            }
+            Cause::Malformed => "is not a well-formed text edit".into(),
+            Cause::Unopenable => "names a file that could not be opened".into(),
+            Cause::NotModifiable => "edits a buffer that is not 'modifiable'".into(),
+            Cause::ReadOnly => "edits a 'readonly' buffer".into(),
+            Cause::Refused => {
+                "has edits that overlap, run backwards, split a character or are too large".into()
             }
         }
     }
@@ -453,7 +471,10 @@ impl Planner<'_> {
 
     fn step(&self, change: &Change, view: &mut View<'_>) -> Result<(), Cause> {
         match change {
+            // An entry with no edits changes nothing, as on the text path (#2418).
+            Change::Text((_, edits)) if edits.is_empty() => Ok(()),
             Change::Text((target, _)) => self.text(&target.uri, target.version, view),
+            Change::Malformed { .. } => Err(Cause::Malformed),
             Change::Create {
                 uri,
                 overwrite,
@@ -525,7 +546,7 @@ impl Planner<'_> {
         Ok(Endpoint { loc, named, kind })
     }
 
-    /// A text change: today's per-entry checks (`workspace_edit::text_target`: local, inside, not
+    /// A text change: today's per-entry checks (`workspace_edit::text_target_in`: local, inside, not
     /// protected, no dangling link, an existing directory), made here over the probe and the overlay, not
     /// by calling it (it reads the real disk and knows no earlier change of the edit). The parity test
     /// `the_planner_refuses_every_text_target_the_text_path_refuses` holds the two in agreement.
@@ -736,23 +757,29 @@ impl Planner<'_> {
             }
             Change::Delete { uri, .. } => format!("delete {}", self.show(uri)),
             Change::Invalid { kind } => kind.clone(),
+            Change::Malformed { uri: Some(uri) } => format!("edit {}", self.show(uri)),
+            Change::Malformed { uri: None } => "edit with no document".into(),
         }
     }
 
-    /// A URI as a path relative to the working directory when under it, else the path, else the URI.
     fn show(&self, uri: &str) -> String {
-        let Some(path) = lsp::uri_to_path(uri) else {
-            return uri.to_string();
-        };
-        let cwd_canon = self.probe.canonicalize(self.cwd);
-        let rel = [Some(self.cwd), cwd_canon.as_deref()]
-            .into_iter()
-            .flatten()
-            .find_map(|c| path.strip_prefix(c).ok())
-            .filter(|rel| !rel.as_os_str().is_empty())
-            .map(|rel| rel.display().to_string());
-        rel.unwrap_or_else(|| path.display().to_string())
+        show(uri, self.cwd, self.probe)
     }
+}
+
+/// A URI as a path relative to the working directory `cwd` when under it, else the path, else the URI.
+pub(super) fn show(uri: &str, cwd: &Path, probe: &dyn FsProbe) -> String {
+    let Some(path) = lsp::uri_to_path(uri) else {
+        return uri.to_string();
+    };
+    let cwd_canon = probe.canonicalize(cwd);
+    let rel = [Some(cwd), cwd_canon.as_deref()]
+        .into_iter()
+        .flatten()
+        .find_map(|c| path.strip_prefix(c).ok())
+        .filter(|rel| !rel.as_os_str().is_empty())
+        .map(|rel| rel.display().to_string());
+    rel.unwrap_or_else(|| path.display().to_string())
 }
 
 fn unplaced(u: Unplaced) -> Cause {

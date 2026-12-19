@@ -147,10 +147,16 @@ impl Protected {
     /// its nearest existing ancestor (RFC-0048 R3.4). A path that cannot be placed (`..` under a missing
     /// directory) is protected while any location exists: the check fails closed.
     pub(crate) fn holds(&self, path: &Path) -> bool {
+        self.holds_with(path, &|p| std::fs::canonicalize(p).ok())
+    }
+
+    /// [`Protected::holds`] with `path` placed through `canon` ([`PlacedPath::resolve`]), as a probe a
+    /// remote agent can run (#2418).
+    pub(crate) fn holds_with(&self, path: &Path, canon: &dyn Fn(&Path) -> Option<PathBuf>) -> bool {
         if self.locations.is_empty() {
             return false;
         }
-        PlacedPath::local(path).map_or(true, |p| self.holds_placed(&p))
+        PlacedPath::resolve(path, canon).map_or(true, |p| self.holds_placed(&p))
     }
 
     /// Whether the location `file` lies under a location and under none of the carved-out projects.

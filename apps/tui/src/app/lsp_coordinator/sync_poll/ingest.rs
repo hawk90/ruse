@@ -311,7 +311,8 @@ impl LspCoordinator {
                     )
                 });
             }
-            // TextEdits (UTF-16 ranges), mapped to byte ranges against the buffer when applied after render.
+            // TextEdits (UTF-16 ranges), mapped to byte ranges against the buffer when applied after render;
+            // `None` when one cannot be read (#2418).
             LspKind::Format => {
                 self.pending_format = Some(Stamped::new(
                     doc,

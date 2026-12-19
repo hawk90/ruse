@@ -6,12 +6,12 @@ use ruse_core::{BytePos, ExCmd, Freshness, Stamped, Workspace};
 
 use super::navigation::not_local_file;
 use super::workspace_edit::{
-    apply_workspace_edit, report_workspace_edit, server_edit_reply, to_byte_edits,
-    unversioned_fresh, EditOutcome, STALE_REASON, STALE_SERVER_EDIT, UNSOLICITED_EDIT,
+    apply_workspace_edit, malformed_edit, report_workspace_edit, server_edit_reply, to_byte_edits,
+    unversioned_fresh, Applied, Buffers, STALE_REASON, STALE_SERVER_EDIT, UNSOLICITED_EDIT,
     UNSOLICITED_REASON,
 };
 use super::{apply_lsp_edits, GotoJump, LspCoordinator, LspKind, Record};
-use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters};
+use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters, ReadOnly};
 use crate::app::messages::{Kind, Msg, Status};
 use crate::app::repaint::Repaint;
 use crate::lsp;
@@ -21,6 +21,9 @@ use crate::lsp::protocol::WorkspaceEdit;
 const STALE_FORMAT: &str = "formatting discarded: the buffer changed since the request";
 /// Status shown when the batch apply refuses a server's formatting edits whole (#774).
 const REFUSED_FORMAT: &str = "formatting refused: the server's edits could not be applied (overlapping, out of range or too large)";
+/// Status shown when a server's formatting reply holds an edit that cannot be read (#2418).
+const MALFORMED_FORMAT: &str =
+    "formatting refused: the server sent an edit that is not a well-formed text edit";
 const STALE_RENAME: &str = "rename discarded: the buffer changed since the request";
 /// Status shown when a goto is dropped because its buffer changed while its View waited at the requested
 /// cursor (#948); a goto dropped because the user moved on is dropped silently.
@@ -36,11 +39,16 @@ impl LspCoordinator {
     /// the cursor, change a buffer or leave a status after the frame was painted (#2446). The references
     /// and code-action lists stay for the session, which opens their pickers ([`Self::take_refs`],
     /// [`Self::take_actions`]).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the session's state, lent field by field past the frame's borrows"
+    )]
     pub(crate) fn apply_pending(
         &mut self,
         ws: &mut Workspace,
         files: &mut Files,
         highlighters: &mut Highlighters,
+        read_only: &ReadOnly,
         snapshot: &[u8],
         status: &mut Status,
         rec: Record<'_>,
@@ -99,43 +107,57 @@ impl LspCoordinator {
                 status.warn(STALE_FORMAT);
             } else if !self.admit(LspKind::Format, fresh) {
                 status.warn(STALE_FORMAT);
-            } else if !ledits.is_empty() {
-                let edits = to_byte_edits(&ws.focused().doc.snapshot(), ledits);
-                if apply_lsp_edits(ws, rec, edits) {
-                    status.info("formatted");
-                } else {
-                    // A batch refused whole is not reported as formatted (#774).
-                    status.give(Msg::coded(
+            } else {
+                match ledits {
+                    Some(ledits) if !ledits.is_empty() => {
+                        let edits = to_byte_edits(&ws.focused().doc.snapshot(), ledits);
+                        if apply_lsp_edits(ws, rec, edits) {
+                            status.info("formatted");
+                        } else {
+                            // A batch refused whole is not reported as formatted (#774).
+                            status.give(Msg::coded(
+                                Kind::Warning,
+                                REFUSED_FORMAT,
+                                crate::codes::LSP_EDIT_REFUSED,
+                            ));
+                        }
+                    }
+                    Some(_) => {}
+                    // One unreadable edit refuses the reply whole, never the rest without it (#2418).
+                    None => status.give(Msg::coded(
                         Kind::Warning,
-                        REFUSED_FORMAT,
+                        MALFORMED_FORMAT,
                         crate::codes::LSP_EDIT_REFUSED,
-                    ));
+                    )),
                 }
             }
         }
         // Rename across every affected file (the multi-file WorkspaceEdit apply, shared with code actions),
-        // dropped whole when the buffer it was requested from changed since.
+        // dropped whole when the buffer it was requested from changed since; applied whole or declined
+        // whole (#2418).
         if let Some(reply) = self.pending_rename.take() {
             let fresh = reply.freshness(ws);
             if !self.admit(LspKind::Rename, fresh) {
                 status.warn(STALE_RENAME);
             } else {
                 match reply.payload {
-                    WorkspaceEdit::Text(edit) if !edit.is_empty() => {
-                        let done = apply_workspace_edit(
-                            edit,
-                            &self.edit_scope(),
+                    edit if edit.is_empty() => {}
+                    WorkspaceEdit::Text(edit) => {
+                        let mut bufs = Buffers {
                             ws,
                             files,
                             highlighters,
-                            rec,
-                        );
+                            read_only,
+                        };
+                        let done = apply_workspace_edit(edit, &self.edit_scope(), &mut bufs, rec);
                         // #783: every file the rename changed, the focused one included, reaches its
                         // server now.
                         self.sync_moved(ws, files, None);
                         report_workspace_edit("renamed", &done, status);
                     }
-                    WorkspaceEdit::Text(_) => {}
+                    WorkspaceEdit::Malformed { index, uri } => {
+                        malformed_edit(index, uri, &self.cwd, status);
+                    }
                     // RFC-0048: planned whole, then declined (slice 1).
                     WorkspaceEdit::Resources(changes) => {
                         self.decline_resource_ops(&changes, ws, files, status);
@@ -145,16 +167,18 @@ impl LspCoordinator {
         }
         // Server-initiated `workspace/applyEdit`: applied only when it answers a user action (an
         // executeCommand the user triggered was pending, #1937); an unsolicited one is declined. The TEXT
-        // edits apply as one Lsp-origin transaction per file, then the reply `{applied}` goes to the
-        // (blocked) server request. An entry naming a file that is not local, for a document that changed
-        // since, or for a file outside the trusted roots, is skipped, and the reply says it was not fully
-        // applied. An entry that names no version is judged by its own file against the version the server
-        // had when the command was sent (`Exact`, D-080, RFC-0039 R2, #2256): when one fails, the edit is
-        // declined whole and the user told. One with file operations is planned whole, then declined
-        // (RFC-0048 slice 1), the reply naming the change that failed.
+        // edits are checked whole, then apply as one Lsp-origin transaction per file, then the reply
+        // `{applied}` goes to the (blocked) server request; when any entry fails a check (a file that is
+        // not local, outside the trusted roots, a document that changed since, a buffer that cannot open or
+        // change, edits that do not apply) nothing applies and the reply names it (`failedChange`, #2418).
+        // An entry that names no version is judged by its own file against the version the server had when
+        // the command was sent (`Exact`, D-080, RFC-0039 R2, #2256): when one fails, the edit is declined
+        // whole and the user told. One with file operations is planned whole, then declined (RFC-0048
+        // slice 1), the reply naming the change that failed.
         for se in std::mem::take(&mut self.pending_server_edits) {
             let fresh = |c: &mut Self, sent| match &se.edit {
                 WorkspaceEdit::Text(edit) => c.admit_unversioned(edit, sent, ws),
+                WorkspaceEdit::Malformed { .. } => true,
                 WorkspaceEdit::Resources(changes) => {
                     let text: Vec<_> = changes
                         .iter()
@@ -183,25 +207,24 @@ impl LspCoordinator {
                     WorkspaceEdit::Resources(changes) => {
                         self.decline_resource_ops(&changes, ws, files, status)
                     }
-                    WorkspaceEdit::Text(edit) if edit.is_empty() => {
-                        server_edit_reply(Ok(&EditOutcome::default()))
+                    edit if edit.is_empty() => server_edit_reply(Ok(&Ok(Applied::default()))),
+                    WorkspaceEdit::Malformed { index, uri } => {
+                        malformed_edit(index, uri, &self.cwd, status)
                     }
                     WorkspaceEdit::Text(edit) => {
-                        let done = apply_workspace_edit(
-                            edit,
-                            &self.edit_scope(),
+                        let mut bufs = Buffers {
                             ws,
                             files,
                             highlighters,
-                            rec,
-                        );
+                            read_only,
+                        };
+                        let done = apply_workspace_edit(edit, &self.edit_scope(), &mut bufs, rec);
                         // #783: every file it changed, the focused one included, reaches the server before
                         // the reply.
                         self.sync_moved(ws, files, None);
-                        if done.failure_reason().is_some() {
-                            report_workspace_edit("applied server edit", &done, status);
-                        } else {
-                            status.info("applied server edit");
+                        match &done {
+                            Ok(Applied { aborted: None, .. }) => status.info("applied server edit"),
+                            _ => report_workspace_edit("applied server edit", &done, status),
                         }
                         server_edit_reply(Ok(&done))
                     }
@@ -280,7 +303,7 @@ impl LspCoordinator {
     pub(crate) fn has_edit_batch(&self) -> bool {
         self.pending_format
             .as_ref()
-            .is_some_and(|r| !r.payload.is_empty())
+            .is_some_and(|r| r.payload.as_ref().is_some_and(|e| !e.is_empty()))
             || self
                 .pending_rename
                 .as_ref()
@@ -300,7 +323,7 @@ impl LspCoordinator {
         edits: Vec<lsp::protocol::LspTextEdit>,
     ) {
         let doc = ws.focused_buffer();
-        self.pending_format = Some(Stamped::new(doc, ws.focused().doc.revision(), edits));
+        self.pending_format = Some(Stamped::new(doc, ws.focused().doc.revision(), Some(edits)));
     }
 
     /// Queue a references list for the picker, as a server's references response does, for a test without

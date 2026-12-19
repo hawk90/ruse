@@ -16,6 +16,9 @@ use crate::lsp;
 pub(super) const UNTRUSTED_NOTICE: &str =
     "no language server: workspace untrusted (:trust to allow, or RUSE_TRUSTED_WORKSPACES)";
 
+/// The `failureReason` of a server `workspace/applyEdit` still queued when `:untrust` cuts its server off.
+pub(super) const UNTRUSTED_REASON: &str = "the workspace was untrusted before the edit was applied";
+
 /// Status shown when a buffer's file lies outside every trusted root, so no language server is given it
 /// (INV-TRUST-1, #1933).
 pub(super) const OUTSIDE_ROOT_NOTICE: &str =
@@ -78,7 +81,16 @@ impl LspCoordinator {
         self.doc_roots.clear();
         self.pending.clear();
         self.solicits.clear();
-        self.pending_server_edits.clear();
+        // A queued server `workspace/applyEdit` is a request its server waits on: declined now, before its
+        // client is cut off, never dropped unanswered (#2418).
+        for se in std::mem::take(&mut self.pending_server_edits) {
+            if let Some(client) = self.lsp.get_mut(&se.key) {
+                client.respond(
+                    se.reply_id,
+                    lsp::protocol::apply_edit_result(Some(UNTRUSTED_REASON)),
+                );
+            }
+        }
         self.pending_actions = None;
         self.actions_origin = None;
         self.goto_jump = None;

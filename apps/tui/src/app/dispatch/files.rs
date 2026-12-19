@@ -69,6 +69,13 @@ impl ReadOnly {
             .map_or_else(|| self.nofile.contains(&id), |bf| bf.read_only)
     }
 
+    /// Whether buffer `id` is `'readonly'` now or will be at the next [`ReadOnly::follow`]: a file buffer
+    /// opened since in readonly mode (`ruse -R`) is read-only already for a change made before then (an
+    /// LSP edit that opened it, #2418).
+    pub(crate) fn is(&self, files: &Files, id: DocumentId) -> bool {
+        self.get(files, id) || (self.mode && files.get(&id).is_some() && !self.seen.contains(&id))
+    }
+
     /// Set or reset `'readonly'` on buffer `id`. Setting it lets the next change warn again (nvim).
     pub(crate) fn set(&mut self, files: &mut Files, id: DocumentId, on: bool) {
         match files.get_mut(&id) {

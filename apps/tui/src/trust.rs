@@ -50,11 +50,24 @@ pub fn is_trusted(root: &Path, trusted_roots: impl IntoIterator<Item = PathBuf>)
 /// A symbolic link that cannot be resolved (dangling, or a loop) matches nothing either: its parent says
 /// nothing about where its target is, and a write through it creates that target.
 pub fn file_in_roots(path: &Path, roots: impl IntoIterator<Item = PathBuf>) -> bool {
-    let file = std::fs::canonicalize(path).ok().or_else(|| {
-        if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+    file_in_roots_with(path, roots, &|p| std::fs::canonicalize(p).ok(), &|p| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+    })
+}
+
+/// [`file_in_roots`] over a file system seen through `canon` (a path's canonical form) and `is_link`
+/// (whether a path's final component is a symbolic link), as a probe a remote agent can run (#2418).
+pub fn file_in_roots_with(
+    path: &Path,
+    roots: impl IntoIterator<Item = PathBuf>,
+    canon: &dyn Fn(&Path) -> Option<PathBuf>,
+    is_link: &dyn Fn(&Path) -> bool,
+) -> bool {
+    let file = canon(path).or_else(|| {
+        if is_link(path) {
             return None;
         }
-        let dir = std::fs::canonicalize(path.parent()?).ok()?;
+        let dir = canon(path.parent()?)?;
         Some(dir.join(path.file_name()?))
     });
     let Some(file) = file else {
@@ -63,7 +76,7 @@ pub fn file_in_roots(path: &Path, roots: impl IntoIterator<Item = PathBuf>) -> b
     roots
         .into_iter()
         .filter(|r| r.is_absolute())
-        .filter_map(|r| std::fs::canonicalize(r).ok())
+        .filter_map(|r| canon(&r))
         .any(|r| file.starts_with(r))
 }
 
@@ -135,6 +148,7 @@ impl PlacedPath {
     }
 
     /// [`PlacedPath::resolve`] on the local file system.
+    #[cfg(test)]
     pub fn local(path: &Path) -> Result<PlacedPath, Unplaced> {
         PlacedPath::resolve(path, &|p| std::fs::canonicalize(p).ok())
     }
