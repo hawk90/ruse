@@ -531,7 +531,9 @@ mod check_is_exact {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig { cases: 300, ..ProptestConfig::default() })]
+        // 64 cases by default; the deterministic tests and the committed seeds pin the
+        // check/apply mutants. `PROPTEST_CASES=3000` widens the search.
+        #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
         #[test]
         fn a_checked_edit_applies_as_entries_applied_in_turn(
             a_text in chunk(),

@@ -4,5 +4,7 @@
 #
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
+# M1: a third entry checked against a scratch copy that lacks the second entry.
 cc b48ec48a726b8c9b71e0037644cf132a08871739175d12e863db6551fcd02158 # shrinks to a_text = "", b_text = "", emacs = false, entries = [(false, [((0, 0), (0, 0), "")]), (false, [((0, 0), (0, 0), "a")]), (false, [((0, 0), (0, 1), "")])]
+# M2: an entry with no edits must not decline the edit.
 cc 930968cd65aa920b154a709ca0fd52cdf328c1347ab2ddcda3031642d43380f5 # shrinks to a_text = "", b_text = "", emacs = false, entries = [(false, [])]
