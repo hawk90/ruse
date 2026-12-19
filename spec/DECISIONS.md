@@ -2558,7 +2558,8 @@ related:
 
 ## D-094 — The document keeps the edits since a revision: a bounded ring, read by the diagnostics carry · open
 - **Status:** Proposed (pending RFC-0051 acceptance).
-- **Context:** #2428, [RFC-0051](../docs/rfc/proposed/RFC-0051-edits-since-a-revision.md) (revision 1). A
+- **Context:** #2428, [RFC-0051](../docs/rfc/proposed/RFC-0051-edits-since-a-revision.md) (revision 2, after
+  independent review round 1). A
   diagnostics publish whose conversion comes back `Behind` is carried through one span, the two texts' common
   prefix and suffix (#2355). With edits far apart during one conversion, a diagnostic between them is mapped
   again by its published position and lands a line off. This was probed in three scenarios; nvim 0.13.0 moves
@@ -2566,25 +2567,37 @@ related:
   edits since a revision: the undo tree has no navigation revisions, and the journal's change log is drained
   per command.
 - **Direction (proposed):**
-  - Each `Document` keeps a ring of the edit lists it applied, one per revision bump, recorded only at its own
-    bump sites (`apply_inner`, both paths, after `keep_final_newline`; `reapply`). `replacing` starts it empty.
-    It is bounded at 256 entries and 1 MiB of payload, constants, always on.
-  - `Document::edits_since(base) -> Option<EditsSince>`: `None` past the bound, across a replace, or for a
-    future base. `EditsSince::map` is the anchor store's byte rule, list after list.
+  - Each `Document` keeps a ring of the edit lists it applied, one per revision bump. The revision and the
+    ring live in one private type, `RevisionLog`, whose `advance` is the only writer of the revision and the
+    only push: the choke point, rung T on D-091's ladder, with a `compile_fail` doctest as the planted
+    violation. The bump sites (`apply_inner`, both paths, after `keep_final_newline`; `reapply`, which serves
+    undo, redo, `g-`/`g+`, `:earlier`/`:later` and `retract_tracked`) call it; `replacing` makes a new log.
+  - It is bounded at 256 entries and 1 MiB of `EditList::payload_bytes` (40 bytes per edit plus inserted
+    bytes), checked before the clone; constants, always on (Q2). A `:%s` of more than ~26k edits clears it.
+    `reread_undoable` restarts it, as it retires the anchors (D-081, Q6).
+  - `Document::edits_since(base) -> Option<EditsSince>`: `None` below the floor (the start, or the last
+    clear) or for a future base; `Some(empty)` at the current revision. `EditsSince::map` is the anchor
+    store's byte rule with its invalidation flag, list after list.
   - The diagnostics carry keeps the span for what lies outside it (so a deletion undone during the conversion
     keeps its diagnostic, as today) and replays the kept edits for what lies inside. With `None` it falls back
-    to the span, as today.
+    to the span, as today. The edits are read with the carry's target snapshot at each of the four target
+    sites, and checked against both snapshots' revisions. Over the loop budget, a carry with edits replays
+    the whole set instead of mapping it again (Q7).
+  - Remaining deviations from nvim: a deletion undone inside the span during the conversion is dropped, and
+    text equal in both texts outside the span counts as unchanged.
   - Measured: about 62 ns per transaction (0.01-0.6% of an apply) and 2.3-3.1 ns per position per list.
   - Boundary: no View dependency, no new mutation path, never persisted or sent on a wire (D-081).
 - **Rejected:** walking the undo tree (no navigation revisions; bound set by `'undolevels'`); per-consumer
   anchors at send time (diagnostics have no send time; planting at read time reverts #2246); a multi-hunk
   diff (not exact with repeated lines, `O(text)` per carry). Leaving it (D0) is the alternative the maintainer
   may prefer. Generalising the journal's change log into a multi-reader log is deferred (D-064).
-- **Open:** Q1 (do it, or leave it), Q2 (always on, or opt-in), Q3 (an inside diagnostic the replay drops: drop,
-  or map again), Q4 (the composition rule as a clause of INV-TXN, or a new ID), Q5 (`line_starts_before` onto
-  the ring now, or filed). Each has a recommended answer in the RFC.
+- **Open:** Q1 (do it, or leave it), Q2 (always on, opt-in, or kept while a base is held), Q3 (an inside
+  diagnostic the replay drops: drop, or map again), Q4 (the composition rule as a clause of INV-TXN at rung T,
+  or a new ID), Q5 (remove the duplicate copies now, or file them), Q6 (`:e!` under `'undoreload'` restarts
+  the log, or keeps it), Q7 (over the loop budget, replay or map again). Each has a recommended answer in the
+  RFC.
 - **Re-evaluate:** when the bound is passed in real use; when a second reader lands (semantic tokens or inlay
   hints as `Lag::Rebase`, per-edit `didChange`, per-edit tree-sitter edits); when the journal moves to a
   multi-reader log; when the anchor store gains undo restore.
-- Refs: D-001, D-064, D-080, D-081, D-085, #2246, #2253, #2355, #2428, INV-TXN, INV-ANCHOR, INV-FAIL-BOUNDED,
-  INV-ASYNC-ORDER.
+- Refs: D-001, D-064, D-067, D-080, D-081, D-085, D-091, #2246, #2253, #2355, #2357, #2428, #2475, INV-TXN,
+  INV-ANCHOR, INV-FAIL-BOUNDED, INV-ASYNC-ORDER.

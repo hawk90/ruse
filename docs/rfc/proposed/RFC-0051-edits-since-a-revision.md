@@ -28,7 +28,8 @@ related:
 
 # RFC-0051: The edits since a revision, kept by the document
 
-- **Status:** proposed (revision 1, awaiting an independent review, then the maintainer)
+- **Status:** proposed (revision 2, after independent review round 1: NOT READY, 12 findings, all
+  addressed; see [Changes since review](#changes-since-review))
 - **Author(s):** author agent for #2428 (Claude Opus 5.5), for the maintainer
 - **Created:** 2026-12-19
 - **Decision link:** [D-094](../../../spec/DECISIONS.md) (open: Proposed, pending RFC-0051 acceptance)
@@ -53,15 +54,18 @@ This RFC proposes the following:
 
 1. **The core.** Each `Document` keeps a bounded ring of the edit lists it applied, one entry per revision
    bump, and answers `edits_since(base) -> Option<EditsSince>`. `None` means the revisions since `base` are
-   not all kept.
+   not all kept. The revision and the ring move together in one private type, `RevisionLog`, whose
+   `advance` is the only writer of the revision: the choke point, at rung T on D-091's ladder.
 2. **The first consumer: the diagnostics carry.** A diagnostic outside the span is carried through the
    span, exactly as today. A diagnostic inside the span is carried through each kept edit list with the
    anchor store's rule (start `Bias::After`, end `Bias::Before`, a point over its character). When
-   `edits_since` answers `None`, the span path of today runs unchanged.
+   `edits_since` answers `None`, the span path of today runs unchanged. The edits are always read together
+   with the carry's target snapshot.
 
 The ring records about 62 ns per transaction, which is 0.01-0.6% of an apply, measured. It holds at most
 256 entries and 1 MiB of edit payload per document. It adds no mutation path, does not depend on View, and
-is never persisted.
+is never persisted. Revision 2 answers independent review round 1 (12 findings; see
+[Changes since review](#changes-since-review)); Q1-Q7 are open.
 
 ## Motivation / Problem
 
@@ -164,7 +168,7 @@ the span, recorded the deviation (`docs/design/lsp.md` § The text a publish is 
 | C11 | Tree-sitter incremental reparse | `apps/tui/src/highlight/cache.rs:294-320` (`input_edit`: common prefix and suffix) | One `InputEdit` per reparse | **Later**. One coarse edit is correct for tree-sitter and costs only reuse. Per-edit `InputEdit`s need each edit's inserted text, which the ring keeps |
 | C12 | Recovery journal (RJ01) | `apps/tui/src/persist/journal/writer.rs:206-212` (`record_changes`, `drain_changes`); `crates/core/src/change_log.rs:116` (`ChangeLog`, cap 4096 entries / 8 MiB, `:77`) | Its own log: forward and inverse lists and the undo-tree move, recorded only for journaled buffers, **drained** (emptied) after each command; overflow means `Checkpoint` | No (it has its own log). **Later**, option E: it could become a reader of the ring by its own cursor (D-064 territory) |
 | C13 | Change metadata (the diagnostic log) | `crates/core/src/cause.rs:63` (`ChangeMeta`), `document.rs:1116` (`note_change`); drained at `apps/tui/src/app/session/chain.rs:72` | Metadata only (cause, revisions, origin), no edits | No |
-| C14 | Remote agent protocol | `apps/tui/src/remote/agent.rs:50-60`: `initialize`, `fs/readFile`, `fs/writeFile`, `fs/stat`, `fs/list` | No document state crosses the wire | No. A reconnect delta (MULTI-006, todo) would need edits since a point across the wire. The ring is process-local and bounded, and revisions must not go on a wire (ID-003), so it is not that log. RFC-0006 decides that |
+| C14 | Remote agent protocol | `apps/tui/src/remote/agent.rs:50-60`: `initialize`, `fs/readFile`, `fs/writeFile`, `fs/stat`, `fs/list` | No document state crosses the wire | No. A reconnect delta (MULTI-006, partial: contract only, not implemented) would need edits since a point across the wire. The ring is process-local, bounded and session-scoped (revisions are session-scoped, D-081), so it is not that log; what a wire carries is RFC-0006's contract to decide |
 | C15 | Plugin API | Deferred (D-039, SCOPE-003: no SDK); RFC-0003 (`docs/rfc/accepted/RFC-0003-plugin-api.md:117`): plugins see handles, snapshots and events, never core types (INV-PLUGIN-NO-CORE) | none | **Later**. A change event like nvim's `nvim_buf_attach` `on_bytes` would read the ring; the API itself stays internal |
 | C16 | Persisted state (session, undo file) | Not persisted: revisions are session-scoped (D-081) | none | No. The ring is memory only |
 
@@ -181,11 +185,21 @@ These are the facts each option rests on, read at `dcadf40a`.
   - the empty-transaction path of `apply_inner` (`:533`);
   - the committed path of `apply_inner` (`:574`), after `keep_final_newline` (`:555`), so the list applied
     may be longer than the one given;
-  - `reapply` (`:1199`), one bump per undo node re-applied by `u`, `C-r`, `g-` and `g+`.
+  - `reapply` (`:1199`), one bump per list re-applied. Its callers are `replay` (`:810`: `u`, `C-r`, `g-`,
+    `g+`, and `:earlier`/`:later`, which are N `g-`/`g+` steps, `apps/tui/src/app/session/ex_line.rs:987`)
+    and `retract_tracked` (`:724`, `:736`), which takes back a line a command made and left unchanged
+    (`crates/core/src/editor/mod.rs:479`).
 
   Both profiles reach these the same way. The Emacs `undo` is `Command::Undo`
   (`apps/tui/src/input/emacs.rs:586`), the same `Document::undo`. `U` is a fresh transaction. `reload_tracked`
   and `reread_undoable` go through `apply_tracked`.
+
+  `revision` is a private field of `Document`, so these four sites are the only writers, but nothing ties a
+  write of `revision` to any other per-change work: each site bumps it by hand.
+- **`:e!` under `'undoreload'`** (`reread_undoable`, `document.rs:975-1000`). It applies the re-read as one
+  transaction through `apply_tracked`, then **retires every anchor** (`anchors.successor()`, `:996-997`;
+  D-081: no anchor outlives a re-read). A stored diagnostics set then finds its anchors gone and is converted
+  again from its published positions (`diag_store.rs:146-162`).
 - **The undo tree** (`crates/core/src/undo.rs:100-120`). Each node holds its `forward` and `inverse`
   `EditList` and the `result_revision` of the apply that made it. It does not record:
   - the revisions of navigations: an undo makes a new revision and points `current` at an old node;
@@ -203,14 +217,16 @@ These are the facts each option rests on, read at `dcadf40a`.
 
 ## Decision criteria (fixed before the options)
 
-1. **Exactness.** A diagnostic's carried position equals where an anchor planted at R would be at N, which is
-   nvim's extmark position for P1-P3.
+1. **Exactness inside the span.** A diagnostic inside the span is carried to where an anchor planted at R
+   would be at N, which is nvim's extmark position for P1-P3. Outside the span the carry stays today's
+   text-equality rule (see [Remaining deviations](#remaining-deviations)).
 2. **No regression.** Every diagnostic that today's span carries exactly is carried to the same place
    (P4 included).
 3. **Bounded.** Memory and time per document have a fixed ceiling, and passing it degrades to today's
    behaviour, never to an error (INV-FAIL-BOUNDED).
 4. **Boundaries.** Document does not depend on View. All mutation still goes through transactions. The new
-   state is recorded inside `Document`'s own bump sites, never by a caller.
+   state is recorded at one choke point inside `Document`, never by a caller, with a rung on D-091's ladder
+   (RFC-0049).
 5. **Cheap on the hot path.** The per-transaction cost is negligible against an apply, measured.
 6. **One mechanism other readers can use** (C4, C9-C11), rather than a diagnostics-only fix.
 
@@ -233,14 +249,22 @@ All measurements use a release build on the author's machine (Apple silicon, loa
 
 ### A. A bounded ring of change sets in core, per document, keyed by revision (recommended)
 
-`Document` gains a ring of `(base revision, Arc<EditList>)`, one entry per revision bump. Entries are pushed
-at the three bump sites inside `apply_inner` and `reapply`. The ring is cleared by `replacing`, which makes a
+`Document` gains a ring of `Arc<EditList>`, one entry per revision bump, pushed by the one function that
+moves the revision (`RevisionLog::advance`, see the Recommendation), which the bump sites in `apply_inner`
+and `reapply` call. The ring is cleared by `replacing`, which makes a
 new `Document`. Revisions are contiguous within one `Document`, so the entry for `base` is found by
 subtraction in O(1). `edits_since(base)` clones K `Arc`s, oldest first.
 
-- **Memory.** At most 256 entries and 1 MiB of payload (`EditList::payload_bytes`, the cost model of the undo
-  bound and the change log). That is about 26 KiB of overhead plus at most 1 MiB per edited document. It is
-  small against the undo tree's default 256 MiB, which holds the same lists.
+- **Memory.** At most 256 entries and 1 MiB of payload. Payload is `EditList::payload_bytes`
+  (`crates/core/src/edit.rs:205-213`), the cost model of the undo bound and the change log: per edit,
+  `size_of::<Edit>()` (40 bytes) plus its inserted bytes. That is about 26 KiB of overhead plus at most
+  1 MiB per edited document. It is small against the undo tree's default 256 MiB, which holds the same
+  lists.
+- **What the cap gives up.** Because each edit counts 40 bytes, a list of more than about 26,000 edits is over
+  1 MiB alone: a `:%s` with more than ~26k matches clears the ring, and a carry across it falls back to the
+  span, where nearly every diagnostic is inside. That is today's behaviour for that case, no worse. The size
+  is checked (`payload_bytes`, `O(E)` with no copy) **before** the list is cloned, so an over-cap list costs
+  no `O(payload)` clone.
 - **Time.**
   - Per transaction: 61-68 ns.
   - Per lookup: K `Arc` clones.
@@ -256,11 +280,12 @@ subtraction in O(1). `edits_since(base)` clones K `Arc`s, oldest first.
 
   A paste over 1 MiB is one edit at one place, which the span carries exactly anyway.
 - **Undo, redo and the redo branch.** The ring is chronological, not a tree. An undo is the edit list
-  `reapply` applied, recorded like any other, so `u`, `C-r`, `g-` and `g+` need no special case. Which branch
+  `reapply` applied, recorded like any other, so `u`, `C-r`, `g-`, `g+`, `:earlier`, `:later` and
+  `retract_tracked` need no special case. Which branch
   `C-r` would take, and a trim of the undo tree, do not matter to it. `'undolevels'` -1 does not empty it.
   The one undo-specific behaviour is nvim's extmark restore on undo (P4, P5), which no position replay can
   give. Keeping the span outside it handles P4 (see the Recommendation).
-- **Both profiles.** One code path: both profiles' edits and undos reach the same three bump sites.
+- **Both profiles.** One code path: both profiles' edits and undos reach the same `advance`.
 - **Fits the criteria.** 1 (P1-P3 exact), 2 (with the span kept outside), 3, 4, 5 and 6 (the lists keep
   their inserted text, so C10 and C11 could use them later).
 
@@ -367,48 +392,91 @@ its own RFC.
 ### The core API (illustrative)
 
 ```rust
-// crates/core/src/document.rs (and a small module for the ring). Names are proposals.
+// A new core module (`revision_log`) and crates/core/src/document.rs. Names are proposals.
 
-/// The edit lists a document applied after `base`, oldest first: one per revision bump, so
-/// applying them in order to the text at `base` gives the text now.
+/// A document's revision and the edit lists that advanced it. The fields are private to this module,
+/// so `advance` is the only way the revision moves after construction (the choke point, rung T).
+pub(crate) struct RevisionLog {
+    revision: Revision,
+    /// The oldest base the ring can answer from: the start revision, or where it was last cleared.
+    floor: Revision,
+    lists: VecDeque<Arc<EditList>>,
+    bytes: usize,
+}
+
+impl RevisionLog {
+    pub(crate) fn new(at: Revision) -> RevisionLog;
+    pub(crate) fn revision(&self) -> Revision;
+    /// Bump the revision by one and keep `applied` (the list as applied, empty for an empty
+    /// transaction). The size is checked before the clone; past the cap the oldest lists leave,
+    /// and a list over the byte cap alone clears the ring and sets `floor` to the new revision.
+    pub(crate) fn advance(&mut self, applied: &EditList) -> Revision;
+    /// Forget every kept list: `floor` becomes the current revision (a re-read, Q6).
+    pub(crate) fn restart(&mut self);
+    pub(crate) fn since(&self, base: Revision) -> Option<EditsSince>;
+}
+
+/// The edit lists a document applied after `base()`, oldest first, up to `result()`: applying them in
+/// order to the text at `base()` gives the text at `result()`.
 pub struct EditsSince {
+    base: Revision,
     lists: Vec<Arc<EditList>>,
 }
 
 impl EditsSince {
+    pub fn base(&self) -> Revision;
+    pub fn result(&self) -> Revision;
     pub fn lists(&self) -> &[Arc<EditList>];
-    pub fn is_empty(&self) -> bool;
-    /// Where a byte anchor at `o` (in the text at `base`) is now: `anchor::map_byte` through each list.
-    pub fn map(&self, o: BytePos, bias: Bias) -> BytePos;
+    /// Where a byte anchor at `o` (in the text at `base()`) is now, and whether some list deleted a span
+    /// it lay strictly inside: the store's per-edit rule, `map_byte_inside`, list after list.
+    pub fn map(&self, o: BytePos, bias: Bias) -> (BytePos, bool);
 }
 
 impl Document {
-    /// `Some` (empty when `base` is the current revision) when every revision bump since `base` is kept;
-    /// `None` past the bound, across a replace, or for a `base` above the current revision.
+    /// `Some` when every revision bump since `base` is kept (empty at the current revision); `None` for
+    /// a `base` below the floor or above the current revision.
     pub fn edits_since(&self, base: Revision) -> Option<EditsSince>;
 }
 ```
 
 The fixed rules:
 
-- **Recorded inside `Document` only.** Three pushes:
-  - the empty-transaction path of `apply_inner` (an empty list, so the revisions stay contiguous);
-  - the committed path, with the list *after* `keep_final_newline`;
-  - `reapply`.
+- **One choke point, rung T (D-091, RFC-0049).** `Document`'s `revision: Revision` field becomes
+  `log: RevisionLog`. `RevisionLog::advance` is the only writer of the revision after construction and the
+  only push into the ring, so a bump without its list cannot be written: there is no field to assign. The
+  four bump sites of today become:
+  - `apply_inner`'s empty path: `advance(&EditList::default())`, so the revisions stay contiguous;
+  - `apply_inner`'s committed path: `advance(&txn.edits)` with the list *after* `keep_final_newline`;
+  - `reapply`: `advance(edits)` (every `replay` step and `retract_tracked`);
+  - `replacing`: `RevisionLog::new(prev.revision().next())`, a new log with nothing kept, `floor` at its
+    start.
 
-  `replacing` starts a new, empty ring. No caller records anything, so no edit can bypass it (INV-TXN's choke
-  point is also this one).
-- **The bound** is 256 entries and 1 MiB of payload. These are constants, not options (Q2). When pushing
-  passes either limit, the oldest entries leave, and a single list over 1 MiB clears the ring.
+  The planted-violation test D-091 asks for at rung T is a `compile_fail` doctest on `RevisionLog` that
+  assigns `log.revision` from outside its module. This also makes INV-TXN's "a successful apply strictly
+  advances the revision" a property of the type (`advance` is `next()`), which today is a `debug_assert!` at
+  each site (`document.rs:577`). It does not make INV-TXN as a whole enforced: `apply`, `undo`, `redo`,
+  `replacing`, `reload_tracked` and `reread_undoable` stay public, which is RFC-0049's #2475.
+- **The floor.** `floor` is the revision the log was made at, or the revision at the last clear (an over-cap
+  list or `restart`). `since(b)`:
+  - `b == revision`: `Some(empty)`;
+  - `b > revision`: `None`, after a debug assertion, as `freshness` treats a future base;
+  - `b < floor`, or `b` older than the oldest kept list: `None`;
+  - otherwise the lists from `b` on.
+- **The bound** is 256 entries and 1 MiB of payload. Payload is `EditList::payload_bytes` (40 bytes per edit
+  plus its inserted bytes). These are constants, not options (Q2). It is checked before the clone.
+- **`:e!` under `'undoreload'` restarts the log (Q6).** `reread_undoable` retires every anchor after its step
+  (D-081); it also calls `restart`, so no `EditsSince` spans a re-read, as no anchor does. A `Behind` carry
+  across it falls back to the span, and the stored set is converted again from its published positions,
+  as today.
 - **Read-only and `Send`.** `EditsSince` shares the lists by `Arc`, so a carry can take it to the pool.
-- **`map` is exactly the store's byte rule.** It is `anchor::map_byte` (`anchor.rs:722`) applied list after
-  list. A property test checks it against anchors planted at `base` (see acceptance criterion 2).
+- **`map` is the store's byte rule, invalidation included.** It returns the offset and the `inside` flag of
+  `map_byte_inside` (`anchor.rs:722` drops that flag; the store keeps it for `AnchorPolicy::Invalidate`).
+  The diagnostics carry needs the flag for a point at the end of the text, which the store anchors with
+  `Invalidate`.
 
 ### The diagnostics carry (slice 2)
 
-When a conversion comes back `Behind` (`diagnostics.rs:411`), the loop reads
-`edits_since(job.snap.revision())` from the document and sends it with the carry
-(`DiagInput::Carry` gains it). `Converted::carry` then works in four steps:
+`Converted::carry` works in four steps:
 1. It computes the span as today.
 2. A diagnostic outside the span is carried through it as today (`Carried::At`, `Carried::Gone`). Its
    surrounding bytes are the same in both texts, which is what keeps P4.
@@ -416,53 +484,105 @@ When a conversion comes back `Behind` (`diagnostics.rs:411`), the loop reads
    - start `Bias::After`, end `Bias::Before`;
    - a point over the span `model::point_span` gives it in the text at R, which the conversion already
      holds;
-   - dropped when the carried range is empty or reversed, as the store drops one whose text is deleted.
+   - dropped when the carried range is empty or reversed, or when an `Invalidate` point's flag is set, as
+     the store drops them.
 4. With `None`, a diagnostic inside the span is mapped again by its published range, as today.
 
-The loop's charge adds `POSITION_COST` per inside diagnostic per list to `Converted::carry_within`'s cost.
+**The edits travel with the target, never with the input.** A carry's target is the snapshot `now` taken
+when the carry is run or submitted, and the pool's fallbacks take it later than the carry was built. So
+`DiagInput::Carry` keeps only `(conv, from)`, as today, and the edits are read from the same `&Document` in
+the same place as `now`, through one helper, `carry_target(doc, from) -> (DocumentSnapshot,
+Option<EditsSince>)`. `carry` checks `es.base() == from.revision()` and `es.result() == to.revision()` (a
+debug assertion; in release a mismatch is treated as `None`). The sites that take a target, at `dcadf40a`:
+
+| Site | Where | What runs |
+| --- | --- | --- |
+| T1 | `diagnostics.rs:394-396` | The job never ran (#2357): `carry_here` against a fresh `now` |
+| T2 | `diagnostics.rs:411-436` | A conversion or carry came back `Behind`: `carry_here` (a second `Behind`), or a carry submitted to the pool against `now` (`:428`) |
+| T3 | `diagnostics.rs:472-479` | `carry_here` over the loop budget: submitted to the pool against `now` (`:478`) |
+| T4 | `diagnostics.rs:495-507` | `retry_deferred` (a refused carry held, #2357): `carry_here` against a fresh `now` |
+
+A pool job therefore receives `(conv, from, now, edits)`, all read at its submission.
+
+**Over the loop budget (Q7).** Today `carry_here` (`diagnostics.rs:472-475`) maps the whole set again by its
+published ranges whenever `carry_within` does not fit the drain's budget (the diff alone, for a text past
+~8 MiB, or the carry's whole charge), which is worse than the span. With `Some(edits)` the replay reads no
+text: it costs `POSITION_COST` per diagnostic per list. Slice 2
+replays the whole set through the edits there (no span, so a P4-type deletion undone inside a text past
+~8 MiB is dropped, as the store would), and maps again by published range only with `None`, as today.
+
+The loop's charge adds `POSITION_COST` per replayed diagnostic per list to `Converted::carry_within`'s cost.
+
+### Remaining deviations
+
+After this RFC, two differences from nvim remain, both recorded in `docs/design/lsp.md`:
+- **Undo restore inside the span (P5).** A diagnostic whose text was deleted and the deletion undone while
+  its publish converted is dropped; nvim restores the extmark. This is the store's existing "Undo"
+  deviation.
+- **Text-equal means unchanged, outside the span.** The span carry treats any region whose bytes are equal in
+  both texts as untouched. A word deleted and retyped identically during a conversion (`ciw` and the same
+  word) keeps its diagnostic in ruse, where nvim invalidates the extmark. Today's carry does the same; this
+  RFC keeps it, because it is the price of keeping P4.
 
 ### Acceptance criteria
 
 1. **Composition** (core, proptest in `crates/core/tests/properties.rs`). For random sequences of
-   transactions, empty transactions, `u`, `C-r`, `g-`, `g+`, `U`, `reload_tracked` and `reread_undoable`,
-   and for every `base` that `edits_since` answers `Some` for, applying the lists in order to the text at
-   `base` gives the current text.
-2. **Store agreement** (core, proptest). A byte position carried with `EditsSince::map` equals the
-   resolution of an anchor of the same bias planted at `base` and swept by the store (INV-ANCHOR).
-3. **Bound.**
-   - `edits_since` answers `None` for a `base` older than the oldest kept entry, for one before a list over
-     the byte cap, and after `replacing`.
+   transactions (with `keep_final_newline` on and off), empty transactions, `u`, `C-r`, `g-`, `g+`,
+   `:earlier`/`:later` steps, `retract_tracked` (through an editor command that makes a line and leaves it),
+   `U`, `reload_tracked` and `reread_undoable`, and for every `base` that `edits_since` answers `Some` for,
+   applying the lists in order to the text at `base` gives the current text.
+2. **Store agreement** (core, proptest, same operations). A byte position carried with `EditsSince::map`
+   equals, offset and invalidation, the resolution of an anchor of the same bias and policy planted at
+   `base` and swept by the store (INV-ANCHOR). `reread_undoable` needs no exclusion: it restarts the log, so
+   no answer spans it, just as no anchor survives it.
+3. **Bound and floor.**
+   - `edits_since` answers `None` below the floor: before the oldest kept list, before a list over the byte
+     cap, after `replacing`, and before a `reread_undoable`.
    - It answers `Some(empty)` at the current revision.
-   - A unit test lowers the cap to show each case.
-4. **Diagnostics, nvim's positions.** P1, P2 and P3 give the nvim column of the table above. The test
-   `a_carry_follows_the_edit_and_falls_back_inside_it` changes its `c_fallback` to `cc`'s bytes.
+   - A unit test lowers the cap to show each case, and one shows that an over-cap list is not cloned.
+4. **Diagnostics, nvim's positions.** P1, P2 and P3 give the nvim column of the table above, inside the span.
+   The test `a_carry_follows_the_edit_and_falls_back_inside_it` changes its `c_fallback` to `cc`'s bytes.
 5. **No regression.**
    - P4 keeps L0.
    - Every diagnostic outside the span is carried as today (a property test against the span-only carry).
    - With the ring disabled (`None`), the carry equals today's.
-6. **Mutants killed.** Each must be killed:
-   - the list recorded before `keep_final_newline`;
-   - `reapply` not recorded;
-   - the empty-transaction entry not recorded;
+6. **The target rule.** At each of T1-T4, a test edits the document between the carry's construction and its
+   run, and the carry lands on nvim's position (a stale `EditsSince` would not compose).
+7. **Mutants killed.** Each must be killed:
+   - the list recorded before `keep_final_newline` (criterion 1);
+   - `advance` bumping without pushing (criterion 1);
+   - `reapply` passing a different list than it applied (criteria 1, 2);
+   - `restart` not called in `reread_undoable` (criterion 3);
+   - the floor not set when an over-cap list clears the ring (criterion 3);
+   - the `inside` flag dropped from `map` (criterion 2);
    - the outside-span rule dropped (P4 fails);
-   - `Bias::After`/`Before` swapped in the inside carry;
-   - a `None` treated as `Some(empty)`.
-7. **Cost.** In the `edit_apply` and `anchor_apply` benches (`crates/core/benches`), the apply does not
+   - `Bias::After`/`Before` swapped in the inside carry (criterion 4);
+   - `EditsSince` read when the carry is built instead of with its target (criterion 6);
+   - a `None` treated as `Some(empty)`;
+   - the over-budget path mapping again with `Some` (Q7's test).
+
+   The rung-T planted test is the `compile_fail` doctest above.
+8. **Cost.** In the `edit_apply` and `anchor_apply` benches (`crates/core/benches`), the apply does not
    regress beyond noise. `lsp_dispatch` gains `carry/10k_diags_through_16_edits`, and the existing
    `carry/*` cases do not regress.
-8. **Docs.** `docs/design/lsp.md` § Recorded deviations: the "text a publish is read against" entry narrows
-   to the undo-restore case (P5) and names this ring. `docs/design/anchor-store.md` or
-   `docs/design/query-and-snapshot.md` gains a short section on `edits_since`.
+9. **Docs.** `docs/design/lsp.md` § Recorded deviations: the "text a publish is read against" entry is
+   replaced by the two [remaining deviations](#remaining-deviations) and names this ring.
+   `docs/design/anchor-store.md` or `docs/design/query-and-snapshot.md` gains a short section on
+   `edits_since`, and `docs/invariants/reference-invariants.md` records the rung (Q4).
 
 ### Side effects
 
 - **Memory.** Every edited document holds up to ~26 KiB plus 1 MiB more, also when no language server is
-  attached. With 100 heavily edited buffers that is up to ~100 MiB worst case. Q2 offers the opt-in variant,
-  in which only documents open to a server keep the ring.
+  attached. With 100 heavily edited buffers that is up to ~100 MiB worst case. Q2 offers two variants that
+  avoid it: opt-in per document, or a ring kept only while a reader holds a base.
 - **Three records of the same edits.** The undo tree, `line_starts_before` (when a lookup came between) and
-  the journal's `ChangeLog` (journaled buffers) already hold them; the ring adds a fourth. Q5's slice moves
-  `line_starts_before` onto the ring, which removes its clone. Then the per-transaction clone is not new:
-  it replaces one that is already paid whenever a frame reads the line starts between edits.
+  the journal's `ChangeLog` (journaled buffers) already hold them; the ring adds a fourth. Two follow-ups
+  (Q5) remove copies: `line_starts_before` reads the ring (its clone goes), and `UndoNode` holds its
+  `forward` list as an `Arc<EditList>` the ring shares (the ring's clone goes, PERFS-003). The second changes
+  the undo tree's storage and its byte accounting (a list the ring still holds outlives an undo trim by at
+  most the ring's bound), so it is weighed separately rather than folded into slice 1.
+- **The cap gives up large `:%s`.** A list of more than ~26k edits clears the ring (40 bytes per edit), so a
+  carry across it uses the span, as today.
 - **A new public core API.** It is internal to the editor (`ruse-core` is not a plugin surface:
   INV-PLUGIN-NO-CORE, D-039).
 - **A diagnostic deleted during a conversion is now dropped** when it lies inside the span (P3's L0).
@@ -483,8 +603,9 @@ No format, protocol or persisted state changes, so nothing needs migrating back.
 - **Document does not depend on View.** The ring is `Document` state, recorded at `Document`'s own bump
   sites, and read by `&self`. No View, window or frontend type enters `crates/core/src/document.rs`.
 - **All mutation goes through transactions.** The ring records what a transaction (or a re-applied undo
-  list) did. It adds no mutation path, and its lists are never applied back to the document. INV-TXN's
-  sites are unchanged. `spec/architecture.yaml`'s `txn_only_mutation` scan does not move.
+  list) did. It adds no mutation path, and its lists are never applied back to the document. The four
+  revision sites stay where they are and now go through `RevisionLog::advance` (or `new`).
+  `spec/architecture.yaml`'s `txn_only_mutation` scan does not move.
 - **D-080's freshness rule** is unchanged: a diagnostics result is still `Current`, `Behind` or `Gone`. This
   gives the `Behind` carry, the rule's `Rebase` idea applied to a notification, an exact mechanism.
 - **D-081.** Revisions stay session-scoped, and the ring is never persisted or sent on a wire.
@@ -498,33 +619,34 @@ nvim. Nothing else is visible: no option, no command, no message.
 
 ## Reference-level explanation
 
-- **Entry.** `(base: Revision, list: Arc<EditList>)`, with `result = base.next()`. Entries are contiguous:
-  each entry's `base` is the previous entry's `result`, as the change log's entries are (`change_log.rs:162-169`
-  debug-asserts this).
-- **Lookup.** `edits_since(b)`:
-  - `b == revision`: `Some(empty)`.
-  - `b > revision`: `None`, after a debug assertion, as `freshness` treats a future base.
-  - `b < oldest kept base`, or `b` before a clearing gap: `None`.
-  - Otherwise, the entries from `b - oldest` on.
-- **Bound accounting.** Payload is `EditList::payload_bytes()` (the inserted bytes, as the undo and change-log
-  bounds count). Entries count every bump, empty ones included.
-- **Order with the other per-change work.** The push happens after the text is replaced and the revision
-  bumped, next to `anchors.apply_change`. A panic before it leaves the document unchanged, because the
+- **Entry.** The `i`-th kept list took the text from `oldest + i` to `oldest + i + 1`, where `oldest` is the
+  revision before the oldest kept list. Entries are contiguous by construction (`advance` is the only push
+  and bumps by one), as the change log's entries are by assertion (`change_log.rs:162-169`).
+- **Lookup.** `edits_since(b)` is `RevisionLog::since(b)` with the floor rules above; otherwise the lists
+  from `b - oldest` on.
+- **Bound accounting.** Payload is `EditList::payload_bytes()`: per edit, `size_of::<Edit>()` plus its
+  inserted bytes, as the undo and change-log bounds count (`edit.rs:205-213`). Entries count every bump, empty
+  ones included.
+- **Order with the other per-change work.** `advance` runs where the revision is bumped today, after the
+  text is replaced and before `anchors.apply_change`. A panic before it leaves the document unchanged, because the
   committed path is atomic up to the text swap, as today.
 
 ## Reference Invariants
 
-- **INV-TXN.** Unchanged: the ring observes transactions and adds no path.
-- **INV-ANCHOR.** `EditsSince::map` is the store's byte rule. Acceptance criterion 2 ties them with a
-  property test.
+- **INV-TXN.** No new mutation path. Its "the revision strictly advances" clause moves from a `debug_assert!`
+  per site to the `RevisionLog` type (rung T for that clause only; the public `Document` mutators stay
+  RFC-0049's #2475).
+- **INV-ANCHOR.** `EditsSince::map` is the store's byte rule with its invalidation flag. Acceptance criterion
+  2 ties them with a property test.
 - **INV-FAIL-BOUNDED.** The ring is bounded, and passing the bound degrades to the span.
 - **INV-ASYNC-ORDER / D-080.** A `Behind` diagnostics set is still never stored before it is carried to
   `Current`.
 - **INV-QUERY-SNAPSHOT.** `EditsSince` is immutable shared data, like a snapshot.
 - **INV-PLUGIN-NO-CORE.** The API is not exposed to plugins.
 - **Introduced (proposed, Q4).** "`edits_since(b)` composes": applying its lists to the text at `b` gives
-  the current text, for every `b` it answers. This could be a new ID (`INV-EDITS-SINCE`) or a clause under
-  INV-TXN, guarded by acceptance criteria 1 and 2.
+  the current text, for every `b` it answers. Its choke point is `RevisionLog::advance`, at rung T on D-091's
+  ladder (the revision cannot move without the push), with the `compile_fail` doctest as the planted
+  violation and acceptance criteria 1 and 2 as the property tests.
 
 ## Failure modes & Recovery
 
@@ -533,8 +655,9 @@ nvim. Nothing else is visible: no option, no command, no message.
 - **A bug in the ring** (a missing entry). Composition breaks: the debug assertion on contiguity fires, and
   the property test fails. In release the carry would be wrong until the next publish, the same exposure as
   today's fallback.
-- **Undo restore** (P5). The diagnostic is dropped where nvim restores it. This is recorded, and it is the
-  store's existing deviation.
+- **Undo restore** (P5) and **text-equal outside the span**: see [Remaining deviations](#remaining-deviations).
+- **A stale `EditsSince`** (read before a later target): `carry` checks `base` and `result` against the two
+  snapshots; a mismatch is a debug assertion and, in release, the span fallback.
 
 ## Security impact
 
@@ -573,10 +696,11 @@ Options B-E above.
 ## Trade-offs
 
 - The ring buys exactness inside the span for a fixed memory cost on every edited document. That is paid
-  whether or not a language server is attached, unless Q2 picks opt-in.
-- The ring adds a fourth record of the edits until Q5's slice removes `line_starts_before`'s copy.
-- P5 (undo restore inside the span) stays a deviation. Fixing it would need nvim's extmark undo, which is a
-  change to the anchor store and undo together and out of scope.
+  whether or not a language server is attached, unless Q2 picks a variant.
+- The ring adds a fourth record of the edits until Q5's follow-ups remove copies.
+- The cap gives up `:%s` with more than ~26k matches, which falls back to the span.
+- P5 (undo restore inside the span) and text-equal outside it stay deviations. Fixing P5 would need nvim's
+  extmark undo, which is a change to the anchor store and undo together and out of scope.
 
 ## Re-evaluation conditions
 
@@ -591,13 +715,15 @@ Options B-E above.
 
 ## Slices
 
-1. **Core:** the ring, `Document::edits_since`, `EditsSince::map`, and the property and unit tests
-   (acceptance criteria 1-3). Only `crates/core` changes.
-2. **LSP:** the diagnostics carry, with the inside replay, the outside span and the `None` fallback.
-   Acceptance criteria 4-8, `docs/design/lsp.md`, and `spec/PRD.yaml` F-014. It touches
-   `apps/tui/src/lsp/protocol.rs` and `apps/tui/src/app/lsp_coordinator/diagnostics.rs`, so it lands after
-   #2418.
-3. **Optional (Q5):** `line_starts_before` reads the ring and drops its own clone (`crates/core` only).
+1. **Core:** `RevisionLog` as the one revision writer, `Document::edits_since`, `EditsSince::map`, the
+   `reread_undoable` restart, and the property, unit and `compile_fail` tests (acceptance criteria 1-3 and
+   the core mutants). Only `crates/core` changes.
+2. **LSP:** the diagnostics carry, with the inside replay, the outside span, the `None` fallback, the target
+   rule at T1-T4 and the over-budget replay (Q7). Acceptance criteria 4-9, `docs/design/lsp.md`, and
+   `spec/PRD.yaml` F-014. It touches `apps/tui/src/lsp/protocol.rs` and
+   `apps/tui/src/app/lsp_coordinator/diagnostics.rs`, so it lands after #2418.
+3. **Follow-ups (Q5), filed, not in this work:** `line_starts_before` reads the ring; `UndoNode` shares its
+   `forward` list with the ring.
 
 Slices 1 and 2 can be one PR (one feature, about 400 lines).
 
@@ -608,10 +734,10 @@ Slices 1 and 2 can be one PR (one feature, about 400 lines).
 | `spec/PRD.yaml` | F-014's comment block (the `#2355` lines, `:1182-1184`) gains `#2428`: a set is carried through each edit made during its conversion. No new acceptance criterion is needed unless the maintainer wants one stated; the parity line about extmarks already covers it |
 | `spec/capabilities.yaml` | None. `CAP-EDIT-CORE` (Document/Transaction) and `CAP-DIAGNOSTICS` already cover it |
 | `spec/config-schema.yaml` | None. The bound is a constant, not an option (Q2) |
-| `docs/invariants/reference-invariants.md` | INV-ASYNC-ORDER's `Rebase` sentence names `Document::edits_since` as the carry's source. A new `INV-EDITS-SINCE` entry, or a clause in INV-TXN (Q4) |
+| `docs/invariants/reference-invariants.md` | INV-TXN gains the composition clause with its marker: rung T at `RevisionLog::advance`, the `compile_fail` doctest as the planted violation, the property tests (Q4). INV-ASYNC-ORDER's `Rebase` sentence names `Document::edits_since` as the carry's source |
 | `spec/DECISIONS.md` | D-094 becomes decided, with the slices in its Rollout |
 | `spec/CONTEXT.md`, `docs/rfc/README.md` | D-094 moves from open to decided; this RFC moves to `accepted/` |
-| `docs/design/lsp.md` | The deviation narrows to P5; § Carried through the edits names the ring |
+| `docs/design/lsp.md` | The deviation becomes the two remaining ones (P5, text-equal outside the span); § Carried through the edits names the ring, the target rule and the over-budget replay |
 | `docs/parity/neovim.md` | Only if the deviation is listed there (at `dcadf40a` it is recorded in `lsp.md` only) |
 
 ## Open questions
@@ -619,18 +745,55 @@ Slices 1 and 2 can be one PR (one feature, about 400 lines).
 - **Q1. Do it, or leave it (D0)?** Recommended: do it (A), in v0.2.16 with #2428 if the maintainer counts it
   as a fix of a recorded deviation under the freeze, else in v0.2.17. D0 is defensible: the defect is a wrong
   position within one conversion, healed by the next publish.
-- **Q2. Always on, or opt-in?** Recommended: always on with constants (256 entries, 1 MiB). It is simpler
-  and has one behaviour for every document, at a measured negligible time cost. Opt-in, as the journal's
-  `record_changes` works, would cost nothing for documents with no server, but it adds a switch that a later
-  reader (C9, C11) would have to turn on too.
+- **Q2. Always on, opt-in, or kept only while a base is held?** Recommended: always on with constants (256
+  entries, 1 MiB). It is one behaviour for every document, at a measured negligible time cost, and the later
+  readers (C9 line starts, C11 tree-sitter) read every edit of every document anyway. The variants:
+  - *opt-in per document*, as the journal's `record_changes` works: nothing for documents with no server, but
+    a switch every later reader must also turn on;
+  - *held base*: the ring records only while a reader holds a minimum base (`hold_edits(base) -> token`,
+    released by the coordinator when the conversion is stored, superseded or dropped). Idle documents hold
+    nothing and there is no user-facing switch; a leaked hold costs at most the cap. The cost is a release
+    on every path the pool's fallbacks take (#2357 has five), and it buys little once C9 or C11 holds a base
+    permanently.
 - **Q3. A diagnostic inside the span that the replay drops: drop, or map again by its published range?**
   Recommended: drop. That is the store's rule and nvim's `invalid`. Mapping it again would put P3's L0 on
   `bb`, which is today's wrong answer.
-- **Q4. The new rule's home:** a new `INV-EDITS-SINCE`, or a clause in INV-TXN? Recommended: a clause in
-  INV-TXN, enforced by the property test. It is a property of the transaction log, not a new boundary.
-- **Q5. Move `line_starts_before` onto the ring in this work (slice 3), or file it?** Recommended: file it
-  for the next milestone. It removes the duplicate clone but touches RFC-0042's carry, and slices 1 and 2
-  stand without it.
+- **Q4. The composition rule's home and rung.** Recommended: a clause of INV-TXN, enforced at rung T by
+  `RevisionLog` (the revision has no writer but `advance`, which pushes), with the `compile_fail` doctest as
+  D-091's planted violation and acceptance criteria 1-2 as property tests. The alternative is a new
+  `INV-EDITS-SINCE` at the same rung. It is a property of how the revision moves, not a new boundary.
+- **Q5. Remove the duplicate copies now, or file them?** Recommended: file both for the next milestone:
+  `line_starts_before` reading the ring (touches RFC-0042's carry), and `UndoNode` sharing its `forward`
+  list with the ring as an `Arc<EditList>` (touches the undo tree's storage and the D-067 byte accounting).
+  Slices 1 and 2 stand without them.
+- **Q6. `:e!` under `'undoreload'`: restart the log, or keep it?** Recommended: restart it in
+  `reread_undoable`, next to the anchor retirement. It matches D-081 (nothing survives a re-read) and the
+  store (a stored set is converted again from its published positions), so acceptance criterion 2 holds
+  with no exclusion. Keeping it would let a `Behind` carry cross a re-read exactly, but then the carry and
+  the store would disagree across `:e!`, and criterion 2 would need an exclusion.
+- **Q7. `carry_here` over the loop budget with `Some(edits)`: replay the whole set, or map it again as
+  today?** Recommended: replay. It reads no text (`POSITION_COST` per diagnostic per list) and is exact
+  except for a deletion undone during the conversion in a text past ~8 MiB (dropped, as the store would).
+  Mapping again by published range is the bug this RFC fixes. With `None` it maps again, as today.
+
+## Changes since review
+
+**Round 1 (NOT READY, 12 findings; the premise, 14 references and the costs were reproduced).**
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | D-091 not met: three record sites, no choke point or rung | `RevisionLog::advance` is the only revision writer and ring push, rung T, `compile_fail` planted test; Q4 and the mutant list updated; INV-TXN no longer said to be enforced here |
+| 2 | Carry target revision: `now` taken later than the carry is built at four sites | The edits travel with the target (T1-T4 listed), one helper, `base`/`result` checked; criterion 6 and a mutant |
+| 3 | `carry_here` over budget remaps by published range | Slice 2 replays with `Some`; Q7 |
+| 4 | `:e!` under `'undoreload'` retires anchors, so store agreement fails | Q6: restart the log there (recommended); noted under What the core stores |
+| 5 | Text-equal outside the span differs from nvim beyond undo | Criterion 1 holds inside the span; [Remaining deviations](#remaining-deviations) names it |
+| 6 | `payload_bytes` counts 40 bytes per edit | Wording fixed; ~26k edits fill 1 MiB |
+| 7 | A large `:%s` clears the ring; clone before the check | Size checked before the clone; the cap's give-up stated; undo sharing weighed in Side effects and Q5 |
+| 8 | Q2 lacks a held-base variant | Added to Q2 |
+| 9 | `retract_tracked`, `:earlier`/`:later` reach `reapply` | Listed; in the proptest operations |
+| 10 | C14 cited ID-003; MULTI-006 is partial | D-081 cited; MULTI-006 partial |
+| 11 | No floor for an empty or cleared ring | `floor` defined with the lookup rules |
+| 12 | `map_byte` drops the invalidation flag | `map` returns `(BytePos, bool)` from `map_byte_inside`; criterion 2 checks both |
 
 ## Appendix A: the nvim probe
 

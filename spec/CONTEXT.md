@@ -214,7 +214,7 @@ F-030..F-032. Full list in [PRD.yaml](PRD.yaml).
 - The spec-context generator that will replace this digest. (D-022, #982)
 - Remote protocol version-skew policy. (D-024)
 - Debugger backend detail. (D-032)
-- The document keeps the edits since a revision (a bounded ring) so a `Behind` diagnostics set is carried through each edit; Q1-Q5 open (RFC-0051, #2428). (D-094)
+- The document keeps the edits since a revision (a bounded ring) so a `Behind` diagnostics set is carried through each edit; Q1-Q7 open (RFC-0051, #2428). (D-094)
 - Open details inside decided records: keymap provenance order (D-008), per-owner scheduler budgets, fairness and
   aging (D-079; D-079 settled D-018's v0 budgets), editing grammar details (D-025).
 
