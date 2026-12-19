@@ -5,6 +5,10 @@
 # The `#<issue>` is the OPEN issue that will fix the entry (#1583): the ratchet fails on an entry without
 # one, and `python3 tools/parity/divergence_issues.py` checks with `gh` that each cited issue is open.
 # When an issue closes with its entry still here, repoint the entry to the open successor.
+# Only ruse's divergences go here, never an oracle artifact: an answer nvim gives only because the oracle feeds
+# the keys in one batch (typeahead an Insert takes as one run, a mode left stale). Such a fixture is typed key by
+# key instead (`"feed": "typed"`, #1622); `tools/parity/oracle.py --selftest` and `--generate` fail on a listed
+# fixture whose typed answer differs, and the ratchet on an entry whose reason calls it an artifact.
 
 sc_mark_last_change_exact # #1696: `. past a shortened line rests on the newline
 ik_js_brace_object_value # #1697: nvim's JavaScript indent script (GetJavascriptIndent, not cindent) gives a line after `var o =` one shiftwidth of operator continuation; ruse's node depth keeps 0
@@ -13,8 +17,6 @@ ik_js_brace_object_value # #1697: nvim's JavaScript indent script (GetJavascript
 # differs and the open issue that fixes it.
 v_dollar_D_to_eol_column # #1646: '< '> differ: nvim leaves them on line 2 after the area's lines are deleted to one line, past the buffer's end, which a byte offset cannot hold; the change marks verify
 v_gq_joins_short # #1652: '> differs: ruse's gq replaces the lines as one edit, so a mark on the joined line goes to its end, where nvim's join moves it with the text; the change marks verify
-vb_shift_right_skips_a_short_line # #1622: an oracle artifact: nvim reports mode i after a block > that skips a short line, though the next key runs in Normal mode (a stale State in the oracle: shift_block returns on a short row before it restores State)
-vb_shift_right_ragged_middle # #1622: an oracle artifact: nvim reports mode i after a block > that skips a short line, though the next key runs in Normal mode (a stale State in the oracle: shift_block returns on a short row before it restores State)
 vb_dollar_ge_y # #1649: '> differs: the block's cursor after <C-v>jj$ge is on the last word's end in nvim ([3,8]), past it in ruse ([3,9]); a Visual motion difference, not a mark one; '] follows it, the block's bottom-right
 vb_dollar_bs_y # #1649: '> differs: the block's cursor after <C-v>jj$<BS> is one left of the last char in nvim ([3,7]), on it in ruse ([3,8]); a Visual motion difference, not a mark one; '] follows it, the block's bottom-right
 
@@ -26,11 +28,6 @@ i1650_normal_replace_no_run # #1651: '^ after `:normal Rxy`: nvim sets it where 
 i1259_chain_undo_inside # #639: ruse has no :undo Ex command yet (E492); the chained undo grouping itself verifies
 
 # #1304/#1306: '< '> 'a '^ keep their raw columns through edits; these verify except for the change marks.
-
-# An oracle artifact, not a divergence: '. after a typed run. The oracle feeds keys in one batch, so nvim inserts `xyz` as one run and
-# puts '. on its first char; typed one key at a time (as a user types), nvim puts it on the last inserted
-# char, as ruse does.
-cm_insert_typed_run # #1622: oracle typeahead batching (interactive nvim puts '. on the last inserted char)
 
 # #1618: a confirmed `:s///c`. The text and the change marks verify; the cursor differs. nvim's do_sub leaves the
 # cursor at column 0 of the line of the last match it prompted for (where `q` was typed, or the last match in the

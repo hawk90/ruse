@@ -215,7 +215,7 @@
 {"name": "vb_shift_right_cuts_a_wide_char", "lines": ["abcdefgh", "a中中b", "abcdefgh"], "keys": ":set ts=8 sw=4 et<CR>2l<C-v>jj>"}
 {"name": "vb_shift_right_after_a_tab", "lines": ["ab cd ef ghijklmnop qrstuvwxyz", "gh (ij k\tl"], "keys": ":set ts=8 sw=4 et<CR>j$<C-v>>"}
 {"name": "vb_shift_right_blank_before_a_tab", "lines": ["ab\tcd"], "keys": ":set ts=8 sw=4 et<CR>3|<C-v>>"}
-{"name": "vb_shift_right_skips_a_short_line", "lines": ["abcdef", "ab", "abcdef"], "keys": ":set ts=8 sw=4 et<CR>4l<C-v>jj>"}
+{"name": "vb_shift_right_skips_a_short_line", "lines": ["abcdef", "ab", "abcdef"], "keys": ":set ts=8 sw=4 et<CR>4l<C-v>jj>", "feed": "typed"}
 {"name": "vb_shift_right_at_a_line_end", "lines": ["abcd", "abcdef"], "keys": ":set ts=8 sw=4 et<CR>3l<C-v>j>"}
 {"name": "vb_shift_right_skips_an_empty_line", "lines": ["abcd", "", "abcd"], "keys": ":set ts=8 sw=4 et<CR>l<C-v>jj>"}
 {"name": "vb_shift_right_blank_line", "lines": ["ab", "    ", "ab"], "keys": ":set ts=8 sw=4 et<CR>l<C-v>jj>"}

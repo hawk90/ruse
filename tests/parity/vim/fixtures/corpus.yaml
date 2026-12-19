@@ -44,7 +44,7 @@
     "topline_note": "topline is recorded only for fixtures about the view: line('w0').",
     "folds_note": "folds is recorded only for fixtures about folds: per line, [foldclosed(l), foldclosedend(l), foldlevel(l)].",
     "bytes_note": "a fixture with bytes: true spells its lines, text and register texts in Latin-1, one char per byte, so a line can hold bytes that are not UTF-8.",
-    "feed": "nvim_feedkeys(keys, 'xt'): as typed, so keys after a failed command still run",
+    "feed": "nvim_feedkeys(keys, 'xt'): as typed, so keys after a failed command still run. A fixture with feed: typed has its keys typed one per event-loop turn (nvim_input, 'inccommand' off), where the one batch would leave an oracle artifact (#1622).",
     "error_note": "emsg is the E-number of the last error message the keys raised (v:errmsg), or ''. failed is whether any command failed (an error, or a Normal-mode beep), observed as Vim flushing the keys queued after it when they are fed not as typed. Best effort: a failure inside a macro replay is not seen. failed is captured but not compared: ruse has no bell (#901)."
   },
   "fixtures": [
@@ -156900,6 +156900,7 @@
         "abcdef"
       ],
       "keys": ":set ts=8 sw=4 et<CR>4l<C-v>jj>",
+      "feed": "typed",
       "expect": {
         "text": [
           "abcd    ef",
@@ -156920,7 +156921,7 @@
         },
         "emsg": "",
         "failed": false,
-        "mode": "i",
+        "mode": "n",
         "marks": {
           "<": [
             1,
@@ -201153,6 +201154,7 @@
         "abcdefgh"
       ],
       "keys": ":set ts=8 sw=4 et<CR>4l<C-v>3j>",
+      "feed": "typed",
       "expect": {
         "text": [
           "abcd    efgh",
@@ -201174,7 +201176,7 @@
         },
         "emsg": "",
         "failed": false,
-        "mode": "i",
+        "mode": "n",
         "marks": {
           "<": [
             1,
@@ -204029,6 +204031,7 @@
         "abcd"
       ],
       "keys": "lixyz<Esc>",
+      "feed": "typed",
       "expect": {
         "text": [
           "axyzbcd"
@@ -204059,7 +204062,7 @@
           ],
           ".": [
             1,
-            1
+            3
           ],
           "^": [
             1,

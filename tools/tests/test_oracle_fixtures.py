@@ -58,6 +58,57 @@ class OracleFixturesTest(unittest.TestCase):
             with self.assertRaisesRegex(oracle.OracleError, r"i1\.jsonl:1"):
                 oracle.load_fixtures(d)
 
+    def test_feed_is_typed_or_absent(self):
+        base = {"name": "f", "lines": ["a"], "keys": "x"}
+        ok = self._dir({"i1.jsonl": json.dumps({**base, "feed": "typed"}) + "\n"})
+        self.assertTrue(oracle.feeds_typed(oracle.load_fixtures(ok)[0]))
+        self.assertFalse(oracle.feeds_typed(base))
+        d = self._dir({"i1.jsonl": json.dumps({**base, "feed": "batch"}) + "\n"})
+        with self.assertRaisesRegex(oracle.OracleError, r"i1\.jsonl:1"):
+            oracle.load_fixtures(d)
+
+    def test_feed_problems_keep_artifacts_out_of_the_divergence_list(self):
+        """#1622, offline: `run` stands in for nvim, giving each fixture's answer under the other feed. The
+        answers differ in what real artifacts differ in (a mark, the mode), not in the text."""
+        settled = {"mode": "n", "text": ["a"], "marks": {".": [1, 1]}}
+        other_mark = {"mode": "n", "text": ["a"], "marks": {".": [1, 3]}}
+        other_mode = {"mode": "v", "text": ["a"], "marks": {".": [1, 1]}}
+        insert_same_text = {"mode": "i", "text": ["a"], "marks": {".": [1, 3]}}
+        insert_other_text = {"mode": "i", "text": ["b"], "marks": {".": [1, 1]}}
+        cases = {  # name: (feed, its recorded expect, its answer under the other feed, problem expected)
+            "listed_mark_artifact": (None, settled, other_mark, True),
+            "listed_mode_artifact": (None, settled, other_mode, True),
+            "listed_real": (None, settled, settled, False),
+            # The end-of-keys contract: ending Insert can change the text too (`3ix`, an abbreviation).
+            "listed_ends_in_insert": (None, settled, insert_same_text, False),
+            "listed_insert_other_text": (None, settled, insert_other_text, False),
+            "listed_unsettled": (None, settled, oracle.Unsettled("waits"), False),
+            "unlisted_artifact": (None, settled, other_mark, False),  # not listed: the comparator decides
+            "typed_artifact": ("typed", settled, other_mark, False),
+            "typed_for_nothing": ("typed", settled, settled, True),
+            "typed_unsettled": ("typed", {"mode": "i"}, insert_same_text, True),
+        }
+        specs = [{"name": n, **({"feed": f} if f else {})} for n, (f, _, _, _) in cases.items()]
+        expects = {n: c[1] for n, c in cases.items()}
+        listed = {n for n in cases if n.startswith("listed_")}
+
+        def run(spec, typed):
+            self.assertEqual(typed, not oracle.feeds_typed(spec))
+            got = cases[spec["name"]][2]
+            if isinstance(got, Exception):
+                raise got
+            return got
+
+        problems = oracle.feed_problems(specs, expects, listed, run=run)
+        named = sorted(p.split("`")[1] for p in problems)
+        self.assertEqual(named, sorted(n for n, c in cases.items() if c[3]), problems)
+        self.assertIn("oracle artifact", next(p for p in problems if "listed_mark_artifact" in p))
+
+    def test_committed_known_divergences_parse(self):
+        listed = oracle.listed_divergences()
+        self.assertGreater(len(listed), 100)
+        self.assertNotIn("cm_insert_typed_run", listed)
+
     def test_committed_fixtures_load_with_unique_names(self):
         names = [f["name"] for f in oracle.FIXTURES]
         self.assertGreater(len(names), 5000)
