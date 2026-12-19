@@ -149,7 +149,7 @@ impl LspCoordinator {
         ws: &mut Workspace,
         files: &mut Files,
         highlighters: &mut Highlighters,
-        read_only: &ReadOnly,
+        read_only: &mut ReadOnly,
         status: &mut Status,
         rec: Record<'_>,
     ) {

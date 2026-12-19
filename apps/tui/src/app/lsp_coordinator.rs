@@ -628,7 +628,7 @@ mod tests {
                 &mut ws,
                 &mut files,
                 &mut highlighters,
-                &crate::app::dispatch::ReadOnly::default(),
+                &mut crate::app::dispatch::ReadOnly::default(),
                 &snapshot,
                 &mut status,
                 &mut |_, _| {
@@ -679,6 +679,7 @@ mod tests {
         let applied: TextOutcome = Ok(Applied {
             files: 2,
             edits: 3,
+            warned: 0,
             aborted: None,
         });
         let mut status = Status::default();
@@ -779,6 +780,7 @@ mod tests {
             Ok(Applied {
                 files: 3,
                 edits: 6,
+                warned: 0,
                 aborted: None
             })
         );
@@ -1679,7 +1681,7 @@ mod tests {
             ws,
             files,
             &mut highlighters,
-            &crate::app::dispatch::ReadOnly::default(),
+            &mut crate::app::dispatch::ReadOnly::default(),
             &snapshot,
             &mut status,
             &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
@@ -1717,7 +1719,7 @@ mod tests {
                 ws,
                 &mut Files::new(),
                 &mut Highlighters::new(),
-                &crate::app::dispatch::ReadOnly::default(),
+                &mut crate::app::dispatch::ReadOnly::default(),
                 &snapshot,
                 &mut Status::default(),
                 &mut |_, _| ExOutcome::Done,
@@ -1896,7 +1898,7 @@ mod tests {
             &mut ws,
             &mut files,
             &mut highlighters,
-            &crate::app::dispatch::ReadOnly::default(),
+            &mut crate::app::dispatch::ReadOnly::default(),
             &mut status,
             &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
         );
@@ -1929,7 +1931,7 @@ mod tests {
             &mut ws,
             &mut files,
             &mut Highlighters::new(),
-            &crate::app::dispatch::ReadOnly::default(),
+            &mut crate::app::dispatch::ReadOnly::default(),
             &mut status,
             &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
         );
@@ -3291,7 +3293,7 @@ mod tests {
             &mut ws,
             &mut files,
             &mut Highlighters::new(),
-            &crate::app::dispatch::ReadOnly::default(),
+            &mut crate::app::dispatch::ReadOnly::default(),
             &mut status,
             &mut |ws, ex| run_ex(ex, ws, &mut recorded),
         );
@@ -3428,7 +3430,7 @@ mod tests {
                 ws,
                 files,
                 &mut highlighters,
-                &crate::app::dispatch::ReadOnly::default(),
+                &mut crate::app::dispatch::ReadOnly::default(),
                 &snapshot,
                 &mut status,
                 &mut |ws, ex| run_ex(ex, ws, &mut recorded),
@@ -4034,7 +4036,7 @@ mod tests {
             &mut ws,
             &mut files,
             &mut Highlighters::new(),
-            &crate::app::dispatch::ReadOnly::default(),
+            &mut crate::app::dispatch::ReadOnly::default(),
             &mut status,
             &mut |ws, ex| run_ex(ex, ws, &mut recorded),
         );
@@ -4116,7 +4118,7 @@ mod tests {
             &mut ws,
             &mut files,
             &mut Highlighters::new(),
-            &crate::app::dispatch::ReadOnly::default(),
+            &mut crate::app::dispatch::ReadOnly::default(),
             &mut status,
             &mut |ws, ex| run_ex(ex, ws, &mut recorded),
         );

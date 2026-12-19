@@ -10,8 +10,10 @@ use serde_json::json;
 use super::super::resource_ops::Cause;
 use super::super::tests::opened_file;
 use super::super::LspCoordinator;
-use super::{apply_workspace_edit, server_edit_reply, Applied, Buffers, TextOutcome};
-use crate::app::dispatch::{run_ex, Files, Highlighters, ReadOnly};
+use super::{
+    apply_workspace_edit, report_workspace_edit, server_edit_reply, Applied, Buffers, TextOutcome,
+};
+use crate::app::dispatch::{run_ex, Files, Highlighters, ReadOnly, W10};
 use crate::app::messages::Status;
 use crate::lsp::{self, protocol::EditTarget, protocol::LspTextEdit};
 
@@ -61,7 +63,11 @@ impl Rig {
         (target, edits.to_vec())
     }
 
-    fn apply(&mut self, edit: Vec<lsp::protocol::FileEdit>, read_only: &ReadOnly) -> TextOutcome {
+    fn apply(
+        &mut self,
+        edit: Vec<lsp::protocol::FileEdit>,
+        read_only: &mut ReadOnly,
+    ) -> TextOutcome {
         let mut highlighters = Highlighters::new();
         let mut recorded = Vec::new();
         let mut bufs = Buffers {
@@ -132,7 +138,7 @@ fn a_file_that_cannot_be_opened_declines_the_edit() {
         r.entry("b.rs", &[insert("B")]),
         r.entry("c.rs", &[insert("C")]),
     ];
-    let done = r.apply(edit, &ReadOnly::default());
+    let done = r.apply(edit, &mut ReadOnly::default());
     std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(declined(&done), (1, Cause::Unopenable));
     assert_eq!(r.texts(), ["a\n"], "no buffer edited, c.rs not opened");
@@ -146,8 +152,7 @@ fn a_file_that_cannot_be_opened_declines_the_edit() {
 }
 
 /// B2: a buffer that is not the focused one and is `'nomodifiable'` declines the edit; the focused buffer,
-/// edited by an earlier entry, is not changed. `'readonly'` declines it too, as does a file buffer opened in
-/// `ruse -R` mode before it was marked.
+/// edited by an earlier entry, is not changed.
 #[test]
 fn a_buffer_that_may_not_change_declines_the_edit_wherever_it_is() {
     let mut r = Rig::new("lsp-2418-nomodifiable", "a\n", &[("b.rs", "b\n")]);
@@ -156,43 +161,137 @@ fn a_buffer_that_may_not_change_declines_the_edit_wherever_it_is() {
         r.entry("a.rs", &[insert("A")]),
         r.entry("b.rs", &[insert("B")]),
     ];
-    let edit = || whole.clone();
-    let e = edit();
     r.ws.document_mut(b).unwrap().set_modifiable(false);
-    let done = r.apply(e, &ReadOnly::default());
+    let done = r.apply(whole.clone(), &mut ReadOnly::default());
     assert_eq!(declined(&done), (1, Cause::NotModifiable));
     assert_eq!(r.texts(), ["a\n", "b\n"]);
 
     r.ws.document_mut(b).unwrap().set_modifiable(true);
-    r.files.get_mut(&b).unwrap().read_only = true;
-    let e = edit();
-    let done = r.apply(e, &ReadOnly::default());
-    assert_eq!(declined(&done), (1, Cause::ReadOnly));
-    assert_eq!(r.texts(), ["a\n", "b\n"]);
-
-    r.files.get_mut(&b).unwrap().read_only = false;
-    let mut mode = ReadOnly::default();
-    mode.mode = true;
-    let e = edit();
-    let done = r.apply(e, &mode);
-    assert_eq!(
-        declined(&done),
-        (0, Cause::ReadOnly),
-        "a.rs is new to the mode too"
-    );
-    assert_eq!(r.texts(), ["a\n", "b\n"]);
-
-    let e = edit();
-    let done = r.apply(e, &ReadOnly::default());
+    let done = r.apply(whole, &mut ReadOnly::default());
     assert_eq!(
         done,
         Ok(Applied {
             files: 2,
             edits: 2,
+            warned: 0,
             aborted: None
         })
     );
     assert_eq!(r.texts(), ["Aa\n", "Bb\n"]);
+}
+
+/// D-093: a `'readonly'` buffer does not decline the edit: it is applied, and W10 is given for it as nvim
+/// gives it (probed, v0.13.0): once per buffer the edit changes that was unmodified and had not warned,
+/// whether it is focused or not, and for a file the edit opens under `ruse -R`; not again while modified.
+#[test]
+fn a_readonly_buffer_takes_the_edit_and_warns_once() {
+    let mut r = Rig::new("lsp-2418-readonly", "a\n", &[("b.rs", "b\n")]);
+    let b = r.open("b.rs");
+    r.files.get_mut(&b).unwrap().read_only = true;
+    let mut ro = ReadOnly::default();
+    let edit = |r: &Rig| {
+        vec![
+            r.entry("a.rs", &[insert("A")]),
+            r.entry("b.rs", &[insert("B")]),
+        ]
+    };
+    let done = r.apply(edit(&r), &mut ro);
+    assert_eq!(
+        done,
+        Ok(Applied {
+            files: 2,
+            edits: 2,
+            warned: 1,
+            aborted: None
+        })
+    );
+    assert_eq!(r.texts(), ["Aa\n", "Bb\n"]);
+    assert_eq!(server_edit_reply(Ok(&done)), json!({"applied": true}));
+    let mut status = Status::default();
+    report_workspace_edit("renamed", &done, &mut status);
+    assert_eq!(status.text(), W10, "W10 is what the status shows");
+    assert_eq!(status.code(), Some(crate::codes::W10));
+
+    // b.rs is modified now: no second W10 (nvim's `b_did_warn` and `curbufIsChanged`).
+    let done = r.apply(edit(&r), &mut ro);
+    assert_eq!(done.as_ref().map(|d| d.warned), Ok(0));
+    assert_eq!(r.texts(), ["AAa\n", "BBb\n"]);
+    // Setting 'readonly' again lets a change warn again, but not one to a modified buffer (probed).
+    ro.set(&mut r.files, b, true);
+    let done = r.apply(edit(&r), &mut ro);
+    assert_eq!(done.as_ref().map(|d| d.warned), Ok(0));
+
+    // `ruse -R`: a file the edit opens is read-only from the start, and so is a.rs, not yet marked.
+    let mut r = Rig::new("lsp-2418-readonly-mode", "a\n", &[("b.rs", "b\n")]);
+    let mut mode = ReadOnly::default();
+    mode.mode = true;
+    let done = r.apply(edit(&r), &mut mode);
+    assert_eq!(done.as_ref().map(|d| (d.files, d.warned)), Ok((2, 2)));
+    assert_eq!(r.texts(), ["Aa\n", "Bb\n"]);
+}
+
+/// A solicited server `workspace/applyEdit` into a `'readonly'` buffer applies, replies `applied: true`,
+/// and leaves W10 on the status (D-093).
+#[test]
+fn a_server_edit_into_a_readonly_buffer_applies_with_w10() {
+    let mut r = Rig::new("lsp-2418-readonly-server", "a\n", &[("b.rs", "b\n")]);
+    let b = r.open("b.rs");
+    r.files.get_mut(&b).unwrap().read_only = true;
+    let edit = vec![r.entry("b.rs", &[insert("B")])].into();
+    r.c.pending_server_edits
+        .push(super::super::solicit::ServerEdit {
+            key: "fake".into(),
+            reply_id: json!(1).into(),
+            edit,
+            sent: Some(Vec::new()),
+        });
+    let mut status = Status::default();
+    let mut recorded = Vec::new();
+    let snapshot = r.ws.focused().doc.bytes().to_vec();
+    let repaint = r.c.apply_pending(
+        &mut r.ws,
+        &mut r.files,
+        &mut Highlighters::new(),
+        &mut ReadOnly::default(),
+        &snapshot,
+        &mut status,
+        &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+    );
+    assert_eq!(repaint, crate::app::repaint::Repaint::Now);
+    assert_eq!(r.texts(), ["a\n", "Bb\n"]);
+    assert_eq!(status.text(), W10);
+}
+
+/// A code action picked by a key that edits the focused `'readonly'` buffer warns once: the key's own W10
+/// (`ReadOnly::warn`) does not repeat the edit's.
+#[test]
+fn a_key_whose_edit_warned_does_not_warn_again() {
+    let mut r = Rig::new("lsp-2418-readonly-key", "a\n", &[]);
+    r.files.get_mut(&r.a).unwrap().read_only = true;
+    let mut ro = ReadOnly::default();
+    let watched = ro.watch(&r.ws, &r.files);
+    assert!(watched.is_some());
+    let action = lsp::protocol::CodeAction {
+        title: "Fix".into(),
+        edit: vec![r.entry("a.rs", &[insert("A")])].into(),
+        command: None,
+    };
+    let mut status = Status::default();
+    let mut recorded = Vec::new();
+    r.c.apply_code_action(
+        &action,
+        &mut r.ws,
+        &mut r.files,
+        &mut Highlighters::new(),
+        &mut ro,
+        &mut status,
+        &mut |ws, ex| run_ex(ex, ws, &mut recorded),
+    );
+    assert_eq!(r.texts(), ["Aa\n"]);
+    assert_eq!(status.text(), W10);
+    let before = status.serial();
+    ro.warn(watched, &r.ws, &mut status);
+    assert_eq!(status.serial(), before, "no second W10");
 }
 
 /// B3: a server `workspace/applyEdit` with one malformed `TextEdit` in an entry is declined whole: the
@@ -221,7 +320,7 @@ fn a_malformed_text_edit_declines_the_server_edit_whole() {
         &mut r.ws,
         &mut r.files,
         &mut Highlighters::new(),
-        &ReadOnly::default(),
+        &mut ReadOnly::default(),
         &snapshot,
         &mut status,
         &mut |ws, ex| run_ex(ex, ws, &mut recorded),
@@ -258,7 +357,7 @@ fn failed_change_is_the_index_the_server_sent() {
     else {
         panic!("text only");
     };
-    let done = r.apply(edit, &ReadOnly::default());
+    let done = r.apply(edit, &mut ReadOnly::default());
     assert_eq!(declined(&done), (2, Cause::Outside));
     assert_eq!(server_edit_reply(Ok(&done))["failedChange"], json!(2));
     assert_eq!(r.texts(), ["a\n"]);
@@ -295,7 +394,7 @@ fn a_second_entry_for_a_file_is_checked_against_the_text_the_first_leaves() {
         r.entry("a.rs", &first),
         r.entry("a.rs", &second),
     ];
-    let done = r.apply(edit, &ReadOnly::default());
+    let done = r.apply(edit, &mut ReadOnly::default());
     assert_eq!(declined(&done), (2, Cause::Refused));
     assert_eq!(r.texts()[0], "ab\n", "nothing applied");
 
@@ -303,12 +402,13 @@ fn a_second_entry_for_a_file_is_checked_against_the_text_the_first_leaves() {
         r.entry("a.rs", &[insert("1")]),
         r.entry("a.rs", &[((0, 1), (0, 1), "2".to_string())]),
     ];
-    let done = r.apply(edit, &ReadOnly::default());
+    let done = r.apply(edit, &mut ReadOnly::default());
     assert_eq!(
         done,
         Ok(Applied {
             files: 1,
             edits: 2,
+            warned: 0,
             aborted: None
         })
     );
@@ -345,7 +445,7 @@ fn a_code_action_whose_edit_is_declined_runs_no_command() {
         &mut r.ws,
         &mut r.files,
         &mut Highlighters::new(),
-        &ReadOnly::default(),
+        &mut ReadOnly::default(),
         &mut status,
         &mut |ws, ex| run_ex(ex, ws, &mut recorded),
     );

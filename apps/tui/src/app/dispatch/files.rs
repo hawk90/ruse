@@ -108,6 +108,23 @@ impl ReadOnly {
             .copied()
     }
 
+    /// A change to buffer `id` made other than by a key (an LSP workspace edit, #2418, D-093), which was
+    /// `modified` before it: whether it gives W10, by the rule [`ReadOnly::watch`] applies to a key's change
+    /// (`'readonly'`, also by `ruse -R` for a buffer opened since, unmodified, not warned yet). Marks it
+    /// warned.
+    pub(crate) fn warns_on_change(
+        &mut self,
+        files: &Files,
+        id: DocumentId,
+        modified: bool,
+    ) -> bool {
+        let warns = self.is(files, id) && !modified && !self.warned.contains(&id);
+        if warns {
+            self.warned.insert(id);
+        }
+        warns
+    }
+
     /// In readonly mode, make every file buffer not seen yet read-only.
     pub(crate) fn follow(&mut self, files: &mut Files) {
         if !self.mode {
@@ -144,8 +161,8 @@ impl ReadOnly {
                 ws.focused().view.mode(),
                 Mode::Insert | Mode::Replace | Mode::VirtualReplace
             );
-        if changed || inserting {
-            self.warned.insert(id);
+        // Not when the key's change already warned ([`ReadOnly::warns_on_change`]: a code action it picked).
+        if (changed || inserting) && self.warned.insert(id) {
             status.warn(W10);
         }
     }

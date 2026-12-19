@@ -675,7 +675,7 @@ impl Session {
             &mut self.ed.ws,
             &mut self.ed.files,
             &mut self.highlighters,
-            &self.readonly,
+            &mut self.readonly,
             frame.doc.bytes(),
             &mut self.ed.status,
             &mut |ws, ex| run_ex(ex, ws, recorded),

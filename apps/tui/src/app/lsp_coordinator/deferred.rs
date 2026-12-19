@@ -7,8 +7,8 @@ use ruse_core::{BytePos, ExCmd, Freshness, Stamped, Workspace};
 use super::navigation::not_local_file;
 use super::workspace_edit::{
     apply_workspace_edit, malformed_edit, report_workspace_edit, server_edit_reply, to_byte_edits,
-    unversioned_fresh, Applied, Buffers, STALE_REASON, STALE_SERVER_EDIT, UNSOLICITED_EDIT,
-    UNSOLICITED_REASON,
+    unversioned_fresh, warn_read_only, Applied, Buffers, STALE_REASON, STALE_SERVER_EDIT,
+    UNSOLICITED_EDIT, UNSOLICITED_REASON,
 };
 use super::{apply_lsp_edits, GotoJump, LspCoordinator, LspKind, Record};
 use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters, ReadOnly};
@@ -48,7 +48,7 @@ impl LspCoordinator {
         ws: &mut Workspace,
         files: &mut Files,
         highlighters: &mut Highlighters,
-        read_only: &ReadOnly,
+        read_only: &mut ReadOnly,
         snapshot: &[u8],
         status: &mut Status,
         rec: Record<'_>,
@@ -223,7 +223,10 @@ impl LspCoordinator {
                         // the reply.
                         self.sync_moved(ws, files, None);
                         match &done {
-                            Ok(Applied { aborted: None, .. }) => status.info("applied server edit"),
+                            Ok(Applied { aborted: None, .. }) => {
+                                status.info("applied server edit");
+                                warn_read_only(&done, status);
+                            }
                             _ => report_workspace_edit("applied server edit", &done, status),
                         }
                         server_edit_reply(Ok(&done))

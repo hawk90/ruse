@@ -568,10 +568,10 @@ Decided by the maintainer on 2026-12-19 (option C of the #2418 memo). It amends 
 
 - A `WorkspaceEdit` with text only is checked whole before any buffer changes, then applied whole. The checks:
   a local file, inside a trusted root, outside the protected set (through the `FsProbe`, as R11 asks of the
-  planner), the version, a file that opens, a buffer that is `'modifiable'` and not `'readonly'`, every
+  planner), the version, a file that opens, a buffer that is `'modifiable'`, every
   `TextEdit` well-formed, and a batch the core takes against the text it will meet. The first entry that fails
   declines the edit: `{applied: false, failureReason, failedChange}` and `lsp.edit_refused`. A declined code
-  action's command does not run.
+  action's command does not run. A `'readonly'` buffer does not decline it: it is edited with W10, as in nvim.
 - An edit with resource operations keeps R3 and R4: the whole-edit preflight, then an in-order run that stops at
   the first I/O failure with no rollback.
 - Together that is `textOnlyTransactional`, which R7 now advertises. `failedChange` is the index the server sent

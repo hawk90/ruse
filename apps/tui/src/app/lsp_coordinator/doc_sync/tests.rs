@@ -997,7 +997,7 @@ fn a_code_action_syncs_its_inline_edit_before_its_command() {
         &mut r.ws,
         &mut r.files,
         &mut highlighters,
-        &crate::app::dispatch::ReadOnly::default(),
+        &mut crate::app::dispatch::ReadOnly::default(),
         &mut status,
         &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),
     );
@@ -1205,7 +1205,7 @@ fn a_rename_syncs_the_unfocused_buffers_it_changed_at_once() {
         &mut r.ws,
         &mut r.files,
         &mut highlighters,
-        &crate::app::dispatch::ReadOnly::default(),
+        &mut crate::app::dispatch::ReadOnly::default(),
         &shown,
         &mut status,
         &mut |ws, ex| crate::app::dispatch::run_ex(ex, ws, &mut recorded),

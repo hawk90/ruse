@@ -130,8 +130,6 @@ pub(super) enum Cause {
     Unopenable,
     /// A text entry's buffer is `'nomodifiable'`.
     NotModifiable,
-    /// A text entry's buffer is `'readonly'`.
-    ReadOnly,
     /// A text entry's edits would not apply to its buffer: reversed, overlapping, splitting a character,
     /// or past the batch bounds ([`ruse_core::batch_applies`]).
     Refused,
@@ -172,7 +170,6 @@ impl Cause {
             Cause::Malformed => "is not a well-formed text edit".into(),
             Cause::Unopenable => "names a file that could not be opened".into(),
             Cause::NotModifiable => "edits a buffer that is not 'modifiable'".into(),
-            Cause::ReadOnly => "edits a 'readonly' buffer".into(),
             Cause::Refused => {
                 "has edits that overlap, run backwards, split a character or are too large".into()
             }

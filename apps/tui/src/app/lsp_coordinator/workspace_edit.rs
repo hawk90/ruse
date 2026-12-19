@@ -11,7 +11,7 @@ use ruse_core::{BytePos, DocumentId, EditorState, TransactionOrigin, Workspace};
 
 use super::resource_ops::{show, Cause, Entry, FsProbe, LocalFs, Refusal};
 use super::{apply_lsp_edits, LspCoordinator, Record};
-use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters, ReadOnly};
+use crate::app::dispatch::{open_file_into_buffer, Files, Highlighters, ReadOnly, W10};
 use crate::app::messages::{Kind, Msg, Status};
 use crate::lsp;
 
@@ -92,13 +92,16 @@ pub(super) fn unversioned_fresh(
     judged.then_some(true)
 }
 
-/// What applying a checked text-only `WorkspaceEdit` did: the files it edited and the edits applied, and
-/// `aborted` when an entry did not apply after every check passed (the checks are exactly the apply's, so
-/// this is not expected; the entries before it stay applied, as `abort` allows).
+/// What applying a checked text-only `WorkspaceEdit` did: the files it edited and the edits applied, the
+/// `'readonly'` buffers it gave W10 (nvim applies an edit to a `'readonly'` buffer, and warns as for any
+/// first change to it, D-093), and `aborted` when an entry did not apply after every check passed (the
+/// checks are exactly the apply's, so this is not expected; the entries before it stay applied, as `abort`
+/// allows).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Applied {
     pub(super) files: usize,
     pub(super) edits: usize,
+    pub(super) warned: usize,
     pub(super) aborted: Option<Refusal>,
 }
 
@@ -107,18 +110,21 @@ pub(super) struct Applied {
 pub(super) type TextOutcome = Result<Applied, Refusal>;
 
 /// Report a text-only `WorkspaceEdit` on the status line: `<verb>: N edit(s) across M file(s)`, or, coded
-/// `lsp.edit_refused`, the entry that declined it and why.
+/// `lsp.edit_refused`, the entry that declined it and why; then W10 for each `'readonly'` buffer it
+/// changed ([`warn_read_only`]).
 pub(super) fn report_workspace_edit(verb: &str, done: &TextOutcome, status: &mut Status) {
     match done {
         Ok(Applied {
             files,
             edits,
             aborted: None,
+            ..
         }) => status.info(format!("{verb}: {edits} edit(s) across {files} file(s)")),
         Ok(Applied {
             files,
             edits,
             aborted: Some(r),
+            ..
         }) => status.give(Msg::coded(
             Kind::Error,
             format!("{verb}: {edits} edit(s) across {files} file(s), then stopped: {r}"),
@@ -129,6 +135,17 @@ pub(super) fn report_workspace_edit(verb: &str, done: &TextOutcome, status: &mut
             format!("{DECLINED}: {r}"),
             crate::codes::LSP_EDIT_REFUSED,
         )),
+    }
+    warn_read_only(done, status);
+}
+
+/// W10 once for each `'readonly'` buffer an applied edit changed, after the edit's own report, so the
+/// status shows it (nvim gives W10 per buffer as the edit changes it, D-093).
+pub(super) fn warn_read_only(done: &TextOutcome, status: &mut Status) {
+    if let Ok(applied) = done {
+        for _ in 0..applied.warned {
+            status.warn(W10);
+        }
     }
 }
 
@@ -284,15 +301,15 @@ pub(super) struct Buffers<'a> {
     pub(super) ws: &'a mut Workspace,
     pub(super) files: &'a mut Files,
     pub(super) highlighters: &'a mut Highlighters,
-    pub(super) read_only: &'a ReadOnly,
+    pub(super) read_only: &'a mut ReadOnly,
 }
 
 /// Check a text-only `WorkspaceEdit` whole before any buffer changes (#2418, `textOnlyTransactional`). The
 /// checks that need no buffer run on every entry first, so an edit declined by one opens no file: a local
 /// file (#1936), inside a trusted root and outside the protected set (#1937, RFC-0045 R3), through `probe`;
 /// a versioned entry at the version last sent (#1927). Then each entry's buffer is found (the one whose text
-/// the server holds, #2323) or its file opened (#848), and checked: opened, `'modifiable'`, not
-/// `'readonly'`, and its edits a batch the core takes ([`ruse_core::batch_applies`]) against the text they
+/// the server holds, #2323) or its file opened (#848), and checked: opened, `'modifiable'` (a `'readonly'`
+/// buffer is edited, with W10, as nvim does, D-093), and its edits a batch the core takes ([`ruse_core::batch_applies`]) against the text they
 /// will meet: the buffer's, or for a file named by an earlier entry too, the text those entries leave
 /// (applied to a scratch copy with the same caret gravity). The first entry that fails declines the edit:
 /// no buffer is changed, though a file opened before the failing entry stays open. An entry with no edits
@@ -376,9 +393,6 @@ fn check_buffers(
         if !pane.doc.is_modifiable() {
             return Err(refusal(index, &uri, Cause::NotModifiable));
         }
-        if bufs.read_only.is(bufs.files, id) {
-            return Err(refusal(index, &uri, Cause::ReadOnly));
-        }
         let earlier: Vec<&Ready> = entries.iter().filter(|r| r.doc == id).collect();
         let edits = if earlier.is_empty() {
             let edits = to_byte_edits(&pane.doc.snapshot(), ledits);
@@ -449,7 +463,9 @@ pub(super) fn apply_checked(checked: Checked, ws: &mut Workspace, rec: Record<'_
 }
 
 /// Check, then apply, a text-only `WorkspaceEdit` (rename, code action, server `workspace/applyEdit`): all
-/// of it, or none of it ([`check_workspace_edit`], [`apply_checked`]) against the local file system.
+/// of it, or none of it ([`check_workspace_edit`], [`apply_checked`]) against the local file system. Each
+/// `'readonly'` buffer it changes that was unmodified and had not warned yet gives W10 ([`Applied::warned`],
+/// the rule a key's change follows, `ReadOnly::watch`), as nvim warns on a workspace edit (D-093).
 pub(super) fn apply_workspace_edit(
     edit: Vec<lsp::protocol::FileEdit>,
     scope: &EditScope<'_>,
@@ -457,7 +473,24 @@ pub(super) fn apply_workspace_edit(
     rec: Record<'_>,
 ) -> TextOutcome {
     let checked = check_workspace_edit(edit, scope, &LocalFs, bufs)?;
-    Ok(apply_checked(checked, bufs.ws, rec))
+    // Each buffer the edit names, with whether it was modified and its revision before the apply.
+    let mut before: Vec<(DocumentId, bool, ruse_core::Revision)> = Vec::new();
+    for r in &checked.entries {
+        if let (false, Some(doc)) = (
+            before.iter().any(|(id, ..)| *id == r.doc),
+            bufs.ws.document(r.doc),
+        ) {
+            before.push((r.doc, doc.is_modified(), doc.revision()));
+        }
+    }
+    let mut done = apply_checked(checked, bufs.ws, rec);
+    for (id, modified, rev) in before {
+        let changed = bufs.ws.document(id).is_some_and(|d| d.revision() != rev);
+        if changed && bufs.read_only.warns_on_change(bufs.files, id, modified) {
+            done.warned += 1;
+        }
+    }
+    Ok(done)
 }
 
 /// [`apply_workspace_edit`] with no buffer `'readonly'`, for a test.
@@ -470,12 +503,12 @@ pub(super) fn apply_edit_for_test(
     highlighters: &mut Highlighters,
     rec: Record<'_>,
 ) -> TextOutcome {
-    let read_only = ReadOnly::default();
+    let mut read_only = ReadOnly::default();
     let mut bufs = Buffers {
         ws,
         files,
         highlighters,
-        read_only: &read_only,
+        read_only: &mut read_only,
     };
     apply_workspace_edit(edit, scope, &mut bufs, rec)
 }
