@@ -2554,12 +2554,11 @@ related:
   cross-buffer undo step for a workspace edit is wanted; remote LSP (F-017) lands (the checks run in the
   agent).
 - Refs: D-058, D-080, D-088, D-090, #774, #1927, #1936, #1937, #2256, #2323, #2365, #2418, APIX-003, SPEC-003.
-||||||| parent of 55de9a15 (rfc: keep the edits since a revision in the document (RFC-0051))
 
 ## D-094 — The document keeps the edits since a revision: a bounded ring, read by the diagnostics carry · open
 - **Status:** Proposed (pending RFC-0051 acceptance).
-- **Context:** #2428, [RFC-0051](../docs/rfc/proposed/RFC-0051-edits-since-a-revision.md) (revision 2, after
-  independent review round 1). A
+- **Context:** #2428, [RFC-0051](../docs/rfc/proposed/RFC-0051-edits-since-a-revision.md) (revision 3, after
+  independent review rounds 1 and 2). A
   diagnostics publish whose conversion comes back `Behind` is carried through one span, the two texts' common
   prefix and suffix (#2355). With edits far apart during one conversion, a diagnostic between them is mapped
   again by its published position and lands a line off. This was probed in three scenarios; nvim 0.13.0 moves
@@ -2568,10 +2567,14 @@ related:
   per command.
 - **Direction (proposed):**
   - Each `Document` keeps a ring of the edit lists it applied, one per revision bump. The revision and the
-    ring live in one private type, `RevisionLog`, whose `advance` is the only writer of the revision and the
-    only push: the choke point, rung T on D-091's ladder, with a `compile_fail` doctest as the planted
-    violation. The bump sites (`apply_inner`, both paths, after `keep_final_newline`; `reapply`, which serves
-    undo, redo, `g-`/`g+`, `:earlier`/`:later` and `retract_tracked`) call it; `replacing` makes a new log.
+    ring live in one private type, `RevisionLog`, whose `advance` is the only way a log moves and always
+    pushes. No constructor takes an arbitrary revision: `new()` starts at `Revision::ZERO` and `successor()`
+    serves `replacing`. The bump sites (`apply_inner`, both paths, after `keep_final_newline`; `reapply`,
+    which serves undo, redo, `g-`/`g+`, `:earlier`/`:later` and `retract_tracked`) call `advance`.
+  - The choke point is at rung C on D-091's ladder: a source-scan test (like `no_usize_coords.rs`) allows a
+    new log only in `Document::starting_at` and `replacing`, with a planted fixture. Rung T is not claimed,
+    because `Document` could replace its whole log; a `compile_fail` doctest was rejected (it fails on the
+    `pub(crate)` path and plants nothing).
   - It is bounded at 256 entries and 1 MiB of `EditList::payload_bytes` (40 bytes per edit plus inserted
     bytes), checked before the clone; constants, always on (Q2). A `:%s` of more than ~26k edits clears it.
     `reread_undoable` restarts it, as it retires the anchors (D-081, Q6).
@@ -2581,7 +2584,8 @@ related:
   - The diagnostics carry keeps the span for what lies outside it (so a deletion undone during the conversion
     keeps its diagnostic, as today) and replays the kept edits for what lies inside. With `None` it falls back
     to the span, as today. The edits are read with the carry's target snapshot at each of the four target
-    sites, and checked against both snapshots' revisions. Over the loop budget, a carry with edits replays
+    sites, held by the pool job beside it (never in its input), and checked against both snapshots'
+    revisions. Over the loop budget, a carry with edits replays
     the whole set instead of mapping it again (Q7).
   - Remaining deviations from nvim: a deletion undone inside the span during the conversion is dropped, and
     text equal in both texts outside the span counts as unchanged.
@@ -2592,7 +2596,7 @@ related:
   diff (not exact with repeated lines, `O(text)` per carry). Leaving it (D0) is the alternative the maintainer
   may prefer. Generalising the journal's change log into a multi-reader log is deferred (D-064).
 - **Open:** Q1 (do it, or leave it), Q2 (always on, opt-in, or kept while a base is held), Q3 (an inside
-  diagnostic the replay drops: drop, or map again), Q4 (the composition rule as a clause of INV-TXN at rung T,
+  diagnostic the replay drops: drop, or map again), Q4 (the composition rule as a clause of INV-TXN at rung C,
   or a new ID), Q5 (remove the duplicate copies now, or file them), Q6 (`:e!` under `'undoreload'` restarts
   the log, or keeps it), Q7 (over the loop budget, replay or map again). Each has a recommended answer in the
   RFC.

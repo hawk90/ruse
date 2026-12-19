@@ -28,15 +28,16 @@ related:
 
 # RFC-0051: The edits since a revision, kept by the document
 
-- **Status:** proposed (revision 2, after independent review round 1: NOT READY, 12 findings, all
-  addressed; see [Changes since review](#changes-since-review))
+- **Status:** proposed (revision 3, after independent review rounds 1 and 2: NOT READY with 12, then 5
+  findings, all addressed; see [Changes since review](#changes-since-review))
 - **Author(s):** author agent for #2428 (Claude Opus 5.5), for the maintainer
 - **Created:** 2026-12-19
 - **Decision link:** [D-094](../../../spec/DECISIONS.md) (open: Proposed, pending RFC-0051 acceptance)
 - **Issue:** #2428 (milestone v0.2.16). Found while fixing #2355 (PR #2431, v0.2.15).
 - **Kind:** a fix of a recorded deviation. It needs a new core API, which is a document/transaction boundary
   change, so this RFC and its record come first (AGENTS.md § Change rules).
-- **Baseline:** `origin/main` at `dcadf40a`. File:line citations are at that commit.
+- **Baseline:** written at `dcadf40a`, rebased onto `949bd684` (#2418 merged). File:line citations were
+  rechecked at `949bd684`: of the cited files only `deferred.rs` moved (cited at its new lines).
 
 <!-- code-blocks: illustrative — the Rust shown is NOT normative; the canonical home is code (internal types), per D-038. -->
 
@@ -55,7 +56,8 @@ This RFC proposes the following:
 1. **The core.** Each `Document` keeps a bounded ring of the edit lists it applied, one entry per revision
    bump, and answers `edits_since(base) -> Option<EditsSince>`. `None` means the revisions since `base` are
    not all kept. The revision and the ring move together in one private type, `RevisionLog`, whose
-   `advance` is the only writer of the revision: the choke point, at rung T on D-091's ladder.
+   `advance` is the only way the revision moves: the choke point, at rung C on D-091's ladder (private
+   fields plus a source-scan gate on where a log is made).
 2. **The first consumer: the diagnostics carry.** A diagnostic outside the span is carried through the
    span, exactly as today. A diagnostic inside the span is carried through each kept edit list with the
    anchor store's rule (start `Bias::After`, end `Bias::Before`, a point over its character). When
@@ -64,7 +66,7 @@ This RFC proposes the following:
 
 The ring records about 62 ns per transaction, which is 0.01-0.6% of an apply, measured. It holds at most
 256 entries and 1 MiB of edit payload per document. It adds no mutation path, does not depend on View, and
-is never persisted. Revision 2 answers independent review round 1 (12 findings; see
+is never persisted. Revision 3 answers independent review rounds 1 and 2 (12 and 5 findings; see
 [Changes since review](#changes-since-review)); Q1-Q7 are open.
 
 ## Motivation / Problem
@@ -159,7 +161,7 @@ the span, recorded the deviation (`docs/design/lsp.md` § The text a publish is 
 | C2 | The pool's fallbacks: a refused or held carry | `diagnostics.rs` `retry_deferred` (`DiagInput::Carry(conv, from)`, finished by `carry_here`) | Same as C1 | **First** (same code path) |
 | C3 | Stored diagnostics after they are stored | `apps/tui/src/app/lsp_coordinator/diag_store.rs:112-127` (`create_anchors_in(DIAGNOSTICS, …)`, start `Bias::After`) | Anchors in the document's store, swept per transaction (`crates/core/src/document.rs:582`, `AnchorStore::apply_change`, `crates/core/src/anchor.rs:575`) | No |
 | C4 | Semantic tokens, inlay hints, code lens, document highlight | Not implemented: no `LspKind` for them (`apps/tui/src/app/lsp_coordinator/requests.rs:47-58`, an exhaustive match, so a new kind must declare its `Lag`) | none | **Later.** They would be `Lag::Rebase` (D-080), which no consumer uses today: `Verdict::Rebase` is declared (`crates/core/src/stamped.rs:81-111`) and matched nowhere outside it |
-| C5 | Other LSP replies with positions: goto, format, rename, references, code action, resolve, executeCommand's `applyEdit` | `requests.rs:47-58` (`Lag::Exact`); `deferred.rs:220-236` (`admit_unversioned`) | Dropped when `Behind` (D-080) | **Later**, if a kind moves to `Rebase` (its own decision) |
+| C5 | Other LSP replies with positions: goto, format, rename, references, code action, resolve, executeCommand's `applyEdit` | `requests.rs:47-58` (`Lag::Exact`); `deferred.rs:246-262` (`admit_unversioned`) | Dropped when `Behind` (D-080) | **Later**, if a kind moves to `Rebase` (its own decision) |
 | C6 | Hover | `requests.rs:49` (`Lag::Show`) | Applied as is; no positions | No |
 | C7 | Marks, jumplist, change list, Visual marks (View state) | `Tracked` carried by `Document::apply_tracked` (`document.rs:464`) and `track_change` (`:497`); Views at rest by `pin_tracked` (`:476`) | Per transaction, synchronously, through `LineMap` (`anchor.rs:865`) | No |
 | C8 | Anchors (manual folds, diagnostics, every namespace) | `document.rs:582` (fresh change), `:1201` (`reapply`: undo, redo, `g-`, `g+`); folds `apps/tui/src/folds/anchored.rs:1-20` | Per transaction, `O(A + E)` sweep (INV-ANCHOR) | No |
@@ -395,7 +397,9 @@ its own RFC.
 // A new core module (`revision_log`) and crates/core/src/document.rs. Names are proposals.
 
 /// A document's revision and the edit lists that advanced it. The fields are private to this module,
-/// so `advance` is the only way the revision moves after construction (the choke point, rung T).
+/// and no constructor takes an arbitrary revision: a log starts at `Revision::ZERO` (`new`) or one past
+/// another log (`successor`), and only `advance` moves it after that (the choke point; its rung is C,
+/// see below).
 pub(crate) struct RevisionLog {
     revision: Revision,
     /// The oldest base the ring can answer from: the start revision, or where it was last cleared.
@@ -405,7 +409,11 @@ pub(crate) struct RevisionLog {
 }
 
 impl RevisionLog {
-    pub(crate) fn new(at: Revision) -> RevisionLog;
+    /// A log at `Revision::ZERO` with nothing kept (`Document::new`).
+    pub(crate) fn new() -> RevisionLog;
+    /// An empty log one revision past this one, `floor` at its start (`Document::replacing`), as
+    /// `AnchorStore::successor` is for the anchors.
+    pub(crate) fn successor(&self) -> RevisionLog;
     pub(crate) fn revision(&self) -> Revision;
     /// Bump the revision by one and keep `applied` (the list as applied, empty for an empty
     /// transaction). The size is checked before the clone; past the cap the oldest lists leave,
@@ -441,21 +449,37 @@ impl Document {
 
 The fixed rules:
 
-- **One choke point, rung T (D-091, RFC-0049).** `Document`'s `revision: Revision` field becomes
-  `log: RevisionLog`. `RevisionLog::advance` is the only writer of the revision after construction and the
-  only push into the ring, so a bump without its list cannot be written: there is no field to assign. The
-  four bump sites of today become:
+- **One choke point, rung C (D-091, RFC-0049).** `Document`'s `revision: Revision` field becomes
+  `log: RevisionLog`. The four bump sites of today become:
   - `apply_inner`'s empty path: `advance(&EditList::default())`, so the revisions stay contiguous;
   - `apply_inner`'s committed path: `advance(&txn.edits)` with the list *after* `keep_final_newline`;
   - `reapply`: `advance(edits)` (every `replay` step and `retract_tracked`);
-  - `replacing`: `RevisionLog::new(prev.revision().next())`, a new log with nothing kept, `floor` at its
-    start.
+  - `replacing`: `prev.log.successor()`, an empty log one past `prev`'s revision, `floor` at its start.
 
-  The planted-violation test D-091 asks for at rung T is a `compile_fail` doctest on `RevisionLog` that
-  assigns `log.revision` from outside its module. This also makes INV-TXN's "a successful apply strictly
-  advances the revision" a property of the type (`advance` is `next()`), which today is a `debug_assert!` at
-  each site (`document.rs:577`). It does not make INV-TXN as a whole enforced: `apply`, `undo`, `redo`,
-  `replacing`, `reload_tracked` and `reread_undoable` stay public, which is RFC-0049's #2475.
+  What the type gives, and what it does not:
+  - The fields are private to the `revision_log` module, so nothing in `Document` can assign
+    `log.revision` or push without bumping: `advance` does both, and it bumps by `next()`. INV-TXN's "a
+    successful apply strictly advances the revision", a `debug_assert!` at each site today
+    (`document.rs:577`), becomes a property of `advance`.
+  - No constructor takes an arbitrary `Revision` (`Revision(pub u64)` can be built anywhere, so a
+    `new(at)` would let a revision move with no push, even backwards).
+  - The type cannot stop `Document` from replacing its whole log: `self.log = RevisionLog::new()` inside
+    `Document` compiles, resets the revision and keeps nothing. That hole is what the gate closes, so
+    the invariant's rung is **C**, not T.
+
+  **The gate** is a source-scan test in `crates/core/tests`, modelled on `no_usize_coords.rs` and its shared
+  `source_scan` module (blanking literals and test spans). Over `crates/core/src`, it fails on any
+  `RevisionLog::new(` or `.successor(` of a log, and any assignment to a `log` field, outside the allowed
+  sites: `RevisionLog::new()` in `Document`'s opening constructor (`starting_at`) and `successor()` in
+  `Document::replacing`. Its `ALLOWED` list can only shrink, as `no_usize_coords.rs`'s does. The planted
+  violation is a unit test of the scanner: a fixture source with one more `RevisionLog::new()` in another
+  function must fail. A `compile_fail` doctest was considered and rejected: a doctest compiles as an
+  external crate, so it fails on the `pub(crate)` path (E0603) whether or not the field is private, and
+  plants nothing. Making the type `#[doc(hidden)] pub` only to plant a field write would prove Rust's
+  privacy, not the hole that remains.
+
+  None of this makes INV-TXN as a whole enforced: `apply`, `undo`, `redo`, `replacing`, `reload_tracked` and
+  `reread_undoable` stay public, which is RFC-0049's #2475.
 - **The floor.** `floor` is the revision the log was made at, or the revision at the last clear (an over-cap
   list or `restart`). `since(b)`:
   - `b == revision`: `Some(empty)`;
@@ -502,7 +526,11 @@ debug assertion; in release a mismatch is treated as `None`). The sites that tak
 | T3 | `diagnostics.rs:472-479` | `carry_here` over the loop budget: submitted to the pool against `now` (`:478`) |
 | T4 | `diagnostics.rs:495-507` | `retry_deferred` (a refused carry held, #2357): `carry_here` against a fresh `now` |
 
-A pool job therefore receives `(conv, from, now, edits)`, all read at its submission.
+A pool job therefore receives `(conv, from, now, edits)`, all read at its submission. The edits live in the
+job's closure (beside `now`, as `DiagJob` holds the job's snapshot), never in `DiagInput`. So when a job
+never ran (T1) or a refused carry was held (T4), only `DiagInput::Carry(conv, from)` comes back: the edits
+the job held are dropped with it, and the site reads them again with a fresh `now` through the helper. Stale
+edits cannot return with the input.
 
 **Over the loop budget (Q7).** Today `carry_here` (`diagnostics.rs:472-475`) maps the whole set again by its
 published ranges whenever `carry_within` does not fit the drain's budget (the diff alone, for a text past
@@ -543,7 +571,8 @@ After this RFC, two differences from nvim remain, both recorded in `docs/design/
 4. **Diagnostics, nvim's positions.** P1, P2 and P3 give the nvim column of the table above, inside the span.
    The test `a_carry_follows_the_edit_and_falls_back_inside_it` changes its `c_fallback` to `cc`'s bytes.
 5. **No regression.**
-   - P4 keeps L0.
+   - P4 keeps L0, except on the over-budget path (a text past ~8 MiB carried on the loop, Q7), where the
+     whole-set replay drops it and today's remap by published position keeps it.
    - Every diagnostic outside the span is carried as today (a property test against the span-only carry).
    - With the ring disabled (`None`), the carry equals today's.
 6. **The target rule.** At each of T1-T4, a test edits the document between the carry's construction and its
@@ -561,7 +590,7 @@ After this RFC, two differences from nvim remain, both recorded in `docs/design/
    - a `None` treated as `Some(empty)`;
    - the over-budget path mapping again with `Some` (Q7's test).
 
-   The rung-T planted test is the `compile_fail` doctest above.
+   The rung-C planted test is the scanner's fixture (one extra `RevisionLog::new()` fails it).
 8. **Cost.** In the `edit_apply` and `anchor_apply` benches (`crates/core/benches`), the apply does not
    regress beyond noise. `lsp_dispatch` gains `carry/10k_diags_through_16_edits`, and the existing
    `carry/*` cases do not regress.
@@ -634,8 +663,9 @@ nvim. Nothing else is visible: no option, no command, no message.
 ## Reference Invariants
 
 - **INV-TXN.** No new mutation path. Its "the revision strictly advances" clause moves from a `debug_assert!`
-  per site to the `RevisionLog` type (rung T for that clause only; the public `Document` mutators stay
-  RFC-0049's #2475).
+  per site into `RevisionLog::advance`, and the constructors take no arbitrary revision; the remaining hole
+  (a whole log replaced inside `Document`) is gated at rung C. The public `Document` mutators stay
+  RFC-0049's #2475.
 - **INV-ANCHOR.** `EditsSince::map` is the store's byte rule with its invalidation flag. Acceptance criterion
   2 ties them with a property test.
 - **INV-FAIL-BOUNDED.** The ring is bounded, and passing the bound degrades to the span.
@@ -644,9 +674,10 @@ nvim. Nothing else is visible: no option, no command, no message.
 - **INV-QUERY-SNAPSHOT.** `EditsSince` is immutable shared data, like a snapshot.
 - **INV-PLUGIN-NO-CORE.** The API is not exposed to plugins.
 - **Introduced (proposed, Q4).** "`edits_since(b)` composes": applying its lists to the text at `b` gives
-  the current text, for every `b` it answers. Its choke point is `RevisionLog::advance`, at rung T on D-091's
-  ladder (the revision cannot move without the push), with the `compile_fail` doctest as the planted
-  violation and acceptance criteria 1 and 2 as the property tests.
+  the current text, for every `b` it answers. Its choke point is `RevisionLog::advance`, at rung C on D-091's
+  ladder: private fields and the constructors leave `advance` as the only way to move a log, and the
+  source-scan test allows a new log only in `starting_at` and `replacing`, with a planted fixture; acceptance
+  criteria 1 and 2 are the property tests.
 
 ## Failure modes & Recovery
 
@@ -716,12 +747,12 @@ Options B-E above.
 ## Slices
 
 1. **Core:** `RevisionLog` as the one revision writer, `Document::edits_since`, `EditsSince::map`, the
-   `reread_undoable` restart, and the property, unit and `compile_fail` tests (acceptance criteria 1-3 and
-   the core mutants). Only `crates/core` changes.
+   `reread_undoable` restart, the source-scan gate with its planted fixture, and the property and unit tests
+   (acceptance criteria 1-3 and the core mutants). Only `crates/core` changes.
 2. **LSP:** the diagnostics carry, with the inside replay, the outside span, the `None` fallback, the target
    rule at T1-T4 and the over-budget replay (Q7). Acceptance criteria 4-9, `docs/design/lsp.md`, and
    `spec/PRD.yaml` F-014. It touches `apps/tui/src/lsp/protocol.rs` and
-   `apps/tui/src/app/lsp_coordinator/diagnostics.rs`, so it lands after #2418.
+   `apps/tui/src/app/lsp_coordinator/diagnostics.rs`; #2418, which held those paths, has merged (949bd684).
 3. **Follow-ups (Q5), filed, not in this work:** `line_starts_before` reads the ring; `UndoNode` shares its
    `forward` list with the ring.
 
@@ -734,7 +765,7 @@ Slices 1 and 2 can be one PR (one feature, about 400 lines).
 | `spec/PRD.yaml` | F-014's comment block (the `#2355` lines, `:1182-1184`) gains `#2428`: a set is carried through each edit made during its conversion. No new acceptance criterion is needed unless the maintainer wants one stated; the parity line about extmarks already covers it |
 | `spec/capabilities.yaml` | None. `CAP-EDIT-CORE` (Document/Transaction) and `CAP-DIAGNOSTICS` already cover it |
 | `spec/config-schema.yaml` | None. The bound is a constant, not an option (Q2) |
-| `docs/invariants/reference-invariants.md` | INV-TXN gains the composition clause with its marker: rung T at `RevisionLog::advance`, the `compile_fail` doctest as the planted violation, the property tests (Q4). INV-ASYNC-ORDER's `Rebase` sentence names `Document::edits_since` as the carry's source |
+| `docs/invariants/reference-invariants.md` | INV-TXN gains the composition clause with its marker: rung C at `RevisionLog::advance`, the source-scan test and its planted fixture, the property tests (Q4). INV-ASYNC-ORDER's `Rebase` sentence names `Document::edits_since` as the carry's source |
 | `spec/DECISIONS.md` | D-094 becomes decided, with the slices in its Rollout |
 | `spec/CONTEXT.md`, `docs/rfc/README.md` | D-094 moves from open to decided; this RFC moves to `accepted/` |
 | `docs/design/lsp.md` | The deviation becomes the two remaining ones (P5, text-equal outside the span); § Carried through the edits names the ring, the target rule and the over-budget replay |
@@ -758,9 +789,12 @@ Slices 1 and 2 can be one PR (one feature, about 400 lines).
 - **Q3. A diagnostic inside the span that the replay drops: drop, or map again by its published range?**
   Recommended: drop. That is the store's rule and nvim's `invalid`. Mapping it again would put P3's L0 on
   `bb`, which is today's wrong answer.
-- **Q4. The composition rule's home and rung.** Recommended: a clause of INV-TXN, enforced at rung T by
-  `RevisionLog` (the revision has no writer but `advance`, which pushes), with the `compile_fail` doctest as
-  D-091's planted violation and acceptance criteria 1-2 as property tests. The alternative is a new
+- **Q4. The composition rule's home and rung.** Recommended: a clause of INV-TXN at rung C: `RevisionLog`'s
+  private fields and constructors (`new` at zero, `successor`) leave `advance` as the only way a log
+  moves, and a source-scan test (like `no_usize_coords.rs`) allows a new log only in `starting_at` and
+  `replacing`, with a planted fixture as D-091's violation; acceptance criteria 1-2 are the property tests.
+  Rung T is not claimed: `Document` could still replace its whole log, which only the scan catches. The
+  alternative is a new
   `INV-EDITS-SINCE` at the same rung. It is a property of how the revision moves, not a new boundary.
 - **Q5. Remove the duplicate copies now, or file them?** Recommended: file both for the next milestone:
   `line_starts_before` reading the ring (touches RFC-0042's carry), and `UndoNode` sharing its `forward`
@@ -774,7 +808,10 @@ Slices 1 and 2 can be one PR (one feature, about 400 lines).
 - **Q7. `carry_here` over the loop budget with `Some(edits)`: replay the whole set, or map it again as
   today?** Recommended: replay. It reads no text (`POSITION_COST` per diagnostic per list) and is exact
   except for a deletion undone during the conversion in a text past ~8 MiB (dropped, as the store would).
-  Mapping again by published range is the bug this RFC fixes. With `None` it maps again, as today.
+  Mapping again by published range is the bug this RFC fixes. With `None` it maps again, as today. A third
+  option, sending the carry back to the pool for the span plus replay, is rejected: this path runs only for
+  a carry that came back `Behind` twice, and #2253 requires that one to finish on the loop, so a set is not
+  held back while edits outpace the worker.
 
 ## Changes since review
 
@@ -794,6 +831,17 @@ Slices 1 and 2 can be one PR (one feature, about 400 lines).
 | 10 | C14 cited ID-003; MULTI-006 is partial | D-081 cited; MULTI-006 partial |
 | 11 | No floor for an empty or cleared ring | `floor` defined with the lookup rules |
 | 12 | `map_byte` drops the invalidation flag | `map` returns `(BytePos, bool)` from `map_byte_inside`; criterion 2 checks both |
+
+**Round 2 (NOT READY, 5 findings; round 1's 12 confirmed addressed, the target sites, the helper's borrows and
+the restart at `:e!` confirmed on `origin/main`).**
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | The `compile_fail` doctest fails on the `pub(crate)` path (E0603), so it plants nothing | Option (b): a rung-C source-scan test like `no_usize_coords.rs` allows a new log only in `starting_at` and `replacing`, with a planted fixture; the doctest is rejected with the reason; the rung is stated as C in the rules, Reference Invariants, Q4 and D-094 |
+| 2 | Monotonicity is not a type rule: `new(any Revision)` could move the revision backwards | The sketch now has `new()` at `Revision::ZERO` and `successor(&self)` for `replacing`, mirroring `AnchorStore::successor`; the remaining hole (a whole log replaced) is the scan's |
+| 3 | Where the pool job's edits live | In the job's closure beside `now`, never in `DiagInput`; T1 and T4 drop them and read them again through the helper |
+| 4 | The over-budget replay drops a P4 diagnostic that today's remap keeps; Q7 omits "send to the pool" | The exception is in the "No regression" criterion; Q7 names the pool alternative and rejects it (#2253: a second `Behind` finishes on the loop) |
+| 5 | Rebase onto `origin/main`; D-094 after D-093 | Rebased onto `949bd684`; D-094 follows D-093; "lands after #2418" now says #2418 has merged |
 
 ## Appendix A: the nvim probe
 

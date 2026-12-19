@@ -43,7 +43,7 @@ digest still lists as not yet shipped.
 | RFC | Title | Decisions | Waiting on | Design detail |
 | --- | --- | --- | --- | --- |
 | [RFC-0006](proposed/RFC-0006-remote-runtime.md) | Remote Runtime & Agent | D-011/024/029/030/031/032 | D-024 (version skew) and D-032 (debug backend detail) are open; D-039 defers remote | [remote-runtime](../design/remote-runtime.md), [parity/remote](../parity/remote.md) |
-| [RFC-0051](proposed/RFC-0051-edits-since-a-revision.md) | The edits since a revision, kept by the document | D-094 | Q1-Q7 (do it or leave it, always on or opt-in or held, an inside diagnostic dropped, the rule's home and rung, duplicate copies, `:e!` restarts the log, the over-budget carry); slice 2 lands after #2418 | [lsp](../design/lsp.md), [anchor-store](../design/anchor-store.md) |
+| [RFC-0051](proposed/RFC-0051-edits-since-a-revision.md) | The edits since a revision, kept by the document | D-094 | Q1-Q7 (do it or leave it, always on or opt-in or held, an inside diagnostic dropped, the rule's home and rung, duplicate copies, `:e!` restarts the log, the over-budget carry); #2418 has merged | [lsp](../design/lsp.md), [anchor-store](../design/anchor-store.md) |
 
 RFC-0030/0031 and D-071/072 are reserved by unmerged drafts: RFC-0030 / D-071 (own tty input reader, #1118) and
 RFC-0031 / D-072 (colour depth and dumb terminals, #1011), on the local branches `rfc/1118-own-tty-input-reader` and
