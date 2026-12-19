@@ -225,7 +225,16 @@ if input.typed then
   end
   local timer = assert(vim.uv.new_timer())
   timer:start(0, 1, function()
-    if n < #keys and vim.api.nvim_get_mode().blocking then type_next() end
+    if not vim.api.nvim_get_mode().blocking then return end
+    if n < #keys then
+      type_next()
+      return
+    end
+    -- Every key is taken, yet a command still waits for its next one (`f` with no char, a register name):
+    -- the keys end unsettled, and the main loop, which would observe them, never comes. Say so and quit.
+    timer:stop()
+    answer({ unsettled = true })
+    vim.uv.kill(vim.uv.os_getpid(), 'sigkill')
   end)
   local function step()
     if n >= #keys then
@@ -240,6 +249,7 @@ if input.typed then
     vim.schedule(step)
   end
   vim.schedule(step)
+  _G.ruse_typing = true
   return
 end
 -- 't': as typed, the way a user's keys arrive, so a failed command does not swallow the keys after it.
@@ -250,6 +260,10 @@ observe()
 
 class OracleError(RuntimeError):
     """The harness cannot make a trustworthy observation (bad binary, version mismatch, nvim error)."""
+
+
+class Unsettled(OracleError):
+    """A typed run (#1622) whose keys end inside a command that still waits for its next key."""
 
 
 def read_pin() -> dict[str, str]:
@@ -357,8 +371,10 @@ def _nvim(payload: dict) -> dict:
             proc = subprocess.run(
                 [nvim_binary(), "--headless", "-u", "NONE", "-i", "NONE", "-n", "-V1",
                  "-c", "lua dofile(os.getenv('RUSE_ORACLE_PROBE'))",
-                 # A typed feed (#1622) runs in the event loop after the startup commands, and quits itself.
-                 *([] if payload.get("typed") else ["-c", "qa!"])],
+                 # A typed feed (#1622) runs in the event loop after the startup commands, and quits itself;
+                 # if the probe failed before it started typing (a `setup` error), nvim quits here.
+                 "-c", ("lua if not _G.ruse_typing then vim.cmd('qa!') end" if payload.get("typed")
+                        else "qa!")],
                 capture_output=True,
                 text=True,
                 timeout=int(os.environ.get("RUSE_ORACLE_TIMEOUT", "30")),
@@ -368,6 +384,8 @@ def _nvim(payload: dict) -> dict:
         except subprocess.TimeoutExpired as exc:
             raise OracleError(f"nvim timed out on keys={payload['keys']!r}") from exc
         got = answer.read_text(encoding="utf-8") if answer.exists() else ""
+    if got and json.loads(got).get("unsettled"):
+        raise Unsettled(f"typed, the keys {payload['keys']!r} end inside a command that waits for a key")
     if proc.returncode != 0 or not got:
         raise OracleError(
             f"nvim failed (rc={proc.returncode}) on keys={payload['keys']!r}: "
@@ -620,8 +638,10 @@ def feed_problems(specs: list[dict], expects: dict[str, dict], listed: set[str],
     """Where an oracle artifact and a ruse divergence are mixed up (#1622), one string each. `expects` is each
     fixture's recorded `expect` (under its own feed); `run(spec, typed)` captures it under the other feed.
 
-    - A fixture known-divergences.txt lists, fed in one batch, whose typed run ends settled with another answer:
-      the listed difference is the batch feed's, an artifact; type its keys (`"feed": "typed"`) instead.
+    - A fixture known-divergences.txt lists, fed in one batch, whose typed run ends settled with another answer,
+      or ends in Insert or with an operator armed with another text: the listed difference is the batch
+      feed's, an artifact; type its keys (`"feed": "typed"`) instead. One whose typed keys end inside a
+      command still waiting for a key (`Unsettled`) has no typed answer to compare, and is skipped.
     - A typed fixture whose batch run gives the same answer: there is no artifact to remove; drop `feed`.
     - A typed fixture whose keys end unsettled (Insert, an armed operator): the comparator reads that end as
       the batch feed leaves it, so the typed answer cannot be compared."""
@@ -639,9 +659,15 @@ def feed_problems(specs: list[dict], expects: dict[str, dict], listed: set[str],
                 problems.append(f"`{name}` is typed, but fed in one batch it gives the same answer: no "
                                 f"artifact to remove; drop its `feed`")
         elif name in listed:
-            other = run(spec, True)
-            if other["mode"] in SETTLED_MODES and other != mine:
-                diff = sorted(k for k in set(mine) | set(other) if mine.get(k) != other.get(k))
+            try:
+                other = run(spec, True)
+            except Unsettled:
+                continue  # typed, a command still waits for a key: there is no typed answer to compare
+            # Typed keys that end in Insert or with an operator armed differ from the batch run's end by
+            # contract (the batch feed ends Insert and drops the operator), but neither changes the text.
+            compared = other if other["mode"] in SETTLED_MODES else {"text": other.get("text")}
+            if any(mine.get(k) != v for k, v in compared.items()):
+                diff = sorted(k for k in compared if mine.get(k) != compared[k])
                 problems.append(f"`{name}` is a known divergence, but typed key by key nvim answers otherwise "
                                 f"({', '.join(diff)}): the listed answer is an oracle artifact of the batch "
                                 f"feed. Give the fixture `\"feed\": \"typed\"`, regenerate, and re-check "
@@ -723,7 +749,12 @@ def generate(path: Path) -> int:
         # The ratchet (known-divergences.txt) names fixtures, so a name must pick out one fixture.
         raise OracleError(f"duplicate fixture names: {', '.join(dupes)}")
 
-    fixtures = [capture(spec) for spec in FIXTURES]
+    fixtures = []
+    for spec in FIXTURES:
+        try:
+            fixtures.append(capture(spec))
+        except Unsettled as exc:
+            raise OracleError(f"`{spec['name']}` is typed but its keys end unsettled: {exc}") from exc
     expects = {entry["name"]: entry["expect"] for entry in fixtures}
     if problems := feed_problems(FIXTURES, expects, listed_divergences()):
         raise OracleError("oracle artifacts and divergences are mixed up (#1622):\n  " + "\n  ".join(problems))
@@ -921,6 +952,22 @@ def selftest() -> int:
     if typed["marks"].get(".") != [1, 3]:
         _fail(f"typed feed: '. after a typed Insert run is on its last char [1, 3] — got {typed['marks']}")
         failures += 1
+
+    # Typed keys that end inside a command still waiting for a key are reported as such at once, and a
+    # probe that fails before it types (a `setup` error) quits: neither waits out the timeout.
+    for label, keys, setup, want in [
+        ("`f` with no char", "lf", "", Unsettled),
+        ("a register name with no command", 'l"', "", Unsettled),
+        ("a failing setup", "lx", "call NoSuch()", OracleError),
+    ]:
+        try:
+            run_neovim(["abcd"], keys, setup, typed=True)
+            got = None
+        except OracleError as exc:
+            got = exc
+        if type(got) is not want or "timed out" in str(got):
+            _fail(f"typed feed: {label} — want {want.__name__}, got {got!r}")
+            failures += 1
 
     # 6. No oracle artifact is listed as a divergence, and no typed fixture is typed for nothing (#1622),
     #    checked against the committed corpus.

@@ -68,27 +68,40 @@ class OracleFixturesTest(unittest.TestCase):
             oracle.load_fixtures(d)
 
     def test_feed_problems_keep_artifacts_out_of_the_divergence_list(self):
-        """#1622, offline: `run` stands in for nvim, giving each fixture's answer under the other feed."""
-        settled, other, insert = {"mode": "n", "text": ["a"]}, {"mode": "n", "text": ["b"]}, {"mode": "i"}
-        specs = [
-            {"name": "listed_artifact"},                     # listed; typed, nvim answers otherwise
-            {"name": "listed_real"},                         # listed; the same answer either way
-            {"name": "listed_ends_in_insert"},               # listed; typed, the keys end in Insert
-            {"name": "unlisted_artifact"},                   # not listed: the comparator decides
-            {"name": "typed_artifact", "feed": "typed"},     # typed; the batch answer differs
-            {"name": "typed_for_nothing", "feed": "typed"},  # typed; the batch answer is the same
-            {"name": "typed_unsettled", "feed": "typed"},    # typed; the keys end in Insert
-        ]
-        expects = {s["name"]: settled for s in specs}
-        expects["typed_unsettled"] = insert
-        under_other_feed = {"listed_artifact": other, "listed_real": settled, "listed_ends_in_insert": insert,
-                            "unlisted_artifact": other, "typed_artifact": other,
-                            "typed_for_nothing": settled, "typed_unsettled": insert}
-        listed = {"listed_artifact", "listed_real", "listed_ends_in_insert"}
-        problems = oracle.feed_problems(specs, expects, listed, run=lambda spec, typed: under_other_feed[spec["name"]])
+        """#1622, offline: `run` stands in for nvim, giving each fixture's answer under the other feed. The
+        answers differ in what real artifacts differ in (a mark, the mode), not in the text."""
+        settled = {"mode": "n", "text": ["a"], "marks": {".": [1, 1]}}
+        other_mark = {"mode": "n", "text": ["a"], "marks": {".": [1, 3]}}
+        other_mode = {"mode": "v", "text": ["a"], "marks": {".": [1, 1]}}
+        insert_same_text = {"mode": "i", "text": ["a"], "marks": {".": [1, 3]}}
+        insert_other_text = {"mode": "i", "text": ["b"], "marks": {".": [1, 1]}}
+        cases = {  # name: (feed, its recorded expect, its answer under the other feed, problem expected)
+            "listed_mark_artifact": (None, settled, other_mark, True),
+            "listed_mode_artifact": (None, settled, other_mode, True),
+            "listed_real": (None, settled, settled, False),
+            "listed_ends_in_insert": (None, settled, insert_same_text, False),  # the end-of-keys contract
+            "listed_insert_other_text": (None, settled, insert_other_text, True),
+            "listed_unsettled": (None, settled, oracle.Unsettled("waits"), False),
+            "unlisted_artifact": (None, settled, other_mark, False),  # not listed: the comparator decides
+            "typed_artifact": ("typed", settled, other_mark, False),
+            "typed_for_nothing": ("typed", settled, settled, True),
+            "typed_unsettled": ("typed", {"mode": "i"}, insert_same_text, True),
+        }
+        specs = [{"name": n, **({"feed": f} if f else {})} for n, (f, _, _, _) in cases.items()]
+        expects = {n: c[1] for n, c in cases.items()}
+        listed = {n for n in cases if n.startswith("listed_")}
+
+        def run(spec, typed):
+            self.assertEqual(typed, not oracle.feeds_typed(spec))
+            got = cases[spec["name"]][2]
+            if isinstance(got, Exception):
+                raise got
+            return got
+
+        problems = oracle.feed_problems(specs, expects, listed, run=run)
         named = sorted(p.split("`")[1] for p in problems)
-        self.assertEqual(named, ["listed_artifact", "typed_for_nothing", "typed_unsettled"], problems)
-        self.assertIn("oracle artifact", next(p for p in problems if "listed_artifact" in p))
+        self.assertEqual(named, sorted(n for n, c in cases.items() if c[3]), problems)
+        self.assertIn("oracle artifact", next(p for p in problems if "listed_mark_artifact" in p))
 
     def test_committed_known_divergences_parse(self):
         listed = oracle.listed_divergences()
