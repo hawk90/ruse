@@ -1,0 +1,17 @@
+00|>>er the lazy d
+01|>>og again and
+02|>>again, and th
+03|>>en it rests b
+04|>>y the river b
+05|>>ank
+06|NORMAL  < Name]
+07|:set sbr=>>
+caret 5,4
+styles
+  a: fg=DarkGrey
+00|aa
+01|aa
+02|aa
+03|aa
+04|aa
+05|aa

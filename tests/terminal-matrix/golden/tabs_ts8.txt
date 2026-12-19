@@ -1,0 +1,11 @@
+00|        one
+01|                two
+02|ab      c       d
+03|         x
+04|~
+05|NORMAL  [No Name]
+06|:set ts=8
+caret 0,7
+styles
+  a: fg=DarkGrey
+04|a

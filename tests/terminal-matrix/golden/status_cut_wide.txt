@@ -1,0 +1,12 @@
+00|xx
+01|~
+02|~
+03|~
+04|NORMAL  <字漢字.txt [+]
+05|
+caret 0,0
+styles
+  a: fg=DarkGrey
+01|a
+02|a
+03|a

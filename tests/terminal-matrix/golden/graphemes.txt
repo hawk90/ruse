@@ -1,0 +1,15 @@
+00|abcdefghijklmnopqrsé│abcdefghijklmnopqrsé
+01|xyz                 │xyz
+02|abcdefghijklmnopqrs>│abcdefghijklmnopqrs>
+03|👨‍👩‍👧z                 │👨‍👩‍👧z
+04|abcdefghijklmnopqr👍🏽│abcdefghijklmnopqr👍🏽
+05|🇰🇷z                 │🇰🇷z
+06|x́̂̃y ❤️ 1️⃣ ❤︎ z         │x́̂̃y ❤️ 1️⃣ ❤︎ z
+07|~                   │~
+08|NORMAL  [No Name]  [win 2/2]
+09|window vsplit
+caret 0,21
+styles
+  a: fg=DarkGrey
+02|...................a....................a
+07|a....................a

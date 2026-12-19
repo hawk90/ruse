@@ -555,37 +555,55 @@ L4, run on main/nightly (WSL/tmux/SSH are not per-PR — hard to reproduce on ho
 - **Remote scenarios** (`tests/remote-scenarios/`) — first-connect bootstrap, reconnect/resume, SSH-drop
   recovery, path translation (guards TEST-9/10/11, REMOTE-8/9).
 
+**Status.** No driver and no scenario format exist yet: `tests/terminal-matrix/` holds only `golden/`, the
+headless cell-grid goldens of §1.7, which run on every PR with the crate tests. PTY behavior is tested by
+`apps/tui/tests/pty_*.rs` on the CI host's own PTY (Linux and macOS).
+
 ### 1.7 TUI golden / visual-regression
 
-The render path is a **deterministic transformation pipeline** (
-[render-and-frontends.md §5](../design/render-and-frontends.md)); golden tests snapshot the **end of the
-pipeline**, and because the pipeline is dumpable per stage, a diff localizes to a stage rather than "the
-terminal is weird":
+The render path is a deterministic transformation ([render-and-frontends.md §5](../design/render-and-frontends.md));
+golden tests snapshot the end of it. What exists (#905, #2103):
 
 ```
-input state → Semantic Render Tree (paint IR) → virtual terminal → cell grid → golden snapshot
-              (render-and-frontends §3)          (headless backend)  (chars+width+style)
+keys → Headless session → gather (Session::with_frame_input) → paint_frame → screen::Screen cell grid → golden text
 ```
 
-- The **virtual terminal** is a headless backend that lowers the Render Tree exactly as a real terminal
-  would but writes to an in-memory cell grid instead of a device — so snapshots are stable and diffable.
-- A **cell-grid snapshot** records each cell's grapheme, computed **display width**, and style — not a raw
-  escape-sequence dump (which would couple the test to the lowering, guarding TERMOUT-2, RENDER-2).
-- **Mandatory case classes** (guards TERMOUT-3/4/5): wide (CJK / East-Asian-Width), emoji (incl. ZWJ
-  sequences and variation selectors), combining marks (width 0), narrow/ambiguous-width, and **resize**
-  (assert no stale layout mid-resize, guards TERMOUT-13).
-- Snapshots are captured per render **profile** (compatibility vs enhanced,
-  [render-and-frontends.md §4](../design/render-and-frontends.md)); a plugin's `ImageNode` lowers to a real
-  image under `enhanced` and to a Unicode/placeholder under `compatibility` — both are golden-asserted, which
-  is how the "degrade, never disappear" invariant (INV-CAP-DEGRADE) is tested.
-
-**Status (#905).** `apps/tui/tests/render_goldens.rs` snapshots whole frames through `Headless::screen`,
-which gathers and paints a frame exactly as the event loop does (`paint_frame`, no IO), into
-`tests/terminal-matrix/golden/<name>.txt`: each row's text, the cursor, and a letter map of the styled cells.
-There is no separate Render Tree: the paint IR is the `screen::Screen` cell grid. Regenerate after a
-deliberate change with `RUSE_UPDATE_GOLDENS=1 cargo test -p ruse-tui --test render_goldens` and review the
-diff. The redraw-equals-repaint property (`ui/render/flush_tests.rs`) checks the flush against the VT
-emulator. Not yet: per-profile snapshots and a pinned-nvim screen oracle (`screenstring()`/`screenattr()`).
+- **No separate Render Tree or virtual terminal.** The paint IR is the `screen::Screen` cell grid: `paint_frame`
+  writes cells (a grapheme cluster, a continuation cell for a wide glyph's right half, a style) and does no IO.
+  `Headless::screen` gathers and paints a frame exactly as the event loop does, at the session's size, on a
+  terminal without graphics, and repeats the pass while the post-render asks for one (INV-REPAINT). The flush to
+  escape sequences is tested apart: the redraw-equals-repaint property (`ui/render/flush_tests.rs`) replays the
+  diff bytes through the VT emulator (`term_grid.rs`) and compares grids.
+- **The snapshot format** (`headless.rs` `golden`), one file per golden, `tests/terminal-matrix/golden/<name>.txt`:
+  1. one line per screen row, `NN|` then the row's clusters; a wide glyph's right half is left out (its width
+     is implied by the cluster), trailing blanks are trimmed;
+  2. `caret R,C` (0-based screen cell) or `caret hidden`;
+  3. `styles`, then a legend of the frame's non-default styles, each a letter in order of first use
+     (`a: fg=DarkGrey`, with `bg=`, `bold`, `underline`, `italic`, `reverse`, `dim`, `blink`, `conceal`), then for
+     each row with a styled cell `NN|` and one letter per cluster of that row's text (`.` the default style).
+  Not recorded: a per-cell width column, raw escape sequences (TERMOUT-2, RENDER-2), images (the goldens paint
+  with graphics off).
+- **Running.** `apps/tui/tests/render_goldens.rs` drives each case through the real key path (`Headless::keys`,
+  `Headless::resize` for a terminal resize) and compares the frame with its file. After a deliberate change,
+  regenerate with `RUSE_UPDATE_GOLDENS=1 cargo test -p ruse-tui --test render_goldens` and review the diff.
+- **Grounding.** Each golden is checked against pinned nvim (`spec/parity/upstreams.yaml`) for the same keys and
+  size (`screenstring()` per cell after `:redraw`, `'laststatus'` 3 for ruse's one bar, `'splitright'` /
+  `'splitbelow'` where ruse's new window's side would otherwise differ); the test's doc comment states the nvim
+  evidence. A golden that pins a frame differing from nvim without a recorded deviation is listed in
+  `tests/terminal-matrix/golden/known-divergences.txt` (`name # #<issue>: what differs`, the same format as the
+  parity lists): `render_goldens.rs` fails on an entry that names no golden or cites no issue, and
+  `tools/parity/divergence_issues.py` checks the cited issue is open.
+- **Case classes** (TERMOUT-3/4/5, TERMOUT-13) and their goldens: wide CJK at a pane edge (`wide_edge`,
+  `fold_wide_edge`, `menu_over_wide`); combining marks, emoji ZWJ, modifier, flag, keycap and VS15/VS16 sequences
+  at pane edges and under wrap (`graphemes`); East Asian ambiguous width under `'ambiwidth'` single
+  (`ambiwidth_single`; `double` is not built, #672); tabs (`tabs_ts8`, `tabs_list`, `tabs_lcs_three`); resize,
+  before and after, with wrap reflow, split ratios and the caret (`resize_wrap*`, `resize_vsplit_*`,
+  `resize_split_*`); the first row of a window that starts inside its top line (`skip_marker*`); the bar's `<`
+  cut (`status_cut`, `status_cut_wide`). A tabline golden waits for tab pages (#633).
+- **Not yet:** per-profile snapshots (compatibility vs enhanced, [render-and-frontends.md §4](../design/render-and-frontends.md),
+  INV-CAP-DEGRADE: images degrade to placeholder bands, which `image_placeholders` covers for the no-graphics
+  case only) and a screen differential oracle that drives nvim over the same keys and compares grids
+  automatically (#2103 item 1).
 
 ### 1.8 Fault-injection — `tests/fault-injection/` (planned)
 
@@ -716,7 +734,7 @@ tests/
 │   └── expected/         oracle-captured / shared expectations
 ├── plugin-compat/        L3 — old-SDK WASM fixtures (§1.4)
 ├── protocol-fixtures/    L3 — v1.0/ v1.1/ malformed/ (§1.5)
-├── terminal-matrix/      L4 — PTY/ConPTY/tmux/WSL/SSH + golden/ (§1.6, §1.7)
+├── terminal-matrix/      L4 — golden/ (live, §1.7); the PTY/ConPTY/tmux/WSL/SSH drivers (§1.6) are planned
 ├── remote-scenarios/     L4 — connect/resume/disconnect (§1.6)
 ├── fault-injection/      nightly — disk-full/perm-loss/crash/packet-loss/truncated-journal (§1.8)
 ├── replay/               deterministic replay corpus + saved fuzz failures (§1.10)

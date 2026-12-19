@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check that every known-divergence entry cites an OPEN issue (#1583).
 
-Each entry in tests/parity/<editor>/known-divergence*.txt is `name # #<issue>: reason`. The Rust ratchet
-(apps/tui/tests/parity_ratchet/mod.rs) checks offline that the cite is there; this checker asks GitHub,
+Each entry in tests/parity/<editor>/known-divergence*.txt, and in the render goldens' list
+tests/terminal-matrix/golden/known-divergences.txt (#2103), is `name # #<issue>: reason`. The Rust tests
+(apps/tui/tests/parity_ratchet/mod.rs, render_goldens.rs) check offline that the cite is there; this checker asks GitHub,
 through `gh`, that each cited issue is still open, so an entry does not outlive the issue that tracks it.
 
 It needs `gh` and the network. Without them it prints SKIP and exits 0: a missing tool is not a failing
@@ -19,7 +20,10 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DEFAULT_GLOB = os.path.join(ROOT, "tests", "parity", "*", "known-*divergences.txt")
+DEFAULT_GLOBS = (
+    os.path.join(ROOT, "tests", "parity", "*", "known-*divergences.txt"),
+    os.path.join(ROOT, "tests", "terminal-matrix", "golden", "known-divergences.txt"),
+)
 CITE = re.compile(r"^#(\d+):")
 
 
@@ -81,7 +85,7 @@ def check(files, state=gh_state):
 
 
 def main(argv):
-    files = argv or sorted(glob.glob(DEFAULT_GLOB))
+    files = argv or sorted(f for g in DEFAULT_GLOBS for f in glob.glob(g))
     try:
         problems = check(files)
     except Unavailable as e:

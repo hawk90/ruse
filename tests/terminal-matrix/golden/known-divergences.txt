@@ -1,0 +1,16 @@
+# Goldens that pin ruse's frame where it differs from pinned nvim (v0.13.0, `screenstring()` over the same
+# keys and size) without a recorded deviation (#2103): a golden never pins a divergence silently.
+# One golden name per line, then `# #<issue>: what differs`. The `#<issue>` is the OPEN issue that will fix
+# the entry: apps/tui/tests/render_goldens.rs fails on an entry without one or naming no golden, and
+# `python3 tools/parity/divergence_issues.py` checks with `gh` that each cited issue is open. Fixing the
+# issue changes the golden; delete its line then.
+
+vsplit # #634: nvim gives the focused window 'winwidth' (20) columns (20|9 at 30) and focuses the new window on the left; ruse tiles evenly (15|14) and focuses the new window on the right
+wide_edge # #634: as `vsplit`, 'winwidth' and the new window's side (nvim 19|1 at 21)
+fold_wide_edge # #634: as `vsplit`, 'winwidth' and the new window's side (nvim 20|8 at 29); the summary text is #637's, as in `fold`
+resize_split_before # #634: nvim opens the new window above and focuses it; ruse opens it below (the rows tile 4,3,3 in both)
+resize_vsplit_after # #2567: on a terminal resize nvim keeps the first window's size and the last takes the change (30|10 at 41 from 30|30); ruse tiles the new size evenly (20|20)
+resize_split_after # #2567: on a terminal resize nvim keeps the first windows' sizes and takes rows from the last (3,1,1 at 9 rows); ruse tiles the new size evenly (2,2,1)
+fold # #637: nvim's default 'foldtext' paints `+--  4 lines: row 2` then 'fillchars' fold; ruse paints `▸ 4 lines: row 2` (the fill and the `>` at a wide glyph agree)
+fold_unfocused # #637: the summary text, as in `fold`
+fold_unfocused_scroll # #637: the summary text, as in `fold`

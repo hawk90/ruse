@@ -1,0 +1,12 @@
+00|<<<x jumps over
+01| the lazy dog a
+02|gain and again,
+03| and then it re
+04|sts by the rive
+05|r bank
+06|NORMAL  < Name]
+07|
+caret 5,5
+styles
+  a: fg=DarkGrey
+00|aaa

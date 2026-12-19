@@ -1,0 +1,10 @@
+00|the quick brown fox jumps over│the quick brown fox jumps over
+01| the lazy dog again and again,│ the lazy dog again and again,
+02| and then it rests by the rive│ and then it rests by the rive
+03|r bank                        │r bank
+04|short                         │short
+05|third line here               │third line here
+06|NORMAL  [No Name]  [win 2/2]
+07|window vsplit
+caret 3,36
+styles

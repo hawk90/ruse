@@ -1,0 +1,11 @@
+00|line 1
+01|line 2
+02|────────────────────────
+03|line 1
+04|line 2
+05|────────────────────────
+06|line 15
+07|NORMAL  <ame]  [win 3/3]
+08|window split
+caret 6,0
+styles
