@@ -597,11 +597,34 @@ fn smoothscroll_marks_a_scrolled_top_line_like_nvim() {
     // Without a gutter it covers the text's first cells.
     let rows = w.rows(|o| o.smoothscroll = true);
     assert_eq!(rows[..2], ["<<<wwwwwwwwwwwwwwwww", "wwwwwwww"]);
-    // 'showbreak' leaves no marker, and neither does a window without 'smoothscroll'.
+    // 'showbreak' leaves no marker.
     w.globals.showbreak = ">>".into();
     assert!(w.rows(|o| o.smoothscroll = true)[0].starts_with(">>"));
     w.globals.showbreak = String::new();
-    assert!(w.rows(|_| {})[0].starts_with("www"));
+    // #2103: nvim v0.13.0 marks any window that starts inside its top line, 'smoothscroll' or not (a
+    // cursor line taller than the window): `wlv_put_linebuf` tests `w_skipcol` alone.
+    assert_eq!(w.rows(|_| {})[0], "<<<wwwwwwwwwwwwwwwww");
+    // 'number' + 'relativenumber' show the cursor line's number there and `<<<` after its digits; another
+    // line's distance (`--2 `, its blanks as `-`) is covered from the first cell. Under 'list' the
+    // 'listchars' `precedes` char goes on the text's first cell instead, and no number shows.
+    w.cursor = 0;
+    let rows = w.rows(|o| {
+        o.number = true;
+        o.relativenumber = true;
+    });
+    assert_eq!(rows[0], "1<<<wwwwwwwwwwwwwwww");
+    w.cursor = text.find("L5").unwrap();
+    let rows = w.rows(|o| {
+        o.number = true;
+        o.relativenumber = true;
+    });
+    assert_eq!(rows[0], "<<< wwwwwwwwwwwwwwww");
+    let rows = w.rows(|o| {
+        o.number = true;
+        o.list = true;
+        o.listchars = Some("precedes:<".into());
+    });
+    assert_eq!(rows[0], "    <wwwwwwwwwwwwwww");
 }
 
 #[test]

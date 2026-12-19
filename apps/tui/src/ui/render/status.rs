@@ -43,8 +43,10 @@ impl BarPrefix {
     /// The bar in `cols` cells. When it is wider, the part after the mode loses cells from its start and
     /// begins with `<`, as nvim's default `%<%f %h%w%m%r` does (v0.12.7, `nvim_eval_statusline` with a
     /// `maxwidth`: `</file_name.txt [+]`): the name goes first, so the flags, `[win n/m]` and the
-    /// diagnostic counts stay in view. A wide char the cut would halve is dropped and a blank after the
-    /// `<` fills its cell, as nvim fills it. A screen no wider than the mode shows the bar's start.
+    /// diagnostic counts stay in view. A wide char the cut would halve is dropped and a blank at the bar's
+    /// end fills its cell, as nvim v0.13.0 fills it (`build_stl_str_hl`'s "fill up for half a double-wide
+    /// character" goes after the text: `NORMAL  <字漢字.txt [+] ` at 24 cells, #2103). A screen no wider
+    /// than the mode shows the bar's start.
     pub(super) fn fit(&self, cols: usize) -> String {
         use crate::ui::message::width;
         use unicode_segmentation::UnicodeSegmentation;
@@ -67,7 +69,7 @@ impl BarPrefix {
             .map_or(self.tail.len(), |(i, _)| i);
         let shown = &self.tail[start..];
         let pad = " ".repeat(room - width(shown));
-        format!("{}<{pad}{shown}", self.head)
+        format!("{}<{shown}{pad}", self.head)
     }
 
     /// The bar at `'cmdheight'` 0: [`Self::fit`], then the two blanks the message follows.
@@ -383,19 +385,20 @@ mod tests {
         assert_eq!(b.fit(1), "<");
     }
 
-    /// The cut counts cells: a wide char the cut would halve leaves a blank after the `<` (nvim:
-    /// `<일이름입니다.txt [+] ` at 22, `<이름입니다.txt [+] ` at 20).
+    /// The cut counts cells: a wide char the cut would halve leaves a blank at the end (nvim:
+    /// `<일이름입니다.txt [+] ` at 22, `<이름입니다.txt [+] ` at 20; v0.13.0 on screen, #2103:
+    /// `NORMAL  <字漢字.txt [+] ` at 24, the blank after `[+]`).
     #[test]
     fn the_cut_counts_cells_of_wide_chars() {
         let b = bar("", KO);
         assert_eq!(b.fit(21), "<일이름입니다.txt [+]");
         assert_eq!(b.fit(19), "<이름입니다.txt [+]");
-        assert_eq!(b.fit(20), "< 이름입니다.txt [+]");
+        assert_eq!(b.fit(20), "<이름입니다.txt [+] ");
         for cols in 1..40 {
             assert_eq!(crate::ui::message::width(&b.fit(cols)), cols);
         }
         let emoji = bar("", "/a/😀😀😀😀😀😀/b.txt");
-        assert_eq!(emoji.fit(10), "< 😀/b.txt");
+        assert_eq!(emoji.fit(10), "<😀/b.txt ");
     }
 
     /// The mode stays and the right-hand fields stay in view; only the name gives way.
