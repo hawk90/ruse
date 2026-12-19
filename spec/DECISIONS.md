@@ -2554,3 +2554,37 @@ related:
   cross-buffer undo step for a workspace edit is wanted; remote LSP (F-017) lands (the checks run in the
   agent).
 - Refs: D-058, D-080, D-088, D-090, #774, #1927, #1936, #1937, #2256, #2323, #2365, #2418, APIX-003, SPEC-003.
+||||||| parent of 55de9a15 (rfc: keep the edits since a revision in the document (RFC-0051))
+
+## D-094 — The document keeps the edits since a revision: a bounded ring, read by the diagnostics carry · open
+- **Status:** Proposed (pending RFC-0051 acceptance).
+- **Context:** #2428, [RFC-0051](../docs/rfc/proposed/RFC-0051-edits-since-a-revision.md) (revision 1). A
+  diagnostics publish whose conversion comes back `Behind` is carried through one span, the two texts' common
+  prefix and suffix (#2355). With edits far apart during one conversion, a diagnostic between them is mapped
+  again by its published position and lands a line off. This was probed in three scenarios; nvim 0.13.0 moves
+  each extmark through each edit and agrees with a per-edit replay in all three. The core keeps no list of the
+  edits since a revision: the undo tree has no navigation revisions, and the journal's change log is drained
+  per command.
+- **Direction (proposed):**
+  - Each `Document` keeps a ring of the edit lists it applied, one per revision bump, recorded only at its own
+    bump sites (`apply_inner`, both paths, after `keep_final_newline`; `reapply`). `replacing` starts it empty.
+    It is bounded at 256 entries and 1 MiB of payload, constants, always on.
+  - `Document::edits_since(base) -> Option<EditsSince>`: `None` past the bound, across a replace, or for a
+    future base. `EditsSince::map` is the anchor store's byte rule, list after list.
+  - The diagnostics carry keeps the span for what lies outside it (so a deletion undone during the conversion
+    keeps its diagnostic, as today) and replays the kept edits for what lies inside. With `None` it falls back
+    to the span, as today.
+  - Measured: about 62 ns per transaction (0.01-0.6% of an apply) and 2.3-3.1 ns per position per list.
+  - Boundary: no View dependency, no new mutation path, never persisted or sent on a wire (D-081).
+- **Rejected:** walking the undo tree (no navigation revisions; bound set by `'undolevels'`); per-consumer
+  anchors at send time (diagnostics have no send time; planting at read time reverts #2246); a multi-hunk
+  diff (not exact with repeated lines, `O(text)` per carry). Leaving it (D0) is the alternative the maintainer
+  may prefer. Generalising the journal's change log into a multi-reader log is deferred (D-064).
+- **Open:** Q1 (do it, or leave it), Q2 (always on, or opt-in), Q3 (an inside diagnostic the replay drops: drop,
+  or map again), Q4 (the composition rule as a clause of INV-TXN, or a new ID), Q5 (`line_starts_before` onto
+  the ring now, or filed). Each has a recommended answer in the RFC.
+- **Re-evaluate:** when the bound is passed in real use; when a second reader lands (semantic tokens or inlay
+  hints as `Lag::Rebase`, per-edit `didChange`, per-edit tree-sitter edits); when the journal moves to a
+  multi-reader log; when the anchor store gains undo restore.
+- Refs: D-001, D-064, D-080, D-081, D-085, #2246, #2253, #2355, #2428, INV-TXN, INV-ANCHOR, INV-FAIL-BOUNDED,
+  INV-ASYNC-ORDER.
