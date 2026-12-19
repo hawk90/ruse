@@ -720,7 +720,9 @@ impl WorkspaceEdit {
 /// keeping each text entry's version so the caller can decline one computed against a document state it no
 /// longer has. Every entry keeps its place, one with no edits or one that cannot be read
 /// ([`Change::Malformed`]) included, so an entry's index is the one the server sent (`failedChange`, #2418);
-/// the `changes` map has no order, so its entries are in URI order. `changeAnnotations` are ignored (no
+/// the `changes` map has no order, so its entries are in URI order (serde_json's map is a `BTreeMap` while its
+/// `preserve_order` feature is off in the runtime graph, pinned by
+/// `the_changes_map_is_taken_in_uri_order_whatever_the_wire_order`). `changeAnnotations` are ignored (no
 /// `changeAnnotationSupport` is advertised). Empty / null → no changes.
 pub fn parse_workspace_edit(result: &Opaque) -> Vec<Change> {
     parse_workspace_edit_value(&result.0)
@@ -1721,6 +1723,23 @@ mod tests {
                 uri: Some("file:///b.rs".into())
             }
         );
+    }
+
+    /// #2418: the `changes` map's entries, so its `failedChange` indexes, are in URI order whatever order the
+    /// server wrote them in. Fails if serde_json's `preserve_order` feature reaches the runtime graph.
+    #[test]
+    fn the_changes_map_is_taken_in_uri_order_whatever_the_wire_order() {
+        let te = r#"{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "x"}"#;
+        let wire = format!(r#"{{"changes": {{"file:///b.rs": [{te}], "file:///a.rs": [{te}]}}}}"#);
+        let v: Value = serde_json::from_str(&wire).unwrap();
+        let uris: Vec<String> = parse_workspace_edit(&Opaque(v))
+            .into_iter()
+            .map(|c| match c {
+                Change::Text((t, _)) => t.uri,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(uris, ["file:///a.rs", "file:///b.rs"]);
     }
 
     /// #2362: a list keeps its `isIncomplete`; a bare array and a list without it are complete.
